@@ -1,4 +1,7 @@
-import { local as verificationLocal } from "./local.mjs";
+import {
+  file as verificationConfig,
+  local as verificationLocal,
+} from "./local.mjs";
 import { spawn } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import { readFileSync } from "node:fs";
@@ -29,11 +32,18 @@ function readEvidenceBuildState() {
 }
 
 export function devicePlan(file, args = []) {
-  const order = () => [
+  const existingDevices = () => [
     "android",
     verificationLocal.linux.host,
     verificationLocal.windows.host,
   ];
+  const order = () => {
+    const macos = JSON.parse(readFileSync(verificationConfig, "utf8")).macos;
+    return [
+      ...existingDevices(),
+      ...(macos?.host ? [verificationLocal.macos.host] : []),
+    ];
+  };
   const filename = String(file).startsWith("file:")
     ? fileURLToPath(file)
     : file;
@@ -104,6 +114,9 @@ export function devicePlan(file, args = []) {
     case "verification/updates/run-linux.mjs":
       devices = [verificationLocal.linux.host];
       break;
+    case "scripts/release/macos.mjs":
+      devices = [verificationLocal.macos.host];
+      break;
     case "scripts/release/android.mjs":
     case "verification/updates/build-android.mjs":
     case "verification/connection/build-android.mjs":
@@ -132,7 +145,7 @@ export function devicePlan(file, args = []) {
           ? [verificationLocal.linux.host, verificationLocal.windows.host]
           : filter === "Android"
             ? ["android", verificationLocal.windows.host]
-            : order();
+            : existingDevices();
       shared = [verificationLocal.linux.host];
       break;
     case "verification/updates/run-android.mjs":
@@ -145,7 +158,7 @@ export function devicePlan(file, args = []) {
           ? [verificationLocal.linux.host, verificationLocal.windows.host]
           : filter === "Android"
             ? ["android", verificationLocal.linux.host]
-            : order();
+            : existingDevices();
       shared = [verificationLocal.linux.host];
       break;
     case "verification/terminal/run.mjs":
@@ -162,11 +175,11 @@ export function devicePlan(file, args = []) {
       devices =
         host === "windows"
           ? ["android", verificationLocal.windows.host]
-          : order();
+          : existingDevices();
       shared = [verificationLocal.linux.host];
       break;
     case "verification/connection/run.mjs":
-      devices = order();
+      devices = existingDevices();
       shared = [verificationLocal.linux.host];
       break;
     case "verification/client/run.mjs": {
@@ -198,7 +211,9 @@ export function devicePlan(file, args = []) {
       break;
     }
     case "verification/clean-cache.mjs":
-      devices = args.length ? args : order();
+      devices = args.length
+        ? args.filter((device) => existingDevices().includes(device))
+        : existingDevices();
       break;
     default:
       return undefined;

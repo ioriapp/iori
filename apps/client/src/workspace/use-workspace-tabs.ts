@@ -46,6 +46,7 @@ import {
   type createWorkspaceStore,
 } from "../workspace-state.ts";
 import type { DockGroup } from "./dock-adapter.ts";
+import { isCurrentFocusRequest, selectedTabFocus } from "./tab-focus.ts";
 import {
   terminalTabId,
   type AttentionRequest,
@@ -147,20 +148,64 @@ export function useWorkspaceTabs({
 
   // Opening a view on PC moves focus into it, as in VS Code. Mobile does not,
   // so the keyboard does not open by itself.
-  const [focusRequest, setFocusRequest] = useState<PendingFocusRequest>();
+  const [pendingFocus, setFocusRequest] = useState<PendingFocusRequest>();
+  const focusRef = useRef<PendingFocusRequest>(undefined);
   const focusNonceRef = useRef(0);
-  const focusConsumed = useCallback((nonce: number) => {
-    setFocusRequest((current) =>
-      current?.nonce === nonce ? undefined : current,
-    );
+  const clearFocus = useCallback(() => {
+    focusRef.current = undefined;
+    setFocusRequest(undefined);
   }, []);
+  const focusConsumed = useCallback(
+    (nonce: number) => {
+      const request = focusRef.current;
+      if (request?.nonce !== nonce) return false;
+      clearFocus();
+      return isCurrentFocusRequest(
+        request,
+        layoutScope.current,
+        workspace.getSnapshot().activeTabId,
+      );
+    },
+    [clearFocus, layoutScope, workspace],
+  );
   const requestFocus = useCallback(
     (tabId: string) => {
-      if (nativeMobile) return;
-      setFocusRequest({ tabId, nonce: ++focusNonceRef.current });
+      if (nativeMobile || isMobile) {
+        clearFocus();
+        return;
+      }
+      const request = { scope, tabId, nonce: ++focusNonceRef.current };
+      focusRef.current = request;
+      setFocusRequest(request);
     },
-    [nativeMobile],
+    [clearFocus, isMobile, nativeMobile, scope],
   );
+  const requestTabFocus = useCallback(
+    (tabId: string, allowFocus = true) => {
+      const target = selectedTabFocus(
+        tabId,
+        workspace
+          .getSnapshot()
+          .tabs.some((tab) => tab.id === tabId && tab.kind === "terminal"),
+        allowFocus,
+        nativeMobile || isMobile,
+      );
+      if (target) requestFocus(target);
+      else clearFocus();
+    },
+    [clearFocus, isMobile, nativeMobile, requestFocus, workspace],
+  );
+  const focusRequest = isCurrentFocusRequest(
+    pendingFocus,
+    scope,
+    workspace.getSnapshot().activeTabId,
+  )
+    ? pendingFocus
+    : undefined;
+  useEffect(() => {
+    if (pendingFocus && !focusRequest && focusRef.current === pendingFocus)
+      clearFocus();
+  }, [clearFocus, focusRequest, pendingFocus]);
 
   const showPanel = useCallback(
     (id: string) => {
@@ -415,6 +460,7 @@ export function useWorkspaceTabs({
   const closeTab = useCallback(
     (id: string, panelId?: string, preservePane = false) => {
       const api = dock.api;
+      const wasActive = !!panelId && api?.activePanel?.id === panelId;
       dock.close(id, {
         panelId,
         preservePane,
@@ -437,7 +483,10 @@ export function useWorkspaceTabs({
           );
         },
       });
-      if (panelId && api) return;
+      if (panelId && api) {
+        if (wasActive) requestTabFocus(api.activePanel?.params?.tabId ?? "");
+        return;
+      }
       workspace.update((current) =>
         api
           ? closeWorkspaceTab(current, id)
@@ -457,7 +506,15 @@ export function useWorkspaceTabs({
           target: selectedTarget,
         });
     },
-    [addTab, closedPanels, dock, selectedTarget, setTabVisitHistory, workspace],
+    [
+      addTab,
+      closedPanels,
+      dock,
+      requestTabFocus,
+      selectedTarget,
+      setTabVisitHistory,
+      workspace,
+    ],
   );
 
   // The Terminal was closed or ended: its tab and row go away together.
@@ -560,6 +617,7 @@ export function useWorkspaceTabs({
     if (existing) {
       dock.move(existing.id, group, direction);
       activateTab(existing.id);
+      requestTabFocus(existing.id);
       if (summary && scope)
         workspace.update((current) =>
           rememberWorkspaceTerminal(current, summary.id),
@@ -741,6 +799,8 @@ export function useWorkspaceTabs({
     terminalViewIds,
     focusRequest,
     focusConsumed,
+    requestTabFocus,
+    clearFocus,
     showPanel,
     addTab,
     addPanel,

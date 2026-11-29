@@ -1,7 +1,8 @@
 import { local as verificationLocal } from "../native/local.mjs";
 import { createServer } from "node:https";
 import { execFileSync } from "node:child_process";
-import { sign } from "node:crypto";
+import assert from "node:assert/strict";
+import { sign, X509Certificate } from "node:crypto";
 import semver from "semver";
 import { mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import path from "node:path";
@@ -94,10 +95,24 @@ export async function prepareTls(root, platform) {
     path.join(directory, "ca.pem"),
     "-purpose",
     "sslserver",
-    platform === "Android" ? "-verify_hostname" : "-verify_ip",
-    host,
     path.join(directory, "cert.pem"),
   ]);
+  const ca = new X509Certificate(
+    await readFile(path.join(directory, "ca.pem")),
+  );
+  const cert = new X509Certificate(
+    await readFile(path.join(directory, "cert.pem")),
+  );
+  assert.equal(ca.ca, true, "expected a CA certificate");
+  assert.equal(cert.ca, false, "server certificate must not be a CA");
+  assert.ok(cert.verify(ca.publicKey), "expected valid server signature");
+  assert.ok(cert.checkIssued(ca), "expected server certificate issued by CA");
+  assert.ok(
+    platform === "Android"
+      ? cert.checkHost(host, { subject: "never", wildcards: false })
+      : cert.checkIP(host),
+    `expected server certificate SAN matching ${host}`,
+  );
   for (const file of ["ca-key.pem", "ca.srl", "server.csr", "server.ext"])
     await rm(path.join(directory, file));
   console.log(

@@ -92,7 +92,7 @@ test("親の指示ファイルがなくても元のチーム版から復元し�
     } else assert.equal(restored, original);
     const pty = await reconnected.terminal(parent.terminalId);
     await reconnected.request("cli.resume", { terminalId: parent.terminalId });
-    const output = await pty.output("ACTOR_INSTRUCTIONS:");
+    const output = await pty.output(/ACTOR_INSTRUCTIONS:[^\n]*\n/u);
     assert.match(output, /Keep this instruction\./u);
     await actorCommand(pty, "tasks", ["tasks"]);
   }));

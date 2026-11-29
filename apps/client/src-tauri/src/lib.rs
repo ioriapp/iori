@@ -1,5 +1,5 @@
 mod file_saves;
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod fonts;
 mod host_setup;
 mod native;
@@ -13,12 +13,12 @@ mod windows_notifications;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     if host_setup::ssh::askpass::run() {
         return;
     }
     let builder = tauri::Builder::default();
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     let builder = builder.manage(host_setup::ssh::State::default());
     #[cfg(target_os = "android")]
     let builder = builder
@@ -99,21 +99,21 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
-            #[cfg(any(windows, target_os = "linux"))]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             fonts::native_font_families,
-            #[cfg(any(windows, target_os = "linux"))]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             host_setup::ssh::native_ssh_candidates,
-            #[cfg(any(windows, target_os = "linux"))]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             host_setup::ssh::native_ssh_connect,
-            #[cfg(any(windows, target_os = "linux"))]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             host_setup::ssh::native_ssh_uninstall_result,
-            #[cfg(any(windows, target_os = "linux"))]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             host_setup::ssh::native_ssh_install,
-            #[cfg(any(windows, target_os = "linux"))]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             host_setup::ssh::native_ssh_client,
-            #[cfg(any(windows, target_os = "linux"))]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             host_setup::ssh::native_ssh_cancel,
-            #[cfg(any(windows, target_os = "linux"))]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             host_setup::ssh::native_ssh_answer,
             host_setup::native_host_setup_status,
             host_setup::native_host_uninstall_result,
@@ -169,25 +169,29 @@ pub fn run() {
             native::native_show_keyboard
         ])
         .on_window_event(|_window, _event| {
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             if let tauri::WindowEvent::CloseRequested { api, .. } = _event {
-                use std::sync::atomic::Ordering;
-                use tauri::Manager;
-                if !_window
-                    .state::<notifications::ClientOptions>()
-                    .close_to_exit
-                    .load(Ordering::Relaxed)
+                #[cfg(windows)]
                 {
-                    api.prevent_close();
-                    let _ = _window.hide();
-                    use tauri::Emitter;
-                    let _ = _window.emit(
-                        "native://foreground",
-                        serde_json::json!({ "foreground": false }),
-                    );
+                    use std::sync::atomic::Ordering;
+                    use tauri::Manager;
+                    if _window
+                        .state::<notifications::ClientOptions>()
+                        .close_to_exit
+                        .load(Ordering::Relaxed)
+                    {
+                        return;
+                    }
                 }
+                api.prevent_close();
+                let _ = _window.hide();
+                use tauri::Emitter;
+                let _ = _window.emit(
+                    "native://foreground",
+                    serde_json::json!({ "foreground": false }),
+                );
             }
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             if let tauri::WindowEvent::Focused(true) = _event {
                 use tauri::Emitter;
                 let _ = _window.emit(
@@ -212,6 +216,25 @@ pub fn run() {
                 }
             }
         })
-        .run(tauri::generate_context!())
-        .expect("failed to run iori client");
+        .build(tauri::generate_context!())
+        .expect("failed to build iori client")
+        .run(|_app_handle, _event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen {
+                has_visible_windows: false,
+                ..
+            } = _event
+            {
+                use tauri::{Emitter, Manager};
+                if let Some(window) = _app_handle.get_webview_window("main") {
+                    let _ = window.unminimize();
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                    let _ = window.emit(
+                        "native://foreground",
+                        serde_json::json!({ "foreground": true }),
+                    );
+                }
+            }
+        });
 }

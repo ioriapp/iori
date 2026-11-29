@@ -34,14 +34,16 @@ export function FindBar({
   }, [focusKey]);
   return (
     <div
-      className="absolute top-2 right-4 z-(--z-popover) flex items-center gap-1 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-md"
+      className="absolute top-2 right-2 left-2 z-(--z-popover) flex max-w-[calc(100%-1rem)] items-center gap-1 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-md sm:right-4 sm:left-auto"
       role="search"
       data-iori-part="find"
     >
       <Input
         ref={input}
         value={query}
-        className="h-7 w-[min(16rem,50vw)] text-xs text-popover-foreground [@media(pointer:coarse)]:h-10"
+        autoComplete="off"
+        spellCheck={false}
+        className="h-7 min-w-0 flex-1 text-xs text-popover-foreground sm:w-[min(16rem,50vw)] sm:flex-none [@media(pointer:coarse)]:h-10"
         data-iori-field="find-query"
         aria-label={t("Find")}
         placeholder={t("Find")}
@@ -115,7 +117,7 @@ export function GoToLineBar({
   useEffect(() => input.current?.focus({ preventScroll: true }), []);
   return (
     <form
-      className="absolute top-2 right-4 z-(--z-popover) flex items-center gap-1 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-md"
+      className="absolute top-2 right-2 left-2 z-(--z-popover) flex max-w-[calc(100%-1rem)] items-center gap-1 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-md sm:right-4 sm:left-auto"
       data-iori-part="go-to-line"
       onSubmit={(event) => {
         event.preventDefault();
@@ -126,7 +128,9 @@ export function GoToLineBar({
       <Input
         ref={input}
         inputMode="numeric"
-        className="h-7 w-[min(16rem,50vw)] text-xs text-popover-foreground [@media(pointer:coarse)]:h-10"
+        autoComplete="off"
+        spellCheck={false}
+        className="h-7 min-w-0 flex-1 text-xs text-popover-foreground sm:w-[min(16rem,50vw)] sm:flex-none [@media(pointer:coarse)]:h-10"
         data-iori-field="go-to-line"
         aria-label={t("Go to line")}
         placeholder={t("Line (1–{value1})").replace("{value1}", () =>

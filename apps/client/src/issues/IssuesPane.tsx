@@ -518,14 +518,14 @@ function IssuesView({
           >
             <ToggleGroupItem
               value="open"
-              className="h-7 px-2.5 text-xs data-[state=on]:border-primary/55 data-[state=on]:bg-primary/18 data-[state=on]:text-foreground [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:px-3"
+              className="h-7 px-2.5 text-xs [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:px-3"
               data-iori-action="issues-open"
             >
               Open
             </ToggleGroupItem>
             <ToggleGroupItem
               value="closed"
-              className="h-7 px-2.5 text-xs data-[state=on]:border-primary/55 data-[state=on]:bg-primary/18 data-[state=on]:text-foreground [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:px-3"
+              className="h-7 px-2.5 text-xs [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:px-3"
               data-iori-action="issues-closed"
             >
               Closed

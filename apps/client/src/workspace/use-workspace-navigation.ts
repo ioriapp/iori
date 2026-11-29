@@ -370,6 +370,7 @@ export function useWorkspaceBackAndShortcuts({
   onBackHandler,
   shownMobileTab,
   hasPendingTransition,
+  requestTabFocus,
 }: {
   isMobile: boolean;
   openMobile: boolean;
@@ -415,6 +416,7 @@ export function useWorkspaceBackAndShortcuts({
   onBackHandler: (handler: () => boolean) => void;
   shownMobileTab: RefObject<{ scope: string; id: string } | undefined>;
   hasPendingTransition: boolean;
+  requestTabFocus: (tabId: string) => void;
 }) {
   const touchStart = useRef<{ x: number; y: number } | undefined>(undefined);
   const keySequence = useRef(false);
@@ -539,6 +541,7 @@ export function useWorkspaceBackAndShortcuts({
       );
       workspace.update((current) => selectWorkspaceTab(current, previousTab));
       dock.select(previousTab);
+      requestTabFocus(previousTab);
       return true;
     }
     const previous = visitedTargets.at(-1);
@@ -569,6 +572,7 @@ export function useWorkspaceBackAndShortcuts({
     shellPickerOpen,
     quickOpen,
     setQuickOpen,
+    requestTabFocus,
     tabVisitHistory,
     tabs,
     teamBacks,

@@ -302,6 +302,7 @@ export function WorkspaceSearchPane({
             <Input
               ref={inputRef}
               value={query}
+              autoComplete="off"
               onChange={(event) => setQuery(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key === "Enter") {

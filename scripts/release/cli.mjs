@@ -1,4 +1,10 @@
-if (process.argv.length === 2) await import("./service.mjs");
+if (
+  process.argv.length === 2 ||
+  (process.platform === "darwin" &&
+    process.argv.length === 3 &&
+    process.argv[2] === "--launchd")
+)
+  await import("./service.mjs");
 else if (process.argv.length === 3 && process.argv[2] === "invite")
   await import("./src/invite-cli.js");
 else if (process.argv.length === 3 && process.argv[2] === "stop-terminals") {

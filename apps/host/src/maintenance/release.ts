@@ -98,7 +98,9 @@ export class ReleaseSource {
       const name =
         process.platform === "win32"
           ? "iori-host-windows-x64.zip"
-          : "iori-host-linux-x64.tar.gz";
+          : process.platform === "darwin"
+            ? "iori-host-macos-arm64.tar.gz"
+            : "iori-host-linux-x64.tar.gz";
       const asset = manifest.assets.find(
         (item: { name: string }) => item.name === name,
       );

@@ -2,6 +2,10 @@
 use super::NEXT_NATIVE_ID;
 #[cfg(target_os = "linux")]
 use super::linux_storage;
+#[cfg(target_os = "macos")]
+use super::macos_storage;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use super::view_cipher;
 use super::{HostMetadata, NativeContext, NativeState, PlatformIdentity};
 #[cfg(target_os = "android")]
 use super::{decode_hex, encode_hex};
@@ -137,7 +141,7 @@ impl ClientDatabase {
         std::fs::create_dir_all(app_data_dir).map_err(|error| error.to_string())?;
         let database = SqliteConnection::open(app_data_dir.join(DATABASE_FILE))
             .map_err(|error| error.to_string())?;
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(
@@ -184,13 +188,16 @@ impl NativeContext {
             return Ok(state.clone());
         }
 
+        #[cfg(target_os = "macos")]
+        self.registration_reset_allowed
+            .store(false, Ordering::SeqCst);
         let app_data_dir = self
             .app
             .path()
             .app_data_dir()
             .map_err(|error| error.to_string())?;
         std::fs::create_dir_all(&app_data_dir).map_err(|error| error.to_string())?;
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&app_data_dir, std::fs::Permissions::from_mode(0o700))
@@ -202,6 +209,11 @@ impl NativeContext {
             .inspect_err(|error| {
                 #[cfg(target_os = "linux")]
                 if error == linux_storage::KEYRING_READ_ERROR {
+                    self.registration_reset_allowed
+                        .store(true, Ordering::SeqCst);
+                }
+                #[cfg(target_os = "macos")]
+                if error == macos_storage::KEYCHAIN_READ_ERROR {
                     self.registration_reset_allowed
                         .store(true, Ordering::SeqCst);
                 }
@@ -237,6 +249,8 @@ impl NativeContext {
             .map_err(|error| error.to_string())?;
         #[cfg(target_os = "linux")]
         linux_storage::reset(&self.app.config().identifier).await?;
+        #[cfg(target_os = "macos")]
+        macos_storage::reset(&self.app.config().identifier)?;
         for name in [
             DATABASE_FILE.to_owned(),
             format!("{DATABASE_FILE}-journal"),
@@ -247,7 +261,7 @@ impl NativeContext {
         }
         #[cfg(target_os = "windows")]
         remove_saved_file(&data.join("client-key.dpapi"))?;
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
             *self.storage_key.lock().await = None;
         }
@@ -303,13 +317,20 @@ impl NativeContext {
             });
         }
 
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
+            #[cfg(target_os = "linux")]
             let (secret_key, key) =
                 linux_storage::identity(&self.app.config().identifier, _app_data_dir).await?;
+            #[cfg(target_os = "macos")]
+            let (secret_key, key) =
+                macos_storage::identity(&self.app.config().identifier, _app_data_dir)?;
             *self.storage_key.lock().await = Some(key);
             Ok(PlatformIdentity {
                 secret_key,
+                #[cfg(target_os = "macos")]
+                device_name: macos_storage::device_name(),
+                #[cfg(target_os = "linux")]
                 device_name: std::fs::read_to_string("/etc/hostname")
                     .map(|name| name.trim().to_owned())
                     .unwrap_or_else(|_| "Linux".into()),
@@ -317,7 +338,12 @@ impl NativeContext {
                 can_scan_qr: false,
             })
         }
-        #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "android")))]
+        #[cfg(not(any(
+            target_os = "windows",
+            target_os = "linux",
+            target_os = "macos",
+            target_os = "android"
+        )))]
         {
             let _ = _app_data_dir;
             Err("Client identity storage is supported on Windows and Android".to_owned())
@@ -345,16 +371,21 @@ impl NativeContext {
                 .map_err(|error| error.to_string())?;
             decode_hex(&response.value).map(Ciphertext)
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
             let key = self.storage_key.lock().await;
-            linux_storage::protect(
+            view_cipher::protect(
                 key.as_ref().ok_or("Client storage key unavailable")?,
                 plaintext,
             )
             .map(Ciphertext)
         }
-        #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "android")))]
+        #[cfg(not(any(
+            target_os = "windows",
+            target_os = "linux",
+            target_os = "macos",
+            target_os = "android"
+        )))]
         {
             let _ = plaintext;
             Err("Client view storage is supported on Windows and Android".to_owned())
@@ -386,15 +417,20 @@ impl NativeContext {
                 .map_err(|error| error.to_string())?;
             Ok(response.value)
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
             let key = self.storage_key.lock().await;
-            linux_storage::unprotect(
+            view_cipher::unprotect(
                 key.as_ref().ok_or("Client storage key unavailable")?,
                 &ciphertext.0,
             )
         }
-        #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "android")))]
+        #[cfg(not(any(
+            target_os = "windows",
+            target_os = "linux",
+            target_os = "macos",
+            target_os = "android"
+        )))]
         {
             let _ = ciphertext;
             Err("Client view storage is supported on Windows and Android".to_owned())

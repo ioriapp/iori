@@ -676,6 +676,7 @@ export class TerminalRuntime {
           ? !(await shellActivity(screen.pid, { name: false })).busy
           : await shellOwnsForeground(screen.pid);
         if (atShell === true) this.#clearCli(runtime);
+        if (atShell === false) runtime.cliEnteredForeground = true;
       }
       if (runtime.pendingCliCommand && runtime.shellReady) {
         await runtime.pty.write(runtime.pendingCliCommand + "\r");
@@ -1094,6 +1095,7 @@ export class TerminalRuntime {
             commandLine: true,
           }));
         runtime.cliExitNotified = false;
+        runtime.cliEnteredForeground = false;
         runtime.cli = saved.cli;
         runtime.hooks = saved.observed ? definition?.hooks : undefined;
         runtime.inputModeReady = false;
@@ -1944,6 +1946,8 @@ export class TerminalRuntime {
         : (integration?.args ?? shell.args);
     const hasLineEditor = !["sh", "dash"].includes(basename(shell.executable));
     runtime.shellReady = dialect !== "posix" || !hasLineEditor;
+    runtime.promptMarkerRepeats = false;
+    runtime.cliEnteredForeground = false;
     if (!managed && dialect === "posix" && hasLineEditor) {
       runtime.pendingCliCommand = command;
       runtime.lineEditorReady = new LineEditorReady();
@@ -2125,8 +2129,14 @@ export class TerminalRuntime {
           this.#input.sendPendingLines(runtime);
           runtime.sequence += 1;
 
-          const editorReady = runtime.lineEditorReady?.scan(data) ?? false;
+          const editorReady = runtime.lineEditorReady?.scan(data);
           if (editorReady) runtime.shellReady = true;
+          if (
+            editorReady === "prompt" &&
+            (runtime.pendingCliCommand || !runtime.cli)
+          )
+            runtime.promptMarkerRepeats = true;
+          const useForeground = !hasLineEditor || !runtime.promptMarkerRepeats;
           if (runtime.pendingCliCommand && editorReady) {
             const input = runtime.pendingCliCommand;
             runtime.pendingCliCommand = undefined;
@@ -2138,18 +2148,24 @@ export class TerminalRuntime {
             !runtime.setup &&
             dialect === "posix" &&
             !runtime.pendingCliCommand &&
-            (editorReady || !hasLineEditor)
+            (editorReady === "prompt" || useForeground)
           ) {
             const ownsForeground = isWindowsHost()
               ? !(await shellActivity(child.pid, { name: false })).busy
               : await shellOwnsForeground(child.pid);
-            // sh/dash have no editor notification; only those shells need to
-            // observe the child once before their prompt can mean CLI exit.
-            if (!hasLineEditor && ownsForeground === false)
+            // sh/dash and Bash 3.2 lack a recurring prompt notification.
+            // Observe the child before treating shell output as CLI exit.
+            if (useForeground && ownsForeground === false)
               runtime.cliEnteredForeground = true;
+            // A CLI may itself enable bracketed paste. Only recognize the
+            // recurring shell marker when the shell owns the foreground.
+            if (ownsForeground === true && editorReady === "prompt")
+              runtime.promptMarkerRepeats = true;
             if (
               ownsForeground === true &&
-              (runtime.cliEnteredForeground || editorReady)
+              (useForeground
+                ? runtime.cliEnteredForeground
+                : editorReady === "prompt")
             ) {
               this.#clearCli(runtime);
               runtime.record.title = shell.label;

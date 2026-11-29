@@ -108,6 +108,7 @@ export type ChildDisplayEntry = {
 };
 
 export type PendingFocusRequest = {
+  scope: string;
   tabId: string;
   nonce: number;
 };

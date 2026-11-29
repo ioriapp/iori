@@ -76,6 +76,7 @@ function AgentLimitInput({
         type="text"
         inputMode="numeric"
         pattern="[0-9]*"
+        autoComplete="off"
         role="spinbutton"
         aria-label={label}
         aria-valuemin={min}
@@ -337,6 +338,7 @@ export function AgentSettings({
             type="button"
             variant="ghost"
             size="icon-sm"
+            tabIndex={-1}
             className="text-muted-foreground hover:text-foreground"
             aria-label={`${t("Remove limit")} ${cliName(cli)} › ${displayLabel}`}
             disabled={!Object.hasOwn(limits, key)}

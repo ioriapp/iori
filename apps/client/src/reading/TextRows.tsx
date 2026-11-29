@@ -603,7 +603,7 @@ export function TextRows({
     if (command && event.key.toLowerCase() === "a") {
       event.preventDefault();
       if (source.count) select(source.count - 1, false, 0);
-    } else if (command && event.key.toLowerCase() === "f") {
+    } else if (command && !event.shiftKey && event.key.toLowerCase() === "f") {
       event.preventDefault();
       setGoToOpen(false);
       setFindOpen(true);

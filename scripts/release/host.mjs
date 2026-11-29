@@ -134,7 +134,11 @@ export async function buildHost(destination, runtime = process.execPath) {
   await writeFile(path.join(destination, "THIRD-PARTY-NPM.txt"), npm.text);
   console.log(`Host npm licenses: ${npm.count}`);
   const cargo = await cargoNotice(
-    process.platform === "win32" ? "host-windows" : "host-linux",
+    process.platform === "win32"
+      ? "host-windows"
+      : process.platform === "darwin"
+        ? "host-macos"
+        : "host-linux",
   );
   await writeFile(path.join(destination, "THIRD-PARTY-RUST.txt"), cargo.text);
   console.log(`Host Rust licenses: ${cargo.count}`);
@@ -142,6 +146,10 @@ export async function buildHost(destination, runtime = process.execPath) {
     const { checkWindowsNodePty } =
       await import("../../verification/native/node-pty.mjs");
     await checkWindowsNodePty(destination);
+  } else if (process.platform === "darwin") {
+    const { checkMacosNodePty } =
+      await import("../../verification/native/node-pty.mjs");
+    await checkMacosNodePty(destination);
   }
   const closure = await daemonClosure(destination);
   await writeFile(
@@ -160,6 +168,9 @@ export async function buildHost(destination, runtime = process.execPath) {
     "uninstall-linux.mjs",
     "uninstall-windows.mjs",
     "update-linux.mjs",
+    "update-macos.mjs",
+    "uninstall-macos.mjs",
+    "uninstall-posix.mjs",
     "update-windows.mjs",
     "stop-windows.mjs",
     "move-bundle.mjs",
@@ -177,7 +188,19 @@ export async function buildHost(destination, runtime = process.execPath) {
   } else {
     await writeFile(
       path.join(destination, "iori-host"),
-      '#!/bin/sh\nroot=$(CDPATH= cd -- "$(dirname -- "$(readlink -f -- "$0")")" && pwd)\nexec "$root/runtime/node" "$root/cli.mjs" "$@"\n',
+      `#!/bin/sh
+set -e
+script=$0
+while [ -L "$script" ]; do
+  target=$(readlink "$script")
+  case "$target" in
+    /*) script=$target ;;
+    *) script=$(dirname "$script")/$target ;;
+  esac
+done
+root=$(CDPATH= cd -P "$(dirname "$script")" && pwd -P)
+exec "$root/runtime/node" "$root/cli.mjs" "$@"
+`,
     );
     await chmod(path.join(destination, "iori-host"), 0o755);
   }

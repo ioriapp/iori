@@ -12,7 +12,13 @@ try {
       join(
         process.platform === "win32"
           ? process.env.LOCALAPPDATA
-          : process.env.XDG_DATA_HOME || join(homedir(), ".local/share"),
+          : process.env.XDG_DATA_HOME ||
+              join(
+                homedir(),
+                process.platform === "darwin"
+                  ? "Library/Application Support"
+                  : ".local/share",
+              ),
         "iori-host/control.json",
       ),
       "utf8",

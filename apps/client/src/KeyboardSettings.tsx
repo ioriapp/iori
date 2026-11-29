@@ -47,9 +47,21 @@ export function KeyboardSettings({
   const [sendEnter, setSendEnter] = useState(false);
   const [keyError, setKeyError] = useState("");
   const draggedId = useRef<string | null>(null);
+  const keyInputRef = useRef<HTMLInputElement>(null);
+  const textInputRef = useRef<HTMLInputElement>(null);
   const layoutRef = useRef(layout);
   layoutRef.current = layout;
   const entries = terminalAccessoryEntries(layout);
+
+  const jumpToAddKey = () => {
+    const target =
+      keyInputRef.current && !keyInputRef.current.disabled
+        ? keyInputRef.current
+        : textInputRef.current;
+    if (!target) return;
+    target.scrollIntoView?.({ behavior: "smooth", block: "center" });
+    target.focus({ preventScroll: true });
+  };
 
   const reorderKeys = (sourceId: string, targetId: string) => {
     const current = layoutRef.current;
@@ -165,25 +177,36 @@ export function KeyboardSettings({
         title={t("Key band")}
         description={t("Swipe up on a key to send its assigned key.")}
         actions={
-          <Button
-            variant="outline"
-            size="sm"
-            data-iori-action="keyboard-reset"
-            onClick={() => {
-              // Restore built-in order, visibility and swipes; added keys stay.
-              const defaults = getDefaultTerminalAccessoryLayout();
-              const ids = defaults.orderedIds;
-              const added = layout.customKeys.map((key) => key.id);
-              onChange({
-                ...defaults,
-                orderedIds: [...ids, ...added],
-                visibleIds: [...defaults.visibleIds, ...added],
-                customKeys: layout.customKeys,
-              });
-            }}
-          >
-            {t("Reset to defaults")}
-          </Button>
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              data-iori-action="keyboard-jump-add-key"
+              onClick={jumpToAddKey}
+            >
+              {t("Add a key")}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              data-iori-action="keyboard-reset"
+              onClick={() => {
+                // Restore built-in order, visibility and swipes; added keys stay.
+                const defaults = getDefaultTerminalAccessoryLayout();
+                const ids = defaults.orderedIds;
+                const added = layout.customKeys.map((key) => key.id);
+                onChange({
+                  ...defaults,
+                  orderedIds: [...ids, ...added],
+                  visibleIds: [...defaults.visibleIds, ...added],
+                  customKeys: layout.customKeys,
+                });
+              }}
+            >
+              {t("Reset to defaults")}
+            </Button>
+          </>
         }
         data-iori-view="keyboard-settings"
       >
@@ -327,9 +350,11 @@ export function KeyboardSettings({
             </label>
             <div className="flex min-w-0 gap-2">
               <Input
+                ref={keyInputRef}
                 id="keyboard-key-value"
                 value={keyValue}
                 disabled={specialKey !== typedKey}
+                autoComplete="off"
                 onChange={(event) => setKeyValue(event.target.value)}
                 placeholder="k"
                 data-iori-field="keyboard-key"
@@ -384,8 +409,10 @@ export function KeyboardSettings({
               {t("Text")}
             </label>
             <Input
+              ref={textInputRef}
               id="keyboard-key-text"
               value={textValue}
+              autoComplete="off"
               onChange={(event) => setTextValue(event.target.value)}
               placeholder="/help"
               data-iori-field="keyboard-text"

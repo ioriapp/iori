@@ -7,7 +7,7 @@ import {
 import { fork } from "node:child_process";
 import { createSocket } from "node:dgram";
 import { createServer } from "node:net";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -137,7 +137,9 @@ export async function startHostTest(
   } = {},
 ) {
   await recoverStaleVerificationRuns();
-  const dataRoot = await mkdtemp(join(tmpdir(), "iori-host-e2e-"));
+  const dataRoot = await realpath(
+    await mkdtemp(join(tmpdir(), "iori-host-e2e-")),
+  );
   await ownVerificationDirectory(dataRoot);
   await registerVerificationDaemon(join(dataRoot, "iori-host"));
   const clients = new Set();

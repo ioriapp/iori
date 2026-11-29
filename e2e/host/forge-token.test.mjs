@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
+import { promisify } from "node:util";
 import { runHostTest } from "../../verification/host/process.mjs";
 import { forgeFixture } from "../../verification/host/forge-fixture.mjs";
 import {
@@ -163,11 +165,24 @@ test("Forge tokenはCLIの環境・引数・応答やSQLiteに出ず、本人だ
     );
     const pid = /AUTOMATION_PID:(\d+)/u.exec(plainOutput(output))[1];
     stage("CLIへ渡した環境と引数にtokenが無い");
-    for (const name of ["environ", "cmdline"])
-      assert.equal(
-        (await readFile(`/proc/${pid}/${name}`)).includes(forge.token),
-        false,
-      );
+    if (process.platform === "darwin") {
+      const { stdout } = await promisify(execFile)("/bin/ps", [
+        "eww",
+        "-p",
+        pid,
+      ]).catch(() => {
+        throw new Error(
+          "Could not inspect CLI process arguments and environment",
+        );
+      });
+      assert.equal(stdout.includes(forge.token), false);
+    } else {
+      for (const name of ["environ", "cmdline"])
+        assert.equal(
+          (await readFile(`/proc/${pid}/${name}`)).includes(forge.token),
+          false,
+        );
+    }
     const answer = await automationCommand(terminal, "private", [
       "issue",
       "show",

@@ -16,6 +16,7 @@ import {
   FolderOpen,
   History,
   ListFilter,
+  MoreHorizontal,
   PanelLeft,
   Pencil,
   RotateCw,
@@ -31,6 +32,12 @@ import type {
 import type { FileEntry, FileInfo } from "@iori/protocol";
 import { cn } from "cn";
 import { Button } from "../components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "../components/ui/dropdown-menu";
 import { SplitPane } from "../reading/SplitPane.tsx";
 import {
   useSaveOnPageHide,
@@ -248,6 +255,21 @@ function FilesWorkspace({
   }>();
   const tree = useRef<FileTreeHandle>(null);
   const editorRef = useRef<CodeEditorHandle>(null);
+  const listHeaderRef = useRef<HTMLDivElement>(null);
+  const [compactToolbar, setCompactToolbar] = useState(false);
+  useEffect(() => {
+    const header = listHeaderRef.current;
+    if (!header || typeof ResizeObserver === "undefined") return;
+    const threshold = coarsePointer ? 380 : 230;
+    const update = () => {
+      const width = header.clientWidth;
+      setCompactToolbar(width > 0 && width < threshold);
+    };
+    const observer = new ResizeObserver(update);
+    observer.observe(header);
+    update();
+    return () => observer.disconnect();
+  }, [coarsePointer, standalone]);
   useEffect(() => {
     if (typeof window === "undefined" || !window.matchMedia) return;
     const media = window.matchMedia("(pointer: coarse)");
@@ -816,7 +838,8 @@ function FilesWorkspace({
   const list = (
     <>
       <div
-        className="flex h-9 min-w-0 flex-none items-center gap-0.5 px-1.5 [@media(pointer:coarse)]:h-11"
+        ref={listHeaderRef}
+        className="flex h-9 min-w-0 flex-none items-center gap-0 px-1.5 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:gap-0.5"
         data-iori-part="files-list-header"
       >
         <WorktreePicker
@@ -830,61 +853,67 @@ function FilesWorkspace({
           }
           field="files-worktree"
         />
-        <span className="flex-1" />
+        <span className="min-w-1 flex-1" />
+        {!compactToolbar && (
+          <>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="size-6 [@media(pointer:coarse)]:size-11"
+              aria-label={t("New file…")}
+              title={t("New file…")}
+              data-iori-action="files-toolbar-new-file"
+              onClick={() =>
+                setCreateTarget({ parentFolder: "", kind: "file" })
+              }
+            >
+              <FilePlus />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="size-6 [@media(pointer:coarse)]:size-11"
+              aria-label={t("New folder…")}
+              title={t("New folder…")}
+              data-iori-action="files-toolbar-new-folder"
+              onClick={() =>
+                setCreateTarget({ parentFolder: "", kind: "directory" })
+              }
+            >
+              <FolderPlus />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="size-6 [@media(pointer:coarse)]:size-11"
+              aria-label={t("Reload")}
+              title={t("Reload")}
+              data-iori-action="files-toolbar-reload"
+              onClick={() => {
+                tree.current?.refresh();
+                setInfoRequest((value) => value + 1);
+                setGitStatusRequest((value) => value + 1);
+              }}
+            >
+              <RotateCw />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="size-6 [@media(pointer:coarse)]:size-11"
+              aria-label={t("Collapse all")}
+              title={t("Collapse all")}
+              data-iori-action="files-toolbar-collapse-all"
+              onClick={() => tree.current?.collapseAll()}
+            >
+              <ChevronsDownUp />
+            </Button>
+          </>
+        )}
         <Button
           variant="ghost"
           size="icon-sm"
-          className="[@media(pointer:coarse)]:size-11"
-          aria-label={t("New file…")}
-          title={t("New file…")}
-          data-iori-action="files-toolbar-new-file"
-          onClick={() => setCreateTarget({ parentFolder: "", kind: "file" })}
-        >
-          <FilePlus />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className="[@media(pointer:coarse)]:size-11"
-          aria-label={t("New folder…")}
-          title={t("New folder…")}
-          data-iori-action="files-toolbar-new-folder"
-          onClick={() =>
-            setCreateTarget({ parentFolder: "", kind: "directory" })
-          }
-        >
-          <FolderPlus />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className="[@media(pointer:coarse)]:size-11"
-          aria-label={t("Reload")}
-          title={t("Reload")}
-          data-iori-action="files-toolbar-reload"
-          onClick={() => {
-            tree.current?.refresh();
-            setInfoRequest((value) => value + 1);
-            setGitStatusRequest((value) => value + 1);
-          }}
-        >
-          <RotateCw />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className="[@media(pointer:coarse)]:size-11"
-          aria-label={t("Collapse all")}
-          title={t("Collapse all")}
-          data-iori-action="files-toolbar-collapse-all"
-          onClick={() => tree.current?.collapseAll()}
-        >
-          <ChevronsDownUp />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className="[@media(pointer:coarse)]:size-11"
+          className="size-6 [@media(pointer:coarse)]:size-11"
           aria-label={t("Filter by file name")}
           title={t("Filter by file name")}
           data-iori-action="open-file-filter"
@@ -898,7 +927,7 @@ function FilesWorkspace({
         <Button
           variant="ghost"
           size="icon-sm"
-          className="aria-pressed:bg-accent aria-pressed:text-accent-foreground [@media(pointer:coarse)]:size-11"
+          className="size-6 aria-pressed:bg-accent aria-pressed:text-accent-foreground [@media(pointer:coarse)]:size-11"
           aria-label={t("Search in workspace")}
           aria-pressed={searchOpen}
           title={t("Search in workspace")}
@@ -913,6 +942,60 @@ function FilesWorkspace({
         >
           <Search />
         </Button>
+        {compactToolbar && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="size-6 [@media(pointer:coarse)]:size-11"
+                aria-label={t("More actions")}
+                title={t("More actions")}
+                data-iori-action="files-toolbar-more"
+              >
+                <MoreHorizontal />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem
+                data-iori-action="files-toolbar-new-file"
+                onSelect={() =>
+                  setCreateTarget({ parentFolder: "", kind: "file" })
+                }
+              >
+                <FilePlus />
+                {t("New file…")}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                data-iori-action="files-toolbar-new-folder"
+                onSelect={() =>
+                  setCreateTarget({ parentFolder: "", kind: "directory" })
+                }
+              >
+                <FolderPlus />
+                {t("New folder…")}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                data-iori-action="files-toolbar-reload"
+                onSelect={() => {
+                  tree.current?.refresh();
+                  setInfoRequest((value) => value + 1);
+                  setGitStatusRequest((value) => value + 1);
+                }}
+              >
+                <RotateCw />
+                {t("Reload")}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                data-iori-action="files-toolbar-collapse-all"
+                onSelect={() => tree.current?.collapseAll()}
+              >
+                <ChevronsDownUp />
+                {t("Collapse all")}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
       </div>
       {manageError && (
         <ReadingError

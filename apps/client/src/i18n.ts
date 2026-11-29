@@ -1262,6 +1262,12 @@ const japanese: Record<string, string> = {
     "このデバイスの登録をリセットできませんでした。もう一度リセットしてください。",
   "Cannot read iori's key from the system keyring.":
     "OSのキーリングからioriの鍵を読み込めません。",
+  "Cannot read iori's key from the macOS Keychain.":
+    "macOSのキーチェーンからioriの鍵を読み込めませんでした。",
+  "Cannot access the macOS Keychain. You can try again.":
+    "macOSのキーチェーンにアクセスできませんでした。もう一度お試しください。",
+  "Keychain access was cancelled. You can try again.":
+    "キーチェーンへのアクセスがキャンセルされました。もう一度お試しください。",
   "Download and install": "ダウンロードしてインストール",
   "Downloading update": "ダウンロード中",
   "Installing update": "インストール中",
@@ -1672,6 +1678,7 @@ const japanese: Record<string, string> = {
   Click: "クリック",
   "Ctrl+click": "Ctrl+クリック",
   "This PC": "この PC",
+  "This Mac": "この Mac",
   "Use saved width": "保存した幅に戻す",
   "Working directory": "作業ディレクトリ",
   Worktree: "Worktree",
@@ -1752,10 +1759,24 @@ const japanese: Record<string, string> = {
   "Rerun failed jobs": "失敗したジョブを再実行",
   "Rerun all": "すべて再実行",
   "Cancel workflow": "ワークフローをキャンセル",
+  "editor.replace": "置換",
+  "Replace all": "すべて置換",
+  "Toggle replace": "置換を切り替え",
+  "Match whole word": "単語単位で検索",
+  "Use regular expression": "正規表現を使用",
+  "Invalid regular expression": "無効な正規表現",
+  "More actions": "その他の操作",
 };
 const english: Record<string, string> = {
   "record.time": "Time",
   "approval.allow": "Allow",
+  "editor.replace": "Replace",
+  "Replace all": "Replace all",
+  "Toggle replace": "Toggle replace",
+  "Match whole word": "Match whole word",
+  "Use regular expression": "Use regular expression",
+  "Invalid regular expression": "Invalid regular expression",
+  "More actions": "More actions",
   invalid_request: "Check the input and try again.",
   not_registered:
     "This device is not registered with the Host. Register using an invitation.",

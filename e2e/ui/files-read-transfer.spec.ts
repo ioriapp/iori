@@ -936,3 +936,67 @@ test(
     await app.terminalText(launched.terminal.id, /ACTOR_INPUT:.*notes\.md/u);
   },
 );
+
+test(
+  "Filesの本文内で検索・置換を開きTab移動・すべて置換・Escで閉じる",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    await writeFile(
+      join(app.folder, "search.txt"),
+      "alpha one\nbeta two\nalpha three\n",
+    );
+    await openReading(page, app, false, "files");
+
+    await page
+      .getByRole("treeitem", { name: "search.txt", exact: true })
+      .click();
+    const editor = page.locator('[data-iori-view="file-editor"]');
+    const content = editor.locator(".cm-content");
+    await expect(content).toContainText("alpha one");
+
+    await content.click();
+    await page.keyboard.press("Control+f");
+
+    const findPanel = editor.locator('[data-iori-view="editor-find"]');
+    const findInput = findPanel.locator(
+      '[data-iori-field="editor-find-query"]',
+    );
+    await expect(findPanel).toBeVisible();
+    await expect(findPanel).toHaveAttribute("data-iori-replace-open", "false");
+    await expect(findInput).toHaveAttribute("autocomplete", "off");
+    await expect(findInput).toBeFocused();
+
+    await findInput.fill("alpha");
+    const count = findPanel.locator('[data-iori-part="editor-find-count"]');
+    await expect(count).toBeVisible();
+    await expect(count).toHaveText(/^(?:\?|1|2) \/ 2$/u);
+
+    await page.keyboard.press("Control+h");
+    const replaceInput = findPanel.locator(
+      '[data-iori-field="editor-replace-query"]',
+    );
+    await expect(findPanel).toHaveAttribute("data-iori-replace-open", "true");
+    await expect(replaceInput).toBeVisible();
+    await expect(replaceInput).toBeFocused();
+
+    await findInput.focus();
+    await expect(findInput).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(replaceInput).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(findInput).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(replaceInput).toBeFocused();
+
+    await replaceInput.fill("omega");
+    await findPanel.locator('[data-iori-action="editor-replace-all"]').click();
+    await expect(content).toContainText("omega one");
+    await expect(content).toContainText("omega three");
+    await expect(content).not.toContainText("alpha");
+    await expect(count).toHaveText("No matches");
+
+    await page.keyboard.press("Escape");
+    await expect(findPanel).toBeHidden();
+  },
+);

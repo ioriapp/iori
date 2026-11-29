@@ -61,23 +61,25 @@ export function GitRemoteBar({
 
   return (
     <div
-      className="flex flex-col gap-1.5"
+      className="@container flex flex-col gap-1.5"
       data-iori-part="git-remote-bar"
       data-has-upstream={hasUpstream ? "true" : "false"}
     >
-      <div className="flex flex-wrap items-center gap-1">
+      <div className="grid grid-cols-3 gap-0.5 @[195px]:gap-1">
         <Button
           type="button"
           variant="outline"
           size="sm"
           disabled={isBusy}
           pending={busy === "fetch"}
+          aria-label="fetch"
+          title="fetch"
           data-iori-action="git-fetch"
-          className="[@media(pointer:coarse)]:min-h-11"
+          className="min-w-0 gap-0.5 px-1 text-2xs @[195px]:gap-1 @[195px]:px-1.5 @[195px]:text-xs [&_svg]:size-3 @[195px]:[&_svg]:size-3.5 [@media(pointer:coarse)]:min-h-11"
           onClick={onFetch}
         >
           <RefreshCw aria-hidden="true" />
-          <span>fetch</span>
+          <span className="hidden truncate @[145px]:inline">fetch</span>
         </Button>
         <Button
           type="button"
@@ -85,17 +87,18 @@ export function GitRemoteBar({
           size="sm"
           disabled={isBusy || !hasUpstream}
           pending={busy === "pull"}
-          title={noUpstreamTitle}
+          aria-label="pull"
+          title={noUpstreamTitle ?? "pull"}
           data-iori-action="git-pull"
-          className="[@media(pointer:coarse)]:min-h-11"
+          className="min-w-0 gap-0.5 px-1 text-2xs @[195px]:gap-1 @[195px]:px-1.5 @[195px]:text-xs [&_svg]:size-3 @[195px]:[&_svg]:size-3.5 [@media(pointer:coarse)]:min-h-11"
           onClick={onPull}
         >
           <ArrowDown aria-hidden="true" />
-          <span>pull</span>
+          <span className="hidden truncate @[145px]:inline">pull</span>
           {behind > 0 && (
             <Badge
               variant="secondary"
-              className="h-4 px-1 font-mono text-2xs leading-none"
+              className="hidden h-4 shrink-0 px-1 font-mono text-2xs leading-none @[195px]:inline-flex"
             >
               ↓{behind}
             </Badge>
@@ -107,17 +110,18 @@ export function GitRemoteBar({
           size="sm"
           disabled={isBusy}
           pending={busy === "push"}
-          title={pushTitle}
+          aria-label="push"
+          title={pushTitle ?? "push"}
           data-iori-action="git-push"
-          className="[@media(pointer:coarse)]:min-h-11"
+          className="min-w-0 gap-0.5 px-1 text-2xs @[195px]:gap-1 @[195px]:px-1.5 @[195px]:text-xs [&_svg]:size-3 @[195px]:[&_svg]:size-3.5 [@media(pointer:coarse)]:min-h-11"
           onClick={onPush}
         >
           <ArrowUp aria-hidden="true" />
-          <span>push</span>
+          <span className="hidden truncate @[145px]:inline">push</span>
           {ahead > 0 && (
             <Badge
               variant="secondary"
-              className="h-4 px-1 font-mono text-2xs leading-none"
+              className="hidden h-4 shrink-0 px-1 font-mono text-2xs leading-none @[195px]:inline-flex"
             >
               ↑{ahead}
             </Badge>

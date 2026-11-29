@@ -9,6 +9,12 @@
     "host": "linux-verification",
     "address": "192.0.2.3"
   },
+  "macos": {
+    "host": "macos-verification",
+    "home": "/Users/iori-dev",
+    "address": "192.0.2.5",
+    "user": "iori-dev"
+  },
   "android": {
     "device": "192.0.2.4:40145"
   },

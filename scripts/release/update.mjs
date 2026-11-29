@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { join, dirname } from "node:path";
 import { moveBundle } from "./move-bundle.mjs";
 
-if (process.argv.includes("--bootstrap")) {
+if (import.meta.main && process.argv.includes("--bootstrap")) {
   const child = spawn(
     process.execPath,
     process.argv.slice(1).filter((arg) => arg !== "--bootstrap"),
@@ -20,10 +20,14 @@ if (process.argv.includes("--bootstrap")) {
   child.once("exit", (code) => {
     process.exitCode = code ?? 1;
   });
-} else {
+} else if (import.meta.main) {
   const request = JSON.parse(await readFile(process.argv[2], "utf8"));
   const { adapter } = await import(
-    process.platform === "win32" ? "./update-windows.mjs" : "./update-linux.mjs"
+    process.platform === "win32"
+      ? "./update-windows.mjs"
+      : process.platform === "darwin"
+        ? "./update-macos.mjs"
+        : "./update-linux.mjs"
   );
   const os = await adapter(request);
   if (process.argv.includes("--cleanup")) {
@@ -32,7 +36,14 @@ if (process.argv.includes("--bootstrap")) {
     } finally {
       await retain(request);
     }
-  } else await update(request, os);
+  } else {
+    try {
+      await update(request, os, dirname(process.argv[2]));
+    } finally {
+      // Linux records the retained folder from ExecStopPost, after its final use.
+      if (process.platform !== "linux") await retain(request);
+    }
+  }
 }
 
 async function retain(request) {
@@ -43,8 +54,7 @@ async function retain(request) {
   );
 }
 
-async function update(request, os) {
-  const work = dirname(process.argv[2]);
+export async function update(request, os, work) {
   const staged = join(work, "host"),
     previous = join(work, "previous"),
     database = join(work, "database");
@@ -164,11 +174,6 @@ async function update(request, os) {
       }
     }
   } finally {
-    try {
-      await os.cleanup();
-    } finally {
-      // Linux records the retained folder from ExecStopPost, after its final use.
-      if (process.platform === "win32") await retain(request);
-    }
+    await os.cleanup();
   }
 }

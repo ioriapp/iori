@@ -1,7 +1,11 @@
 #[cfg(target_os = "linux")]
 mod linux_storage;
+#[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
+mod macos_storage;
 mod storage;
 mod transport;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod view_cipher;
 use iroh::SecretKey;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -22,7 +26,7 @@ use tauri::{Emitter, plugin::PluginHandle};
 pub(crate) use transport::MAX_FRAME_BYTES;
 use transport::{ConnectionResponse, SubscriptionResponse};
 pub(crate) use transport::{get_connection, read_frame, write_frame};
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use zeroize::Zeroizing;
 static NEXT_NATIVE_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -117,7 +121,7 @@ pub(crate) struct NativeContext {
     android_plugin: Result<PluginHandle<Wry>, String>,
     initialized: tauri::async_runtime::Mutex<Option<Arc<NativeState>>>,
     registration_reset_allowed: AtomicBool,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     storage_key: tauri::async_runtime::Mutex<Option<Zeroizing<[u8; 32]>>>,
 }
 
@@ -145,7 +149,7 @@ impl NativeContext {
             android_plugin,
             initialized: tauri::async_runtime::Mutex::new(None),
             registration_reset_allowed: AtomicBool::new(false),
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             storage_key: tauri::async_runtime::Mutex::new(None),
         }
     }
@@ -283,7 +287,7 @@ pub(crate) async fn native_initial_state(
         client_os: Some("linux"),
         #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
         client_os: None,
-        can_setup_host: cfg!(any(windows, target_os = "linux")),
+        can_setup_host: cfg!(any(windows, target_os = "linux", target_os = "macos")),
         can_close_to_exit: cfg!(windows),
         hosts,
         active_host_key: state.database.active_host_key()?,

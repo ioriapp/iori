@@ -31,6 +31,8 @@ export function storageRoot(): string {
     }
     return join(dataHome, "iori-host");
   }
+  if (process.platform === "darwin")
+    return join(homedir(), "Library", "Application Support", "iori-host");
   return join(homedir(), ".local", "share", "iori-host");
 }
 

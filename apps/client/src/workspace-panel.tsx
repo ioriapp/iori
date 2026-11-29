@@ -1,3 +1,4 @@
+import { canTakeDockFocus } from "./workspace/tab-focus.ts";
 import { createContext, useContext } from "react";
 import type { ReactNode } from "react";
 import {
@@ -414,10 +415,17 @@ export function focusAfterDockLayout(
         (previousFocus instanceof HTMLElement &&
           previousFocus.getClientRects().length === 0);
       consume(
-        (!popup || popup.contains(target)) &&
-          (currentFocus === previousFocus ||
-            target.contains(currentFocus) ||
-            (currentFocus === document.body && previousHidden)),
+        canTakeDockFocus({
+          protectedInput:
+            Boolean(popup && !popup.contains(target)) ||
+            Boolean(
+              currentFocus?.closest('[data-iori-field="terminal-search"]'),
+            ),
+          unchanged: currentFocus === previousFocus,
+          insideTarget: target.contains(currentFocus),
+          previousHidden,
+          bodyFocused: currentFocus === document.body,
+        }),
       );
     });
   });

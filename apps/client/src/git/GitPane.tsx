@@ -997,6 +997,7 @@ function GitWorkspace({
             onChange={(event) => setChangesFilter(event.target.value)}
             placeholder={t("Filter files…")}
             aria-label={t("Filter files…")}
+            autoComplete="off"
             data-iori-field="git-changes-filter"
             className="h-6 pr-6 pl-6 text-xs [@media(pointer:coarse)]:h-9"
           />
@@ -1547,16 +1548,18 @@ function GitWorkspace({
         className="flex h-9 min-w-0 flex-none items-center gap-1 px-1.5 [@media(pointer:coarse)]:h-11"
         data-iori-part="git-list-header"
       >
-        <WorktreePicker
-          label={repository?.branch ?? label}
-          root={root}
-          worktrees={worktrees}
-          onSelect={onSelectWorktree}
-          field="git-worktree"
-        />
+        <div className="flex min-w-0 flex-1 items-center">
+          <WorktreePicker
+            label={repository?.branch ?? label}
+            root={root}
+            worktrees={worktrees}
+            onSelect={onSelectWorktree}
+            field="git-worktree"
+          />
+        </div>
         {repository && (
           <span
-            className="flex-none px-1 text-xs whitespace-nowrap text-muted-foreground tabular-nums"
+            className="shrink-0 px-1 text-xs whitespace-nowrap text-muted-foreground tabular-nums"
             title={repository.upstream ?? t("No upstream")}
             data-iori-part="git-branch-state"
           >
@@ -1575,6 +1578,22 @@ function GitWorkspace({
           </span>
         )}
       </div>
+      {isRepository && (
+        <div className="flex-none border-b border-border-subtle px-1.5 py-1.5">
+          <GitRemoteBar
+            locale={locale}
+            ahead={repository?.ahead}
+            behind={repository?.behind}
+            hasUpstream={Boolean(repository?.upstream)}
+            busy={writeBusy}
+            error={showsDetail ? undefined : writeError}
+            onDismissError={() => setWriteError(undefined)}
+            onFetch={handleFetch}
+            onPull={handlePull}
+            onPush={handlePush}
+          />
+        </div>
+      )}
       <Tabs
         value={view.mode}
         onValueChange={(mode) => update({ mode: mode as ViewState["mode"] })}
@@ -1600,22 +1619,6 @@ function GitWorkspace({
           </TabsTrigger>
         </TabsList>
       </Tabs>
-      {isRepository && (
-        <div className="flex-none border-b border-border-subtle px-1.5 py-1.5">
-          <GitRemoteBar
-            locale={locale}
-            ahead={repository?.ahead}
-            behind={repository?.behind}
-            hasUpstream={Boolean(repository?.upstream)}
-            busy={writeBusy}
-            error={showsDetail ? undefined : writeError}
-            onDismissError={() => setWriteError(undefined)}
-            onFetch={handleFetch}
-            onPull={handlePull}
-            onPush={handlePush}
-          />
-        </div>
-      )}
       {Boolean(failure) && (
         <ReadingError
           retryLabel={t("Retry")}

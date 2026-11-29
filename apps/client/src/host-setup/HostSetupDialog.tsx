@@ -84,8 +84,10 @@ export function HostSetupDialog({
   const loggedStep = useRef<number | undefined>(undefined);
   const active = useRef(false);
   const listener = useRef<Promise<() => void> | undefined>(undefined);
-  const callbacks = useRef({ onCompleted, onClose, t });
-  callbacks.current = { onCompleted, onClose, t };
+  const localDestination =
+    state.initial?.clientOs === "macos" ? "This Mac" : "This PC";
+  const callbacks = useRef({ onCompleted, onClose, t, localDestination });
+  callbacks.current = { onCompleted, onClose, t, localDestination };
   async function load() {
     setError(undefined);
     try {
@@ -114,7 +116,7 @@ export function HostSetupDialog({
         const grouping = localInfo.current?.installed ? "register" : false;
         const windows = !!localInfo.current?.canAllowConnections;
         const labels = setupLabels(
-          callbacks.current.t("This PC"),
+          callbacks.current.t(callbacks.current.localDestination),
           windows,
           grouping,
           callbacks.current.t,
@@ -166,7 +168,9 @@ export function HostSetupDialog({
     const completion: SetupCompletion = {
       type: local?.installed ? "registered" : "installed",
       hostKey: registered,
-      hostName: host?.hostName ?? callbacks.current.t("This PC"),
+      hostName:
+        host?.hostName ??
+        callbacks.current.t(callbacks.current.localDestination),
     };
     notices.show({
       key: registered,
@@ -175,7 +179,7 @@ export function HostSetupDialog({
         local?.installed
           ? "Registered this device with iori Host on {host}."
           : "Installed iori Host on {host} and registered this device.",
-        { host: callbacks.current.t("This PC") },
+        { host: callbacks.current.t(callbacks.current.localDestination) },
       ),
     });
     callbacks.current.onCompleted?.(completion);
@@ -269,7 +273,7 @@ export function HostSetupDialog({
         onOpenWindowsSettings={onOpenWindowsSettings}
       />
     );
-  const host = t("This PC");
+  const host = t(localDestination);
   const version = local?.host?.version ?? local?.version;
   const currentError =
     error ??

@@ -42,10 +42,10 @@ pub async fn asset_hash(app: &tauri::AppHandle, asset_name: &str) -> Result<Stri
         .as_array()
         .and_then(|assets| assets.iter().find(|a| a["name"] == asset_name))
         .and_then(|a| a["sha256"].as_str())
-        .ok_or(if asset_name == "iori-host-linux-x64.tar.gz" {
-            "Missing Linux Host release"
-        } else {
-            "Could not verify iori Host. Retry downloading."
+        .ok_or(match asset_name {
+            "iori-host-linux-x64.tar.gz" => "Missing Linux Host release",
+            "iori-host-macos-arm64.tar.gz" => "Missing macOS Host release",
+            _ => "Could not verify iori Host. Retry downloading.",
         })?;
     if hash.len() != 64 || !hash.bytes().all(|c| c.is_ascii_hexdigit()) {
         return Err("Invalid release SHA-256".into());
@@ -54,7 +54,16 @@ pub async fn asset_hash(app: &tauri::AppHandle, asset_name: &str) -> Result<Stri
 }
 
 pub async fn installer(app: &tauri::AppHandle) -> Result<String, String> {
-    let hash = asset_hash(app, "iori-host-linux-x64.tar.gz").await?;
+    installer_for_asset(app, "iori-host-linux-x64.tar.gz").await
+}
+
+#[cfg(target_os = "macos")]
+pub async fn macos_installer(app: &tauri::AppHandle) -> Result<String, String> {
+    installer_for_asset(app, "iori-host-macos-arm64.tar.gz").await
+}
+
+async fn installer_for_asset(app: &tauri::AppHandle, asset: &str) -> Result<String, String> {
+    let hash = asset_hash(app, asset).await?;
     Ok(format!(
         "IORI_SETUP_CLIENT=1 IORI_VERSION={} IORI_EXPECTED_SHA256={} sh -c {} </dev/null",
         quote(&app.package_info().version.to_string()),

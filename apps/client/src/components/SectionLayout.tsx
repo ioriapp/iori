@@ -85,7 +85,7 @@ export function FlatSection({
     >
       {(title || description || actions || status) && (
         <div className="flex min-w-0 flex-wrap items-start justify-between gap-2 pb-3.5">
-          <div className="min-w-0 flex-1">
+          <div className="min-w-[min(12rem,100%)] flex-1">
             {title && (
               <h2 className="font-heading text-sm font-semibold text-foreground">
                 {title}

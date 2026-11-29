@@ -1,3 +1,11 @@
+#![cfg_attr(
+    target_os = "macos",
+    expect(
+        dead_code,
+        reason = "macOS shares release helpers with Host setup while the Client updater is disabled"
+    )
+)]
+
 #[cfg(target_os = "linux")]
 mod linux;
 use serde::Serialize;
@@ -14,7 +22,12 @@ use desktop as platform;
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Failure {
-    #[cfg(any(windows, target_os = "linux", target_os = "android"))]
+    #[cfg(any(
+        windows,
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "android"
+    ))]
     Source,
     #[cfg(any(windows, target_os = "linux", target_os = "android"))]
     Verification,
@@ -24,7 +37,12 @@ pub enum Failure {
     #[cfg(target_os = "linux")]
     AppImageLocation,
 }
-#[cfg(any(windows, target_os = "linux", target_os = "android"))]
+#[cfg(any(
+    windows,
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "android"
+))]
 impl Failure {
     fn log(self, error: impl std::fmt::Debug) -> Self {
         eprintln!("[client-update] {error:?}");
@@ -126,23 +144,43 @@ pub async fn native_update_resume_installation(app: tauri::AppHandle) -> Result<
     }
 }
 
-#[cfg(any(windows, target_os = "linux", target_os = "android"))]
+#[cfg(any(
+    windows,
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "android"
+))]
 const RELEASES: &str = include_str!("../../../../../release-source.txt");
 #[cfg(any(windows, target_os = "linux", target_os = "android"))]
 fn notes(version: &str) -> String {
     format!("{}/tag/v{version}", RELEASES.trim())
 }
 
-#[cfg(any(windows, target_os = "linux", target_os = "android"))]
+#[cfg(any(
+    windows,
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "android"
+))]
 pub(crate) fn distribution() -> String {
     format!("{}/download/", RELEASES.trim())
 }
-#[cfg(any(windows, target_os = "linux", target_os = "android"))]
+#[cfg(any(
+    windows,
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "android"
+))]
 fn allowed(url: &reqwest::Url) -> bool {
     let source = reqwest::Url::parse(RELEASES.trim()).expect("Release source URL");
     release::allowed(url, &source)
 }
-#[cfg(any(windows, target_os = "linux", target_os = "android"))]
+#[cfg(any(
+    windows,
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "android"
+))]
 pub(crate) fn http(builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
     builder.redirect(reqwest::redirect::Policy::custom(|attempt| {
         if allowed(attempt.url()) {
@@ -153,5 +191,10 @@ pub(crate) fn http(builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
     }))
 }
 
-#[cfg(any(windows, target_os = "linux", target_os = "android"))]
+#[cfg(any(
+    windows,
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "android"
+))]
 pub(crate) mod release;

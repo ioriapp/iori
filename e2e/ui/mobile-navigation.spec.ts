@@ -99,6 +99,8 @@ test(
       firstId,
     );
 
+    await expect(visibleTerminal(page).getByRole("textbox")).not.toBeFocused();
+
     await page.getByRole("button", { name: "New tab", exact: true }).tap();
     await page
       .getByRole("dialog")

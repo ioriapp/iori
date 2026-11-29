@@ -14,6 +14,18 @@ if (process.platform === "linux" && notifySocket) {
       launchUpdate: os.launchUpdate,
       ...(await import("./uninstall-linux.mjs")),
     };
+} else if (
+  process.platform === "darwin" &&
+  process.argv.includes("--launchd")
+) {
+  const os = await import("./update-macos.mjs");
+  service = {
+    bundle: import.meta.dirname,
+    unit: os.label,
+    restart: () => os.restart(os.label),
+    launchUpdate: os.launchUpdate,
+    ...(await import("./uninstall-macos.mjs")),
+  };
 } else if (process.argv.includes("--launcher")) {
   const os = await import("./update-windows.mjs");
   service = {

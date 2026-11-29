@@ -35,6 +35,43 @@ async function addKeyboardCli(app: App) {
 }
 
 test(
+  "CLIのタブを押すとそのまま入力できる",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    const cli = await addKeyboardCli(app);
+    await app.open(page);
+    await openFolder(page, app);
+    await launch(page, cli);
+    const terminal = visibleTerminal(page);
+    const id = await terminalId(terminal);
+    await app.terminalText(id, "KEYBOARD_READY");
+    const tab = page.getByRole("tab", { name: "Review sprint" });
+    await page.getByRole("tab", { name: "Files", exact: true }).click();
+    await tab.click();
+    await expect(terminal.getByRole("textbox")).toBeFocused();
+    await page.keyboard.type("a");
+    await app.terminalText(id, "KEY:61");
+
+    await tab.click();
+    await expect(terminal.getByRole("textbox")).toBeFocused();
+    await page.keyboard.type("b");
+    await app.terminalText(id, "KEY:62");
+
+    await page
+      .getByRole("button", { name: "Split right", exact: true })
+      .click();
+    await page.getByRole("button", { name: "Bash", exact: true }).click();
+    await expect(page.getByRole("region", { name: "Bash" })).toBeVisible();
+    await tab.click();
+    await expect(
+      page.locator(`[data-iori-terminal-id="${id}"]`).getByRole("textbox"),
+    ).toBeFocused();
+    await page.keyboard.type("c");
+    await app.terminalText(id, "KEY:63");
+  },
+);
+
+test(
   "最大化したCLIでEscとCtrl+Kを入力できる",
   { tag: "@desktop" },
   async ({ page, registeredApp: app }) => {

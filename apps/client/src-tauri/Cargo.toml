@@ -41,7 +41,7 @@ base64 = "=0.23.1"
 tauri-plugin-notification = "=2.6.0"
 tauri-plugin-apk-installer = { path = "plugins/apk-installer" }
 
-[target.'cfg(any(windows, target_os = "linux", target_os = "android"))'.dependencies]
+[target.'cfg(any(windows, target_os = "linux", target_os = "macos", target_os = "android"))'.dependencies]
 reqwest = { version = "=0.13.5", default-features = false, features = ["rustls"] }
 
 semver = { version = "=1.0.28", features = ["serde"] }
@@ -57,6 +57,7 @@ tauri-plugin-clipboard-image = { path = "plugins/clipboard-image" }
 image = { version = "=0.25.10", default-features = false, features = ["png"] }
 
 [target.'cfg(any(windows, target_os = "linux", target_os = "macos"))'.dependencies]
+font-kit = "=0.14.3"
 glob = "=0.3.4"
 tauri-plugin-window-state = "=2.5.0"
 
@@ -69,7 +70,6 @@ windows = { version = "=0.62.2", features = ["Data_Xml_Dom", "UI_Notifications"]
 windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_Security_Cryptography", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
-font-kit = "=0.14.3"
 tauri-plugin-updater = "=2.13.3"
 url = "=2.5.8"
 
@@ -77,4 +77,10 @@ url = "=2.5.8"
 tauri-plugin-single-instance = "=2.5.3"
 tempfile = "=3.27.0"
 secret-service = { version = "=5.2.0", features = ["rt-tokio-crypto-rust"] }
+
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 aes-gcm = { version = "=0.11.1", features = ["getrandom"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "=0.10.1"
+security-framework = "=3.7.0"

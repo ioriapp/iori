@@ -76,7 +76,7 @@ test("準備の印のないBashで入力するとCLIの起動を取り消し、�
     for (const file of [".bash_profile", ".bashrc"])
       await appendFile(
         join(dataRoot, "home", file),
-        `export INPUTRC='${inputrc}'\nPS1='IORI_TEST_PROMPT# '\n`,
+        `if [ "${"$"}{INPUTRC-}" != '${inputrc}' ]; then export TERM=dumb; fi\nexport INPUTRC='${inputrc}'\nPS1='IORI_TEST_PROMPT# '\n`,
       );
     await client.request("terminal.defaultShell.set", { shell: "bash" });
     const cliId = await registerExitCli(client, dataRoot);
@@ -89,7 +89,7 @@ test("準備の印のないBashで入力するとCLIの起動を取り消し、�
     });
     const terminal = await client.terminal(created.id);
     await terminal.output("IORI_TEST_PROMPT# ");
-    await terminal.input("b");
+    await terminal.input("T");
     await events.waitFor(
       (event) =>
         event.type === "terminal.updated" &&
@@ -98,8 +98,11 @@ test("準備の印のないBashで入力するとCLIの起動を取り消し、�
     );
     stage("後から準備の印が出たshellでも利用者のコマンドを実行できる");
     await writeFile(inputrc, "set enable-bracketed-paste on\n");
-    await terminal.input("ash\r");
-    await terminal.waitFor(({ output }) => output.includes("\u001b[?2004h"));
+    await terminal.input("ERM=xterm-256color bash\r");
+    await terminal.waitFor(
+      ({ output }) =>
+        output.includes("\u001b[?2004h") || output.includes("\u001b[?1034h"),
+    );
     await terminal.input("printf '%s%s\\n' 'SHELL_' 'CONTINUES'\r");
     const output = await terminal.output("SHELL_CONTINUES");
     assert.doesNotMatch(output, /ACTOR_READY/u);
@@ -332,6 +335,7 @@ test("CLIの起動後もshellの履歴に素の起動コマンドが残る", (t)
     const terminal = await client.terminal(created.id);
     await terminal.output("ACTOR_READY");
     stage("CLIを終了し、履歴の直前のコマンドを呼び戻す");
+    await terminal.resize(240, 24);
     await terminal.input("exit\r");
     await events.waitFor(
       (event) =>

@@ -571,6 +571,7 @@ export class MaintenanceManager {
       for (const name of [
         "update.mjs",
         "update-linux.mjs",
+        ...(process.platform === "darwin" ? ["update-macos.mjs"] : []),
         "update-windows.mjs",
         "stop-windows.mjs",
         "move-bundle.mjs",

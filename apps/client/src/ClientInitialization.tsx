@@ -28,7 +28,8 @@ export function ClientInitialization({
   const resetButton = useRef<HTMLButtonElement>(null);
   const canReset =
     error === "Cannot read iori's key from the system keyring." ||
-    error === "Cannot read iori's key on this device.";
+    error === "Cannot read iori's key on this device." ||
+    error === "Cannot read iori's key from the macOS Keychain.";
   async function reset() {
     setResetting(true);
     setResetError(false);

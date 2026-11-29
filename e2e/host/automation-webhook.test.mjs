@@ -412,7 +412,7 @@ test("Webhookのportが使えなくても設定を保ち、一覧を開き直す
     await new Promise((resolve, reject) =>
       blocker
         .once("error", reject)
-        .listen(Number(new URL(url).port), "0.0.0.0", resolve),
+        .listen(Number(new URL(url).port), "127.0.0.1", resolve),
     );
     t.after(() => new Promise((resolve) => blocker.close(resolve)));
     await client.request("automation.save", { id: automation.id, definition });

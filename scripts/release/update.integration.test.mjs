@@ -1,9 +1,24 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  cp,
+  symlink,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { createServer } from "node:net";
+import { once } from "node:events";
+import {
+  encodeFrame,
+  decodeFrame,
+  FrameDecoder,
+} from "../../packages/protocol/src/framing.ts";
 import { tmpdir } from "node:os";
 const run = promisify(execFile);
 
@@ -98,5 +113,147 @@ if(operation==='start'){
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  },
+);
+
+test(
+  "macOS detached update waits for the old PID and the new Host response, then retains the backup",
+  { skip: process.platform !== "linux" },
+  async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "iori-macos-update-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const bundle = join(root, "bundle"),
+      work = join(root, "work"),
+      storage = join(root, "storage");
+    const bin = join(root, "bin"),
+      next = join(root, "new");
+    for (const path of [
+      bundle,
+      work,
+      join(storage, "maintenance"),
+      bin,
+      join(next, "node_modules/@iori"),
+    ])
+      await mkdir(path, { recursive: true });
+    await symlink(
+      resolve("packages/protocol"),
+      join(next, "node_modules/@iori/protocol"),
+    );
+    await writeFile(join(bundle, "version"), "old");
+    await writeFile(join(next, "version"), "new");
+    const archive = join(work, "macos.tar.gz");
+    await run("tar", ["-czf", archive, "-C", next, "."]);
+    for (const file of ["update.mjs", "update-macos.mjs", "move-bundle.mjs"])
+      await cp(resolve("scripts/release", file), join(work, file));
+    await symlink(process.execPath, join(work, "node"));
+
+    const database = join(storage, "host.sqlite");
+    const oldHost = spawn(
+      process.execPath,
+      [
+        "-e",
+        `
+    process.on("SIGTERM", () => setTimeout(() => {
+      require("node:fs").writeFileSync(process.argv[1], "final state");
+      process.exit(0);
+    }, 250));
+    process.on("message", () => {});
+    process.send("ready");
+  `,
+        database,
+      ],
+      { stdio: ["ignore", "ignore", "ignore", "ipc"] },
+    );
+    t.after(() => {
+      if (oldHost.exitCode === null) oldHost.kill("SIGKILL");
+    });
+    await once(oldHost, "message");
+    const control = join(storage, "control.json");
+    const statusFile = join(storage, "maintenance/result.json");
+    let received;
+    const server = createServer((socket) => {
+      const decoder = new FrameDecoder();
+      socket.on("data", (data) => {
+        for (const frame of decoder.push(data)) {
+          received = decodeFrame(frame);
+          socket.end(
+            encodeFrame({ ok: true, result: { instanceId: "new-host" } }),
+          );
+        }
+      });
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    t.after(() => new Promise((resolve) => server.close(resolve)));
+    const port = server.address().port;
+    await writeFile(control, JSON.stringify({ port, token: "old" }));
+    const unit = "io.github.ioriapp.iori.host";
+    const target = `gui/${process.getuid()}/${unit}`;
+    await writeFile(
+      join(bin, "launchctl"),
+      `#!/bin/sh
+case "$1/$2" in
+ "print/${target}") printf 'pid = %s\\n' "${oldHost.pid}";;
+ "bootout/${target}") kill -TERM "${oldHost.pid}";;
+ "bootstrap/gui/${process.getuid()}") [ "$3" = "$HOME/Library/LaunchAgents/${unit}.plist" ] || exit 1
+  printf '%s' '{"port":${port},"token":"new"}' > "$HOME/storage/control.json";;
+ *) exit 2;;
+esac
+`,
+      { mode: 0o700 },
+    );
+    const request = {
+      storage,
+      bundle,
+      archive,
+      unit,
+      statusFile,
+      status: { phase: "installing" },
+    };
+    await writeFile(join(work, "request.json"), JSON.stringify(request));
+    const platform = join(root, "platform.mjs");
+    await writeFile(
+      platform,
+      'Object.defineProperty(process, "platform", {value: "darwin"});',
+    );
+    await run(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `
+    import { launchUpdate } from "./scripts/release/update-macos.mjs";
+    process.stdin.resume(); // The running Host normally owns the event loop.
+    const { exited } = await launchUpdate({}, process.argv[1]);
+    process.exitCode = await exited;
+    process.stdin.destroy();
+  `,
+        work,
+      ],
+      {
+        env: {
+          ...process.env,
+          HOME: root,
+          PATH: bin + ":" + process.env.PATH,
+          NODE_OPTIONS: "--import=" + platform,
+        },
+      },
+    );
+    assert.equal(
+      JSON.parse(await readFile(statusFile, "utf8")).phase,
+      "succeeded",
+    );
+    assert.equal(received.method, "host.info");
+    assert.equal(received.token, "new");
+    assert.equal(await readFile(join(bundle, "version"), "utf8"), "new");
+    assert.equal(await readFile(join(work, "previous/version"), "utf8"), "old");
+    assert.equal(
+      await readFile(join(work, "database/host.sqlite"), "utf8"),
+      "final state",
+    );
+    assert.equal(
+      await readFile(join(storage, "maintenance/previous-update.txt"), "utf8"),
+      work,
+    );
   },
 );

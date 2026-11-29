@@ -540,6 +540,13 @@ export function Navigation({
     <Sidebar
       className="nav-sidebar border-r border-sidebar-border bg-sidebar text-sm text-sidebar-foreground data-[mobile=true]:w-[min(20.375rem,calc(100vw-2.75rem))] data-[mobile=true]:max-w-[calc(100vw-2.75rem)]"
       collapsible="offcanvas"
+      onOpenAutoFocus={(event) => {
+        // Opening the drawer must not raise the software keyboard on mobile.
+        event.preventDefault();
+        if (event.currentTarget instanceof HTMLElement) {
+          event.currentTarget.focus({ preventScroll: true });
+        }
+      }}
     >
       <SidebarHeader className="gap-1.5 px-2 pt-2 pb-1.5">
         {hasWindowChrome && (
@@ -580,8 +587,8 @@ export function Navigation({
             placeholder={t("Search")}
             aria-label={t("Search")}
             className="h-auto min-h-7 border-0 bg-transparent p-0 text-sm shadow-none focus-visible:border-transparent focus-visible:ring-0"
-            // Opening the drawer must not raise the software keyboard.
-            tabIndex={isMobile ? -1 : undefined}
+            autoComplete="off"
+            spellCheck={false}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />

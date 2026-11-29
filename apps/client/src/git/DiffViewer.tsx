@@ -1,6 +1,7 @@
 import { translator } from "../i18n.ts";
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useReducer,
   useRef,
@@ -15,6 +16,7 @@ import {
   FileCode2,
   History,
   Minus,
+  MoreHorizontal,
   Plus,
   Rows2,
   Search,
@@ -23,6 +25,13 @@ import {
 } from "lucide-react";
 import type { GitDiffSource } from "@iori/protocol";
 import { Button } from "../components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "../components/ui/dropdown-menu";
 import { TextRows, type TextPosition } from "../reading/TextRows.tsx";
 import { readErrorCopy, type ReadingTransport } from "../reading/transport.ts";
 import type { MenuAction } from "../reading/PathMenu.tsx";
@@ -44,6 +53,278 @@ export const emptyDiffPosition = (): DiffPosition => ({
   query: "",
   wrap: false,
 });
+
+export const COMPACT_DIFF_HEADER_WIDTH = 480;
+
+export function isCompactDiffHeader(
+  narrow: boolean,
+  containerWidth: number,
+): boolean {
+  return (
+    narrow || (containerWidth > 0 && containerWidth < COMPACT_DIFF_HEADER_WIDTH)
+  );
+}
+
+export type DiffHeaderProps = {
+  headerRef?: (element: HTMLDivElement | null) => void;
+  lead?: ReactNode;
+  title: ReactNode;
+  compactHeader: boolean;
+  narrow: boolean;
+  isImage: boolean;
+  hasHunks: boolean;
+  effectiveSplit: boolean;
+  split: boolean;
+  viewed?: boolean;
+  wrap: boolean;
+  locale: string;
+  onJumpHunk: (direction: "prev" | "next") => void;
+  onOpenFind: () => void;
+  onSplitChange?: (split: boolean) => void;
+  onToggleViewed?: () => void;
+  onOpenInFiles?: () => void;
+  onToggleWrap: () => void;
+  onFileHistory?: () => void;
+};
+
+export function DiffHeader({
+  headerRef,
+  lead,
+  title,
+  compactHeader,
+  narrow,
+  isImage,
+  hasHunks,
+  effectiveSplit,
+  split,
+  viewed,
+  wrap,
+  locale,
+  onJumpHunk,
+  onOpenFind,
+  onSplitChange,
+  onToggleViewed,
+  onOpenInFiles,
+  onToggleWrap,
+  onFileHistory,
+}: DiffHeaderProps) {
+  const t = translator(locale);
+  const hasCompactMoreActions = Boolean(
+    onToggleViewed ||
+    (!isImage && !narrow && onSplitChange) ||
+    onOpenInFiles ||
+    !isImage ||
+    onFileHistory,
+  );
+
+  return (
+    <div
+      ref={headerRef}
+      className="flex h-9 min-w-0 flex-none items-center gap-1 border-b border-border px-1.5 [@media(pointer:coarse)]:h-11"
+      data-iori-part="diff-header"
+    >
+      {lead}
+      <div className="min-w-0 flex-1 truncate">{title}</div>
+      {!isImage && hasHunks && (
+        <>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="[@media(pointer:coarse)]:size-11"
+            data-iori-action="git-diff-prev-hunk"
+            aria-label={t("Previous change")}
+            title={t("Previous change")}
+            onClick={() => onJumpHunk("prev")}
+          >
+            <ChevronUp />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="[@media(pointer:coarse)]:size-11"
+            data-iori-action="git-diff-next-hunk"
+            aria-label={t("Next change")}
+            title={t("Next change")}
+            onClick={() => onJumpHunk("next")}
+          >
+            <ChevronDown />
+          </Button>
+        </>
+      )}
+      {compactHeader ? (
+        <>
+          {!isImage && !effectiveSplit && (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="[@media(pointer:coarse)]:size-11"
+              data-iori-action="open-find"
+              aria-label={t("Find in diff")}
+              title={t("Find in diff (Ctrl+F)")}
+              onClick={onOpenFind}
+            >
+              <Search />
+            </Button>
+          )}
+          {hasCompactMoreActions && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className="shrink-0 [@media(pointer:coarse)]:size-11"
+                  data-iori-action="git-diff-more"
+                  aria-label={t("More actions")}
+                  title={t("More actions")}
+                >
+                  <MoreHorizontal />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {onToggleViewed && (
+                  <DropdownMenuCheckboxItem
+                    checked={Boolean(viewed)}
+                    data-iori-action="git-diff-viewed"
+                    className="[@media(pointer:coarse)]:min-h-11"
+                    onCheckedChange={() => onToggleViewed()}
+                  >
+                    {t("Viewed")}
+                  </DropdownMenuCheckboxItem>
+                )}
+                {!isImage && !narrow && onSplitChange && (
+                  <DropdownMenuItem
+                    data-iori-action="git-diff-split"
+                    className="[@media(pointer:coarse)]:min-h-11"
+                    onSelect={() => onSplitChange(!split)}
+                  >
+                    {effectiveSplit ? <Rows2 /> : <Columns2 />}
+                    <span>
+                      {effectiveSplit ? t("Inline diff") : t("Side by side")}
+                    </span>
+                  </DropdownMenuItem>
+                )}
+                {onOpenInFiles && (
+                  <DropdownMenuItem
+                    data-iori-action="git-open-in-files"
+                    className="[@media(pointer:coarse)]:min-h-11"
+                    onSelect={onOpenInFiles}
+                  >
+                    <FileCode2 />
+                    <span>{t("Open in Files")}</span>
+                  </DropdownMenuItem>
+                )}
+                {!isImage && (
+                  <DropdownMenuCheckboxItem
+                    checked={wrap}
+                    data-iori-action="git-diff-wrap"
+                    className="[@media(pointer:coarse)]:min-h-11"
+                    onCheckedChange={() => onToggleWrap()}
+                  >
+                    <WrapText />
+                    <span>{t("Wrap lines")}</span>
+                  </DropdownMenuCheckboxItem>
+                )}
+                {onFileHistory && (
+                  <DropdownMenuItem
+                    data-iori-action="git-file-history"
+                    className="[@media(pointer:coarse)]:min-h-11"
+                    onSelect={onFileHistory}
+                  >
+                    <History />
+                    <span>{t("File history")}</span>
+                  </DropdownMenuItem>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+        </>
+      ) : (
+        <>
+          {!isImage && !narrow && onSplitChange && (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="aria-pressed:bg-accent aria-pressed:text-accent-foreground [@media(pointer:coarse)]:size-11"
+              data-iori-action="git-diff-split"
+              aria-pressed={effectiveSplit}
+              aria-label={effectiveSplit ? t("Inline diff") : t("Side by side")}
+              title={effectiveSplit ? t("Inline diff") : t("Side by side")}
+              onClick={() => onSplitChange(!split)}
+            >
+              {effectiveSplit ? <Rows2 /> : <Columns2 />}
+            </Button>
+          )}
+          {onToggleViewed && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 gap-1 px-2 text-xs aria-pressed:bg-accent aria-pressed:text-accent-foreground [@media(pointer:coarse)]:min-h-11"
+              data-iori-action="git-diff-viewed"
+              aria-pressed={Boolean(viewed)}
+              onClick={onToggleViewed}
+            >
+              <Check className="size-3.5" aria-hidden="true" />
+              <span>{t("Viewed")}</span>
+            </Button>
+          )}
+          {onOpenInFiles && (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="[@media(pointer:coarse)]:size-11"
+              data-iori-action="git-open-in-files"
+              aria-label={t("Open in Files")}
+              title={t("Open in Files")}
+              onClick={onOpenInFiles}
+            >
+              <FileCode2 />
+            </Button>
+          )}
+          {!isImage && (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="aria-pressed:bg-accent aria-pressed:text-accent-foreground [@media(pointer:coarse)]:size-11"
+              data-iori-action="git-diff-wrap"
+              aria-pressed={wrap}
+              aria-label={t("Wrap lines")}
+              title={t("Wrap lines")}
+              onClick={onToggleWrap}
+            >
+              <WrapText />
+            </Button>
+          )}
+          {onFileHistory && (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="[@media(pointer:coarse)]:size-11"
+              data-iori-action="git-file-history"
+              aria-label={t("File history")}
+              title={t("File history")}
+              onClick={onFileHistory}
+            >
+              <History />
+            </Button>
+          )}
+          {!isImage && !effectiveSplit && (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="[@media(pointer:coarse)]:size-11"
+              data-iori-action="open-find"
+              aria-label={t("Find in diff")}
+              title={t("Find in diff (Ctrl+F)")}
+              onClick={onOpenFind}
+            >
+              <Search />
+            </Button>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
 
 /** One file's diff: a header line, short notes when needed, and the rows. */
 export function DiffViewer({
@@ -121,6 +402,8 @@ export function DiffViewer({
 }) {
   const t = translator(locale);
   const [, render] = useReducer((value: number) => value + 1, 0);
+  const [headerEl, setHeaderEl] = useState<HTMLDivElement | null>(null);
+  const [containerNarrow, setContainerNarrow] = useState(false);
   const [findRequest, setFindRequest] = useState(0);
   const [scrollToRow, setScrollToRow] = useState<{ id: number; row: number }>();
   const lastManualTopRef = useRef(position.top);
@@ -139,6 +422,20 @@ export function DiffViewer({
     () => new DiffDocument(transport, root, source, render),
     [transport, root, key],
   );
+  useLayoutEffect(() => {
+    if (!headerEl) return;
+    const measure = () => {
+      const width = headerEl.clientWidth;
+      if (width > 0) {
+        setContainerNarrow(width < COMPACT_DIFF_HEADER_WIDTH);
+      }
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(headerEl);
+    return () => observer.disconnect();
+  }, [headerEl]);
   useEffect(() => {
     // Changes in the worktree are diffed again; a commit's diff never changes.
     document.open(source.kind !== "commit" || refreshKey !== 0);
@@ -354,122 +651,33 @@ export function DiffViewer({
     );
   };
 
+  const compactHeader = narrow || containerNarrow;
+
   return (
     <>
-      <div
-        className="flex h-9 min-w-0 flex-none items-center gap-1 border-b border-border px-1.5 [@media(pointer:coarse)]:h-11"
-        data-iori-part="diff-header"
-      >
-        {lead}
-        {title}
-        <span className="flex-1" />
-        {!isImage && shownHunks.length > 0 && (
-          <>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="[@media(pointer:coarse)]:size-11"
-              data-iori-action="git-diff-prev-hunk"
-              aria-label={t("Previous change")}
-              title={t("Previous change")}
-              onClick={() => jumpHunk("prev")}
-            >
-              <ChevronUp />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="[@media(pointer:coarse)]:size-11"
-              data-iori-action="git-diff-next-hunk"
-              aria-label={t("Next change")}
-              title={t("Next change")}
-              onClick={() => jumpHunk("next")}
-            >
-              <ChevronDown />
-            </Button>
-          </>
-        )}
-        {!isImage && !narrow && onSplitChange && (
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="aria-pressed:bg-accent aria-pressed:text-accent-foreground [@media(pointer:coarse)]:size-11"
-            data-iori-action="git-diff-split"
-            aria-pressed={effectiveSplit}
-            aria-label={effectiveSplit ? t("Inline diff") : t("Side by side")}
-            title={effectiveSplit ? t("Inline diff") : t("Side by side")}
-            onClick={() => onSplitChange(!split)}
-          >
-            {effectiveSplit ? <Rows2 /> : <Columns2 />}
-          </Button>
-        )}
-        {onToggleViewed && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-7 gap-1 px-2 text-xs aria-pressed:bg-accent aria-pressed:text-accent-foreground [@media(pointer:coarse)]:min-h-11"
-            data-iori-action="git-diff-viewed"
-            aria-pressed={Boolean(viewed)}
-            onClick={onToggleViewed}
-          >
-            <Check className="size-3.5" aria-hidden="true" />
-            <span>{t("Viewed")}</span>
-          </Button>
-        )}
-        {onOpenInFiles && (
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="[@media(pointer:coarse)]:size-11"
-            data-iori-action="git-open-in-files"
-            aria-label={t("Open in Files")}
-            title={t("Open in Files")}
-            onClick={() => onOpenInFiles(openLine)}
-          >
-            <FileCode2 />
-          </Button>
-        )}
-        {!isImage && (
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="aria-pressed:bg-accent aria-pressed:text-accent-foreground [@media(pointer:coarse)]:size-11"
-            data-iori-action="git-diff-wrap"
-            aria-pressed={position.wrap}
-            aria-label={t("Wrap lines")}
-            title={t("Wrap lines")}
-            onClick={() => onPosition({ ...position, wrap: !position.wrap })}
-          >
-            <WrapText />
-          </Button>
-        )}
-        {onFileHistory && (
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="[@media(pointer:coarse)]:size-11"
-            data-iori-action="git-file-history"
-            aria-label={t("File history")}
-            title={t("File history")}
-            onClick={onFileHistory}
-          >
-            <History />
-          </Button>
-        )}
-        {!isImage && !effectiveSplit && (
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="[@media(pointer:coarse)]:size-11"
-            data-iori-action="open-find"
-            aria-label={t("Find in diff")}
-            title={t("Find in diff (Ctrl+F)")}
-            onClick={() => setFindRequest((value) => value + 1)}
-          >
-            <Search />
-          </Button>
-        )}
-      </div>
+      <DiffHeader
+        headerRef={setHeaderEl}
+        lead={lead}
+        title={title}
+        compactHeader={compactHeader}
+        narrow={narrow}
+        isImage={isImage}
+        hasHunks={shownHunks.length > 0}
+        effectiveSplit={effectiveSplit}
+        split={split}
+        viewed={viewed}
+        wrap={position.wrap}
+        locale={locale}
+        onJumpHunk={jumpHunk}
+        onOpenFind={() => setFindRequest((value) => value + 1)}
+        onSplitChange={onSplitChange}
+        onToggleViewed={onToggleViewed}
+        onOpenInFiles={
+          onOpenInFiles ? () => onOpenInFiles(openLine) : undefined
+        }
+        onToggleWrap={() => onPosition({ ...position, wrap: !position.wrap })}
+        onFileHistory={onFileHistory}
+      />
       {shown.length > 0 && (
         <div
           className="flex-none border-b border-border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground [&_p]:my-0.5"

@@ -130,34 +130,60 @@ for (const mode of [
         let subscriptionRemoved;
         if (mode === "gone") {
           const directory = join(dataRoot, "iori-host");
-          const db = new DatabaseSync(join(directory, "host.sqlite"), {
+          const database = join(directory, "host.sqlite");
+          const wal = join(directory, "host.sqlite-wal");
+          const db = new DatabaseSync(database, {
             readOnly: true,
           });
-          let watcher;
+          const watchers = new Map();
           let settled = false;
-          subscriptionRemoved = new Promise((resolve) => {
+          const close = () => {
+            settled = true;
+            for (const watcher of watchers.values()) watcher.close();
+            watchers.clear();
+            if (db.isOpen) db.close();
+          };
+          t.after(close);
+          subscriptionRemoved = new Promise((resolve, reject) => {
+            const fail = (error) => {
+              close();
+              reject(error);
+            };
             const check = () => {
               if (settled || !db.isOpen) return;
-              if (
-                db
-                  .prepare(
-                    "SELECT count(*) AS n FROM push_subscriptions WHERE device_public_key = ?",
-                  )
-                  .get(deviceKey).n === 0
-              ) {
-                settled = true;
-                watcher.close();
-                db.close();
-                resolve();
+              try {
+                if (
+                  db
+                    .prepare(
+                      "SELECT count(*) AS n FROM push_subscriptions WHERE device_public_key = ?",
+                    )
+                    .get(deviceKey).n === 0
+                ) {
+                  close();
+                  resolve();
+                }
+              } catch (error) {
+                fail(error);
               }
             };
-            watcher = watch(directory, check);
-            t.after(() => {
-              watcher.close();
-              if (db.isOpen) db.close();
+            const addWatcher = (path, onChange) => {
+              if (settled || watchers.has(path)) return;
+              try {
+                watchers.set(path, watch(path, onChange).once("error", fail));
+              } catch (error) {
+                if (path !== wal || error.code !== "ENOENT") fail(error);
+              }
+            };
+            addWatcher(directory, () => {
+              addWatcher(wal, check);
+              check();
             });
+            addWatcher(database, check);
+            addWatcher(wal, check);
             check();
           });
+          // A watcher can fail before the delivery arrives; observe it here and await it below.
+          void subscriptionRemoved.catch(() => {});
         }
         if (mode === "revoked")
           await controller.request("devices.revoke", { publicKey: deviceKey });

@@ -15,10 +15,20 @@ install_iori_host() {
     base="$base/latest/download"
   fi
   destination="$HOME/.local/lib/iori-host"
-  unit_file="$HOME/.config/systemd/user/iori-host.service"
+  platform=$(uname -s)
+  machine=$(uname -m)
+  case "$platform/$machine" in
+    Linux/x86_64)
+      asset=iori-host-linux-x64.tar.gz
+      unit_file="$HOME/.config/systemd/user/iori-host.service"
+      mkdir -p "$HOME/.config/systemd/user"
+      ;;
+    Darwin/arm64) asset=iori-host-macos-arm64.tar.gz ;;
+    *) printf 'Unsupported OS/CPU: %s/%s\n' "$platform" "$machine" >&2; exit 1 ;;
+  esac
   first=true
   if [ -f "$destination/iori-host" ]; then first=false; fi
-  mkdir -p "$HOME/.local/lib" "$HOME/.local/bin" "$HOME/.config/systemd/user"
+  mkdir -p "$HOME/.local/lib" "$HOME/.local/bin"
   work=$(mktemp -d "$HOME/.local/lib/.iori-host-XXXXXXXX")
   rollback=false
   unit_replaced=false
@@ -74,11 +84,26 @@ install_iori_host() {
       exit 1
     fi
   }
-  asset=iori-host-linux-x64.tar.gz
   expected_sha256=${IORI_EXPECTED_SHA256:-}
   expected_size=''
   if [ -z "$expected_sha256" ]; then
-    if ! command -v openssl >/dev/null 2>&1; then
+    openssl_command=openssl
+    if [ "$platform" = Darwin ]; then
+      if ! "$openssl_command" pkeyutl -help 2>&1 | grep -q -- '-rawin'; then
+        openssl_command=''
+        for candidate in "${IORI_OPENSSL_HOMEBREW_ARM64-/opt/homebrew/opt/openssl@3/bin/openssl}" "${IORI_OPENSSL_HOMEBREW_X64-/usr/local/opt/openssl@3/bin/openssl}"; do
+          if [ -n "$candidate" ] && [ -x "$candidate" ] && "$candidate" pkeyutl -help 2>&1 | grep -q -- '-rawin'; then
+            openssl_command=$candidate
+            break
+          fi
+        done
+      fi
+      if [ -z "$openssl_command" ]; then
+        setup_stage verification
+        printf '%s\n' 'Install from "This Mac" in iori Client, or install OpenSSL 3 and retry.' >&2
+        exit 1
+      fi
+    elif ! command -v openssl >/dev/null 2>&1; then
       printf '%s\n' 'openssl is required to verify iori Host.' >&2
       exit 1
     fi
@@ -87,10 +112,10 @@ install_iori_host() {
     setup_stage verification
     # release-public-key.txt contains the raw 32-byte Ed25519 key in base64.
     release_public_key=${IORI_RELEASE_PUBLIC_KEY:-u3a8q9j/g7UgqFM2kDVhtOdDzd0dOsiFO/kpbF6Abns=}
-    printf '%s' "$release_public_key" | base64 -d > "$work/release-key.raw"
+    printf '%s' "$release_public_key" | "$openssl_command" base64 -d -A > "$work/release-key.raw"
     [ "$(wc -c < "$work/release-key.raw")" -eq 32 ]
     { printf '\060\052\060\005\006\003\053\145\160\003\041\000'; cat "$work/release-key.raw"; } > "$work/release-key.der"
-    openssl pkeyutl -verify -rawin -pubin -keyform DER -inkey "$work/release-key.der" \
+    "$openssl_command" pkeyutl -verify -rawin -pubin -keyform DER -inkey "$work/release-key.der" \
       -in "$work/release.json" -sigfile "$work/release.json.sig" > /dev/null
     if ! awk -v asset="$asset" -v req_ver="${IORI_VERSION:-}" '
       { buf = buf " " $0 }
@@ -155,16 +180,42 @@ install_iori_host() {
     printf '%s\n' 'Could not verify iori Host. Retry downloading.' >&2
     exit 1
   fi
-  printf '%s  %s\n' "$expected_sha256" "$work/host.tar.gz" | sha256sum -c -
+  case "$expected_sha256" in
+    *[!a-fA-F0-9]*) printf '%s\n' 'Invalid expected SHA-256.' >&2; exit 1 ;;
+  esac
+  [ "${#expected_sha256}" -eq 64 ] || { printf '%s\n' 'Invalid expected SHA-256.' >&2; exit 1; }
+  if command -v sha256sum >/dev/null 2>&1; then
+    printf '%s  %s\n' "$expected_sha256" "$work/host.tar.gz" | sha256sum -c -
+  else
+    printf '%s  %s\n' "$expected_sha256" "$work/host.tar.gz" | shasum -a 256 -c -
+  fi
   setup_stage extract
   mkdir "$work/host"
   tar -xzf "$work/host.tar.gz" -C "$work/host"
+  if [ "$platform" = Darwin ]; then
+    setup_stage service
+    "$work/host/runtime/node" "$work/host/update-macos.mjs" --configure "$work" "$first"
+    # Status and invite must address the same storage as the LaunchAgent.
+    XDG_DATA_HOME=$(dirname "$(cat "$work/storage")")
+    export XDG_DATA_HOME
+  fi
   if [ "$first" = false ]; then
     if "$work/host/runtime/node" "$work/host/terminal-daemon.mjs" --status; then
       printf '%s\n' '実行中のTerminalとエージェントは止まりません。全端末の接続が一度切れ、iori Hostが起動し直すと自動で戻ります。'
     else
       printf '%s\n' '実行中のTerminalとCLIの画面のプロセスを止めて更新します。ioriのTerminalから実行した場合は、このTerminalも閉じます。会話はCLIに保存されており、更新後に再開できます。'
     fi
+  fi
+  if [ "$platform" = Darwin ]; then
+    # The worker owns its backups if the invoking Terminal closes during the swap.
+    setup_stage start
+    handed_off=true
+    "$work/host/runtime/node" "$work/host/update-macos.mjs" --install "$work" "$first"
+    printf '%s\n' 'iori Hostを起動しました。'
+    if [ "$first" = true ] && [ "${IORI_SETUP_CLIENT:-}" != 1 ]; then
+      "$destination/iori-host" invite
+    fi
+    return
   fi
   if [ -e "$unit_file" ] || [ -L "$unit_file" ]; then
     cp -pP "$unit_file" "$work/previous.service"

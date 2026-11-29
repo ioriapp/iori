@@ -1,11 +1,10 @@
 import { local as verificationLocal } from "./local.mjs";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { access, readFile } from "node:fs/promises";
+import { constants, existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { windowsPnpm } from "./remote.mjs";
 
 export async function checkWindowsNodePty(root) {
   const require = createRequire(path.resolve(root, "package.json"));
@@ -44,7 +43,43 @@ export async function checkWindowsNodePty(root) {
   return result;
 }
 
+export async function checkMacosNodePty(root) {
+  let native;
+  try {
+    const require = createRequire(path.resolve(root, "package.json"));
+    const utilities = require.resolve("node-pty/lib/utils");
+    // Follow the same loader and helper location as unixTerminal.js.
+    const loaded = require(utilities).loadNativeModule("pty");
+    native = createRequire(utilities).resolve(loaded.dir + "/pty.node");
+  } catch (error) {
+    throw new Error("macOS node-ptyのpty.nodeを読み込めません", {
+      cause: error,
+    });
+  }
+  const directory = path.dirname(native);
+  if (
+    path.basename(directory) !== "Release" ||
+    path.basename(path.dirname(directory)) !== "build"
+  )
+    throw new Error(
+      `macOS node-ptyはソースからビルドしたbuild/Releaseのpty.nodeを使用してください: ${native}`,
+    );
+  const spawnHelper = path.join(directory, "spawn-helper");
+  try {
+    await access(spawnHelper, constants.X_OK);
+  } catch (error) {
+    throw new Error(
+      `macOS node-ptyのspawn-helperが存在しないか、実行権限がありません: ${spawnHelper}`,
+      { cause: error },
+    );
+  }
+  const result = { native, spawnHelper };
+  console.log(JSON.stringify({ nodePty: result }));
+  return result;
+}
+
 async function rebuildWindowsNodePty() {
+  const { windowsPnpm } = await import("./remote.mjs");
   const python =
     verificationLocal.windows.home +
     "\\iori-e0\\tools\\python-3.14.10\\tools\\python.exe";
@@ -80,4 +115,29 @@ async function rebuildWindowsNodePty() {
   await checkWindowsNodePty("apps/host");
 }
 
-if (process.argv[1] === import.meta.filename) await rebuildWindowsNodePty();
+async function rebuildMacosNodePty() {
+  await new Promise((resolve, reject) => {
+    const child = spawn(
+      "pnpm",
+      ["--filter", "@iori/host", "rebuild", "node-pty"],
+      {
+        stdio: "inherit",
+        env: { ...process.env, npm_config_build_from_source: "true" },
+      },
+    );
+    child.once("error", reject);
+    child.once("exit", (code) =>
+      code === 0
+        ? resolve()
+        : reject(
+            new Error(`macOS node-ptyのソースビルドに失敗しました: ${code}`),
+          ),
+    );
+  });
+  await checkMacosNodePty("apps/host");
+}
+
+if (process.argv[1] === import.meta.filename) {
+  if (process.platform === "darwin") await rebuildMacosNodePty();
+  else await rebuildWindowsNodePty();
+}

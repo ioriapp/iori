@@ -1,4 +1,5 @@
-import type { ReactNode } from "react";
+import { useSyncExternalStore, type ReactNode } from "react";
+import { connection } from "../connection.ts";
 import { Input } from "../components/ui/input.tsx";
 import {
   ToggleGroup,
@@ -22,6 +23,10 @@ export function SetupFields({
   onRemote: (remote: boolean) => void;
   children?: ReactNode;
 }) {
+  const state = useSyncExternalStore(
+    connection.subscribe,
+    connection.getSnapshot,
+  );
   return (
     <div className="grid gap-4">
       <label className="grid min-w-0 gap-2 text-sm">
@@ -56,7 +61,7 @@ export function SetupFields({
             value="local"
             data-iori-action="setup-local"
           >
-            {t("This PC")}
+            {t(state.initial?.clientOs === "macos" ? "This Mac" : "This PC")}
           </ToggleGroupItem>
           <ToggleGroupItem
             className="[@media(pointer:coarse)]:min-h-11"

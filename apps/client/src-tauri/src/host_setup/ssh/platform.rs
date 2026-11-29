@@ -21,11 +21,11 @@ pub fn home() -> Result<PathBuf, String> {
         .ok_or_else(|| "Could not find the user profile".into())
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn command() -> Command {
     Command::new("ssh")
 }
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn home() -> Result<PathBuf, String> {
     std::env::var_os("HOME")
         .map(PathBuf::from)
@@ -34,6 +34,6 @@ pub fn home() -> Result<PathBuf, String> {
 pub fn missing_client() -> &'static str {
     #[cfg(windows)]
     return "OpenSSH Client was not found. Add OpenSSH Client in Windows Settings → Optional features.";
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     return "OpenSSH Client was not found. Install OpenSSH Client and try again.";
 }

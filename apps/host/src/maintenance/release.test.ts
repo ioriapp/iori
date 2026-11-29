@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { allowedReleaseUrl } from "./release.ts";
+import { allowedReleaseUrl, ReleaseSource } from "./release.ts";
+import { generateKeyPairSync, sign } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { readFileSync } from "node:fs";
 
 const hosts: string[] = JSON.parse(
@@ -31,4 +35,33 @@ test("Release redirects allow HTTPS distribution origins and exact GitHub asset 
     ],
   ] as const)
     assert.equal(allowedReleaseUrl(new URL(url), source, hosts), expected, url);
+});
+
+test("macOS selects the Apple Silicon Host from the signed manifest", async (t) => {
+  t.mock.property(process, "platform", "darwin");
+  const root = await mkdtemp(join(tmpdir(), "iori-release-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  await writeFile(
+    join(root, "release-public-key.txt"),
+    publicKey.export({ format: "jwk" }).x!,
+  );
+  const names = ["iori-host-linux-x64.tar.gz", "iori-host-macos-arm64.tar.gz"];
+  const manifest = JSON.stringify({
+    version: "1.0.0",
+    terminalDaemonProtocol: 1,
+    assets: names.map((name) => ({ name, size: 123, sha256: "a".repeat(64) })),
+  });
+  const source = new ReleaseSource(root);
+  t.mock.method(
+    source,
+    "get",
+    async (_version: string, name: string) =>
+      new Response(
+        name === "release.json"
+          ? manifest
+          : sign(null, Buffer.from(manifest), privateKey),
+      ),
+  );
+  assert.equal((await source.manifest("1.0.0")).asset.name, names[1]);
 });

@@ -655,6 +655,7 @@ export function SshSetup({
         ) : candidates && candidates.length > 0 ? (
           <Input
             value={query}
+            autoComplete="off"
             placeholder={t("Filter SSH destinations")}
             aria-label={t("Filter SSH destinations")}
             onChange={(event) => setQuery(event.target.value)}

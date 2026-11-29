@@ -81,6 +81,7 @@ import {
   syncMaximizedPanelOverlay,
   type DockGroup,
 } from "./workspace/dock-adapter.ts";
+import { tabActivationTakesFocus } from "./workspace/tab-focus.ts";
 import "./dock.css";
 
 export type { DockGroup };
@@ -190,11 +191,12 @@ export type DockContextValue = {
   ) => void;
   split: (group: DockGroup, direction: "right" | "below") => void;
   setActiveTab: (id: string) => void;
+  requestTabFocus: (id: string, allowFocus?: boolean) => void;
   /** Types a dropped path into the tab's Terminal. */
   dropPath: (tab: WorkspaceTab, drag: PathDrag) => void;
   /** The tab the user just opened or created; focus moves into it (PC). */
   focusRequest?: { tabId: string; nonce: number };
-  focusConsumed: (nonce: number) => void;
+  focusConsumed: (nonce: number) => boolean;
 };
 
 const DockContext = createContext<DockContextValue | null>(null);
@@ -236,24 +238,29 @@ function DockPanel(panel: IDockviewPanelProps<{ tabId: string }>) {
     );
     return () => listener.dispose();
   }, [panel.api]);
-  // A view that takes focus itself (a Terminal) has already; the rest focus
-  // the panel so keys go to what the user opened.
+  // Terminals consume their own requests once xterm is mounted. Other
+  // views focus the panel itself.
+  const tab = tabs.find((item) => item.id === panel.params.tabId);
   const focusNonce =
     focusRequest?.tabId === panel.params.tabId ? focusRequest.nonce : undefined;
   useEffect(() => {
     const element = content.current;
-    if (focusNonce === undefined || !visible || !element) return;
+    if (
+      focusNonce === undefined ||
+      !visible ||
+      !element ||
+      tab?.kind === "terminal"
+    )
+      return;
     return focusAfterDockLayout(element, (takeFocus) => {
-      if (takeFocus && !element.contains(document.activeElement))
-        element.focus({ preventScroll: true });
-      // Terminals consume their request after xterm is mounted and focused.
       if (
-        tabs.find((tab) => tab.id === panel.params.tabId)?.kind !== "terminal"
+        focusConsumed(focusNonce) &&
+        takeFocus &&
+        !element.contains(document.activeElement)
       )
-        focusConsumed(focusNonce);
+        element.focus({ preventScroll: true });
     });
-  }, [focusNonce, visible, focusConsumed, tabs, panel.params.tabId]);
-  const tab = tabs.find((item) => item.id === panel.params.tabId);
+  }, [focusNonce, visible, focusConsumed, tab?.kind]);
   if (!tab) return null;
   return (
     <div
@@ -299,6 +306,7 @@ function DockTabHeader(panel: IDockviewPanelHeaderProps<{ tabId: string }>) {
     saveNewWorktreeLayout,
     maximize,
     closeTab,
+    requestTabFocus,
     closeTerminal,
     stopChild,
     split,
@@ -307,6 +315,7 @@ function DockTabHeader(panel: IDockviewPanelHeaderProps<{ tabId: string }>) {
   } = useDock();
   const tab = tabs.find((item) => item.id === panel.params.tabId);
   const header = useRef<HTMLDivElement>(null);
+  const pointerType = useRef("");
   const [menuOpen, setMenuOpen] = useState(false);
   const now = useTick(
     isStalledCliStatus(tab?.cliStatus),
@@ -417,7 +426,19 @@ function DockTabHeader(panel: IDockviewPanelHeaderProps<{ tabId: string }>) {
               "data-[state=inactive]:text-muted-foreground hover:text-foreground",
               "[&_.cli-elapsed]:ml-1 [&_.cli-elapsed]:shrink-0 [&_.cli-elapsed]:whitespace-nowrap [&_.cli-elapsed]:text-2xs [&_.cli-elapsed]:tabular-nums [&_.cli-elapsed]:text-muted-foreground",
             )}
-            onClick={() => panel.api.setActive()}
+            onPointerDown={(event) => {
+              pointerType.current = event.pointerType;
+            }}
+            onClick={(event) => {
+              panel.api.setActive();
+              requestTabFocus(
+                tab.id,
+                tabActivationTakesFocus(
+                  event.nativeEvent.isTrusted,
+                  event.detail === 0 ? "" : pointerType.current,
+                ),
+              );
+            }}
             onKeyDown={(event) => {
               if (moveDockTabFocus(event.currentTarget, event.key)) {
                 event.preventDefault();
@@ -519,6 +540,8 @@ function DockActions(group: IDockviewHeaderActionsProps) {
   // Closing the popover returns focus to "+"; a chosen shell opens a Terminal
   // that takes focus instead.
   const chosenShell = useRef(false);
+  const chosenTab = useRef<() => void>(undefined);
+  const listPointerType = useRef("");
   const [, refresh] = useState(0);
   useEffect(() => {
     const listener = group.group.api.onDidActivePanelChange(() =>
@@ -680,6 +703,13 @@ function DockActions(group: IDockviewHeaderActionsProps) {
           className="grid w-[16.25rem] gap-0.5 p-1.5"
           side="bottom"
           align="end"
+          onCloseAutoFocus={(event) => {
+            if (!chosenTab.current) return;
+            const focus = chosenTab.current;
+            chosenTab.current = undefined;
+            event.preventDefault();
+            focus();
+          }}
         >
           {dockGroupPanels(group.group).map((panel) => {
             const id = dockPanelTabId(panel);
@@ -692,9 +722,19 @@ function DockActions(group: IDockviewHeaderActionsProps) {
                 variant="ghost"
                 className="h-[1.875rem] w-full justify-start gap-2 px-2 text-xs font-normal data-[active=true]:bg-accent data-[active=true]:font-medium [&>span]:min-w-0 [&>span]:truncate"
                 data-active={activePanelId === panel.id}
-                onClick={() => {
+                onPointerDown={(event) => {
+                  listPointerType.current = event.pointerType;
+                }}
+                onClick={(event) => {
                   panel.api.setActive();
                   dock.setActiveTab(tab.id);
+                  const allowFocus = tabActivationTakesFocus(
+                    event.nativeEvent.isTrusted,
+                    event.detail === 0 ? "" : listPointerType.current,
+                  );
+                  dock.requestTabFocus(tab.id, false);
+                  if (tab.kind === "terminal" && allowFocus)
+                    chosenTab.current = () => dock.requestTabFocus(tab.id);
                   setListOpen(false);
                 }}
               >

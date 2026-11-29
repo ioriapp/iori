@@ -78,6 +78,7 @@ export class TerminalSession {
   hookObserver?: ReturnType<NonNullable<CliHooks["observe"]>>;
   pendingCliCommand?: string;
   lineEditorReady?: LineEditorReady;
+  promptMarkerRepeats?: boolean;
   cliEnteredForeground?: boolean;
   userInputSinceActivity?: boolean;
   cliMarker?: string;

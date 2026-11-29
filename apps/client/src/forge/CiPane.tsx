@@ -1,10 +1,19 @@
 import { translator } from "../i18n.ts";
 import { useNarrowBack } from "../reading/useNarrowBack.ts";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
 import {
   ArrowLeft,
   ChevronRight,
   ExternalLink,
+  MoreHorizontal,
   PanelLeft,
   RotateCcw,
   RotateCw,
@@ -25,6 +34,13 @@ import {
 } from "@iori/protocol";
 import { AsyncState } from "../components/AsyncState.tsx";
 import { Button } from "../components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "../components/ui/dropdown-menu";
 import { connection } from "../connection.ts";
 import { native } from "../native.ts";
 import { forgeMark } from "../forge-status.ts";
@@ -50,6 +66,263 @@ import { ciDuration, ciStatusLabel } from "./ci-format.ts";
 
 type Selection = { kind: "job" | "result"; id: string };
 export type CiSection = "pr" | "ci";
+
+const COMPACT_CI_DETAIL_HEADER_WIDTH = 480;
+
+export function nextCiSectionForKey(
+  current: CiSection,
+  key: string,
+): CiSection | undefined {
+  if (key === "ArrowLeft" || key === "ArrowRight") {
+    return current === "pr" ? "ci" : "pr";
+  }
+  if (key === "Home") return "pr";
+  if (key === "End") return "ci";
+  return undefined;
+}
+
+export function handleCiSectionTabKeyDown(
+  activeSection: CiSection,
+  event: Pick<KeyboardEvent<HTMLButtonElement>, "key" | "preventDefault">,
+  onSelect: (section: CiSection) => void,
+  focusTab: (section: CiSection) => void,
+) {
+  const next = nextCiSectionForKey(activeSection, event.key);
+  if (!next) return;
+  event.preventDefault();
+  onSelect(next);
+  focusTab(next);
+}
+
+export function CiSectionTabs({
+  activeSection,
+  prNumber,
+  onSelect,
+}: {
+  activeSection: CiSection;
+  prNumber?: number;
+  onSelect: (section: CiSection) => void;
+}) {
+  const prTabRef = useRef<HTMLButtonElement>(null);
+  const ciTabRef = useRef<HTMLButtonElement>(null);
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>) =>
+    handleCiSectionTabKeyDown(activeSection, event, onSelect, (next) => {
+      (next === "pr" ? prTabRef : ciTabRef).current?.focus();
+    });
+
+  return (
+    <div
+      role="tablist"
+      aria-label="PR / CI"
+      className="flex shrink-0 items-center rounded-md border border-border-subtle bg-muted/40 p-0.5"
+    >
+      <button
+        ref={prTabRef}
+        type="button"
+        role="tab"
+        aria-selected={activeSection === "pr"}
+        tabIndex={activeSection === "pr" ? 0 : -1}
+        data-iori-action="ci-section-pr"
+        className={cn(
+          "cursor-pointer rounded-sm px-2 py-0.5 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/40 [@media(pointer:coarse)]:min-h-8 [@media(pointer:coarse)]:px-3",
+          activeSection === "pr"
+            ? "bg-background text-foreground shadow-2xs"
+            : "text-muted-foreground hover:text-foreground",
+        )}
+        onClick={() => onSelect("pr")}
+        onKeyDown={handleKeyDown}
+      >
+        {prNumber !== undefined ? `PR #${prNumber}` : "PR"}
+      </button>
+      <button
+        ref={ciTabRef}
+        type="button"
+        role="tab"
+        aria-selected={activeSection === "ci"}
+        tabIndex={activeSection === "ci" ? 0 : -1}
+        data-iori-action="ci-section-ci"
+        className={cn(
+          "cursor-pointer rounded-sm px-2 py-0.5 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/40 [@media(pointer:coarse)]:min-h-8 [@media(pointer:coarse)]:px-3",
+          activeSection === "ci"
+            ? "bg-background text-foreground shadow-2xs"
+            : "text-muted-foreground hover:text-foreground",
+        )}
+        onClick={() => onSelect("ci")}
+        onKeyDown={handleKeyDown}
+      >
+        CI
+      </button>
+    </div>
+  );
+}
+
+export type CiDetailHeaderProps = {
+  headerRef?: (element: HTMLDivElement | null) => void;
+  narrow: boolean;
+  compact: boolean;
+  listToggle: React.ReactNode;
+  statusState: ForgeCiState;
+  title: string;
+  meta: string;
+  showSendFailure: boolean;
+  agentTargets: AgentTarget[];
+  hasLogs: boolean;
+  wrap: boolean;
+  jobUrl?: string;
+  locale: string;
+  onSendFailure: (terminalId?: string) => void;
+  onOpenFind: () => void;
+  onToggleWrap: () => void;
+  onOpenBrowser?: () => void;
+};
+
+export function CiDetailHeader({
+  headerRef,
+  narrow,
+  compact,
+  listToggle,
+  statusState,
+  title,
+  meta,
+  showSendFailure,
+  agentTargets,
+  hasLogs,
+  wrap,
+  jobUrl,
+  locale,
+  onSendFailure,
+  onOpenFind,
+  onToggleWrap,
+  onOpenBrowser,
+}: CiDetailHeaderProps) {
+  const t = translator(locale);
+  const hasDetailMoreActions = Boolean(hasLogs || (jobUrl && onOpenBrowser));
+
+  return (
+    <div
+      ref={headerRef}
+      data-iori-part="ci-detail-header"
+      className={cn(
+        "flex min-h-11 shrink-0 items-center gap-2 border-b border-border bg-background px-2 py-1.5",
+        narrow && "[@media(pointer:coarse)]:px-1",
+      )}
+    >
+      {listToggle}
+      {/* A long name keeps its line; the state moves under it. */}
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
+        <span className="flex min-w-0 max-w-full items-center gap-2">
+          <CiStateIcon state={statusState} size={16} />
+          <span className="min-w-0 flex-1 truncate font-semibold text-foreground">
+            {title}
+          </span>
+        </span>
+        {meta && (
+          <span className="max-w-full min-w-0 truncate text-xs font-normal text-muted-foreground">
+            {meta}
+          </span>
+        )}
+      </div>
+      {showSendFailure && (
+        <AgentTargetPicker
+          targets={agentTargets}
+          locale={locale}
+          label={t("Send failure to Agent")}
+          actionId="ci-send-failure-to-agent"
+          compact={compact}
+          size="xs"
+          variant="outline"
+          className="shrink-0 [@media(pointer:coarse)]:min-h-11"
+          onSend={onSendFailure}
+        />
+      )}
+      {hasLogs && (
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className="shrink-0 [@media(pointer:coarse)]:size-11"
+          aria-label={t("Find in log")}
+          title={`${t("Find in log")} (Ctrl+F)`}
+          data-iori-action="ci-log-find"
+          onClick={onOpenFind}
+        >
+          <Search />
+        </Button>
+      )}
+      {compact ? (
+        hasDetailMoreActions && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="shrink-0 [@media(pointer:coarse)]:size-11"
+                aria-label={t("More actions")}
+                title={t("More actions")}
+                data-iori-action="ci-detail-more"
+              >
+                <MoreHorizontal />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {hasLogs && (
+                <DropdownMenuCheckboxItem
+                  checked={wrap}
+                  data-iori-action="ci-log-wrap"
+                  className="[@media(pointer:coarse)]:min-h-11"
+                  onCheckedChange={() => onToggleWrap()}
+                >
+                  <WrapText />
+                  <span>{t("Wrap long lines")}</span>
+                </DropdownMenuCheckboxItem>
+              )}
+              {jobUrl && onOpenBrowser && (
+                <DropdownMenuItem
+                  data-iori-action="ci-job-open-browser"
+                  className="[@media(pointer:coarse)]:min-h-11"
+                  onSelect={onOpenBrowser}
+                >
+                  <ExternalLink />
+                  <span>{t("Open this job in browser")}</span>
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )
+      ) : (
+        <>
+          {hasLogs && (
+            <Button
+              variant={wrap ? "secondary" : "ghost"}
+              size="icon-sm"
+              className="[@media(pointer:coarse)]:size-11"
+              aria-pressed={wrap}
+              aria-label={t("Wrap long lines")}
+              title={t("Wrap long lines")}
+              data-iori-action="ci-log-wrap"
+              onClick={onToggleWrap}
+            >
+              <WrapText />
+            </Button>
+          )}
+          {jobUrl && onOpenBrowser && (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="[@media(pointer:coarse)]:size-11"
+              aria-label={t("Open this job in browser")}
+              title={t("Open this job in browser")}
+              data-iori-action="ci-job-open-browser"
+              onClick={onOpenBrowser}
+            >
+              <ExternalLink />
+            </Button>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
 export type CiViewState = {
   section?: CiSection;
   selected?: Selection;
@@ -175,6 +448,25 @@ function CiWorkspace({
     setView((current) => ({ ...current, ...value }));
   const changeRatio = useSavedViewState(view, onViewState);
   const [narrow, setNarrow] = useState(false);
+  const [detailHeaderEl, setDetailHeaderEl] = useState<HTMLDivElement | null>(
+    null,
+  );
+  const [detailHeaderNarrow, setDetailHeaderNarrow] = useState(false);
+  useLayoutEffect(() => {
+    if (!detailHeaderEl) return;
+    const measure = () => {
+      const width = detailHeaderEl.clientWidth;
+      if (width > 0) {
+        setDetailHeaderNarrow(width < COMPACT_CI_DETAIL_HEADER_WIDTH);
+      }
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(detailHeaderEl);
+    return () => observer.disconnect();
+  }, [detailHeaderEl]);
+  const compactDetailHeader = narrow || detailHeaderNarrow;
   const [ci, setCi] = useState<ForgeCi>();
   const [loading, setLoading] = useState(false);
   // A failed read, and why when the Host could tell.
@@ -547,42 +839,11 @@ function CiWorkspace({
           field="ci-worktree"
         />
       </div>
-      <div
-        role="tablist"
-        aria-label="PR / CI"
-        className="flex shrink-0 items-center rounded-md border border-border-subtle bg-muted/40 p-0.5"
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeSection === "pr"}
-          data-iori-action="ci-section-pr"
-          className={cn(
-            "cursor-pointer rounded-sm px-2 py-0.5 text-xs font-medium transition-colors [@media(pointer:coarse)]:min-h-8 [@media(pointer:coarse)]:px-3",
-            activeSection === "pr"
-              ? "bg-background text-foreground shadow-2xs"
-              : "text-muted-foreground hover:text-foreground",
-          )}
-          onClick={() => update({ section: "pr" })}
-        >
-          {prNumber !== undefined ? `PR #${prNumber}` : "PR"}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeSection === "ci"}
-          data-iori-action="ci-section-ci"
-          className={cn(
-            "cursor-pointer rounded-sm px-2 py-0.5 text-xs font-medium transition-colors [@media(pointer:coarse)]:min-h-8 [@media(pointer:coarse)]:px-3",
-            activeSection === "ci"
-              ? "bg-background text-foreground shadow-2xs"
-              : "text-muted-foreground hover:text-foreground",
-          )}
-          onClick={() => update({ section: "ci" })}
-        >
-          CI
-        </button>
-      </div>
+      <CiSectionTabs
+        activeSection={activeSection}
+        prNumber={prNumber}
+        onSelect={(section) => update({ section })}
+      />
       {activeSection === "ci" && hasCi && ci?.commit && (
         <span
           className="flex min-w-0 flex-1 items-baseline gap-2 overflow-hidden whitespace-nowrap"
@@ -869,99 +1130,52 @@ function CiWorkspace({
         selected.kind === "job" ? selected.job.id : selected.result.id
       }
     >
-      <div
-        className={cn(
-          "flex min-h-11 shrink-0 items-center gap-2 border-b border-border bg-background px-2 py-1.5",
-          narrow && "[@media(pointer:coarse)]:px-1",
-        )}
-      >
-        {listToggle}
-        {/* A long name keeps its line; the state moves under it. */}
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
-          <span className="flex min-w-0 max-w-full items-center gap-2">
-            <CiStateIcon state={forgeCiState(status)} size={16} />
-            <span className="min-w-0 truncate font-semibold text-foreground">
-              {selected.kind === "job"
-                ? selected.job.name
-                : selected.result.name}
-            </span>
-          </span>
-          <span className="max-w-full shrink-0 truncate text-xs font-normal text-muted-foreground">
-            {[
-              shownStatus && ciStatusLabel(shownStatus),
-              selected.kind === "job"
-                ? ciDuration(selected.job, now)
-                : selected.result.description,
-              selected.kind === "job" ? selected.run.name : undefined,
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-          </span>
-        </div>
-        {selected.kind === "job" &&
-          forgeCiState(selected.job.status) === "failed" && (
-            <AgentTargetPicker
-              targets={onSendTextToTerminal ? agentTargets : []}
-              locale={locale}
-              label={t("Send failure to Agent")}
-              actionId="ci-send-failure-to-agent"
-              size="xs"
-              variant="outline"
-              className="shrink-0 [@media(pointer:coarse)]:min-h-11"
-              onSend={(terminalId) => {
-                if (!onSendTextToTerminal) return;
-                const message = formatCiFailureForAgent({
-                  jobName: selected.job.name,
-                  runName: selected.run.name,
-                  jobId: selected.job.id,
-                  failedStepName: failureContext?.failedStepName,
-                  errorExcerpt: failureContext?.errorExcerpt ?? "",
-                });
-                onSendTextToTerminal(message, terminalId);
-              }}
-            />
-          )}
-        {selected.kind === "job" && ci.logs && (
-          <>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="[@media(pointer:coarse)]:size-11"
-              aria-label={t("Find in log")}
-              title={`${t("Find in log")} (Ctrl+F)`}
-              data-iori-action="ci-log-find"
-              onClick={() => setFindRequest((value) => value + 1)}
-            >
-              <Search />
-            </Button>
-            <Button
-              variant={view.wrap ? "secondary" : "ghost"}
-              size="icon-sm"
-              className="[@media(pointer:coarse)]:size-11"
-              aria-pressed={view.wrap === true}
-              aria-label={t("Wrap long lines")}
-              title={t("Wrap long lines")}
-              data-iori-action="ci-log-wrap"
-              onClick={() => update({ wrap: !view.wrap })}
-            >
-              <WrapText />
-            </Button>
-          </>
-        )}
-        {selected.kind === "job" && selected.job.url && (
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="[@media(pointer:coarse)]:size-11"
-            aria-label={t("Open this job in browser")}
-            title={t("Open this job in browser")}
-            data-iori-action="ci-job-open-browser"
-            onClick={() => openUrl(selected.job.url)}
-          >
-            <ExternalLink />
-          </Button>
-        )}
-      </div>
+      <CiDetailHeader
+        headerRef={setDetailHeaderEl}
+        narrow={narrow}
+        compact={compactDetailHeader}
+        listToggle={listToggle}
+        statusState={forgeCiState(status)}
+        title={
+          selected.kind === "job" ? selected.job.name : selected.result.name
+        }
+        meta={[
+          shownStatus && ciStatusLabel(shownStatus),
+          selected.kind === "job"
+            ? ciDuration(selected.job, now)
+            : selected.result.description,
+          selected.kind === "job" ? selected.run.name : undefined,
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+        showSendFailure={
+          selected.kind === "job" &&
+          forgeCiState(selected.job.status) === "failed"
+        }
+        agentTargets={onSendTextToTerminal ? agentTargets : []}
+        hasLogs={selected.kind === "job" && Boolean(ci.logs)}
+        wrap={view.wrap === true}
+        jobUrl={selected.kind === "job" ? selected.job.url : undefined}
+        locale={locale}
+        onSendFailure={(terminalId) => {
+          if (!onSendTextToTerminal || selected.kind !== "job") return;
+          const message = formatCiFailureForAgent({
+            jobName: selected.job.name,
+            runName: selected.run.name,
+            jobId: selected.job.id,
+            failedStepName: failureContext?.failedStepName,
+            errorExcerpt: failureContext?.errorExcerpt ?? "",
+          });
+          onSendTextToTerminal(message, terminalId);
+        }}
+        onOpenFind={() => setFindRequest((value) => value + 1)}
+        onToggleWrap={() => update({ wrap: !view.wrap })}
+        onOpenBrowser={
+          selected.kind === "job" && selected.job.url
+            ? () => openUrl(selected.job.url)
+            : undefined
+        }
+      />
       {selected.kind === "job" && ci.logs ? (
         forgeCiState(selected.job.status) === "skipped" ? (
           <ForgeNotice>

@@ -644,6 +644,7 @@ export function FileTree({
             <Input
               ref={filterInput}
               autoFocus
+              autoComplete="off"
               className="h-7 text-xs [@media(pointer:coarse)]:h-10"
               aria-label={t("Filter by file name")}
               data-iori-field="file-filter"

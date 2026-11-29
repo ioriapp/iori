@@ -115,7 +115,7 @@ type Props = {
   claimSizeOnOpen: boolean;
   /** Changes when the user opens this Terminal; it then takes focus. */
   focusNonce?: number;
-  onFocusConsumed: (nonce: number) => void;
+  onFocusConsumed: (nonce: number) => boolean;
   /** Whether the view is on screen. A hidden retained view neither measures
    * nor claims the size; showing it claims the size like opening it. */
   visible: boolean;
@@ -1493,8 +1493,8 @@ export function TerminalPane({
       mountRef.current;
     if (!panel) return;
     return focusAfterDockLayout(panel, (takeFocus) => {
-      if (takeFocus) terminalRef.current?.focus();
-      onFocusConsumed(focusNonce);
+      if (onFocusConsumed(focusNonce) && takeFocus)
+        terminalRef.current?.focus();
     });
   }, [focusNonce, mounted, visible, onFocusConsumed]);
 
@@ -1976,6 +1976,8 @@ export function TerminalPane({
         >
           <Input
             autoFocus
+            autoComplete="off"
+            spellCheck={false}
             className="h-7.5 min-w-24 flex-1"
             aria-label={t("Search terminal output")}
             data-iori-field="terminal-search"

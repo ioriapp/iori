@@ -323,6 +323,8 @@ function WorkspaceFrameInner({
     terminalViewIds,
     focusRequest,
     focusConsumed,
+    requestTabFocus,
+    clearFocus,
     addTab,
     addPanel,
     openTerminal,
@@ -447,6 +449,7 @@ function WorkspaceFrameInner({
   });
 
   resetScopeRef.current = () => {
+    clearFocus();
     setMaximizedGroup(undefined);
     setFileHistoryRequest(undefined);
     setDiffOpenRequest(undefined);
@@ -488,6 +491,7 @@ function WorkspaceFrameInner({
     onBackHandler,
     shownMobileTab,
     hasPendingTransition,
+    requestTabFocus,
   });
 
   const beginSidebarViewDrag =
@@ -682,6 +686,7 @@ function WorkspaceFrameInner({
     dropSidebarView,
     split: splitGroup,
     setActiveTab: activateTab,
+    requestTabFocus,
     dropPath,
     focusRequest,
     focusConsumed,

@@ -36,10 +36,18 @@ import {
   redo,
 } from "@codemirror/commands";
 import {
+  SearchQuery,
+  closeSearchPanel,
+  findNext,
+  findPrevious,
+  getSearchQuery,
   highlightSelectionMatches,
   openSearchPanel,
+  replaceAll,
+  replaceNext,
   search,
   searchKeymap,
+  setSearchQuery,
 } from "@codemirror/search";
 import {
   LanguageDescription,
@@ -76,6 +84,21 @@ import {
   editorPhrasesExtension,
   ioriEditorExtensions,
 } from "./codemirror-theme.ts";
+import {
+  EditorFindPanel,
+  type EditorFindFocusRequest,
+} from "./EditorFindPanel.tsx";
+import {
+  computeSearchMatchSummary,
+  type SearchMatchSummary,
+} from "./editor-find.ts";
+
+function createHiddenSearchPanel() {
+  const dom = document.createElement("div");
+  dom.style.display = "none";
+  dom.setAttribute("aria-hidden", "true");
+  return { dom };
+}
 
 export const MAX_EDIT_BYTES = 2 * 1024 * 1024;
 export const MAX_EDIT_LINE_LENGTH = 20_000;
@@ -402,6 +425,21 @@ export function CodeEditorSurface({
   const [conflict, setConflict] = useState(false);
   const [saveError, setSaveError] = useState<string>();
   const [goToOpen, setGoToOpen] = useState(false);
+  const [findOpen, setFindOpen] = useState(false);
+  const [replaceOpen, setReplaceOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState(() => position.query);
+  const [replaceText, setReplaceText] = useState("");
+  const [caseSensitive, setCaseSensitive] = useState(false);
+  const [wholeWord, setWholeWord] = useState(false);
+  const [regexp, setRegexp] = useState(false);
+  const [findSummary, setFindSummary] = useState<SearchMatchSummary>({
+    kind: "empty",
+  });
+  const [findFocusRequest, setFindFocusRequest] =
+    useState<EditorFindFocusRequest>({
+      target: "find",
+      seq: 0,
+    });
   const [docLineCount, setDocLineCount] = useState(1);
   const [contextSnapshot, setContextSnapshot] = useState<{
     hasText: boolean;
@@ -447,6 +485,22 @@ export function CodeEditorSurface({
   conflictRef.current = conflict;
   const saveErrorRef = useRef(saveError);
   saveErrorRef.current = saveError;
+  const findOpenRef = useRef(findOpen);
+  findOpenRef.current = findOpen;
+  const findStateRef = useRef({
+    query: findQuery,
+    replace: replaceText,
+    caseSensitive,
+    wholeWord,
+    regexp,
+  });
+  findStateRef.current = {
+    query: findQuery,
+    replace: replaceText,
+    caseSensitive,
+    wholeWord,
+    regexp,
+  };
 
   const savedTextRef = useRef("");
   const savedRevisionRef = useRef<string | undefined>(info.revision);
@@ -809,19 +863,117 @@ export function CodeEditorSurface({
     });
   }, []);
 
+  const applySearchState = useCallback(
+    (
+      next: {
+        query: string;
+        replace: string;
+        caseSensitive: boolean;
+        wholeWord: boolean;
+        regexp: boolean;
+      },
+      options?: { syncPosition?: boolean },
+    ) => {
+      findStateRef.current = next;
+      setFindQuery(next.query);
+      setReplaceText(next.replace);
+      setCaseSensitive(next.caseSensitive);
+      setWholeWord(next.wholeWord);
+      setRegexp(next.regexp);
+
+      const view = viewRef.current;
+      if (view) {
+        const sq = new SearchQuery({
+          search: next.query,
+          replace: next.replace,
+          caseSensitive: next.caseSensitive,
+          wholeWord: next.wholeWord,
+          regexp: next.regexp,
+        });
+        view.dispatch({ effects: setSearchQuery.of(sq) });
+        setFindSummary(computeSearchMatchSummary(view.state, sq));
+      } else {
+        setFindSummary({ kind: "empty" });
+      }
+
+      if (
+        options?.syncPosition !== false &&
+        next.query !== latestPositionRef.current.query
+      ) {
+        onPositionRef.current({
+          ...latestPositionRef.current,
+          query: next.query,
+        });
+      }
+    },
+    [],
+  );
+
+  const closeFind = useCallback((focusEditor = true) => {
+    findOpenRef.current = false;
+    setFindOpen(false);
+    const view = viewRef.current;
+    if (view) {
+      closeSearchPanel(view);
+      if (focusEditor) view.focus();
+    }
+  }, []);
+
+  const openGoTo = useCallback(() => {
+    closeFind(false);
+    setGoToOpen(true);
+  }, [closeFind]);
+
   const openFind = useCallback((replace = false) => {
     const view = viewRef.current;
     if (!view) return;
+    setGoToOpen(false);
+
+    const sel = view.state.selection.main;
+    const selectedText =
+      !sel.empty && sel.to <= sel.from + 100
+        ? view.state.sliceDoc(sel.from, sel.to)
+        : "";
+    const singleLineSelection =
+      selectedText && !selectedText.includes("\n") ? selectedText : "";
+
+    const current = findStateRef.current;
+    const nextState = {
+      ...current,
+      query: singleLineSelection || current.query,
+    };
+    const sq = new SearchQuery({
+      search: nextState.query,
+      replace: nextState.replace,
+      caseSensitive: nextState.caseSensitive,
+      wholeWord: nextState.wholeWord,
+      regexp: nextState.regexp,
+    });
+
     openSearchPanel(view);
-    if (replace) {
-      window.requestAnimationFrame(() => {
-        const replaceInput =
-          view.dom.querySelector<HTMLInputElement>('[name="replace"]');
-        if (replaceInput) {
-          replaceInput.focus();
-          replaceInput.select();
-        }
+    view.dispatch({ effects: setSearchQuery.of(sq) });
+    findStateRef.current = nextState;
+    setFindQuery(nextState.query);
+    setFindSummary(computeSearchMatchSummary(view.state, sq));
+    if (nextState.query !== latestPositionRef.current.query) {
+      onPositionRef.current({
+        ...latestPositionRef.current,
+        query: nextState.query,
       });
+    }
+
+    const wasOpen = findOpenRef.current;
+    findOpenRef.current = true;
+    setFindOpen(true);
+
+    if (replace && editingRef.current) {
+      setReplaceOpen(true);
+      setFindFocusRequest((prev) => ({ target: "replace", seq: prev.seq + 1 }));
+    } else {
+      if (!wasOpen) {
+        setReplaceOpen(false);
+      }
+      setFindFocusRequest((prev) => ({ target: "find", seq: prev.seq + 1 }));
     }
   }, []);
 
@@ -889,7 +1041,7 @@ export function CodeEditorSurface({
       highlightSelectionMatches(),
       selectedLinesField,
       lineNumberAttributePlugin,
-      search({ top: true }),
+      search({ top: true, createPanel: createHiddenSearchPanel }),
       keymap.of([
         {
           key: "Mod-s",
@@ -899,9 +1051,16 @@ export function CodeEditorSurface({
           },
         },
         {
+          key: "Mod-f",
+          run: () => {
+            openFind(false);
+            return true;
+          },
+        },
+        {
           key: "Mod-g",
           run: () => {
-            setGoToOpen(true);
+            openGoTo();
             return true;
           },
         },
@@ -910,6 +1069,16 @@ export function CodeEditorSurface({
           run: () => {
             openFind(true);
             return true;
+          },
+        },
+        {
+          key: "Escape",
+          run: () => {
+            if (findOpenRef.current) {
+              closeFind(true);
+              return true;
+            }
+            return false;
           },
         },
         {
@@ -946,6 +1115,21 @@ export function CodeEditorSurface({
               clearAutosaveTimer();
             }
           }
+        }
+        if (
+          findOpenRef.current &&
+          (update.docChanged ||
+            update.selectionSet ||
+            update.transactions.some((tr) =>
+              tr.effects.some((effect) => effect.is(setSearchQuery)),
+            ))
+        ) {
+          setFindSummary(
+            computeSearchMatchSummary(
+              update.state,
+              getSearchQuery(update.state),
+            ),
+          );
         }
       }),
       EditorView.domEventHandlers({
@@ -1054,6 +1238,7 @@ export function CodeEditorSurface({
 
   // Reconfigure editing / read-only mode.
   useEffect(() => {
+    if (!editingState) setReplaceOpen(false);
     const view = viewRef.current;
     if (!view) return;
     view.dispatch({
@@ -1067,6 +1252,28 @@ export function CodeEditorSurface({
       ],
     });
   }, [editingState]);
+
+  // Keep per-file saved query synchronized with CodeMirror's SearchQuery across
+  // initial loads, tab switches, and remounts.
+  useEffect(() => {
+    if (!loaded) return;
+    if (position.query !== findStateRef.current.query) {
+      applySearchState(
+        { ...findStateRef.current, query: position.query },
+        { syncPosition: false },
+      );
+    } else if (viewRef.current) {
+      const sq = new SearchQuery({
+        search: findStateRef.current.query,
+        replace: findStateRef.current.replace,
+        caseSensitive: findStateRef.current.caseSensitive,
+        wholeWord: findStateRef.current.wholeWord,
+        regexp: findStateRef.current.regexp,
+      });
+      viewRef.current.dispatch({ effects: setSearchQuery.of(sq) });
+      setFindSummary(computeSearchMatchSummary(viewRef.current.state, sq));
+    }
+  }, [loaded, position.query, applySearchState]);
 
   // Sync selected line range decoration (from gutter selection or jump-to-line).
   useEffect(() => {
@@ -1136,8 +1343,8 @@ export function CodeEditorSurface({
   }, [replaceRequest, openFind]);
 
   useEffect(() => {
-    if (goToRequest > 0) setGoToOpen(true);
-  }, [goToRequest]);
+    if (goToRequest > 0) openGoTo();
+  }, [goToRequest, openGoTo]);
 
   useEffect(() => {
     pendingJumpRef.current = jumpRequest;
@@ -1243,7 +1450,7 @@ export function CodeEditorSurface({
       icon: <CornerDownLeft />,
       shortcut: "Ctrl+G",
       action: "open-go-to-line",
-      run: () => setGoToOpen(true),
+      run: openGoTo,
     },
     ...extraActions,
   ];
@@ -1255,7 +1462,7 @@ export function CodeEditorSurface({
 
   return (
     <div
-      className="relative flex min-h-0 flex-1 flex-col bg-background"
+      className="@container relative flex min-h-0 flex-1 flex-col bg-background"
       data-iori-view="file-editor"
       data-iori-editing={editingState ? "true" : "false"}
       data-iori-dirty={dirty ? "true" : "false"}
@@ -1326,9 +1533,103 @@ export function CodeEditorSurface({
         </div>
       )}
 
+      {findOpen && (
+        <EditorFindPanel
+          query={findQuery}
+          replace={replaceText}
+          caseSensitive={caseSensitive}
+          wholeWord={wholeWord}
+          regexp={regexp}
+          canReplace={editingState}
+          replaceOpen={replaceOpen}
+          summary={findSummary}
+          locale={locale}
+          focusRequest={findFocusRequest}
+          onQueryChange={(query) =>
+            applySearchState({ ...findStateRef.current, query })
+          }
+          onReplaceChange={(replace) =>
+            applySearchState(
+              { ...findStateRef.current, replace },
+              { syncPosition: false },
+            )
+          }
+          onToggleCaseSensitive={() =>
+            applySearchState(
+              {
+                ...findStateRef.current,
+                caseSensitive: !findStateRef.current.caseSensitive,
+              },
+              { syncPosition: false },
+            )
+          }
+          onToggleWholeWord={() =>
+            applySearchState(
+              {
+                ...findStateRef.current,
+                wholeWord: !findStateRef.current.wholeWord,
+              },
+              { syncPosition: false },
+            )
+          }
+          onToggleRegexp={() =>
+            applySearchState(
+              {
+                ...findStateRef.current,
+                regexp: !findStateRef.current.regexp,
+              },
+              { syncPosition: false },
+            )
+          }
+          onToggleReplaceOpen={() =>
+            setReplaceOpen((open) => {
+              const next = !open;
+              if (next) {
+                setFindFocusRequest((prev) => ({
+                  target: "replace",
+                  seq: prev.seq + 1,
+                }));
+              }
+              return next;
+            })
+          }
+          onOpenFind={() =>
+            setFindFocusRequest((prev) => ({
+              target: "find",
+              seq: prev.seq + 1,
+            }))
+          }
+          onOpenReplace={() => {
+            if (!editingRef.current) return;
+            setReplaceOpen(true);
+            setFindFocusRequest((prev) => ({
+              target: "replace",
+              seq: prev.seq + 1,
+            }));
+          }}
+          onFindNext={() => {
+            const view = viewRef.current;
+            if (view) findNext(view);
+          }}
+          onFindPrevious={() => {
+            const view = viewRef.current;
+            if (view) findPrevious(view);
+          }}
+          onReplaceNext={() => {
+            const view = viewRef.current;
+            if (view && editingRef.current) replaceNext(view);
+          }}
+          onReplaceAll={() => {
+            const view = viewRef.current;
+            if (view && editingRef.current) replaceAll(view);
+          }}
+          onClose={() => closeFind(true)}
+        />
+      )}
+
       {goToOpen && (
         <form
-          className="absolute top-2 right-4 z-(--z-popover) flex items-center gap-1 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-md"
+          className="absolute top-2 right-2 left-2 z-(--z-popover) flex max-w-[calc(100%-1rem)] items-center gap-1 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-md @[420px]:right-4 @[420px]:left-auto"
           data-iori-view="editor-goto"
           onSubmit={(event) => {
             event.preventDefault();
@@ -1342,7 +1643,11 @@ export function CodeEditorSurface({
           <Input
             ref={goToInputRef}
             inputMode="numeric"
-            className="h-7 w-[min(16rem,50vw)] text-xs text-popover-foreground [@media(pointer:coarse)]:h-10"
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="off"
+            spellCheck={false}
+            className="h-7 min-w-0 flex-1 text-xs text-popover-foreground @[420px]:w-[min(16rem,50vw)] [@media(pointer:coarse)]:h-10"
             data-iori-field="editor-goto-line"
             aria-label={t("Go to line")}
             placeholder={t("Line (1–{value1})").replace("{value1}", () =>

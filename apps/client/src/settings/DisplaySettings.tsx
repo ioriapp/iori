@@ -239,6 +239,7 @@ function TerminalFontSettings({
                   // cmdk finds and focuses its input by the ID it generates.
                   ref={setInput}
                   value={value}
+                  autoComplete="off"
                   {...(!selectedFont && { "aria-activedescendant": undefined })}
                   data-iori-field="terminal-font-family"
                   placeholder="JetBrains Mono"

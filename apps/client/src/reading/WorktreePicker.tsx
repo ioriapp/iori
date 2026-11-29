@@ -47,7 +47,7 @@ export function WorktreePicker({
   if (sorted.length < 2) {
     return (
       <span
-        className="reading-worktree inline-flex h-7 max-w-full min-w-0 items-center gap-1.5 rounded-sm px-2 text-xs font-medium whitespace-nowrap text-foreground select-none [@media(pointer:coarse)]:min-h-11"
+        className="reading-worktree inline-flex h-7 max-w-full min-w-0 shrink items-center gap-1.5 overflow-hidden rounded-sm px-2 text-xs font-medium whitespace-nowrap text-foreground select-none [@media(pointer:coarse)]:min-h-11"
         title={root}
         data-iori-field={field}
       >
@@ -65,7 +65,7 @@ export function WorktreePicker({
         <Button
           variant="ghost"
           size="sm"
-          className="reading-worktree h-7 max-w-full min-w-0 gap-1.5 px-2 text-xs font-medium text-foreground [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
+          className="reading-worktree h-7 max-w-full min-w-0 shrink gap-1.5 overflow-hidden px-2 text-xs font-medium text-foreground [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
           title={root}
           data-iori-field={field}
         >

@@ -64,7 +64,9 @@ test("デーモンと繋ぎ直した後も親をチームの指示とコマン�
     const startup = await readyStartup(pty, parent.startup);
     stage("再開した親からiori tasksを実行する");
     await actorCommand(pty, "after-loss", ["tasks"]);
-    const output = await pty.output(`ACTOR_INSTRUCTIONS:${startup}:`);
+    const output = await pty.output(
+      new RegExp(`ACTOR_INSTRUCTIONS:${startup}:[^\\n]*\\n`, "u"),
+    );
     assert.ok(
       output
         .slice(output.indexOf(`ACTOR_INSTRUCTIONS:${startup}:`))
@@ -102,7 +104,9 @@ test("繋ぎ直し後のシェルが残っていてもHost再起動後に親を�
     const startup = await readyStartup(pty, parent.startup);
     stage("Host再起動後の親からiori tasksを実行する");
     await actorCommand(pty, "after-host-restart", ["tasks"]);
-    const output = await pty.output(`ACTOR_INSTRUCTIONS:${startup}:`);
+    const output = await pty.output(
+      new RegExp(`ACTOR_INSTRUCTIONS:${startup}:[^\\n]*\\n`, "u"),
+    );
     assert.ok(
       output
         .slice(output.indexOf(`ACTOR_INSTRUCTIONS:${startup}:`))

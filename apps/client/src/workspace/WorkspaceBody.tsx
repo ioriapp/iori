@@ -113,7 +113,7 @@ export function createWorkspacePanelRenderer({
   foreground: boolean;
   nativeMobile: boolean;
   focusRequest?: PendingFocusRequest;
-  focusConsumed: (nonce: number) => void;
+  focusConsumed: (nonce: number) => boolean;
   claimTerminals: Set<string>;
   setClaimTerminals: Dispatch<SetStateAction<Set<string>>>;
   closeTab: (id: string, panelId?: string, preservePane?: boolean) => void;

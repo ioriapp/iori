@@ -4,10 +4,44 @@ import { createRequire } from "node:module";
 import { basename, win32 } from "node:path";
 import { platform } from "node:os";
 import { promisify } from "node:util";
+import { macosForeground } from "./linux-foreground.ts";
 
 export type ShellActivity = { busy: boolean; command?: string };
 const require = createRequire(import.meta.url);
 const execFileAsync = promisify(execFile);
+
+export function parseMacosCommand(
+  stdout: string,
+  foreground: number,
+): string | undefined {
+  for (const line of stdout.split("\n")) {
+    const match = /^(\d+)[ \t]+(.+)$/u.exec(line.trim());
+    if (match && Number(match[1]) === foreground)
+      return basename(match[2].trim()) || undefined;
+  }
+  return undefined;
+}
+
+async function macosActivity(
+  pid: number,
+  name: boolean,
+): Promise<ShellActivity> {
+  const activity = await macosForeground(pid);
+  if (!activity?.busy) return { busy: false };
+  if (!name || !activity.tty) return { busy: true };
+  try {
+    // Query only process metadata: command lines may contain secrets.
+    const { stdout } = await execFileAsync(
+      "/bin/ps",
+      ["-o", "pgid=,comm=", "-t", activity.tty],
+      { timeout: 3000 },
+    );
+    const command = parseMacosCommand(stdout, activity.foreground);
+    return command ? { busy: true, command } : { busy: true };
+  } catch {
+    return { busy: true };
+  }
+}
 
 async function linuxActivity(
   pid: number,
@@ -147,6 +181,8 @@ export async function shellActivity(
   options: { name?: boolean } = {},
 ): Promise<ShellActivity> {
   if (platform() === "linux") return linuxActivity(pid, options.name !== false);
+  if (platform() === "darwin")
+    return macosActivity(pid, options.name !== false);
   if (platform() === "win32")
     return windowsActivity(pid, options.name !== false);
   return { busy: false };

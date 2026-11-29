@@ -19,6 +19,15 @@ async function daemonThreadCount(pid) {
     assert.ok(match, "expected Threads line in /proc/<pid>/status");
     return Number(match[1]);
   }
+  if (process.platform === "darwin") {
+    const { stdout } = await run("ps", ["-M", "-p", String(pid)]);
+    const count = stdout.split("\n").filter((line) => line.trim()).length - 1;
+    assert.ok(
+      Number.isInteger(count) && count > 0,
+      `unexpected thread count: ${stdout}`,
+    );
+    return count;
+  }
   if (process.platform === "win32") {
     const { stdout } = await run(
       "powershell.exe",

@@ -1,46 +1,14 @@
 use serde_json::{Value, json};
 use std::{path::PathBuf, process::Stdio};
 use tauri::Emitter;
-use tokio::{io::AsyncBufReadExt, io::BufReader, process::Command};
+use tokio::process::Command;
 
-fn home() -> Result<PathBuf, String> {
-    super::ssh::platform::home()
-}
+pub(super) use super::posix::invite;
+use super::posix::{failure, home, local_request, run};
+
 fn data_root() -> Result<PathBuf, String> {
-    Ok(std::env::var_os("XDG_DATA_HOME")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or(home()?.join(".local/share")))
+    super::posix::data_root(".local/share")
 }
-async fn local_request(method: &str) -> Result<Value, String> {
-    // Use the same bundled helper and user-only control endpoint as SSH setup.
-    let output = Command::new(home()?.join(".local/lib/iori-host/runtime/node"))
-        .args([
-            "--input-type=module",
-            "-e",
-            include_str!("ssh/control.mjs"),
-            method,
-        ])
-        .stdin(Stdio::null())
-        .output()
-        .await
-        .map_err(|error| error.to_string())?;
-    for line in String::from_utf8_lossy(&output.stdout).lines() {
-        if let Some(value) = super::ssh::output::parse_line(line)?
-            && value["type"] == "control"
-        {
-            if value["ok"] == true {
-                return Ok(value["result"].clone());
-            }
-            return Err(value["error"]["message"]
-                .as_str()
-                .unwrap_or("Host did not respond")
-                .into());
-        }
-    }
-    Err("Host did not respond".into())
-}
-
 pub async fn status() -> Result<Value, String> {
     let bundle = home()?.join(".local/lib/iori-host");
     let host = local_request("host.info").await.ok();
@@ -74,61 +42,6 @@ pub async fn status() -> Result<Value, String> {
     }))
 }
 
-fn failure(stage: &str, message: impl std::fmt::Display) -> String {
-    format!("LOCAL_SETUP_FAILED:{stage}\n{message}")
-}
-async fn run(app: &tauri::AppHandle, script: &str) -> Result<(), String> {
-    let mut child = Command::new("sh")
-        .args(["-c", script])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|error| failure("install", error))?;
-    let stderr = child.stderr.take().ok_or("install")?;
-    let errors = tauri::async_runtime::spawn(async move {
-        let mut lines = BufReader::new(stderr).lines();
-        let mut last = String::new();
-        while let Ok(Some(line)) = lines.next_line().await {
-            if !line.trim().is_empty() {
-                last = line;
-            }
-        }
-        last
-    });
-    let mut lines = BufReader::new(child.stdout.take().ok_or("install")?).lines();
-    let mut stage = "install".to_string();
-    let mut detail = String::new();
-    while let Some(line) = lines
-        .next_line()
-        .await
-        .map_err(|error| failure(&stage, error))?
-    {
-        if let Some(value) = super::ssh::output::parse_line(&line)? {
-            if value["type"] == "stage" {
-                if let Some(next) = value["stage"].as_str() {
-                    stage = next.to_string();
-                    let _ = app.emit("native://host-setup-stage", next);
-                }
-            } else if value["type"] == "linger" && value["enabled"] == false {
-                let _ = app.emit("native://host-setup-linger", ());
-            }
-        } else if !line.trim().is_empty() {
-            detail = line;
-        }
-    }
-    let status = child.wait().await.map_err(|error| failure(&stage, error))?;
-    let stderr = errors.await.map_err(|error| failure(&stage, error))?;
-    if !status.success() {
-        return Err(failure(
-            &stage,
-            if stderr.is_empty() { detail } else { stderr },
-        ));
-    }
-    Ok(())
-}
-
 pub async fn install(app: tauri::AppHandle) -> Result<bool, String> {
     let current = status().await?;
     if current["installed"] != true {
@@ -144,23 +57,6 @@ pub async fn install(app: tauri::AppHandle) -> Result<bool, String> {
     // This return value is the Windows firewall result; Linux has no such setting.
     Ok(false)
 }
-pub async fn invite() -> Result<Value, String> {
-    local_request("invite.create")
-        .await
-        .map_err(|error| failure("local", error))
-}
 pub fn uninstall_result(host_key: &str, operation_id: &str, remove: bool) -> Result<Value, String> {
-    let path = data_root()?
-        .join("iori-host-uninstall")
-        .join(super::receipt_name(host_key, operation_id)?);
-    let bytes = match std::fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Value::Null),
-        Err(error) => return Err(error.to_string()),
-    };
-    let value: Value = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
-    if remove {
-        std::fs::remove_file(path).map_err(|error| error.to_string())?;
-    }
-    Ok(value["status"].clone())
+    super::posix::uninstall_result(data_root()?, host_key, operation_id, remove)
 }

@@ -1,7 +1,3 @@
-use aes_gcm::{
-    Aes256Gcm, Nonce,
-    aead::{Aead, Generate, KeyInit},
-};
 use iroh::SecretKey;
 use secret_service::{EncryptionType, SecretService};
 use std::{collections::HashMap, path::Path};
@@ -91,28 +87,4 @@ pub async fn reset(identifier: &str) -> Result<(), String> {
         item.delete().await.map_err(keyring_error)?;
     }
     Ok(())
-}
-
-pub fn protect(key: &[u8; 32], plaintext: &str) -> Result<Vec<u8>, String> {
-    let cipher = Aes256Gcm::new(key.into());
-    let nonce = Nonce::generate();
-    let ciphertext = cipher
-        .encrypt(&nonce, plaintext.as_bytes())
-        .map_err(|error| error.to_string())?;
-    let mut stored = nonce.to_vec();
-    stored.extend(ciphertext);
-    Ok(stored)
-}
-
-pub fn unprotect(key: &[u8; 32], stored: &[u8]) -> Result<String, String> {
-    let (nonce, ciphertext) = stored
-        .split_at_checked(12)
-        .ok_or("Invalid encrypted Client data")?;
-    let nonce = Nonce::try_from(nonce).map_err(|error| error.to_string())?;
-    let plaintext = Zeroizing::new(
-        Aes256Gcm::new(key.into())
-            .decrypt(&nonce, ciphertext)
-            .map_err(|error| error.to_string())?,
-    );
-    String::from_utf8(plaintext.to_vec()).map_err(|error| error.to_string())
 }

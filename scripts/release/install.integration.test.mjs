@@ -4,12 +4,20 @@ import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { createServer } from "node:http";
 import {
   chmod,
+  cp,
+  symlink,
   mkdir,
   mkdtemp,
   readFile,
   rm,
   writeFile,
 } from "node:fs/promises";
+import { createServer as createControlServer } from "node:net";
+import {
+  encodeFrame,
+  FrameDecoder,
+  decodeFrame,
+} from "../../packages/protocol/src/framing.ts";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -39,7 +47,10 @@ function parseUnitEnvironment(unitText, homeDir) {
   return env;
 }
 
-async function createInstallFixture(t, invalid) {
+async function createInstallFixture(t, invalid, mac = false) {
+  const assetName = mac
+    ? "iori-host-macos-arm64.tar.gz"
+    : "iori-host-linux-x64.tar.gz";
   const root = await mkdtemp(join(tmpdir(), "iori-install-test-"));
   t.after(() => rm(root, { recursive: true, force: true }));
 
@@ -91,7 +102,99 @@ if (args.length === 0) {
     { mode: 0o755 },
   );
 
-  const archivePath = join(root, "iori-host-linux-x64.tar.gz");
+  if (mac) {
+    for (const name of ["update-macos.mjs", "update.mjs", "move-bundle.mjs"])
+      await cp(resolve("scripts/release", name), join(bundleSrc, name));
+    await writeFile(
+      join(bundleSrc, "runtime/node"),
+      `#!/bin/sh\nexec "${process.execPath}" "$@"\n`,
+      { mode: 0o755 },
+    );
+    await mkdir(join(bundleSrc, "node_modules/@iori"), { recursive: true });
+    await symlink(
+      resolve("packages/protocol"),
+      join(bundleSrc, "node_modules/@iori/protocol"),
+    );
+    await writeFile(
+      join(bin, "uname"),
+      '#!/bin/sh\ncase "$1" in -s) echo Darwin;; -m) echo arm64;; esac\n',
+      { mode: 0o755 },
+    );
+    // Exercise XML representation (including spaces and XML entities) on Linux.
+    await writeFile(
+      join(bin, "plutil"),
+      `#!/usr/bin/env python3
+import json, plistlib, sys
+_, _, fmt, _, dest, src = sys.argv
+if fmt == "xml1":
+  with open(src) as f, open(dest, "wb") as out: plistlib.dump(json.load(f), out)
+else:
+  with open(src, "rb") as f: print(json.dumps(plistlib.load(f)))
+`,
+      { mode: 0o755 },
+    );
+    const controlServer = createControlServer((socket) => {
+      const frames = new FrameDecoder();
+      socket.on("data", (bytes) => {
+        for (const frame of frames.push(bytes)) {
+          const value = decodeFrame(frame);
+          if (value.method === "host.info" && value.token === "ready-token") {
+            socket.end(
+              encodeFrame({
+                ok: true,
+                result: { instanceId: "ready-instance" },
+              }),
+            );
+          } else socket.destroy();
+        }
+      });
+    });
+    await new Promise((resolve) =>
+      controlServer.listen(0, "127.0.0.1", resolve),
+    );
+    t.after(() => new Promise((resolve) => controlServer.close(resolve)));
+    await writeFile(
+      join(bin, "launchctl"),
+      `#!/usr/bin/env python3
+import json, os, pathlib, plistlib, sys
+home = pathlib.Path(os.environ['HOME'])
+label = 'io.github.ioriapp.iori.host'
+domain = 'gui/' + str(os.getuid())
+state = home / 'launchd-state'
+plist = home / 'Library/LaunchAgents' / (label + '.plist')
+op, target = sys.argv[1:3]
+if op == 'bootstrap':
+  assert target == domain and sys.argv[3] == str(plist) and not state.exists()
+  with plist.open('rb') as f: job = plistlib.load(f)
+  bundle = home / '.local/lib/iori-host'
+  assert job['ProgramArguments'] == [str(bundle / 'runtime/node'), str(bundle / 'cli.mjs'), '--launchd']
+  xdg = job.get('EnvironmentVariables', {}).get('XDG_DATA_HOME')
+  storage = pathlib.Path(xdg or home / 'Library/Application Support') / 'iori-host'
+  assert job['StandardOutPath'] == job['StandardErrorPath'] == str(storage / 'logs/host.log')
+  assert (storage / 'logs').is_dir()
+  if os.environ.get('FAIL_NEW_START') and not (bundle / 'previous-marker').exists():
+    state.write_text('last exit code = 1')
+    (storage / 'host.sqlite').write_text('failed migration')
+  else:
+    state.write_text('state = running')
+    (storage / 'control.json').write_text(json.dumps({'token':'ready-token','port':${controlServer.address().port}}))
+    with open(${JSON.stringify(serviceEvents)}, 'a') as f: print(json.dumps({'xdgDataHome':xdg,'root':str(storage)}),file=f)
+elif target == domain + '/' + label:
+  if not state.exists(): sys.exit(113)
+  if op == 'print': print(state.read_text())
+  elif op == 'bootout':
+    state.unlink()
+    with plist.open('rb') as f: job = plistlib.load(f)
+    storage = pathlib.Path(job['StandardOutPath']).parent.parent
+    (storage / 'control.json').unlink(missing_ok=True)
+  else: sys.exit(2)
+else: sys.exit(2)
+`,
+      { mode: 0o755 },
+    );
+  }
+
+  const archivePath = join(root, assetName);
   await run("tar", ["-czf", archivePath, "-C", bundleSrc, "."]);
   const archiveBytes = await readFile(archivePath);
   const archiveSha256 = createHash("sha256").update(archiveBytes).digest("hex");
@@ -110,7 +213,7 @@ if (args.length === 0) {
         acceptance: { type: "scoped", scenarios: ["install"] },
         assets: [
           {
-            name: "iori-host-linux-x64.tar.gz",
+            name: assetName,
             size: archiveBytes.length + (invalid === "size" ? 1 : 0),
             sha256: invalid === "sha256" ? "0".repeat(64) : archiveSha256,
           },
@@ -125,7 +228,7 @@ if (args.length === 0) {
   const assets = new Map([
     ["release.json", manifest],
     ["release.json.sig", signature],
-    ["iori-host-linux-x64.tar.gz", archiveBytes],
+    [assetName, archiveBytes],
   ]);
   const downloads = [];
   const server = createServer((req, res) => {
@@ -476,5 +579,116 @@ test(
     await fx.runInstall({ XDG_DATA_HOME: join(fx.root, "later-shell-xdg") });
     assert.doesNotMatch(await fx.readUnit(), /XDG_DATA_HOME/u);
     assert.equal((await fx.readServiceEvents()).at(-1).xdgDataHome, null);
+  },
+);
+
+test(
+  "macOS installs the signed LaunchAgent and keeps its data directory across updates and rollback",
+  { skip: process.platform !== "linux" },
+  async (t) => {
+    const fx = await createInstallFixture(t, undefined, true);
+    const custom = join(fx.root, 'custom & <data> "quoted"');
+    const first = await fx.runDirectInstall({ XDG_DATA_HOME: custom });
+    assert.match(first.stdout, /iori:\/\/pair\?test=1/u);
+    assert.ok(fx.downloads.includes("iori-host-macos-arm64.tar.gz"));
+    const plist = join(
+      fx.home,
+      "Library/LaunchAgents/io.github.ioriapp.iori.host.plist",
+    );
+    const { stdout } = await run(join(fx.bin, "plutil"), [
+      "-convert",
+      "json",
+      "-o",
+      "-",
+      plist,
+    ]);
+    const job = JSON.parse(stdout);
+    assert.equal(job.Label, "io.github.ioriapp.iori.host");
+    assert.deepEqual(job.KeepAlive, { SuccessfulExit: false });
+    assert.equal(job.RunAtLoad, true);
+    assert.equal(job.AbandonProcessGroup, true);
+    assert.equal(job.ProcessType, "Interactive");
+    const update = await fx.runInstall({
+      XDG_DATA_HOME: join(fx.root, "other"),
+      IORI_SETUP_CLIENT: "1",
+    });
+    assert.deepEqual(
+      update.stdout
+        .split("\n")
+        .filter((line) => line.startsWith("IORI_SETUP "))
+        .map((line) => JSON.parse(line.slice(11)).stage),
+      ["download", "verification", "extract", "service", "start"],
+    );
+    const marker = join(fx.home, ".local/lib/iori-host/previous-marker");
+    await writeFile(marker, "old");
+    const db = join(custom, "iori-host/host.sqlite");
+    await writeFile(db, "before");
+    await assert.rejects(
+      fx.runInstall({ FAIL_NEW_START: "1", IORI_SETUP_CLIENT: "1" }),
+      { stdout: /"type":"error","stage":"start"/u },
+    );
+    assert.equal(await readFile(marker, "utf8"), "old");
+    assert.equal(await readFile(db, "utf8"), "before");
+    assert.deepEqual(
+      (await fx.readServiceEvents()).map((event) => event.xdgDataHome),
+      [custom, custom, custom],
+    );
+  },
+);
+
+test(
+  "macOS uses Application Support when the initial XDG directory is invalid",
+  { skip: process.platform !== "linux" },
+  async (t) => {
+    const fx = await createInstallFixture(t, undefined, true);
+    await writeFile(
+      join(fx.bin, "openssl"),
+      "#!/bin/sh\necho 'pkeyutl -verify' >&2\nexit 1\n",
+      { mode: 0o755 },
+    );
+    await assert.rejects(
+      fx.runDirectInstall({
+        IORI_SETUP_CLIENT: "1",
+        IORI_OPENSSL_HOMEBREW_ARM64: "",
+        IORI_OPENSSL_HOMEBREW_X64: "",
+      }),
+      {
+        stderr: /OpenSSL 3/,
+        stdout: /"type":"error","stage":"verification"/,
+      },
+    );
+    assert.deepEqual(fx.downloads, []);
+
+    await fx.runInstall({
+      XDG_DATA_HOME: "/bad\npath",
+      IORI_SETUP_CLIENT: "1",
+    });
+    await fx.runInstall({
+      XDG_DATA_HOME: join(fx.root, "later"),
+      IORI_SETUP_CLIENT: "1",
+    });
+    assert.deepEqual(
+      (await fx.readServiceEvents()).map((event) => event.root),
+      Array(2).fill(join(fx.home, "Library/Application Support/iori-host")),
+    );
+  },
+);
+
+test(
+  "macOS uses a compatible Homebrew OpenSSL when PATH OpenSSL cannot verify Ed25519",
+  { skip: process.platform !== "linux" },
+  async (t) => {
+    const fx = await createInstallFixture(t, undefined, true);
+    await writeFile(join(fx.bin, "openssl"), "#!/bin/sh\nexit 1\n", {
+      mode: 0o755,
+    });
+    const compatible = join(fx.root, "openssl 3");
+    await symlink("/usr/bin/openssl", compatible);
+    await fx.runDirectInstall({
+      IORI_SETUP_CLIENT: "1",
+      IORI_OPENSSL_HOMEBREW_ARM64: join(fx.root, "missing"),
+      IORI_OPENSSL_HOMEBREW_X64: compatible,
+    });
+    assert.ok(fx.downloads.includes("iori-host-macos-arm64.tar.gz"));
   },
 );

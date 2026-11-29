@@ -381,6 +381,9 @@ export class ConnectionController {
             "Unlocking the keyring was cancelled. You can try again.",
             "Cannot read iori's key from the system keyring.",
             "Cannot read iori's key on this device.",
+            "Cannot read iori's key from the macOS Keychain.",
+            "Cannot access the macOS Keychain. You can try again.",
+            "Keychain access was cancelled. You can try again.",
           ].includes(error)
             ? error
             : "Could not load this device’s key and registrations. Retry.",

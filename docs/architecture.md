@@ -16,14 +16,14 @@
 ## 構成
 
 ```text
-iori Client（Windows・Android。将来は他のOSも）
+iori Client（Windows・Linux・macOS・Android。将来はiOS・iPadOSも）
   React の共通の画面と操作
   └ Tauri の native 部分（Rust）
       ├ 通信: iroh、端末の鍵
       ├ 保存: 下書き・配置・読み位置（OSの鍵で暗号化）
       └ OS: QR の読取、ファイルの選択と保存、更新の導入
               │ LAN / VPN の直接接続。端末と Host の鍵で相手を確かめ、間を暗号化
-iori Host（Windows・Linux。本人のユーザーで常駐）
+iori Host（Windows・Linux・macOS。本人のユーザーで常駐）
   ├ 接続: 端末の登録・招待・失効、要求の受付
   ├ CLI: CLI自身の画面（PTY）
   │        └ CLI自身の会話の保存・設定・認証
@@ -69,7 +69,7 @@ HostとClientはそれぞれEd25519の鍵を持ち、irohの接続で互いの�
 - **招待**: HostのID（公開鍵）、到達先、一回限りの乱数secret、期限を持つ。登録済みのデバイスまたはHost側で発行し、QRまたは文字列で本人のデバイスへ渡す。Clientは招待が指すHostの鍵へ接続した上でsecretを示し、Hostはsecretの照合・消費・デバイスの登録を一つのtransactionで一度だけ確定する。発行した画面に追加されたデバイスを表示し、取り消せるようにする。招待した側での再承認や指紋の目視照合は求めない。
 - **失効**: 登録を削除したら、そのデバイスの既存の接続も閉じ、新しい要求を受けない。失効はデバイスに残ったデータの遠隔消去ではない。
 - **鍵が変わったHost**: 名前やIPが同じでも自動で受け入れない。新しいHostで発行した招待による明示的な登録し直しだけを受ける。登録し直しが確定するまで、前の登録・下書き・配置は残す。
-- **鍵の保存**: Clientの秘密鍵はnative側に置き、画面（WebView）へ渡さない。ClientはWindows DPAPI・LinuxのSecret Service（GNOME Keyring・KWalletなど）・Android Keystoreで保護し、使えない時に平文へ逃げない。HostはHost専用の保存先に置き、Windowsは本人のDPAPI、Linuxはdirectory 0700・file 0600で保護する。壊れた鍵・読み込めない鍵を黙って作り直さない。Clientの鍵が失われた・壊れたと確定した場合だけ、確認つきの「登録をリセット」で、ClientのデータベースとWindowsのDPAPIの鍵ファイル、Linuxの該当するioriのキーリング項目を削除して初期化し直せる。一時的なキーリングの失敗やロック解除のキャンセルでは削除しない。Host側の登録やioriの保存先の外のファイル、他のアプリのキーリング項目には触れない。
+- **鍵の保存**: Clientの秘密鍵はnative側に置き、画面（WebView）へ渡さない。ClientはWindows DPAPI・LinuxのSecret Service（GNOME Keyring・KWalletなど）・macOSのログインキーチェーン・Android Keystoreで保護し、使えない時に平文へ逃げない。HostはHost専用の保存先に置き、Windowsは本人のDPAPI、Linux・macOSはフォルダー0700・ファイル0600で保護する。壊れた鍵・読み込めない鍵を黙って作り直さない。Clientの鍵が失われた・壊れたと確定した場合だけ、確認つきの「登録をリセット」で、ClientのデータベースとWindowsのDPAPIの鍵ファイル、Linuxの該当するioriのキーリング項目、macOSのアプリ識別子で区別したioriのキーチェーン項目を削除して初期化し直せる。macOSではSecurity.frameworkのSecItem APIを使い、iCloudへの同期は行わない。一時的なキーリングやキーチェーンの失敗、ロック解除のキャンセルでは削除しない。Host側の登録やioriの保存先の外のファイル、他のアプリのキーリング・キーチェーン項目には触れない。
 - **QRの読取**: Androidは同梱のdecoderでデバイス内で読み取り、画像を保存・送信しない。読み取った内容は貼り付けと同じ招待の処理へ渡す。
 
 登録前の相手には、Files・CLI・Terminalを一切開かない。認証前の入口は大きさ・接続数・招待の試行を制限する。未登録の接続とハンドシェイクの枠が埋まった時は古いものから閉じて新しい接続を受け、登録済みのデバイスは未登録の接続枠に含めず、未登録の要求は招待の登録に足りる1KiBまでとする。
@@ -209,7 +209,7 @@ AutomationのWebhookはHost本体のHTTPのエンドポイントで受け、Term
 
 AutomationのIssueの契機は、Hostが自動化ごとに1分ごとにForgeを読み込む（Issueの一覧、更新時刻が変わったIssueだけ出来事の記録、読むアカウント）。Forgeの読み取りはAutomationsの直列の処理の外で行い、作業中の判定・回の確保・worktreeの作成・起動だけを直列の処理の中で行う。拾ったラベル（Issueとラベルを付けた時刻）は回の記録で一度だけにする。`iori pr create` はHostが呼んだCLIのworktreeでGitの普段の認証を使ってpushし（明示した1本のrefspec、forceとtagを送らない）、PRの作成だけをForgeの認証（`gh` のアカウント、登録済みのトークン）で行う。Forgeのトークンをgitへ渡さない。
 
-**Client**: 下書き・入力先・読み位置・配置はデバイスと入力先ごとに保存し、切替・再起動・切断で削除しない。これらの画面状態や設定、Relayのトークンは、WindowsではDPAPI、LinuxではSecret Serviceで保護した鍵とAES-256-GCM、AndroidではKeystoreの鍵とAES-GCMで暗号化し、SQLiteの `client_views.ciphertext` に保存する。Hostの公開鍵・名前・アドレス・SSH接続先などの登録情報は、同じSQLiteの `hosts`・`host_setup` などに平文で保存する。ファイルへのアクセスはOSの権限で保護する（Linuxではフォルダーが0700、ファイルが0600）。
+**Client**: 下書き・入力先・読み位置・配置はデバイスと入力先ごとに保存し、切替・再起動・切断で削除しない。これらの画面状態や設定、Relayのトークンは、WindowsではDPAPI、LinuxではSecret Service、macOSではログインキーチェーンで保護した鍵とAES-256-GCM、AndroidではKeystoreの鍵とAES-GCMで暗号化し、SQLiteの `client_views.ciphertext` に保存する。Hostの公開鍵・名前・アドレス・SSH接続先などの登録情報は、同じSQLiteの `hosts`・`host_setup` などに平文で保存する。ファイルへのアクセスはOSの権限で保護する（Linux・macOSでは保存先が0700、DBファイルが0600）。
 
 Androidの鍵の暗号文とデバイス登録DBは、cloud backupとデバイス間の移行から除外する。鍵を復元できない状態で自動的に作り直さない。
 
@@ -223,15 +223,17 @@ Filesやチームの記録のMarkdownは生のHTML・scriptを実行しない。
 
 ## 配布と更新
 
-ClientはOSごとのTauriの成果物（WindowsはNSISの本人用インストーラー、Androidは同じ署名証明書のAPK）として配る。Androidのpackage名は `io.github.ioriapp.iori` とし、公開の後は変えない。署名鍵は作り直さない。HostはNodeのruntimeとnative moduleを含む自己完結の配布物として配り、ユーザーにNodeやpackage managerを求めない。HostはLinuxではsystemdのuser service、Windowsでは本人ユーザーで常駐し、導入にユーザーのアカウントのパスワードを求めない。
+ClientはOSごとのTauriの成果物（WindowsはNSISの本人用インストーラー、macOSはApple Silicon向けのDMG、Androidは同じ署名証明書のAPK）として配る。Androidのpackage名は `io.github.ioriapp.iori` とし、公開の後は変えない。署名鍵は作り直さない。HostはNodeのruntimeとnative moduleを含む自己完結の配布物として配り、ユーザーにNodeやpackage managerを求めない。HostはLinuxではsystemdのuser service、macOSではlaunchdのLaunchAgent、Windowsでは本人ユーザーで常駐し、導入にユーザーのアカウントのパスワードを求めない。
+
+macOS Hostは `~/.local/lib/iori-host` に本体を配置し、`~/Library/LaunchAgents/io.github.ioriapp.iori.host.plist` で本人のログインセッションに登録する。保存先は `~/Library/Application Support/iori-host` とし、初回導入時に絶対パスの `XDG_DATA_HOME` が指定されていればそちらを優先してLaunchAgentへ記録し、更新でも引き継ぐ。LaunchAgentの `AbandonProcessGroup` によりHostの再起動や更新でも同じバージョンのTerminalデーモンを継続する。
 
 配布物はRelease情報にバージョンと各配布物のSHA-256を載せ、Ed25519で署名する。公開鍵の正本は [release-public-key.txt](../release-public-key.txt) で、秘密鍵はリポジトリに入れない。Release情報の署名鍵、APKの署名鍵、Windowsのコード署名、通信の鍵は別の鍵として扱う。
 
 Hostの更新と再起動は、登録済みClientから通常の認証済み要求で受け付ける。Hostは接続時に現在のバージョン・起動ごとの識別子・Terminalデーモンの継続可否を伝える。配布物の場所はserviceの有無とは独立して受け取り、バージョンの取得に使う。Linuxのservice名は自身のcgroupから得て、得られない時も通常のHostとして起動する。更新先はClient自身のバージョンで、Hostが配布物に固定したHTTPS配布元の同じtagを取得する。署名済みRelease情報のバージョン・デーモンのprotocol・配布物の大きさとSHA-256を確かめ、公開鍵と更新処理をHostの配布物に含める。
 
-更新処理は導入先の隣に作る専用フォルダーへruntimeと一緒に置き、Hostの外で実行する。Windowsでは置換対象のフォルダーを作業ディレクトリとして保持しないよう、bootstrapとworkerの両方を専用フォルダーで起動する。手動インストーラーも置換中は専用フォルダーへ移る。Windowsのフォルダー移動は、使用中の一時的な拒否をgraceful-fsの慣例（最大60秒、間隔は10msずつ増やして最大100ms）で再試行し、復元と手動導入でも同じ処理を使う。Host停止後に前のフォルダーとSQLite一式を控え、新しいHostのreadyを成功とする。ready前の終了では両方を戻して起動する。ready後の結果保存の失敗では、起動したHostを戻さない。停止済み・対象が無い時の停止は成功とし、Windowsの停止は更新と手動導入で同じ処理を使う。復元は停止・フォルダー・保存データ・起動をそれぞれ試み、一段の失敗で残りを飛ばさず、最初の失敗を結果へ残す。ただし停止を確かめられない時のSQLite上書きだけは、動作中のデータを壊さないため行わない。今回の控えは次の更新まで保持し、次の取得を始める時に前回の作業フォルダーごと回収する。回収できないフォルダーは記録して次回に再試行し、今回の更新を進める。Linuxではsystemdのnotifyを使い、更新中だけ自動再起動を解除し、更新処理が終了した時にも元へ戻す。WindowsのZIP展開はOSの.NETを使い、launcherのreadyと終了の通知を待つ。再起動はLinuxのsystemd、Windowsのlauncherが担当し、継続できるTerminalデーモンを止めない。Hostのバージョン・起動IDはready後に返す。操作IDごとの進行・結果はHostの保存先へ置き、再接続後に取得する。動作中のHostはLinuxの更新unit、Windowsの更新用の子の終了を検知し、結果が無ければ失敗を記録して次の明示操作を受け付ける。Clientは新しい起動IDの成功を古い起動からの応答で上書きしない。残った進行記録だけを理由に次の明示操作を拒否しない。
+更新処理は導入先の隣に作る専用フォルダーへruntimeと一緒に置き、Hostの外で実行する。Windowsでは置換対象のフォルダーを作業ディレクトリとして保持しないよう、bootstrapとworkerの両方を専用フォルダーで起動する。手動インストーラーも置換中は専用フォルダーへ移る。Windowsのフォルダー移動は、使用中の一時的な拒否をgraceful-fsの慣例（最大60秒、間隔は10msずつ増やして最大100ms）で再試行し、復元と手動導入でも同じ処理を使う。Host停止後に前のフォルダーとSQLite一式を控え、新しいHostのreadyを成功とする。ready前の終了では両方を戻して起動する。ready後の結果保存の失敗では、起動したHostを戻さない。停止済み・対象が無い時の停止は成功とし、Windowsの停止は更新と手動導入で同じ処理を使う。復元は停止・フォルダー・保存データ・起動をそれぞれ試み、一段の失敗で残りを飛ばさず、最初の失敗を結果へ残す。ただし停止を確かめられない時のSQLite上書きだけは、動作中のデータを壊さないため行わない。今回の控えは次の更新まで保持し、次の取得を始める時に前回の作業フォルダーごと回収する。回収できないフォルダーは記録して次回に再試行し、今回の更新を進める。Linuxではsystemdのnotifyを使い、更新中だけ自動再起動を解除し、更新処理が終了した時にも元へ戻す。WindowsのZIP展開はOSの.NETを使い、launcherのreadyと終了の通知を待つ。再起動はLinuxのsystemd、macOSのlaunchd、Windowsのlauncherが担当し、継続できるTerminalデーモンを止めない。Hostのバージョン・起動IDはready後に返す。操作IDごとの進行・結果はHostの保存先へ置き、再接続後に取得する。動作中のHostはLinuxの更新unit、Windowsの更新用の子の終了を検知し、結果が無ければ失敗を記録して次の明示操作を受け付ける。Clientは新しい起動IDの成功を古い起動からの応答で上書きしない。残った進行記録だけを理由に次の明示操作を拒否しない。
 
-撤去は同じ認証済み要求と操作記録を使う。iori hooksと自動起動の登録を先に解除し、失敗したら変更した設定を復元して通常要求の受付へ戻す。復元できなかった段も結果に残す。その後、Terminalデーモンを止めて最後の画面を保存する。Hostの停止とファイル削除はOSのshell/PowerShellを使う別処理が担い、削除するbundleに実行中のruntimeを残さない。停止に失敗した場合は結果票と操作記録の両方へ失敗を書き、動いているHostは通常要求の受付へ戻って既存の監視からClientへ知らせる。結果票はHost保存先の隣の本人限定領域 `iori-host-uninstall` に置き、Host公開鍵と操作IDのJSON配列をSHA-256にしたファイル名で区別する。中身はHost公開鍵と操作のstatus（操作ID・段ごとの結果）で、鍵・登録・作業本文を含めない。Hostは実際の保存先から決めた結果票の絶対パスを、停止前の認証済み応答でClientへ渡す。このPCのClientは直接、SSH導入のClientは撤去の前につないだOpenSSHの接続を保ち、渡されたパスをシェルの引数として引用して読む。結果をClientへ保存してから結果票を削除する。招待だけのHostでは結果票が残り、回収の常駐処理や時間切れは持たない。Clientの撤去記録は既存の暗号化保存を使う。Hostが停止した後は、そのHostを一覧から削除する。
+撤去は同じ認証済み要求と操作記録を使う。iori hooksと自動起動の登録を先に解除し、失敗したら変更した設定を復元して通常要求の受付へ戻す。復元できなかった段も結果に残す。その後、Terminalデーモンを止めて最後の画面を保存する。macOSではLaunchAgentの登録とplist、CLIへのリンク、配布フォルダーを削除する。保存データと更新前のDBの控えは明示的に削除を選択したときだけ削除する。Hostの停止とファイル削除はOSのshell/PowerShellを使う別処理が担い、削除するbundleに実行中のruntimeを残さない。停止に失敗した場合は結果票と操作記録の両方へ失敗を書き、動いているHostは通常要求の受付へ戻って既存の監視からClientへ知らせる。結果票はHost保存先の隣の本人限定領域 `iori-host-uninstall` に置き、Host公開鍵と操作IDのJSON配列をSHA-256にしたファイル名で区別する。中身はHost公開鍵と操作のstatus（操作ID・段ごとの結果）で、鍵・登録・作業本文を含めない。Hostは実際の保存先から決めた結果票の絶対パスを、停止前の認証済み応答でClientへ渡す。このPCのClientは直接、SSH導入のClientは撤去の前につないだOpenSSHの接続を保ち、渡されたパスをシェルの引数として引用して読む。結果をClientへ保存してから結果票を削除する。招待だけのHostでは結果票が残り、回収の常駐処理や時間切れは持たない。Clientの撤去記録は既存の暗号化保存を使う。Hostが停止した後は、そのHostを一覧から削除する。
 
 ## Relay
 

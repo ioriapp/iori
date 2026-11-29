@@ -868,6 +868,8 @@ export function CiLog({
                 }}
                 placeholder={t("Find in log")}
                 aria-label={t("Find in log")}
+                autoComplete="off"
+                spellCheck={false}
                 data-iori-field="ci-log-find-input"
                 className="h-6 min-w-32 max-w-64 text-xs [@media(pointer:coarse)]:h-9"
               />

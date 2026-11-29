@@ -13,6 +13,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "../components/ui/tooltip";
+import { cn } from "../lib/utils.ts";
 
 export type AgentTarget = {
   terminalId: string;
@@ -28,6 +29,7 @@ export type AgentTargetPickerProps = {
   label: string;
   actionId: string;
   disabled?: boolean;
+  compact?: boolean;
   size?: "xs" | "sm";
   variant?: "default" | "secondary" | "outline" | "ghost";
   className?: string;
@@ -40,6 +42,7 @@ export function AgentTargetPicker({
   label,
   actionId,
   disabled = false,
+  compact = false,
   size = "sm",
   variant = "outline",
   className,
@@ -60,14 +63,18 @@ export function AgentTargetPicker({
             <span className="inline-flex" title={noTargetText}>
               <Button
                 type="button"
-                size={size}
+                size={compact ? "icon-sm" : size}
                 variant={variant}
                 disabled
+                aria-label={compact ? label : undefined}
                 data-iori-action={actionId}
-                className={className}
+                className={cn(
+                  className,
+                  compact && "[@media(pointer:coarse)]:size-11",
+                )}
               >
                 <Send aria-hidden="true" />
-                <span>{label}</span>
+                {!compact && <span>{label}</span>}
               </Button>
             </span>
           </TooltipTrigger>
@@ -82,15 +89,17 @@ export function AgentTargetPicker({
     return (
       <Button
         type="button"
-        size={size}
+        size={compact ? "icon-sm" : size}
         variant={variant}
         disabled={disabled}
+        aria-label={compact ? label : undefined}
+        title={compact ? label : undefined}
         data-iori-action={actionId}
-        className={className}
+        className={cn(className, compact && "[@media(pointer:coarse)]:size-11")}
         onClick={() => onSend(only.terminalId)}
       >
         <Send aria-hidden="true" />
-        <span>{label}</span>
+        {!compact && <span>{label}</span>}
       </Button>
     );
   }
@@ -109,11 +118,16 @@ export function AgentTargetPicker({
           size={size}
           variant={variant}
           disabled={disabled}
+          aria-label={compact ? label : undefined}
+          title={compact ? label : undefined}
           data-iori-action={actionId}
-          className={className}
+          className={cn(
+            className,
+            compact && "h-7 gap-0.5 px-1.5 [@media(pointer:coarse)]:min-w-11",
+          )}
         >
           <Send aria-hidden="true" />
-          <span>{label}</span>
+          {!compact && <span>{label}</span>}
           <ChevronDown aria-hidden="true" className="opacity-70" />
         </Button>
       </PopoverTrigger>

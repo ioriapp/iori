@@ -524,7 +524,10 @@ export function MarkdownSurface({
           }}
           onNext={() => step(1)}
           onPrevious={() => step(-1)}
-          onClose={() => setFindOpen(false)}
+          onClose={() => {
+            setFindOpen(false);
+            scroller.current?.focus({ preventScroll: true });
+          }}
           status={status}
           locale={locale}
           focusKey={findFocus}
@@ -579,6 +582,7 @@ export function MarkdownSurface({
           onKeyDown={(event) => {
             if (
               (event.ctrlKey || event.metaKey) &&
+              !event.shiftKey &&
               event.key.toLowerCase() === "f"
             ) {
               event.preventDefault();

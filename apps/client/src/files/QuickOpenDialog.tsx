@@ -134,11 +134,11 @@ export function QuickOpenDialog({
                   }}
                 >
                   <FileCode className="size-3.5 shrink-0 text-muted-foreground" />
-                  <span className="min-w-0 shrink-0 font-medium text-foreground">
+                  <span className="min-w-0 truncate font-medium text-foreground">
                     {entry.name}
                   </span>
                   {parent && (
-                    <span className="min-w-0 truncate text-muted-foreground">
+                    <span className="min-w-0 shrink-[2] truncate text-muted-foreground">
                       {parent}
                     </span>
                   )}
