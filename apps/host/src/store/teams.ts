@@ -51,6 +51,45 @@ function teamRecord(
   };
 }
 
+// Preserve the first conversation / last child in SQLite's row scan order.
+function terminalIndex<T extends { id: string; terminalId?: string }>(
+  values: T[],
+  lastMatch: boolean,
+) {
+  const byId = new Map<string, T>();
+  const byTerminal = new Map<string, T>();
+  const groups = new Map<string, Map<string, T>>();
+  function refresh(terminalId: string, group: Map<string, T>) {
+    if (!group.size) {
+      groups.delete(terminalId);
+      byTerminal.delete(terminalId);
+    } else {
+      let match = group.values().next().value!;
+      if (lastMatch) for (const value of group.values()) match = value;
+      byTerminal.set(terminalId, match);
+    }
+  }
+  function remove(id: string) {
+    const terminalId = byId.get(id)?.terminalId;
+    byId.delete(id);
+    if (!terminalId) return;
+    const group = groups.get(terminalId)!;
+    group.delete(id);
+    refresh(terminalId, group);
+  }
+  function put(value: T) {
+    remove(value.id);
+    byId.set(value.id, value);
+    if (!value.terminalId) return;
+    let group = groups.get(value.terminalId);
+    if (!group) groups.set(value.terminalId, (group = new Map()));
+    group.set(value.id, value);
+    refresh(value.terminalId, group);
+  }
+  for (const value of values) put(value);
+  return { byId, byTerminal, put, remove };
+}
+
 export function createTeamsRepository({
   database,
   transaction,
@@ -78,10 +117,46 @@ export function createTeamsRepository({
       }[]
     ).map((row) => JSON.parse(row.value_json));
   }
+  const childIdentity = ({ id, terminalId, conversation }: TeamChild) => ({
+    id,
+    terminalId,
+    conversation,
+  });
+  const readChildIndex = () =>
+    terminalIndex(teamChildren().map(childIdentity), true);
+  const readConversationIndex = () => terminalIndex(teamConversations(), false);
+  let childIndex: ReturnType<typeof readChildIndex> | undefined;
+  let conversationIndex: ReturnType<typeof readConversationIndex> | undefined;
+  // Do not retain uncommitted data: a transaction can roll back after a write.
+  const getChildIndex = () =>
+    database.isTransaction
+      ? readChildIndex()
+      : (childIndex ??= readChildIndex());
+  const getConversationIndex = () =>
+    database.isTransaction
+      ? readConversationIndex()
+      : (conversationIndex ??= readConversationIndex());
+  function teamChildIdentityByTerminal(terminalId: string) {
+    const value = getChildIndex().byTerminal.get(terminalId);
+    return value && { child: value.id, conversation: value.conversation };
+  }
+  function teamConversationByTerminal(
+    terminalId: string,
+  ): TeamConversation | undefined {
+    const value = getConversationIndex().byTerminal.get(terminalId);
+    return value && structuredClone(value);
+  }
+  function teamConversation(id: string): TeamConversation | undefined {
+    const value = getConversationIndex().byId.get(id);
+    return value && structuredClone(value);
+  }
   function putTeamConversation(value: TeamConversation): void {
+    const json = JSON.stringify(value);
     database
       .prepare("INSERT OR REPLACE INTO team_conversations VALUES (?, ?)")
-      .run(value.id, JSON.stringify(value));
+      .run(value.id, json);
+    if (database.isTransaction) conversationIndex = undefined;
+    else conversationIndex?.put(JSON.parse(json) as TeamConversation);
   }
   function putTeamTask(value: TeamTask): void {
     database
@@ -92,6 +167,8 @@ export function createTeamsRepository({
     database
       .prepare("INSERT OR REPLACE INTO team_children VALUES (?, ?)")
       .run(value.id, JSON.stringify(value));
+    if (database.isTransaction) childIndex = undefined;
+    else childIndex?.put(childIdentity(value));
   }
 
   function teamSettings(): TeamSettings {
@@ -380,15 +457,22 @@ export function createTeamsRepository({
   }
   function removeTeamConversation(id: string): void {
     database.prepare("DELETE FROM team_conversations WHERE id = ?").run(id);
+    if (database.isTransaction) conversationIndex = undefined;
+    else conversationIndex?.remove(id);
   }
   function removeTeamChild(id: string): void {
     database.prepare("DELETE FROM team_children WHERE id = ?").run(id);
+    if (database.isTransaction) childIndex = undefined;
+    else childIndex?.remove(id);
   }
   function removeTeamTask(id: string): void {
     database.prepare("DELETE FROM team_tasks WHERE id = ?").run(id);
   }
   return {
     teamConversations,
+    teamConversationByTerminal,
+    teamConversation,
+    teamChildIdentityByTerminal,
     teamTasks,
     teamChildren,
     putTeamConversation,

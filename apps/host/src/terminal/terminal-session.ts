@@ -109,7 +109,7 @@ export class TerminalSession {
     return this.#screen !== undefined;
   }
   persistScheduled?: NodeJS.Timeout;
-  persistInFlight?: Promise<void>;
+  persistGeneration = 0;
   persistDirty = false;
   stopped = false;
   dataDisposer?: IDisposable;

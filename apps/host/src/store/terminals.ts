@@ -216,6 +216,30 @@ export function createTerminalsRepository({ database }: Connection) {
       );
   }
 
+  function putTerminalCheckpoint(terminal: StoredTerminal): void {
+    database
+      .prepare(
+        `UPDATE terminals SET
+          shell = ?, cwd = ?, title = ?, state = ?, exit_code = ?, cols = ?, rows = ?,
+          last_desktop_cols = ?, last_desktop_rows = ?, restart_pending = ?, snapshot_json = ?
+         WHERE id = ?`,
+      )
+      .run(
+        terminal.shell,
+        terminal.cwd,
+        terminal.title,
+        terminal.state,
+        terminal.exitCode ?? null,
+        terminal.cols,
+        terminal.rows,
+        terminal.lastDesktopSize.cols,
+        terminal.lastDesktopSize.rows,
+        terminal.restartPending ? 1 : 0,
+        terminal.snapshot === null ? null : JSON.stringify(terminal.snapshot),
+        terminal.id,
+      );
+  }
+
   function removeTerminal(id: string): void {
     database.prepare("DELETE FROM terminals WHERE id = ?").run(id);
   }
@@ -285,6 +309,7 @@ export function createTerminalsRepository({ database }: Connection) {
     putTerminal,
     terminalWorktree,
     putTerminalSummary,
+    putTerminalCheckpoint,
     removeTerminal,
     terminalSetup,
     saveTerminalSetup,

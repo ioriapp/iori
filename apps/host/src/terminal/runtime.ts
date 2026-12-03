@@ -1,7 +1,7 @@
+import { setTimeout as delay } from "node:timers/promises";
 import {
   TerminalSession,
   type TeamTerminalOptions,
-  type TeamChildIdentity,
 } from "./terminal-session.ts";
 export type { TeamTerminalOptions } from "./terminal-session.ts";
 import {
@@ -228,6 +228,9 @@ export class TerminalRuntime {
   readonly #runtimes = new Map<string, TerminalSession>();
   readonly #operationChains = new Map<string, Promise<void>>();
   #stopping = false;
+  readonly #checkpointQueue = new Set<TerminalSession>();
+  #checkpointActive?: TerminalSession;
+  #checkpointRunner?: Promise<void>;
   readonly #remote: RemotePtys;
   readonly #approvals: ApprovalBroker;
   onDelivered?: (id: string) => void;
@@ -309,7 +312,7 @@ export class TerminalRuntime {
     if (runtime) {
       runtime.configureTeam(options);
       if (options.role && !runtime.teamChild) {
-        runtime.teamChild = this.#savedChildIdentities().get(id);
+        runtime.teamChild = this.#store.teamChildIdentityByTerminal(id);
       }
     }
   }
@@ -448,6 +451,7 @@ export class TerminalRuntime {
       { cwd: record.cwd, waitForVersion: true, arguments: args },
     );
     await runtime.runSerial(async () => {
+      runtime.persistGeneration++;
       // A surviving shell can still carry an earlier command route. Pass the
       // current parent environment only through a newly spawned PTY.
       if (!options.role) {
@@ -714,23 +718,11 @@ export class TerminalRuntime {
     return (runtime.cliWorkGeneration ??= randomUUID());
   }
 
-  #savedChildIdentities() {
-    const children = new Map<string, TeamChildIdentity>();
-    for (const child of this.#store.teamChildren()) {
-      if (child.terminalId)
-        children.set(child.terminalId, {
-          child: child.id,
-          conversation: child.conversation,
-        });
-    }
-    return children;
-  }
   list(): Response<TerminalListResult> {
-    const children = this.#savedChildIdentities();
     return success({
       terminals: this.#store
         .listTerminals()
-        .map((record) => this.#summary(record, children)),
+        .map((record) => this.#summary(record)),
       shells: this.#shells.map(({ id, label }) => ({ id, label })),
       defaultShell: this.#defaultShell,
       homeDirectory: getHomeDirectory(),
@@ -1003,9 +995,7 @@ export class TerminalRuntime {
   async #restoreParentOptions(runtime: TerminalSession) {
     if (
       !runtime.teamOptions &&
-      this.#store
-        .teamConversations()
-        .some((c) => c.terminalId === runtime.record.id)
+      this.#store.teamConversationByTerminal(runtime.record.id)
     ) {
       await this.onRestoreTeamTerminal?.(runtime.record.id);
       return Boolean(runtime.teamOptions) && !runtime.teamUnrestored;
@@ -1224,6 +1214,7 @@ export class TerminalRuntime {
               return;
             }
           }
+          runtime.persistGeneration++;
           await this.#killAndWait(runtime);
           this.#notifyCliExit(runtime, "user");
           this.#disposeTerminal(runtime);
@@ -1386,16 +1377,19 @@ export class TerminalRuntime {
 
   disconnected(): Promise<void> {
     this.#stopping = true;
+    this.#checkpointQueue.clear();
     const closed = this.#approvals.close();
     void this.#stall.close();
     for (const runtime of this.#runtimes.values()) {
       this.#disposeTerminal(runtime);
     }
     this.#remote.dispose();
-    return closed;
+    return Promise.all([closed, this.#checkpointRunner]).then(() => undefined);
   }
   async close(): Promise<void> {
     this.#stopping = true;
+    this.#checkpointQueue.clear();
+    for (const runtime of this.#runtimes.values()) runtime.clearPersistTimer();
     await this.#approvals.close();
     await this.#stall.close();
     try {
@@ -1410,6 +1404,7 @@ export class TerminalRuntime {
       for (const runtime of this.#runtimes.values())
         this.#disposeTerminal(runtime);
       this.#remote.dispose();
+      await this.#checkpointRunner;
     }
   }
 
@@ -1467,10 +1462,7 @@ export class TerminalRuntime {
 
   // The directory is the shell's own only after it reported one (OSC 7);
   // otherwise it is where the shell started and may be out of date.
-  #summary(
-    record: StoredTerminal,
-    children?: ReadonlyMap<string, TeamChildIdentity>,
-  ): TerminalSummary {
+  #summary(record: StoredTerminal): TerminalSummary {
     const runtime = this.#runtimes.get(record.id);
     const recovery = this.#store.terminalCli(record.id);
     const presentedStatus = runtime?.waitPresentation
@@ -1481,13 +1473,11 @@ export class TerminalRuntime {
     const childIdentity =
       runtime?.teamChild ??
       (!runtime?.cli && !teamOptions && recovery
-        ? (children ?? this.#savedChildIdentities()).get(record.id)
+        ? this.#store.teamChildIdentityByTerminal(record.id)
         : undefined);
     const resumedConversation =
       !teamOptions && !childIdentity && recovery?.resumePending
-        ? this.#store
-            .teamConversations()
-            .find((c) => c.terminalId === record.id)
+        ? this.#store.teamConversationByTerminal(record.id)
         : undefined;
     const teamConversation =
       teamOptions?.conversation ??
@@ -1498,8 +1488,7 @@ export class TerminalRuntime {
     const teamId = isTeamParent
       ? (teamOptions?.teamId ??
         resumedConversation?.teamId ??
-        this.#store.teamConversations().find((c) => c.id === teamConversation)
-          ?.teamId)
+        this.#store.teamConversation(teamConversation!)?.teamId)
       : undefined;
     const teamName = teamId
       ? this.#store.readTeam(teamId)?.saved.name
@@ -1904,6 +1893,7 @@ export class TerminalRuntime {
     command?: string,
     launchEnvironment?: Record<string, string>,
   ): Promise<void> {
+    runtime.persistGeneration++;
     await runtime.ready;
     await this.#registerCliHooks(runtime);
     const marker = randomUUID();
@@ -2013,6 +2003,11 @@ export class TerminalRuntime {
     runtime.record.state = "running";
     runtime.record.exitCode = null;
     runtime.record.restartPending = false;
+    this.#store.putTerminalSummary(runtime.record);
+    // A replacement PTY invalidates an older checkpoint even if it has not
+    // produced output yet.
+    runtime.persistGeneration++;
+    this.#markDirty(runtime);
     this.#observe(runtime, shell, managed);
     if (runtime.teamOptions && !runtime.cliStatus) runtime.resetStallTracking();
     this.#stall.schedule();
@@ -2245,7 +2240,10 @@ export class TerminalRuntime {
       },
     };
     runtime.exitDisposer = child.onExit(({ exitCode, signal }) => {
-      if (runtime.pty === child) runtime.ptyExited = true;
+      if (runtime.pty === child) {
+        runtime.ptyExited = true;
+        runtime.persistGeneration++;
+      }
       return runtime
         .runSerial(async () => {
           if (this.#stopping) throw new Error("Terminal Host is stopping");
@@ -2347,6 +2345,7 @@ export class TerminalRuntime {
     cols: number,
     rows: number,
   ): Promise<void> {
+    runtime.persistGeneration++;
     await runtime.ready;
     if (runtime.record.snapshot) {
       await this.#writeScreen(runtime, ABORT_TRUNCATED_CONTROL_STRING);
@@ -2488,6 +2487,7 @@ export class TerminalRuntime {
       return;
     }
     if (sizeChanged) {
+      runtime.persistGeneration++;
       runtime.record.cols = cols;
       runtime.record.rows = rows;
       runtime.pty?.resize(cols, rows);
@@ -2686,50 +2686,93 @@ export class TerminalRuntime {
   #schedulePersist(runtime: TerminalSession): void {
     if (
       runtime.persistScheduled ||
-      runtime.persistInFlight ||
+      this.#checkpointActive === runtime ||
+      this.#checkpointQueue.has(runtime) ||
       runtime.stopped ||
       this.#stopping
     ) {
       return;
     }
-    // eslint-disable-next-line iori/no-fixed-timeout-failure -- This is the bounded checkpoint cadence, not a timeout that decides whether a user operation failed.
     runtime.persistScheduled = setTimeout(() => {
       runtime.persistScheduled = undefined;
-      const checkpoint = runtime.runSerial(async () => {
-        if (runtime.stopped || !runtime.persistDirty) return;
-        runtime.persistDirty = false;
-        try {
-          await this.#persist(runtime);
-        } catch (error) {
-          runtime.persistDirty = true;
-          throw error;
-        }
+      if (runtime.stopped || this.#stopping) return;
+      this.#checkpointQueue.add(runtime);
+      this.#checkpointRunner ??= this.#drainCheckpoints().finally(() => {
+        this.#checkpointRunner = undefined;
       });
-      runtime.persistInFlight = checkpoint;
-      void checkpoint
-        .catch(() => this.#reportRuntimeError(runtime))
-        .finally(() => {
-          if (runtime.persistInFlight === checkpoint) {
-            runtime.persistInFlight = undefined;
-          }
-          if (runtime.persistDirty) this.#schedulePersist(runtime);
-        });
     }, CHECKPOINT_INTERVAL_MS);
+  }
+
+  async #drainCheckpoints(): Promise<void> {
+    while (!this.#stopping) {
+      // Pass through I/O polling before requesting another snapshot.
+      // Shutdown waits for this short timer with the checkpoint runner.
+      await delay(0);
+      const runtime = this.#checkpointQueue.values().next().value;
+      if (!runtime || this.#stopping) return;
+      this.#checkpointQueue.delete(runtime);
+      this.#checkpointActive = runtime;
+      try {
+        await this.#checkpoint(runtime);
+      } catch {
+        // #checkpoint restores the dirty flag only for the current generation.
+        if (!runtime.stopped && !this.#stopping) resumeIfCaughtUp(runtime);
+      } finally {
+        this.#checkpointActive = undefined;
+        if (runtime.persistDirty) this.#schedulePersist(runtime);
+      }
+    }
+  }
+
+  async #checkpoint(runtime: TerminalSession): Promise<void> {
+    if (runtime.stopped || this.#stopping || !runtime.persistDirty) return;
+    await runtime.ready;
+    if (runtime.stopped || this.#stopping || !runtime.persistDirty) return;
+    const generation = runtime.persistGeneration;
+    runtime.persistDirty = false;
+    try {
+      const snapshot = await this.#remote.snapshot(
+        runtime.record.id,
+        SCROLLBACK_LINES,
+      );
+      if (
+        runtime.stopped ||
+        this.#stopping ||
+        runtime.persistGeneration !== generation
+      )
+        return;
+      runtime.record.snapshot = toWireSnapshot(snapshot);
+      this.#store.putTerminalCheckpoint(runtime.record);
+    } catch (error) {
+      if (
+        !runtime.stopped &&
+        !this.#stopping &&
+        runtime.persistGeneration === generation
+      )
+        runtime.persistDirty = true;
+      throw error;
+    }
   }
 
   async #persist(runtime: TerminalSession): Promise<void> {
     if (runtime.stopped) return;
-    await runtime.ready;
-    const snapshot = await this.#remote.snapshot(
-      runtime.record.id,
-      SCROLLBACK_LINES,
-    );
-    runtime.record.snapshot = toWireSnapshot(snapshot);
+    runtime.persistGeneration++;
     try {
-      this.#store.putTerminal(runtime.record);
-    } catch {
-      runtime.persistDirty = true;
-      this.#schedulePersist(runtime);
+      await runtime.ready;
+      const snapshot = await this.#remote.snapshot(
+        runtime.record.id,
+        SCROLLBACK_LINES,
+      );
+      runtime.record.snapshot = toWireSnapshot(snapshot);
+      try {
+        this.#store.putTerminal(runtime.record);
+      } catch {
+        runtime.persistDirty = true;
+        this.#schedulePersist(runtime);
+      }
+    } finally {
+      // Invalidate checkpoints that started while this confirmed save was in flight.
+      runtime.persistGeneration++;
     }
   }
 
@@ -2744,7 +2787,9 @@ export class TerminalRuntime {
   }
 
   #disposeTerminal(runtime: TerminalSession, drainOutput = false): void {
+    runtime.persistGeneration++;
     runtime.stopped = true;
+    this.#checkpointQueue.delete(runtime);
     runtime.clearPersistTimer();
     runtime.persistDirty = false;
     runtime.detachPtyObservers();
@@ -2759,7 +2804,7 @@ export class TerminalRuntime {
 
   #reportRuntimeError(runtime: TerminalSession): void {
     // The PTY and its live subscribers can continue despite an internal failure.
-    // A failed checkpoint is retried by the existing checkpoint cadence.
+    // Retry keeping the screen up to date at the existing checkpoint cadence.
     if (runtime.stopped || this.#stopping) return;
     this.#markDirty(runtime);
     resumeIfCaughtUp(runtime);

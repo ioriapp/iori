@@ -306,7 +306,7 @@ export class TeamQueries {
           {
             id: task.id,
             conversation: task.conversation,
-            parentTerminalId: store.terminal(conversation.terminalId)
+            parentTerminalId: store.terminalSummary(conversation.terminalId)
               ? conversation.terminalId
               : undefined,
             title: first.title,
@@ -467,7 +467,7 @@ export class TeamQueries {
         last?.terminalId && store.terminalSummary(last.terminalId)
           ? last.terminalId
           : undefined,
-      parentTerminalId: store.terminal(parent) ? parent : undefined,
+      parentTerminalId: store.terminalSummary(parent) ? parent : undefined,
     };
   }
 }

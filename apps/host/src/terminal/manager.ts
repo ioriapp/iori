@@ -391,7 +391,7 @@ export class TerminalManager {
       await this.#ready;
       return this.#runtime.commonTokens(id, cli.session.id);
     }
-    const record = this.#store.terminal(id);
+    const record = this.#store.terminalSummary(id);
     const shell =
       this.#shells.find((candidate) => candidate.id === record?.shell) ??
       this.#shell();

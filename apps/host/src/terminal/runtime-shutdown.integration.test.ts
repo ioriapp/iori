@@ -12,6 +12,7 @@ import { setImmediate as nextTurn } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { DatabaseSync } from "node:sqlite";
 import { dirname, join } from "node:path";
 import { TerminalManager } from "./manager.ts";
 import { TerminalRuntime, TERMINAL_PARSER_SUBSCRIPTIONS } from "./runtime.ts";
@@ -317,7 +318,7 @@ async function connectedRuntime(t: TestContext) {
   });
   await channel.call("activate");
   await channel.call("commandsReady");
-  return { runtime, root, store, channel };
+  return { runtime, root, store, channel, remote };
 }
 
 test("a failed request to start setup leaves the saved setup available to retry or skip", async (t) => {
@@ -383,4 +384,237 @@ test("a rejected key write reaches the attached view as an input error", async (
   assert.deepEqual(errors, [
     "Input could not be sent. Check the connection before continuing.",
   ]);
+});
+
+// Delay delivery of real daemon replies at the RPC boundary, not PTY writes.
+test("periodic snapshots serialize across terminals without delaying input or overwriting confirmed saves", async (t) => {
+  const release = Promise.withResolvers<void>();
+  const releaseSecond = Promise.withResolvers<void>();
+  const releaseThird = Promise.withResolvers<void>();
+  const releaseDeletion = Promise.withResolvers<void>();
+  t.after(() => {
+    release.resolve();
+    releaseSecond.resolve();
+    releaseThird.resolve();
+    releaseDeletion.resolve();
+  });
+  const { runtime, root, store, remote } = await connectedRuntime(t);
+  const context = () => ({
+    clientPublicKey: "test",
+    operationId: randomUUID(),
+  });
+  const ids: string[] = [];
+  for (let i = 0; i < 2; i++) {
+    const created = await runtime.createTerminal(context(), root);
+    assert.ok(created.ok);
+    ids.push(created.result.terminal.id);
+  }
+  const first = Promise.withResolvers<string>();
+  const second = Promise.withResolvers<string>();
+  const third = Promise.withResolvers<string>();
+  const deleting = Promise.withResolvers<void>();
+  let resizingId: string | undefined;
+  const snapshot = remote.snapshot.bind(remote);
+  let requests = 0;
+  let pending = 0;
+  let secondPending = 0;
+  let finalSave = false;
+  let resizedCheckpointStarted = false;
+  t.mock.method(remote, "snapshot", async (id: string, lines?: number) => {
+    // View opens request only their requested scrollback, not the full checkpoint.
+    if (lines === 100) return snapshot(id, lines);
+    if (finalSave) return snapshot(id, lines);
+    const number = ++requests;
+    ++pending;
+    try {
+      const result = await snapshot(id, lines);
+      if (number === 1) {
+        resizingId = id;
+        first.resolve(id);
+        await release.promise;
+      } else if (number === 2) {
+        secondPending = pending;
+        second.resolve(id);
+        await releaseSecond.promise;
+      } else if (id === resizingId && !resizedCheckpointStarted) {
+        resizedCheckpointStarted = true;
+        third.resolve(id);
+        await releaseThird.promise;
+      } else if (id === resizingId) {
+        deleting.resolve();
+        await releaseDeletion.promise;
+      }
+      return result;
+    } finally {
+      --pending;
+    }
+  });
+  const views = new Map<
+    string,
+    {
+      send: (value: unknown) => void;
+      resized: Promise<void>;
+      output: Promise<void>;
+      nextOutput: Promise<void>;
+      opening: Promise<void>;
+    }
+  >();
+  for (const id of ids) {
+    let input = Promise.withResolvers<unknown>();
+    const opened = Promise.withResolvers<void>();
+    const resized = Promise.withResolvers<void>();
+    const output = Promise.withResolvers<void>();
+    const nextOutput = Promise.withResolvers<void>();
+    let seenOutput = "";
+    const opening = runtime.openStream(
+      {},
+      {
+        async write(bytes) {
+          const frame = terminalServerMessageSchema.parse(
+            decodeFrame(bytes.subarray(4)),
+          );
+          if (frame?.kind === "terminal.snapshot") opened.resolve();
+          if (frame?.kind === "terminal.size" && frame.cols === 101)
+            resized.resolve();
+          if (frame?.kind === "terminal.output") {
+            seenOutput += frame.data;
+            if (seenOutput.includes("checkpoint-output")) output.resolve();
+            if (seenOutput.includes("next-output")) nextOutput.resolve();
+          }
+        },
+        async finish() {},
+        async reset() {},
+        async stop() {},
+      },
+      { ...openScreen(id), snapshotMaxLines: 100 },
+      async () => {
+        const value = await input.promise;
+        input = Promise.withResolvers<unknown>();
+        return value;
+      },
+    );
+    views.set(id, {
+      send: (value) => input.resolve(value),
+      resized: resized.promise,
+      output: output.promise,
+      nextOutput: nextOutput.promise,
+      opening,
+    });
+    await opened.promise;
+  }
+  const id = await first.promise;
+  const view = views.get(id)!;
+  const before = store.terminal(id)?.snapshot;
+  try {
+    view.send({
+      kind: "terminal.input",
+      data: "printf 'checkpoint-%s\n' output\r",
+    });
+    assert.equal(
+      await Promise.race([
+        view.output.then(() => "input"),
+        second.promise.then(() => "snapshot"),
+      ]),
+      "input",
+    );
+    view.send({ kind: "terminal.resize", cols: 101, rows: 31 });
+    await view.resized;
+    assert.equal(store.terminal(id)?.cols, 101);
+  } finally {
+    release.resolve();
+  }
+  const secondId = await second.promise;
+  assert.equal(secondPending, 1, "periodic snapshots must not overlap");
+  assert.deepEqual(
+    store.terminal(id)?.snapshot,
+    before,
+    "pre-resize checkpoint was discarded",
+  );
+  // A confirmed save made while the old checkpoint reply is pending wins.
+  const secondView = views.get(secondId)!;
+  secondView.send({
+    kind: "terminal.input",
+    data: "printf 'checkpoint-%s\n' output\r",
+  });
+  await secondView.output;
+  finalSave = true;
+  try {
+    await runtime.stopTeamTerminal(secondId);
+  } finally {
+    finalSave = false;
+    releaseSecond.resolve();
+  }
+  const confirmed = store.terminal(secondId);
+  assert.equal(confirmed?.state, "error");
+  assert.match(confirmed!.snapshot!.snapshotAnsi, /checkpoint-output/u);
+  // New output and the resize caused another checkpoint after the stale result.
+  assert.equal(await third.promise, id);
+  assert.deepEqual(store.terminal(secondId), confirmed);
+  // Output arriving during this snapshot must itself trigger another save.
+  view.send({ kind: "terminal.input", data: "printf 'next-%s\n' output\r" });
+  await view.nextOutput;
+  releaseThird.resolve();
+  await deleting.promise;
+  assert.equal(store.terminal(id)?.snapshot?.cols, 101);
+  assert.match(
+    store.terminal(id)!.snapshot!.snapshotAnsi,
+    /checkpoint-output/u,
+  );
+  assert.ok((await runtime.closeTerminal(context(), id, true)).ok);
+  assert.equal(store.terminal(id), undefined);
+  releaseDeletion.resolve();
+  await nextTurn();
+  assert.equal(store.terminal(id), undefined);
+  for (const view of views.values()) view.send(undefined);
+  await Promise.all([...views.values()].map((view) => view.opening));
+});
+
+test("a failed checkpoint request or SQLite write is retried without another input", async (t) => {
+  const { runtime, root, store, remote } = await connectedRuntime(t);
+  const created = await runtime.createTerminal(
+    { clientPublicKey: "test", operationId: randomUUID() },
+    root,
+  );
+  assert.ok(created.ok);
+  const id = created.result.terminal.id;
+  const saved = store.terminal(id)?.snapshot;
+  const snapshot = remote.snapshot.bind(remote);
+  const retry = Promise.withResolvers<void>();
+  let requests = 0;
+  t.mock.method(
+    remote,
+    "snapshot",
+    async (terminalId: string, lines?: number) => {
+      const result = await snapshot(terminalId, lines);
+      if (++requests === 1)
+        throw new Error("Deliberately failed snapshot reply");
+      if (requests === 3) retry.resolve();
+      return result;
+    },
+  );
+  const prepare = DatabaseSync.prototype.prepare;
+  let failWrite = true;
+  const databaseMock = t.mock.method(
+    DatabaseSync.prototype,
+    "prepare",
+    function (this: DatabaseSync, sql: string) {
+      if (
+        failWrite &&
+        /^UPDATE terminals SET[\s\S]*snapshot_json = \?/u.test(sql)
+      ) {
+        failWrite = false;
+        throw new Error("Deliberately failed snapshot write");
+      }
+      return prepare.call(this, sql);
+    },
+  );
+  try {
+    await retry.promise;
+    await nextTurn();
+    assert.equal(failWrite, false);
+    assert.notDeepEqual(store.terminal(id)?.snapshot, saved);
+    assert.ok(store.terminal(id)?.snapshot);
+  } finally {
+    databaseMock.mock.restore();
+  }
 });

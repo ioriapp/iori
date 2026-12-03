@@ -177,3 +177,156 @@ test("チーム一覧の定義・履歴・非表示設定は個別の読み取�
     store.close();
   }
 });
+
+test("saved team terminal identities follow replacement, clearing and removal", () => {
+  const store = new HostStore(":memory:");
+  try {
+    const conversation = {
+      id: "conversation",
+      terminalId: "parent",
+      teamId: "team",
+      teamVersion: 1,
+      cwd: "/project",
+      parent: {
+        id: "candidate",
+        cli: "claude",
+        model: "",
+        tools: [],
+        minimum: "",
+      },
+      instructionFile: "instruction",
+    };
+    const child = {
+      id: "child",
+      task: "task",
+      conversation: conversation.id,
+      title: "Work",
+      roleId: "role",
+      difficulty: "medium" as const,
+      worktree: "none",
+      requestFile: "request",
+      reportFiles: [],
+      questionFiles: [],
+      state: "finished" as const,
+      createdAt: 1,
+    };
+    store.putTeamChild({ ...child, terminalId: "first" });
+    store.putTeamConversation(conversation);
+    assert.deepEqual(store.teamChildIdentityByTerminal("first"), {
+      child: child.id,
+      conversation: conversation.id,
+    });
+    assert.deepEqual(store.teamConversationByTerminal("parent"), conversation);
+    assert.deepEqual(store.teamConversation(conversation.id), conversation);
+    assert.throws(
+      () =>
+        store.transaction(() => {
+          store.putTeamChild({ ...child, terminalId: "rolled-back" });
+          store.putTeamConversation({
+            ...conversation,
+            terminalId: "rolled-back",
+          });
+          assert.equal(
+            store.teamChildIdentityByTerminal("rolled-back")?.child,
+            child.id,
+          );
+          assert.equal(
+            store.teamConversationByTerminal("rolled-back")?.id,
+            conversation.id,
+          );
+          throw new Error("rollback");
+        }),
+      /rollback/u,
+    );
+    assert.equal(store.teamChildIdentityByTerminal("rolled-back"), undefined);
+    assert.equal(store.teamChildIdentityByTerminal("first")?.child, child.id);
+    assert.equal(store.teamConversationByTerminal("rolled-back"), undefined);
+    assert.deepEqual(store.teamConversationByTerminal("parent"), conversation);
+    store.putTeamChild({ ...child, terminalId: "second" });
+    assert.equal(store.teamChildIdentityByTerminal("first"), undefined);
+    assert.equal(store.teamChildIdentityByTerminal("second")?.child, child.id);
+    store.putTeamChild(child);
+    assert.equal(store.teamChildIdentityByTerminal("second"), undefined);
+    store.putTeamChild({ ...child, terminalId: "third" });
+    store.removeTeamChild(child.id);
+    assert.equal(store.teamChildIdentityByTerminal("third"), undefined);
+    store.putTeamConversation({ ...conversation, terminalId: "new-parent" });
+    assert.equal(store.teamConversationByTerminal("parent"), undefined);
+    assert.equal(
+      store.teamConversation(conversation.id)?.terminalId,
+      "new-parent",
+    );
+    assert.equal(
+      store.teamConversationByTerminal("new-parent")?.id,
+      conversation.id,
+    );
+    store.removeTeamConversation(conversation.id);
+    assert.equal(store.teamConversationByTerminal("new-parent"), undefined);
+    assert.equal(store.teamConversation(conversation.id), undefined);
+  } finally {
+    store.close();
+  }
+});
+
+test("a checkpoint recovers the latest terminal metadata and screen without recreating a removed terminal", () => {
+  const store = new HostStore(":memory:");
+  try {
+    const terminal = {
+      id: "terminal",
+      shell: "sh",
+      cwd: "/",
+      title: "Terminal",
+      state: "running" as const,
+      cols: 80,
+      rows: 24,
+      lastDesktopSize: { cols: 80, rows: 24 },
+      restartPending: false,
+      imageSequence: 0,
+      snapshot: null,
+      createdAt: 1,
+    };
+    store.putTerminal(terminal);
+    store.setTerminalImageSequence(terminal.id, 2);
+    const snapshot = {
+      snapshotAnsi: "saved",
+      scrollbackAnsi: "",
+      rehydrateSequences: "",
+      modes: {
+        bracketedPaste: false,
+        mouseTracking: false,
+        mouseTrackingMode: "none" as const,
+        sgrMouseMode: false,
+        sgrMousePixelsMode: false,
+        applicationCursor: false,
+        alternateScreen: false,
+        kittyKeyboardFlags: 0,
+      },
+      cols: 101,
+      rows: 31,
+    };
+    // A summary write may have failed, leaving the new metadata only in memory.
+    const checkpoint = {
+      ...terminal,
+      shell: "bash",
+      cwd: "/project",
+      title: "New title",
+      state: "exited" as const,
+      cols: 101,
+      rows: 31,
+      lastDesktopSize: { cols: 101, rows: 31 },
+      exitCode: 23,
+      restartPending: true,
+      snapshot,
+    };
+    store.putTerminalCheckpoint(checkpoint);
+    assert.deepEqual(store.terminal(terminal.id), {
+      ...checkpoint,
+      imageSequence: 2,
+    });
+    store.removeTerminal(terminal.id);
+    store.putTerminalCheckpoint(checkpoint);
+    assert.equal(store.terminal(terminal.id), undefined);
+  } finally {
+    store.close();
+  }
+});
