@@ -317,7 +317,7 @@ hooks を持つ CLI は、CLI の設定へ iori の hook のコマンドを書�
 
 - 正式対応の6つ（Claude Code・Codex・Pi・OpenCode・Cursor CLI・Antigravity CLI）も、定義ファイルで表せる部分（名前・コマンド・モデルの引数・最初の指示・指示のファイル・再開・`managedArguments`）は定義ファイルで書く。hooks の対応はコードに残す。CLI の名前で分かれる処理が定義ファイルと各 CLI のフォルダーに集まり、共通の処理との境界が見えるようになる。
 - 次の処理は、正式対応のコードに残す。
-  - 利用枠: Codex の app-server、Claude Code の `/usage` の文
+  - 利用枠: Codex の app-server、Claude Code の `/usage` の文、Antigravity CLI の `usage --json`、OpenCode の `api experimental.usage.limits`
   - トークン量: Claude Code・Codex・Pi の会話ファイルの読み取り
   - 失敗の理由: Codex の会話ファイルの監視
   - 起動: バージョンや OS に依る引数（Codex の共有 server を使わない起動、Windows だけのフォルダーの許可、Codex の read-only の permission profile）、Codex の `-c` の値の引用、Claude Code の `--allowedTools` の組み立て、チームの環境変数、通信フォルダー

@@ -29,6 +29,8 @@ The screenshots show the English interface. You can also switch the app to Japan
 
 Claude Code, Codex, Pi, OpenCode, Cursor CLI, Antigravity CLI and other CLIs run in their own terminal, just as they do on your desktop. Alongside it, you can view the project’s files, Markdown and images, as well as Git changes and history.
 
+To show OpenCode Go usage limits in iori, see [OpenCode Go usage limits](guides/opencode-usage.md).
+
 ### Delegate to a team
 
 <img alt="A parent agent plans and delegates; a Codex Worker makes the change and reports, a Claude Code Reviewer checks it, and the parent accepts both while the Board tracks the plan" src="docs/images/team-delegation-dark.gif">

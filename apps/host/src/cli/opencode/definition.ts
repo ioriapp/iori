@@ -5,6 +5,7 @@ import { isV2, models } from "./models.ts";
 import type { CliCode } from "../definitions.ts";
 import { hooks } from "./hooks.ts";
 import { object } from "../hooks.ts";
+import { monitorUsage } from "./usage.ts";
 // Session extraction and resume argv adapted from Orca agent-session-resume.ts
 // and agent-resume-argv.ts; MIT license: ../ORCA-LICENSE.txt.
 // The name, command, launch arguments and resume are in definition.json.
@@ -22,6 +23,8 @@ export const code: CliCode = {
   waitForBracketedPaste: true,
   waitForInputCursor: true,
   modelCatalog: models,
+  supportsUsage: true,
+  usageMonitor: monitorUsage,
   launchEffortForVersion: isV2,
   resumeWithTeamPrompt: isV2,
   launchArguments: (version) => (isV2(version) ? ["--standalone"] : []),

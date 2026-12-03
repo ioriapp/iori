@@ -1,0 +1,16 @@
+{
+  "location": { "directory": "/workspace" },
+  "data": {
+    "workspace": {
+      "id": "org_example",
+      "name": "Personal",
+      "usageURL": "https://opencode.ai/console/org_example/activity/overview"
+    },
+    "go": {
+      "rolling": { "percent": 4, "limited": false, "resetsAt": 1796272050000 },
+      "weekly": { "percent": 1, "limited": false, "resetsAt": 1796601600000 },
+      "monthly": { "percent": 0, "limited": false, "resetsAt": 1798930774000 }
+    },
+    "budgets": []
+  }
+}

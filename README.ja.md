@@ -29,6 +29,8 @@ iori は2つのプログラムでできています。プロジェクトのあ�
 
 Claude Code・Codex・Pi・OpenCode・Cursor CLI・Antigravity CLI などの CLI を、デスクトップで使うときと同じ、CLI 自身の画面のまま動かせます。画面の横では、プロジェクトのファイル・Markdown・画像と、Git の変更や履歴も確認できます。
 
+OpenCode Go の利用枠を iori に表示する方法は、[OpenCode Go の利用枠](guides/opencode-usage.ja.md)を参照してください。
+
 ### Team に任せる
 
 <img alt="親のエージェントが計画して委譲し、Codex の Worker が変更して報告、Claude Code の Reviewer が確かめ、親が両方を受け入れる。Board が計画の進みを示す" src="docs/images/team-delegation-dark.gif">

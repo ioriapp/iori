@@ -4,6 +4,7 @@ import { models } from "./models.ts";
 // Official icon provenance: apps/client/third-party/cli-icons/README.md.
 import type { CliCode } from "../definitions.ts";
 import { hooks } from "./hooks.ts";
+import { monitorUsage } from "./usage.ts";
 // Session extraction and resume argv adapted from Orca agent-session-resume.ts
 // and agent-resume-argv.ts; MIT license: ../ORCA-LICENSE.txt.
 // The name, command, launch arguments, the first instruction and resume are
@@ -25,6 +26,8 @@ export const code: CliCode = {
       : {}),
   }),
   modelCatalog: models,
+  supportsUsage: true,
+  usageMonitor: monitorUsage,
   session: (payload) =>
     typeof payload.conversationId === "string" && payload.conversationId.trim()
       ? { id: payload.conversationId }
