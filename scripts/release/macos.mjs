@@ -3,6 +3,7 @@ import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { root, output, command } from "./common.mjs";
 import { lockEntry } from "../../verification/native/locks.mjs";
+import { runMacosBeforeBuildHook } from "../../verification/native/macos.mjs";
 import { createSourceArchive } from "../../verification/native/source.mjs";
 
 await lockEntry(import.meta.url);
@@ -22,6 +23,7 @@ try {
   await ssh(`mkdir -p ${quote(remote)}`);
   await createSourceArchive(root, archive);
   await command("scp", [archive, `${host}:${remote}/source.tar`]);
+  await runMacosBeforeBuildHook();
   await ssh(`set -eu
 cd ${quote(remote)}
 tar -mxf source.tar

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import { cn } from "cn";
 import {
   Check,
@@ -28,6 +28,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "./components/ui/popover.tsx";
+import { useHorizontalWheelScroll } from "./components/ui/horizontal-tab-scroll.tsx";
 
 export type MobileViewTabKind =
   "terminal" | "board" | "files" | "git" | "issues" | "ci";
@@ -91,6 +92,8 @@ export function MobileWorkspace({
   const hasSessionAttention = sessions?.some(
     (session) => session.attention && !session.active,
   );
+  const viewTabsRef = useRef<HTMLElement>(null);
+  useHorizontalWheelScroll(viewTabsRef);
 
   return (
     <div className="mobile-workspace flex h-full min-h-0 flex-col bg-background">
@@ -218,9 +221,10 @@ export function MobileWorkspace({
       </header>
       {viewTabs && viewTabs.length > 0 && (
         <nav
+          ref={viewTabsRef}
           aria-label={t("Open tabs")}
           data-iori-part="mobile-view-tabs"
-          className="no-scrollbar flex min-h-10 shrink-0 items-stretch gap-0.5 overflow-x-auto border-b border-border bg-background px-1.5"
+          className="no-scrollbar flex min-h-10 shrink-0 items-stretch gap-0.5 overflow-x-auto overscroll-x-contain border-b border-border bg-background px-1.5"
         >
           {viewTabs.map((tab) => {
             const Icon = VIEW_TAB_ICONS[tab.kind];

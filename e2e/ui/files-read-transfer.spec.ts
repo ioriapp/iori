@@ -1000,3 +1000,46 @@ test(
     await expect(findPanel).toBeHidden();
   },
 );
+
+test(
+  "Filesのタブバーがはみ出してもネイティブスクロールバーを出さず縦ホイールで横スクロールできる",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    const names = Array.from(
+      { length: 10 },
+      (_, index) =>
+        `tab-overflow-${String(index + 1).padStart(2, "0")}-example.txt`,
+    );
+    await Promise.all(
+      names.map((name) =>
+        writeFile(join(app.folder, name), `Content of ${name}\n`),
+      ),
+    );
+    await openReading(page, app, false, "files");
+    for (const name of names) {
+      await page.getByRole("treeitem", { name, exact: true }).click();
+    }
+    await page.getByRole("treeitem", { name: names[0]!, exact: true }).click();
+
+    const fileTabs = page.locator('[data-iori-part="file-tabs"]');
+    const strip = fileTabs.getByRole("tablist");
+    await expect(
+      fileTabs.locator('[data-iori-part="tab-scrollbar"]'),
+    ).toBeAttached();
+    const box = (await strip.boundingBox())!;
+    await expect(strip).toHaveCSS("scrollbar-width", "none");
+    await expect(strip).toHaveJSProperty(
+      "clientHeight",
+      Math.round(box.height),
+    );
+    await expect(strip).toHaveJSProperty("scrollLeft", 0);
+
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.wheel(0, 240);
+    await expect(strip).not.toHaveJSProperty("scrollLeft", 0);
+
+    await page.mouse.wheel(0, -480);
+    await expect(strip).toHaveJSProperty("scrollLeft", 0);
+  },
+);

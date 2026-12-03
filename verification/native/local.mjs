@@ -15,6 +15,15 @@ function readLocal(item) {
   }
   return value;
 }
+export function optionalLocal(section, key) {
+  const item = `${String(section)}.${String(key)}`;
+  const result = readLocal(item)[section]?.[key];
+  if (result === undefined || result === null || result === "")
+    return undefined;
+  if (typeof result !== "string")
+    throw new Error(`${file} の ${item} は文字列で設定してください`);
+  return result;
+}
 export const local = new Proxy(
   {},
   {

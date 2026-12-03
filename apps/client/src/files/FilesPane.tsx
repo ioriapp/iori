@@ -91,6 +91,10 @@ import {
 import { ImageSurface } from "./ImageSurface.tsx";
 import { ReadingError } from "../reading/ReadingError.tsx";
 import { ReadingEmpty, ReadingLoading } from "../reading/ReadingStates.tsx";
+import {
+  HorizontalTabScrollbar,
+  useHorizontalWheelScroll,
+} from "../components/ui/horizontal-tab-scroll.tsx";
 
 export type FilesPaneProps = {
   standalone?: OpenFile;
@@ -298,6 +302,7 @@ function FilesWorkspace({
     run: () => save(path),
   });
   const strip = useRef<HTMLDivElement>(null);
+  useHorizontalWheelScroll(strip);
   const tabRefs = useRef(new Map<string, HTMLButtonElement | null>());
   const pendingFocusTab = useRef<string | undefined>(undefined);
   const active = view.active;
@@ -1527,171 +1532,174 @@ function FilesWorkspace({
             >
               {narrow ? <ArrowLeft /> : <PanelLeft />}
             </Button>
-            <div
-              ref={strip}
-              role="tablist"
-              className="flex h-full min-w-0 flex-1 overflow-x-auto [scrollbar-width:none] [--tab-fade-left:0px] [--tab-fade-right:0px] [mask-image:linear-gradient(to_right,transparent,var(--foreground)_var(--tab-fade-left),var(--foreground)_calc(100%-var(--tab-fade-right)),transparent)] data-[left=true]:[--tab-fade-left:1rem] data-[right=true]:[--tab-fade-right:1rem]"
-            >
-              {view.tabs.map((path, index) => {
-                const isSelected = path === active;
-                return (
-                  <PathMenu
-                    key={path}
-                    path={
-                      info?.path === path
-                        ? info.absolutePath
-                        : joinHostPath(root, path)
-                    }
-                    relativePath={path}
-                    locale={locale}
-                    showIcons={false}
-                    leadingActions={[
-                      {
-                        label: t("Close"),
-                        action: "file-tab-close",
-                        run: () => close(path),
-                      },
-                      {
-                        label: t("Close Others"),
-                        action: "file-tab-close-others",
-                        disabled: view.tabs.length === 1,
-                        run: () => closeTabs(path, "others"),
-                      },
-                      {
-                        label: t("Close to the Right"),
-                        action: "file-tab-close-right",
-                        disabled: index === view.tabs.length - 1,
-                        run: () => closeTabs(path, "right"),
-                      },
-                      {
-                        label: t("Close to the Left"),
-                        action: "file-tab-close-left",
-                        disabled: index === 0,
-                        run: () => closeTabs(path, "left"),
-                      },
-                      {
-                        label: t("Close All"),
-                        action: "file-tab-close-all",
-                        run: () => closeTabs(path, "all"),
-                      },
-                    ]}
-                    actions={[
-                      {
-                        label: t("Reveal in list"),
-                        action: "file-tab-reveal",
-                        run: () => {
-                          setView((current) => ({
-                            ...current,
-                            listOpen: true,
-                            detailOpen: false,
-                          }));
-                          tree.current?.reveal(path);
-                        },
-                      },
-                      ...revealAction(
+            <div className="group/tab-strip relative flex h-full min-w-0 flex-1">
+              <div
+                ref={strip}
+                role="tablist"
+                className="no-scrollbar flex h-full min-w-0 flex-1 overflow-x-auto overscroll-x-contain [--tab-fade-left:0px] [--tab-fade-right:0px] [mask-image:linear-gradient(to_right,transparent,var(--foreground)_var(--tab-fade-left),var(--foreground)_calc(100%-var(--tab-fade-right)),transparent)] data-[left=true]:[--tab-fade-left:1rem] data-[right=true]:[--tab-fade-right:1rem]"
+              >
+                {view.tabs.map((path, index) => {
+                  const isSelected = path === active;
+                  return (
+                    <PathMenu
+                      key={path}
+                      path={
                         info?.path === path
                           ? info.absolutePath
-                          : joinHostPath(root, path),
-                      ),
-                      ...(onFileHistory
-                        ? [
-                            {
-                              label: t("File history"),
-                              action: "file-tab-history",
-                              run: () =>
-                                onFileHistory(
-                                  info?.path === path
-                                    ? info.absolutePath
-                                    : joinHostPath(root, path),
-                                ),
-                            },
-                          ]
-                        : []),
-                      saveAction(path),
-                    ]}
-                    separateActions={false}
-                  >
-                    <div
-                      className={cn(
-                        "group/tab flex h-full max-w-[15.5rem] flex-none items-center border-b-2 transition-colors select-none",
-                        isSelected
-                          ? "border-primary bg-background text-foreground"
-                          : "border-transparent text-muted-foreground hover:text-foreground",
-                      )}
-                      title={path}
-                      onAuxClick={(event) => {
-                        if (event.button === 1) close(path);
-                      }}
+                          : joinHostPath(root, path)
+                      }
+                      relativePath={path}
+                      locale={locale}
+                      showIcons={false}
+                      leadingActions={[
+                        {
+                          label: t("Close"),
+                          action: "file-tab-close",
+                          run: () => close(path),
+                        },
+                        {
+                          label: t("Close Others"),
+                          action: "file-tab-close-others",
+                          disabled: view.tabs.length === 1,
+                          run: () => closeTabs(path, "others"),
+                        },
+                        {
+                          label: t("Close to the Right"),
+                          action: "file-tab-close-right",
+                          disabled: index === view.tabs.length - 1,
+                          run: () => closeTabs(path, "right"),
+                        },
+                        {
+                          label: t("Close to the Left"),
+                          action: "file-tab-close-left",
+                          disabled: index === 0,
+                          run: () => closeTabs(path, "left"),
+                        },
+                        {
+                          label: t("Close All"),
+                          action: "file-tab-close-all",
+                          run: () => closeTabs(path, "all"),
+                        },
+                      ]}
+                      actions={[
+                        {
+                          label: t("Reveal in list"),
+                          action: "file-tab-reveal",
+                          run: () => {
+                            setView((current) => ({
+                              ...current,
+                              listOpen: true,
+                              detailOpen: false,
+                            }));
+                            tree.current?.reveal(path);
+                          },
+                        },
+                        ...revealAction(
+                          info?.path === path
+                            ? info.absolutePath
+                            : joinHostPath(root, path),
+                        ),
+                        ...(onFileHistory
+                          ? [
+                              {
+                                label: t("File history"),
+                                action: "file-tab-history",
+                                run: () =>
+                                  onFileHistory(
+                                    info?.path === path
+                                      ? info.absolutePath
+                                      : joinHostPath(root, path),
+                                  ),
+                              },
+                            ]
+                          : []),
+                        saveAction(path),
+                      ]}
+                      separateActions={false}
                     >
-                      <button
-                        ref={(element) => {
-                          if (element) tabRefs.current.set(path, element);
-                          else tabRefs.current.delete(path);
-                        }}
-                        type="button"
-                        role="tab"
-                        aria-selected={isSelected}
-                        tabIndex={index === focusableTabIndex ? 0 : -1}
-                        data-iori-tab={path}
-                        className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 pr-1 pl-2 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
-                        onClick={() => selectTab(path)}
-                        onKeyDown={(event) => {
-                          const count = view.tabs.length;
-                          if (!count) return;
-                          if (event.key === "ArrowRight") {
-                            event.preventDefault();
-                            selectTab(view.tabs[(index + 1) % count]!, true);
-                          } else if (event.key === "ArrowLeft") {
-                            event.preventDefault();
-                            selectTab(
-                              view.tabs[(index - 1 + count) % count]!,
-                              true,
-                            );
-                          } else if (event.key === "Home") {
-                            event.preventDefault();
-                            selectTab(view.tabs[0]!, true);
-                          } else if (event.key === "End") {
-                            event.preventDefault();
-                            selectTab(view.tabs[count - 1]!, true);
-                          } else if (event.key === "Delete") {
-                            event.preventDefault();
-                            close(path, true);
-                          }
-                        }}
-                      >
-                        <FileCode
-                          className="size-3.5 shrink-0"
-                          aria-hidden="true"
-                        />
-                        <span className="truncate">
-                          {path.split("/").at(-1)}
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        tabIndex={-1}
+                      <div
                         className={cn(
-                          "mr-1 inline-flex size-[1.125rem] flex-none cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent text-current transition-opacity outline-none hover:bg-accent focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/50",
-                          "[@media(pointer:coarse)]:mr-0 [@media(pointer:coarse)]:size-11",
+                          "group/tab flex h-full max-w-[15.5rem] flex-none items-center border-b-2 transition-colors select-none",
                           isSelected
-                            ? "opacity-100"
-                            : "opacity-0 group-hover/tab:opacity-100 [@media(pointer:coarse)]:pointer-events-none",
+                            ? "border-primary bg-background text-foreground"
+                            : "border-transparent text-muted-foreground hover:text-foreground",
                         )}
-                        aria-label={t("Close {value1}").replace(
-                          "{value1}",
-                          () => String(path),
-                        )}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          close(path);
+                        title={path}
+                        onAuxClick={(event) => {
+                          if (event.button === 1) close(path);
                         }}
                       >
-                        <X className="size-3" aria-hidden="true" />
-                      </button>
-                    </div>
-                  </PathMenu>
-                );
-              })}
+                        <button
+                          ref={(element) => {
+                            if (element) tabRefs.current.set(path, element);
+                            else tabRefs.current.delete(path);
+                          }}
+                          type="button"
+                          role="tab"
+                          aria-selected={isSelected}
+                          tabIndex={index === focusableTabIndex ? 0 : -1}
+                          data-iori-tab={path}
+                          className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 pr-1 pl-2 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
+                          onClick={() => selectTab(path)}
+                          onKeyDown={(event) => {
+                            const count = view.tabs.length;
+                            if (!count) return;
+                            if (event.key === "ArrowRight") {
+                              event.preventDefault();
+                              selectTab(view.tabs[(index + 1) % count]!, true);
+                            } else if (event.key === "ArrowLeft") {
+                              event.preventDefault();
+                              selectTab(
+                                view.tabs[(index - 1 + count) % count]!,
+                                true,
+                              );
+                            } else if (event.key === "Home") {
+                              event.preventDefault();
+                              selectTab(view.tabs[0]!, true);
+                            } else if (event.key === "End") {
+                              event.preventDefault();
+                              selectTab(view.tabs[count - 1]!, true);
+                            } else if (event.key === "Delete") {
+                              event.preventDefault();
+                              close(path, true);
+                            }
+                          }}
+                        >
+                          <FileCode
+                            className="size-3.5 shrink-0"
+                            aria-hidden="true"
+                          />
+                          <span className="truncate">
+                            {path.split("/").at(-1)}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          tabIndex={-1}
+                          className={cn(
+                            "mr-1 inline-flex size-[1.125rem] flex-none cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent text-current transition-opacity outline-none hover:bg-accent focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/50",
+                            "[@media(pointer:coarse)]:mr-0 [@media(pointer:coarse)]:size-11",
+                            isSelected
+                              ? "opacity-100"
+                              : "opacity-0 group-hover/tab:opacity-100 [@media(pointer:coarse)]:pointer-events-none",
+                          )}
+                          aria-label={t("Close {value1}").replace(
+                            "{value1}",
+                            () => String(path),
+                          )}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            close(path);
+                          }}
+                        >
+                          <X className="size-3" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </PathMenu>
+                  );
+                })}
+              </div>
+              <HorizontalTabScrollbar scrollRef={strip} />
             </div>
           </div>
           {detail}

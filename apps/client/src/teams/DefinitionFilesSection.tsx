@@ -16,6 +16,10 @@ import {
   TabsList,
   TabsTrigger,
 } from "../components/ui/tabs.tsx";
+import {
+  HorizontalTabScrollbar,
+  useHorizontalWheelScroll,
+} from "../components/ui/horizontal-tab-scroll.tsx";
 import { useI18n } from "./context.tsx";
 
 export type DefinitionFile =
@@ -227,6 +231,7 @@ export function DefinitionFileTabs({
 }) {
   const { t } = useI18n();
   const tabsScroll = useRef<HTMLDivElement>(null);
+  useHorizontalWheelScroll(tabsScroll);
 
   useLayoutEffect(() => {
     const scroller = tabsScroll.current;
@@ -248,30 +253,36 @@ export function DefinitionFileTabs({
         if (file) onSelect(file);
       }}
     >
-      <div ref={tabsScroll} className="max-w-full overflow-x-auto pb-0.5">
-        <TabsList
-          variant="line"
-          aria-label={t("Definition")}
-          className="w-full justify-start [@media(pointer:coarse)]:min-h-11"
+      <div className="group/tab-strip relative max-w-full">
+        <div
+          ref={tabsScroll}
+          className="no-scrollbar max-w-full overflow-x-auto overscroll-x-contain"
         >
-          {files.map((file) => (
-            <TabsTrigger
-              key={definitionFileKey(file)}
-              value={definitionFileKey(file)}
-              className="flex-none px-2.5 font-mono text-xs"
-            >
-              {file.name}
-              {changed(file) && (
-                <>
-                  <span className="text-2xs text-primary" aria-hidden="true">
-                    ●
-                  </span>
-                  <span className="sr-only">{t("Unsaved changes")}</span>
-                </>
-              )}
-            </TabsTrigger>
-          ))}
-        </TabsList>
+          <TabsList
+            variant="line"
+            aria-label={t("Definition")}
+            className="w-full justify-start [@media(pointer:coarse)]:min-h-11"
+          >
+            {files.map((file) => (
+              <TabsTrigger
+                key={definitionFileKey(file)}
+                value={definitionFileKey(file)}
+                className="flex-none px-2.5 font-mono text-xs"
+              >
+                {file.name}
+                {changed(file) && (
+                  <>
+                    <span className="text-2xs text-primary" aria-hidden="true">
+                      ●
+                    </span>
+                    <span className="sr-only">{t("Unsaved changes")}</span>
+                  </>
+                )}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </div>
+        <HorizontalTabScrollbar scrollRef={tabsScroll} />
       </div>
       {files.map((file) => (
         <TabsContent
