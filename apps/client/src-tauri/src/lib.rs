@@ -10,6 +10,8 @@ mod updates;
 mod windows_chrome;
 #[cfg(windows)]
 mod windows_notifications;
+#[cfg(any(windows, test))]
+mod windows_webview;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -88,6 +90,9 @@ pub fn run() {
                             eprintln!("failed to disable WebView2 browser shortcuts: {error}");
                         }
                     })?;
+                    if let Err(error) = windows_webview::install(app.handle(), &window) {
+                        eprintln!("failed to watch WebView2 process failures: {error}");
+                    }
                     window.show()?;
                 }
             }
