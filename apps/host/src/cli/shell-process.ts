@@ -23,6 +23,7 @@ export function runInShell(
   exchange?: ShellExchange,
   completeOutput = false,
   environment?: Record<string, string>,
+  cwd?: string,
 ): Promise<{ output: string; stderr: string; code: number | null }> {
   return runInShellEnvironment(
     shell,
@@ -31,6 +32,7 @@ export function runInShell(
     signal,
     exchange,
     completeOutput,
+    cwd,
   );
 }
 /** The variables that a login shell needs to start. A definition's script does
@@ -115,6 +117,7 @@ function runInShellEnvironment(
   signal?: AbortSignal,
   exchange?: ShellExchange,
   completeOutput = false,
+  cwd?: string,
 ): Promise<{ output: string; stderr: string; code: number | null }> {
   const dialect = shellDialect(shell);
   // POSIX interactive shell warnings stay on fd 2; only the CLI's stderr
@@ -159,7 +162,7 @@ function runInShellEnvironment(
         executable: shell.executable,
         args: nativeArgs,
         env,
-        cwd: homedir(),
+        cwd: cwd ?? homedir(),
         stdin: Boolean(exchange),
         stderr: completeOutput,
         verbatimArguments: dialect === "cmd",
@@ -177,7 +180,7 @@ function runInShellEnvironment(
     };
     const child = spawn(shell.executable, args, {
       env: environment,
-      cwd: homedir(),
+      cwd: cwd ?? homedir(),
       windowsHide: true,
       stdio:
         completeOutput && dialect === "posix"

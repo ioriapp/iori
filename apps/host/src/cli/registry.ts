@@ -384,7 +384,7 @@ export class CliRegistry extends CliDefinitionEditor {
     )
       await probe.pending;
     await installation?.pending;
-    return buildCliLaunch(
+    const launch = await buildCliLaunch(
       definition,
       resolved,
       shell,
@@ -394,6 +394,45 @@ export class CliRegistry extends CliDefinitionEditor {
       team,
       options,
     );
+    const execution = team ?? options?.execution;
+    if (
+      options?.prepareSession &&
+      !team?.resume &&
+      !options.arguments?.length &&
+      execution &&
+      definition.prepareSession &&
+      definition.resumeArguments
+    ) {
+      const session = await definition.prepareSession({
+        shell,
+        command: resolved,
+        commandLine: definition.commandLine,
+        cwd: options.cwd,
+        version: probe.version,
+        candidate: execution.candidate,
+        savedArguments,
+        env: launch.env,
+        signal: this.#controller.signal,
+      });
+      if (session) {
+        const args = definition.resumeArguments(session);
+        if (args?.length)
+          return {
+            ...(await buildCliLaunch(
+              definition,
+              resolved,
+              shell,
+              savedArguments,
+              probe.version,
+              !!installation?.ready,
+              team,
+              { ...options, arguments: args },
+            )),
+            session,
+          };
+      }
+    }
+    return launch;
   }
 
   #prepareHooks(

@@ -282,3 +282,21 @@ export function resolveFindPanelKeyAction(
 
   return { type: "none" };
 }
+
+/**
+ * Computes the vertical scroll offset after the top clearance changes from
+ * `prevSpace` to `nextSpace`. At the very top (`scrollTop <= 0`) the offset
+ * stays at 0 so the first line shifts downward clear of the overlay; while
+ * scrolled down (`scrollTop > 0`) it shifts by the delta to keep visible lines
+ * anchored in place.
+ */
+export function adjustScrollTopForTopSpace(
+  scrollTop: number,
+  prevSpace: number,
+  nextSpace: number,
+): number {
+  const prev = Math.max(0, prevSpace);
+  const next = Math.max(0, nextSpace);
+  if (scrollTop <= 0 || prev === next) return Math.max(0, scrollTop);
+  return Math.max(0, scrollTop + (next - prev));
+}

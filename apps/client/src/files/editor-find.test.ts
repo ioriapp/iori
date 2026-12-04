@@ -6,6 +6,7 @@ import { translator } from "../i18n.ts";
 import {
   INITIAL_HISTORY_CURSOR,
   MAX_FIND_HISTORY,
+  adjustScrollTopForTopSpace,
   computeSearchMatchSummary,
   formatMatchSummary,
   getSessionFindHistory,
@@ -447,4 +448,25 @@ test("検索/置換・操作メニュー翻訳キーが日英で解決され既�
 
   // Existing upload conflict key must remain untouched
   assert.equal(ja("Replace"), "置き換える");
+});
+
+test("adjustScrollTopForTopSpace は最上部(0)では0を維持し、途中行では差分分だけスクロール位置を補正する", () => {
+  // At scrollTop === 0: keep 0 so line 1 stays pushed below the find panel.
+  assert.equal(adjustScrollTopForTopSpace(0, 0, 56), 0);
+  assert.equal(adjustScrollTopForTopSpace(0, 56, 96), 0);
+  assert.equal(adjustScrollTopForTopSpace(0, 96, 0), 0);
+
+  // When scrolled down: shift by (next - prev) to prevent layout jump.
+  assert.equal(adjustScrollTopForTopSpace(200, 0, 56), 256);
+  assert.equal(adjustScrollTopForTopSpace(256, 56, 96), 296);
+  assert.equal(adjustScrollTopForTopSpace(296, 96, 0), 200);
+
+  // Clamp at 0 when closing a clearance larger than the current scroll offset.
+  assert.equal(adjustScrollTopForTopSpace(20, 56, 0), 0);
+
+  // No-op when clearance does not change, and sanitize negative inputs.
+  assert.equal(adjustScrollTopForTopSpace(120, 48, 48), 120);
+  assert.equal(adjustScrollTopForTopSpace(-10, 0, 50), 0);
+  assert.equal(adjustScrollTopForTopSpace(100, -20, 40), 140);
+  assert.equal(adjustScrollTopForTopSpace(100, 40, -10), 60);
 });

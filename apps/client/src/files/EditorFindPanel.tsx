@@ -13,6 +13,7 @@ import { cn } from "cn";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { translator } from "../i18n.ts";
+import { useOverlayClearance } from "../reading/FindBar.tsx";
 import {
   INITIAL_HISTORY_CURSOR,
   formatMatchSummary,
@@ -55,6 +56,7 @@ export type EditorFindPanelProps = {
   onReplaceNext: () => void;
   onReplaceAll: () => void;
   onClose: () => void;
+  onClearanceChange?: (px: number) => void;
 };
 
 /**
@@ -87,9 +89,12 @@ export function EditorFindPanel({
   onReplaceNext,
   onReplaceAll,
   onClose,
+  onClearanceChange,
 }: EditorFindPanelProps) {
   const t = translator(locale);
+  const panelRef = useRef<HTMLDivElement>(null);
   const findInputRef = useRef<HTMLInputElement>(null);
+  useOverlayClearance(panelRef, onClearanceChange);
   const replaceInputRef = useRef<HTMLInputElement>(null);
   const findHistoryCursorRef = useRef<HistoryCursor>(INITIAL_HISTORY_CURSOR);
   const replaceHistoryCursorRef = useRef<HistoryCursor>(INITIAL_HISTORY_CURSOR);
@@ -248,6 +253,7 @@ export function EditorFindPanel({
 
   return (
     <div
+      ref={panelRef}
       className="absolute top-2 right-2 left-2 z-(--z-popover) flex max-w-[calc(100%-1rem)] flex-col gap-1.5 rounded-lg border border-border bg-popover p-1.5 text-popover-foreground shadow-md @[480px]:right-4 @[480px]:left-auto @[480px]:w-[min(31rem,calc(100%-2rem))]"
       role="search"
       data-iori-view="editor-find"

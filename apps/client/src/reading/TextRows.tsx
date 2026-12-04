@@ -252,6 +252,7 @@ export function TextRows({
   latest.current = position;
   const [findOpen, setFindOpen] = useState(Boolean(position.query));
   const [findFocus, setFindFocus] = useState(0);
+  const [findClearance, setFindClearance] = useState(0);
   const [goToOpen, setGoToOpen] = useState(false);
   const [status, setStatus] = useState<string>();
   const [scroll, setScroll] = useState<ScrollRequest>();
@@ -932,6 +933,7 @@ export function TextRows({
           status={status}
           locale={locale}
           focusKey={findFocus}
+          onClearanceChange={setFindClearance}
         />
       )}
       {goToOpen && goTo && (
@@ -1033,6 +1035,7 @@ export function TextRows({
             ].filter((index) => index >= 0 && index < source.count)}
             rowHeight={effectiveRowHeight}
             wrap={effectiveWrap || hasInlineSlots}
+            topPadding={findOpen ? findClearance : 0}
             dataId={dataId}
             className="bg-background font-mono text-[0.8125rem] leading-[1.375rem]"
             initialIndex={position.top}

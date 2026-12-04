@@ -20,6 +20,7 @@ import { once } from "node:events";
 import { fileURLToPath } from "node:url";
 import { writeFakeCli } from "../../verification/host/environment.mjs";
 import { runHostTest } from "../../verification/host/process.mjs";
+import { stopTerminalDaemon } from "../../verification/terminal/daemon-process.mjs";
 import {
   actorCommand,
   registerScriptedCli,
@@ -364,6 +365,132 @@ test("準備に失敗するとCLIを待機し、再実行とスキップを選�
     });
     await terminal.output("ACTOR_READY");
   }));
+
+for (const skip of [false, true])
+  test(`OpenCode V2は準備の${skip ? "スキップ" : "完了"}後も指定Effortのセッションを一度だけ作成する`, (t) =>
+    runHostTest(t, async ({ client, dataRoot, stage }) => {
+      const { path } = await repository(dataRoot);
+      const worktree = await create(
+        client,
+        path,
+        "opencode",
+        "main",
+        skip ? "exit 23" : "echo prepared",
+      );
+      const log = join(dataRoot, "opencode-launches.jsonl");
+      await writeFakeCli(
+        join(dataRoot, "bin"),
+        "opencode",
+        String.raw`
+        const { appendFileSync, readFileSync } = process.getBuiltinModule("node:fs");
+        const args = process.argv.slice(2);
+        const log = ${JSON.stringify(log)};
+        if (args.includes("--version")) {
+          console.log("opencode v2.4.4");
+        } else if (args[0] === "api") {
+          if (args[1] !== "session.create") process.exit(0);
+          const model = JSON.parse(args[args.indexOf("--data") + 1]).model;
+          appendFileSync(log, JSON.stringify({ cwd: process.cwd(), model, args }) + "\n");
+          console.log(JSON.stringify({ data: { id: "ses_test_max" } }));
+        } else {
+          appendFileSync(log, JSON.stringify({ args }) + "\n");
+          const count = readFileSync(log, "utf8").trim().split("\n").length;
+          console.log("OPENCODE_LAUNCHED:" + count);
+          process.stdin.resume();
+          process.stdout.write("\u001b[?2004h\u001b[?25h");
+        }
+      `,
+      );
+      const { saved } = await client.request("teams.create", {
+        definition: {
+          name: "OpenCode",
+          description: "",
+          instruction: "",
+          parent: {
+            id: "parent",
+            cli: "opencode",
+            model: "opencode-go/deepseek-v4.1-flash",
+            effort: "max",
+            tools: [],
+            minimum: "",
+          },
+          roles: [],
+        },
+      });
+      const events = await client.events();
+      await events.waitFor((event) => event.type === "snapshot");
+      stage("指定したモデルとEffortのチームを起動する");
+      const { terminal } = await client.request("team.launch", {
+        teamId: saved.id,
+        cwd: worktree.path,
+        setupWorktree: true,
+      });
+      const pty = await client.terminal(terminal.id);
+      if (skip) {
+        await events.waitFor(
+          (event) =>
+            event.type === "terminal.updated" &&
+            event.terminal.id === terminal.id &&
+            event.terminal.setup?.state === "failed",
+        );
+        await client.request("terminal.setup", {
+          terminalId: terminal.id,
+          action: "skip",
+        });
+      }
+      await pty.output("OPENCODE_LAUNCHED:");
+      const launches = async () =>
+        (await readFile(log, "utf8"))
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line));
+      const [created, launched] = await launches();
+      assert.equal(created.cwd, worktree.path);
+      assert.deepEqual(created.model, {
+        providerID: "opencode-go",
+        id: "deepseek-v4.1-flash",
+        variant: "max",
+      });
+      assert.ok(created.args.includes("--standalone"));
+      assert.deepEqual(launched.args, [
+        "--standalone",
+        "--session",
+        "ses_test_max",
+      ]);
+      assert.equal((await launches()).length, 2);
+      const db = new DatabaseSync(join(dataRoot, "iori-host/host.sqlite"), {
+        readOnly: true,
+      });
+      try {
+        const row = db
+          .prepare("SELECT value FROM terminal_clis WHERE terminal_id = ?")
+          .get(terminal.id);
+        const cli = JSON.parse(row.value);
+        assert.deepEqual(cli.session, { id: "ses_test_max" });
+        assert.doesNotMatch(cli.command, /--session/u);
+      } finally {
+        db.close();
+      }
+      if (!skip) return;
+      stage("保存したセッションを再開する");
+      await stopTerminalDaemon(join(dataRoot, "iori-host"));
+      await events.waitFor(
+        (event) =>
+          event.type === "terminal.updated" &&
+          event.terminal.id === terminal.id &&
+          event.terminal.cliResumePending,
+      );
+      const resumed = await client.terminal(terminal.id);
+      await client.request("cli.resume", { terminalId: terminal.id });
+      await resumed.output("OPENCODE_LAUNCHED:3");
+      const all = await launches();
+      assert.equal(all.length, 3);
+      assert.deepEqual(all[2].args, [
+        "--standalone",
+        "--session",
+        "ses_test_max",
+      ]);
+    }));
 
 test("分離HEADの未保存コミットを削除前に知らせる", (t) =>
   runHostTest(t, async ({ client, dataRoot }) => {

@@ -20,6 +20,7 @@ import {
   Decoration,
   EditorView,
   ViewPlugin,
+  WidgetType,
   drawSelection,
   highlightActiveLine,
   highlightActiveLineGutter,
@@ -89,6 +90,7 @@ import {
   type EditorFindFocusRequest,
 } from "./EditorFindPanel.tsx";
 import {
+  adjustScrollTopForTopSpace,
   computeSearchMatchSummary,
   type SearchMatchSummary,
 } from "./editor-find.ts";
@@ -310,6 +312,60 @@ const setSelectedLinesEffect = StateEffect.define<
   { start: number; end: number } | undefined
 >();
 
+const setFindTopSpaceEffect = StateEffect.define<number>();
+
+class FindTopSpaceWidget extends WidgetType {
+  readonly height: number;
+  constructor(height: number) {
+    super();
+    this.height = height;
+  }
+  eq(other: FindTopSpaceWidget): boolean {
+    return this.height === other.height;
+  }
+  get estimatedHeight(): number {
+    return this.height;
+  }
+  toDOM(): HTMLElement {
+    const el = document.createElement("div");
+    el.style.height = `${this.height}px`;
+    el.style.pointerEvents = "none";
+    el.setAttribute("aria-hidden", "true");
+    return el;
+  }
+}
+
+const findTopSpaceField = StateField.define<{
+  height: number;
+  decorations: DecorationSet;
+}>({
+  create: () => ({ height: 0, decorations: Decoration.none }),
+  update(value, transaction) {
+    for (const effect of transaction.effects) {
+      if (effect.is(setFindTopSpaceEffect)) {
+        const nextHeight = Math.max(0, effect.value);
+        if (nextHeight === value.height) return value;
+        return {
+          height: nextHeight,
+          decorations:
+            nextHeight > 0
+              ? Decoration.set([
+                  Decoration.widget({
+                    widget: new FindTopSpaceWidget(nextHeight),
+                    side: -1,
+                    block: true,
+                  }).range(0),
+                ])
+              : Decoration.none,
+        };
+      }
+    }
+    return value;
+  },
+  provide: (field) =>
+    EditorView.decorations.from(field, (value) => value.decorations),
+});
+
 const selectedLinesField = StateField.define<
   { start: number; end: number } | undefined
 >({
@@ -521,6 +577,7 @@ export function CodeEditorSurface({
   const scrollRafRef = useRef<number | undefined>(undefined);
   const fallbackSentRef = useRef(false);
   const initialTopAppliedRef = useRef(false);
+  const findTopSpaceRef = useRef(0);
 
   const clearAutosaveTimer = useCallback(() => {
     if (autosaveTimerRef.current !== undefined) {
@@ -909,15 +966,41 @@ export function CodeEditorSurface({
     [],
   );
 
-  const closeFind = useCallback((focusEditor = true) => {
-    findOpenRef.current = false;
-    setFindOpen(false);
+  const applyFindTopSpace = useCallback((nextSpace: number) => {
+    const next = Math.max(0, nextSpace);
+    const prev = findTopSpaceRef.current;
+    if (next === prev) return;
+    findTopSpaceRef.current = next;
     const view = viewRef.current;
-    if (view) {
-      closeSearchPanel(view);
-      if (focusEditor) view.focus();
+    if (!view) return;
+    const prevScrollTop = view.scrollDOM.scrollTop;
+    view.dispatch({ effects: setFindTopSpaceEffect.of(next) });
+    if (prevScrollTop > 0) {
+      view.scrollDOM.scrollTop = adjustScrollTopForTopSpace(
+        prevScrollTop,
+        prev,
+        next,
+      );
     }
   }, []);
+
+  const closeFind = useCallback(
+    (focusEditor = true) => {
+      findOpenRef.current = false;
+      setFindOpen(false);
+      applyFindTopSpace(0);
+      const view = viewRef.current;
+      if (view) {
+        closeSearchPanel(view);
+        if (focusEditor) view.focus();
+      }
+    },
+    [applyFindTopSpace],
+  );
+
+  useEffect(() => {
+    if (!findOpen) applyFindTopSpace(0);
+  }, [findOpen, applyFindTopSpace]);
 
   const openGoTo = useCallback(() => {
     closeFind(false);
@@ -1041,6 +1124,11 @@ export function CodeEditorSurface({
       highlightSelectionMatches(),
       selectedLinesField,
       lineNumberAttributePlugin,
+      findTopSpaceField,
+      EditorView.scrollMargins.of((view) => {
+        const top = view.state.field(findTopSpaceField, false)?.height ?? 0;
+        return top > 0 ? { top } : null;
+      }),
       search({ top: true, createPanel: createHiddenSearchPanel }),
       keymap.of([
         {
@@ -1191,6 +1279,9 @@ export function CodeEditorSurface({
       loadedRef.current = false;
       initialTopAppliedRef.current = false;
       fallbackSentRef.current = false;
+      findTopSpaceRef.current = 0;
+      findOpenRef.current = false;
+      setFindOpen(false);
     };
     // Editor instance belongs to one root + file path.
   }, [root, info.path]);
@@ -1624,6 +1715,7 @@ export function CodeEditorSurface({
             if (view && editingRef.current) replaceAll(view);
           }}
           onClose={() => closeFind(true)}
+          onClearanceChange={applyFindTopSpace}
         />
       )}
 

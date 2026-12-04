@@ -1043,3 +1043,122 @@ test(
     await expect(strip).toHaveJSProperty("scrollLeft", 0);
   },
 );
+
+test(
+  "Filesで1行の長いJSONを開いて検索・置換展開しても1行目とヒットが検索パネルに重ならず閉じると元に戻る",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    const longJson = JSON.stringify({
+      prefix: "x".repeat(400),
+      targetKey: "found_value",
+      suffix: "y".repeat(400),
+    });
+    await writeFile(join(app.folder, "model.json"), longJson + "\n");
+    await openReading(page, app, false, "files");
+
+    await page
+      .getByRole("treeitem", { name: "model.json", exact: true })
+      .click();
+    const editor = page.locator('[data-iori-view="file-editor"]');
+    const firstLine = editor.locator('[data-iori-line="1"]');
+    await expect(firstLine).toBeVisible();
+    const initialLineBox = (await firstLine.boundingBox())!;
+
+    await firstLine.click();
+    await page.keyboard.press("Control+f");
+
+    const findPanel = editor.locator('[data-iori-view="editor-find"]');
+    const findInput = findPanel.locator(
+      '[data-iori-field="editor-find-query"]',
+    );
+    await expect(findPanel).toBeVisible();
+    await findInput.fill("targetKey");
+    await page.keyboard.press("Enter");
+
+    const scroller = editor.locator(".cm-scroller");
+    const selectedMatch = editor.locator(".cm-searchMatch-selected");
+    await expect(selectedMatch).toBeVisible();
+    await expect(scroller).not.toHaveJSProperty("scrollLeft", 0);
+
+    const panelBox = (await findPanel.boundingBox())!;
+    const lineBox = (await firstLine.boundingBox())!;
+    const matchBox = (await selectedMatch.boundingBox())!;
+    expect(lineBox.y).toBeGreaterThanOrEqual(panelBox.y + panelBox.height);
+    expect(matchBox.y).toBeGreaterThanOrEqual(panelBox.y + panelBox.height);
+
+    await page.keyboard.press("Control+h");
+    await expect(findPanel).toHaveAttribute("data-iori-replace-open", "true");
+    await expect(
+      findPanel.locator('[data-iori-field="editor-replace-query"]'),
+    ).toBeVisible();
+
+    const expandedPanelBox = (await findPanel.boundingBox())!;
+    const expandedLineBox = (await firstLine.boundingBox())!;
+    const expandedMatchBox = (await selectedMatch.boundingBox())!;
+    expect(expandedPanelBox.height).toBeGreaterThan(panelBox.height);
+    expect(expandedLineBox.y).toBeGreaterThanOrEqual(
+      expandedPanelBox.y + expandedPanelBox.height,
+    );
+    expect(expandedMatchBox.y).toBeGreaterThanOrEqual(
+      expandedPanelBox.y + expandedPanelBox.height,
+    );
+
+    await page.keyboard.press("Escape");
+    await expect(findPanel).toBeHidden();
+    const closedLineBox = (await firstLine.boundingBox())!;
+    expect(Math.abs(closedLineBox.y - initialLineBox.y)).toBeLessThanOrEqual(1);
+  },
+);
+
+test(
+  "Filesの読み取り専用表示で長い1行ファイルを検索しても1行目とヒットが検索バーに重ならず閉じると元に戻る",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    const hugeJson = JSON.stringify({
+      pad: "a".repeat(21_000),
+      targetNeedle: "found_needle",
+      tail: "z".repeat(200),
+    });
+    await writeFile(join(app.folder, "huge-line.json"), hugeJson + "\n");
+    await openReading(page, app, false, "files");
+
+    await page
+      .getByRole("treeitem", { name: "huge-line.json", exact: true })
+      .click();
+    await expect(
+      page.locator('[data-iori-part="file-readonly-notice"]'),
+    ).toBeVisible();
+
+    const filesView = page.locator('[data-iori-view="files"]');
+    const firstRow = filesView.locator('[data-iori-row="0"]');
+    await expect(firstRow).toBeVisible();
+    const initialRowBox = (await firstRow.boundingBox())!;
+
+    await firstRow.click();
+    await page.keyboard.press("Control+f");
+
+    const findBar = filesView.locator('[data-iori-part="find"]');
+    const findInput = findBar.locator('[data-iori-field="find-query"]');
+    await expect(findBar).toBeVisible();
+    await findInput.fill("targetNeedle");
+    await page.keyboard.press("Enter");
+
+    const selectedMatch = filesView.locator(
+      '[data-iori-part="search-current"]',
+    );
+    await expect(selectedMatch).toBeVisible();
+
+    const barBox = (await findBar.boundingBox())!;
+    const rowBox = (await firstRow.boundingBox())!;
+    const matchBox = (await selectedMatch.boundingBox())!;
+    expect(rowBox.y).toBeGreaterThanOrEqual(barBox.y + barBox.height);
+    expect(matchBox.y).toBeGreaterThanOrEqual(barBox.y + barBox.height);
+
+    await page.keyboard.press("Escape");
+    await expect(findBar).toBeHidden();
+    const closedRowBox = (await firstRow.boundingBox())!;
+    expect(Math.abs(closedRowBox.y - initialRowBox.y)).toBeLessThanOrEqual(1);
+  },
+);

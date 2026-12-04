@@ -1,8 +1,57 @@
 import { translator } from "../i18n.ts";
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { ArrowDown, ArrowUp, X } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
+
+const OVERLAY_CLEARANCE_GAP_PX = 8;
+
+/**
+ * Measures the bottom edge of a top-mounted overlay panel (plus a small gap)
+ * while it is mounted and reports `0` on unmount so scrollable content below
+ * can reserve matching extra space at the top.
+ */
+export function useOverlayClearance(
+  ref: RefObject<HTMLElement | null>,
+  onClearanceChange?: (px: number) => void,
+) {
+  const onChangeRef = useRef(onClearanceChange);
+  onChangeRef.current = onClearanceChange;
+  const lastRef = useRef(-1);
+  const enabled = Boolean(onClearanceChange);
+
+  const report = () => {
+    const el = ref.current;
+    if (!el || !onChangeRef.current) return;
+    const next =
+      el.offsetHeight > 0
+        ? Math.ceil(el.offsetTop + el.offsetHeight + OVERLAY_CLEARANCE_GAP_PX)
+        : 0;
+    if (next !== lastRef.current) {
+      lastRef.current = next;
+      onChangeRef.current(next);
+    }
+  };
+
+  useLayoutEffect(() => {
+    if (!enabled) return;
+    report();
+  });
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || !enabled) return;
+    const observer = new ResizeObserver(report);
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      if (lastRef.current !== 0) {
+        lastRef.current = 0;
+        onChangeRef.current?.(0);
+      }
+    };
+  }, [ref, enabled]);
+}
 
 /** The find box laid over the top right of a reading surface (Ctrl+F). */
 export function FindBar({
@@ -14,6 +63,7 @@ export function FindBar({
   status,
   locale,
   focusKey,
+  onClearanceChange,
 }: {
   query: string;
   onQuery: (value: string) => void;
@@ -25,15 +75,19 @@ export function FindBar({
   locale: string;
   /** Changes whenever the box is asked to take focus again. */
   focusKey: number;
+  onClearanceChange?: (px: number) => void;
 }) {
   const t = translator(locale);
+  const panelRef = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
+  useOverlayClearance(panelRef, onClearanceChange);
   useEffect(() => {
     input.current?.focus({ preventScroll: true });
     input.current?.select();
   }, [focusKey]);
   return (
     <div
+      ref={panelRef}
       className="absolute top-2 right-2 left-2 z-(--z-popover) flex max-w-[calc(100%-1rem)] items-center gap-1 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-md sm:right-4 sm:left-auto"
       role="search"
       data-iori-part="find"

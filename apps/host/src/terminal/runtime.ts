@@ -812,6 +812,7 @@ export class TerminalRuntime {
         const launch = cliId
           ? await this.#clis.launch(cliId, shell, teamOptions?.team, {
               cwd: directory,
+              prepareSession: true,
               execution: execution
                 ? {
                     candidate: execution.candidate,
@@ -843,6 +844,7 @@ export class TerminalRuntime {
           this.#store.setTerminalCli(record.id, {
             cli: launch.cli,
             command: launch.storedCommand ?? launch.command,
+            ...(launch.session ? { session: launch.session } : {}),
             observed: Boolean(launch.hooks),
             ...(execution ? { candidate: execution.candidate } : {}),
           });

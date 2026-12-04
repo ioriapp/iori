@@ -37,8 +37,21 @@ type Props = {
   role?: string;
   /** Rows wrap and are measured; otherwise every row has `rowHeight`. */
   wrap?: boolean;
+  /** Extra scrollable space reserved above the first row (e.g. for an overlay find bar). */
+  topPadding?: number;
   onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
 };
+
+function adjustOffsetForTopPadding(
+  offset: number,
+  prevPadding: number,
+  nextPadding: number,
+): number {
+  const prev = Math.max(0, prevPadding);
+  const next = Math.max(0, nextPadding);
+  if (offset <= 0 || prev === next) return Math.max(0, offset);
+  return Math.max(0, offset + (next - prev));
+}
 
 /** Only the rows in view (and a few around them) are in the DOM. */
 export function VirtualRows(props: Props) {
@@ -78,12 +91,14 @@ function FixedRows({
   label,
   dataId,
   role,
+  topPadding = 0,
   onKeyDown,
 }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const height = useViewportHeight(ref);
   const [, render] = useReducer((value: number) => value + 1, 0);
-  const total = count * rowHeight;
+  const safeTopPadding = Math.max(0, topPadding);
+  const total = safeTopPadding + count * rowHeight;
   const spacer = Math.min(total, MAX_SCROLL_PX);
   const scale =
     total > spacer && spacer > height
@@ -122,6 +137,19 @@ function FixedRows({
     initial.current = undefined;
   }, [count]);
 
+  const prevTopPadding = useRef(safeTopPadding);
+  useLayoutEffect(() => {
+    const prev = prevTopPadding.current;
+    if (prev === safeTopPadding) return;
+    prevTopPadding.current = safeTopPadding;
+    initial.current = undefined;
+    if (logicalTop.current > 0) {
+      place(
+        adjustOffsetForTopPadding(logicalTop.current, prev, safeTopPadding),
+      );
+    }
+  }, [safeTopPadding, place]);
+
   const wheel = useRef<(event: WheelEvent) => void>(undefined);
   wheel.current = (event) => {
     // In mapped mode a wheel step moves the content by its own distance, not the scaled one.
@@ -149,26 +177,41 @@ function FixedRows({
     initial.current = undefined;
     const element = ref.current;
     const view = element?.clientHeight ?? 0;
-    const top = scrollRequest.index * rowHeight;
+    const rowTop = safeTopPadding + scrollRequest.index * rowHeight;
     const align = scrollRequest.align ?? "nearest";
-    if (align === "start") place(top);
-    else if (align === "center") place(top - (view - rowHeight) / 2);
-    else if (top < logicalTop.current) place(top);
-    else if (top + rowHeight > logicalTop.current + view)
-      place(top + rowHeight - view);
+    if (align === "start") place(rowTop - safeTopPadding);
+    else if (align === "center")
+      place(
+        rowTop -
+          safeTopPadding -
+          (Math.max(rowHeight, view - safeTopPadding) - rowHeight) / 2,
+      );
+    else if (rowTop < logicalTop.current + safeTopPadding)
+      place(rowTop - safeTopPadding);
+    else if (rowTop + rowHeight > logicalTop.current + view) {
+      const minVisibleTop = rowTop - safeTopPadding;
+      const bottomAlignedTop = rowTop + rowHeight - view;
+      place(
+        view < safeTopPadding + rowHeight ? minVisibleTop : bottomAlignedTop,
+      );
+    }
   }, [scrollRequest?.key]);
 
   const first = Math.max(
     0,
-    Math.floor(logicalTop.current / rowHeight) - OVERSCAN,
+    Math.floor((logicalTop.current - safeTopPadding) / rowHeight) - OVERSCAN,
   );
   const last = Math.min(
     count - 1,
-    Math.ceil((logicalTop.current + height) / rowHeight) + OVERSCAN,
+    Math.ceil((logicalTop.current + height - safeTopPadding) / rowHeight) +
+      OVERSCAN,
   );
-  const visible = Math.min(
-    count - 1,
-    Math.floor(logicalTop.current / rowHeight),
+  const visible = Math.max(
+    0,
+    Math.min(
+      count - 1,
+      Math.floor((logicalTop.current - safeTopPadding) / rowHeight),
+    ),
   );
   useEffect(() => {
     if (count > 0) onRange?.(first, last);
@@ -188,7 +231,8 @@ function FixedRows({
         className="reading-virtual-row absolute left-0 w-max min-w-full"
         data-index={index}
         style={{
-          top: scrollTop + index * rowHeight - logicalTop.current,
+          top:
+            scrollTop + safeTopPadding + index * rowHeight - logicalTop.current,
           height: rowHeight,
         }}
       >
@@ -243,20 +287,39 @@ function MeasuredRows({
   label,
   dataId,
   role,
+  topPadding = 0,
   onKeyDown,
 }: Props) {
   const ref = useRef<HTMLDivElement>(null);
+  const safeTopPadding = Math.max(0, topPadding);
   const virtual = useVirtualizer({
     count,
     getScrollElement: () => ref.current,
     estimateSize: () => rowHeight,
     overscan: OVERSCAN,
+    paddingStart: safeTopPadding,
+    scrollPaddingStart: safeTopPadding,
     rangeExtractor: (range) =>
       [...new Set([...defaultRangeExtractor(range), ...retained])].sort(
         (a, b) => a - b,
       ),
-    initialOffset: initialIndex * rowHeight,
+    initialOffset:
+      initialIndex > 0 ? safeTopPadding + initialIndex * rowHeight : 0,
   });
+  const prevTopPadding = useRef(safeTopPadding);
+  useLayoutEffect(() => {
+    const prev = prevTopPadding.current;
+    if (prev === safeTopPadding) return;
+    prevTopPadding.current = safeTopPadding;
+    const element = ref.current;
+    if (element && element.scrollTop > 0) {
+      element.scrollTop = adjustOffsetForTopPadding(
+        element.scrollTop,
+        prev,
+        safeTopPadding,
+      );
+    }
+  }, [safeTopPadding]);
   const items = virtual.getVirtualItems();
   const first = Math.max(0, (virtual.range?.startIndex ?? 0) - OVERSCAN);
   const last = Math.min(count - 1, (virtual.range?.endIndex ?? 0) + OVERSCAN);

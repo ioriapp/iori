@@ -12,6 +12,7 @@ import { shellCommand, formatShellCommand } from "./shell-command.ts";
 export interface LaunchOptions {
   cwd?: string;
   waitForVersion?: boolean;
+  prepareSession?: boolean;
   arguments?: readonly string[];
   execution?: {
     candidate: import("@iori/protocol").Candidate;
@@ -27,6 +28,7 @@ export interface CliLaunch {
   hooks?: CliHooks;
   initialInput?: string;
   storedCommand?: string;
+  session?: import("@iori/protocol").CliSession;
   env?: Record<string, string>;
 }
 export async function buildCliLaunch(
@@ -58,6 +60,7 @@ export async function buildCliLaunch(
   const {
     modelCatalog: _modelCatalog,
     session: _session,
+    prepareSession: _prepareSession,
     resumeArguments: _resumeArguments,
     resumeWithTeamPrompt: _resumeWithTeamPrompt,
     command: _command,

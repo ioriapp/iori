@@ -76,6 +76,17 @@ export interface CliDefinition extends CliSummary {
     session: import("@iori/protocol").CliSession,
     initial: string,
   ) => readonly string[] | undefined;
+  prepareSession?: (context: {
+    shell: import("../terminal/platform.ts").ShellDefinition;
+    command: string;
+    commandLine?: true;
+    cwd?: string;
+    version?: string;
+    candidate: import("@iori/protocol").Candidate;
+    savedArguments: string;
+    env?: Record<string, string>;
+    signal?: AbortSignal;
+  }) => Promise<import("@iori/protocol").CliSession | undefined>;
   resumeArguments?: (
     session: import("@iori/protocol").CliSession,
   ) => readonly string[] | undefined;
