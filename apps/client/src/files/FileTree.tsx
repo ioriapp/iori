@@ -50,7 +50,7 @@ type Located = { directory: string; index: number; depth: number };
 export type FileTreeHandle = {
   /** Reads again what a change may have touched; without paths, every open folder. */
   changed(paths?: string[]): void;
-  reveal(path: string): void;
+  reveal(path: string, options?: { expand?: boolean }): void;
   openFilter(): void;
   collapseAll(): void;
   refresh(): void;
@@ -509,7 +509,7 @@ export function FileTree({
         setFilterOpen(true);
         filterInput.current?.focus({ preventScroll: true });
       },
-      reveal(path) {
+      reveal(path, options) {
         void (async () => {
           const parts = path.split("/");
           const next = new Set(open.current);
@@ -519,7 +519,7 @@ export function FileTree({
             if (index === undefined) return;
             positions.current.set(current, index);
             listFor(parentOf(current)).ensure(index, index);
-            if (depth < parts.length) next.add(current);
+            if (depth < parts.length || options?.expand) next.add(current);
           }
           pendingReveal.current = path;
           setOpen(next);

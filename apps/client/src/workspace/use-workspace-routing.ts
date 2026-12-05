@@ -597,22 +597,37 @@ export function useWorkspaceRouting({
     () => ({
       openFile: (file, standalone) => {
         if (!selectedTarget) return;
+        const isDirectory = file.kind === "directory";
         const normalize = (path: string) =>
           path.replaceAll("\\", "/").replace(/\/$/, "");
         const absolute = normalize(file.absolutePath);
+        const absoluteKey = hostPathKey(absolute);
         const worktree = standalone
           ? undefined
           : [...targetWorktrees]
               .sort((a, b) => b.path.length - a.path.length)
-              .find((item) =>
-                hostPathKey(absolute).startsWith(`${hostPathKey(item.path)}/`),
-              );
-        let tabId: string | undefined;
-        let path = file.path;
+              .find((item) => {
+                const itemKey = hostPathKey(item.path);
+                return isDirectory
+                  ? absoluteKey === itemKey ||
+                      absoluteKey.startsWith(`${itemKey}/`)
+                  : absoluteKey.startsWith(`${itemKey}/`);
+              });
         if (worktree) {
-          tabId = addPanel("files");
-          if (tabId) selectReadingWorktree(tabId, worktree.path);
-          path = absolute.slice(normalize(worktree.path).length + 1);
+          const targetTabId = addPanel("files");
+          if (!targetTabId) return;
+          selectReadingWorktree(targetTabId, worktree.path);
+          const path =
+            absoluteKey === hostPathKey(worktree.path)
+              ? ""
+              : absolute.slice(normalize(worktree.path).length + 1);
+          setFileOpenRequest((current) => ({
+            tabId: targetTabId,
+            path,
+            kind: isDirectory ? "directory" : "file",
+            line: isDirectory ? undefined : file.line,
+            id: Math.max(Date.now(), (current?.id ?? 0) + 1),
+          }));
         } else {
           const existing = workspace
             .getSnapshot()
@@ -620,21 +635,30 @@ export function useWorkspaceRouting({
               (tab) =>
                 tab.kind === "file" &&
                 tab.file &&
+                (tab.file.kind === "directory") === isDirectory &&
                 samePath(tab.file.absolutePath, file.absolutePath),
             );
-          tabId = existing?.id ?? `file:${crypto.randomUUID()}`;
-          if (existing) activateTab(tabId);
+          const targetTabId = existing?.id ?? `file:${crypto.randomUUID()}`;
+          if (existing) activateTab(targetTabId);
           else
             addTab({
-              id: tabId,
+              id: targetTabId,
               kind: "file",
-              title: basename(file.path),
+              title: isDirectory
+                ? basename(file.absolutePath)
+                : basename(file.path),
               file,
               target: selectedTarget,
             });
+          if (!isDirectory)
+            setFileOpenRequest((current) => ({
+              tabId: targetTabId,
+              path: file.path,
+              kind: "file",
+              line: file.line,
+              id: Math.max(Date.now(), (current?.id ?? 0) + 1),
+            }));
         }
-        if (tabId)
-          setFileOpenRequest({ tabId, path, line: file.line, id: Date.now() });
       },
       fileOpenRequest,
       fileOpened: (id) =>

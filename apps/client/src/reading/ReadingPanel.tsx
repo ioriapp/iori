@@ -39,6 +39,9 @@ export function ReadingPanel({
     connection.subscribe,
     () => connection.getSnapshot().observedHosts[hostKey] ?? props.host,
   );
+  const externalFolder =
+    props.file?.kind === "directory" ? props.file : undefined;
+  const standaloneFile = props.file && !externalFolder ? props.file : undefined;
   const root = props.file?.root ?? props.cwd;
   const revealInFileManager =
     clientOs &&
@@ -54,9 +57,10 @@ export function ReadingPanel({
         }
       : undefined;
   const transport = useMemo(() => createReadingTransport(hostKey), [hostKey]);
-  const label =
-    props.worktrees.find((item) => item.path === props.worktreePath)?.label ??
-    basename(props.worktreePath);
+  const label = externalFolder
+    ? externalFolder.displayPath
+    : (props.worktrees.find((item) => item.path === props.worktreePath)
+        ?.label ?? basename(props.worktreePath));
   const forgeRecovery = {
     onOpenIntegrations:
       onOpenIntegrations && (() => onOpenIntegrations(hostKey)),
@@ -71,12 +75,12 @@ export function ReadingPanel({
         hostKey={hostKey}
         root={root}
         revealInFileManager={revealInFileManager}
-        standalone={props.file}
+        standalone={standaloneFile}
         openRequest={props.fileOpenRequest}
         onFileOpened={props.onFileOpened}
         onOpenFile={props.onOpenFile}
         label={label}
-        worktrees={props.worktrees}
+        worktrees={externalFolder ? [] : props.worktrees}
         onSelectWorktree={props.onSelectWorktree}
         locale={locale}
         visible={props.visible}
@@ -87,11 +91,13 @@ export function ReadingPanel({
         onOpenDiff={props.file ? undefined : props.onOpenDiff}
         onSendPathToTerminal={props.onSendPathToTerminal}
         onOpenTerminalInFolder={
-          props.file ? undefined : props.onOpenTerminalInFolder
+          standaloneFile ? undefined : props.onOpenTerminalInFolder
         }
-        searchRequest={props.file ? undefined : props.workspaceSearchRequest}
+        searchRequest={
+          standaloneFile ? undefined : props.workspaceSearchRequest
+        }
         onSearchRequestShown={
-          props.file ? undefined : props.onWorkspaceSearchShown
+          standaloneFile ? undefined : props.onWorkspaceSearchShown
         }
       />
     );

@@ -61,8 +61,8 @@ import { carriesPath, readPathDrag, type PathDrag } from "./path-drag.ts";
 import {
   focusAfterDockLayout,
   PanelView,
+  tabIcon,
   tabTitle,
-  viewIcons,
   type WorkspacePanelRenderer,
   type WorkspaceTab,
   type WorkspaceViewKind,
@@ -373,7 +373,7 @@ function DockTabHeader(panel: IDockviewPanelHeaderProps<{ tabId: string }>) {
     };
   }, [selected]);
   if (!tab) return null;
-  const Icon = viewIcons[tab.kind];
+  const Icon = tabIcon(tab);
   const title = tabTitle(tab, t);
   const accessibleTitle = withStalledDescription(title, tab.cliStatus, t, now);
   return (
@@ -715,7 +715,7 @@ function DockActions(group: IDockviewHeaderActionsProps) {
             const id = dockPanelTabId(panel);
             const tab = dock.tabs.find((item) => item.id === id);
             if (!tab) return null;
-            const Icon = viewIcons[tab.kind];
+            const Icon = tabIcon(tab);
             return (
               <Button
                 key={panel.id}

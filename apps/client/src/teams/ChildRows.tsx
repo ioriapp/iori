@@ -128,7 +128,7 @@ export function ChildRows(props: ChildRowProps) {
         <div className="nav-child-line group/child flex items-center">
           <SidebarMenuButton
             className={cn(
-              "nav-session nav-child-button flex h-auto min-h-9 min-w-0 flex-1 items-center gap-1.5 rounded-md py-1 pr-1.5 pl-3.5 text-sm text-muted-foreground transition-colors disabled:opacity-100 [@media(pointer:coarse)]:min-h-10",
+              "nav-session nav-child-button flex h-auto min-h-9 min-w-0 flex-1 items-center gap-1.5 rounded-md py-1 pr-1.5 pl-2 text-sm text-muted-foreground transition-colors disabled:opacity-100 [@media(pointer:coarse)]:min-h-10",
               isCurrent &&
                 "is-current bg-primary/15 font-semibold text-foreground",
             )}
@@ -157,7 +157,14 @@ export function ChildRows(props: ChildRowProps) {
                   t={t}
                   label={translatedStatusLabel}
                 />
-                <span className="nav-child-role shrink-0 font-semibold text-foreground">
+                <span
+                  className={cn(
+                    "nav-child-role shrink-0",
+                    isCurrent
+                      ? "font-semibold text-foreground"
+                      : "font-medium text-foreground/80",
+                  )}
+                >
                   {child.role}
                 </span>
                 <span className="nav-child-task min-w-0 flex-1 truncate text-muted-foreground">
@@ -196,7 +203,7 @@ export function ChildRows(props: ChildRowProps) {
                 <Button
                   variant="ghost"
                   size="icon-sm"
-                  className="nav-child-menu size-7 shrink-0 text-muted-foreground hover:text-foreground [@media(pointer:coarse)]:-my-0.5 [@media(pointer:coarse)]:size-11"
+                  className="nav-child-menu size-7 shrink-0 text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-focus-within/child:opacity-100 group-hover/child:opacity-100 data-[state=open]:opacity-100 [@media(pointer:coarse)]:-my-0.5 [@media(pointer:coarse)]:size-11 [@media(pointer:coarse)]:opacity-100"
                   aria-label={`${t("Child actions")} ${child.title}`}
                   data-iori-action="child-menu"
                 >
@@ -270,7 +277,7 @@ export function ChildRows(props: ChildRowProps) {
                   size="sm"
                   disabled={removing}
                   className={cn(
-                    "nav-child-branch h-auto min-h-7 w-full justify-start gap-1.5 border-0 py-0.5 pr-2 pl-3.5 text-sm font-normal text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
+                    "nav-child-branch h-auto min-h-7 w-full justify-start gap-1.5 border-0 py-0.5 pr-2 pl-2 text-xs font-normal text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
                     removing &&
                       "is-deleting pointer-events-none cursor-default text-muted-foreground opacity-100",
                   )}
@@ -280,10 +287,7 @@ export function ChildRows(props: ChildRowProps) {
                   {removing ? (
                     <Spinner aria-hidden="true" />
                   ) : (
-                    <GitBranch
-                      className="size-3.5 shrink-0"
-                      aria-hidden="true"
-                    />
+                    <GitBranch className="size-3 shrink-0" aria-hidden="true" />
                   )}
                   <MiddleEllipsis
                     className="nav-child-branch-name min-w-0 flex-1 overflow-hidden text-left whitespace-nowrap"
@@ -305,7 +309,7 @@ export function ChildRows(props: ChildRowProps) {
   if (children.length === 0) return null;
 
   return (
-    <div className="nav-children pl-5.5">
+    <div className="nav-children ml-3.5 border-l border-sidebar-border/45 pl-1">
       {grouped(live)}
       {ended.length > 0 && (
         <Collapsible open={expanded} onOpenChange={setExpanded}>
@@ -313,7 +317,7 @@ export function ChildRows(props: ChildRowProps) {
             <Button
               variant="ghost"
               size="sm"
-              className="nav-children-toggle h-auto min-h-7 w-full justify-start gap-1.5 py-0.5 pr-2 pl-3.5 text-xs font-normal text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground [@media(pointer:coarse)]:min-h-9"
+              className="nav-children-toggle h-auto min-h-7 w-full justify-start gap-1.5 py-0.5 pr-2 pl-2 text-xs font-normal text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground [@media(pointer:coarse)]:min-h-9"
               disabled={ended.every((child) =>
                 props.isRemoving?.(
                   child.worktreeRemoved

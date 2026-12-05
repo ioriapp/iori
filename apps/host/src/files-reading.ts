@@ -789,35 +789,49 @@ export async function handleFileRead<M extends ReadMethod>(
       const home = homedir();
       const results = await Promise.all(
         value.paths.map(async (candidate) => {
-          const absolutePath = resolveLocalFilePath(
+          const missing = {
+            found: false,
+            absolutePath: "",
+            root: root.selected,
+            path: "",
+            displayPath: candidate,
+          };
+          let absolutePath = resolveLocalFilePath(
             root.selected,
             candidate,
             home,
           );
-          if (absolutePath === undefined)
-            return {
-              found: false,
-              absolutePath: "",
-              root: root.selected,
-              path: "",
-              displayPath: candidate,
-            };
-          const parent = dirname(absolutePath);
-          const path = basename(absolutePath);
-          let found = false;
+          if (absolutePath === undefined) return missing;
+          let kind: "file" | "directory";
           try {
-            found = (await stat(absolutePath)).isFile();
+            const info = await stat(absolutePath);
+            if (info.isFile()) {
+              kind = "file";
+            } else if (
+              info.isDirectory() &&
+              (/[/\\]/u.test(candidate) || /^file:/iu.test(candidate)) &&
+              ![".", "..", "./", "../", ".\\", "..\\", "/", "\\"].includes(
+                candidate,
+              )
+            ) {
+              absolutePath = resolve(absolutePath);
+              if (dirname(absolutePath) === absolutePath) return missing;
+              kind = "directory";
+            } else {
+              return missing;
+            }
           } catch {
             // A malformed or inaccessible candidate must not hide other files
             // on the same terminal line (for example ENAMETOOLONG).
-            found = false;
+            return missing;
           }
           const homeRelative = relative(home, absolutePath);
           return {
-            found,
+            found: true,
+            kind,
             absolutePath,
-            root: parent,
-            path,
+            root: kind === "directory" ? absolutePath : dirname(absolutePath),
+            path: kind === "directory" ? "" : basename(absolutePath),
             displayPath:
               homeRelative &&
               !homeRelative.startsWith(`..${sep}`) &&

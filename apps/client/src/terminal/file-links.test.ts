@@ -154,3 +154,17 @@ test("quoted CLI paths after prose, assignment and JSON, plus pipe-separated pat
   for (const candidate of files)
     assert.equal(text.slice(candidate.start, candidate.end), candidate.text);
 });
+
+test("folder paths with trailing slash in Japanese prose are extracted and single slashes are excluded", () => {
+  const folder = "/root/projects/synpl/.local/shots/review/";
+  for (const text of [
+    `撮影したもの（16 枚）は ${folder} にあります。`,
+    `撮影したもの（16 枚）は ${folder}にあります。`,
+    `撮影したもの（16 枚）は ${folder}。`,
+  ]) {
+    const candidate = pathCandidates(text).find((item) => item.path === folder);
+    assert.ok(candidate, text);
+    assert.equal(text.slice(candidate.start, candidate.end), folder);
+  }
+  assert.deepEqual(pathCandidates("/ \\ . .."), []);
+});

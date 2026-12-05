@@ -365,8 +365,8 @@ export function WorktreeItem({
       className={cn(
         "nav-worktree-button flex h-auto min-h-9 w-full touch-manipulation flex-col items-stretch justify-center gap-0.5 rounded-md border border-transparent py-1.5 text-left text-sm transition-colors [@media(pointer:coarse)]:min-h-10",
         plain
-          ? "pl-1.5 pr-[calc(1rem+var(--nav-worktree-controls-width,0px))]"
-          : "pl-2 pr-[calc(0.5rem+var(--nav-worktree-controls-width,0px))]",
+          ? "pl-1.5 pr-[calc(1rem+var(--nav-worktree-controls-width,0px))] font-semibold tracking-[-0.01em] text-foreground"
+          : "pl-2 pr-[calc(0.5rem+var(--nav-worktree-controls-width,0px))] font-normal text-muted-foreground",
         isSelected &&
           "is-selected relative bg-transparent font-semibold text-foreground before:absolute before:inset-y-1 before:left-0 before:w-0.5 before:rounded-r-xs before:bg-primary",
         removing &&
@@ -391,7 +391,7 @@ export function WorktreeItem({
           <Folder
             className={cn(
               "size-3.5 shrink-0",
-              isSelected ? "text-primary" : "text-muted-foreground",
+              isSelected ? "text-primary" : "text-foreground/75",
             )}
             aria-hidden="true"
           />
@@ -399,17 +399,17 @@ export function WorktreeItem({
           <GitBranch
             className={cn(
               "size-3.5 shrink-0",
-              isSelected ? "text-primary" : "text-muted-foreground",
+              isSelected ? "text-primary" : "text-muted-foreground/75",
             )}
             aria-hidden="true"
           />
         )}
         {/* Selection changes the font weight used to fit the name. */}
         <MiddleEllipsis
-          key={isSelected ? "selected" : "unselected"}
+          key={plain || isSelected ? "selected" : "unselected"}
           className={cn(
             "nav-worktree-name min-w-0 flex-1 overflow-hidden text-sm whitespace-nowrap",
-            isSelected ? "font-semibold" : "font-normal",
+            plain || isSelected ? "font-semibold" : "font-normal",
             removing && "text-muted-foreground",
           )}
           text={label}
@@ -560,7 +560,8 @@ export function WorktreeItem({
       disabled={Boolean(needle)}
       className={cn(
         "nav-worktree mx-1.5 mb-0.5",
-        plain && "nav-plain-folder mt-2",
+        plain &&
+          "nav-workspace nav-plain-folder mt-1.5 [.nav-workspace~&]:mt-3.5 [.nav-workspace~&]:border-t [.nav-workspace~&]:border-sidebar-border/50 [.nav-workspace~&]:pt-2.5",
       )}
     >
       <Collapsible open={open} onOpenChange={(value) => toggle(id, value)}>
@@ -599,7 +600,7 @@ export function WorktreeItem({
                     size="icon-sm"
                     aria-label={t("Start CLI or team")}
                     title={t("Start CLI or team")}
-                    className="nav-folder-start size-6.5 text-muted-foreground hover:text-foreground"
+                    className="nav-folder-start size-6.5 text-muted-foreground hover:text-foreground [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:transition-opacity [@media(hover:hover)]:group-hover/worktree:opacity-100 [@media(hover:hover)]:group-focus-within/worktree:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100"
                     data-iori-action="folder-start-cli"
                     data-iori-folder-path={folder.path}
                     onClick={() => onCreate(host, folder)}
@@ -667,7 +668,12 @@ export function WorktreeItem({
             </div>
           )}
           {hasRows && (
-            <SidebarMenu className="nav-session-list gap-px pb-1">
+            <SidebarMenu
+              className={cn(
+                "nav-session-list w-auto gap-px border-l border-sidebar-border/45 pb-1 pl-1",
+                plain ? "ml-3" : "ml-3.5",
+              )}
+            >
               {terminals.map((terminal) => (
                 <SessionRow
                   key={terminal.id}

@@ -29,7 +29,14 @@ export function pathCandidates(text: string): PathCandidate[] {
     const add = (value: string) => {
       const suffix = pathPosition.exec(value);
       const path = suffix ? value.slice(0, suffix.index) : value;
-      if (!path || path === "." || path === "..") return;
+      if (
+        !path ||
+        path === "." ||
+        path === ".." ||
+        path === "/" ||
+        path === "\\"
+      )
+        return;
       result.push({
         text: value,
         path,
@@ -52,7 +59,7 @@ export function pathCandidates(text: string): PathCandidate[] {
     // Keep Japanese filenames intact; try a prose-free prefix only if the
     // complete filename does not exist. Both go in the same Host request.
     const prefix =
-      /^(.*\.[a-zA-Z0-9]+)(?=[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}])/u.exec(
+      /^(.*(?:\.[a-zA-Z0-9]+(?=[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}])|[/\\](?=[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}][^/\\.]*$)))/u.exec(
         value,
       )?.[1];
     if (quoted === undefined && prefix) add(prefix);

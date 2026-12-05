@@ -6,6 +6,7 @@ import {
   Play,
   Files,
   File,
+  Folder,
   GitBranch,
   LayoutDashboard,
   Terminal as TerminalIcon,
@@ -107,6 +108,7 @@ export type StartIssue = { number: number; title: string };
 export type { WorktreeChoice } from "./reading/WorktreePicker.tsx";
 
 export type OpenFile = {
+  kind?: "file" | "directory";
   absolutePath: string;
   root: string;
   path: string;
@@ -117,6 +119,7 @@ export type OpenFile = {
 export type FileOpenRequest = {
   tabId: string;
   path: string;
+  kind?: "file" | "directory";
   line?: number;
   id: number;
 };
@@ -211,6 +214,12 @@ export const viewIcons = {
   ci: Workflow,
 };
 
+export function tabIcon(tab: WorkspaceTab) {
+  return tab.kind === "file" && tab.file?.kind === "directory"
+    ? Folder
+    : viewIcons[tab.kind];
+}
+
 export function basename(path: string) {
   const parts = path.replace(/[\\/]+$/, "").split(/[\\/]/);
   return parts.at(-1) || path;
@@ -287,6 +296,7 @@ export function panelProps(
   services: WorkspaceViewServices | null,
 ) {
   const key = viewStateKey(panelId);
+  const externalFolder = tab.file?.kind === "directory" ? tab.file : undefined;
   const selectedPath =
     tab.kind === "git"
       ? tab.gitWorktreePath
@@ -298,9 +308,14 @@ export function panelProps(
         samePath(worktree.path, selectedPath),
       )
     : undefined;
-  const path = selectedWorktree?.path ?? tab.target.cwd;
+  const path = externalFolder
+    ? externalFolder.root
+    : (selectedWorktree?.path ?? tab.target.cwd);
   const reading =
-    tab.kind === "files" || tab.kind === "git" || tab.kind === "ci";
+    tab.kind === "files" ||
+    tab.kind === "git" ||
+    tab.kind === "ci" ||
+    Boolean(externalFolder);
   const stateKey = reading ? `${key}:reading:${path}` : key;
   return {
     file: tab.file,

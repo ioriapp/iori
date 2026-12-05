@@ -80,13 +80,13 @@ export function SessionRow({
   const titleText = terminalTitle(terminal.title);
 
   return (
-    <SidebarMenuItem className="[&:has(.nav-session_.state-dot)>.nav-children]:pl-8.5">
+    <SidebarMenuItem className="[&:has(.nav-session_.state-dot)>.nav-children]:ml-6.5">
       <div className="group/session flex items-center">
         <ContextMenu>
           <ContextMenuTrigger asChild disabled={removing}>
             <SidebarMenuButton
               className={cn(
-                "nav-session flex h-auto min-h-9 min-w-0 flex-1 items-center gap-1.5 rounded-md py-1 pr-1.5 pl-3.5 text-sm text-muted-foreground transition-colors [@media(pointer:coarse)]:min-h-10",
+                "nav-session flex h-auto min-h-9 min-w-0 flex-1 items-center gap-1.5 rounded-md py-1 pr-1.5 pl-2 text-sm text-muted-foreground transition-colors [@media(pointer:coarse)]:min-h-10",
                 "[&>.cli-icon]:size-4 [&>.cli-icon]:shrink-0 [&>.cli-icon>img]:size-4 [&>.cli-icon>img]:shrink-0",
                 teamName &&
                   "is-team-parent flex-col items-stretch gap-0 [&:not(:has(.state-dot))_.nav-session-detail]:pl-0",
@@ -130,7 +130,14 @@ export function SessionRow({
                       aria-hidden="true"
                     />
                     <span className="nav-session-copy flex min-w-0 flex-1 overflow-hidden">
-                      <span className="nav-session-title nav-session-team-name truncate leading-normal font-semibold text-foreground">
+                      <span
+                        className={cn(
+                          "nav-session-title nav-session-team-name truncate leading-normal",
+                          isCurrent
+                            ? "font-semibold text-foreground"
+                            : "font-medium text-foreground/85",
+                        )}
+                      >
                         {teamName}
                       </span>
                     </span>

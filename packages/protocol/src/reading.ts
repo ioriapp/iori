@@ -376,6 +376,7 @@ export const readMethods = {
     shaped<{
       results: {
         found: boolean;
+        kind?: "file" | "directory";
         absolutePath: string;
         root: string;
         path: string;

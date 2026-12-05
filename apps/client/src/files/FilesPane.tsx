@@ -386,8 +386,26 @@ function FilesWorkspace({
     });
   }, []);
 
+  const onFileOpenedRef = useRef(onFileOpened);
+  onFileOpenedRef.current = onFileOpened;
+
+  const appliedOpen = useRef<number>(undefined);
   useEffect(() => {
     if (!openRequest) return;
+    if (openRequest.kind === "directory") {
+      if (appliedOpen.current === openRequest.id) return;
+      appliedOpen.current = openRequest.id;
+      setSearchOpen(false);
+      setView((value) => ({
+        ...value,
+        listOpen: true,
+        detailOpen: false,
+      }));
+      if (openRequest.path)
+        tree.current?.reveal(openRequest.path, { expand: true });
+      onFileOpenedRef.current?.(openRequest.id);
+      return;
+    }
     const path = openRequest.path;
     const apply = () => {
       tree.current?.reveal(path);
@@ -471,10 +489,10 @@ function FilesWorkspace({
   );
 
   const [openRevision, setOpenRevision] = useState(0);
-  const appliedOpen = useRef<number>(undefined);
   useEffect(() => {
     if (
       !openRequest ||
+      openRequest.kind === "directory" ||
       appliedOpen.current === openRequest.id ||
       !position ||
       openRequest.path !== active ||

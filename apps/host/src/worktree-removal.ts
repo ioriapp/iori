@@ -418,12 +418,8 @@ export class WorktreeRemover {
           ): boolean =>
             (item.merged || (child && empty.has(item.path))) &&
             item.changes.files === 0 &&
-            item.worktrees.every((child) => eligible(child, true)) &&
-            item.terminals.every(({ id }) => {
-              const cli = this.store.terminalCli(id)?.runtime?.status;
-              return cli?.state !== "active" && cli?.state !== "waiting";
-            });
-          if (eligible(item)) items.push(item);
+            item.worktrees.every((child) => eligible(child, true));
+          if (eligible(item) && work([item]).length === 0) items.push(item);
         } catch {
           /* Unreadable or prunable worktrees are not cleanup candidates. */
         }

@@ -1,6 +1,9 @@
 import type { Page } from "@playwright/test";
-import { resolve } from "node:path";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { png } from "./support/reading.ts";
 import {
   test,
   expect,
@@ -164,3 +167,115 @@ for (const { title, path, fragment, tab, content } of [
     await expect(content(page)).toBeVisible();
   });
 }
+
+test(
+  "Terminalのワークスペース内フォルダーリンクからFilesで対象フォルダーを展開する",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await mkdir(join(app.folder, ".local/shots/review"), { recursive: true });
+    await app.files({
+      ".local/shots/review/summary.md": "# Review Summary\n",
+    });
+    await writeFile(join(app.folder, ".local/shots/review/shot-1.png"), png);
+    await app.open(page);
+    await openFolder(page, app);
+    await newTab(page, false);
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: "Bash" })
+      .click();
+    const terminal = visibleTerminal(page);
+    const id = await terminalId(terminal);
+    await sendLine(
+      terminal,
+      "printf '\\033[2J\\033[H%s\\n' '.local/shots/review/ is ready.'",
+    );
+    await app.terminalText(id, ".local/shots/review/ is ready.");
+    await expect(terminal.getByRole("textbox")).toBeFocused();
+    const screen = terminal.locator(".xterm-screen");
+    await screen.hover({ position: { x: 1, y: 1 } });
+    await expect(screen).toHaveClass(/xterm-cursor-pointer/);
+    await screen.click({ position: { x: 1, y: 1 } });
+    await expect(
+      page.getByRole("tab", { name: "Files", exact: true }),
+    ).toHaveAttribute("aria-selected", "true");
+    await expect(
+      page.getByRole("treeitem", { name: "review", exact: true }),
+    ).toHaveAttribute("aria-expanded", "true");
+    await expect(
+      page.getByRole("treeitem", { name: "shot-1.png", exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("treeitem", { name: "summary.md", exact: true }),
+    ).toBeVisible();
+  },
+);
+
+test(
+  "Terminalのワークスペース外フォルダーリンクから一時タブを開き重複させずに再利用する",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    const externalDir = await mkdtemp(join(tmpdir(), "iori-external-folder-"));
+    try {
+      await writeFile(join(externalDir, "preview.png"), png);
+      await writeFile(
+        join(externalDir, "readme.txt"),
+        "External folder readme\n",
+      );
+      const externalName = basename(externalDir);
+      await app.open(page);
+      await openFolder(page, app);
+      await expect(page.locator("[data-iori-worktree-path]")).toHaveCount(1);
+      await newTab(page, false);
+      await page
+        .getByRole("dialog")
+        .getByRole("button", { name: "Bash" })
+        .click();
+      const terminal = visibleTerminal(page);
+      const id = await terminalId(terminal);
+      await sendLine(
+        terminal,
+        `printf '\\033[2J\\033[H%s/ is ready.\\n' '${externalDir}'`,
+      );
+      await app.terminalText(id, `${externalDir}/ is ready.`);
+      await expect(terminal.getByRole("textbox")).toBeFocused();
+      const screen = terminal.locator(".xterm-screen");
+      await screen.hover({ position: { x: 1, y: 1 } });
+      await expect(screen).toHaveClass(/xterm-cursor-pointer/);
+      await screen.click({ position: { x: 1, y: 1 } });
+
+      const folderTab = page.getByRole("tab", {
+        name: externalName,
+        exact: true,
+      });
+      await expect(folderTab).toHaveAttribute("aria-selected", "true");
+      await expect(folderTab).toHaveAttribute("title", externalDir);
+      await expect(page.locator("[data-iori-worktree-path]")).toHaveCount(1);
+      await expect(
+        page.getByRole("treeitem", { name: "preview.png", exact: true }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("treeitem", { name: "readme.txt", exact: true }),
+      ).toBeVisible();
+
+      await page
+        .getByRole("treeitem", { name: "readme.txt", exact: true })
+        .click();
+      await expect(page.getByText("External folder readme")).toBeVisible();
+      await page
+        .getByRole("treeitem", { name: "preview.png", exact: true })
+        .click();
+      await expect(page.locator('[data-iori-part="file-image"]')).toBeVisible();
+
+      await page.locator('[role="tab"][data-iori-tab-kind="terminal"]').click();
+      await expect(terminal.getByRole("textbox")).toBeFocused();
+      await screen.hover({ position: { x: 12, y: 4 } });
+      await expect(screen).toHaveClass(/xterm-cursor-pointer/);
+      await screen.click({ position: { x: 12, y: 4 } });
+      await expect(folderTab).toHaveCount(1);
+      await expect(folderTab).toHaveAttribute("aria-selected", "true");
+    } finally {
+      await rm(externalDir, { recursive: true, force: true });
+    }
+  },
+);

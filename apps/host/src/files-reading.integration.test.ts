@@ -8,7 +8,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, win32 } from "node:path";
+import { join, parse, win32 } from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
 import { MAX_TEXT_RANGE_BYTES } from "@iori/protocol";
@@ -196,7 +196,88 @@ test("files.resolve は file URI が指すローカルファイルを開く", as
   });
   assert.equal(remote?.found, false);
   assert.equal(target?.found, true);
+  assert.equal(target.kind, "file");
   assert.equal(target.absolutePath, path);
+});
+
+test("files.resolve は明示的なフォルダーパスを開き、単語やルート単体をリンクにしない", async (t) => {
+  const base = await mkdtemp(join(tmpdir(), "iori-folder-link-"));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const root = join(base, "workspace");
+  const home = join(base, "home");
+  const sub = join(root, "sub");
+  const directory = join(sub, "dir");
+  const downloads = join(home, "Downloads");
+  const homeVariable = process.platform === "win32" ? "USERPROFILE" : "HOME";
+  const previousHome = process.env[homeVariable];
+  process.env[homeVariable] = home;
+  t.after(() => {
+    if (previousHome === undefined) delete process.env[homeVariable];
+    else process.env[homeVariable] = previousHome;
+  });
+  await Promise.all([
+    mkdir(directory, { recursive: true }),
+    mkdir(downloads, { recursive: true }),
+  ]);
+  const file = join(root, "README");
+  await writeFile(file, "text");
+
+  const folderPaths = [
+    [directory, directory, directory],
+    [directory + "/", directory, directory],
+    ["~/Downloads", downloads, "~/Downloads"],
+    ["~/Downloads/", downloads, "~/Downloads"],
+    ["sub/dir", directory, directory],
+    ["sub/dir/", directory, directory],
+    ["./sub", sub, sub],
+    [pathToFileURL(directory).href + "/", directory, directory],
+  ] as const;
+  const rejectedPaths = [
+    "sub",
+    "/",
+    "\\",
+    "./",
+    "../",
+    ".\\",
+    "..\\",
+    ".",
+    "..",
+    pathToFileURL(parse(root).root).href,
+    "missing/",
+  ];
+  const { results } = await handleFileRead("files.resolve", {
+    root,
+    paths: [
+      ...folderPaths.map(([candidate]) => candidate),
+      ...rejectedPaths,
+      "README",
+    ],
+  });
+  assert.deepEqual(results, [
+    ...folderPaths.map(([, absolutePath, displayPath]) => ({
+      found: true,
+      kind: "directory",
+      absolutePath,
+      root: absolutePath,
+      path: "",
+      displayPath,
+    })),
+    ...rejectedPaths.map((candidate) => ({
+      found: false,
+      absolutePath: "",
+      root,
+      path: "",
+      displayPath: candidate,
+    })),
+    {
+      found: true,
+      kind: "file",
+      absolutePath: file,
+      root,
+      path: "README",
+      displayPath: file,
+    },
+  ]);
 });
 
 test("Windows のドライブとホームのパスを解決し、ネットワークパスとドライブ相対パスは解決しない", () => {

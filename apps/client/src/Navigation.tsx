@@ -62,6 +62,9 @@ import {
 
 export { worktreesOf, type SidebarFolder };
 
+const REPO_HOVER_ACTION_CLASS =
+  "[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:transition-opacity [@media(hover:hover)]:group-hover/repo:opacity-100 [@media(hover:hover)]:group-focus-within/repo:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100";
+
 export function Navigation({
   showForgeStatus,
   clisRevision,
@@ -295,23 +298,23 @@ export function Navigation({
         key={folder.workspacePath}
         className={cn(
           SORTABLE_ITEM_CLASS,
-          "nav-repository mx-1.5 mt-2.5 mb-0.5",
+          "nav-workspace nav-repository mx-1.5 mt-1.5 mb-0.5 [.nav-workspace~&]:mt-3.5 [.nav-workspace~&]:border-t [.nav-workspace~&]:border-sidebar-border/50 [.nav-workspace~&]:pt-2.5",
         )}
       >
         <Collapsible open={open} onOpenChange={(value) => toggle(id, value)}>
-          <div className="nav-repository-heading flex items-center pr-1.5">
+          <div className="nav-repository-heading group/repo flex items-center pr-1.5">
             <ContextMenu>
               <ContextMenuTrigger asChild>
                 <CollapsibleTrigger asChild>
                   <SortableRowButton
                     sortable={!needle}
-                    className="nav-repository-button h-auto min-h-7 min-w-0 flex-1 touch-manipulation gap-1.5 px-1.5 py-1 text-sm font-medium text-foreground [@media(pointer:coarse)]:min-h-9"
+                    className="nav-repository-button h-auto min-h-7 min-w-0 flex-1 touch-manipulation gap-1.5 px-1.5 py-1 text-sm font-semibold tracking-[-0.01em] text-foreground [@media(pointer:coarse)]:min-h-9"
                     data-iori-repository-path={folder.workspacePath}
                     data-iori-workspace-path={folder.workspacePath}
                     title={folder.workspacePath}
                   >
                     <Folder
-                      className="size-3.5 shrink-0 text-muted-foreground"
+                      className="size-3.5 shrink-0 text-foreground/75"
                       aria-hidden="true"
                     />
                     <span className="truncate">
@@ -336,7 +339,10 @@ export function Navigation({
               <Button
                 variant="ghost"
                 size="icon-sm"
-                className="nav-repository-action size-6.5 shrink-0 text-muted-foreground hover:text-foreground [@media(pointer:coarse)]:size-10"
+                className={cn(
+                  "nav-repository-action size-6.5 shrink-0 text-muted-foreground hover:text-foreground [@media(pointer:coarse)]:size-10",
+                  REPO_HOVER_ACTION_CLASS,
+                )}
                 aria-label="Issues"
                 title="Issues"
                 data-iori-action="repository-issues"
@@ -349,7 +355,10 @@ export function Navigation({
             <Button
               variant="ghost"
               size="icon-sm"
-              className="nav-repository-action size-6.5 shrink-0 text-muted-foreground hover:text-foreground [@media(pointer:coarse)]:size-10"
+              className={cn(
+                "nav-repository-action size-6.5 shrink-0 text-muted-foreground hover:text-foreground [@media(pointer:coarse)]:size-10",
+                REPO_HOVER_ACTION_CLASS,
+              )}
               aria-label={t("New worktree")}
               title={t("New worktree")}
               data-iori-action="new-worktree"
@@ -362,7 +371,10 @@ export function Navigation({
               <Button
                 variant="ghost"
                 size="icon-sm"
-                className="nav-worktree-toggle size-6.5 shrink-0 text-muted-foreground hover:text-foreground aria-expanded:bg-transparent aria-expanded:hover:bg-accent [@media(pointer:coarse)]:size-10"
+                className={cn(
+                  "nav-worktree-toggle size-6.5 shrink-0 text-muted-foreground hover:text-foreground aria-expanded:bg-transparent aria-expanded:hover:bg-accent [@media(pointer:coarse)]:size-10",
+                  open && REPO_HOVER_ACTION_CLASS,
+                )}
                 aria-label={t(
                   open ? "Collapse {name}" : "Expand {name}",
                 ).replace("{name}", basename(folder.workspacePath))}

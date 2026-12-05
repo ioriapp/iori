@@ -1957,6 +1957,42 @@ test("取り込み済みの親子を一つの候補にまとめ、空の子も�
       assert.equal(await exists(target), false);
   }));
 
+test("取り込み済みのworktreeは作業中の子が終了すると削除候補になる", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const { path, git, add } = await repository(dataRoot);
+    const parentPath = add("parent");
+    await commit(git, parentPath, "parent");
+    git(path, "merge", "--no-ff", "parent", "-m", "merge parent");
+    const team = await teamParent(client, dataRoot, parentPath);
+    const child = await team.delegate("child", "parent");
+    const terminal = await client.terminal(child.terminalId);
+    await terminal.input("AUTO_INTERRUPT\r");
+    await terminal.output("RESPONSE_ACTIVE");
+    await team.events.waitFor(
+      (event) =>
+        event.type === "terminal.updated" &&
+        event.terminal.id === child.terminalId &&
+        event.terminal.cliStatus?.state === "active",
+    );
+    const working = await client.request("worktrees.cleanup", { path });
+    assert.deepEqual(working.items, []);
+    await actorCommand(team.parent, "finish", [
+      "finish",
+      child.id,
+      "--decision",
+      "accept",
+      "--reason",
+      "verified",
+      "--worktree",
+      "keep",
+    ]);
+    const finished = await client.request("worktrees.cleanup", { path });
+    assert.deepEqual(
+      finished.items.map((item) => item.path),
+      [parentPath],
+    );
+  }));
+
 test("親のworktree削除で親子のCLIプロセスを停止する", (t) =>
   runHostTest(t, async ({ client, dataRoot }) => {
     const { add } = await repository(dataRoot);

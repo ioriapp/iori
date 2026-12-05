@@ -128,8 +128,8 @@ function LocalImage({
               controller.signal,
             )
           ).results[0]
-        : { root, path, found: true };
-      if (!target?.found) {
+        : { root, path, found: true, kind: "file" as const };
+      if (!target?.found || target.kind === "directory") {
         setInfo(undefined);
         return;
       }
@@ -361,7 +361,7 @@ export function MarkdownSurface({
           root,
           paths: [path],
         });
-        if (target?.path) onOpenFile?.(target, true);
+        if (target?.found) onOpenFile?.(target, true);
       } else {
         const path = markdownPath(info.path, href);
         if (path !== undefined) onOpen(path);
