@@ -136,7 +136,7 @@ export function DefinitionTextField({
   const label = t(definitionFileLabels[kind]);
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
-      <span className="text-xs font-medium text-foreground">{label}</span>
+      <span className="text-sm font-medium text-foreground">{label}</span>
       <Textarea
         className="max-h-96 min-h-40 overflow-auto whitespace-pre font-mono text-xs [field-sizing:fixed] [font-variant-ligatures:none]"
         aria-label={label}
@@ -202,7 +202,7 @@ export function DefinitionFileDisclosure({
             role="region"
             tabIndex={0}
             aria-label={file.name}
-            className="max-h-80 overflow-auto whitespace-pre rounded-md border border-border bg-card px-3 py-2 font-mono text-xs text-foreground outline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 [font-variant-ligatures:none]"
+            className="max-h-80 overflow-auto whitespace-pre rounded-md border border-border/60 bg-muted/20 px-3 py-2 font-mono text-xs text-foreground outline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 [font-variant-ligatures:none]"
           >
             <code>{read.text}</code>
           </pre>

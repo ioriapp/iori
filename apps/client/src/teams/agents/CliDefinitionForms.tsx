@@ -336,7 +336,7 @@ export function SupportTable({ cli }: { cli: CliSummary }) {
       role="group"
       aria-label={t("Support")}
     >
-      <div className="text-xs font-medium text-foreground">{t("Support")}</div>
+      <div className="text-sm font-medium text-foreground">{t("Support")}</div>
       <div className="flex flex-wrap gap-y-2 [&>[data-slot=table-container]]:min-w-0 [&>[data-slot=table-container]]:flex-[1_1_16rem] [&>[data-slot=table-container]]:overflow-visible">
         {[CLI_FEATURES.slice(0, 3), CLI_FEATURES.slice(3)].map((group) => (
           <Table key={group[0]} className="table-fixed text-xs">

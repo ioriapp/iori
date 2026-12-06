@@ -854,6 +854,7 @@ const japanese: Record<string, string> = {
   "Not specified": "指定なし",
   Permissions: "許可",
   "Not found on this Host": "このHostにCLIが見つかりません",
+  "Not found in this CLI's model list": "このCLIのモデル一覧に見つかりません",
   "Host limits": "Hostの上限",
   "Add candidate": "候補を追加",
   "Copy to difficulty": "別の難易度へコピー",

@@ -363,10 +363,10 @@ export function WorktreeItem({
     <SortableRowButton
       sortable={plain && !needle && !removing}
       className={cn(
-        "nav-worktree-button flex h-auto min-h-8 w-full touch-manipulation flex-col items-stretch justify-center gap-0.5 rounded-md border border-transparent py-1.5 text-left transition-colors [@media(pointer:coarse)]:min-h-10",
+        "nav-worktree-button flex h-auto min-h-6.5 w-full touch-manipulation flex-col items-stretch justify-center gap-0.5 rounded-md border border-transparent py-0.5 text-left transition-colors [@media(pointer:coarse)]:min-h-10",
         plain
-          ? "min-h-7.5 pl-1.5 pr-[calc(1rem+var(--nav-worktree-controls-width,0px))] text-sm font-semibold tracking-[-0.01em] text-foreground"
-          : "pl-5 pr-[calc(0.5rem+var(--nav-worktree-controls-width,0px))] text-[0.8125rem] font-normal text-sidebar-muted-foreground",
+          ? "min-h-6.5 pl-1.5 pr-[calc(1rem+var(--nav-worktree-controls-width,0px))] text-sm font-semibold tracking-[-0.01em] text-foreground"
+          : "pl-3.5 pr-[calc(0.5rem+var(--nav-worktree-controls-width,0px))] text-[0.8125rem] font-normal text-sidebar-muted-foreground",
         isSelected &&
           "is-selected relative bg-transparent font-semibold text-foreground before:absolute before:inset-y-1 before:left-0 before:w-0.5 before:rounded-r-xs before:bg-primary",
         removing &&
@@ -561,9 +561,9 @@ export function WorktreeItem({
       id={folder.workspacePath}
       disabled={Boolean(needle)}
       className={cn(
-        "nav-worktree mx-1.5 mb-0.5",
+        "nav-worktree mx-1.5 mb-0",
         plain &&
-          "nav-workspace nav-plain-folder mt-2.5 [.nav-workspace~&]:mt-6",
+          "nav-workspace nav-plain-folder mt-1.5 [.nav-workspace~&]:mt-3",
       )}
     >
       <Collapsible open={open} onOpenChange={(value) => toggle(id, value)}>
@@ -672,8 +672,8 @@ export function WorktreeItem({
           {hasRows && (
             <SidebarMenu
               className={cn(
-                "nav-session-list w-auto gap-px pb-1",
-                plain ? "ml-4" : "ml-5",
+                "nav-session-list w-auto gap-0 pb-0.5",
+                plain ? "ml-3" : "ml-4",
               )}
             >
               {terminals.map((terminal) => (

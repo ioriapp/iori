@@ -957,7 +957,7 @@ export function AgentsPage({
             {!edit && (
               <div className="flex min-w-0 flex-col gap-2 px-4 py-3 md:pl-11">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-foreground">
+                  <span className="text-sm font-medium text-foreground">
                     {t("Definition")}
                   </span>
                   <Button
@@ -1249,9 +1249,11 @@ export function AgentsPage({
         : "empty";
 
   return (
-    <div className="mx-auto flex w-full max-w-4xl min-w-0 flex-col gap-6 px-4 py-5 md:px-6">
+    <div className="mx-auto flex w-full max-w-[960px] min-w-0 flex-col gap-6 px-6 py-5 max-md:px-4 max-md:py-4">
       <FlatPageHeader
         title={t("AI Agents")}
+        bordered={false}
+        className="pb-0"
         description={t("CLIs available on this Host")}
       />
       {listError && hasItems && (

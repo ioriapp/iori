@@ -257,7 +257,7 @@ function PrDetailView({
       className="flex min-h-0 flex-1 flex-col overflow-hidden"
       data-iori-part="pr-detail"
     >
-      <header className="flex flex-col gap-2.5 border-b border-border px-5 py-4">
+      <header className="flex flex-col gap-2.5 border-b border-border px-4 py-3">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="flex min-w-0 flex-1 flex-col gap-1.5">
             <div className="flex flex-wrap items-center gap-2">
@@ -377,7 +377,7 @@ function PrDetailView({
         }}
         className="flex min-h-0 flex-1 flex-col gap-0"
       >
-        <div className="border-b border-border px-5">
+        <div className="border-b border-border px-4">
           <TabsList variant="line" className="border-b-0">
             <TabsTrigger value="overview">
               {ja ? "概要" : "Overview"}
@@ -401,13 +401,13 @@ function PrDetailView({
 
         <TabsContent
           value="overview"
-          className="min-h-0 flex-1 overflow-y-auto px-5 py-4"
+          className="min-h-0 flex-1 overflow-y-auto px-4 py-3"
           data-iori-part="pr-body"
         >
           {ciSummary && (
             <div
               data-iori-part="pr-ci-summary"
-              className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-md border border-border-subtle bg-muted/40 px-3 py-2 text-xs"
+              className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle pb-3 text-xs"
             >
               <span className="flex items-center gap-2 font-medium text-foreground">
                 <CiStateIcon state={ciSummary.state} size={14} />
@@ -437,7 +437,7 @@ function PrDetailView({
 
         <TabsContent
           value="files"
-          className="min-h-0 flex-1 overflow-y-auto px-5 py-4"
+          className="min-h-0 flex-1 overflow-y-auto px-4 py-3"
           data-iori-part="pr-files"
         >
           {pr.files.length === 0 ? (
@@ -445,7 +445,7 @@ function PrDetailView({
               {ja ? "変更ファイルはありません。" : "No changed files."}
             </p>
           ) : (
-            <ul className="m-0 flex list-none flex-col divide-y divide-border-subtle rounded-md border border-border p-0">
+            <ul className="m-0 flex list-none flex-col divide-y divide-border-subtle p-0">
               {pr.files.map((file) => {
                 const interactive = Boolean(onOpenChangedFile);
                 return (
@@ -459,7 +459,7 @@ function PrDetailView({
                         onOpenChangedFile?.(file.path, pr.baseBranch)
                       }
                       className={cn(
-                        "flex w-full items-center gap-2.5 px-3 py-2 text-left text-xs transition-colors outline-none",
+                        "flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-xs transition-colors outline-none",
                         interactive
                           ? "cursor-pointer hover:bg-accent/50 focus-visible:bg-accent/50 [@media(pointer:coarse)]:min-h-11"
                           : "cursor-default",
@@ -499,7 +499,7 @@ function PrDetailView({
 
         <TabsContent
           value="comments"
-          className="min-h-0 flex-1 overflow-y-auto px-5 py-4"
+          className="min-h-0 flex-1 overflow-y-auto px-4 py-3"
           data-iori-part="pr-comments"
         >
           {pr.comments.length === 0 ? (
@@ -528,7 +528,7 @@ function PrDetailView({
                 />
               </div>
 
-              <div className="flex flex-col gap-3">
+              <div className="flex flex-col divide-y divide-border-subtle border-t border-border-subtle">
                 {groupCommentThreads(pr.comments).map((thread) => {
                   const allInThread = [thread.root, ...thread.replies];
                   const renderCommentBody = (
@@ -597,11 +597,11 @@ function PrDetailView({
                     <div
                       key={thread.root.id}
                       data-iori-part="pr-comment-thread"
-                      className="flex min-w-0 flex-col gap-2 rounded-md border border-border bg-card p-3.5"
+                      className="flex min-w-0 flex-col gap-2 py-3"
                     >
                       {renderCommentBody(thread.root, false)}
                       {thread.replies.length > 0 && (
-                        <div className="flex flex-col gap-2 border-t border-border-subtle pt-2">
+                        <div className="flex flex-col gap-2">
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-2xs text-muted-foreground">
                               {ja
@@ -761,7 +761,7 @@ function PrCreateForm({
   };
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
+    <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
       <form
         className="mx-auto flex max-w-2xl flex-col gap-4"
         data-iori-part="pr-create-form"
@@ -1108,7 +1108,7 @@ export function PrPane({
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background text-sm">
       {error && (
-        <div className="border-b border-border px-5 py-2.5">
+        <div className="border-b border-border px-4 py-2.5">
           <ForgeFailure
             form="line"
             state="pr-failed"

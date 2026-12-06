@@ -34,7 +34,7 @@ export function BoardAttention({
       className="border-b border-border px-4 py-3 @3xl:px-6"
     >
       <div className="mb-2 flex items-center justify-between gap-2">
-        <h2 className="flex items-center gap-1.5 font-heading text-xs font-semibold text-status-waiting-text">
+        <h2 className="flex items-center gap-1.5 font-heading text-sm font-semibold text-status-waiting-text">
           <StatusIndicator status="waiting" t={t} showTitle={false} />
           Attention
           <span className="font-normal tabular-nums text-muted-foreground">

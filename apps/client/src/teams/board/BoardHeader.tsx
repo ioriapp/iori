@@ -59,7 +59,7 @@ export function BoardHeader({
 
   return (
     <header className="shrink-0 bg-background">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2.5 @3xl:px-6">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-2.5 pb-1.5 @3xl:px-6">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           {conversations.length > 1 && (
             <Select
@@ -114,7 +114,7 @@ export function BoardHeader({
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-b border-border px-4 py-2 text-xs tabular-nums @3xl:px-6">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-b border-border px-4 pb-2 text-xs tabular-nums @3xl:px-6">
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
           {totalTasks > 0 && (
             <span className="inline-flex items-center gap-1.5 text-muted-foreground">
@@ -124,11 +124,6 @@ export function BoardHeader({
                   .replace("{completed}", String(completedTasks))
                   .replace("{total}", String(totalTasks))}
               </span>
-            </span>
-          )}
-          {totalTasks > 0 && (
-            <span className="text-border" aria-hidden="true">
-              |
             </span>
           )}
           <span className="inline-flex items-center gap-1.5 text-muted-foreground">

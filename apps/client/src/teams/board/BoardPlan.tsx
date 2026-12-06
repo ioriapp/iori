@@ -90,7 +90,7 @@ export function BoardPlan({
   return (
     <section
       className={cn(
-        "min-w-0 px-4 py-4 @3xl:border-r @3xl:border-border @3xl:px-6",
+        "min-w-0 px-4 py-3 @3xl:border-r @3xl:border-border @3xl:px-6",
         className,
       )}
     >
@@ -197,7 +197,7 @@ export function BoardPlan({
                 onClick={() =>
                   onOpenTerminal(latest?.terminalId ?? conversation.terminalId)
                 }
-                className="flex w-full cursor-pointer items-start gap-2.5 rounded-xs px-1.5 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 [@media(hover:hover)]:hover:bg-accent/50 [@media(pointer:coarse)]:min-h-11"
+                className="flex w-full cursor-pointer items-start gap-2.5 rounded-xs px-1.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 [@media(hover:hover)]:hover:bg-accent/50 [@media(pointer:coarse)]:min-h-11"
               >
                 <span
                   aria-hidden="true"

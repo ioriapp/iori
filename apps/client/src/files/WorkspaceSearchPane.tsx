@@ -292,7 +292,7 @@ export function WorkspaceSearchPane({
       className="flex min-h-0 flex-1 flex-col bg-background"
       data-iori-view="workspace-search"
     >
-      <div className="flex flex-none flex-col gap-1.5 border-b border-border-subtle px-2.5 py-2">
+      <div className="flex flex-none flex-col gap-1.5 border-b border-border-subtle px-2 py-1.5">
         <div className="flex items-center gap-1">
           <div className="relative flex min-w-0 flex-1 items-center">
             <Search
@@ -320,7 +320,7 @@ export function WorkspaceSearchPane({
               placeholder={searchPlaceholder}
               aria-label={searchPlaceholder}
               data-iori-field="workspace-search-input"
-              className="h-7 pl-7 pr-2 text-xs [@media(pointer:coarse)]:h-10"
+              className="h-6 pl-7 pr-2 text-xs [@media(pointer:coarse)]:h-10"
             />
           </div>
           <Button
@@ -332,7 +332,7 @@ export function WorkspaceSearchPane({
             title={caseLabel}
             data-iori-action="workspace-search-case"
             className={cn(
-              "[@media(pointer:coarse)]:size-11",
+              "size-6 [@media(pointer:coarse)]:size-11",
               caseSensitive &&
                 "border border-ring/50 bg-accent text-accent-foreground",
             )}
@@ -349,7 +349,7 @@ export function WorkspaceSearchPane({
             title={regexLabel}
             data-iori-action="workspace-search-regex"
             className={cn(
-              "[@media(pointer:coarse)]:size-11",
+              "size-6 [@media(pointer:coarse)]:size-11",
               regex && "border border-ring/50 bg-accent text-accent-foreground",
             )}
             onClick={() => setRegex((value) => !value)}
@@ -364,7 +364,7 @@ export function WorkspaceSearchPane({
               aria-label={t("Close")}
               title={t("Close")}
               data-iori-action="workspace-search-close"
-              className="[@media(pointer:coarse)]:size-11"
+              className="size-6 [@media(pointer:coarse)]:size-11"
               onClick={onClose}
             >
               <X />
@@ -375,7 +375,7 @@ export function WorkspaceSearchPane({
         {folder && (
           <div className="flex items-center gap-1.5 text-xs">
             <span
-              className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-sm border border-border-subtle bg-muted px-1.5 py-0.5 text-muted-foreground"
+              className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-sm bg-muted/60 px-1.5 py-0.5 text-muted-foreground"
               title={folder}
             >
               <Folder className="size-3 shrink-0" aria-hidden="true" />
@@ -465,7 +465,7 @@ export function WorkspaceSearchPane({
                         {group.parent}
                       </span>
                     )}
-                    <span className="ml-auto shrink-0 rounded-sm bg-muted px-1.5 py-0.25 text-2xs tabular-nums text-muted-foreground">
+                    <span className="ml-auto shrink-0 rounded-sm bg-muted/60 px-1.5 py-0.25 text-2xs tabular-nums text-muted-foreground">
                       {group.matches.length}
                     </span>
                   </button>

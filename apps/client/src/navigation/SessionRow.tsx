@@ -80,13 +80,13 @@ export function SessionRow({
   const titleText = terminalTitle(terminal.title);
 
   return (
-    <SidebarMenuItem className="[&:has(.nav-session_.state-dot)>.nav-children]:ml-5.5">
+    <SidebarMenuItem className="[&:has(.nav-session_.state-dot)>.nav-children]:ml-4.5">
       <div className="group/session flex items-center">
         <ContextMenu>
           <ContextMenuTrigger asChild disabled={removing}>
             <SidebarMenuButton
               className={cn(
-                "nav-session flex h-auto min-h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md py-1 pr-1.5 pl-2 text-[0.8125rem] text-sidebar-muted-foreground transition-colors [@media(pointer:coarse)]:min-h-10",
+                "nav-session flex h-auto min-h-6 min-w-0 flex-1 items-center gap-1.5 rounded-md py-0.5 pr-1.5 pl-2 text-[0.8125rem] text-sidebar-muted-foreground transition-colors [@media(pointer:coarse)]:min-h-10",
                 "[&>.cli-icon]:size-4 [&>.cli-icon]:shrink-0 [&>.cli-icon>img]:size-4 [&>.cli-icon>img]:shrink-0 [&_.cli-icon]:opacity-80",
                 teamName &&
                   "is-team-parent flex-col items-stretch gap-0 [&:not(:has(.state-dot))_.nav-session-detail]:pl-0",
@@ -132,7 +132,7 @@ export function SessionRow({
                     <span className="nav-session-copy flex min-w-0 flex-1 overflow-hidden">
                       <span
                         className={cn(
-                          "nav-session-title nav-session-team-name truncate leading-normal",
+                          "nav-session-title nav-session-team-name truncate leading-snug",
                           isCurrent
                             ? "font-semibold text-foreground"
                             : "font-medium text-foreground/75",
@@ -145,7 +145,7 @@ export function SessionRow({
                   </span>
                   <span
                     className={cn(
-                      "nav-child-detail nav-session-detail flex min-w-0 items-center pl-3 text-2xs leading-normal font-normal [&>.cli-icon]:mr-1 [&>.cli-icon]:shrink-0",
+                      "nav-child-detail nav-session-detail flex min-w-0 items-center pl-3 text-2xs leading-tight font-normal [&>.cli-icon]:mr-1 [&>.cli-icon]:shrink-0",
                       isCurrent
                         ? "text-muted-foreground"
                         : "text-sidebar-muted-foreground",
@@ -194,7 +194,7 @@ export function SessionRow({
                     />
                   )}
                   <span className="nav-session-copy flex min-w-0 flex-1 overflow-hidden">
-                    <span className="nav-session-title truncate leading-normal">
+                    <span className="nav-session-title truncate leading-snug">
                       {titleText}
                     </span>
                   </span>

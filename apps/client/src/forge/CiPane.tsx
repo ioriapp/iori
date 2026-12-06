@@ -115,7 +115,7 @@ export function CiSectionTabs({
     <div
       role="tablist"
       aria-label="PR / CI"
-      className="flex shrink-0 items-center rounded-md border border-border-subtle bg-muted/40 p-0.5"
+      className="flex shrink-0 items-stretch self-stretch"
     >
       <button
         ref={prTabRef}
@@ -125,10 +125,10 @@ export function CiSectionTabs({
         tabIndex={activeSection === "pr" ? 0 : -1}
         data-iori-action="ci-section-pr"
         className={cn(
-          "cursor-pointer rounded-sm px-2 py-0.5 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/40 [@media(pointer:coarse)]:min-h-8 [@media(pointer:coarse)]:px-3",
+          "inline-flex cursor-pointer items-center border-b-2 px-2.5 text-xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset [@media(pointer:coarse)]:px-3",
           activeSection === "pr"
-            ? "bg-background text-foreground shadow-2xs"
-            : "text-muted-foreground hover:text-foreground",
+            ? "border-primary text-foreground"
+            : "border-transparent text-muted-foreground hover:text-foreground",
         )}
         onClick={() => onSelect("pr")}
         onKeyDown={handleKeyDown}
@@ -143,10 +143,10 @@ export function CiSectionTabs({
         tabIndex={activeSection === "ci" ? 0 : -1}
         data-iori-action="ci-section-ci"
         className={cn(
-          "cursor-pointer rounded-sm px-2 py-0.5 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/40 [@media(pointer:coarse)]:min-h-8 [@media(pointer:coarse)]:px-3",
+          "inline-flex cursor-pointer items-center border-b-2 px-2.5 text-xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset [@media(pointer:coarse)]:px-3",
           activeSection === "ci"
-            ? "bg-background text-foreground shadow-2xs"
-            : "text-muted-foreground hover:text-foreground",
+            ? "border-primary text-foreground"
+            : "border-transparent text-muted-foreground hover:text-foreground",
         )}
         onClick={() => onSelect("ci")}
         onKeyDown={handleKeyDown}
@@ -931,7 +931,7 @@ function CiWorkspace({
       type="button"
       key={`${selection.kind}:${selection.id}`}
       className={cn(
-        "relative flex min-h-7 w-full cursor-pointer items-center gap-2 border-0 bg-transparent py-1 pr-3 text-left text-sm text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 [@media(hover:hover)]:hover:bg-muted [@media(pointer:coarse)]:min-h-11",
+        "relative flex min-h-7 w-full cursor-pointer items-center gap-2 border-0 bg-transparent py-1 pr-3 text-left text-xs text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 [@media(hover:hover)]:hover:bg-muted [@media(pointer:coarse)]:min-h-11",
         nested ? "pl-8" : "pl-3",
         !narrow &&
           isSelected(selection) &&
@@ -983,7 +983,7 @@ function CiWorkspace({
             data-iori-ci-run={run.id}
           >
             <div
-              className="flex min-h-7 items-center gap-1.5 px-3 py-1 font-semibold text-foreground [@media(pointer:coarse)]:min-h-11"
+              className="flex min-h-7 items-center gap-1.5 px-3 py-1 text-xs font-semibold text-foreground [@media(pointer:coarse)]:min-h-11"
               title={run.name}
             >
               <CiStateIcon state={runState} />

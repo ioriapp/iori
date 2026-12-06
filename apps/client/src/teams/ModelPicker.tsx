@@ -48,21 +48,21 @@ export function ModelPicker({
   const root = useRef<HTMLDivElement>(null);
   const searching = search.trim() !== "";
   const cliOrder = clis.map((cli) => cli.id);
-  const compareModels = modelOrder(cliOrder, language);
+  const compareModels = modelOrder(cliOrder, language, availableModels);
   const recent = allRecent
-    .filter((entry) => Object.hasOwn(availableModels, entry.cli))
+    .filter((entry) => {
+      if (!Object.hasOwn(availableModels, entry.cli)) return false;
+      const models = availableModels[entry.cli];
+      return (
+        entry.model === "" ||
+        models.length === 0 ||
+        models.includes(entry.model)
+      );
+    })
     .sort(compareModels);
-  const recentKeys = new Set(
-    recent.map((entry) => `${entry.cli}\0${entry.model}`),
+  const catalogs = Object.entries(availableModels).sort(([a], [b]) =>
+    definitionOrder(cliOrder, language)(a, b),
   );
-  const catalogs = Object.entries(availableModels)
-    .sort(([a], [b]) => definitionOrder(cliOrder, language)(a, b))
-    .map(([cli, models]): [string, string[]] => [
-      cli,
-      [...models].sort((a, b) =>
-        compareModels({ cli, model: a }, { cli, model: b }),
-      ),
-    ]);
   const matches = (cli: string, model: string) => {
     const text = model
       ? `${cliName(cli)} ${model} ${modelLabel(cli, model)}`
@@ -308,12 +308,8 @@ export function ModelPicker({
           const useProviders = limits
             ? providers.length > 0
             : providers.length > 1;
-          const showDefault = !limits && !recentKeys.has(`${cli}\0`);
-          const remaining = values.filter(
-            (model) => !recentKeys.has(`${cli}\0${model}`),
-          );
-          if (!showDefault && !remaining.length) return null;
-          const remainingGroups = groupModels(remaining);
+          const showDefault = !limits;
+          if (!showDefault && !values.length) return null;
           return (
             <CommandGroup
               key={cli}
@@ -322,12 +318,12 @@ export function ModelPicker({
             >
               {showDefault && modelItem(cli, "")}
               {useProviders
-                ? Object.entries(remainingGroups).map(([provider, list]) =>
+                ? Object.entries(groups).map(([provider, list]) =>
                     provider
                       ? providerRow(cli, provider, list)
                       : list.map((model) => modelItem(cli, model)),
                   )
-                : remaining.map((model) => modelItem(cli, model))}
+                : values.map((model) => modelItem(cli, model))}
             </CommandGroup>
           );
         })}

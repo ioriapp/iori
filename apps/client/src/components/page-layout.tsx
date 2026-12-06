@@ -5,50 +5,50 @@ import { cn } from "cn";
 import { Badge } from "./ui/badge.tsx";
 import { Button } from "./ui/button.tsx";
 
+// The one page heading for Settings and the Teams pages. FlatPageHeader
+// (SectionLayout.tsx) adds the bottom rule that the Teams detail pages use.
 export function PageHeader({
   title,
   description,
   actions,
   back,
-  headingClassName = "",
-  className = "",
+  bordered = false,
+  className,
   ...props
 }: Omit<ComponentProps<"header">, "title"> & {
   title: ReactNode;
   description?: ReactNode;
   actions?: ReactNode;
   back?: ReactNode;
-  headingClassName?: string;
+  bordered?: boolean;
 }) {
   return (
     <header
-      className={cn("page-header mb-6 grid min-w-0 gap-2", className)}
+      className={cn(
+        "flex min-w-0 flex-col gap-2 pb-4",
+        bordered && "border-b border-border",
+        className,
+      )}
       {...props}
     >
-      {back && (
-        <div className="page-back min-w-0 [&>button]:max-w-full [&>button]:min-w-0">
-          {back}
-        </div>
-      )}
-      <div className="page-header-main grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-1.5">
-        <div className={cn("page-heading contents", headingClassName)}>
+      {back && <div className="min-w-0">{back}</div>}
+      <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-4 gap-y-2">
+        <div className="min-w-0 flex-1">
           <h1
             title={typeof title === "string" ? title : undefined}
             onPointerEnter={(event) => {
               event.currentTarget.title = event.currentTarget.textContent ?? "";
             }}
-            className="m-0 min-w-0 truncate font-heading text-lg font-semibold tracking-tight text-foreground"
+            className="truncate font-heading text-lg font-semibold tracking-tight text-foreground"
           >
             {title}
           </h1>
           {description && (
-            <div className="page-description col-span-full row-start-2 m-0 text-xs leading-relaxed font-normal text-muted-foreground">
-              {description}
-            </div>
+            <p className="mt-1 text-xs text-muted-foreground">{description}</p>
           )}
         </div>
         {actions && (
-          <div className="page-actions col-start-2 row-start-1 flex flex-wrap items-center justify-end gap-2 self-start">
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
             {actions}
           </div>
         )}
@@ -153,8 +153,8 @@ export function SettingsSection({
       <div
         className={cn(
           "section-body flex min-w-0 flex-col divide-y divide-border-subtle border-t border-border",
-          "[&>*]:m-0 [&>*]:min-w-0 [&>*:not([data-slot=collapsible]):not(.section-rows):not([data-section-flush])]:py-3.5",
-          "[&_.section-rows]:divide-y [&_.section-rows]:divide-border-subtle [&_.section-rows]:py-0 [&_.section-rows>*]:py-3.5",
+          "[&>*]:m-0 [&>*]:min-w-0 [&>*:not([data-slot=collapsible]):not(.section-rows):not([data-section-flush])]:py-3",
+          "[&_.section-rows]:divide-y [&_.section-rows]:divide-border-subtle [&_.section-rows]:py-0 [&_.section-rows>*]:py-3",
           "[&_code]:font-mono [&_code]:[font-variant-ligatures:none]",
         )}
       >
@@ -296,7 +296,7 @@ export function SectionSave({
   const saveDisabled = Boolean(disabled) || (dirty !== undefined && !dirty);
   return (
     <div
-      className="section-save flex flex-wrap items-center justify-between gap-2 pt-3.5"
+      className="section-save flex flex-wrap items-center justify-between gap-2 pt-3"
       ref={row}
     >
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">

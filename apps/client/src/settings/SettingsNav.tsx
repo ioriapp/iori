@@ -6,6 +6,7 @@ import {
   Keyboard,
   Monitor,
   Package,
+  Plus,
   Settings as SettingsIcon,
   Terminal,
 } from "lucide-react";
@@ -18,7 +19,6 @@ import {
 import { cn } from "cn";
 import { connection } from "../connection.ts";
 import { basename } from "../workspace-panel.tsx";
-import { Button } from "../components/ui/button.tsx";
 import {
   Select,
   SelectContent,
@@ -60,6 +60,10 @@ export const hostSections: {
   },
 ];
 
+// Selects on the sidebar surface: no card fill, a quiet sidebar hairline.
+const navSelectClass =
+  "w-full min-w-0 justify-between border-sidebar-border bg-transparent text-xs hover:bg-sidebar-accent/70 dark:bg-transparent dark:hover:bg-sidebar-accent/70";
+
 function NavItemButton({
   active,
   icon: Icon,
@@ -85,7 +89,7 @@ function NavItemButton({
       onClick={onClick}
       className={cn(
         "relative flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 text-left text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
-        "min-h-11 md:min-h-0 md:h-8",
+        "min-h-11 md:min-h-0 md:h-7",
         active
           ? "text-foreground md:rounded-l-none md:bg-sidebar-accent md:before:pointer-events-none md:before:absolute md:before:inset-y-0 md:before:left-0 md:before:w-0.5 md:before:bg-primary"
           : "text-sidebar-foreground/85 [@media(hover:hover)]:hover:bg-sidebar-accent/70 [@media(hover:hover)]:hover:text-foreground",
@@ -205,16 +209,13 @@ export function SettingsNav({
           >
             {t("Host")}
           </div>
-          <Button
-            variant="outline"
-            size="sm"
-            className="w-full justify-center"
-            data-iori-action="register-new-host"
-            title={t("Add iori Host")}
+          <NavItemButton
+            active={false}
+            icon={Plus}
+            label={t("Add iori Host")}
+            action="register-new-host"
             onClick={() => onLeave(onRegisterNewHost)}
-          >
-            <span className="truncate">{t("Add iori Host")}</span>
-          </Button>
+          />
           <Select
             value={host.publicKey}
             onValueChange={(value) => {
@@ -225,7 +226,7 @@ export function SettingsNav({
             }}
           >
             <SelectTrigger
-              className="w-full min-w-0 justify-between bg-card text-xs"
+              className={navSelectClass}
               aria-label={t("Host")}
               data-iori-action="settings-host-select"
               data-iori-host-key={host.publicKey}
@@ -304,7 +305,7 @@ export function SettingsNav({
               }}
             >
               <SelectTrigger
-                className="w-full min-w-0 justify-between bg-card text-xs"
+                className={navSelectClass}
                 aria-label={t("Workspace")}
                 data-iori-action="settings-repository-select"
                 title={repository.workspacePath}

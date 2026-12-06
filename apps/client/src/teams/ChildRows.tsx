@@ -139,7 +139,7 @@ export function ChildRows(props: ChildRowProps) {
         <div className="nav-child-line group/child flex items-center">
           <SidebarMenuButton
             className={cn(
-              "nav-session nav-child-button flex h-auto min-h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md py-1 pr-1.5 pl-2 text-[0.8125rem] text-sidebar-muted-foreground transition-colors disabled:opacity-100 [@media(pointer:coarse)]:min-h-10 [&_.cli-icon]:opacity-80",
+              "nav-session nav-child-button flex h-auto min-h-6 min-w-0 flex-1 items-center gap-1.5 rounded-md py-0.5 pr-1.5 pl-2 text-[0.8125rem] text-sidebar-muted-foreground transition-colors disabled:opacity-100 [@media(pointer:coarse)]:min-h-10 [&_.cli-icon]:opacity-80",
               isCurrent &&
                 "is-current bg-primary/15 font-semibold text-foreground [&_.cli-icon]:opacity-100",
             )}
@@ -185,7 +185,7 @@ export function ChildRows(props: ChildRowProps) {
               </span>
               <span
                 className={cn(
-                  "nav-child-detail flex min-w-0 items-center pl-3 text-2xs leading-normal [&>.cli-icon]:mr-1 [&>.cli-icon]:shrink-0",
+                  "nav-child-detail flex min-w-0 items-center pl-3 text-2xs leading-tight [&>.cli-icon]:mr-1 [&>.cli-icon]:shrink-0",
                   isCurrent
                     ? "text-muted-foreground"
                     : "text-sidebar-muted-foreground",
@@ -295,7 +295,7 @@ export function ChildRows(props: ChildRowProps) {
                   size="sm"
                   disabled={removing}
                   className={cn(
-                    "nav-child-branch h-auto min-h-6 w-full justify-start gap-1.5 border-0 py-0.5 pr-2 pl-2 text-xs font-normal text-sidebar-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground [@media(pointer:coarse)]:min-h-9",
+                    "nav-child-branch h-auto min-h-5.5 w-full justify-start gap-1.5 border-0 py-0 pr-2 pl-2 text-xs font-normal text-sidebar-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground [@media(pointer:coarse)]:min-h-9",
                     removing &&
                       "is-deleting pointer-events-none cursor-default text-muted-foreground opacity-100",
                   )}
@@ -327,7 +327,7 @@ export function ChildRows(props: ChildRowProps) {
   if (children.length === 0) return null;
 
   return (
-    <div className="nav-children ml-3">
+    <div className="nav-children ml-2.5">
       {grouped(live)}
       {ended.length > 0 && (
         <Collapsible open={expanded} onOpenChange={setExpanded}>
@@ -335,7 +335,7 @@ export function ChildRows(props: ChildRowProps) {
             <Button
               variant="ghost"
               size="sm"
-              className="nav-children-toggle h-auto min-h-6 w-full justify-start gap-1.5 py-0.5 pr-2 pl-2 text-xs font-normal text-sidebar-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground [@media(pointer:coarse)]:min-h-9"
+              className="nav-children-toggle h-auto min-h-5.5 w-full justify-start gap-1.5 py-0 pr-2 pl-2 text-xs font-normal text-sidebar-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground [@media(pointer:coarse)]:min-h-9"
               disabled={ended.every((child) =>
                 props.isRemoving?.(
                   child.worktreeRemoved

@@ -33,10 +33,19 @@ function deliver(event: string, payload: unknown) {
   for (const fn of [...(listeners.get(event) ?? [])]) fn({ payload });
 }
 
+// A path is the bridge on the server that served this page. Resolve it against
+// the address the browser used, which a forwarded port changes.
+function bridgeUrl() {
+  const url = __IORI_WEB_BRIDGE_URL__;
+  if (!url.startsWith("/")) return url;
+  const scheme = location.protocol === "https:" ? "wss:" : "ws:";
+  return `${scheme}//${location.host}${url}`;
+}
+
 function connect() {
   if (socket?.readyState === WebSocket.OPEN) return Promise.resolve(socket);
   if (opening) return opening;
-  const ws = new WebSocket(__IORI_WEB_BRIDGE_URL__);
+  const ws = new WebSocket(bridgeUrl());
   socket = ws;
   opening = new Promise<WebSocket>((resolve, reject) => {
     ws.addEventListener("open", () => {

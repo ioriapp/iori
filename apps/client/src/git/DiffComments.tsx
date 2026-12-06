@@ -73,7 +73,7 @@ export function DiffCommentComposer({
 
   return (
     <div
-      className="my-1.5 rounded-md border border-border bg-card p-2.5 font-sans text-foreground shadow-xs"
+      className="my-1.5 border-l-2 border-border bg-muted/30 p-2.5 font-sans text-foreground"
       data-iori-view="diff-comment-composer"
       data-path={path}
       data-side={side}
@@ -167,7 +167,7 @@ export function DiffCommentCard({
 
   return (
     <div
-      className="my-1.5 rounded-md border border-border bg-card px-2.5 py-2 font-sans text-foreground shadow-xs"
+      className="my-1.5 border-l-2 border-border bg-muted/30 px-2.5 py-2 font-sans text-foreground"
       data-iori-part="diff-comment-card"
       data-comment-id={comment.id}
     >

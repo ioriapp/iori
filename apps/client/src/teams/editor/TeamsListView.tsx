@@ -59,7 +59,7 @@ export function TeamsListView({
     return (
       <div
         key={record.saved.id}
-        className="flex items-start justify-between gap-3 px-2 py-3.5 transition-colors [@media(hover:hover)]:hover:bg-accent/40"
+        className="flex items-start justify-between gap-3 px-2 py-3 transition-colors [@media(hover:hover)]:hover:bg-accent/40"
       >
         <button
           type="button"
@@ -136,10 +136,10 @@ export function TeamsListView({
       {/* Default Team (immediate save, flat 1px hairline row) */}
       <section
         aria-label={t("Default team")}
-        className="flex flex-col border-t border-border pt-3.5"
+        className="flex flex-col border-t border-border pt-3"
       >
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-          <span className="text-xs font-semibold text-foreground">
+          <span className="text-sm font-medium text-foreground">
             {t("Default team")}
           </span>
           <div className="flex min-w-0 flex-wrap items-center gap-2.5">

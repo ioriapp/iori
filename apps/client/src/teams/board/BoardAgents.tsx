@@ -179,7 +179,7 @@ function BoardAgentRow({
   const canOpen = finished || Boolean(agent.terminalId);
 
   return (
-    <div data-iori-board-agent={agent.id} className="py-3 first:pt-2 last:pb-2">
+    <div data-iori-board-agent={agent.id} className="py-2">
       <Collapsible
         open={finished && expanded}
         onOpenChange={(open) => onToggleExpanded(open ? agent.id : undefined)}
@@ -367,7 +367,7 @@ export function BoardAgents({
   );
 
   return (
-    <section className={cn("min-w-0 px-4 py-4 @3xl:px-6", className)}>
+    <section className={cn("min-w-0 px-4 py-3 @3xl:px-6", className)}>
       <header className="mb-3 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Users

@@ -229,10 +229,7 @@ export function GitCommitBox({
   };
 
   return (
-    <div
-      className="flex flex-col gap-2 rounded-md border border-border bg-card p-2.5"
-      data-iori-part="git-commit-box"
-    >
+    <div className="flex flex-col gap-2" data-iori-part="git-commit-box">
       <Textarea
         value={message}
         disabled={submitting}

@@ -127,14 +127,14 @@ export function RoleEditorSection({
       <section
         id="team-section-1"
         aria-label={t("Candidates")}
-        className="flex flex-col gap-2.5 border-t border-border pt-4"
+        className="flex flex-col border-t border-border pt-5"
       >
-        <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="mb-2.5 flex flex-wrap items-start justify-between gap-3 last:mb-0">
           <div className="min-w-0 flex-1">
             <h2 className="font-heading text-sm font-semibold text-foreground">
               {t("Candidates")}
             </h2>
-            <p className="mt-0.5 text-2xs leading-relaxed text-muted-foreground">
+            <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
               {candidateRows.length > 0
                 ? t("Candidates are tried in this order.")
                 : team.parent.cli
@@ -228,9 +228,14 @@ export function RoleEditorSection({
           </div>
         )}
 
-        {/* Candidate table / rows */}
+        {/* Candidate table / rows (the tabs supply the top rule when split) */}
         {candidateRows.length > 0 && (
-          <div className="flex flex-col border-t border-border">
+          <div
+            className={cn(
+              "flex flex-col",
+              !role.split && "border-t border-border",
+            )}
+          >
             <ExecutionHeading />
             <div className="divide-y divide-border-subtle">
               <DndContext
@@ -269,7 +274,7 @@ export function RoleEditorSection({
       <section
         id="team-section-2"
         aria-label={t("Instructions")}
-        className="flex flex-col gap-2 border-t border-border pt-4"
+        className="flex flex-col gap-2 border-t border-border pt-5"
       >
         <Field label="Child instructions">
           <GrowingText
@@ -344,10 +349,7 @@ export function RoleEditorSection({
             </SettingsRow>
 
             {/* Request & Report fields */}
-            <div
-              id="team-section-3"
-              className="grid gap-4 py-3.5 sm:grid-cols-2"
-            >
+            <div id="team-section-3" className="grid gap-4 py-3 sm:grid-cols-2">
               <Field label="Request fields">
                 <GrowingText
                   label="Request fields"
@@ -367,7 +369,7 @@ export function RoleEditorSection({
             </div>
 
             {/* Text sent to child preview */}
-            <div id="team-section-4" className="flex flex-col gap-2 py-3.5">
+            <div id="team-section-4" className="flex flex-col gap-2 py-3">
               <span className="text-xs font-medium text-foreground">
                 {t("Text sent to child")}
               </span>

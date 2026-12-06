@@ -702,9 +702,35 @@ function session(
   return close;
 }
 
+// Names a browser uses for this machine. A forwarded port changes the port in
+// the page's address but not the name.
+const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "localhost", "[::1]"]);
+
+// Loopback alone doesn't prevent a hostile web page from opening a socket. The
+// page's origin must name this machine and be either the address the browser
+// used to reach this server (a forwarded port changes it) or the configured one.
+function trustedOrigin({ origin: sent, host }, configured) {
+  if (typeof sent !== "string") return false;
+  let hostname;
+  try {
+    ({ hostname } = new URL(sent));
+  } catch {
+    return false;
+  }
+  return (
+    LOOPBACK_HOSTNAMES.has(hostname) &&
+    (sent === configured || sent === `http://${host}`)
+  );
+}
+
+// With httpServer, the bridge shares that server's port (the page server's)
+// and answers only /bridge/<token>; its other upgrades stay with their owner.
+// Its url is then that path, to resolve against the address the page was
+// opened at. Without httpServer, the bridge listens on a port of its own.
 export async function startBridge({
   storageRoot,
   origin,
+  httpServer,
   onRequest,
   onResponse,
   transformResponse,
@@ -718,10 +744,12 @@ export async function startBridge({
   const storage = await openStorage(storageRoot);
   const { faults, intercept, interceptNative } = requestFaults();
   const addon = loadNativeAddon();
-  let endpoint;
-  const server = createServer((_request, response) => {
-    response.writeHead(404).end();
-  });
+  let endpoint, upgrade;
+  const server =
+    httpServer ??
+    createServer((_request, response) => {
+      response.writeHead(404).end();
+    });
   const wss = new WebSocketServer({
     noServer: true,
     maxPayload: MAX_FRAME_BYTES * 8,
@@ -751,10 +779,10 @@ export async function startBridge({
         );
       }
     }
-    server.on("upgrade", (request, socket, head) => {
-      // Loopback alone doesn't prevent a hostile web page from opening a socket.
+    upgrade = (request, socket, head) => {
+      if (httpServer && !request.url?.startsWith("/bridge/")) return;
       if (
-        request.headers.origin !== origin ||
+        !trustedOrigin(request.headers, origin) ||
         request.url !== `/bridge/${token}`
       ) {
         socket.destroy();
@@ -784,11 +812,13 @@ export async function startBridge({
           void close().finally(() => sessions.delete(close));
         });
       });
-    });
-    await new Promise((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(0, "127.0.0.1", resolve);
-    });
+    };
+    server.on("upgrade", upgrade);
+    if (!httpServer)
+      await new Promise((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(0, "127.0.0.1", resolve);
+      });
   } catch (error) {
     await endpoint?.close();
     storage.close();
@@ -796,7 +826,9 @@ export async function startBridge({
   }
   return {
     faults,
-    url: `ws://127.0.0.1:${server.address().port}/bridge/${token}`,
+    url: httpServer
+      ? `/bridge/${token}`
+      : `ws://127.0.0.1:${server.address().port}/bridge/${token}`,
     async sendTerminalInput(hostKey, addresses, terminalId, data) {
       const peer = await endpoint.connect(
         Buffer.from(hostKey, "hex"),
@@ -886,7 +918,8 @@ export async function startBridge({
       }
       await endpoint.close();
       await socketsClosed;
-      await new Promise((resolve) => server.close(resolve));
+      if (httpServer) server.off("upgrade", upgrade);
+      else await new Promise((resolve) => server.close(resolve));
       storage.close();
     },
   };

@@ -407,10 +407,12 @@ export function DisplaySettings({
             role="group"
             aria-label={t("Text size")}
             data-iori-field="display-text-size"
-            className="inline-flex h-8 items-center overflow-hidden rounded-md border border-input bg-card"
+            className="inline-flex h-8 items-center overflow-hidden rounded-md border border-input"
           >
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="icon"
               disabled={preferences.fontSize <= UI_FONT_MIN}
               onClick={() =>
                 onPreferencesChange({
@@ -419,19 +421,21 @@ export function DisplaySettings({
               }
               aria-label={t("Decrease text size")}
               data-iori-action="display-text-size-decrease"
-              className="inline-flex h-full w-8 cursor-pointer items-center justify-center text-foreground transition-colors hover:bg-accent focus-visible:bg-accent disabled:pointer-events-none disabled:opacity-35"
+              className="h-full w-8 rounded-none"
             >
               <Minus className="size-3.5" aria-hidden="true" />
-            </button>
+            </Button>
             <span
               data-iori-value="display-text-size"
-              className="min-w-22 border-x border-border-subtle px-2 text-center font-mono text-xs font-medium tabular-nums text-foreground"
+              className="min-w-22 px-2 text-center font-mono text-xs font-medium tabular-nums text-foreground"
             >
               {preferences.fontSize}px (
               {Math.round((preferences.fontSize / UI_FONT_DEFAULT) * 100)}%)
             </span>
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="icon"
               disabled={preferences.fontSize >= UI_FONT_MAX}
               onClick={() =>
                 onPreferencesChange({
@@ -440,10 +444,10 @@ export function DisplaySettings({
               }
               aria-label={t("Increase text size")}
               data-iori-action="display-text-size-increase"
-              className="inline-flex h-full w-8 cursor-pointer items-center justify-center text-foreground transition-colors hover:bg-accent focus-visible:bg-accent disabled:pointer-events-none disabled:opacity-35"
+              className="h-full w-8 rounded-none"
             >
               <Plus className="size-3.5" aria-hidden="true" />
-            </button>
+            </Button>
           </div>
         </FieldRow>
         {selectRow(

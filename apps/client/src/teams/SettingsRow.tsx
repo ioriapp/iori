@@ -26,16 +26,16 @@ export function SettingsRow({
   return (
     <div
       className={cn(
-        "team-setting-row grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6 gap-y-2 py-3.5 max-md:gap-x-4",
+        "team-setting-row grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6 gap-y-2 py-3 max-md:gap-x-4",
         className,
       )}
     >
       <div className="team-setting-copy min-w-0">
-        <span className="team-setting-label block text-xs font-medium leading-relaxed text-foreground">
+        <span className="team-setting-label block text-sm font-medium text-foreground">
           {t(label)}
         </span>
         {hint && (
-          <p className="mt-0.5 text-2xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+          <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
             {t(hint)}
           </p>
         )}

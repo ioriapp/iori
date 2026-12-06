@@ -375,3 +375,172 @@ test(
     await expect(warning).toBeVisible();
   },
 );
+
+test(
+  "モデル一覧の並び順・重複表示・一覧にない保存値の注意表示を確認する",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    const script = fileURLToPath(
+      new URL("../../verification/host/scripted-cli.mjs", import.meta.url),
+    );
+    const command = `'${process.execPath}' '${script}'`;
+    await app.request("cli.definition.simple", {
+      simple: {
+        name: "ordered-cli",
+        command,
+        modelArgument: "--model",
+        models: ["zeta", "alpha", "beta"],
+      },
+    });
+    await app.request("cli.definition.simple", {
+      simple: {
+        name: "multi-provider-cli",
+        command,
+        modelArgument: "--model",
+        models: [
+          "z-provider/model-2",
+          "a-provider/model-1",
+          "z-provider/model-1",
+        ],
+      },
+    });
+    await app.request("cli.order.set", {
+      order: ["ordered-cli", "multi-provider-cli", app.cliId],
+    });
+    await app.request("teams.create", {
+      definition: {
+        name: "Model picker team",
+        description: "",
+        instruction: "",
+        parent: {
+          id: "parent",
+          cli: "ordered-cli",
+          model: "unlisted-parent",
+          tools: [],
+          minimum: "",
+        },
+        roles: [
+          {
+            id: "worker",
+            name: "Worker",
+            when: "",
+            limit: "",
+            reuse: true,
+            split: false,
+            instruction: "",
+            request: "",
+            report: "",
+            candidates: {
+              high: [],
+              medium: [
+                {
+                  id: "c1",
+                  cli: "ordered-cli",
+                  model: "beta",
+                  tools: [],
+                  minimum: "",
+                },
+                {
+                  id: "c2",
+                  cli: "ordered-cli",
+                  model: "",
+                  tools: [],
+                  minimum: "",
+                },
+                {
+                  id: "c3",
+                  cli: "ordered-cli",
+                  model: "unlisted-candidate",
+                  tools: [],
+                  minimum: "",
+                },
+                {
+                  id: "c4",
+                  cli: "multi-provider-cli",
+                  model: "a-provider/model-1",
+                  tools: [],
+                  minimum: "",
+                },
+              ],
+              low: [],
+            },
+          },
+        ],
+      },
+    });
+
+    await app.open(page);
+    await page
+      .getByRole("button", { name: "AI Agents/Teams", exact: true })
+      .click();
+    await page.getByRole("button", { name: "Teams", exact: true }).click();
+    await page
+      .getByRole("button", { name: /Model picker team Version/ })
+      .click();
+
+    await page
+      .getByRole("button", { name: "Orchestrator", exact: true })
+      .click();
+    await expect(
+      page.getByText("Not found in this CLI's model list", { exact: true }),
+    ).toBeVisible();
+
+    await page.getByRole("button", { name: "Worker", exact: true }).click();
+    await expect(
+      page.getByText("Not found in this CLI's model list", { exact: true }),
+    ).toBeVisible();
+
+    const assertPickerLists = async () => {
+      const recentGroup = page.getByRole("group", {
+        name: "Models used in this team",
+        exact: true,
+      });
+      await expect(recentGroup.getByRole("option")).toHaveText([
+        "ordered-cli › Default",
+        "ordered-cli › beta",
+        "multi-provider-cli › a-provider/model-1",
+      ]);
+
+      const orderedCliGroup = page.getByRole("group", {
+        name: "ordered-cli",
+        exact: true,
+      });
+      await expect(orderedCliGroup.getByRole("option")).toHaveText([
+        "ordered-cli › Default",
+        "ordered-cli › zeta",
+        "ordered-cli › alpha",
+        "ordered-cli › beta",
+      ]);
+
+      const multiProviderGroup = page.getByRole("group", {
+        name: "multi-provider-cli",
+        exact: true,
+      });
+      await expect(multiProviderGroup.getByRole("option")).toHaveText([
+        "multi-provider-cli › Default",
+        /z-provider/,
+        /a-provider/,
+      ]);
+      await multiProviderGroup
+        .getByRole("option", { name: /z-provider/ })
+        .click();
+      await expect(
+        multiProviderGroup.locator('[data-iori-model^="z-provider/"]'),
+      ).toHaveText(["model-2", "model-1"]);
+    };
+
+    await page
+      .getByRole("button", { name: "Add candidate", exact: true })
+      .click();
+    await assertPickerLists();
+
+    await page.keyboard.press("Escape");
+    await page
+      .getByRole("combobox", {
+        name: "CLI and model: ordered-cli › unlisted-candidate",
+        exact: true,
+      })
+      .click();
+    await assertPickerLists();
+  },
+);

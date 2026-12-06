@@ -115,7 +115,7 @@ function TeamRoleRow({
         data-iori-role-id={role.id}
         onClick={onOpen}
         className={cn(
-          "relative flex min-h-8 min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs font-medium transition-colors max-md:min-h-11 max-md:text-sm",
+          "relative flex min-h-7 min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs font-medium transition-colors max-md:min-h-11 max-md:text-sm",
           selected
             ? "md:rounded-l-none md:bg-sidebar-accent md:text-foreground md:before:pointer-events-none md:before:absolute md:before:inset-y-0 md:before:left-0 md:before:w-0.5 md:before:bg-primary"
             : "text-sidebar-foreground/85 hover:bg-sidebar-accent/70 hover:text-foreground",
@@ -178,7 +178,7 @@ export function AdminSidebar({
 
   const navItemClass = (active: boolean) =>
     cn(
-      "relative flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium transition-colors max-md:min-h-11 max-md:text-sm",
+      "relative flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1 text-left text-xs font-medium transition-colors max-md:min-h-11 max-md:text-sm",
       active
         ? "md:rounded-l-none md:bg-sidebar-accent md:text-foreground md:before:pointer-events-none md:before:absolute md:before:inset-y-0 md:before:left-0 md:before:w-0.5 md:before:bg-primary"
         : "text-sidebar-foreground/85 hover:bg-sidebar-accent/70 hover:text-foreground",
@@ -289,7 +289,7 @@ export function AdminSidebar({
                       <CollapsibleTrigger asChild>
                         <button
                           type="button"
-                          className="team-tree-team flex min-h-8 min-w-0 flex-1 cursor-pointer items-start gap-1.5 rounded-md px-2 py-1.5 text-left text-xs font-medium text-sidebar-foreground transition-colors hover:bg-sidebar-accent/70 max-md:min-h-11 max-md:text-sm"
+                          className="team-tree-team flex min-h-7 min-w-0 flex-1 cursor-pointer items-start gap-1.5 rounded-md px-2 py-1 text-left text-xs font-medium text-sidebar-foreground transition-colors hover:bg-sidebar-accent/70 max-md:min-h-11 max-md:text-sm"
                           data-iori-team-id={record.draft.id}
                         >
                           <span className="mt-0.5 flex shrink-0 items-center text-muted-foreground">
@@ -318,7 +318,7 @@ export function AdminSidebar({
                       {renderTeamMenu(record.saved, true)}
                     </ContextMenuContent>
                   </ContextMenu>
-                  <div className="shrink-0 pt-0.5 opacity-70 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                  <div className="shrink-0 opacity-70 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
                     <ActionsMenu
                       label="Team actions"
                       size={isMobile ? "icon-touch" : "icon-sm"}

@@ -908,53 +908,56 @@ function GitWorkspace({
     </Button>
   );
 
+  const scopeTabs = isRepository ? (
+    <div className="flex h-7 flex-none items-stretch border-b border-border-subtle px-1.5 [@media(pointer:coarse)]:h-11">
+      <div
+        className="flex min-w-0 items-stretch gap-0.5"
+        role="group"
+        aria-label={t("Changes")}
+      >
+        <button
+          type="button"
+          data-iori-action="git-scope-working"
+          aria-pressed={scope === "working"}
+          className={cn(
+            "inline-flex min-w-0 cursor-pointer items-center border-b-2 px-2 text-2xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset",
+            scope === "working"
+              ? "border-primary text-foreground"
+              : "border-transparent text-muted-foreground hover:text-foreground",
+          )}
+          onClick={() => update({ scope: "working", change: undefined })}
+        >
+          <span className="truncate">{t("Working tree")}</span>
+        </button>
+        <button
+          type="button"
+          data-iori-action="git-scope-branch"
+          aria-pressed={scope === "branch"}
+          className={cn(
+            "inline-flex min-w-0 cursor-pointer items-center gap-1 border-b-2 px-2 text-2xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset",
+            scope === "branch"
+              ? "border-primary text-foreground"
+              : "border-transparent text-muted-foreground hover:text-foreground",
+          )}
+          onClick={() => update({ scope: "branch", change: undefined })}
+        >
+          <GitCompareArrows className="size-3 shrink-0" aria-hidden="true" />
+          <span className="truncate">{t("Branch diff")}</span>
+        </button>
+      </div>
+      {viewedPaths.size > 0 && (
+        <span
+          className="ml-auto self-center text-2xs text-muted-foreground tabular-nums"
+          data-iori-part="git-viewed-count"
+        >
+          {viewedPaths.size}/{activeEntries.length}
+        </span>
+      )}
+    </div>
+  ) : null;
+
   const changesControls = isRepository ? (
     <div className="flex flex-none flex-col gap-1.5 border-b border-border-subtle px-1.5 py-1.5">
-      <div className="flex items-center gap-1">
-        <div
-          className="inline-flex rounded-md border border-border-subtle bg-muted/40 p-0.5"
-          role="group"
-          aria-label={t("Changes")}
-        >
-          <button
-            type="button"
-            data-iori-action="git-scope-working"
-            aria-pressed={scope === "working"}
-            className={cn(
-              "cursor-pointer rounded-sm px-2 py-0.5 text-2xs font-medium transition-colors [@media(pointer:coarse)]:min-h-8",
-              scope === "working"
-                ? "bg-background text-foreground shadow-2xs"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-            onClick={() => update({ scope: "working", change: undefined })}
-          >
-            {t("Working tree")}
-          </button>
-          <button
-            type="button"
-            data-iori-action="git-scope-branch"
-            aria-pressed={scope === "branch"}
-            className={cn(
-              "inline-flex cursor-pointer items-center gap-1 rounded-sm px-2 py-0.5 text-2xs font-medium transition-colors [@media(pointer:coarse)]:min-h-8",
-              scope === "branch"
-                ? "bg-background text-foreground shadow-2xs"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-            onClick={() => update({ scope: "branch", change: undefined })}
-          >
-            <GitCompareArrows className="size-3" aria-hidden="true" />
-            {t("Branch diff")}
-          </button>
-        </div>
-        {viewedPaths.size > 0 && (
-          <span
-            className="ml-auto text-2xs text-muted-foreground tabular-nums"
-            data-iori-part="git-viewed-count"
-          >
-            {viewedPaths.size}/{activeEntries.length}
-          </span>
-        )}
-      </div>
       {scope === "branch" && (
         <div className="flex items-center gap-1.5">
           <label
@@ -1034,6 +1037,7 @@ function GitWorkspace({
 
   const changesList = (
     <>
+      {scopeTabs}
       {changesControls}
       {isRepository && scope === "working" && (
         <div className="flex-none border-b border-border-subtle px-1.5 py-1.5">

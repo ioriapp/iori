@@ -298,7 +298,7 @@ export function Navigation({
         key={folder.workspacePath}
         className={cn(
           SORTABLE_ITEM_CLASS,
-          "nav-workspace nav-repository mx-1.5 mt-2.5 mb-0.5 [.nav-workspace~&]:mt-6",
+          "nav-workspace nav-repository mx-1.5 mt-1.5 mb-0 [.nav-workspace~&]:mt-3",
         )}
       >
         <Collapsible open={open} onOpenChange={(value) => toggle(id, value)}>
@@ -308,7 +308,7 @@ export function Navigation({
                 <CollapsibleTrigger asChild>
                   <SortableRowButton
                     sortable={!needle}
-                    className="nav-repository-button h-auto min-h-7 min-w-0 flex-1 touch-manipulation gap-1.5 px-1.5 py-1 text-sm font-semibold tracking-[-0.01em] text-foreground [@media(pointer:coarse)]:min-h-9"
+                    className="nav-repository-button h-auto min-h-6.5 min-w-0 flex-1 touch-manipulation gap-1.5 px-1.5 py-0.5 text-sm font-semibold tracking-[-0.01em] text-foreground [@media(pointer:coarse)]:min-h-9"
                     data-iori-repository-path={folder.workspacePath}
                     data-iori-workspace-path={folder.workspacePath}
                     title={folder.workspacePath}
@@ -423,7 +423,7 @@ export function Navigation({
       <SortableSidebarItem
         id={host.publicKey}
         disabled={Boolean(needle)}
-        className={cn(SORTABLE_ITEM_CLASS, "nav-host-section mt-6 first:mt-1")}
+        className={cn(SORTABLE_ITEM_CLASS, "nav-host-section mt-4 first:mt-1")}
         key={host.publicKey}
       >
         <Collapsible open={open} onOpenChange={(value) => toggle(id, value)}>

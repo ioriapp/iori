@@ -72,19 +72,6 @@ export function CliModelSearch({
   const [open, setOpen] = useState(false);
   const cliName = useCliName();
   const modelLabel = useModelLabel();
-  const choices = {
-    ...availableModels,
-    ...(item.cli
-      ? {
-          [item.cli]: [
-            ...new Set([
-              ...(catalogs[item.cli]?.models.map((model) => model.name) ?? []),
-              item.model,
-            ]),
-          ].filter(Boolean),
-        }
-      : {}),
-  };
   const selectedLabel = item.cli
     ? `${cliName(item.cli)} › ${item.model ? modelLabel(item.cli, item.model) : t("Default")}`
     : t("Not set");
@@ -124,7 +111,7 @@ export function CliModelSearch({
         }}
       >
         <ModelPicker
-          availableModels={choices}
+          availableModels={availableModels}
           recent={recent}
           selected={item}
           onSelect={({ cli, name: model }) => {
@@ -609,7 +596,7 @@ export function ExecutionHeading({
   return (
     <div
       className={cn(
-        "hidden items-center gap-2 border-b border-border bg-sidebar/40 px-2 py-1.5 text-2xs font-medium text-muted-foreground md:grid",
+        "hidden items-center gap-2 border-b border-border px-2 py-1.5 text-2xs font-medium text-muted-foreground md:grid",
         parent ? parentGridClass(showEffort) : CANDIDATE_GRID,
       )}
     >
@@ -674,6 +661,13 @@ export function ExecutionRow({
   const cliName = useCliName();
   const modelLabel = useModelLabel();
   const missing = !!item.cli && !available.includes(item.cli);
+  const catalogModels = catalogs[item.cli]?.models ?? [];
+  const missingModel =
+    !missing &&
+    !!item.cli &&
+    item.model !== "" &&
+    catalogModels.length > 0 &&
+    !catalogModels.some((entry) => entry.name === item.model);
   const usageCli = usageClis.find((cli) => cli.id === item.cli);
   const supportsUsage =
     usageCli?.supportsUsage ?? supportedUsageClis?.includes(item.cli);
@@ -783,7 +777,8 @@ export function ExecutionRow({
   const hasHelper =
     (!parent &&
       (usageCli?.usage || lowUsage || overPace || relevantLimits.length > 0)) ||
-    missing;
+    missing ||
+    missingModel;
 
   return (
     <div
@@ -1064,6 +1059,11 @@ export function ExecutionRow({
           {missing && (
             <p className="m-0 text-2xs text-muted-foreground">
               {t("Not found on this Host")}
+            </p>
+          )}
+          {missingModel && (
+            <p className="m-0 text-2xs text-muted-foreground">
+              {t("Not found in this CLI's model list")}
             </p>
           )}
         </div>

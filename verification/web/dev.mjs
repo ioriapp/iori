@@ -66,6 +66,8 @@ export async function startWeb({
     bridge = await startBridge({
       storageRoot,
       origin: url,
+      // The page's own port carries the bridge, so forwarding that one port is enough.
+      httpServer: vite.httpServer,
       onRequest,
       onResponse,
       transformResponse,

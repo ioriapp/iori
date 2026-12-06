@@ -386,7 +386,7 @@ export function AgentSettings({
         </FlatSettingRow>
       )}
       <div className="flex flex-col gap-2 px-4 py-3 md:pl-11">
-        <div className="text-xs font-medium text-foreground">
+        <div className="text-sm font-medium text-foreground">
           {t("Concurrency limit")}
         </div>
         <div className="divide-y divide-border-subtle border-y border-border-subtle">

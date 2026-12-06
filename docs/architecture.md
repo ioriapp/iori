@@ -81,6 +81,7 @@ irohのQUIC接続を使い、用途名（ALPN）で接続の種類を分ける�
 Windowsの「このPC」の新規導入では、ほかのデバイスからの接続を許可できたかをHostの保存先の`network.json`へ保存する（`scope`は`network`か`loopback`）。保存がないHostは既定の待ち受けを保つ。ファイルがある場合は、`scope`が`network`のときだけ全てのネットワークで待ち受け、それ以外の値や壊れたJSONでは`loopback`で起動する。`loopback`では`127.0.0.1:<port>`と`[::1]:<port>`だけで待ち受け、IPv6が使えないOSではIPv4だけを使う。Relayの設定は保持するが、HostとClientの通信には使わず、招待のURLにも含めない。Hostの情報・snapshot・アドレスの更新には、待ち受けているloopbackのアドレスだけを含める。`HostInfo.connectionScope`は省略可能で、省略時は`network`とする。このPCのClientから接続を許可すると、トークンで保護されたローカルAPIの`host.connections.allow`で設定を保存し、同じ鍵とportでendpointを作り直す。
 
 - ClientとHostの間はALPN `iori` の接続1本を使う。要求ごとにClientが双方向streamを開き、要求1件と応答を流して閉じる。出来事は購読要求のstreamへ継続して流す。streamの最初のJSONで種類を区別し、Terminal・大きい転送は別のstreamとして足せる。枠は4 byte big endianの長さとUTF-8のJSONである。大量の出力が承認や停止を待たせないようにする。
+- PC向けポート転送も同じALPN `iori` の接続上の双方向stream（最初のJSONが `kind: "port-forward"`・`port: 1..65535`）を使う。`HostInfo.portForwardingAvailable` を持つHostだけを対象とし、Hostは登録済みClientからの要求に限りループバック（`127.0.0.1`、失敗時は `::1`）の指定ポートへ接続し、`{ ok: true }` 応答後に生バイトを双方向中継する（同時上限はHost全体64・接続ごと32、背圧制御と片方向EOFの維持あり）。ClientはRust側（および開発用Web bridge）で `127.0.0.1` のみに待ち受け（同ポートが使用中ならOSの空きポートへ自動割当）、生バイトをWebViewへ流さない。明示切断・`not_registered`・Host削除時に停止し、一時切断中はリスナーを保持する。Androidは背面切断の制約があるため未対応とする。
 - 要求と通知の型は `packages/protocol` に置き、HostとClientで共有する。受け取った側は知らない項目を読み捨て、必要な項目の形・範囲・権限だけを検査する。開発バージョンでは古いHost・Clientとの互換の分岐は持たない。
 - 送信が完了したことを、CLIが受け取ったこと・作用が終わったことと混同しない。作用の要求には操作IDを付け、同じIDの重複だけを抑える。接続が切れた時、結果の分からない要求を自動で送り直さない。
 - 接続が切れても作業は失われない。Clientはユーザーの操作なしに再接続し、Hostから現在の状態を取り直す。CLIの画面とTerminalは保持した画面から戻る。生存確認の失敗は接続を閉じる理由であって、作業の消失とは扱わない。
