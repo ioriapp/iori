@@ -174,6 +174,14 @@ export async function invoke<T>(
     );
     return undefined as T;
   }
+  // The development browser has no second window. It never offers a pop-out,
+  // and refuses one rather than hiding a View in a window that cannot open.
+  if (command === "native_popout_open")
+    throw new Error("Pop-out windows are not available in the browser");
+  if (command === "native_popout_focus") return false as T;
+  if (command === "native_popout_get_payload") return null as T;
+  if (command === "native_popout_close" || command === "native_popout_emit")
+    return undefined as T;
   if (command === "native_notification_request_permission")
     return "granted" as T;
   if (command === "native_notify") {
@@ -232,6 +240,14 @@ export async function listen<T>(
   };
 }
 
+export async function listenCurrentWindow<T>(
+  event: string,
+  fn: (event: { payload: T }) => void,
+): Promise<() => void> {
+  if (isTauri()) return tauri.listenCurrentWindow<T>(event, fn);
+  return listen<T>(event, fn);
+}
+
 export async function onBackButtonPress(fn: () => void) {
   if (isTauri()) return tauri.onBackButtonPress(fn);
   // The development browser uses Alt+Left for the Android back callback.
@@ -248,3 +264,15 @@ export async function onBackButtonPress(fn: () => void) {
 }
 
 export const hasWindowChrome = isTauri() && tauri.hasWindowChrome;
+
+export async function destroyCurrentWindow() {
+  if (isTauri()) await tauri.destroyCurrentWindow();
+}
+
+export async function onCurrentWindowCloseRequested(
+  handler: () => Promise<boolean> | boolean,
+): Promise<() => void> {
+  // A browser tab closes by itself; there is nothing to hold back.
+  if (isTauri()) return tauri.onCurrentWindowCloseRequested(handler);
+  return () => {};
+}

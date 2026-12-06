@@ -1796,6 +1796,21 @@ const japanese: Record<string, string> = {
   "Could not copy the address.": "アドレスをコピーできませんでした。",
   "Stop forwarding": "転送を停止",
   "Local address": "ローカルアドレス",
+  "Move into New Window": "新しいウィンドウに移動",
+  "Move to Main Window": "メインウィンドウに移動",
+  "Middle-click a tab to move into a new window":
+    "タブの中クリックで新しいウィンドウに移動",
+  "When closing a popped-out window": "別ウィンドウを閉じたとき",
+  "Return to main window": "メインウィンドウに戻す",
+  "Show Window": "ウィンドウを表示",
+  "Shown in another window": "別のウィンドウで表示中",
+  "Could not load what this window should show.":
+    "このウィンドウに表示する内容を読み込めませんでした。",
+  "Cancel file transfers?": "ファイルの転送をキャンセルしますか？",
+  "Files are still being transferred. Leaving this window cancels the transfers.":
+    "転送中のファイルがあります。このウィンドウを離れると、転送はキャンセルされます。",
+  "Keep Transferring": "転送を続ける",
+  "Cancel Transfers": "転送をキャンセル",
 };
 const english: Record<string, string> = {
   "record.time": "Time",

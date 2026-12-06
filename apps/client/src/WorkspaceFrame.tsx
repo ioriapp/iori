@@ -30,13 +30,18 @@ import { worktreeLayoutDefault } from "./new-worktree-layout-store.ts";
 import { PortForwardPopover } from "./PortForwardPopover.tsx";
 import { useMobileBoards } from "./teams/mobile-boards.ts";
 import { createWorkspaceDockAdapter } from "./workspace-dock-adapter.ts";
+import type { FilesFlush } from "./files/FilesPane.tsx";
+import type {
+  WorkspaceTab,
+  WorkspaceViewKind,
+  WorkspaceViewServices,
+} from "./workspace-panel.tsx";
 import {
   basename,
   WorkspaceViewServicesContext,
   worktreeLabel,
-  type WorkspaceTab,
-  type WorkspaceViewKind,
 } from "./workspace-panel.tsx";
+import { usePopoutFiles } from "./workspace/use-popout-files.ts";
 import { createWorkspaceStore } from "./workspace-state.ts";
 import {
   useWorktreeRemovalFlow,
@@ -92,12 +97,16 @@ function WorkspaceFrameInner({
   onOpenIntegrations,
   onOpenWorkspaceSettings,
   language,
+  theme,
+  uiFontSize,
   onClisChanged,
   clisRevision,
   onBackHandler,
   renderPanel,
   showForgeStatus = true,
   doubleClickMaximize,
+  middleClickPopout,
+  popoutCloseBehavior,
   panelWidths,
   panelFullWidth,
   onPanelWidthsChange,
@@ -156,6 +165,29 @@ function WorkspaceFrameInner({
   const startingAttentionRef = useRef<AttentionRequest | undefined>(undefined);
   const displayTabsRef = useRef<WorkspaceTab[]>(tabs);
   const resetScopeRef = useRef<() => void>(() => undefined);
+  const popoutRef = useRef<ReturnType<typeof usePopoutFiles>>(undefined);
+  const viewServicesRef = useRef<WorkspaceViewServices>(undefined!);
+  const isPoppedOutTabFromRef = useCallback(
+    (tabId?: string) => popoutRef.current?.isPoppedOutTab(tabId) ?? false,
+    [],
+  );
+  const forwardOpenFileFromRef = useCallback<
+    NonNullable<Parameters<typeof useWorkspaceRouting>[0]["forwardOpenFile"]>
+  >(
+    (tabId, file, worktree) =>
+      popoutRef.current?.forwardOpenFile(tabId, file, worktree),
+    [],
+  );
+  const forwardWorkspaceSearchFromRef = useCallback(
+    (tabId: string, folder?: string) =>
+      popoutRef.current?.forwardWorkspaceSearch(tabId, folder),
+    [],
+  );
+  const registerFilesFlushFromRef = useCallback(
+    (panelId: string, flush: FilesFlush | undefined) =>
+      popoutRef.current?.registerFilesFlush(panelId, flush),
+    [],
+  );
 
   const {
     teamsHost,
@@ -264,6 +296,8 @@ function WorkspaceFrameInner({
     panelFullWidth,
     onPanelWidthsChange,
     onPanelFullWidthChange,
+    isPoppedOutTab: (id) => popoutRef.current?.isPoppedOutTab(id) ?? false,
+    focusPopout: () => popoutRef.current?.focusPopout(),
   });
 
   const {
@@ -276,6 +310,8 @@ function WorkspaceFrameInner({
     retryLayoutSave,
     discardLayout,
     onDockReady,
+    readScopeLayout,
+    updateScopeLayout,
   } = useWorkspaceLayout({
     workspace,
     dock,
@@ -294,6 +330,8 @@ function WorkspaceFrameInner({
     onScopeChange: () => resetScopeRef.current(),
     onRemoveGroup: (id) =>
       setMaximizedGroup((current) => (current === id ? undefined : current)),
+    isPopoutOpenFor: (saved) =>
+      popoutRef.current?.isPopoutOpenFor(saved) ?? false,
   });
 
   const usageHostKey =
@@ -447,7 +485,47 @@ function WorkspaceFrameInner({
     setCreationOpen,
     openAttentionRef,
     startingAttentionRef,
+    isPoppedOutTab: isPoppedOutTabFromRef,
+    forwardOpenFile: forwardOpenFileFromRef,
+    forwardWorkspaceSearch: forwardWorkspaceSearchFromRef,
+    registerFilesFlush: registerFilesFlushFromRef,
   });
+  viewServicesRef.current = viewServices;
+
+  const popout = usePopoutFiles({
+    canPopout: Boolean(state.initial?.canPopout),
+    theme,
+    uiFontSize,
+    language,
+    popoutCloseBehavior,
+    scope,
+    layoutScope,
+    layoutLoading,
+    loadedLayoutScope,
+    observedHosts: state.observedHosts,
+    allFolders,
+    leaveTeams,
+    setTeamsHost,
+    openTarget,
+    workspace,
+    targetWorktrees: viewServices.worktrees,
+    readScopeLayout,
+    updateScopeLayout,
+    closeTabImmediate: closeTab,
+    viewServicesRef,
+  });
+  popoutRef.current = popout;
+
+  const handleCloseTab = useCallback(
+    (id: string, panelId?: string, preservePane?: boolean) => {
+      if (popout.isPoppedOutTab(id)) {
+        popout.requestClosePopoutTab(id, panelId);
+        return;
+      }
+      closeTab(id, panelId, preservePane);
+    },
+    [closeTab, popout],
+  );
 
   resetScopeRef.current = () => {
     clearFocus();
@@ -609,7 +687,7 @@ function WorkspaceFrameInner({
     focusConsumed,
     claimTerminals,
     setClaimTerminals,
-    closeTab,
+    closeTab: handleCloseTab,
     loadTerminals,
     removeTerminal,
     terminalFontSize,
@@ -620,6 +698,9 @@ function WorkspaceFrameInner({
     accessoryLayout,
     inputPreferences,
     onInputPreferences,
+    isPoppedOutTab: popout.isPoppedOutTab,
+    onFocusPopout: popout.focusPopout,
+    onReturnPopout: popout.returnPopout,
   });
 
   const dockContext: DockContextValue = {
@@ -671,11 +752,12 @@ function WorkspaceFrameInner({
       void reloadClis();
     },
     doubleClickMaximize,
+    middleClickPopout,
     maximizedGroup,
     maximizedFullWidth: isMaximizedFullWidth,
     toggleMaximizedFullWidth,
     maximize: toggleMaximize,
-    closeTab,
+    closeTab: handleCloseTab,
     addTerminal: (shell, groupId) => void createTerminal(shell.id, groupId),
     closeTerminal,
     stopChild: (childId) => {
@@ -691,6 +773,11 @@ function WorkspaceFrameInner({
     dropPath,
     focusRequest,
     focusConsumed,
+    canPopout: Boolean(state.initial?.canPopout),
+    isTabPoppedOut: popout.isPoppedOutTab,
+    popoutTab: (tabId, panelId) => void popout.popoutTab(tabId, panelId),
+    focusPopout: popout.focusPopout,
+    returnPopout: popout.returnPopout,
   };
 
   const layoutReady = Boolean(
@@ -1044,7 +1131,7 @@ function WorkspaceFrameInner({
               onSelectTab={(tabId) => activateTab(tabId)}
               onOpenView={(kind) => addPanel(kind)}
               onOpenTerminalSession={(terminal) => openTerminal(terminal)}
-              onCloseTab={(tabId) => closeTab(tabId)}
+              onCloseTab={(tabId) => handleCloseTab(tabId)}
               onDockReady={onDockReady}
               onCloseMaximize={closeMaximize}
               onBeginMaximizedResize={beginMaximizedResize}

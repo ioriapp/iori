@@ -4,6 +4,8 @@ mod fonts;
 mod host_setup;
 mod native;
 mod notifications;
+#[cfg(desktop)]
+mod popout;
 mod port_forward;
 mod terminal;
 mod updates;
@@ -58,6 +60,8 @@ pub fn run() {
             )
             .build(),
     );
+    #[cfg(desktop)]
+    let builder = builder.manage(popout::PopoutState::default());
     builder
         .plugin(native::init())
         .plugin(tauri_plugin_fs::init())
@@ -70,30 +74,7 @@ pub fn run() {
             {
                 use tauri::Manager;
                 if let Some(window) = app.get_webview_window("main") {
-                    #[cfg(not(debug_assertions))]
-                    window.with_webview(|webview| {
-                        use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings3;
-                        use windows::core::Interface;
-
-                        // WebView2 browser shortcuts take precedence over terminal input.
-                        let result = unsafe {
-                            webview.controller().CoreWebView2().and_then(|view| {
-                                view.Settings().and_then(|settings| {
-                                    settings
-                                        .cast::<ICoreWebView2Settings3>()
-                                        .and_then(|settings| {
-                                            settings.SetAreBrowserAcceleratorKeysEnabled(false)
-                                        })
-                                })
-                            })
-                        };
-                        if let Err(error) = result {
-                            eprintln!("failed to disable WebView2 browser shortcuts: {error}");
-                        }
-                    })?;
-                    if let Err(error) = windows_webview::install(app.handle(), &window) {
-                        eprintln!("failed to watch WebView2 process failures: {error}");
-                    }
+                    configure_desktop_window(app.handle(), &window)?;
                     window.show()?;
                 }
             }
@@ -174,51 +155,33 @@ pub fn run() {
             terminal::native_open_url,
             terminal::native_reveal_in_file_manager,
             terminal::native_open_windows_optional_features,
+            #[cfg(desktop)]
+            popout::native_popout_open,
+            #[cfg(desktop)]
+            popout::native_popout_focus,
+            #[cfg(desktop)]
+            popout::native_popout_close,
+            #[cfg(desktop)]
+            popout::native_popout_get_payload,
+            #[cfg(desktop)]
+            popout::native_popout_emit,
             native::native_back_default,
             native::native_show_keyboard
         ])
-        .on_window_event(|_window, _event| {
-            #[cfg(any(windows, target_os = "macos"))]
-            if let tauri::WindowEvent::CloseRequested { api, .. } = _event {
-                #[cfg(windows)]
-                {
-                    use std::sync::atomic::Ordering;
-                    use tauri::Manager;
-                    if _window
-                        .state::<notifications::ClientOptions>()
-                        .close_to_exit
-                        .load(Ordering::Relaxed)
-                    {
-                        return;
-                    }
-                }
-                api.prevent_close();
-                let _ = _window.hide();
-                use tauri::Emitter;
-                let _ = _window.emit(
-                    "native://foreground",
-                    serde_json::json!({ "foreground": false }),
-                );
-            }
-            #[cfg(any(windows, target_os = "macos"))]
-            if let tauri::WindowEvent::Focused(true) = _event {
-                use tauri::Emitter;
-                let _ = _window.emit(
-                    "native://foreground",
-                    serde_json::json!({ "foreground": true }),
-                );
-            }
+        .on_window_event(|window, event| {
+            #[cfg(desktop)]
+            desktop_window_event(window, event);
             #[cfg(mobile)]
             {
                 use tauri::{Emitter, WindowEvent};
 
-                let foreground = match _event {
+                let foreground = match event {
                     WindowEvent::Suspended => Some(false),
                     WindowEvent::Resumed => Some(true),
                     _ => None,
                 };
                 if let Some(foreground) = foreground {
-                    let _ = _window.emit(
+                    let _ = window.emit(
                         "native://foreground",
                         serde_json::json!({ "foreground": foreground }),
                     );
@@ -230,20 +193,134 @@ pub fn run() {
         .run(|_app_handle, _event| {
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen {
-                has_visible_windows: false,
+                has_visible_windows,
                 ..
             } = _event
             {
-                use tauri::{Emitter, Manager};
+                use tauri::Manager;
                 if let Some(window) = _app_handle.get_webview_window("main") {
-                    let _ = window.unminimize();
-                    let _ = window.show();
-                    let _ = window.set_focus();
-                    let _ = window.emit(
-                        "native://foreground",
-                        serde_json::json!({ "foreground": true }),
-                    );
+                    // A visible popout counts as a visible window while the
+                    // main window itself is hidden.
+                    if !has_visible_windows || !window.is_visible().unwrap_or(true) {
+                        let _ = window.unminimize();
+                        let _ = window.show();
+                        let _ = window.set_focus();
+                        emit_main_foreground(_app_handle, true);
+                    }
                 }
             }
         });
+}
+
+/// What every desktop window needs before it is shown.
+#[cfg(desktop)]
+pub(crate) fn configure_desktop_window(
+    app: &tauri::AppHandle,
+    window: &tauri::WebviewWindow,
+) -> tauri::Result<()> {
+    #[cfg(windows)]
+    {
+        #[cfg(not(debug_assertions))]
+        window.with_webview(|webview| {
+            use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings3;
+            use windows::core::Interface;
+
+            // WebView2 browser shortcuts take precedence over terminal input.
+            let result = unsafe {
+                webview.controller().CoreWebView2().and_then(|view| {
+                    view.Settings().and_then(|settings| {
+                        settings
+                            .cast::<ICoreWebView2Settings3>()
+                            .and_then(|settings| {
+                                settings.SetAreBrowserAcceleratorKeysEnabled(false)
+                            })
+                    })
+                })
+            };
+            if let Err(error) = result {
+                eprintln!("failed to disable WebView2 browser shortcuts: {error}");
+            }
+        })?;
+        if let Err(error) = windows_webview::install(app, window) {
+            eprintln!("failed to watch WebView2 process failures: {error}");
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (app, window);
+    Ok(())
+}
+
+/// Closing the main window hides it instead of ending the Client.
+#[cfg(desktop)]
+fn main_window_hides_on_close(window: &tauri::Window) -> bool {
+    #[cfg(windows)]
+    {
+        use std::sync::atomic::Ordering;
+        use tauri::Manager;
+
+        !window
+            .state::<notifications::ClientOptions>()
+            .close_to_exit
+            .load(Ordering::Relaxed)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = window;
+        true
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = window;
+        false
+    }
+}
+
+/// Only the main window reports the foreground state. An event to every
+/// window would also stop the popout's watches when the main window hides,
+/// and nothing would resume them.
+#[cfg(desktop)]
+fn emit_main_foreground(app: &tauri::AppHandle, foreground: bool) {
+    use tauri::{Emitter, EventTarget};
+
+    let _ = app.emit_to(
+        EventTarget::webview_window(popout::MAIN_LABEL),
+        "native://foreground",
+        serde_json::json!({ "foreground": foreground }),
+    );
+}
+
+/// Only the main window hides on close. The Files popout closes normally and
+/// tells the main window when it is gone.
+#[cfg(desktop)]
+fn desktop_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
+    use tauri::{Emitter, EventTarget, Manager, WindowEvent};
+
+    match event {
+        WindowEvent::CloseRequested { api, .. } if window.label() == popout::MAIN_LABEL => {
+            if main_window_hides_on_close(window) {
+                api.prevent_close();
+                let _ = window.hide();
+                emit_main_foreground(window.app_handle(), false);
+            } else if let Some(files) = window.app_handle().get_webview_window(popout::FILES_LABEL)
+            {
+                // The Client ends with the main window; a popout left open
+                // would keep the process alive. Closing, not destroying, lets
+                // its page save first.
+                let _ = files.close();
+            }
+        }
+        #[cfg(any(windows, target_os = "macos"))]
+        WindowEvent::Focused(true) if window.label() == popout::MAIN_LABEL => {
+            emit_main_foreground(window.app_handle(), true);
+        }
+        WindowEvent::Destroyed if window.label() == popout::FILES_LABEL => {
+            popout::clear_popout_payload(window.app_handle(), popout::FILES_LABEL);
+            let _ = window.app_handle().emit_to(
+                EventTarget::webview_window(popout::MAIN_LABEL),
+                "native://popout-closed",
+                popout::FILES_LABEL,
+            );
+        }
+        _ => {}
+    }
 }

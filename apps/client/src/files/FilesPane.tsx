@@ -96,6 +96,13 @@ import {
   useHorizontalWheelScroll,
 } from "../components/ui/horizontal-tab-scroll.tsx";
 
+/**
+ * Saves the edits still pending in this View and flushes its latest state.
+ * `ok` is false when an edit could not be saved; the unsaved-changes dialog
+ * then stays open on the View for the user to decide.
+ */
+export type FilesFlush = () => Promise<{ ok: boolean; viewState: unknown }>;
+
 export type FilesPaneProps = {
   standalone?: OpenFile;
   openRequest?: FileOpenRequest;
@@ -124,6 +131,8 @@ export type FilesPaneProps = {
   revealInFileManager?: RevealInFileManager;
   searchRequest?: WorkspaceSearchRequest;
   onSearchRequestShown?: (id: number) => void;
+  /** A window that can close this View on its own asks it to flush first. */
+  registerFlush?: (flush: FilesFlush | undefined) => void;
 };
 
 export type FilesViewState = {
@@ -192,6 +201,7 @@ function FilesWorkspace({
   revealInFileManager,
   searchRequest,
   onSearchRequestShown,
+  registerFlush,
 }: FilesPaneProps) {
   const t = translator(locale);
   const [view, setView] = useState(() =>
@@ -422,7 +432,17 @@ function FilesWorkspace({
 
   // The View's tabs, open folders and list width are saved with the
   // workspace layout shortly after they change, and at once when it closes.
-  const changeRatio = useSavedViewState(view, onViewState);
+  const saveRatio = useSavedViewState(view, onViewState);
+  const latestView = useRef(view);
+  latestView.current = view;
+  const latestRatio = useRef(view.ratio);
+  const changeRatio = useCallback(
+    (value: number) => {
+      latestRatio.current = value;
+      saveRatio(value);
+    },
+    [saveRatio],
+  );
 
   // On a narrow screen, going back closes the file and shows the list.
   const showsDetail = !standalone && narrow && view.detailOpen;
@@ -439,8 +459,8 @@ function FilesWorkspace({
   const persist = useCallback(() => {
     clearTimeout(saveTimer.current);
     const value = latest.current;
-    if (!value) return;
-    void positions.save(value.key, value.value).then(
+    if (!value) return Promise.resolve();
+    return positions.save(value.key, value.value).then(
       () => setSaveFailed(false),
       () => setSaveFailed(true),
     );
@@ -487,6 +507,39 @@ function FilesWorkspace({
     },
     [persist],
   );
+
+  // A window that closes this View by itself first saves what is pending and
+  // takes the View's latest state. An edit that cannot be saved keeps the
+  // unsaved-changes dialog open here, and the window stays.
+  const flush: FilesFlush = async () => {
+    const editor = editorRef.current;
+    const state = () => ({ ...latestView.current, ratio: latestRatio.current });
+    if (editor?.isDirty()) {
+      const saved =
+        !editor.hasConflict() && !editor.hasSaveError()
+          ? await editor.save(false)
+          : false;
+      if (!saved) {
+        // Choosing not to save drops the edit, so that the window can close.
+        const discard = () => {
+          if (editorRef.current?.isDirty()) void editorRef.current.reload();
+        };
+        setPendingLeave(() => discard);
+        return { ok: false, viewState: state() };
+      }
+    }
+    await persist();
+    const viewState = state();
+    onViewState?.(viewState);
+    return { ok: true, viewState };
+  };
+  const flushRef = useRef(flush);
+  flushRef.current = flush;
+  useEffect(() => {
+    if (!registerFlush) return;
+    registerFlush(() => flushRef.current());
+    return () => registerFlush(undefined);
+  }, [registerFlush]);
 
   const [openRevision, setOpenRevision] = useState(0);
   useEffect(() => {

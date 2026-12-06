@@ -8,6 +8,7 @@ import {
 import type { WorkspaceViewKind } from "../workspace-panel.tsx";
 import type { TerminalLinkOpen } from "../terminal/link-click.ts";
 import type { TerminalInputPreferences } from "../terminal/TerminalPane.tsx";
+import type { PopoutCloseBehavior } from "../popout-files.ts";
 import type { LastWorkspaceTarget } from "../WorkspaceFrame.tsx";
 
 export const DEFAULT_SIDEBAR_WIDTH = 360;
@@ -34,6 +35,8 @@ export type Preferences = {
   terminalRightClick: "menu" | "copyPaste";
   terminalLinkOpen: TerminalLinkOpen;
   doubleClickMaximize: boolean;
+  middleClickPopout: boolean;
+  popoutCloseBehavior: PopoutCloseBehavior;
   panelWidths: Partial<Record<WorkspaceViewKind, number>>;
   panelFullWidth: Partial<Record<WorkspaceViewKind, boolean>>;
   hostOrder?: string[];

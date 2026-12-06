@@ -10,6 +10,7 @@ import type {
 import type { AttentionItem } from "../attention.ts";
 import type { ConnectionState } from "../connection.ts";
 import type { NotificationPreferences } from "../notifications.ts";
+import type { PopoutCloseBehavior } from "../popout-files.ts";
 import type { TerminalLinkOpen } from "../terminal/link-click.ts";
 import type { TerminalAccessoryLayout } from "../terminal/terminal-accessory-layout.ts";
 import type {
@@ -47,12 +48,16 @@ export type WorkspaceFrameProps = {
   onOpenIntegrations?: (hostKey: string) => void;
   onOpenWorkspaceSettings?: (hostKey: string, workspacePath: string) => void;
   language: string;
+  theme: string;
+  uiFontSize: number;
   onClisChanged: (hostKey: string) => void;
   clisRevision: number;
   onBackHandler: (handler: () => boolean) => void;
   renderPanel?: WorkspacePanelRenderer;
   showForgeStatus?: boolean;
   doubleClickMaximize: boolean;
+  middleClickPopout: boolean;
+  popoutCloseBehavior: PopoutCloseBehavior;
   panelWidths: Partial<Record<WorkspaceViewKind, number>>;
   panelFullWidth: Partial<Record<WorkspaceViewKind, boolean>>;
   onPanelWidthsChange: (

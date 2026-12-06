@@ -3,7 +3,7 @@ import { registerHooks } from "node:module";
 import test from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { emit } from "@tauri-apps/api/event";
-import { mockIPC, clearMocks } from "@tauri-apps/api/mocks";
+import { mockIPC, mockWindows, clearMocks } from "@tauri-apps/api/mocks";
 
 // Use the same platform adapter as the native Client, with Tauri's IPC fixture.
 Object.assign(globalThis, { window: { crypto } });
@@ -65,6 +65,8 @@ test("refresh reads the current page after the previous read fails", async () =>
 });
 
 test("ending one reading watch restores only that subscription and rereads the folder", async (t) => {
+  t.after(clearMocks);
+  mockWindows("main");
   const ids: string[] = [];
   mockIPC(
     (command, args) => {
@@ -224,5 +226,47 @@ test("an opening terminal drains accepted input through stream replacement and t
         { command: "native_terminal_detach", id, data: undefined },
       ],
     );
+  }
+});
+
+test("window-scoped events are listened for as the current webview window", async (t) => {
+  t.after(clearMocks);
+  mockWindows("main", "popout-files");
+  const listened: { event: unknown; target: unknown }[] = [];
+  let nextHandler = 0;
+  mockIPC((command, args) => {
+    if (command === "plugin:event|listen" && args && "event" in args) {
+      listened.push({ event: args.event, target: args.target });
+      return ++nextHandler;
+    }
+    if (command === "plugin:event|unlisten") return null;
+  });
+  const stops = await Promise.all([
+    native.onWindowChrome(() => {}),
+    native.onPopoutEvent("native://popout-to-main", () => {}),
+    native.onPopoutClosed(() => {}),
+    native.onForeground(() => {}),
+  ]);
+  try {
+    assert.deepEqual(listened, [
+      {
+        event: "native://window-chrome",
+        target: { kind: "WebviewWindow", label: "main" },
+      },
+      {
+        event: "native://popout-to-main",
+        target: { kind: "WebviewWindow", label: "main" },
+      },
+      {
+        event: "native://popout-closed",
+        target: { kind: "WebviewWindow", label: "main" },
+      },
+      {
+        event: "native://foreground",
+        target: { kind: "WebviewWindow", label: "main" },
+      },
+    ]);
+  } finally {
+    for (const stop of stops) stop();
   }
 });

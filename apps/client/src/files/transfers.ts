@@ -1,16 +1,27 @@
 import { translator } from "../i18n.ts";
 import { MAX_FRAME_BYTES } from "@iori/protocol";
 import { connection } from "../connection.ts";
+import { native } from "../native.ts";
 import {
   createReadingTransport,
   ReadConnectionLost,
   ReadError,
+  type HostConnections,
   type ReadingTransport,
 } from "../reading/transport.ts";
 import { saveFile } from "./save-file.ts";
 
 const CHUNK_BYTES = Math.floor(MAX_FRAME_BYTES / 2 / 3) * 3;
-const sessionId = crypto.randomUUID();
+let sharedSessionId: Promise<string> | undefined;
+/**
+ * The Client process's upload session, shared by all its windows. A window
+ * that cannot read it keeps one of its own for as long as it runs.
+ */
+const uploadSessionId = () =>
+  (sharedSessionId ??= native
+    .initial()
+    .then((state) => state.uploadSessionId ?? crypto.randomUUID())
+    .catch(() => crypto.randomUUID()));
 export type Transfer = {
   id: string;
   host: string;
@@ -63,16 +74,20 @@ async function base64(blob: Blob): Promise<string> {
   });
 }
 /** No polling or deadline: reconnection wakes the outstanding transfer. */
-async function afterReconnect(host: string, signal?: AbortSignal) {
+async function afterReconnect(
+  connections: HostConnections,
+  host: string,
+  signal?: AbortSignal,
+) {
   signal?.throwIfAborted();
-  if (connection.getSnapshot().connectedHosts.includes(host)) return;
+  if (connections.getSnapshot().connectedHosts.includes(host)) return;
   await new Promise<void>((resolve, reject) => {
     const cleanup = () => {
       stop();
       signal?.removeEventListener("abort", abort);
     };
-    const stop = connection.subscribe(() => {
-      if (connection.getSnapshot().connectedHosts.includes(host)) {
+    const stop = connections.subscribe(() => {
+      if (connections.getSnapshot().connectedHosts.includes(host)) {
         cleanup();
         resolve();
       }
@@ -94,6 +109,7 @@ class FileTransfers {
     { connection: string; ready: Promise<unknown> }
   >();
   #confirmationQueue = Promise.resolve();
+  #connections: HostConnections = connection;
   getSnapshot = () => this.#snapshot;
   subscribe = (listener: () => void) => {
     this.#listeners.add(listener);
@@ -103,26 +119,41 @@ class FileTransfers {
     this.#snapshot = { ...this.#snapshot, ...change };
     for (const listener of this.#listeners) listener();
   }
+  /** The connections transfers follow. A window that holds only one Host's connection sets its own before `start`. */
+  setConnections(connections: HostConnections) {
+    this.#connections = connections;
+  }
+  hasActive() {
+    return this.#snapshot.transfers.length > 0;
+  }
+  cancelAll() {
+    for (const transfer of this.#snapshot.transfers) this.cancel(transfer);
+  }
   start() {
+    const connections = this.#connections;
     const connected = () => {
-      for (const host of connection.getSnapshot().connectedHosts)
-        void this.#session(host, createReadingTransport(host)).catch(
-          () => undefined,
-        );
+      for (const host of connections.getSnapshot().connectedHosts)
+        void this.#session(
+          host,
+          createReadingTransport(host, connections),
+        ).catch(() => undefined);
     };
-    const stop = connection.subscribe(connected);
+    const stop = connections.subscribe(connected);
     connected();
     return stop;
   }
   #session(host: string, transport: ReadingTransport) {
-    const id = connection.connectionIdOf(host);
-    if (!id || !connection.getSnapshot().connectedHosts.includes(host))
+    const connections = this.#connections;
+    const id = connections.connectionIdOf(host);
+    if (!id || !connections.getSnapshot().connectedHosts.includes(host))
       return Promise.reject(new ReadConnectionLost());
     const existing = this.#sessions.get(host);
     if (existing?.connection === id) return existing.ready;
     const entry = {
       connection: id,
-      ready: transport.request("files.put.session", { sessionId }),
+      ready: uploadSessionId().then((sessionId) =>
+        transport.request("files.put.session", { sessionId }),
+      ),
     };
     this.#sessions.set(host, entry);
     void entry.ready.catch(() => {
@@ -143,7 +174,7 @@ class FileTransfers {
       } catch (error) {
         signal?.throwIfAborted();
         if (!(error instanceof ReadConnectionLost)) throw error;
-        await afterReconnect(host, signal);
+        await afterReconnect(this.#connections, host, signal);
         if (reconnected) await this.#recover(host, reconnected, signal);
       }
     }
@@ -244,6 +275,7 @@ class FileTransfers {
           },
           { once: true },
         );
+      const sessionId = await uploadSessionId();
       let inspected: { path: string; exists?: boolean; error?: string }[];
       try {
         await this.#recover(

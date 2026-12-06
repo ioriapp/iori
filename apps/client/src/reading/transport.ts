@@ -18,7 +18,11 @@ import {
   type ReadResultByMethod,
 } from "@iori/protocol";
 import { native } from "../native.ts";
-import { connection, type ConnectionController } from "../connection.ts";
+import {
+  connection,
+  type ConnectionController,
+  type ConnectionState,
+} from "../connection.ts";
 
 /**
  * A change notice for one watched folder. `paths` are relative to the watched
@@ -69,10 +73,20 @@ export class ReadConnectionLost extends Error {}
 export const isAbort = (error: unknown) =>
   error instanceof DOMException && error.name === "AbortError";
 
+/**
+ * What reading needs of a Client's Host connections. The shell's controller
+ * provides it, and so does a window that holds only one Host's connection.
+ */
+export type HostConnections = {
+  getSnapshot: () => Pick<ConnectionState, "connectedHosts">;
+  connectionIdOf: ConnectionController["connectionIdOf"];
+  subscribe: ConnectionController["subscribe"];
+};
+
 /** The shell shares its authenticated connection. It never exposes an unauthenticated read port. */
 export function createReadingTransport(
   hostKey: string,
-  controller: ConnectionController = connection,
+  controller: HostConnections = connection,
 ): ReadingTransport {
   const currentConnection = () =>
     controller.getSnapshot().connectedHosts.includes(hostKey)

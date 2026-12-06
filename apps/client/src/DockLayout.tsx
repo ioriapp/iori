@@ -20,6 +20,8 @@ import {
   Plus,
   Rows2,
   Square,
+  SquareArrowOutDownLeft,
+  SquareArrowOutUpRight,
   X,
 } from "lucide-react";
 import { cn } from "cn";
@@ -58,6 +60,7 @@ import {
 import { SidebarTrigger } from "./components/ui/sidebar.tsx";
 import { hasWindowChrome } from "./native.ts";
 import { carriesPath, readPathDrag, type PathDrag } from "./path-drag.ts";
+import { isPopoutFilesTab } from "./popout-files.ts";
 import {
   focusAfterDockLayout,
   PanelView,
@@ -175,6 +178,7 @@ export type DockContextValue = {
   reloadClis: () => void;
   retryShells: () => void;
   doubleClickMaximize: boolean;
+  middleClickPopout?: boolean;
   maximizedGroup?: string;
   maximizedFullWidth: boolean;
   toggleMaximizedFullWidth: (group: DockGroup) => void;
@@ -197,6 +201,11 @@ export type DockContextValue = {
   /** The tab the user just opened or created; focus moves into it (PC). */
   focusRequest?: { tabId: string; nonce: number };
   focusConsumed: (nonce: number) => boolean;
+  canPopout?: boolean;
+  isTabPoppedOut?: (tabId: string) => boolean;
+  popoutTab?: (tabId: string, panelId: string) => void;
+  focusPopout?: () => void;
+  returnPopout?: () => void;
 };
 
 const DockContext = createContext<DockContextValue | null>(null);
@@ -303,6 +312,7 @@ function DockTabHeader(panel: IDockviewPanelHeaderProps<{ tabId: string }>) {
     tabs,
     t,
     doubleClickMaximize,
+    middleClickPopout,
     saveNewWorktreeLayout,
     maximize,
     closeTab,
@@ -312,6 +322,11 @@ function DockTabHeader(panel: IDockviewPanelHeaderProps<{ tabId: string }>) {
     split,
     dropSidebarView,
     dropPath,
+    canPopout,
+    isTabPoppedOut,
+    popoutTab,
+    focusPopout,
+    returnPopout,
   } = useDock();
   const tab = tabs.find((item) => item.id === panel.params.tabId);
   const header = useRef<HTMLDivElement>(null);
@@ -376,6 +391,10 @@ function DockTabHeader(panel: IDockviewPanelHeaderProps<{ tabId: string }>) {
   const Icon = tabIcon(tab);
   const title = tabTitle(tab, t);
   const accessibleTitle = withStalledDescription(title, tab.cliStatus, t, now);
+  const canPopoutTab = Boolean(
+    canPopout && isPopoutFilesTab(tab.kind, tab.file),
+  );
+  const poppedOut = Boolean(canPopoutTab && isTabPoppedOut?.(tab.id));
   return (
     <ContextMenu onOpenChange={setMenuOpen}>
       <ContextMenuTrigger asChild>
@@ -429,6 +448,11 @@ function DockTabHeader(panel: IDockviewPanelHeaderProps<{ tabId: string }>) {
             onPointerDown={(event) => {
               pointerType.current = event.pointerType;
             }}
+            onMouseDown={(event) => {
+              if (event.button === 1 && middleClickPopout && canPopoutTab) {
+                event.preventDefault();
+              }
+            }}
             onClick={(event) => {
               panel.api.setActive();
               requestTabFocus(
@@ -439,14 +463,22 @@ function DockTabHeader(panel: IDockviewPanelHeaderProps<{ tabId: string }>) {
                 ),
               );
             }}
+            onAuxClick={(event) => {
+              if (event.button !== 1 || !middleClickPopout || !canPopoutTab)
+                return;
+              event.preventDefault();
+              if (poppedOut) focusPopout?.();
+              else popoutTab?.(tab.id, panel.api.id);
+            }}
             onKeyDown={(event) => {
               if (moveDockTabFocus(event.currentTarget, event.key)) {
                 event.preventDefault();
               }
             }}
-            onDoubleClick={() =>
-              doubleClickMaximize && maximize(panel.api.group)
-            }
+            onDoubleClick={() => {
+              if (poppedOut) focusPopout?.();
+              else if (doubleClickMaximize) maximize(panel.api.group);
+            }}
           >
             <span className="inline-flex shrink-0 items-center gap-1">
               <span className="inline-flex size-3.5 shrink-0 items-center justify-center empty:w-0 empty:basis-0">
@@ -490,10 +522,40 @@ function DockTabHeader(panel: IDockviewPanelHeaderProps<{ tabId: string }>) {
           <Rows2 aria-hidden="true" />
           {t("Split below")}
         </ContextMenuItem>
-        <ContextMenuItem onSelect={() => maximize(panel.api.group)}>
+        <ContextMenuItem
+          disabled={poppedOut}
+          onSelect={() => maximize(panel.api.group)}
+        >
           <Maximize2 aria-hidden="true" />
           {t("Maximize")}
         </ContextMenuItem>
+        {canPopoutTab && !poppedOut && (
+          <ContextMenuItem
+            data-iori-action="tab-popout-open"
+            onSelect={() => popoutTab?.(tab.id, panel.api.id)}
+          >
+            <SquareArrowOutUpRight aria-hidden="true" />
+            {t("Move into New Window")}
+          </ContextMenuItem>
+        )}
+        {canPopoutTab && poppedOut && (
+          <>
+            <ContextMenuItem
+              data-iori-action="tab-popout-focus"
+              onSelect={() => focusPopout?.()}
+            >
+              <SquareArrowOutUpRight aria-hidden="true" />
+              {t("Show Window")}
+            </ContextMenuItem>
+            <ContextMenuItem
+              data-iori-action="tab-popout-return"
+              onSelect={() => returnPopout?.()}
+            >
+              <SquareArrowOutDownLeft aria-hidden="true" />
+              {t("Move to Main Window")}
+            </ContextMenuItem>
+          </>
+        )}
         {saveNewWorktreeLayout && (
           <ContextMenuItem
             data-iori-action="save-worktree-layout-menu"
@@ -560,6 +622,11 @@ function DockActions(group: IDockviewHeaderActionsProps) {
   };
   const maximized = dock.maximizedGroup === group.group.id;
   const activePanelId = dockGroupActivePanelId(group.group);
+  const activeTabId = group.group.activePanel?.params?.tabId as
+    string | undefined;
+  const activePoppedOut = Boolean(
+    activeTabId && dock.isTabPoppedOut?.(activeTabId),
+  );
   return (
     <div
       className="flex h-[2.125rem] items-center gap-px px-1 [&_[data-slot=button]]:size-[1.6875rem] [&_[data-slot=button]]:shrink-0 [&_[data-slot=button]]:p-0"
@@ -679,6 +746,7 @@ function DockActions(group: IDockviewHeaderActionsProps) {
         <Button
           variant="ghost"
           size="icon-sm"
+          disabled={activePoppedOut}
           aria-label={t("Maximize")}
           title={t("Maximize")}
           data-iori-action="workspace-maximize"
@@ -769,6 +837,7 @@ function DockActions(group: IDockviewHeaderActionsProps) {
             {!maximized && (
               <Button
                 variant="ghost"
+                disabled={activePoppedOut}
                 className="h-[1.875rem] w-full justify-start gap-2 px-2 text-xs font-normal"
                 data-iori-action="workspace-maximize-list"
                 onClick={maximize}

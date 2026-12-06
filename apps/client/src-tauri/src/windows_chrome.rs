@@ -7,7 +7,7 @@
 //! Windows needs HTMAXBUTTON to offer its own Snap Layout menu:
 //! https://learn.microsoft.com/windows/apps/desktop/modernize/ui/apply-snap-layout-menu
 use std::ptr::null_mut;
-use tauri::{Emitter, Manager, Window};
+use tauri::{Emitter, EventTarget, Manager, Window};
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, WPARAM},
     System::LibraryLoader::GetModuleHandleW,
@@ -29,7 +29,11 @@ struct MaximizeInput {
 impl MaximizeInput {
     fn emit(&self, parent: HWND) {
         let maximized = unsafe { IsZoomed(parent) != 0 };
-        let _ = self.window.emit(
+        // Each window draws its own buttons, so address only this window. A
+        // page must listen through its own window (`getCurrentWebviewWindow()`):
+        // a listener for any target also receives events addressed elsewhere.
+        let _ = self.window.emit_to(
+            EventTarget::webview_window(self.window.label()),
             "native://window-chrome",
             serde_json::json!({
                 "maximized": maximized,

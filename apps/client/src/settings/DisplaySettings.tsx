@@ -304,6 +304,7 @@ export function DisplaySettings({
   preferences,
   isNativeMobile,
   isNarrowViewport,
+  canPopout,
   onPreferencesChange,
   onTerminalFontSave,
   preferenceError,
@@ -313,6 +314,7 @@ export function DisplaySettings({
   preferences: Preferences;
   isNativeMobile: boolean;
   isNarrowViewport: boolean;
+  canPopout: boolean;
   onPreferencesChange: (change: Partial<Preferences>) => void;
   onTerminalFontSave: (value: string) => Promise<boolean | void>;
   preferenceError: (field: string) => ReactNode;
@@ -541,6 +543,38 @@ export function DisplaySettings({
             data-iori-action="display-double-click-maximize"
           />
         </FieldRow>
+        {!isNativeMobile && canPopout && (
+          <>
+            <FieldRow
+              label={t("Middle-click a tab to move into a new window")}
+              error={preferenceError("middleClickPopout")}
+            >
+              <Switch
+                checked={preferences.middleClickPopout}
+                onCheckedChange={(checked) =>
+                  onPreferencesChange({ middleClickPopout: checked })
+                }
+                aria-label={t("Middle-click a tab to move into a new window")}
+                data-iori-action="display-middle-click-popout"
+              />
+            </FieldRow>
+            {selectRow(
+              "When closing a popped-out window",
+              preferences.popoutCloseBehavior,
+              [
+                ["return", "Return to main window", "popout-close-return"],
+                ["close", "Close tab", "popout-close-tab"],
+              ],
+              (value) =>
+                onPreferencesChange({
+                  popoutCloseBehavior:
+                    value as Preferences["popoutCloseBehavior"],
+                }),
+              "display-popout-close-behavior",
+              "popoutCloseBehavior",
+            )}
+          </>
+        )}
       </Section>
       {!isNativeMobile && !isNarrowViewport && (
         <NewWorktreeLayoutSettings t={t} />

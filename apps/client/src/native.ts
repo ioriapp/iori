@@ -1,4 +1,11 @@
-import { invoke, listen, onBackButtonPress } from "#native-platform";
+import {
+  destroyCurrentWindow,
+  invoke,
+  listen,
+  listenCurrentWindow,
+  onBackButtonPress,
+  onCurrentWindowCloseRequested,
+} from "#native-platform";
 export { hasWindowChrome } from "#native-platform";
 import type { HostInfo as ProtocolHostInfo } from "@iori/protocol";
 
@@ -19,9 +26,17 @@ export type InitialState = {
   clientOs?: ClientOs;
   canSetupHost: boolean;
   canCloseToExit: boolean;
+  /** Desktop Clients can show a View in a window of its own. */
+  canPopout?: boolean;
+  /** One id for the whole Client process, so its windows share upload sessions. */
+  uploadSessionId?: string;
   hosts: HostInfo[];
   activeHostKey: string | null;
 };
+/** Messages between the main window and a pop-out window, as JSON text. */
+export type PopoutMessageEvent =
+  "native://popout-to-main" | "native://main-to-popout";
+export type PopoutEvent = PopoutMessageEvent | "native://popout-payload";
 export type UnifiedPushSubscription = {
   endpoint: string;
   keys: { p256dh: string; auth: string };
@@ -131,6 +146,29 @@ export const native = {
       "native://update-progress",
       ({ payload }) => fn(payload),
     ),
+  popoutOpen: (label: string, title: string, payload: string) =>
+    invoke<void>("native_popout_open", { label, title, payload }),
+  popoutFocus: (label: string) =>
+    invoke<boolean>("native_popout_focus", { label }),
+  popoutClose: (label: string) =>
+    invoke<void>("native_popout_close", { label }),
+  popoutGetPayload: (label: string) =>
+    invoke<string | null>("native_popout_get_payload", { label }),
+  popoutEmit: (
+    targetLabel: string,
+    event: PopoutMessageEvent,
+    payload: string,
+  ) => invoke<void>("native_popout_emit", { targetLabel, event, payload }),
+  onPopoutEvent: (event: PopoutEvent, handler: (payload: string) => void) =>
+    listenCurrentWindow<string>(event, ({ payload }) => handler(payload)),
+  onPopoutClosed: (handler: (label: string) => void) =>
+    listenCurrentWindow<string>("native://popout-closed", ({ payload }) =>
+      handler(payload),
+    ),
+  destroyCurrentWindow: () => destroyCurrentWindow(),
+  /** The handler answers whether the window may close; it is destroyed when it does. */
+  onCurrentWindowCloseRequested: (handler: () => Promise<boolean> | boolean) =>
+    onCurrentWindowCloseRequested(handler),
   isWindowMaximized: () => invoke<boolean>("plugin:window|is_maximized"),
   minimizeWindow: () => invoke<void>("plugin:window|minimize"),
   toggleMaximizeWindow: () => invoke<void>("plugin:window|toggle_maximize"),
@@ -142,10 +180,11 @@ export const native = {
       pressed: boolean;
     }) => void,
   ) =>
-    listen<{ maximized: boolean; hover: boolean; pressed: boolean }>(
-      "native://window-chrome",
-      ({ payload }) => fn(payload),
-    ),
+    listenCurrentWindow<{
+      maximized: boolean;
+      hover: boolean;
+      pressed: boolean;
+    }>("native://window-chrome", ({ payload }) => fn(payload)),
   clientOptions: (closeToExit: boolean, open: string, exit: string) =>
     invoke<void>("native_client_options", { closeToExit, open, exit }),
   notificationPermission: () =>
@@ -411,8 +450,9 @@ export const native = {
       ({ payload }) => fn(payload),
     ),
   onForeground: (fn: (foreground: boolean) => void) =>
-    listen<{ foreground: boolean }>("native://foreground", ({ payload }) =>
-      fn(payload.foreground),
+    listenCurrentWindow<{ foreground: boolean }>(
+      "native://foreground",
+      ({ payload }) => fn(payload.foreground),
     ),
 };
 

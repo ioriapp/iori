@@ -70,6 +70,10 @@ pub(crate) struct InitialState {
     client_os: Option<&'static str>,
     can_setup_host: bool,
     can_close_to_exit: bool,
+    can_popout: bool,
+    /// One value for the whole process, so every window shares the Host's
+    /// per-device upload session instead of replacing each other's.
+    upload_session_id: String,
     hosts: Vec<HostInfo>,
     active_host_key: Option<String>,
 }
@@ -125,6 +129,7 @@ pub(crate) struct NativeContext {
     android_plugin: Result<PluginHandle<Wry>, String>,
     initialized: tauri::async_runtime::Mutex<Option<Arc<NativeState>>>,
     registration_reset_allowed: AtomicBool,
+    upload_session_id: String,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     storage_key: tauri::async_runtime::Mutex<Option<Zeroizing<[u8; 32]>>>,
 }
@@ -153,10 +158,28 @@ impl NativeContext {
             android_plugin,
             initialized: tauri::async_runtime::Mutex::new(None),
             registration_reset_allowed: AtomicBool::new(false),
+            upload_session_id: new_upload_session_id(),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             storage_key: tauri::async_runtime::Mutex::new(None),
         }
     }
+}
+
+/// A random UUID (RFC 4122 version 4) in its hyphenated form.
+fn new_upload_session_id() -> String {
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&SecretKey::generate().to_bytes()[..16]);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let hex = encode_hex(bytes);
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    )
 }
 
 /// A View's saved state, encrypted with the OS-protected key like the layout.
@@ -293,6 +316,8 @@ pub(crate) async fn native_initial_state(
         client_os: None,
         can_setup_host: cfg!(any(windows, target_os = "linux", target_os = "macos")),
         can_close_to_exit: cfg!(windows),
+        can_popout: cfg!(desktop),
+        upload_session_id: context.upload_session_id.clone(),
         hosts,
         active_host_key: state.database.active_host_key()?,
     })

@@ -567,6 +567,7 @@ export function SettingsDialog({
                     preferences={preferences}
                     isNativeMobile={Boolean(state.initial?.mobile)}
                     isNarrowViewport={isMobile}
+                    canPopout={Boolean(state.initial?.canPopout)}
                     onPreferencesChange={onPreferencesChange}
                     onTerminalFontSave={async (terminalFontFamily) => {
                       setPreferenceField("terminalFontFamily");

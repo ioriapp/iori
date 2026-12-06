@@ -24,6 +24,7 @@ import {
   useCliNotifications,
   type NotificationPreferences,
 } from "../notifications.ts";
+import type { FilesFlush } from "../files/FilesPane.tsx";
 import {
   basename,
   type CiOpenRequest,
@@ -35,6 +36,7 @@ import {
   type WorkspaceTarget,
   type WorkspaceViewKind,
   type WorkspaceViewServices,
+  type WorktreeChoice,
 } from "../workspace-panel.tsx";
 import {
   selectWorkspaceReadingWorktree,
@@ -86,6 +88,10 @@ export function useWorkspaceRouting({
   setCreationOpen,
   openAttentionRef,
   startingAttentionRef,
+  isPoppedOutTab,
+  forwardOpenFile,
+  forwardWorkspaceSearch,
+  registerFilesFlush,
 }: {
   hosts: HostInfo[];
   connectedHosts: string[];
@@ -145,6 +151,14 @@ export function useWorkspaceRouting({
     (item?: AttentionRequest) => Promise<void>
   >;
   startingAttentionRef: MutableRefObject<AttentionRequest | undefined>;
+  isPoppedOutTab?: (tabId?: string) => boolean;
+  forwardOpenFile?: (
+    tabId: string,
+    file: { path: string; kind?: "file" | "directory"; line?: number },
+    worktree?: WorktreeChoice,
+  ) => void;
+  forwardWorkspaceSearch?: (tabId: string, folder?: string) => void;
+  registerFilesFlush?: (panelId: string, flush: FilesFlush | undefined) => void;
 }) {
   const [attentionToOpen, setAttentionToOpen] = useState<AttentionRequest>();
   startingAttentionRef.current = attentionToOpen;
@@ -614,13 +628,28 @@ export function useWorkspaceRouting({
                   : absoluteKey.startsWith(`${itemKey}/`);
               });
         if (worktree) {
-          const targetTabId = addPanel("files");
-          if (!targetTabId) return;
-          selectReadingWorktree(targetTabId, worktree.path);
           const path =
             absoluteKey === hostPathKey(worktree.path)
               ? ""
               : absolute.slice(normalize(worktree.path).length + 1);
+          const existingFiles = workspace
+            .getSnapshot()
+            .tabs.find((tab) => tab.kind === "files");
+          if (existingFiles && isPoppedOutTab?.(existingFiles.id)) {
+            forwardOpenFile?.(
+              existingFiles.id,
+              {
+                path,
+                kind: isDirectory ? "directory" : "file",
+                line: isDirectory ? undefined : file.line,
+              },
+              worktree,
+            );
+            return;
+          }
+          const targetTabId = addPanel("files");
+          if (!targetTabId) return;
+          selectReadingWorktree(targetTabId, worktree.path);
           setFileOpenRequest((current) => ({
             tabId: targetTabId,
             path,
@@ -638,6 +667,14 @@ export function useWorkspaceRouting({
                 (tab.file.kind === "directory") === isDirectory &&
                 samePath(tab.file.absolutePath, file.absolutePath),
             );
+          if (existing && isPoppedOutTab?.(existing.id)) {
+            forwardOpenFile?.(existing.id, {
+              path: isDirectory ? "" : file.path,
+              kind: isDirectory ? "directory" : "file",
+              line: isDirectory ? undefined : file.line,
+            });
+            return;
+          }
           const targetTabId = existing?.id ?? `file:${crypto.randomUUID()}`;
           if (existing) activateTab(targetTabId);
           else
@@ -745,6 +782,7 @@ export function useWorkspaceRouting({
         });
         setCreationOpen(true);
       },
+      registerFilesFlush,
     }),
     [
       addPanel,
@@ -756,6 +794,9 @@ export function useWorkspaceRouting({
       fileOpenRequest,
       fileHistoryRequest,
       diffOpenRequest,
+      forwardOpenFile,
+      isPoppedOutTab,
+      registerFilesFlush,
       sendPathToTerminal,
       agentTargets,
       sendTextToTerminal,
@@ -799,6 +840,13 @@ export function useWorkspaceRouting({
     setWorkspaceSearchRequest,
     openWorkspaceSearch: useCallback(
       (folder?: string) => {
+        const existingFiles = workspace
+          .getSnapshot()
+          .tabs.find((tab) => tab.kind === "files");
+        if (existingFiles && isPoppedOutTab?.(existingFiles.id)) {
+          forwardWorkspaceSearch?.(existingFiles.id, folder);
+          return;
+        }
         const tabId = addPanel("files");
         if (tabId) {
           setWorkspaceSearchRequest((current) => ({
@@ -808,7 +856,7 @@ export function useWorkspaceRouting({
           }));
         }
       },
-      [addPanel],
+      [addPanel, forwardWorkspaceSearch, isPoppedOutTab, workspace],
     ),
     targetFolder,
     selectReadingWorktree,

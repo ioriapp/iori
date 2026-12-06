@@ -93,6 +93,8 @@ const defaultPreferences: Preferences = {
   terminalLinkOpen: "click",
   showForgeStatus: true,
   doubleClickMaximize: true,
+  middleClickPopout: false,
+  popoutCloseBehavior: "return",
   panelWidths: {},
   panelFullWidth: {},
 };
@@ -195,6 +197,11 @@ function readPreferences(value: unknown): Preferences {
     doubleClickMaximize: isBoolean(value.doubleClickMaximize)
       ? value.doubleClickMaximize
       : defaultPreferences.doubleClickMaximize,
+    middleClickPopout: isBoolean(value.middleClickPopout)
+      ? value.middleClickPopout
+      : defaultPreferences.middleClickPopout,
+    popoutCloseBehavior:
+      value.popoutCloseBehavior === "close" ? "close" : "return",
     hostOrder: value.hostOrder as string[] | undefined,
     sidebarCollapsed:
       Array.isArray(value.sidebarCollapsed) &&
@@ -1263,6 +1270,8 @@ function AppContent({
             } else onSettings();
           }}
           language={language}
+          theme={preferences.theme}
+          uiFontSize={clampUiFontSize(preferences.fontSize)}
           onClisChanged={() => setClisRevision((value) => value + 1)}
           clisRevision={clisRevision}
           onBackHandler={setWorkspaceBack}
@@ -1284,6 +1293,8 @@ function AppContent({
           notificationPreferences={preferencesLoaded ? preferences : undefined}
           showForgeStatus={preferences.showForgeStatus !== false}
           doubleClickMaximize={preferences.doubleClickMaximize}
+          middleClickPopout={preferences.middleClickPopout}
+          popoutCloseBehavior={preferences.popoutCloseBehavior}
           panelWidths={preferences.panelWidths}
           panelFullWidth={preferences.panelFullWidth}
           onPanelWidthsChange={(panelWidths) =>

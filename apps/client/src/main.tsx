@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import "./index.css";
 import App from "./App";
 import { FileTransferDialogs } from "./files/FileUploads.tsx";
+import { PopoutFilesApp } from "./PopoutFilesApp.tsx";
 
 // Let component menus handle the event first; suppress only the WebView menu.
 document.addEventListener("contextmenu", (event) => {
@@ -26,9 +27,19 @@ for (const type of ["dragover", "drop"]) {
   });
 }
 
+// A Files View moved out of the workspace opens in a window of its own.
+const popoutFiles =
+  new URLSearchParams(window.location.search).get("popout") === "files";
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App />
-    <FileTransferDialogs />
+    {popoutFiles ? (
+      <PopoutFilesApp />
+    ) : (
+      <>
+        <App />
+        <FileTransferDialogs />
+      </>
+    )}
   </StrictMode>,
 );

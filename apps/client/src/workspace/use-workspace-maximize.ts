@@ -29,6 +29,8 @@ export function useWorkspaceMaximize({
   panelFullWidth,
   onPanelWidthsChange,
   onPanelFullWidthChange,
+  isPoppedOutTab,
+  focusPopout,
 }: {
   dock: ReturnType<typeof createWorkspaceDockAdapter>;
   dockRoot: RefObject<HTMLDivElement | null>;
@@ -39,6 +41,8 @@ export function useWorkspaceMaximize({
   panelFullWidth: WorkspaceFrameProps["panelFullWidth"];
   onPanelWidthsChange: WorkspaceFrameProps["onPanelWidthsChange"];
   onPanelFullWidthChange: WorkspaceFrameProps["onPanelFullWidthChange"];
+  isPoppedOutTab?: (tabId?: string) => boolean;
+  focusPopout?: () => void;
 }) {
   const [maximizedGroup, setMaximizedGroup] = useState<string>();
   const [maximizedWidths, setMaximizedWidths] = useState(panelWidths);
@@ -80,6 +84,11 @@ export function useWorkspaceMaximize({
         setMaximizedGroup(undefined);
         return;
       }
+      const groupTabId = group.activePanel?.params?.tabId as string | undefined;
+      if (isPoppedOutTab?.(groupTabId)) {
+        focusPopout?.();
+        return;
+      }
       clearMaximizedGroupClasses(dockRoot.current);
       unmaximizedWidth.current = Math.round(
         dockGroupElement(group).getBoundingClientRect().width,
@@ -91,7 +100,14 @@ export function useWorkspaceMaximize({
       setDockGroupMaximized(group, true);
       setMaximizedGroup(group.id);
     },
-    [dockRoot, isMobile, kindOfGroup, setGroupWidth],
+    [
+      dockRoot,
+      focusPopout,
+      isMobile,
+      isPoppedOutTab,
+      kindOfGroup,
+      setGroupWidth,
+    ],
   );
 
   const toggleMaximizedFullWidth = (group: DockGroup) => {

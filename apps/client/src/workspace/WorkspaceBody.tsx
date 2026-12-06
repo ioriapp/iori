@@ -6,7 +6,7 @@ import type {
   SetStateAction,
 } from "react";
 import { createPortal } from "react-dom";
-import { X } from "lucide-react";
+import { SquareArrowOutDownLeft, SquareArrowOutUpRight, X } from "lucide-react";
 import { cn } from "cn";
 import type { DockviewApi } from "dockview-react";
 import type {
@@ -57,6 +57,47 @@ import {
   WorkspaceInlineAlert,
 } from "./WorkspaceStart.tsx";
 
+function PopoutFilesPlaceholder({
+  t,
+  onFocus,
+  onReturn,
+}: {
+  t: (key: string) => string;
+  onFocus?: () => void;
+  onReturn?: () => void;
+}) {
+  return (
+    <div
+      className="flex h-full min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 py-8 text-center"
+      data-iori-view="popout-placeholder"
+    >
+      <p className="m-0 text-sm text-muted-foreground">
+        {t("Shown in another window")}
+      </p>
+      <div className="flex flex-wrap items-center justify-center gap-2">
+        <Button
+          variant="outline"
+          size="sm"
+          data-iori-action="popout-focus"
+          onClick={onFocus}
+        >
+          <SquareArrowOutUpRight aria-hidden="true" />
+          {t("Show Window")}
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          data-iori-action="popout-return"
+          onClick={onReturn}
+        >
+          <SquareArrowOutDownLeft aria-hidden="true" />
+          {t("Move to Main Window")}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 export function createWorkspacePanelRenderer({
   startScreen,
   teamsHost,
@@ -91,6 +132,9 @@ export function createWorkspacePanelRenderer({
   accessoryLayout,
   inputPreferences,
   onInputPreferences,
+  isPoppedOutTab,
+  onFocusPopout,
+  onReturnPopout,
 }: {
   startScreen: (startTabId?: string) => ReactNode;
   teamsHost?: HostInfo;
@@ -131,8 +175,19 @@ export function createWorkspacePanelRenderer({
   accessoryLayout: TerminalAccessoryLayout;
   inputPreferences?: TerminalInputPreferences;
   onInputPreferences: UpdateTerminalInputPreferences;
+  isPoppedOutTab?: (tabId: string) => boolean;
+  onFocusPopout?: () => void;
+  onReturnPopout?: () => void;
 }): WorkspacePanelRenderer {
   return (props: WorkspacePanelProps) => {
+    if (isPoppedOutTab?.(props.tabId))
+      return (
+        <PopoutFilesPlaceholder
+          t={t}
+          onFocus={onFocusPopout}
+          onReturn={onReturnPopout}
+        />
+      );
     if (props.kind === "start") return startScreen(props.tabId);
     if (props.kind === "board")
       return (

@@ -1,7 +1,7 @@
-import { useMemo, useSyncExternalStore } from "react";
+import { useCallback, useMemo, useSyncExternalStore } from "react";
 import type { WorkspacePanelProps } from "../workspace-panel.tsx";
 import { basename } from "../workspace-panel.tsx";
-import { FilesPane } from "../files/FilesPane.tsx";
+import { FilesPane, type FilesFlush } from "../files/FilesPane.tsx";
 import { GitPane } from "../git/GitPane.tsx";
 import { IssuesPane } from "../issues/IssuesPane.tsx";
 import { CiPane } from "../forge/CiPane.tsx";
@@ -68,6 +68,11 @@ export function ReadingPanel({
       onOpenWorkspaceSettings &&
       (() => onOpenWorkspaceSettings(hostKey, props.workspacePath)),
   };
+  const { onRegisterFilesFlush, panelId } = props;
+  const registerFilesFlush = useCallback(
+    (flush: FilesFlush | undefined) => onRegisterFilesFlush?.(panelId, flush),
+    [onRegisterFilesFlush, panelId],
+  );
   if (props.kind === "files" || props.kind === "file")
     return (
       <FilesPane
@@ -99,6 +104,7 @@ export function ReadingPanel({
         onSearchRequestShown={
           standaloneFile ? undefined : props.onWorkspaceSearchShown
         }
+        registerFlush={registerFilesFlush}
       />
     );
   if (props.kind === "git")

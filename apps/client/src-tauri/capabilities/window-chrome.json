@@ -2,7 +2,7 @@
   "identifier": "window-chrome",
   "description": "Move and maximize the Windows window from the top row",
   "platforms": ["windows"],
-  "windows": ["main"],
+  "windows": ["main", "popout-files"],
   "permissions": [
     "core:window:allow-start-dragging",
     "core:window:allow-toggle-maximize",

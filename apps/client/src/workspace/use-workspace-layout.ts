@@ -12,6 +12,12 @@ import { samePath } from "../host-path.ts";
 import { issueRepositoryKey } from "../issues/issue-repositories.ts";
 import { native } from "../native.ts";
 import {
+  mergePopoutViewStateIntoViews,
+  parseSavedPopoutFilesState,
+  POPOUT_FILES_STATE_VIEW_KEY,
+  type SavedPopoutFilesState,
+} from "../popout-files.ts";
+import {
   pruneLayout,
   type LayoutSlot,
   type LayoutSlotKind,
@@ -29,6 +35,7 @@ import {
   writeSavedLayout,
   type createWorkspaceStore,
   type SavedLayout,
+  type WorkspaceState,
 } from "../workspace-state.ts";
 import { activeDockPanelId } from "./dock-adapter.ts";
 import {
@@ -54,6 +61,7 @@ export function useWorkspaceLayout({
   activateTab,
   onScopeChange,
   onRemoveGroup,
+  isPopoutOpenFor,
 }: {
   workspace: ReturnType<typeof createWorkspaceStore>;
   dock: ReturnType<typeof createWorkspaceDockAdapter>;
@@ -71,6 +79,7 @@ export function useWorkspaceLayout({
   activateTab: (id: string) => void;
   onScopeChange: () => void;
   onRemoveGroup: (id: string) => void;
+  isPopoutOpenFor?: (saved: SavedPopoutFilesState) => boolean;
 }) {
   const [layoutLoading, setLayoutLoading] = useState(false);
   const [loadedLayoutScope, setLoadedLayoutScope] = useState("");
@@ -94,6 +103,40 @@ export function useWorkspaceLayout({
   issueRepositoriesRef.current = issueRepositories;
   const onScopeChangeRef = useRef(onScopeChange);
   onScopeChangeRef.current = onScopeChange;
+  const isPopoutOpenForRef = useRef(isPopoutOpenFor);
+  isPopoutOpenForRef.current = isPopoutOpenFor;
+
+  // Each change saves the latest layout, also after a failed save; the failure
+  // shows only while the most recent save of that worktree has failed.
+  const saveLayout = useCallback(
+    (targetScope: string, payload: SavedLayout) => {
+      pendingLayoutSaves.current[targetScope] = payload;
+      saveQueue.current = saveQueue.current
+        .catch(() => undefined)
+        .then(() => native.saveWorkspaceLayout(targetScope, payload))
+        .then(
+          () => {
+            if (pendingLayoutSaves.current[targetScope] !== payload) return;
+            delete pendingLayoutSaves.current[targetScope];
+            failedLayoutSaves.current.delete(targetScope);
+            setLayoutErrors((current) => {
+              const next = { ...current };
+              delete next[targetScope];
+              return next;
+            });
+          },
+          () => {
+            if (pendingLayoutSaves.current[targetScope] !== payload) return;
+            failedLayoutSaves.current.add(targetScope);
+            setLayoutErrors((current) => ({
+              ...current,
+              [targetScope]: "save",
+            }));
+          },
+        );
+    },
+    [],
+  );
 
   const loadTargetLayout = useCallback(
     async (targetScope: string, target?: WorkspaceTarget, mobile = false) => {
@@ -102,17 +145,39 @@ export function useWorkspaceLayout({
       templateApplied.current = false;
       templateAgentPanel.current = undefined;
       try {
+        const popoutSaved = parseSavedPopoutFilesState(
+          await native
+            .loadView<unknown>(POPOUT_FILES_STATE_VIEW_KEY)
+            .catch(() => null),
+        );
+        if (layoutScope.current !== targetScope) return;
+        const shouldClearPopout = Boolean(
+          popoutSaved &&
+          popoutSaved.scopeKey === targetScope &&
+          !isPopoutOpenForRef.current?.(popoutSaved),
+        );
         const pending = pendingLayoutSaves.current[targetScope];
         if (pending) {
-          if (layoutScope.current !== targetScope) return;
           layoutSaved.current = true;
-          workspace.update(() => ({
+          const mergedViews = mergePopoutViewStateIntoViews(
+            pending.views ?? {},
+            popoutSaved,
+            targetScope,
+          );
+          const nextState: WorkspaceState = {
             ...pending,
             mobileClosedTabs: pending.mobileClosedTabs ?? [],
-            views: pending.views ?? {},
+            views: mergedViews,
             lastTerminalId: pending.lastTerminalId ?? "",
             activeTabId: pending.activeTabId ?? pending.tabs[0]?.id ?? "",
-          }));
+          };
+          workspace.update(() => nextState);
+          if (mergedViews !== (pending.views ?? {}))
+            saveLayout(targetScope, writeSavedLayout(nextState));
+          if (shouldClearPopout)
+            void native
+              .saveView(POPOUT_FILES_STATE_VIEW_KEY, null)
+              .catch(() => undefined);
           setLoadedLayoutScope(targetScope);
           if (failedLayoutSaves.current.has(targetScope))
             setLayoutErrors((current) => ({
@@ -265,10 +330,15 @@ export function useWorkspaceLayout({
         // Keep the synchronous snapshot aligned with the new scope first.
         delete pendingLayoutSaves.current[targetScope];
         layoutSaved.current = true;
+        const mergedViews = mergePopoutViewStateIntoViews(
+          saved?.views ?? {},
+          popoutSaved,
+          targetScope,
+        );
         workspace.update(() => ({
           ...saved,
           mobileClosedTabs: saved?.mobileClosedTabs ?? [],
-          views: saved?.views ?? {},
+          views: mergedViews,
           lastTerminalId:
             saved?.lastTerminalId ??
             saved?.tabs.filter((tab) => tab.kind === "terminal").at(-1)?.id ??
@@ -278,6 +348,10 @@ export function useWorkspaceLayout({
           activeTabId:
             saved?.activeTabId || templateActive || restoredTabs[0]?.id || "",
         }));
+        if (shouldClearPopout)
+          void native
+            .saveView(POPOUT_FILES_STATE_VIEW_KEY, null)
+            .catch(() => undefined);
         setLoadedLayoutScope(targetScope);
         setLayoutErrors((current) => {
           const next = { ...current };
@@ -291,7 +365,7 @@ export function useWorkspaceLayout({
         setLayoutLoading(false);
       }
     },
-    [applyTerminalEventFor, startingAttentionRef, workspace],
+    [applyTerminalEventFor, saveLayout, startingAttentionRef, workspace],
   );
 
   useEffect(() => {
@@ -308,36 +382,39 @@ export function useWorkspaceLayout({
     void loadTargetLayout(scope, selectedTarget, isMobile);
   }, [scope, loadTargetLayout]);
 
-  // Each change saves the latest layout, also after a failed save; the failure
-  // shows only while the most recent save of that worktree has failed.
-  const saveLayout = useCallback(
-    (targetScope: string, payload: SavedLayout) => {
-      pendingLayoutSaves.current[targetScope] = payload;
-      saveQueue.current = saveQueue.current
-        .catch(() => undefined)
-        .then(() => native.saveWorkspaceLayout(targetScope, payload))
-        .then(
-          () => {
-            if (pendingLayoutSaves.current[targetScope] !== payload) return;
-            delete pendingLayoutSaves.current[targetScope];
-            failedLayoutSaves.current.delete(targetScope);
-            setLayoutErrors((current) => {
-              const next = { ...current };
-              delete next[targetScope];
-              return next;
-            });
-          },
-          () => {
-            if (pendingLayoutSaves.current[targetScope] !== payload) return;
-            failedLayoutSaves.current.add(targetScope);
-            setLayoutErrors((current) => ({
-              ...current,
-              [targetScope]: "save",
-            }));
-          },
-        );
+  const readScopeLayout = useCallback(
+    async (targetScope: string): Promise<WorkspaceState | undefined> => {
+      if (layoutScope.current === targetScope) return workspace.getSnapshot();
+      const pending = pendingLayoutSaves.current[targetScope];
+      if (pending)
+        return {
+          ...pending,
+          activeTabId: pending.activeTabId ?? pending.tabs[0]?.id ?? "",
+        };
+      return readWorkspaceState(
+        await native
+          .loadWorkspaceLayout<unknown>(targetScope)
+          .catch(() => undefined),
+      );
     },
-    [],
+    [workspace],
+  );
+
+  const updateScopeLayout = useCallback(
+    async (
+      targetScope: string,
+      updater: (state: WorkspaceState) => WorkspaceState,
+    ) => {
+      if (layoutScope.current === targetScope) {
+        workspace.update(updater);
+        return;
+      }
+      const existing = await readScopeLayout(targetScope);
+      if (!existing) return;
+      const next = updater(existing);
+      if (next !== existing) saveLayout(targetScope, writeSavedLayout(next));
+    },
+    [readScopeLayout, saveLayout, workspace],
   );
 
   // The handler belongs to the ledger, so a closing View can still queue its
@@ -530,5 +607,7 @@ export function useWorkspaceLayout({
     retryLayoutSave,
     discardLayout,
     onDockReady,
+    readScopeLayout,
+    updateScopeLayout,
   };
 }

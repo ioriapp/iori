@@ -22,6 +22,7 @@ import type {
 import { samePath } from "./host-path.ts";
 import type { WorktreeChoice } from "./reading/WorktreePicker.tsx";
 import type { AgentTarget } from "./forge/AgentTargetPicker.tsx";
+import type { FilesFlush } from "./files/FilesPane.tsx";
 
 export type WorkspaceViewKind =
   "start" | "file" | "files" | "git" | "terminal" | "board" | "issues" | "ci";
@@ -100,6 +101,11 @@ export type WorkspacePanelProps = {
   /** Opens workspace full-text search inside this Files View. */
   workspaceSearchRequest?: WorkspaceSearchRequest;
   onWorkspaceSearchShown?: (id: number) => void;
+  /** Registers a flush callback for moving a Files tab into a pop-out window. */
+  onRegisterFilesFlush?: (
+    panelId: string,
+    flush: FilesFlush | undefined,
+  ) => void;
 };
 
 /** An Issue that "Start with this Issue" fills the worktree screen for. */
@@ -167,6 +173,7 @@ export type WorkspaceViewServices = {
   workspaceSearchRequest?: WorkspaceSearchRequest;
   workspaceSearchShown: (id: number) => void;
   startIssue: (target: WorkspaceTarget, issue: StartIssue) => void;
+  registerFilesFlush?: (panelId: string, flush: FilesFlush | undefined) => void;
 };
 
 export const WorkspaceViewServicesContext =
@@ -289,13 +296,10 @@ function PanelPlaceholder({
   );
 }
 
-export function panelProps(
+export function readingTabTarget(
   tab: WorkspaceTab,
-  panelId: string,
-  visible: boolean,
-  services: WorkspaceViewServices | null,
+  worktrees: WorktreeChoice[],
 ) {
-  const key = viewStateKey(panelId);
   const externalFolder = tab.file?.kind === "directory" ? tab.file : undefined;
   const selectedPath =
     tab.kind === "git"
@@ -304,18 +308,30 @@ export function panelProps(
         ? tab.ciWorktreePath
         : tab.filesWorktreePath;
   const selectedWorktree = selectedPath
-    ? services?.worktrees.find((worktree) =>
-        samePath(worktree.path, selectedPath),
-      )
+    ? worktrees.find((worktree) => samePath(worktree.path, selectedPath))
     : undefined;
   const path = externalFolder
     ? externalFolder.root
     : (selectedWorktree?.path ?? tab.target.cwd);
+  const label = externalFolder
+    ? externalFolder.displayPath
+    : (selectedWorktree?.label ?? basename(path));
   const reading =
     tab.kind === "files" ||
     tab.kind === "git" ||
     tab.kind === "ci" ||
     Boolean(externalFolder);
+  return { externalFolder, selectedWorktree, path, label, reading };
+}
+
+export function panelProps(
+  tab: WorkspaceTab,
+  panelId: string,
+  visible: boolean,
+  services: WorkspaceViewServices | null,
+) {
+  const key = viewStateKey(panelId);
+  const { path, reading } = readingTabTarget(tab, services?.worktrees ?? []);
   const stateKey = reading ? `${key}:reading:${path}` : key;
   return {
     file: tab.file,
@@ -378,6 +394,7 @@ export function panelProps(
         : undefined,
     onWorkspaceSearchShown: (id) => services?.workspaceSearchShown(id),
     onStartIssue: (issue) => services?.startIssue(tab.target, issue),
+    onRegisterFilesFlush: services?.registerFilesFlush,
   } satisfies WorkspacePanelProps;
 }
 
