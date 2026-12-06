@@ -4,6 +4,11 @@ import type { HostInfo as ProtocolHostInfo } from "@iori/protocol";
 
 export type HostInfo = ProtocolHostInfo & { sshDestination?: string };
 export type ClientOs = "windows" | "macos" | "linux";
+export type ForwardedPort = {
+  hostKey: string;
+  remotePort: number;
+  localPort: number;
+};
 
 export type InitialState = {
   publicKey: string;
@@ -410,3 +415,29 @@ export const native = {
       fn(payload.foreground),
     ),
 };
+
+export function startPortForward(
+  hostKey: string,
+  remotePort: number,
+): Promise<ForwardedPort> {
+  return invoke<ForwardedPort>("native_port_forward_start", {
+    hostKey,
+    remotePort,
+  });
+}
+
+export function stopPortForward(
+  hostKey: string,
+  remotePort: number,
+): Promise<void> {
+  return invoke<void>("native_port_forward_stop", { hostKey, remotePort });
+}
+
+export function listPortForwards(): Promise<ForwardedPort[]> {
+  return invoke<ForwardedPort[]>("native_port_forward_list");
+}
+
+/** Only Desktop Clients listen on the forwarded port. */
+export function portForwardingSupported(): boolean {
+  return !mobile;
+}

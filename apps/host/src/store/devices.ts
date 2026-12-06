@@ -99,6 +99,7 @@ export function createDevicesRepository({
   function hostInfo(identity: HostIdentity, addresses: string[]): HostInfo {
     return {
       pushNotifications: true,
+      portForwardingAvailable: true,
       publicKey: identity.publicKey,
       hostName: identity.hostName,
       os: identity.os,

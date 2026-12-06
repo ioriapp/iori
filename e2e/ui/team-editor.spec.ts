@@ -244,7 +244,7 @@ test(
 );
 
 test(
-  "ロール候補の残量の下限で対象の利用枠を選択して保存し再読み込み後も保持される",
+  "ロール候補の利用枠をポップオーバーで設定して保存し再読み込み後も保持される",
   { tag: "@desktop" },
   async ({ page, registeredApp: app }) => {
     const uploadId = randomUUID();
@@ -294,29 +294,58 @@ test(
       .getByRole("option", { name: "Usage window CLI › Default", exact: true })
       .click();
 
-    const minimumInput = page.getByRole("spinbutton", {
-      name: "Minimum remaining 2",
-      exact: true,
-    });
-    const windowPicker = page.getByRole("button", {
-      name: "Usage window 2",
-      exact: true,
-    });
+    const usageButton = page.locator('[data-iori-action="candidate-usage"]');
+    const minimumInput = page.locator('[data-iori-field="candidate-minimum"]');
+    const minimumWindows = page.locator(
+      '[data-iori-field="candidate-minimum-window"]',
+    );
+    const paceMargin = page.locator(
+      '[data-iori-field="candidate-pace-margin"]',
+    );
+    const paceWindows = page.locator(
+      '[data-iori-field="candidate-pace-windows"]',
+    );
     const warning = page.getByText(
       "This candidate is currently below the minimum remaining usage and will not be assigned.",
       { exact: true },
     );
 
-    await expect(windowPicker).toBeVisible();
-    await expect(windowPicker).toHaveText("Auto");
+    await expect(usageButton).toHaveAttribute("aria-label", "Usage: None");
+
+    await usageButton.click();
+    await expect(minimumInput).toBeVisible();
+    await expect(
+      minimumWindows.getByRole("radio", {
+        name: "Auto (lowest remaining)",
+        exact: true,
+      }),
+    ).toBeChecked();
 
     await minimumInput.fill("50");
     await expect(warning).toBeVisible();
 
-    await windowPicker.click();
-    await page.getByRole("menuitemradio", { name: "7d", exact: true }).click();
-    await expect(windowPicker).toHaveText("7d");
+    await minimumWindows
+      .getByRole("radio", { name: "7d", exact: true })
+      .check();
     await expect(warning).toHaveCount(0);
+
+    await paceMargin.fill("10");
+    await paceWindows
+      .getByRole("checkbox", { name: "5h", exact: true })
+      .check();
+    await paceWindows
+      .getByRole("checkbox", { name: "7d", exact: true })
+      .check();
+    await expect(usageButton).toHaveAttribute(
+      "aria-label",
+      "Usage: Min 50% (7d) · Pace +10% (5h · 7d)",
+    );
+
+    await page.keyboard.press("Escape");
+    await expect(minimumInput).toHaveCount(0);
+    await expect(usageButton).toContainText(
+      "Min 50% (7d) · Pace +10% (5h · 7d)",
+    );
 
     const save = page.getByRole("button", { name: "Save", exact: true });
     await save.click();
@@ -324,8 +353,23 @@ test(
 
     await page.reload();
     await openWorker();
-    await expect(windowPicker).toHaveText("7d");
-    await expect(warning).toHaveCount(0);
+    await expect(usageButton).toHaveAttribute(
+      "aria-label",
+      "Usage: Min 50% (7d) · Pace +10% (5h · 7d)",
+    );
+
+    await usageButton.click();
+    await expect(minimumInput).toHaveValue("50");
+    await expect(
+      minimumWindows.getByRole("radio", { name: "7d", exact: true }),
+    ).toBeChecked();
+    await expect(paceMargin).toHaveValue("10");
+    await expect(
+      paceWindows.getByRole("checkbox", { name: "5h", exact: true }),
+    ).toBeChecked();
+    await expect(
+      paceWindows.getByRole("checkbox", { name: "7d", exact: true }),
+    ).toBeChecked();
 
     await minimumInput.fill("90");
     await expect(warning).toBeVisible();

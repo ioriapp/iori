@@ -103,7 +103,18 @@ export interface HostInfo {
   instanceId?: string;
   terminalDaemonCanContinue?: boolean;
   maintenanceAvailable?: boolean;
+  /** The Host accepts port-forwarding streams to its loopback ports. */
+  portForwardingAvailable?: boolean;
 }
+
+/** The first frame of a port-forwarding bi-stream. */
+export interface PortForwardRequest {
+  kind: "port-forward";
+  port: number;
+}
+
+/** The Host's answer before raw tunneled bytes or the stream's end. */
+export type PortForwardResponse = { ok: true } | { ok: false; error: string };
 
 export interface FolderEntry {
   name: string;
@@ -233,8 +244,52 @@ export function parseHostInfo(value: unknown): HostInfo {
             "maintenanceAvailable",
           ),
         }),
+    ...(input.portForwardingAvailable === undefined
+      ? {}
+      : {
+          portForwardingAvailable: boolean(
+            input.portForwardingAvailable,
+            "portForwardingAvailable",
+          ),
+        }),
     addresses: socketAddressArray(input.addresses, "addresses"),
   };
+}
+
+export const PORT_FORWARD_MAX_PORT = 65_535;
+
+export function isPortForwardFrame(value: unknown): boolean {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    (value as Record<string, unknown>).kind === "port-forward"
+  );
+}
+
+export function isPortForwardPort(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isSafeInteger(value) &&
+    value >= 1 &&
+    value <= PORT_FORWARD_MAX_PORT
+  );
+}
+
+export function parsePortForwardRequest(value: unknown): PortForwardRequest {
+  const input = record(value);
+  if (input.kind !== "port-forward") return fail("kind must be port-forward");
+  if (!isPortForwardPort(input.port)) {
+    return fail(`port must be an integer from 1 to ${PORT_FORWARD_MAX_PORT}`);
+  }
+  return { kind: "port-forward", port: input.port };
+}
+
+export function parsePortForwardResponse(value: unknown): PortForwardResponse {
+  const input = record(value);
+  if (input.ok === true) return { ok: true };
+  if (input.ok !== false) return fail("invalid port forwarding response");
+  return { ok: false, error: nonEmptyString(input.error, "error") };
 }
 
 function parseFolderEntry(value: unknown): FolderEntry {

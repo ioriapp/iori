@@ -38,7 +38,7 @@ Hostは、チームの会話の親と子のシェルに `iori` コマンドを�
 `--file` は呼び出したプロセスの作業ディレクトリ内のファイルだけを読み、外を指すsymlinkも拒む。作業ディレクトリ外の本文は、CLI自身の許可を通る読み取りコマンドから `--body -` へ渡す。
 
 ```sh
-iori delegate --role NAME --difficulty high|medium|low --title TITLE --worktree new|parent|NAME [--repo PATH] --body TEXT [--continue TASK_ID] [--plan N]
+iori delegate --role NAME --difficulty high|medium|low --title TITLE --worktree new|parent|NAME [--repo PATH] --body TEXT [--continue TASK_ID] [--skip-candidate] [--plan N]
 iori plan show|goal|add|move|update|cancel
 iori tasks
 iori read CHILD_ID
@@ -70,6 +70,8 @@ CLIがエラーで応答を終えた子は失敗とし、CLIが出した理由�
 このCLIのエラーの知らせには、タスクのIDと、`delegate --continue` でそのタスクを委譲し直すと次の候補で動くこと、新しい子は前の会話を持たないので依頼を単独で読める形で書くことを添える。委譲し直すと、Hostは前の子を親の操作として止めてから、[チーム](teams.md#子の割り当て)の規則で候補を割り当てる。失敗した子のCLIは終了していないので、止めないと役割の上限の枠とworktreeを使い続けるからである。
 
 `delegate --continue` は、前の子が終了・停止していない時は、停止してから引き継ぐ。
+
+`delegate --continue TASK_ID --skip-candidate` は、そのタスクで既に割り当てた候補を、CLIのエラーの有無にかかわらず飛ばして次の候補へ回す（[チーム](teams.md#子の割り当て)）。前の子の状態と判定は書き換えない。
 
 `delegate --continue` で前の担当がいる時は、報告済み・受け入れ済み・親が止めた子を含め、親が今回書いた本文の後に「前の担当について」の節を付ける。節には前の担当のCLI・モデル、引き継ぎの状態、前の依頼の全文、作業場所を書く。状態はCLIのエラー、親がfinishした時の判定と理由、その他の失敗、停止理由、報告済み、未報告をこの順で書き分ける。前の依頼の全文には、その子への依頼に続けて、親がその子へ送った回答・追加の依頼・差し戻しを送った順に入れる。作業場所は、同じworktreeなら途中の変更が残っているかもしれないので `git status` と差分を見てから続けること、別のworktreeならその場所とし、worktreeを削除した後は書かない。前の担当も同じように引き継いでいた時は、その節も続けて書く。報告がある時は、節に加えて報告を引用する。
 

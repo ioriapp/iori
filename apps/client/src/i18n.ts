@@ -720,9 +720,22 @@ const japanese: Record<string, string> = {
   "Could not stop child. Reconnect and retry.":
     "子を停止できませんでした。再接続して、もう一度お試しください。",
   "Minimum remaining": "残量の下限",
-  Auto: "自動",
+  Usage: "利用枠",
+  Min: "下限",
+  Pace: "ペース",
+  "Consumption pace": "消費ペース",
+  "Pace margin": "消費ペースの許容幅",
+  "Usage windows": "対象の利用枠",
+  "Auto (1 day or longer, otherwise all)":
+    "自動（1日以上の利用枠、なければすべて）",
+  "Below this, the candidate is not assigned.": "下回ると割り当てません。",
+  "When usage is above the ideal amount by more than this margin, other candidates are preferred.":
+    "理想の使用量からこの幅を超えると、ほかの候補を優先します。",
+  "Currently over pace. It is used after other available candidates.":
+    "現在、消費ペースを超えています。ほかに使える候補があるときは後回しになります。",
+  "This candidate is currently over the usage pace and will be used after other candidates.":
+    "今は消費ペースを超えているため後回しになります。",
   "Auto (lowest remaining)": "自動（残量が最少）",
-  "Usage window": "利用枠",
   "This candidate is currently below the minimum remaining usage and will not be assigned.":
     "今は残量が下限を下回るため使われません。",
   m: "分",
@@ -1766,6 +1779,22 @@ const japanese: Record<string, string> = {
   "Use regular expression": "正規表現を使用",
   "Invalid regular expression": "無効な正規表現",
   "More actions": "その他の操作",
+  Ports: "ポート",
+  "Ports ({count})": "ポート（{count}）",
+  "Forward a port": "ポートを転送",
+  "Forwarded ports": "転送されたポート",
+  "Forwarded ports ({count})": "転送されたポート（{count}）",
+  "Port number": "ポート番号",
+  Forward: "転送",
+  "No forwarded ports": "転送されたポートはありません",
+  "Enter a port from 1 to 65535.": "1〜65535のポート番号を入力してください。",
+  "Could not forward the port. Check the connection and try again.":
+    "ポートを転送できませんでした。接続を確認して、もう一度お試しください。",
+  "Could not stop forwarding the port.": "転送を停止できませんでした。",
+  "Copy address": "アドレスをコピー",
+  "Could not copy the address.": "アドレスをコピーできませんでした。",
+  "Stop forwarding": "転送を停止",
+  "Local address": "ローカルアドレス",
 };
 const english: Record<string, string> = {
   "record.time": "Time",

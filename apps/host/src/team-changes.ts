@@ -11,6 +11,8 @@ const execution = ({
   tools,
   minimum,
   minimumWindow,
+  paceMargin,
+  paceWindows,
 }: Candidate) => ({
   cli,
   model,
@@ -20,6 +22,8 @@ const execution = ({
   tools,
   minimum,
   minimumWindow,
+  paceMargin,
+  paceWindows,
 });
 
 export function teamChanges(

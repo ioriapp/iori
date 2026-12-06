@@ -4,6 +4,7 @@ mod fonts;
 mod host_setup;
 mod native;
 mod notifications;
+mod port_forward;
 mod terminal;
 mod updates;
 #[cfg(windows)]
@@ -159,6 +160,9 @@ pub fn run() {
             native::native_subscribe,
             native::native_cancel_stream,
             native::native_disconnect,
+            port_forward::native_port_forward_start,
+            port_forward::native_port_forward_stop,
+            port_forward::native_port_forward_list,
             native::native_scan_qr,
             terminal::native_terminal_open,
             terminal::native_terminal_write,

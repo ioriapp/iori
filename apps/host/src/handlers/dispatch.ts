@@ -1,6 +1,7 @@
 import {
   isForgeCiMethod,
   isForgeIssueMethod,
+  isPortForwardFrame,
   isReadMethod,
   parseRequest,
   terminalOpenStreamSchema,
@@ -27,6 +28,7 @@ import { handleCli } from "./cli.ts";
 import { handleTerminal } from "./terminal.ts";
 import { handleForge } from "./forge.ts";
 import { handleWorkspaces } from "./worktrees-folders.ts";
+import { handlePortForward } from "./port-forward.ts";
 
 const MAX_INVITE_ATTEMPTS_PER_CONNECTION = 6;
 
@@ -169,6 +171,10 @@ export async function handleStream(
       open,
       readFrame,
     );
+    return;
+  }
+  if (isPortForwardFrame(frame)) {
+    await handlePortForward(host, session, stream, frame);
     return;
   }
   if (frame === undefined) {

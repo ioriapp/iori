@@ -11,7 +11,7 @@ Working directory: the new worktree. Environment variable IORI_ROOT_PATH: the ma
 Exit code 0 starts the CLI in the same tab; otherwise the CLI does not start and the output stays in the tab.`;
 /** The commands of a CLI outside a team: only those that read the Forge. */
 export const forgeCommandHelp = `${forgeCommandUsage}\n${commandFooter}`;
-export const commandHelp = `iori delegate --role NAME --difficulty high|medium|low --title TITLE --worktree new|parent|WORKTREE_NAME (a folder name from git worktree list) [--repo PATH] --body TEXT [--continue TASK_ID] [--plan N]
+export const commandHelp = `iori delegate --role NAME --difficulty high|medium|low --title TITLE --worktree new|parent|WORKTREE_NAME (a folder name from git worktree list) [--repo PATH] --body TEXT [--continue TASK_ID] [--skip-candidate] [--plan N]
 iori plan show
 iori plan goal --body TEXT [--request]
 iori plan add --title TITLE [--first | --after N] [--request]
@@ -50,6 +50,7 @@ export type TeamCommand =
       worktree: string;
       repo?: string;
       continuation?: string;
+      skipCandidate?: boolean;
       plan?: number;
     }
   | { kind: "plan"; action: "show" }
@@ -111,6 +112,7 @@ const fields: Record<string, string[]> = {
     "worktree",
     "repo",
     "continue",
+    "skip-candidate",
     "plan",
   ],
   plan: [
@@ -134,7 +136,13 @@ const fields: Record<string, string[]> = {
   report: ["body"],
   ask: ["body"],
 };
-const booleanFields = new Set(["discard", "request", "first", "enter"]);
+const booleanFields = new Set([
+  "discard",
+  "request",
+  "first",
+  "enter",
+  "skip-candidate",
+]);
 /** Whether `iori NAME` is a team command, which only a team conversation can use. */
 export function isTeamCommand(name: unknown): boolean {
   return typeof name === "string" && Object.hasOwn(fields, name);
@@ -297,6 +305,8 @@ export function parseCommand(argv: unknown): TeamCommand {
     );
   switch (kind) {
     case "delegate":
+      if (values["skip-candidate"] === true && !values.continue)
+        throw new Error("--skip-candidate requires --continue.");
       return {
         kind,
         role: text("role"),
@@ -306,6 +316,7 @@ export function parseCommand(argv: unknown): TeamCommand {
         worktree: text("worktree"),
         ...(values.repo !== undefined ? { repo: text("repo") } : {}),
         ...(values.continue ? { continuation: text("continue") } : {}),
+        ...(values["skip-candidate"] === true ? { skipCandidate: true } : {}),
         ...(values.plan ? { plan: number(text("plan"), "plan") } : {}),
       };
     case "tasks":

@@ -298,7 +298,7 @@ export function Navigation({
         key={folder.workspacePath}
         className={cn(
           SORTABLE_ITEM_CLASS,
-          "nav-workspace nav-repository mx-1.5 mt-1.5 mb-0.5 [.nav-workspace~&]:mt-3.5 [.nav-workspace~&]:border-t [.nav-workspace~&]:border-sidebar-border/50 [.nav-workspace~&]:pt-2.5",
+          "nav-workspace nav-repository mx-1.5 mt-2.5 mb-0.5 [.nav-workspace~&]:mt-6",
         )}
       >
         <Collapsible open={open} onOpenChange={(value) => toggle(id, value)}>
@@ -314,7 +314,9 @@ export function Navigation({
                     title={folder.workspacePath}
                   >
                     <Folder
-                      className="size-3.5 shrink-0 text-foreground/75"
+                      className="size-3.5 shrink-0 text-foreground/85"
+                      fill="currentColor"
+                      strokeWidth={1.25}
                       aria-hidden="true"
                     />
                     <span className="truncate">
@@ -421,10 +423,7 @@ export function Navigation({
       <SortableSidebarItem
         id={host.publicKey}
         disabled={Boolean(needle)}
-        className={cn(
-          SORTABLE_ITEM_CLASS,
-          "nav-host-section mt-3 border-t border-sidebar-border/70 pt-2 first:mt-1 first:border-t-0 first:pt-0",
-        )}
+        className={cn(SORTABLE_ITEM_CLASS, "nav-host-section mt-6 first:mt-1")}
         key={host.publicKey}
       >
         <Collapsible open={open} onOpenChange={(value) => toggle(id, value)}>
@@ -432,14 +431,14 @@ export function Navigation({
             <CollapsibleTrigger asChild>
               <SortableRowButton
                 sortable={!needle}
-                className="nav-host-title flex h-auto min-h-8 min-w-0 flex-1 touch-manipulation items-center gap-1.5 px-3 py-1 text-sm font-medium text-sidebar-foreground [@media(pointer:coarse)]:min-h-10"
+                className="nav-host-title flex h-auto min-h-6 min-w-0 flex-1 touch-manipulation items-center gap-1.5 px-3 py-1 text-xs font-medium tracking-[0.005em] text-muted-foreground [@media(pointer:coarse)]:min-h-10"
                 data-iori-host-key={host.publicKey}
               >
                 <span className="nav-host-name min-w-0 truncate">
                   {host.hostName}
                 </span>
                 {host.os && (
-                  <span className="nav-host-os ml-auto shrink-0 text-xs font-normal text-muted-foreground">
+                  <span className="nav-host-os ml-auto shrink-0 text-2xs font-normal text-muted-foreground">
                     {host.os}
                   </span>
                 )}
@@ -510,7 +509,7 @@ export function Navigation({
                   aria-current={
                     teamsHostKey === host.publicKey ? "page" : undefined
                   }
-                  className="h-auto min-h-8 gap-2 px-2 py-1 text-sm data-[active=true]:bg-primary/15 data-[active=true]:font-semibold data-[active=true]:[&>svg]:text-primary [@media(pointer:coarse)]:min-h-10"
+                  className="h-auto min-h-7 gap-2 px-2 py-1 text-[0.8125rem] text-sidebar-foreground/85 data-[active=true]:bg-primary/15 data-[active=true]:font-semibold data-[active=true]:[&>svg]:text-primary [@media(pointer:coarse)]:min-h-10"
                   data-iori-action="open-agents-teams"
                   data-iori-host-key={host.publicKey}
                   onClick={() => {

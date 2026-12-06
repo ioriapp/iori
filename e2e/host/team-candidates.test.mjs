@@ -110,6 +110,115 @@ async function startFirst(client, context) {
   return first;
 }
 
+test("--skip-candidate は既に割り当てた候補を飛ばし直前の子の記録を変えない", (t) =>
+  runHostTest(t, async ({ client, dataRoot, stage }) => {
+    stage("2つの候補を追加する");
+    const context = await setup(client, dataRoot);
+    const firstCandidate = {
+      ...context.worker,
+      id: "worker-1",
+      model: "model-a",
+    };
+    const secondCandidate = {
+      ...context.worker,
+      id: "worker-2",
+      model: "model-b",
+    };
+    const active = structuredClone(context.definition);
+    active.roles[0].candidates.medium = [firstCandidate, secondCandidate];
+    await client.request("teams.save", {
+      teamId: context.teamId,
+      definition: active,
+    });
+    const assigned = async (childId) => {
+      const records = await client.request("teams.records", {});
+      return records.tasks
+        .flatMap((task) => task.agents)
+        .find((agent) => agent.id === childId)?.candidate?.id;
+    };
+    const childRecord = async (childId) => {
+      const result = await client.request("teams.children", {});
+      return result.children.find((entry) => entry.id === childId);
+    };
+    const start = async (childId) => {
+      const started = await context.events.waitFor(
+        (event) =>
+          event.type === "teams.child.updated" &&
+          event.child.id === childId &&
+          event.child.terminalId,
+      );
+      await (
+        await client.terminal(started.child.terminalId)
+      ).output("RESPONSE_ACTIVE");
+    };
+    const stop = async (id, childId) => {
+      await actorCommand(context.parent, id, ["stop", childId]);
+      assert.equal((await childRecord(childId)).state, "stopped");
+    };
+    const continuation = (id, task, extra = []) =>
+      actorCommand(context.parent, id, [
+        "delegate",
+        "--role",
+        "Worker",
+        "--difficulty",
+        "low",
+        "--title",
+        "Continued",
+        "--worktree",
+        "parent",
+        "--body",
+        "AUTO_INTERRUPT",
+        "--continue",
+        task,
+        ...extra,
+      ]);
+
+    stage("通常の --continue は停止した子の候補を再選する");
+    const normalFirst = await delegate(
+      context.parent,
+      "normal-first",
+      "Normal first",
+    );
+    assert.equal(normalFirst.data.waiting, undefined);
+    await start(normalFirst.data.child);
+    assert.equal(await assigned(normalFirst.data.child), "worker-1");
+    await stop("normal-stop", normalFirst.data.child);
+    const normalNext = await continuation("normal-next", normalFirst.data.task);
+    assert.equal(normalNext.data.waiting, undefined);
+    await start(normalNext.data.child);
+    assert.equal(await assigned(normalNext.data.child), "worker-1");
+    await stop("normal-stop-2", normalNext.data.child);
+
+    stage("--skip-candidate は停止した子の候補を飛ばして次の候補を割り当てる");
+    const skipFirst = await delegate(
+      context.parent,
+      "skip-first",
+      "Skip first",
+    );
+    assert.equal(skipFirst.data.waiting, undefined);
+    await start(skipFirst.data.child);
+    assert.equal(await assigned(skipFirst.data.child), "worker-1");
+    await stop("skip-stop", skipFirst.data.child);
+    const skipNext = await continuation("skip-next", skipFirst.data.task, [
+      "--skip-candidate",
+    ]);
+    assert.equal(skipNext.data.waiting, undefined);
+    await start(skipNext.data.child);
+    assert.equal(await assigned(skipNext.data.child), "worker-2");
+    const previous = await childRecord(skipFirst.data.child);
+    assert.equal(previous.state, "stopped");
+    assert.equal(previous.decision, undefined);
+
+    stage("全候補が割り当て済みなら --skip-candidate は候補待ちになる");
+    await stop("skip-stop-2", skipNext.data.child);
+    const exhausted = await continuation(
+      "skip-exhausted",
+      skipFirst.data.task,
+      ["--skip-candidate"],
+    );
+    assert.equal(exhausted.data.waiting, "candidates");
+  }));
+
 test("上限待ちが候補なしに変わると親へ知らせる", (t) =>
   runHostTest(t, async ({ client, dataRoot, stage }) => {
     stage("最初の候補なしを返答し、候補を追加して子を起動する");
@@ -370,4 +479,114 @@ test("7dを選んだ候補は7dの残量で割り当てる", (t) =>
     await waitFor7d(20);
     const second = await delegate(context.parent, "depleted-7d", "Depleted");
     assert.equal(second.data.waiting, "candidates");
+  }));
+
+test("消費ペースを超えた候補を後回しにし、全候補が超えても優先順で割り当てる", (t) =>
+  runHostTest(t, async ({ client, dataRoot, stage }) => {
+    const context = await setup(client, dataRoot);
+    const cliId = context.worker.cli;
+    const folder = join(dataRoot, "iori-host", "cli-definitions", cliId);
+    const definition = JSON.parse(
+      await readFile(join(folder, "definition.json"), "utf8"),
+    );
+    const now = Date.now();
+    await writeFile(
+      join(folder, "usage.json"),
+      JSON.stringify({
+        windows: [
+          { minutes: 300, remaining: 0, resetsAt: now + 60 * 60_000 },
+          {
+            minutes: 10080,
+            remaining: 30,
+            resetsAt: now + 5040 * 60_000,
+            name: "pace-a",
+            modelPatterns: ["model-a*"],
+          },
+          {
+            minutes: 10080,
+            remaining: 80,
+            resetsAt: now + 5040 * 60_000,
+            name: "pace-b",
+            modelPatterns: ["model-b*"],
+          },
+        ],
+      }),
+    );
+    await writeFile(
+      join(folder, "usage.mjs"),
+      'import { readFile } from "node:fs/promises";\nconsole.log(await readFile(new URL("./usage.json", import.meta.url), "utf8"));\n',
+    );
+    await client.request("cli.definition.save", {
+      cliId,
+      definition: JSON.stringify({
+        ...definition,
+        usage: { script: "usage.mjs" },
+      }),
+    });
+    const candidate = (id, model, paceWindows) => ({
+      ...context.worker,
+      id,
+      model,
+      paceMargin: "10",
+      paceWindows,
+    });
+    const active = structuredClone(context.definition);
+    active.roles[0].limit = "";
+    active.roles[0].candidates.medium = [
+      candidate("paced", "model-a", [{ minutes: 10080, name: "pace-a" }]),
+      candidate("roomy", "model-b", [{ minutes: 10080, name: "pace-b" }]),
+    ];
+    await client.request("teams.save", {
+      teamId: context.teamId,
+      definition: active,
+    });
+    const assigned = async (childId) => {
+      const records = await client.request("teams.records", {});
+      return records.tasks
+        .flatMap((task) => task.agents)
+        .find((agent) => agent.id === childId)?.candidate?.id;
+    };
+
+    stage("7dでペースを超えた候補より余裕のある候補を割り当てる");
+    await client.request("cli.list", {});
+    await context.events.waitFor(
+      (event) =>
+        event.type === "cli.usage" &&
+        event.cliId === cliId &&
+        event.usage?.windows.some(
+          (window) => window.name === "pace-a" && window.remaining === 30,
+        ),
+    );
+    const first = await delegate(context.parent, "paced", "Paced");
+    assert.equal(first.data.waiting, undefined);
+    const started = await context.events.waitFor(
+      (event) =>
+        event.type === "teams.child.updated" &&
+        event.child.id === first.data.child &&
+        event.child.terminalId,
+    );
+    await (
+      await client.terminal(started.child.terminalId)
+    ).output("RESPONSE_ACTIVE");
+    assert.equal(await assigned(first.data.child), "roomy");
+
+    stage("全候補がペース超過なら待たずに優先順1番目を割り当てる");
+    const allOver = structuredClone(active);
+    allOver.roles[0].candidates.medium[1].paceWindows = [{ minutes: 300 }];
+    await client.request("teams.save", {
+      teamId: context.teamId,
+      definition: allOver,
+    });
+    const second = await delegate(context.parent, "all-over", "All over");
+    assert.equal(second.data.waiting, undefined);
+    const restarted = await context.events.waitFor(
+      (event) =>
+        event.type === "teams.child.updated" &&
+        event.child.id === second.data.child &&
+        event.child.terminalId,
+    );
+    await (
+      await client.terminal(restarted.child.terminalId)
+    ).output("RESPONSE_ACTIVE");
+    assert.equal(await assigned(second.data.child), "paced");
   }));

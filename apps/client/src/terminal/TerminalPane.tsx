@@ -72,7 +72,12 @@ import {
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { connection } from "../connection.ts";
-import { native } from "../native.ts";
+import { native, portForwardingSupported } from "../native.ts";
+import {
+  forwardPort,
+  hostSupportsPortForwarding,
+  parseLocalhostUrl,
+} from "../port-forward.ts";
 import { useClientWindowForeground } from "../window-presence.ts";
 import { focusAfterDockLayout } from "../workspace-panel.tsx";
 import {
@@ -1010,6 +1015,32 @@ export function TerminalPane({
     const openUri = (uri: string) => openFileUri(uri, transport, cwd, openFile);
     const openLink = (uri: string) => {
       if (!validLink(uri)) return;
+      const state = connection.getSnapshot();
+      const host =
+        state.observedHosts[hostKey] ??
+        state.initial?.hosts.find((item) => item.publicKey === hostKey) ??
+        (state.host?.publicKey === hostKey ? state.host : undefined);
+      const parsed =
+        portForwardingSupported() && host && hostSupportsPortForwarding(host)
+          ? parseLocalhostUrl(uri)
+          : null;
+      if (host && parsed) {
+        void forwardPort(host.publicKey, parsed.port).then(
+          (forwarded) =>
+            native
+              .openUrl(parsed.rewrite(forwarded.localPort))
+              .catch(() =>
+                setActionError(tRef.current("Could not open this link.")),
+              ),
+          () =>
+            setActionError(
+              tRef.current(
+                "Could not forward the port. Check the connection and try again.",
+              ),
+            ),
+        );
+        return;
+      }
       void native
         .openUrl(uri)
         .catch(() => setActionError(tRef.current("Could not open this link.")));

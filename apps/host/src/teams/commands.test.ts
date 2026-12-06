@@ -50,3 +50,39 @@ test("screen・interrupt・input をチームコマンドとして解釈し不�
     assert.throws(() => parseCommand(invalid));
   }
 });
+
+test("delegate の候補スキップを解釈し --continue 無しでは拒む", () => {
+  const base = [
+    "delegate",
+    "--role",
+    "Worker",
+    "--difficulty",
+    "low",
+    "--title",
+    "Title",
+    "--worktree",
+    "parent",
+    "--body",
+    "Body",
+    "--continue",
+    "task-1",
+  ];
+  assert.deepEqual(parseCommand([...base, "--skip-candidate"]), {
+    kind: "delegate",
+    role: "Worker",
+    difficulty: "low",
+    title: "Title",
+    body: "Body",
+    worktree: "parent",
+    continuation: "task-1",
+    skipCandidate: true,
+  });
+  const withoutSkip = parseCommand(base);
+  assert.equal(withoutSkip.kind, "delegate");
+  if (withoutSkip.kind !== "delegate") throw new Error("delegate expected");
+  assert.equal(withoutSkip.skipCandidate, undefined);
+  assert.throws(
+    () => parseCommand([...base.slice(0, -2), "--skip-candidate"]),
+    { message: "--skip-candidate requires --continue." },
+  );
+});

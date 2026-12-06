@@ -80,18 +80,18 @@ export function SessionRow({
   const titleText = terminalTitle(terminal.title);
 
   return (
-    <SidebarMenuItem className="[&:has(.nav-session_.state-dot)>.nav-children]:ml-6.5">
+    <SidebarMenuItem className="[&:has(.nav-session_.state-dot)>.nav-children]:ml-5.5">
       <div className="group/session flex items-center">
         <ContextMenu>
           <ContextMenuTrigger asChild disabled={removing}>
             <SidebarMenuButton
               className={cn(
-                "nav-session flex h-auto min-h-9 min-w-0 flex-1 items-center gap-1.5 rounded-md py-1 pr-1.5 pl-2 text-sm text-muted-foreground transition-colors [@media(pointer:coarse)]:min-h-10",
-                "[&>.cli-icon]:size-4 [&>.cli-icon]:shrink-0 [&>.cli-icon>img]:size-4 [&>.cli-icon>img]:shrink-0",
+                "nav-session flex h-auto min-h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md py-1 pr-1.5 pl-2 text-[0.8125rem] text-sidebar-muted-foreground transition-colors [@media(pointer:coarse)]:min-h-10",
+                "[&>.cli-icon]:size-4 [&>.cli-icon]:shrink-0 [&>.cli-icon>img]:size-4 [&>.cli-icon>img]:shrink-0 [&_.cli-icon]:opacity-80",
                 teamName &&
                   "is-team-parent flex-col items-stretch gap-0 [&:not(:has(.state-dot))_.nav-session-detail]:pl-0",
                 isCurrent &&
-                  "is-current bg-primary/15 font-semibold text-foreground [&>svg:not(.state-dot_svg)]:text-primary [&_.nav-session-line>svg:not(.state-dot_svg)]:text-primary",
+                  "is-current bg-primary/15 font-semibold text-foreground [&>svg:not(.state-dot_svg)]:text-primary [&_.nav-session-line>svg:not(.state-dot_svg)]:text-primary [&_.cli-icon]:opacity-100",
                 removing && "removal-disabled pointer-events-none opacity-50",
               )}
               aria-current={isCurrent ? "page" : undefined}
@@ -135,7 +135,7 @@ export function SessionRow({
                           "nav-session-title nav-session-team-name truncate leading-normal",
                           isCurrent
                             ? "font-semibold text-foreground"
-                            : "font-medium text-foreground/85",
+                            : "font-medium text-foreground/75",
                         )}
                       >
                         {teamName}
@@ -143,7 +143,14 @@ export function SessionRow({
                     </span>
                     <CliElapsed status={terminal.cliStatus} />
                   </span>
-                  <span className="nav-child-detail nav-session-detail flex min-w-0 items-center pl-3 text-xs leading-normal font-normal text-muted-foreground [&>.cli-icon]:mr-1 [&>.cli-icon]:shrink-0">
+                  <span
+                    className={cn(
+                      "nav-child-detail nav-session-detail flex min-w-0 items-center pl-3 text-2xs leading-normal font-normal [&>.cli-icon]:mr-1 [&>.cli-icon]:shrink-0",
+                      isCurrent
+                        ? "text-muted-foreground"
+                        : "text-sidebar-muted-foreground",
+                    )}
+                  >
                     {terminal.cli ? (
                       <CliIcon
                         hostKey={host.publicKey}

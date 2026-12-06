@@ -20,6 +20,7 @@ import {
   type Request,
 } from "@iori/protocol";
 import { native, type InitialState, type HostInfo } from "./native.ts";
+import { stopPortForwards } from "./port-forward.ts";
 
 function mergeAddresses(...groups: string[][]) {
   return [
@@ -435,6 +436,7 @@ export class ConnectionController {
           throw error;
         });
     }
+    await stopPortForwards(key);
     const record = this.connections.get(key);
     if (record?.retry) clearTimeout(record.retry);
     this.connections.delete(key);

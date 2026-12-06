@@ -135,6 +135,21 @@ export type CliModels = {
   error?: "command_failed" | "unsupported" | "invalid_output" | "not_found";
 };
 
+const usagePercentage = v.pipe(
+  v.string(),
+  v.check(
+    (text) =>
+      text === "" || (/^\d+(?:\.\d+)?$/u.test(text) && Number(text) <= 100),
+  ),
+);
+const usageWindowSelection = v.object({
+  minutes: v.pipe(
+    v.number(),
+    v.finite(),
+    v.check((n) => n > 0),
+  ),
+  name: v.optional(identifier),
+});
 const candidateFields = {
   id: identifier,
   cli: identifier,
@@ -144,23 +159,10 @@ const candidateFields = {
   permission: v.optional(v.string()),
   sandbox: v.optional(v.string()),
   tools: v.array(v.string()),
-  minimum: v.pipe(
-    v.string(),
-    v.check(
-      (text) =>
-        text === "" || (/^\d+(?:\.\d+)?$/u.test(text) && Number(text) <= 100),
-    ),
-  ),
-  minimumWindow: v.optional(
-    v.object({
-      minutes: v.pipe(
-        v.number(),
-        v.finite(),
-        v.check((n) => n > 0),
-      ),
-      name: v.optional(identifier),
-    }),
-  ),
+  minimum: usagePercentage,
+  minimumWindow: v.optional(usageWindowSelection),
+  paceMargin: v.optional(usagePercentage),
+  paceWindows: v.optional(v.array(usageWindowSelection)),
 };
 export const candidate = v.object(candidateFields);
 export type Candidate = v.InferOutput<typeof candidate>;

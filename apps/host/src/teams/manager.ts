@@ -1408,6 +1408,7 @@ export class TeamManager {
         role.split ? command.difficulty : "medium",
         repository,
         handoff?.id,
+        command.skipCandidate === true,
       );
       const plan = startPlanTask(conversation.plan, command.plan, Date.now());
       if (plan !== conversation.plan) {
@@ -1821,6 +1822,7 @@ export class TeamManager {
     difficulty = task.difficulty,
     repository?: TeamChild["repository"],
     handoffFrom?: string,
+    skipCandidate = false,
   ): Promise<TeamChild> {
     const id = randomUUID();
     const requestFile = await this.#file(id, "request.md", body);
@@ -1839,6 +1841,7 @@ export class TeamManager {
       requestFile,
       quotedReports,
       ...(handoffFrom ? { handoffFrom } : {}),
+      ...(skipCandidate ? { skipCandidate: true } : {}),
       reportFiles: [],
       questionFiles: [],
       state: "waiting",
@@ -1897,12 +1900,17 @@ export class TeamManager {
           });
         }
       }
-      // A resumed child keeps its own candidate. New children of the task skip
-      // assignments that failed with a CLI error, until the team changes them.
+      // A resumed child keeps its own candidate. A child continued with
+      // --skip-candidate skips every assignment already made in the task; other
+      // new children skip assignments that failed with a CLI error, until the
+      // team changes them.
       const failures = child.resumeFile
         ? []
         : [...this.#children.values()].flatMap((other) =>
-            other.task === child.task && other.cliError && other.candidate
+            other.task === child.task &&
+            other.id !== child.id &&
+            other.candidate &&
+            (child.skipCandidate || other.cliError)
               ? [other.candidate]
               : [],
           );

@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Button } from "../components/ui/button.tsx";
 import { StatusDot } from "../components/StatusDot.tsx";
 import { registerLowerBand } from "../components/flow/lower-band-inset.ts";
@@ -15,7 +16,8 @@ export function StatusBar({
   clisRevision,
   usageHost,
   defaultShellChange,
-}: { usageHost: string } & Pick<
+  accessory,
+}: { usageHost: string; accessory?: ReactNode } & Pick<
   WorkspaceFrameProps,
   | "state"
   | "t"
@@ -65,6 +67,7 @@ export function StatusBar({
         revision={`${clisRevision}:${defaultShellChange?.revision ?? 0}:${state.connectedHosts.join(",")}`}
         language={language}
       />
+      {accessory}
     </div>
   );
 }

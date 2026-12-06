@@ -1,6 +1,7 @@
 import { launchCandidate, type TeamChild } from "./records.ts";
 import {
   belowUsageMinimum,
+  overUsagePace,
   type CliUsage,
   limitKey,
   modelProvider,
@@ -37,6 +38,8 @@ export function assignmentRole(
             ...launchCandidate(assigned),
             minimum: original?.minimum ?? "",
             minimumWindow: original?.minimumWindow,
+            paceMargin: original?.paceMargin,
+            paceWindows: original?.paceWindows,
           },
         ],
         low: [],
@@ -53,7 +56,15 @@ export function roleCandidates(
   const candidates = role.candidates[role.split ? difficulty : "medium"];
   return candidates.length || !parent?.cli
     ? candidates
-    : [{ ...parent, minimum: "", minimumWindow: undefined }];
+    : [
+        {
+          ...parent,
+          minimum: "",
+          minimumWindow: undefined,
+          paceMargin: "",
+          paceWindows: undefined,
+        },
+      ];
 }
 export function chooseCandidate(
   role: Role,
@@ -67,6 +78,7 @@ export function chooseCandidate(
   failed: ReadonlySet<string> = new Set(),
   initialUsagePending: ReadonlySet<string> = new Set(),
   parent?: Candidate,
+  now = Date.now(),
 ): {
   candidate?: Candidate;
   waiting?: "capacity" | "candidates";
@@ -103,22 +115,38 @@ export function chooseCandidate(
     )
   )
     return { waiting: "capacity", waitingReasons };
-  const candidate = candidates.find((c) => {
-    const sameCli = running.filter((p) => p.cli === c.cli);
-    const provider = modelProvider(c.model);
-    return (
-      under(sameCli.length, settings.limits[limitKey(c.cli, "cli")]) &&
-      (!provider ||
+  const paced = candidates.map((candidate) => ({
+    candidate,
+    over: overUsagePace(
+      candidate.paceMargin,
+      usage.get(candidate.cli),
+      candidate.model,
+      candidate.paceWindows,
+      now,
+    ),
+  }));
+  const candidate = [
+    ...paced.filter(({ over }) => !over),
+    ...paced.filter(({ over }) => over),
+  ]
+    .map(({ candidate }) => candidate)
+    .find((c) => {
+      const sameCli = running.filter((p) => p.cli === c.cli);
+      const provider = modelProvider(c.model);
+      return (
+        under(sameCli.length, settings.limits[limitKey(c.cli, "cli")]) &&
+        (!provider ||
+          under(
+            sameCli.filter(
+              (p) => p.model && modelProvider(p.model) === provider,
+            ).length,
+            settings.limits[limitKey(c.cli, "provider", provider)],
+          )) &&
         under(
-          sameCli.filter((p) => p.model && modelProvider(p.model) === provider)
-            .length,
-          settings.limits[limitKey(c.cli, "provider", provider)],
-        )) &&
-      under(
-        sameCli.filter((p) => p.model === c.model).length,
-        settings.limits[limitKey(c.cli, "model", c.model)],
-      )
-    );
-  });
+          sameCli.filter((p) => p.model === c.model).length,
+          settings.limits[limitKey(c.cli, "model", c.model)],
+        )
+      );
+    });
   return candidate ? { candidate } : { waiting: "capacity", waitingReasons };
 }

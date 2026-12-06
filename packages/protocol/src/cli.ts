@@ -182,6 +182,61 @@ export function belowUsageMinimum(
   }
   return applicable.some((window) => window.remaining < threshold);
 }
+/**
+ * Whether current usage runs ahead of the ideal pace by more than the margin.
+ * Missing reset times and missing usage never count as over pace.
+ */
+export function overUsagePace(
+  paceMargin: string | undefined,
+  usage?: CliUsage,
+  model = "",
+  selected?: readonly UsageWindowSelection[],
+  now = Date.now(),
+): boolean {
+  if (!paceMargin || !usage?.windows.length) return false;
+  const applicable = usage.windows.filter((window) =>
+    usageAppliesToModel(window, model),
+  );
+  if (applicable.length === 0) return false;
+  const matchesSelection = (
+    window: CliUsage["windows"][number],
+    selection: UsageWindowSelection,
+  ) =>
+    window.minutes === selection.minutes &&
+    (window.name ?? "") === (selection.name ?? "");
+  const matched = selected?.length
+    ? applicable.filter((window) =>
+        selected.some((selection) => matchesSelection(window, selection)),
+      )
+    : [];
+  let targets = matched;
+  if (targets.length === 0) {
+    const long = applicable.filter((window) => window.minutes >= 1440);
+    targets = long.length > 0 ? long : applicable;
+  }
+  const margin = Number(paceMargin);
+  if (!Number.isFinite(margin)) return false;
+  return targets.some((window) => {
+    if (
+      window.resetsAt === undefined ||
+      !Number.isFinite(window.resetsAt) ||
+      !Number.isFinite(window.minutes) ||
+      window.minutes <= 0 ||
+      !Number.isFinite(now)
+    )
+      return false;
+    const remainingMinutes = (window.resetsAt - now) / 60000;
+    if (!(remainingMinutes > 0)) return false;
+    const elapsedMinutes = window.minutes - remainingMinutes;
+    if (!(elapsedMinutes >= 0)) return false;
+    const expectedUsed = Math.min(
+      100,
+      Math.max(0, (elapsedMinutes / window.minutes) * 100),
+    );
+    const used = 100 - window.remaining;
+    return window.remaining < 100 && used > expectedUsed + margin;
+  });
+}
 export type CliDefinitionFileKind = "usage" | "tokens" | "plugin";
 export interface CliDefinitionFile {
   name: string;

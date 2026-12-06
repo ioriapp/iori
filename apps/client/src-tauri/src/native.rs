@@ -92,6 +92,8 @@ pub(crate) struct NativeState {
         tauri::async_runtime::Mutex<HashMap<String, Arc<crate::terminal::TerminalStream>>>,
     endpoint: tauri::async_runtime::Mutex<transport::RelayEndpoint>,
     connections: tauri::async_runtime::Mutex<transport::ConnectionTable>,
+    #[cfg(not(target_os = "android"))]
+    pub(crate) forwards: tokio::sync::Mutex<crate::port_forward::Forwards>,
     connect_gates: StdMutex<HashMap<String, Arc<tauri::async_runtime::Mutex<()>>>>,
     stream_stops: Arc<tauri::async_runtime::Mutex<transport::StreamStops>>,
 }
@@ -109,6 +111,8 @@ impl NativeState {
             terminals: tauri::async_runtime::Mutex::new(HashMap::new()),
             endpoint: Default::default(),
             connections: Default::default(),
+            #[cfg(not(target_os = "android"))]
+            forwards: Default::default(),
             connect_gates: StdMutex::new(HashMap::new()),
             stream_stops: Default::default(),
         }

@@ -27,6 +27,7 @@ import type { OpenWorktree } from "./MobileHome.tsx";
 import { hasWindowChrome } from "./native.ts";
 import { Navigation, worktreesOf } from "./Navigation.tsx";
 import { worktreeLayoutDefault } from "./new-worktree-layout-store.ts";
+import { PortForwardPopover } from "./PortForwardPopover.tsx";
 import { useMobileBoards } from "./teams/mobile-boards.ts";
 import { createWorkspaceDockAdapter } from "./workspace-dock-adapter.ts";
 import {
@@ -1102,6 +1103,9 @@ function WorkspaceFrameInner({
 
 export function WorkspaceFrame(props: WorkspaceFrameProps) {
   const [usageHost, setUsageHost] = useState(props.state.host?.publicKey ?? "");
+  const statusHosts = (props.state.initial?.hosts ?? []).map(
+    (host) => props.state.observedHosts[host.publicKey] ?? host,
+  );
   return (
     <TooltipProvider>
       <div
@@ -1141,6 +1145,13 @@ export function WorkspaceFrame(props: WorkspaceFrameProps) {
           clisRevision={props.clisRevision}
           usageHost={usageHost}
           defaultShellChange={props.defaultShellChange}
+          accessory={
+            <PortForwardPopover
+              hosts={statusHosts}
+              connectedHosts={props.state.connectedHosts}
+              t={props.t}
+            />
+          }
         />
       </div>
     </TooltipProvider>

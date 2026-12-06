@@ -86,6 +86,9 @@ export interface TeamChild {
   roleName?: string;
   difficulty: Difficulty;
   resumeFile?: string;
+  // Continued with --skip-candidate: while this child waits for a candidate,
+  // every assignment already made in the task is skipped.
+  skipCandidate?: boolean;
   messageFiles?: string[];
   pendingMessageFiles?: string[];
   inputs?: { at: number; body: string }[];

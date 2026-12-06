@@ -3,7 +3,7 @@ import { updateCommands } from "./updates.mjs";
 import { randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { lookup } from "node:dns/promises";
-import { isIP } from "node:net";
+import { createServer as createTcpServer, isIP } from "node:net";
 import { WebSocket, WebSocketServer } from "ws";
 import { loadNativeAddon } from "../../apps/host/src/native.ts";
 import { openStorage } from "./storage.mjs";
@@ -70,6 +70,70 @@ function writeFrame(stream, json) {
   const header = Buffer.alloc(4);
   header.writeUInt32BE(bytes.length);
   return stream.write(Buffer.concat([header, bytes]));
+}
+
+function listen(server, port) {
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, "127.0.0.1", () => {
+      server.off("error", reject);
+      resolve();
+    });
+  });
+}
+
+async function relayPort(socket, peer, remotePort) {
+  let stream;
+  let sendFinished = false;
+  let completed = false;
+  const cancel = () => {
+    if (stream && !completed)
+      void Promise.allSettled([
+        ...(sendFinished ? [] : [stream.reset(0)]),
+        stream.stop(0),
+      ]);
+  };
+  const closed = (hadError) => {
+    if (hadError || !socket.readableEnded || !socket.writableFinished) cancel();
+  };
+  socket.on("error", () => socket.destroy());
+  socket.once("close", closed);
+  try {
+    if (!peer) return;
+    stream = await peer.openBi();
+    if (socket.destroyed) return;
+    await writeFrame(
+      stream,
+      JSON.stringify({ kind: "port-forward", port: remotePort }),
+    );
+    if (JSON.parse(await readFrame(stream, peer))?.ok !== true) return;
+    await Promise.all([
+      (async () => {
+        for await (const chunk of socket) await stream.write(chunk);
+        await stream.finish();
+        sendFinished = true;
+      })(),
+      (async () => {
+        for (;;) {
+          const chunk = await stream.read(64 * 1024);
+          if (chunk === null) break;
+          await new Promise((resolve, reject) => {
+            socket.write(chunk, (error) => (error ? reject(error) : resolve()));
+          });
+        }
+        socket.end();
+      })(),
+    ]);
+    completed = true;
+  } catch {
+    // A rejected stream or socket ends this TCP connection, not the listener.
+  } finally {
+    if (!completed) {
+      cancel();
+      socket.destroy();
+    }
+    socket.off("close", closed);
+  }
 }
 
 function requestFaults() {
@@ -212,6 +276,7 @@ function session(
   const byHost = new Map();
   const streams = new Map();
   const earlyCancels = new Set();
+  const forwards = new Map();
   let disposed = false;
   const emit = (event, payload) => {
     if (ws.readyState === WebSocket.OPEN)
@@ -322,6 +387,27 @@ function session(
     }
   };
 
+  const forwardKey = (hostKey, remotePort) =>
+    JSON.stringify([hostKey, remotePort]);
+  const stopForward = async (key) => {
+    const entry = forwards.get(key);
+    if (!entry) return;
+    entry.stopping ??= (async () => {
+      await entry.ready.catch(() => {});
+      if (forwards.get(key) !== entry) return;
+      for (const socket of entry.sockets) socket.destroy();
+      await new Promise((resolve) => entry.server.close(resolve));
+      if (forwards.get(key) === entry) forwards.delete(key);
+    })();
+    return entry.stopping;
+  };
+  const stopHostForwards = (hostKey) =>
+    Promise.all(
+      [...forwards]
+        .filter(([, entry]) => entry.hostKey === hostKey)
+        .map(([key]) => stopForward(key)),
+    );
+
   const commands = {
     ...updateCommands(updateSource, { download: updateDownload }),
     ...(hostUninstall ? removalCommands(onResponse) : {}),
@@ -399,6 +485,7 @@ function session(
           void peer.closed().then((reason) => {
             if (connections.delete(connectionId)) {
               byHost.delete(key);
+              if (reason.includes("not_registered")) void stopHostForwards(key);
               emit("native://disconnected", {
                 connectionId,
                 reason: reason.includes("not_registered")
@@ -416,7 +503,60 @@ function session(
       }
       return byHost.get(key);
     },
-    native_disconnect: ({ connectionId }) => {
+    native_port_forward_start: async ({ hostKey, remotePort }) => {
+      string(hostKey);
+      if (!Number.isInteger(remotePort) || remotePort < 1 || remotePort > 65535)
+        throw new Error("Invalid port.");
+      const key = forwardKey(hostKey, remotePort);
+      while (forwards.get(key)?.stopping) await forwards.get(key).stopping;
+      if (disposed) throw new Error("browser closed");
+      const previous = forwards.get(key);
+      if (previous) return previous.ready;
+      const sockets = new Set();
+      const server = createTcpServer({ allowHalfOpen: true }, (socket) => {
+        sockets.add(socket);
+        socket.once("close", () => sockets.delete(socket));
+        const peer = [...connections.values()].find(
+          (peer) => peer.remotePublicKeyHex === hostKey,
+        );
+        void relayPort(socket, peer, remotePort);
+      });
+      const entry = { hostKey, sockets, server };
+      entry.ready = (async () => {
+        try {
+          try {
+            await listen(server, remotePort);
+          } catch (error) {
+            if (error.code !== "EADDRINUSE" && error.code !== "EACCES")
+              throw error;
+            await listen(server, 0);
+          }
+          return { hostKey, remotePort, localPort: server.address().port };
+        } catch (error) {
+          if (forwards.get(key) === entry) forwards.delete(key);
+          throw error;
+        }
+      })();
+      forwards.set(key, entry);
+      return entry.ready;
+    },
+    native_port_forward_stop: ({ hostKey, remotePort }) =>
+      stopForward(forwardKey(string(hostKey), remotePort)),
+    native_port_forward_list: async () => {
+      const ports = await Promise.all(
+        [...forwards.values()]
+          .filter((entry) => !entry.stopping)
+          .map((entry) => entry.ready),
+      );
+      return ports.sort((a, b) =>
+        a.hostKey < b.hostKey
+          ? -1
+          : a.hostKey > b.hostKey
+            ? 1
+            : a.remotePort - b.remotePort,
+      );
+    },
+    native_disconnect: async ({ connectionId }) => {
       const peer = connections.get(string(connectionId));
       if (!peer) return;
       connections.delete(connectionId);
@@ -429,6 +569,7 @@ function session(
             byHost.delete(key);
         });
       peer.close(0, Buffer.from("client disconnected"));
+      await stopHostForwards(peer.remotePublicKeyHex);
     },
     native_request: async ({ connectionId, json, cancelKey }) => {
       const { method, params } = JSON.parse(json);
@@ -545,6 +686,7 @@ function session(
   });
   const close = async () => {
     disposed = true;
+    await Promise.all([...forwards.keys()].map(stopForward));
     await Promise.all([...streams.values()].map(stop));
     for (const peer of connections.values())
       peer.close(0, Buffer.from("browser closed"));

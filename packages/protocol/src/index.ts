@@ -17,6 +17,7 @@ export * from "./board.ts";
 export {
   usageAppliesToModel,
   belowUsageMinimum,
+  overUsagePace,
   orderUsageWindows,
   selectUsageWindow,
   statusBarUsageWindows,
@@ -124,6 +125,8 @@ export type {
   RelaySettings,
   Device,
   HostInfo,
+  PortForwardRequest,
+  PortForwardResponse,
   FolderEntry,
   ForgeMapping,
   GitHubAccounts,
@@ -131,4 +134,11 @@ export type {
   ForgeStatus,
   Worktree,
   FolderHistoryItem,
+} from "./host-values.ts";
+export {
+  PORT_FORWARD_MAX_PORT,
+  isPortForwardFrame,
+  isPortForwardPort,
+  parsePortForwardRequest,
+  parsePortForwardResponse,
 } from "./host-values.ts";

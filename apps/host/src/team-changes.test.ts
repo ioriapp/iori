@@ -162,6 +162,30 @@ test("selecting a minimum usage window is recorded as a candidate change", () =>
   ]);
 });
 
+test("usage pace settings are recorded as candidate changes", () => {
+  const before = parseTeamDefinition(templates.development);
+  before.roles[0]!.candidates.medium = [
+    {
+      id: "worker-candidate",
+      cli: "codex",
+      model: "",
+      tools: [],
+      minimum: "",
+    },
+  ];
+  const name = before.roles[0]!.name;
+  const margin = structuredClone(before);
+  margin.roles[0]!.candidates.medium[0]!.paceMargin = "10";
+  assert.deepEqual(teamChanges(before, margin), [
+    { item: "Candidates", name, action: "changed" },
+  ]);
+  const windows = structuredClone(before);
+  windows.roles[0]!.candidates.medium[0]!.paceWindows = [{ minutes: 10080 }];
+  assert.deepEqual(teamChanges(before, windows), [
+    { item: "Candidates", name, action: "changed" },
+  ]);
+});
+
 test("role order changes only when retained roles move relative to one another", () => {
   const before = templates.development!;
   const [first, second, removed, ...rest] = before.roles;

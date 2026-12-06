@@ -150,6 +150,14 @@ impl StreamStops {
 }
 
 impl NativeState {
+    #[cfg(not(target_os = "android"))]
+    pub(crate) async fn connection_for_host(&self, host_key: &str) -> Option<Connection> {
+        let connections = self.connections.lock().await;
+        let id = connections.by_host.get(host_key)?;
+        let entry = connections.by_id.get(id)?;
+        Some(entry.connection.clone())
+    }
+
     fn connection_gate(
         &self,
         host_key: &str,
@@ -342,6 +350,15 @@ pub(super) async fn connect(
             is_current
         };
         if should_notify {
+            #[cfg(not(target_os = "android"))]
+            if reason == "not_registered" {
+                state_for_close
+                    .forwards
+                    .lock()
+                    .await
+                    .stop_host(&host_key)
+                    .await;
+            }
             let _ = app_for_close.emit(
                 "native://disconnected",
                 DisconnectedEvent {
@@ -514,9 +531,18 @@ pub(super) async fn disconnect(
         if connections.by_host.get(&entry.host_key) == Some(&connection_id) {
             connections.by_host.remove(&entry.host_key);
         }
-        entry.connection
+        entry
     };
-    connection.close(0_u32.into(), b"client disconnected");
+    #[cfg(not(target_os = "android"))]
+    state
+        .forwards
+        .lock()
+        .await
+        .stop_host(&connection.host_key)
+        .await;
+    connection
+        .connection
+        .close(0_u32.into(), b"client disconnected");
     Ok(())
 }
 

@@ -48,7 +48,13 @@ export type ChildRowProps = {
   branches: Record<string, string>;
 };
 
-function Elapsed({ child }: { child: ChildSummary }) {
+function Elapsed({
+  child,
+  current,
+}: {
+  child: ChildSummary;
+  current: boolean;
+}) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     if (!child.startedAt) return;
@@ -63,7 +69,12 @@ function Elapsed({ child }: { child: ChildSummary }) {
       1000,
   );
   return (
-    <time className="cli-elapsed shrink-0 self-center text-xs tabular-nums text-muted-foreground">
+    <time
+      className={cn(
+        "cli-elapsed shrink-0 self-center text-2xs tabular-nums",
+        current ? "text-muted-foreground" : "text-sidebar-muted-foreground",
+      )}
+    >
       {seconds < 60
         ? `${seconds}s`
         : seconds < 3600
@@ -128,9 +139,9 @@ export function ChildRows(props: ChildRowProps) {
         <div className="nav-child-line group/child flex items-center">
           <SidebarMenuButton
             className={cn(
-              "nav-session nav-child-button flex h-auto min-h-9 min-w-0 flex-1 items-center gap-1.5 rounded-md py-1 pr-1.5 pl-2 text-sm text-muted-foreground transition-colors disabled:opacity-100 [@media(pointer:coarse)]:min-h-10",
+              "nav-session nav-child-button flex h-auto min-h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md py-1 pr-1.5 pl-2 text-[0.8125rem] text-sidebar-muted-foreground transition-colors disabled:opacity-100 [@media(pointer:coarse)]:min-h-10 [&_.cli-icon]:opacity-80",
               isCurrent &&
-                "is-current bg-primary/15 font-semibold text-foreground",
+                "is-current bg-primary/15 font-semibold text-foreground [&_.cli-icon]:opacity-100",
             )}
             title={[
               child.role,
@@ -162,17 +173,24 @@ export function ChildRows(props: ChildRowProps) {
                     "nav-child-role shrink-0",
                     isCurrent
                       ? "font-semibold text-foreground"
-                      : "font-medium text-foreground/80",
+                      : "font-medium text-foreground/65",
                   )}
                 >
                   {child.role}
                 </span>
-                <span className="nav-child-task min-w-0 flex-1 truncate text-muted-foreground">
+                <span className="nav-child-task min-w-0 flex-1 truncate text-sidebar-muted-foreground">
                   {child.title}
                 </span>
-                <Elapsed child={child} />
+                <Elapsed child={child} current={isCurrent} />
               </span>
-              <span className="nav-child-detail flex min-w-0 items-center pl-3 text-xs leading-normal text-muted-foreground [&>.cli-icon]:mr-1 [&>.cli-icon]:shrink-0">
+              <span
+                className={cn(
+                  "nav-child-detail flex min-w-0 items-center pl-3 text-2xs leading-normal [&>.cli-icon]:mr-1 [&>.cli-icon]:shrink-0",
+                  isCurrent
+                    ? "text-muted-foreground"
+                    : "text-sidebar-muted-foreground",
+                )}
+              >
                 {child.cli && (
                   <>
                     <CliIcon
@@ -277,7 +295,7 @@ export function ChildRows(props: ChildRowProps) {
                   size="sm"
                   disabled={removing}
                   className={cn(
-                    "nav-child-branch h-auto min-h-7 w-full justify-start gap-1.5 border-0 py-0.5 pr-2 pl-2 text-xs font-normal text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
+                    "nav-child-branch h-auto min-h-6 w-full justify-start gap-1.5 border-0 py-0.5 pr-2 pl-2 text-xs font-normal text-sidebar-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground [@media(pointer:coarse)]:min-h-9",
                     removing &&
                       "is-deleting pointer-events-none cursor-default text-muted-foreground opacity-100",
                   )}
@@ -309,7 +327,7 @@ export function ChildRows(props: ChildRowProps) {
   if (children.length === 0) return null;
 
   return (
-    <div className="nav-children ml-3.5 border-l border-sidebar-border/45 pl-1">
+    <div className="nav-children ml-3">
       {grouped(live)}
       {ended.length > 0 && (
         <Collapsible open={expanded} onOpenChange={setExpanded}>
@@ -317,7 +335,7 @@ export function ChildRows(props: ChildRowProps) {
             <Button
               variant="ghost"
               size="sm"
-              className="nav-children-toggle h-auto min-h-7 w-full justify-start gap-1.5 py-0.5 pr-2 pl-2 text-xs font-normal text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground [@media(pointer:coarse)]:min-h-9"
+              className="nav-children-toggle h-auto min-h-6 w-full justify-start gap-1.5 py-0.5 pr-2 pl-2 text-xs font-normal text-sidebar-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground [@media(pointer:coarse)]:min-h-9"
               disabled={ended.every((child) =>
                 props.isRemoving?.(
                   child.worktreeRemoved

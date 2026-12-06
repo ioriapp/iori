@@ -161,6 +161,50 @@ test("usage minimum preserves priority at the boundary, skips depleted candidate
   );
 });
 
+test("usage pace soft-defers over-pace candidates and keeps priority when all are over pace", () => {
+  const minute = 60_000;
+  const now = 1_800_000_000_000;
+  const usageWindow = (remaining: number) => ({
+    remaining,
+    minutes: 10080,
+    resetsAt: now + (10080 - 1008) * minute,
+  });
+  const over = {
+    ...candidate("over", "codex", "gpt-luna"),
+    paceMargin: "10",
+  };
+  const within = {
+    ...candidate("within", "claude", "haiku"),
+    paceMargin: "10",
+  };
+  const paceRole: Role = {
+    ...role,
+    candidates: { high: [over, within], medium: [], low: [] },
+  };
+  const usage = new Map<string, CliUsage>([
+    ["codex", { windows: [usageWindow(79)] }],
+    ["claude", { windows: [usageWindow(90)] }],
+  ]);
+  const choose = (initialUsagePending: ReadonlySet<string> = new Set()) =>
+    chooseCandidate(
+      paceRole,
+      "high",
+      new Set(["codex", "claude"]),
+      [],
+      { defaultTeam: "", limits: {} },
+      "conversation",
+      usage,
+      new Set(),
+      initialUsagePending,
+      undefined,
+      now,
+    ).candidate;
+  assert.equal(choose(), within);
+  usage.set("claude", { windows: [usageWindow(70)] });
+  assert.equal(choose(), over);
+  assert.equal(choose(new Set(["codex"]))?.id, over.id);
+});
+
 test("candidate assignment uses the selected usage window and falls back when it is missing", () => {
   const codex = {
     ...candidate("codex", "codex", "gpt-6-luna"),
