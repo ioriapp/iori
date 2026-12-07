@@ -312,6 +312,7 @@ function BoardAgentRow({
                 <TaskHistory
                   host={host}
                   task={agent.task}
+                  childId={agent.id}
                   t={t}
                   language={language}
                   onOpenTerminal={onOpenTerminal}

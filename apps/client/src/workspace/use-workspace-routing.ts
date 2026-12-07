@@ -90,6 +90,9 @@ export function useWorkspaceRouting({
   startingAttentionRef,
   isPoppedOutTab,
   forwardOpenFile,
+  forwardFileHistory,
+  forwardOpenDiff,
+  forwardSelectWorktree,
   forwardWorkspaceSearch,
   registerFilesFlush,
 }: {
@@ -157,6 +160,18 @@ export function useWorkspaceRouting({
     file: { path: string; kind?: "file" | "directory"; line?: number },
     worktree?: WorktreeChoice,
   ) => void;
+  forwardFileHistory?: (
+    tabId: string,
+    path: string,
+    worktreePath: string,
+  ) => void;
+  forwardOpenDiff?: (
+    tabId: string,
+    path: string,
+    worktreePath: string,
+    baseBranch?: string,
+  ) => void;
+  forwardSelectWorktree?: (tabId: string, path: string) => void;
   forwardWorkspaceSearch?: (tabId: string, folder?: string) => void;
   registerFilesFlush?: (panelId: string, flush: FilesFlush | undefined) => void;
 }) {
@@ -390,6 +405,27 @@ export function useWorkspaceRouting({
     [workspace],
   );
 
+  /** The Git tab of the layout shown, while it is in another window. */
+  const poppedOutGitTab = useCallback(() => {
+    const tab = workspace
+      .getSnapshot()
+      .tabs.find((item) => item.kind === "git");
+    return tab && isPoppedOutTab?.(tab.id) ? tab : undefined;
+  }, [isPoppedOutTab, workspace]);
+
+  /** Shows a worktree of the layout in its Git View, wherever that View is. */
+  const openGit = useCallback(
+    (cwd: string) => {
+      const poppedOut = poppedOutGitTab();
+      if (poppedOut) forwardSelectWorktree?.(poppedOut.id, cwd);
+      else {
+        const id = addPanel("git");
+        if (id) selectReadingWorktree(id, cwd);
+      }
+    },
+    [addPanel, forwardSelectWorktree, poppedOutGitTab, selectReadingWorktree],
+  );
+
   useEffect(() => {
     if (
       !branchToOpen ||
@@ -399,8 +435,7 @@ export function useWorkspaceRouting({
       !samePath(selectedTarget.cwd, branchToOpen.parentCwd)
     )
       return;
-    const id = addPanel("git");
-    if (id) selectReadingWorktree(id, branchToOpen.cwd);
+    openGit(branchToOpen.cwd);
     setBranchToOpen(undefined);
   }, [
     branchToOpen,
@@ -408,8 +443,7 @@ export function useWorkspaceRouting({
     loadedLayoutScope,
     scope,
     selectedTarget,
-    addPanel,
-    selectReadingWorktree,
+    openGit,
   ]);
 
   useEffect(() => {
@@ -572,15 +606,15 @@ export function useWorkspaceRouting({
     (text: string, terminalId?: string): boolean => {
       if (!selectedTarget || !text) return false;
       const hostKey = selectedTarget.host.publicKey;
-      const chosen = terminalId
-        ? agentTargets.find((item) => item.terminalId === terminalId)
-        : agentTargets[0];
+      // A named Terminal may come from an earlier list than agentTargets, such
+      // as the one the other window shows.
+      const chosen = terminalId || agentTargets[0]?.terminalId;
       if (!chosen) return false;
       const childTerminalIds =
         childDisplay[hostKey]?.terminalIds ?? new Set<string>();
       const summary = terminalLists[hostKey]?.terminals.find(
         (terminal) =>
-          terminal.id === chosen.terminalId &&
+          terminal.id === chosen &&
           !terminal.teamChild &&
           !childTerminalIds.has(terminal.id),
       );
@@ -717,6 +751,11 @@ export function useWorkspaceRouting({
         else backHandlers.current.delete(key);
       },
       openFileHistory: (path, worktreePath) => {
+        const poppedOut = poppedOutGitTab();
+        if (poppedOut) {
+          forwardFileHistory?.(poppedOut.id, path, worktreePath);
+          return;
+        }
         const tabId = addPanel("git");
         if (tabId) {
           selectReadingWorktree(tabId, worktreePath);
@@ -733,6 +772,11 @@ export function useWorkspaceRouting({
           current?.id === id ? undefined : current,
         ),
       openDiff: (path, worktreePath, baseBranch) => {
+        const poppedOut = poppedOutGitTab();
+        if (poppedOut) {
+          forwardOpenDiff?.(poppedOut.id, path, worktreePath, baseBranch);
+          return;
+        }
         const tabId = addPanel("git");
         if (tabId) {
           selectReadingWorktree(tabId, worktreePath);
@@ -795,6 +839,9 @@ export function useWorkspaceRouting({
       fileHistoryRequest,
       diffOpenRequest,
       forwardOpenFile,
+      forwardFileHistory,
+      forwardOpenDiff,
+      poppedOutGitTab,
       isPoppedOutTab,
       registerFilesFlush,
       sendPathToTerminal,
@@ -859,7 +906,7 @@ export function useWorkspaceRouting({
       [addPanel, forwardWorkspaceSearch, isPoppedOutTab, workspace],
     ),
     targetFolder,
-    selectReadingWorktree,
+    openGit,
     viewServices,
     hasPendingTransition,
   };

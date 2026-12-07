@@ -79,7 +79,7 @@ export const teamMethods = {
   "teams.boards": method(emptyParams, hostResult<{ boards: BoardSummary[] }>()),
   "teams.records": method(boardFilter, hostResult<RecordsData>()),
   "teams.task.history": method(
-    v.object({ taskId: identifier }),
+    v.object({ taskId: identifier, childId: v.optional(identifier) }),
     hostResult<TaskHistoryData>(),
   ),
   "teams.children": method(

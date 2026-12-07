@@ -26,7 +26,10 @@ export async function handleTeams(
     case "teams.task.history":
       response = {
         ok: true,
-        result: await host.teamManager.taskHistory(request.params.taskId),
+        result: await host.teamManager.taskHistory(
+          request.params.taskId,
+          request.params.childId,
+        ),
       };
       break;
     case "teams.children":

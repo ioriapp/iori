@@ -11,13 +11,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from "./components/ui/dialog.tsx";
-import {
-  FilesPane,
-  type FilesFlush,
-  type FilesViewState,
-} from "./files/FilesPane.tsx";
+import { FilesPane, type FilesFlush } from "./files/FilesPane.tsx";
 import { FileTransferDialogs } from "./files/FileUploads.tsx";
 import { fileTransfers } from "./files/transfers.ts";
+import type { AgentTarget } from "./forge/AgentTargetPicker.tsx";
+import { GitPane } from "./git/GitPane.tsx";
 import { translator } from "./i18n.ts";
 import {
   hasWindowChrome,
@@ -42,7 +40,10 @@ import {
   type HostConnections,
 } from "./reading/transport.ts";
 import type {
+  DiffOpenRequest,
+  FileHistoryRequest,
   FileOpenRequest,
+  OpenFile,
   WorkspaceSearchRequest,
   WorktreeChoice,
 } from "./workspace-panel.tsx";
@@ -66,15 +67,14 @@ const send = (message: PopoutToMainMessage) =>
 
 /**
  * One Host's connection in a window that does not run the shell's connection
- * controller. It starts from the main window's connection, which the Client
- * process shares, and opens a connection of its own, to this Host only, when
- * that one is lost.
+ * controller. The Client process keeps one connection per Host for all its
+ * windows: this one starts from the main window's, asks for the Host's
+ * connection again when that one is lost, and never closes it, because the main
+ * window may be using it.
  */
 class PopoutConnection implements HostConnections {
   #host?: HostInfo;
   #connectionId?: string;
-  /** A connection this window opened itself, and so closes itself. */
-  #owned?: string;
   #snapshot: { connectedHosts: string[] } = { connectedHosts: [] };
   readonly #listeners = new Set<() => void>();
   #retry?: ReturnType<typeof setTimeout>;
@@ -146,8 +146,6 @@ class PopoutConnection implements HostConnections {
     this.#attachment++;
     clearTimeout(this.#retry);
     this.#retry = undefined;
-    if (this.#owned) void native.disconnect(this.#owned).catch(noop);
-    this.#owned = undefined;
     this.#host = undefined;
     this.#connectionId = undefined;
     this.#backoff = 1000;
@@ -168,7 +166,6 @@ class PopoutConnection implements HostConnections {
   }
 
   #lost(reason: string) {
-    if (this.#owned === this.#connectionId) this.#owned = undefined;
     this.#connectionId = undefined;
     this.#publish();
     // A Host that no longer registers this device is not retried.
@@ -180,11 +177,7 @@ class PopoutConnection implements HostConnections {
     if (!host || attachment !== this.#attachment) return;
     try {
       const { connectionId } = await native.connect(host);
-      if (attachment !== this.#attachment) {
-        void native.disconnect(connectionId).catch(noop);
-        return;
-      }
-      this.#owned = connectionId;
+      if (attachment !== this.#attachment) return;
       this.#backoff = 1000;
       this.#set(connectionId);
     } catch {
@@ -204,7 +197,7 @@ class PopoutConnection implements HostConnections {
 
 type Appearance = { theme: string; uiFontSize: number; locale: string };
 
-/** The Files View shown now, from the payload and what the main window has sent since. */
+/** The View shown now, from the payload and what the main window has sent since. */
 type Session = {
   /** Tells one shown tab from the next, even for the same Host and folder. */
   id: number;
@@ -213,7 +206,12 @@ type Session = {
   worktrees: WorktreeChoice[];
   openRequest?: FileOpenRequest;
   searchRequest?: WorkspaceSearchRequest;
+  agentTargets: AgentTarget[];
+  fileHistoryRequest?: FileHistoryRequest;
+  diffOpenRequest?: DiffOpenRequest;
 };
+type RequestName =
+  "openRequest" | "searchRequest" | "fileHistoryRequest" | "diffOpenRequest";
 /** undefined while loading; "unavailable" when there is nothing usable to show. */
 type Shown = Session | "unavailable" | undefined;
 
@@ -239,7 +237,7 @@ function useAppearance({ theme, uiFontSize, locale }: Appearance) {
   }, [theme, uiFontSize, locale, systemDark]);
 }
 
-/** The window a Files View moves to: the View itself, and the way back to the main window. */
+/** The window a View moves to: the View itself, and the way back to the main window. */
 export function PopoutFilesApp() {
   const [shown, setShown] = useState<Shown>();
   const [appearance, setAppearance] = useState<Appearance>(() => ({
@@ -294,10 +292,13 @@ export function PopoutFilesApp() {
       clientOs: initial.clientOs,
       worktrees: payload.worktrees,
       openRequest: payload.openRequest,
+      agentTargets: payload.agentTargets ?? [],
+      fileHistoryRequest: payload.fileHistoryRequest,
+      diffOpenRequest: payload.diffOpenRequest,
     });
   };
 
-  const reportViewState = useCallback((id: number, state: FilesViewState) => {
+  const reportViewState = useCallback((id: number, state: unknown) => {
     const current = shownRef.current;
     if (id !== live.current || typeof current !== "object") return;
     const { scopeKey, tabId, panelId } = current.payload;
@@ -398,14 +399,28 @@ export function PopoutFilesApp() {
       if (typeof current !== "object") return current;
       if (message.kind === "worktrees")
         return { ...current, worktrees: message.worktrees };
+      if (message.kind === "agent-targets")
+        return { ...current, agentTargets: message.agentTargets };
       if (message.request.tabId !== current.payload.tabId) return current;
       if (message.kind === "workspace-search")
         return { ...current, searchRequest: message.request };
+      if (message.kind === "file-history")
+        return { ...current, fileHistoryRequest: message.request };
+      if (message.kind === "open-diff")
+        return { ...current, diffOpenRequest: message.request };
       return { ...current, openRequest: message.request };
     });
   };
 
-  // Another Files View moves to this window: the shown one goes back first.
+  // A request the View has handled is not handed to it again.
+  const requestShown = (name: RequestName, id: number) =>
+    setShown((current) =>
+      typeof current === "object" && current[name]?.id === id
+        ? { ...current, [name]: undefined }
+        : current,
+    );
+
+  // Another View moves to this window: the shown one goes back first.
   const onPayload = async (raw: string) => {
     const next = parsePopoutFilesPayload(raw);
     if (!next) return;
@@ -441,7 +456,7 @@ export function PopoutFilesApp() {
       else stops.push(stop);
     };
     void (async () => {
-      // Listen first, so that no Files View sent to this window is missed.
+      // Listen first, so that no View sent to this window is missed.
       await Promise.all([
         native
           .onPopoutEvent("native://main-to-popout", (raw) =>
@@ -528,21 +543,7 @@ export function PopoutFilesApp() {
               viewState={viewStateRef.current}
               onViewState={reportViewState}
               registerFlush={registerFlush}
-              onFileOpened={(id) =>
-                setShown((current) =>
-                  typeof current === "object" && current.openRequest?.id === id
-                    ? { ...current, openRequest: undefined }
-                    : current,
-                )
-              }
-              onSearchRequestShown={(id) =>
-                setShown((current) =>
-                  typeof current === "object" &&
-                  current.searchRequest?.id === id
-                    ? { ...current, searchRequest: undefined }
-                    : current,
-                )
-              }
+              onRequestShown={requestShown}
             />
           </div>
           <FileTransferDialogs />
@@ -612,20 +613,19 @@ function PopoutFilesView({
   viewState,
   onViewState,
   registerFlush,
-  onFileOpened,
-  onSearchRequestShown,
+  onRequestShown,
 }: {
   session: Session;
   locale: string;
   connections: HostConnections;
   viewState: unknown;
-  onViewState: (id: number, state: FilesViewState) => void;
+  onViewState: (id: number, state: unknown) => void;
   registerFlush: (flush: FilesFlush | undefined) => void;
-  onFileOpened: (id: number) => void;
-  onSearchRequestShown: (id: number) => void;
+  onRequestShown: (name: RequestName, id: number) => void;
 }) {
   const { payload, clientOs } = session;
   const { scopeKey, hostKey, worktreePath } = payload;
+  const viewKind = payload.viewKind ?? "files";
   const transport = useMemo(
     () => createReadingTransport(hostKey, connections),
     [hostKey, connections],
@@ -640,6 +640,45 @@ function PopoutFilesView({
         : undefined,
     [payload.revealInFileManager, clientOs],
   );
+  const selectWorktree = (path: string) =>
+    void send({ kind: "select-worktree", scopeKey, path });
+  const openFileInMain = (file: OpenFile, standalone?: boolean) =>
+    void send({ kind: "open-file-in-main", scopeKey, file, standalone });
+  if (viewKind === "git")
+    return (
+      <GitPane
+        transport={transport}
+        hostKey={hostKey}
+        root={payload.cwd}
+        label={payload.label}
+        worktrees={session.worktrees}
+        onSelectWorktree={selectWorktree}
+        locale={locale}
+        visible
+        viewState={payload.initialViewState}
+        onViewState={(state) => onViewState(session.id, state)}
+        fileHistoryRequest={session.fileHistoryRequest}
+        onFileHistoryShown={(id) => onRequestShown("fileHistoryRequest", id)}
+        diffOpenRequest={session.diffOpenRequest}
+        onDiffOpened={(id) => onRequestShown("diffOpenRequest", id)}
+        onOpenFile={openFileInMain}
+        agentTargets={session.agentTargets}
+        onSendTextToTerminal={
+          session.agentTargets.length > 0
+            ? (text, terminalId) => {
+                void send({
+                  kind: "send-text-to-terminal",
+                  scopeKey,
+                  text,
+                  terminalId,
+                });
+                return true;
+              }
+            : undefined
+        }
+      />
+    );
+  const standalone = viewKind === "file" ? payload.file : undefined;
   const external = payload.externalFolder;
   return (
     <FilesPane
@@ -647,21 +686,23 @@ function PopoutFilesView({
       hostKey={hostKey}
       root={payload.file?.root ?? payload.cwd}
       label={payload.label}
-      worktrees={external ? [] : session.worktrees}
-      onSelectWorktree={(path) =>
-        void send({ kind: "select-worktree", scopeKey, path })
-      }
+      standalone={standalone}
+      onOpenFile={standalone ? openFileInMain : undefined}
+      worktrees={external || standalone ? [] : session.worktrees}
+      onSelectWorktree={selectWorktree}
       locale={locale}
       viewState={viewState}
       onViewState={(state) => onViewState(session.id, state)}
       registerFlush={registerFlush}
       revealInFileManager={revealInFileManager}
       openRequest={session.openRequest}
-      onFileOpened={onFileOpened}
-      searchRequest={session.searchRequest}
-      onSearchRequestShown={onSearchRequestShown}
+      onFileOpened={(id) => onRequestShown("openRequest", id)}
+      searchRequest={standalone ? undefined : session.searchRequest}
+      onSearchRequestShown={
+        standalone ? undefined : (id) => onRequestShown("searchRequest", id)
+      }
       onFileHistory={
-        external
+        external || standalone
           ? undefined
           : (absolutePath) =>
               void send({
@@ -672,7 +713,7 @@ function PopoutFilesView({
               })
       }
       onOpenDiff={
-        external
+        external || standalone
           ? undefined
           : (path) =>
               void send({ kind: "open-diff", scopeKey, worktreePath, path })
@@ -685,13 +726,16 @@ function PopoutFilesView({
           absolutePath,
         })
       }
-      onOpenTerminalInFolder={(absolutePath) =>
-        void send({
-          kind: "open-terminal-in-folder",
-          scopeKey,
-          worktreePath,
-          absolutePath,
-        })
+      onOpenTerminalInFolder={
+        standalone
+          ? undefined
+          : (absolutePath) =>
+              void send({
+                kind: "open-terminal-in-folder",
+                scopeKey,
+                worktreePath,
+                absolutePath,
+              })
       }
     />
   );

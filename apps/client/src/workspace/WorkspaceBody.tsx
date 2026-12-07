@@ -105,8 +105,7 @@ export function createWorkspacePanelRenderer({
   language,
   terminalLists,
   openAttention,
-  addPanel,
-  selectReadingWorktree,
+  openGit,
   openTeams,
   setTeamToOpen,
   renderPanel,
@@ -142,10 +141,7 @@ export function createWorkspacePanelRenderer({
   language: string;
   terminalLists: Record<string, TerminalListResult>;
   openAttention: (item?: AttentionRequest) => Promise<void>;
-  addPanel: (
-    kind: Exclude<WorkspaceViewKind, "terminal">,
-  ) => string | undefined;
-  selectReadingWorktree: (tabId: string, path: string) => void;
+  openGit: (cwd: string) => void;
   openTeams: (host: HostInfo, page?: "agents" | "teams") => void;
   setTeamToOpen: (value: TeamToOpen | undefined) => void;
   renderPanel?: WorkspacePanelRenderer;
@@ -205,10 +201,7 @@ export function createWorkspacePanelRenderer({
             ]?.terminals.find((item) => item.id === id);
             if (terminal) void openAttention({ host: props.host, terminal });
           }}
-          onOpenGit={(cwd) => {
-            const id = addPanel("git");
-            if (id) selectReadingWorktree(id, cwd);
-          }}
+          onOpenGit={openGit}
           onEditTeam={(teamId, roleId) => {
             openTeams(props.host, "teams");
             setTeamToOpen({

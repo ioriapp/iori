@@ -402,7 +402,7 @@ export class TeamQueries {
         })),
     };
   }
-  async taskHistory(id: string): Promise<TaskHistoryData> {
+  async taskHistory(id: string, childId?: string): Promise<TaskHistoryData> {
     const { store, conversations, tasks } = this.#source;
     const task = tasks.get(id);
     if (!task) return { events: [] };
@@ -460,12 +460,17 @@ export class TeamQueries {
     }
     events.sort((a, b) => a.at - b.at);
     const parent = conversations.get(task.conversation)!.terminalId;
-    const last = children.at(-1);
+    // Without a child (Records) the task's latest child; a child outside this
+    // task shows no screen.
+    const shown =
+      childId === undefined
+        ? children.at(-1)
+        : children.find((child) => child.id === childId);
     return {
       events,
       childTerminalId:
-        last?.terminalId && store.terminalSummary(last.terminalId)
-          ? last.terminalId
+        shown?.terminalId && store.terminalSummary(shown.terminalId)
+          ? shown.terminalId
           : undefined,
       parentTerminalId: store.terminalSummary(parent) ? parent : undefined,
     };

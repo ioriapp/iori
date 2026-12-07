@@ -1,12 +1,16 @@
-import type {
-  FileOpenRequest,
-  OpenFile,
-  WorkspaceSearchRequest,
-  WorkspaceViewKind,
-  WorktreeChoice,
+import type { AgentTarget } from "./forge/AgentTargetPicker.tsx";
+import {
+  viewStateKey,
+  type DiffOpenRequest,
+  type FileHistoryRequest,
+  type FileOpenRequest,
+  type OpenFile,
+  type WorkspaceSearchRequest,
+  type WorkspaceViewKind,
+  type WorktreeChoice,
 } from "./workspace-panel.tsx";
 
-/** The one window a Files View moves to; a second move replaces what it shows. */
+/** The one window a View moves to; a second move replaces what it shows. */
 export const POPOUT_FILES_LABEL = "popout-files";
 /** The pop-out's own saved state. It is never written into a saved layout. */
 export const POPOUT_FILES_STATE_VIEW_KEY = "popout-files-state";
@@ -15,7 +19,10 @@ export const MAIN_WINDOW_LABEL = "main";
 
 export type PopoutCloseBehavior = "return" | "close";
 
-/** Everything the pop-out window needs to open the Files View it was given. */
+/** "files" is a Files View or a folder outside the workspace; "file" is one file. */
+export type PopoutViewKind = "files" | "file" | "git";
+
+/** Everything the pop-out window needs to open the View it was given. */
 export type PopoutFilesPayload = {
   scopeKey: string;
   tabId: string;
@@ -43,6 +50,11 @@ export type PopoutFilesPayload = {
   uiFontSize: number;
   locale: string;
   closeBehavior?: PopoutCloseBehavior;
+  viewKind?: PopoutViewKind;
+  agentTargets?: AgentTarget[];
+  /** Like `openRequest`, these travel with the payload to the View it opens. */
+  fileHistoryRequest?: FileHistoryRequest;
+  diffOpenRequest?: DiffOpenRequest;
 };
 
 export type MainToPopoutMessage =
@@ -56,6 +68,9 @@ export type MainToPopoutMessage =
       closeBehavior?: PopoutCloseBehavior;
     }
   | { kind: "worktrees"; worktrees: WorktreeChoice[] }
+  | { kind: "agent-targets"; agentTargets: AgentTarget[] }
+  | { kind: "file-history"; request: FileHistoryRequest }
+  | { kind: "open-diff"; request: DiffOpenRequest }
   | { kind: "return-to-main" }
   | { kind: "close-tab" };
 
@@ -100,7 +115,19 @@ export type PopoutToMainMessage =
       worktreePath: string;
       absolutePath: string;
     }
-  | { kind: "select-worktree"; scopeKey: string; path: string };
+  | { kind: "select-worktree"; scopeKey: string; path: string }
+  | {
+      kind: "open-file-in-main";
+      scopeKey: string;
+      file: OpenFile;
+      standalone?: boolean;
+    }
+  | {
+      kind: "send-text-to-terminal";
+      scopeKey: string;
+      text: string;
+      terminalId?: string;
+    };
 
 /** The state a pop-out last reported, kept for the main window to merge back. */
 export type SavedPopoutFilesState = {
@@ -111,12 +138,27 @@ export type SavedPopoutFilesState = {
   updatedAt: number;
 };
 
-/** Only Files Views, and folders opened outside the workspace, move to a window. */
+/** Files and Git Views, and an opened file or folder, move to a window. */
 export function isPopoutFilesTab(
   kind: WorkspaceViewKind,
   file?: OpenFile,
 ): boolean {
-  return kind === "files" || (kind === "file" && file?.kind === "directory");
+  return (
+    kind === "files" || kind === "git" || (kind === "file" && Boolean(file))
+  );
+}
+
+/** The key a moved View's state is saved under; it matches `panelProps`. */
+export function popoutViewStateKey(
+  kind: WorkspaceViewKind,
+  dockPanelId: string,
+  readingPath: string,
+  file?: OpenFile,
+): string {
+  const key = viewStateKey(dockPanelId);
+  return kind === "file" && file?.kind !== "directory"
+    ? key
+    : `${key}:reading:${readingPath}`;
 }
 
 type Fields = Record<string, unknown>;
@@ -131,6 +173,8 @@ const isKind = (value: unknown): value is "file" | "directory" =>
   value === "file" || value === "directory";
 const isCloseBehavior = (value: unknown): value is PopoutCloseBehavior =>
   value === "return" || value === "close";
+const isViewKind = (value: unknown): value is PopoutViewKind =>
+  value === "files" || value === "file" || value === "git";
 
 /** An absent member is fine; a member of another type is not. */
 const absentOr = <T>(
@@ -198,6 +242,49 @@ function readOpenRequest(value: unknown): FileOpenRequest | undefined {
   return present({ tabId, path, kind, line, id });
 }
 
+function readAgentTargets(value: unknown): AgentTarget[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const targets: AgentTarget[] = [];
+  for (const item of value as unknown[]) {
+    if (!isFields(item)) return undefined;
+    const { terminalId, worktreePath, label, isTeamParent, cliName } = item;
+    if (
+      !isText(terminalId) ||
+      !isText(worktreePath) ||
+      !isText(label) ||
+      !isFlag(isTeamParent) ||
+      !absentOr(cliName, isText)
+    )
+      return undefined;
+    targets.push(
+      present({ terminalId, worktreePath, label, isTeamParent, cliName }),
+    );
+  }
+  return targets;
+}
+
+function readFileHistoryRequest(
+  value: unknown,
+): FileHistoryRequest | undefined {
+  if (!isFields(value)) return undefined;
+  const { tabId, path, id } = value;
+  if (!isText(tabId) || !isText(path) || !isNumber(id)) return undefined;
+  return { tabId, path, id };
+}
+
+function readDiffOpenRequest(value: unknown): DiffOpenRequest | undefined {
+  if (!isFields(value)) return undefined;
+  const { tabId, path, baseBranch, id } = value;
+  if (
+    !isText(tabId) ||
+    !isText(path) ||
+    !isNumber(id) ||
+    !absentOr(baseBranch, isText)
+  )
+    return undefined;
+  return present({ tabId, path, baseBranch, id });
+}
+
 function readSearchRequest(value: unknown): WorkspaceSearchRequest | undefined {
   if (!isFields(value)) return undefined;
   const { tabId, folder, id } = value;
@@ -231,12 +318,25 @@ export function parsePopoutFilesPayload(
     uiFontSize,
     locale,
     closeBehavior,
+    viewKind,
   } = value;
   const file = value.file === undefined ? undefined : readOpenFile(value.file);
   const openRequest =
     value.openRequest === undefined
       ? undefined
       : readOpenRequest(value.openRequest);
+  const agentTargets =
+    value.agentTargets === undefined
+      ? undefined
+      : readAgentTargets(value.agentTargets);
+  const fileHistoryRequest =
+    value.fileHistoryRequest === undefined
+      ? undefined
+      : readFileHistoryRequest(value.fileHistoryRequest);
+  const diffOpenRequest =
+    value.diffOpenRequest === undefined
+      ? undefined
+      : readDiffOpenRequest(value.diffOpenRequest);
   const worktrees = readWorktrees(value.worktrees);
   if (
     !isText(scopeKey) ||
@@ -256,8 +356,12 @@ export function parsePopoutFilesPayload(
     !isNumber(uiFontSize) ||
     !isText(locale) ||
     !absentOr(closeBehavior, isCloseBehavior) ||
+    !absentOr(viewKind, isViewKind) ||
     (value.file !== undefined && !file) ||
     (value.openRequest !== undefined && !openRequest) ||
+    (value.agentTargets !== undefined && !agentTargets) ||
+    (value.fileHistoryRequest !== undefined && !fileHistoryRequest) ||
+    (value.diffOpenRequest !== undefined && !diffOpenRequest) ||
     !worktrees
   )
     return null;
@@ -283,6 +387,10 @@ export function parsePopoutFilesPayload(
     uiFontSize,
     locale,
     closeBehavior,
+    viewKind,
+    agentTargets,
+    fileHistoryRequest,
+    diffOpenRequest,
   });
 }
 
@@ -320,6 +428,18 @@ export function parseMainToPopoutMessage(
     case "worktrees": {
       const worktrees = readWorktrees(value.worktrees);
       return worktrees ? { kind: "worktrees", worktrees } : null;
+    }
+    case "agent-targets": {
+      const agentTargets = readAgentTargets(value.agentTargets);
+      return agentTargets ? { kind, agentTargets } : null;
+    }
+    case "file-history": {
+      const request = readFileHistoryRequest(value.request);
+      return request ? { kind, request } : null;
+    }
+    case "open-diff": {
+      const request = readDiffOpenRequest(value.request);
+      return request ? { kind, request } : null;
     }
     case "return-to-main":
     case "close-tab":
@@ -369,6 +489,19 @@ export function parsePopoutToMainMessage(
     case "select-worktree": {
       const { path } = value;
       return isText(path) ? { kind, scopeKey, path } : null;
+    }
+    case "open-file-in-main": {
+      const file = readOpenFile(value.file);
+      const { standalone } = value;
+      return file && absentOr(standalone, isFlag)
+        ? present({ kind, scopeKey, file, standalone })
+        : null;
+    }
+    case "send-text-to-terminal": {
+      const { text, terminalId } = value;
+      return isText(text) && text !== "" && absentOr(terminalId, isText)
+        ? present({ kind, scopeKey, text, terminalId })
+        : null;
     }
     default:
       return null;

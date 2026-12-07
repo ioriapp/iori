@@ -1,18 +1,43 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { registerHooks } from "node:module";
 import test from "node:test";
-import {
+import ts from "typescript";
+import type {
+  MainToPopoutMessage,
+  PopoutFilesPayload,
+  PopoutToMainMessage,
+  SavedPopoutFilesState,
+} from "./popout-files.ts";
+import type { OpenFile } from "./workspace-panel.tsx";
+
+// popout-files.ts uses workspace-panel.tsx, which Node cannot load by itself.
+registerHooks({
+  load(url, context, next) {
+    if (!url.endsWith(".tsx")) return next(url, context);
+    const { outputText } = ts.transpileModule(
+      readFileSync(new URL(url), "utf8"),
+      {
+        compilerOptions: {
+          jsx: ts.JsxEmit.ReactJSX,
+          module: ts.ModuleKind.ESNext,
+          target: ts.ScriptTarget.ES2022,
+        },
+      },
+    );
+    return { format: "module", source: outputText, shortCircuit: true };
+  },
+});
+
+const {
   isPopoutFilesTab,
   mergePopoutViewStateIntoViews,
   parseMainToPopoutMessage,
   parsePopoutFilesPayload,
   parsePopoutToMainMessage,
   parseSavedPopoutFilesState,
-  type MainToPopoutMessage,
-  type PopoutFilesPayload,
-  type PopoutToMainMessage,
-  type SavedPopoutFilesState,
-} from "./popout-files.ts";
-import type { OpenFile } from "./workspace-panel.tsx";
+  popoutViewStateKey,
+} = await import("./popout-files.ts");
 
 const folder: OpenFile = {
   kind: "directory",
@@ -21,6 +46,28 @@ const folder: OpenFile = {
   path: "",
   displayPath: "/shared/notes",
 };
+const singleFile: OpenFile = {
+  kind: "file",
+  absolutePath: "/work/app/src/a.ts",
+  root: "/work/app",
+  path: "src/a.ts",
+  displayPath: "src/a.ts",
+};
+const agentTargets = [
+  {
+    terminalId: "terminal-1",
+    worktreePath: "/work/app",
+    label: "main",
+    isTeamParent: true,
+    cliName: "Claude Code",
+  },
+  {
+    terminalId: "terminal-2",
+    worktreePath: "/work/app",
+    label: "main",
+    isTeamParent: false,
+  },
+];
 const payload: PopoutFilesPayload = {
   scopeKey: "host-a:/work/app",
   tabId: "tab-1",
@@ -52,20 +99,31 @@ const payload: PopoutFilesPayload = {
   locale: "ja",
 };
 
-test("only Files Views and folders opened outside the workspace move to a window", () => {
+test("only Files and Git Views, and an opened file or folder, move to a window", () => {
   assert.equal(isPopoutFilesTab("files"), true);
+  assert.equal(isPopoutFilesTab("git"), true);
   assert.equal(isPopoutFilesTab("file", folder), true);
-  assert.equal(isPopoutFilesTab("file", { ...folder, kind: "file" }), false);
+  assert.equal(isPopoutFilesTab("file", singleFile), true);
   assert.equal(isPopoutFilesTab("file"), false);
-  for (const kind of [
-    "start",
-    "git",
-    "terminal",
-    "board",
-    "issues",
-    "ci",
-  ] as const)
+  for (const kind of ["start", "terminal", "board", "issues", "ci"] as const)
     assert.equal(isPopoutFilesTab(kind, folder), false, kind);
+});
+
+test("one file's state is keyed by its panel; Files, Git and outside folders add the path shown", () => {
+  assert.equal(
+    popoutViewStateKey("file", "mobile:panel-1", "/work/app", singleFile),
+    "panel-1",
+  );
+  for (const kind of ["files", "git"] as const)
+    assert.equal(
+      popoutViewStateKey(kind, "mobile:panel-1", "/work/app"),
+      "panel-1:reading:/work/app",
+      kind,
+    );
+  assert.equal(
+    popoutViewStateKey("file", "panel-1", "/shared/notes", folder),
+    "panel-1:reading:/shared/notes",
+  );
 });
 
 test("a pop-out payload is read back from its JSON text as it was given", () => {
@@ -90,6 +148,25 @@ test("a pop-out payload is read back from its JSON text as it was given", () => 
       withCloseBehavior,
     );
   }
+  for (const viewKind of ["files", "file", "git"] as const) {
+    const moved = { ...payload, viewKind };
+    assert.deepEqual(parsePopoutFilesPayload(JSON.stringify(moved)), moved);
+  }
+  const requested = {
+    ...payload,
+    agentTargets,
+    fileHistoryRequest: { tabId: "tab-1", path: "src/a.ts", id: 4 },
+    diffOpenRequest: {
+      tabId: "tab-1",
+      path: "src/a.ts",
+      baseBranch: "main",
+      id: 5,
+    },
+  };
+  assert.deepEqual(
+    parsePopoutFilesPayload(JSON.stringify(requested)),
+    requested,
+  );
 });
 
 test("a payload that is missing or malformed opens no window", () => {
@@ -108,6 +185,21 @@ test("a payload that is missing or malformed opens no window", () => {
     { ...payload, openRequest: { tabId: "tab-1", path: "src/a.ts" } },
     { ...payload, closeBehavior: "keep" },
     { ...payload, closeBehavior: true },
+    { ...payload, viewKind: "board" },
+    { ...payload, agentTargets: "none" },
+    { ...payload, agentTargets: [{ ...agentTargets[0], label: undefined }] },
+    { ...payload, agentTargets: [{ ...agentTargets[0], isTeamParent: 1 }] },
+    { ...payload, agentTargets: [{ ...agentTargets[0], cliName: 1 }] },
+    { ...payload, fileHistoryRequest: { tabId: "tab-1", path: "src/a.ts" } },
+    {
+      ...payload,
+      diffOpenRequest: {
+        tabId: "tab-1",
+        path: "src/a.ts",
+        baseBranch: 1,
+        id: 5,
+      },
+    },
   ];
   for (const value of broken)
     assert.equal(parsePopoutFilesPayload(JSON.stringify(value)), null);
@@ -150,6 +242,17 @@ test("each message the main window sends to the pop-out is read back as sent", (
       closeBehavior: "close",
     },
     { kind: "worktrees", worktrees: [] },
+    { kind: "agent-targets", agentTargets },
+    { kind: "agent-targets", agentTargets: [] },
+    {
+      kind: "file-history",
+      request: { tabId: "tab-1", path: "src/a.ts", id: 4 },
+    },
+    {
+      kind: "open-diff",
+      request: { tabId: "tab-1", path: "src/a.ts", baseBranch: "main", id: 5 },
+    },
+    { kind: "open-diff", request: { tabId: "tab-1", path: "src/a.ts", id: 6 } },
     { kind: "return-to-main" },
     { kind: "close-tab" },
   ];
@@ -173,6 +276,11 @@ test("a message from the main window that the pop-out cannot act on is ignored",
     '{"kind":"preferences","theme":"dark","uiFontSize":16,"locale":"ja","closeBehavior":"keep"}',
     '{"kind":"preferences","theme":"dark","uiFontSize":16,"locale":"ja","closeBehavior":1}',
     '{"kind":"worktrees","worktrees":"none"}',
+    '{"kind":"agent-targets"}',
+    '{"kind":"agent-targets","agentTargets":[{"terminalId":"t"}]}',
+    '{"kind":"file-history","request":{"tabId":"t","path":"a"}}',
+    '{"kind":"open-diff","request":{"tabId":"t","id":1}}',
+    '{"kind":"open-diff","request":{"tabId":"t","path":"a","id":1,"baseBranch":1}}',
   ])
     assert.equal(parseMainToPopoutMessage(value), null, value);
 });
@@ -233,6 +341,28 @@ test("each message the pop-out sends to the main window is read back as sent", (
       absolutePath: "/work/app/src",
     },
     { kind: "select-worktree", scopeKey: "host-a:/work/app", path: "/work/b" },
+    {
+      kind: "open-file-in-main",
+      scopeKey: "host-a:/work/app",
+      file: singleFile,
+    },
+    {
+      kind: "open-file-in-main",
+      scopeKey: "host-a:/work/app",
+      file: { ...singleFile, line: 3, column: 7 },
+      standalone: true,
+    },
+    {
+      kind: "send-text-to-terminal",
+      scopeKey: "host-a:/work/app",
+      text: "src/a.ts:3 review",
+    },
+    {
+      kind: "send-text-to-terminal",
+      scopeKey: "host-a:/work/app",
+      text: "src/a.ts:3 review",
+      terminalId: "terminal-1",
+    },
   ];
   for (const message of messages)
     assert.deepEqual(
@@ -251,6 +381,12 @@ test("a message from the pop-out that the main window cannot act on is ignored",
     '{"kind":"file-history","scopeKey":"s","worktreePath":"/w"}',
     '{"kind":"open-diff","scopeKey":"s","worktreePath":"/w","path":"a","baseBranch":1}',
     '{"kind":"select-worktree","scopeKey":"s"}',
+    '{"kind":"open-file-in-main","scopeKey":"s"}',
+    '{"kind":"open-file-in-main","scopeKey":"s","file":{"path":"a"}}',
+    '{"kind":"open-file-in-main","scopeKey":"s","file":{"absolutePath":"/w/a","root":"/w","path":"a","displayPath":"a"},"standalone":"yes"}',
+    '{"kind":"send-text-to-terminal","scopeKey":"s"}',
+    '{"kind":"send-text-to-terminal","scopeKey":"s","text":""}',
+    '{"kind":"send-text-to-terminal","scopeKey":"s","text":"a","terminalId":1}',
     '{"kind":"close-tab","scopeKey":"s"}',
   ])
     assert.equal(parsePopoutToMainMessage(value), null, value);

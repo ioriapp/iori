@@ -178,6 +178,21 @@ function WorkspaceFrameInner({
       popoutRef.current?.forwardOpenFile(tabId, file, worktree),
     [],
   );
+  const forwardFileHistoryFromRef = useCallback(
+    (tabId: string, path: string, worktreePath: string) =>
+      popoutRef.current?.forwardFileHistory(tabId, path, worktreePath),
+    [],
+  );
+  const forwardOpenDiffFromRef = useCallback(
+    (tabId: string, path: string, worktreePath: string, baseBranch?: string) =>
+      popoutRef.current?.forwardOpenDiff(tabId, path, worktreePath, baseBranch),
+    [],
+  );
+  const forwardSelectWorktreeFromRef = useCallback(
+    (tabId: string, path: string) =>
+      popoutRef.current?.forwardSelectWorktree(tabId, path),
+    [],
+  );
   const forwardWorkspaceSearchFromRef = useCallback(
     (tabId: string, folder?: string) =>
       popoutRef.current?.forwardWorkspaceSearch(tabId, folder),
@@ -445,7 +460,7 @@ function WorkspaceFrameInner({
     setWorkspaceSearchRequest,
     openWorkspaceSearch,
     targetFolder,
-    selectReadingWorktree,
+    openGit,
     viewServices,
     hasPendingTransition,
   } = useWorkspaceRouting({
@@ -487,6 +502,9 @@ function WorkspaceFrameInner({
     startingAttentionRef,
     isPoppedOutTab: isPoppedOutTabFromRef,
     forwardOpenFile: forwardOpenFileFromRef,
+    forwardFileHistory: forwardFileHistoryFromRef,
+    forwardOpenDiff: forwardOpenDiffFromRef,
+    forwardSelectWorktree: forwardSelectWorktreeFromRef,
     forwardWorkspaceSearch: forwardWorkspaceSearchFromRef,
     registerFilesFlush: registerFilesFlushFromRef,
   });
@@ -509,6 +527,7 @@ function WorkspaceFrameInner({
     openTarget,
     workspace,
     targetWorktrees: viewServices.worktrees,
+    agentTargets: viewServices.agentTargets ?? [],
     readScopeLayout,
     updateScopeLayout,
     closeTabImmediate: closeTab,
@@ -671,8 +690,7 @@ function WorkspaceFrameInner({
     language,
     terminalLists,
     openAttention,
-    addPanel,
-    selectReadingWorktree,
+    openGit,
     openTeams,
     setTeamToOpen,
     renderPanel,

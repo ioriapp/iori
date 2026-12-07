@@ -61,6 +61,8 @@ Clientの自己更新はHostとの通信から独立する。Reactは確認・�
 
 ClientからのSSH導入ではnativeがOpenSSHの子processとその終了待ちを持つ。取消は接続のIDを指定し、導入と撤去結果の読取りが互いの接続を止めない。確認入力はClient実行ファイルの補助モードからloopbackへ渡し、起動ごとに作る秘密値を示した接続だけを受ける。回答・鍵・招待をログへ残さず、接続先でClient同梱の補助をHost同梱Nodeで実行し、本人限定の手元接続からHostの情報と招待を受け取る。OpenSSH configの候補解析と応答行の解析はOSに依存しない部分としてdesktop共通に置き、LinuxのCIでも検査する。利用手順と対象は[Hostの導入と更新](design/host-install-update.md#別のマシンssh)に従う。
 
+PCのClientでタブを別ウィンドウ（`WebviewWindow`）へ移動する時は、アプリ単一のnative状態でiroh接続とプロセス共有のアップロードセッションIDを共有し、二重接続とHost側のアップロード破棄を防ぐ。ウィンドウ生成はメインスレッドのデッドロックを避けるため非同期コマンドで行い、許可リスト（ラベル・イベント名）と専用capabilityで権限を絞る。`emit_to(EventTarget::webview_window(...))` で送るイベントはフロントエンドで `getCurrentWebviewWindow().listen()` により受信し、`native://foreground` や `native://window-chrome` も対象ウィンドウへ限定する。配置保存（`SavedLayout`）の書き手はメインウィンドウのみに固定し、別ウィンドウは専用キーへ状態を保存して復帰・起動時にマージする。
+
 ## デバイスとHostの信頼
 
 HostとClientはそれぞれEd25519の鍵を持ち、irohの接続で互いの公開鍵を確かめる。名前・パス・IPアドレスから相手の同一性や信頼を推測しない。到達先（IPアドレス）は接続の手がかりであり、変わっても登録は変わらない。

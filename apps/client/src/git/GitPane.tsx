@@ -1,6 +1,12 @@
 import { translator } from "../i18n.ts";
 import { useNarrowBack } from "../reading/useNarrowBack.ts";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type SetStateAction,
+} from "react";
 import { cn } from "cn";
 import {
   ArrowLeft,
@@ -132,6 +138,13 @@ export type GitViewState = {
   diff: DiffPosition;
   /** The list's share of the width, in percent. */
   ratio?: number;
+  /** Review comments not yet sent to an Agent. */
+  comments?: DiffComment[];
+  /** The files marked viewed, each with the change that was marked. */
+  viewedFingerprints?: Record<string, string>;
+  /** The message and amend mark of a commit not yet made. */
+  commitMessage?: string;
+  commitAmend?: boolean;
 };
 type ViewState = GitViewState;
 type Counts = ReadResultByMethod["git.status"]["counts"];
@@ -156,6 +169,14 @@ function readViewState(value: unknown): ViewState {
     listOpen: saved.listOpen !== false,
     detailOpen: saved.detailOpen === true,
     diff: { ...emptyDiffPosition(), ...saved.diff },
+    comments: Array.isArray(saved.comments) ? saved.comments : [],
+    viewedFingerprints:
+      saved.viewedFingerprints && typeof saved.viewedFingerprints === "object"
+        ? saved.viewedFingerprints
+        : {},
+    commitMessage:
+      typeof saved.commitMessage === "string" ? saved.commitMessage : "",
+    commitAmend: saved.commitAmend === true,
   };
 }
 
@@ -212,10 +233,6 @@ function GitWorkspace({
   const [branchLoading, setBranchLoading] = useState(false);
   const [branchError, setBranchError] = useState<unknown>();
   const [changesFilter, setChangesFilter] = useState("");
-  const [viewedFingerprints, setViewedFingerprints] = useState<
-    Record<string, string>
-  >({});
-  const [comments, setComments] = useState<DiffComment[]>([]);
   const [commentJump, setCommentJump] = useState<{
     id: number;
     path: string;
@@ -234,6 +251,33 @@ function GitWorkspace({
   writeBusyRef.current = writeBusy;
   const update = (value: Partial<ViewState>) =>
     setView((current) => ({ ...current, ...value }));
+  // Comments, viewed marks and the commit draft are part of the View's saved
+  // state, so they stay when it moves to a window or shows another worktree.
+  const comments = view.comments ?? [];
+  const viewedFingerprints = view.viewedFingerprints ?? {};
+  const setComments = (change: (current: DiffComment[]) => DiffComment[]) =>
+    setView((current) => ({
+      ...current,
+      comments: change(current.comments ?? []),
+    }));
+  const setViewedFingerprints = (
+    change: (current: Record<string, string>) => Record<string, string>,
+  ) =>
+    setView((current) => {
+      const previous = current.viewedFingerprints ?? {};
+      const next = change(previous);
+      return next === previous
+        ? current
+        : { ...current, viewedFingerprints: next };
+    });
+  const setCommitMessage = (change: SetStateAction<string>) =>
+    setView((current) => ({
+      ...current,
+      commitMessage:
+        typeof change === "function"
+          ? change(current.commitMessage ?? "")
+          : change,
+    }));
   const row = useRowHeight();
 
   // A file's history asked for by Files is shown once.
@@ -365,7 +409,29 @@ function GitWorkspace({
   }, [diffOpenRequest, transport, root]);
   // The view is saved with the workspace layout shortly after it changes, and
   // at once when the View closes.
-  const changeRatio = useSavedViewState(view, onViewState);
+  const saveRatio = useSavedViewState(view, onViewState);
+  const listRatio = useRef(view.ratio);
+  const changeRatio = useCallback(
+    (ratio: number) => {
+      listRatio.current = ratio;
+      saveRatio(ratio);
+    },
+    [saveRatio],
+  );
+  // Drafts are saved at once: a move to or from another window hands over the
+  // last saved state, which a delayed save may not have reached yet.
+  const savedDrafts = useRef(view);
+  useEffect(() => {
+    const previous = savedDrafts.current;
+    savedDrafts.current = view;
+    if (
+      previous.comments !== view.comments ||
+      previous.viewedFingerprints !== view.viewedFingerprints ||
+      previous.commitMessage !== view.commitMessage ||
+      previous.commitAmend !== view.commitAmend
+    )
+      onViewState?.({ ...view, ratio: listRatio.current });
+  }, [view]);
 
   // On a narrow screen, going back leaves a commit's file for the commit, and
   // the detail for the list.
@@ -1047,6 +1113,10 @@ function GitWorkspace({
             hasUpstream={Boolean(repository?.upstream)}
             ahead={repository?.ahead}
             busy={Boolean(writeBusy)}
+            message={view.commitMessage ?? ""}
+            amend={view.commitAmend === true}
+            onMessageChange={setCommitMessage}
+            onAmendChange={(commitAmend) => update({ commitAmend })}
             onCommit={handleCommit}
             onRequestLastCommitMessage={loadLastCommitMessage}
           />
@@ -1993,7 +2063,7 @@ function GitWorkspace({
           onDeleteComment={(id) =>
             setComments((current) => current.filter((item) => item.id !== id))
           }
-          onClearAll={() => setComments([])}
+          onClearAll={() => setComments(() => [])}
           onSendToAgent={(terminalId) => {
             if (!onSendTextToTerminal || comments.length === 0) return;
             if (
@@ -2002,7 +2072,7 @@ function GitWorkspace({
                 terminalId,
               )
             ) {
-              setComments([]);
+              setComments(() => []);
             }
           }}
         />

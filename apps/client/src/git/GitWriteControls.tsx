@@ -1,4 +1,11 @@
-import { useEffect, useId, useState, type KeyboardEvent } from "react";
+import {
+  useEffect,
+  useId,
+  useState,
+  type Dispatch,
+  type KeyboardEvent,
+  type SetStateAction,
+} from "react";
 import {
   AlertTriangle,
   ArrowDown,
@@ -166,6 +173,11 @@ export type GitCommitBoxProps = {
   hasUpstream: boolean;
   ahead?: number;
   busy?: boolean;
+  /** The draft is the owner's, so that it outlasts this box. */
+  message: string;
+  amend: boolean;
+  onMessageChange: Dispatch<SetStateAction<string>>;
+  onAmendChange: (amend: boolean) => void;
   onCommit: (message: string, amend: boolean) => Promise<boolean>;
   onRequestLastCommitMessage?: () => Promise<string | undefined>;
 };
@@ -176,13 +188,15 @@ export function GitCommitBox({
   hasUpstream,
   ahead,
   busy = false,
+  message,
+  amend,
+  onMessageChange,
+  onAmendChange,
   onCommit,
   onRequestLastCommitMessage,
 }: GitCommitBoxProps) {
   const ja = locale.startsWith("ja");
   const amendId = useId();
-  const [message, setMessage] = useState("");
-  const [amend, setAmend] = useState(false);
   const [localBusy, setLocalBusy] = useState(false);
 
   const submitting = busy || localBusy;
@@ -192,11 +206,11 @@ export function GitCommitBox({
     amend && hasUpstream && (ahead === undefined || ahead === 0);
 
   const toggleAmend = (next: boolean) => {
-    setAmend(next);
+    onAmendChange(next);
     if (next && message.trim().length === 0 && onRequestLastCommitMessage) {
       void onRequestLastCommitMessage().then((lastMessage) => {
         if (!lastMessage) return;
-        setMessage((current) =>
+        onMessageChange((current) =>
           current.trim().length === 0 ? lastMessage : current,
         );
       });
@@ -209,8 +223,8 @@ export function GitCommitBox({
     try {
       const ok = await onCommit(message.trim(), amend);
       if (ok) {
-        setMessage("");
-        setAmend(false);
+        onMessageChange("");
+        onAmendChange(false);
       }
     } finally {
       setLocalBusy(false);
@@ -233,7 +247,7 @@ export function GitCommitBox({
       <Textarea
         value={message}
         disabled={submitting}
-        onChange={(event) => setMessage(event.target.value)}
+        onChange={(event) => onMessageChange(event.target.value)}
         onKeyDown={onKeyDown}
         placeholder={ja ? "コミットメッセージを入力…" : "Commit message…"}
         aria-label={ja ? "コミットメッセージ" : "Commit message"}

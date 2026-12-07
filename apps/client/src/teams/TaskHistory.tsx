@@ -50,12 +50,15 @@ function HistoryBody({
 export function TaskHistory({
   host,
   task,
+  childId,
   t,
   language,
   onOpenTerminal,
 }: {
   host: string;
   task: string;
+  /** The child whose final screen to open; without it, the task's latest child. */
+  childId?: string;
   t: (key: string) => string;
   language: string;
   onOpenTerminal: OpenTeamTerminal;
@@ -69,7 +72,10 @@ export function TaskHistory({
     setData(undefined);
     setFailed(false);
     void connection
-      .requestHost(host, "teams.task.history", { taskId: task })
+      .requestHost(host, "teams.task.history", {
+        taskId: task,
+        ...(childId === undefined ? {} : { childId }),
+      })
       .then((result) => {
         if (!active) return;
         if (result?.ok) {
@@ -85,7 +91,7 @@ export function TaskHistory({
     return () => {
       active = false;
     };
-  }, [host, task, retry]);
+  }, [host, task, childId, retry]);
 
   return (
     <div data-iori-view="task-history" className="min-w-0">

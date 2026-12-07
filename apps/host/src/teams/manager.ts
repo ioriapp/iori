@@ -727,8 +727,8 @@ export class TeamManager {
   records(filter: RecordsFilter) {
     return this.#queries.records(filter);
   }
-  taskHistory(id: string) {
-    return this.#queries.taskHistory(id);
+  taskHistory(id: string, childId?: string) {
+    return this.#queries.taskHistory(id, childId);
   }
   #replyState(child: TeamChild): TeamChild["state"] | "starting" {
     return this.#startups.has(child) && child.state === "waiting"
