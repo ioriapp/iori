@@ -53,7 +53,6 @@
           { "names": ["--yolo", "--auto-approve"], "arity": "none" }
         ]
       },
-      { "names": ["--append-system-prompt"] },
       { "names": ["--add-dir"] }
     ]
   },

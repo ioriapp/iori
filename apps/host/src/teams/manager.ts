@@ -1,3 +1,7 @@
+import {
+  RemoveCommandError,
+  runWorktreeRemoveCommand,
+} from "../worktree-remove-command.ts";
 import { creationOrder } from "@iori/protocol";
 import { discoverRepository, hasHead } from "../git-reading.ts";
 import {
@@ -1704,20 +1708,47 @@ export class TeamManager {
           if (head) await recordWorktreeAccepted(child.cwd, head);
         }
         try {
-          if (residual) await removeRemainingWorktreeFolder(child.cwd);
-          else
+          const runRemove = async () => {
+            if (command.skipRemoveCommand) return;
+            const root =
+              child.repository?.mainPath ??
+              (await worktreeOptions(repository)).mainPath;
+            const script = this.store.worktreeRemoveCommand(root);
+            if (script.trim())
+              await runWorktreeRemoveCommand(
+                this.store,
+                child.cwd!,
+                root,
+                script,
+              );
+          };
+          if (residual) {
+            await runRemove();
+            await removeRemainingWorktreeFolder(child.cwd);
+          } else
             branchNote = await removeChildWorktree(
               repository,
               child.cwd,
               command.discard,
               child.createdBranch,
+              runRemove,
             );
+          this.store.releaseWorktreePort(child.cwd);
         } catch (error) {
           const remains = await lstat(child.cwd).then(
             () => true,
             () => false,
           );
           for (const finish of finishWatches) finish(remains);
+          if (error instanceof RemoveCommandError) {
+            const output = Buffer.from(error.failure.output ?? "");
+            let start = Math.max(0, output.length - 4096);
+            // Do not split a UTF-8 character at the beginning of the tail.
+            while (start < output.length && (output[start]! & 0xc0) === 0x80)
+              start++;
+            const tail = output.subarray(start).toString();
+            throw new Error(error.message + (tail ? "\n" + tail : ""));
+          }
           throw error;
         }
         for (const finish of finishWatches) finish(false);

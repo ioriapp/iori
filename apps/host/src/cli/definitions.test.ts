@@ -1,3 +1,8 @@
+import { buildCliLaunch } from "./cli-launch.ts";
+import { startupArgumentWords } from "./team-startup-arguments.ts";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { cliDefinitions, type TeamLaunch } from "./definitions.ts";
@@ -107,5 +112,113 @@ test("OpenCode のチームでは既存の設定と指示を残し、V2 のモ�
   } finally {
     if (saved === undefined) delete process.env.OPENCODE_CONFIG_CONTENT;
     else process.env.OPENCODE_CONFIG_CONTENT = saved;
+  }
+});
+
+test("追加の起動引数と設定はユーザーの指示とチームの指示を保持する", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "iori-context-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const config = process.env.OPENCODE_CONFIG_CONTENT;
+  process.env.OPENCODE_CONFIG_CONTENT =
+    '{/* user config */ "instructions":["mine.md"], "theme":"dark",}';
+  t.after(() => {
+    if (config === undefined) delete process.env.OPENCODE_CONFIG_CONTENT;
+    else process.env.OPENCODE_CONFIG_CONTENT = config;
+  });
+  const text =
+    "This worktree is allocated ports 21560-21569 via the IORI_PORT environment variable (IORI_PORT=21560). When starting development servers or test services, prefer ports in this range.";
+  const shell = {
+    id: "bash",
+    label: "Bash",
+    executable: "/bin/bash",
+    args: [],
+  };
+  const file = join(directory, "iori-worktree-ports.md");
+  const worktreeEnvironment = {
+    IORI_PORT: "21560",
+    IORI_WORKTREE_PATH: directory,
+    IORI_ROOT_PATH: directory,
+  };
+  const options = { contextDirectory: directory, worktreeEnvironment };
+  const legacy = await buildCliLaunch(
+    cliDefinitions.find((cli) => cli.id === "codex")!,
+    "codex",
+    shell,
+    "-c developer_instructions=mine",
+    "0.155.0",
+    true,
+    undefined,
+    options,
+  );
+  assert.equal(legacy.env?.IORI_PORT, worktreeEnvironment.IORI_PORT);
+  assert.equal(legacy.env?.IORI_CLI_HOOK_ENV_CONTEXT, undefined);
+  assert.match(legacy.command, /developer_instructions=mine/u);
+  assert.doesNotMatch(legacy.command, /allocated ports/u);
+  for (const id of ["opencode", "grok"]) {
+    const definition = cliDefinitions.find((cli) => cli.id === id)!;
+    const member = {
+      ...team(id),
+      teamFilesDirectory: directory,
+      initial: "Review my change",
+    };
+    for (const execution of [undefined, member]) {
+      const result = await buildCliLaunch(
+        definition,
+        id,
+        shell,
+        "",
+        "2.4.4",
+        true,
+        execution,
+        options,
+      );
+      const words = startupArgumentWords(result.command, shell)!.map(
+        (word) => word.value,
+      );
+      if (id === "opencode") {
+        assert.deepEqual(JSON.parse(result.env!.OPENCODE_CONFIG_CONTENT!), {
+          instructions: [
+            "mine.md",
+            ...(execution ? [member.instructionFile] : []),
+            file,
+          ],
+          theme: "dark",
+        });
+        assert.equal(await readFile(file, "utf8"), text);
+      } else {
+        assert.equal(words.filter((word) => word === "--rules").length, 1);
+        assert.equal(
+          words[words.indexOf("--rules") + 1],
+          (execution ? read + " " : "") + text,
+        );
+      }
+      if (execution)
+        assert.ok(
+          words.includes(member.initial) ||
+            result.initialInput === member.initial,
+          id,
+        );
+      else assert.equal(result.initialInput, undefined);
+    }
+    if (id === "grok") {
+      const launch = await buildCliLaunch(
+        definition,
+        id,
+        shell,
+        '-- "Review my changes"',
+        "2.4.4",
+        true,
+        undefined,
+        options,
+      );
+      const words = startupArgumentWords(launch.command, shell)!.map(
+        (word) => word.value,
+      );
+      assert.deepEqual(words.slice(words.indexOf("--")), [
+        "--",
+        "Review my changes",
+      ]);
+      assert.equal(launch.env!.IORI_CLI_HOOK_ENV_CONTEXT, text);
+    }
   }
 });

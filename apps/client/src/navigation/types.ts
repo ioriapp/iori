@@ -81,9 +81,15 @@ export type NavigationProps = {
   terminalErrors: Record<string, string>;
   onOpenTerminal: (terminalId: string, hostKey: string) => void;
   onCloseTerminal: (terminalId: string) => void;
+  onRestartCommand?: (hostKey: string, terminalId: string) => void;
+  onStopCommand?: (hostKey: string, terminalId: string) => void;
   onAddFolder: (hostKey: string) => void;
   onRemoveFolder: (hostKey: string, folder: FolderHistoryItem) => void;
-  onSettings: (hostKey?: string, repositoryPath?: string) => void;
+  onSettings: (
+    hostKey?: string,
+    repositoryPath?: string,
+    section?: "commands" | "git",
+  ) => void;
 };
 
 export function worktreesOf(folder: FolderHistoryItem): Worktree[] {

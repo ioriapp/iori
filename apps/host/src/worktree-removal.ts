@@ -1,3 +1,7 @@
+import {
+  runWorktreeRemoveCommand,
+  RemoveCommandError,
+} from "./worktree-remove-command.ts";
 import { worktreeOrder, creationOrder } from "@iori/protocol";
 import { randomUUID } from "node:crypto";
 import { stopWatchingPath } from "./directory-watch.ts";
@@ -245,7 +249,9 @@ export class WorktreeRemover {
           child.terminalId ? [child.terminalId] : [],
         ),
       );
+      const removeCommand = this.store.worktreeRemoveCommand(ownMain);
       const item: WorktreeRemovalItem = {
+        ...(removeCommand.trim() ? { removeCommand } : {}),
         path,
         branch,
         changes: cleanup
@@ -453,6 +459,7 @@ export class WorktreeRemover {
     paths: string[],
     branches: string[],
     recheck?: boolean,
+    skipRemoveCommand?: boolean,
   ): Promise<WorktreeRemovalResult> {
     const preview = this.previews.get(previewId);
     let refreshed: WorktreeRemovalItem[] | undefined;
@@ -481,7 +488,13 @@ export class WorktreeRemover {
       originals?.forEach(collectOld);
       const increased = (item: WorktreeRemovalItem): boolean => {
         const old = oldItems.get(item.path);
-        if (!old) return true;
+        if (
+          !old ||
+          (!skipRemoveCommand &&
+            item.removeCommand &&
+            item.removeCommand !== old.removeCommand)
+        )
+          return true;
         const before = preview?.changes.get(item.path) ?? new Set<string>();
         if (
           [...(changes.get(item.path) ?? [])].some((path) => !before.has(path))
@@ -545,6 +558,7 @@ export class WorktreeRemover {
       }
     };
     const remove = async (item: WorktreeRemovalItem): Promise<boolean> => {
+      let removeCommandFailed: RemoveCommandError["failure"] | undefined;
       let error: string | undefined;
       let locked: { reason?: string } | undefined;
       let gitOutput: string | undefined;
@@ -598,6 +612,17 @@ export class WorktreeRemover {
         if (process.platform === "win32")
           await checkWindowsWorktreeRemoval(item.path);
         await checkChildWorktreeRemoval(ownMain, item.path);
+        if (
+          !skipRemoveCommand &&
+          item.removeCommand &&
+          (await exists(item.path))
+        )
+          await runWorktreeRemoveCommand(
+            this.store,
+            item.path,
+            ownMain,
+            item.removeCommand,
+          );
         const removal = startGit(ownMain, [
           "worktree",
           "remove",
@@ -646,23 +671,28 @@ export class WorktreeRemover {
           }
         }
       } catch (reason) {
-        error =
-          reason instanceof Error
-            ? reason.message
-            : "Could not delete the worktree.";
+        if (reason instanceof RemoveCommandError)
+          removeCommandFailed = reason.failure;
+        else
+          error =
+            reason instanceof Error
+              ? reason.message
+              : "Could not delete the worktree.";
       }
-      const removed = !(await exists(item.path));
+      const removed = !removeCommandFailed && !(await exists(item.path));
       for (const finish of finishWatches) finish(!removed);
       outcomes.push({
         path: item.path,
         removed,
         ...(error ? { error } : {}),
         ...(locked ? { locked } : {}),
+        ...(removeCommandFailed ? { removeCommandFailed, stopped } : {}),
         ...(error && stopped ? { stopped: true } : {}),
         ...(gitOutput ? { gitOutput } : {}),
         ...(branchRemains ? { branchRemains: true } : {}),
       });
       if (removed) {
+        this.store.releaseWorktreePort(item.path);
         for (const publish of repositories.values()) publish([item.path]);
         await this.teams().forgetWorktree(item.path);
       }

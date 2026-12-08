@@ -1,4 +1,12 @@
-import { MoreHorizontal, Terminal, Users, X } from "lucide-react";
+import {
+  MoreHorizontal,
+  Play,
+  RotateCw,
+  Square,
+  Terminal,
+  Users,
+  X,
+} from "lucide-react";
 import type {
   ChildSummary,
   FolderHistoryItem,
@@ -29,6 +37,7 @@ import { CliIcon } from "../CliIcon.tsx";
 import {
   CliElapsed,
   CliStateDot,
+  RunCommandStateDot,
   withStalledDescription,
 } from "../CliStatus.tsx";
 import { terminalTitle } from "../workspace-panel.tsx";
@@ -51,6 +60,8 @@ export function SessionRow({
   onDragView,
   onOpenTerminal,
   onCloseTerminal,
+  onRestartCommand,
+  onStopCommand,
   onCloseMobile,
 }: {
   host: HostInfo;
@@ -69,6 +80,8 @@ export function SessionRow({
   onDragView: NavigationProps["onDragView"];
   onOpenTerminal: NavigationProps["onOpenTerminal"];
   onCloseTerminal: NavigationProps["onCloseTerminal"];
+  onRestartCommand?: NavigationProps["onRestartCommand"];
+  onStopCommand?: NavigationProps["onStopCommand"];
   onCloseMobile: () => void;
 }) {
   const teamName =
@@ -77,7 +90,9 @@ export function SessionRow({
       : undefined;
   const stateLabel = teamName ? parentStateLabel(terminal, t, now) : undefined;
   const isCurrent = terminal.id === activeTerminalId;
-  const titleText = terminalTitle(terminal.title);
+  const titleText = terminal.runCommand
+    ? terminal.runCommand.name
+    : terminalTitle(terminal.title);
 
   return (
     <SidebarMenuItem className="[&:has(.nav-session_.state-dot)>.nav-children]:ml-4.5">
@@ -116,6 +131,7 @@ export function SessionRow({
               })}
               data-iori-terminal-row={terminal.id}
               data-iori-row-cli={terminal.cli?.id}
+              data-iori-row-command={terminal.runCommand?.commandId}
               onClick={() => {
                 onOpenTerminal(terminal.id, host.publicKey);
                 onCloseMobile();
@@ -180,7 +196,14 @@ export function SessionRow({
                 </>
               ) : (
                 <>
-                  <CliStateDot status={terminal.cliStatus} t={t} />
+                  {terminal.runCommand ? (
+                    <RunCommandStateDot
+                      runCommand={terminal.runCommand}
+                      t={t}
+                    />
+                  ) : (
+                    <CliStateDot status={terminal.cliStatus} t={t} />
+                  )}
                   {terminal.cli ? (
                     <CliIcon
                       hostKey={host.publicKey}
@@ -199,17 +222,57 @@ export function SessionRow({
                     </span>
                   </span>
                   <CliElapsed status={terminal.cliStatus} />
-                  {(terminal.state === "exited" ||
-                    terminal.state === "error") && (
-                    <span className="nav-session-exited shrink-0 text-xs text-muted-foreground">
-                      {t("Exited")}
-                    </span>
-                  )}
+                  {!terminal.runCommand &&
+                    (terminal.state === "exited" ||
+                      terminal.state === "error") && (
+                      <span className="nav-session-exited shrink-0 text-xs text-muted-foreground">
+                        {t("Exited")}
+                      </span>
+                    )}
                 </>
               )}
             </SidebarMenuButton>
           </ContextMenuTrigger>
           <ContextMenuContent>
+            {terminal.runCommand &&
+              (terminal.runCommand.state === "running" ? (
+                <>
+                  {onRestartCommand && (
+                    <ContextMenuItem
+                      data-iori-action="workspace-command-restart"
+                      onSelect={() =>
+                        onRestartCommand(host.publicKey, terminal.id)
+                      }
+                    >
+                      <RotateCw className="size-3.5" aria-hidden="true" />
+                      {t("command.restart")}
+                    </ContextMenuItem>
+                  )}
+                  {onStopCommand && (
+                    <ContextMenuItem
+                      data-iori-action="workspace-command-stop"
+                      onSelect={() =>
+                        onStopCommand(host.publicKey, terminal.id)
+                      }
+                    >
+                      <Square className="size-3.5" aria-hidden="true" />
+                      {t("Stop")}
+                    </ContextMenuItem>
+                  )}
+                </>
+              ) : (
+                onRestartCommand && (
+                  <ContextMenuItem
+                    data-iori-action="workspace-command-rerun"
+                    onSelect={() =>
+                      onRestartCommand(host.publicKey, terminal.id)
+                    }
+                  >
+                    <Play className="size-3.5" aria-hidden="true" />
+                    {t("Rerun")}
+                  </ContextMenuItem>
+                )
+              ))}
             <ContextMenuItem
               data-iori-action="terminal-close"
               onSelect={() => onCloseTerminal(terminal.id)}
@@ -233,6 +296,45 @@ export function SessionRow({
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
+              {terminal.runCommand &&
+                (terminal.runCommand.state === "running" ? (
+                  <>
+                    {onRestartCommand && (
+                      <DropdownMenuItem
+                        data-iori-action="workspace-command-restart"
+                        onSelect={() =>
+                          onRestartCommand(host.publicKey, terminal.id)
+                        }
+                      >
+                        <RotateCw className="size-3.5" aria-hidden="true" />
+                        {t("command.restart")}
+                      </DropdownMenuItem>
+                    )}
+                    {onStopCommand && (
+                      <DropdownMenuItem
+                        data-iori-action="workspace-command-stop"
+                        onSelect={() =>
+                          onStopCommand(host.publicKey, terminal.id)
+                        }
+                      >
+                        <Square className="size-3.5" aria-hidden="true" />
+                        {t("Stop")}
+                      </DropdownMenuItem>
+                    )}
+                  </>
+                ) : (
+                  onRestartCommand && (
+                    <DropdownMenuItem
+                      data-iori-action="workspace-command-rerun"
+                      onSelect={() =>
+                        onRestartCommand(host.publicKey, terminal.id)
+                      }
+                    >
+                      <Play className="size-3.5" aria-hidden="true" />
+                      {t("Rerun")}
+                    </DropdownMenuItem>
+                  )
+                ))}
               <DropdownMenuItem
                 data-iori-action="terminal-close"
                 onSelect={() => onCloseTerminal(terminal.id)}

@@ -42,6 +42,7 @@ export interface TeamLaunch {
 }
 export interface CliDefinition extends CliSummary {
   interrupt: InterruptMode;
+  worktreeContext?: import("./worktree-context.ts").WorktreeContext;
   /** Other command names that find this CLI when `command` is not found. */
   aliases?: readonly string[];
   /** Arguments that print the version. Without them no version is read. */
@@ -59,7 +60,10 @@ export interface CliDefinition extends CliSummary {
   teamEnvironment?: (launch: TeamLaunch) => Record<string, string>;
   /** Configuration for this launch, including its version and resume state.
    * teamEnvironment is also applied when spawning a shell outside this launch. */
-  launchEnvironment?: (launch?: TeamLaunch) => Record<string, string>;
+  launchEnvironment?: (
+    launch?: TeamLaunch,
+    contextFile?: string,
+  ) => Record<string, string>;
   launchEffortForVersion?: (version?: string) => boolean;
   managedTeamArguments?: readonly import("./team-startup-arguments.ts").ManagedTeamArgument[];
   teamArguments?: (launch: TeamLaunch) => readonly string[];
@@ -318,10 +322,24 @@ export function cliDefinition(
     folder,
     !!(instruction || code?.deliversInstructions),
   );
+  if (source !== "user" && !definition.worktreeContext) {
+    if (instruction)
+      definition.worktreeContext = {
+        hook: instruction === true ? "plugin" : instruction,
+      };
+    else if (
+      file.hooks?.format === "plugin-file" &&
+      file.launch.instructionFile?.[0] === "--append-system-prompt"
+    )
+      definition.worktreeContext = {
+        hook: "plugin",
+        role: { names: ["--append-system-prompt"] },
+      };
+  }
   if (instruction) {
     const environment = definition.launchEnvironment;
-    definition.launchEnvironment = (launch) => {
-      const env = { ...environment?.(launch) };
+    definition.launchEnvironment = (launch, contextFile) => {
+      const env = { ...environment?.(launch, contextFile) };
       if (!launch?.instructionFile || launch.resume) return env;
       env.IORI_CLI_HOOK_INSTRUCTION_FILE = launch.instructionFile;
       if (instruction !== true) {

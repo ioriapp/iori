@@ -1,3 +1,6 @@
+import { buildCliLaunch } from "./cli-launch.ts";
+import { startupArgumentWords } from "./team-startup-arguments.ts";
+import type { TeamLaunch } from "./definitions.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -112,6 +115,7 @@ test("ioriの外のhookで応答欠落・大きい入力のEPIPE・撤去後の�
       [agy.Stop[0].command, { decision: "" }],
       [agy.PostInvocation[0].command, {}],
       [cur.beforeSubmitPrompt[0].command, { continue: true }],
+      [cur.sessionStart[0].command, {}],
       [cur.stop[0].command, {}],
     ]) {
       const child = spawn("/bin/sh", ["-c", command], {
@@ -372,14 +376,35 @@ test("Amp は最初の agent.start だけに非表示のチームの指示を返
   const file = join(dir, "instructions.md");
   await writeFile(file, "Team context");
   const definition = cliDefinitions.find((cli) => cli.id === "amp")!;
-  const environment = definition.launchEnvironment?.({
-    candidate: { cli: "amp", id: "parent", model: "", tools: [], minimum: "" },
-    trustWorkspace: false,
-    instructions: "Team context",
-    instructionFile: file,
-    commandDirectory: dir,
-    teamFilesDirectory: dir,
-  });
+  const launch = await buildCliLaunch(
+    definition,
+    "amp",
+    { id: "bash", label: "Bash", executable: "/bin/bash", args: [] },
+    "",
+    undefined,
+    true,
+    {
+      candidate: {
+        cli: "amp",
+        id: "parent",
+        model: "",
+        tools: [],
+        minimum: "",
+      },
+      trustWorkspace: false,
+      instructions: "Team context",
+      instructionFile: file,
+      commandDirectory: dir,
+      teamFilesDirectory: dir,
+    },
+    {
+      worktreeEnvironment: {
+        IORI_PORT: "16500",
+        IORI_WORKTREE_PATH: dir,
+        IORI_ROOT_PATH: dir,
+      },
+    },
+  );
   const output = execFileSync(
     process.execPath,
     [
@@ -397,13 +422,172 @@ test("Amp は最初の agent.start だけに非表示のチームの指示を返
       encoding: "utf8",
       env: {
         ...process.env,
-        ...environment,
+        ...launch.env,
         IORI_CLI_HOOK_URL: "http://127.0.0.1:1/",
       },
     },
   );
   assert.deepEqual(JSON.parse(output), [
-    { message: { content: "Team context", display: false } },
+    {
+      message: {
+        content:
+          "Team context\n\nThis worktree is allocated ports 16500-16509 via the IORI_PORT environment variable (IORI_PORT=16500). When starting development servers or test services, prefer ports in this range.",
+        display: false,
+      },
+    },
     null,
   ]);
+});
+
+test("割り当てたポートは各 CLI の hook で読み取れ、会話入力と役割の初回配布は独立する", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "iori-port-hooks-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const role = "Team instructions";
+  const file = join(dir, "role.md");
+  await writeFile(file, role);
+  const text =
+    "This worktree is allocated ports 12340-12349 via the IORI_PORT environment variable (IORI_PORT=12340). When starting development servers or test services, prefer ports in this range.";
+  const shell = {
+    id: "bash",
+    label: "Bash",
+    executable: "/bin/bash",
+    args: [],
+  };
+  for (const [id, event, read] of [
+    [
+      "claude",
+      "SessionStart",
+      (s: string) => JSON.parse(s).hookSpecificOutput.additionalContext,
+    ],
+    [
+      "codex",
+      "SessionStart",
+      (s: string) => JSON.parse(s).hookSpecificOutput.additionalContext,
+    ],
+    [
+      "antigravity",
+      "SessionStart",
+      (s: string) => JSON.parse(s).injectSteps[0].systemMessage.systemMessage,
+    ],
+    ["cursor", "sessionStart", (s: string) => JSON.parse(s).additional_context],
+    ["kiro", "SessionStart", (s: string) => s.trimEnd()],
+    [
+      "vtcode",
+      "session_start",
+      (s: string) => JSON.parse(s).hookSpecificOutput.additionalContext,
+    ],
+    [
+      "vibe",
+      "session_start",
+      (s: string) => JSON.parse(s).hook_specific_output.additional_context,
+    ],
+    ["hermes", "pre_llm_call", (s: string) => JSON.parse(s).context],
+    ["kimi-code", "UserPromptSubmit", (s: string) => JSON.parse(s).message],
+    ...["muse-code", "qoder", "codebuddy", "grok"].map(
+      (id) =>
+        [
+          id,
+          "SessionStart",
+          (s: string) => JSON.parse(s).hookSpecificOutput.additionalContext,
+        ] as const,
+    ),
+  ] as const) {
+    const definition = cliDefinitions.find((cli) => cli.id === id)!;
+    const user = ["qoder", "codebuddy"].includes(id)
+      ? '--append-system-prompt "my rules"'
+      : id === "grok"
+        ? '--rules "user rules"'
+        : id === "claude"
+          ? "--append-system-prompt-file user.md"
+          : id === "codex"
+            ? "-c developer_instructions=mine"
+            : "";
+    const launch = (team?: TeamLaunch) =>
+      buildCliLaunch(definition, id, shell, user, "0.156.0", true, team, {
+        worktreeEnvironment: {
+          IORI_PORT: "12340",
+          IORI_WORKTREE_PATH: dir,
+          IORI_ROOT_PATH: dir,
+        },
+      });
+    const run = async (
+      env: Record<string, string> | undefined,
+      url = "http://127.0.0.1:1/",
+    ) => {
+      const result = promisify(execFile)(
+        process.execPath,
+        [
+          fileURLToPath(new URL("./hook-script.mjs", import.meta.url)),
+          "-",
+          "-",
+          id,
+        ],
+        {
+          env: { ...env, IORI_CLI_HOOK_URL: url },
+        },
+      );
+      result.child.stdin!.end(JSON.stringify({ hook_event_name: event }));
+      return (await result).stdout;
+    };
+    const single = await launch();
+    assert.equal(single.initialInput, undefined, id);
+    assert.equal(read(await run(single.env)), text, id);
+    assert.equal(await run(single.env, ""), "", id);
+    assert.doesNotMatch(single.command, /allocated ports|Read .*instructions/u);
+    if (
+      [
+        "claude",
+        "codex",
+        "grok",
+        "hermes",
+        "kimi-code",
+        "qoder",
+        "codebuddy",
+      ].includes(id)
+    ) {
+      const team = {
+        candidate: { id: "child", cli: id, model: "", tools: [], minimum: "" },
+        instructionFile: file,
+        instructions: role,
+        commandDirectory: dir,
+        teamFilesDirectory: dir,
+        trustWorkspace: false,
+      };
+      const launched = await launch(team);
+      if (id === "codex") {
+        for (const result of [
+          launched,
+          await launch({ ...team, resume: true }),
+          await buildCliLaunch(
+            definition,
+            id,
+            shell,
+            user,
+            "0.156.0",
+            false,
+            team,
+          ),
+        ]) {
+          const words = startupArgumentWords(result.command, shell)!.map(
+            (word) => word.value,
+          );
+          assert.ok(
+            words.includes(`developer_instructions=${JSON.stringify(role)}`),
+          );
+          assert.equal(result.env?.IORI_CLI_HOOK_INSTRUCTION_FILE, undefined);
+        }
+        assert.equal(read(await run(launched.env)), text, id);
+        continue;
+      }
+      if (user) assert.ok(launched.command.includes(user), id);
+      assert.equal(read(await run(launched.env)), role + "\n\n" + text, id);
+      assert.equal(read(await run(launched.env)), text, id);
+      assert.equal(
+        read(await run((await launch({ ...team, resume: true })).env)),
+        text,
+        id,
+      );
+      await rm(launched.env!.IORI_CLI_HOOK_INSTRUCTION_ONCE!);
+    }
+  }
 });

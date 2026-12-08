@@ -1,3 +1,4 @@
+import { sessionContext } from "../worktree-context.ts";
 import { sessionTokens } from "./session-tokens.ts";
 import { monitorUsage } from "./usage.ts";
 import { models } from "./models.ts";
@@ -28,6 +29,7 @@ function supportsReadOnlyProfile(version?: string): boolean {
 // definition.json; `-c` values are quoted here.
 export const code: CliCode = {
   id: "codex",
+  worktreeContext: { hook: sessionContext },
   launchEffort: true,
   deliversInstructions: true,
   waitForBracketedPaste: true,

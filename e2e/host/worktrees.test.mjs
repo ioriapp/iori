@@ -197,7 +197,7 @@ test("準備コマンドが終わってからworktreeでCLIを起動する", (t)
       path,
       "task",
       "main",
-      "printf '%s' \"$IORI_ROOT_PATH\" > .setup-root",
+      'printf "%s\\n%s\\n%s" "$IORI_PORT" "$IORI_WORKTREE_PATH" "$IORI_ROOT_PATH" > .setup-env',
     );
     stage("準備付きでCLIを起動する");
     const { terminal: summary } = await client.request("cli.launch", {
@@ -211,9 +211,13 @@ test("準備コマンドが終わってからworktreeでCLIを起動する", (t)
       await terminal.output("ACTOR_LAUNCH_ENV:"),
       /ACTOR_LAUNCH_ENV:present/u,
     );
-    assert.equal(
-      await readFile(join(created.path, ".setup-root"), "utf8"),
-      path,
+    const { folder } = await client.request("folders.open", { path });
+    const port = folder.worktrees.find(
+      (item) => item.path === created.path,
+    ).port;
+    assert.deepEqual(
+      (await readFile(join(created.path, ".setup-env"), "utf8")).split("\n"),
+      [String(port), created.path, path],
     );
     stage("最初の指示付きでOpenCodeを起動する");
     const opencodeId = await registerScriptedCli(client, dataRoot, {
@@ -237,8 +241,17 @@ test("準備コマンドが終わってからworktreeでCLIを起動する", (t)
       /ACTOR_TEAM_FILES_DIRECTORY:(\S+)/u,
     )?.[1];
     assert.ok(teamFilesDirectory);
-    const delivered = await readdir(teamFilesDirectory);
+    const delivered = (await readdir(teamFilesDirectory)).filter(
+      (name) => name !== "iori-worktree-ports.md",
+    );
     assert.equal(delivered.length, 1);
+    assert.match(
+      await readFile(
+        join(teamFilesDirectory, "iori-worktree-ports.md"),
+        "utf8",
+      ),
+      new RegExp(`allocated ports ${port}-${port + 9} via`, "u"),
+    );
     assert.equal(
       await readFile(join(teamFilesDirectory, delivered[0]), "utf8"),
       "最初の指示です",
@@ -262,11 +275,14 @@ for (const setupWorktree of [false, true])
         const settings = JSON.parse(readFileSync(join(process.getBuiltinModule("node:os").homedir(), ".gemini/config/hooks.json"), "utf8"));
         const command = settings["iori-status"].SessionStart[0].command;
         const context = JSON.parse(execSync(command, { input: "{}", encoding: "utf8" }));
+        const text = context.injectSteps?.map(step => step.systemMessage.systemMessage).join(" ");
         console.log("FIRST_TURN:" + JSON.stringify({
           started: process.argv.includes("-i"),
-          received: context.injectSteps?.some(step => step.systemMessage.systemMessage.includes("TEAM_CONTEXT"))
+          received: text?.includes("TEAM_CONTEXT"),
+          ports: text?.match(/allocated ports (\\d+-\\d+) via/u)?.[1]
         }));
-        process.stdin.resume();
+        process.argv.push("--no-ready");
+        import(${JSON.stringify(new URL("../../verification/host/scripted-cli.mjs", import.meta.url).href)});
       }`,
       );
       const team = await client.request("teams.create", {
@@ -281,7 +297,32 @@ for (const setupWorktree of [false, true])
             tools: [],
             minimum: "",
           },
-          roles: [],
+          roles: [
+            {
+              id: "child",
+              name: "Child",
+              when: "",
+              limit: "",
+              reuse: false,
+              split: false,
+              instruction: "TEAM_CONTEXT",
+              request: "",
+              report: "",
+              candidates: {
+                high: [],
+                low: [],
+                medium: [
+                  {
+                    id: "worker",
+                    cli: "antigravity",
+                    model: "",
+                    tools: [],
+                    minimum: "",
+                  },
+                ],
+              },
+            },
+          ],
         },
       });
       stage(setupWorktree ? "worktree を作成して親を起動する" : "親を起動する");
@@ -297,10 +338,53 @@ for (const setupWorktree of [false, true])
       const { output } = await pty.waitFor(({ output }) =>
         /FIRST_TURN:(\{[^\r\n]*\})/u.test(output),
       );
+      const expectedRange = async (cwd) => {
+        const { folder } = await client.request("folders.open", { path });
+        const port =
+          cwd === path
+            ? folder.port
+            : folder.worktrees.find((worktree) => worktree.path === cwd).port;
+        return `${port}-${port + 9}`;
+      };
       assert.deepEqual(
         JSON.parse(output.match(/FIRST_TURN:(\{[^\r\n]*\})/u)[1]),
-        { started: false, received: true },
+        { started: false, received: true, ports: await expectedRange(cwd) },
       );
+      if (setupWorktree) return;
+      const events = await client.events();
+      await events.waitFor((event) => event.type === "snapshot");
+      await pty.output("NO_READY_SCREEN");
+      const result = await actorCommand(pty, "delegate-context", [
+        "delegate",
+        "--role",
+        "Child",
+        "--difficulty",
+        "medium",
+        "--title",
+        "Context",
+        "--worktree",
+        "new",
+        "--body",
+        "Review this change",
+      ]);
+      const { child } = await events.waitFor(
+        (event) =>
+          event.type === "teams.child.updated" &&
+          event.child.id === result.data.child &&
+          event.child.terminalId,
+      );
+      const childPty = await client.terminal(child.terminalId);
+      const { output: childOutput } = await childPty.waitFor(({ output }) =>
+        /FIRST_TURN:(\{[^\r\n]*\})/u.test(output),
+      );
+      const reply = JSON.parse(
+        childOutput.match(/FIRST_TURN:(\{[^\r\n]*\})/u)[1],
+      );
+      assert.deepEqual(reply, {
+        started: true,
+        received: true,
+        ports: await expectedRange(child.cwd),
+      });
     }));
 
 test("準備コマンドが終わってからworktreeでチームの親を起動する", (t) =>
@@ -385,15 +469,16 @@ for (const skip of [false, true])
         const { appendFileSync, readFileSync } = process.getBuiltinModule("node:fs");
         const args = process.argv.slice(2);
         const log = ${JSON.stringify(log)};
+        const context = () => JSON.parse(process.env.OPENCODE_CONFIG_CONTENT).instructions.map(path=>readFileSync(path, "utf8")).find(text=>text.startsWith("This worktree"));
         if (args.includes("--version")) {
           console.log("opencode v2.4.4");
         } else if (args[0] === "api") {
           if (args[1] !== "session.create") process.exit(0);
           const model = JSON.parse(args[args.indexOf("--data") + 1]).model;
-          appendFileSync(log, JSON.stringify({ cwd: process.cwd(), model, args }) + "\n");
+          appendFileSync(log, JSON.stringify({ cwd: process.cwd(), model, args, context: context() }) + "\n");
           console.log(JSON.stringify({ data: { id: "ses_test_max" } }));
         } else {
-          appendFileSync(log, JSON.stringify({ args }) + "\n");
+          appendFileSync(log, JSON.stringify({ args, context: context() }) + "\n");
           const count = readFileSync(log, "utf8").trim().split("\n").length;
           console.log("OPENCODE_LAUNCHED:" + count);
           process.stdin.resume();
@@ -445,6 +530,15 @@ for (const skip of [false, true])
           .split("\n")
           .map((line) => JSON.parse(line));
       const [created, launched] = await launches();
+      const { folder } = await client.request("folders.open", { path });
+      const port = folder.worktrees.find(
+        (item) => item.path === worktree.path,
+      ).port;
+      assert.match(
+        created.context,
+        new RegExp(`allocated ports ${port}-${port + 9} via`, "u"),
+      );
+      assert.equal(launched.context, created.context);
       assert.equal(created.cwd, worktree.path);
       assert.deepEqual(created.model, {
         providerID: "opencode-go",
@@ -485,6 +579,7 @@ for (const skip of [false, true])
       await resumed.output("OPENCODE_LAUNCHED:3");
       const all = await launches();
       assert.equal(all.length, 3);
+      assert.equal(all[2].context, created.context);
       assert.deepEqual(all[2].args, [
         "--standalone",
         "--session",
@@ -2161,4 +2256,268 @@ test("コミット0件のリポジトリでworktrees.optionsはnoCommitsを返�
     git("commit", "-m", "initial");
     const committed = await client.request("worktrees.options", { path });
     assert.equal(Object.hasOwn(committed, "noCommits"), false);
+  }));
+
+test("ワークスペースの実行コマンドを共有し、Git の設定変更を通知する", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const { path, add } = await repository(dataRoot);
+    const worktree = add("settings");
+    const commands = [
+      {
+        id: "dev",
+        name: "Dev",
+        command:
+          'printf "%s|%s|%s\\n" "$IORI_PORT" "$IORI_WORKTREE_PATH" "$IORI_ROOT_PATH"',
+      },
+    ];
+    const events = await client.events();
+    await events.waitFor((event) => event.type === "snapshot");
+    const settings = await client.request("workspace.commands.set", {
+      path: worktree,
+      commands,
+      setupCommand: "make setup",
+      removeCommand: "make clean",
+    });
+    assert.deepEqual(settings, {
+      workspacePath: path,
+      isGit: true,
+      commands,
+      setupCommand: "make setup",
+      removeCommand: "make clean",
+    });
+    assert.deepEqual(
+      (
+        await events.waitFor(
+          (event) =>
+            event.type === "workspace.commands.changed" &&
+            event.workspacePath === path,
+        )
+      ).settings,
+      settings,
+    );
+    assert.deepEqual(
+      await client.request("workspace.commands.get", { path }),
+      settings,
+    );
+    assert.equal(
+      (await client.request("repository.git.settings", { path })).setupCommand,
+      "make setup",
+    );
+    await client.request("repository.git.set", {
+      path,
+      setupCommand: "make init",
+    });
+    assert.equal(
+      (await client.request("workspace.commands.get", { path: worktree }))
+        .setupCommand,
+      "make init",
+    );
+    const folder = join(dataRoot, "plain");
+    await mkdir(folder);
+    const plain = await client.request("workspace.commands.set", {
+      path: folder,
+      commands,
+      setupCommand: "unused",
+      removeCommand: "unused",
+    });
+    assert.deepEqual(plain, {
+      workspacePath: folder,
+      isGit: false,
+      commands,
+      setupCommand: "",
+      removeCommand: "",
+    });
+    assert.deepEqual(
+      await client.request("workspace.commands.get", { path: folder }),
+      plain,
+    );
+    const opened = await client.request("folders.open", { path: folder });
+    const { terminal } = await client.request("workspace.commands.run", {
+      cwd: folder,
+      commandId: "dev",
+    });
+    await events.waitFor(
+      (event) =>
+        event.type === "terminal.updated" &&
+        event.terminal.id === terminal.id &&
+        event.terminal.runCommand?.state === "exited",
+    );
+    const saved = (await client.request("terminal.list")).terminals.find(
+      (item) => item.id === terminal.id,
+    );
+    assert.equal(saved.runCommand.exitCode, 0);
+    await (
+      await client.terminal(terminal.id, { cols: 500 })
+    ).output([opened.folder.port, folder, folder].join("|"));
+  }));
+
+test("ポート割り当てを再起動後も保持し、実行コマンドを同じタブで停止・再実行する", (t) =>
+  runHostTest(t, async ({ client, dataRoot, restart }) => {
+    const { path, add, git } = await repository(dataRoot);
+    const cwd = add("run");
+    const external = add("external");
+    const set = (command) =>
+      client.request("workspace.commands.set", {
+        path,
+        commands: command ? [{ id: "run", name: "Run", command }] : [],
+      });
+    const run = () =>
+      client.request("workspace.commands.run", { cwd, commandId: "run" });
+    const opened = await client.request("folders.open", { path });
+    const port = opened.folder.worktrees.find((item) => item.path === cwd).port;
+    const ports = [
+      opened.folder.port,
+      ...opened.folder.worktrees
+        .filter((item) => item.path !== path)
+        .map((item) => item.port),
+    ];
+    assert.equal(new Set(ports).size, ports.length);
+    const expected = [port, cwd, path].join("|");
+    const print =
+      'printf "%s|%s|%s\\n" "$IORI_PORT" "$IORI_WORKTREE_PATH" "$IORI_ROOT_PATH"';
+    const shell = await client.request("terminal.create", { cwd });
+    const view = await client.terminal(shell.terminal.id, { cols: 500 });
+    await view.input(print + "\r");
+    await view.output(expected);
+    await set(print + "; read -r line");
+    const [first, second] = await Promise.all([run(), run()]);
+    assert.equal(first.terminal.id, second.terminal.id);
+    assert.equal(first.terminal.runCommand.state, "running");
+    const terminalId = first.terminal.id;
+    await (await client.terminal(terminalId, { cols: 500 })).output(expected);
+    client = await restart({
+      whileStopped: () => git(path, "worktree", "remove", external),
+    });
+    const folder = (await client.request("folders.history")).folders.find(
+      (folder) => folder.workspacePath === path,
+    );
+    assert.equal(folder.worktrees.find((item) => item.path === cwd).port, port);
+    assert.ok(!folder.worktrees.some((item) => item.path === external));
+    assert.equal((await run()).terminal.id, terminalId);
+    const liveRestart = await client.request("workspace.commands.restart", {
+      terminalId,
+    });
+    assert.equal(liveRestart.terminal.id, terminalId);
+    assert.equal(liveRestart.terminal.runCommand.state, "running");
+    assert.equal(
+      (await client.request("workspace.commands.stop", { terminalId })).terminal
+        .runCommand.state,
+      "exited",
+    );
+    await (await client.terminal(terminalId, { cols: 500 })).output(expected);
+    const events = await client.events();
+    await events.waitFor((event) => event.type === "snapshot");
+    await set("printf 'RESTARTED\\n'; exit 23");
+    assert.equal((await run()).terminal.id, terminalId);
+    await events.waitFor(
+      (event) =>
+        event.type === "terminal.updated" &&
+        event.terminal.id === terminalId &&
+        event.terminal.runCommand?.exitCode === 23,
+    );
+    await (await client.terminal(terminalId)).output("RESTARTED");
+    await set(null);
+    const rerun = await client.request("workspace.commands.restart", {
+      terminalId,
+    });
+    assert.equal(
+      rerun.terminal.runCommand.command,
+      "printf 'RESTARTED\\n'; exit 23",
+    );
+    assert.equal(rerun.terminal.id, terminalId);
+  }));
+
+test("削除前コマンドは対話シェルで実行し、失敗時は worktree を保持して再試行できる", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const { path, add } = await repository(dataRoot);
+    const first = add("first");
+    const second = add("second");
+    await client.request("terminal.defaultShell.set", { shell: "bash" });
+    const opened = await client.request("folders.open", { path });
+    const port = opened.folder.worktrees.find(
+      (item) => item.path === first,
+    ).port;
+    const command =
+      'printf "%s|%s|%s" "$IORI_PORT" "$IORI_WORKTREE_PATH" "$IORI_ROOT_PATH" >&2; exit 37';
+    await client.request("workspace.commands.set", {
+      path,
+      removeCommand: command,
+    });
+    const preview = await client.request("worktrees.preview", { path: first });
+    assert.equal(preview.items[0].removeCommand, command);
+    const failed = (await remove(client, preview, [first])).outcomes[0];
+    assert.equal(failed.removed, false);
+    assert.equal(failed.removeCommandFailed.exitCode, 37);
+    assert.ok(
+      failed.removeCommandFailed.output.includes([port, first, path].join("|")),
+    );
+    assert.equal(await exists(first), true);
+    const retained = await client.request("folders.open", { path });
+    assert.equal(
+      retained.folder.worktrees.find((item) => item.path === first).port,
+      port,
+    );
+    const retry = await client.request("worktrees.preview", { path: first });
+    const skipped = await client.request("worktrees.remove", {
+      previewId: retry.id,
+      paths: [first],
+      branches: [],
+      skipRemoveCommand: true,
+    });
+    assert.equal(skipped.outcomes[0].removed, true);
+    assert.equal(await exists(first), false);
+    await client.request("workspace.commands.set", {
+      path,
+      removeCommand:
+        'case "$-" in *i*) pwd > "$IORI_ROOT_PATH/removed-path";; *) exit 42;; esac',
+    });
+    const success = await client.request("worktrees.preview", { path: second });
+    assert.equal(
+      (await remove(client, success, [second])).outcomes[0].removed,
+      true,
+    );
+    assert.equal(
+      (await readFile(join(path, "removed-path"), "utf8")).trim(),
+      second,
+    );
+    assert.equal(await exists(second), false);
+    assert.equal(failed.error, undefined);
+  }));
+
+test("finish の削除前コマンドが失敗したら子の worktree を保持し、明示したスキップで削除する", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const { path, add } = await repository(dataRoot);
+    const team = await teamParent(client, dataRoot, add("parent"));
+    const child = await team.delegate("remove hook");
+    await client.request("workspace.commands.set", {
+      path,
+      removeCommand:
+        "printf DISCARD_ME; printf %05000d 0; printf blocked; exit 13",
+    });
+    const command = [
+      "finish",
+      child.id,
+      "--decision",
+      "accept",
+      "--reason",
+      "accepted",
+      "--worktree",
+      "remove",
+    ];
+    await assert.rejects(actorCommand(team.parent, "finish-blocked", command));
+    const resultLine = /ACTOR_RESULT:finish-blocked:(.+)\r?\n/u;
+    const output = await team.parent.output(resultLine);
+    const { text } = JSON.parse(output.match(resultLine)[1]);
+    assert.match(
+      text,
+      /^Worktree removal command failed \(exit 13\)\.\n.*blocked/su,
+    );
+    assert.ok(Buffer.byteLength(text.split("\n").slice(1).join("\n")) <= 4096);
+    assert.doesNotMatch(text, /DISCARD_ME/u);
+    assert.equal(await exists(child.cwd), true);
+    await actorCommand(team.parent, "finish-skip", [
+      ...command,
+      "--skip-remove-command",
+    ]);
+    assert.equal(await exists(child.cwd), false);
   }));

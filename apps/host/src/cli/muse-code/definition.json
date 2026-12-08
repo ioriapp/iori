@@ -65,7 +65,14 @@
       },
       "set": {
         "managed_hooks_path": "{file}",
-        "managed_hooks_env_vars": ["IORI_CLI_HOOK_URL", "IORI_CLI_HOOK_ADAPTER"]
+        "managed_hooks_env_vars": [
+          "IORI_CLI_HOOK_URL",
+          "IORI_CLI_HOOK_ADAPTER",
+          "IORI_CLI_HOOK_ENV_CONTEXT",
+          "IORI_CLI_HOOK_ENV_CLI",
+          "IORI_CLI_HOOK_ENV_EVENT",
+          "IORI_CLI_HOOK_ENV_FORMAT"
+        ]
       }
     },
     "sessionId": "session_id",

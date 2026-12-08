@@ -25,7 +25,50 @@ export type WorktreeCreation = {
   error?: "name_conflict" | "invalid_name" | "git_failed";
 };
 
+const nonBlank = v.pipe(
+  v.string(),
+  v.check((value) => value.trim().length > 0),
+);
+const workspaceCommand = v.object({
+  id: v.pipe(v.string(), v.nonEmpty()),
+  name: nonBlank,
+  command: nonBlank,
+});
+export const workspaceCommands = v.pipe(
+  v.array(workspaceCommand),
+  v.check(
+    (commands) =>
+      new Set(commands.map(({ id }) => id)).size === commands.length,
+  ),
+);
+const workspaceCommandsSettings = v.object({
+  workspacePath: decoded((value) => hostPath(value, "workspacePath")),
+  isGit: v.boolean(),
+  commands: workspaceCommands,
+  setupCommand: v.string(),
+  removeCommand: v.string(),
+});
+export type WorkspaceCommand = v.InferOutput<typeof workspaceCommand>;
+export type WorkspaceCommandsSettings = v.InferOutput<
+  typeof workspaceCommandsSettings
+>;
+export const parseWorkspaceCommandsSettings = schema(
+  workspaceCommandsSettings,
+).parse;
+const commandFailure = schema(
+  v.object({
+    exitCode: v.optional(v.pipe(v.number(), v.integer())),
+    output: v.optional(v.string()),
+  }),
+);
+function optionalPort(value: unknown) {
+  if (value === undefined) return {};
+  if (!isPortForwardPort(value)) return fail("Invalid port");
+  return { port: value };
+}
+
 export interface WorktreeRemovalItem {
+  removeCommand?: string;
   path: string;
   branch?: string;
   changes: { files: number; added: number; removed: number };
@@ -65,6 +108,7 @@ export interface WorktreeRemovalPreview {
   working?: WorktreeRemovalWorking[];
 }
 export interface WorktreeRemovalOutcome {
+  removeCommandFailed?: { exitCode?: number; output?: string };
   path: string;
   removed: boolean;
   error?: string;
@@ -160,6 +204,7 @@ export interface ForgeStatus {
 }
 
 export interface Worktree {
+  port?: number;
   path: string;
   branch?: string;
   detached: boolean;
@@ -170,6 +215,7 @@ export interface Worktree {
 }
 
 export interface FolderHistoryItem {
+  port?: number;
   path: string;
   workspacePath: string;
   kind: "folder" | "git";
@@ -429,6 +475,7 @@ export function parseWorktree(value: unknown): Worktree {
     ...(branch === undefined
       ? {}
       : { branch: nonEmptyString(branch, "branch") }),
+    ...optionalPort(input.port),
     detached: input.detached,
     primary: input.primary,
     ...(input.merged === undefined
@@ -474,6 +521,9 @@ function parseRemovalItem(value: unknown): WorktreeRemovalItem {
       removed: nonNegativeInteger(changes.removed, "removed"),
     },
     merged: boolean(input.merged, "merged"),
+    ...(input.removeCommand === undefined
+      ? {}
+      : { removeCommand: string(input.removeCommand, "removeCommand") }),
     deleteBranch: boolean(input.deleteBranch, "deleteBranch"),
     terminals: input.terminals.map((value) => {
       const item = record(value);
@@ -547,6 +597,13 @@ export function parseRemovalResult(value: unknown): WorktreeRemovalResult {
       const item = record(value);
       return {
         path: hostPath(item.path, "path"),
+        ...(item.removeCommandFailed === undefined
+          ? {}
+          : {
+              removeCommandFailed: commandFailure.parse(
+                item.removeCommandFailed,
+              ),
+            }),
         removed: boolean(item.removed, "removed"),
         ...(item.error === undefined
           ? {}
@@ -590,6 +647,7 @@ function parseFolderHistoryItem(value: unknown): FolderHistoryItem {
   return {
     path: hostPath(input.path, "path"),
     workspacePath: hostPath(input.workspacePath, "workspacePath"),
+    ...optionalPort(input.port),
     kind: input.kind,
     openedAt: nonNegativeInteger(input.openedAt, "openedAt"),
     inSidebar: input.inSidebar,

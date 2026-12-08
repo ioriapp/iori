@@ -3,5 +3,6 @@ import { models } from "./models.ts";
 
 export const code: CliCode = {
   id: "grok",
+  worktreeContext: "rules",
   modelCatalog: models,
 };

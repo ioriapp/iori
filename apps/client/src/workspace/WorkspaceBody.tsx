@@ -113,6 +113,7 @@ export function createWorkspacePanelRenderer({
   childrenByHost,
   stopChild,
   onRequestCloseTerminal,
+  onRestartCommand,
   connectedHosts,
   foreground,
   nativeMobile,
@@ -149,6 +150,7 @@ export function createWorkspacePanelRenderer({
   childrenByHost: Record<string, ChildSummary[]>;
   stopChild: (hostKey: string, child: ChildSummary) => Promise<void>;
   onRequestCloseTerminal: (connectionId: string, terminalId: string) => void;
+  onRestartCommand?: (hostKey: string, terminalId: string) => Promise<boolean>;
   connectedHosts: string[];
   foreground: boolean;
   nativeMobile: boolean;
@@ -268,6 +270,11 @@ export function createWorkspacePanelRenderer({
         onCloseTerminal={() => {
           if (connectionId) onRequestCloseTerminal(connectionId, summary.id);
         }}
+        onRestartCommand={
+          summary.runCommand && onRestartCommand
+            ? () => onRestartCommand(hostKey, summary.id)
+            : undefined
+        }
         connectionId={connectionId ?? ""}
         connected={connectedHosts.includes(hostKey)}
         foreground={foreground}
@@ -499,6 +506,7 @@ export function WorkspaceBody({
           : undefined;
       return (
         teamName ||
+        terminal.runCommand?.name ||
         terminalTitle(terminal.title) ||
         terminal.cli?.name ||
         t("Terminal")

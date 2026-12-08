@@ -5,11 +5,13 @@ import type {
   CliStatus,
   TerminalModes,
   TerminalOscLinkRange,
+  TerminalRunCommand,
   TerminalSummary,
   TerminalState,
 } from "@iori/protocol";
 import type { Connection } from "./connection.ts";
 
+export type StoredCommand = TerminalRunCommand & { workspacePath: string };
 export interface StoredCli {
   candidate?: Candidate;
   cli: CliSummary;
@@ -268,8 +270,43 @@ export function createTerminalsRepository({ database }: Connection) {
         .run(id);
   }
 
+  function terminalCommand(id: string): StoredCommand | undefined {
+    const row = database
+      .prepare("SELECT value_json FROM terminal_commands WHERE terminal_id = ?")
+      .get(id);
+    return row
+      ? (JSON.parse(String(row.value_json)) as StoredCommand)
+      : undefined;
+  }
+  function commandTerminal(
+    path: string,
+    commandId: string,
+    state: TerminalRunCommand["state"],
+  ): string | undefined {
+    const row = database
+      .prepare(
+        `SELECT terminal_id FROM terminal_commands JOIN terminal_worktrees USING (terminal_id) JOIN terminals ON terminals.id = terminal_id
+      WHERE path = ? AND json_extract(value_json,'$.commandId') = ? AND json_extract(value_json,'$.state') = ? ORDER BY created_at DESC LIMIT 1`,
+      )
+      .get(path, commandId, state);
+    return row && String(row.terminal_id);
+  }
+  function saveTerminalCommand(id: string, command: StoredCommand) {
+    database
+      .prepare(
+        "INSERT INTO terminal_commands(terminal_id, value_json) VALUES(?, ?) ON CONFLICT(terminal_id) DO UPDATE SET value_json=excluded.value_json",
+      )
+      .run(id, JSON.stringify(command));
+  }
   function markTerminalsForRestart(): StoredTerminal[] {
     for (const terminal of listTerminals()) {
+      const command = terminalCommand(terminal.id);
+      if (command?.state === "running") {
+        saveTerminalCommand(terminal.id, { ...command, state: "exited" });
+        terminal.state = "exited";
+        terminal.restartPending = false;
+        putTerminalSummary(terminal);
+      }
       const cli = terminalCli(terminal.id);
       if (cli && terminal.state === "running")
         setTerminalCli(terminal.id, { ...cli, resumePending: true });
@@ -302,6 +339,9 @@ export function createTerminalsRepository({ database }: Connection) {
       .run(id, JSON.stringify(cli));
   }
   return {
+    terminalCommand,
+    saveTerminalCommand,
+    commandTerminal,
     listTerminals,
     terminalSummary,
     terminal,

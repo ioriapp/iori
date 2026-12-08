@@ -305,6 +305,26 @@ function parseSetupState(
   };
 }
 
+function parseRunCommand(
+  value: unknown,
+): NonNullable<TerminalSummary["runCommand"]> {
+  const input = record(value);
+  if (input.state !== "running" && input.state !== "exited")
+    return fail("Invalid command state");
+  if (
+    input.exitCode !== undefined &&
+    (typeof input.exitCode !== "number" ||
+      !Number.isSafeInteger(input.exitCode))
+  )
+    return fail("Invalid exit code");
+  return {
+    commandId: nonEmptyString(input.commandId, "commandId"),
+    name: string(input.name, "name"),
+    command: string(input.command, "command"),
+    state: input.state,
+    ...(input.exitCode === undefined ? {} : { exitCode: input.exitCode }),
+  };
+}
 export function parseTerminalSummary(value: unknown): TerminalSummary {
   const input = record(value);
   const cliStatus =
@@ -323,6 +343,9 @@ export function parseTerminalSummary(value: unknown): TerminalSummary {
       ? {}
       : { cli: readable(parseCliSummary, input.cli) }),
     ...(cliStatus ? { cliStatus } : {}),
+    ...(input.runCommand === undefined
+      ? {}
+      : { runCommand: parseRunCommand(input.runCommand) }),
     ...(input.setup === undefined
       ? {}
       : { setup: parseSetupState(input.setup) }),

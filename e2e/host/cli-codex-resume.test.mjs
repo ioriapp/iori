@@ -118,35 +118,38 @@ if (process.argv.includes("--version")) {
   releaseInitLock();
 } else {
   const args = process.argv.slice(2);
-  await appendFile(
-    launchLog,
-    JSON.stringify({
-      argv: args,
-      hookUrl: process.env.IORI_CLI_HOOK_URL ?? "",
-    }) + "\\n",
-  );
-  const previous = await readFile(launchLog, "utf8");
-  const count = previous.trim().split("\\n").filter(Boolean).length;
-  if (!args.includes("resume")) {
+  let context;
+  {
     const home = process.env.HOME || process.env.USERPROFILE || "";
     const hooksFile = join(home, ".codex", "hooks.json");
     if (existsSync(hooksFile)) {
       const parsed = JSON.parse(await readFile(hooksFile, "utf8"));
       const command = findHookCommand(parsed.hooks?.SessionStart);
       if (command) {
-        spawnSync(command, {
+        const reply = spawnSync(command, {
           shell: true,
           input: JSON.stringify({
             session_id: "fake-codex-session-1",
             hook_event_name: "SessionStart",
             cwd: process.cwd(),
-            source: "startup",
+            source: args.includes("resume") ? "resume" : "startup",
           }),
-          stdio: ["pipe", "ignore", "ignore"],
+          encoding: "utf8",
         });
+        context = reply.stdout?.trim() && JSON.parse(reply.stdout).hookSpecificOutput?.additionalContext;
       }
     }
   }
+  await appendFile(
+    launchLog,
+    JSON.stringify({
+      argv: args,
+      context,
+      hookUrl: process.env.IORI_CLI_HOOK_URL ?? "",
+    }) + "\\n",
+  );
+  const previous = await readFile(launchLog, "utf8");
+  const count = previous.trim().split("\\n").filter(Boolean).length;
   console.log(\`CODEX_LAUNCHED:\${count}\`);
   process.stdin.resume();
 }
@@ -239,6 +242,14 @@ async function launchAndVerifyCodexResume(
 
   const allLaunches = await readLaunchLog(dataRoot);
   assert.equal(allLaunches.length, 2);
+  const { folder } = await reconnected.request("folders.open", {
+    path: dataRoot,
+  });
+  assert.match(
+    allLaunches[0].context,
+    new RegExp(`allocated ports ${folder.port}-${folder.port + 9} via`, "u"),
+  );
+  assert.equal(allLaunches[1].context, allLaunches[0].context);
   assert.ok(
     allLaunches[1].argv.includes("resume") &&
       allLaunches[1].argv.includes("fake-codex-session-1"),

@@ -178,7 +178,7 @@ export function GitHubSettings({ hostKey, t }: Props) {
 }
 
 /** Explicitly save a section while preserving edits made during a request. */
-function SavedText({
+export function SavedText({
   value: initial,
   onSave,
   label,
@@ -516,22 +516,6 @@ export function RepositoryGitSettings({
         {failed && settings && <Recovery failed={failed} load={load} t={t} />}
         {settings && (
           <>
-            <SavedText
-              value={settings.setupCommand}
-              field="repository-setup-command"
-              registerEditor={registerEditor}
-              label="Command to run after creating a worktree"
-              t={t}
-              onSave={async (setupCommand) => {
-                const response = await connection.requestHost(
-                  hostKey,
-                  "repository.git.set",
-                  { path, setupCommand },
-                );
-                if (!response?.ok) throw new Error();
-                return response.result.setupCommand;
-              }}
-            />
             <SettingsSection title={t("Remotes and websites")}>
               {settings.remotes.length === 0 && (
                 <p className="m-0 text-xs leading-relaxed text-muted-foreground">

@@ -70,6 +70,8 @@ export function managedCommandArguments(
       : ["-l", "-i", "-c", command];
 }
 
+import type { StoredCommand } from "../store/terminals.ts";
+import type { workspacePaths } from "../worktree-ports.ts";
 import type {
   HostStore,
   StoredTerminal,
@@ -227,6 +229,7 @@ export class TerminalRuntime {
   readonly #windowsPty: TerminalWindowsPty | undefined;
   readonly #runtimes = new Map<string, TerminalSession>();
   readonly #operationChains = new Map<string, Promise<void>>();
+  #workspaceCommandQueue: Promise<unknown> = Promise.resolve();
   #stopping = false;
   readonly #checkpointQueue = new Set<TerminalSession>();
   #checkpointActive?: TerminalSession;
@@ -448,7 +451,12 @@ export class TerminalRuntime {
             `Read ${options.team.instructionFile} and follow its instructions. ${options.team.initial}`
           : undefined,
       },
-      { cwd: record.cwd, waitForVersion: true, arguments: args },
+      {
+        cwd: record.cwd,
+        worktreeEnvironment: await this.#worktreeEnvironment(record),
+        waitForVersion: true,
+        arguments: args,
+      },
     );
     await runtime.runSerial(async () => {
       runtime.persistGeneration++;
@@ -666,7 +674,11 @@ export class TerminalRuntime {
           screen.snapshot.pendingEscapeTailAnsi ?? "",
         );
       }
-      this.#observe(runtime, shell, state?.managed ?? false);
+      this.#observe(
+        runtime,
+        shell,
+        state?.managed ?? !!this.#store.terminalCommand(record.id),
+      );
       await this.#registerCliHooks(runtime);
       // Re-observe the actual foreground process after a gap in raw output.
       if (
@@ -730,9 +742,170 @@ export class TerminalRuntime {
     });
   }
 
+  #serializeCommand<T>(action: () => Promise<T>): Promise<T> {
+    const next = this.#workspaceCommandQueue.then(action, action);
+    this.#workspaceCommandQueue = next;
+    return next;
+  }
+  async runWorkspaceCommand(
+    context: StoreContext,
+    paths: Awaited<ReturnType<typeof workspacePaths>>,
+    commandId: string,
+  ): Promise<Response<TerminalCreatedResult>> {
+    return this.#serializeCommand(async () => {
+      const previous =
+        this.#store.terminalOperationResult<TerminalCreatedResult>(context);
+      if (previous) return success(previous);
+      const { worktreePath, workspacePath, isGit } = paths;
+      const id = this.#store.commandTerminal(
+        worktreePath,
+        commandId,
+        "running",
+      );
+      const existing = id && this.summary(id);
+      if (existing) {
+        const result = { terminal: existing };
+        this.#store.saveTerminalOperationResult(context, result);
+        return success(result);
+      }
+      const command = this.#store
+        .workspaceCommands(workspacePath, isGit)
+        .commands.find((item) => item.id === commandId);
+      if (!command) return failed("invalid_request");
+      const exited = this.#store.commandTerminal(
+        worktreePath,
+        commandId,
+        "exited",
+      );
+      if (exited) return this.#changeWorkspaceCommand(context, exited, true);
+      return this.#createTerminal(context, worktreePath, {
+        workspacePath,
+        commandId,
+        name: command.name,
+        command: command.command,
+        state: "running",
+      });
+    });
+  }
+  async changeWorkspaceCommand(
+    context: StoreContext,
+    id: string,
+    restart: boolean,
+  ): Promise<Response<TerminalCreatedResult>> {
+    return this.#serializeCommand(() =>
+      this.#changeWorkspaceCommand(context, id, restart),
+    );
+  }
+  async #changeWorkspaceCommand(
+    context: StoreContext,
+    id: string,
+    restart: boolean,
+  ): Promise<Response<TerminalCreatedResult>> {
+    const previous =
+      this.#store.terminalOperationResult<TerminalCreatedResult>(context);
+    if (previous) return success(previous);
+    const saved = this.#store.terminalCommand(id);
+    const record = this.#store.terminal(id);
+    const shell = resolveShell(this.#shells, this.#defaultShell);
+    const runtime = record && this.#runtimeForStored(record);
+    if (!saved || !runtime || (restart && !shell))
+      return failed("invalid_request");
+    return runtime.runSerial(async () => {
+      if (runtime.stopped) return failed("invalid_request");
+      const cwd = this.#store.terminalWorktree(id) ?? runtime.record.cwd;
+      const running = this.#store.commandTerminal(
+        cwd,
+        saved.commandId,
+        "running",
+      );
+      if (restart && running && running !== id)
+        return failed("invalid_request");
+      if (runtime.pty) {
+        const code = await this.#killAndWait(runtime);
+        await this.#commandExited(runtime, saved, code);
+      }
+      if (restart && shell) {
+        const latest = this.#store
+          .workspaceCommands(saved.workspacePath, false)
+          .commands.find((item) => item.id === saved.commandId);
+        const next: StoredCommand = {
+          workspacePath: saved.workspacePath,
+          commandId: saved.commandId,
+          name: latest?.name ?? saved.name,
+          command: latest?.command ?? saved.command,
+          state: "running",
+        };
+        runtime.record.cwd = cwd;
+        runtime.record.title = next.name;
+        runtime.record.shell = shell.id;
+        this.#store.saveTerminalCommand(id, next);
+        try {
+          await this.#spawn(runtime, shell, next.command);
+        } catch (error) {
+          await this.#killAndWait(runtime);
+          await this.#commandExited(runtime, next);
+          throw error;
+        }
+        this.#publish({
+          type: "terminal.updated",
+          terminal: this.#summary(runtime.record),
+        });
+      }
+      const result = { terminal: this.#summary(runtime.record) };
+      this.#store.saveTerminalOperationResult(context, result);
+      return success(result);
+    });
+  }
+  async #commandExited(
+    runtime: TerminalSession,
+    saved: StoredCommand,
+    code?: number,
+  ) {
+    runtime.record.state = "exited";
+    runtime.record.restartPending = false;
+    runtime.record.exitCode = code ?? null;
+    this.#store.transaction(() => {
+      this.#store.saveTerminalCommand(runtime.record.id, {
+        ...saved,
+        state: "exited",
+        exitCode: code,
+      });
+      this.#store.putTerminalSummary(runtime.record);
+    });
+    await this.#persist(runtime);
+    this.#publish({
+      type: "terminal.updated",
+      terminal: this.#summary(runtime.record),
+    });
+  }
+
   async createTerminal(
     context: StoreContext,
     cwd: string,
+    shellId?: string,
+    cliId?: string,
+    teamOptions?: TeamTerminalOptions,
+    setup?: WorktreeSetup,
+    execution?: {
+      candidate: import("@iori/protocol").Candidate;
+      instructionFile: string;
+    },
+  ): Promise<Response<TerminalCreatedResult>> {
+    return this.#createTerminal(
+      context,
+      cwd,
+      undefined,
+      shellId,
+      cliId,
+      teamOptions,
+      setup,
+      execution,
+    );
+  }
+  async #createTerminal(
+    context: StoreContext,
+    cwd: string,
+    runCommand?: StoredCommand,
     shellId?: string,
     cliId?: string,
     teamOptions?: TeamTerminalOptions,
@@ -775,7 +948,7 @@ export class TerminalRuntime {
         shell: shell.id,
         cwd: directory,
         worktreePath: directory,
-        title: shell.label,
+        title: runCommand?.name ?? shell.label,
         state: "running",
         exitCode: null,
         cols: initialSize.cols,
@@ -795,8 +968,8 @@ export class TerminalRuntime {
           // reads the Forge, and only a team's routes use the team commands.
           const route = await this.#commandRoute(record.id, cliId);
           commandDirectory = route.IORI_COMMAND_DIRECTORY;
+          teamFilesDirectory = route.IORI_TEAM_FILES_DIRECTORY!;
           if (execution) {
-            teamFilesDirectory = route.IORI_TEAM_FILES_DIRECTORY!;
             const instruction = await copyDeliveryFile(
               execution.instructionFile,
               teamFilesDirectory,
@@ -812,6 +985,11 @@ export class TerminalRuntime {
         const launch = cliId
           ? await this.#clis.launch(cliId, shell, teamOptions?.team, {
               cwd: directory,
+              worktreeEnvironment: await this.#worktreeEnvironment(
+                record,
+                setup?.rootPath,
+              ),
+              contextDirectory: teamFilesDirectory,
               prepareSession: true,
               execution: execution
                 ? {
@@ -840,6 +1018,7 @@ export class TerminalRuntime {
           await this.#remote.snapshot(record.id, 0),
         );
         this.#store.putTerminal(record);
+        if (runCommand) this.#store.saveTerminalCommand(record.id, runCommand);
         if (launch) {
           this.#store.setTerminalCli(record.id, {
             cli: launch.cli,
@@ -872,7 +1051,7 @@ export class TerminalRuntime {
           this.#spawn(
             runtime,
             shell,
-            setup?.command ?? launch?.command,
+            runCommand?.command ?? setup?.command ?? launch?.command,
             launch?.env,
           ),
         );
@@ -1055,6 +1234,9 @@ export class TerminalRuntime {
             runtime.record.cwd,
             this.#store.sidebarOrder(),
           );
+        const route =
+          !runtime.teamOptions &&
+          (await this.#commandRoute(terminalId, saved.cli.id));
         const launch = await this.#clis.launch(
           saved.cli.id,
           shell,
@@ -1067,18 +1249,18 @@ export class TerminalRuntime {
             : undefined,
           {
             cwd: runtime.record.cwd,
+            worktreeEnvironment: await this.#worktreeEnvironment(
+              runtime.record,
+            ),
             waitForVersion: true,
             arguments: args,
             ...(saved.candidate
               ? { execution: { candidate: saved.candidate } }
               : {}),
-            ...(runtime.teamOptions
-              ? {}
-              : {
-                  commandDirectory: (
-                    await this.#commandRoute(terminalId, saved.cli.id)
-                  ).IORI_COMMAND_DIRECTORY,
-                }),
+            ...(route && {
+              commandDirectory: route.IORI_COMMAND_DIRECTORY,
+              contextDirectory: route.IORI_TEAM_FILES_DIRECTORY,
+            }),
           },
         );
         const command =
@@ -1286,9 +1468,11 @@ export class TerminalRuntime {
             terminalClosed = true;
             return;
           }
-          if (runtime.record.restartPending && !runtime.setup) {
+          const runCommand = this.#store.terminalCommand(runtime.record.id);
+          if (!runCommand && runtime.record.restartPending && !runtime.setup) {
             await this.#startAfterHostRestart(runtime, open.cols, open.rows);
           } else if (
+            !runCommand &&
             !runtime.setup &&
             runtime.record.state === "running" &&
             !runtime.pty
@@ -1346,6 +1530,7 @@ export class TerminalRuntime {
           });
           if (
             !runtime.setup &&
+            !runCommand &&
             (runtime.record.state === "error" || !runtime.pty)
           ) {
             if (runtime.record.state === "error") {
@@ -1470,6 +1655,7 @@ export class TerminalRuntime {
     const presentedStatus = runtime?.waitPresentation
       ? runtime.waitPresentation.previous
       : runtime?.cliStatus;
+    const storedCommand = this.#store.terminalCommand(record.id);
     const setup = runtime?.setup ?? this.#store.terminalSetup(record.id);
     const teamOptions = runtime?.teamOptions;
     const childIdentity =
@@ -1497,6 +1683,17 @@ export class TerminalRuntime {
       : undefined;
     return {
       ...toSummary(record, runtime?.cwdReported ?? false),
+      ...(storedCommand
+        ? {
+            runCommand: {
+              commandId: storedCommand.commandId,
+              name: storedCommand.name,
+              command: storedCommand.command,
+              state: storedCommand.state,
+              exitCode: storedCommand.exitCode,
+            },
+          }
+        : {}),
       ...(setup
         ? { setup: { state: setup.state, exitCode: setup.exitCode } }
         : {}),
@@ -1687,9 +1884,17 @@ export class TerminalRuntime {
     );
   }
 
+  #worktreeEnvironment(record: StoredTerminal, root?: string) {
+    return this.#store.worktreeEnvironment(
+      this.#store.terminalWorktree(record.id) ?? record.cwd,
+      root,
+    );
+  }
+
   async #launchEnvironment(
     runtime: TerminalSession,
     shell: ShellDefinition,
+    resume = false,
   ): Promise<Record<string, string> | undefined> {
     const saved = this.#store.terminalCli(runtime.record.id);
     const cliId = runtime.cli?.id ?? saved?.cli.id;
@@ -1699,20 +1904,26 @@ export class TerminalRuntime {
         runtime.record.cwd,
         this.#store.sidebarOrder(),
       );
+    const route =
+      !runtime.teamOptions &&
+      (await this.#commandRoute(runtime.record.id, cliId));
     const launch = await this.#clis.launch(
       cliId,
       shell,
-      runtime.teamOptions?.team,
+      runtime.teamOptions ? { ...runtime.teamOptions.team, resume } : undefined,
       {
         cwd: runtime.record.cwd,
-        ...(runtime.teamOptions || !saved?.candidate
+        worktreeEnvironment: await this.#worktreeEnvironment(
+          runtime.record,
+          runtime.setup?.rootPath,
+        ),
+        ...(route && { contextDirectory: route.IORI_TEAM_FILES_DIRECTORY }),
+        ...(!route || !saved?.candidate
           ? {}
           : {
               execution: {
                 candidate: saved.candidate,
-                teamFilesDirectory: (
-                  await this.#commandRoute(runtime.record.id, cliId)
-                ).IORI_TEAM_FILES_DIRECTORY,
+                teamFilesDirectory: route.IORI_TEAM_FILES_DIRECTORY,
               },
             }),
       },
@@ -1908,7 +2119,9 @@ export class TerminalRuntime {
         ? await this.#commandRoute(runtime.record.id, cliId)
         : undefined;
     const setup = runtime.setup?.state === "running";
-    const managed = setup || Boolean(command && runtime.teamOptions);
+    const runCommand = this.#store.terminalCommand(runtime.record.id);
+    const managed =
+      setup || !!runCommand || Boolean(command && runtime.teamOptions);
     const integration =
       !managed && (commandEnvironment || runtime.teamOptions)
         ? await this.#shellIntegration.prepare(shell, process.env)
@@ -1925,7 +2138,7 @@ export class TerminalRuntime {
     runtime.inputModeReady = false;
     runtime.initialPromptWorking = false;
     runtime.initialPromptSignaled = false;
-    if (setup && dialect === "powershell")
+    if ((setup || runCommand) && dialect === "powershell")
       command = `$global:LASTEXITCODE=0\n${command}\nif (-not $?) { if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; exit 1 }`;
     const args = managed
       ? managedCommandArguments(command!, shell)
@@ -1957,11 +2170,19 @@ export class TerminalRuntime {
         env: ptyEnvironment(
           {
             ...process.env,
-            ...(runtime.setup
-              ? { IORI_ROOT_PATH: runtime.setup.rootPath }
-              : {}),
+            ...(!launchEnvironment?.IORI_PORT &&
+              (await this.#worktreeEnvironment(
+                runtime.record,
+                runtime.setup?.rootPath ?? runCommand?.workspacePath,
+              ))),
             TERM: "xterm-256color",
             IORI_CLI_HOOK_URL: runtime.hookRoute?.url ?? "",
+            IORI_CLI_HOOK_ENV_CONTEXT: "",
+            IORI_CLI_HOOK_ENV_CLI: "",
+            IORI_CLI_HOOK_ENV_FORMAT: "",
+            IORI_CLI_HOOK_ENV_EVENT: "",
+            IORI_CLI_HOOK_INSTRUCTION_FILE: "",
+            IORI_CLI_HOOK_INSTRUCTION_ONCE: "",
             IORI_CLI_APPROVAL_FILE: runtime.approvalFile ?? "",
             IORI_CLI_TRANSCRIPT_REVIEWER: "",
             ...(dialect === "cmd"
@@ -2255,6 +2476,11 @@ export class TerminalRuntime {
           runtime.clearPersistTimer();
           runtime.detachPtyObservers();
           runtime.pty = undefined;
+          const command = this.#store.terminalCommand(runtime.record.id);
+          if (command) {
+            await this.#commandExited(runtime, command, reportedExitCode);
+            return;
+          }
           if (runtime.setup) {
             if (reportedExitCode === 0) {
               const command = runtime.setup.cliCommand;
@@ -2410,7 +2636,14 @@ export class TerminalRuntime {
       runtime.hooks = cliDefinitions.find(
         (definition) => definition.id === recovery.cli.id,
       )?.hooks;
-    await this.#spawn(runtime, shell);
+    await this.#spawn(
+      runtime,
+      shell,
+      undefined,
+      recovery?.resumePending
+        ? await this.#launchEnvironment(runtime, shell, true)
+        : undefined,
+    );
     runtime.record.restartPending = false;
     await this.#persist(runtime);
     this.#publish({
@@ -2778,14 +3011,15 @@ export class TerminalRuntime {
     }
   }
 
-  async #killAndWait(runtime: TerminalSession): Promise<void> {
+  async #killAndWait(runtime: TerminalSession): Promise<number | undefined> {
     if (!runtime.pty) return;
     runtime.detachPtyObservers();
-    await this.#remote.kill(runtime.record.id);
+    const exit = await this.#remote.kill(runtime.record.id);
     runtime.ptyExited = true;
     runtime.pty = undefined;
     runtime.submissionStateChanged?.();
     this.onCliProcessesChanged?.();
+    return exit?.signal ? 128 + exit.signal : exit?.exitCode;
   }
 
   #disposeTerminal(runtime: TerminalSession, drainOutput = false): void {

@@ -2,10 +2,11 @@ import {
   Bell,
   Blocks,
   Cable,
-  GitFork,
+  GitBranch,
   Keyboard,
   Monitor,
   Package,
+  Play,
   Plus,
   Settings as SettingsIcon,
   Terminal,
@@ -33,7 +34,7 @@ import type { Preferences, SettingsSection, Translate } from "./shared.tsx";
 export const hostSections: {
   id: Exclude<
     SettingsSection,
-    "general" | "notifications" | "display" | "keyboard" | "git"
+    "general" | "notifications" | "display" | "keyboard" | "commands" | "git"
   >;
   title: string;
   icon: LucideIcon;
@@ -300,7 +301,8 @@ export function SettingsNav({
               onValueChange={(value) => {
                 if (value === repository.workspacePath) return;
                 const change = () => onRepositoryChange(value);
-                if (current === "git") onLeave(change);
+                if (current === "git" || current === "commands")
+                  onLeave(change);
                 else change();
               }}
             >
@@ -327,8 +329,16 @@ export function SettingsNav({
           )}
           <div className="flex flex-col gap-0.5">
             <NavItemButton
+              active={current === "commands"}
+              icon={Play}
+              label={t("Commands")}
+              action="open-workspace-commands"
+              onClick={() => onSectionChange("commands")}
+              trailing={dirtyDot("commands")}
+            />
+            <NavItemButton
               active={current === "git"}
-              icon={GitFork}
+              icon={GitBranch}
               label="Git"
               action="open-repository-git"
               onClick={() => onSectionChange("git")}

@@ -9,6 +9,9 @@ import { hooks } from "./hooks.ts";
 // The name, command, launch arguments and resume are in definition.json.
 export const code: CliCode = {
   id: "cursor",
+  worktreeContext: {
+    hook: { event: "sessionStart", format: "cursor-context" },
+  },
   // Cursor CLI has no means to tell others that it waits for approval
   // (architecture.md「承認待ちと状態」).
   unavailable: ["attention"],

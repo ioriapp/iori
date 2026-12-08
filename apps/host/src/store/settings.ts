@@ -1,4 +1,10 @@
-import type { ResultByMethod, WorktreeCreation } from "@iori/protocol";
+import { worktreePorts } from "../worktree-ports.ts";
+import type {
+  WorkspaceCommand,
+  WorkspaceCommandsSettings,
+  ResultByMethod,
+  WorktreeCreation,
+} from "@iori/protocol";
 import {
   type Connection,
   type Mutation,
@@ -71,6 +77,67 @@ export function createSettingsRepository({
       .run(rootPath, command);
   }
 
+  function worktreeRemoveCommand(path: string): string {
+    return String(
+      database
+        .prepare(
+          "SELECT remove_command FROM worktree_settings WHERE root_path = ?",
+        )
+        .get(path)?.remove_command ?? "",
+    );
+  }
+  function workspaceCommands(
+    workspacePath: string,
+    isGit: boolean,
+  ): WorkspaceCommandsSettings {
+    const row = database
+      .prepare(
+        "SELECT commands_json FROM workspace_commands WHERE workspace_path = ?",
+      )
+      .get(workspacePath);
+    return {
+      workspacePath,
+      isGit,
+      commands: row
+        ? (JSON.parse(String(row.commands_json)) as WorkspaceCommand[])
+        : [],
+      setupCommand: isGit ? worktreeSetupCommand(workspacePath) : "",
+      removeCommand: isGit ? worktreeRemoveCommand(workspacePath) : "",
+    };
+  }
+  function saveWorkspaceCommands(
+    context: StoreContext,
+    path: string,
+    isGit: boolean,
+    values: Partial<
+      Pick<
+        WorkspaceCommandsSettings,
+        "commands" | "setupCommand" | "removeCommand"
+      >
+    >,
+  ): Mutation<WorkspaceCommandsSettings> {
+    const previous = replayOperation<WorkspaceCommandsSettings>(context);
+    if (previous) return { response: previous };
+    return transaction(() => {
+      if (values.commands !== undefined)
+        database
+          .prepare(
+            "INSERT INTO workspace_commands(workspace_path, commands_json) VALUES (?, ?) ON CONFLICT(workspace_path) DO UPDATE SET commands_json = excluded.commands_json",
+          )
+          .run(path, JSON.stringify(values.commands));
+      if (isGit && values.setupCommand !== undefined)
+        saveWorktreeSetupCommand(path, values.setupCommand);
+      if (isGit && values.removeCommand !== undefined)
+        database
+          .prepare(
+            "INSERT INTO worktree_settings(root_path, setup_command, remove_command) VALUES (?, '', ?) ON CONFLICT(root_path) DO UPDATE SET remove_command = excluded.remove_command",
+          )
+          .run(path, values.removeCommand);
+      const response = succeeded(workspaceCommands(path, isGit));
+      saveOperation(context, response);
+      return { response, changed: true };
+    });
+  }
   function repositoryGitAccount(rootPath: string): string {
     const row = database
       .prepare(
@@ -233,6 +300,10 @@ export function createSettingsRepository({
       .run(shell);
   }
   return {
+    ...worktreePorts(database),
+    worktreeRemoveCommand,
+    workspaceCommands,
+    saveWorkspaceCommands,
     listeningPort,
     saveListeningPort,
     relayCredentials,

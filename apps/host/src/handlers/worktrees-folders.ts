@@ -1,3 +1,4 @@
+import { workspacePaths } from "../worktree-ports.ts";
 import { worktreeOptions } from "../worktree-creation.ts";
 import type { Event, Response } from "@iori/protocol";
 import { browseFolders, WorkspaceError } from "../workspace.ts";
@@ -7,13 +8,62 @@ import { sendStreamResponse, responseError } from "../host-transport.ts";
 export async function handleWorkspaces(
   host: HostServices,
   context: RequestContext,
-  request: MethodRequest<`worktrees.${string}` | `folders.${string}`>,
+  request: MethodRequest<
+    `workspace.${string}` | `worktrees.${string}` | `folders.${string}`
+  >,
 ): Promise<void> {
   const { store, events, workspaces, worktreeCreator, worktreeRemover } = host;
   const { session, operation, stream } = context;
   let mutationEvent: Event | undefined;
   let response: Response<unknown>;
   switch (request.method) {
+    case "workspace.commands.get":
+    case "workspace.commands.set": {
+      const { workspacePath, isGit } = await workspacePaths(
+        request.params.path,
+      );
+      if (request.method === "workspace.commands.get") {
+        response = {
+          ok: true,
+          result: store.workspaceCommands(workspacePath, isGit),
+        };
+      } else {
+        const mutation = store.saveWorkspaceCommands(
+          operation,
+          workspacePath,
+          isGit,
+          request.params,
+        );
+        response = mutation.response;
+        if (mutation.changed && mutation.response.ok) {
+          mutationEvent = {
+            type: "workspace.commands.changed",
+            workspacePath,
+            settings: mutation.response.result,
+          };
+          if (isGit && request.params.setupCommand !== undefined)
+            events.publish({ type: "forge.settings.changed" });
+        }
+      }
+      break;
+    }
+    case "workspace.commands.run": {
+      const paths = await workspacePaths(request.params.cwd);
+      response = await host.terminalManager.runWorkspaceCommand(
+        operation,
+        paths,
+        request.params.commandId,
+      );
+      break;
+    }
+    case "workspace.commands.restart":
+    case "workspace.commands.stop":
+      response = await host.terminalManager.changeWorkspaceCommand(
+        operation,
+        request.params.terminalId,
+        request.method === "workspace.commands.restart",
+      );
+      break;
     case "worktrees.preview":
     case "worktrees.cleanup":
       try {
@@ -38,6 +88,7 @@ export async function handleWorkspaces(
             request.params.paths,
             request.params.branches,
             request.params.recheck,
+            request.params.skipRemoveCommand,
           ),
         };
         mutationEvent = { type: "folders.changed" };

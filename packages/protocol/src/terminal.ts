@@ -19,7 +19,15 @@ export interface TerminalSize {
   rows: number;
 }
 
+export interface TerminalRunCommand {
+  commandId: string;
+  name: string;
+  command: string;
+  state: "running" | "exited";
+  exitCode?: number;
+}
 export interface TerminalSummary {
+  runCommand?: TerminalRunCommand;
   id: string;
   createdAt: number;
   shell: string;

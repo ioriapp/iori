@@ -8,6 +8,8 @@ import {
   type Device,
   type RelaySettings,
   type ForgeStatus,
+  type WorkspaceCommandsSettings,
+  parseWorkspaceCommandsSettings,
   type Worktree,
   parseHostInfo,
   parseDevice,
@@ -73,6 +75,11 @@ export type Event =
       status: "expired" | "invalidated";
     }
   | TerminalEvent
+  | {
+      type: "workspace.commands.changed";
+      workspacePath: string;
+      settings: WorkspaceCommandsSettings;
+    }
   | { type: "forge.settings.changed" }
   /** A Forgejo/Gitea token was registered, replaced or removed on the Host. */
   | { type: "forge.token.changed"; origin: string }
@@ -200,6 +207,12 @@ function parseEvent(value: unknown): Event | undefined {
       };
     case "folders.changed":
       return { type: "folders.changed" };
+    case "workspace.commands.changed":
+      return {
+        type: input.type,
+        workspacePath: hostPath(input.workspacePath, "workspacePath"),
+        settings: parseWorkspaceCommandsSettings(input.settings),
+      };
     case "forge.settings.changed":
       return { type: "forge.settings.changed" };
     case "forge.token.changed":

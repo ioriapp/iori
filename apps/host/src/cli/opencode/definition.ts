@@ -1,3 +1,4 @@
+import { parse, type ParseError } from "jsonc-parser";
 import { isV2, models } from "./models.ts";
 // Launch/detection definition derived from Orca tui-agent-config.ts.
 // Copyright (c) 2026 Lovecast Inc.; MIT license: ../ORCA-LICENSE.txt.
@@ -10,16 +11,16 @@ import { prepareSession } from "./session.ts";
 // Session extraction and resume argv adapted from Orca agent-session-resume.ts
 // and agent-resume-argv.ts; MIT license: ../ORCA-LICENSE.txt.
 // The name, command, launch arguments and resume are in definition.json.
-function existingConfig(): Record<string, unknown> {
-  try {
-    return object(JSON.parse(process.env.OPENCODE_CONFIG_CONTENT ?? "{}"));
-  } catch {
-    // The generated configuration must be valid even if the inherited JSON is not.
-  }
-  return {};
+function existingConfig(): Record<string, unknown> | undefined {
+  const errors: ParseError[] = [];
+  const config = parse(process.env.OPENCODE_CONFIG_CONTENT ?? "{}", errors, {
+    allowTrailingComma: true,
+  });
+  return errors.length ? undefined : object(config);
 }
 export const code: CliCode = {
   id: "opencode",
+  worktreeContext: "instructions-file",
   deliversInstructions: true,
   waitForBracketedPaste: true,
   waitForInputCursor: true,
@@ -41,19 +42,21 @@ export const code: CliCode = {
   teamEnvironment: ({ teamFilesDirectory }) => ({
     IORI_TEAM_FILES_DIRECTORY: teamFilesDirectory,
   }),
-  launchEnvironment: (launch): Record<string, string> => {
-    if (!launch) return {};
-    const { version, candidate, instructionFile } = launch;
-    const model = isV2(version) && candidate.model;
-    if (!instructionFile && !model) return {};
-    const config = existingConfig();
-    if (instructionFile)
+  launchEnvironment: (launch, contextFile): Record<string, string> => {
+    const files = [launch?.instructionFile, contextFile].filter(Boolean);
+    const model = isV2(launch?.version) && launch?.candidate.model;
+    const effort = launch?.candidate.effort;
+    if (!files.length && !model) return {};
+    const existing = existingConfig();
+    // Keep the CLI's error for an invalid user config on a standalone launch.
+    if (!existing && !launch?.instructionFile && !model) return {};
+    const config = existing ?? {};
+    if (files.length)
       config.instructions = [
         ...(Array.isArray(config.instructions) ? config.instructions : []),
-        instructionFile,
+        ...files,
       ];
-    if (model)
-      config.model = candidate.effort ? `${model}#${candidate.effort}` : model;
+    if (model) config.model = effort ? `${model}#${effort}` : model;
     return { OPENCODE_CONFIG_CONTENT: JSON.stringify(config) };
   },
   session: (payload) =>

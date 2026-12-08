@@ -1825,8 +1825,57 @@ const japanese: Record<string, string> = {
   Unarchive: "アーカイブを解除",
   Archived: "アーカイブ済み",
   Select: "選択",
+  Commands: "コマンド",
+  "Commands ({count})": "コマンド（{count}）",
+  "Run commands": "実行コマンド",
+  "Add command": "コマンドを追加",
+  "Add command…": "コマンドを追加…",
+  "Delete command": "コマンドを削除",
+  "Command name": "コマンド名",
+  "No run commands registered yet.": "実行コマンドはまだ登録されていません。",
+  "You can use IORI_PORT (the first port of the assigned 10-port range), IORI_ROOT_PATH, and IORI_WORKTREE_PATH. The IORI_PORT range is also passed automatically to CLIs started in this workspace.":
+    "IORI_PORT（割り当てられた連続 10 ポートの先頭番号）、IORI_ROOT_PATH、IORI_WORKTREE_PATH を利用できます。このワークスペースで起動する CLI にも IORI_PORT の範囲が自動で伝わります。",
+  "Enter both a name and command for each row.":
+    "各行に名前とコマンドの両方を入力してください。",
+  "Command to run before deleting a worktree":
+    "worktree削除前に実行するコマンド",
+  "Runs in the worktree after stopping its CLI and Terminal and before deleting the worktree. If it fails, the worktree is not deleted.":
+    "対象 worktree の CLI・Terminal を停止した後、worktree を削除する前に実行します。失敗したときは worktree を削除しません。",
+  "Edit commands": "コマンドを編集",
+  "Edit commands…": "コマンドを編集…",
+  "command.restart": "再起動",
+  "command.run": "実行",
+  Stop: "停止",
+  Rerun: "再実行",
+  "Could not load commands. Retry.":
+    "コマンドを読み込めませんでした。もう一度お試しください。",
+  "Could not run the command. Check the command and try again.":
+    "コマンドを実行できませんでした。コマンドを確認して、もう一度お試しください。",
+  "Could not rerun the command. Retry.":
+    "コマンドを再実行できませんでした。もう一度お試しください。",
+  "Could not stop the command. Retry.":
+    "コマンドを停止できませんでした。もう一度お試しください。",
+  "Show tab": "タブを表示",
+  "Copy IORI_PORT": "IORI_PORTをコピー",
+  "{name} allocation: {range} (IORI_PORT)":
+    "{name} の割り当て: {range} (IORI_PORT)",
+  "Could not copy the port.": "ポートをコピーできませんでした。",
+  "The command has exited (exit code 0)":
+    "コマンドが終了しました（終了コード 0）",
+  "The command failed (exit code {code})":
+    "コマンドが失敗しました（終了コード {code}）",
+  "The command has exited": "コマンドが終了しました",
+  "Run command before removal": "削除前にコマンドを実行する",
+  'Could not delete worktree "{name}"':
+    "worktree「{name}」を削除できませんでした",
+  "The command before deletion failed (exit code {code}).":
+    "削除前のコマンドが失敗しました（終了コード {code}）。",
+  "The command before deletion failed.": "削除前のコマンドが失敗しました。",
+  "No CLIs registered": "登録済みのCLIはありません",
 };
 const english: Record<string, string> = {
+  "command.restart": "Restart",
+  "command.run": "Run",
   "record.time": "Time",
   "approval.allow": "Allow",
   "editor.replace": "Replace",

@@ -15,6 +15,8 @@ import {
 import { pushSettings } from "./push-notifications.ts";
 import { secret, displayName, publicKey } from "./invite.ts";
 import {
+  parseWorkspaceCommandsSettings,
+  workspaceCommands,
   parsePairResult,
   parseDevicesListResult,
   parseInviteCreateResult,
@@ -219,6 +221,28 @@ export const coreMethods = {
     v.object({ paths: v.array(pathSchema), selected: v.optional(pathSchema) }),
     { parse: (): Record<string, never> => ({}) },
   ),
+  "workspace.commands.get": method(v.object({ path: pathSchema }), {
+    parse: parseWorkspaceCommandsSettings,
+  }),
+  "workspace.commands.set": method(
+    v.object({
+      path: pathSchema,
+      commands: v.optional(workspaceCommands),
+      setupCommand: v.optional(v.string()),
+      removeCommand: v.optional(v.string()),
+    }),
+    { parse: parseWorkspaceCommandsSettings },
+  ),
+  "workspace.commands.run": method(
+    v.object({ cwd: pathSchema, commandId: identifier }),
+    { parse: parseTerminalCreatedResult },
+  ),
+  "workspace.commands.restart": method(v.object({ terminalId: identifier }), {
+    parse: parseTerminalCreatedResult,
+  }),
+  "workspace.commands.stop": method(v.object({ terminalId: identifier }), {
+    parse: parseTerminalCreatedResult,
+  }),
   "worktrees.preview": method(v.object({ path: pathSchema }), {
     parse: parseRemovalPreview,
   }),
@@ -230,6 +254,7 @@ export const coreMethods = {
       previewId: identifier,
       paths: v.array(pathSchema),
       branches: v.array(identifier),
+      skipRemoveCommand: v.optional(v.boolean()),
       recheck: v.optional(v.boolean()),
     }),
     { parse: parseRemovalResult },

@@ -420,6 +420,16 @@ export class TerminalManager {
         ?.sessionTokens?.release(cli.session);
     return undefined;
   }
+  async runWorkspaceCommand(
+    ...args: Parameters<TerminalRuntime["runWorkspaceCommand"]>
+  ): ReturnType<TerminalRuntime["runWorkspaceCommand"]> {
+    return this.#call("runWorkspaceCommand", ...args);
+  }
+  async changeWorkspaceCommand(
+    ...args: Parameters<TerminalRuntime["changeWorkspaceCommand"]>
+  ): ReturnType<TerminalRuntime["changeWorkspaceCommand"]> {
+    return this.#call("changeWorkspaceCommand", ...args);
+  }
   async createTerminal(
     ...args: Parameters<TerminalRuntime["createTerminal"]>
   ): Promise<Awaited<ReturnType<TerminalRuntime["createTerminal"]>>> {

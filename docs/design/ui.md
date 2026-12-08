@@ -20,6 +20,8 @@
 | Records     | `History`          |
 | CI          | `Workflow`         |
 | Issues      | `CircleDot`        |
+| Quick Open  | `Zap`              |
+| 作業中のみ  | `ListFilter`       |
 
 ## 内容の状態
 

@@ -44,9 +44,17 @@ export type WorkspaceFrameProps = {
   showConnection: boolean;
   disconnectedSeconds: number;
   staleNote?: string;
-  onSettings: (hostKey?: string, repositoryPath?: string) => void;
+  onSettings: (
+    hostKey?: string,
+    repositoryPath?: string,
+    section?: "commands" | "git",
+  ) => void;
   onOpenIntegrations?: (hostKey: string) => void;
-  onOpenWorkspaceSettings?: (hostKey: string, workspacePath: string) => void;
+  onOpenWorkspaceSettings?: (
+    hostKey: string,
+    workspacePath: string,
+    section?: "commands" | "git",
+  ) => void;
   language: string;
   theme: string;
   uiFontSize: number;

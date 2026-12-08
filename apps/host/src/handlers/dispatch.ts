@@ -100,7 +100,11 @@ async function sendRequestResponse(
     request.method === "github.accounts"
   )
     return handleForge(host, context, request);
-  if (inDomain(request, "worktrees") || inDomain(request, "folders"))
+  if (
+    inDomain(request, "workspace") ||
+    inDomain(request, "worktrees") ||
+    inDomain(request, "folders")
+  )
     return handleWorkspaces(host, context, request);
   return request satisfies never;
 }

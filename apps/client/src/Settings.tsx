@@ -27,6 +27,7 @@ import {
 } from "./components/ui/dialog.tsx";
 import type { SettingsEditor } from "./settings-save.ts";
 import { RepositoryGitSettings } from "./GitSettings.tsx";
+import { WorkspaceCommandsSettings } from "./WorkspaceCommandsSettings.tsx";
 import { IntegrationsSettings } from "./IntegrationsSettings.tsx";
 import { KeyboardSettings } from "./KeyboardSettings.tsx";
 import type { TerminalAccessoryLayout } from "./terminal/terminal-accessory-layout.ts";
@@ -346,17 +347,19 @@ export function SettingsDialog({
   }, [current, host?.publicKey]);
 
   const title =
-    current === "git"
-      ? `${repository ? basename(repository.workspacePath) : t("Workspace")} › Git`
-      : current === "general"
-        ? t("General")
-        : current === "notifications"
-          ? t("Notifications")
-          : current === "display"
-            ? t("Display")
-            : current === "keyboard"
-              ? t("Keyboard")
-              : `${host?.hostName} › ${t(hostSections.find((item) => item.id === current)?.title ?? "")}`;
+    current === "commands"
+      ? `${repository ? basename(repository.workspacePath) : t("Workspace")} › ${t("Commands")}`
+      : current === "git"
+        ? `${repository ? basename(repository.workspacePath) : t("Workspace")} › Git`
+        : current === "general"
+          ? t("General")
+          : current === "notifications"
+            ? t("Notifications")
+            : current === "display"
+              ? t("Display")
+              : current === "keyboard"
+                ? t("Keyboard")
+                : `${host?.hostName} › ${t(hostSections.find((item) => item.id === current)?.title ?? "")}`;
 
   const mobileTitle = [
     "general",
@@ -634,7 +637,7 @@ export function SettingsDialog({
                   />
                 )}
 
-                {current === "git" && host && (
+                {(current === "commands" || current === "git") && host && (
                   <div
                     data-iori-state={
                       repositoriesMode === "empty" ? "no-workspaces" : undefined
@@ -652,7 +655,16 @@ export function SettingsDialog({
                       retryLabel={t("Retry")}
                       onRetry={() => void loadRepositories()}
                     >
-                      {repository?.kind === "folder" && (
+                      {current === "commands" && repository && (
+                        <WorkspaceCommandsSettings
+                          key={`${host.publicKey}:${repository.workspacePath}`}
+                          hostKey={host.publicKey}
+                          path={repository.workspacePath}
+                          registerEditor={registerEditor}
+                          t={t}
+                        />
+                      )}
+                      {current === "git" && repository?.kind === "folder" && (
                         <p
                           className="m-0 border-t border-border py-4 text-sm text-muted-foreground"
                           data-iori-state="workspace-not-git"
@@ -662,7 +674,7 @@ export function SettingsDialog({
                           )}
                         </p>
                       )}
-                      {repository?.kind === "git" && (
+                      {current === "git" && repository?.kind === "git" && (
                         <RepositoryGitSettings
                           key={`${host.publicKey}:${repository.workspacePath}`}
                           hostKey={host.publicKey}

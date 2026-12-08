@@ -21,7 +21,7 @@ iori plan cancel N --reason TEXT
 iori tasks
 iori read CHILD_ID
 iori send CHILD_ID --kind answer|request|revise --body TEXT
-iori finish CHILD_ID --decision accept|reject --reason TEXT --worktree keep|remove [--discard]
+iori finish CHILD_ID --decision accept|reject --reason TEXT --worktree keep|remove [--discard] [--skip-remove-command]
   (--discard also deletes uncommitted changes and a child branch with unmerged commits)
 iori stop CHILD_ID
 iori screen CHILD_ID
@@ -101,6 +101,7 @@ export type TeamCommand =
       reason: string;
       worktree: "keep" | "remove";
       discard: boolean;
+      skipRemoveCommand?: boolean;
     }
   | { kind: "report" | "ask"; body: string };
 const fields: Record<string, string[]> = {
@@ -132,12 +133,13 @@ const fields: Record<string, string[]> = {
   interrupt: [],
   input: ["text", "enter", "key"],
   send: ["kind", "body"],
-  finish: ["decision", "reason", "worktree", "discard"],
+  finish: ["decision", "reason", "worktree", "discard", "skip-remove-command"],
   report: ["body"],
   ask: ["body"],
 };
 const booleanFields = new Set([
   "discard",
+  "skip-remove-command",
   "request",
   "first",
   "enter",
@@ -364,6 +366,7 @@ export function parseCommand(argv: unknown): TeamCommand {
         decision: oneOf("decision", ["accept", "reject"]),
         reason: text("reason"),
         worktree: oneOf("worktree", ["keep", "remove"]),
+        ...(values["skip-remove-command"] ? { skipRemoveCommand: true } : {}),
         discard: values.discard === true,
       };
     case "report":

@@ -40,6 +40,13 @@ export function removalReason(
   failure: WorktreeRemovalOutcome,
   t: (key: string) => string,
 ): string {
+  if (failure.removeCommandFailed)
+    return failure.removeCommandFailed.exitCode !== undefined
+      ? t("The command before deletion failed (exit code {code}).").replace(
+          "{code}",
+          () => String(failure.removeCommandFailed!.exitCode),
+        )
+      : t("The command before deletion failed.");
   if (failure.locked)
     return failure.locked.reason
       ? t(
@@ -66,12 +73,18 @@ function failedNotice(
   const key = `worktree-removal:${crypto.randomUUID()}`;
   const retry = failures.filter((item) => !item.removed);
   const branchOnly = failures.length === 1 && failures[0].removed;
+  const removeCommandOnly =
+    failures.length === 1 &&
+    !failures[0].removed &&
+    Boolean(failures[0].removeCommandFailed);
   const title = t(
     failures.length > 1
       ? "Could not delete {count} worktrees"
       : branchOnly
         ? "Could not delete the branch of {name}"
-        : "Could not delete {name}",
+        : removeCommandOnly
+          ? 'Could not delete worktree "{name}"'
+          : "Could not delete {name}",
   );
   notices.show({
     key,
@@ -91,7 +104,9 @@ function failedNotice(
       stopped: item.stopped
         ? t("The CLI and Terminal in this worktree were stopped.")
         : undefined,
-      gitOutput: item.locked ? undefined : item.gitOutput,
+      gitOutput: item.locked
+        ? undefined
+        : item.removeCommandFailed?.output || item.gitOutput,
     })),
     persistent: true,
     removalFailure: true,
@@ -139,6 +154,7 @@ export const worktreeRemovalFlow = {
     previews,
     paths,
     branches,
+    skipRemoveCommand,
     t,
     onRemoved,
   }: {
@@ -146,6 +162,7 @@ export const worktreeRemovalFlow = {
     previews: WorktreeRemovalPreview[];
     paths: string[];
     branches: string[];
+    skipRemoveCommand?: boolean;
     t: (key: string) => string;
     onRemoved: (paths: string[]) => void;
   }) {
@@ -251,6 +268,7 @@ export const worktreeRemovalFlow = {
             paths: selected.map((item) => item.path),
             branches,
             recheck: true,
+            ...(skipRemoveCommand ? { skipRemoveCommand: true } : {}),
           },
         );
         if (!response) continue;

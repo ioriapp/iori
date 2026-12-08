@@ -17,7 +17,9 @@ import {
   LayoutTemplate,
   Maximize2,
   Minimize2,
+  Play,
   Plus,
+  RotateCw,
   Rows2,
   Square,
   SquareArrowOutDownLeft,
@@ -34,16 +36,24 @@ import {
   type IDockviewPanelHeaderProps,
   type IDockviewPanelProps,
 } from "dockview-react";
-import type { CliSummary, Team, TerminalShell } from "@iori/protocol";
+import type {
+  CliSummary,
+  Team,
+  TerminalShell,
+  TerminalSummary,
+  WorkspaceCommand,
+} from "@iori/protocol";
 import { CliIcon, CliIconHost } from "./CliIcon.tsx";
 import { CliLauncher, type ShellStatus } from "./CliLauncher.tsx";
 import {
   CliElapsed,
   CliStateDot,
+  RunCommandStateDot,
   isStalledCliStatus,
   useTick,
   withStalledDescription,
 } from "./CliStatus.tsx";
+import type { CommandsStatus } from "./workspace/use-workspace-commands.ts";
 import { Button } from "./components/ui/button.tsx";
 import {
   ContextMenu,
@@ -170,6 +180,14 @@ export type DockContextValue = {
   addCli: (cli: CliSummary, groupId?: string) => void;
   openCliSettings: () => void;
   openTeams: (teamId?: string) => void;
+  commands: WorkspaceCommand[];
+  commandsStatus: CommandsStatus;
+  commandTerminals: TerminalSummary[];
+  runCommand: (command: WorkspaceCommand, groupId?: string) => void;
+  restartCommand: (terminalId: string) => void;
+  stopCommand: (terminalId: string) => void;
+  openCommandTerminal: (terminal: TerminalSummary, groupId?: string) => void;
+  openWorkspaceCommands: () => void;
   launcherActive: boolean;
   /** The launcher item whose start waits for the Host. */
   launching?: string;
@@ -318,6 +336,8 @@ function DockTabHeader(panel: IDockviewPanelHeaderProps<{ tabId: string }>) {
     closeTab,
     requestTabFocus,
     closeTerminal,
+    restartCommand,
+    stopCommand,
     stopChild,
     split,
     dropSidebarView,
@@ -437,6 +457,7 @@ function DockTabHeader(panel: IDockviewPanelHeaderProps<{ tabId: string }>) {
             data-iori-tab-id={tab.id}
             data-iori-tab-kind={tab.kind}
             data-iori-tab-cli={tab.cli?.id}
+            data-iori-tab-command={tab.runCommand?.commandId}
             title={tab.file?.absolutePath ?? accessibleTitle}
             aria-label={accessibleTitle}
             className={cn(
@@ -482,7 +503,11 @@ function DockTabHeader(panel: IDockviewPanelHeaderProps<{ tabId: string }>) {
           >
             <span className="inline-flex shrink-0 items-center gap-1">
               <span className="inline-flex size-3.5 shrink-0 items-center justify-center empty:w-0 empty:basis-0">
-                <CliStateDot status={tab.cliStatus} t={t} />
+                {tab.runCommand ? (
+                  <RunCommandStateDot runCommand={tab.runCommand} t={t} />
+                ) : (
+                  <CliStateDot status={tab.cliStatus} t={t} />
+                )}
               </span>
               {tab.cli ? (
                 <CliIcon cli={tab.cli} size={14} />
@@ -579,6 +604,36 @@ function DockTabHeader(panel: IDockviewPanelHeaderProps<{ tabId: string }>) {
             {t("Stop child")}
           </ContextMenuItem>
         )}
+        {tab.terminalId && tab.runCommand && (
+          <>
+            {tab.runCommand.state === "running" ? (
+              <>
+                <ContextMenuItem
+                  data-iori-action="workspace-command-restart"
+                  onSelect={() => restartCommand(tab.terminalId!)}
+                >
+                  <RotateCw aria-hidden="true" />
+                  {t("command.restart")}
+                </ContextMenuItem>
+                <ContextMenuItem
+                  data-iori-action="workspace-command-stop"
+                  onSelect={() => stopCommand(tab.terminalId!)}
+                >
+                  <Square aria-hidden="true" />
+                  {t("Stop")}
+                </ContextMenuItem>
+              </>
+            ) : (
+              <ContextMenuItem
+                data-iori-action="workspace-command-rerun"
+                onSelect={() => restartCommand(tab.terminalId!)}
+              >
+                <Play aria-hidden="true" />
+                {t("Rerun")}
+              </ContextMenuItem>
+            )}
+          </>
+        )}
         {tab.terminalId && !tab.childId && (
           <ContextMenuItem
             variant="destructive"
@@ -652,7 +707,7 @@ function DockActions(group: IDockviewHeaderActionsProps) {
           </Button>
         </PopoverTrigger>
         <PopoverContent
-          className="new-items-popover w-[18.75rem] p-1.5"
+          className="new-items-popover w-[min(29rem,calc(100vw-1.5rem))] p-2"
           side="bottom"
           align="end"
           onCloseAutoFocus={(event) => {
@@ -692,6 +747,31 @@ function DockActions(group: IDockviewHeaderActionsProps) {
             onAddCli={() => {
               setNewOpen(false);
               dock.openCliSettings();
+            }}
+            commands={dock.commands}
+            commandsStatus={dock.commandsStatus}
+            commandTerminals={dock.commandTerminals}
+            onRunCommand={(command) => {
+              chosenShell.current = true;
+              setNewOpen(false);
+              dock.runCommand(command, group.group.id);
+            }}
+            onRestartCommand={(terminalId) => {
+              setNewOpen(false);
+              dock.restartCommand(terminalId);
+            }}
+            onStopCommand={(terminalId) => {
+              setNewOpen(false);
+              dock.stopCommand(terminalId);
+            }}
+            onOpenTerminal={(terminal) => {
+              chosenShell.current = true;
+              setNewOpen(false);
+              dock.openCommandTerminal(terminal, group.group.id);
+            }}
+            onEditCommands={() => {
+              setNewOpen(false);
+              dock.openWorkspaceCommands();
             }}
             defaultShellId={dock.defaultShellId}
             status={dock.shellStatus}

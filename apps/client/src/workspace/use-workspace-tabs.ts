@@ -17,6 +17,7 @@ import type {
   TerminalListResult,
   TerminalShell,
   TerminalSummary,
+  WorkspaceCommand,
 } from "@iori/protocol";
 import type { ShellStatus } from "../CliLauncher.tsx";
 import { connection } from "../connection.ts";
@@ -300,7 +301,7 @@ export function useWorkspaceTabs({
             replaceWorkspaceStartTab(current, launch.startTabId!, {
               id,
               kind: "terminal",
-              title: summary.title || summary.shell,
+              title: summary.runCommand?.name || summary.title || summary.shell,
               terminalId: summary.id,
               target: selectedTarget,
             }),
@@ -310,7 +311,7 @@ export function useWorkspaceTabs({
             {
               id,
               kind: "terminal",
-              title: summary.title || summary.shell,
+              title: summary.runCommand?.name || summary.title || summary.shell,
               terminalId: summary.id,
               target: selectedTarget,
             },
@@ -352,7 +353,7 @@ export function useWorkspaceTabs({
         {
           id,
           kind: "terminal",
-          title: summary.title || summary.shell,
+          title: summary.runCommand?.name || summary.title || summary.shell,
           terminalId: summary.id,
           target: selectedTarget,
         },
@@ -446,6 +447,120 @@ export function useWorkspaceTabs({
       selectedTarget,
       setShellPickerOpen,
     ],
+  );
+
+  const runCommand = useCallback(
+    async (
+      command: WorkspaceCommand,
+      groupId?: string,
+      direction?: DropDirection,
+      startTabId?: string,
+    ) => {
+      if (!selectedTarget) return;
+      const existingRunning = targetTerminalsRef.current.find(
+        (terminal) =>
+          terminal.runCommand?.commandId === command.id &&
+          terminal.runCommand.state === "running",
+      );
+      if (existingRunning) {
+        openTerminal(
+          existingRunning,
+          groupId,
+          direction,
+          startTabId ? { startTabId } : undefined,
+        );
+        setShellPickerOpen(false);
+        return;
+      }
+      const target = selectedTarget;
+      const cwd = target.cwd;
+      const hostKey = target.host.publicKey;
+      const startedIn = layoutScope.current;
+      setShellPickerOpen(false);
+      setTerminalError("");
+      const item = `command:${command.id}`;
+      setLaunching({ scope: startedIn, item });
+      try {
+        const result = await connection.requestHost(
+          hostKey,
+          "workspace.commands.run",
+          { cwd, commandId: command.id },
+        );
+        if (!result?.ok) {
+          setTerminalError(
+            "Could not run the command. Check the command and try again.",
+          );
+          return;
+        }
+        const terminal = result.result.terminal;
+        applyTerminalEventFor(hostKey, { type: "terminal.created", terminal });
+        if (layoutScope.current === startedIn) {
+          openTerminal(terminal, groupId, direction, { startTabId });
+        }
+      } catch {
+        setTerminalError(
+          "Could not run the command. Check the command and try again.",
+        );
+      } finally {
+        setLaunching((current) =>
+          current?.item === item && current.scope === startedIn
+            ? undefined
+            : current,
+        );
+      }
+    },
+    [
+      applyTerminalEventFor,
+      layoutScope,
+      openTerminal,
+      selectedTarget,
+      setShellPickerOpen,
+    ],
+  );
+
+  const changeCommandTerminal = useCallback(
+    async (terminalId: string, restart: boolean): Promise<boolean> => {
+      if (!currentHostKey) return false;
+      setTerminalError("");
+      try {
+        const result = await connection.requestHost(
+          currentHostKey,
+          restart ? "workspace.commands.restart" : "workspace.commands.stop",
+          { terminalId },
+        );
+        if (!result?.ok) {
+          setTerminalError(
+            restart
+              ? "Could not rerun the command. Retry."
+              : "Could not stop the command. Retry.",
+          );
+          return false;
+        }
+        applyTerminalEventFor(currentHostKey, {
+          type: "terminal.updated",
+          terminal: result.result.terminal,
+        });
+        return true;
+      } catch {
+        setTerminalError(
+          restart
+            ? "Could not rerun the command. Retry."
+            : "Could not stop the command. Retry.",
+        );
+        return false;
+      }
+    },
+    [applyTerminalEventFor, currentHostKey],
+  );
+
+  const restartCommand = useCallback(
+    (terminalId: string) => changeCommandTerminal(terminalId, true),
+    [changeCommandTerminal],
+  );
+
+  const stopCommand = useCallback(
+    (terminalId: string) => changeCommandTerminal(terminalId, false),
+    [changeCommandTerminal],
   );
 
   const chooseShell = useCallback(
@@ -770,9 +885,11 @@ export function useWorkspaceTabs({
           ...tab,
           title: child
             ? `${child.role} · ${child.title}`
-            : terminalTitle(summary.title) ||
-              summary.cli?.name ||
-              shellLabel(summary.shell),
+            : summary.runCommand
+              ? summary.runCommand.name
+              : terminalTitle(summary.title) ||
+                summary.cli?.name ||
+                shellLabel(summary.shell),
           childId: child?.id ?? summary.teamChild,
           canStopChild:
             !!child && !["finished", "stopped"].includes(child.state),
@@ -782,6 +899,7 @@ export function useWorkspaceTabs({
               ? childCliStatus(child)
               : summary.cliStatus
             : undefined,
+          runCommand: summary.runCommand,
         }
       : tab;
   });
@@ -806,6 +924,9 @@ export function useWorkspaceTabs({
     addPanel,
     openTerminal,
     createTerminal,
+    runCommand,
+    restartCommand,
+    stopCommand,
     chooseShell,
     closeTab,
     removeTerminal,

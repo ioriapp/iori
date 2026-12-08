@@ -36,14 +36,14 @@ export default function ioriBridge(amp) {
   amp.on("agent.start", async (event) => {
     send("active", thread(event));
     const file = process.env.IORI_CLI_HOOK_INSTRUCTION_FILE;
-    if (!file || delivered) return;
+    if (delivered) return;
     delivered = true;
-    try {
-      const content = await readFile(file, "utf8");
-      if (content) return { message: { content, display: false } };
-    } catch {
-      // Keep the status notification when the instruction file is unavailable.
-    }
+    const role = file && (await readFile(file, "utf8").catch(() => undefined));
+    const context =
+      process.env.IORI_CLI_HOOK_ENV_CLI === "amp" &&
+      process.env.IORI_CLI_HOOK_ENV_CONTEXT;
+    const content = [role, context].filter(Boolean).join("\n\n");
+    if (content) return { message: { content, display: false } };
   });
   // `tool.call` expects a result; iori does not use that event. `agent.start`
   // already sends the active state.

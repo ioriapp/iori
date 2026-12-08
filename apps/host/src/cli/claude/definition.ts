@@ -1,3 +1,4 @@
+import { sessionContext } from "../worktree-context.ts";
 import { monitorUsage } from "./usage.ts";
 import { teamCommandPermissions } from "./team-permissions.ts";
 import { sessionTokens } from "./session-tokens.ts";
@@ -20,6 +21,10 @@ import { startupArgumentsSet } from "../team-startup-arguments.ts";
 // the user's --add-dir, while team launches retain the existing filtering.
 export const code: CliCode = {
   id: "claude",
+  worktreeContext: {
+    hook: sessionContext,
+    role: { names: ["--append-system-prompt-file", "--append-system-prompt"] },
+  },
   supportsUsage: true,
   usageMonitor: monitorUsage,
   waitForBracketedPaste: true,

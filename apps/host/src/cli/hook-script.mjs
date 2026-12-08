@@ -15,18 +15,30 @@ const event = eventArgument === "-" ? undefined : eventArgument;
 const reply = replyArgument === "-" ? undefined : replyArgument;
 const {
   IORI_CLI_HOOK_URL: url,
+  IORI_CLI_HOOK_ENV_CONTEXT: contextText,
+  IORI_CLI_HOOK_ENV_CLI: contextCli,
+  IORI_CLI_HOOK_ENV_EVENT: contextEvent,
+  IORI_CLI_HOOK_ENV_FORMAT: contextFormat,
   IORI_CLI_HOOK_INSTRUCTION_FILE: instructionFile,
   IORI_CLI_HOOK_INSTRUCTION_EVENT: instructionEvent,
   IORI_CLI_HOOK_INSTRUCTION_FORMAT: format,
   IORI_CLI_HOOK_INSTRUCTION_ONCE: oncePath,
   IORI_CLI_HOOK_INSTRUCTION_CLI: instructionCli,
 } = process.env;
-const mayDeliver =
+const mayDeliverRole =
   url &&
   instructionFile &&
   instructionEvent &&
   (!event || event === instructionEvent) &&
   (!cli || cli === instructionCli);
+const mayDeliverContext =
+  url &&
+  contextText &&
+  cli &&
+  cli === contextCli &&
+  contextEvent &&
+  (!event || event === contextEvent);
+const mayDeliver = mayDeliverRole || mayDeliverContext;
 const defaultReply = reply && Buffer.from(reply, "base64url").toString("utf8");
 
 const responses = {
@@ -45,10 +57,9 @@ const responses = {
     hook_specific_output: { additional_context: text },
   }),
   stdout: (text) => text,
+  "cursor-context": (text) => ({ additional_context: text }),
 };
-async function instructionReply() {
-  const formatter = responses[format];
-  if (!formatter) return;
+async function readRole() {
   let claimed = false;
   let content;
   try {
@@ -58,8 +69,7 @@ async function instructionReply() {
     }
     content = await readFile(instructionFile, "utf8");
     if (!content) return;
-    const result = formatter(content);
-    return typeof result === "string" ? result : JSON.stringify(result);
+    return content;
   } catch {
     // A concurrent or later hook finds the marker. File errors also leave
     // the CLI's normal reply and status delivery intact.
@@ -84,11 +94,21 @@ try {
 }
 try {
   if (mayDeliver) {
-    const instruction =
-      payload && (event ?? payload.hook_event_name) === instructionEvent
-        ? await instructionReply()
+    const name = event ?? payload?.hook_event_name;
+    const role =
+      mayDeliverRole && name === instructionEvent
+        ? await readRole()
         : undefined;
-    const output = instruction ?? defaultReply;
+    const environment =
+      mayDeliverContext && name === contextEvent ? contextText : undefined;
+    const content = [role, environment].filter(Boolean).join("\n\n");
+    const response =
+      content && responses[role ? format : contextFormat]?.(content);
+    const output = response
+      ? typeof response === "string"
+        ? response
+        : JSON.stringify(response)
+      : defaultReply;
     if (output) process.stdout.write(output + "\n");
   }
   if (event) payload.hook_event_name = event;

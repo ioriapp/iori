@@ -1272,10 +1272,14 @@ function AppContent({
             void connection.selectHost(hostKey);
             onSettings("integrations");
           }}
-          onOpenWorkspaceSettings={(hostKey, workspacePath) => {
+          onOpenWorkspaceSettings={(
+            hostKey,
+            workspacePath,
+            section = "git",
+          ) => {
             void connection.selectHost(hostKey);
             setSettingsRepository(workspacePath);
-            onSettings("git");
+            onSettings(section);
           }}
           terminalToOpen={terminalToOpen}
           state={state}
@@ -1283,11 +1287,11 @@ function AppContent({
           showConnection={!adding}
           disconnectedSeconds={disconnectedSeconds}
           staleNote={staleNote}
-          onSettings={(hostKey, repositoryPath) => {
+          onSettings={(hostKey, repositoryPath, section) => {
             if (hostKey && repositoryPath) {
               void connection.selectHost(hostKey);
               setSettingsRepository(repositoryPath);
-              onSettings("git");
+              onSettings(section ?? "commands");
             } else if (hostKey) {
               void connection.selectHost(hostKey);
               onSettings(

@@ -123,6 +123,8 @@ export function Navigation({
   terminalErrors,
   onOpenTerminal,
   onCloseTerminal,
+  onRestartCommand,
+  onStopCommand,
 }: NavigationProps) {
   const removalState = useWorktreeRemovalFlow();
   const isRemoving = (hostKey: string, path: string) =>
@@ -380,6 +382,8 @@ export function Navigation({
         onDragView={onDragView}
         onOpenTerminal={onOpenTerminal}
         onCloseTerminal={onCloseTerminal}
+        onRestartCommand={onRestartCommand}
+        onStopCommand={onStopCommand}
         onDeleteWorktree={onDeleteWorktree}
         onRemoveFolder={onRemoveFolder}
         onSettings={onSettings}

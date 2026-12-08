@@ -18,6 +18,7 @@ import type {
   Worktree,
   CliSummary,
   CliStatus,
+  TerminalRunCommand,
 } from "@iori/protocol";
 import { samePath } from "./host-path.ts";
 import type { WorktreeChoice } from "./reading/WorktreePicker.tsx";
@@ -200,6 +201,7 @@ export type WorkspaceTab = {
   title: string;
   cli?: CliSummary;
   cliStatus?: CliStatus;
+  runCommand?: TerminalRunCommand;
   /** The Host Terminal of a terminal tab; one tab per Terminal. */
   terminalId?: string;
   childId?: string;

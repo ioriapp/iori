@@ -384,6 +384,8 @@ export function writeHooks(
     // A write that is never recorded could never be removed, so a definition
     // writes only with a record, and records first.
     if (recorded && !record) return;
+    const written = recorded && record ? await readWritten(record) : undefined;
+    const previous = written?.[ctx.id];
     const link = target.link;
     const linkText = link ? await readText(link.file) : undefined;
     const linkValue = link ? await readConfig(link.file) : undefined;
@@ -393,7 +395,11 @@ export function writeHooks(
       Object.entries(link.set).some(
         ([key, value]) =>
           Object.hasOwn(linkValue, key) &&
-          !isDeepStrictEqual(linkValue[key], value),
+          !isDeepStrictEqual(linkValue[key], value) &&
+          !(
+            previous?.link?.file === link.file &&
+            isDeepStrictEqual(linkValue[key], previous.link.set[key])
+          ),
       )
     )
       return;
@@ -405,9 +411,7 @@ export function writeHooks(
       )
         return;
     }
-    if (recorded && record) {
-      const written = await readWritten(record);
-      const previous = written[ctx.id];
+    if (written && record) {
       const next = {
         file: target.file,
         ...(target.own ? { own: target.own } : {}),

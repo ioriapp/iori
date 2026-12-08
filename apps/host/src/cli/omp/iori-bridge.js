@@ -2,6 +2,8 @@
 // omp loads this module in its own process. It sends the state of a session to
 // the hook URL that iori puts in the environment of its Terminal, and does
 // nothing when omp was started outside iori.
+import { readFile } from "node:fs/promises";
+
 const url = process.env.IORI_CLI_HOOK_URL;
 
 export default function ioriBridge(pi) {
@@ -71,6 +73,15 @@ export default function ioriBridge(pi) {
   pi.on("session_start", (_event, ctx) =>
     send("idle", { ...conversation(ctx) }),
   );
+  pi.on("before_agent_start", async (event) => {
+    const context = process.env.IORI_CLI_HOOK_ENV_CONTEXT;
+    if (!context || process.env.IORI_CLI_HOOK_ENV_CLI !== "omp") return;
+    const file = process.env.IORI_CLI_HOOK_INSTRUCTION_FILE;
+    const role = file && (await readFile(file, "utf8").catch(() => undefined));
+    return {
+      systemPrompt: [...event.systemPrompt, ...(role ? [role] : []), context],
+    };
+  });
   pi.on("agent_start", (_event, ctx) =>
     send("active", { ...conversation(ctx) }),
   );

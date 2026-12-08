@@ -497,3 +497,24 @@ test("PRの詳細と作成に必要な項目を読み込み、無効な入力を
     );
   }
 });
+
+test("実行コマンド設定の空の ID、重複 ID、空白の名前とコマンドを拒否する", () => {
+  const command = { id: "dev", name: "Develop", command: "make dev" };
+  for (const commands of [
+    [{ ...command, id: "" }],
+    [command, command],
+    [{ ...command, name: " \t" }],
+    [{ ...command, command: " \n" }],
+  ]) {
+    assert.throws(
+      () =>
+        parseRequest({
+          kind: "request",
+          operationId: "settings",
+          method: "workspace.commands.set",
+          params: { path: "/project", commands },
+        }),
+      ProtocolValidationError,
+    );
+  }
+});

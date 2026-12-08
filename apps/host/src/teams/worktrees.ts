@@ -198,12 +198,14 @@ export async function removeChildWorktree(
   child: string,
   discard: boolean,
   createdBranch?: string,
+  beforeRemove?: () => Promise<void>,
 ): Promise<string | undefined> {
   await checkChildWorktreeRemoval(parent, child);
   const branch = await worktreeBranch(child);
   const isCreatedBranch = Boolean(branch && branch === createdBranch);
   const shouldDeleteBranch =
     isCreatedBranch && (discard || (await branchRemovable(child, branch!)));
+  await beforeRemove?.();
   // Do not retry with force, unlock or prune after Git's refusal.
   try {
     await collectGit(parent, [

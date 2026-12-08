@@ -77,6 +77,7 @@ export type {
   TerminalSize,
   TerminalState,
   TerminalSummary,
+  TerminalRunCommand,
   TerminalViewAttributes,
   TerminalViewRgb,
   TerminalWindowsPty,
@@ -134,6 +135,8 @@ export type {
   ForgeStatus,
   Worktree,
   FolderHistoryItem,
+  WorkspaceCommand,
+  WorkspaceCommandsSettings,
 } from "./host-values.ts";
 export {
   PORT_FORWARD_MAX_PORT,

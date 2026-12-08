@@ -11,6 +11,7 @@ import { hooks } from "./hooks.ts";
 // by session file, which a definition's resume cannot name.
 export const code: CliCode = {
   id: "pi",
+  worktreeContext: { hook: "plugin" },
   waitForBracketedPaste: true,
   modelCatalog: models,
   sessionTokens,

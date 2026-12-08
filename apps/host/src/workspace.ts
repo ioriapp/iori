@@ -140,6 +140,7 @@ async function pathIsDirectory(path: string): Promise<boolean> {
 
 async function listGitWorktrees(
   commonDirectory: string,
+  store: HostStore,
 ): Promise<GitWorktree[]> {
   const result = await runGit([
     "--git-dir",
@@ -163,6 +164,17 @@ async function listGitWorktrees(
     }
   }
   const primaryPath = existing[0]?.path;
+  if (
+    primaryPath &&
+    records[0] &&
+    relative(normalize(records[0].path), primaryPath) === ""
+  ) {
+    const registered = new Set(records.map((item) => normalize(item.path)));
+    for (const path of store.allocatedWorktrees(primaryPath)) {
+      if (!registered.has(path) && !(await pathIsDirectory(path)))
+        store.releaseWorktreePort(path);
+    }
+  }
   const resultWorktrees: GitWorktree[] = [];
   const state = primaryPath
     ? await worktreeStateReader(primaryPath, existing)
@@ -170,6 +182,7 @@ async function listGitWorktrees(
   for (const worktree of existing) {
     const gitDirectory = await worktreeGitDirectory(worktree.path);
     resultWorktrees.push({
+      port: await store.ensureWorktreePort(worktree.path, primaryPath),
       path: worktree.path,
       ...(worktree.branch === undefined ? {} : { branch: worktree.branch }),
       detached: worktree.detached,
@@ -187,6 +200,7 @@ async function listGitWorktrees(
 
 async function inspectGitWorkspace(
   path: string,
+  store: HostStore,
 ): Promise<GitWorkspace | undefined> {
   let topLevel: GitCommandResult;
   let common: GitCommandResult;
@@ -210,7 +224,7 @@ async function inspectGitWorkspace(
   const commonDirectory = await realpath(commonDirectoryOutput).catch(() => {
     throw new WorkspaceError("internal_error");
   });
-  const worktrees = await listGitWorktrees(commonDirectory);
+  const worktrees = await listGitWorktrees(commonDirectory, store);
   const primary = worktrees.find((worktree) => worktree.primary);
   return {
     workspacePath:
@@ -259,15 +273,19 @@ export async function browseFolders(
 
 async function inspectOpenedFolder(
   requestedPath: string,
+  store: HostStore,
 ): Promise<{ folder: FolderHistoryItem; workspace?: GitWorkspace }> {
   try {
     const path = requireHostPath(requestedPath);
     const canonicalPath = await realpath(path);
     const info = await stat(canonicalPath);
     if (!info.isDirectory()) throw new WorkspaceError("not_a_directory");
-    const gitWorkspace = await inspectGitWorkspace(canonicalPath);
+    const gitWorkspace = await inspectGitWorkspace(canonicalPath, store);
     return {
       folder: {
+        port: await store.ensureWorktreePort(
+          gitWorkspace?.workspacePath ?? canonicalPath,
+        ),
         path: canonicalPath,
         workspacePath: gitWorkspace?.workspacePath ?? canonicalPath,
         kind: gitWorkspace ? "git" : "folder",
@@ -317,6 +335,7 @@ async function worktreeWatchDirectories(
 }
 
 class WorktreeWatcher {
+  readonly #store: HostStore;
   readonly workspacePath: string;
   readonly #commonDirectory: string;
   readonly #onChange: (event: Event) => void;
@@ -336,7 +355,9 @@ class WorktreeWatcher {
     onChange: (event: Event) => void,
     onGitChange: (paths: string[]) => void,
     removing: ReadonlyMap<string, number>,
+    store: HostStore,
   ) {
+    this.#store = store;
     this.workspacePath = workspacePath;
     this.#commonDirectory = commonDirectory;
     this.#removing = removing;
@@ -457,7 +478,7 @@ class WorktreeWatcher {
 
   async #refresh(): Promise<void> {
     if (this.#closed) return;
-    const next = await listGitWorktrees(this.#commonDirectory);
+    const next = await listGitWorktrees(this.#commonDirectory, this.#store);
     if (this.#closed) return;
     this.#gitWorktrees = next;
     this.#onGitChange(next.map((item) => item.path));
@@ -537,19 +558,30 @@ export class WorkspaceService {
     const folders = this.#store.folderHistory();
     const resolved = await Promise.all(
       folders.map(async (folder): Promise<FolderHistoryItem> => {
+        const assigned = this.#store.assignedPort(folder.workspacePath);
+        if (assigned !== undefined) folder.port = assigned;
         if (!folder.inSidebar) return folder;
         try {
           if (folder.kind === "folder") this.#watchFolder(folder.path);
           const workspace =
-            (await inspectGitWorkspace(folder.path)) ??
+            (await inspectGitWorkspace(folder.path, this.#store)) ??
             (folder.kind === "git"
-              ? await inspectGitWorkspace(folder.workspacePath)
+              ? await inspectGitWorkspace(folder.workspacePath, this.#store)
               : undefined);
-          if (!workspace) return folder;
+          if (!workspace) {
+            if (
+              folder.kind === "folder" &&
+              assigned === undefined &&
+              (await pathIsDirectory(folder.path))
+            )
+              folder.port = await this.#store.ensureWorktreePort(folder.path);
+            return folder;
+          }
           if (folder.kind === "folder")
             this.#promoteFolder(folder.path, workspace);
           const enriched: FolderHistoryItem = {
             ...folder,
+            port: await this.#store.ensureWorktreePort(workspace.workspacePath),
             kind: "git",
             workspacePath: workspace.workspacePath,
             inSidebar:
@@ -575,7 +607,7 @@ export class WorkspaceService {
       this.#store.replayOperation<ResultByMethod["folders.open"]>(context);
     if (previous) return { response: previous };
     try {
-      const inspected = await inspectOpenedFolder(requestedPath);
+      const inspected = await inspectOpenedFolder(requestedPath, this.#store);
       const result = this.#store.openFolder(context, inspected.folder);
       if (inspected.workspace) {
         this.#folderWatchers.get(inspected.folder.path)?.close();
@@ -641,7 +673,7 @@ export class WorkspaceService {
   #watchFolder(path: string): void {
     if (this.#folderWatchers.has(path)) return;
     const batch = batchChanges(async () => {
-      const workspace = await inspectGitWorkspace(path);
+      const workspace = await inspectGitWorkspace(path, this.#store);
       if (workspace) this.#promoteFolder(path, workspace);
     });
     try {
@@ -672,6 +704,7 @@ export class WorkspaceService {
       this.#onEvent,
       this.#onGitChange,
       this.#removing,
+      this.#store,
     );
     this.#watchers.set(key, watcher);
     void watcher.start().catch(() => undefined);

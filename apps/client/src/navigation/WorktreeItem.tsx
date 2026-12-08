@@ -87,8 +87,10 @@ export function matchesWorktreeNeedle({
     matching(
       `${host.hostName} ${folder.path} ${item.branch ?? ""} ${item.path}`,
     ) ||
-    terminals.some(({ title, cli, teamName }) =>
-      matching(`${terminalTitle(title)} ${cli?.name ?? ""} ${teamName ?? ""}`),
+    terminals.some(({ title, cli, teamName, runCommand }) =>
+      matching(
+        `${terminalTitle(title)} ${cli?.name ?? ""} ${teamName ?? ""} ${runCommand?.name ?? ""}`,
+      ),
     ) ||
     children.some(({ role, title, model, cli }) =>
       matching(`${role} ${title} ${model ?? ""} ${cli?.name ?? ""}`),
@@ -352,6 +354,8 @@ export function WorktreeItem({
   onDragView,
   onOpenTerminal,
   onCloseTerminal,
+  onRestartCommand,
+  onStopCommand,
   onDeleteWorktree,
   onRemoveFolder,
   onSettings,
@@ -389,6 +393,8 @@ export function WorktreeItem({
   onDragView: NavigationProps["onDragView"];
   onOpenTerminal: NavigationProps["onOpenTerminal"];
   onCloseTerminal: NavigationProps["onCloseTerminal"];
+  onRestartCommand?: NavigationProps["onRestartCommand"];
+  onStopCommand?: NavigationProps["onStopCommand"];
   onDeleteWorktree: NavigationProps["onDeleteWorktree"];
   onRemoveFolder: NavigationProps["onRemoveFolder"];
   onSettings: NavigationProps["onSettings"];
@@ -844,6 +850,8 @@ export function WorktreeItem({
                   onDragView={onDragView}
                   onOpenTerminal={onOpenTerminal}
                   onCloseTerminal={onCloseTerminal}
+                  onRestartCommand={onRestartCommand}
+                  onStopCommand={onStopCommand}
                   onCloseMobile={onCloseMobile}
                 />
               ))}

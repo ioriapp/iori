@@ -44,7 +44,12 @@ export default function(pi) {
   };
   pi.on('session_start', (event, ctx) => { model = ctx.model; if (event.reason !== 'reload') { running = false; prompts = 0; } post('session_start', {session_id:ctx.sessionManager.getSessionId(),session_file:ctx.sessionManager.getSessionFile()}); });
   pi.on('model_select', (event, ctx) => { model = ctx.model ?? event.model; post('model_select'); });
-  pi.on('before_agent_start', () => { running = true; response = undefined; failed = false; errorMessage = undefined; stopReason = undefined; post('before_agent_start'); });
+  pi.on('before_agent_start', event => {
+    running = true; response = undefined; failed = false; errorMessage = undefined; stopReason = undefined;
+    post('before_agent_start');
+    const context = process.env.IORI_CLI_HOOK_ENV_CONTEXT;
+    if (context && process.env.IORI_CLI_HOOK_ENV_CLI === 'pi') return {systemPrompt: event.systemPrompt + '\\n\\n' + context};
+  });
   pi.on('agent_start', () => { running = true; prompts = 0; post('agent_start'); });
   pi.on('tool_call', event => post('tool_call', {tool_name:event.toolName,tool_input:event.input,toolCallId:event.toolCallId}));
   pi.on('tool_execution_end', event => { if (!prompts) post('tool_execution_end', {toolCallId:event.toolCallId}); });

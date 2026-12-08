@@ -58,6 +58,7 @@ export type SettingsSection =
   | "connection"
   | "devices"
   | "integrations"
+  | "commands"
   | "git"
   | "version";
 

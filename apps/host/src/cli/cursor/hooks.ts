@@ -37,7 +37,7 @@ export const hooks: CliHooks = {
           entry: (_event, command) => ({ command }),
         },
       },
-      events,
+      ["sessionStart", ...events],
     );
   },
   remove: (ctx) =>

@@ -112,6 +112,7 @@ type Props = {
   child?: boolean;
   onStopChild?: () => void;
   onResume: () => Promise<boolean>;
+  onRestartCommand?: () => Promise<boolean>;
   onCloseTerminal: () => void;
   connectionId: string;
   connected: boolean;
@@ -277,6 +278,7 @@ export function TerminalPane({
   child,
   onStopChild,
   onResume,
+  onRestartCommand,
   onCloseTerminal,
   onOpenFile,
   terminal: summary,
@@ -304,9 +306,13 @@ export function TerminalPane({
   const pinchGestureRef = useRef(false);
   const [readingHistory, setReadingHistory] = useState(false);
   // The pressed action while it waits for the Host.
-  const [resumingOn, setResumingOn] = useState<"retry" | "skip" | "resume">();
+  const [resumingOn, setResumingOn] = useState<
+    "retry" | "skip" | "resume" | "command"
+  >();
   const resuming = resumingOn !== undefined;
   const [resumeError, setResumeError] = useState(false);
+  const isRunCommandRef = useRef(Boolean(summary.runCommand));
+  isRunCommandRef.current = Boolean(summary.runCommand);
   const windowForeground = useClientWindowForeground();
   const pasteTargetRef = useRef({ hostKey, connectionId, summary });
   pasteTargetRef.current = { hostKey, connectionId, summary };
@@ -927,7 +933,11 @@ export function TerminalPane({
         restorePendingBatches();
         terminalEndedRef.current = true;
         setTerminalEnded(true);
-        if (message.code === 0 && !summary.teamConversation)
+        if (
+          message.code === 0 &&
+          !summary.teamConversation &&
+          !isRunCommandRef.current
+        )
           onClosedRef.current(summary.id);
         return;
       }
@@ -1638,6 +1648,23 @@ export function TerminalPane({
     terminalEnded,
   ]);
 
+  const prevRunCommandStateRef = useRef(summary.runCommand?.state);
+  useEffect(() => {
+    const previous = prevRunCommandStateRef.current;
+    prevRunCommandStateRef.current = summary.runCommand?.state;
+    if (
+      previous === "exited" &&
+      summary.runCommand?.state === "running" &&
+      visible &&
+      connected &&
+      mounted
+    ) {
+      terminalEndedRef.current = false;
+      setTerminalEnded(false);
+      stream.reopen();
+    }
+  }, [summary.runCommand?.state, visible, connected, mounted, stream]);
+
   useEffect(
     () => () => {
       pendingImagesRef.current = [];
@@ -1913,6 +1940,7 @@ export function TerminalPane({
       }
     >
       {!summary.setup &&
+        !summary.runCommand &&
         summary.state === "error" &&
         typeof summary.exitCode === "number" && (
           <div
@@ -2236,6 +2264,66 @@ export function TerminalPane({
         />
       )}
 
+      {!child && summary.runCommand?.state === "exited" && (
+        <div
+          className="flex shrink-0 items-center gap-2 border-t border-border bg-background px-3 py-1.5 text-sm text-foreground"
+          data-iori-state="command-exited"
+          data-iori-exit-code={
+            summary.runCommand.exitCode !== undefined
+              ? String(summary.runCommand.exitCode)
+              : undefined
+          }
+        >
+          <span className="min-w-0 flex-1">
+            {summary.runCommand.exitCode === undefined
+              ? t("The command has exited")
+              : summary.runCommand.exitCode === 0
+                ? t("The command has exited (exit code 0)")
+                : t("The command failed (exit code {code})").replace(
+                    "{code}",
+                    String(summary.runCommand.exitCode),
+                  )}
+          </span>
+          {onRestartCommand && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="[@media(pointer:coarse)]:min-h-10"
+              disabled={!connected || resuming}
+              pending={resumingOn === "command"}
+              data-iori-action="command-rerun"
+              onClick={() => {
+                setResumingOn("command");
+                setActionError(undefined);
+                void onRestartCommand()
+                  .then((ok) => {
+                    if (!ok) {
+                      setActionError(t("Could not rerun the command. Retry."));
+                    } else {
+                      terminalEndedRef.current = false;
+                      setTerminalEnded(false);
+                      stream.reopen();
+                      focusTerminal();
+                    }
+                  })
+                  .finally(() => setResumingOn(undefined));
+              }}
+            >
+              {t("Rerun")}
+            </Button>
+          )}
+          <Button
+            variant="ghost"
+            size="sm"
+            className="[@media(pointer:coarse)]:min-h-10"
+            data-iori-action="command-close"
+            disabled={!connected}
+            onClick={onCloseTerminal}
+          >
+            {t("Close")}
+          </Button>
+        </div>
+      )}
       {!child && summary.cliResumePending && (
         <div
           className="flex shrink-0 items-center gap-2 border-t border-border bg-background px-3 py-1.5 text-sm text-foreground"

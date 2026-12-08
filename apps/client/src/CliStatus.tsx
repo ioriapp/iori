@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { CliStatus } from "@iori/protocol";
+import type { CliStatus, TerminalRunCommand } from "@iori/protocol";
 import { StatusDot } from "./components/StatusDot.tsx";
 import { elapsedTime } from "./teams/board-i18n.ts";
 
@@ -76,6 +76,26 @@ export function CliStateDot({
       label={label}
     />
   );
+}
+
+export function RunCommandStateDot({
+  runCommand,
+  t,
+}: {
+  runCommand?: TerminalRunCommand;
+  t: (key: string) => string;
+}) {
+  if (!runCommand) return null;
+  if (runCommand.state === "running") {
+    return <StatusDot state="active" t={t} />;
+  }
+  if (runCommand.exitCode === 0) {
+    return <StatusDot state="done" animated={false} t={t} />;
+  }
+  if (runCommand.exitCode !== undefined) {
+    return <StatusDot state="failed" animated={false} t={t} />;
+  }
+  return <StatusDot state="stopped" animated={false} t={t} />;
 }
 
 export function CliElapsed({ status }: { status?: CliStatus }) {

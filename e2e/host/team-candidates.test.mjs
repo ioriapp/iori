@@ -305,6 +305,7 @@ test("OpenCode 2の候補のEffortを子の起動設定へ渡す", (t) =>
     );
     const context = await setup(client, dataRoot);
     const active = structuredClone(context.definition);
+    active.roles[0].instruction = "Review the change.";
     active.roles[0].candidates.medium = [
       {
         ...context.worker,
@@ -333,7 +334,19 @@ test("OpenCode 2の候補のEffortを子の起動設定へ渡す", (t) =>
       output.match(/OPENCODE_CONFIG:(\{[^\r\n]+\})/u)[1],
     );
     assert.equal(config.model, "openai/gpt-5.2#low");
-    assert.equal(config.instructions.length, 1);
+    assert.equal(config.instructions.length, 2);
+    const instructions = await Promise.all(
+      config.instructions.map((file) => readFile(file, "utf8")),
+    );
+    assert.ok(
+      instructions.some((text) => text.includes(active.roles[0].instruction)),
+    );
+    const { folder } = await client.request("folders.open", { path: dataRoot });
+    assert.ok(
+      instructions.some((text) =>
+        text.includes(`allocated ports ${folder.port}-${folder.port + 9} via`),
+      ),
+    );
   }));
 
 test("候補が空なら親のCLIとモデルで子を起動し記録する", (t) =>

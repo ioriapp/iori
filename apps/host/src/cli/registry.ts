@@ -208,6 +208,7 @@ export class CliRegistry extends CliDefinitionEditor {
           command: _command,
           interrupt: _interrupt,
           hooks: _hooks,
+          worktreeContext: _worktreeContext,
           launchArguments: _args,
           supportsHooks: _supportsHooks,
           observedModel: _observedModel,

@@ -119,6 +119,8 @@ SIGUSR2はNodeの診断レポートをHost保存先の `diagnostics/` へ出す�
 
 ## CLI
 
+ioriが起動するCLI（単独・チーム親・チーム子）には、公式の非破壊の経路（SessionStart hook・プラグイン、または追加システムプロンプトの引数・設定）から `IORI_PORT` と割り当て範囲（`IORI_PORT` から `IORI_PORT+9`）を通知する。ユーザーの会話入力・`AGENTS.md`・`CLAUDE.md` は書き換えない。未対応のカスタムCLIには環境変数だけを渡し、会話を自動開始しない。
+
 どのCLIも、CLI自身の画面（PTY）で使え、チームを含む主な機能を使える。
 
 - **起動と認証**: Hostは本人のユーザー・環境・PATHで、本人が入れた未改造のCLIを起動する。CLIの認証・設定・Skill・hooks・MCP・sandboxをそのまま使い、認証情報をioriへコピーしない。独自のlogin、認証トークンの収集、APIへの暗黙の切替をしない。CLIの画面は、Hostの既定シェルを開いたTerminalでCLIの起動コマンドを実行する（Orcaと同じ）。シェルの設定・alias・PATHがそのまま適用され、CLIを抜けるとシェルに戻る。CLIの検出は本人のログインシェルの環境（PATHなど）で行う。WindowsのHostは、CLIの一覧を作るたびにレジストリの今のPATH（システム;ユーザー）を読み、Hostの環境のPATHに無い項目を末尾に足す（Hostの起動後に入れたCLIを、Hostを起動し直さずに見つけるため。Hostが起動した時の項目は消さない・並べ替えない）。解決したコマンドのファイルが変わった時はバージョンを取り直し、次の起動の引数とhooksの可否に反映する。
@@ -143,6 +145,8 @@ SIGUSR2はNodeの診断レポートをHost保存先の `diagnostics/` へ出す�
 - **CLIの更新**: 検証と日常の環境は公開されている最新バージョンを使い、古いバージョンへの互換は作らない。バージョンを上げたらリリースノートを読み、アダプタを合わせる。
 
 ## Terminal
+
+Host本体は[worktree別の環境変数](design/worktrees.md#worktree別の環境変数)のポート割り当てと保存・解放を一元管理し、PTYやライフサイクルコマンドの起動時に共通の環境変数を渡す。Terminalデーモンに割り当ての責任を持たせない。
 
 TerminalのデーモンがPTYを持ち、入力・サイズ変更・出力をTerminalごとに順序付ける。Terminalの所属するworktreeは作成時に保存し、シェルが知らせる現在のcwdと分ける。デーモンはheadlessのterminal emulatorで画面と一定量の履歴を保持し、Clientは再表示・再接続の時に保持した画面から復元してから後続の出力を受ける。Clientが離れてもPTYは続く。PTYの大きさは、その画面を最後に開いた・操作したデバイスに合わせる。他のデバイスの入力は止めず、そのデバイスで開くか操作すると大きさがそちらへ移る。PTYと画面の保持はHost本体と別のデーモンが持ち、Host本体の再起動・更新をまたいで続ける（[Hostの再起動・更新をまたいでTerminalを続ける](design/terminal-daemon.md)）。デーモンごと失われたPTYを、同じPTYが続いているように見せない。Terminalの出力に含まれる制御文字からclipboard・URL・OSの操作を自動で起こさない。
 

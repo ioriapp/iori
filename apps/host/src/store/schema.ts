@@ -105,6 +105,16 @@ export function initializeSchema(database: DatabaseSync) {
       root_path TEXT PRIMARY KEY,
       setup_command TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS workspace_commands (
+      workspace_path TEXT PRIMARY KEY, commands_json TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS worktree_ports (
+      worktree_path TEXT PRIMARY KEY, root_path TEXT NOT NULL, base_port INTEGER NOT NULL UNIQUE
+    );
+    CREATE TABLE IF NOT EXISTS terminal_commands (
+      terminal_id TEXT PRIMARY KEY REFERENCES terminals(id) ON DELETE CASCADE,
+      value_json TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS repository_git_settings (
       root_path TEXT PRIMARY KEY,
       github_account TEXT NOT NULL
@@ -133,6 +143,15 @@ export function initializeSchema(database: DatabaseSync) {
       opened_at INTEGER NOT NULL
     );
   `);
+  if (
+    !database
+      .prepare("PRAGMA table_info(worktree_settings)")
+      .all()
+      .some((column) => column.name === "remove_command")
+  )
+    database.exec(
+      "ALTER TABLE worktree_settings ADD COLUMN remove_command TEXT NOT NULL DEFAULT ''",
+    );
   const teamColumns = database.prepare("PRAGMA table_info(teams)").all() as {
     name: string;
   }[];

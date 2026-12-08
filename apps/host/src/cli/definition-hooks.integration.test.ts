@@ -1,3 +1,7 @@
+import { execFileSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
+import { buildCliLaunch } from "./cli-launch.ts";
+import { definitionHooks } from "./definition-hooks.ts";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -6,6 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   cliDefinitions,
+  definitionInfo,
   loadCliDefinitions,
   saveUserDefinition,
 } from "./definitions.ts";
@@ -323,3 +328,100 @@ for (const [id, relativePath] of bridges) {
     },
   );
 }
+
+for (const id of ["pi", "omp"])
+  test(`${id} の拡張はユーザーのシステムプロンプトを保ち、依頼が届いた時にポート範囲を追加する`, async (t) => {
+    const { ctx, home, hooks } = await bridgeContext(t, id);
+    const shell = ctx.shell;
+    const file = join(home, "role.md");
+    await writeFile(file, "Role instructions");
+    const definition = cliDefinitions.find((cli) => cli.id === id)!;
+    await hooks.install(ctx);
+    const path =
+      id === "pi"
+        ? join(home, ".pi/agent/extensions/iori-agent-status.ts")
+        : join(home, ".iori/hooks/omp/iori-bridge.js");
+    const team = {
+      candidate: { id: "child", cli: id, model: "", tools: [], minimum: "" },
+      instructionFile: file,
+      instructions: "Role instructions",
+      commandDirectory: home,
+      teamFilesDirectory: home,
+      trustWorkspace: false,
+    };
+    for (const member of [undefined, team]) {
+      const launch = await buildCliLaunch(
+        definition,
+        id,
+        shell,
+        member ? "--append-system-prompt mine.md" : "",
+        undefined,
+        true,
+        member,
+        {
+          worktreeEnvironment: {
+            IORI_PORT: "31600",
+            IORI_WORKTREE_PATH: home,
+            IORI_ROOT_PATH: home,
+          },
+        },
+      );
+      if (!member)
+        assert.doesNotMatch(launch.command, /--append-system-prompt/u);
+      if (member) {
+        assert.match(launch.command, /--append-system-prompt mine.md/u);
+        assert.equal(launch.command.includes(file), id === "pi");
+      }
+      const output = execFileSync(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          `
+        import bridge from ${JSON.stringify(pathToFileURL(path).href)};
+        const callbacks = new Map();
+        bridge({on: (name, callback) => callbacks.set(name, callback)});
+        const systemPrompt = ${id === "pi" ? '"My instructions"' : '["My instructions"]'};
+        const result = await callbacks.get("before_agent_start")({systemPrompt, prompt: "My request"});
+        console.log(JSON.stringify(result.systemPrompt));
+      `,
+        ],
+        {
+          encoding: "utf8",
+          env: { ...launch.env, IORI_CLI_HOOK_URL: "http://127.0.0.1:1/" },
+        },
+      );
+      const text =
+        "This worktree is allocated ports 31600-31609 via the IORI_PORT environment variable (IORI_PORT=31600). When starting development servers or test services, prefer ports in this range.";
+      assert.deepEqual(
+        JSON.parse(output),
+        id === "pi"
+          ? "My instructions\n\n" + text
+          : ["My instructions", ...(member ? ["Role instructions"] : []), text],
+      );
+    }
+  });
+
+test("Muse Code の既存の hook 設定を更新し、ユーザーが変更した設定は保持する", async (t) => {
+  const id = "muse-code";
+  const { home, hooks, ctx } = await bridgeContext(t, id);
+  const info = definitionInfo(cliDefinitions.find((cli) => cli.id === id)!)!;
+  const previous = structuredClone(info.file.hooks!);
+  assert.ok(previous.format !== "plugin-file" && previous.link);
+  previous.link.set.managed_hooks_env_vars = [
+    "IORI_CLI_HOOK_URL",
+    "IORI_CLI_HOOK_ADAPTER",
+  ];
+  await definitionHooks(id, previous, info.folder).install(ctx);
+  const path = join(home, ".config/muse/settings.json");
+  const settings = async () => JSON.parse(await readFile(path, "utf8"));
+  await hooks.install(ctx);
+  const updated = await settings();
+  assert.ok(
+    updated.managed_hooks_env_vars.includes("IORI_CLI_HOOK_ENV_CONTEXT"),
+  );
+  const user = { ...updated, managed_hooks_env_vars: ["USER_SETTING"] };
+  await writeFile(path, JSON.stringify(user));
+  await hooks.install(ctx);
+  assert.deepEqual(await settings(), user);
+});

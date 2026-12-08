@@ -79,7 +79,9 @@ if (process.argv.includes("--version") || process.argv.includes("--help")) {
         const { stdout } = await run(
           ioriCommand(process.env.IORI_COMMAND_BIN),
           [...step.command, "--json"],
-        ).catch(() => ({ stdout: JSON.stringify({ ok: false }) }));
+        ).catch((error) => ({
+          stdout: error.stdout || JSON.stringify({ ok: false }),
+        }));
         console.log(
           `ACTOR_RESULT:${step.id}:${JSON.stringify(JSON.parse(stdout))}`,
         );

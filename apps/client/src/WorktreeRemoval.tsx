@@ -102,6 +102,9 @@ export function WorktreeRemoval({
   const [previews, setPreviews] = useState<WorktreeRemovalPreview[]>([]);
   const preview = previews[0];
   const items = previews.flatMap((item) => item.items);
+  const removeCommandItems = removalTree(items).filter((item) =>
+    Boolean(item.removeCommand?.trim()),
+  );
   const multiple =
     cleanup ||
     Boolean(failures && failures.length > 1) ||
@@ -112,6 +115,7 @@ export function WorktreeRemoval({
   const cancel = useRef<HTMLButtonElement>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [branches, setBranches] = useState<string[]>([]);
+  const [runRemoveCommand, setRunRemoveCommand] = useState(true);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [failedPreviews, setFailedPreviews] = useState<RemovalFailure[]>([]);
@@ -120,6 +124,7 @@ export function WorktreeRemoval({
   useEffect(() => {
     let current = true;
     setLoading(true);
+    setRunRemoveCommand(true);
     if (initialPreviews) {
       setPreviews(initialPreviews);
       setSelected(
@@ -211,6 +216,8 @@ export function WorktreeRemoval({
       previews,
       paths: selected,
       branches,
+      skipRemoveCommand:
+        removeCommandItems.length > 0 ? !runRemoveCommand : undefined,
       t,
       onRemoved,
     });
@@ -249,12 +256,16 @@ export function WorktreeRemoval({
   const count = failures ? tree.length : selectedRoots.length;
   // With nothing to decide, the confirmation keeps only the line that names the
   // worktree: no empty body.
+  const activeRemoveCommandItems = (
+    multiple && selected.length > 0 ? tree : removalTree(items)
+  ).filter((item) => Boolean(item.removeCommand?.trim()));
   const body =
     loading ||
     Boolean(error) ||
-    Boolean(failures?.length) ||
+    Boolean(failures?.some((failure) => !failure.removeCommandFailed)) ||
     previews.some((item) => item.fetchFailed) ||
     items.length === 0 ||
+    removeCommandItems.length > 0 ||
     (multiple
       ? items.length > 0
       : changed.length > 0 ||
@@ -316,9 +327,11 @@ export function WorktreeRemoval({
           <DialogBody>
             {failures &&
               !multiple &&
-              failures.map((failure) => (
-                <PreviousFailure key={failure.path} failure={failure} t={t} />
-              ))}
+              failures
+                .filter((failure) => !failure.removeCommandFailed)
+                .map((failure) => (
+                  <PreviousFailure key={failure.path} failure={failure} t={t} />
+                ))}
             {previews.some((entry) => entry.fetchFailed) && (
               <p
                 className="m-0 text-xs leading-relaxed text-muted-foreground"
@@ -388,7 +401,11 @@ export function WorktreeRemoval({
                       </Name>
                     </label>
                     {failures
-                      ?.filter((failure) => failure.path === item.path)
+                      ?.filter(
+                        (failure) =>
+                          failure.path === item.path &&
+                          !failure.removeCommandFailed,
+                      )
                       .map((failure) => (
                         <PreviousFailure
                           key={failure.path}
@@ -621,6 +638,59 @@ export function WorktreeRemoval({
                   </SettingsSection>
                 )}
               </>
+            )}
+            {!loading && removeCommandItems.length > 0 && (
+              <div
+                className="flex min-w-0 flex-col gap-1.5"
+                data-iori-removal-command
+              >
+                <label className="flex cursor-pointer items-center gap-2 text-xs text-foreground">
+                  <Checkbox
+                    checked={runRemoveCommand}
+                    onCheckedChange={(checked) =>
+                      setRunRemoveCommand(checked === true)
+                    }
+                    data-iori-action="worktree-removal-run-command"
+                  />
+                  <span>{t("Run command before removal")}</span>
+                </label>
+                {(() => {
+                  const source =
+                    activeRemoveCommandItems.length > 0
+                      ? activeRemoveCommandItems
+                      : removeCommandItems;
+                  const unique = Array.from(
+                    new Set(source.map((item) => item.removeCommand!.trim())),
+                  );
+                  return unique.length === 1 ? (
+                    <code
+                      className="block max-w-full truncate rounded bg-muted/60 px-2 py-1 font-mono text-[0.7rem] text-muted-foreground"
+                      title={unique[0]}
+                    >
+                      {unique[0]}
+                    </code>
+                  ) : (
+                    <div className="flex flex-col gap-1 pl-6">
+                      {source.map((item) => (
+                        <div
+                          key={item.path}
+                          className="flex min-w-0 items-center gap-1.5 text-[0.7rem] text-muted-foreground"
+                        >
+                          <span className="shrink-0 truncate">
+                            {name(item)}:
+                          </span>
+                          <code
+                            className="min-w-0 flex-1 truncate rounded bg-muted/60 px-1.5 py-0.5 font-mono"
+                            title={item.removeCommand!.trim()}
+                          >
+                            {item.removeCommand!.trim()}
+                          </code>
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })()}
+              </div>
             )}
             {error && (
               <p

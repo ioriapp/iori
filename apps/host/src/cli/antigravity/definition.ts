@@ -11,6 +11,7 @@ import { monitorUsage } from "./usage.ts";
 // in definition.json.
 export const code: CliCode = {
   id: "antigravity",
+  worktreeContext: { hook: { event: "SessionStart", format: "inject-steps" } },
   // Later team input is pasted once the prompt enables bracketed paste.
   waitForBracketedPaste: true,
   deliversInstructions: true,

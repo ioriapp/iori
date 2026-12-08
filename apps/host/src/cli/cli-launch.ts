@@ -1,3 +1,9 @@
+import { join } from "node:path";
+import {
+  sessionContext,
+  portContext,
+  writeContextFile,
+} from "./worktree-context.ts";
 import {
   startupArgumentWords,
   startupArgumentsSet,
@@ -11,6 +17,10 @@ import { shellCommand, formatShellCommand } from "./shell-command.ts";
 
 export interface LaunchOptions {
   cwd?: string;
+  contextDirectory?: string;
+  worktreeEnvironment?: Awaited<
+    ReturnType<import("../store.ts").HostStore["worktreeEnvironment"]>
+  >;
   waitForVersion?: boolean;
   prepareSession?: boolean;
   arguments?: readonly string[];
@@ -55,8 +65,8 @@ export async function buildCliLaunch(
         }
       : undefined);
   // Only options that reach the CLI can override the generated role settings.
-  if (execution && !startupArgumentWords(savedArguments, shell))
-    savedArguments = "";
+  const savedWords = startupArgumentWords(savedArguments, shell);
+  if (execution && !savedWords) savedArguments = "";
   const {
     modelCatalog: _modelCatalog,
     session: _session,
@@ -65,6 +75,7 @@ export async function buildCliLaunch(
     resumeWithTeamPrompt: _resumeWithTeamPrompt,
     command: _command,
     hooks,
+    worktreeContext,
     launchArguments,
     supportsHooks,
     observedModel: _observedModel,
@@ -101,13 +112,45 @@ export async function buildCliLaunch(
           options.cwd,
         ) ?? [])
       : [];
+  const activeHooks =
+    hooksReady && (supportsHooks?.(version) ?? true) ? hooks : undefined;
+  const text =
+    options?.worktreeEnvironment && worktreeContext
+      ? portContext(Number(options.worktreeEnvironment.IORI_PORT))
+      : undefined;
+  const ruleOption = { names: ["--rules"] };
+  const rulesViaHook =
+    worktreeContext === "rules" &&
+    (startupArgumentsSet(savedArguments, shell, ruleOption) ||
+      savedWords?.some((word) => word.value === "--"));
+  const channel =
+    typeof worktreeContext === "object"
+      ? worktreeContext
+      : rulesViaHook
+        ? { hook: sessionContext, role: ruleOption }
+        : undefined;
+  const roleViaHook =
+    rulesViaHook ||
+    (channel?.role &&
+      (channel.role === "hook"
+        ? !!activeHooks
+        : startupArgumentsSet(savedArguments, shell, channel.role)));
+  const argumentExecution =
+    execution && roleViaHook
+      ? { ...execution, instructionFile: "", instructions: "" }
+      : execution;
+  const directory = team?.teamFilesDirectory ?? options?.contextDirectory;
+  const contextFile =
+    text && directory && worktreeContext === "instructions-file"
+      ? await writeContextFile(directory, text)
+      : undefined;
   const args = [
     ...(launchArguments?.(version, Boolean(team)) ?? []),
     ...commandPath,
     ...session,
-    ...(execution
+    ...(argumentExecution
       ? (teamArguments?.({
-          ...execution,
+          ...argumentExecution,
           cwd: options?.cwd,
           version,
           startupArguments: savedArguments,
@@ -115,12 +158,17 @@ export async function buildCliLaunch(
         }) ?? [])
       : []),
   ];
+  if (text && worktreeContext === "rules" && !rulesViaHook) {
+    const index = team?.instructionFile ? args.indexOf("--rules") : -1;
+    if (index >= 0) args[index + 1] += " " + text;
+    else args.unshift("--rules", text);
+  }
   const resumeArgs = [
     ...(launchArguments?.(version, Boolean(team)) ?? []),
     ...commandPath,
-    ...(execution
+    ...(argumentExecution
       ? (teamArguments?.({
-          ...execution,
+          ...argumentExecution,
           cwd: options?.cwd,
           version,
           initial: undefined,
@@ -144,18 +192,41 @@ export async function buildCliLaunch(
         )
       : savedArguments;
   const launchArgs = [...args, ...(options?.arguments ?? [])];
+  const hook = channel?.hook === "plugin" ? undefined : channel?.hook;
   return {
     cli,
-    ...(execution || launchEnvironment
-      ? {
-          env: {
-            ...(execution ? teamEnvironment?.(execution) : {}),
-            ...launchEnvironment?.(
-              execution ? { ...execution, version } : undefined,
-            ),
-          },
-        }
-      : {}),
+    env: {
+      ...options?.worktreeEnvironment,
+      ...(execution ? teamEnvironment?.(execution) : {}),
+      ...launchEnvironment?.(
+        execution ? { ...execution, version } : undefined,
+        contextFile,
+      ),
+      ...(activeHooks && text && channel
+        ? {
+            IORI_CLI_HOOK_ENV_CONTEXT: text,
+            IORI_CLI_HOOK_ENV_CLI: cli.id,
+            ...(hook && {
+              IORI_CLI_HOOK_ENV_EVENT: hook.event,
+              IORI_CLI_HOOK_ENV_FORMAT: hook.format,
+            }),
+          }
+        : {}),
+      ...(roleViaHook && channel && team?.instructionFile && !team.resume
+        ? {
+            IORI_CLI_HOOK_INSTRUCTION_FILE: team.instructionFile,
+            ...(hook && {
+              IORI_CLI_HOOK_INSTRUCTION_CLI: cli.id,
+              IORI_CLI_HOOK_INSTRUCTION_EVENT: hook.event,
+              IORI_CLI_HOOK_INSTRUCTION_FORMAT: hook.format,
+              IORI_CLI_HOOK_INSTRUCTION_ONCE: join(
+                team.teamFilesDirectory,
+                "instruction-delivered.flag",
+              ),
+            }),
+          }
+        : {}),
+    },
     command: await shellCommand(resolved, launchArgs, shell, {
       commandLine: definition.commandLine,
       rawArguments: userArguments(args),
@@ -174,6 +245,6 @@ export async function buildCliLaunch(
     ...(execution && teamInput?.(execution) !== undefined
       ? { initialInput: teamInput(execution) }
       : {}),
-    hooks: hooksReady && (supportsHooks?.(version) ?? true) ? hooks : undefined,
+    hooks: activeHooks,
   };
 }
