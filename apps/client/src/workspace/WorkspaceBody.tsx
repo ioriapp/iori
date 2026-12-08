@@ -345,6 +345,7 @@ export function WorkspaceBody({
   onAttention,
   onOpenWorktree,
   onSettings,
+  onQuickOpen,
   onRetryLoadLayout,
   onDiscardLayout,
   onStopChild,
@@ -389,6 +390,7 @@ export function WorkspaceBody({
   onAttention: (item: AttentionRequest) => void;
   onOpenWorktree: (item: OpenWorktree) => void;
   onSettings: () => void;
+  onQuickOpen: () => void;
   onRetryLoadLayout: () => void;
   onDiscardLayout: () => void;
   onStopChild: (child: ChildSummary) => void;
@@ -424,6 +426,7 @@ export function WorkspaceBody({
         onAttention={onAttention}
         onOpen={onOpenWorktree}
         onSettings={onSettings}
+        onQuickOpen={onQuickOpen}
       />
     ) : (
       <WorkspaceEmptySurface

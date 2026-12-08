@@ -28,6 +28,12 @@ export type NavigationProps = {
   onReorderHosts: (keys: string[]) => void;
   collapsedKeys?: string[];
   onCollapsedChange: (keys: string[], automatic?: boolean) => void;
+  pinnedKeys?: string[];
+  onPinnedChange?: (keys: string[], automatic?: boolean) => void;
+  archivedKeys?: string[];
+  onArchivedChange?: (keys: string[], automatic?: boolean) => void;
+  clientOs?: string;
+  onOpenQuickOpen?: () => void;
   loadedHistoryHosts: string[];
   onReorderFolders: (hostKey: string, paths: string[]) => void;
   observedHosts: Record<string, HostInfo>;

@@ -1,16 +1,19 @@
 import { useEffect, useState } from "react";
 import {
+  Archive,
   Bot,
   ChevronDown,
   ChevronRight,
   CircleDot,
   Folder,
   Home,
+  ListFilter,
   Plus,
   Search,
   Settings,
+  Zap,
 } from "lucide-react";
-import type { FolderHistoryItem, HostInfo } from "@iori/protocol";
+import type { FolderHistoryItem, HostInfo, Worktree } from "@iori/protocol";
 import { cn } from "cn";
 import {
   useWorktreeRemovalFlow,
@@ -54,6 +57,13 @@ import {
   type SidebarFolder,
 } from "./navigation/types.ts";
 import {
+  isWorktreeActive,
+  partitionWorktrees,
+  pruneWorktreeOrgKeys,
+  worktreeOrgKey,
+} from "./navigation/sidebar-organization.ts";
+import {
+  matchesWorktreeNeedle,
   SORTABLE_ITEM_CLASS,
   SortableRowButton,
   WorktreeContextMenuContent,
@@ -76,6 +86,12 @@ export function Navigation({
   onReorderHosts,
   collapsedKeys,
   onCollapsedChange,
+  pinnedKeys,
+  onPinnedChange,
+  archivedKeys,
+  onArchivedChange,
+  clientOs,
+  onOpenQuickOpen,
   loadedHistoryHosts,
   onReorderFolders,
   observedHosts,
@@ -170,7 +186,13 @@ export function Navigation({
     showForgeStatus && (isMobile ? openMobile : sidebarOpen),
   );
   const [query, setQuery] = useState("");
+  const [activeOnly, setActiveOnly] = useState(false);
+  const [expandedArchiveRepos, setExpandedArchiveRepos] = useState<Set<string>>(
+    () => new Set(),
+  );
   const collapsed = new Set(collapsedKeys);
+  const pinnedSet = new Set(pinnedKeys);
+  const archivedSet = new Set(archivedKeys);
   useEffect(() => {
     if (!collapsedKeys?.length) return;
     const existing = new Set(hosts.map((host) => `host:${host.publicKey}`));
@@ -221,6 +243,43 @@ export function Navigation({
     onCollapsedChange,
   ]);
 
+  useEffect(() => {
+    if (!pinnedKeys?.length && !archivedKeys?.length) return;
+    const pruneInput = {
+      hosts,
+      folders,
+      connectedHosts,
+      loadedHistoryHosts,
+    };
+    if (pinnedKeys?.length) {
+      const nextPinned = pruneWorktreeOrgKeys(pinnedKeys, pruneInput);
+      if (
+        nextPinned.length !== pinnedKeys.length ||
+        nextPinned.some((key, index) => key !== pinnedKeys[index])
+      ) {
+        onPinnedChange?.(nextPinned, true);
+      }
+    }
+    if (archivedKeys?.length) {
+      const nextArchived = pruneWorktreeOrgKeys(archivedKeys, pruneInput);
+      if (
+        nextArchived.length !== archivedKeys.length ||
+        nextArchived.some((key, index) => key !== archivedKeys[index])
+      ) {
+        onArchivedChange?.(nextArchived, true);
+      }
+    }
+  }, [
+    pinnedKeys,
+    archivedKeys,
+    hosts,
+    folders,
+    connectedHosts,
+    loadedHistoryHosts,
+    onPinnedChange,
+    onArchivedChange,
+  ]);
+
   const needle = query.trim().toLocaleLowerCase();
   const matching = (value: string) =>
     value.toLocaleLowerCase().includes(needle);
@@ -231,70 +290,165 @@ export function Navigation({
     else next.add(id);
     onCollapsedChange([...next]);
   };
+  const togglePin = (key: string) => {
+    const next = new Set(pinnedKeys);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    onPinnedChange?.([...next]);
+  };
+  const toggleArchive = (key: string) => {
+    const next = new Set(archivedKeys);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    onArchivedChange?.([...next]);
+  };
+  const unarchiveAndSelect = (
+    host: HostInfo,
+    folder: FolderHistoryItem,
+    item: Worktree,
+  ) => {
+    const key = worktreeOrgKey(host.publicKey, folder.workspacePath, item.path);
+    if (archivedSet.has(key)) {
+      onArchivedChange?.((archivedKeys ?? []).filter((entry) => entry !== key));
+    }
+    onSelectWorktree(host, folder, item);
+  };
+  const toggleArchiveRepo = (repoKey: string) => {
+    setExpandedArchiveRepos((current) => {
+      const next = new Set(current);
+      if (next.has(repoKey)) next.delete(repoKey);
+      else next.add(repoKey);
+      return next;
+    });
+  };
   const closeMobile = () => setOpenMobile(false);
 
   const renderWorktree = (
     host: HostInfo,
     folder: FolderHistoryItem,
     item: ReturnType<typeof worktreesOf>[number],
-  ) => (
-    <WorktreeItem
-      key={item.path}
-      host={host}
-      folder={folder}
-      item={item}
-      needle={needle}
-      matching={matching}
-      isMobile={isMobile}
-      isSelected={
+    inArchivedSection = false,
+  ) => {
+    const orgKey = worktreeOrgKey(
+      host.publicKey,
+      folder.workspacePath,
+      item.path,
+    );
+    const pinned = pinnedSet.has(orgKey);
+    const archived =
+      folder.kind === "git" && !item.primary && archivedSet.has(orgKey);
+    return (
+      <WorktreeItem
+        key={item.path}
+        host={host}
+        folder={folder}
+        item={item}
+        needle={needle}
+        isMobile={isMobile}
+        isSelected={
+          selected?.hostKey === host.publicKey &&
+          selected.workspacePath === folder.workspacePath &&
+          selected.worktreePath === item.path
+        }
+        pinned={pinned}
+        archived={archived}
+        inArchivedSection={inArchivedSection}
+        removing={isRemoving(host.publicKey, item.path)}
+        isRemoving={isRemoving}
+        collapsed={collapsed}
+        toggle={toggle}
+        cliOrder={cliOrders[host.publicKey] ?? []}
+        forgeStatus={
+          showForgeStatus
+            ? forgeStatuses[forgeKey(host.publicKey, item.path)]
+            : undefined
+        }
+        childRows={getChildRows(host.publicKey, item.path)}
+        sessions={sessionsFor(host.publicKey, item.path)}
+        activeTerminalId={activeTerminalId}
+        terminalErrors={terminalErrors}
+        dragViews={dragViews}
+        now={now}
+        t={t}
+        onSelectWorktree={onSelectWorktree}
+        onUnarchiveAndOpen={() => unarchiveAndSelect(host, folder, item)}
+        onTogglePin={() => togglePin(orgKey)}
+        onToggleArchive={() => toggleArchive(orgKey)}
+        onCreate={onCreate}
+        onOpenView={onOpenView}
+        onOpenCi={onOpenCi}
+        onDragView={onDragView}
+        onOpenTerminal={onOpenTerminal}
+        onCloseTerminal={onCloseTerminal}
+        onDeleteWorktree={onDeleteWorktree}
+        onRemoveFolder={onRemoveFolder}
+        onSettings={onSettings}
+        onCloseMobile={closeMobile}
+      />
+    );
+  };
+
+  let visibleWorktreeCount = 0;
+
+  const partitionFolderItems = (
+    host: HostInfo,
+    folder: FolderHistoryItem,
+    items: Worktree[],
+  ) => {
+    const filteredByQuery = needle
+      ? items.filter((item) =>
+          matchesWorktreeNeedle({
+            host,
+            folder,
+            item,
+            terminals: sessionsFor(host.publicKey, item.path),
+            children: getChildRows(host.publicKey, item.path).children,
+            needle,
+          }),
+        )
+      : items;
+    return partitionWorktrees(filteredByQuery, {
+      hostKey: host.publicKey,
+      workspacePath: folder.workspacePath,
+      pinnedKeys: pinnedSet,
+      archivedKeys: archivedSet,
+      activeOnly,
+      hasQuery: Boolean(needle),
+      selectedWorktreePath:
         selected?.hostKey === host.publicKey &&
-        selected.workspacePath === folder.workspacePath &&
-        selected.worktreePath === item.path
-      }
-      removing={isRemoving(host.publicKey, item.path)}
-      isRemoving={isRemoving}
-      collapsed={collapsed}
-      toggle={toggle}
-      cliOrder={cliOrders[host.publicKey] ?? []}
-      forgeStatus={
-        showForgeStatus
-          ? forgeStatuses[forgeKey(host.publicKey, item.path)]
-          : undefined
-      }
-      childRows={getChildRows(host.publicKey, item.path)}
-      sessions={sessionsFor(host.publicKey, item.path)}
-      activeTerminalId={activeTerminalId}
-      terminalErrors={terminalErrors}
-      dragViews={dragViews}
-      now={now}
-      t={t}
-      onSelectWorktree={onSelectWorktree}
-      onCreate={onCreate}
-      onOpenView={onOpenView}
-      onOpenCi={onOpenCi}
-      onDragView={onDragView}
-      onOpenTerminal={onOpenTerminal}
-      onCloseTerminal={onCloseTerminal}
-      onDeleteWorktree={onDeleteWorktree}
-      onRemoveFolder={onRemoveFolder}
-      onSettings={onSettings}
-      onCloseMobile={closeMobile}
-    />
-  );
+        selected.workspacePath === folder.workspacePath
+          ? selected.worktreePath
+          : undefined,
+      isActive: (item) =>
+        isWorktreeActive(
+          sessionsFor(host.publicKey, item.path),
+          getChildRows(host.publicKey, item.path).children,
+        ),
+    });
+  };
 
   const repository = (host: HostInfo, folder: FolderHistoryItem) => {
     const items = worktreesOf(folder).filter(
       (worktree) =>
         worktree.primary || !isChildWorktree(host.publicKey, worktree.path),
     );
-    const rows = items.map((item) => renderWorktree(host, folder, item));
-    if (!rows.some(Boolean)) return null;
+    const { visible, archived } = partitionFolderItems(host, folder, items);
+    if (visible.length === 0 && archived.length === 0) return null;
+    visibleWorktreeCount += visible.length + archived.length;
+    const rows = visible.map((item) =>
+      renderWorktree(host, folder, item, false),
+    );
+    const archivedRows = archived.map((item) =>
+      renderWorktree(host, folder, item, true),
+    );
     const id = `repo:${host.publicKey}:${folder.workspacePath}`;
-    const open = !collapsed.has(id) || Boolean(needle);
+    const open = !collapsed.has(id) || Boolean(needle) || activeOnly;
+    const archiveRepoKey = `${host.publicKey}:${folder.workspacePath}`;
+    const archiveExpanded = expandedArchiveRepos.has(archiveRepoKey);
     return (
       <SortableSidebarItem
         id={folder.workspacePath}
-        disabled={Boolean(needle)}
+        disabled={Boolean(needle) || activeOnly}
         key={folder.workspacePath}
         className={cn(
           SORTABLE_ITEM_CLASS,
@@ -307,7 +461,7 @@ export function Navigation({
               <ContextMenuTrigger asChild>
                 <CollapsibleTrigger asChild>
                   <SortableRowButton
-                    sortable={!needle}
+                    sortable={!needle && !activeOnly}
                     className="nav-repository-button h-auto min-h-6.5 min-w-0 flex-1 touch-manipulation gap-1.5 px-1.5 py-0.5 text-sm font-semibold tracking-[-0.01em] text-foreground [@media(pointer:coarse)]:min-h-9"
                     data-iori-repository-path={folder.workspacePath}
                     data-iori-workspace-path={folder.workspacePath}
@@ -391,11 +545,63 @@ export function Navigation({
             </CollapsibleTrigger>
           </div>
           <CollapsibleContent>
-            <SidebarMenu className="gap-0">{rows}</SidebarMenu>
+            <SidebarMenu className="gap-0">
+              {rows}
+              {archivedRows.length > 0 && (
+                <li className="mx-1.5 mt-0.5">
+                  <Collapsible
+                    open={archiveExpanded}
+                    onOpenChange={() => toggleArchiveRepo(archiveRepoKey)}
+                  >
+                    <CollapsibleTrigger asChild>
+                      <button
+                        type="button"
+                        data-iori-action="archived-toggle"
+                        className="flex h-auto min-h-6 w-full cursor-pointer items-center gap-1.5 rounded-md py-0.5 pr-1.5 pl-3.5 text-left text-xs font-normal text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground [@media(pointer:coarse)]:min-h-9"
+                      >
+                        <Archive
+                          className="size-3.5 shrink-0 text-muted-foreground"
+                          aria-hidden="true"
+                        />
+                        <span className="min-w-0 truncate">
+                          {t("Archived")}
+                        </span>
+                        <span className="ml-auto flex shrink-0 items-center gap-1 text-2xs tabular-nums text-muted-foreground">
+                          <span>{archivedRows.length}</span>
+                          {archiveExpanded ? (
+                            <ChevronDown
+                              className="size-3.5"
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <ChevronRight
+                              className="size-3.5"
+                              aria-hidden="true"
+                            />
+                          )}
+                        </span>
+                      </button>
+                    </CollapsibleTrigger>
+                    <CollapsibleContent>
+                      <ul className="flex w-full min-w-0 flex-col gap-0">
+                        {archivedRows}
+                      </ul>
+                    </CollapsibleContent>
+                  </Collapsible>
+                </li>
+              )}
+            </SidebarMenu>
           </CollapsibleContent>
         </Collapsible>
       </SortableSidebarItem>
     );
+  };
+
+  const plainFolder = (host: HostInfo, folder: FolderHistoryItem) => {
+    const { visible } = partitionFolderItems(host, folder, worktreesOf(folder));
+    if (visible.length === 0) return null;
+    visibleWorktreeCount += visible.length;
+    return visible.map((item) => renderWorktree(host, folder, item, false));
   };
 
   const hostSection = (host: HostInfo) => {
@@ -405,7 +611,7 @@ export function Navigation({
     const rows = own.map(({ folder }) =>
       folder.kind === "git"
         ? repository(host, folder)
-        : worktreesOf(folder).map((item) => renderWorktree(host, folder, item)),
+        : plainFolder(host, folder),
     );
     if (
       needle &&
@@ -414,7 +620,7 @@ export function Navigation({
     )
       return null;
     const id = `host:${host.publicKey}`;
-    const open = !collapsed.has(id) || Boolean(needle);
+    const open = !collapsed.has(id) || Boolean(needle) || activeOnly;
     const connected = connectedHosts.includes(host.publicKey);
     // A Host that is not connected has not answered yet; that is not a failure.
     const historyFailure = connected ? historyError[host.publicKey] : undefined;
@@ -422,7 +628,7 @@ export function Navigation({
     return (
       <SortableSidebarItem
         id={host.publicKey}
-        disabled={Boolean(needle)}
+        disabled={Boolean(needle) || activeOnly}
         className={cn(SORTABLE_ITEM_CLASS, "nav-host-section mt-4 first:mt-1")}
         key={host.publicKey}
       >
@@ -430,7 +636,7 @@ export function Navigation({
           <div className="nav-host-row relative flex items-center pr-1">
             <CollapsibleTrigger asChild>
               <SortableRowButton
-                sortable={!needle}
+                sortable={!needle && !activeOnly}
                 className="nav-host-title flex h-auto min-h-6 min-w-0 flex-1 touch-manipulation items-center gap-1.5 px-3 py-1 text-xs font-medium tracking-[0.005em] text-muted-foreground [@media(pointer:coarse)]:min-h-10"
                 data-iori-host-key={host.publicKey}
               >
@@ -523,13 +729,13 @@ export function Navigation({
               </SidebarMenuItem>
               <SidebarSort
                 ids={own.map(({ folder }) => folder.workspacePath)}
-                disabled={Boolean(needle)}
+                disabled={Boolean(needle) || activeOnly}
                 t={t}
                 onReorder={(paths) => onReorderFolders(host.publicKey, paths)}
               >
                 {rows}
               </SidebarSort>
-              {own.length === 0 && !historyFailure && (
+              {own.length === 0 && !historyFailure && !needle && (
                 <SidebarMenuItem className="nav-worktree mx-1.5">
                   <SidebarMenuButton
                     className="nav-add-folder h-auto min-h-8 gap-2 px-2 py-1 text-sm text-muted-foreground [@media(pointer:coarse)]:min-h-10"
@@ -546,6 +752,14 @@ export function Navigation({
       </SortableSidebarItem>
     );
   };
+
+  const isMac =
+    clientOs === "macos" ||
+    (typeof navigator !== "undefined" && /Mac/i.test(navigator.platform));
+  const quickOpenLabel = isMobile
+    ? t("Quick Open")
+    : `${t("Quick Open")} (${isMac ? "Cmd+Shift+K" : "Ctrl+Shift+K"})`;
+  const renderedHosts = hosts.map(hostSection);
 
   return (
     <Sidebar
@@ -589,20 +803,55 @@ export function Navigation({
             </div>
           </div>
         )}
-        <div
-          className="nav-search flex min-h-7 items-center gap-1.5 rounded-md border border-sidebar-border bg-sidebar-accent/60 px-2.5 text-muted-foreground focus-within:border-ring focus-within:ring-1 focus-within:ring-ring/40"
-          data-tauri-drag-region={hasWindowChrome ? "" : undefined}
-        >
-          <Search className="size-3.5 shrink-0" aria-hidden="true" />
-          <Input
-            placeholder={t("Search")}
-            aria-label={t("Search")}
-            className="h-auto min-h-7 border-0 bg-transparent p-0 text-sm shadow-none focus-visible:border-transparent focus-visible:ring-0"
-            autoComplete="off"
-            spellCheck={false}
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-          />
+        <div className="flex items-center gap-1">
+          <div
+            className="nav-search flex min-h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md border border-sidebar-border bg-sidebar-accent/60 px-2.5 text-muted-foreground focus-within:border-ring focus-within:ring-1 focus-within:ring-ring/40 [@media(pointer:coarse)]:min-h-10"
+            data-tauri-drag-region={hasWindowChrome ? "" : undefined}
+          >
+            <Search className="size-3.5 shrink-0" aria-hidden="true" />
+            <Input
+              placeholder={t("Search")}
+              aria-label={t("Search")}
+              className="h-auto min-h-7 border-0 bg-transparent p-0 text-sm shadow-none focus-visible:border-transparent focus-visible:ring-0"
+              autoComplete="off"
+              spellCheck={false}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-pressed={activeOnly}
+            aria-label={t("Active only")}
+            title={t("Active only")}
+            data-iori-action="sidebar-active-filter"
+            className={cn(
+              "size-7 shrink-0 rounded-md transition-colors [@media(pointer:coarse)]:size-10",
+              activeOnly
+                ? "bg-sidebar-primary text-sidebar-primary-foreground hover:bg-sidebar-primary/90 hover:text-sidebar-primary-foreground"
+                : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground",
+            )}
+            onClick={() => setActiveOnly((current) => !current)}
+          >
+            <ListFilter className="size-3.5" aria-hidden="true" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label={quickOpenLabel}
+            title={quickOpenLabel}
+            data-iori-action="quick-open-all"
+            className="size-7 shrink-0 rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-foreground [@media(pointer:coarse)]:size-10"
+            onClick={() => {
+              if (isMobile) closeMobile();
+              onOpenQuickOpen?.();
+            }}
+          >
+            <Zap className="size-3.5" aria-hidden="true" />
+          </Button>
         </div>
         <SidebarMenu className="gap-0">
           <SidebarMenuItem>
@@ -657,12 +906,34 @@ export function Navigation({
             )}
             <SidebarSort
               ids={hosts.map((host) => host.publicKey)}
-              disabled={Boolean(needle)}
+              disabled={Boolean(needle) || activeOnly}
               t={t}
               onReorder={onReorderHosts}
             >
-              {hosts.map(hostSection)}
+              {renderedHosts}
             </SidebarSort>
+            {visibleWorktreeCount === 0 && (activeOnly || needle) && (
+              <li
+                className="mt-4 flex flex-col items-start gap-2.5 px-3 py-2"
+                data-iori-part="sidebar-filter-empty"
+              >
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  {needle ? t("No matches") : t("No active worktrees.")}
+                </p>
+                {activeOnly && !needle && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 px-2.5 text-xs [@media(pointer:coarse)]:min-h-10"
+                    data-iori-action="sidebar-clear-active-filter"
+                    onClick={() => setActiveOnly(false)}
+                  >
+                    {t("Clear filter")}
+                  </Button>
+                )}
+              </li>
+            )}
           </SidebarMenu>
         </div>
       </SidebarContent>

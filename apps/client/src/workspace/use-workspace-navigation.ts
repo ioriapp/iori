@@ -352,6 +352,8 @@ export function useWorkspaceBackAndShortcuts({
   quickOpen,
   setQuickOpen,
   canQuickOpen,
+  quickOpenAll,
+  setQuickOpenAll,
   onWorkspaceSearch,
   maximizedGroup,
   closeMaximize,
@@ -387,6 +389,8 @@ export function useWorkspaceBackAndShortcuts({
   quickOpen: boolean;
   setQuickOpen: (open: boolean) => void;
   canQuickOpen: boolean;
+  quickOpenAll: boolean;
+  setQuickOpenAll: (open: boolean) => void;
   onWorkspaceSearch?: () => void;
   maximizedGroup?: string;
   closeMaximize: () => void;
@@ -506,6 +510,10 @@ export function useWorkspaceBackAndShortcuts({
       setQuickOpen(false);
       return true;
     }
+    if (quickOpenAll) {
+      setQuickOpenAll(false);
+      return true;
+    }
     if (maximizedGroup) {
       closeMaximize();
       return true;
@@ -572,6 +580,8 @@ export function useWorkspaceBackAndShortcuts({
     shellPickerOpen,
     quickOpen,
     setQuickOpen,
+    quickOpenAll,
+    setQuickOpenAll,
     requestTabFocus,
     tabVisitHistory,
     tabs,
@@ -581,6 +591,35 @@ export function useWorkspaceBackAndShortcuts({
     workspace,
   ]);
   useEffect(() => onBackHandler(handleBack), [handleBack, onBackHandler]);
+
+  useEffect(() => {
+    const captureKeydown = (event: KeyboardEvent) => {
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        event.shiftKey &&
+        !event.altKey &&
+        event.key.toLowerCase() === "k" &&
+        !event.isComposing &&
+        event.keyCode !== 229
+      ) {
+        const openLayer = document.querySelector(
+          '[data-state="open"][role="dialog"], [data-state="open"][role="alertdialog"]',
+        );
+        if (
+          openLayer &&
+          !openLayer.querySelector('[data-iori-view="quick-open-all"]')
+        ) {
+          return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        keySequence.current = false;
+        setQuickOpenAll(true);
+      }
+    };
+    window.addEventListener("keydown", captureKeydown, true);
+    return () => window.removeEventListener("keydown", captureKeydown, true);
+  }, [setQuickOpenAll]);
 
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
@@ -628,7 +667,12 @@ export function useWorkspaceBackAndShortcuts({
         closeMaximize();
         return;
       }
-      if ((event.ctrlKey || event.metaKey) && key === "k") {
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        !event.shiftKey &&
+        !event.altKey &&
+        key === "k"
+      ) {
         keySequence.current = true;
         event.preventDefault();
         return;

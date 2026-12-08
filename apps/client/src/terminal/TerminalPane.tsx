@@ -1226,6 +1226,9 @@ export function TerminalPane({
       if (event.isComposing || event.keyCode === 229) return true;
       const modifier = event.ctrlKey || event.metaKey;
       const key = event.key.toLowerCase();
+      if (modifier && event.shiftKey && !event.altKey && key === "k") {
+        return false;
+      }
       if (modifier && event.shiftKey && key === "f") {
         event.preventDefault();
         setSearchOpen(true);

@@ -1,6 +1,6 @@
 import { creationOrder } from "@iori/protocol";
 import { cn } from "cn";
-import { ArrowRight, LayoutDashboard, Settings } from "lucide-react";
+import { ArrowRight, LayoutDashboard, Settings, Zap } from "lucide-react";
 import type {
   BoardSummary,
   TerminalListResult,
@@ -89,6 +89,7 @@ export function MobileHome({
   onOpen,
   onAttention,
   onSettings,
+  onQuickOpen,
 }: {
   t: (key: string) => string;
   worktrees: OpenWorktree[];
@@ -101,6 +102,7 @@ export function MobileHome({
   onOpen: (item: OpenWorktree) => void;
   onAttention: (item: AttentionItem) => void;
   onSettings: () => void;
+  onQuickOpen: () => void;
 }) {
   const boardsState = isMobileBoardsState(summaries)
     ? summaries
@@ -201,17 +203,31 @@ export function MobileHome({
         <strong className="font-heading text-xl font-semibold tracking-tight text-foreground">
           iori
         </strong>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="relative size-11 justify-self-end text-muted-foreground hover:text-foreground"
-          aria-label={t("Settings")}
-          data-iori-action="settings-open"
-          onClick={onSettings}
-        >
-          <Settings className="size-4.5" aria-hidden="true" />
-          <SettingsUpdateMark t={t} />
-        </Button>
+        <div className="flex items-center justify-end">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="size-11 text-muted-foreground hover:text-foreground"
+            aria-label={t("Quick Open")}
+            title={t("Quick Open")}
+            data-iori-action="quick-open-all"
+            onClick={onQuickOpen}
+          >
+            <Zap className="size-4.5" aria-hidden="true" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="relative size-11 text-muted-foreground hover:text-foreground"
+            aria-label={t("Settings")}
+            data-iori-action="settings-open"
+            onClick={onSettings}
+          >
+            <Settings className="size-4.5" aria-hidden="true" />
+            <SettingsUpdateMark t={t} />
+          </Button>
+        </div>
       </header>
 
       <section className="mt-6">

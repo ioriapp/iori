@@ -1811,6 +1811,20 @@ const japanese: Record<string, string> = {
     "転送中のファイルがあります。このウィンドウを離れると、転送はキャンセルされます。",
   "Keep Transferring": "転送を続ける",
   "Cancel Transfers": "転送をキャンセル",
+  "Quick Open": "Quick Open",
+  "Jump to worktree, Agent, Terminal, or PR…":
+    "worktree、Agent、Terminal、PRへ移動…",
+  "To check": "確認が必要",
+  Recent: "最近使った項目",
+  "No worktrees or Agents yet.": "worktreeやAgentはまだありません。",
+  "Active only": "作業中のみ",
+  "No active worktrees.": "作業中のworktreeはありません。",
+  Pin: "ピン留め",
+  Unpin: "ピン留めを解除",
+  Archive: "アーカイブ",
+  Unarchive: "アーカイブを解除",
+  Archived: "アーカイブ済み",
+  Select: "選択",
 };
 const english: Record<string, string> = {
   "record.time": "Time",

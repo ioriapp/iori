@@ -41,6 +41,8 @@ export type Preferences = {
   panelFullWidth: Partial<Record<WorkspaceViewKind, boolean>>;
   hostOrder?: string[];
   sidebarCollapsed?: string[];
+  sidebarPinned?: string[];
+  sidebarArchived?: string[];
   sidebarWidth?: number;
   lastWorkspaceTarget?: LastWorkspaceTarget;
   /** The phone key band, read leniently with normalizeTerminalAccessoryLayout. */

@@ -72,6 +72,10 @@ export type WorkspaceFrameProps = {
   onSidebarWidthChange: (width: number) => void;
   sidebarCollapsed?: string[];
   onSidebarCollapsedChange: (keys: string[], automatic?: boolean) => void;
+  sidebarPinned?: string[];
+  onSidebarPinnedChange: (keys: string[], automatic?: boolean) => void;
+  sidebarArchived?: string[];
+  onSidebarArchivedChange: (keys: string[], automatic?: boolean) => void;
   lastWorkspaceTarget?: LastWorkspaceTarget;
   onLastWorkspaceTargetChange: (target: LastWorkspaceTarget) => void;
   /** The key band of this device's Client settings. */

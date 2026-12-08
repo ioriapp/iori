@@ -31,6 +31,7 @@ import {
 } from "@codemirror/view";
 import {
   defaultKeymap,
+  deleteLine,
   history,
   historyKeymap,
   indentWithTab,
@@ -1175,7 +1176,7 @@ export function CodeEditorSurface({
           preventDefault: true,
         },
         ...searchKeymap,
-        ...defaultKeymap,
+        ...defaultKeymap.filter((binding) => binding.run !== deleteLine),
         ...historyKeymap,
         indentWithTab,
       ]),

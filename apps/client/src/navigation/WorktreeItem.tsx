@@ -2,13 +2,17 @@ import { useLayoutEffect, useRef } from "react";
 import type { ComponentProps, ReactNode } from "react";
 import { creationOrder, definitionOrder } from "@iori/protocol";
 import type {
+  ChildSummary,
   CliSummary,
   FolderHistoryItem,
   ForgeStatus,
   HostInfo,
+  TerminalSummary,
   Worktree,
 } from "@iori/protocol";
 import {
+  Archive,
+  ArchiveRestore,
   ChevronDown,
   ChevronRight,
   Folder,
@@ -16,6 +20,8 @@ import {
   GitBranch,
   GitPullRequest,
   MoreHorizontal,
+  Pin,
+  PinOff,
   Plus,
   Settings,
   Trash2,
@@ -58,6 +64,37 @@ import { basename, terminalTitle, worktreeLabel } from "../workspace-panel.tsx";
 import { WorktreeActivity } from "./WorktreeActivity.tsx";
 import { SessionRow } from "./SessionRow.tsx";
 import type { ActivityGroup, NavigationProps } from "./types.ts";
+
+export function matchesWorktreeNeedle({
+  host,
+  folder,
+  item,
+  terminals,
+  children,
+  needle,
+}: {
+  host: HostInfo;
+  folder: FolderHistoryItem;
+  item: Worktree;
+  terminals: readonly TerminalSummary[];
+  children: readonly ChildSummary[];
+  needle: string;
+}): boolean {
+  if (!needle) return true;
+  const matching = (value: string) =>
+    value.toLocaleLowerCase().includes(needle);
+  return (
+    matching(
+      `${host.hostName} ${folder.path} ${item.branch ?? ""} ${item.path}`,
+    ) ||
+    terminals.some(({ title, cli, teamName }) =>
+      matching(`${terminalTitle(title)} ${cli?.name ?? ""} ${teamName ?? ""}`),
+    ) ||
+    children.some(({ role, title, model, cli }) =>
+      matching(`${role} ${title} ${model ?? ""} ${cli?.name ?? ""}`),
+    )
+  );
+}
 
 const FORGE_MARKS_CLASS = cn(
   "[&_.nav-forge-marks]:flex [&_.nav-forge-marks]:shrink-0 [&_.nav-forge-marks]:items-center [&_.nav-forge-marks]:gap-0.5",
@@ -168,7 +205,11 @@ export function WorktreeContextMenuContent({
   host,
   folder,
   item,
+  pinned = false,
+  archived = false,
   t,
+  onTogglePin,
+  onToggleArchive,
   onSettings,
   onDeleteWorktree,
   onRemoveFolder,
@@ -177,15 +218,24 @@ export function WorktreeContextMenuContent({
   host: HostInfo;
   folder: FolderHistoryItem;
   item?: Worktree;
+  pinned?: boolean;
+  archived?: boolean;
   t: (key: string) => string;
+  onTogglePin?: () => void;
+  onToggleArchive?: () => void;
   onSettings: NavigationProps["onSettings"];
   onDeleteWorktree: NavigationProps["onDeleteWorktree"];
   onRemoveFolder: NavigationProps["onRemoveFolder"];
   onCloseMobile: () => void;
 }) {
   const hasSettings = !item || folder.kind !== "git";
+  const hasPin = Boolean(item && !archived && onTogglePin);
+  const hasArchive = Boolean(
+    folder.kind === "git" && item && !item.primary && onToggleArchive,
+  );
   const hasDelete = folder.kind === "git" && (!item || !item.primary);
   const hasRemove = !item || item.primary || folder.kind !== "git";
+  const hasPrimaryActions = hasSettings || hasPin || hasArchive;
   const hasDestructive = hasDelete || hasRemove;
 
   return (
@@ -207,7 +257,35 @@ export function WorktreeContextMenuContent({
           {t("Workspace settings…")}
         </ContextMenuItem>
       )}
-      {hasSettings && hasDestructive && <ContextMenuSeparator />}
+      {hasPin && (
+        <ContextMenuItem
+          data-iori-action={pinned ? "worktree-unpin" : "worktree-pin"}
+          onSelect={() => onTogglePin?.()}
+        >
+          {pinned ? (
+            <PinOff className="size-3.5" aria-hidden="true" />
+          ) : (
+            <Pin className="size-3.5" aria-hidden="true" />
+          )}
+          {t(pinned ? "Unpin" : "Pin")}
+        </ContextMenuItem>
+      )}
+      {hasArchive && (
+        <ContextMenuItem
+          data-iori-action={
+            archived ? "worktree-unarchive" : "worktree-archive"
+          }
+          onSelect={() => onToggleArchive?.()}
+        >
+          {archived ? (
+            <ArchiveRestore className="size-3.5" aria-hidden="true" />
+          ) : (
+            <Archive className="size-3.5" aria-hidden="true" />
+          )}
+          {t(archived ? "Unarchive" : "Archive")}
+        </ContextMenuItem>
+      )}
+      {hasPrimaryActions && hasDestructive && <ContextMenuSeparator />}
       {hasDelete && (
         <ContextMenuItem
           variant="destructive"
@@ -246,9 +324,11 @@ export function WorktreeItem({
   folder,
   item,
   needle,
-  matching,
   isMobile,
   isSelected,
+  pinned,
+  archived,
+  inArchivedSection = false,
   removing,
   isRemoving,
   collapsed,
@@ -263,6 +343,9 @@ export function WorktreeItem({
   now,
   t,
   onSelectWorktree,
+  onUnarchiveAndOpen,
+  onTogglePin,
+  onToggleArchive,
   onCreate,
   onOpenView,
   onOpenCi,
@@ -278,9 +361,11 @@ export function WorktreeItem({
   folder: FolderHistoryItem;
   item: Worktree;
   needle: string;
-  matching: (value: string) => boolean;
   isMobile: boolean;
   isSelected: boolean;
+  pinned: boolean;
+  archived: boolean;
+  inArchivedSection?: boolean;
   removing: boolean;
   isRemoving: (hostKey: string, path: string) => boolean;
   collapsed: Set<string>;
@@ -295,6 +380,9 @@ export function WorktreeItem({
   now: number;
   t: (key: string) => string;
   onSelectWorktree: NavigationProps["onSelectWorktree"];
+  onUnarchiveAndOpen: () => void;
+  onTogglePin: () => void;
+  onToggleArchive: () => void;
   onCreate: NavigationProps["onCreate"];
   onOpenView: NavigationProps["onOpenView"];
   onOpenCi: NavigationProps["onOpenCi"];
@@ -317,16 +405,14 @@ export function WorktreeItem({
   }
 
   if (
-    needle &&
-    !matching(
-      `${host.hostName} ${folder.path} ${item.branch ?? ""} ${item.path}`,
-    ) &&
-    !terminals.some(({ title, cli, teamName }) =>
-      matching(`${terminalTitle(title)} ${cli?.name ?? ""} ${teamName ?? ""}`),
-    ) &&
-    !childRows.children.some(({ role, title, model, cli }) =>
-      matching(`${role} ${title} ${model ?? ""} ${cli?.name ?? ""}`),
-    )
+    !matchesWorktreeNeedle({
+      host,
+      folder,
+      item,
+      terminals,
+      children: childRows.children,
+      needle,
+    })
   )
     return null;
 
@@ -335,7 +421,9 @@ export function WorktreeItem({
     ? folderName
     : worktreeLabel(item.branch, item.path, folder.workspacePath);
   const id = `worktree:${host.publicKey}:${folder.workspacePath}:${item.path}`;
-  const hasRows = terminals.length > 0 || childRows.children.length > 0;
+  const hasRows =
+    !inArchivedSection &&
+    (terminals.length > 0 || childRows.children.length > 0);
   const open = !hasRows || !collapsed.has(id) || Boolean(needle);
 
   const activity = new Map<string, ActivityGroup>();
@@ -358,6 +446,9 @@ export function WorktreeItem({
 
   const hasDelete = !plain && !item.primary;
   const hasRemove = plain || item.primary;
+  const hasPin = !archived;
+  const hasArchive = !plain && !item.primary;
+  const effectiveSelected = !inArchivedSection && isSelected;
 
   const button = (
     <SortableRowButton
@@ -366,32 +457,50 @@ export function WorktreeItem({
         "nav-worktree-button flex h-auto min-h-6.5 w-full touch-manipulation flex-col items-stretch justify-center gap-0.5 rounded-md border border-transparent py-0.5 text-left transition-colors [@media(pointer:coarse)]:min-h-10",
         plain
           ? "min-h-6.5 pl-1.5 pr-[calc(1rem+var(--nav-worktree-controls-width,0px))] text-sm font-semibold tracking-[-0.01em] text-foreground"
-          : "pl-3.5 pr-[calc(0.5rem+var(--nav-worktree-controls-width,0px))] text-[0.8125rem] font-normal text-sidebar-muted-foreground",
-        isSelected &&
+          : cn(
+              "pl-3.5 pr-[calc(0.5rem+var(--nav-worktree-controls-width,0px))] text-[0.8125rem] font-normal",
+              inArchivedSection
+                ? "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
+                : "text-sidebar-muted-foreground",
+            ),
+        effectiveSelected &&
           "is-selected relative bg-transparent font-semibold text-foreground before:absolute before:inset-y-1 before:left-0 before:w-0.5 before:rounded-r-xs before:bg-primary",
         removing &&
           "is-deleting pointer-events-none cursor-default text-sidebar-muted-foreground opacity-100",
       )}
       disabled={removing}
-      aria-current={isSelected ? "page" : undefined}
+      aria-current={effectiveSelected ? "page" : undefined}
       title={removing ? undefined : `${label}\n${folderName}\n${item.path}`}
       data-iori-worktree-path={item.path}
       data-iori-workspace-path={plain ? folder.workspacePath : undefined}
       data-iori-host-key={host.publicKey}
       onClick={() => {
         toggle(id, true);
-        onSelectWorktree(host, folder, item);
+        if (archived) onUnarchiveAndOpen();
+        else onSelectWorktree(host, folder, item);
         if (isMobile) onCloseMobile();
       }}
     >
       <span className="nav-worktree-titleline flex w-full min-w-0 items-center gap-1.5">
         {removing ? (
           <Spinner aria-hidden="true" />
+        ) : pinned && !archived ? (
+          <Pin
+            className={cn(
+              "size-3.5 shrink-0",
+              effectiveSelected
+                ? "text-primary"
+                : plain
+                  ? "text-foreground/85"
+                  : "text-sidebar-muted-foreground/80",
+            )}
+            aria-hidden="true"
+          />
         ) : plain ? (
           <Folder
             className={cn(
               "size-3.5 shrink-0",
-              isSelected ? "text-primary" : "text-foreground/85",
+              effectiveSelected ? "text-primary" : "text-foreground/85",
             )}
             fill="currentColor"
             strokeWidth={1.25}
@@ -401,17 +510,21 @@ export function WorktreeItem({
           <GitBranch
             className={cn(
               "size-3.5 shrink-0",
-              isSelected ? "text-primary" : "text-sidebar-muted-foreground/80",
+              effectiveSelected
+                ? "text-primary"
+                : inArchivedSection
+                  ? "text-muted-foreground"
+                  : "text-sidebar-muted-foreground/80",
             )}
             aria-hidden="true"
           />
         )}
         {/* Selection changes the font weight used to fit the name. */}
         <MiddleEllipsis
-          key={plain || isSelected ? "selected" : "unselected"}
+          key={plain || effectiveSelected ? "selected" : "unselected"}
           className={cn(
             "nav-worktree-name min-w-0 flex-1 overflow-hidden whitespace-nowrap",
-            plain || isSelected ? "font-semibold" : "font-normal",
+            plain || effectiveSelected ? "font-semibold" : "font-normal",
             removing && "text-sidebar-muted-foreground",
           )}
           text={label}
@@ -523,7 +636,37 @@ export function WorktreeItem({
             {t("Workspace settings…")}
           </DropdownMenuItem>
         )}
-        {(hasDelete || hasRemove) && <DropdownMenuSeparator />}
+        {hasPin && (
+          <DropdownMenuItem
+            data-iori-action={pinned ? "worktree-unpin" : "worktree-pin"}
+            onSelect={onTogglePin}
+          >
+            {pinned ? (
+              <PinOff className="size-3.5" aria-hidden="true" />
+            ) : (
+              <Pin className="size-3.5" aria-hidden="true" />
+            )}
+            {t(pinned ? "Unpin" : "Pin")}
+          </DropdownMenuItem>
+        )}
+        {hasArchive && (
+          <DropdownMenuItem
+            data-iori-action={
+              archived ? "worktree-unarchive" : "worktree-archive"
+            }
+            onSelect={onToggleArchive}
+          >
+            {archived ? (
+              <ArchiveRestore className="size-3.5" aria-hidden="true" />
+            ) : (
+              <Archive className="size-3.5" aria-hidden="true" />
+            )}
+            {t(archived ? "Unarchive" : "Archive")}
+          </DropdownMenuItem>
+        )}
+        {(plain || hasPin || hasArchive) && (hasDelete || hasRemove) && (
+          <DropdownMenuSeparator />
+        )}
         {hasDelete && (
           <DropdownMenuItem
             variant="destructive"
@@ -590,12 +733,14 @@ export function WorktreeItem({
               overflowMenu
             ) : (
               <>
-                <ForgeMarks
-                  status={removing ? undefined : forgeStatus}
-                  t={t}
-                  onOpenPr={() => onOpenCi(host, folder, item, "pr")}
-                  onOpenCi={() => onOpenCi(host, folder, item, "ci")}
-                />
+                {!inArchivedSection && (
+                  <ForgeMarks
+                    status={removing ? undefined : forgeStatus}
+                    t={t}
+                    onOpenPr={() => onOpenCi(host, folder, item, "pr")}
+                    onOpenCi={() => onOpenCi(host, folder, item, "ci")}
+                  />
+                )}
                 {plain && (
                   <Button
                     variant="ghost"
@@ -644,7 +789,11 @@ export function WorktreeItem({
                 host={host}
                 folder={folder}
                 item={item}
+                pinned={pinned}
+                archived={archived}
                 t={t}
+                onTogglePin={onTogglePin}
+                onToggleArchive={onToggleArchive}
                 onSettings={onSettings}
                 onDeleteWorktree={onDeleteWorktree}
                 onRemoveFolder={onRemoveFolder}
@@ -654,7 +803,7 @@ export function WorktreeItem({
           )}
         </WorktreeRow>
         <CollapsibleContent>
-          {isSelected && isMobile && !removing && (
+          {effectiveSelected && isMobile && !removing && (
             <div className={MOBILE_ENTRANCES_CLASS}>
               <WorktreeEntrances
                 plain={plain}

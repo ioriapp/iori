@@ -43,6 +43,7 @@ import { WindowChrome } from "./WindowChrome.tsx";
 import { native, hasWindowChrome } from "./native.ts";
 import { translator } from "./i18n.ts";
 import { WorkspaceFrame, type LastWorkspaceTarget } from "./WorkspaceFrame.tsx";
+import { pruneOrgKeysForHosts } from "./navigation/sidebar-organization.ts";
 import { ReadingPanel } from "./reading/ReadingPanel.tsx";
 import {
   ErrorMessage,
@@ -139,6 +140,10 @@ function readPreferences(value: unknown): Preferences {
     typeof item === "number" && Number.isFinite(item);
   const isBoolean = (item: unknown): item is boolean =>
     typeof item === "boolean";
+  const stringArray = (item: unknown) =>
+    Array.isArray(item) && item.every((entry) => typeof entry === "string")
+      ? item
+      : undefined;
   const target = value.lastWorkspaceTarget;
   const input = value.terminalInput;
   return {
@@ -203,11 +208,9 @@ function readPreferences(value: unknown): Preferences {
     popoutCloseBehavior:
       value.popoutCloseBehavior === "close" ? "close" : "return",
     hostOrder: value.hostOrder as string[] | undefined,
-    sidebarCollapsed:
-      Array.isArray(value.sidebarCollapsed) &&
-      value.sidebarCollapsed.every((item) => typeof item === "string")
-        ? value.sidebarCollapsed
-        : undefined,
+    sidebarCollapsed: stringArray(value.sidebarCollapsed),
+    sidebarPinned: stringArray(value.sidebarPinned),
+    sidebarArchived: stringArray(value.sidebarArchived),
     sidebarWidth: isNumber(value.sidebarWidth)
       ? value.sidebarWidth
       : DEFAULT_SIDEBAR_WIDTH,
@@ -540,10 +543,18 @@ function AppContent({
         const cleanup = JSON.stringify([
           preferencesRef.current.sidebarCollapsed,
           change.sidebarCollapsed,
+          preferencesRef.current.sidebarPinned,
+          change.sidebarPinned,
+          preferencesRef.current.sidebarArchived,
+          change.sidebarArchived,
         ]);
         if (attemptedSidebarCleanups.current.has(cleanup)) return;
         attemptedSidebarCleanups.current.add(cleanup);
-      } else if (change.sidebarCollapsed) {
+      } else if (
+        change.sidebarCollapsed ||
+        change.sidebarPinned ||
+        change.sidebarArchived
+      ) {
         attemptedSidebarCleanups.current.clear();
       }
       preferencesDirty.current = true;
@@ -561,27 +572,44 @@ function AppContent({
 
   // Removing the last Host also unmounts the sidebar, so discard its keys here.
   useEffect(() => {
-    if (
-      !preferencesLoaded ||
-      !state.initial ||
-      !preferences.sidebarCollapsed?.length
-    )
-      return;
-    const hosts = state.initial.hosts;
-    const sidebarCollapsed = preferences.sidebarCollapsed.filter((id) =>
-      hosts.some(
-        ({ publicKey }) =>
-          id === `host:${publicKey}` ||
-          id.startsWith(`repo:${publicKey}:`) ||
-          id.startsWith(`worktree:${publicKey}:`),
-      ),
-    );
-    if (sidebarCollapsed.length !== preferences.sidebarCollapsed.length)
-      changePreferences({ sidebarCollapsed }, true);
+    if (!preferencesLoaded || !state.initial) return;
+    const hostKeys = state.initial.hosts.map(({ publicKey }) => publicKey);
+    const nextChange: Partial<Preferences> = {};
+    if (preferences.sidebarCollapsed?.length) {
+      const sidebarCollapsed = preferences.sidebarCollapsed.filter((id) =>
+        hostKeys.some(
+          (publicKey) =>
+            id === `host:${publicKey}` ||
+            id.startsWith(`repo:${publicKey}:`) ||
+            id.startsWith(`worktree:${publicKey}:`),
+        ),
+      );
+      if (sidebarCollapsed.length !== preferences.sidebarCollapsed.length)
+        nextChange.sidebarCollapsed = sidebarCollapsed;
+    }
+    if (preferences.sidebarPinned?.length) {
+      const sidebarPinned = pruneOrgKeysForHosts(
+        preferences.sidebarPinned,
+        hostKeys,
+      );
+      if (sidebarPinned.length !== preferences.sidebarPinned.length)
+        nextChange.sidebarPinned = sidebarPinned;
+    }
+    if (preferences.sidebarArchived?.length) {
+      const sidebarArchived = pruneOrgKeysForHosts(
+        preferences.sidebarArchived,
+        hostKeys,
+      );
+      if (sidebarArchived.length !== preferences.sidebarArchived.length)
+        nextChange.sidebarArchived = sidebarArchived;
+    }
+    if (Object.keys(nextChange).length > 0) changePreferences(nextChange, true);
   }, [
     preferencesLoaded,
     state.initial,
     preferences.sidebarCollapsed,
+    preferences.sidebarPinned,
+    preferences.sidebarArchived,
     changePreferences,
   ]);
 
@@ -1312,6 +1340,14 @@ function AppContent({
           sidebarCollapsed={preferences.sidebarCollapsed}
           onSidebarCollapsedChange={(sidebarCollapsed, automatic) =>
             changePreferences({ sidebarCollapsed }, automatic)
+          }
+          sidebarPinned={preferences.sidebarPinned}
+          onSidebarPinnedChange={(sidebarPinned, automatic) =>
+            changePreferences({ sidebarPinned }, automatic)
+          }
+          sidebarArchived={preferences.sidebarArchived}
+          onSidebarArchivedChange={(sidebarArchived, automatic) =>
+            changePreferences({ sidebarArchived }, automatic)
           }
           lastWorkspaceTarget={preferences.lastWorkspaceTarget}
           onLastWorkspaceTargetChange={saveLastWorkspaceTarget}

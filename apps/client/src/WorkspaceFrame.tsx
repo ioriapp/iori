@@ -8,9 +8,11 @@ import {
 } from "react";
 import type { CSSProperties, DragEvent as ReactDragEvent } from "react";
 import { cn } from "cn";
+import type { ForgeStatus } from "@iori/protocol";
 import { sidebarOrder } from "@iori/protocol";
 import type { ShellStatus } from "./CliLauncher.tsx";
 import { useCliList } from "./cli-list.ts";
+import { useTick } from "./CliStatus.tsx";
 import { Button } from "./components/ui/button.tsx";
 import { SidebarProvider, useSidebar } from "./components/ui/sidebar.tsx";
 import { TooltipProvider } from "./components/ui/tooltip.tsx";
@@ -21,13 +23,33 @@ import {
   sidebarViewTransferType,
   type DockContextValue,
 } from "./DockLayout.tsx";
+import { forgeKey, forgeMark } from "./forge-status.ts";
 import { hostPathKey, samePath } from "./host-path.ts";
 import { useIssueRepositories } from "./issues/issue-repositories.ts";
 import type { OpenWorktree } from "./MobileHome.tsx";
 import { hasWindowChrome } from "./native.ts";
 import { Navigation, worktreesOf } from "./Navigation.tsx";
+import { QuickOpenAllDialog } from "./navigation/QuickOpenAllDialog.tsx";
+import {
+  buildQuickOpenSnapshot,
+  filterQuickOpenEntries,
+  pushQuickOpenMru,
+  quickOpenChildId,
+  quickOpenTerminalId,
+  quickOpenWorktreeId,
+  type QuickOpenEntry,
+  type QuickOpenMruRecord,
+  type QuickOpenSnapshot,
+} from "./navigation/quick-open-model.ts";
+import {
+  buildWorktreeAttentionSignature,
+  hasNewAttentionTransition,
+  worktreeOrgKey,
+  type WorktreeAttentionSignature,
+} from "./navigation/sidebar-organization.ts";
 import { worktreeLayoutDefault } from "./new-worktree-layout-store.ts";
 import { PortForwardPopover } from "./PortForwardPopover.tsx";
+import { isPartialChildList } from "./teams/children.ts";
 import { useMobileBoards } from "./teams/mobile-boards.ts";
 import { createWorkspaceDockAdapter } from "./workspace-dock-adapter.ts";
 import type { FilesFlush } from "./files/FilesPane.tsx";
@@ -117,6 +139,10 @@ function WorkspaceFrameInner({
   onSidebarWidthChange,
   sidebarCollapsed,
   onSidebarCollapsedChange,
+  sidebarPinned,
+  onSidebarPinnedChange,
+  sidebarArchived,
+  onSidebarArchivedChange,
   lastWorkspaceTarget,
   onLastWorkspaceTargetChange,
   accessoryLayout,
@@ -147,6 +173,15 @@ function WorkspaceFrameInner({
   const [folderHostKey, setFolderHostKey] = useState<string>();
   const [shellPickerOpen, setShellPickerOpen] = useState(false);
   const [quickOpen, setQuickOpen] = useState(false);
+  const [quickOpenAll, setQuickOpenAll] = useState(false);
+  const [quickOpenAllQuery, setQuickOpenAllQuery] = useState("");
+  const [quickOpenAllSnapshot, setQuickOpenAllSnapshot] =
+    useState<QuickOpenSnapshot>({ all: [], toCheck: [], recent: [] });
+  const [quickOpenMru, setQuickOpenMru] = useState<QuickOpenMruRecord[]>([]);
+  const archivedAttentionSignatures = useRef(
+    new Map<string, WorktreeAttentionSignature>(),
+  );
+  const quickOpenAllNow = useTick(quickOpenAll);
   const [teamToOpen, setTeamToOpen] = useState<TeamToOpen>();
   const [creationTarget, setCreationTarget] = useState<CreationTarget>();
   const [creationOpen, setCreationOpen] = useState(false);
@@ -555,6 +590,292 @@ function WorkspaceFrameInner({
     setQuickOpen(false);
   };
 
+  const navigationHosts = [...hosts].sort((a, b) =>
+    sidebarOrder(hostOrder ?? [])(a.publicKey, b.publicKey),
+  );
+  const navigationFolders = [...sidebarFolders].sort(
+    (a, b) =>
+      (a.folder.sidebarPosition ?? Infinity) -
+      (b.folder.sidebarPosition ?? Infinity),
+  );
+
+  const isChildWorktreeFor = useCallback(
+    (hostKey: string, path: string) =>
+      Boolean(childDisplay[hostKey]?.childCwds.has(hostPathKey(path))) &&
+      !childDisplay[hostKey]?.parentCwds.has(hostPathKey(path)),
+    [childDisplay],
+  );
+  const sessionsForWorktree = useCallback(
+    (hostKey: string, path: string) =>
+      (terminalLists[hostKey]?.terminals ?? []).filter(
+        (terminal) =>
+          samePath(terminal.worktreePath ?? terminal.cwd, path) &&
+          !terminal.teamChild &&
+          !childDisplay[hostKey]?.terminalIds.has(terminal.id),
+      ),
+    [terminalLists, childDisplay],
+  );
+
+  const sidebarArchivedRef = useRef(sidebarArchived);
+  sidebarArchivedRef.current = sidebarArchived;
+  const unarchiveWorktreeKey = useCallback(
+    (key: string, automatic = false) => {
+      const current = sidebarArchivedRef.current;
+      if (!current?.includes(key)) return;
+      archivedAttentionSignatures.current.delete(key);
+      onSidebarArchivedChange(
+        current.filter((item) => item !== key),
+        automatic,
+      );
+    },
+    [onSidebarArchivedChange],
+  );
+
+  const recordQuickOpenMru = useCallback((id: string) => {
+    setQuickOpenMru((current) => pushQuickOpenMru(current, id, Date.now()));
+  }, []);
+
+  const activeTab = tabs.find((tab) => tab.id === activeTabId);
+  const activeTerminalId = teamsHost ? undefined : activeTab?.terminalId;
+  useEffect(() => {
+    if (!selectedTarget || teamsHost) return;
+    const hostKey = selectedTarget.host.publicKey;
+    const workspacePath = selectedTarget.folder.workspacePath;
+    const worktreePath = selectedTarget.worktree.path;
+    recordQuickOpenMru(
+      quickOpenWorktreeId(hostKey, workspacePath, worktreePath),
+    );
+    if (activeTerminalId) {
+      const child = childrenByHost[hostKey]?.find(
+        (entry) => entry.terminalId === activeTerminalId,
+      );
+      recordQuickOpenMru(
+        child
+          ? quickOpenChildId(hostKey, workspacePath, worktreePath, child.id)
+          : quickOpenTerminalId(
+              hostKey,
+              workspacePath,
+              worktreePath,
+              activeTerminalId,
+            ),
+      );
+    }
+  }, [
+    selectedTarget,
+    teamsHost,
+    activeTerminalId,
+    childrenByHost,
+    recordQuickOpenMru,
+  ]);
+
+  useEffect(() => {
+    const archived = sidebarArchived ?? [];
+    const archivedSet = new Set(archived);
+    for (const key of archivedAttentionSignatures.current.keys()) {
+      if (!archivedSet.has(key)) {
+        archivedAttentionSignatures.current.delete(key);
+      }
+    }
+    if (archived.length === 0) return;
+    const toUnarchive = new Set<string>();
+    for (const { host, folder } of navigationFolders) {
+      const hostKey = host.publicKey;
+      if (
+        !state.connectedHosts.includes(hostKey) ||
+        !loadedHistoryHosts.includes(hostKey) ||
+        !terminalLists[hostKey] ||
+        !childrenByHost[hostKey] ||
+        isPartialChildList(childrenByHost[hostKey])
+      ) {
+        continue;
+      }
+      if (folder.kind !== "git") continue;
+      for (const item of worktreesOf(folder)) {
+        if (item.primary) continue;
+        const key = worktreeOrgKey(hostKey, folder.workspacePath, item.path);
+        if (!archivedSet.has(key)) continue;
+        const sessions = sessionsForWorktree(hostKey, item.path);
+        const childRows =
+          childDisplay[hostKey]?.byWorktree.get(hostPathKey(item.path)) ?? [];
+        const nextSignature = buildWorktreeAttentionSignature(
+          sessions,
+          childRows,
+        );
+        const prevSignature = archivedAttentionSignatures.current.get(key);
+        archivedAttentionSignatures.current.set(key, nextSignature);
+        if (
+          prevSignature !== undefined &&
+          hasNewAttentionTransition(prevSignature, nextSignature)
+        ) {
+          toUnarchive.add(key);
+        }
+      }
+    }
+    if (toUnarchive.size > 0) {
+      for (const key of toUnarchive) {
+        archivedAttentionSignatures.current.delete(key);
+      }
+      onSidebarArchivedChange(
+        archived.filter((key) => !toUnarchive.has(key)),
+        true,
+      );
+    }
+  }, [
+    sidebarArchived,
+    navigationFolders,
+    state.connectedHosts,
+    loadedHistoryHosts,
+    terminalLists,
+    childrenByHost,
+    childDisplay,
+    sessionsForWorktree,
+    onSidebarArchivedChange,
+  ]);
+
+  const buildQuickOpenAllSnapshotRef = useRef<() => QuickOpenSnapshot>(() => ({
+    all: [],
+    toCheck: [],
+    recent: [],
+  }));
+  buildQuickOpenAllSnapshotRef.current = () => {
+    const forgeStatuses: Record<string, ForgeStatus | undefined> = {};
+    if (showForgeStatus) {
+      for (const { host, folder } of navigationFolders) {
+        if (folder.kind !== "git") continue;
+        for (const item of worktreesOf(folder)) {
+          const mark = forgeMark(host.publicKey, item.path);
+          if (mark) forgeStatuses[forgeKey(host.publicKey, item.path)] = mark;
+        }
+      }
+    }
+    const activeEntryIds = new Set<string>();
+    if (selectedTarget && !teamsHost) {
+      const hostKey = selectedTarget.host.publicKey;
+      const workspacePath = selectedTarget.folder.workspacePath;
+      const worktreePath = selectedTarget.worktree.path;
+      activeEntryIds.add(
+        quickOpenWorktreeId(hostKey, workspacePath, worktreePath),
+      );
+      if (activeTerminalId) {
+        const child = childrenByHost[hostKey]?.find(
+          (entry) => entry.terminalId === activeTerminalId,
+        );
+        activeEntryIds.add(
+          child
+            ? quickOpenChildId(hostKey, workspacePath, worktreePath, child.id)
+            : quickOpenTerminalId(
+                hostKey,
+                workspacePath,
+                worktreePath,
+                activeTerminalId,
+              ),
+        );
+      }
+    }
+    return buildQuickOpenSnapshot({
+      hosts: navigationHosts,
+      connectedHosts: state.connectedHosts,
+      folders: navigationFolders,
+      isChildWorktree: isChildWorktreeFor,
+      sessionsFor: sessionsForWorktree,
+      childRowsFor: (hostKey, path) =>
+        childDisplay[hostKey]?.byWorktree.get(hostPathKey(path)) ?? [],
+      forgeStatuses,
+      pinnedKeys: new Set(sidebarPinned),
+      archivedKeys: new Set(sidebarArchived),
+      mru: quickOpenMru,
+      activeEntryIds,
+    });
+  };
+
+  const quickOpenAllRef = useRef(quickOpenAll);
+  quickOpenAllRef.current = quickOpenAll;
+  const handleQuickOpenAllChange = useCallback((nextOpen: boolean) => {
+    if (nextOpen && !quickOpenAllRef.current) {
+      setQuickOpenAllSnapshot(buildQuickOpenAllSnapshotRef.current());
+    }
+    if (!nextOpen) {
+      setQuickOpenAllQuery("");
+    }
+    setQuickOpenAll(nextOpen);
+  }, []);
+
+  const handleSelectQuickOpenEntry = useCallback(
+    (entry: QuickOpenEntry) => {
+      recordQuickOpenMru(entry.id);
+      const orgKey = worktreeOrgKey(
+        entry.hostKey,
+        entry.workspacePath,
+        entry.worktreePath,
+      );
+      const host = hosts.find((item) => item.publicKey === entry.hostKey);
+      const folderEntry = allFolders.find(
+        (item) =>
+          item.host.publicKey === entry.hostKey &&
+          item.folder.workspacePath === entry.workspacePath,
+      );
+      const folder = folderEntry?.folder;
+      const worktree = folder
+        ? worktreesOf(folder).find((item) =>
+            samePath(item.path, entry.worktreePath),
+          )
+        : undefined;
+
+      if (entry.target.kind === "worktree") {
+        if (!host || !folder) return;
+        leaveTeams(() => {
+          unarchiveWorktreeKey(orgKey);
+          setTeamsHost(undefined);
+          openTarget(host, folder, worktree);
+        });
+        return;
+      }
+
+      if (entry.target.kind === "terminal" || entry.target.kind === "child") {
+        const terminalId =
+          entry.target.kind === "terminal"
+            ? entry.target.terminalId
+            : entry.target.childTerminalId;
+        const terminal = terminalLists[entry.hostKey]?.terminals.find(
+          (item) => item.id === terminalId,
+        );
+        if (!host || !terminal) return;
+        leaveTeams(() => {
+          unarchiveWorktreeKey(orgKey);
+          setTeamsHost(undefined);
+          void openAttention({ host, terminal });
+        });
+        return;
+      }
+
+      if (entry.target.kind === "pr") {
+        if (!host || !folder || !worktree) return;
+        leaveTeams(() => {
+          unarchiveWorktreeKey(orgKey);
+          setTeamsHost(undefined);
+          setCiToOpen({
+            hostKey: host.publicKey,
+            cwd: worktree.path,
+            section: "pr",
+          });
+          openTarget(host, folder, worktree);
+        });
+      }
+    },
+    [
+      allFolders,
+      hosts,
+      leaveTeams,
+      openAttention,
+      openTarget,
+      recordQuickOpenMru,
+      setCiToOpen,
+      setTeamsHost,
+      terminalLists,
+      unarchiveWorktreeKey,
+    ],
+  );
+
   useWorkspaceBackAndShortcuts({
     isMobile,
     openMobile,
@@ -571,6 +892,8 @@ function WorkspaceFrameInner({
     quickOpen,
     setQuickOpen,
     canQuickOpen: Boolean(selectedTarget && !teamsHost),
+    quickOpenAll,
+    setQuickOpenAll: handleQuickOpenAllChange,
     onWorkspaceSearch: () => openWorkspaceSearch(),
     maximizedGroup,
     closeMaximize,
@@ -619,14 +942,6 @@ function WorkspaceFrameInner({
     state.connectedHosts,
     terminalLists,
     isMobile && !selectedTarget,
-  );
-  const navigationHosts = [...hosts].sort((a, b) =>
-    sidebarOrder(hostOrder ?? [])(a.publicKey, b.publicKey),
-  );
-  const navigationFolders = [...sidebarFolders].sort(
-    (a, b) =>
-      (a.folder.sidebarPosition ?? Infinity) -
-      (b.folder.sidebarPosition ?? Infinity),
   );
   const openWorktrees: OpenWorktree[] = navigationHosts.flatMap((host) =>
     navigationFolders
@@ -859,6 +1174,12 @@ function WorkspaceFrameInner({
         onReorderHosts={onReorderHosts}
         collapsedKeys={sidebarCollapsed}
         onCollapsedChange={onSidebarCollapsedChange}
+        pinnedKeys={sidebarPinned}
+        onPinnedChange={onSidebarPinnedChange}
+        archivedKeys={sidebarArchived}
+        onArchivedChange={onSidebarArchivedChange}
+        clientOs={state.initial?.clientOs}
+        onOpenQuickOpen={() => handleQuickOpenAllChange(true)}
         loadedHistoryHosts={loadedHistoryHosts}
         onReorderFolders={(hostKey, paths) =>
           void reorderFolders(hostKey, paths)
@@ -990,23 +1311,9 @@ function WorkspaceFrameInner({
             setOpenMobile(false);
           },
         })}
-        isChildWorktree={(hostKey, path) =>
-          !!childDisplay[hostKey]?.childCwds.has(hostPathKey(path)) &&
-          !childDisplay[hostKey]?.parentCwds.has(hostPathKey(path))
-        }
-        sessionsFor={(hostKey, path) =>
-          (terminalLists[hostKey]?.terminals ?? []).filter(
-            (terminal) =>
-              samePath(terminal.worktreePath ?? terminal.cwd, path) &&
-              !terminal.teamChild &&
-              !childDisplay[hostKey]?.terminalIds.has(terminal.id),
-          )
-        }
-        activeTerminalId={
-          teamsHost
-            ? undefined
-            : tabs.find((tab) => tab.id === activeTabId)?.terminalId
-        }
+        isChildWorktree={isChildWorktreeFor}
+        sessionsFor={sessionsForWorktree}
+        activeTerminalId={activeTerminalId}
         terminalErrors={terminalClose.errors}
         onOpenTerminal={(terminalId, hostKey) => {
           const host = hosts.find((item) => item.publicKey === hostKey);
@@ -1104,14 +1411,7 @@ function WorkspaceFrameInner({
               connectedHosts={state.connectedHosts}
               mobileBoards={mobileBoards}
               terminalLists={terminalLists}
-              sessionsFor={(hostKey, path) =>
-                (terminalLists[hostKey]?.terminals ?? []).filter(
-                  (terminal) =>
-                    samePath(terminal.worktreePath ?? terminal.cwd, path) &&
-                    !terminal.teamChild &&
-                    !childDisplay[hostKey]?.terminalIds.has(terminal.id),
-                )
-              }
+              sessionsFor={sessionsForWorktree}
               hosts={hosts}
               attentionItems={attentionItems}
               childrenByHost={childrenByHost}
@@ -1137,6 +1437,7 @@ function WorkspaceFrameInner({
                 openTarget(item.host, item.folder, item.worktree)
               }
               onSettings={() => onSettings()}
+              onQuickOpen={() => handleQuickOpenAllChange(true)}
               onRetryLoadLayout={() =>
                 void loadTargetLayout(scope, selectedTarget, isMobile)
               }
@@ -1202,6 +1503,36 @@ function WorkspaceFrameInner({
           }
         />
       )}
+      <QuickOpenAllDialog
+        open={quickOpenAll}
+        onOpenChange={handleQuickOpenAllChange}
+        isMobile={isMobile}
+        t={t}
+        now={quickOpenAllNow}
+        query={quickOpenAllQuery}
+        onQueryChange={setQuickOpenAllQuery}
+        hasAnyEntries={quickOpenAllSnapshot.all.length > 0}
+        toCheck={quickOpenAllSnapshot.toCheck}
+        recent={quickOpenAllSnapshot.recent}
+        filtered={
+          quickOpenAllQuery.trim()
+            ? filterQuickOpenEntries(
+                quickOpenAllSnapshot.all,
+                quickOpenAllQuery,
+                quickOpenMru,
+              )
+            : []
+        }
+        onSelect={handleSelectQuickOpenEntry}
+        onAddFolder={() => {
+          const firstHost =
+            navigationHosts[0]?.publicKey ?? state.host?.publicKey;
+          if (firstHost) {
+            void connection.selectHost(firstHost);
+            setFolderHostKey(firstHost);
+          }
+        }}
+      />
     </>
   );
 }

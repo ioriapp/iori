@@ -1,0 +1,271 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type {
+  ChildSummary,
+  FolderHistoryItem,
+  HostInfo,
+  TerminalSummary,
+} from "@iori/protocol";
+import {
+  buildQuickOpenSnapshot,
+  filterQuickOpenEntries,
+  pushQuickOpenMru,
+  quickOpenChildId,
+  quickOpenPrId,
+  quickOpenTerminalId,
+  quickOpenWorktreeId,
+  type QuickOpenBuildInput,
+} from "./quick-open-model.ts";
+import { worktreeOrgKey } from "./sidebar-organization.ts";
+
+const desktop: HostInfo = {
+  publicKey: "desktop",
+  hostName: "Desktop",
+  addresses: [],
+};
+const laptop: HostInfo = {
+  publicKey: "laptop",
+  hostName: "Laptop",
+  addresses: [],
+};
+const workspacePath = "/hidden-parent/api";
+const authPath = "/hidden-parent/api-auth";
+const childPath = "/hidden-parent/api-review";
+const folder: FolderHistoryItem = {
+  path: workspacePath,
+  workspacePath,
+  kind: "git",
+  openedAt: 1,
+  inSidebar: true,
+  worktrees: [
+    { path: workspacePath, branch: "main", detached: false, primary: true },
+    { path: authPath, branch: "auth", detached: false, primary: false },
+    { path: childPath, branch: "review", detached: false, primary: false },
+  ],
+};
+const terminal = (
+  id: string,
+  fields: Partial<TerminalSummary> = {},
+): TerminalSummary => ({
+  id,
+  title: id,
+  cwd: authPath,
+  createdAt: 1,
+  shell: "bash",
+  cols: 80,
+  rows: 24,
+  lastDesktopSize: { cols: 80, rows: 24 },
+  cli: { id: "codex", name: "Codex" },
+  ...fields,
+});
+const child = (fields: Partial<ChildSummary> = {}): ChildSummary => ({
+  id: "child",
+  createdAt: 1,
+  conversation: "conversation",
+  parentTerminalId: "approval",
+  parentCwd: authPath,
+  cwd: childPath,
+  branch: "review",
+  teamId: "team",
+  role: "Reviewer",
+  title: "Review auth",
+  terminalId: "child-terminal",
+  state: "question",
+  ...fields,
+});
+const sessions = [
+  terminal("done", { cliStatus: { state: "done", since: 20 } }),
+  terminal("failed", {
+    cliStatus: { state: "done", outcome: "failure", since: 30 },
+  }),
+  terminal("approval", {
+    cliStatus: { state: "waiting", since: 10, attention: { kind: "approval" } },
+    teamConversation: "conversation",
+    teamName: "Backend team",
+  }),
+  terminal("shell", { cli: undefined, state: "running", title: "API Auth" }),
+  terminal("child-terminal", { teamChild: "child" }),
+  ...Array.from({ length: 12 }, (_, i) =>
+    terminal(`idle-${i}`, { cliStatus: { state: "idle", since: 1 } }),
+  ),
+];
+const orgKey = worktreeOrgKey(desktop.publicKey, workspacePath, authPath);
+const input: QuickOpenBuildInput = {
+  hosts: [desktop, laptop],
+  connectedHosts: [desktop.publicKey],
+  folders: [
+    { host: desktop, folder },
+    { host: laptop, folder },
+  ],
+  isChildWorktree: (_host, path) => path === childPath,
+  sessionsFor: (_host, path) => (path === authPath ? sessions : []),
+  childRowsFor: (_host, path) =>
+    path === authPath
+      ? [
+          child(),
+          child({ id: "ended", terminalId: "ended", state: "finished" }),
+          child({ id: "stopped", terminalId: "stopped", state: "stopped" }),
+        ]
+      : [],
+  forgeStatuses: {
+    [JSON.stringify([desktop.publicKey, authPath])]: {
+      pullRequest: {
+        number: 412,
+        state: "open",
+        url: "https://example.com/pull/412",
+      },
+    },
+  },
+  pinnedKeys: new Set([orgKey]),
+  archivedKeys: new Set([orgKey]),
+  mru: [],
+};
+const termId = (id: string) =>
+  quickOpenTerminalId(desktop.publicKey, workspacePath, authPath, id);
+const wtId = quickOpenWorktreeId(desktop.publicKey, workspacePath, authPath);
+const prId = quickOpenPrId(desktop.publicKey, workspacePath, authPath);
+
+test("Quick Open collects openable targets across Hosts while suppressing stale offline state", () => {
+  const snapshot = buildQuickOpenSnapshot(input);
+  assert.equal(
+    new Set(snapshot.all.map((entry) => entry.id)).size,
+    snapshot.all.length,
+  );
+  assert.deepEqual(
+    snapshot.toCheck.map((entry) => entry.title),
+    ["approval", "Reviewer · Review auth", "failed", "done"],
+  );
+  assert.deepEqual(
+    snapshot.toCheck.map((entry) => entry.attentionLevel),
+    ["approval", "question", "failed", "done"],
+  );
+  assert.equal(snapshot.toCheck[0].elapsedSinceMs, 10);
+  assert.ok(snapshot.toCheck.every((entry) => entry.hostConnected));
+  const offline = snapshot.all.filter(
+    (entry) => entry.hostKey === laptop.publicKey,
+  );
+  assert.ok(offline.some((entry) => entry.title === "approval"));
+  assert.ok(
+    offline.every(
+      (entry) =>
+        entry.status === undefined &&
+        entry.attentionLevel === undefined &&
+        entry.elapsedSinceMs === undefined,
+    ),
+  );
+  const children = snapshot.all.filter(
+    (entry) => entry.hostKey === desktop.publicKey && entry.kind === "child",
+  );
+  assert.equal(children.length, 1);
+  assert.equal(
+    children[0].id,
+    quickOpenChildId(desktop.publicKey, workspacePath, authPath, "child"),
+  );
+  assert.deepEqual(children[0].target, {
+    kind: "child",
+    hostKey: desktop.publicKey,
+    workspacePath,
+    worktreePath: authPath,
+    childTerminalId: "child-terminal",
+  });
+  assert.equal(
+    snapshot.all.some(
+      (entry) => entry.kind === "worktree" && entry.worktreePath === childPath,
+    ),
+    false,
+  );
+  assert.equal(
+    snapshot.all.some((entry) => entry.id === termId("child-terminal")),
+    false,
+  );
+  assert.equal(snapshot.all.find((entry) => entry.id === wtId)?.pinned, true);
+  assert.equal(snapshot.all.find((entry) => entry.id === wtId)?.archived, true);
+  assert.equal(
+    snapshot.all.find((entry) => entry.id === prId)?.title,
+    "PR #412",
+  );
+});
+
+test("recent skips attention and active targets, follows MRU, and falls back to at most ten", () => {
+  const activeEntryIds = new Set([wtId]);
+  const mru = [
+    { id: termId("approval"), at: 6 },
+    { id: wtId, at: 5 },
+    { id: prId, at: 4 },
+    { id: "no-longer-exists", at: 3 },
+    { id: termId("shell"), at: 2 },
+  ];
+  const snapshot = buildQuickOpenSnapshot({ ...input, mru, activeEntryIds });
+  assert.deepEqual(
+    snapshot.recent.map((entry) => entry.id),
+    [prId, termId("shell")],
+  );
+  const fallback = buildQuickOpenSnapshot({ ...input, activeEntryIds });
+  assert.equal(fallback.recent.length, 10);
+  assert.deepEqual(
+    fallback.recent.map((entry) => entry.id),
+    fallback.all
+      .filter((entry) => !entry.attentionLevel && !activeEntryIds.has(entry.id))
+      .slice(0, 10)
+      .map((entry) => entry.id),
+  );
+  const mruExhausted = buildQuickOpenSnapshot({
+    ...input,
+    mru: [
+      { id: termId("approval"), at: 6 },
+      { id: wtId, at: 5 },
+      { id: "no-longer-exists", at: 3 },
+    ],
+    activeEntryIds,
+  });
+  assert.deepEqual(
+    mruExhausted.recent.map((entry) => entry.id),
+    fallback.recent.map((entry) => entry.id),
+  );
+  assert.deepEqual(pushQuickOpenMru(mru, termId("shell"), 7, 3), [
+    { id: termId("shell"), at: 7 },
+    mru[0],
+    mru[1],
+  ]);
+  const many = Array.from({ length: 35 }, (_, i) => ({
+    id: String(i),
+    at: 35 - i,
+  }));
+  assert.deepEqual(pushQuickOpenMru(many, "34", 36), [
+    { id: "34", at: 36 },
+    ...many.slice(0, 29),
+  ]);
+});
+
+test("search combines visible words, includes archived results, and prefers title matches over affiliation", () => {
+  const { all } = buildQuickOpenSnapshot(input);
+  const results = filterQuickOpenEntries(all, "  API auth ", [
+    { id: wtId, at: 10 },
+  ]);
+  assert.equal(results[0].title, "API Auth");
+  assert.ok(results.some((entry) => entry.id === wtId && entry.archived));
+  assert.ok(
+    results.every(
+      (entry) =>
+        entry.searchText.includes("api") && entry.searchText.includes("auth"),
+    ),
+  );
+  assert.deepEqual(
+    filterQuickOpenEntries(all, "#412", []).map((entry) => entry.id),
+    [prId],
+  );
+  assert.deepEqual(filterQuickOpenEntries(all, "hidden-parent", []), []);
+  assert.deepEqual(filterQuickOpenEntries(all, "api absent", []), []);
+  assert.equal(
+    filterQuickOpenEntries(all, "backend team", [])[0].title,
+    "approval",
+  );
+  const shellResults = filterQuickOpenEntries(all, "API Auth", []);
+  assert.equal(shellResults[0].hostKey, laptop.publicKey);
+  assert.equal(
+    filterQuickOpenEntries(all, "API Auth", [
+      { id: termId("shell"), at: 11 },
+    ])[0].id,
+    termId("shell"),
+  );
+});
