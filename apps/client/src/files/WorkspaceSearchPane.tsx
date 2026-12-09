@@ -39,6 +39,7 @@ export type WorkspaceSearchPaneProps = {
   onClearFolder?: () => void;
   locale: string;
   focusRequest?: number;
+  refreshRevision?: number;
   searchWorkspace: (
     params: {
       folder?: string;
@@ -106,6 +107,7 @@ export function WorkspaceSearchPane({
   onClearFolder,
   locale,
   focusRequest = 0,
+  refreshRevision = 0,
   searchWorkspace,
   onSelectMatch,
   onClose,
@@ -131,6 +133,9 @@ export function WorkspaceSearchPane({
   const debounceTimerRef = useRef<number | undefined>(undefined);
   const searchWorkspaceRef = useRef(searchWorkspace);
   searchWorkspaceRef.current = searchWorkspace;
+  const searchParamsRef = useRef({ query, folder, caseSensitive, regex });
+  searchParamsRef.current = { query, folder, caseSensitive, regex };
+  const lastRefreshRevisionRef = useRef(refreshRevision);
 
   useEffect(() => {
     inputRef.current?.focus({ preventScroll: true });
@@ -243,6 +248,13 @@ export function WorkspaceSearchPane({
       }
     };
   }, [query, folder, caseSensitive, regex, cancelPending, executeSearch]);
+
+  useEffect(() => {
+    if (refreshRevision === lastRefreshRevisionRef.current) return;
+    lastRefreshRevisionRef.current = refreshRevision;
+    if (!searchParamsRef.current.query) return;
+    void executeSearch(searchParamsRef.current);
+  }, [refreshRevision, executeSearch]);
 
   useEffect(() => () => cancelPending(), [cancelPending]);
 

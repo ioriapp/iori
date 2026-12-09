@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useReducer,
   useRef,
   useState,
@@ -14,6 +15,7 @@ import {
   ChevronRight,
   CopyPlus,
   Download,
+  EyeOff,
   FileCode,
   FileDiff,
   FilePlus,
@@ -33,7 +35,22 @@ import type { FileEntry } from "@iori/protocol";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { cn } from "cn";
-import { VirtualRows, type ScrollRequest } from "../reading/VirtualRows.tsx";
+import {
+  VirtualRows,
+  type ScrollRequest,
+  type ScrollAnchor,
+} from "../reading/VirtualRows.tsx";
+import {
+  captureAnchor,
+  captureTarget,
+  resolveTarget,
+  restoreScroll,
+  treeRowOf,
+  parentOf,
+  isCurrentGeneration,
+  type TreeTarget,
+  type TreeAnchor,
+} from "./tree-anchor.ts";
 import type { RevealInFileManager } from "../reading/local-file-manager.ts";
 import { PathMenu, type MenuAction } from "../reading/PathMenu.tsx";
 import { carriesPath, readPathDrag, writePathDrag } from "../path-drag.ts";
@@ -62,11 +79,6 @@ const isDirectory = (entry: FileEntry) =>
   (entry.kind === "symlink" &&
     entry.targetKind === "directory" &&
     entry.symlinkTarget === "inside_root");
-
-const parentOf = (path: string) => {
-  const slash = path.lastIndexOf("/");
-  return slash < 0 ? "" : path.slice(0, slash);
-};
 
 const appendMenuGroup = (target: MenuAction[], group: MenuAction[]) => {
   if (group.length === 0) return;
@@ -108,6 +120,7 @@ export function FileTree({
   onOpenTerminalInFolder,
   revealInFileManager,
   onFindInFolder,
+  onExcludeFromList,
 }: {
   onSave: (path: string) => void;
   onPut: (files: File[], folder: string) => void;
@@ -135,6 +148,7 @@ export function FileTree({
   onOpenTerminalInFolder?: (absolutePath: string) => void;
   revealInFileManager?: RevealInFileManager;
   onFindInFolder?: (folder: string) => void;
+  onExcludeFromList?: (entry: FileEntry) => void;
 }) {
   const ja = locale.startsWith("ja");
   const t = translator(locale);
@@ -266,7 +280,29 @@ export function FileTree({
   const [, render] = useReducer((value: number) => value + 1, 0);
   const [query, setQuery] = useState("");
   const [filterOpen, setFilterOpen] = useState(false);
-  const [focus, setFocus] = useState(0);
+  const [treeFocus, setTreeFocus] = useState(0);
+  const [findFocus, setFindFocus] = useState(0);
+  const focusPath = useRef<string | undefined>(undefined);
+  const findFocusPath = useRef<string | undefined>(undefined);
+  const anchorRef = useRef<(() => ScrollAnchor) | undefined>(undefined);
+  const refreshGeneration = useRef(0);
+  const dataGeneration = useRef(0);
+  const revealDataGeneration = useRef(0);
+  const relocating = useRef(new Set<string>());
+  const userGeneration = useRef(0);
+  const scrollKey = useRef(0);
+  const pending = useRef<
+    | {
+        generation: number;
+        anchor?: TreeAnchor;
+        focus: TreeTarget;
+        located?: Map<string, number>;
+      }
+    | undefined
+  >(undefined);
+  const pendingFind = useRef<{ generation: number; path: string } | undefined>(
+    undefined,
+  );
   const [scroll, setScroll] = useState<ScrollRequest>();
   const lists = useRef(new Map<string, PagedList<FileEntry>>());
   // Where each open folder sits in its parent; found again after its parent changes.
@@ -274,7 +310,18 @@ export function FileTree({
   const open = useRef(new Set(expanded));
   const filterInput = useRef<HTMLInputElement>(null);
   const row = useRowHeight();
-  const pendingReveal = useRef<string | undefined>(undefined);
+  const pendingReveal = useRef<
+    { path: string; expand?: boolean; data: number } | undefined
+  >(undefined);
+  const revealing = useRef<string | undefined>(undefined);
+  const cancelCorrection = () => {
+    refreshGeneration.current += 1;
+    userGeneration.current += 1;
+    pending.current = undefined;
+    pendingFind.current = undefined;
+    pendingReveal.current = undefined;
+    revealing.current = undefined;
+  };
 
   const listFor = useCallback(
     (path: string) => {
@@ -297,6 +344,10 @@ export function FileTree({
   );
   useEffect(
     () => () => {
+      dataGeneration.current += 1;
+      revealDataGeneration.current += 1;
+      refreshGeneration.current += 1;
+      userGeneration.current += 1;
       for (const list of lists.current.values()) list.pause();
     },
     [listFor],
@@ -326,6 +377,7 @@ export function FileTree({
   // Open folders restored from the saved view find their places first.
   useEffect(() => {
     let disposed = false;
+    const generation = dataGeneration.current;
     void (async () => {
       for (const path of [...open.current].sort(
         (a, b) => a.split("/").length - b.split("/").length,
@@ -337,22 +389,34 @@ export function FileTree({
           if (disposed) return;
           continue;
         }
-        if (disposed) return;
+        if (
+          disposed ||
+          !isCurrentGeneration(generation, dataGeneration.current)
+        )
+          return;
         if (!open.current.has(path)) continue;
-        if (index === undefined) open.current.delete(path);
-        else positions.current.set(path, index);
+        if (index === undefined) {
+          for (const child of open.current)
+            if (child === path || child.startsWith(`${path}/`))
+              open.current.delete(child);
+        } else {
+          positions.current.set(path, index);
+          if (!listFor(path).loaded) listFor(path).ensure(0, 0);
+        }
       }
       render();
     })();
     return () => {
       disposed = true;
     };
-  }, [locateChild]);
+  }, [locateChild, listFor]);
 
   const findList = useRef<PagedList<FileEntry> | undefined>(undefined);
   useEffect(() => {
     findList.current?.pause();
     findList.current = undefined;
+    findFocusPath.current = undefined;
+    setFindFocus(0);
     if (!query) return render();
     const list = new PagedList<FileEntry>(async (start, count, signal) => {
       const result = await transport.request(
@@ -391,40 +455,173 @@ export function FileTree({
     }
     return { directory: path, index, depth };
   };
-  const rowOf = (path: string): number | undefined => {
-    let row = 0;
-    let parent = "";
-    for (const part of path.split("/")) {
-      const child = parent ? `${parent}/${part}` : part;
-      const position = positions.current.get(child);
-      if (position === undefined) return undefined;
-      row += position;
-      for (const [index, sibling] of childrenOf(parent))
-        if (index < position) row += size(sibling);
-      if (child === path) return row;
-      row += 1;
-      parent = child;
-    }
-    return undefined;
+  const rowOf = (path: string, known = positions.current): number | undefined =>
+    treeRowOf(path, known, childrenOf, size);
+
+  const normalEntryAt = (row: number) => {
+    const at = locate(row);
+    return { ...at, entry: listFor(at.directory).get(at.index) };
   };
 
-  // A scroll request is consumed once. Wait for the ancestor lists to supply
-  // their counts, so VirtualRows cannot clamp it to a temporary one-row list.
-  useEffect(() => {
-    const path = pendingReveal.current;
-    if (!path) return;
-    const parts = path.split("/");
-    for (let depth = 0; depth < parts.length; depth++)
-      if (!listFor(parts.slice(0, depth).join("/")).loaded) return;
-    const row = rowOf(path);
-    if (row === undefined) return;
+  const targetAt = (row: number, path?: string): TreeTarget => {
+    const at = normalEntryAt(row);
+    const target = path ?? at.entry?.path;
+    if (!target)
+      return captureTarget(row, undefined, at.index, () => undefined);
+    const list = lists.current.get(parentOf(target));
+    const index = list?.indexOf((entry) => entry.path === target);
+    return captureTarget(row, target, index, (sibling) =>
+      sibling >= 0 ? list?.get(sibling)?.path : undefined,
+    );
+  };
+
+  const cachedFocusRow = () => {
+    const path = focusPath.current;
+    if (!path) return undefined;
+    const index = lists.current
+      .get(parentOf(path))
+      ?.indexOf((entry) => entry.path === path, true);
+    if (index === undefined) return undefined;
+    const known = new Map(positions.current).set(path, index);
+    return rowOf(path, known);
+  };
+
+  const capturePositions = () => {
+    if (pending.current) return pending.current;
+    const anchor = !findList.current && anchorRef.current?.();
+    return {
+      anchor: anchor
+        ? captureAnchor(anchor, targetAt(anchor.index))
+        : undefined,
+      focus: targetAt(cachedFocusRow() ?? treeFocus, focusPath.current),
+    };
+  };
+
+  // Apply together after new folder counts and positions arrive. Retained old
+  // pages are useful for display, but never for a new flattened row number.
+  useLayoutEffect(() => {
+    const restore = pending.current;
+    if (
+      !restore?.located ||
+      !isCurrentGeneration(restore.generation, refreshGeneration.current)
+    )
+      return;
+    const visibleLists = [...lists.current]
+      .filter(([path]) => path === "" || open.current.has(path))
+      .map(([, list]) => list);
+    if (visibleLists.some((list) => list.error)) {
+      pending.current = undefined;
+      return;
+    }
+    if (visibleLists.some((list) => !list.currentLoaded)) return;
+    pending.current = undefined;
+    const total = size("");
+    const lookup = (path: string) => rowOf(path, restore.located);
+    const next = resolveTarget(restore.focus, lookup, total);
+    focusPath.current = restore.focus.paths.find(
+      (path) => lookup(path) === next,
+    );
+    setTreeFocus(next);
+    render();
+    if (restore.anchor && !findList.current)
+      setScroll(
+        restoreScroll(
+          restore.anchor,
+          lookup,
+          total,
+          row.height,
+          ++scrollKey.current,
+        ),
+      );
+  });
+
+  const resolveReveal = (path: string, expand?: boolean) => {
+    const generation = userGeneration.current;
+    const data = revealDataGeneration.current;
     pendingReveal.current = undefined;
-    setFocus(row);
-    setScroll({ index: row, align: "center", key: Date.now() });
+    void (async () => {
+      const parts = path.split("/");
+      const found = new Map<string, number>();
+      for (let depth = 1; depth <= parts.length; depth += 1) {
+        const current = parts.slice(0, depth).join("/");
+        const index = await locateChild(current);
+        if (!isCurrentGeneration(generation, userGeneration.current)) return;
+        if (!isCurrentGeneration(data, revealDataGeneration.current)) {
+          resolveReveal(path, expand);
+          return;
+        }
+        if (index === undefined) {
+          revealing.current = undefined;
+          return;
+        }
+        found.set(current, index);
+      }
+      const next = new Set(open.current);
+      for (const [current, index] of found) {
+        positions.current.set(current, index);
+        listFor(parentOf(current)).ensure(index, index);
+        if (current !== path || expand) {
+          next.add(current);
+          if (!listFor(current).loaded) listFor(current).ensure(0, 0);
+        }
+      }
+      focusPath.current = path;
+      pendingReveal.current = { path, expand, data };
+      setOpen(next);
+    })().catch(() => {
+      if (isCurrentGeneration(generation, userGeneration.current))
+        revealing.current = undefined;
+    });
+  };
+
+  // Reveal is an explicit user operation, and waits for the ancestor counts
+  // before applying the scroll request.
+  useLayoutEffect(() => {
+    const reveal = pendingReveal.current;
+    if (!reveal || query || findList.current) return;
+    if (!isCurrentGeneration(reveal.data, revealDataGeneration.current)) {
+      resolveReveal(reveal.path, reveal.expand);
+      return;
+    }
+    const path = reveal.path;
+    // Only counts that contribute to the target's row are needed. An already
+    // displayed preceding subtree can use its retained count while it refreshes.
+    const subtreeReady = (folder: string): boolean => {
+      const list = listFor(folder);
+      return (
+        (list.loaded || Boolean(list.error)) &&
+        childrenOf(folder).every(([, child]) => subtreeReady(child))
+      );
+    };
+    const parts = path.split("/");
+    for (let depth = 0; depth < parts.length; depth++) {
+      const parent = parts.slice(0, depth).join("/");
+      const child = parts.slice(0, depth + 1).join("/");
+      if (!listFor(parent).currentLoaded) return;
+      const position = positions.current.get(child);
+      if (position === undefined) return;
+      if (
+        childrenOf(parent).some(
+          ([index, sibling]) => index < position && !subtreeReady(sibling),
+        )
+      )
+        return;
+    }
+    const index = rowOf(path);
+    if (index === undefined) return;
+    pendingReveal.current = undefined;
+    revealing.current = undefined;
+    focusPath.current = path;
+    setTreeFocus(index);
+    setScroll({ index, align: "center", key: ++scrollKey.current });
   });
 
   const toggle = (entry: FileEntry, index: number) => {
+    cancelCorrection();
     const next = new Set(open.current);
+    positions.current.set(entry.path, index);
+    focusPath.current = entry.path;
+    setTreeFocus(rowOf(entry.path) ?? treeFocus);
     if (next.has(entry.path)) {
       for (const path of next)
         if (path === entry.path || path.startsWith(`${entry.path}/`)) {
@@ -434,40 +631,131 @@ export function FileTree({
         }
     } else {
       next.add(entry.path);
-      positions.current.set(entry.path, index);
+      if (!listFor(entry.path).loaded) listFor(entry.path).ensure(0, 0);
     }
     setOpen(next);
   };
 
+  const refreshPaths = (paths?: string[], saved = capturePositions()) => {
+    const generation = ++refreshGeneration.current;
+    const data = ++dataGeneration.current;
+    if (findList.current) {
+      if (findFocusPath.current)
+        pendingFind.current = { generation, path: findFocusPath.current };
+      findList.current.refresh();
+    }
+    pending.current =
+      revealing.current !== undefined
+        ? undefined
+        : { ...saved, generation, located: undefined };
+    const folders = paths
+      ? new Set(paths.flatMap((path) => [parentOf(path), path]))
+      : undefined;
+    const revealPath = revealing.current;
+    if (revealPath !== undefined) {
+      const parts = revealPath.split("/");
+      if (
+        !folders ||
+        parts.some((_, depth) => folders.has(parts.slice(0, depth).join("/")))
+      )
+        revealDataGeneration.current += 1;
+    }
+    for (const [path, list] of lists.current) {
+      if (folders && !folders.has(path)) continue;
+      list.refresh();
+    }
+    const affected = [...open.current].filter(
+      (child) =>
+        !folders ||
+        folders.has(parentOf(child)) ||
+        !positions.current.has(child) ||
+        relocating.current.has(child),
+    );
+    relocating.current = new Set(affected);
+    const currentData = () => isCurrentGeneration(data, dataGeneration.current);
+    void (async () => {
+      const relocated = await Promise.all(
+        affected.map(async (child) => {
+          try {
+            return { child, index: await locateChild(child) };
+          } catch {
+            return { child, index: positions.current.get(child), failed: true };
+          }
+        }),
+      );
+      if (!currentData()) return;
+      relocating.current.clear();
+      const nextOpen = new Set(open.current);
+      for (const { child, index, failed } of relocated) {
+        if (failed || !nextOpen.has(child)) continue;
+        if (index === undefined) {
+          for (const path of nextOpen) {
+            if (path !== child && !path.startsWith(`${child}/`)) continue;
+            nextOpen.delete(path);
+            positions.current.delete(path);
+            lists.current.get(path)?.pause();
+            lists.current.delete(path);
+          }
+        } else {
+          positions.current.set(child, index);
+          if (!listFor(child).loaded) listFor(child).ensure(0, 0);
+        }
+      }
+      if (nextOpen.size !== open.current.size) setOpen(nextOpen);
+      else render();
+      const restore = pending.current;
+      if (
+        relocated.some(({ child, failed }) => failed && nextOpen.has(child))
+      ) {
+        if (restore?.generation === generation) pending.current = undefined;
+        return;
+      }
+      if (
+        !restore ||
+        !isCurrentGeneration(generation, refreshGeneration.current)
+      )
+        return;
+      const located = new Map(positions.current);
+      const candidates = new Set([
+        ...(restore.anchor?.paths ?? []),
+        ...restore.focus.paths,
+      ]);
+      for (const path of candidates)
+        if (!open.current.has(path)) located.delete(path);
+      const locatePath = async (path: string) => {
+        if (open.current.has(path) && located.has(path)) return;
+        const parent = parentOf(path);
+        if (parent && (!open.current.has(parent) || !located.has(parent))) {
+          located.delete(path);
+          return;
+        }
+        const list = listFor(parent);
+        const cached = list.indexOf((entry) => entry.path === path, true);
+        // Cached data is valid only if the affected parent has received its new generation.
+        const index = cached ?? (await locateChild(path));
+        if (index !== undefined) located.set(path, index);
+        else located.delete(path);
+      };
+      await Promise.all(
+        [...candidates].map(async (path) => {
+          try {
+            await locatePath(path);
+          } catch {
+            located.delete(path);
+          }
+        }),
+      );
+      if (
+        !currentData() ||
+        !isCurrentGeneration(generation, refreshGeneration.current)
+      )
+        return;
+      restore.located = located;
+      render();
+    })();
+  };
+
   useImperativeHandle(handle, () => {
-    const refreshPaths = (paths?: string[]) => {
-      findList.current?.refresh();
-      const folders = paths
-        ? new Set(paths.flatMap((path) => [parentOf(path), path]))
-        : undefined;
-      for (const [path, list] of lists.current) {
-        if (folders && !folders.has(path)) continue;
-        list.refresh();
-      }
-      // Also retry restored folders whose parent list has not loaded yet.
-      for (const child of open.current) {
-        if (folders && !folders.has(parentOf(child))) continue;
-        void locateChild(child).then(
-          (index) => {
-            if (!open.current.has(child)) return;
-            if (index === undefined) {
-              const next = new Set(open.current);
-              next.delete(child);
-              setOpen(next);
-            } else if (positions.current.get(child) !== index) {
-              positions.current.set(child, index);
-              render();
-            }
-          },
-          () => undefined,
-        );
-      }
-    };
     return {
       changed: refreshPaths,
       refresh() {
@@ -480,6 +768,14 @@ export function FileTree({
             : value.startsWith(`${from}/`)
               ? `${to}${value.slice(from.length)}`
               : value;
+        const saved = capturePositions();
+        const rewriteTarget = <T extends TreeTarget>(target: T): T => ({
+          ...target,
+          paths: target.paths.map(rewrite),
+        });
+        if (focusPath.current) focusPath.current = rewrite(focusPath.current);
+        if (findFocusPath.current)
+          findFocusPath.current = rewrite(findFocusPath.current);
         const nextOpen = new Set<string>();
         for (const path of open.current) nextOpen.add(rewrite(path));
         for (const [path, list] of lists.current) {
@@ -494,9 +790,20 @@ export function FileTree({
           }
         }
         setOpen(nextOpen);
-        refreshPaths(undefined);
+        refreshPaths(undefined, {
+          focus: rewriteTarget(saved.focus),
+          anchor: saved.anchor && rewriteTarget(saved.anchor),
+        });
       },
       collapseAll() {
+        cancelCorrection();
+        const path = focusPath.current?.split("/")[0];
+        const index = path
+          ? (listFor("").indexOf((entry) => entry.path === path) ??
+            positions.current.get(path))
+          : undefined;
+        focusPath.current = index === undefined ? undefined : path;
+        setTreeFocus(index ?? 0);
         for (const [path, list] of lists.current) {
           if (path === "") continue;
           list.pause();
@@ -506,28 +813,31 @@ export function FileTree({
         setOpen(new Set());
       },
       openFilter() {
+        cancelCorrection();
         setFilterOpen(true);
         filterInput.current?.focus({ preventScroll: true });
       },
       reveal(path, options) {
-        void (async () => {
-          const parts = path.split("/");
-          const next = new Set(open.current);
-          for (let depth = 1; depth <= parts.length; depth += 1) {
-            const current = parts.slice(0, depth).join("/");
-            const index = await locateChild(current);
-            if (index === undefined) return;
-            positions.current.set(current, index);
-            listFor(parentOf(current)).ensure(index, index);
-            if (depth < parts.length || options?.expand) next.add(current);
-          }
-          pendingReveal.current = path;
-          setOpen(next);
-        })().catch(() => undefined);
+        cancelCorrection();
+        revealing.current = path;
+        setQuery("");
+        setFilterOpen(false);
+        resolveReveal(path, options?.expand);
       },
     };
-  }, [locateChild, listFor]);
+  });
 
+  // Re-read the visible range when the flattened structure changes, even if
+  // relocating an expanded folder leaves the overall row count unchanged.
+  const rangeLayout = findList.current
+    ? ""
+    : JSON.stringify(
+        [...open.current].map((path) => [
+          path,
+          positions.current.get(path),
+          lists.current.get(path)?.count,
+        ]),
+      );
   const onRange = useCallback(
     (first: number, last: number) => {
       if (findList.current) return findList.current.ensure(first, last);
@@ -541,10 +851,22 @@ export function FileTree({
       for (const [path, range] of wanted)
         listFor(path).ensure(range.first, range.last);
     },
-    [listFor, query],
+    [listFor, query, findList.current, rangeLayout],
   );
 
   const searching = Boolean(findList.current);
+  const focus = searching ? findFocus : (cachedFocusRow() ?? treeFocus);
+  const focusedPath = searching ? findFocusPath.current : focusPath.current;
+  const setFocus = (index: number, path?: string) => {
+    if (searching) {
+      findFocusPath.current = path;
+      setFindFocus(index);
+    } else {
+      focusPath.current = path;
+      setTreeFocus(index);
+    }
+    render();
+  };
   const total = findList.current ? findList.current.count : size("");
   const loading = searching ? !findList.current?.loaded : !listFor("").loaded;
   const emptySearch =
@@ -552,14 +874,37 @@ export function FileTree({
   const entryAt = (row: number) => {
     if (findList.current)
       return { entry: findList.current.get(row), depth: 0, index: row };
-    const at = locate(row);
-    return {
-      entry: listFor(at.directory).get(at.index),
-      depth: at.depth,
-      index: at.index,
-      directory: at.directory,
-    };
+    return normalEntryAt(row);
   };
+  useLayoutEffect(() => {
+    const restore = pendingFind.current;
+    if (
+      restore &&
+      isCurrentGeneration(restore.generation, refreshGeneration.current)
+    ) {
+      const index = findList.current?.indexOf(
+        (entry) => entry.path === restore.path,
+        true,
+      );
+      if (index !== undefined) {
+        pendingFind.current = undefined;
+        setFindFocus(index);
+      }
+    }
+    if (searching) {
+      if (!findFocusPath.current)
+        findFocusPath.current = findList.current?.get(findFocus, true)?.path;
+    } else if (!pending.current && revealing.current === undefined) {
+      if (!focusPath.current) {
+        const at = normalEntryAt(treeFocus);
+        const list = listFor(at.directory);
+        focusPath.current = list.get(at.index, true)?.path;
+      } else {
+        const index = cachedFocusRow();
+        if (index !== undefined && index !== treeFocus) setTreeFocus(index);
+      }
+    }
+  });
   const failed =
     findList.current?.error ??
     [...lists.current.values()].find((list) => list.error)?.error;
@@ -650,9 +995,13 @@ export function FileTree({
               data-iori-field="file-filter"
               placeholder={t("Filter by file name")}
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={(event) => {
+                cancelCorrection();
+                setQuery(event.target.value);
+              }}
               onKeyDown={(event) => {
                 if (event.key === "Escape") {
+                  cancelCorrection();
                   setQuery("");
                   setFilterOpen(false);
                 }
@@ -665,6 +1014,7 @@ export function FileTree({
               aria-label={t("Clear filter")}
               data-iori-action="file-filter-clear"
               onClick={() => {
+                cancelCorrection();
                 setQuery("");
                 setFilterOpen(false);
               }}
@@ -705,9 +1055,24 @@ export function FileTree({
               label={ja ? "ファイル" : "Files"}
               className="py-1"
               scrollRequest={scroll}
+              scrollAnchorRef={anchorRef}
+              onUserScroll={cancelCorrection}
               onRange={onRange}
               onKeyDown={(event) => {
                 const current = entryAt(focus);
+                const path = searching
+                  ? findFocusPath.current
+                  : focusPath.current;
+                const entry =
+                  path && current.entry?.path !== path
+                    ? undefined
+                    : current.entry;
+                if (
+                  ["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"].includes(
+                    event.key,
+                  )
+                )
+                  cancelCorrection();
                 if (event.key === "ArrowDown" || event.key === "ArrowUp") {
                   event.preventDefault();
                   const next = Math.max(
@@ -717,44 +1082,41 @@ export function FileTree({
                       focus + (event.key === "ArrowDown" ? 1 : -1),
                     ),
                   );
-                  setFocus(next);
-                  setScroll({ index: next, key: Date.now() });
+                  setFocus(next, entryAt(next).entry?.path);
+                  setScroll({ index: next, key: ++scrollKey.current });
                 } else if (
                   event.key === "ArrowRight" &&
-                  current.entry &&
-                  isDirectory(current.entry) &&
-                  !open.current.has(current.entry.path) &&
+                  entry &&
+                  isDirectory(entry) &&
+                  !open.current.has(entry.path) &&
                   !searching
                 ) {
                   event.preventDefault();
-                  toggle(current.entry, current.index);
-                } else if (
-                  event.key === "ArrowLeft" &&
-                  !searching &&
-                  current.entry
-                ) {
+                  toggle(entry, current.index);
+                } else if (event.key === "ArrowLeft" && !searching && entry) {
                   event.preventDefault();
-                  if (open.current.has(current.entry.path))
-                    toggle(current.entry, current.index);
+                  if (open.current.has(entry.path))
+                    toggle(entry, current.index);
                   else {
-                    const parent = rowOf(parentOf(current.entry.path));
-                    if (parent !== undefined && parentOf(current.entry.path)) {
-                      setFocus(parent);
-                      setScroll({ index: parent, key: Date.now() });
+                    const parent = rowOf(parentOf(entry.path));
+                    if (parent !== undefined && parentOf(entry.path)) {
+                      setFocus(parent, parentOf(entry.path));
+                      setScroll({ index: parent, key: ++scrollKey.current });
                     }
                   }
-                } else if (event.key === "Enter" && current.entry) {
+                } else if (event.key === "Enter" && entry) {
                   event.preventDefault();
-                  activate(current.entry, current.index);
-                } else if (event.key === "F2" && current.entry && onRename) {
+                  activate(entry, current.index);
+                } else if (event.key === "F2" && entry && onRename) {
                   event.preventDefault();
-                  onRename(current.entry);
+                  onRename(entry);
                 } else if (
                   event.key.length === 1 &&
                   !event.ctrlKey &&
                   !event.metaKey &&
                   !event.altKey
                 ) {
+                  cancelCorrection();
                   setFilterOpen(true);
                   setQuery((value) => value + event.key);
                   event.preventDefault();
@@ -808,19 +1170,30 @@ export function FileTree({
                 const sendPath = sendPathAction(entry.absolutePath);
                 const actions: MenuAction[] = [];
                 appendMenuGroup(actions, sendPath);
+                if (!directory) {
+                  actions.push(...revealAction(entry.absolutePath, false));
+                }
+                if (onExcludeFromList) {
+                  appendMenuGroup(actions, [
+                    {
+                      label: t("Exclude from file tree"),
+                      icon: <EyeOff aria-hidden="true" />,
+                      action: "files-exclude-from-list",
+                      run: () => onExcludeFromList(entry),
+                    },
+                  ]);
+                }
                 if (directory) {
                   appendMenuGroup(actions, [putAction(entry.path)]);
-                } else {
-                  actions.push(...revealAction(entry.absolutePath, false));
-                  if (downloadable)
-                    appendMenuGroup(actions, [
-                      {
-                        label: t("Download…"),
-                        icon: <Download aria-hidden="true" />,
-                        action: "files-save",
-                        run: () => onSave(entry.path),
-                      },
-                    ]);
+                } else if (downloadable) {
+                  appendMenuGroup(actions, [
+                    {
+                      label: t("Download…"),
+                      icon: <Download aria-hidden="true" />,
+                      action: "files-save",
+                      run: () => onSave(entry.path),
+                    },
+                  ]);
                 }
                 return (
                   <PathMenu
@@ -847,7 +1220,11 @@ export function FileTree({
                         directory && !searching ? opened : undefined
                       }
                       data-active={selected === entry.path || undefined}
-                      data-focused={focus === rowIndex || undefined}
+                      data-focused={
+                        (focusedPath
+                          ? focusedPath === entry.path
+                          : focus === rowIndex) || undefined
+                      }
                       data-iori-file={entry.path}
                       data-iori-put-folder={
                         directory ? entry.path : parentOf(entry.path)
@@ -876,7 +1253,8 @@ export function FileTree({
                         setDropFolder(undefined);
                       }}
                       onClick={() => {
-                        setFocus(rowIndex);
+                        cancelCorrection();
+                        setFocus(rowIndex, entry.path);
                         activate(entry, index);
                       }}
                     >

@@ -1,3 +1,4 @@
+import { notifyWorkspaceFilesChanged } from "../reading-watch.ts";
 import { workspacePaths } from "../worktree-ports.ts";
 import { worktreeOptions } from "../worktree-creation.ts";
 import type { Event, Response } from "@iori/protocol";
@@ -17,6 +18,33 @@ export async function handleWorkspaces(
   let mutationEvent: Event | undefined;
   let response: Response<unknown>;
   switch (request.method) {
+    case "workspace.files.get":
+    case "workspace.files.set": {
+      const { workspacePath } = await workspacePaths(request.params.path);
+      if (request.method === "workspace.files.get") {
+        response = {
+          ok: true,
+          result: {
+            workspacePath,
+            exclude: store.workspaceFiles(workspacePath),
+          },
+        };
+      } else {
+        const mutation = store.saveWorkspaceFiles(
+          operation,
+          workspacePath,
+          request.params.exclude,
+        );
+        response = mutation.response;
+        if (mutation.changed && mutation.response.ok)
+          mutationEvent = {
+            type: "workspace.files.changed",
+            workspacePath,
+            settings: mutation.response.result,
+          };
+      }
+      break;
+    }
     case "workspace.commands.get":
     case "workspace.commands.set": {
       const { workspacePath, isGit } = await workspacePaths(
@@ -180,6 +208,10 @@ export async function handleWorkspaces(
   try {
     await sendStreamResponse(stream, response);
   } finally {
-    if (mutationEvent) events.publish(mutationEvent);
+    if (mutationEvent) {
+      events.publish(mutationEvent);
+      if (mutationEvent.type === "workspace.files.changed")
+        notifyWorkspaceFilesChanged(mutationEvent.workspacePath);
+    }
   }
 }

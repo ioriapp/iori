@@ -43,10 +43,15 @@ export interface TeamLaunch {
 export interface CliDefinition extends CliSummary {
   interrupt: InterruptMode;
   worktreeContext?: import("./worktree-context.ts").WorktreeContext;
-  /** Other command names that find this CLI when `command` is not found. */
+  /** Other command names to try when `command` is absent or does not match. */
   aliases?: readonly string[];
   /** Arguments that print the version. Without them no version is read. */
   versionArguments?: readonly string[];
+  /** Distinguishes CLIs that share the same command name. */
+  matchesCommand?: (
+    command: string,
+    readVersion: () => Promise<string | undefined>,
+  ) => Promise<boolean>;
   sessionTokens?: import("./session-tokens.ts").SessionTokenReader;
   observedModel?: (
     payload: import("./hooks.ts").HookPayload,

@@ -27,7 +27,7 @@ The screenshots show the English interface. You can also switch the app to Japan
 
 ### Use agents in their own terminal
 
-Claude Code, Codex, Pi, OpenCode, Cursor CLI, Antigravity CLI and other CLIs run in their own terminal, just as they do on your desktop. Alongside it, you can view the project’s files, Markdown and images, as well as Git changes and history.
+Claude Code, Codex, Pi, OpenCode, Cursor CLI, Antigravity CLI, Grok Build and other CLIs run in their own terminal, just as they do on your desktop. Alongside it, you can view the project’s files, Markdown and images, as well as Git changes and history.
 
 To show OpenCode Go usage limits in iori, see [OpenCode Go usage limits](guides/opencode-usage.md).
 
@@ -132,7 +132,7 @@ Updates use stable releases. To also receive development versions (pre-releases)
 
 ## Add other CLIs
 
-Claude Code, Codex, Pi, OpenCode, Cursor CLI and Antigravity CLI are tested with iori. Definitions for several other CLIs are included. You can add any other CLI from **Add CLI** in **AI Agents**. See [Adding CLI definitions](guides/cli-definitions.md) for how to write a definition.
+Claude Code, Codex, Pi, OpenCode, Cursor CLI, Antigravity CLI and Grok Build are tested with iori. Definitions for several other CLIs are included. You can add any other CLI from **Add CLI** in **AI Agents**. See [Adding CLI definitions](guides/cli-definitions.md) for how to write a definition.
 
 **Read a definition before you add one made by someone else.** A definition runs commands and scripts on the Host as your user, and can write hooks to the CLI's settings.
 

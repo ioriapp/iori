@@ -27,7 +27,7 @@ iori は2つのプログラムでできています。プロジェクトのあ�
 
 ### エージェントを CLI 自身の画面で使う
 
-Claude Code・Codex・Pi・OpenCode・Cursor CLI・Antigravity CLI などの CLI を、デスクトップで使うときと同じ、CLI 自身の画面のまま動かせます。画面の横では、プロジェクトのファイル・Markdown・画像と、Git の変更や履歴も確認できます。
+Claude Code・Codex・Pi・OpenCode・Cursor CLI・Antigravity CLI・Grok Build などの CLI を、デスクトップで使うときと同じ、CLI 自身の画面のまま動かせます。画面の横では、プロジェクトのファイル・Markdown・画像と、Git の変更や履歴も確認できます。
 
 OpenCode Go の利用枠を iori に表示する方法は、[OpenCode Go の利用枠](guides/opencode-usage.ja.md)を参照してください。
 
@@ -132,7 +132,7 @@ Client は LAN か VPN で Host へ直接接続します。Windows の Host は�
 
 ## ほかの CLI を追加する
 
-Claude Code・Codex・Pi・OpenCode・Cursor CLI・Antigravity CLI は、iori で実際に使って動作を確認しています。ほかのいくつかの CLI の定義も同梱しています。それ以外の CLI も、「AI Agents」の「CLIを追加」から追加できます。定義の書き方は [CLI 定義追加手順](guides/cli-definitions.ja.md) を参照してください。
+Claude Code・Codex・Pi・OpenCode・Cursor CLI・Antigravity CLI・Grok Build は、iori で実際に使って動作を確認しています。ほかのいくつかの CLI の定義も同梱しています。それ以外の CLI も、「AI Agents」の「CLIを追加」から追加できます。定義の書き方は [CLI 定義追加手順](guides/cli-definitions.ja.md) を参照してください。
 
 **他の人が作った定義は、中身を読んでから追加してください。** 定義は Host の上であなたのユーザーの権限でコマンドやスクリプトを動かし、CLI の設定に hooks を書きます。
 

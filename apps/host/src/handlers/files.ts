@@ -9,6 +9,7 @@ import {
   type FilesTransferMethod,
   type ReadMethod,
 } from "@iori/protocol";
+import { workspaceFilesMatcher } from "../workspace-files.ts";
 import { handleFileRead } from "../files-reading.ts";
 import { handleGitWrite } from "../git-write.ts";
 import { handleGitRead } from "../git-reading.ts";
@@ -22,7 +23,7 @@ import {
 import { sendStreamResponse, responseError } from "../host-transport.ts";
 
 export async function handleFiles(
-  { fileUploads }: HostServices,
+  { fileUploads, store }: HostServices,
   { session, stream, signal }: RequestContext,
   request: MethodRequest<
     FilesManageMethod | FilesTransferMethod | GitWriteMethod | ReadMethod
@@ -58,7 +59,9 @@ export async function handleFiles(
       return;
     }
     const result = request.method.startsWith("files.")
-      ? await handleFileRead(request.method, request.params, signal)
+      ? await handleFileRead(request.method, request.params, signal, (root) =>
+          workspaceFilesMatcher(store, root),
+        )
       : await handleGitRead(request.method, request.params, signal);
     await sendStreamResponse(stream, { ok: true, result });
   } catch (error) {

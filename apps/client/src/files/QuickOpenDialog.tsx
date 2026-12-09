@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { FileCode } from "lucide-react";
 import type { FileEntry } from "@iori/protocol";
 import { translator } from "../i18n.ts";
+import { connection } from "../connection.ts";
 import {
   isAbort,
   readErrorCopy,
@@ -31,6 +32,7 @@ export type QuickOpenDialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   transport: ReadingTransport;
+  hostKey?: string;
   root: string;
   locale: string;
   onSelect: (path: string) => void;
@@ -40,6 +42,7 @@ export function QuickOpenDialog({
   open,
   onOpenChange,
   transport,
+  hostKey,
   root,
   locale,
   onSelect,
@@ -49,6 +52,20 @@ export function QuickOpenDialog({
   const [entries, setEntries] = useState<FileEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>();
+  const [refreshRevision, setRefreshRevision] = useState(0);
+
+  useEffect(() => {
+    if (!open) return;
+    const stop = connection.subscribeHostEvents((eventHostKey, event) => {
+      if (event.type !== "workspace.files.changed") return;
+      const activeHostKey = hostKey ?? connection.getSnapshot().host?.publicKey;
+      if (!activeHostKey || eventHostKey !== activeHostKey) return;
+      setRefreshRevision((value) => value + 1);
+    });
+    return () => {
+      stop();
+    };
+  }, [open, hostKey]);
 
   useEffect(() => {
     if (!open) {
@@ -93,7 +110,7 @@ export function QuickOpenDialog({
       }
     })();
     return () => controller.abort();
-  }, [open, transport, root, query, locale]);
+  }, [open, transport, root, query, locale, refreshRevision]);
 
   return (
     <CommandDialog

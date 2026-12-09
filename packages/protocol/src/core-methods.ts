@@ -17,6 +17,8 @@ import { secret, displayName, publicKey } from "./invite.ts";
 import {
   parseWorkspaceCommandsSettings,
   workspaceCommands,
+  parseWorkspaceFilesSettings,
+  workspaceFilesExclude,
   parsePairResult,
   parseDevicesListResult,
   parseInviteCreateResult,
@@ -220,6 +222,13 @@ export const coreMethods = {
   "forge.watch": method(
     v.object({ paths: v.array(pathSchema), selected: v.optional(pathSchema) }),
     { parse: (): Record<string, never> => ({}) },
+  ),
+  "workspace.files.get": method(v.object({ path: pathSchema }), {
+    parse: parseWorkspaceFilesSettings,
+  }),
+  "workspace.files.set": method(
+    v.object({ path: pathSchema, exclude: workspaceFilesExclude }),
+    { parse: parseWorkspaceFilesSettings },
   ),
   "workspace.commands.get": method(v.object({ path: pathSchema }), {
     parse: parseWorkspaceCommandsSettings,

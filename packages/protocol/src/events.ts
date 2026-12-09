@@ -10,6 +10,8 @@ import {
   type ForgeStatus,
   type WorkspaceCommandsSettings,
   parseWorkspaceCommandsSettings,
+  type WorkspaceFilesSettings,
+  parseWorkspaceFilesSettings,
   type Worktree,
   parseHostInfo,
   parseDevice,
@@ -79,6 +81,11 @@ export type Event =
       type: "workspace.commands.changed";
       workspacePath: string;
       settings: WorkspaceCommandsSettings;
+    }
+  | {
+      type: "workspace.files.changed";
+      workspacePath: string;
+      settings: WorkspaceFilesSettings;
     }
   | { type: "forge.settings.changed" }
   /** A Forgejo/Gitea token was registered, replaced or removed on the Host. */
@@ -212,6 +219,12 @@ function parseEvent(value: unknown): Event | undefined {
         type: input.type,
         workspacePath: hostPath(input.workspacePath, "workspacePath"),
         settings: parseWorkspaceCommandsSettings(input.settings),
+      };
+    case "workspace.files.changed":
+      return {
+        type: input.type,
+        workspacePath: hostPath(input.workspacePath, "workspacePath"),
+        settings: parseWorkspaceFilesSettings(input.settings),
       };
     case "forge.settings.changed":
       return { type: "forge.settings.changed" };

@@ -1,4 +1,5 @@
 import { translator } from "../i18n.ts";
+import { connection } from "../connection.ts";
 import { useNarrowBack } from "../reading/useNarrowBack.ts";
 import { useFileUploads } from "./FileUploads.tsx";
 import { MiddleEllipsis } from "../MiddleEllipsis.tsx";
@@ -29,7 +30,15 @@ import type {
   FileOpenRequest,
   WorkspaceSearchRequest,
 } from "../workspace-panel.tsx";
-import type { FileEntry, FileInfo } from "@iori/protocol";
+import {
+  FILES_EXCLUDE_MAX_ENTRIES,
+  buildFilesExcludeOverrides,
+  isValidFileExcludePattern,
+  normalizeFileExcludePattern,
+  resolveEffectiveFilesExclude,
+  type FileEntry,
+  type FileInfo,
+} from "@iori/protocol";
 import { cn } from "cn";
 import { Button } from "../components/ui/button";
 import {
@@ -105,6 +114,7 @@ export type FilesFlush = () => Promise<{ ok: boolean; viewState: unknown }>;
 
 export type FilesPaneProps = {
   standalone?: OpenFile;
+  externalFolder?: boolean;
   openRequest?: FileOpenRequest;
   onFileOpened?: (id: number) => void;
   onOpenFile?: (file: OpenFile, standalone?: boolean) => void;
@@ -179,6 +189,7 @@ export function FilesPane(props: FilesPaneProps) {
 
 function FilesWorkspace({
   standalone,
+  externalFolder = false,
   openRequest,
   onFileOpened,
   onOpenFile,
@@ -246,6 +257,42 @@ function FilesWorkspace({
     isSymlink: boolean;
   }>();
   const [manageError, setManageError] = useState<string>();
+  const [excludeToast, setExcludeToast] = useState<{
+    id: number;
+    path: string;
+    previousExclude: Record<string, boolean>;
+  }>();
+  const [excludeUndoing, setExcludeUndoing] = useState(false);
+  const excludeRequestId = useRef(0);
+  const excludeToastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const excludeToastHovered = useRef(false);
+  const dismissExcludeToast = useCallback(() => {
+    clearTimeout(excludeToastTimer.current);
+    excludeToastTimer.current = undefined;
+    excludeToastHovered.current = false;
+    setExcludeToast(undefined);
+  }, []);
+  const resetExcludeToastTimer = useCallback(() => {
+    clearTimeout(excludeToastTimer.current);
+    excludeToastTimer.current = undefined;
+    if (excludeToastHovered.current) return;
+    excludeToastTimer.current = setTimeout(() => {
+      excludeToastTimer.current = undefined;
+      setExcludeToast(undefined);
+    }, 8000);
+  }, []);
+  useEffect(() => {
+    if (!excludeToast) {
+      clearTimeout(excludeToastTimer.current);
+      excludeToastTimer.current = undefined;
+      return;
+    }
+    resetExcludeToastTimer();
+    return () => {
+      clearTimeout(excludeToastTimer.current);
+      excludeToastTimer.current = undefined;
+    };
+  }, [excludeToast, resetExcludeToastTimer]);
   const [coarsePointer, setCoarsePointer] = useState(
     () =>
       typeof window !== "undefined" &&
@@ -262,6 +309,7 @@ function FilesWorkspace({
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchFolder, setSearchFolder] = useState<string>();
   const [searchFocus, setSearchFocus] = useState(0);
+  const [searchRefresh, setSearchRefresh] = useState(0);
   const [jumpRequest, setJumpRequest] = useState<{
     id: number;
     path: string;
@@ -587,7 +635,9 @@ function FilesWorkspace({
       standalone ? "file" : "files",
       ({ paths }) => {
         setWatchError(undefined);
-        if (!paths) setReadRefresh((value) => value + 1);
+        if (!paths) {
+          setReadRefresh((value) => value + 1);
+        }
         tree.current?.changed(paths);
         const shown = activeRef.current;
         if (!paths || (shown && paths.includes(shown)))
@@ -597,6 +647,17 @@ function FilesWorkspace({
       (error) => setWatchError(readErrorCopy(error, locale)),
     );
   }, [transport, root, visible, watchRetry, locale, standalone]);
+  useEffect(() => {
+    if (standalone) return;
+    const stop = connection.subscribeHostEvents((host, event) => {
+      if (host === hostKey && event.type === "workspace.files.changed") {
+        setSearchRefresh((value) => value + 1);
+      }
+    });
+    return () => {
+      stop();
+    };
+  }, [hostKey, standalone]);
   useEffect(() => {
     if (standalone || !visible || !onOpenDiff) return;
     const controller = new AbortController();
@@ -905,6 +966,81 @@ function FilesWorkspace({
       if (error) setManageError(error);
     });
   };
+  const excludeErrorCopy = (error: unknown) =>
+    error instanceof ReadConnectionLost
+      ? t("Could not connect to the Host.")
+      : fileManageErrorCopy(error, locale);
+  const excludeEntry = async (entry: FileEntry) => {
+    const normalized = normalizeFileExcludePattern(entry.path);
+    if (!isValidFileExcludePattern(normalized)) {
+      setManageError(t("Enter a valid exclude pattern."));
+      return;
+    }
+    const requestId = ++excludeRequestId.current;
+    try {
+      const settings = await transport.request("workspace.files.get", {
+        path: root,
+      });
+      if (requestId !== excludeRequestId.current) return;
+      const previousExclude = settings.exclude;
+      const active = resolveEffectiveFilesExclude(previousExclude);
+      const nextActive = active.includes(normalized)
+        ? active
+        : [...active, normalized];
+      const nextExclude = buildFilesExcludeOverrides(nextActive);
+      if (
+        nextActive.length > FILES_EXCLUDE_MAX_ENTRIES ||
+        Object.keys(nextExclude).length > FILES_EXCLUDE_MAX_ENTRIES
+      ) {
+        setManageError(
+          t("You can register up to {max} exclude patterns.").replace(
+            "{max}",
+            String(FILES_EXCLUDE_MAX_ENTRIES),
+          ),
+        );
+        return;
+      }
+      await transport.request("workspace.files.set", {
+        path: root,
+        exclude: nextExclude,
+      });
+      if (requestId !== excludeRequestId.current) return;
+      setManageError(undefined);
+      excludeToastHovered.current = false;
+      setExcludeToast({
+        id: requestId,
+        path: normalized,
+        previousExclude,
+      });
+      tree.current?.changed();
+      setSearchRefresh((value) => value + 1);
+    } catch (error) {
+      if (requestId !== excludeRequestId.current) return;
+      setManageError(excludeErrorCopy(error));
+    }
+  };
+  const undoExclude = async () => {
+    if (!excludeToast || excludeUndoing) return;
+    const { previousExclude } = excludeToast;
+    const requestId = ++excludeRequestId.current;
+    setExcludeUndoing(true);
+    try {
+      await transport.request("workspace.files.set", {
+        path: root,
+        exclude: previousExclude,
+      });
+      if (requestId !== excludeRequestId.current) return;
+      setManageError(undefined);
+      dismissExcludeToast();
+      tree.current?.changed();
+      setSearchRefresh((value) => value + 1);
+    } catch (error) {
+      if (requestId !== excludeRequestId.current) return;
+      setManageError(excludeErrorCopy(error));
+    } finally {
+      setExcludeUndoing(false);
+    }
+  };
   const isEntryDirectory = (entry: FileEntry) =>
     entry.kind === "directory" ||
     (entry.kind === "symlink" &&
@@ -1088,6 +1224,7 @@ function FilesWorkspace({
           onClearFolder={() => setSearchFolder(undefined)}
           locale={locale}
           focusRequest={searchFocus}
+          refreshRevision={searchRefresh}
           searchWorkspace={(params, signal) =>
             transport.request(
               "files.searchWorkspace",
@@ -1159,6 +1296,11 @@ function FilesWorkspace({
           onSendPathToTerminal={onSendPathToTerminal}
           onOpenTerminalInFolder={onOpenTerminalInFolder}
           revealInFileManager={revealInFileManager}
+          onExcludeFromList={
+            !standalone && !externalFolder
+              ? (entry) => void excludeEntry(entry)
+              : undefined
+          }
           onFindInFolder={(folder) => {
             setSearchFolder(folder);
             setSearchOpen(true);
@@ -1345,7 +1487,8 @@ function FilesWorkspace({
     </ReadingError>
   );
   let body: React.ReactNode = null;
-  if (!active) body = <ReadingEmpty title={t("Choose a file from the list")} />;
+  if (!active)
+    body = <ReadingEmpty title={t("Choose a file from the file tree")} />;
   else if (infoError && !current) body = fileError;
   else if (!current || !position)
     body = <ReadingLoading label={t("Loading")} rows={6} />;
@@ -1587,10 +1730,10 @@ function FilesWorkspace({
               data-iori-action={narrow ? "reading-back" : "toggle-file-list"}
               aria-label={
                 narrow
-                  ? t("Back to list")
+                  ? t("Back to file tree")
                   : view.listOpen
-                    ? t("Hide list")
-                    : t("Show list")
+                    ? t("Hide file tree")
+                    : t("Show file tree")
               }
               aria-pressed={narrow ? undefined : view.listOpen}
               onClick={() =>
@@ -1654,7 +1797,7 @@ function FilesWorkspace({
                       ]}
                       actions={[
                         {
-                          label: t("Reveal in list"),
+                          label: t("Reveal in file tree"),
                           action: "file-tab-reveal",
                           run: () => {
                             setView((current) => ({
@@ -1846,6 +1989,49 @@ function FilesWorkspace({
             });
         }}
       />
+      {excludeToast && (
+        <div
+          className="fixed right-4 bottom-4 z-(--z-toast) flex max-w-[min(35rem,calc(100vw-2rem))] items-center gap-3 rounded-lg border border-border bg-popover px-3 py-2.5 text-sm text-popover-foreground shadow-md max-[700px]:right-2 max-[700px]:bottom-2 max-[700px]:flex-col max-[700px]:items-start max-[700px]:gap-2"
+          role="status"
+          data-iori-state="files-exclude-toast"
+          onPointerEnter={() => {
+            excludeToastHovered.current = true;
+            clearTimeout(excludeToastTimer.current);
+            excludeToastTimer.current = undefined;
+          }}
+          onPointerLeave={() => {
+            excludeToastHovered.current = false;
+            resetExcludeToastTimer();
+          }}
+        >
+          <span className="min-w-0 [overflow-wrap:anywhere]">
+            {t('Excluded "{path}" from the file tree.').replace(
+              "{path}",
+              () => excludeToast.path,
+            )}
+          </span>
+          <div className="flex flex-none items-center gap-1.5">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={excludeUndoing}
+              data-iori-action="files-exclude-undo"
+              onClick={() => void undoExclude()}
+            >
+              {t("Undo")}
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={t("Close")}
+              data-iori-action="files-exclude-toast-close"
+              onClick={dismissExcludeToast}
+            >
+              <X />
+            </Button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

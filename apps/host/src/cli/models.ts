@@ -28,6 +28,7 @@ export async function modelCommand(
   shell: ShellDefinition,
   command: string,
   signal: AbortSignal,
+  environment?: Record<string, string>,
 ): Promise<string> {
   const { output, stderr, code } = await runInShell(
     shell,
@@ -35,6 +36,7 @@ export async function modelCommand(
     signal,
     undefined,
     true,
+    environment,
   );
   if (code !== 0) throw new ModelCommandError(stderr || output);
   return output.replace(/\x1b\[[0-9;]*m/gu, "");

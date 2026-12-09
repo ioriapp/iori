@@ -81,6 +81,7 @@ export function ReadingPanel({
         root={root}
         revealInFileManager={revealInFileManager}
         standalone={standaloneFile}
+        externalFolder={Boolean(externalFolder)}
         openRequest={props.fileOpenRequest}
         onFileOpened={props.onFileOpened}
         onOpenFile={props.onOpenFile}

@@ -423,3 +423,242 @@ test("外部変更との競合を確認して上書きし、保存した行を�
       fileCount: 1,
     });
   }));
+
+test("ワークスペースの除外設定を保存すると一覧・絞り込み・全文検索が更新される", (t) =>
+  runHostTest(t, async ({ client, dataRoot, restart }) => {
+    await linkGit(join(dataRoot, "bin"));
+    const root = await folder(dataRoot);
+    await mkdir(join(root, ".codex"));
+    await mkdir(join(root, "src"));
+    const paths = [".codex/local.ts", "src/model.gen.ts", "src/model.ts"];
+    for (const path of paths) await writeFile(join(root, path), "needle\n");
+
+    await client.request("folders.open", { path: root });
+    assert.deepEqual(
+      await client.request("workspace.files.get", { path: root }),
+      {
+        workspacePath: root,
+        exclude: {},
+      },
+    );
+    const list = (path, locate) =>
+      client.request("files.list", { root, path, start: 0, count: 20, locate });
+    const find = () =>
+      client.request("files.find", { root, query: ".ts", start: 0, count: 20 });
+    const search = () =>
+      client.request("files.searchWorkspace", {
+        root,
+        query: "needle",
+        caseSensitive: true,
+      });
+
+    const before = await list("", ".codex");
+    assert.equal(before.total, 2);
+    assert.equal(before.entries[before.located].name, ".codex");
+    const beforeSrc = await list("src", "model.gen.ts");
+    assert.equal(beforeSrc.total, 2);
+    assert.equal(beforeSrc.entries[beforeSrc.located].name, "model.gen.ts");
+    assert.deepEqual(
+      (await find()).entries.map(({ path }) => path).sort(),
+      paths,
+    );
+    assert.deepEqual(
+      (await search()).matches.map(({ path }) => path).sort(),
+      paths,
+    );
+
+    const events = await client.events();
+    await events.waitFor((event) => event.type === "snapshot");
+    const watch = await client.readingWatch(root, "files");
+    const initial = await watch.waitFor(
+      (event) => event.type === "reading.changed" && !event.paths,
+    );
+    const settings = {
+      workspacePath: root,
+      exclude: { ".codex": true, "**/*.gen.ts": true },
+    };
+    assert.deepEqual(
+      await client.request("workspace.files.set", {
+        path: root,
+        exclude: settings.exclude,
+      }),
+      settings,
+    );
+    assert.deepEqual(
+      await events.waitFor((event) => event.type === "workspace.files.changed"),
+      {
+        type: "workspace.files.changed",
+        workspacePath: root,
+        settings,
+      },
+    );
+    const refreshed = await watch.waitFor(
+      (event) =>
+        watch.values.indexOf(event) > watch.values.indexOf(initial) &&
+        event.type === "reading.changed" &&
+        !event.paths,
+    );
+    assert.equal(refreshed.paths, undefined);
+
+    const after = await list("", ".codex");
+    assert.equal(after.total, 1);
+    assert.equal(after.located, undefined);
+    assert.deepEqual(
+      after.entries.map(({ name }) => name),
+      ["src"],
+    );
+    const afterSrc = await list("src", "model.gen.ts");
+    assert.equal(afterSrc.total, 1);
+    assert.equal(afterSrc.located, undefined);
+    assert.deepEqual(
+      afterSrc.entries.map(({ name }) => name),
+      ["model.ts"],
+    );
+    assert.deepEqual(
+      (await find()).entries.map(({ path }) => path),
+      ["src/model.ts"],
+    );
+    assert.deepEqual(
+      (await search()).matches.map(({ path }) => path),
+      ["src/model.ts"],
+    );
+    for (const path of paths.slice(0, 2)) {
+      const direct = await client.request("files.read", {
+        root,
+        path,
+        offset: 0,
+        length: 128,
+      });
+      assert.equal(
+        Buffer.from(direct.bytesBase64, "base64").toString(),
+        "needle\n",
+      );
+    }
+
+    client = await restart();
+    assert.deepEqual(
+      await client.request("workspace.files.get", { path: root }),
+      settings,
+    );
+  }));
+
+test("リンクされたworktreeとワークスペースで除外設定を共有し既定項目を除外解除できる", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    await linkGit(join(dataRoot, "bin"));
+    const root = await folder(dataRoot);
+    const linked = join(dataRoot, "linked");
+    const git = (...args) => execFileSync("git", ["-C", root, ...args]);
+    git("init", "-q", "-b", "main");
+    await writeFile(join(root, "example.gen.ts"), "needle\n");
+    await writeFile(join(root, "example.ts"), "needle\n");
+    git("add", ".");
+    git(
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@localhost",
+      "commit",
+      "-qm",
+      "init",
+    );
+    git("worktree", "add", "-qb", "linked", linked);
+    await client.request("folders.open", { path: root });
+
+    const list = (root, locate) =>
+      client.request("files.list", {
+        root,
+        path: "",
+        start: 0,
+        count: 20,
+        locate,
+      });
+    assert.equal((await list(root, ".git")).located, undefined);
+    assert.equal((await list(linked, ".git")).located, undefined);
+    assert.deepEqual(
+      await client.request("workspace.files.get", { path: linked }),
+      {
+        workspacePath: root,
+        exclude: {},
+      },
+    );
+    const watch = await client.readingWatch(linked, "files");
+    const initial = await watch.waitFor(
+      (event) => event.type === "reading.changed" && !event.paths,
+    );
+    const settings = {
+      workspacePath: root,
+      exclude: { "**/.git": false, "**/*.gen.ts": true },
+    };
+    assert.deepEqual(
+      await client.request("workspace.files.set", {
+        path: root,
+        exclude: settings.exclude,
+      }),
+      settings,
+    );
+    await watch.waitFor(
+      (event) =>
+        watch.values.indexOf(event) > watch.values.indexOf(initial) &&
+        event.type === "reading.changed" &&
+        !event.paths,
+    );
+    assert.deepEqual(
+      await client.request("workspace.files.get", { path: linked }),
+      settings,
+    );
+    for (const path of [root, linked]) {
+      const listing = await list(path, ".git");
+      assert.equal(listing.entries[listing.located].name, ".git");
+      assert.deepEqual(
+        listing.entries.map(({ name }) => name),
+        [".git", "example.ts"],
+      );
+      assert.equal(listing.total, 2);
+      assert.deepEqual(
+        (
+          await client.request("files.find", {
+            root: path,
+            query: "example",
+            start: 0,
+            count: 20,
+          })
+        ).entries.map(({ path }) => path),
+        ["example.ts"],
+      );
+      assert.deepEqual(
+        (
+          await client.request("files.searchWorkspace", {
+            root: path,
+            query: "needle",
+            caseSensitive: true,
+          })
+        ).matches.map(({ path }) => path),
+        ["example.ts"],
+      );
+    }
+    assert.deepEqual(
+      await client.request("workspace.files.set", {
+        path: linked,
+        exclude: {},
+      }),
+      {
+        workspacePath: root,
+        exclude: {},
+      },
+    );
+    assert.deepEqual(
+      await client.request("workspace.files.get", { path: root }),
+      {
+        workspacePath: root,
+        exclude: {},
+      },
+    );
+    for (const path of [root, linked]) {
+      const listing = await list(path, "example.gen.ts");
+      assert.equal(listing.entries[listing.located].name, "example.gen.ts");
+      assert.deepEqual(
+        listing.entries.map(({ name }) => name),
+        ["example.gen.ts", "example.ts"],
+      );
+    }
+  }));

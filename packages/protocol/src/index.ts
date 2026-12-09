@@ -139,8 +139,18 @@ export type {
   FolderHistoryItem,
   WorkspaceCommand,
   WorkspaceCommandsSettings,
+  WorkspaceFilesSettings,
 } from "./host-values.ts";
 export {
+  DEFAULT_FILES_EXCLUDE,
+  FILES_EXCLUDE_MAX_ENTRIES,
+  FILES_EXCLUDE_MAX_PATTERN_LENGTH,
+  normalizeFileExcludePattern,
+  isValidFileExcludePattern,
+  resolveEffectiveFilesExclude,
+  buildFilesExcludeOverrides,
+  workspaceFilesExclude,
+  parseWorkspaceFilesSettings,
   PORT_FORWARD_MAX_PORT,
   isPortForwardFrame,
   isPortForwardPort,

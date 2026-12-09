@@ -108,6 +108,9 @@ export function initializeSchema(database: DatabaseSync) {
     CREATE TABLE IF NOT EXISTS workspace_commands (
       workspace_path TEXT PRIMARY KEY, commands_json TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS workspace_files_settings (
+      workspace_path TEXT PRIMARY KEY, exclude_json TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS worktree_ports (
       worktree_path TEXT PRIMARY KEY, root_path TEXT NOT NULL, base_port INTEGER NOT NULL UNIQUE
     );

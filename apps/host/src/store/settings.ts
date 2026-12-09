@@ -1,4 +1,8 @@
 import { worktreePorts } from "../worktree-ports.ts";
+import {
+  parseWorkspaceFilesSettings,
+  type WorkspaceFilesSettings,
+} from "@iori/protocol";
 import type {
   WorkspaceCommand,
   WorkspaceCommandsSettings,
@@ -134,6 +138,40 @@ export function createSettingsRepository({
           )
           .run(path, values.removeCommand);
       const response = succeeded(workspaceCommands(path, isGit));
+      saveOperation(context, response);
+      return { response, changed: true };
+    });
+  }
+  function workspaceFiles(workspacePath: string): Record<string, boolean> {
+    const row = database
+      .prepare(
+        "SELECT exclude_json FROM workspace_files_settings WHERE workspace_path = ?",
+      )
+      .get(workspacePath);
+    if (!row) return {};
+    try {
+      return parseWorkspaceFilesSettings({
+        workspacePath,
+        exclude: JSON.parse(String(row.exclude_json)),
+      }).exclude;
+    } catch {
+      return {};
+    }
+  }
+  function saveWorkspaceFiles(
+    context: StoreContext,
+    workspacePath: string,
+    exclude: Record<string, boolean>,
+  ): Mutation<WorkspaceFilesSettings> {
+    const previous = replayOperation<WorkspaceFilesSettings>(context);
+    if (previous) return { response: previous };
+    return transaction(() => {
+      database
+        .prepare(
+          "INSERT INTO workspace_files_settings(workspace_path, exclude_json) VALUES (?, ?) ON CONFLICT(workspace_path) DO UPDATE SET exclude_json = excluded.exclude_json",
+        )
+        .run(workspacePath, JSON.stringify(exclude));
+      const response = succeeded({ workspacePath, exclude });
       saveOperation(context, response);
       return { response, changed: true };
     });
@@ -304,6 +342,8 @@ export function createSettingsRepository({
     worktreeRemoveCommand,
     workspaceCommands,
     saveWorkspaceCommands,
+    workspaceFiles,
+    saveWorkspaceFiles,
     listeningPort,
     saveListeningPort,
     relayCredentials,

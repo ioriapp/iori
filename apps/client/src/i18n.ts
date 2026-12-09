@@ -37,7 +37,8 @@ const japanese: Record<string, string> = {
   "Wrap lines": "折り返す",
   Find: "検索",
   "Find (Ctrl+F)": "検索（Ctrl+F）",
-  "Choose a file from the list": "一覧からファイルを選んでください",
+  "Choose a file from the file tree":
+    "ファイルツリーからファイルを選んでください",
   Reload: "再読み込み",
   "This file is empty": "空のファイルです",
   "This link points outside the open folder.":
@@ -52,6 +53,9 @@ const japanese: Record<string, string> = {
   "Back to list": "一覧へ戻る",
   "Hide list": "一覧を非表示",
   "Show list": "一覧を表示",
+  "Back to file tree": "ファイルツリーへ戻る",
+  "Hide file tree": "ファイルツリーを非表示",
+  "Show file tree": "ファイルツリーを表示",
   "Close Others": "その他を閉じる",
   "Close to the Right": "右側を閉じる",
   "Close to the Left": "左側を閉じる",
@@ -1717,7 +1721,10 @@ const japanese: Record<string, string> = {
   "New file": "新しいファイル",
   "New folder": "新しいフォルダー",
   "Copy relative path": "相対パスをコピー",
-  "Reveal in list": "一覧で表示",
+  "Reveal in file tree": "ファイルツリーで表示",
+  "Exclude from file tree": "ファイルツリーから除外",
+  'Excluded "{path}" from the file tree.':
+    "「{path}」をファイルツリーから除外しました。",
   "Reveal in File Explorer": "エクスプローラーで表示",
   "Reveal in Finder": "Finderで表示",
   "Open Containing Folder": "格納フォルダーを開く",
@@ -1872,8 +1879,30 @@ const japanese: Record<string, string> = {
     "削除前のコマンドが失敗しました（終了コード {code}）。",
   "The command before deletion failed.": "削除前のコマンドが失敗しました。",
   "No CLIs registered": "登録済みのCLIはありません",
+  "settings.files": "ファイル",
+  Exclude: "除外",
+  "Configure glob patterns for excluding files and folders from the file tree, file search, and workspace search. Direct paths and open tabs are not affected.":
+    "ファイルツリー、ファイル名の絞り込み、ワークスペース内検索から除外するファイルとフォルダーの glob パターンを設定します。パスの直接指定や開いているタブには影響しません。",
+  "Edit Exclude Item": "除外項目を編集",
+  "Remove Exclude Item": "除外項目を削除",
+  "Add Pattern": "パターンを追加",
+  "Exclude Pattern...": "除外パターン…",
+  "No exclude patterns configured.": "除外パターンは設定されていません。",
+  "Enter an exclude pattern.": "除外パターンを入力してください。",
+  "Negated patterns starting with ! are not supported.":
+    "先頭が ! の否定パターンには対応していません。",
+  "Exclude patterns cannot contain line breaks or NUL characters.":
+    "除外パターンに改行やNUL文字は使用できません。",
+  "Exclude patterns must be {max} characters or fewer.":
+    "{max}文字以内の除外パターンを入力してください。",
+  "Enter a valid exclude pattern.": "有効な除外パターンを入力してください。",
+  "This exclude pattern is already in the list.":
+    "この除外パターンはすでに一覧にあります。",
+  "You can register up to {max} exclude patterns.":
+    "除外パターンは最大{max}件まで設定できます。",
 };
 const english: Record<string, string> = {
+  "settings.files": "Files",
   "command.restart": "Restart",
   "command.run": "Run",
   "record.time": "Time",

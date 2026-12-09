@@ -225,6 +225,7 @@ export class CliRegistry extends CliDefinitionEditor {
           commandDirectoryArguments: _commandDirectoryArguments,
           aliases: _aliases,
           versionArguments: _versionArguments,
+          matchesCommand: _matchesCommand,
           commandLine,
           ...summary
         } = definition;

@@ -21,6 +21,7 @@ export class PagedList<T> {
   #maxPages: number;
   #pages = new Map<number, Stored<T>>();
   #generation = 0;
+  #receivedGeneration = -1;
   #wanted = { first: 0, last: 0 };
   #running?: AbortController;
   #listeners = new Set<() => void>();
@@ -50,9 +51,33 @@ export class PagedList<T> {
     return this.#pages.size > 0 || !this.hasMore;
   }
 
-  get(index: number): T | undefined {
+  get(index: number, currentOnly = false): T | undefined {
     const start = index - (index % this.pageSize);
-    return this.#pages.get(start)?.items[index - start];
+    const page = this.#pages.get(start);
+    if (currentOnly && page?.generation !== this.#generation) return undefined;
+    return page?.items[index - start];
+  }
+
+  /** Whether this generation has received its own count/page, not retained data. */
+  get currentLoaded(): boolean {
+    return this.#receivedGeneration === this.#generation;
+  }
+
+  /** Search only cached pages, optionally excluding retained older generations. */
+  indexOf(
+    predicate: (item: T) => boolean,
+    currentOnly = false,
+  ): number | undefined {
+    for (const [start, page] of this.#pages) {
+      if (currentOnly && page.generation !== this.#generation) continue;
+      const index = page.items.findIndex(predicate);
+      if (
+        index >= 0 &&
+        (this.total === undefined || start + index < this.total)
+      )
+        return start + index;
+    }
+    return undefined;
   }
 
   /** Loads the pages that cover rows `first`..`last`. */
@@ -95,6 +120,13 @@ export class PagedList<T> {
 
   #nextPage(): number | undefined {
     const first = this.#wanted.first - (this.#wanted.first % this.pageSize);
+    if (
+      this.total !== undefined &&
+      first >= this.total &&
+      first > 0 &&
+      !this.currentLoaded
+    )
+      return this.#failedPage === 0 ? undefined : 0;
     for (
       let start = first;
       start <= this.#wanted.last;
@@ -121,6 +153,8 @@ export class PagedList<T> {
     void this.#fetch(start, this.pageSize, controller.signal)
       .then((page) => {
         if (controller.signal.aborted) return;
+        if (generation === this.#generation)
+          this.#receivedGeneration = generation;
         this.#pages.set(start, { items: page.items, generation });
         if (page.total !== undefined) this.total = page.total;
         else {

@@ -2,6 +2,7 @@ import type { CliUsage, CliUsageCredits } from "@iori/protocol";
 import { object } from "../hooks.ts";
 import { modelCommand } from "../models.ts";
 import { monitorUsageCommand } from "../usage.ts";
+import { antigravityProbeEnvironment } from "./models.ts";
 
 function windowMinutes(value: unknown): number | undefined {
   if (value === "weekly") return 10080;
@@ -83,8 +84,16 @@ export function readCredits(value: unknown): CliUsageCredits | undefined {
 
 export const monitorUsage = monitorUsageCommand(
   async (shell, command, signal) => {
+    const environment = antigravityProbeEnvironment();
     const usage = readUsage(
-      JSON.parse(await modelCommand(shell, command + " usage --json", signal)),
+      JSON.parse(
+        await modelCommand(
+          shell,
+          command + " usage --json",
+          signal,
+          environment,
+        ),
+      ),
     );
     if (usage) {
       try {
@@ -94,6 +103,7 @@ export const monitorUsage = monitorUsageCommand(
               shell,
               command + ' -p "/credits" --output-format json',
               signal,
+              environment,
             ),
           ),
         );

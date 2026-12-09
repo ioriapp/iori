@@ -2,7 +2,7 @@
 
 [日本語](cli-definitions.ja.md)
 
-A CLI definition is a JSON file of settings that tells iori how to find and start a CLI, list its models, and recognize states such as responding, waiting for a question or approval, and finished. iori officially supports Claude Code, Codex, Pi, OpenCode, Cursor CLI, and Antigravity CLI. It also bundles definitions for other CLIs; being bundled does not mean a CLI is officially supported or that every feature has been tested with the real CLI. You can add your own definitions or replace a bundled definition. The CLI itself must be installed on the Host.
+A CLI definition is a JSON file of settings that tells iori how to find and start a CLI, list its models, and recognize states such as responding, waiting for a question or approval, and finished. iori officially supports Claude Code, Codex, Pi, OpenCode, Cursor CLI, Antigravity CLI, and Grok Build. It also bundles definitions for other CLIs; being bundled does not mean a CLI is officially supported or that every feature has been tested with the real CLI. You can add your own definitions or replace a bundled definition. The CLI itself must be installed on the Host.
 
 ## Add a CLI from the app
 

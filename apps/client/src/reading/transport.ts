@@ -16,6 +16,8 @@ import {
   type GitWriteResults,
   type ReadParamsByMethod,
   type ReadResultByMethod,
+  type RequestParamsByMethod,
+  type ResultByMethod,
 } from "@iori/protocol";
 import { native } from "../native.ts";
 import {
@@ -30,16 +32,23 @@ import {
  */
 export type ReadingChange = { paths?: string[] };
 
+type WorkspaceFilesMethod = "workspace.files.get" | "workspace.files.set";
 type ReadingMethod =
-  ReadMethod | FilesTransferMethod | FilesManageMethod | GitWriteMethod;
+  | ReadMethod
+  | FilesTransferMethod
+  | FilesManageMethod
+  | GitWriteMethod
+  | WorkspaceFilesMethod;
 type ReadingParams = ReadParamsByMethod &
   FilesTransferParams &
   FilesManageParams &
-  GitWriteParams;
+  GitWriteParams &
+  Pick<RequestParamsByMethod, WorkspaceFilesMethod>;
 type ReadingResults = ReadResultByMethod &
   FilesTransferResults &
   FilesManageResults &
-  GitWriteResults;
+  GitWriteResults &
+  Pick<ResultByMethod, WorkspaceFilesMethod>;
 
 export interface ReadingTransport {
   request<M extends ReadingMethod>(

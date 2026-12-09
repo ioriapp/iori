@@ -38,7 +38,13 @@ for (const [id, promptArgs, fileOption] of [
     const definition = cliDefinitions.find((cli) => cli.id === id)!;
     const launch = team(id);
     const base = definition.teamArguments!({ ...launch, instructionFile: "" });
-    const args = fileOption ? [...base, fileOption, read] : base;
+    const args =
+      id === "grok"
+        ? ["--rules", read, "--add-dir", "/team"]
+        : fileOption
+          ? [...base, fileOption, read]
+          : base;
+    if (id === "grok") assert.deepEqual(base, ["--add-dir", "/team"]);
     assert.deepEqual(definition.teamArguments!(launch), args);
     assert.equal(definition.teamInput?.(launch), undefined);
     const requested = { ...launch, initial };

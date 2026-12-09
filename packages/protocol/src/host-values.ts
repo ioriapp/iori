@@ -55,6 +55,97 @@ export type WorkspaceCommandsSettings = v.InferOutput<
 export const parseWorkspaceCommandsSettings = schema(
   workspaceCommandsSettings,
 ).parse;
+export const DEFAULT_FILES_EXCLUDE = [
+  "**/.git",
+  "**/.svn",
+  "**/.hg",
+  "**/.jj",
+  "**/.DS_Store",
+  "**/Thumbs.db",
+] as const;
+export const FILES_EXCLUDE_MAX_ENTRIES = 200;
+export const FILES_EXCLUDE_MAX_PATTERN_LENGTH = 512;
+const defaultFilesExclude = new Set<string>(DEFAULT_FILES_EXCLUDE);
+
+export function normalizeFileExcludePattern(pattern: string): string {
+  return pattern.trim().replaceAll("\\", "/");
+}
+
+export function isValidFileExcludePattern(pattern: string): boolean {
+  const normalized = normalizeFileExcludePattern(pattern);
+  return (
+    normalized.length > 0 &&
+    normalized.length <= FILES_EXCLUDE_MAX_PATTERN_LENGTH &&
+    !normalized.includes("\0") &&
+    !normalized.includes("\r") &&
+    !normalized.includes("\n") &&
+    !normalized.startsWith("!")
+  );
+}
+
+export function resolveEffectiveFilesExclude(
+  exclude: Readonly<Record<string, boolean>>,
+): string[] {
+  return [
+    ...DEFAULT_FILES_EXCLUDE.filter(
+      (pattern) =>
+        !Object.hasOwn(exclude, pattern) || exclude[pattern] !== false,
+    ),
+    ...Object.entries(exclude)
+      .filter(
+        ([pattern, enabled]) =>
+          enabled === true && !defaultFilesExclude.has(pattern),
+      )
+      .map(([pattern]) => pattern),
+  ];
+}
+
+export function buildFilesExcludeOverrides(
+  activePatterns: readonly string[],
+): Record<string, boolean> {
+  const active = new Set(
+    activePatterns
+      .map(normalizeFileExcludePattern)
+      .filter(isValidFileExcludePattern),
+  );
+  return Object.fromEntries([
+    ...DEFAULT_FILES_EXCLUDE.filter((pattern) => !active.has(pattern)).map(
+      (pattern) => [pattern, false] as const,
+    ),
+    ...[...active]
+      .filter((pattern) => !defaultFilesExclude.has(pattern))
+      .map((pattern) => [pattern, true] as const),
+  ]);
+}
+
+export const workspaceFilesExclude = decoded(
+  (value): Record<string, boolean> => {
+    const entries = Object.entries(record(value));
+    if (entries.length > FILES_EXCLUDE_MAX_ENTRIES) {
+      return fail("Too many file exclude patterns");
+    }
+    return Object.fromEntries(
+      entries.map(([pattern, enabled]) => {
+        if (
+          pattern !== normalizeFileExcludePattern(pattern) ||
+          !isValidFileExcludePattern(pattern)
+        ) {
+          return fail("Invalid file exclude pattern");
+        }
+        return [pattern, boolean(enabled, "exclude")];
+      }),
+    );
+  },
+);
+const workspaceFilesSettings = v.object({
+  workspacePath: decoded((value) => hostPath(value, "workspacePath")),
+  exclude: workspaceFilesExclude,
+});
+export type WorkspaceFilesSettings = v.InferOutput<
+  typeof workspaceFilesSettings
+>;
+export const parseWorkspaceFilesSettings = schema(workspaceFilesSettings).parse;
+
 const commandFailure = schema(
   v.object({
     exitCode: v.optional(v.pipe(v.number(), v.integer())),

@@ -317,13 +317,13 @@ hooks を持つ CLI は、CLI の設定へ iori の hook のコマンドを書�
 
 ## 正式対応との関係
 
-- 正式対応の6つ（Claude Code・Codex・Pi・OpenCode・Cursor CLI・Antigravity CLI）も、定義ファイルで表せる部分（名前・コマンド・モデルの引数・最初の指示・指示のファイル・再開・`managedArguments`）は定義ファイルで書く。hooks の対応はコードに残す。CLI の名前で分かれる処理が定義ファイルと各 CLI のフォルダーに集まり、共通の処理との境界が見えるようになる。
+- 正式対応の7つ（Claude Code・Codex・Pi・OpenCode・Cursor CLI・Antigravity CLI・Grok Build）も、定義ファイルで表せる部分（名前・コマンド・モデルの引数・最初の指示・指示のファイル・再開・`managedArguments`）は定義ファイルで書く。hooks の対応はコードに残す。CLI の名前で分かれる処理が定義ファイルと各 CLI のフォルダーに集まり、共通の処理との境界が見えるようになる。
 - 次の処理は、正式対応のコードに残す。
-  - 利用枠: Codex の app-server、Claude Code の `/usage`、Antigravity CLI の `usage --json` と `/credits`、OpenCode の `api experimental.usage.limits`
+  - 利用枠: Codex の app-server、Claude Code の `/usage`、Antigravity CLI の `usage --json` と `/credits`、OpenCode の `api experimental.usage.limits`、Grok Build の `grok usage --json`（未ログインの場合は表示しない）
   - トークン量: Claude Code・Codex・Pi の会話ファイルの読み取り
   - 失敗の理由: Codex の会話ファイルの監視
   - 起動: バージョンや OS に依る引数（Codex の共有 server を使わない起動、Windows だけのフォルダーの許可、Codex の read-only の permission profile）、Codex の `-c` の値の引用、Claude Code の `--allowedTools` の組み立て、チームの環境変数、通信フォルダー
-  - hooks: 書き込み先と出来事の対応の全て（道具の中身の表示、道具の名前による質問待ち、出来事ごとの返事、Claude Code の Esc で待ちを解く処理、直前の状態に依る判断、Codex の hook の信頼の記録、バージョンによる hooks の可否を含む）
+  - hooks: 書き込み先と出来事の対応の全て（道具の中身の表示、道具の名前による質問待ち、出来事ごとの返事、Claude Code の Esc で待ちを解く処理、直前の状態に依る判断、Codex の hook の信頼の記録、バージョンによる hooks の可否を含む）。Grok Build は `$GROK_HOME/hooks/iori.json`（既定は `~/.grok/hooks/iori.json`）に専用の設定を置き、サブエージェントのイベントを主会話の状態と会話 ID に反映しない。`Notification` の `permission_prompt` は Attention と通知へ出し、承認への回答は CLI の画面で行う。
   - モデル・Effort・許可を構造で返す候補の取得
 - 同梱の定義にも、定義で表せない処理だけをコードで持つ物がある。Muse Code のモデル一覧は CLI のコマンドが無いので、MSP（`muse serve`、stdio の JSON-RPC）で `initialize` → `initialized` の通知 → `model/list` を送って取る（`apps/host/src/cli/muse-code/models.ts`）。
 - 正式対応の利用枠・トークン量は、本物の CLI の出力を記録した試験で正しさを保証する。定義ファイルのスクリプトから得た値は保証しない。
@@ -336,7 +336,7 @@ hooks を持つ CLI は、CLI の設定へ iori の hook のコマンドを書�
 ## 今後
 
 - 同梱の定義を本物の CLI で確かめ（まず omp）、出た不足だけ定義の書き方（`rules` の項目など）を広げる。
-- 正式対応の6つの hooks の対応はコードに残し、定義ファイルへは移さない。規則で書けない判断（道具の中身、直前の状態、道具の名前による質問待ち、出来事ごとの返事、Esc）が大半で、移してもユーザーに得が無いためである。
+- 正式対応の7つの hooks の対応はコードに残し、定義ファイルへは移さない。規則で書けない判断（道具の中身、直前の状態、道具の名前による質問待ち、出来事ごとの返事、Esc）が大半で、移してもユーザーに得が無いためである。
 
 ## 決めていないこと
 

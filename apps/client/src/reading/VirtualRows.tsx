@@ -19,6 +19,13 @@ export type ScrollRequest = {
   align?: "start" | "center" | "nearest";
   /** Changes for every request so the same index can be requested again. */
   key: number;
+  offsetInRow?: number;
+};
+
+export type ScrollAnchor = {
+  index: number;
+  offsetInRow: number;
+  logicalTop: number;
 };
 
 type Props = {
@@ -30,6 +37,8 @@ type Props = {
   onRange?: (first: number, last: number) => void;
   onPosition?: (index: number) => void;
   scrollRequest?: ScrollRequest;
+  scrollAnchorRef?: React.RefObject<(() => ScrollAnchor) | undefined>;
+  onUserScroll?: () => void;
   initialIndex?: number;
   className?: string;
   label?: string;
@@ -86,6 +95,8 @@ function FixedRows({
   onRange,
   onPosition,
   scrollRequest,
+  scrollAnchorRef,
+  onUserScroll,
   initialIndex = 0,
   className = "",
   label,
@@ -106,6 +117,25 @@ function FixedRows({
       : 1;
   const logicalTop = useRef(initialIndex * rowHeight);
   const ownScroll = useRef<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (!scrollAnchorRef) return;
+    scrollAnchorRef.current = () => {
+      const top = Math.max(0, logicalTop.current - safeTopPadding);
+      const index = Math.max(
+        0,
+        Math.min(count - 1, Math.floor(top / rowHeight)),
+      );
+      // Offset relative to the start-aligned row (including reserved top padding).
+      return {
+        index,
+        offsetInRow: Math.max(0, top - index * rowHeight),
+        logicalTop: logicalTop.current,
+      };
+    };
+    return () => {
+      scrollAnchorRef.current = undefined;
+    };
+  }, [scrollAnchorRef, count, rowHeight, safeTopPadding]);
 
   const place = useCallback(
     (top: number) => {
@@ -123,6 +153,23 @@ function FixedRows({
     },
     [scale, total],
   );
+
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (
+      !scrollAnchorRef ||
+      height <= 0 ||
+      !element ||
+      element.clientHeight <= 0
+    )
+      return;
+    const maximum = Math.max(0, total - element.clientHeight);
+    if (
+      logicalTop.current > maximum ||
+      element.scrollTop !== Math.round(logicalTop.current / scale)
+    )
+      place(logicalTop.current);
+  }, [scale, total, height]);
 
   // A hidden list cannot scroll; its place is applied again when it is shown.
   useLayoutEffect(() => {
@@ -153,7 +200,9 @@ function FixedRows({
   const wheel = useRef<(event: WheelEvent) => void>(undefined);
   wheel.current = (event) => {
     // In mapped mode a wheel step moves the content by its own distance, not the scaled one.
-    if (scale === 1 || event.ctrlKey || event.deltaY === 0) return;
+    if (event.ctrlKey || event.deltaY === 0) return;
+    onUserScroll?.();
+    if (scale === 1) return;
     event.preventDefault();
     const step =
       event.deltaMode === 1
@@ -172,14 +221,15 @@ function FixedRows({
     return () => element.removeEventListener("wheel", listener);
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!scrollRequest) return;
     initial.current = undefined;
     const element = ref.current;
     const view = element?.clientHeight ?? 0;
     const rowTop = safeTopPadding + scrollRequest.index * rowHeight;
     const align = scrollRequest.align ?? "nearest";
-    if (align === "start") place(rowTop - safeTopPadding);
+    if (align === "start")
+      place(rowTop - safeTopPadding + (scrollRequest.offsetInRow ?? 0));
     else if (align === "center")
       place(
         rowTop -
@@ -262,7 +312,9 @@ function FixedRows({
         }
         ownScroll.current = undefined;
         initial.current = undefined;
-        logicalTop.current = element.scrollTop * scale;
+        const next = element.scrollTop * scale;
+        if (next !== logicalTop.current) onUserScroll?.();
+        logicalTop.current = next;
         render();
       }}
     >

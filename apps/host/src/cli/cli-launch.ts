@@ -91,6 +91,7 @@ export async function buildCliLaunch(
     commandDirectoryArguments,
     aliases: _aliases,
     versionArguments: _versionArguments,
+    matchesCommand: _matchesCommand,
     commandLine,
     ...cli
   } = definition;

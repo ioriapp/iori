@@ -1,3 +1,7 @@
+import {
+  defaultFilesExcludeMatcher,
+  type FilesExcludeMatcher,
+} from "./files-exclude.ts";
 import { isWithin } from "./path-boundary.ts";
 export { isWithin } from "./path-boundary.ts";
 import {
@@ -75,24 +79,6 @@ const collator = new Intl.Collator(undefined, {
   numeric: true,
   sensitivity: "base",
 });
-
-/** Names hidden from listings and name search, matching VS Code's `files.exclude` defaults. */
-const EXCLUDED_NAMES = new Set([
-  ".git",
-  ".svn",
-  ".hg",
-  ".jj",
-  ".DS_Store",
-  "Thumbs.db",
-]);
-
-function isExcludedName(name: string): boolean {
-  return EXCLUDED_NAMES.has(name);
-}
-
-function isExcludedPath(path: string): boolean {
-  return path.split("/").some((part) => isExcludedName(part));
-}
 
 export const MIME_BY_EXTENSION: Record<string, string> = {
   ".avif": "image/avif",
@@ -349,6 +335,7 @@ function fitsPage(entries: unknown[]): boolean {
 async function listDirectory(
   root: Root,
   { path, start, count, locate }: ReadParamsByMethod["files.list"],
+  exclude: FilesExcludeMatcher,
   signal?: Signal,
 ): Promise<ReadResultByMethod["files.list"]> {
   const { canonical } = await insidePath(root, path);
@@ -359,7 +346,7 @@ async function listDirectory(
       dirents
         .filter(
           (dirent) =>
-            !isExcludedName(dirent.name) &&
+            !exclude.isExcludedEntry(path, dirent.name) &&
             !fileUploadTemporaries.has(join(canonical, dirent.name)),
         )
         .map(async (dirent) => ({
@@ -459,7 +446,11 @@ async function* gitListedFiles(root: Root, signal?: Signal) {
   }
 }
 
-async function* walkedFiles(root: Root, signal?: Signal) {
+async function* walkedFiles(
+  root: Root,
+  exclude: FilesExcludeMatcher,
+  signal?: Signal,
+) {
   const queue = [""];
   while (queue.length) {
     throwIfAborted(signal);
@@ -476,7 +467,7 @@ async function* walkedFiles(root: Root, signal?: Signal) {
         throwIfAborted(signal);
         const path = parent ? `${parent}/${dirent.name}` : dirent.name;
         if (fileUploadTemporaries.has(join(root.real, path))) continue;
-        if (isExcludedName(dirent.name)) continue;
+        if (exclude.isExcludedEntry(parent, dirent.name)) continue;
         if (dirent.isDirectory()) queue.push(path);
         else yield path;
       }
@@ -487,16 +478,21 @@ async function* walkedFiles(root: Root, signal?: Signal) {
   }
 }
 
-async function* workspaceFiles(root: Root, signal?: Signal) {
+async function* workspaceFiles(
+  root: Root,
+  exclude: FilesExcludeMatcher,
+  signal?: Signal,
+) {
   try {
-    yield* gitListedFiles(root, signal);
+    for await (const path of gitListedFiles(root, signal))
+      if (!exclude.isExcludedPath(path)) yield path;
   } catch (error) {
     if (
       !(error instanceof ReadingFailure) ||
       error.code !== "not_git_repository"
     )
       throw error;
-    yield* walkedFiles(root, signal);
+    yield* walkedFiles(root, exclude, signal);
   }
 }
 
@@ -506,14 +502,14 @@ async function findFiles(
   query: string,
   start: number,
   count: number,
+  exclude: FilesExcludeMatcher,
   signal?: Signal,
 ): Promise<ReadResultByMethod["files.find"]> {
   const wanted = query.toLocaleLowerCase();
   const entries: FileEntry[] = [];
   let matched = 0;
   let hasMore = false;
-  for await (const path of workspaceFiles(root, signal)) {
-    if (isExcludedPath(path)) continue;
+  for await (const path of workspaceFiles(root, exclude, signal)) {
     const name = path.slice(path.lastIndexOf("/") + 1);
     if (wanted && !path.toLocaleLowerCase().includes(wanted)) continue;
     if (matched++ < start) continue;
@@ -594,6 +590,7 @@ async function searchWorkspace(
     regex,
     maxResults = 200,
   }: ReadParamsByMethod["files.searchWorkspace"],
+  exclude: FilesExcludeMatcher,
   signal?: Signal,
 ): Promise<ReadResultByMethod["files.searchWorkspace"]> {
   if (folder) {
@@ -617,13 +614,9 @@ async function searchWorkspace(
   const matchedFiles = new Set<string>();
   let truncated = false;
   let pageBytes = 2; // JSON array delimiters
-  for await (const path of workspaceFiles(root, signal)) {
+  for await (const path of workspaceFiles(root, exclude, signal)) {
     throwIfAborted(signal);
-    if (
-      isExcludedPath(path) ||
-      (folder && !path.startsWith(folder + "/")) ||
-      matchedFiles.has(path)
-    )
+    if ((folder && !path.startsWith(folder + "/")) || matchedFiles.has(path))
       continue;
     try {
       const full = await withFile(root, path, signal, async (file) => {
@@ -774,6 +767,9 @@ export async function handleFileRead<M extends ReadMethod>(
   method: M,
   params: ReadParamsByMethod[M],
   signal?: Signal,
+  resolveExclude: (
+    canonicalRoot: string,
+  ) => Promise<FilesExcludeMatcher> = async () => defaultFilesExcludeMatcher,
 ): Promise<ReadResultByMethod[M]> {
   const root = await selectedRoot((params as { root: string }).root);
   switch (method) {
@@ -781,6 +777,7 @@ export async function handleFileRead<M extends ReadMethod>(
       return (await listDirectory(
         root,
         params as ReadParamsByMethod["files.list"],
+        await resolveExclude(root.real),
         signal,
       )) as ReadResultByMethod[M];
     }
@@ -1007,6 +1004,7 @@ export async function handleFileRead<M extends ReadMethod>(
       return (await searchWorkspace(
         root,
         params as ReadParamsByMethod["files.searchWorkspace"],
+        await resolveExclude(root.real),
         signal,
       )) as ReadResultByMethod[M];
     case "files.find": {
@@ -1016,6 +1014,7 @@ export async function handleFileRead<M extends ReadMethod>(
         value.query,
         value.start,
         value.count,
+        await resolveExclude(root.real),
         signal,
       )) as ReadResultByMethod[M];
     }

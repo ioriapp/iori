@@ -1,9 +1,17 @@
 import type { ModelAdapter } from "../models.ts";
 import { modelCommand } from "../models.ts";
+export function antigravityProbeEnvironment(
+  platform = process.platform,
+): Record<string, string> | undefined {
+  return platform === "win32"
+    ? { AGY_CLI_DISABLE_AUTO_UPDATE: "true" }
+    : undefined;
+}
 export const models: ModelAdapter = async (shell, command, signal) => {
+  const environment = antigravityProbeEnvironment();
   const [output, help] = await Promise.all([
-    modelCommand(shell, command + " models", signal),
-    modelCommand(shell, command + " --help", signal),
+    modelCommand(shell, command + " models", signal, environment),
+    modelCommand(shell, command + " --help", signal, environment),
   ]);
   const efforts =
     help

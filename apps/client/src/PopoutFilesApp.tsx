@@ -687,6 +687,7 @@ function PopoutFilesView({
       root={payload.file?.root ?? payload.cwd}
       label={payload.label}
       standalone={standalone}
+      externalFolder={external}
       onOpenFile={standalone ? openFileInMain : undefined}
       worktrees={external || standalone ? [] : session.worktrees}
       onSelectWorktree={selectWorktree}

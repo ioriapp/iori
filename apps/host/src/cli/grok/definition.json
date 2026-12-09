@@ -3,6 +3,7 @@
   "id": "grok",
   "name": "Grok Build",
   "command": "grok",
+  "aliases": ["cursor-agent", "agent"],
   "icon": { "light": "grok-black.svg", "dark": "grok-white.svg" },
   "version": { "args": ["--version"] },
   "launch": {
@@ -20,10 +21,12 @@
       "--rules",
       "Read {instructionFile} and follow its instructions."
     ],
+    "directories": ["--add-dir", "{directory}"],
+    "interrupt": "ctrl-c",
     "initialPrompt": { "mode": "argument", "args": ["{prompt}"] },
     "managedArguments": [
       { "names": ["--model", "-m"] },
-      { "names": ["--reasoning-effort"] },
+      { "names": ["--reasoning-effort", "--effort"] },
       {
         "names": ["--permission-mode"],
         "alsoRemove": [
@@ -39,44 +42,5 @@
       }
     ]
   },
-  "resume": { "args": ["--resume", "{sessionId}"] },
-  "hooks": {
-    "file": {
-      "env": "GROK_HOME",
-      "default": "~/.grok",
-      "path": "hooks/iori.json"
-    },
-    "own": true,
-    "format": "claude-settings",
-    "sessionId": "sessionId",
-    "transcript": "transcriptPath",
-    "toolId": "toolUseId",
-    "rules": [
-      { "event": "SessionStart", "state": "idle" },
-      { "event": "UserPromptSubmit", "state": "active" },
-      { "event": "PreToolUse", "state": "active", "tool": "toolName" },
-      { "event": "PostToolUse", "toolFinished": true },
-      { "event": "PostToolUseFailure", "toolFinished": true },
-      {
-        "event": "Notification",
-        "when": { "notificationType": "permission_prompt" },
-        "state": "waiting",
-        "attention": "approval"
-      },
-      {
-        "event": "Stop",
-        "when": { "reason": { "not": "end_turn" } },
-        "ignore": true
-      },
-      { "event": "Stop", "state": "done", "response": "lastAssistantMessage" },
-      {
-        "event": "StopFailure",
-        "state": "done",
-        "outcome": "failure",
-        "failure": ["errorDetails", "lastAssistantMessage", "error"]
-      },
-      { "event": "StopCancelled", "state": "stopped" },
-      { "event": "SessionEnd", "state": "stopped" }
-    ]
-  }
+  "resume": { "args": ["--resume", "{sessionId}"] }
 }

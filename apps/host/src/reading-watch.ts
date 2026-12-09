@@ -1,3 +1,7 @@
+import {
+  filesWorkspacePath,
+  invalidateFilesWorkspaceCache,
+} from "./workspace-files.ts";
 import { batchChanges } from "./change-batch.ts";
 import { realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
@@ -58,6 +62,23 @@ function coalesce(
   );
 }
 
+const filesWatches = new Map<string, Set<() => void>>();
+
+export function notifyWorkspaceFilesChanged(workspacePath: string): void {
+  invalidateFilesWorkspaceCache();
+  for (const changed of filesWatches.get(workspacePath) ?? []) changed();
+}
+
+function watchFilesSettings(workspacePath: string, changed: () => void) {
+  const watchers = filesWatches.get(workspacePath) ?? new Set<() => void>();
+  filesWatches.set(workspacePath, watchers);
+  watchers.add(changed);
+  return () => {
+    watchers.delete(changed);
+    if (!watchers.size) filesWatches.delete(workspacePath);
+  };
+}
+
 /**
  * Watches what a Files or Git view shows and reports changed paths relative
  * to the selected folder (Files) or the repository root (Git).
@@ -85,6 +106,12 @@ export async function watchReading(
       stops.push(
         await watchDirectory(base, scope === "files", changed, failed),
       );
+      if (scope === "files")
+        stops.push(
+          watchFilesSettings(await filesWorkspacePath(base), () =>
+            changed(undefined),
+          ),
+        );
       // Reads can finish during startup; refresh once all paths are watched.
       await send(undefined);
       return stop;

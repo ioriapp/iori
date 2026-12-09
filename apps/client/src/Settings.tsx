@@ -28,6 +28,7 @@ import {
 import type { SettingsEditor } from "./settings-save.ts";
 import { RepositoryGitSettings } from "./GitSettings.tsx";
 import { WorkspaceCommandsSettings } from "./WorkspaceCommandsSettings.tsx";
+import { WorkspaceFilesSettings } from "./WorkspaceFilesSettings.tsx";
 import { IntegrationsSettings } from "./IntegrationsSettings.tsx";
 import { KeyboardSettings } from "./KeyboardSettings.tsx";
 import type { TerminalAccessoryLayout } from "./terminal/terminal-accessory-layout.ts";
@@ -349,17 +350,19 @@ export function SettingsDialog({
   const title =
     current === "commands"
       ? `${repository ? basename(repository.workspacePath) : t("Workspace")} › ${t("Commands")}`
-      : current === "git"
-        ? `${repository ? basename(repository.workspacePath) : t("Workspace")} › Git`
-        : current === "general"
-          ? t("General")
-          : current === "notifications"
-            ? t("Notifications")
-            : current === "display"
-              ? t("Display")
-              : current === "keyboard"
-                ? t("Keyboard")
-                : `${host?.hostName} › ${t(hostSections.find((item) => item.id === current)?.title ?? "")}`;
+      : current === "files"
+        ? `${repository ? basename(repository.workspacePath) : t("Workspace")} › ${t("settings.files")}`
+        : current === "git"
+          ? `${repository ? basename(repository.workspacePath) : t("Workspace")} › Git`
+          : current === "general"
+            ? t("General")
+            : current === "notifications"
+              ? t("Notifications")
+              : current === "display"
+                ? t("Display")
+                : current === "keyboard"
+                  ? t("Keyboard")
+                  : `${host?.hostName} › ${t(hostSections.find((item) => item.id === current)?.title ?? "")}`;
 
   const mobileTitle = [
     "general",
@@ -637,55 +640,69 @@ export function SettingsDialog({
                   />
                 )}
 
-                {(current === "commands" || current === "git") && host && (
-                  <div
-                    data-iori-state={
-                      repositoriesMode === "empty" ? "no-workspaces" : undefined
-                    }
-                  >
-                    <AsyncState
-                      mode={repositoriesMode}
-                      t={t}
-                      compact
-                      emptyIcon={
-                        <FolderGit2 className="size-4" aria-hidden="true" />
+                {(current === "commands" ||
+                  current === "files" ||
+                  current === "git") &&
+                  host && (
+                    <div
+                      data-iori-state={
+                        repositoriesMode === "empty"
+                          ? "no-workspaces"
+                          : undefined
                       }
-                      emptyTitle={t("No workspaces are open on this Host.")}
-                      errorTitle={t("Could not load folders. Retry.")}
-                      retryLabel={t("Retry")}
-                      onRetry={() => void loadRepositories()}
                     >
-                      {current === "commands" && repository && (
-                        <WorkspaceCommandsSettings
-                          key={`${host.publicKey}:${repository.workspacePath}`}
-                          hostKey={host.publicKey}
-                          path={repository.workspacePath}
-                          registerEditor={registerEditor}
-                          t={t}
-                        />
-                      )}
-                      {current === "git" && repository?.kind === "folder" && (
-                        <p
-                          className="m-0 border-t border-border py-4 text-sm text-muted-foreground"
-                          data-iori-state="workspace-not-git"
-                        >
-                          {t(
-                            "This workspace is not a Git repository, so there are no Git settings.",
-                          )}
-                        </p>
-                      )}
-                      {current === "git" && repository?.kind === "git" && (
-                        <RepositoryGitSettings
-                          key={`${host.publicKey}:${repository.workspacePath}`}
-                          hostKey={host.publicKey}
-                          path={repository.workspacePath}
-                          registerEditor={registerEditor}
-                          t={t}
-                        />
-                      )}
-                    </AsyncState>
-                  </div>
-                )}
+                      <AsyncState
+                        mode={repositoriesMode}
+                        t={t}
+                        compact
+                        emptyIcon={
+                          <FolderGit2 className="size-4" aria-hidden="true" />
+                        }
+                        emptyTitle={t("No workspaces are open on this Host.")}
+                        errorTitle={t("Could not load folders. Retry.")}
+                        retryLabel={t("Retry")}
+                        onRetry={() => void loadRepositories()}
+                      >
+                        {current === "commands" && repository && (
+                          <WorkspaceCommandsSettings
+                            key={`${host.publicKey}:${repository.workspacePath}`}
+                            hostKey={host.publicKey}
+                            path={repository.workspacePath}
+                            registerEditor={registerEditor}
+                            t={t}
+                          />
+                        )}
+                        {current === "files" && repository && (
+                          <WorkspaceFilesSettings
+                            key={`${host.publicKey}:${repository.workspacePath}`}
+                            hostKey={host.publicKey}
+                            path={repository.workspacePath}
+                            registerEditor={registerEditor}
+                            t={t}
+                          />
+                        )}
+                        {current === "git" && repository?.kind === "folder" && (
+                          <p
+                            className="m-0 border-t border-border py-4 text-sm text-muted-foreground"
+                            data-iori-state="workspace-not-git"
+                          >
+                            {t(
+                              "This workspace is not a Git repository, so there are no Git settings.",
+                            )}
+                          </p>
+                        )}
+                        {current === "git" && repository?.kind === "git" && (
+                          <RepositoryGitSettings
+                            key={`${host.publicKey}:${repository.workspacePath}`}
+                            hostKey={host.publicKey}
+                            path={repository.workspacePath}
+                            registerEditor={registerEditor}
+                            t={t}
+                          />
+                        )}
+                      </AsyncState>
+                    </div>
+                  )}
 
                 {current === "devices" && host && (
                   <DevicesSettings

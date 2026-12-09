@@ -1,4 +1,5 @@
 import { models } from "./models.ts";
+import { isGrokBuildUnifiedVersion } from "../grok/version.ts";
 // Launch/detection definition derived from Orca tui-agent-config.ts.
 // Copyright (c) 2026 Lovecast Inc.; MIT license: ../ORCA-LICENSE.txt.
 // Official icon provenance: apps/client/third-party/cli-icons/README.md.
@@ -9,6 +10,8 @@ import { hooks } from "./hooks.ts";
 // The name, command, launch arguments and resume are in definition.json.
 export const code: CliCode = {
   id: "cursor",
+  matchesCommand: async (_command, readVersion) =>
+    !isGrokBuildUnifiedVersion(await readVersion()),
   worktreeContext: {
     hook: { event: "sessionStart", format: "cursor-context" },
   },

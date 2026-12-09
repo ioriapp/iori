@@ -2,7 +2,7 @@
 
 [English](cli-definitions.md)
 
-CLI の定義とは、iori が CLI を見つけて起動し、モデルの一覧を読み、応答中・質問待ち・承認待ち・完了といった状態を知るために必要な設定を、JSON 形式で書いたファイルです。iori は Claude Code・Codex・Pi・OpenCode・Cursor CLI・Antigravity CLI に正式対応しています。それ以外の CLI の定義も同梱していますが、同梱されているからといって正式対応というわけではなく、すべての機能を実際の CLI で確認済みとも限りません。自分の定義を足したり、同梱の定義を置き換えたりできます。CLI 本体は Host にインストールしてください。
+CLI の定義とは、iori が CLI を見つけて起動し、モデルの一覧を読み、応答中・質問待ち・承認待ち・完了といった状態を知るために必要な設定を、JSON 形式で書いたファイルです。iori は Claude Code・Codex・Pi・OpenCode・Cursor CLI・Antigravity CLI・Grok Build に正式対応しています。それ以外の CLI の定義も同梱していますが、同梱されているからといって正式対応というわけではなく、すべての機能を実際の CLI で確認済みとも限りません。自分の定義を足したり、同梱の定義を置き換えたりできます。CLI 本体は Host にインストールしてください。
 
 ## 画面から CLI を追加する
 
