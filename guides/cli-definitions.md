@@ -310,7 +310,7 @@ iori reads Tokens at Team delegation milestones and when collecting Board totals
 
 ### Usage script
 
-Input is an empty JSON object, `{}`. Call the CLI's allowance command, parse its response, and return the windows it reports:
+Input is an empty JSON object, `{}`. Call the CLI's allowance command, parse its response, and return the periodic windows, credits, and banked rate limit resets it reports:
 
 ```json
 {
@@ -326,7 +326,12 @@ Input is an empty JSON object, `{}`. Call the CLI's allowance command, parse its
 }
 ```
 
-`remaining` is a percentage from 0 to 100; `minutes` is the window length. `resetsAt` is the reset time in milliseconds since the Unix epoch and can be omitted. `name` and `modelPatterns` can be omitted; use them to distinguish named allowances or model groups. Return only windows actually read. A command used here must not start login or make a model request. iori refreshes Usage after responses, at reset times, and when opening the relevant screen.
+`remaining` is a percentage from 0 to 100; `minutes` is the window length. `resetsAt` is the reset time in milliseconds since the Unix epoch and can be omitted. `name` and `modelPatterns` can be omitted; use them to distinguish named allowances or model groups. Return only values actually read. If `credits` or `bankedResets` is present, `windows` may be omitted or an empty array. The two optional objects have the following fields (a `?` marks an optional field):
+
+- `credits`: `{ unit: "currency" | "credits", currency?: "USD", unlimited?: boolean, remaining?: number, used?: number, limit?: number, available?: boolean, resetsAt?: number }`. Amounts use the specified unit; `resetsAt` is the reset time in milliseconds since the Unix epoch.
+- `bankedResets`: `{ availableCount: number, nextExpiresAt?: number }`. Return the number of available rate limit resets and the earliest known expiration time in milliseconds since the Unix epoch.
+
+A command used here must not start login or make a model request. iori refreshes Usage after responses, at reset times, and when opening the relevant screen.
 
 Instead of `script`, either feature can use `command` with `args`, whose first element is the executable, followed by separate arguments. It uses the same JSON input and output; shell expansion is not performed. Ensure any extra tools are installed on the Host. Scripts and commands use the user's login environment; Windows uses the system and user environment variables. They run as separate processes and do not receive iori's stored device keys, Forge tokens, or Team secrets.
 

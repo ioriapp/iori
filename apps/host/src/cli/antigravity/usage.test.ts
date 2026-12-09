@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { usageAppliesToModel } from "@iori/protocol";
-import { readUsage } from "./usage.ts";
+import { readCredits, readUsage } from "./usage.ts";
 // Antigravity CLI 1.5.22, `agy usage --json` (2026-12-03 JST).
 const output = JSON.parse(
   readFileSync(new URL("./usage.fixture.json", import.meta.url), "utf8"),
@@ -195,4 +195,26 @@ test("Antigravity's hour windows become minutes and their reset time is optional
     })?.windows[0]?.resetsAt,
     undefined,
   );
+});
+
+test("Antigravity reads a positive credit balance and omits unavailable credits", () => {
+  const credits = JSON.parse(
+    readFileSync(new URL("./credits.fixture.json", import.meta.url), "utf8"),
+  );
+  assert.deepEqual(readCredits(credits), { unit: "credits", remaining: 12345 });
+  for (const remaining_credits of [
+    0,
+    -1,
+    Infinity,
+    NaN,
+    "12345",
+    null,
+    undefined,
+  ]) {
+    assert.equal(
+      readCredits({ command: { data: { remaining_credits } } }),
+      undefined,
+    );
+  }
+  assert.equal(readCredits({}), undefined);
 });

@@ -23,6 +23,8 @@ export {
   statusBarUsageWindows,
   parseCliUsage,
   type CliUsage,
+  type CliUsageCredits,
+  type CliUsageBankedResets,
   type UsageWindowSelection,
 } from "./cli.ts";
 export * from "./teams.ts";

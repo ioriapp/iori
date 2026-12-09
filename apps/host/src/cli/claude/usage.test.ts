@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { belowUsageMinimum, usageAppliesToModel } from "@iori/protocol";
-import { readUsage } from "./usage.ts";
+import { readUsage, readUsageOutput } from "./usage.ts";
 // Claude Code 2.1.310, /usage --output-format json, TZ=UTC (2026-10-25 JST).
 const output = JSON.parse(
   readFileSync(new URL("./usage.fixture.json", import.meta.url), "utf8"),
@@ -143,5 +143,102 @@ test("リセット時刻のない利用枠を読み、不正なリセット文�
         },
       ],
     },
+  );
+});
+
+const stream = readFileSync(
+  new URL("./usage-stream.fixture.jsonl", import.meta.url),
+  "utf8",
+);
+test("Claude prefers structured stream-json usage over the result text", () => {
+  assert.deepEqual(readUsageOutput("invalid line\n" + stream), {
+    windows: [
+      {
+        minutes: 300,
+        remaining: 87.5,
+        resetsAt: Date.parse("2027-01-02T04:00:00Z"),
+      },
+      {
+        minutes: 10080,
+        remaining: 60,
+        resetsAt: Date.parse("2027-01-06T05:00:00Z"),
+      },
+      {
+        minutes: 10080,
+        remaining: 100,
+        name: "Fable",
+        modelPatterns: ["fable", "fable-*", "claude-fable-*", "claude-fable"],
+      },
+    ],
+    credits: { unit: "currency", currency: "USD", used: 2.5, limit: 10 },
+  });
+  const structured = JSON.parse(stream.split("\n")[1]!);
+  assert.deepEqual(readUsage(structured), readUsageOutput(stream));
+});
+
+test("Claude reads capped and unlimited extra usage in the currency's major units", () => {
+  for (const [extra_usage, expected] of [
+    [
+      {
+        currency: "USD",
+        is_enabled: false,
+        monthly_limit: 1000,
+        used_credits: 0,
+      },
+      { unit: "currency", currency: "USD", used: 0, limit: 10 },
+    ],
+    [
+      {
+        currency: "JPY",
+        is_enabled: true,
+        monthly_limit: 1000,
+        used_credits: 150,
+      },
+      { unit: "currency", currency: "JPY", used: 150, limit: 1000 },
+    ],
+    [
+      {
+        currency: "USD",
+        is_enabled: true,
+        monthly_limit: null,
+        used_credits: 350,
+      },
+      { unit: "currency", currency: "USD", unlimited: true, used: 3.5 },
+    ],
+    [
+      { currency: "USD", is_enabled: true },
+      { unit: "currency", currency: "USD", unlimited: true },
+    ],
+    [{ currency: "USD", is_enabled: false, monthly_limit: null }, undefined],
+    [{ currency: "invalid", is_enabled: true }, undefined],
+    [undefined, undefined],
+  ]) {
+    const rate_limits = {
+      limits: [{ kind: "session", percent: 0 }],
+      extra_usage,
+    };
+    assert.deepEqual(
+      readUsageOutput(JSON.stringify({ usage_report: { rate_limits } })),
+      {
+        windows: [{ minutes: 300, remaining: 100 }],
+        ...(expected ? { credits: expected } : {}),
+      },
+    );
+  }
+});
+
+test("Claude falls back to legacy result text when stream-json has no usage report", () => {
+  const now = Date.parse("2026-10-25T05:20:00Z");
+  assert.deepEqual(
+    readUsageOutput(
+      '{"type":"system","subtype":"init"}\ninvalid\n' +
+        JSON.stringify({ ...output, type: "result" }),
+      now,
+    ),
+    readUsage(output, now),
+  );
+  assert.deepEqual(
+    readUsageOutput(JSON.stringify(output, null, 2), now),
+    readUsage(output, now),
   );
 });

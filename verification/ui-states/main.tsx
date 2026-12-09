@@ -23,7 +23,7 @@ import { IntegrationsSettings } from "../../apps/client/src/IntegrationsSettings
 import { ClientInitialization } from "../../apps/client/src/ClientInitialization.tsx";
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
-import { X } from "lucide-react";
+import { Terminal, X } from "lucide-react";
 import { HostSetupDialog } from "../../apps/client/src/host-setup/HostSetupDialog.tsx";
 import { HostVersionSettings } from "../../apps/client/src/updates/HostVersionSettings.tsx";
 import {

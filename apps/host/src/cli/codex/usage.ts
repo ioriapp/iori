@@ -8,7 +8,11 @@ import {
 } from "./app-server-lock.ts";
 
 // https://learn.chatgpt.com/docs/app-server#6-rate-limits-chatgpt
-function readUsage(value: unknown): CliUsage | undefined {
+export function readUsage(
+  value: unknown,
+  previous?: CliUsage,
+  partial = false,
+): CliUsage | undefined {
   const payload = object(value);
   const limits = object(
     object(payload.rateLimitsByLimitId).codex ?? payload.rateLimits,
@@ -37,7 +41,67 @@ function readUsage(value: unknown): CliUsage | undefined {
         : {}),
     });
   }
-  return windows.length ? { windows } : undefined;
+  const mergedWindows =
+    partial &&
+    windows.length === 0 &&
+    limits.primary === undefined &&
+    limits.secondary === undefined &&
+    previous?.windows.length
+      ? previous.windows
+      : windows;
+  const creditData = object(limits.credits);
+  let credits: CliUsage["credits"];
+  if (partial && limits.credits == null) credits = previous?.credits;
+  else if (creditData.unlimited === true)
+    credits = { unit: "credits", unlimited: true };
+  else if (creditData.hasCredits === true) {
+    const balance = creditData.balance;
+    const remaining =
+      typeof balance === "number" ||
+      (typeof balance === "string" && balance.trim())
+        ? Number(balance)
+        : NaN;
+    credits =
+      Number.isFinite(remaining) && remaining >= 0
+        ? { unit: "credits", remaining }
+        : { unit: "credits", available: true };
+  }
+
+  const resetData = object(payload.rateLimitResetCredits);
+  let bankedResets: CliUsage["bankedResets"];
+  if (partial && payload.rateLimitResetCredits === undefined)
+    bankedResets = previous?.bankedResets;
+  else if (
+    typeof resetData.availableCount === "number" &&
+    Number.isSafeInteger(resetData.availableCount) &&
+    resetData.availableCount > 0
+  ) {
+    bankedResets = { availableCount: resetData.availableCount };
+    if (Array.isArray(resetData.credits)) {
+      for (const value of resetData.credits) {
+        const credit = object(value);
+        if (
+          credit.status === "available" &&
+          typeof credit.expiresAt === "number" &&
+          Number.isFinite(credit.expiresAt * 1000)
+        ) {
+          const expiresAt = credit.expiresAt * 1000;
+          if (
+            bankedResets.nextExpiresAt === undefined ||
+            expiresAt < bankedResets.nextExpiresAt
+          )
+            bankedResets.nextExpiresAt = expiresAt;
+        }
+      }
+    }
+  }
+  return mergedWindows.length || credits || bankedResets
+    ? {
+        windows: mergedWindows,
+        ...(credits ? { credits } : {}),
+        ...(bankedResets ? { bankedResets } : {}),
+      }
+    : undefined;
 }
 export const monitorUsage: UsageMonitor = async (
   shell,
@@ -52,17 +116,19 @@ export const monitorUsage: UsageMonitor = async (
   let resetTimer: NodeJS.Timeout | undefined;
   let closed = false;
   let refresh: () => void | Promise<void> = () => {};
-  const update = (value: unknown) => {
+  let lastUsage: CliUsage | undefined;
+  const update = (usage: CliUsage | undefined) => {
     if (closed || signal.aborted) return;
-    const usage = readUsage(value);
+    lastUsage = usage;
     if (resetTimer) clearTimeout(resetTimer);
     changed(usage);
-    const nextReset = usage?.windows
-      .flatMap((window) =>
-        window.resetsAt && window.resetsAt > Date.now()
-          ? [window.resetsAt]
-          : [],
-      )
+    const now = Date.now();
+    const nextReset = [
+      ...(usage?.windows.map((window) => window.resetsAt) ?? []),
+      usage?.credits?.resetsAt,
+      usage?.bankedResets?.nextExpiresAt,
+    ]
+      .filter((time): time is number => time !== undefined && time > now)
       .sort((a, b) => a - b)[0];
     if (nextReset)
       // Node delays above 2^31-1 overflow to 1ms. Wake and reread instead.
@@ -110,13 +176,18 @@ export const monitorUsage: UsageMonitor = async (
           refresh();
           releaseLock();
         } else if (typeof value.id === "number") {
-          update(value.error ? undefined : value.result);
+          update(
+            readUsage(value.error ? undefined : value.result, undefined, false),
+          );
           resolvePending?.();
           resolvePending = undefined;
           pending = undefined;
         } else if (value.method === "account/rateLimits/updated")
-          update(value.params);
-        else if (value.method === "account/updated") refresh();
+          update(readUsage(value.params, lastUsage, true));
+        else if (value.method === "account/updated") {
+          lastUsage = undefined;
+          refresh();
+        }
       },
     );
   } finally {

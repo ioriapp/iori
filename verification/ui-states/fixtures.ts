@@ -1107,18 +1107,158 @@ export function usageSnapshot(id: string): CliListResult {
   const state = Number(id.split("-").at(-1));
   const now = Date.now();
   const entries = Object.entries(clis);
+  const claude = entries.find(([, cli]) => cli.name === "Claude Code")!;
   const codex = entries.find(([, cli]) => cli.name === "Codex")!;
-  const ordered = [codex, ...entries.filter(([key]) => key !== codex[0])];
+  const ordered = [26, 28].includes(state)
+    ? [claude, ...entries.filter(([key]) => key !== claude[0])]
+    : [codex, ...entries.filter(([key]) => key !== codex[0])];
   const agents = id.includes("-agents-");
   const count = agents
     ? 7
     : state === 11
       ? 0
-      : [1, 6, 7, 8, 9, 15, 22, 23, 25].includes(state)
+      : [1, 6, 7, 8, 9, 15, 22, 23, 25, 26, 27, 28].includes(state)
         ? 1
-        : [3, 4, 5, 14, 24].includes(state)
+        : [3, 4, 5, 14, 24, 29].includes(state)
           ? 7
           : 3;
+  const standardWindows = (index: number) => [
+    {
+      minutes: state === 15 ? 10080 : 300,
+      remaining: [8, 9, 25].includes(state) ? 17 : 78,
+      resetsAt: now + 87 * 60000,
+      ...(state === 15
+        ? { name: "gpt-6.1-sol Preview Model Groups" }
+        : state === 7
+          ? { name: "gpt-6.1-sol" }
+          : {}),
+    },
+    {
+      minutes: 10080,
+      remaining: [8, 9].includes(state) ? 0 : 42,
+      resetsAt: now + 4680 * 60000,
+    },
+    ...(agents
+      ? [
+          {
+            name: "gpt-6.1-sol",
+            minutes: 1440,
+            remaining: 64,
+            resetsAt: now + 720 * 60000,
+          },
+          {
+            name: "gpt-6.1-sol",
+            minutes: 43200,
+            remaining: 35,
+            resetsAt: now + 14400 * 60000,
+          },
+        ]
+      : []),
+  ];
+  const creditsAndResetsUsage = (index: number) => {
+    const observedAt = now - index * 33 * 60000;
+    if (state === 26) {
+      return {
+        observedAt,
+        windows: standardWindows(index),
+        credits: {
+          unit: "currency" as const,
+          currency: "USD",
+          used: 0,
+          limit: 10,
+          resetsAt: now + 7 * 1440 * 60000,
+        },
+      };
+    }
+    if (state === 27) {
+      return {
+        observedAt,
+        windows: standardWindows(index),
+        credits: {
+          unit: "credits" as const,
+          remaining: 64190,
+        },
+        bankedResets: {
+          availableCount: 2,
+          nextExpiresAt: now + (7 * 1440 + 18 * 60) * 60000,
+        },
+      };
+    }
+    if (state === 28) {
+      return {
+        observedAt,
+        windows: [],
+        credits: {
+          unit: "currency" as const,
+          currency: "USD",
+          remaining: 10,
+        },
+      };
+    }
+    if (state === 29) {
+      switch (index) {
+        case 0:
+          return {
+            observedAt,
+            windows: standardWindows(index),
+            credits: { unit: "credits" as const, remaining: 64190 },
+            bankedResets: {
+              availableCount: 2,
+              nextExpiresAt: now + (7 * 1440 + 18 * 60) * 60000,
+            },
+          };
+        case 1:
+          return {
+            observedAt,
+            windows: standardWindows(index),
+            credits: {
+              unit: "currency" as const,
+              currency: "USD",
+              used: 8.5,
+              limit: 10,
+              resetsAt: now + 5 * 1440 * 60000,
+            },
+          };
+        case 2:
+          return {
+            observedAt,
+            windows: [],
+            credits: {
+              unit: "currency" as const,
+              currency: "USD",
+              unlimited: true,
+              used: 12.34,
+            },
+          };
+        case 3:
+          return {
+            observedAt,
+            windows: [],
+            credits: { unit: "credits" as const, available: true },
+          };
+        case 4:
+          return {
+            observedAt,
+            windows: [],
+            credits: {
+              unit: "currency" as const,
+              currency: "USD",
+              used: 10,
+              limit: 10,
+            },
+          };
+        case 5:
+          return {
+            observedAt,
+            windows: [],
+            bankedResets: { availableCount: 1 },
+          };
+        default:
+          return { observedAt, windows: standardWindows(index) };
+      }
+    }
+    return { observedAt, windows: standardWindows(index) };
+  };
   return {
     clis: ordered.slice(0, count).map(([id, cli], index) => ({
       ...cli,
@@ -1129,44 +1269,7 @@ export function usageSnapshot(id: string): CliListResult {
       id,
       hidden: false,
       usage:
-        agents && index % 2 === 1
-          ? undefined
-          : {
-              observedAt: now - index * 33 * 60000,
-              windows: [
-                {
-                  minutes: state === 15 ? 10080 : 300,
-                  remaining: [8, 9, 25].includes(state) ? 17 : 78,
-                  resetsAt: now + 87 * 60000,
-                  ...(state === 15
-                    ? { name: "gpt-6.1-sol Preview Model Groups" }
-                    : state === 7
-                      ? { name: "gpt-6.1-sol" }
-                      : {}),
-                },
-                {
-                  minutes: 10080,
-                  remaining: [8, 9].includes(state) ? 0 : 42,
-                  resetsAt: now + 4680 * 60000,
-                },
-                ...(agents
-                  ? [
-                      {
-                        name: "gpt-6.1-sol",
-                        minutes: 1440,
-                        remaining: 64,
-                        resetsAt: now + 720 * 60000,
-                      },
-                      {
-                        name: "gpt-6.1-sol",
-                        minutes: 43200,
-                        remaining: 35,
-                        resetsAt: now + 14400 * 60000,
-                      },
-                    ]
-                  : []),
-              ],
-            },
+        agents && index % 2 === 1 ? undefined : creditsAndResetsUsage(index),
     })),
   };
 }
@@ -1174,9 +1277,9 @@ function usageFixture(id: string): Fixture {
   const state = Number(id.split("-").at(-1));
   const list = usageSnapshot(id);
   const first = list.clis[0]?.id;
-  const open = [5, 14, 24].includes(state)
+  const open = [5, 14, 24, 29].includes(state)
     ? "all"
-    : [6, 7, 8, 9, 12, 15, 22, 23].includes(state)
+    : [6, 7, 8, 9, 12, 15, 22, 23, 26, 27, 28].includes(state)
       ? first
       : null;
   const board: BoardData = {

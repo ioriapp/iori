@@ -1,3 +1,29 @@
+export type CliUsageCredits = {
+  /** Unit kind: ISO 4217 currency code or generic credit count. */
+  unit: "currency" | "credits";
+  /** Required when unit === "currency" (3-letter uppercase ISO 4217 code, e.g. "USD"). */
+  currency?: string;
+  /** Unlimited credits / spend cap. */
+  unlimited?: boolean;
+  /** Remaining credit balance (non-negative finite number; no fixed cap). */
+  remaining?: number;
+  /** Amount spent in the current period (non-negative finite number). */
+  used?: number;
+  /** Maximum spend / credit limit for the period (positive finite number). */
+  limit?: number;
+  /** Credits are available, even when no numeric balance is reported. */
+  available?: boolean;
+  /** Optional reset timestamp in epoch ms. */
+  resetsAt?: number;
+};
+
+export type CliUsageBankedResets = {
+  /** Number of available rate limit resets (positive safe integer). */
+  availableCount: number;
+  /** Earliest known expiration timestamp in epoch ms, if available. */
+  nextExpiresAt?: number;
+};
+
 export type CliUsage = {
   observedAt?: number;
   windows: {
@@ -9,6 +35,8 @@ export type CliUsage = {
      * without a matching pattern are display-only. */
     modelPatterns?: string[];
   }[];
+  credits?: CliUsageCredits;
+  bankedResets?: CliUsageBankedResets;
 };
 /**
  * Orders usage windows: unnamed windows first, then named groups in first-seen
@@ -86,14 +114,80 @@ export function statusBarUsageWindows<T extends CliUsage["windows"][number]>(
   );
   return windows.filter((window) => selected.has(window));
 }
-/** A Host/CLI may send a malformed window; keep only complete usable windows. */
+function parseCliUsageCredits(value: unknown): CliUsageCredits | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    return undefined;
+  const input = value as Record<string, unknown>;
+  if (input.unit !== "currency" && input.unit !== "credits") return undefined;
+  const credits: CliUsageCredits = { unit: input.unit };
+  if (input.unit === "currency") {
+    if (
+      typeof input.currency !== "string" ||
+      !/^[A-Z]{3}$/u.test(input.currency)
+    )
+      return undefined;
+    credits.currency = input.currency;
+  }
+  if (input.unlimited === true) credits.unlimited = true;
+  if (input.available === true) credits.available = true;
+  if (
+    typeof input.remaining === "number" &&
+    Number.isFinite(input.remaining) &&
+    input.remaining >= 0
+  )
+    credits.remaining = input.remaining;
+  if (
+    typeof input.used === "number" &&
+    Number.isFinite(input.used) &&
+    input.used >= 0
+  ) {
+    if (
+      typeof input.limit === "number" &&
+      Number.isFinite(input.limit) &&
+      input.limit > 0
+    ) {
+      credits.used = input.used;
+      credits.limit = input.limit;
+    } else if (credits.unlimited) credits.used = input.used;
+  }
+  if (typeof input.resetsAt === "number" && Number.isFinite(input.resetsAt))
+    credits.resetsAt = input.resetsAt;
+  return credits.unlimited ||
+    credits.available ||
+    credits.remaining !== undefined ||
+    (credits.used !== undefined && credits.limit !== undefined)
+    ? credits
+    : undefined;
+}
+function parseCliUsageBankedResets(
+  value: unknown,
+): CliUsageBankedResets | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    return undefined;
+  const input = value as Record<string, unknown>;
+  if (
+    typeof input.availableCount !== "number" ||
+    !Number.isSafeInteger(input.availableCount) ||
+    input.availableCount <= 0
+  )
+    return undefined;
+  return {
+    availableCount: input.availableCount,
+    ...(typeof input.nextExpiresAt === "number" &&
+    Number.isFinite(input.nextExpiresAt)
+      ? { nextExpiresAt: input.nextExpiresAt }
+      : {}),
+  };
+}
+/** Keep usable usage data even when other fields received from a Host/CLI are malformed. */
 export function parseCliUsage(value: unknown): CliUsage | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value))
     return undefined;
   const input = value as Record<string, unknown>;
-  if (!Array.isArray(input.windows)) return undefined;
+  if (input.windows !== undefined && !Array.isArray(input.windows))
+    return undefined;
   const windows: CliUsage["windows"] = [];
-  for (const value of input.windows) {
+  for (const value of input.windows ?? []) {
     if (!value || typeof value !== "object" || Array.isArray(value)) continue;
     const window = value as Record<string, unknown>;
     if (
@@ -130,13 +224,19 @@ export function parseCliUsage(value: unknown): CliUsage | undefined {
         : {}),
     });
   }
-  return windows.length
+  const credits = parseCliUsageCredits(input.credits);
+  const bankedResets = parseCliUsageBankedResets(input.bankedResets);
+  return windows.length > 0 ||
+    credits !== undefined ||
+    bankedResets !== undefined
     ? {
         windows,
         ...(typeof input.observedAt === "number" &&
         Number.isFinite(input.observedAt)
           ? { observedAt: input.observedAt }
           : {}),
+        ...(credits ? { credits } : {}),
+        ...(bankedResets ? { bankedResets } : {}),
       }
     : undefined;
 }

@@ -1,4 +1,4 @@
-import type { CliUsage } from "@iori/protocol";
+import type { CliUsage, CliUsageCredits } from "@iori/protocol";
 import { object } from "../hooks.ts";
 import { runInShell } from "../shell-command.ts";
 import { monitorUsageCommand } from "../usage.ts";
@@ -58,12 +58,119 @@ function timeInUtc(
     : undefined;
 }
 
-/** /usage is returned as text in the CLI's JSON result, with TZ=UTC. */
-export function readUsage(
-  value: unknown,
-  now = Date.now(),
+function namedWindow(name: string | undefined) {
+  return name
+    ? {
+        name,
+        ...(name.toLowerCase() === "fable"
+          ? {
+              modelPatterns: [
+                "fable",
+                "fable-*",
+                "claude-fable-*",
+                "claude-fable",
+              ],
+            }
+          : {}),
+      }
+    : {};
+}
+
+function readCredits(value: unknown): CliUsageCredits | undefined {
+  const extra = object(value);
+  const currency =
+    typeof extra.currency === "string" ? extra.currency.toUpperCase() : "";
+  if (!/^[A-Z]{3}$/u.test(currency)) return undefined;
+  const digits =
+    new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency,
+    }).resolvedOptions().maximumFractionDigits ?? 2;
+  const divisor = 10 ** digits;
+  const used =
+    typeof extra.used_credits === "number" &&
+    Number.isFinite(extra.used_credits) &&
+    extra.used_credits >= 0
+      ? extra.used_credits / divisor
+      : undefined;
+  if (
+    typeof extra.monthly_limit === "number" &&
+    Number.isFinite(extra.monthly_limit) &&
+    extra.monthly_limit > 0 &&
+    used !== undefined
+  )
+    return {
+      unit: "currency",
+      currency,
+      used,
+      limit: extra.monthly_limit / divisor,
+    };
+  if (extra.monthly_limit == null && extra.is_enabled === true)
+    return {
+      unit: "currency",
+      currency,
+      unlimited: true,
+      ...(used !== undefined ? { used } : {}),
+    };
+  return undefined;
+}
+
+function rateLimits(value: unknown): Record<string, unknown> | undefined {
+  const limits = object(object(value).usage_report).rate_limits;
+  return limits && typeof limits === "object" && !Array.isArray(limits)
+    ? object(limits)
+    : undefined;
+}
+
+function readStructuredUsage(
+  limits: Record<string, unknown>,
 ): CliUsage | undefined {
-  const text = object(value).result;
+  const windows: CliUsage["windows"] = [];
+  if (Array.isArray(limits.limits)) {
+    for (const value of limits.limits) {
+      const limit = object(value);
+      const used = limit.percent;
+      if (
+        typeof used !== "number" ||
+        !Number.isFinite(used) ||
+        used < 0 ||
+        used > 100
+      )
+        continue;
+      const kind = limit.kind;
+      if (
+        kind !== "session" &&
+        kind !== "weekly_all" &&
+        kind !== "weekly_scoped"
+      )
+        continue;
+      const displayName = object(object(limit.scope).model).display_name;
+      const name =
+        kind === "weekly_scoped" &&
+        typeof displayName === "string" &&
+        displayName.trim()
+          ? displayName
+          : undefined;
+      // An unnamed window would apply to every model.
+      if (kind === "weekly_scoped" && !name) continue;
+      const resetsAt =
+        typeof limit.resets_at === "string" ? Date.parse(limit.resets_at) : NaN;
+      windows.push({
+        minutes: kind === "session" ? 300 : 10080,
+        remaining: 100 - used,
+        ...(Number.isFinite(resetsAt) ? { resetsAt } : {}),
+        ...namedWindow(name),
+      });
+    }
+  }
+  const credits = readCredits(limits.extra_usage);
+  return windows.length || credits
+    ? { windows, ...(credits ? { credits } : {}) }
+    : undefined;
+}
+
+/** Older CLIs return /usage as text in the JSON result, with TZ=UTC. */
+function readLegacyUsage(text: unknown, now: number): CliUsage | undefined {
   if (typeof text !== "string") return undefined;
   const windows: CliUsage["windows"] = [];
   for (const line of text.split(/\r?\n/u)) {
@@ -143,37 +250,58 @@ export function readUsage(
       remaining: 100 - used,
       minutes: match[1] === "session" ? 300 : 10080,
       ...(resetsAt !== undefined ? { resetsAt } : {}),
-      ...(name
-        ? {
-            name,
-            ...(name.toLowerCase() === "fable"
-              ? {
-                  modelPatterns: [
-                    "fable",
-                    "fable-*",
-                    "claude-fable-*",
-                    "claude-fable",
-                  ],
-                }
-              : {}),
-          }
-        : {}),
+      ...namedWindow(name),
     });
   }
   return windows.length ? { windows } : undefined;
 }
+export function readUsage(
+  value: unknown,
+  now = Date.now(),
+): CliUsage | undefined {
+  const limits = rateLimits(value);
+  return limits
+    ? readStructuredUsage(limits)
+    : readLegacyUsage(object(value).result, now);
+}
+
+export function readUsageOutput(
+  output: string,
+  now = Date.now(),
+): CliUsage | undefined {
+  // A single JSON object can also be formatted across multiple lines.
+  try {
+    return readUsage(JSON.parse(output), now);
+  } catch {
+    // Otherwise read each stream-json line independently.
+  }
+  let result: unknown;
+  for (const line of output.split(/\r?\n/u)) {
+    let value: Record<string, unknown>;
+    try {
+      value = object(JSON.parse(line));
+    } catch {
+      continue;
+    }
+    const limits = rateLimits(value);
+    if (limits) return readStructuredUsage(limits);
+    if (value.type === "result") result = value.result;
+  }
+  return readLegacyUsage(result, now);
+}
+
 export const monitorUsage = monitorUsageCommand(
   async (shell, command, signal) => {
     const result = await runInShell(
       shell,
       command +
-        ' -p "/usage" --output-format json --no-session-persistence --safe-mode --strict-mcp-config',
+        ' -p "/usage" --output-format stream-json --verbose --no-session-persistence --safe-mode --strict-mcp-config',
       signal,
       undefined,
       true,
       { TZ: "UTC" },
     );
-    return result.code === 0 ? readUsage(JSON.parse(result.output)) : undefined;
+    return result.code === 0 ? readUsageOutput(result.output) : undefined;
   },
   60000, // The CLI reports reset times with minute precision.
 );

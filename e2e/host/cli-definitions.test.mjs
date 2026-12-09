@@ -818,6 +818,67 @@ test("利用枠の再取得は時刻と値を送り、連続した依頼をま�
     assert.equal(Number(await readFile(counter, "utf8")), before + 1);
   }));
 
+test("クレジットとレート制限リセットをCLI一覧とイベントに返す", (t) =>
+  runHostTest(t, async ({ client, stage }) => {
+    const windows = [{ remaining: 75, minutes: 300 }];
+    const credits = {
+      unit: "currency",
+      currency: "USD",
+      used: 0,
+      limit: 10,
+    };
+    const bankedResets = {
+      availableCount: 2,
+      nextExpiresAt: Date.now() + 7 * 86400000,
+    };
+    const cases = [
+      {
+        id: "valid-credits",
+        input: { credits, bankedResets },
+        expected: { windows: [], credits, bankedResets },
+      },
+      {
+        id: "invalid-credits",
+        input: {
+          windows,
+          credits: { unit: "currency", used: 0, limit: 10 },
+          bankedResets: { availableCount: 0 },
+        },
+        expected: { windows },
+      },
+    ];
+    const events = await client.events();
+    await events.waitFor((event) => event.type === "snapshot");
+    for (const { id, input, expected } of cases) {
+      stage(`${id} の利用枠を取得する`);
+      const file = await uploadDefinitionFile(
+        client,
+        "usage.mjs",
+        `console.log(JSON.stringify(${JSON.stringify(input)}));`,
+      );
+      await client.request("cli.definition.save", {
+        definition: JSON.stringify({
+          ...definition(id),
+          usage: { script: "usage.mjs" },
+        }),
+        files: [file],
+      });
+      await client.request("cli.list", {});
+      const event = await events.waitFor(
+        (event) => event.type === "cli.usage" && event.cliId === id,
+      );
+      assert.deepEqual(event.usage, {
+        ...expected,
+        observedAt: event.usage?.observedAt,
+      });
+      const list = await client.request("cli.list", {});
+      assert.deepEqual(
+        list.clis.find((cli) => cli.id === id).usage,
+        event.usage,
+      );
+    }
+  }));
+
 test("Museの利用枠は再取得後も表示され、読み直した値に更新される", (t) =>
   runHostTest(t, async ({ client, dataRoot, stage }) => {
     await writeFile(

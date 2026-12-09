@@ -20,4 +20,14 @@ export const allStates = [
   { id: "usage-bar-23", label: "更新している間（棒）" },
   { id: "usage-bar-24", label: "全 CLI の更新と時刻（棒）" },
   { id: "usage-bar-25", label: "最も厳しい窓が注意の色（棒）" },
+  { id: "usage-bar-26", label: "Claude 型の利用枠と上限ありクレジット" },
+  {
+    id: "usage-bar-27",
+    label: "Codex 型の利用枠・残数クレジット・レート制限リセット",
+  },
+  { id: "usage-bar-28", label: "周期利用枠なしのクレジットのみ CLI" },
+  {
+    id: "usage-bar-29",
+    label: "全 CLI ポップオーバー（クレジット・レート制限リセット含む）",
+  },
 ];

@@ -310,7 +310,7 @@ iori は Team の子の委譲の節目や、Board の集計時に Tokens を読�
 
 ### Usage のスクリプト
 
-入力は空の JSON オブジェクト `{}` です。CLI の利用枠を読み込むコマンドを呼び、その結果を読み取って、取得できた期間ごとの枠を返します。
+入力は空の JSON オブジェクト `{}` です。CLI の利用枠を読み込むコマンドを呼び、その結果を読み取って、取得できた周期利用枠、クレジット、保存済みレート制限リセットを返します。
 
 ```json
 {
@@ -326,7 +326,12 @@ iori は Team の子の委譲の節目や、Board の集計時に Tokens を読�
 }
 ```
 
-`remaining` は残量の割合（0〜100）、`minutes` は枠の長さ（分）です。`resetsAt` は Unix epoch からのミリ秒で書く回復時刻で、省略できます。`name`・`modelPatterns` は名前付きの枠やモデルのグループを分ける時に使い、省略できます。読み込めた枠だけを返します。ここで呼ぶコマンドは、ログインを始めたり、モデルへ要求を送ったりしないものにします。iori は応答の終了・回復時刻・該当の画面を開いた時に Usage を再読み込みします。
+`remaining` は残量の割合（0〜100）、`minutes` は枠の長さ（分）です。`resetsAt` は Unix epoch からのミリ秒で書く回復時刻で、省略できます。`name`・`modelPatterns` は名前付きの枠やモデルのグループを分ける時に使い、省略できます。取得できた値だけを返します。`credits` または `bankedResets` がある場合、`windows` は省略するか空配列にできます。追加できる2つのオブジェクトの項目は次のとおりです（`?` の付いた項目は省略できます）。
+
+- `credits`: `{ unit: "currency" | "credits", currency?: "USD", unlimited?: boolean, remaining?: number, used?: number, limit?: number, available?: boolean, resetsAt?: number }`。金額・クレジット数は指定した単位で、`resetsAt` はリセット時刻を Unix epoch からのミリ秒で返します。
+- `bankedResets`: `{ availableCount: number, nextExpiresAt?: number }`。利用可能なレート制限リセットの回数と、判明している最も近い期限切れ時刻を Unix epoch からのミリ秒で返します。
+
+ここで呼ぶコマンドは、ログインを始めたり、モデルへ要求を送ったりしないものにします。iori は応答の終了・回復時刻・該当の画面を開いた時に Usage を再読み込みします。
 
 どちらの機能も、`script` の代わりに `command` の `args` を使えます。配列の先頭に実行するコマンド、その後に引数を1つずつ書きます。JSON の入出力は同じで、シェルの展開は動かしません。追加の道具が必要なら Host にインストールしてください。スクリプトとコマンドはそのユーザーのログイン環境で動きます。Windows ではシステムとユーザーの環境変数を使います。別のプロセスとして動き、iori が保存しているデバイスの鍵・Forge のトークン・Team の秘密値は渡されません。
 

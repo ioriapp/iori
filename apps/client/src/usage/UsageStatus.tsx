@@ -28,11 +28,16 @@ import {
 } from "../components/ui/dropdown-menu.tsx";
 import { useCliList } from "../cli-list.ts";
 import {
+  formatUsageBankedResetsCount,
+  formatUsageBankedResetsExpiry,
+  formatUsageCreditsRange,
+  formatUsageCreditsText,
   formatUsageLength,
   formatUsageDuration,
   formatUpdatedAt,
   formatUsageIdeal,
   formatUsageOverPace,
+  usageCreditsRemainingPercent,
   usagePaceInfo,
 } from "../usage-format.ts";
 import { useUsagePreferences } from "./preferences.tsx";
@@ -48,7 +53,7 @@ const hoverDelay = /Mac/.test(navigator.platform) ? 1500 : 500;
 const allUsage = (language: string) =>
   language.toLowerCase().startsWith("ja") ? "利用枠" : "Usage";
 
-const percentage = (window: UsageWindow, display: Display) =>
+const percentage = (window: { remaining: number }, display: Display) =>
   Math.round(
     display === "remaining" ? window.remaining : 100 - window.remaining,
   );
@@ -102,21 +107,36 @@ function usageLabel(
   display: Display,
   selected?: UsageWindowSelection,
 ) {
-  const window = selectUsageWindow(cli.windows, selected)!;
-  const label =
-    windowLabel(window) +
-    " " +
-    percentage(window, display) +
-    "% " +
-    (display === "remaining" ? "left" : "used");
-  return (
-    (language.toLowerCase().startsWith("ja")
-      ? `${cli.name}の利用枠 `
-      : `${cli.name} usage `) + label
-  );
+  const ja = language.toLowerCase().startsWith("ja");
+  const prefix = ja ? `${cli.name}の利用枠` : `${cli.name} usage`;
+  const window = selectUsageWindow(cli.windows, selected);
+  if (window) {
+    const label =
+      windowLabel(window) +
+      " " +
+      percentage(window, display) +
+      "% " +
+      (display === "remaining" ? "left" : "used");
+    return `${prefix} ${label}`;
+  }
+  const credits = cli.usage?.credits;
+  if (credits) {
+    const remaining = usageCreditsRemainingPercent(credits);
+    if (remaining !== undefined) {
+      const creditsHeading = ja ? "クレジット" : "Credits";
+      return `${prefix} ${creditsHeading} ${percentage({ remaining }, display)}% ${display === "remaining" ? "left" : "used"}`;
+    }
+    const text = formatUsageCreditsText(credits, language);
+    if (text) return `${prefix} ${text}`;
+  }
+  const banked = cli.usage?.bankedResets;
+  if (banked && banked.availableCount >= 1) {
+    return `${prefix} ${formatUsageBankedResetsCount(banked.availableCount, language)}`;
+  }
+  return prefix;
 }
 
-function tone(window: UsageWindow) {
+function tone(window: { remaining: number }) {
   return window.remaining === 0
     ? "var(--status-failed)"
     : window.remaining <= 20
@@ -124,7 +144,7 @@ function tone(window: UsageWindow) {
       : "var(--muted-foreground)";
 }
 
-function numberTone(window: UsageWindow) {
+function numberTone(window: { remaining: number }) {
   return window.remaining === 0
     ? "var(--status-failed-text)"
     : window.remaining <= 20
@@ -132,7 +152,7 @@ function numberTone(window: UsageWindow) {
       : undefined;
 }
 
-function trackColor(window: UsageWindow) {
+function trackColor(window: { remaining: number }) {
   return window.remaining === 0
     ? "color-mix(in oklch, var(--status-failed) 35%, transparent)"
     : "color-mix(in oklch, var(--muted-foreground) 35%, transparent)";
@@ -142,7 +162,7 @@ function MiniBar({
   window,
   display,
 }: {
-  window: UsageWindow;
+  window: { remaining: number };
   display: Display;
 }) {
   const value = percentage(window, display);
@@ -166,7 +186,7 @@ function FullWidthBar({
   display,
   markerPercent,
 }: {
-  window: UsageWindow;
+  window: { remaining: number };
   display: Display;
   markerPercent?: number;
 }) {
@@ -349,6 +369,30 @@ function UsageDetail({
   const pinnedWindow = selectable
     ? findSelectedWindow(cli.windows, selected)
     : undefined;
+  const ja = language.toLowerCase().startsWith("ja");
+  const credits = cli.usage?.credits;
+  const creditsRemaining = credits
+    ? usageCreditsRemainingPercent(credits)
+    : undefined;
+  const creditsRangeText =
+    credits && creditsRemaining !== undefined
+      ? formatUsageCreditsRange(credits, language)
+      : undefined;
+  const creditsText =
+    credits && creditsRemaining === undefined
+      ? formatUsageCreditsText(credits, language)
+      : undefined;
+  const hasCredits =
+    credits !== undefined &&
+    ((creditsRemaining !== undefined && creditsRangeText !== undefined) ||
+      creditsText !== undefined);
+  const bankedResets = cli.usage?.bankedResets;
+  const hasBankedResets =
+    bankedResets !== undefined && bankedResets.availableCount >= 1;
+  const bankedExpiryText =
+    hasBankedResets && bankedResets.nextExpiresAt !== undefined
+      ? formatUsageBankedResetsExpiry(bankedResets.nextExpiresAt, language, now)
+      : undefined;
 
   return (
     <section
@@ -452,6 +496,73 @@ function UsageDetail({
           </div>
         );
       })}
+      {hasCredits && credits && (
+        <div
+          className={
+            cli.windows.length > 0 ? "mt-3.5 border-t border-border pt-3" : ""
+          }
+        >
+          {creditsRemaining !== undefined && creditsRangeText !== undefined ? (
+            <>
+              <div className="flex min-w-0 items-center justify-between gap-2">
+                <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                  {ja ? "クレジット" : "Credits"}
+                </span>
+                <span
+                  className="flex-none whitespace-nowrap tabular-nums"
+                  style={{ color: numberTone({ remaining: creditsRemaining }) }}
+                >
+                  {percentage({ remaining: creditsRemaining }, display)}%{" "}
+                  {display === "remaining" ? "left" : "used"}
+                </span>
+              </div>
+              <FullWidthBar
+                window={{ remaining: creditsRemaining }}
+                display={display}
+              />
+              <div className="mt-0.5 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 text-xs text-muted-foreground tabular-nums">
+                <span>{creditsRangeText}</span>
+                {credits.resetsAt !== undefined && (
+                  <span>{resetLabel(credits.resetsAt, language, now)}</span>
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="font-medium text-foreground">
+                {ja ? "クレジット" : "Credits"}
+              </div>
+              <div className="mt-1 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 text-xs text-muted-foreground tabular-nums">
+                <span>{creditsText}</span>
+                {credits.resetsAt !== undefined && (
+                  <span>{resetLabel(credits.resetsAt, language, now)}</span>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      )}
+      {hasBankedResets && bankedResets && (
+        <div
+          className={
+            cli.windows.length > 0 || hasCredits
+              ? "mt-3.5 border-t border-border pt-3"
+              : ""
+          }
+        >
+          <div className="font-medium text-foreground">
+            {formatUsageBankedResetsCount(
+              bankedResets.availableCount,
+              language,
+            )}
+          </div>
+          {bankedExpiryText !== undefined && (
+            <p className="mt-0.5 mb-0 text-xs text-muted-foreground tabular-nums">
+              {bankedExpiryText}
+            </p>
+          )}
+        </div>
+      )}
     </section>
   );
 }
@@ -638,7 +749,13 @@ export function UsageStatus({
   } = useUsagePreferences();
   const { all } = useCliList(hostKey, revision);
   const clis = all.clis
-    .filter((cli) => !cli.hidden && cli.usage?.windows.length)
+    .filter(
+      (cli) =>
+        !cli.hidden &&
+        (cli.usage?.windows.length ||
+          cli.usage?.credits ||
+          (cli.usage?.bankedResets?.availableCount ?? 0) >= 1),
+    )
     .map((cli) => ({ ...cli, hostKey, windows: cli.usage!.windows }));
   useUsageRefresh(hostKey, connected);
   const [mobile, setMobile] = useState(matchMedia("(max-width:639px)").matches);
@@ -779,18 +896,25 @@ export function UsageStatus({
     const saved = selectedWindows[cli.id];
     const pinnedMatch = findSelectedWindow(cli.windows, saved);
     const windows = statusBarUsageWindows(cli.windows, pinnedMatch);
-    const active = selectUsageWindow(cli.windows, saved)!;
+    const active = selectUsageWindow(cli.windows, saved);
     return (
       <>
         <CliIcon cli={cli} hostKey={hostKey} size={14} />
-        <span className="usage-mini-graphs flex flex-col items-center gap-0.5 max-sm:hidden">
-          {windows.map((window, index) => (
-            <MiniBar window={window} display={display} key={index} />
-          ))}
-        </span>
-        <span className="tabular-nums" style={{ color: numberTone(active) }}>
-          {percentage(active, display)}%
-        </span>
+        {active && (
+          <>
+            <span className="usage-mini-graphs flex flex-col items-center gap-0.5 max-sm:hidden">
+              {windows.map((window, index) => (
+                <MiniBar window={window} display={display} key={index} />
+              ))}
+            </span>
+            <span
+              className="tabular-nums"
+              style={{ color: numberTone(active) }}
+            >
+              {percentage(active, display)}%
+            </span>
+          </>
+        )}
       </>
     );
   };

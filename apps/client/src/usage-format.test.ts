@@ -3,10 +3,17 @@ import { test } from "node:test";
 import {
   formatUpdatedAt,
   formatUsage,
+  formatUsageBankedResetsCount,
+  formatUsageBankedResetsExpiry,
+  formatUsageCreditsCount,
+  formatUsageCreditsRange,
+  formatUsageCreditsText,
+  formatUsageCurrency,
   formatUsageDuration,
   formatUsageIdeal,
   formatUsageLength,
   formatUsageOverPace,
+  usageCreditsRemainingPercent,
   usagePaceInfo,
 } from "./usage-format.ts";
 
@@ -235,4 +242,164 @@ test("usage pace computes ideal marker, signed diff, and depletion time across m
   assert.equal(subMinute.depletionMinutes, 1);
   assert.equal(formatUsageOverPace(subMinute, "en"), "+94% · Runs out in ~1m");
   assert.equal(formatUsageOverPace(subMinute, "ja"), "+94% · あと約 1m で上限");
+});
+
+test("currency and credit count formatters format values and handle fallbacks", () => {
+  assert.equal(formatUsageCurrency(0, "USD"), "$0.00");
+  assert.equal(formatUsageCurrency(-0, "USD"), "$0.00");
+  assert.equal(formatUsageCurrency(10, "USD"), "$10.00");
+  assert.equal(formatUsageCurrency(12.34, "USD"), "$12.34");
+  assert.equal(formatUsageCurrency(1000, "JPY"), "¥1,000");
+  assert.equal(formatUsageCurrency(10, "INVALID"), "10.00 INVALID");
+
+  assert.equal(formatUsageCreditsCount(64190), "64,190");
+  assert.equal(formatUsageCreditsCount(64189.6), "64,190");
+  assert.equal(formatUsageCreditsCount(120.4), "120");
+  assert.equal(formatUsageCreditsCount(-0.2), "0");
+});
+
+test("capped credits compute remaining percent and range text", () => {
+  assert.equal(usageCreditsRemainingPercent({ used: 0, limit: 10 }), 100);
+  assert.equal(usageCreditsRemainingPercent({ used: 8, limit: 10 }), 20);
+  assert.equal(usageCreditsRemainingPercent({ used: 10, limit: 10 }), 0);
+  assert.equal(usageCreditsRemainingPercent({ used: 12, limit: 10 }), 0);
+  assert.equal(
+    usageCreditsRemainingPercent({ used: 5, limit: 10, unlimited: true }),
+    undefined,
+  );
+  assert.equal(usageCreditsRemainingPercent({ used: 5 }), undefined);
+  assert.equal(usageCreditsRemainingPercent({ used: 5, limit: 0 }), undefined);
+
+  assert.equal(
+    formatUsageCreditsRange(
+      { unit: "currency", currency: "USD", used: 0, limit: 10 },
+      "en",
+    ),
+    "$0.00 / $10.00",
+  );
+  assert.equal(
+    formatUsageCreditsRange({ unit: "credits", used: 120, limit: 1000 }, "ja"),
+    "120 / 1,000 クレジット",
+  );
+  assert.equal(
+    formatUsageCreditsRange({ unit: "credits", used: 120, limit: 1000 }, "en"),
+    "120 / 1,000 credits",
+  );
+});
+
+test("credits text formats remaining balance, unlimited, and available states", () => {
+  assert.equal(
+    formatUsageCreditsText({ unit: "credits", remaining: 64190 }, "ja-JP"),
+    "残り 64,190 クレジット",
+  );
+  assert.equal(
+    formatUsageCreditsText({ unit: "credits", remaining: 64190 }, "en-US"),
+    "64,190 credits available",
+  );
+  assert.equal(
+    formatUsageCreditsText(
+      { unit: "currency", currency: "USD", remaining: 10 },
+      "ja",
+    ),
+    "残り $10.00",
+  );
+  assert.equal(
+    formatUsageCreditsText(
+      { unit: "currency", currency: "USD", remaining: 10 },
+      "en",
+    ),
+    "$10.00 available",
+  );
+  assert.equal(
+    formatUsageCreditsText(
+      { unit: "currency", currency: "USD", unlimited: true, used: 12.34 },
+      "ja",
+    ),
+    "$12.34 · 無制限",
+  );
+  assert.equal(
+    formatUsageCreditsText(
+      { unit: "currency", currency: "USD", unlimited: true, used: 12.34 },
+      "en",
+    ),
+    "$12.34 · Unlimited",
+  );
+  assert.equal(
+    formatUsageCreditsText(
+      { unit: "credits", unlimited: true, used: 120 },
+      "ja",
+    ),
+    "120 クレジット · 無制限",
+  );
+  assert.equal(
+    formatUsageCreditsText(
+      { unit: "credits", unlimited: true, used: 120 },
+      "en",
+    ),
+    "120 credits · Unlimited",
+  );
+  assert.equal(
+    formatUsageCreditsText({ unit: "credits", unlimited: true }, "ja"),
+    "無制限",
+  );
+  assert.equal(
+    formatUsageCreditsText({ unit: "credits", unlimited: true }, "en"),
+    "Unlimited",
+  );
+  assert.equal(
+    formatUsageCreditsText({ unit: "credits", available: true }, "ja"),
+    "利用可能",
+  );
+  assert.equal(
+    formatUsageCreditsText({ unit: "credits", available: true }, "en"),
+    "Available",
+  );
+  assert.equal(formatUsageCreditsText({ unit: "credits" }, "en"), undefined);
+});
+
+test("banked resets format counts and future vs past expiration", () => {
+  assert.equal(
+    formatUsageBankedResetsCount(1, "ja"),
+    "レート制限リセットが 1 回利用可能",
+  );
+  assert.equal(
+    formatUsageBankedResetsCount(1, "en"),
+    "1 rate limit reset available",
+  );
+  assert.equal(
+    formatUsageBankedResetsCount(2, "ja"),
+    "レート制限リセットが 2 回利用可能",
+  );
+  assert.equal(
+    formatUsageBankedResetsCount(2, "en"),
+    "2 rate limit resets available",
+  );
+
+  const now = 1_700_000_000_000;
+  const minute = 60_000;
+  assert.equal(
+    formatUsageBankedResetsExpiry(
+      now + (7 * 1440 + 18 * 60) * minute,
+      "ja",
+      now,
+    ),
+    "次は 7d 18h 後に期限切れ",
+  );
+  assert.equal(
+    formatUsageBankedResetsExpiry(
+      now + (7 * 1440 + 18 * 60) * minute,
+      "en",
+      now,
+    ),
+    "Next expires in 7d 18h",
+  );
+  assert.equal(
+    formatUsageBankedResetsExpiry(now + 10_000, "en", now),
+    "Next expires in 1m",
+  );
+  assert.equal(formatUsageBankedResetsExpiry(now, "en", now), undefined);
+  assert.equal(
+    formatUsageBankedResetsExpiry(now - minute, "ja", now),
+    undefined,
+  );
 });

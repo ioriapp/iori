@@ -50,6 +50,7 @@ export const native = {
   saveView: async () => {},
 };
 export const hasWindowChrome = false;
+export const portForwardingSupported = () => false;
 export const clientVersion = version;
 export const hostReleaseNotes = "";
 export const hostNeedsUpdate = () => false;

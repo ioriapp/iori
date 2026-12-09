@@ -1,4 +1,4 @@
-import type { CliUsage } from "@iori/protocol";
+import type { CliUsage, CliUsageCredits } from "@iori/protocol";
 import { object } from "../hooks.ts";
 import { modelCommand } from "../models.ts";
 import { monitorUsageCommand } from "../usage.ts";
@@ -70,9 +70,38 @@ export function readUsage(value: unknown): CliUsage | undefined {
   return windows.length ? { windows } : undefined;
 }
 
+export function readCredits(value: unknown): CliUsageCredits | undefined {
+  const remaining = object(
+    object(object(value).command).data,
+  ).remaining_credits;
+  return typeof remaining === "number" &&
+    Number.isFinite(remaining) &&
+    remaining > 0
+    ? { unit: "credits", remaining }
+    : undefined;
+}
+
 export const monitorUsage = monitorUsageCommand(
-  async (shell, command, signal) =>
-    readUsage(
+  async (shell, command, signal) => {
+    const usage = readUsage(
       JSON.parse(await modelCommand(shell, command + " usage --json", signal)),
-    ),
+    );
+    if (usage) {
+      try {
+        const credits = readCredits(
+          JSON.parse(
+            await modelCommand(
+              shell,
+              command + ' -p "/credits" --output-format json',
+              signal,
+            ),
+          ),
+        );
+        if (credits) return { ...usage, credits };
+      } catch {
+        // Keep the periodic limits when the optional credit command fails.
+      }
+    }
+    return usage;
+  },
 );

@@ -1,3 +1,4 @@
+import type { CliUsageCredits } from "@iori/protocol";
 import type { UsageDisplay } from "./usage/preferences.tsx";
 /** Shared notation for provider windows and time until reset (minutes). */
 export function formatUsage(
@@ -146,4 +147,124 @@ export function formatUpdatedAt(
   return language.toLowerCase().startsWith("ja")
     ? `最終更新: ${hours}時間前`
     : `Updated ${hours}h ago`;
+}
+
+export function formatUsageCurrency(amount: number, currency: string): string {
+  const value = Object.is(amount, -0) ? 0 : amount;
+  try {
+    return new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency,
+    }).format(value);
+  } catch {
+    const formatted = new Intl.NumberFormat("en-US", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(value);
+    return currency ? `${formatted} ${currency}` : formatted;
+  }
+}
+
+export function formatUsageCreditsCount(amount: number): string {
+  const rounded = Math.round(amount) || 0;
+  return new Intl.NumberFormat("en-US", {
+    maximumFractionDigits: 0,
+  }).format(rounded);
+}
+
+export function usageCreditsRemainingPercent(
+  credits: Pick<CliUsageCredits, "used" | "limit" | "unlimited">,
+): number | undefined {
+  if (
+    credits.unlimited ||
+    credits.used === undefined ||
+    credits.limit === undefined ||
+    !Number.isFinite(credits.used) ||
+    !Number.isFinite(credits.limit) ||
+    credits.limit <= 0
+  ) {
+    return undefined;
+  }
+  return Math.max(
+    0,
+    Math.min(100, ((credits.limit - credits.used) / credits.limit) * 100),
+  );
+}
+
+export function formatUsageCreditsRange(
+  credits: Pick<CliUsageCredits, "unit" | "currency" | "used" | "limit">,
+  language: string,
+): string | undefined {
+  if (credits.used === undefined || credits.limit === undefined) {
+    return undefined;
+  }
+  if (credits.unit === "currency") {
+    const currency = credits.currency ?? "USD";
+    return `${formatUsageCurrency(credits.used, currency)} / ${formatUsageCurrency(credits.limit, currency)}`;
+  }
+  const ja = language.toLowerCase().startsWith("ja");
+  return `${formatUsageCreditsCount(credits.used)} / ${formatUsageCreditsCount(credits.limit)}${ja ? " クレジット" : " credits"}`;
+}
+
+export function formatUsageCreditsText(
+  credits: CliUsageCredits,
+  language: string,
+): string | undefined {
+  const ja = language.toLowerCase().startsWith("ja");
+  if (credits.unlimited) {
+    if (credits.used !== undefined) {
+      if (credits.unit === "currency") {
+        return `${formatUsageCurrency(credits.used, credits.currency ?? "USD")} · ${ja ? "無制限" : "Unlimited"}`;
+      }
+      return `${formatUsageCreditsCount(credits.used)} ${ja ? "クレジット · 無制限" : "credits · Unlimited"}`;
+    }
+    return ja ? "無制限" : "Unlimited";
+  }
+  if (credits.remaining !== undefined) {
+    if (credits.unit === "currency") {
+      const formatted = formatUsageCurrency(
+        credits.remaining,
+        credits.currency ?? "USD",
+      );
+      return ja ? `残り ${formatted}` : `${formatted} available`;
+    }
+    const formatted = formatUsageCreditsCount(credits.remaining);
+    return ja
+      ? `残り ${formatted} クレジット`
+      : `${formatted} credits available`;
+  }
+  if (credits.available) {
+    return ja ? "利用可能" : "Available";
+  }
+  return undefined;
+}
+
+export function formatUsageBankedResetsCount(
+  count: number,
+  language: string,
+): string {
+  const ja = language.toLowerCase().startsWith("ja");
+  if (ja) return `レート制限リセットが ${count} 回利用可能`;
+  return count === 1
+    ? "1 rate limit reset available"
+    : `${count} rate limit resets available`;
+}
+
+export function formatUsageBankedResetsExpiry(
+  nextExpiresAt: number,
+  language: string,
+  now = Date.now(),
+): string | undefined {
+  if (
+    !Number.isFinite(nextExpiresAt) ||
+    !Number.isFinite(now) ||
+    nextExpiresAt <= now
+  ) {
+    return undefined;
+  }
+  const minutes = Math.max(1, Math.ceil((nextExpiresAt - now) / 60000));
+  const duration = formatUsageDuration(minutes);
+  return language.toLowerCase().startsWith("ja")
+    ? `次は ${duration} 後に期限切れ`
+    : `Next expires in ${duration}`;
 }

@@ -283,7 +283,9 @@ hooks を持つ CLI は、CLI の設定へ iori の hook のコマンドを書�
 - **動かす場所**: Host が同梱する Node.js で、Host とは別のプロセスとして動かす。Windows と Linux で同じファイルが動き、jq などの追加のコマンドを要しない。
 - **入出力**: 入力は stdin の JSON、出力は stdout の JSON とする。読めなかった時は何も返さず、iori は値を出さない（推測で補わない）。
   - トークン量の入力は `{ "sessionId": "…", "transcript": "…", "cwd": "…" }`（無い値は省く）。出力は `{ "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "reasoning": 0 }`（`input`・`output` は必須、ほかは CLI が記録している時だけ）。
-  - 利用枠の入力は `{}`。出力は `{ "windows": [{ "remaining": 0, "minutes": 0, "resetsAt": 0, "name": "…", "modelPatterns": ["…"] }] }`。項目は今の `CliUsage` と同じで、`remaining` は残り（0〜100）、`minutes` は利用枠の長さ（分）、`resetsAt` は回復時刻（ミリ秒、無ければ省略）、`name` と `modelPatterns` は対象を分ける時の表示用（省略できる）。読み込めた利用枠が無い時は、iori は利用枠を出さない。
+  - 利用枠の入力は `{}`。出力は `{ "windows": [{ "remaining": 0, "minutes": 0, "resetsAt": 0, "name": "…", "modelPatterns": ["…"] }] }`。項目は今の `CliUsage` と同じで、`remaining` は残り（0〜100）、`minutes` は利用枠の長さ（分）、`resetsAt` は回復時刻（ミリ秒、無ければ省略）、`name` と `modelPatterns` は対象を分ける時の表示用（省略できる）。読み込めた周期利用枠だけを返す。任意の `credits` または `bankedResets` があれば、`windows` は省略するか空配列にできる。どの値も取得できなければ、iori は利用枠を表示しない。
+    - `credits`: `{ unit: "currency" | "credits", currency?: "USD", unlimited?: boolean, remaining?: number, used?: number, limit?: number, available?: boolean, resetsAt?: number }`。金額またはクレジット数の残り・使用量・上限、無制限か利用可能か、リセット時刻（Unix epoch からのミリ秒）を、取得できた項目だけ返す。
+    - `bankedResets`: `{ availableCount: number, nextExpiresAt?: number }`。利用可能なレート制限リセットの回数と、判明している最も近い期限切れ時刻（Unix epoch からのミリ秒）を返す。
 - **定義での書き方**: `"tokens": { "script": "tokens.mjs" }` か `"tokens": { "command": { "args": ["…"] } }`（利用枠も同じ）。`command` はスクリプトの代わりで、入出力の約束はスクリプトと同じである。`args` は 1 語ずつ引用して実行し、シェル の展開は動かさない。依存するものは、その定義を書いた人の責任とする。`"unavailable": true` を書くと、その機能が無いことを示す。
 - **ファイルの場所**: スクリプトと部品の参照元は、その定義のフォルダーの中だけにする。`..` や絶対パスで外を指す定義は読み込まない。
 - **環境変数**: スクリプトとコマンドは、本人のログインシェルの環境で起動する。Windows ではシステムとユーザーのレジストリの環境変数から組み立てる。Host の環境変数は引き継がず、iori の秘密値（デバイスの鍵・Forge の トークン・チームの秘密値）を渡さない。
@@ -298,7 +300,7 @@ hooks を持つ CLI は、CLI の設定へ iori の hook のコマンドを書�
 
 ### 利用枠（`usage`）
 
-- `script` を書く。スクリプトは CLI の利用枠のコマンドを自分で呼び、利用枠の一覧（残り・回復時刻・名前・対象のモデル）を返す。CLI の出力は文字や表が多く（Kiro CLI の `/usage` の表など）、項目の場所を値で書く形では足りないためである。
+- `script` を書く。スクリプトは CLI の利用枠のコマンドを自分で呼び、周期利用枠の一覧（残り・回復時刻・名前・対象のモデル）、クレジット、保存済みレート制限リセットのうち取得できた値を返す。CLI の出力は文字や表が多く（Kiro CLI の `/usage` の表など）、項目の場所を値で書く形では足りないためである。
 - スクリプトが呼ぶコマンドは、ログインを勝手に始めず、モデルを呼ばないものだけにする（[技術設計](../architecture.md#利用枠の残量)と同じ）。
 - 再読み込みの契機は、今の利用枠の監視と同じにする（応答の終了、回復時刻、画面を開いた時）。
 
@@ -317,7 +319,7 @@ hooks を持つ CLI は、CLI の設定へ iori の hook のコマンドを書�
 
 - 正式対応の6つ（Claude Code・Codex・Pi・OpenCode・Cursor CLI・Antigravity CLI）も、定義ファイルで表せる部分（名前・コマンド・モデルの引数・最初の指示・指示のファイル・再開・`managedArguments`）は定義ファイルで書く。hooks の対応はコードに残す。CLI の名前で分かれる処理が定義ファイルと各 CLI のフォルダーに集まり、共通の処理との境界が見えるようになる。
 - 次の処理は、正式対応のコードに残す。
-  - 利用枠: Codex の app-server、Claude Code の `/usage` の文、Antigravity CLI の `usage --json`、OpenCode の `api experimental.usage.limits`
+  - 利用枠: Codex の app-server、Claude Code の `/usage`、Antigravity CLI の `usage --json` と `/credits`、OpenCode の `api experimental.usage.limits`
   - トークン量: Claude Code・Codex・Pi の会話ファイルの読み取り
   - 失敗の理由: Codex の会話ファイルの監視
   - 起動: バージョンや OS に依る引数（Codex の共有 server を使わない起動、Windows だけのフォルダーの許可、Codex の read-only の permission profile）、Codex の `-c` の値の引用、Claude Code の `--allowedTools` の組み立て、チームの環境変数、通信フォルダー

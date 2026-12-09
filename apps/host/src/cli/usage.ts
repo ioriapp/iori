@@ -37,16 +37,17 @@ export function monitorUsageCommand(
         .then((usage) => {
           if (signal.aborted) return;
           changed(usage);
-          const reset = usage?.windows
-            .flatMap((window) =>
-              window.resetsAt && window.resetsAt + resetPrecisionMs > Date.now()
-                ? [
-                    window.resetsAt > Date.now()
-                      ? window.resetsAt
-                      : window.resetsAt + resetPrecisionMs,
-                  ]
+          const now = Date.now();
+          const reset = [
+            ...(usage?.windows.flatMap(({ resetsAt }) =>
+              resetsAt && resetsAt + resetPrecisionMs > now
+                ? [resetsAt > now ? resetsAt : resetsAt + resetPrecisionMs]
                 : [],
-            )
+            ) ?? []),
+            usage?.credits?.resetsAt,
+            usage?.bankedResets?.nextExpiresAt,
+          ]
+            .filter((time): time is number => time !== undefined && time > now)
             .sort((a, b) => a - b)[0];
           if (reset) {
             const wake = () => {

@@ -277,3 +277,95 @@ console.log(JSON.stringify({
     await expect(page.getByText(/^[+-]\d+%/)).toHaveCount(2);
   },
 );
+
+async function saveUsageDefinition(
+  app: App,
+  id: string,
+  name: string,
+  script: string,
+) {
+  const uploadId = randomUUID();
+  await app.request("cli.definition.file.write", {
+    uploadId,
+    first: true,
+    data: Buffer.from(script).toString("base64"),
+  });
+  await app.request("cli.definition.save", {
+    definition: JSON.stringify({
+      schema: 1,
+      id,
+      name,
+      command: { shell: "node --version" },
+      usage: { script: "usage.mjs" },
+    }),
+    files: [{ name: "usage.mjs", uploadId }],
+  });
+}
+
+test(
+  "クレジットのみのCLIもステータスバーから上限額を確認できる",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await app.open(page);
+    await openFolder(page, app, false);
+    await saveUsageDefinition(
+      app,
+      "usage-currency",
+      "Usage currency",
+      `console.log(JSON.stringify({
+        windows: [],
+        credits: { unit: "currency", currency: "USD", used: 0, limit: 10 }
+      }));`,
+    );
+    await page.reload();
+    const usage = page.getByRole("button", { name: /Usage currency usage/ });
+    await expect(usage).toBeVisible();
+    await usage.click();
+    await expect(
+      page.getByRole("heading", { name: "Usage currency", exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText("Credits", { exact: true })).toBeVisible();
+    await expect(
+      page.getByText("$0.00 / $10.00", { exact: true }),
+    ).toBeVisible();
+  },
+);
+
+test(
+  "ポップオーバーでクレジット残数とレート制限リセットの回数・期限を確認できる",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await app.open(page);
+    await openFolder(page, app, false);
+    await saveUsageDefinition(
+      app,
+      "usage-balance",
+      "Usage balance",
+      `console.log(JSON.stringify({
+        windows: [{ remaining: 75, minutes: 300 }],
+        credits: { unit: "credits", remaining: 64190 },
+        bankedResets: {
+          availableCount: 2,
+          nextExpiresAt: Date.now() + (7 * 1440 + 18 * 60 + 30) * 60000
+        }
+      }));`,
+    );
+    await page.reload();
+    const usage = page.getByRole("button", { name: /Usage balance usage/ });
+    await expect(usage).toBeVisible();
+    await usage.click();
+    await expect(
+      page.getByRole("heading", { name: "Usage balance", exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText("Credits", { exact: true })).toBeVisible();
+    await expect(
+      page.getByText("64,190 credits available", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("2 rate limit resets available", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("Next expires in 7d 18h", { exact: true }),
+    ).toBeVisible();
+  },
+);

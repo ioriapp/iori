@@ -119,7 +119,7 @@ export function CliModelSearch({
               const usage = clis.find((entry) => entry.id === cli)?.usage;
               const keepMinimumWindow =
                 item.minimumWindow !== undefined &&
-                (!usage ||
+                (!usage?.windows.length ||
                   usage.windows.some(
                     (window) =>
                       usageAppliesToModel(window, model) &&
@@ -128,7 +128,7 @@ export function CliModelSearch({
                   ));
               const paceWindows = item.paceWindows?.filter(
                 (window) =>
-                  !usage ||
+                  !usage?.windows.length ||
                   usage.windows.some(
                     (entry) =>
                       usageAppliesToModel(entry, model) &&
