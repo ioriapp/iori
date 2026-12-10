@@ -6,7 +6,7 @@ import {
   TooltipTrigger,
 } from "../../components/ui/tooltip.tsx";
 import { compactNumber, elapsedTime } from "../board-i18n.ts";
-import { CliIcon } from "../context.tsx";
+import { CliIcon, useRecordedModelLabel } from "../context.tsx";
 
 export type ComparisonAxis = "time" | "tokens";
 
@@ -52,6 +52,7 @@ export function ComparisonChart({
   t: (key: string) => string;
 }) {
   const chartId = useId();
+  const recordedModelLabel = useRecordedModelLabel();
   const [plot, setPlot] = useState<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(0);
 
@@ -127,7 +128,7 @@ export function ComparisonChart({
   const candidateName = (row: CandidateSummary) =>
     [
       row.candidate.cliName ?? row.candidate.cli,
-      [row.candidate.model, row.candidate.effort].filter(Boolean).join(" · "),
+      recordedModelLabel(row.candidate),
     ]
       .filter(Boolean)
       .join(" › ");

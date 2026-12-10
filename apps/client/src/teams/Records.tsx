@@ -27,22 +27,12 @@ import {
   elapsedTime,
   recordMeasurement,
 } from "./board-i18n.ts";
-import { CliIcon } from "./context.tsx";
+import { CliIcon, useRecordedModelLabel } from "./context.tsx";
 import {
   ComparisonChart,
   type ComparisonAxis,
 } from "./records/ComparisonChart.tsx";
 import { RecordDetail } from "./records/RecordDetail.tsx";
-
-function candidateLabel(row: CandidateSummary) {
-  return [
-    row.candidate.cliName ?? row.candidate.cli,
-    row.candidate.model,
-    row.candidate.effort,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-}
 
 function Filter({
   label,
@@ -123,6 +113,11 @@ function HostRecords({
   registerBack?: (back: () => boolean) => void;
 }) {
   const t = boardTranslator(translate, language);
+  const recordedModelLabel = useRecordedModelLabel();
+  const candidateLabel = ({ candidate }: CandidateSummary) =>
+    [candidate.cliName ?? candidate.cli, recordedModelLabel(candidate)]
+      .filter(Boolean)
+      .join(" · ");
   const [preferences, setPreferences] = useState(() => readPreferences(host));
   const { axis, custom, startDate, endDate } = preferences;
   const filter = useMemo<RecordsFilter>(
@@ -674,9 +669,7 @@ function HostRecords({
                                     </span>
                                   </strong>
                                   <span className="pl-7 text-2xs text-muted-foreground [overflow-wrap:anywhere]">
-                                    {[row.candidate.model, row.candidate.effort]
-                                      .filter(Boolean)
-                                      .join(" · ")}
+                                    {recordedModelLabel(row.candidate)}
                                   </span>
                                 </button>
                               </span>

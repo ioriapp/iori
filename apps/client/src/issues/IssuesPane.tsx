@@ -1,4 +1,4 @@
-import { translator } from "../i18n.ts";
+import { formatRelativeTime, translator } from "../i18n.ts";
 import { useNarrowBack } from "../reading/useNarrowBack.ts";
 import {
   useCallback,
@@ -92,28 +92,6 @@ type Listing = {
   hasMore: boolean;
 };
 type ListRead = "reset" | "refresh" | "more";
-
-const timeUnits: [Intl.RelativeTimeFormatUnit, number][] = [
-  ["year", 31_536_000],
-  ["month", 2_592_000],
-  ["week", 604_800],
-  ["day", 86_400],
-  ["hour", 3_600],
-  ["minute", 60],
-  ["second", 1],
-];
-function since(time: number, now: number, locale: string) {
-  const seconds = Math.max(0, (now - time) / 1000);
-  const [unit, size] = timeUnits.find(([, size]) => seconds >= size) ?? [
-    "second",
-    1,
-  ];
-  const formatted = new Intl.RelativeTimeFormat(locale).format(
-    -Math.floor(seconds / size),
-    unit,
-  );
-  return locale.startsWith("ja") ? formatted.replace(/\s/gu, "") : formatted;
-}
 
 function LabelChip({ label }: { label: ForgeIssueLabel }) {
   return (
@@ -694,7 +672,7 @@ function IssuesView({
                   #{issue.number}
                   {issue.author && ` · ${issue.author}`} ·{" "}
                   {t("updated {value1}").replace("{value1}", () =>
-                    String(since(issue.updatedAt, now, locale)),
+                    String(formatRelativeTime(issue.updatedAt, now, locale)),
                   )}
                   {issue.comments > 0 && (
                     <span

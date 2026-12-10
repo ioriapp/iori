@@ -325,7 +325,13 @@ function WorkspaceFrameInner({
     removeTerminalRef,
     onFolderOpened: (host, folder) => {
       setFolderHostKey(undefined);
-      openTarget(host, folder);
+      openTarget(
+        host,
+        folder,
+        folder.worktrees?.find((worktree) =>
+          samePath(worktree.path, folder.path),
+        ),
+      );
     },
   });
 
@@ -434,12 +440,15 @@ function WorkspaceFrameInner({
     terminalViewIds,
     focusRequest,
     focusConsumed,
+    addStartTab,
+    cancelStartTab,
     requestTabFocus,
     clearFocus,
     addTab,
     addPanel,
     openTerminal,
     createTerminal,
+    resumeExternalSession,
     runCommand,
     restartCommand,
     stopCommand,
@@ -475,6 +484,7 @@ function WorkspaceFrameInner({
     nativeMobile,
     t,
     applyTerminalEventFor,
+    reloadClis,
     loadTerminals,
     activateTab,
     setTabVisitHistory,
@@ -1114,13 +1124,33 @@ function WorkspaceFrameInner({
     statusOnEditCommands,
   ]);
 
+  const readingViews: DockContextValue["readingViews"] = [
+    "files",
+    ...(targetFolder?.kind === "git" ? (["git", "ci"] as const) : []),
+    ...(targetTerminals.some((terminal) => terminal.teamConversation)
+      ? ["board" as const]
+      : []),
+  ];
+
   const launcher = (large: boolean, startTabId?: string) => (
     <WorkspaceLauncher
+      key={JSON.stringify([currentHostKey, target?.cwd, startTabId])}
+      readingViews={large && !isMobile ? readingViews : undefined}
+      onView={(kind) => addPanel(kind, undefined, "within", startTabId)}
+      onEscape={
+        startTabId && !isMobile ? () => cancelStartTab(startTabId) : undefined
+      }
+      maximized={Boolean(maximizedGroup)}
+      focusSearch={
+        large && !isMobile && !nativeMobile && startTabId === activeTabId
+      }
       large={large}
       startTabId={startTabId}
       launchingItem={launchingItem}
       reloadClis={reloadClis}
       currentHostKey={currentHostKey}
+      cwd={target?.cwd}
+      locale={language}
       active={!teamsHost}
       hosts={hosts}
       dock={dock}
@@ -1138,6 +1168,7 @@ function WorkspaceFrameInner({
       openTeams={openTeams}
       openWorkspaceCommands={openWorkspaceCommands}
       createTerminal={createTerminal}
+      resumeExternalSession={resumeExternalSession}
       runCommand={runCommand}
       restartCommand={restartCommand}
       stopCommand={stopCommand}
@@ -1203,13 +1234,8 @@ function WorkspaceFrameInner({
       !isMobile && !nativeMobile
         ? () => void worktreeLayoutDefault.save(t)
         : undefined,
-    readingViews: [
-      "files",
-      ...(targetFolder?.kind === "git" ? (["git", "ci"] as const) : []),
-      ...(targetTerminals.some((terminal) => terminal.teamConversation)
-        ? ["board" as const]
-        : []),
-    ],
+    readingViews,
+    addStartTab,
     openReadingView: (kind, groupId) => addPanel(kind, groupId),
     tabs: displayTabs,
     t,
@@ -1217,6 +1243,9 @@ function WorkspaceFrameInner({
     shells,
     clis: cliList.clis,
     hostKey: currentHostKey,
+    cwd: target?.cwd,
+    locale: language,
+    resumeExternalSession,
     addTeam: (team, groupId) =>
       void createTerminal(undefined, groupId, undefined, undefined, team),
     cliError,
@@ -1646,6 +1675,7 @@ function WorkspaceFrameInner({
         creationOpen={creationOpen}
         setCreationOpen={setCreationOpen}
         folderHostKey={folderHostKey}
+        folderClis={folderHostKey === currentHostKey ? cliList.clis : undefined}
         setFolderHostKey={setFolderHostKey}
         shellPickerOpen={shellPickerOpen}
         setShellPickerOpen={setShellPickerOpen}

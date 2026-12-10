@@ -14,6 +14,7 @@ export type RecordedCandidate = {
   cliName?: string;
   model?: string;
   effort?: string;
+  serviceTier?: string;
 };
 export type PlanTask = {
   number: number;

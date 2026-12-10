@@ -1,12 +1,27 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Folder, TriangleAlert } from "lucide-react";
-import type { FolderEntry, HostInfo } from "@iori/protocol";
+import { Folder, FolderPlus, TriangleAlert } from "lucide-react";
+import {
+  isValidFolderName,
+  type CliProjectCandidate,
+  type CliSummary,
+  type FolderEntry,
+  type HostInfo,
+} from "@iori/protocol";
 import { cn } from "cn";
 import { isWindowsHostPath } from "./host-path.ts";
 import { connection } from "./connection.ts";
+import { CliIcon } from "./CliIcon.tsx";
+import { Badge } from "./components/ui/badge.tsx";
 import { Spinner } from "./components/ui/spinner.tsx";
 import { Kbd } from "./components/ui/kbd.tsx";
 import { Button } from "./components/ui/button.tsx";
+import { Input } from "./components/ui/input.tsx";
+import {
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from "./components/ui/tabs.tsx";
 import {
   Command,
   CommandInput,
@@ -17,6 +32,7 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "./components/ui/dialog.tsx";
@@ -28,24 +44,66 @@ import {
   SelectValue,
 } from "./components/ui/select.tsx";
 
-/** Browse the Host by completing a path, then explicitly open or select it. */
-export function FolderPicker({
-  t,
-  hosts,
-  hostKey,
-  onHostChange,
-  onClose,
-  onOpen,
-  purpose = "open",
-}: {
+type FolderPickerProps = {
   purpose?: "open" | "select";
   t: (key: string) => string;
   hosts: HostInfo[];
   hostKey?: string;
+  clis?: CliSummary[];
   onHostChange: (hostKey: string) => void;
   onClose: () => void;
   onOpen: (hostKey: string, path: string) => Promise<string | undefined>;
-}) {
+};
+
+type FolderTab = "recent" | "browse";
+const tabStorageKey = "iori.folderPickerTab";
+const folderListClass =
+  "h-[min(20rem,45dvh)] min-h-[min(20rem,45dvh)] max-h-[min(20rem,45dvh)] border-y border-border [overflow-anchor:none]";
+
+function savedTab(): FolderTab {
+  try {
+    return localStorage.getItem(tabStorageKey) === "browse"
+      ? "browse"
+      : "recent";
+  } catch {
+    return "recent";
+  }
+}
+
+function splitPath(path: string, windows: boolean) {
+  const end = windows
+    ? Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"))
+    : path.lastIndexOf("/");
+  return { parentPath: path.slice(0, end + 1), name: path.slice(end + 1) };
+}
+
+export function FolderPicker(props: FolderPickerProps) {
+  return (
+    <Dialog
+      open={Boolean(props.hostKey)}
+      onOpenChange={(value) => !value && props.onClose()}
+    >
+      {props.hostKey && (
+        <FolderPickerContent
+          key={props.hostKey}
+          {...props}
+          hostKey={props.hostKey}
+        />
+      )}
+    </Dialog>
+  );
+}
+
+function FolderPickerContent({
+  t,
+  hosts,
+  hostKey,
+  clis,
+  onHostChange,
+  onClose,
+  onOpen,
+  purpose = "open",
+}: FolderPickerProps & { hostKey: string }) {
   const state = useSyncExternalStore(
     connection.subscribe,
     connection.getSnapshot,
@@ -53,14 +111,45 @@ export function FolderPicker({
   const connectionFailure =
     "Could not connect to the Host. Check that the Host is running, then try again.";
   const browseFailure = () =>
-    hostKey && !connection.getSnapshot().connectedHosts.includes(hostKey)
+    !connection.getSnapshot().connectedHosts.includes(hostKey)
       ? connectionFailure
       : "Could not browse Host folders. Retry.";
   const [connecting, setConnecting] = useState(false);
   const [input, setInput] = useState("");
-  const [windows, setWindows] = useState(false);
+  const [windows, setWindows] = useState(
+    () => hosts.find((host) => host.publicKey === hostKey)?.os === "Windows",
+  );
   const [ready, setReady] = useState(false);
   const [entries, setEntries] = useState<FolderEntry[]>([]);
+  const [suggestions, setSuggestions] = useState<CliProjectCandidate[]>();
+  const [fetchedClis, setFetchedClis] = useState<CliSummary[]>([]);
+  const needsClis = !clis?.length;
+  const resolvedClis = clis?.length ? clis : fetchedClis;
+  const [preferredTab, setPreferredTab] = useState<FolderTab>(savedTab);
+  const tab = suggestions?.length === 0 ? "browse" : preferredTab;
+  const [search, setSearch] = useState("");
+  const [recentError, setRecentError] = useState("");
+  const [pendingCreate, setPendingCreate] = useState<{
+    parentPath: string;
+    name: string;
+    path: string;
+  }>();
+  const confirmRef = useRef<HTMLButtonElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const searchTerm = search.toLowerCase();
+  const matchingFolders = suggestions?.filter(
+    (folder) =>
+      folder.name.toLowerCase().includes(searchTerm) ||
+      folder.path.toLowerCase().includes(searchTerm),
+  );
+  const selectTab = (value: FolderTab) => {
+    setPreferredTab(value);
+    try {
+      localStorage.setItem(tabStorageKey, value);
+    } catch {
+      // The current picker still works when local storage is unavailable.
+    }
+  };
   const [loadedPath, setLoadedPath] = useState<string>();
   const [selected, setSelected] = useState("");
   const [busy, setBusy] = useState(false);
@@ -68,6 +157,7 @@ export function FolderPicker({
   const [error, setError] = useState("");
   const [canRetry, setCanRetry] = useState(false);
   const inputEdited = useRef(false);
+  const homePath = useRef<string>(undefined);
   const [retry, setRetry] = useState(0);
   const [homeRetry, setHomeRetry] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -75,11 +165,8 @@ export function FolderPicker({
   const separator = windows ? "\\" : "/";
   const withSeparator = (path: string) =>
     (windows ? /[\\/]$/u : /\/$/u).test(path) ? path : path + separator;
-  const lastSeparator = windows
-    ? Math.max(input.lastIndexOf("/"), input.lastIndexOf("\\"))
-    : input.lastIndexOf("/");
-  const directory = lastSeparator < 0 ? "" : input.slice(0, lastSeparator + 1);
-  const query = input.slice(lastSeparator + 1).toLowerCase();
+  const { parentPath: directory, name: rawQuery } = splitPath(input, windows);
+  const query = rawQuery.toLowerCase();
   const candidates =
     loadedPath === directory
       ? entries
@@ -94,63 +181,97 @@ export function FolderPicker({
                 Number(a.name.toLowerCase().startsWith(query)),
           )
       : [];
+  const selectedPath = selected || candidates[0]?.path || "";
+  const canCreateFolder =
+    ready &&
+    !connecting &&
+    !busy &&
+    !error &&
+    Boolean(directory) &&
+    loadedPath === directory &&
+    isValidFolderName(rawQuery, windows) &&
+    !entries.some((entry) =>
+      windows ? entry.name.toLowerCase() === query : entry.name === rawQuery,
+    );
 
   useEffect(() => {
-    inputEdited.current = false;
-    setInput("");
+    if (!needsClis) return;
+    const controller = new AbortController();
+    void connection
+      .requestHost(hostKey, "cli.list", {}, undefined, controller.signal)
+      .then((response) => {
+        if (!controller.signal.aborted && response?.ok)
+          setFetchedClis(response.result.clis);
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [hostKey, needsClis]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void connection
+      .requestHost(
+        hostKey,
+        "folders.suggestions",
+        {},
+        undefined,
+        controller.signal,
+      )
+      .then((response) => {
+        if (!controller.signal.aborted)
+          setSuggestions(response?.ok ? response.result.folders : []);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setSuggestions([]);
+      });
+    return () => controller.abort();
   }, [hostKey]);
 
   useEffect(() => {
     let active = true;
     setReady(false);
-    setConnecting(
-      Boolean(
-        hostKey && !connection.getSnapshot().connectedHosts.includes(hostKey),
-      ),
-    );
+    setConnecting(!connection.getSnapshot().connectedHosts.includes(hostKey));
     setCanRetry(false);
     setError("");
-    if (hostKey) {
-      void connection
-        .requestHost(hostKey, "folders.browse", {})
-        .then((result) => {
-          if (!active) return;
-          if (!result?.ok) {
-            setError(browseFailure());
-            setCanRetry(true);
-            return;
-          }
-          const home = result.result.homePath;
-          const isWindows = isWindowsHostPath(home);
-          setWindows(isWindows);
-          if (!inputEdited.current)
-            setInput(
-              home.replace(isWindows ? /[\\/]+$/u : /\/+$/u, "") +
-                (isWindows ? "\\" : "/"),
-            );
-          setReady(true);
-          inputRef.current?.focus();
-        })
-        .catch(() => {
-          if (active) {
-            setError(browseFailure());
-            setCanRetry(true);
-          }
-        })
-        .finally(() => {
-          if (active) setConnecting(false);
-        });
-    }
+    void connection
+      .requestHost(hostKey, "folders.browse", {})
+      .then((result) => {
+        if (!active) return;
+        if (!result?.ok) {
+          setError(browseFailure());
+          setCanRetry(true);
+          return;
+        }
+        const home = result.result.homePath;
+        const isWindows = isWindowsHostPath(home);
+        homePath.current = home.replace(isWindows ? /[\\/]+$/u : /\/+$/u, "");
+        setWindows(isWindows);
+        if (!inputEdited.current)
+          setInput(homePath.current + (isWindows ? "\\" : "/"));
+        setReady(true);
+      })
+      .catch(() => {
+        if (active) {
+          setError(browseFailure());
+          setCanRetry(true);
+        }
+      })
+      .finally(() => {
+        if (active) setConnecting(false);
+      });
     return () => {
       active = false;
     };
   }, [hostKey, homeRetry]);
 
   useEffect(() => {
+    if (ready) setError("");
+  }, [hostKey, directory, ready]);
+
+  useEffect(() => {
     let active = true;
     setLoadedPath(undefined);
-    if (!hostKey || !ready) return;
-    setError("");
+    if (tab !== "browse" || !ready) return;
     setCanRetry(false);
     if (!directory) {
       setBusy(false);
@@ -195,267 +316,598 @@ export function FolderPicker({
     return () => {
       active = false;
     };
-  }, [hostKey, directory, ready, retry]);
+  }, [hostKey, directory, ready, retry, tab]);
 
   useEffect(() => {
     setSelected(candidates[0]?.path ?? "");
   }, [input, entries, loadedPath]);
 
   const descend = (path: string) => {
+    inputEdited.current = true;
     setInput(withSeparator(path));
     inputRef.current?.focus();
   };
-  const open = async () => {
-    if (!hostKey || !input || opening) return;
-    // Preserve filesystem roots: '/' and 'C:\\' must not become empty or drive-relative.
-    const trimmed = input.replace(windows ? /[\\/]+$/u : /\/+$/u, "");
-    const path =
-      !trimmed || (windows && /^[A-Za-z]:$/u.test(trimmed))
-        ? trimmed + separator
-        : trimmed;
+  const open = async (path: string, fromInput = false) => {
+    if (opening) return;
+    const showError = fromInput ? setError : setRecentError;
     setOpening(true);
-    setError("");
+    showError("");
     setCanRetry(false);
     try {
-      const failure = await onOpen(hostKey, path);
-      if (failure) setError(failure);
+      // Automations stores the chosen path without opening a workspace.
+      let failure: string | undefined;
+      if (fromInput && purpose === "select") {
+        const target = await connection.requestHost(hostKey, "folders.browse", {
+          path,
+        });
+        if (!target?.ok) failure = target?.error.code ?? browseFailure();
+      }
+      failure ??= await onOpen(hostKey, path);
+      if (fromInput && failure === "path_not_found") {
+        const { parentPath, name } = splitPath(path, windows);
+        if (parentPath && isValidFolderName(name, windows)) {
+          const parent = await connection.requestHost(
+            hostKey,
+            "folders.browse",
+            { path: parentPath },
+          );
+          if (parent?.ok) {
+            setError("");
+            setPendingCreate({ parentPath, name, path });
+            return;
+          }
+        }
+      }
+      if (failure) showError(failure);
+    } catch {
+      showError("Could not open this folder. Retry.");
     } finally {
       setOpening(false);
     }
   };
+  const createAndOpen = async (parentPath: string, name: string) => {
+    if (opening) return;
+    setOpening(true);
+    setError("");
+    setCanRetry(false);
+    try {
+      const created = await connection.requestHost(hostKey, "folders.create", {
+        parentPath,
+        name,
+      });
+      if (!created?.ok) {
+        const failure = !connection
+          .getSnapshot()
+          .connectedHosts.includes(hostKey)
+          ? connectionFailure
+          : (created?.error.code ?? "Could not create the folder. Retry.");
+        setError(failure);
+        setCanRetry(
+          ![
+            "path_not_found",
+            "not_a_directory",
+            "permission_denied",
+            "already_exists",
+            "invalid_request",
+          ].includes(failure),
+        );
+        if (failure === "already_exists") setRetry((value) => value + 1);
+        return;
+      }
+      const failure = await onOpen(hostKey, created.result.path);
+      if (failure) setError(failure);
+    } catch {
+      setError("Could not create the folder. Retry.");
+      setCanRetry(true);
+    } finally {
+      setPendingCreate(undefined);
+      setOpening(false);
+    }
+  };
+  const openInput = () => {
+    if (!input) return;
+    // Preserve filesystem roots: '/' and 'C:\\' must not become empty or drive-relative.
+    const trimmed = input.replace(windows ? /[\\/]+$/u : /\/+$/u, "");
+    return open(
+      !trimmed || (windows && /^[A-Za-z]:$/u.test(trimmed))
+        ? trimmed + separator
+        : trimmed,
+      true,
+    );
+  };
 
   return (
-    <Dialog
-      open={Boolean(hostKey)}
-      onOpenChange={(value) => !value && onClose()}
+    <DialogContent
+      className="w-[min(35rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] rounded-lg border border-border bg-popover shadow-md sm:max-w-[35rem] max-md:[&_button]:min-h-11 max-md:[&_[data-slot=select-trigger]]:min-h-11 [@media(pointer:coarse)]:[&_button]:min-h-11 [@media(pointer:coarse)]:[&_[data-slot=select-trigger]]:min-h-11"
+      data-iori-view="folder-picker"
+      {...(tab === "recent" && { "aria-describedby": undefined })}
+      onOpenAutoFocus={(event) => {
+        event.preventDefault();
+        const field =
+          inputRef.current ??
+          (!window.matchMedia("(pointer: coarse)").matches &&
+            searchRef.current);
+        (field || (event.target as HTMLElement)).focus();
+      }}
+      onEscapeKeyDown={(event) => {
+        if (composing.current || event.isComposing) event.preventDefault();
+      }}
     >
-      <DialogContent
-        className="w-[min(35rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] rounded-lg border border-border bg-popover shadow-md sm:max-w-[35rem] max-md:[&_button]:min-h-11 max-md:[&_[data-slot=select-trigger]]:min-h-11 [@media(pointer:coarse)]:[&_button]:min-h-11 [@media(pointer:coarse)]:[&_[data-slot=select-trigger]]:min-h-11"
-        data-iori-view="folder-picker"
-        onEscapeKeyDown={(event) => {
-          if (composing.current || event.isComposing) event.preventDefault();
-        }}
-      >
-        <DialogHeader>
-          <DialogTitle>
-            {t(purpose === "select" ? "Choose folder" : "Add folder")}
-          </DialogTitle>
+      <DialogHeader>
+        <DialogTitle>
+          {t(purpose === "select" ? "Choose folder" : "Add folder")}
+        </DialogTitle>
+        {tab === "browse" && (
           <DialogDescription>
-            {t("Type a path to find a folder.")}
+            {t("Type a path to find or create a folder.")}
           </DialogDescription>
-        </DialogHeader>
-        {hosts.length > 1 && (
-          <div className="flex min-w-0 items-center justify-between gap-3 text-sm">
-            <span>{t("Host")}</span>
-            <Select value={hostKey} onValueChange={onHostChange}>
-              <SelectTrigger
-                className="min-w-0 flex-1 [&_[data-slot=select-value]]:min-w-0 [&_[data-slot=select-value]]:flex-1 [&_[data-slot=select-value]]:overflow-hidden"
-                data-iori-host-key={hostKey}
-                aria-label={t("Host")}
-                title={
-                  hosts.find((host) => host.publicKey === hostKey)?.hostName
-                }
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent className="z-[90] w-(--radix-select-trigger-width) min-w-0 max-w-[calc(100vw-1.5rem)] [&_[data-radix-select-viewport]]:w-full [&_[data-radix-select-viewport]]:min-w-0">
-                {hosts.map((host) => (
-                  <SelectItem
-                    key={host.publicKey}
-                    className="min-w-0 pr-8 [@media(pointer:coarse)]:min-h-11 [&>span:last-child]:min-w-0 [&>span:last-child]:flex-1 [&>span:last-child]:overflow-hidden"
-                    data-iori-host-key={host.publicKey}
-                    value={host.publicKey}
-                    title={host.hostName}
-                  >
-                    <span className="flex w-full min-w-0 items-center gap-2">
-                      <span
-                        className={cn(
-                          "inline-block size-2 shrink-0 rounded-full",
-                          state.connectedHosts.includes(host.publicKey)
-                            ? "bg-status-running"
-                            : "bg-status-stopped",
-                        )}
-                        data-connected={state.connectedHosts.includes(
-                          host.publicKey,
-                        )}
-                        role="img"
-                        aria-label={t(
-                          state.connectedHosts.includes(host.publicKey)
-                            ? "Connected"
-                            : "Disconnected",
-                        )}
-                      />
-                      <span
-                        className="min-w-0 flex-1 truncate text-left"
-                        title={host.hostName}
-                      >
-                        {host.hostName}
-                      </span>
-                    </span>
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
         )}
-        <Command
-          className="min-w-0"
-          shouldFilter={false}
-          value={selected}
-          onValueChange={setSelected}
-          onKeyDownCapture={(event) => {
-            if (event.target !== inputRef.current) return;
-            if (event.key === "Home" || event.key === "End") {
-              event.stopPropagation();
-              return;
-            }
-            if (event.key !== "Enter") return;
-            event.stopPropagation();
-            if (
-              composing.current ||
-              event.nativeEvent.isComposing ||
-              event.keyCode === 229
-            )
-              return;
-            event.preventDefault();
-            if (event.ctrlKey) void open();
-            else if (candidates.some((entry) => entry.path === selected))
-              descend(selected);
-          }}
+      </DialogHeader>
+      {hosts.length > 1 && (
+        <div className="flex min-w-0 items-center justify-between gap-3 text-sm">
+          <span>{t("Host")}</span>
+          <Select value={hostKey} onValueChange={onHostChange}>
+            <SelectTrigger
+              className="min-w-0 flex-1 [&_[data-slot=select-value]]:min-w-0 [&_[data-slot=select-value]]:flex-1 [&_[data-slot=select-value]]:overflow-hidden"
+              data-iori-host-key={hostKey}
+              aria-label={t("Host")}
+              title={hosts.find((host) => host.publicKey === hostKey)?.hostName}
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent className="z-[90] w-(--radix-select-trigger-width) min-w-0 max-w-[calc(100vw-1.5rem)] [&_[data-radix-select-viewport]]:w-full [&_[data-radix-select-viewport]]:min-w-0">
+              {hosts.map((host) => (
+                <SelectItem
+                  key={host.publicKey}
+                  className="min-w-0 pr-8 [@media(pointer:coarse)]:min-h-11 [&>span:last-child]:min-w-0 [&>span:last-child]:flex-1 [&>span:last-child]:overflow-hidden"
+                  data-iori-host-key={host.publicKey}
+                  value={host.publicKey}
+                  title={host.hostName}
+                >
+                  <span className="flex w-full min-w-0 items-center gap-2">
+                    <span
+                      className={cn(
+                        "inline-block size-2 shrink-0 rounded-full",
+                        state.connectedHosts.includes(host.publicKey)
+                          ? "bg-status-running"
+                          : "bg-status-stopped",
+                      )}
+                      data-connected={state.connectedHosts.includes(
+                        host.publicKey,
+                      )}
+                      role="img"
+                      aria-label={t(
+                        state.connectedHosts.includes(host.publicKey)
+                          ? "Connected"
+                          : "Disconnected",
+                      )}
+                    />
+                    <span
+                      className="min-w-0 flex-1 truncate text-left"
+                      title={host.hostName}
+                    >
+                      {host.hostName}
+                    </span>
+                  </span>
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      )}
+      <Tabs
+        className="min-w-0"
+        value={tab}
+        onValueChange={(value) =>
+          selectTab(value === "recent" ? "recent" : "browse")
+        }
+      >
+        {Boolean(suggestions?.length) && (
+          <TabsList
+            variant="line"
+            className="w-full justify-start"
+            aria-label={t(
+              purpose === "select" ? "Choose folder" : "Add folder",
+            )}
+          >
+            <TabsTrigger value="recent" data-iori-folder-tab="recent">
+              {t("Recent folders")}
+            </TabsTrigger>
+            <TabsTrigger value="browse" data-iori-folder-tab="browse">
+              {t("Browse")}
+            </TabsTrigger>
+          </TabsList>
+        )}
+        <TabsContent
+          value="recent"
+          aria-label={t("Recent folders")}
+          className="min-w-0 space-y-2"
         >
-          <CommandInput
-            ref={inputRef}
-            autoFocus
-            value={input}
-            onValueChange={(value) => {
+          <Input
+            ref={searchRef}
+            type="search"
+            aria-label={t("Search recent folders")}
+            placeholder={t("Search recent folders")}
+            value={search}
+            onChange={(event) => {
+              const value = event.target.value;
+              setRecentError("");
+              let path = value;
+              if (/^~[/\\]/u.test(value) && homePath.current !== undefined)
+                path = homePath.current + value.slice(1);
+              else if (!/^[/\\]|^[A-Za-z]:/u.test(value)) {
+                setSearch(value);
+                return;
+              }
               inputEdited.current = true;
-              setInput(value);
-              if (loadedPath === directory) setError("");
-            }}
-            aria-label={t("Folder path")}
-            data-iori-field="folder-path"
-            onCompositionStart={() => {
-              composing.current = true;
-            }}
-            onCompositionEnd={() => {
-              composing.current = false;
+              setInput(path);
+              setPreferredTab("browse");
             }}
           />
-          <CommandList
-            className="h-[min(20rem,45dvh)] min-h-[min(20rem,45dvh)] max-h-[min(20rem,45dvh)] border-y border-border"
-            aria-busy={busy || connecting}
+          <div
+            className={cn(folderListClass, "overflow-y-auto")}
+            aria-busy={!suggestions}
           >
-            {connecting ? (
+            {recentError && (
+              <p role="alert" className="m-2 text-sm text-status-failed-text">
+                {t(recentError)}
+              </p>
+            )}
+            {!suggestions && (
               <div
                 className="flex min-h-full items-center justify-center gap-2 px-3 py-6 text-sm text-muted-foreground"
                 role="status"
               >
                 <Spinner aria-hidden="true" />
-                <span>{t("Connecting")}</span>
+                {t("Loading")}
               </div>
-            ) : error ? (
-              <div
-                className={
-                  error === connectionFailure
-                    ? "flex min-h-full items-center justify-center px-3 py-6"
-                    : "p-2"
-                }
-              >
-                <div
-                  className={cn(
-                    "grid w-full items-start gap-2 rounded-md border border-status-failed-border bg-status-failed-bg/35 p-3 text-sm text-foreground",
-                    error === connectionFailure &&
-                      "grid-cols-[1rem_minmax(0,1fr)]",
-                  )}
-                  role="alert"
+            )}
+            {matchingFolders?.length === 0 && (
+              <div className="flex min-h-full flex-col items-center justify-center gap-2 text-sm text-muted-foreground">
+                <p>{t("No matching recent folders")}</p>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => selectTab("browse")}
                 >
-                  {error === connectionFailure && (
-                    <TriangleAlert
-                      className="mt-0.5 size-4 text-status-failed-text"
-                      aria-hidden="true"
-                    />
-                  )}
-                  <div className="grid min-w-0 gap-2">
-                    <p
-                      className={cn(
-                        "m-0 [overflow-wrap:anywhere]",
-                        error !== connectionFailure &&
-                          "text-status-failed-text",
-                      )}
-                    >
-                      {t(error)}
-                    </p>
-                    {canRetry && (
-                      <Button
+                  {t("Browse folders")}
+                </Button>
+              </div>
+            )}
+            {matchingFolders?.map((folder) => (
+              <Button
+                type="button"
+                variant="ghost"
+                key={folder.path}
+                className="h-auto w-full min-w-0 justify-start gap-2 px-2 py-1 text-left font-normal [@media(pointer:coarse)]:min-h-11"
+                data-iori-suggested-folder={folder.path}
+                disabled={opening}
+                onClick={() => void open(folder.path)}
+              >
+                <Folder
+                  size={14}
+                  aria-hidden="true"
+                  className="text-muted-foreground"
+                />
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span className="truncate text-sm text-foreground">
+                      {folder.name}
+                    </span>
+                    {purpose === "open" && folder.inSidebar && (
+                      <Badge
                         variant="outline"
-                        size="sm"
-                        className="justify-self-start"
-                        onClick={() =>
-                          ready
-                            ? setRetry((value) => value + 1)
-                            : setHomeRetry((value) => value + 1)
-                        }
+                        className="h-4 px-1 font-normal text-muted-foreground"
                       >
-                        {t("Retry")}
-                      </Button>
+                        {t("folder.added")}
+                      </Badge>
                     )}
+                  </span>
+                  <span
+                    className="truncate text-2xs text-muted-foreground"
+                    title={folder.path}
+                  >
+                    {folder.path}
+                  </span>
+                </span>
+                <span className="flex max-w-1/3 shrink-0 flex-col items-end text-2xs text-muted-foreground">
+                  {folder.cliIds.map((id) => {
+                    const cli = resolvedClis.find((entry) => entry.id === id);
+                    if (!cli) return null;
+                    return (
+                      <span
+                        key={id}
+                        title={cli.name}
+                        className="flex max-w-full items-center gap-1"
+                      >
+                        <CliIcon cli={cli} hostKey={hostKey} size={14} />
+                        <span className="truncate">{cli.name}</span>
+                      </span>
+                    );
+                  })}
+                </span>
+              </Button>
+            ))}
+          </div>
+        </TabsContent>
+        <TabsContent
+          value="browse"
+          aria-label={t("Browse")}
+          className="min-w-0"
+        >
+          <Command
+            className="min-w-0"
+            shouldFilter={false}
+            value={selectedPath}
+            onValueChange={setSelected}
+            onKeyDownCapture={(event) => {
+              if (event.target !== inputRef.current) return;
+              if (event.key === "Home" || event.key === "End") {
+                event.stopPropagation();
+                return;
+              }
+              if (event.key !== "Enter") return;
+              event.stopPropagation();
+              if (
+                composing.current ||
+                event.nativeEvent.isComposing ||
+                event.keyCode === 229
+              )
+                return;
+              event.preventDefault();
+              if (event.ctrlKey) void openInput();
+              else if (candidates.some((entry) => entry.path === selectedPath))
+                descend(selectedPath);
+            }}
+          >
+            <CommandInput
+              ref={inputRef}
+              autoFocus
+              value={input}
+              onValueChange={(value) => {
+                inputEdited.current = true;
+                setInput(value);
+                if (loadedPath === directory || error === "already_exists")
+                  setError("");
+              }}
+              aria-label={t("Folder path")}
+              data-iori-field="folder-path"
+              onCompositionStart={() => {
+                composing.current = true;
+              }}
+              onCompositionEnd={() => {
+                composing.current = false;
+              }}
+            />
+            <CommandList
+              className={folderListClass}
+              aria-busy={busy || connecting}
+            >
+              {connecting ? (
+                <div
+                  className="flex min-h-full items-center justify-center gap-2 px-3 py-6 text-sm text-muted-foreground"
+                  role="status"
+                >
+                  <Spinner aria-hidden="true" />
+                  <span>{t("Connecting")}</span>
+                </div>
+              ) : error && !pendingCreate ? (
+                <div
+                  className={
+                    error === connectionFailure
+                      ? "flex min-h-full items-center justify-center px-3 py-6"
+                      : "p-2"
+                  }
+                >
+                  <div
+                    className={cn(
+                      "grid w-full items-start gap-2 rounded-md border border-status-failed-border bg-status-failed-bg/35 p-3 text-sm text-foreground",
+                      error === connectionFailure &&
+                        "grid-cols-[1rem_minmax(0,1fr)]",
+                    )}
+                    role="alert"
+                  >
+                    {error === connectionFailure && (
+                      <TriangleAlert
+                        className="mt-0.5 size-4 text-status-failed-text"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <div className="grid min-w-0 gap-2">
+                      <p
+                        className={cn(
+                          "m-0 [overflow-wrap:anywhere]",
+                          error !== connectionFailure &&
+                            "text-status-failed-text",
+                        )}
+                      >
+                        {t(error)}
+                      </p>
+                      {canRetry && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="justify-self-start"
+                          onClick={() => {
+                            setError("");
+                            if (ready) setRetry((value) => value + 1);
+                            else setHomeRetry((value) => value + 1);
+                          }}
+                        >
+                          {t("Retry")}
+                        </Button>
+                      )}
+                    </div>
                   </div>
                 </div>
-              </div>
-            ) : !directory ? (
-              <p className="m-2 text-sm text-muted-foreground">
-                {t("Enter a folder path.")}
-              </p>
-            ) : busy && candidates.length === 0 ? (
-              <div
-                className="flex min-h-full items-center justify-center gap-2 px-3 py-6 text-sm text-muted-foreground"
-                role="status"
-              >
-                <Spinner aria-hidden="true" />
-                <span>{t("Loading")}</span>
-              </div>
-            ) : (
-              candidates.map((entry) => (
-                <CommandItem
-                  key={entry.path}
-                  value={entry.path}
-                  title={entry.path}
-                  className="flex h-8 w-full justify-start gap-2 px-2 text-sm font-normal [@media(pointer:coarse)]:min-h-11 [&_svg]:shrink-0 [&_svg]:text-muted-foreground"
-                  data-iori-folder-path={entry.path}
-                  onSelect={() => descend(entry.path)}
-                >
-                  <Folder size={14} />
-                  <span className="min-w-0 truncate">{entry.name}</span>
-                </CommandItem>
-              ))
-            )}
-            {!busy &&
-              !connecting &&
-              !error &&
-              ready &&
-              directory &&
-              candidates.length === 0 && (
+              ) : !directory ? (
                 <p className="m-2 text-sm text-muted-foreground">
-                  {t("No matching folders")}
+                  {t("Enter a folder path.")}
                 </p>
+              ) : busy && candidates.length === 0 ? (
+                <div
+                  className="flex min-h-full items-center justify-center gap-2 px-3 py-6 text-sm text-muted-foreground"
+                  role="status"
+                >
+                  <Spinner aria-hidden="true" />
+                  <span>{t("Loading")}</span>
+                </div>
+              ) : (
+                candidates.map((entry) => (
+                  <CommandItem
+                    key={entry.path}
+                    value={entry.path}
+                    title={entry.path}
+                    className="flex h-8 w-full justify-start gap-2 px-2 text-sm font-normal [@media(pointer:coarse)]:min-h-11 [&_svg]:shrink-0 [&_svg]:text-muted-foreground"
+                    data-iori-folder-path={entry.path}
+                    onSelect={() => descend(entry.path)}
+                  >
+                    <Folder size={14} />
+                    <span className="min-w-0 truncate">{entry.name}</span>
+                  </CommandItem>
+                ))
               )}
-          </CommandList>
-        </Command>
-        <div className="flex flex-wrap justify-end gap-2">
-          <Button variant="outline" onClick={onClose}>
-            {t("Cancel")}
-          </Button>
+              {canCreateFolder && (
+                <div
+                  className={cn(
+                    candidates.length > 0 && "border-t border-border-subtle",
+                  )}
+                >
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="h-auto w-full min-w-0 justify-start gap-2 px-2 py-1 text-left [@media(pointer:coarse)]:min-h-11"
+                    data-iori-action="folder-create"
+                    data-iori-create-folder-name={rawQuery}
+                    disabled={opening}
+                    onClick={() => void createAndOpen(directory, rawQuery)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") event.stopPropagation();
+                    }}
+                  >
+                    <FolderPlus
+                      size={14}
+                      aria-hidden="true"
+                      className="text-muted-foreground"
+                    />
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="truncate text-sm font-medium text-foreground">
+                        {t(
+                          purpose === "select"
+                            ? 'Create and use "{name}"'
+                            : 'Create and add "{name}"',
+                        ).replace("{name}", () => rawQuery)}
+                      </span>
+                      <span
+                        className="truncate text-2xs text-muted-foreground"
+                        title={directory + rawQuery}
+                      >
+                        {directory + rawQuery}
+                      </span>
+                    </span>
+                  </Button>
+                </div>
+              )}
+              {!canCreateFolder &&
+                !busy &&
+                !connecting &&
+                !error &&
+                ready &&
+                directory &&
+                candidates.length === 0 && (
+                  <p className="m-2 text-sm text-muted-foreground">
+                    {t("No matching folders")}
+                  </p>
+                )}
+            </CommandList>
+          </Command>
+        </TabsContent>
+      </Tabs>
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button variant="outline" onClick={onClose}>
+          {t("Cancel")}
+        </Button>
+        {tab === "browse" && (
           <Button
             disabled={!input}
             pending={opening}
             data-iori-action="folder-open"
-            onClick={() => void open()}
+            onClick={() => void openInput()}
           >
             {t(purpose === "select" ? "Use this folder" : "Add")}{" "}
             <Kbd className="[@media(pointer:coarse)]:hidden">Ctrl+Enter</Kbd>
           </Button>
-        </div>
-      </DialogContent>
-    </Dialog>
+        )}
+      </div>
+      {pendingCreate && (
+        <Dialog
+          open
+          onOpenChange={(next) =>
+            !next && !opening && setPendingCreate(undefined)
+          }
+        >
+          <DialogContent
+            data-iori-view="folder-create-confirm"
+            showCloseButton={false}
+            onOpenAutoFocus={(event) => {
+              event.preventDefault();
+              confirmRef.current?.focus();
+            }}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              inputRef.current?.focus();
+            }}
+            onKeyDownCapture={(event) => {
+              if (event.key === "Enter" && event.repeat) {
+                event.preventDefault();
+                event.stopPropagation();
+              }
+            }}
+          >
+            <DialogHeader>
+              <DialogTitle>{t("Create folder")}</DialogTitle>
+              <DialogDescription className="[overflow-wrap:anywhere]">
+                {t(
+                  purpose === "select"
+                    ? 'Folder not found. Create and use "{name}"?'
+                    : 'Folder not found. Create and add "{name}"?',
+                ).replace("{name}", () => pendingCreate.name)}
+              </DialogDescription>
+            </DialogHeader>
+            <p className="break-all font-mono text-xs">{pendingCreate.path}</p>
+            <DialogFooter>
+              <Button
+                variant="outline"
+                disabled={opening}
+                onClick={() => setPendingCreate(undefined)}
+              >
+                {t("Cancel")}
+              </Button>
+              <Button
+                ref={confirmRef}
+                data-iori-action="folder-create-confirm"
+                pending={opening}
+                className="min-w-0"
+                onClick={() =>
+                  void createAndOpen(
+                    pendingCreate.parentPath,
+                    pendingCreate.name,
+                  )
+                }
+              >
+                <span className="truncate">
+                  {purpose === "select"
+                    ? t('Create and use "{name}"').replace(
+                        "{name}",
+                        () => pendingCreate.name,
+                      )
+                    : t("Create folder")}
+                </span>
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
+    </DialogContent>
   );
 }

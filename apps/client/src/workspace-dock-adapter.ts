@@ -123,8 +123,12 @@ export function createWorkspaceDockAdapter(
     clear: () => binding?.api.clear(),
     replaceTab: (startId: string, tab: WorkspaceTab, alreadyOpen: boolean) => {
       for (const panel of tabPanels(startId)) {
-        if (alreadyOpen) panel.api.close();
-        else {
+        if (alreadyOpen) {
+          const existing = tabPanels(tab.id)[0];
+          if (existing && existing.group.id !== panel.group.id)
+            existing.api.moveTo({ group: panel.group, position: "center" });
+          panel.api.close();
+        } else {
           panel.api.updateParameters({ tabId: tab.id });
           panel.api.setTitle(tab.title);
         }

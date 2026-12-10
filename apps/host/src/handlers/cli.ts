@@ -14,6 +14,18 @@ export async function handleCli(
   const { session, operation, stream } = context;
   let response: Response<unknown>;
   switch (request.method) {
+    case "cli.sessions.list": {
+      const limit = request.params.limit ?? 30;
+      const result = await host.terminalManager.externalSessions(
+        { ...request.params, limit },
+        context.signal,
+      );
+      response = {
+        ok: true,
+        result: { ...result, sessions: result.sessions.slice(0, limit) },
+      };
+      break;
+    }
     case "cli.models":
       response = await host.terminalManager.cliModels(request.params.cliId);
       break;

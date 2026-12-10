@@ -40,6 +40,22 @@ export interface TeamLaunch {
    * instructions; only an `initial` given for it is sent. */
   resume?: boolean;
 }
+export interface RawCliExternalSession {
+  sessionId: string;
+  cwd: string;
+  title?: string;
+  branch?: string;
+  updatedAt: number;
+}
+
+export interface CliSessionListContext {
+  shell: import("../terminal/platform.ts").ShellDefinition;
+  command: string;
+  cwd?: string;
+  limit: number;
+  signal?: AbortSignal;
+}
+
 export interface CliDefinition extends CliSummary {
   interrupt: InterruptMode;
   worktreeContext?: import("./worktree-context.ts").WorktreeContext;
@@ -85,6 +101,9 @@ export interface CliDefinition extends CliSummary {
     session: import("@iori/protocol").CliSession,
     initial: string,
   ) => readonly string[] | undefined;
+  listSessions?: (
+    context: CliSessionListContext,
+  ) => Promise<readonly RawCliExternalSession[]>;
   prepareSession?: (context: {
     shell: import("../terminal/platform.ts").ShellDefinition;
     command: string;

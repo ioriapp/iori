@@ -1,3 +1,5 @@
+import * as v from "valibot";
+import { schema, identifier, pathSchema } from "./primitives.ts";
 import {
   fail,
   record,
@@ -31,6 +33,8 @@ import {
   parseCliUsage,
   parseCliStatus,
   type CliListResult,
+  isExternalSessionId,
+  type CliSessionsListResult,
 } from "./cli.ts";
 import {
   parseCliSimpleDefinition,
@@ -39,6 +43,31 @@ import {
   type CliDefinitionFailure,
   type CliDefinitionReason,
 } from "./cli-definitions.ts";
+
+export const parseCliSessionsListResult: (
+  value: unknown,
+) => CliSessionsListResult = schema(
+  v.object({
+    supported: v.boolean(),
+    failed: v.optional(v.boolean()),
+    sessions: v.array(
+      v.object({
+        cliId: identifier,
+        cliName: identifier,
+        sessionId: v.pipe(
+          v.string(),
+          v.check((value) => isExternalSessionId(value)),
+        ),
+        cwd: pathSchema,
+        updatedAt: v.pipe(v.number(), v.finite()),
+        title: v.optional(v.string()),
+        branch: v.optional(v.string()),
+        openTerminalId: v.optional(identifier),
+        resumePending: v.optional(v.boolean()),
+      }),
+    ),
+  }),
+).parse;
 
 function terminalDimension(value: unknown, field: string): number {
   if (

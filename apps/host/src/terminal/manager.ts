@@ -4,11 +4,13 @@ import type {
   Event,
   Response,
   TeamStallReason,
+  TerminalCreatedResult,
   TerminalListResult,
   TerminalSummary,
 } from "@iori/protocol";
 import type { HostStore, StoreContext } from "../store.ts";
 import type { NativeBiStream, NativeConnection } from "../native.ts";
+import { sessionKey, storedCliSessions } from "../cli/external-sessions.ts";
 import { CliRegistry } from "../cli/registry.ts";
 import { applyTerminalMetadata } from "./terminal-metadata.ts";
 import { cliDefinitions } from "../cli/definitions.ts";
@@ -266,10 +268,14 @@ export class TerminalManager {
     return this.#runtime.canResumeWithInput(id);
   }
   #shell() {
-    const result = this.#runtime.list();
-    return this.#shells.find(
-      (s) => result.ok && s.id === result.result.defaultShell,
-    )!;
+    const id = this.#store.defaultTerminalShell();
+    return this.#shells.find((shell) => shell.id === id)!;
+  }
+  externalSessions(
+    options: { cliId?: string; cwd?: string; limit: number },
+    signal: AbortSignal,
+  ) {
+    return this.#clis.externalSessions(this.#shell(), options, signal);
   }
   cliModels(id: string) {
     return this.#clis.models(id, this.#shell());
@@ -442,6 +448,48 @@ export class TerminalManager {
     if (previous) return { ok: true, result: previous };
     return this.#call("createTerminal", ...args);
   }
+  async launchExternalSession(
+    context: StoreContext,
+    cliId: string,
+    sessionId: string,
+    cwd: string,
+    setup?: () => Promise<import("../store.ts").WorktreeSetup | undefined>,
+  ) {
+    const key = sessionKey(cliId, sessionId);
+    return this.#withOperation(
+      context,
+      async () => {
+        const previous =
+          this.#store.terminalOperationResult<TerminalCreatedResult>(context);
+        if (previous) return { ok: true as const, result: previous };
+        await this.#ready;
+        const { open, teamChildren } = storedCliSessions(this.#store);
+        const childId = teamChildren.get(key);
+        const match = open.get(key);
+        if (!childId && match?.resumePending)
+          return this.resumeCli(context, match.openTerminalId);
+        const terminalId = childId ?? match?.openTerminalId;
+        if (terminalId && this.isCliRunning(terminalId)) {
+          const result = { terminal: this.#runtime.summary(terminalId)! };
+          this.#store.saveTerminalOperationResult(context, result);
+          return { ok: true as const, result };
+        }
+        if (childId)
+          return { ok: false, error: { code: "invalid_request" } } as const;
+        return this.createTerminal(
+          context,
+          cwd,
+          undefined,
+          cliId,
+          undefined,
+          await setup?.(),
+          undefined,
+          sessionId,
+        );
+      },
+      key,
+    );
+  }
   async resolveSetup(
     ...args: Parameters<TerminalRuntime["resolveSetup"]>
   ): Promise<Awaited<ReturnType<TerminalRuntime["resolveSetup"]>>> {
@@ -569,8 +617,11 @@ export class TerminalManager {
       this.#channel.close();
     }
   }
-  async #withOperation<T>(context: StoreContext, action: () => Promise<T>) {
-    const key = `${context.clientPublicKey}:${context.operationId}`;
+  async #withOperation<T>(
+    context: StoreContext,
+    action: () => Promise<T>,
+    key = `${context.clientPublicKey}:${context.operationId}`,
+  ) {
     const previous = this.#operationChains.get(key) ?? Promise.resolve();
     let release!: () => void;
     const current = new Promise<void>((resolve) => {

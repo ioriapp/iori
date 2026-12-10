@@ -99,7 +99,9 @@ export async function openPath(
 export async function launch(page: Page, name: string) {
   await page.getByRole("button", { name: "New tab", exact: true }).click();
   await page
-    .getByRole("dialog")
+    .locator(
+      '[data-iori-view="workspace-start"], [data-iori-view="shell-picker"]',
+    )
     .getByRole("button", { name, exact: true })
     .click();
 }

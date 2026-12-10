@@ -9,6 +9,7 @@ import {
   CollapsibleTrigger,
 } from "../components/ui/collapsible.tsx";
 import { difficultyKey, timeOf } from "./board-i18n.ts";
+import { useRecordedModelLabel } from "./context.tsx";
 
 export type OpenTeamTerminal = (id: string) => void;
 
@@ -64,6 +65,7 @@ export function TaskHistory({
   onOpenTerminal: OpenTeamTerminal;
 }) {
   const [data, setData] = useState<TaskHistoryData>();
+  const recordedModelLabel = useRecordedModelLabel();
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
 
@@ -131,7 +133,7 @@ export function TaskHistory({
                 </time>
                 {event.role && ` · ${event.role}`}
                 {event.candidate &&
-                  ` · ${event.candidate.cli} ${event.candidate.model ?? ""}${event.candidate.effort ? ` · ${event.candidate.effort}` : ""}`}
+                  ` · ${event.candidate.cli} ${recordedModelLabel(event.candidate)}`}
                 {event.difficulty &&
                   ` · ${t("Difficulty {difficulty}").replace(
                     "{difficulty}",

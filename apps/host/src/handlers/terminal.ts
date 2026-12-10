@@ -46,7 +46,18 @@ export async function handleTerminal(
       break;
     }
     case "cli.launch": {
-      const { cliId, cwd, setupWorktree, instruction } = request.params;
+      const { cliId, cwd, setupWorktree, instruction, sessionId } =
+        request.params;
+      if (sessionId) {
+        response = await host.terminalManager.launchExternalSession(
+          operation,
+          cliId,
+          sessionId,
+          cwd,
+          setupWorktree ? () => worktreeSetup(cwd, store) : undefined,
+        );
+        break;
+      }
       const setup = setupWorktree ? await worktreeSetup(cwd, store) : undefined;
       response = await withInstruction(host.root, instruction, (file) =>
         host.terminalManager.createTerminal(

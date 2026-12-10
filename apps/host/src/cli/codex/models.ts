@@ -1,11 +1,53 @@
+import type { CliModel, CliServiceTier } from "@iori/protocol";
 import type { ModelAdapter } from "../models.ts";
 import { modelDialogue, ModelCommandError } from "../models.ts";
 import {
   codexHomeDirectory,
   withCodexAppServerLock,
 } from "./app-server-lock.ts";
+
+type CodexModel = {
+  model: string;
+  displayName?: string;
+  supportedReasoningEfforts: { reasoningEffort: string }[];
+  serviceTiers?: { id?: unknown; name?: unknown; description?: unknown }[];
+};
+
+export function codexModel(model: CodexModel): CliModel {
+  const tiers = new Map<string, CliServiceTier>();
+  if (Array.isArray(model.serviceTiers)) {
+    for (const tier of model.serviceTiers) {
+      if (
+        typeof tier?.id !== "string" ||
+        !tier.id.trim() ||
+        typeof tier.name !== "string" ||
+        !tier.name.trim() ||
+        tiers.has(tier.id)
+      )
+        continue;
+      const { id, name, description } = tier;
+      tiers.set(id, {
+        id,
+        name,
+        ...(typeof description === "string" && description
+          ? { description }
+          : {}),
+      });
+    }
+  }
+  const serviceTiers = [...tiers.values()];
+  if (serviceTiers.length && !tiers.has("default"))
+    serviceTiers.unshift({ id: "default", name: "Standard" });
+  return {
+    name: model.model,
+    label: model.displayName,
+    efforts: model.supportedReasoningEfforts.map((e) => e.reasoningEffort),
+    ...(serviceTiers.length ? { serviceTiers } : {}),
+  };
+}
+
 export const models: ModelAdapter = async (shell, command, signal) => {
-  const found: import("@iori/protocol").CliModel[] = [];
+  const found: CliModel[] = [];
   let complete = false;
   const result = await withCodexAppServerLock(
     codexHomeDirectory(),
@@ -31,22 +73,10 @@ export const models: ModelAdapter = async (shell, command, signal) => {
           }
           if (value.id === 2) {
             const result = value.result as {
-              data: {
-                model: string;
-                displayName?: string;
-                supportedReasoningEfforts: { reasoningEffort: string }[];
-              }[];
+              data: CodexModel[];
               nextCursor?: string;
             };
-            found.push(
-              ...result.data.map((m) => ({
-                name: m.model,
-                label: m.displayName,
-                efforts: m.supportedReasoningEfforts.map(
-                  (e) => e.reasoningEffort,
-                ),
-              })),
-            );
+            found.push(...result.data.map(codexModel));
             if (result.nextCursor)
               send({
                 id: 2,

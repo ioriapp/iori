@@ -344,15 +344,17 @@ export async function cliScenario({
     const host = connection.getSnapshot().host.publicKey;
     const response = await connection.requestHost(host, 'cli.list', {});
     if (!response?.ok) throw new Error('CLI list unavailable');
-    const ids = [...document.querySelectorAll('.new-items-popover [data-iori-cli-id]')].map(el => el.getAttribute('data-iori-cli-id'));
+    const ids = [...document.querySelectorAll('[data-iori-view=workspace-start] [data-iori-cli-id]')].map(el => el.getAttribute('data-iori-cli-id'));
     return { ids, expected: response.result.clis.map(cli => cli.id).filter(id => ids.includes(id)) };
   })()`);
   assert.ok(launcherOrder.ids.includes(cliId));
   assert.deepEqual(launcherOrder.ids, launcherOrder.expected);
-  await screen.input(".new-items-popover input", "My Pi");
+  await screen.input("[data-iori-view=workspace-start] input", "My Pi");
   await screen.wait(`[data-iori-cli-id="${customId}"]`);
   assert.equal(
-    await screen.visible('.new-items-popover button[data-iori-cli-id="pi"]'),
+    await screen.visible(
+      '[data-iori-view=workspace-start] button[data-iori-cli-id="pi"]',
+    ),
     false,
   );
   await screen.click(`[data-iori-cli-id="${customId}"]`);
@@ -550,15 +552,17 @@ export async function cliSettings({ client, record }) {
     const host = connection.getSnapshot().host.publicKey;
     const response = await connection.requestHost(host, 'cli.list', {});
     if (!response?.ok) throw new Error('CLI list unavailable');
-    const ids = [...document.querySelectorAll('.new-items-popover [data-iori-cli-id]')].map(el => el.getAttribute('data-iori-cli-id'));
+    const ids = [...document.querySelectorAll('[data-iori-view=workspace-start] [data-iori-cli-id]')].map(el => el.getAttribute('data-iori-cli-id'));
     return { ids, expected: response.result.clis.map(cli => cli.id).filter(id => ids.includes(id)) };
   })()`);
   assert.ok(launcherOrder.ids.includes("pi"));
   assert.deepEqual(launcherOrder.ids, launcherOrder.expected);
-  await screen.input(".new-items-popover input", "My Pi");
+  await screen.input("[data-iori-view=workspace-start] input", "My Pi");
   await screen.wait(`[data-iori-cli-id="${customId}"]`);
   assert.equal(
-    await screen.visible('.new-items-popover button[data-iori-cli-id="pi"]'),
+    await screen.visible(
+      '[data-iori-view=workspace-start] button[data-iori-cli-id="pi"]',
+    ),
     false,
   );
   await screen.click(`[data-iori-cli-id="${customId}"]`);

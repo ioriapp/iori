@@ -41,11 +41,16 @@ export {
   cliNotificationId,
   notificationText,
   approvalText,
+  isExternalSessionId,
 } from "./cli.ts";
 export type {
   CliNotification,
   CliNotificationTarget,
   CliSession,
+  CliExternalSession,
+  CliSessionsListResult,
+  CliProjectCandidate,
+  FoldersSuggestionsResult,
   CliSummary,
   CliDefinitionFile,
   CliDefinitionFileKind,
@@ -110,6 +115,7 @@ export {
   terminalClientMessageSchema,
 } from "./terminal.ts";
 export {
+  parseCliSessionsListResult,
   parseTerminalSnapshot,
   terminalServerMessageSchema,
 } from "./terminal-values.ts";
@@ -131,6 +137,7 @@ export type {
   PortForwardRequest,
   PortForwardResponse,
   FolderEntry,
+  FoldersCreateResult,
   ForgeMapping,
   GitHubAccounts,
   RepositoryGitSettings,
@@ -151,6 +158,9 @@ export {
   buildFilesExcludeOverrides,
   workspaceFilesExclude,
   parseWorkspaceFilesSettings,
+  isValidFolderName,
+  parseFoldersCreateResult,
+  parseFoldersSuggestionsResult,
   PORT_FORWARD_MAX_PORT,
   isPortForwardFrame,
   isPortForwardPort,

@@ -72,7 +72,7 @@ async function setup(client, dataRoot) {
 const notice =
   "No available candidate for this delegation. Edit the team, then run iori tasks.";
 
-const delegate = (parent, id, title) =>
+const delegate = (parent, id, title, extra = []) =>
   actorCommand(parent, id, [
     "delegate",
     "--role",
@@ -85,6 +85,7 @@ const delegate = (parent, id, title) =>
     "parent",
     "--body",
     "AUTO_INTERRUPT",
+    ...extra,
   ]);
 
 async function startFirst(client, context) {
@@ -217,6 +218,85 @@ test("--skip-candidate は既に割り当てた候補を飛ばし直前の子の
       ["--skip-candidate"],
     );
     assert.equal(exhausted.data.waiting, "candidates");
+  }));
+
+test("同じ候補の速度を変更して再委譲すると、子は各回の速度で起動し記録される", (t) =>
+  runHostTest(t, async ({ client, dataRoot, stage }) => {
+    await writeFakeCli(
+      join(dataRoot, "bin"),
+      "codex",
+      `const args = process.argv.slice(2);
+if (args.includes("--version")) console.log("codex-cli 0.162.1");
+else if (process.stdin.isTTY && !args.includes("app-server")) {
+  const overrides = args.filter((arg, i) => args[i - 1] === "-c" && arg.startsWith("service_tier="));
+  console.log("CODEX_SPEED:" + JSON.stringify(overrides));
+  process.stdin.resume();
+}`,
+    );
+    const context = await setup(client, dataRoot);
+    await client.request("cli.arguments.set", {
+      cliId: "codex",
+      arguments: "-c service_tier=default",
+    });
+    const saveSpeed = async (serviceTier) => {
+      const definition = structuredClone(context.definition);
+      definition.roles[0].candidates.medium = [
+        { ...context.worker, cli: "codex", model: "gpt-5", serviceTier },
+      ];
+      await client.request("teams.save", {
+        teamId: context.teamId,
+        definition,
+      });
+      const { saved } = await client.request("teams.read", {
+        teamId: context.teamId,
+      });
+      assert.equal(
+        saved.roles[0].candidates.medium[0].serviceTier,
+        serviceTier,
+      );
+    };
+    const checkLaunch = async ({ child, waiting }, speed) => {
+      assert.equal(waiting, undefined);
+      const started = await context.events.waitFor(
+        (event) =>
+          event.type === "teams.child.updated" &&
+          event.child.id === child &&
+          event.child.terminalId,
+      );
+      const terminal = await client.terminal(started.child.terminalId);
+      const line = /CODEX_SPEED:(\[[^\r\n]*\])\r?\n/u;
+      const output = await terminal.output(line);
+      assert.deepEqual(JSON.parse(output.match(line)[1]), [
+        `service_tier="${speed}"`,
+      ]);
+    };
+
+    stage("Fast で起動し、共通の起動時の引数より候補の設定を優先する");
+    await saveSpeed("priority");
+    const first = await delegate(context.parent, "first", "First");
+    await checkLaunch(first.data, "priority");
+    await actorCommand(context.parent, "stop", ["stop", first.data.child]);
+
+    stage("同じ候補を Standard に変えて同じタスクに割り当てる");
+    await saveSpeed("default");
+    const next = await delegate(context.parent, "continue", "Continue", [
+      "--continue",
+      first.data.task,
+      "--skip-candidate",
+    ]);
+    await checkLaunch(next.data, "default");
+    const records = await client.request("teams.records", {});
+    const task = records.tasks.find((item) => item.id === first.data.task);
+    for (const [child, speed] of [
+      [first.data.child, "priority"],
+      [next.data.child, "default"],
+    ]) {
+      const candidate = task.agents.find(
+        (agent) => agent.id === child,
+      )?.candidate;
+      assert.equal(candidate?.id, context.worker.id);
+      assert.equal(candidate.serviceTier, speed);
+    }
   }));
 
 test("上限待ちが候補なしに変わると親へ知らせる", (t) =>

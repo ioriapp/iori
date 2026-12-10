@@ -6,6 +6,7 @@ export const errorCodes = [
   "device_not_found",
   "path_outside_root",
   "path_not_found",
+  "already_exists",
   "not_a_file",
   "not_a_directory",
   "not_git_repository",

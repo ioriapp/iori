@@ -890,6 +890,7 @@ export class TerminalRuntime {
       candidate: import("@iori/protocol").Candidate;
       instructionFile: string;
     },
+    sessionId?: string,
   ): Promise<Response<TerminalCreatedResult>> {
     return this.#createTerminal(
       context,
@@ -900,6 +901,7 @@ export class TerminalRuntime {
       teamOptions,
       setup,
       execution,
+      sessionId,
     );
   }
   async #createTerminal(
@@ -914,6 +916,7 @@ export class TerminalRuntime {
       candidate: import("@iori/protocol").Candidate;
       instructionFile: string;
     },
+    sessionId?: string,
   ): Promise<Response<TerminalCreatedResult>> {
     return this.#withOperation(context, async () => {
       const previous =
@@ -990,7 +993,8 @@ export class TerminalRuntime {
                 setup?.rootPath,
               ),
               contextDirectory: teamFilesDirectory,
-              prepareSession: true,
+              prepareSession: !sessionId,
+              sessionId,
               execution: execution
                 ? {
                     candidate: execution.candidate,
@@ -1219,6 +1223,17 @@ export class TerminalRuntime {
       }
       return runtime.runSerial(async () => {
         const saved = this.#store.terminalCli(terminalId);
+        if (
+          saved?.resumePending &&
+          runtime.record.restartPending &&
+          !runtime.pty &&
+          !runtime.setup
+        )
+          await this.#startAfterHostRestart(
+            runtime,
+            runtime.record.cols,
+            runtime.record.rows,
+          );
         if (!saved?.resumePending || !runtime.pty)
           return failed("invalid_request");
         const shell = resolveShell(this.#shells, runtime.record.shell)!;

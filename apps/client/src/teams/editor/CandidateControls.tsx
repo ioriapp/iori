@@ -55,6 +55,7 @@ import {
   DIFFICULTY_LABELS,
   DIFFICULTY_LEVELS,
   hasEffortOption,
+  serviceTierOptions,
 } from "./types.ts";
 
 export function CliModelSearch({
@@ -116,6 +117,9 @@ export function CliModelSearch({
           selected={item}
           onSelect={({ cli, name: model }) => {
             if (cli === item.cli) {
+              const selectedModel = catalogs[cli]?.models.find(
+                (entry) => entry.name === model,
+              );
               const usage = clis.find((entry) => entry.id === cli)?.usage;
               const keepMinimumWindow =
                 item.minimumWindow !== undefined &&
@@ -138,11 +142,16 @@ export function CliModelSearch({
               );
               onChange({
                 model,
-                effort: catalogs[cli]?.models
-                  .find((entry) => entry.name === model)
-                  ?.efforts.includes(item.effort ?? "")
+                effort: selectedModel?.efforts.includes(item.effort ?? "")
                   ? item.effort
                   : undefined,
+                serviceTier:
+                  model === item.model ||
+                  selectedModel?.serviceTiers?.some(
+                    (tier) => tier.id === item.serviceTier,
+                  )
+                    ? item.serviceTier
+                    : undefined,
                 minimumWindow: keepMinimumWindow
                   ? item.minimumWindow
                   : undefined,
@@ -154,6 +163,7 @@ export function CliModelSearch({
                 cliName: cliName(cli),
                 model,
                 effort: undefined,
+                serviceTier: undefined,
                 permission: undefined,
                 sandbox: undefined,
                 minimum: "",
@@ -204,9 +214,7 @@ export function PermissionsPopover({
           className="h-7 w-full min-w-0 justify-between gap-1.5 border-input bg-card px-2 text-left text-2xs font-normal text-foreground hover:bg-accent/60 max-md:h-8 max-md:w-auto max-md:max-w-full dark:bg-input/25"
         >
           <span className="flex min-w-0 flex-1 items-center gap-1">
-            <span className="shrink-0 text-muted-foreground md:hidden">
-              {t("Permissions")}:
-            </span>
+            <span className={compactLabelClass}>{t("Permissions")}:</span>
             <span className="truncate font-mono">{summary}</span>
           </span>
           <ChevronDown
@@ -287,9 +295,6 @@ export function PermissionsPopover({
     </Popover>
   );
 }
-
-const CANDIDATE_GRID =
-  "md:grid-cols-[88px_minmax(0,2.2fr)_84px_minmax(0,1fr)_140px_32px]";
 
 const usageWindowKey = (window: UsageWindowSelection) =>
   `${window.minutes}:${window.name ?? ""}`;
@@ -387,9 +392,7 @@ function UsagePopover({
           )}
         >
           <span className="flex min-w-0 flex-1 items-center gap-1">
-            <span className="shrink-0 text-muted-foreground md:hidden">
-              {t("Usage")}:
-            </span>
+            <span className={compactLabelClass}>{t("Usage")}:</span>
             <span className="truncate tabular-nums">{summary}</span>
           </span>
           <ChevronDown
@@ -579,30 +582,48 @@ function UsagePopover({
   );
 }
 
-function parentGridClass(showEffort: boolean) {
+const compactLabelClass =
+  "shrink-0 text-muted-foreground md:@2xl/candidates:hidden md:@md/orchestrator:hidden";
+
+function candidateGridClass(showServiceTier: boolean) {
+  return showServiceTier
+    ? "md:@2xl/candidates:grid-cols-[88px_minmax(0,2fr)_84px_104px_minmax(0,1fr)_140px_32px]"
+    : "md:@2xl/candidates:grid-cols-[88px_minmax(0,2.2fr)_84px_minmax(0,1fr)_140px_32px]";
+}
+
+function parentGridClass(showEffort: boolean, showServiceTier: boolean) {
+  if (showServiceTier)
+    return showEffort
+      ? "md:@md/orchestrator:grid-cols-[minmax(0,1.5fr)_104px_104px_minmax(0,1.25fr)]"
+      : "md:@md/orchestrator:grid-cols-[minmax(0,1.5fr)_104px_minmax(0,1.25fr)]";
   return showEffort
-    ? "md:grid-cols-[minmax(0,1.5fr)_104px_minmax(0,1.25fr)]"
-    : "md:grid-cols-[minmax(0,1.5fr)_minmax(0,1.25fr)]";
+    ? "md:@md/orchestrator:grid-cols-[minmax(0,1.5fr)_104px_minmax(0,1.25fr)]"
+    : "md:@md/orchestrator:grid-cols-[minmax(0,1.5fr)_minmax(0,1.25fr)]";
 }
 
 export function ExecutionHeading({
   parent = false,
   showEffort = true,
+  showServiceTier = false,
 }: {
   parent?: boolean;
   showEffort?: boolean;
+  showServiceTier?: boolean;
 }) {
   const { t } = useI18n();
   return (
     <div
       className={cn(
-        "hidden items-center gap-2 border-b border-border px-2 py-1.5 text-2xs font-medium text-muted-foreground md:grid",
-        parent ? parentGridClass(showEffort) : CANDIDATE_GRID,
+        "hidden items-center gap-2 border-b border-border px-2 py-1.5 text-2xs font-medium text-muted-foreground md:@2xl/candidates:grid md:@md/orchestrator:grid",
+        parent
+          ? parentGridClass(showEffort, showServiceTier)
+          : candidateGridClass(showServiceTier),
       )}
     >
       {!parent && <span>#</span>}
       <span>{t("CLI and model")}</span>
       {(!parent || showEffort) && <span>Effort</span>}
+      {showServiceTier && <span>{t("Speed")}</span>}
       <span>{t("Permissions")}</span>
       {!parent && <span>{t("Usage")}</span>}
       {!parent && <span aria-hidden="true" />}
@@ -615,6 +636,7 @@ export function ExecutionRow({
   index,
   total,
   parent = false,
+  showServiceTier = false,
   onChange,
   onRemove,
   onStep,
@@ -631,6 +653,7 @@ export function ExecutionRow({
   index?: number;
   total?: number;
   parent?: boolean;
+  showServiceTier?: boolean;
   onChange: (changes: Partial<Candidate>) => void;
   onRemove?: () => void;
   onStep?: (direction: -1 | 1) => void;
@@ -771,6 +794,7 @@ export function ExecutionRow({
     ),
   ];
   const showEffort = hasEffortOption(item, catalogs, usageClis);
+  const tierOptions = serviceTierOptions(item, catalogs);
   const isFirst = index === 0;
   const isLast =
     index !== undefined && total !== undefined && index >= total - 1;
@@ -801,8 +825,11 @@ export function ExecutionRow({
         className={cn(
           "grid min-w-0 items-center gap-x-1.5 gap-y-2 md:gap-2",
           parent
-            ? cn("grid-cols-1", parentGridClass(showEffort))
-            : cn("grid-cols-[auto_minmax(0,1fr)_auto]", CANDIDATE_GRID),
+            ? cn("grid-cols-1", parentGridClass(showEffort, showServiceTier))
+            : cn(
+                "grid-cols-[auto_minmax(0,1fr)_auto]",
+                candidateGridClass(showServiceTier),
+              ),
           missing && "opacity-55",
         )}
       >
@@ -868,7 +895,7 @@ export function ExecutionRow({
           className={cn(
             "min-w-0",
             !parent && "col-start-2 row-start-1",
-            parent && "col-span-full md:col-span-1",
+            parent && "col-span-full md:@md/orchestrator:col-span-1",
           )}
         >
           <CliModelSearch
@@ -882,35 +909,62 @@ export function ExecutionRow({
         {/* Tier 2 on Mobile / Inline Grid Cells on Desktop */}
         <div
           className={cn(
-            "col-span-full row-start-2 flex flex-wrap items-center gap-1.5 md:contents",
+            "col-span-full row-start-2 flex flex-wrap items-center gap-1.5 md:@2xl/candidates:contents md:@md/orchestrator:contents",
             !parent && "pl-7",
           )}
         >
           {/* 3. Effort */}
-          {(!parent || showEffort) && (
-            <div className="min-w-0 max-md:min-w-22">
-              {showEffort && (
-                <ShortSelect
-                  label="Effort"
-                  disabled={!item.cli}
-                  value={item.effort}
-                  options={effortOptions}
-                  onChange={(effort) => onChange({ effort })}
-                  className="text-2xs max-md:h-8"
-                />
-              )}
+          {showEffort ? (
+            <div className="min-w-0 max-w-full">
+              <ShortSelect
+                label="Effort"
+                labelClassName={compactLabelClass}
+                disabled={!item.cli}
+                value={item.effort}
+                options={effortOptions}
+                onChange={(effort) => onChange({ effort })}
+                className="gap-1 px-1.5 text-2xs max-md:h-8"
+              />
             </div>
+          ) : (
+            !parent && (
+              <span
+                className="hidden md:@2xl/candidates:block"
+                aria-hidden="true"
+              />
+            )
           )}
 
+          {showServiceTier &&
+            (tierOptions.length > 0 ? (
+              <div className="min-w-0 max-w-full">
+                <ShortSelect
+                  label="Speed"
+                  labelClassName={compactLabelClass}
+                  data-iori-field="candidate-service-tier"
+                  value={item.serviceTier}
+                  disabled={!item.cli}
+                  options={tierOptions}
+                  onChange={(serviceTier) => onChange({ serviceTier })}
+                  className="gap-1 px-1.5 text-2xs max-md:h-8"
+                />
+              </div>
+            ) : (
+              <span
+                className="hidden md:@2xl/candidates:block"
+                aria-hidden="true"
+              />
+            ))}
+
           {/* 4. Permissions Popover */}
-          <div className="min-w-0 max-md:max-w-full">
+          <div className="min-w-0 max-w-full">
             <PermissionsPopover item={item} onChange={onChange} />
           </div>
 
           {/* 5. Usage Popover */}
           {!parent &&
             (supportsUsage ? (
-              <div className="min-w-0 max-md:max-w-full">
+              <div className="min-w-0 max-w-full">
                 <UsagePopover
                   item={item}
                   position={index! + 1}
@@ -924,13 +978,16 @@ export function ExecutionRow({
                 />
               </div>
             ) : (
-              <span className="hidden md:block" aria-hidden="true" />
+              <span
+                className="hidden md:@2xl/candidates:block"
+                aria-hidden="true"
+              />
             ))}
         </div>
 
         {/* 6. Row … Menu (single 44px touch target on Mobile) */}
         {!parent && (
-          <div className="col-start-3 row-start-1 flex items-center justify-end md:col-start-6">
+          <div className="col-start-3 row-start-1 flex items-center justify-end md:@2xl/candidates:col-start-[-2]">
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
@@ -1013,7 +1070,7 @@ export function ExecutionRow({
         <div
           className={cn(
             "mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-2xs",
-            !parent && "pl-7 md:pl-[100px]",
+            !parent && "pl-7 md:@2xl/candidates:pl-[100px]",
           )}
         >
           {!parent && (

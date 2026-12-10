@@ -1,5 +1,6 @@
 import type { Dispatch, ReactNode, RefObject, SetStateAction } from "react";
 import type {
+  CliSummary,
   FolderHistoryItem,
   HostInfo,
   TerminalEvent,
@@ -105,6 +106,7 @@ export function WorkspaceDialogs({
   creationOpen,
   setCreationOpen,
   folderHostKey,
+  folderClis,
   setFolderHostKey,
   shellPickerOpen,
   setShellPickerOpen,
@@ -134,6 +136,7 @@ export function WorkspaceDialogs({
   creationOpen: boolean;
   setCreationOpen: (open: boolean) => void;
   folderHostKey?: string;
+  folderClis?: CliSummary[];
   setFolderHostKey: (hostKey?: string) => void;
   shellPickerOpen: boolean;
   setShellPickerOpen: (open: boolean) => void;
@@ -251,6 +254,7 @@ export function WorkspaceDialogs({
         t={t}
         hosts={hosts}
         hostKey={folderHostKey}
+        clis={folderClis}
         onHostChange={(hostKey) => {
           void connection.selectHost(hostKey);
           setFolderHostKey(hostKey);
@@ -262,6 +266,25 @@ export function WorkspaceDialogs({
         <DialogContent
           className="folder-dialog w-[min(35rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] border border-border bg-popover shadow-md"
           data-iori-view="shell-picker"
+          onOpenAutoFocus={(event) => {
+            if (matchMedia("(pointer: coarse)").matches) {
+              event.preventDefault();
+              (event.currentTarget as HTMLElement).focus({
+                preventScroll: true,
+              });
+            }
+          }}
+          onEscapeKeyDown={(event) => {
+            const launcher =
+              event.target instanceof HTMLElement &&
+              event.target.closest(".cli-launcher");
+            if (
+              event.isComposing ||
+              event.keyCode === 229 ||
+              (launcher && launcher.querySelector("input")?.value)
+            )
+              event.preventDefault();
+          }}
           aria-describedby={undefined}
         >
           <DialogHeader>

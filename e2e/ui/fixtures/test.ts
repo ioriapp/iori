@@ -500,10 +500,17 @@ export async function openFolder(page: Page, app: App, mobile = false) {
       .getByRole("button", { name: "Open sidebar", exact: true })
       .click();
   await page.getByRole("button", { name: "Add folder", exact: true }).click();
-  await page
+  const picker = page.locator('[data-iori-view="folder-picker"]');
+  await picker
     .getByRole("combobox", { name: "Folder path", exact: true })
+    .or(
+      picker.getByRole("searchbox", {
+        name: "Search recent folders",
+        exact: true,
+      }),
+    )
     .fill(app.folder);
-  await page.locator('[data-iori-action="folder-open"]').click();
+  await picker.locator('[data-iori-action="folder-open"]').click();
   await expect(
     page.locator("[data-iori-current-worktree-path]"),
   ).toHaveAttribute("data-iori-current-worktree-path", app.folder);

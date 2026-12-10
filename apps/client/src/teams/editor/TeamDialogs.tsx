@@ -49,6 +49,8 @@ import {
   DIFFICULTY_LABELS,
   DIFFICULTY_LEVELS,
   hasEffortOption,
+  hasServiceTierOption,
+  serviceTierLabel,
   type ConfirmationState,
   type EditableTeamRecord,
   type SaveConflictState,
@@ -399,6 +401,7 @@ export function NewTeamDialog({
   }, []);
 
   const isExisting = teamSource.startsWith("existing:");
+  const showServiceTier = hasServiceTierOption(newParent, catalogs);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -488,15 +491,17 @@ export function NewTeamDialog({
               >
                 {t("Roles without candidates also run with these settings.")}
               </p>
-              <div className="border-y border-border">
+              <div className="@container/orchestrator border-y border-border">
                 <ExecutionHeading
                   parent
                   showEffort={hasEffortOption(newParent, catalogs, clis)}
+                  showServiceTier={showServiceTier}
                 />
                 <DndContext sensors={sensors}>
                   <ExecutionRow
                     item={newParent}
                     parent
+                    showServiceTier={showServiceTier}
                     onChange={onNewParentChange}
                     availableModels={selectableModels}
                     recent={[]}
@@ -622,9 +627,21 @@ export function TeamHistorySheet({
   onSaveMemo: (version: number, memo: string) => Promise<boolean>;
   onRestore: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, catalogs } = useI18n();
   const cliName = useCliName();
   const modelLabel = useModelLabel();
+  const candidateSummary = (item: Candidate) =>
+    [
+      cliName(item.cli),
+      modelLabel(item.cli, item.model),
+      item.effort ?? t("Not specified"),
+      serviceTierLabel(item, catalogs),
+      item.permission ?? t("Not specified"),
+      item.sandbox,
+      item.tools.length ? item.tools.join(", ") : undefined,
+    ]
+      .filter((value) => value !== undefined)
+      .join(" · ");
   const currentHistory =
     record?.history.find((entry) => entry.team.version === historyVersion) ??
     record?.history[0];
@@ -688,29 +705,9 @@ export function TeamHistorySheet({
                   {t("Orchestrator")}
                 </h3>
                 <p className="text-muted-foreground">
-                  {!currentHistory.team.parent.cli ? (
-                    t("Not set")
-                  ) : (
-                    <>
-                      {cliName(currentHistory.team.parent.cli)} ·{" "}
-                      {modelLabel(
-                        currentHistory.team.parent.cli,
-                        currentHistory.team.parent.model,
-                      )}{" "}
-                      ·{" "}
-                      {currentHistory.team.parent.effort === undefined
-                        ? t("Not specified")
-                        : currentHistory.team.parent.effort}{" "}
-                      ·{" "}
-                      {currentHistory.team.parent.permission === undefined
-                        ? t("Not specified")
-                        : currentHistory.team.parent.permission}
-                      {currentHistory.team.parent.sandbox !== undefined &&
-                        ` · ${currentHistory.team.parent.sandbox}`}
-                      {currentHistory.team.parent.tools.length > 0 &&
-                        ` · ${currentHistory.team.parent.tools.join(", ")}`}
-                    </>
-                  )}
+                  {currentHistory.team.parent.cli
+                    ? candidateSummary(currentHistory.team.parent)
+                    : t("Not set")}
                 </p>
                 {currentHistory.team.instruction && (
                   <p className="whitespace-pre-wrap text-muted-foreground">
@@ -749,17 +746,7 @@ export function TeamHistorySheet({
                               key={c.id}
                               className="tabular-nums text-muted-foreground"
                             >
-                              {idx + 1}. {cliName(c.cli)} ·{" "}
-                              {modelLabel(c.cli, c.model)} ·{" "}
-                              {c.effort === undefined
-                                ? t("Not specified")
-                                : c.effort}{" "}
-                              ·{" "}
-                              {c.permission === undefined
-                                ? t("Not specified")
-                                : c.permission}
-                              {c.sandbox !== undefined && ` · ${c.sandbox}`}
-                              {c.tools.length > 0 && ` · ${c.tools.join(", ")}`}
+                              {idx + 1}. {candidateSummary(c)}
                             </p>
                           ))}
                         </div>

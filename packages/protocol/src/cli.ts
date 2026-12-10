@@ -1,3 +1,43 @@
+export interface CliExternalSession {
+  cliId: string;
+  cliName: string;
+  sessionId: string;
+  cwd: string;
+  title?: string;
+  branch?: string;
+  updatedAt: number;
+  openTerminalId?: string;
+  resumePending?: boolean;
+}
+
+export interface CliSessionsListResult {
+  sessions: CliExternalSession[];
+  supported: boolean;
+  failed?: boolean;
+}
+
+export interface CliProjectCandidate {
+  path: string;
+  name: string;
+  updatedAt: number;
+  cliIds: string[];
+  inSidebar?: boolean;
+}
+
+export interface FoldersSuggestionsResult {
+  folders: CliProjectCandidate[];
+}
+
+export function isExternalSessionId(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length <= 256 &&
+    value.trim().length > 0 &&
+    !value.startsWith("-") &&
+    !/\p{Cc}/u.test(value)
+  );
+}
+
 export type CliUsageCredits = {
   /** Unit kind: ISO 4217 currency code or generic credit count. */
   unit: "currency" | "credits";
@@ -584,7 +624,7 @@ export function approvalText(value: string): string {
     .replace(/\p{Cc}/gu, " ")
     .replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, "")
     .replace(
-      /((?:token|password|secret|api[_-]?key|authorization)(?:\s*[=:]\s*|\s+)|Bearer\s+)(?:"[^"]*"|'[^']*'|\S+)/giu,
+      /((?:token|password|secret|api[_-]?key|authorization)(?:\s*[=:]\s*|\s+)(?:Bearer\s+)?|Bearer\s+)(?:"[^"]*"|'[^']*'|\S+)/giu,
       "$1[redacted]",
     );
 }

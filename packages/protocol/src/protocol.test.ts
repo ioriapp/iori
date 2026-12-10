@@ -117,6 +117,31 @@ test("途中で切れた枠と上限超過の枠を拒否する", () => {
   assert.throws(() => oversized.push(Uint8Array.of(0, 0x40, 0, 1)), FrameError);
 });
 
+test("フォルダーの作成は1階層の有効な名前だけを受け付ける", () => {
+  const request = (name: string) => ({
+    kind: "request",
+    operationId: "create-folder",
+    method: "folders.create",
+    params: { parentPath: "/projects", name },
+  });
+  for (const name of ["新しい プロジェクト", "x".repeat(255)]) {
+    assert.deepEqual(parseRequest(request(name)), request(name));
+  }
+  for (const name of [
+    "",
+    "   ",
+    ".",
+    "..",
+    "a/b",
+    "a\\b",
+    "a\0b",
+    "a\u0085b",
+    "x".repeat(256),
+  ]) {
+    assert.throws(() => parseRequest(request(name)), ProtocolValidationError);
+  }
+});
+
 test("起動引数は空の消去を許し、長すぎる値と制御文字を拒否する", () => {
   const request = (argumentsValue: unknown) => ({
     kind: "request",
@@ -514,6 +539,30 @@ test("実行コマンド設定の空の ID、重複 ID、空白の名前とコ�
           method: "workspace.commands.set",
           params: { path: "/project", commands },
         }),
+      ProtocolValidationError,
+    );
+  }
+});
+
+test("外部の会話を再開する要求は、有効な ID をそのまま渡し、初回の指示との同時指定を拒否する", () => {
+  const request = (params: object) =>
+    parseRequest({
+      kind: "request",
+      operationId: "open",
+      method: "cli.launch",
+      params: { cliId: "codex", cwd: "/project", ...params },
+    });
+  const parsed = request({ sessionId: "external" });
+  assert.equal(
+    parsed.method === "cli.launch" && parsed.params.sessionId,
+    "external",
+  );
+  for (const sessionId of ["", " ", "-flag", "bad\tvalue", "x".repeat(257)]) {
+    assert.throws(() => request({ sessionId }), ProtocolValidationError);
+  }
+  for (const instruction of ["", "start"]) {
+    assert.throws(
+      () => request({ sessionId: "valid", instruction }),
       ProtocolValidationError,
     );
   }

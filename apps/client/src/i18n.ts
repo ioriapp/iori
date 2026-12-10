@@ -708,8 +708,8 @@ const japanese: Record<string, string> = {
     "Automationを削除できませんでした。もう一度お試しください。",
 
   "Startup arguments": "起動時の引数",
-  "Used when opening or resuming this CLI outside a team.":
-    "Teamの外でこのCLIを開くときと再開するときに使います。",
+  "Used when opening or resuming this CLI. In a team, role settings override matching arguments.":
+    "このCLIを開くときと再開するときに使います。チームでは、同じ項目に役割の設定が優先されます。",
   "Could not save arguments. Try again.":
     "引数を保存できませんでした。もう一度お試しください。",
 
@@ -856,6 +856,7 @@ const japanese: Record<string, string> = {
   "High and low lists are kept when this is off.":
     "オフにしても、高・低の候補は保持されます。",
   "Not specified": "指定なし",
+  Speed: "速度",
   Permissions: "許可",
   "Not found on this Host": "このHostにCLIが見つかりません",
   "Not found in this CLI's model list": "このCLIのモデル一覧に見つかりません",
@@ -1376,6 +1377,10 @@ const japanese: Record<string, string> = {
   "Add CLI": "CLIを追加",
   Name: "名前",
   "Launch command": "起動コマンド",
+  "Recent conversations": "最近の会話",
+  "Already open": "タブで開いています",
+  "Could not load conversations. Retry.":
+    "会話を読み込めませんでした。もう一度お試しください。",
   "Could not load CLIs. Retry.":
     "CLIの一覧を読み込めませんでした。もう一度お試しください。",
 
@@ -1598,9 +1603,24 @@ const japanese: Record<string, string> = {
   "End of line": "行末へ移動",
   "Delete word backward": "前の単語を削除",
   "Clear line before cursor": "カーソルより前を消去",
+  "Recent folders": "最近使ったフォルダー",
+  Browse: "参照",
+  "Search recent folders": "最近使ったフォルダーを検索",
+  "No matching recent folders": "一致する最近使ったフォルダーはありません",
+  "Browse folders": "フォルダーを参照",
+  'Folder not found. Create and add "{name}"?':
+    "フォルダーが見つかりません。新しいフォルダー「{name}」を作成して追加しますか？",
+  'Folder not found. Create and use "{name}"?':
+    "フォルダーが見つかりません。新しいフォルダー「{name}」を作成して選択しますか？",
+  "Create folder": "フォルダーを作成",
+  "folder.added": "追加済み",
   "Folder path": "フォルダーのパス",
-  "Type a path to find a folder.":
-    "パスを入力して、フォルダーを検索してください。",
+  "Type a path to find or create a folder.":
+    "パスを入力して、フォルダーを検索または作成してください。",
+  'Create and add "{name}"': "新しいフォルダー「{name}」を作成して追加",
+  'Create and use "{name}"': "新しいフォルダー「{name}」を作成して選択",
+  "Could not create the folder. Retry.":
+    "フォルダーを作成できませんでした。もう一度お試しください。",
   "Enter a folder path.": "フォルダーのパスを入力してください。",
   "No matching folders": "一致するフォルダーはありません",
   "Add folder": "フォルダーを追加",
@@ -1706,6 +1726,7 @@ const japanese: Record<string, string> = {
   invite_rejected: "この招待は使えません。Hostで新しい招待を発行してください。",
   device_not_found: "デバイスが見つかりません。",
   path_not_found: "フォルダーが見つかりません。",
+  already_exists: "同じ名前のフォルダーまたはファイルが既にあります。",
   not_a_directory: "指定した場所はフォルダーではありません。",
   permission_denied: "フォルダーを読み取る権限がありません。",
   internal_error: "Hostで処理できませんでした。もう一度お試しください。",
@@ -1902,6 +1923,7 @@ const japanese: Record<string, string> = {
     "除外パターンは最大{max}件まで設定できます。",
 };
 const english: Record<string, string> = {
+  "folder.added": "Added",
   "settings.files": "Files",
   "command.restart": "Restart",
   "command.run": "Run",
@@ -1921,6 +1943,7 @@ const english: Record<string, string> = {
     "This invitation cannot be used. Create a new invitation on the Host.",
   device_not_found: "The device was not found.",
   path_not_found: "The folder was not found.",
+  already_exists: "A folder or file with that name already exists.",
   not_a_directory: "This location is not a folder.",
   permission_denied: "You do not have permission to read this folder.",
   internal_error: "The Host could not complete this operation. Retry.",
@@ -1945,4 +1968,26 @@ export function registeredDateMessage(language: string, registeredAt: number) {
   return language.toLowerCase().startsWith("ja")
     ? `${date}に登録`
     : `Registered ${date}`;
+}
+
+const timeUnits: [Intl.RelativeTimeFormatUnit, number][] = [
+  ["year", 31_536_000],
+  ["month", 2_592_000],
+  ["week", 604_800],
+  ["day", 86_400],
+  ["hour", 3_600],
+  ["minute", 60],
+  ["second", 1],
+];
+export function formatRelativeTime(time: number, now: number, locale: string) {
+  const seconds = Math.max(0, (now - time) / 1000);
+  const [unit, size] = timeUnits.find(([, size]) => seconds >= size) ?? [
+    "second",
+    1,
+  ];
+  const formatted = new Intl.RelativeTimeFormat(locale).format(
+    -Math.floor(seconds / size),
+    unit,
+  );
+  return locale.startsWith("ja") ? formatted.replace(/\s/gu, "") : formatted;
 }

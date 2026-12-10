@@ -120,7 +120,17 @@ export type TeamList = TeamSettings & {
   cliNames: Record<string, string>;
   usageClis?: string[];
 };
-export type CliModel = { name: string; label?: string; efforts: string[] };
+export type CliServiceTier = {
+  id: string;
+  name: string;
+  description?: string;
+};
+export type CliModel = {
+  name: string;
+  label?: string;
+  efforts: string[];
+  serviceTiers?: CliServiceTier[];
+};
 export type PermissionField = {
   key: "permission" | "sandbox" | "tools";
   label: string;
@@ -156,6 +166,7 @@ const candidateFields = {
   cliName: v.optional(v.string()),
   model: v.string(),
   effort: v.optional(v.string()),
+  serviceTier: v.optional(v.string()),
   permission: v.optional(v.string()),
   sandbox: v.optional(v.string()),
   tools: v.array(v.string()),

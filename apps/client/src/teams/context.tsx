@@ -1,6 +1,7 @@
 import { createContext, useContext } from "react";
-import type { CliSummary, CliModels } from "@iori/protocol";
+import type { CliSummary, CliModels, RecordedCandidate } from "@iori/protocol";
 import { CliIcon as Icon } from "../CliIcon.tsx";
+import { serviceTierLabel } from "./editor/types.ts";
 export const TeamContext = createContext<{
   t: (key: string) => string;
   language: string;
@@ -38,4 +39,12 @@ export function useModelLabel() {
   const { catalogs } = useI18n();
   return (cli: string, model: string) =>
     catalogs[cli]?.models.find((entry) => entry.name === model)?.label || model;
+}
+
+export function useRecordedModelLabel() {
+  const { catalogs } = useI18n();
+  return (item: RecordedCandidate) =>
+    [item.model, item.effort, serviceTierLabel(item, catalogs)]
+      .filter(Boolean)
+      .join(" · ");
 }

@@ -20,7 +20,7 @@ function failRemoveCommandScript() {
 }
 
 test(
-  "ワークスペースコマンドを設定して2列＋メニューとステータスバーから起動・停止・再実行でき、割当ポート範囲を表示する",
+  "ワークスペースコマンドを設定して開始タブとステータスバーから起動・停止・再実行でき、割当ポート範囲を表示する",
   { tag: "@desktop" },
   async ({ page, registeredApp: app }) => {
     await repository(app.folder);
@@ -71,14 +71,14 @@ test(
     await page.getByRole("button", { name: "Close", exact: true }).click();
 
     await page.getByRole("button", { name: "New tab", exact: true }).click();
-    const popover = page.locator(".new-items-popover");
-    await expect(popover).toBeVisible();
-    await expect(popover.locator('[data-iori-action="add-cli"]')).toBeVisible();
+    const start = page.locator('[data-iori-view="workspace-start"]');
+    await expect(start).toBeVisible();
+    await expect(start.locator('[data-iori-action="add-cli"]')).toBeVisible();
     await expect(
-      popover.locator('[data-iori-action="edit-workspace-commands"]'),
+      start.locator('[data-iori-action="edit-workspace-commands"]'),
     ).toBeVisible();
 
-    await popover
+    await start
       .getByRole("button", { name: "Dev server", exact: true })
       .click();
 
@@ -96,13 +96,13 @@ test(
 
     await page.getByRole("button", { name: "New tab", exact: true }).click();
     await expect(
-      popover.locator('[data-iori-action="workspace-command-restart"]'),
+      start.locator('[data-iori-action="workspace-command-restart"]'),
     ).toBeVisible();
     await expect(
-      popover.locator('[data-iori-action="workspace-command-stop"]'),
+      start.locator('[data-iori-action="workspace-command-stop"]'),
     ).toBeVisible();
     await page.keyboard.press("Escape");
-    await expect(popover).toHaveCount(0);
+    await expect(start).toHaveCount(0);
 
     await sendLine(terminal, "ok");
     const exitBar = page.locator('[data-iori-state="command-exited"]');
@@ -282,6 +282,11 @@ test(
     await page.getByRole("button", { name: "New tab", exact: true }).click();
     const picker = page.getByRole("dialog");
     await expect(picker).toBeVisible();
+    const search = picker.getByRole("textbox", { name: "Search" });
+    await expect(search).not.toBeFocused();
+    await search.fill("dev");
+    await search.press("Escape");
+    await expect(search).toHaveValue("");
     await picker
       .getByRole("button", { name: "Dev server", exact: true })
       .click();

@@ -171,7 +171,7 @@ test(
 
     await page.getByRole("button", { name: "New tab", exact: true }).click();
     await page
-      .getByRole("dialog")
+      .locator('[data-iori-view="workspace-start"]')
       .getByRole("button", { name: "Bash" })
       .click();
     const terminal = visibleTerminal(page);
@@ -290,7 +290,7 @@ test(
 
     await page.getByRole("button", { name: "New tab", exact: true }).click();
     await page
-      .getByRole("dialog")
+      .locator('[data-iori-view="workspace-start"]')
       .getByRole("button", { name: "Bash" })
       .click();
     const terminal = visibleTerminal(page);

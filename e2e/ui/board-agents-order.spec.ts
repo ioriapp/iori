@@ -17,7 +17,7 @@ test(
     await openFolder(page, app);
     await page.getByRole("button", { name: "New tab", exact: true }).click();
     await page
-      .getByRole("dialog")
+      .locator('[data-iori-view="workspace-start"]')
       .getByRole("button", { name: "Board order team", exact: true })
       .click();
     const parentId = await terminalId(visibleTerminal(page));

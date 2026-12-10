@@ -8,6 +8,7 @@ export function candidateKey(
     candidate.cli,
     candidate.model ?? "",
     candidate.effort ?? "",
+    ...(candidate.serviceTier ? [candidate.serviceTier] : []),
   ]);
 }
 export function median(values: number[]): number | undefined {

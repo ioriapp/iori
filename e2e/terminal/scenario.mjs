@@ -312,7 +312,7 @@ export async function create(client) {
   else {
     await client.screen.click(action("workspace-add-tab"));
     await client.screen.click(
-      '[data-slot="popover-content"] button[data-iori-shell-id], [data-iori-view="shell-picker"] button[data-iori-shell-id]',
+      '[data-iori-view="workspace-start"] button[data-iori-shell-id], [data-iori-view="shell-picker"] button[data-iori-shell-id]',
     );
   }
   const id = await waitFor(async () => {

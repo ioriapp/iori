@@ -122,7 +122,7 @@ test(
     await openFolder(page, app);
     await page.getByRole("button", { name: "New tab", exact: true }).click();
     await page
-      .getByRole("dialog")
+      .locator('[data-iori-view="workspace-start"]')
       .getByRole("button", { name: cli, exact: true })
       .click();
     const terminal = visibleTerminal(page);

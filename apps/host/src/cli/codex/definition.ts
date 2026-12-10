@@ -1,3 +1,4 @@
+import { listCodexSessions } from "./sessions.ts";
 import { sessionContext } from "../worktree-context.ts";
 import { sessionTokens } from "./session-tokens.ts";
 import { monitorUsage } from "./usage.ts";
@@ -29,6 +30,7 @@ function supportsReadOnlyProfile(version?: string): boolean {
 // definition.json; `-c` values are quoted here.
 export const code: CliCode = {
   id: "codex",
+  listSessions: listCodexSessions,
   worktreeContext: { hook: sessionContext },
   launchEffort: true,
   deliversInstructions: true,
@@ -99,6 +101,9 @@ export const code: CliCode = {
       ...file.model,
       ...(c.effort
         ? ["-c", `model_reasoning_effort=${JSON.stringify(c.effort)}`]
+        : []),
+      ...(c.serviceTier
+        ? ["-c", `service_tier=${JSON.stringify(c.serviceTier)}`]
         : []),
       ...(c.permission
         ? ["-c", `approval_policy=${JSON.stringify(c.permission)}`]

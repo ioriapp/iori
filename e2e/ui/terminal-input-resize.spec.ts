@@ -51,6 +51,9 @@ async function newTab(page: Page, mobile: boolean) {
   const button = page.getByRole("button", { name: "New tab", exact: true });
   if (mobile) await button.tap();
   else await button.click();
+  return mobile
+    ? page.getByRole("dialog")
+    : page.locator('[data-iori-view="workspace-start"]');
 }
 async function reopen(page: Page, id: string, mobile: boolean) {
   if (mobile)
@@ -71,11 +74,8 @@ function journey(mode: (typeof modes)[number]) {
   }) => {
     await app.open(page);
     await openFolder(page, app, mode.mobile);
-    await newTab(page, mode.mobile);
-    await page
-      .getByRole("dialog")
-      .getByRole("button", { name: "Bash", exact: true })
-      .click();
+    const picker = await newTab(page, mode.mobile);
+    await picker.getByRole("button", { name: "Bash", exact: true }).click();
     const terminal = visibleTerminal(page);
     const id = await terminalId(terminal);
     await sendLine(
@@ -98,10 +98,7 @@ function journey(mode: (typeof modes)[number]) {
     expect(newCols).toBeGreaterThan(0);
     expect((newCols - oldCols) * mode.direction).toBeGreaterThan(0);
     await newTab(page, mode.mobile);
-    await page
-      .getByRole("dialog")
-      .getByRole("button", { name: "sh", exact: true })
-      .click();
+    await picker.getByRole("button", { name: "sh", exact: true }).click();
     await expect(page.locator(`[data-iori-terminal-id="${id}"]`)).toBeHidden();
     await reopen(page, id, mode.mobile);
     await sendLine(visibleTerminal(page), "printf 'CONTINUED:%s\\n' retained");
@@ -145,11 +142,8 @@ for (const { title, path, fragment, tab, content } of [
     await app.files({ [path]: `# Notes\n\n${linkedFileBody}\n` });
     await app.open(page);
     await openFolder(page, app);
-    await newTab(page, false);
-    await page
-      .getByRole("dialog")
-      .getByRole("button", { name: "Bash" })
-      .click();
+    const picker = await newTab(page, false);
+    await picker.getByRole("button", { name: "Bash" }).click();
     const terminal = visibleTerminal(page);
     const id = await terminalId(terminal);
     const uri = pathToFileURL(resolve(app.folder, path)).href + fragment;
@@ -179,11 +173,8 @@ test(
     await writeFile(join(app.folder, ".local/shots/review/shot-1.png"), png);
     await app.open(page);
     await openFolder(page, app);
-    await newTab(page, false);
-    await page
-      .getByRole("dialog")
-      .getByRole("button", { name: "Bash" })
-      .click();
+    const picker = await newTab(page, false);
+    await picker.getByRole("button", { name: "Bash" }).click();
     const terminal = visibleTerminal(page);
     const id = await terminalId(terminal);
     await sendLine(
@@ -226,11 +217,8 @@ test(
       await app.open(page);
       await openFolder(page, app);
       await expect(page.locator("[data-iori-worktree-path]")).toHaveCount(1);
-      await newTab(page, false);
-      await page
-        .getByRole("dialog")
-        .getByRole("button", { name: "Bash" })
-        .click();
+      const picker = await newTab(page, false);
+      await picker.getByRole("button", { name: "Bash" }).click();
       const terminal = visibleTerminal(page);
       const id = await terminalId(terminal);
       await sendLine(

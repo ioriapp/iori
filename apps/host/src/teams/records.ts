@@ -11,6 +11,7 @@ export type AssignedCandidate = {
   cli: string;
   model?: string;
   effort?: string;
+  serviceTier?: string;
   permission?: string;
   sandbox?: string;
   tools?: string[];
@@ -21,6 +22,7 @@ export function assignedCandidate(candidate: Candidate): AssignedCandidate {
     cli: candidate.cli,
     ...(candidate.model ? { model: candidate.model } : {}),
     ...(candidate.effort ? { effort: candidate.effort } : {}),
+    ...(candidate.serviceTier ? { serviceTier: candidate.serviceTier } : {}),
     ...(candidate.permission ? { permission: candidate.permission } : {}),
     ...(candidate.sandbox ? { sandbox: candidate.sandbox } : {}),
     ...(candidate.tools.length ? { tools: candidate.tools } : {}),
@@ -31,10 +33,11 @@ export function sameAssignment(
   a: AssignedCandidate,
   b: AssignedCandidate,
 ): boolean {
-  return [...new Set([...Object.keys(a), ...Object.keys(b)])].every(
-    (key) =>
-      JSON.stringify(a[key as keyof AssignedCandidate]) ===
-      JSON.stringify(b[key as keyof AssignedCandidate]),
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])].every((key) =>
+    key === "serviceTier"
+      ? (a.serviceTier ?? "") === (b.serviceTier ?? "")
+      : JSON.stringify(a[key as keyof AssignedCandidate]) ===
+        JSON.stringify(b[key as keyof AssignedCandidate]),
   );
 }
 export function launchCandidate(candidate: AssignedCandidate): Candidate {

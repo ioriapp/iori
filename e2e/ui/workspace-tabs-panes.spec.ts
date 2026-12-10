@@ -135,7 +135,7 @@ test(
     await openFolder(page, app);
     await page.getByRole("button", { name: "New tab", exact: true }).click();
     await page
-      .getByRole("dialog")
+      .locator('[data-iori-view="workspace-start"]')
       .getByRole("button", { name: app.cliId, exact: true })
       .click();
     await page
@@ -171,7 +171,7 @@ test(
     await openFolder(page, app);
     await page.getByRole("button", { name: "New tab", exact: true }).click();
     await page
-      .getByRole("dialog")
+      .locator('[data-iori-view="workspace-start"]')
       .getByRole("button", { name: "Tab team", exact: true })
       .click();
     const id = await terminalId(visibleTerminal(page));
@@ -224,5 +224,27 @@ test(
     await filesTab.press("ArrowRight");
     await expect(gitTab).toHaveAttribute("aria-selected", "true");
     await expect(gitTab).toBeFocused();
+  },
+);
+
+test(
+  "アニメーションを減らす設定でも右に分割したペインが重ならず均等に並ぶ",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await app.open(page);
+    await openFolder(page, app);
+    await launch(page, "Bash");
+    const terminal = visibleTerminal(page);
+    await expect(terminal).toBeVisible();
+    await page
+      .getByRole("button", { name: "Split right", exact: true })
+      .click();
+    const start = page.locator('[data-iori-view="workspace-start"]');
+    await expect(start.getByRole("textbox", { name: "Search" })).toBeFocused();
+    const left = (await terminal.boundingBox())!;
+    const right = (await start.boundingBox())!;
+    expect(left.x + left.width).toBeLessThanOrEqual(right.x + 2);
+    expect(Math.abs(right.width - left.width)).toBeLessThan(40);
   },
 );

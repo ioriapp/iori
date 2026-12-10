@@ -15,7 +15,7 @@ import { LimitInput, SettingsRow } from "../SettingsRow.tsx";
 import type { Team } from "../team-data.ts";
 import { ExecutionHeading } from "./CandidateControls.tsx";
 import { Field, GrowingText, TextPreview } from "./EditorPrimitives.tsx";
-import { hasEffortOption } from "./types.ts";
+import { hasEffortOption, hasServiceTierOption } from "./types.ts";
 
 export function OrchestratorSection({
   team,
@@ -26,9 +26,10 @@ export function OrchestratorSection({
   team: Team;
   sensors: SensorDescriptor<SensorOptions>[];
   onEditTeam: (fn: (value: Team) => Team) => void;
-  renderParentExecution: () => ReactNode;
+  renderParentExecution: (showServiceTier: boolean) => ReactNode;
 }) {
   const { t, catalogs, clis } = useI18n();
+  const showServiceTier = hasServiceTierOption(team.parent, catalogs);
 
   return (
     <div className="mx-auto flex w-full max-w-[960px] flex-col gap-6 px-6 py-5 max-md:px-4 max-md:py-4">
@@ -37,12 +38,15 @@ export function OrchestratorSection({
         <h2 className="font-heading text-sm font-semibold text-foreground">
           {t("Execution settings")}
         </h2>
-        <div className="border-y border-border">
+        <div className="@container/orchestrator border-y border-border">
           <ExecutionHeading
             parent
             showEffort={hasEffortOption(team.parent, catalogs, clis)}
+            showServiceTier={showServiceTier}
           />
-          <DndContext sensors={sensors}>{renderParentExecution()}</DndContext>
+          <DndContext sensors={sensors}>
+            {renderParentExecution(showServiceTier)}
+          </DndContext>
         </div>
       </section>
 

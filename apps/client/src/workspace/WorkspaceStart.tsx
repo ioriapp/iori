@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type {
+  CliExternalSession,
   CliSummary,
   HostInfo,
   Team,
@@ -10,17 +11,24 @@ import type {
 import { CliLauncher, type ShellStatus } from "../CliLauncher.tsx";
 import { ScrollArea } from "../components/ui/scroll-area.tsx";
 import { SidebarTrigger } from "../components/ui/sidebar.tsx";
-import type { DropDirection } from "../DockLayout.tsx";
+import type { DockContextValue, DropDirection } from "../DockLayout.tsx";
 import type { createWorkspaceDockAdapter } from "../workspace-dock-adapter.ts";
 import type { TeamToOpen } from "./types.ts";
 import type { CommandsStatus } from "./use-workspace-commands.ts";
 
 export function WorkspaceLauncher({
   large,
+  readingViews,
+  onView,
+  onEscape,
+  maximized,
+  focusSearch,
   startTabId,
   launchingItem,
   reloadClis,
   currentHostKey,
+  cwd,
+  locale,
   active,
   hosts,
   dock,
@@ -38,6 +46,7 @@ export function WorkspaceLauncher({
   openTeams,
   openWorkspaceCommands,
   createTerminal,
+  resumeExternalSession,
   runCommand,
   restartCommand,
   stopCommand,
@@ -47,10 +56,17 @@ export function WorkspaceLauncher({
   chooseShell,
 }: {
   large: boolean;
+  readingViews?: DockContextValue["readingViews"];
+  onView: (kind: DockContextValue["readingViews"][number]) => void;
+  onEscape?: () => void;
+  maximized: boolean;
+  focusSearch: boolean;
   startTabId?: string;
   launchingItem?: string;
   reloadClis: () => void;
   currentHostKey: string;
+  cwd?: string;
+  locale: string;
   active: boolean;
   hosts: HostInfo[];
   dock: ReturnType<typeof createWorkspaceDockAdapter>;
@@ -75,6 +91,12 @@ export function WorkspaceLauncher({
     team?: Team,
     startTabId?: string,
   ) => Promise<void>;
+  resumeExternalSession: (
+    session: CliExternalSession,
+    groupId?: string,
+    direction?: DropDirection,
+    startTabId?: string,
+  ) => Promise<void>;
   runCommand: (
     command: WorkspaceCommand,
     groupId?: string,
@@ -95,9 +117,26 @@ export function WorkspaceLauncher({
 }) {
   return (
     <CliLauncher
+      readingViews={readingViews}
+      onView={onView}
+      onEscape={onEscape}
+      maximized={maximized}
+      focusSearch={focusSearch}
       pending={launchingItem}
       onOpen={reloadClis}
       hostKey={currentHostKey}
+      cwd={cwd}
+      locale={locale}
+      onResumeSession={(session) => {
+        const pending = dock.pendingPosition;
+        dock.pendingPosition = undefined;
+        void resumeExternalSession(
+          session,
+          pending?.groupId,
+          pending?.direction,
+          startTabId,
+        );
+      }}
       active={active}
       onOpenTeams={(teamId) => {
         setShellPickerOpen(false);
@@ -218,7 +257,7 @@ export function WorkspaceStartScreen({
       className="h-full min-h-0 w-full flex-1 [&_[data-slot=scroll-area-viewport]>div]:flex! [&_[data-slot=scroll-area-viewport]>div]:min-h-full"
     >
       <section
-        className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-start gap-2 overflow-visible px-4 py-5 md:[justify-content:safe_center] md:p-8 [&>*]:shrink-0 [&_.cli-launcher]:w-full md:[&_.cli-launcher]:max-w-[40rem]"
+        className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-start gap-2 overflow-visible px-4 py-5 md:[justify-content:safe_center] md:p-8 [&>*]:shrink-0 [&_.cli-launcher]:w-full md:[&_.cli-launcher]:max-w-[52rem]"
         data-iori-view="workspace-start"
       >
         <h1 className="mt-9 mb-0 font-heading text-xl font-semibold text-foreground md:mt-0">

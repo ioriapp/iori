@@ -3,6 +3,7 @@ import type {
   CliModels,
   CliSummary,
   Difficulty,
+  RecordedCandidate,
   TeamRecord as SavedRecord,
 } from "@iori/protocol";
 import type { HostTeams, TeamRecord } from "../team-data.ts";
@@ -80,5 +81,59 @@ export function hasEffortOption(
   );
   return (
     usageCli?.launchEffort !== false && (!model || model.efforts.length > 0)
+  );
+}
+
+export type ShortSelectOption = {
+  value: string;
+  label: string;
+  description?: string;
+};
+
+function modelServiceTiers(
+  item: RecordedCandidate,
+  catalogs: Record<string, CliModels>,
+) {
+  if (!item.model) return [];
+  return (
+    catalogs[item.cli]?.models.find((model) => model.name === item.model)
+      ?.serviceTiers ?? []
+  );
+}
+
+export function serviceTierOptions(
+  item: Candidate,
+  catalogs: Record<string, CliModels>,
+): ShortSelectOption[] {
+  const options: ShortSelectOption[] = modelServiceTiers(item, catalogs).map(
+    ({ id, name, description }) => ({
+      value: id,
+      label: name,
+      description,
+    }),
+  );
+  if (
+    item.serviceTier !== undefined &&
+    !options.some(({ value }) => value === item.serviceTier)
+  )
+    options.push({ value: item.serviceTier, label: item.serviceTier });
+  return options;
+}
+
+export function hasServiceTierOption(
+  item: Candidate,
+  catalogs: Record<string, CliModels>,
+): boolean {
+  return serviceTierOptions(item, catalogs).length > 0;
+}
+
+export function serviceTierLabel(
+  item: RecordedCandidate,
+  catalogs: Record<string, CliModels>,
+) {
+  if (item.serviceTier === undefined) return undefined;
+  return (
+    modelServiceTiers(item, catalogs).find(({ id }) => id === item.serviceTier)
+      ?.name ?? (item.serviceTier === "default" ? "Standard" : item.serviceTier)
   );
 }

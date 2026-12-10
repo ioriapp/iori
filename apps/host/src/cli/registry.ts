@@ -1,3 +1,7 @@
+import {
+  collectExternalSessions,
+  storedCliSessions,
+} from "./external-sessions.ts";
 import { ModelCommandError } from "./models.ts";
 import { hookInstallContext } from "./hook-install.ts";
 import type { CliHooks } from "./hooks.ts";
@@ -347,6 +351,40 @@ export class CliRegistry extends CliDefinitionEditor {
     return definition?.commandLine ? resolved : invocation(resolved, shell);
   }
 
+  async externalSessions(
+    shell: ShellDefinition,
+    options: { cliId?: string; cwd?: string; limit: number },
+    requestSignal: AbortSignal,
+  ) {
+    if (isWindowsHost()) await refreshWindowsPath();
+    if (this.definitionsRoot) await loadCliDefinitions(this.definitionsRoot);
+    const signal = AbortSignal.any([requestSignal, this.#controller.signal]);
+    const definitions = cliDefinitions.filter(
+      (cli) => cli.listSessions && (!options.cliId || cli.id === options.cliId),
+    );
+    const sources = definitions.map((cli) => ({
+      cliId: cli.id,
+      cliName: cli.name,
+      list: async () => {
+        const resolved = await this.#discovery.resolve(cli, shell, true);
+        if (!resolved) return undefined;
+        return cli.listSessions!({
+          shell,
+          command: this.#invocation(cli, resolved, shell),
+          cwd: options.cwd,
+          limit: options.limit,
+          signal,
+        });
+      },
+    }));
+    return collectExternalSessions(
+      sources,
+      options.cwd,
+      () => storedCliSessions(this.store),
+      signal,
+    );
+  }
+
   async resumeWithTeamPrompt(
     id: string,
     shell: ShellDefinition,
@@ -364,10 +402,16 @@ export class CliRegistry extends CliDefinitionEditor {
     id: string,
     shell: ShellDefinition,
     team?: import("./definitions.ts").TeamLaunch,
-    options?: LaunchOptions,
+    options?: LaunchOptions & { sessionId?: string },
   ): Promise<CliLaunch | undefined> {
     const definition = cliDefinitions.find((cli) => cli.id === id);
     if (!definition) return undefined;
+    const session = options?.sessionId ? { id: options.sessionId } : undefined;
+    if (session) {
+      const args = definition.resumeArguments?.(session);
+      if (!args?.length) return undefined;
+      options = { ...options, prepareSession: false, arguments: args };
+    }
     const resolved = await this.#discovery.resolve(definition, shell, true);
     if (!resolved) return undefined;
     // A command line from the name and command has no startup arguments.
@@ -434,7 +478,7 @@ export class CliRegistry extends CliDefinitionEditor {
           };
       }
     }
-    return launch;
+    return session ? { ...launch, session } : launch;
   }
 
   #prepareHooks(

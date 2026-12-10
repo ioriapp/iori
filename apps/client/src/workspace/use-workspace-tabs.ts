@@ -10,6 +10,7 @@ import {
 } from "react";
 import type {
   ChildSummary,
+  CliExternalSession,
   CliSummary,
   HostInfo,
   Team,
@@ -46,7 +47,7 @@ import {
   terminalWorkspaceTab,
   type createWorkspaceStore,
 } from "../workspace-state.ts";
-import type { DockGroup } from "./dock-adapter.ts";
+import { dockPanelTabId, type DockGroup } from "./dock-adapter.ts";
 import { isCurrentFocusRequest, selectedTabFocus } from "./tab-focus.ts";
 import {
   terminalTabId,
@@ -76,6 +77,7 @@ export function useWorkspaceTabs({
   t,
   applyTerminalEventFor,
   loadTerminals,
+  reloadClis,
   activateTab,
   setTabVisitHistory,
   setShellPickerOpen,
@@ -105,6 +107,7 @@ export function useWorkspaceTabs({
   applyTerminalEventFor: (hostKey: string, event: TerminalEvent) => void;
   loadTerminals: (hostKey: string) => Promise<void>;
   activateTab: (id: string) => void;
+  reloadClis: () => void;
   setTabVisitHistory: (
     update: string[] | ((current: string[]) => string[]),
   ) => void;
@@ -238,38 +241,83 @@ export function useWorkspaceTabs({
     [activateTab, dock, requestFocus, setShellPickerOpen, workspace],
   );
 
+  const previousTabByStartTab = useRef(new Map<string, string>());
+  useEffect(() => {
+    for (const id of previousTabByStartTab.current.keys()) {
+      if (!tabs.some((tab) => tab.id === id))
+        previousTabByStartTab.current.delete(id);
+    }
+  }, [tabs]);
+
+  const addStartTab = (groupId: string) => {
+    const group = dock.api?.getGroup(groupId);
+    if (!selectedTarget || !group) return;
+    const existing = workspace
+      .getSnapshot()
+      .tabs.find(
+        (tab) =>
+          tab.kind === "start" &&
+          group.panels.some((panel) => dockPanelTabId(panel) === tab.id),
+      );
+    const previous = group.activePanel && dockPanelTabId(group.activePanel);
+    const id = existing?.id ?? `start:${crypto.randomUUID()}`;
+    if (previous && previous !== id)
+      previousTabByStartTab.current.set(id, previous);
+    if (existing) {
+      reloadClis();
+      showPanel(id);
+      requestFocus(id);
+    } else {
+      addTab(
+        { id, kind: "start", title: "Start", target: selectedTarget },
+        groupId,
+      );
+    }
+  };
+
+  const replaceStart = useCallback(
+    (startId: string, tab: WorkspaceTab) => {
+      const alreadyOpen =
+        tab.id !== startId &&
+        workspace.getSnapshot().tabs.some((item) => item.id === tab.id);
+      workspace.update((current) =>
+        replaceWorkspaceStartTab(current, startId, tab),
+      );
+      dock.replaceTab(startId, tab, alreadyOpen);
+    },
+    [dock, workspace],
+  );
+
   const addPanel = useCallback(
     (
       kind: Exclude<WorkspaceViewKind, "terminal">,
       groupId?: string,
       direction: DropDirection = "within",
+      startTabId?: string,
     ) => {
       if (!selectedTarget) return;
       const existing = workspace
         .getSnapshot()
         .tabs.find((tab) => tab.kind === kind);
-      if (existing) {
-        activateTab(existing.id);
-        dock.select(existing.id);
-        requestFocus(existing.id);
-        return existing.id;
+      // A new reading view keeps the panel's ID, which also owns its saved reading position.
+      const tab = existing ?? {
+        id: startTabId ?? `${kind}:${crypto.randomUUID()}`,
+        kind,
+        title: initialTabTitle(
+          kind === "file" || kind === "start" ? "git" : kind,
+        ),
+        target: selectedTarget,
+      };
+      if (startTabId) replaceStart(startTabId, tab);
+      if (existing || startTabId) {
+        showPanel(tab.id);
+        requestFocus(tab.id);
+      } else {
+        addTab(tab, groupId, direction);
       }
-      const id = `${kind}:${crypto.randomUUID()}`;
-      addTab(
-        {
-          id,
-          kind,
-          title: initialTabTitle(
-            kind === "file" || kind === "start" ? "git" : kind,
-          ),
-          target: selectedTarget,
-        },
-        groupId,
-        direction,
-      );
-      return id;
+      return tab.id;
     },
-    [activateTab, addTab, dock, requestFocus, selectedTarget, workspace],
+    [addTab, replaceStart, requestFocus, selectedTarget, showPanel, workspace],
   );
 
   // One tab per Terminal: opening a Terminal that has a tab moves to it.
@@ -286,7 +334,9 @@ export function useWorkspaceTabs({
           launch.startTabId &&
           workspace
             .getSnapshot()
-            .tabs.some((tab) => tab.id === launch.startTabId)
+            .tabs.some(
+              (tab) => tab.kind === "start" && tab.id === launch.startTabId,
+            )
         ) {
           const id =
             terminalWorkspaceTab(
@@ -294,29 +344,13 @@ export function useWorkspaceTabs({
               selectedTarget.host.publicKey,
               summary.id,
             )?.id ?? terminalTabId(summary.id);
-          const alreadyOpen = workspace
-            .getSnapshot()
-            .tabs.some((tab) => tab.id === id);
-          workspace.update((current) =>
-            replaceWorkspaceStartTab(current, launch.startTabId!, {
-              id,
-              kind: "terminal",
-              title: summary.runCommand?.name || summary.title || summary.shell,
-              terminalId: summary.id,
-              target: selectedTarget,
-            }),
-          );
-          dock.replaceTab(
-            launch.startTabId,
-            {
-              id,
-              kind: "terminal",
-              title: summary.runCommand?.name || summary.title || summary.shell,
-              terminalId: summary.id,
-              target: selectedTarget,
-            },
-            alreadyOpen,
-          );
+          replaceStart(launch.startTabId, {
+            id,
+            kind: "terminal",
+            title: summary.runCommand?.name || summary.title || summary.shell,
+            terminalId: summary.id,
+            target: selectedTarget,
+          });
         }
         if (
           summary.teamConversation &&
@@ -363,7 +397,7 @@ export function useWorkspaceTabs({
     },
     [
       addTab,
-      dock,
+      replaceStart,
       isMobile,
       requestFocus,
       scope,
@@ -380,7 +414,7 @@ export function useWorkspaceTabs({
       shellId?: string,
       groupId?: string,
       direction?: DropDirection,
-      cli?: CliSummary,
+      cli?: Pick<CliSummary, "id"> & { sessionId?: string },
       team?: Team,
       startTabId?: string,
       cwdOverride?: string,
@@ -394,9 +428,11 @@ export function useWorkspaceTabs({
       setTerminalError("");
       const item = team
         ? `team:${team.id}`
-        : cli
-          ? `cli:${cli.id}`
-          : `shell:${shellId ?? ""}`;
+        : cli?.sessionId
+          ? `session:${cli.id}:${cli.sessionId}`
+          : cli
+            ? `cli:${cli.id}`
+            : `shell:${shellId ?? ""}`;
       setLaunching({ scope: startedIn, item });
       try {
         const result = team
@@ -408,6 +444,7 @@ export function useWorkspaceTabs({
             ? await connection.requestHost(hostKey, "cli.launch", {
                 cwd,
                 cliId: cli.id,
+                ...(cli.sessionId ? { sessionId: cli.sessionId } : {}),
               })
             : await connection.requestHost(hostKey, "terminal.create", {
                 cwd,
@@ -424,7 +461,12 @@ export function useWorkspaceTabs({
         const terminal = result.result.terminal;
         applyTerminalEventFor(hostKey, { type: "terminal.created", terminal });
         if (layoutScope.current === startedIn) {
-          openTerminal(terminal, groupId, direction, { startTabId });
+          openTerminal(
+            terminal,
+            groupId,
+            direction,
+            cli?.sessionId && !startTabId ? undefined : { startTabId },
+          );
         }
       } catch {
         setTerminalError(
@@ -447,6 +489,25 @@ export function useWorkspaceTabs({
       selectedTarget,
       setShellPickerOpen,
     ],
+  );
+
+  const resumeExternalSession = useCallback(
+    (
+      session: CliExternalSession,
+      groupId?: string,
+      direction?: DropDirection,
+      startTabId?: string,
+    ) =>
+      createTerminal(
+        undefined,
+        groupId,
+        direction,
+        { id: session.cliId, sessionId: session.sessionId },
+        undefined,
+        startTabId,
+        session.cwd,
+      ),
+    [createTerminal],
   );
 
   const runCommand = useCallback(
@@ -631,6 +692,23 @@ export function useWorkspaceTabs({
       workspace,
     ],
   );
+
+  const cancelStartTab = (id: string) => {
+    const panel = dock.api?.panels.find((item) => dockPanelTabId(item) === id);
+    if (!panel || panel.group.panels.length < 2) return;
+    const previous = previousTabByStartTab.current.get(id);
+    const group = panel.group;
+    closeTab(id);
+    const next =
+      group.panels.find(
+        (item) => previous && dockPanelTabId(item) === previous,
+      ) ?? group.activePanel;
+    const nextId = next && dockPanelTabId(next);
+    if (nextId) {
+      showPanel(nextId);
+      requestFocus(nextId);
+    }
+  };
 
   // The Terminal was closed or ended: its tab and row go away together.
   const removeTerminal = useCallback(
@@ -920,10 +998,13 @@ export function useWorkspaceTabs({
     requestTabFocus,
     clearFocus,
     showPanel,
+    addStartTab,
+    cancelStartTab,
     addTab,
     addPanel,
     openTerminal,
     createTerminal,
+    resumeExternalSession,
     runCommand,
     restartCommand,
     stopCommand,

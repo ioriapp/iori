@@ -1,5 +1,6 @@
 import * as v from "valibot";
-import { decoded, schema } from "./primitives.ts";
+import type { FoldersSuggestionsResult } from "./cli.ts";
+import { decoded, schema, pathSchema, identifier } from "./primitives.ts";
 import {
   publicKey,
   relayUrl,
@@ -250,6 +251,22 @@ export interface PortForwardRequest {
 
 /** The Host's answer before raw tunneled bytes or the stream's end. */
 export type PortForwardResponse = { ok: true } | { ok: false; error: string };
+
+export const parseFoldersSuggestionsResult: (
+  value: unknown,
+) => FoldersSuggestionsResult = schema(
+  v.object({
+    folders: v.array(
+      v.object({
+        path: pathSchema,
+        name: identifier,
+        updatedAt: v.pipe(v.number(), v.finite()),
+        cliIds: v.array(identifier),
+        inSidebar: v.optional(v.boolean()),
+      }),
+    ),
+  }),
+).parse;
 
 export interface FolderEntry {
   name: string;
@@ -798,6 +815,25 @@ export function parseFoldersBrowseResult(value: unknown) {
     entries: input.entries.map(parseFolderEntry),
   };
 }
+
+export function isValidFolderName(name: string, windows = false): boolean {
+  return (
+    name.trim().length > 0 &&
+    name.length <= 255 &&
+    name !== "." &&
+    name !== ".." &&
+    !/[/\\\p{Cc}]/u.test(name) &&
+    !(
+      windows &&
+      (/[<>:"|?*]|[. ]$/u.test(name) ||
+        /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/iu.test(name))
+    )
+  );
+}
+
+export type FoldersCreateResult = { path: string };
+export const parseFoldersCreateResult: (value: unknown) => FoldersCreateResult =
+  schema(v.object({ path: pathSchema })).parse;
 
 export function parseFoldersHistoryResult(value: unknown) {
   const input = record(value);

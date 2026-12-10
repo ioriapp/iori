@@ -205,7 +205,10 @@ export function replaceWorkspaceStartTab(
     : undefined;
   return {
     ...state,
-    tabs: replaceStartTab(state.tabs, startTabId, existing ?? tab),
+    tabs:
+      tab.id === startTabId
+        ? state.tabs.map((item) => (item.id === startTabId ? tab : item))
+        : replaceStartTab(state.tabs, startTabId, existing ?? tab),
   };
 }
 

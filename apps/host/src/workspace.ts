@@ -4,7 +4,7 @@ import { batchChanges } from "./change-batch.ts";
 import { worktreeStateReader } from "./worktree-state.ts";
 import { spawn } from "node:child_process";
 import { watch, type FSWatcher } from "node:fs";
-import { realpath, readdir, readFile, stat } from "node:fs/promises";
+import { mkdir, realpath, readdir, readFile, stat } from "node:fs/promises";
 import {
   basename,
   dirname,
@@ -23,6 +23,7 @@ import type {
   ResultByMethod,
   Worktree,
 } from "@iori/protocol";
+import { isValidFolderName } from "@iori/protocol";
 import { HostStore, type Mutation, type StoreContext } from "./store.ts";
 import { folderRoots } from "./folders-native.ts";
 
@@ -62,6 +63,8 @@ function filesystemErrorCode(error: unknown): ProtocolErrorCode {
   switch (error.code) {
     case "ENOENT":
       return "path_not_found";
+    case "EEXIST":
+      return "already_exists";
     case "ENOTDIR":
       return "not_a_directory";
     case "EACCES":
@@ -236,6 +239,25 @@ async function inspectGitWorkspace(
 
 async function browseRoots(): Promise<ResultByMethod["folders.browse"]> {
   return { homePath: homedir(), entries: await folderRoots() };
+}
+
+export async function createFolder(
+  parentPath: string,
+  name: string,
+): Promise<ResultByMethod["folders.create"]> {
+  try {
+    const realParent = await realpath(requireHostPath(parentPath));
+    if (!(await stat(realParent)).isDirectory())
+      throw new WorkspaceError("not_a_directory");
+    if (!isValidFolderName(name, process.platform === "win32"))
+      throw new WorkspaceError("invalid_request");
+    const target = join(realParent, name);
+    await mkdir(target);
+    return { path: await realpath(target) };
+  } catch (error) {
+    if (error instanceof WorkspaceError) throw error;
+    throw new WorkspaceError(filesystemErrorCode(error));
+  }
 }
 
 export async function browseFolders(

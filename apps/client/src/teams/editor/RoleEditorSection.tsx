@@ -31,7 +31,11 @@ import { LimitInput, SettingsRow } from "../SettingsRow.tsx";
 import type { Candidate, Difficulty, Role, Team } from "../team-data.ts";
 import { ExecutionHeading } from "./CandidateControls.tsx";
 import { ChildText, Field, GrowingText } from "./EditorPrimitives.tsx";
-import { DIFFICULTY_LABELS, DIFFICULTY_LEVELS } from "./types.ts";
+import {
+  DIFFICULTY_LABELS,
+  DIFFICULTY_LEVELS,
+  hasServiceTierOption,
+} from "./types.ts";
 
 export function RoleEditorSection({
   team,
@@ -60,17 +64,21 @@ export function RoleEditorSection({
   onAddCandidate: (cli: string, model: string) => void;
   renderCandidateRow: (
     item: Candidate,
+    showServiceTier: boolean,
     index: number,
     total: number,
   ) => ReactNode;
 }) {
-  const { t } = useI18n();
+  const { t, catalogs } = useI18n();
   const cliName = useCliName();
   const modelLabel = useModelLabel();
   const [advancedOpen, setAdvancedOpen] = useState(false);
 
   const actualDifficulty: Difficulty = role.split ? difficulty : "medium";
   const candidateRows = role.candidates[actualDifficulty];
+  const showServiceTier = candidateRows.some((item) =>
+    hasServiceTierOption(item, catalogs),
+  );
 
   const parentLabel = team.parent.cli
     ? `${cliName(team.parent.cli)} › ${
@@ -127,10 +135,10 @@ export function RoleEditorSection({
       <section
         id="team-section-1"
         aria-label={t("Candidates")}
-        className="flex flex-col border-t border-border pt-5"
+        className="@container/candidates flex flex-col border-t border-border pt-5"
       >
         <div className="mb-2.5 flex flex-wrap items-start justify-between gap-3 last:mb-0">
-          <div className="min-w-0 flex-1">
+          <div className="min-w-0 flex-[1_1_12rem]">
             <h2 className="font-heading text-sm font-semibold text-foreground">
               {t("Candidates")}
             </h2>
@@ -236,7 +244,7 @@ export function RoleEditorSection({
               !role.split && "border-t border-border",
             )}
           >
-            <ExecutionHeading />
+            <ExecutionHeading showServiceTier={showServiceTier} />
             <div className="divide-y divide-border-subtle">
               <DndContext
                 sensors={sensors}
@@ -261,7 +269,12 @@ export function RoleEditorSection({
                   strategy={verticalListSortingStrategy}
                 >
                   {candidateRows.map((c, index) =>
-                    renderCandidateRow(c, index, candidateRows.length),
+                    renderCandidateRow(
+                      c,
+                      showServiceTier,
+                      index,
+                      candidateRows.length,
+                    ),
                   )}
                 </SortableContext>
               </DndContext>

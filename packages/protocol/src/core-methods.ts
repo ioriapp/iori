@@ -5,6 +5,7 @@ import {
   boolean,
   string,
   identifier,
+  integer,
   method,
   decoded,
   emptyParams,
@@ -34,20 +35,24 @@ import {
   parseRemovalPreview,
   parseRemovalResult,
   parseWorktreeCreation,
+  isValidFolderName,
   parseFoldersBrowseResult,
+  parseFoldersCreateResult,
+  parseFoldersSuggestionsResult,
   parseFoldersHistoryResult,
   parseFoldersOpenResult,
   parseFoldersSidebarRemoveResult,
 } from "./host-values.ts";
 import {
   parseCliListResult,
+  parseCliSessionsListResult,
   cliStartupArguments,
   parseTerminalCreatedResult,
   parseTerminalListResult,
   parseTerminalClosedResult,
   parseTerminalDefaultShellResult,
 } from "./terminal-values.ts";
-import { type TerminalApprovalResponse } from "./cli.ts";
+import { isExternalSessionId, type TerminalApprovalResponse } from "./cli.ts";
 export const TERMINAL_IMAGE_EXTENSIONS = [
   "png",
   "jpg",
@@ -74,6 +79,14 @@ function launch<const T extends v.ObjectEntries>(id: T) {
       setupWorktree: v.optional(v.unknown()),
       instruction: v.optional(v.string()),
     }),
+    v.check(
+      (input) =>
+        !(
+          "sessionId" in input &&
+          input.sessionId !== undefined &&
+          input.instruction !== undefined
+        ),
+    ),
     v.transform(({ setupWorktree, instruction, ...rest }) => ({
       ...rest,
       ...(setupWorktree === true ? { setupWorktree: true } : {}),
@@ -132,9 +145,28 @@ export const coreMethods = {
       }),
     },
   ),
-  "cli.launch": method(launch({ cliId: identifier }), {
-    parse: parseTerminalCreatedResult,
-  }),
+  "cli.sessions.list": method(
+    v.object({
+      cwd: v.optional(pathSchema),
+      cliId: v.optional(identifier),
+      limit: v.optional(integer(1, 100)),
+    }),
+    { parse: parseCliSessionsListResult },
+  ),
+  "cli.launch": method(
+    launch({
+      cliId: identifier,
+      sessionId: v.optional(
+        v.pipe(
+          v.string(),
+          v.check((value) => isExternalSessionId(value)),
+        ),
+      ),
+    }),
+    {
+      parse: parseTerminalCreatedResult,
+    },
+  ),
   "team.launch": method(launch({ teamId: identifier }), {
     parse: parseTerminalCreatedResult,
   }),
@@ -299,9 +331,20 @@ export const coreMethods = {
         : { creation: parseWorktreeCreation(input.creation) };
     },
   }),
+  "folders.suggestions": method(
+    v.object({ limit: v.optional(integer(1, 50)) }),
+    { parse: parseFoldersSuggestionsResult },
+  ),
   "folders.browse": method(v.object({ path: v.optional(pathSchema) }), {
     parse: parseFoldersBrowseResult,
   }),
+  "folders.create": method(
+    v.object({
+      parentPath: pathSchema,
+      name: v.pipe(v.string(), v.check(isValidFolderName)),
+    }),
+    { parse: parseFoldersCreateResult },
+  ),
   "folders.history": method(emptyParams, {
     parse: (value) => parseFoldersHistoryResult(value),
   }),

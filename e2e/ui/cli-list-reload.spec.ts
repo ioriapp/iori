@@ -27,7 +27,7 @@ test(
     await page.getByRole("button", { name: "New tab", exact: true }).click();
     await expect(
       page
-        .getByRole("dialog")
+        .locator('[data-iori-view="workspace-start"]')
         .getByRole("button", { name: addedCli, exact: true }),
     ).toBeVisible();
   },

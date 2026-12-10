@@ -37,6 +37,7 @@ import {
   type IDockviewPanelProps,
 } from "dockview-react";
 import type {
+  CliExternalSession,
   CliSummary,
   Team,
   TerminalShell,
@@ -164,6 +165,7 @@ function dropDirection(event: ReactDragEvent<HTMLElement>): DropDirection {
 
 export type DockContextValue = {
   tabs: WorkspaceTab[];
+  addStartTab: (groupId: string) => void;
   saveNewWorktreeLayout?: () => void;
   readingViews: ("files" | "git" | "ci" | "board")[];
   openReadingView: (
@@ -175,6 +177,12 @@ export type DockContextValue = {
   shells: TerminalShell[];
   clis: CliSummary[];
   hostKey: string;
+  cwd?: string;
+  locale: string;
+  resumeExternalSession: (
+    session: CliExternalSession,
+    groupId?: string,
+  ) => void;
   addTeam: (team: Team, groupId?: string) => void;
   cliError?: boolean;
   addCli: (cli: CliSummary, groupId?: string) => void;
@@ -280,12 +288,12 @@ function DockPanel(panel: IDockviewPanelProps<{ tabId: string }>) {
     )
       return;
     return focusAfterDockLayout(element, (takeFocus) => {
-      if (
-        focusConsumed(focusNonce) &&
-        takeFocus &&
-        !element.contains(document.activeElement)
-      )
+      if (!focusConsumed(focusNonce) || !takeFocus) return;
+      if (tab?.kind === "start" && !matchMedia("(pointer: coarse)").matches) {
+        element.querySelector("input")?.focus({ preventScroll: true });
+      } else if (!element.contains(document.activeElement)) {
         element.focus({ preventScroll: true });
+      }
     });
   }, [focusNonce, visible, focusConsumed, tab?.kind]);
   if (!tab) return null;
@@ -652,11 +660,7 @@ function DockTabHeader(panel: IDockviewPanelHeaderProps<{ tabId: string }>) {
 function DockActions(group: IDockviewHeaderActionsProps) {
   const dock = useDock();
   const { t } = dock;
-  const [newOpen, setNewOpen] = useState(false);
   const [listOpen, setListOpen] = useState(false);
-  // Closing the popover returns focus to "+"; a chosen shell opens a Terminal
-  // that takes focus instead.
-  const chosenShell = useRef(false);
   const chosenTab = useRef<() => void>(undefined);
   const listPointerType = useRef("");
   const [, refresh] = useState(0);
@@ -694,96 +698,16 @@ function DockActions(group: IDockviewHeaderActionsProps) {
         dock.dropSidebarView(payload, group.group, "within");
       }}
     >
-      <Popover open={newOpen} onOpenChange={setNewOpen}>
-        <PopoverTrigger asChild>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label={t("New tab")}
-            title={t("New tab")}
-            data-iori-action="workspace-add-tab"
-          >
-            <Plus size={15} />
-          </Button>
-        </PopoverTrigger>
-        <PopoverContent
-          className="new-items-popover w-[min(29rem,calc(100vw-1.5rem))] p-2"
-          side="bottom"
-          align="end"
-          onCloseAutoFocus={(event) => {
-            if (!chosenShell.current) return;
-            chosenShell.current = false;
-            event.preventDefault();
-          }}
-        >
-          <CliLauncher
-            readingViews={dock.readingViews}
-            onView={(kind) => {
-              chosenShell.current = true;
-              setNewOpen(false);
-              dock.openReadingView(kind, group.group.id);
-            }}
-            onOpenTeams={(teamId) => {
-              setNewOpen(false);
-              dock.openTeams(teamId);
-            }}
-            active={dock.launcherActive}
-            onOpen={dock.reloadClis}
-            hostKey={dock.hostKey}
-            onTeam={(team) => {
-              chosenShell.current = true;
-              setNewOpen(false);
-              dock.addTeam(team, group.group.id);
-            }}
-            t={t}
-            shells={dock.shells}
-            clis={dock.clis}
-            cliError={dock.cliError}
-            onCli={(cli) => {
-              chosenShell.current = true;
-              setNewOpen(false);
-              dock.addCli(cli, group.group.id);
-            }}
-            onAddCli={() => {
-              setNewOpen(false);
-              dock.openCliSettings();
-            }}
-            commands={dock.commands}
-            commandsStatus={dock.commandsStatus}
-            commandTerminals={dock.commandTerminals}
-            onRunCommand={(command) => {
-              chosenShell.current = true;
-              setNewOpen(false);
-              dock.runCommand(command, group.group.id);
-            }}
-            onRestartCommand={(terminalId) => {
-              setNewOpen(false);
-              dock.restartCommand(terminalId);
-            }}
-            onStopCommand={(terminalId) => {
-              setNewOpen(false);
-              dock.stopCommand(terminalId);
-            }}
-            onOpenTerminal={(terminal) => {
-              chosenShell.current = true;
-              setNewOpen(false);
-              dock.openCommandTerminal(terminal, group.group.id);
-            }}
-            onEditCommands={() => {
-              setNewOpen(false);
-              dock.openWorkspaceCommands();
-            }}
-            defaultShellId={dock.defaultShellId}
-            status={dock.shellStatus}
-            onRetry={dock.retryShells}
-            onShell={(shell) => {
-              chosenShell.current = true;
-              setNewOpen(false);
-              dock.addTerminal(shell, group.group.id);
-            }}
-          />
-        </PopoverContent>
-      </Popover>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label={t("New tab")}
+        title={t("New tab")}
+        data-iori-action="workspace-add-tab"
+        onClick={() => dock.addStartTab(group.group.id)}
+      >
+        <Plus size={15} />
+      </Button>
       <Button
         variant="ghost"
         size="icon-sm"
@@ -949,13 +873,33 @@ function EmptyPane(panel: IDockviewPanelProps) {
   );
   return (
     <div
-      className="grid h-full place-items-center overflow-auto p-6"
+      className="grid h-full grid-cols-[minmax(0,1fr)] place-items-center overflow-auto p-6"
       ref={content}
       data-iori-view="empty-pane"
       data-iori-empty-group={panel.api.group.id}
     >
       <CliLauncher
+        key={JSON.stringify([dock.hostKey, dock.cwd])}
+        large
+        maximized={Boolean(dock.maximizedGroup)}
+        readingViews={dock.readingViews}
+        onView={(kind) => dock.openReadingView(kind, panel.api.group.id)}
+        commands={dock.commands}
+        commandsStatus={dock.commandsStatus}
+        commandTerminals={dock.commandTerminals}
+        onRunCommand={(command) => dock.runCommand(command, panel.api.group.id)}
+        onRestartCommand={dock.restartCommand}
+        onStopCommand={dock.stopCommand}
+        onOpenTerminal={(terminal) =>
+          dock.openCommandTerminal(terminal, panel.api.group.id)
+        }
+        onEditCommands={dock.openWorkspaceCommands}
         hostKey={dock.hostKey}
+        cwd={dock.cwd}
+        locale={dock.locale}
+        onResumeSession={(session) =>
+          dock.resumeExternalSession(session, panel.api.group.id)
+        }
         onTeam={(team) => dock.addTeam(team, panel.api.group.id)}
         t={dock.t}
         shells={dock.shells}

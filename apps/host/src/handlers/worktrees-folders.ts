@@ -1,8 +1,9 @@
+import { projectSuggestions } from "../cli/external-sessions.ts";
 import { notifyWorkspaceFilesChanged } from "../reading-watch.ts";
 import { workspacePaths } from "../worktree-ports.ts";
 import { worktreeOptions } from "../worktree-creation.ts";
 import type { Event, Response } from "@iori/protocol";
-import { browseFolders, WorkspaceError } from "../workspace.ts";
+import { browseFolders, createFolder, WorkspaceError } from "../workspace.ts";
 import type { HostServices, MethodRequest, RequestContext } from "./context.ts";
 import { sendStreamResponse, responseError } from "../host-transport.ts";
 
@@ -163,11 +164,38 @@ export async function handleWorkspaces(
         },
       };
       break;
+    case "folders.suggestions":
+      try {
+        const { sessions } = await host.terminalManager.externalSessions(
+          { limit: 100 },
+          context.signal,
+        );
+        response = {
+          ok: true,
+          result: sessions.length
+            ? projectSuggestions(
+                sessions,
+                (await workspaces.history()).folders,
+                request.params.limit ?? 20,
+              )
+            : { folders: [] },
+        };
+      } catch {
+        response = { ok: true, result: { folders: [] } };
+      }
+      break;
     case "folders.browse":
+    case "folders.create":
       try {
         response = {
           ok: true,
-          result: await browseFolders(request.params.path),
+          result:
+            request.method === "folders.browse"
+              ? await browseFolders(request.params.path)
+              : await createFolder(
+                  request.params.parentPath,
+                  request.params.name,
+                ),
         };
       } catch (error) {
         response = responseError(

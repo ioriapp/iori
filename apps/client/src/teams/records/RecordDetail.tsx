@@ -14,6 +14,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "../../components/ui/collapsible.tsx";
+import { useRecordedModelLabel } from "../context.tsx";
 import { ChangeAmount } from "../ChangeAmount.tsx";
 import { TaskHistory, type OpenTeamTerminal } from "../TaskHistory.tsx";
 import {
@@ -44,6 +45,7 @@ export function RecordDetail({
   t: (key: string) => string;
   language: string;
 }) {
+  const recordedModelLabel = useRecordedModelLabel();
   const measured = (value: string | undefined, count: number, total: number) =>
     recordMeasurement(value, count, total, language);
 
@@ -72,11 +74,7 @@ export function RecordDetail({
             {selected.candidate.cliName ?? selected.candidate.cli}
           </>
         }
-        description={
-          [selected.candidate.model, selected.candidate.effort]
-            .filter(Boolean)
-            .join(" · ") || undefined
-        }
+        description={recordedModelLabel(selected.candidate) || undefined}
       />
       <div className="divide-y divide-border-subtle">
         {tasks

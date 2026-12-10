@@ -143,6 +143,21 @@ test("summaries distinguish fields, additions, removals and priority moves acros
   ]);
 });
 
+test("service tier changes appear in the parent and role execution history", () => {
+  const before = parseTeamDefinition(templates.development);
+  const role = before.roles[0]!;
+  role.candidates.medium = [
+    { ...before.parent, id: "worker-candidate", cli: "codex" },
+  ];
+  const after = structuredClone(before);
+  after.parent.serviceTier = "default";
+  after.roles[0]!.candidates.medium[0]!.serviceTier = "priority";
+  assert.deepEqual(teamChanges(before, parseTeamDefinition(after)), [
+    { item: "Execution settings", name: "Parent", action: "changed" },
+    { item: "Candidates", name: role.name, action: "changed" },
+  ]);
+});
+
 test("selecting a minimum usage window is recorded as a candidate change", () => {
   const before = parseTeamDefinition(templates.development);
   before.roles[0]!.candidates.medium = [

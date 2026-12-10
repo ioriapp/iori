@@ -39,7 +39,7 @@ Clientの更新確認・取得・入替を変える時は[Clientの自己更新]
 
 ## 対象と画面
 
-ユーザーはHostのフォルダーをパスの入力で探して開ける。Gitリポジトリはworktreeを使い、Gitでないフォルダーもそのまま扱える。Hostの許可フォルダーは持たず、Agentが触れる範囲はCLI自身の許可に任せる。
+ユーザーはHostのフォルダーを最近使ったCLIの候補やパス入力で探して開け、新しいフォルダーの作成もできる。Gitリポジトリはworktreeを使い、Gitでないフォルダーもそのまま扱える。Hostの許可フォルダーは持たず、Agentが触れる範囲はCLI自身の許可に任せる。
 
 サイドバーから親のworktreeを選ぶと、親と子のAgent、ボード、Files、Git、Terminalを一画面で扱える。同じworktreeの複数Agentもタブで見比べられる。
 画面構造・配置・最大化・Mobileの移動を変える時は[画面の構成と移動](design/workspace-layout.md)、worktreeの作成・削除を変える時は[worktreeとフォルダー](design/worktrees.md)を読む。

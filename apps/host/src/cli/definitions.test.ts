@@ -21,6 +21,54 @@ function team(cli: string): TeamLaunch {
 const read = "Read /team/instructions.md and follow its instructions.";
 const initial = "Review changes";
 
+test("Claude Automation retains speed and user settings on launch and resume", async () => {
+  const definition = cliDefinitions.find((entry) => entry.id === "claude")!;
+  const shell = {
+    id: "bash",
+    label: "Bash",
+    executable: "/bin/bash",
+    args: [],
+  };
+  const member = team("claude");
+  member.candidate.serviceTier = "fast";
+  const launch = await buildCliLaunch(
+    definition,
+    "claude",
+    shell,
+    `--add-dir /user --settings '{"fastMode":false,"permissions":{"deny":["Edit"]}}'`,
+    undefined,
+    false,
+    undefined,
+    { execution: member },
+  );
+  for (const [command, directories] of [
+    [launch.command, ["/team"]],
+    [launch.storedCommand!, undefined],
+  ] as const) {
+    const args = startupArgumentWords(command, shell)!.map(
+      (word) => word.value,
+    );
+    assert.deepEqual(
+      args.filter((_, i) => args[i - 1] === "--add-dir"),
+      ["/user"],
+    );
+    assert.deepEqual(
+      args
+        .filter((_, i) => args[i - 1] === "--settings")
+        .map((arg) => JSON.parse(arg)),
+      [
+        {
+          fastMode: true,
+          permissions: {
+            deny: ["Edit"],
+            ...(directories && { additionalDirectories: directories }),
+          },
+        },
+      ],
+    );
+  }
+});
+
 for (const [id, promptArgs, fileOption] of [
   ["antigravity", ["-i"]],
   ["opencode", ["--prompt"]],

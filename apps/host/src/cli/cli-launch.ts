@@ -71,6 +71,7 @@ export async function buildCliLaunch(
     modelCatalog: _modelCatalog,
     session: _session,
     prepareSession: _prepareSession,
+    listSessions: _listSessions,
     resumeArguments: _resumeArguments,
     resumeWithTeamPrompt: _resumeWithTeamPrompt,
     command: _command,
@@ -173,6 +174,8 @@ export async function buildCliLaunch(
           cwd: options?.cwd,
           version,
           initial: undefined,
+          startupArguments: savedArguments,
+          startupShell: shell,
           commandMailboxDirectory: undefined,
           teamFilesDirectory: "",
         }) ?? [])
@@ -186,9 +189,14 @@ export async function buildCliLaunch(
           // Without a role, a repeatable option has no team value to protect.
           team
             ? (managedTeamArguments ?? [])
-            : (managedTeamArguments ?? []).filter(
-                (option) => option.arity !== "many",
-              ),
+            : (managedTeamArguments ?? [])
+                .filter((option) => option.arity !== "many")
+                .map((option) => ({
+                  ...option,
+                  alsoRemove: option.alsoRemove?.filter(
+                    (alias) => alias.arity !== "many",
+                  ),
+                })),
           args,
         )
       : savedArguments;

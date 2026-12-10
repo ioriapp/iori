@@ -38,23 +38,28 @@ import {
 } from "../../components/ui/context-menu.tsx";
 import { useI18n } from "../context.tsx";
 import type { Role } from "../team-data.ts";
+import type { ShortSelectOption } from "./types.ts";
 
 export function ShortSelect({
   label,
+  labelClassName,
   value,
   options,
   onChange,
   disabled,
   size = "sm",
   className,
+  "data-iori-field": field,
 }: {
   disabled?: boolean;
   label: string;
+  labelClassName?: string;
   value?: string;
-  options: string[];
+  options: readonly string[] | readonly ShortSelectOption[];
   onChange: (value: string | undefined) => void;
   size?: "sm" | "default";
   className?: string;
+  "data-iori-field"?: string;
 }) {
   const { t } = useI18n();
   return (
@@ -69,18 +74,30 @@ export function ShortSelect({
       <SelectTrigger
         size={size}
         aria-label={t(label)}
+        data-iori-field={field}
         disabled={disabled}
         className={cn("w-full min-w-0 text-xs", className)}
       >
-        <SelectValue />
+        {labelClassName && <span className={labelClassName}>{t(label)}:</span>}
+        <SelectValue className="min-w-0 truncate" />
       </SelectTrigger>
       <SelectContent position="popper">
         <SelectItem value="unspecified">{t("Not specified")}</SelectItem>
-        {options.map((option) => (
-          <SelectItem value={`option:${option}`} key={option}>
-            {option}
-          </SelectItem>
-        ))}
+        {options.map((option) => {
+          const { value, label, description }: ShortSelectOption =
+            typeof option === "string"
+              ? { value: option, label: option }
+              : option;
+          return (
+            <SelectItem
+              value={`option:${value}`}
+              key={value}
+              title={description}
+            >
+              {label}
+            </SelectItem>
+          );
+        })}
       </SelectContent>
     </Select>
   );

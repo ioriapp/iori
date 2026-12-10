@@ -562,7 +562,8 @@ body:has(.has-window-chrome) [data-slot="dialog-content"] {
   *::after {
     animation-duration: 0.01ms;
     animation-iteration-count: 1;
-    transition-duration: 0.01ms;
+    /* Use transition: none rather than a non-zero duration; transition-property defaults to all and delays layout measurements such as Dockview split panes. */
+    transition: none;
     scroll-behavior: auto;
   }
 }

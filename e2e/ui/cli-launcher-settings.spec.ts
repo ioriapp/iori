@@ -77,7 +77,7 @@ test(
     await page.getByRole("button", { name: "New tab", exact: true }).click();
     await expect(
       page
-        .getByRole("dialog")
+        .locator('[data-iori-view="workspace-start"]')
         .getByRole("button", { name: other, exact: true }),
     ).toHaveCount(0);
     await page.keyboard.press("Escape");
@@ -97,7 +97,7 @@ test(
     await page.getByRole("button", { name: "New tab", exact: true }).click();
     await expect(
       page
-        .getByRole("dialog")
+        .locator('[data-iori-view="workspace-start"]')
         .getByRole("button", { name: other, exact: true }),
     ).toBeVisible();
   },
@@ -111,7 +111,7 @@ test(
     await openFolder(page, app);
     await page.getByRole("button", { name: "New tab", exact: true }).click();
     await page
-      .getByRole("dialog")
+      .locator('[data-iori-view="workspace-start"]')
       .getByRole("button", { name: app.cliId, exact: true })
       .click();
     const terminal = visibleTerminal(page);

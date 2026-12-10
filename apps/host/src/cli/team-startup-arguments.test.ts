@@ -174,6 +174,82 @@ test("Codex config keys and aliases remove only the settings supplied by the tea
   );
 });
 
+test("Codex overrides only the user's service tier when the role selects one", () => {
+  const codex = cliDefinitions.find((entry) => entry.id === "codex")!;
+  const source =
+    "-c service_tier=fast --config=service_tier=default -c tui.theme=dark";
+  for (const serviceTier of [undefined, "", "priority", "default"]) {
+    const args = codex.teamArguments!({
+      ...launch,
+      candidate: { ...launch.candidate, serviceTier },
+    });
+    assert.deepEqual(
+      args.filter(
+        (arg, i) => args[i - 1] === "-c" && arg.startsWith("service_tier="),
+      ),
+      serviceTier ? [`service_tier=${JSON.stringify(serviceTier)}`] : [],
+    );
+    assert.equal(
+      teamStartupArguments(
+        source,
+        shell("bash"),
+        codex.managedTeamArguments!,
+        args,
+      ),
+      serviceTier ? "-c tui.theme=dark" : source,
+    );
+  }
+});
+
+test("Claude merges the selected speed with the last inline settings and directory permissions", () => {
+  const claude = cliDefinitions.find((entry) => entry.id === "claude")!;
+  const startupShell = shell("bash");
+  const directories = ["/team/bin", "/team/files"];
+  const permissions = {
+    deny: ["Edit"],
+    additionalDirectories: ["/user", directories[0]],
+  };
+  for (const serviceTier of ["fast", "default"]) {
+    const fastMode = serviceTier === "fast";
+    const inline = { fastMode: !fastMode, env: { APP: "mine" }, permissions };
+    for (const value of [JSON.stringify(inline), "settings.json"]) {
+      const startupArguments = `--settings old.json --settings='${value}' --name keep`;
+      const args = claude.teamArguments!({
+        ...launch,
+        candidate: { ...launch.candidate, serviceTier },
+        startupArguments,
+        startupShell,
+        commandMailboxDirectory: directories[0],
+      });
+      assert.equal(
+        teamStartupArguments(
+          startupArguments,
+          startupShell,
+          claude.managedTeamArguments!,
+          args,
+        ),
+        "--name keep",
+      );
+      assert.equal(args.includes("--add-dir"), false);
+      const settings = args
+        .filter((_, i) => args[i - 1] === "--settings")
+        .map((arg) => JSON.parse(arg));
+      assert.deepEqual(settings, [
+        value === "settings.json"
+          ? { fastMode, permissions: { additionalDirectories: directories } }
+          : {
+              ...inline,
+              fastMode,
+              permissions: {
+                ...permissions,
+                additionalDirectories: ["/user", ...directories],
+              },
+            },
+      ]);
+    }
+  }
+});
+
 test("role permission and sandbox settings remove alternative flags and presets only when specified", () => {
   const codex = cliDefinitions.find((entry) => entry.id === "codex")!;
   const presets =

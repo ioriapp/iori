@@ -221,6 +221,8 @@ export async function handleStream(
   const monitorStop =
     request.kind === "request" &&
     (isReadMethod(request.method) ||
+      request.method === "cli.sessions.list" ||
+      request.method === "folders.suggestions" ||
       isForgeIssueMethod(request.method) ||
       request.method === "forge.pr" ||
       isForgeCiMethod(request.method) ||

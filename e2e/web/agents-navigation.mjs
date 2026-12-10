@@ -68,7 +68,7 @@ export async function sidebarWorktrees({
     await screen.reveal(summary);
     await waitFor(async () => !(await screen.visible(parentRow)));
   };
-  const launcher = '.new-items-popover[data-state="open"]';
+  const launcher = '[data-iori-view="workspace-start"]';
   const current = () =>
     screen.attribute(
       "[data-iori-current-worktree-path]",

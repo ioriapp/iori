@@ -1,9 +1,31 @@
+import type { CliModel } from "@iori/protocol";
 import type { ModelAdapter } from "../models.ts";
 import { modelDialogue, ModelCommandError } from "../models.ts";
+type ClaudeModel = {
+  value: string;
+  displayName: string;
+  supportedEffortLevels?: string[];
+  supportsFastMode?: boolean;
+};
+export function claudeModel(model: ClaudeModel): CliModel {
+  return {
+    name: model.value,
+    label: model.displayName,
+    efforts: model.supportedEffortLevels ?? [],
+    ...(model.supportsFastMode === true
+      ? {
+          serviceTiers: [
+            { id: "default", name: "Standard" },
+            { id: "fast", name: "Fast" },
+          ],
+        }
+      : {}),
+  };
+}
 /** The Agent SDK supportedModels() reads the models in its initialize response.
  * Use that published control schema with the installed CLI through our shell. */
 export const models: ModelAdapter = async (shell, command, signal) => {
-  let found: import("@iori/protocol").CliModel[] | undefined;
+  let found: CliModel[] | undefined;
   const result = await modelDialogue(
     shell,
     command +
@@ -20,11 +42,7 @@ export const models: ModelAdapter = async (shell, command, signal) => {
         request_id: string;
         subtype: string;
         response?: {
-          models: {
-            value: string;
-            displayName: string;
-            supportedEffortLevels?: string[];
-          }[];
+          models: ClaudeModel[];
         };
       };
       if (envelope.request_id !== "iori-models") return;
@@ -32,11 +50,7 @@ export const models: ModelAdapter = async (shell, command, signal) => {
         end();
         throw new Error("invalid_output");
       }
-      found = envelope.response.models.map((m) => ({
-        name: m.value,
-        label: m.displayName,
-        efforts: m.supportedEffortLevels ?? [],
-      }));
+      found = envelope.response.models.map(claudeModel);
       end();
     },
     true,

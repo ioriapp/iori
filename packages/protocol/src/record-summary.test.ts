@@ -32,6 +32,37 @@ const task = (
   agents,
   ...overrides,
 });
+test("Records group candidates by speed and keep the key used by older records", () => {
+  const rows = summarizeRecords([
+    task("speeds", [
+      agent("legacy"),
+      agent("fast", { candidate: { ...candidate, serviceTier: "priority" } }),
+    ]),
+  ]);
+  const legacy = JSON.stringify([
+    "Worker",
+    candidate.cli,
+    candidate.model,
+    candidate.effort,
+  ]);
+  assert.deepEqual(
+    rows.map((row) => [row.key, row.agents]),
+    [
+      [legacy, 1],
+      [
+        JSON.stringify([
+          "Worker",
+          candidate.cli,
+          candidate.model,
+          candidate.effort,
+          "priority",
+        ]),
+        1,
+      ],
+    ],
+  );
+});
+
 test("Recordsの判定は最初の候補へ、時間・トークン量・差し戻しは実担当へ帰属し判定前を率から除く", () => {
   const tasks = [
     task(

@@ -31,13 +31,12 @@ function readingJourney(restart: boolean) {
       .getByRole("button", { name: "Split right", exact: true })
       .click();
     await page
-      .getByRole("button", { name: "New tab", exact: true })
-      .last()
-      .click();
-    await page
-      .getByRole("dialog")
+      .locator('[data-iori-view="workspace-start"]')
       .getByRole("button", { name: "Files", exact: true })
       .click();
+    await expect(
+      page.getByRole("button", { name: "New tab", exact: true }),
+    ).toHaveCount(2);
     await page.getByText("reading.txt", { exact: true }).click();
     await page.getByText("Reading line 1", { exact: true }).click();
     await page.keyboard.press("Control+g");

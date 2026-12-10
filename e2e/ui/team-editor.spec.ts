@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { basename } from "node:path";
+import { writeFile } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createTeam } from "./fixtures/journeys.ts";
 import {
@@ -100,6 +101,85 @@ test(
           candidate.cli === "no-models-cli" && candidate.model === "",
       ),
     ).toBe(true);
+  },
+);
+
+test(
+  "候補の速度を保存して再読み込みし、非対応モデルへ切り替えると速度が解除される",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await writeFile(
+      join(dirname(app.folder), "bin", "claude"),
+      `#!/usr/bin/env node
+import { createInterface } from "node:readline";
+if (process.argv.includes("--version")) console.log("2.1.0 (Claude Code)");
+else if (process.argv.includes("--input-format")) {
+  for await (const line of createInterface({ input: process.stdin })) {
+    const message = JSON.parse(line);
+    if (message.request?.subtype !== "initialize") continue;
+    const models = [
+      { value: "opus", displayName: "Opus", supportsFastMode: true },
+      { value: "sonnet", displayName: "Sonnet" },
+    ];
+    console.log(JSON.stringify({ type: "control_response", response: {
+      request_id: message.request_id, subtype: "success", response: { models },
+    } }));
+  }
+}`,
+      { mode: 0o755 },
+    );
+    await createTeam(app, {
+      name: "Speed team",
+      roles: [
+        { name: "Worker", candidate: { cli: "claude", model: "sonnet" } },
+      ],
+      makeDefault: false,
+    });
+    const openWorker = async () => {
+      await page
+        .getByRole("button", { name: "AI Agents/Teams", exact: true })
+        .click();
+      await page.getByRole("button", { name: "Teams", exact: true }).click();
+      await page.getByRole("button", { name: /Speed team Version/ }).click();
+      await page.getByRole("button", { name: "Worker", exact: true }).click();
+    };
+    const model = page.getByRole("combobox", { name: /^CLI and model:/ });
+    const chooseModel = async (name: string) => {
+      await model.click();
+      await page
+        .getByRole("group", { name: "Claude Code", exact: true })
+        .getByRole("option", { name: `Claude Code › ${name}`, exact: true })
+        .click();
+    };
+    const saveAndReload = async () => {
+      const save = page.getByRole("button", { name: "Save", exact: true });
+      await save.click();
+      await expect(save).toBeDisabled();
+      await page.reload();
+      await openWorker();
+    };
+    const heading = page.getByText("Speed", { exact: true });
+    const speed = page.getByRole("combobox", { name: "Speed", exact: true });
+    await app.open(page);
+    await openWorker();
+    await expect(model).toContainText("Sonnet");
+    await expect(heading).toBeHidden();
+    await chooseModel("Opus");
+    await expect(heading).toBeVisible();
+    await expect(speed).toContainText("Not specified");
+    for (const option of ["Fast", "Standard"]) {
+      await speed.click();
+      await page.getByRole("option", { name: option, exact: true }).click();
+      await saveAndReload();
+      await expect(speed).toContainText(option);
+    }
+    await chooseModel("Sonnet");
+    await expect(speed).toBeHidden();
+    await expect(heading).toBeHidden();
+    await saveAndReload();
+    await expect(model).toContainText("Sonnet");
+    await chooseModel("Opus");
+    await expect(speed).toContainText("Not specified");
   },
 );
 
@@ -234,7 +314,7 @@ test(
       .click();
     await page.getByRole("button", { name: "New tab", exact: true }).click();
     await page
-      .getByRole("dialog")
+      .locator('[data-iori-view="workspace-start"]')
       .getByRole("button", { name: /Development/ })
       .click();
     const terminal = visibleTerminal(page);

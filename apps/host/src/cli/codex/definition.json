@@ -15,6 +15,7 @@
         "names": ["-c", "--config"],
         "keys": [
           "model_reasoning_effort",
+          "service_tier",
           "developer_instructions",
           "allow_login_shell"
         ]

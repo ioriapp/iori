@@ -66,6 +66,7 @@ import { TeamOverviewSection } from "./editor/TeamOverviewSection.tsx";
 import { TeamsListView } from "./editor/TeamsListView.tsx";
 import {
   hasEffortOption,
+  hasServiceTierOption,
   isTeamDirty,
   modelError,
   modelErrorKey,
@@ -918,8 +919,8 @@ export function TeamEditor({
 
   const renderExecution = (
     item: Candidate,
+    showServiceTier: boolean,
     index?: number,
-    parent = false,
     total?: number,
   ) => (
     <ExecutionRow
@@ -927,9 +928,10 @@ export function TeamEditor({
       item={item}
       index={index}
       total={total}
-      parent={parent}
+      parent={index === undefined}
+      showServiceTier={showServiceTier}
       onChange={(changes) =>
-        parent
+        index === undefined
           ? editTeam((value) => ({
               ...value,
               parent: { ...value.parent, ...changes },
@@ -937,7 +939,7 @@ export function TeamEditor({
           : editCandidate(item.id, changes)
       }
       onStep={
-        !parent && index !== undefined
+        index !== undefined
           ? (direction) => stepCandidate(index, direction)
           : undefined
       }
@@ -1222,8 +1224,8 @@ export function TeamEditor({
                 team={team}
                 sensors={sensors}
                 onEditTeam={editTeam}
-                renderParentExecution={() =>
-                  renderExecution(team.parent, undefined, true)
+                renderParentExecution={(showServiceTier) =>
+                  renderExecution(team.parent, showServiceTier)
                 }
               />
             )}
@@ -1241,9 +1243,7 @@ export function TeamEditor({
               sensors={sensors}
               onEditRole={editRole}
               onAddCandidate={addCandidate}
-              renderCandidateRow={(item, index, total) =>
-                renderExecution(item, index, false, total)
-              }
+              renderCandidateRow={renderExecution}
             />
           )}
 
@@ -1265,26 +1265,31 @@ export function TeamEditor({
                 return false;
               })
             }
-            renderCandidate={(item, onChange) => (
-              <div className="border-y border-border">
-                <ExecutionHeading
-                  parent
-                  showEffort={hasEffortOption(item, catalogs, clis)}
-                />
-                <DndContext sensors={sensors}>
-                  <ExecutionRow
-                    item={item}
+            renderCandidate={(item, onChange) => {
+              const showServiceTier = hasServiceTierOption(item, catalogs);
+              return (
+                <div className="@container/orchestrator border-y border-border">
+                  <ExecutionHeading
                     parent
-                    onChange={onChange}
-                    availableModels={selectableModels}
-                    recent={[]}
-                    limits={data.limits}
-                    available={clis.map((cli) => cli.id)}
-                    onLimits={onLimits}
+                    showEffort={hasEffortOption(item, catalogs, clis)}
+                    showServiceTier={showServiceTier}
                   />
-                </DndContext>
-              </div>
-            )}
+                  <DndContext sensors={sensors}>
+                    <ExecutionRow
+                      item={item}
+                      parent
+                      showServiceTier={showServiceTier}
+                      onChange={onChange}
+                      availableModels={selectableModels}
+                      recent={[]}
+                      limits={data.limits}
+                      available={clis.map((cli) => cli.id)}
+                      onLimits={onLimits}
+                    />
+                  </DndContext>
+                </div>
+              );
+            }}
           />
 
           {selection.page === "records" && (

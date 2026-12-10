@@ -8,6 +8,11 @@ import {
   type Role,
 } from "@iori/protocol";
 import { chooseCandidate } from "./assignment.ts";
+import {
+  assignedCandidate,
+  launchCandidate,
+  sameAssignment,
+} from "./records.ts";
 const candidate = (id: string, cli: string, model: string): Candidate => ({
   id,
   cli,
@@ -18,6 +23,17 @@ const candidate = (id: string, cli: string, model: string): Candidate => ({
 const first = candidate("first", "pi", "openai/luna"),
   second = candidate("second", "pi", "other/luna"),
   third = candidate("third", "claude", "haiku");
+test("assigned candidates keep their selected speed across launches and distinguish speed changes", () => {
+  const base = assignedCandidate(third);
+  const fast = assignedCandidate({ ...third, serviceTier: "fast" });
+  assert.equal(launchCandidate(fast).serviceTier, "fast");
+  assert.equal(sameAssignment(fast, base), false);
+  assert.equal(
+    sameAssignment(fast, { ...fast, serviceTier: "default" }),
+    false,
+  );
+  assert.equal(sameAssignment(base, { ...base, serviceTier: "" }), true);
+});
 const role: Role = {
   id: "worker",
   name: "Worker",

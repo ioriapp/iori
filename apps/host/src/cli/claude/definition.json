@@ -38,7 +38,6 @@
       { "names": ["--allowedTools", "--allowed-tools"], "arity": "many" },
       {
         "names": ["--settings"],
-        "arity": "many",
         "alsoRemove": [{ "names": ["--add-dir"], "arity": "many" }]
       },
       { "names": ["--add-dir"], "arity": "many" }
