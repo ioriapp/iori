@@ -17,3 +17,10 @@ export function formatDate(time: number, locale: string): string {
     timeStyle: "short",
   }).format(new Date(time));
 }
+
+export function formatDetailedDate(time: number, locale: string): string {
+  return new Intl.DateTimeFormat(locale, {
+    dateStyle: "long",
+    timeStyle: "medium",
+  }).format(time);
+}

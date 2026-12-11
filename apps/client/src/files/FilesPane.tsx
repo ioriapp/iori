@@ -6,6 +6,7 @@ import { MiddleEllipsis } from "../MiddleEllipsis.tsx";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
+  ArrowUpDown,
   Check,
   ChevronsDownUp,
   Code,
@@ -38,6 +39,9 @@ import {
   resolveEffectiveFilesExclude,
   type FileEntry,
   type FileInfo,
+  type FilePropertiesText,
+  type FilesSortOrder,
+  type GitChangeEntry,
 } from "@iori/protocol";
 import { cn } from "cn";
 import { Button } from "../components/ui/button";
@@ -45,6 +49,11 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSub,
+  DropdownMenuSubTrigger,
+  DropdownMenuSubContent,
   DropdownMenuTrigger,
 } from "../components/ui/dropdown-menu";
 import { SplitPane } from "../reading/SplitPane.tsx";
@@ -77,6 +86,10 @@ import {
   type ReadingTransport,
 } from "../reading/transport.ts";
 import { formatBytes } from "../reading/format.ts";
+import { buildGitTreeStatus } from "./git-tree-status.ts";
+import { FilePropertiesDialog } from "./FilePropertiesDialog.tsx";
+import { FileInfoBar, type EditorFileInfo } from "./FileInfoBar.tsx";
+import type { ImageSize } from "../reading/ImageViewport.tsx";
 import { FileTree, type FileTreeHandle } from "./FileTree.tsx";
 import {
   FileCreateDialog,
@@ -151,6 +164,7 @@ export type FilesViewState = {
   detailOpen: boolean;
   listOpen: boolean;
   expanded: string[];
+  sortOrder?: FilesSortOrder;
   /** The list's share of the width, in percent. */
   ratio?: number;
 };
@@ -170,6 +184,7 @@ function readViewState(value: unknown): FilesViewState {
     detailOpen: saved.detailOpen === true,
     listOpen: saved.listOpen !== false,
     expanded: strings(saved.expanded),
+    sortOrder: saved.sortOrder === "modified" ? "modified" : "name",
     ratio: typeof saved.ratio === "number" ? saved.ratio : undefined,
   };
 }
@@ -237,9 +252,16 @@ function FilesWorkspace({
   const [position, setPosition] = useState<FilePosition>();
   const [infoRequest, setInfoRequest] = useState(0);
   const [readRefresh, setReadRefresh] = useState(0);
-  const [changedPaths, setChangedPaths] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
+  const [gitTree, setGitTree] = useState(() => buildGitTreeStatus([]));
+  const [properties, setProperties] = useState<{
+    path: string;
+    returnFocus: HTMLElement;
+  }>();
+  const showProperties = (path: string, returnFocus: HTMLElement) =>
+    setProperties({ path, returnFocus });
+  const [editorInfo, setEditorInfo] = useState<EditorFileInfo>();
+  const [readLanguage, setReadLanguage] = useState<string>();
+  const [dimensions, setDimensions] = useState<ImageSize>();
   const [gitStatusRequest, setGitStatusRequest] = useState(0);
   const [createTarget, setCreateTarget] = useState<{
     parentFolder: string;
@@ -322,7 +344,7 @@ function FilesWorkspace({
   useEffect(() => {
     const header = listHeaderRef.current;
     if (!header || typeof ResizeObserver === "undefined") return;
-    const threshold = coarsePointer ? 380 : 230;
+    const threshold = coarsePointer ? 424 : 254;
     const update = () => {
       const width = header.clientWidth;
       setCompactToolbar(width > 0 && width < threshold);
@@ -447,20 +469,18 @@ function FilesWorkspace({
   const onFileOpenedRef = useRef(onFileOpened);
   onFileOpenedRef.current = onFileOpened;
 
+  const revealDirectory = useCallback((path: string) => {
+    setSearchOpen(false);
+    setView((value) => ({ ...value, listOpen: true, detailOpen: false }));
+    if (path) tree.current?.reveal(path, { expand: true });
+  }, []);
   const appliedOpen = useRef<number>(undefined);
   useEffect(() => {
     if (!openRequest) return;
     if (openRequest.kind === "directory") {
       if (appliedOpen.current === openRequest.id) return;
       appliedOpen.current = openRequest.id;
-      setSearchOpen(false);
-      setView((value) => ({
-        ...value,
-        listOpen: true,
-        detailOpen: false,
-      }));
-      if (openRequest.path)
-        tree.current?.reveal(openRequest.path, { expand: true });
+      revealDirectory(openRequest.path);
       onFileOpenedRef.current?.(openRequest.id);
       return;
     }
@@ -476,7 +496,7 @@ function FilesWorkspace({
     };
     if (path === activeRef.current) apply();
     else guardLeave(apply);
-  }, [openRequest, guardLeave]);
+  }, [openRequest, guardLeave, revealDirectory]);
 
   // The View's tabs, open folders and list width are saved with the
   // workspace layout shortly after they change, and at once when it closes.
@@ -659,23 +679,32 @@ function FilesWorkspace({
     };
   }, [hostKey, standalone]);
   useEffect(() => {
-    if (standalone || !visible || !onOpenDiff) return;
+    if (standalone || externalFolder || !visible) return;
     const controller = new AbortController();
-    void transport
-      .request("git.status", { root, start: 0, count: 512 }, controller.signal)
-      .then((result) => {
-        if (controller.signal.aborted) return;
-        setChangedPaths(
-          result.isRepository
-            ? new Set(result.entries.map((entry) => entry.path))
-            : new Set(),
+    void (async () => {
+      const entries: GitChangeEntry[] = [];
+      const count = 512;
+      for (let start = 0; ; start += count) {
+        const result = await transport.request(
+          "git.status",
+          { root, start, count },
+          controller.signal,
         );
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setChangedPaths(new Set());
-      });
+        if (controller.signal.aborted) return;
+        if (!result.isRepository) break;
+        entries.push(...result.entries);
+        const total = Object.values(result.counts).reduce(
+          (sum, n) => sum + n,
+          0,
+        );
+        if (result.entries.length < count || entries.length >= total) break;
+      }
+      setGitTree(buildGitTreeStatus(entries));
+    })().catch(() => {
+      if (!controller.signal.aborted) setGitTree(buildGitTreeStatus([]));
+    });
     return () => controller.abort();
-  }, [transport, root, visible, standalone, onOpenDiff, gitStatusRequest]);
+  }, [transport, root, visible, standalone, externalFolder, gitStatusRequest]);
   useEffect(() => {
     if (!active || !visible) return;
     const controller = new AbortController();
@@ -710,6 +739,9 @@ function FilesWorkspace({
     setInfoError(undefined);
     setMobileEditing(false);
     setEditorStatus(undefined);
+    setEditorInfo(undefined);
+    setReadLanguage(undefined);
+    setDimensions(undefined);
     // Only the tab strip scrolls; scrollIntoView would also move the
     // workspace's clipped containers.
     const list = strip.current;
@@ -837,6 +869,43 @@ function FilesWorkspace({
     !canEditText &&
     (current.lineCount ?? 0) > 0,
   );
+  // Previews and read-only surfaces do not decode an editable document. Ask for
+  // the available text attributes without transferring the file contents again.
+  const readOnlyPath =
+    current?.kind === "text" && !canEditText ? current.path : undefined;
+  const readOnlyRevision = readOnlyPath ? current?.revision : undefined;
+  const [readAttributes, setReadAttributes] = useState<{
+    path: string;
+    revision?: string;
+    text?: FilePropertiesText;
+  }>();
+  useEffect(() => {
+    if (!readOnlyPath || !visible) return;
+    const controller = new AbortController();
+    void transport
+      .request(
+        "files.properties",
+        { root, path: readOnlyPath },
+        controller.signal,
+      )
+      .then((value) => {
+        if (!controller.signal.aborted)
+          setReadAttributes({
+            path: readOnlyPath,
+            revision: readOnlyRevision,
+            text: value.text,
+          });
+      })
+      .catch(() => {
+        // File info still supplies the size, modification time and line count.
+      });
+    return () => controller.abort();
+  }, [root, transport, readOnlyPath, readOnlyRevision, visible]);
+  const readText =
+    readAttributes?.path === readOnlyPath &&
+    readAttributes?.revision === readOnlyRevision
+      ? readAttributes?.text
+      : undefined;
   const textual =
     current?.kind === "text" && (canEditText || (current.lineCount ?? 0) > 0);
   const menuActions: MenuAction[] = [
@@ -1047,6 +1116,25 @@ function FilesWorkspace({
       entry.targetKind === "directory" &&
       entry.symlinkTarget === "inside_root");
 
+  const sortOrder = view.sortOrder ?? "name";
+  const sortChoices = (
+    <DropdownMenuRadioGroup
+      value={sortOrder}
+      onValueChange={(value) =>
+        setView((prev) => ({
+          ...prev,
+          sortOrder: value === "modified" ? "modified" : "name",
+        }))
+      }
+    >
+      <DropdownMenuRadioItem value="name">
+        {t("Sort by name")}
+      </DropdownMenuRadioItem>
+      <DropdownMenuRadioItem value="modified">
+        {t("Sort by date modified")}
+      </DropdownMenuRadioItem>
+    </DropdownMenuRadioGroup>
+  );
   const list = (
     <>
       <div
@@ -1068,6 +1156,26 @@ function FilesWorkspace({
         <span className="min-w-1 flex-1" />
         {!compactToolbar && (
           <>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className={cn(
+                    "size-6 [@media(pointer:coarse)]:size-11",
+                    sortOrder === "modified" && "text-primary",
+                  )}
+                  aria-label={t("Sort")}
+                  title={t("Sort")}
+                  data-iori-action="sort-files"
+                >
+                  <ArrowUpDown />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {sortChoices}
+              </DropdownMenuContent>
+            </DropdownMenu>
             <Button
               variant="ghost"
               size="icon-sm"
@@ -1198,6 +1306,16 @@ function FilesWorkspace({
                 <RotateCw />
                 {t("Reload")}
               </DropdownMenuItem>
+              <DropdownMenuSub>
+                <DropdownMenuSubTrigger
+                  data-iori-action="sort-files"
+                  className={cn(sortOrder === "modified" && "text-primary")}
+                >
+                  <ArrowUpDown />
+                  {t("Sort")}
+                </DropdownMenuSubTrigger>
+                <DropdownMenuSubContent>{sortChoices}</DropdownMenuSubContent>
+              </DropdownMenuSub>
               <DropdownMenuItem
                 data-iori-action="files-toolbar-collapse-all"
                 onSelect={() => tree.current?.collapseAll()}
@@ -1270,7 +1388,10 @@ function FilesWorkspace({
           onExpanded={(expanded) =>
             setView((value) => ({ ...value, expanded }))
           }
-          changedPaths={changedPaths}
+          gitStatusByPath={externalFolder ? undefined : gitTree.fileStatus}
+          gitModifiedDirs={externalFolder ? undefined : gitTree.modifiedDirs}
+          sortOrder={sortOrder}
+          onProperties={showProperties}
           onCreate={(parentFolder, kind) =>
             setCreateTarget({ parentFolder, kind })
           }
@@ -1323,6 +1444,7 @@ function FilesWorkspace({
     >
       <PathMenu
         path={current?.absolutePath ?? active}
+        onProperties={(trigger) => showProperties(active, trigger)}
         relativePath={standalone ? undefined : active}
         locale={locale}
         actions={[
@@ -1339,6 +1461,7 @@ function FilesWorkspace({
             "grid min-w-0 grid-cols-[minmax(0,1fr)] px-1 text-xs whitespace-nowrap text-muted-foreground",
             standalone ? "flex-1" : "flex-[0_1_auto]",
           )}
+          tabIndex={-1}
           title={standalone?.absolutePath ?? active}
           aria-label={t("Path")}
         >
@@ -1348,7 +1471,11 @@ function FilesWorkspace({
               className="min-w-0 overflow-hidden text-xs text-muted-foreground"
             />
           ) : (
-            <BreadcrumbPath path={active} />
+            <BreadcrumbPath
+              path={active}
+              locale={locale}
+              onSelectDirectory={revealDirectory}
+            />
           )}
         </nav>
       </PathMenu>
@@ -1549,13 +1676,15 @@ function FilesWorkspace({
             ...params,
           })
         }
-        onSaved={(result) => {
+        onFileInfo={setEditorInfo}
+        onSaved={(result, lineCount) => {
           setInfo((prev) =>
             prev && prev.path === current.path
               ? {
                   ...prev,
                   revision: result.revision,
                   sizeBytes: result.sizeBytes,
+                  lineCount,
                   modifiedAtMs: result.modifiedAtMs,
                 }
               : prev,
@@ -1592,6 +1721,7 @@ function FilesWorkspace({
           </div>
         )}
         <TextSurface
+          onLanguage={setReadLanguage}
           key={`${active}:${openRevision}`}
           transport={transport}
           root={root}
@@ -1612,6 +1742,8 @@ function FilesWorkspace({
   else if (current.kind === "image")
     body = (
       <ImageSurface
+        key={active}
+        onDimensionsChange={setDimensions}
         transport={transport}
         root={root}
         info={current}
@@ -1652,12 +1784,20 @@ function FilesWorkspace({
       />
     );
 
+  const editorFile =
+    canEditText && editorInfo?.path === active ? editorInfo : undefined;
+  const showInfoBar =
+    current &&
+    position &&
+    current.kind !== "directory" &&
+    current.kind !== "symlink" &&
+    (!canEditText || editorFile);
   const detail = (
     <>
       {header}
       {current && fileError}
       <div
-        className="reading-body relative flex min-h-0 flex-1 flex-col"
+        className="reading-body peer/body relative flex min-h-0 flex-1 flex-col"
         onKeyDown={(event) => {
           if (event.defaultPrevented || !(event.ctrlKey || event.metaKey))
             return;
@@ -1676,6 +1816,29 @@ function FilesWorkspace({
       >
         {body}
       </div>
+      {showInfoBar && (
+        <div
+          className={cn(
+            "min-w-0 shrink-0 peer-has-[[data-centered=true]]/body:hidden",
+            rendered &&
+              "peer-not-has-[[data-iori-part=markdown-rendered]]/body:hidden",
+            readOnlyFallback && "peer-not-has-[[data-iori-row]]/body:hidden",
+          )}
+        >
+          <FileInfoBar
+            info={current}
+            locale={locale}
+            cursor={editorStatus?.editing ? editorFile?.cursor : undefined}
+            encoding={editorFile?.encoding ?? readText?.encoding}
+            eol={editorFile?.eol ?? readText?.eol}
+            language={
+              editorFile?.language ?? readLanguage ?? readText?.language
+            }
+            dimensions={dimensions}
+            onProperties={(trigger) => showProperties(current.path, trigger)}
+          />
+        </div>
+      )}
     </>
   );
 
@@ -1762,6 +1925,7 @@ function FilesWorkspace({
                           ? info.absolutePath
                           : joinHostPath(root, path)
                       }
+                      onProperties={(trigger) => showProperties(path, trigger)}
                       relativePath={path}
                       locale={locale}
                       showIcons={false}
@@ -1950,6 +2114,23 @@ function FilesWorkspace({
             onConfirm={deleteEntry}
           />
         </>
+      )}
+      {properties && (
+        <FilePropertiesDialog
+          key={properties.path}
+          transport={transport}
+          root={root}
+          path={properties.path}
+          returnFocus={properties.returnFocus}
+          locale={locale}
+          standalone={Boolean(standalone)}
+          dimensions={
+            current?.kind === "image" && current.path === properties.path
+              ? dimensions
+              : undefined
+          }
+          onClose={() => setProperties(undefined)}
+        />
       )}
       <UnsavedChangesDialog
         open={Boolean(pendingLeave)}

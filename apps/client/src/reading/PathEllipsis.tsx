@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { cn } from "cn";
+import { translator } from "../i18n.ts";
 
 let measureContext: CanvasRenderingContext2D | null | undefined;
 
@@ -146,7 +147,16 @@ interface BreadcrumbFit {
  * Renders breadcrumb path segments inside `.reading-breadcrumb`, omitting
  * leading segments (`… › dir › file`) so the filename stays visible when narrow.
  */
-export function BreadcrumbPath({ path }: { path: string }) {
+export function BreadcrumbPath({
+  path,
+  locale = "en",
+  onSelectDirectory,
+}: {
+  path: string;
+  locale?: string;
+  onSelectDirectory?: (dirPath: string) => void;
+}) {
+  const t = translator(locale);
   const parts = path.split("/");
   const probeRef = useRef<HTMLSpanElement>(null);
   const ellipsisRef = useRef<HTMLSpanElement>(null);
@@ -255,7 +265,27 @@ export function BreadcrumbPath({ path }: { path: string }) {
                 isLast && "min-w-0 flex-[0_1_auto] truncate text-foreground",
               )}
             >
-              {part}
+              {onSelectDirectory && !isLast && !(fit.omitted && index === 0) ? (
+                <button
+                  type="button"
+                  className="cursor-pointer hover:text-foreground hover:underline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-ring"
+                  aria-label={t("Open folder in file tree: {name}").replace(
+                    "{name}",
+                    () => part,
+                  )}
+                  onClick={() =>
+                    onSelectDirectory(
+                      parts
+                        .slice(0, fit.start + index + (fit.omitted ? 0 : 1))
+                        .join("/"),
+                    )
+                  }
+                >
+                  {part}
+                </button>
+              ) : (
+                part
+              )}
             </span>
           );
         })}

@@ -14,12 +14,14 @@ import { syntaxLanguage } from "./files-syntax-language.ts";
 import { fileUploadTemporaries } from "./files-upload-temporaries.ts";
 import { homedir } from "node:os";
 import hostPath, { basename, dirname } from "node:path";
-import { constants } from "node:fs";
+import { constants, type Dirent, type Stats } from "node:fs";
+import { isUtf8 } from "node:buffer";
 import {
   lstat,
   open,
   opendir,
   readdir,
+  readlink,
   realpath,
   stat,
 } from "node:fs/promises";
@@ -28,12 +30,14 @@ import {
   MAX_PAGE_RESPONSE_BYTES,
   type FileEntry,
   type FileInfo,
+  type FilePermissions,
+  type FileProperties,
+  type FilePropertiesText,
   type ReadParamsByMethod,
   type ReadResultByMethod,
   type ReadMethod,
   type WorkspaceSearchMatch,
   type SymlinkTargetKind,
-  type SymlinkTargetState,
 } from "@iori/protocol";
 import type { FileHandle } from "node:fs/promises";
 import {
@@ -275,6 +279,54 @@ async function lineStart(
   );
 }
 
+function targetKind(item: Stats | Dirent): SymlinkTargetKind {
+  return item.isDirectory() ? "directory" : item.isFile() ? "file" : "other";
+}
+
+async function resolveLink(root: Root, path: string) {
+  try {
+    const canonical = await realpath(path);
+    if (!isWithin(root.real, canonical))
+      return { status: "outside_root" as const };
+    return {
+      status: "inside_root" as const,
+      canonical,
+      target: await stat(canonical),
+    };
+  } catch (error) {
+    const code = errorCode(error);
+    if (code === "ENOENT" || code === "ENOTDIR" || code === "ELOOP")
+      return { status: "broken" as const };
+    throw toFailure(error);
+  }
+}
+
+async function entryMetadata(
+  root: Root,
+  path: string,
+  item: Dirent | Stats,
+  modified: boolean,
+) {
+  const kind: FileEntry["kind"] = item.isSymbolicLink()
+    ? "symlink"
+    : targetKind(item);
+  const link =
+    kind === "symlink"
+      ? await resolveLink(root, path).catch(() => undefined)
+      : undefined;
+  let modifiedAtMs: number | undefined;
+  if (modified) {
+    const metadata = link?.target ?? (await lstat(path).catch(() => undefined));
+    modifiedAtMs = metadata?.mtimeMs ?? 0;
+  }
+  return {
+    kind,
+    ...(link ? { symlinkTarget: link.status } : {}),
+    ...(link?.target ? { targetKind: targetKind(link.target) } : {}),
+    ...(modified ? { modifiedAtMs } : {}),
+  };
+}
+
 async function describeEntry(
   root: Root,
   parent: string,
@@ -282,46 +334,13 @@ async function describeEntry(
 ): Promise<FileEntry | undefined> {
   const path = parent ? `${parent}/${name}` : name;
   const absolutePath = absoluteFor(root, path);
-  let item;
-  try {
-    item = await lstat(absolutePath);
-  } catch {
-    // The entry disappeared or cannot be inspected; the rest of the folder stays readable.
-    return undefined;
-  }
-  const kind: FileEntry["kind"] = item.isDirectory()
-    ? "directory"
-    : item.isFile()
-      ? "file"
-      : item.isSymbolicLink()
-        ? "symlink"
-        : "other";
-  let targetKind: SymlinkTargetKind | undefined;
-  let symlinkTarget: SymlinkTargetState | undefined;
-  if (kind === "symlink") {
-    try {
-      const canonical = await realpath(absolutePath);
-      if (isWithin(root.real, canonical)) {
-        symlinkTarget = "inside_root";
-        const target = await stat(canonical);
-        targetKind = target.isDirectory()
-          ? "directory"
-          : target.isFile()
-            ? "file"
-            : "other";
-      } else symlinkTarget = "outside_root";
-    } catch (error) {
-      const code = errorCode(error);
-      if (code === "ENOENT" || code === "ENOTDIR") symlinkTarget = "broken";
-    }
-  }
+  const item = await lstat(absolutePath).catch(() => undefined);
+  if (!item) return undefined;
   return {
     name,
     path,
     absolutePath,
-    kind,
-    ...(targetKind ? { targetKind } : {}),
-    ...(symlinkTarget ? { symlinkTarget } : {}),
+    ...(await entryMetadata(root, absolutePath, item, false)),
   };
 }
 
@@ -331,15 +350,15 @@ function fitsPage(entries: unknown[]): boolean {
   );
 }
 
-/** Folders first, then names in the user's collation, like common file explorers. */
+/** Sort the whole folder before locating an entry or returning its page. */
 async function listDirectory(
   root: Root,
-  { path, start, count, locate }: ReadParamsByMethod["files.list"],
+  { path, start, count, locate, sort }: ReadParamsByMethod["files.list"],
   exclude: FilesExcludeMatcher,
   signal?: Signal,
 ): Promise<ReadResultByMethod["files.list"]> {
   const { canonical } = await insidePath(root, path);
-  let names: { name: string; directory: boolean }[];
+  let names: Omit<FileEntry, "path" | "absolutePath">[];
   try {
     const dirents = await readdir(canonical, { withFileTypes: true });
     names = await Promise.all(
@@ -351,31 +370,36 @@ async function listDirectory(
         )
         .map(async (dirent) => ({
           name: dirent.name,
-          directory:
-            dirent.isDirectory() ||
-            (dirent.isSymbolicLink() &&
-              (await stat(join(canonical, dirent.name)).then(
-                (target) => target.isDirectory(),
-                () => false,
-              ))),
+          ...(await entryMetadata(
+            root,
+            join(canonical, dirent.name),
+            dirent,
+            sort === "modified",
+          )),
         })),
     );
   } catch (error) {
     throw toFailure(error);
   }
   throwIfAborted(signal);
+  const directory = (entry: (typeof names)[number]) =>
+    entry.kind === "directory" || entry.targetKind === "directory";
   names.sort(
     (a, b) =>
-      Number(b.directory) - Number(a.directory) ||
+      Number(directory(b)) - Number(directory(a)) ||
+      (b.modifiedAtMs ?? 0) - (a.modifiedAtMs ?? 0) ||
       collator.compare(a.name, b.name) ||
       (a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
   );
   const entries: FileEntry[] = [];
-  for (const { name } of names.slice(start, start + count)) {
+  for (const entry of names.slice(start, start + count)) {
     throwIfAborted(signal);
-    const entry = await describeEntry(root, path, name);
-    if (!entry) continue;
-    entries.push(entry);
+    const relativePath = path ? `${path}/${entry.name}` : entry.name;
+    entries.push({
+      ...entry,
+      path: relativePath,
+      absolutePath: absoluteFor(root, relativePath),
+    });
     if (!fitsPage(entries)) {
       entries.pop();
       break;
@@ -668,40 +692,36 @@ async function searchWorkspace(
   return { matches, truncated, fileCount: matchedFiles.size };
 }
 
+// Resolve ancestors first so a link can be inspected without following its final component.
+async function inspectPath(root: Root, path: string) {
+  const absolutePath = absoluteFor(root, path);
+  let entryPath = root.real;
+  if (path) {
+    const slash = path.lastIndexOf("/");
+    const canonical =
+      slash < 0
+        ? root.real
+        : (await insidePath(root, path.slice(0, slash))).canonical;
+    entryPath = join(canonical, basename(absolutePath));
+  }
+  const item = await lstat(entryPath).catch((error) => {
+    throw toFailure(error);
+  });
+  const link = item.isSymbolicLink()
+    ? await resolveLink(root, entryPath)
+    : undefined;
+  return { absolutePath, entryPath, target: link?.target ?? item, link };
+}
+
 async function fileInfo(
   root: Root,
   path: string,
   signal?: Signal,
 ): Promise<FileInfo> {
-  const absolutePath = absoluteFor(root, path);
-  let linkInfo;
-  try {
-    linkInfo = await lstat(absolutePath);
-  } catch (error) {
-    throw toFailure(error);
-  }
-  let symlinkTarget: FileInfo["symlinkTarget"];
-  let target = linkInfo;
-  if (linkInfo.isSymbolicLink()) {
-    try {
-      const canonical = await realpath(absolutePath);
-      if (!isWithin(root.real, canonical))
-        return {
-          path,
-          absolutePath,
-          kind: "symlink",
-          symlinkTarget: "outside_root",
-        };
-      symlinkTarget = "inside_root";
-      target = await stat(canonical);
-    } catch (error) {
-      const code = errorCode(error);
-      if (code === "ENOENT" || code === "ENOTDIR")
-        return { path, absolutePath, kind: "symlink", symlinkTarget: "broken" };
-      throw toFailure(error);
-    }
-  }
-  const linked = symlinkTarget ? { symlinkTarget } : {};
+  const { absolutePath, target, link } = await inspectPath(root, path);
+  if (link && link.status !== "inside_root")
+    return { path, absolutePath, kind: "symlink", symlinkTarget: link.status };
+  const linked = link ? { symlinkTarget: link.status } : {};
   if (target.isDirectory())
     return { path, absolutePath, kind: "directory", ...linked };
   if (!target.isFile())
@@ -732,6 +752,157 @@ async function fileInfo(
       ...(result.text ? { lineCount: result.index.lines } : {}),
     };
   });
+}
+
+function filePermissions(item: Stats): FilePermissions | undefined {
+  const bits = item.mode;
+  if (process.platform === "win32")
+    return (bits & 0o200) === 0 ? { readonly: true } : undefined;
+
+  let mode = "";
+  for (const [shift, special, letter] of [
+    [6, 0o4000, "s"],
+    [3, 0o2000, "s"],
+    [0, 0o1000, "t"],
+  ] as const) {
+    const group = bits >> shift;
+    mode += group & 4 ? "r" : "-";
+    mode += group & 2 ? "w" : "-";
+    const execute = (group & 1) !== 0;
+    if (bits & special) mode += execute ? letter : letter.toUpperCase();
+    else mode += execute ? "x" : "-";
+  }
+  return {
+    mode,
+    octal: (bits & 0o7777).toString(8).padStart(3, "0"),
+    ...(item.isFile() && (bits & 0o111) !== 0 ? { executable: true } : {}),
+    ...((bits & 0o222) === 0 ? { readonly: true } : {}),
+  };
+}
+
+const MAX_PROPERTIES_TEXT_BYTES = 2 * 1024 * 1024;
+// Match the NUL probe in text-lines.ts without building a line index.
+const BINARY_PROBE_BYTES = 512;
+
+function textProperties(bytes: Buffer): FilePropertiesText {
+  let lf = 0;
+  let crlf = 0;
+  for (let i = bytes.indexOf(10); i >= 0; i = bytes.indexOf(10, i + 1)) {
+    lf++;
+    if (i > 0 && bytes[i - 1] === 13) crlf++;
+  }
+  return {
+    lineCount: lf + Number(bytes.length > 0 && bytes.at(-1) !== 10),
+    encoding: isUtf8(bytes)
+      ? bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf
+        ? "UTF-8 with BOM"
+        : "UTF-8"
+      : undefined,
+    eol:
+      lf === 0 ? undefined : crlf === lf ? "CRLF" : crlf === 0 ? "LF" : "Mixed",
+  };
+}
+
+async function fileContentProperties(
+  file: OpenedFile,
+  mimeType: string | undefined,
+): Promise<Pick<FileProperties, "fileKind" | "text">> {
+  const small = file.size <= MAX_PROPERTIES_TEXT_BYTES;
+  const bytes = await readAt(
+    file.handle,
+    0,
+    small ? file.size : BINARY_PROBE_BYTES,
+  );
+  if (bytes.subarray(0, BINARY_PROBE_BYTES).includes(0))
+    return { fileKind: "binary" };
+
+  const firstLF = bytes.indexOf(10);
+  const firstLine = bytes
+    .toString("utf8", 0, firstLF < 0 ? bytes.length : firstLF)
+    .replace(/^\uFEFF|\r$/gu, "");
+  const language = syntaxLanguage(file.canonical, firstLine);
+  const cached = scannedFiles.get(file.canonical);
+  const text: FilePropertiesText = small ? textProperties(bytes) : {};
+  if (!small && cached?.revision === file.revision && cached.scan.text)
+    text.lineCount = cached.scan.index.lines;
+  if (language) text.language = language;
+  return {
+    fileKind: mimeType === "text/markdown" ? "markdown" : "text",
+    ...(Object.keys(text).length ? { text } : {}),
+  };
+}
+
+async function fileProperties(
+  root: Root,
+  path: string,
+  signal?: Signal,
+): Promise<FileProperties> {
+  try {
+    const { absolutePath, entryPath, target, link } = await inspectPath(
+      root,
+      path,
+    );
+    const canonical = link?.canonical ?? entryPath;
+    const kind = targetKind(target);
+    const properties: FileProperties = {
+      path,
+      absolutePath,
+      name: basename(absolutePath) || absolutePath,
+      kind: link ? "symlink" : kind === "other" ? "unsupported" : kind,
+      modifiedAtMs: target.mtimeMs,
+      ...(Number.isFinite(target.birthtimeMs) && target.birthtimeMs > 0
+        ? { createdAtMs: Math.round(target.birthtimeMs) }
+        : {}),
+      permissions: filePermissions(target),
+    };
+
+    if (link) {
+      properties.symlink = {
+        target: await readlink(entryPath),
+        status: link.status,
+      };
+      if (link.status !== "inside_root") return properties;
+      properties.symlink.targetKind = kind;
+    }
+    if (target.isDirectory()) {
+      try {
+        const children = await readdir(canonical, { withFileTypes: true });
+        let directories = 0;
+        let files = 0;
+        for (const child of children) {
+          if (fileUploadTemporaries.has(join(canonical, child.name))) continue;
+          if (child.isDirectory()) directories++;
+          else files++;
+        }
+        properties.directChildren = {
+          directories,
+          files,
+          total: files + directories,
+        };
+      } catch (error) {
+        const code = errorCode(error);
+        if (code !== "EACCES" && code !== "EPERM") throw error;
+      }
+    } else {
+      properties.sizeBytes = target.size;
+      if (target.isFile()) {
+        properties.mimeType =
+          MIME_BY_EXTENSION[extname(canonical).toLowerCase()];
+        if (properties.mimeType?.startsWith("image/"))
+          properties.fileKind = "image";
+        else
+          Object.assign(
+            properties,
+            await withFile(root, path, signal, (file) =>
+              fileContentProperties(file, properties.mimeType),
+            ),
+          );
+      }
+    }
+    return properties;
+  } catch (error) {
+    throw toFailure(error);
+  }
 }
 
 export function resolveLocalFilePath(
@@ -840,6 +1011,14 @@ export async function handleFileRead<M extends ReadMethod>(
         }),
       );
       return { results } as ReadResultByMethod[M];
+    }
+    case "files.properties": {
+      const { path } = params as ReadParamsByMethod["files.properties"];
+      return (await fileProperties(
+        root,
+        path,
+        signal,
+      )) as ReadResultByMethod[M];
     }
     case "files.info": {
       const value = params as ReadParamsByMethod["files.info"];

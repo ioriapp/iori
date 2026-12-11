@@ -49,6 +49,7 @@ class FileLines implements TextSource {
   #failed?: number;
   #paused = false;
   #changed: () => void;
+  onLanguage?: (language?: string) => void;
   #onRevision: (value: ReadResultByMethod["files.lineRange"]) => void;
   count: number;
   error: unknown;
@@ -242,6 +243,7 @@ class FileLines implements TextSource {
           this.#plainRevision === stored.revision
         )
           return;
+        this.onLanguage?.(result.language);
         if (!result.language) {
           this.#plainRevision = stored.revision;
           for (const other of this.#syntaxRunning.values()) other.abort();
@@ -395,6 +397,7 @@ export function TextSurface({
   findRequest,
   goToRequest,
   extraActions,
+  onLanguage,
   refresh,
 }: {
   transport: ReadingTransport;
@@ -407,6 +410,7 @@ export function TextSurface({
   findRequest?: number;
   goToRequest?: number;
   extraActions?: MenuAction[];
+  onLanguage?: (language?: string) => void;
   refresh: number;
 }) {
   const [, render] = useReducer((value: number) => value + 1, 0);
@@ -419,6 +423,7 @@ export function TextSurface({
     // A different file is a different source; a new revision updates this one.
     [transport, root, info.path],
   );
+  source.onLanguage = onLanguage;
   useEffect(() => () => source.dispose(), [source]);
   useEffect(() => source.update(info), [source, info]);
   useEffect(() => source.refresh(), [source, refresh]);

@@ -31,7 +31,9 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import type { FileEntry } from "@iori/protocol";
+import { kindName } from "../git/changes.tsx";
+import { gitStatusColorClass, gitStatusLetter } from "./git-tree-status.ts";
+import type { FileEntry, FilesSortOrder, GitChangeKind } from "@iori/protocol";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { cn } from "cn";
@@ -108,7 +110,10 @@ export function FileTree({
   onFolderDrop,
   onSave,
   footer,
-  changedPaths,
+  gitStatusByPath,
+  gitModifiedDirs,
+  sortOrder,
+  onProperties,
   onCreate,
   onRename,
   onDuplicate,
@@ -136,7 +141,10 @@ export function FileTree({
   expanded: string[];
   onExpanded: (paths: string[]) => void;
   handle: Ref<FileTreeHandle>;
-  changedPaths?: ReadonlySet<string>;
+  gitStatusByPath?: ReadonlyMap<string, GitChangeKind>;
+  gitModifiedDirs?: ReadonlySet<string>;
+  sortOrder: FilesSortOrder;
+  onProperties: (path: string, returnFocus: HTMLElement) => void;
   onCreate?: (parentFolder: string, kind: "file" | "directory") => void;
   onRename?: (entry: FileEntry) => void;
   onDuplicate?: (entry: FileEntry) => void;
@@ -323,6 +331,7 @@ export function FileTree({
     revealing.current = undefined;
   };
 
+  const sort = useRef(sortOrder);
   const listFor = useCallback(
     (path: string) => {
       let list = lists.current.get(path);
@@ -330,7 +339,7 @@ export function FileTree({
         list = new PagedList<FileEntry>(async (start, count, signal) => {
           const result = await transport.request(
             "files.list",
-            { root, path, start, count },
+            { root, path, start, count, sort: sort.current },
             signal,
           );
           return { items: result.entries, total: result.total };
@@ -359,6 +368,7 @@ export function FileTree({
       const result = await transport.request("files.list", {
         root,
         path: parent,
+        sort: sort.current,
         start: 0,
         count: 1,
         locate: path.slice(path.lastIndexOf("/") + 1),
@@ -755,6 +765,12 @@ export function FileTree({
     })();
   };
 
+  useLayoutEffect(() => {
+    if (sort.current === sortOrder) return;
+    sort.current = sortOrder;
+    refreshPaths();
+  }, [sortOrder]);
+
   useImperativeHandle(handle, () => {
     return {
       changed: refreshPaths,
@@ -924,10 +940,12 @@ export function FileTree({
       locale={locale}
       leadingActions={folderCreateActions("", root)}
       actions={[putAction("")]}
+      onProperties={(trigger) => onProperties("", trigger)}
       separateActions={false}
     >
       <div
         className="relative flex min-h-0 flex-1 flex-col pt-1 data-[drop-root]:bg-accent data-[drop-root]:outline-1 data-[drop-root]:-outline-offset-1 data-[drop-root]:outline-ring"
+        tabIndex={-1}
         data-drop-root={dropFolder === "" || undefined}
         onDragOver={(event) => {
           if (event.dataTransfer.types.includes("Files")) {
@@ -1106,7 +1124,9 @@ export function FileTree({
                   }
                 } else if (event.key === "Enter" && entry) {
                   event.preventDefault();
-                  activate(entry, current.index);
+                  if (event.altKey)
+                    onProperties(entry.path, event.currentTarget);
+                  else activate(entry, current.index);
                 } else if (event.key === "F2" && entry && onRename) {
                   event.preventDefault();
                   onRename(entry);
@@ -1127,10 +1147,20 @@ export function FileTree({
                 if (!entry)
                   return <div className="h-full" data-loading="true" />;
                 const directory = isDirectory(entry);
+                const gitStatus = !directory
+                  ? gitStatusByPath?.get(entry.path)
+                  : undefined;
                 const opened = open.current.has(entry.path);
                 const outside =
                   entry.kind === "symlink" &&
                   entry.symlinkTarget !== "inside_root";
+                const dirtyFolder =
+                  directory && gitModifiedDirs?.has(entry.path);
+                const gitLabel = gitStatus
+                  ? kindName(gitStatus, ja)
+                  : dirtyFolder
+                    ? t("Contains modified files")
+                    : undefined;
                 const downloadable =
                   entry.kind === "file" ||
                   (entry.kind === "symlink" &&
@@ -1144,7 +1174,7 @@ export function FileTree({
                   );
                 } else {
                   appendMenuGroup(leadingActions, [
-                    ...(onOpenDiff && changedPaths?.has(entry.path)
+                    ...(onOpenDiff && gitStatus
                       ? [
                           {
                             label: t("Show diff"),
@@ -1202,6 +1232,9 @@ export function FileTree({
                     locale={locale}
                     leadingActions={leadingActions}
                     actions={actions}
+                    onProperties={(trigger) =>
+                      onProperties(entry.path, trigger)
+                    }
                     separateActions={sendPath.length === 0}
                   >
                     <div
@@ -1214,6 +1247,14 @@ export function FileTree({
                         "data-[drop-target]:bg-accent data-[drop-target]:outline-1 data-[drop-target]:-outline-offset-1 data-[drop-target]:outline-ring",
                       )}
                       role="treeitem"
+                      aria-label={
+                        gitLabel
+                          ? searching
+                            ? entry.path
+                            : entry.name
+                          : undefined
+                      }
+                      aria-description={gitLabel}
                       aria-level={depth + 1}
                       aria-selected={selected === entry.path}
                       aria-expanded={
@@ -1277,7 +1318,14 @@ export function FileTree({
                       ) : (
                         <FileCode className="size-3.5 shrink-0 text-muted-foreground" />
                       )}
-                      <span className="min-w-0 truncate">{entry.name}</span>
+                      <span
+                        className={cn(
+                          "min-w-0 truncate",
+                          gitStatus && gitStatusColorClass(gitStatus),
+                        )}
+                      >
+                        {entry.name}
+                      </span>
                       {searching && parentOf(entry.path) && (
                         <span className="min-w-0 truncate text-xs text-muted-foreground">
                           {parentOf(entry.path)}
@@ -1289,6 +1337,29 @@ export function FileTree({
                             ? t("broken link")
                             : t("outside")}
                         </span>
+                      )}
+                      {gitStatus && (
+                        <span
+                          role="img"
+                          className={cn(
+                            "ml-auto shrink-0 font-mono text-[10px] font-semibold",
+                            gitStatusColorClass(gitStatus),
+                          )}
+                          data-iori-git-status={gitStatus}
+                          title={gitLabel}
+                          aria-label={gitLabel}
+                        >
+                          {gitStatusLetter(gitStatus)}
+                        </span>
+                      )}
+                      {dirtyFolder && (
+                        <span
+                          role="img"
+                          className="ml-auto size-1.5 shrink-0 rounded-full bg-status-waiting-text"
+                          data-iori-git-dirty="true"
+                          title={gitLabel}
+                          aria-label={gitLabel}
+                        />
                       )}
                     </div>
                   </PathMenu>

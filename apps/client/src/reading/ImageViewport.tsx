@@ -69,17 +69,24 @@ export function ImageViewport({
   image,
   locale,
   canvasSize,
+  hideFooter,
+  onDimensionsChange,
   alt,
 }: {
   image: ImageContent;
   locale: string;
   canvasSize?: ImageSize;
+  hideFooter?: boolean;
+  onDimensionsChange?: (size?: ImageSize) => void;
   alt?: string;
 }) {
   const t = translator(locale);
   const [decoded, setDecoded] = useState<{ url?: string; size: ImageSize }>();
   const [failedUrl, setFailedUrl] = useState<string>();
   const natural = decoded?.url === image.url ? decoded?.size : image.natural;
+  useEffect(() => {
+    onDimensionsChange?.(natural);
+  }, [natural, onDimensionsChange]);
   const unavailable = Boolean(image.url && failedUrl === image.url);
   const [fit, setFit] = useState(true);
   const [scale, setScale] = useState(1);
@@ -297,7 +304,9 @@ export function ImageViewport({
           )
         )}
       </div>
-      <ImageFacts image={image} natural={unavailable ? undefined : natural} />
+      {!hideFooter && (
+        <ImageFacts image={image} natural={unavailable ? undefined : natural} />
+      )}
     </div>
   );
 }

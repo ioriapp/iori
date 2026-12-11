@@ -1,7 +1,9 @@
+import type { EditorFileInfo } from "./FileInfoBar.tsx";
 import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState,
   type Ref,
@@ -160,7 +162,8 @@ export type CodeEditorSurfaceProps = {
   extraActions?: MenuAction[];
   refresh: number;
   saveFile: (params: FileSaveParams) => Promise<FileSaveResult>;
-  onSaved?: (result: FileSaveResult) => void;
+  onSaved?: (result: FileSaveResult, lineCount: number) => void;
+  onFileInfo?: (info: EditorFileInfo) => void;
   onStatusChange?: (status: CodeEditorStatus) => void;
   onFallbackReadOnly: (
     reason: "too_large" | "invalid_utf8" | "long_line",
@@ -171,6 +174,7 @@ type DecodedFile = {
   text: string;
   revision: string | undefined;
   hasBom: boolean;
+  mixedEol?: boolean;
   eol: "\n" | "\r\n";
 };
 
@@ -298,7 +302,13 @@ async function readFullEditableFile(
     }
     return {
       ok: true,
-      file: { text, revision: readRevision, hasBom, eol },
+      file: {
+        text,
+        revision: readRevision,
+        hasBom,
+        eol,
+        mixedEol: crlfCount > 0 && lfOnlyCount > 0,
+      },
     };
   }
   throw new ReadError("read_failed");
@@ -463,6 +473,7 @@ export function CodeEditorSurface({
   refresh,
   saveFile,
   onSaved,
+  onFileInfo,
   onStatusChange,
   onFallbackReadOnly,
 }: CodeEditorSurfaceProps) {
@@ -569,6 +580,27 @@ export function CodeEditorSurface({
   const appliedJumpIdRef = useRef<number | undefined>(undefined);
   const hasBomRef = useRef(false);
   const eolRef = useRef<"\n" | "\r\n">("\n");
+  const mixedEolRef = useRef(false);
+  const language = useMemo(
+    () => LanguageDescription.matchFilename(languages, fileNameOf(info.path)),
+    [info.path],
+  );
+  const reportFileInfo = useRef<(state: EditorState) => void>(() => {});
+  reportFileInfo.current = (state) => {
+    const head = state.selection.main.head;
+    const line = state.doc.lineAt(head);
+    onFileInfo?.({
+      path: info.path,
+      cursor: { line: line.number, column: head - line.from + 1 },
+      encoding: hasBomRef.current ? "UTF-8 with BOM" : "UTF-8",
+      eol: mixedEolRef.current
+        ? "Mixed"
+        : eolRef.current === "\r\n"
+          ? "CRLF"
+          : "LF",
+      language: language?.name,
+    });
+  };
   const loadedRef = useRef(false);
   const suppressingChangesRef = useRef(false);
   const autosaveTimerRef = useRef<number | undefined>(undefined);
@@ -633,6 +665,7 @@ export function CodeEditorSurface({
       if (!view || !loadedRef.current) return false;
       if (conflictRef.current && !force) return false;
 
+      const lineCount = view.state.doc.lines;
       const currentText = view.state.doc.toString();
       if (!force && currentText === savedTextRef.current) {
         dirtyRef.current = false;
@@ -666,7 +699,9 @@ export function CodeEditorSurface({
           }
           saveErrorRef.current = undefined;
           setSaveError(undefined);
-          onSavedRef.current?.(result);
+          mixedEolRef.current = false;
+          if (viewRef.current) reportFileInfo.current(viewRef.current.state);
+          onSavedRef.current?.(result, lineCount);
 
           const latestView = viewRef.current;
           const stillDirty =
@@ -769,6 +804,7 @@ export function CodeEditorSurface({
       savedRevisionRef.current = file.revision;
       hasBomRef.current = file.hasBom;
       eolRef.current = file.eol;
+      mixedEolRef.current = file.mixedEol ?? false;
       dirtyRef.current = false;
       setDirty(false);
       saveErrorRef.current = undefined;
@@ -806,6 +842,7 @@ export function CodeEditorSurface({
         }
       }
 
+      reportFileInfo.current(view.state);
       setDocLineCount(view.state.doc.lines);
       if (options.preserveView) {
         view.scrollDOM.scrollTop = prevScrollTop;
@@ -1191,6 +1228,12 @@ export function CodeEditorSurface({
       phrasesCompartment.current.of(editorPhrasesExtension(localeRef.current)),
       ...ioriEditorExtensions,
       EditorView.updateListener.of((update) => {
+        if (
+          loadedRef.current &&
+          !suppressingChangesRef.current &&
+          (update.selectionSet || update.docChanged)
+        )
+          reportFileInfo.current(update.state);
         if (update.docChanged) {
           setDocLineCount(update.state.doc.lines);
           if (!suppressingChangesRef.current) {
@@ -1403,13 +1446,11 @@ export function CodeEditorSurface({
     const view = viewRef.current;
     if (!view) return;
     let cancelled = false;
-    const filename = fileNameOf(info.path);
-    const description = LanguageDescription.matchFilename(languages, filename);
-    if (!description) {
+    if (!language) {
       view.dispatch({ effects: languageCompartment.current.reconfigure([]) });
       return;
     }
-    void description
+    void language
       .load()
       .then((support) => {
         if (cancelled || viewRef.current !== view) return;
@@ -1423,7 +1464,7 @@ export function CodeEditorSurface({
     return () => {
       cancelled = true;
     };
-  }, [info.path]);
+  }, [language]);
 
   // Respond to external find / replace / go-to-line triggers.
   useEffect(() => {

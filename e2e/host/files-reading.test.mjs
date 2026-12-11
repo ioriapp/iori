@@ -3,14 +3,17 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   chmod,
+  lstat,
   mkdir,
   readFile,
   readdir,
+  readlink,
   stat,
   symlink,
+  utimes,
   writeFile,
 } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
 import { linkGit } from "../../verification/host/environment.mjs";
@@ -102,6 +105,265 @@ test("フォルダー一覧と本文をClientの通信から読める", (t) =>
       result.lines.map(({ text }) => text),
       ["一行目", "二行目"],
     );
+  }));
+
+test("ファイルのプロパティでサイズ・日時・権限とテキストの形式を取得できる", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const root = await folder(dataRoot);
+    const properties = (path) =>
+      client.request("files.properties", { root, path });
+    const path = "sample.ts";
+    const full = join(root, path);
+    const source = "// 日本語\nexport {};\n";
+    await writeFile(full, source);
+    if (process.platform !== "win32") await chmod(full, 0o555);
+    const info = await properties(path);
+    const actual = await stat(full);
+    assert.equal(info.name, path);
+    assert.equal(info.path, path);
+    assert.equal(info.absolutePath, full);
+    assert.equal(info.kind, "file");
+    assert.equal(info.fileKind, "text");
+    assert.equal(info.sizeBytes, Buffer.byteLength(source));
+    assert.equal(info.modifiedAtMs, actual.mtimeMs);
+    assert.equal(
+      info.createdAtMs,
+      actual.birthtimeMs > 0 ? Math.round(actual.birthtimeMs) : undefined,
+    );
+    assert.deepEqual(
+      info.permissions,
+      process.platform === "win32"
+        ? undefined
+        : {
+            mode: "r-xr-xr-x",
+            octal: "555",
+            executable: true,
+            readonly: true,
+          },
+    );
+    assert.deepEqual(info.text, {
+      lineCount: 2,
+      encoding: "UTF-8",
+      eol: "LF",
+      language: "typescript",
+    });
+
+    await writeFile(join(root, "note.md"), "\uFEFF# heading\r\nbody");
+    const markdown = await properties("note.md");
+    assert.equal(markdown.fileKind, "markdown");
+    assert.deepEqual(markdown.text, {
+      lineCount: 2,
+      encoding: "UTF-8 with BOM",
+      eol: "CRLF",
+      language: "markdown",
+    });
+
+    await writeFile(join(root, "empty"), "");
+    assert.deepEqual((await properties("empty")).text, {
+      lineCount: 0,
+      encoding: "UTF-8",
+    });
+    await writeFile(
+      join(root, "script"),
+      Buffer.concat([Buffer.from("#!/bin/sh\r\n#\n"), Buffer.from([0xff])]),
+    );
+    assert.deepEqual((await properties("script")).text, {
+      lineCount: 3,
+      eol: "Mixed",
+      language: "shellscript",
+    });
+
+    for (const [name, bytes, fileKind, mimeType] of [
+      ["data.bin", Buffer.from([1, 0, 2]), "binary", undefined],
+      [
+        "sample.png",
+        Buffer.from("iVBORw0KGgo=", "base64"),
+        "image",
+        "image/png",
+      ],
+    ]) {
+      await writeFile(join(root, name), bytes);
+      const file = await properties(name);
+      assert.equal(file.fileKind, fileKind);
+      assert.equal(file.mimeType, mimeType);
+      assert.equal(file.sizeBytes, bytes.length);
+      assert.equal(file.modifiedAtMs, (await stat(join(root, name))).mtimeMs);
+      assert.equal(file.text, undefined);
+    }
+  }));
+
+test("大容量ファイルのプロパティは行数索引があるときだけ行数を返す", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const root = await folder(dataRoot);
+    const path = "large.ts";
+    const target = join(root, path);
+    const bytes = Buffer.alloc(2 * 1024 * 1024 + 1, "x");
+    bytes[512] = 10;
+    await writeFile(target, bytes);
+    const properties = () => client.request("files.properties", { root, path });
+    const first = await properties();
+    assert.equal(first.sizeBytes, bytes.length);
+    assert.equal(first.modifiedAtMs, (await stat(target)).mtimeMs);
+    assert.equal(first.fileKind, "text");
+    assert.deepEqual(first.text, { language: "typescript" });
+    await client.request("files.info", { root, path });
+    assert.deepEqual((await properties()).text, {
+      language: "typescript",
+      lineCount: 2,
+    });
+  }));
+
+test("フォルダーとRootのプロパティは直下の項目だけを数える", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const root = await folder(dataRoot);
+    await mkdir(join(root, "src", "nested"), { recursive: true });
+    await writeFile(join(root, "README.md"), "");
+    await writeFile(join(root, "src", "first.ts"), "");
+    await writeFile(join(root, "src", "second.ts"), "");
+    await writeFile(join(root, "src", "nested", "third.ts"), "");
+    const sessionId = randomUUID();
+    const uploadId = randomUUID();
+    await client.request("files.put.session", { sessionId });
+    await client.request("files.put.begin", {
+      sessionId,
+      uploadId,
+      root,
+      path: "pending",
+      replace: false,
+    });
+    for (const [path, files] of [
+      ["", 1],
+      ["src", 2],
+    ]) {
+      const properties = await client.request("files.properties", {
+        root,
+        path,
+      });
+      assert.equal(properties.kind, "directory");
+      assert.equal(properties.path, path);
+      assert.equal(properties.absolutePath, join(root, path));
+      assert.equal(properties.name, basename(join(root, path)));
+      assert.equal(properties.sizeBytes, undefined);
+      assert.deepEqual(properties.directChildren, {
+        files,
+        directories: 1,
+        total: files + 1,
+      });
+    }
+    await client.request("files.put.cancel", { sessionId, uploadId });
+  }));
+
+test("リンクのプロパティはRoot内の参照先だけを調べる", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const root = await folder(dataRoot);
+    const properties = (path) =>
+      client.request("files.properties", { root, path });
+    await mkdir(join(root, "src"));
+    await writeFile(join(root, "src", "note.md"), "# title\n");
+    for (const [name, target, type] of [
+      ["notes", "src/note.md", "file"],
+      ["folder", "src", "dir"],
+    ]) {
+      await symlink(target, join(root, name), type);
+      const linked = await properties(name);
+      const direct = await properties(target);
+      assert.deepEqual(linked, {
+        ...direct,
+        path: name,
+        name,
+        absolutePath: join(root, name),
+        kind: "symlink",
+        symlink: {
+          target: await readlink(join(root, name)),
+          status: "inside_root",
+          targetKind: direct.kind,
+        },
+      });
+    }
+
+    await writeFile(join(dataRoot, "outside.txt"), "external file");
+    await utimes(join(dataRoot, "outside.txt"), 100, 100);
+    for (const [name, target, type, status] of [
+      ["missing-link", "missing", "file", "broken"],
+      ["outside-file", "../outside.txt", "file", "outside_root"],
+      ["outside-dir", "..", "dir", "outside_root"],
+    ]) {
+      const full = join(root, name);
+      await symlink(target, full, type);
+      const linked = await properties(name);
+      assert.equal(linked.kind, "symlink");
+      assert.deepEqual(linked.symlink, {
+        target: await readlink(full),
+        status,
+      });
+      assert.equal(linked.modifiedAtMs, (await lstat(full)).mtimeMs);
+      for (const key of [
+        "sizeBytes",
+        "mimeType",
+        "fileKind",
+        "text",
+        "directChildren",
+      ])
+        assert.equal(linked[key], undefined);
+    }
+    await assert.rejects(properties("../outside.txt"), /\(invalid_request\)/u);
+    await assert.rejects(
+      properties("outside-dir/outside.txt"),
+      /\(path_outside_root\)/u,
+    );
+  }));
+
+test("更新日時順の一覧はフォルダーを先に並べ、ページと項目の位置が一致する", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const root = await folder(dataRoot);
+    for (const [name, time, directory] of [
+      ["a-dir", 100, true],
+      ["z-dir", 200, true],
+      ["a.txt", 300, false],
+      ["b.txt", 400, false],
+      ["z.txt", 400, false],
+    ]) {
+      const full = join(root, name);
+      if (directory) await mkdir(full);
+      else await writeFile(full, "");
+      await utimes(full, time, time);
+    }
+    await symlink("z-dir", join(root, "dir-link"), "dir");
+    await symlink("a.txt", join(root, "file-link"), "file");
+    const list = (start, sort) =>
+      client.request("files.list", {
+        root,
+        path: "",
+        start,
+        count: 3,
+        locate: "b.txt",
+        sort,
+      });
+    const first = await list(0, "modified");
+    assert.equal(first.total, 7);
+    assert.equal(first.located, 3);
+    const second = await list(first.located, "modified");
+    const last = await list(6, "modified");
+    assert.deepEqual(
+      [...first.entries, ...second.entries, ...last.entries].map(
+        ({ name, modifiedAtMs }) => [name, modifiedAtMs],
+      ),
+      [
+        ["dir-link", 200000],
+        ["z-dir", 200000],
+        ["a-dir", 100000],
+        ["b.txt", 400000],
+        ["z.txt", 400000],
+        ["a.txt", 300000],
+        ["file-link", 300000],
+      ],
+    );
+    const names = await list(0, "name");
+    assert.deepEqual(
+      names.entries.map(({ name }) => name),
+      ["a-dir", "dir-link", "z-dir"],
+    );
+    assert.deepEqual(names, await list(0, undefined));
   }));
 
 test("一覧とファイル名の絞り込みに.gitなどを出さず、直接指せば読める", (t) =>

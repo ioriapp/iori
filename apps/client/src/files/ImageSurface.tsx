@@ -7,7 +7,7 @@ import {
   readErrorCopy,
   type ReadingTransport,
 } from "../reading/transport.ts";
-import { ImageViewport } from "../reading/ImageViewport.tsx";
+import { ImageViewport, type ImageSize } from "../reading/ImageViewport.tsx";
 import { ReadingError } from "../reading/ReadingError.tsx";
 import { readFileChunks } from "./read-file-chunks.ts";
 import { useConnectionRetry } from "../reading/useConnectionRetry.ts";
@@ -113,12 +113,14 @@ export function ImageSurface({
   info,
   locale,
   refresh,
+  onDimensionsChange,
 }: {
   transport: ReadingTransport;
   root: string;
   info: FileInfo;
   locale: string;
   refresh: number;
+  onDimensionsChange?: (size?: ImageSize) => void;
 }) {
   const t = translator(locale);
   const { url, error, retry } = useImageUrl(
@@ -137,6 +139,8 @@ export function ImageSurface({
       )}
       {(!error || url) && (
         <ImageViewport
+          hideFooter
+          onDimensionsChange={onDimensionsChange}
           image={{
             url,
             path: info.path,

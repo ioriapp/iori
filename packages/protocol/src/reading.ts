@@ -36,6 +36,7 @@ export type FileContentKind =
   "directory" | "text" | "image" | "binary" | "unsupported" | "symlink";
 export type SymlinkTargetState = "inside_root" | "outside_root" | "broken";
 export type SymlinkTargetKind = "directory" | "file" | "other";
+export type FilesSortOrder = "name" | "modified";
 
 export interface FileEntry {
   name: string;
@@ -44,6 +45,49 @@ export interface FileEntry {
   kind: FileEntryKind;
   targetKind?: SymlinkTargetKind;
   symlinkTarget?: SymlinkTargetState;
+  modifiedAtMs?: number;
+}
+
+export interface FilePermissions {
+  mode?: string;
+  octal?: string;
+  executable?: boolean;
+  readonly?: boolean;
+}
+
+export interface FilePropertiesSymlink {
+  target: string;
+  status: SymlinkTargetState;
+  targetKind?: SymlinkTargetKind;
+}
+
+export interface FilePropertiesChildren {
+  files: number;
+  directories: number;
+  total: number;
+}
+
+export interface FilePropertiesText {
+  lineCount?: number;
+  encoding?: "UTF-8" | "UTF-8 with BOM";
+  eol?: "LF" | "CRLF" | "Mixed";
+  language?: string;
+}
+
+export interface FileProperties {
+  path: string;
+  absolutePath: string;
+  name: string;
+  kind: "file" | "directory" | "symlink" | "unsupported";
+  fileKind?: "text" | "markdown" | "image" | "binary" | "unsupported";
+  mimeType?: string;
+  sizeBytes?: number;
+  modifiedAtMs?: number;
+  createdAtMs?: number;
+  permissions?: FilePermissions;
+  symlink?: FilePropertiesSymlink;
+  directChildren?: FilePropertiesChildren;
+  text?: FilePropertiesText;
 }
 
 export interface FileInfo {
@@ -365,6 +409,7 @@ export const readMethods = {
       path: relative,
       ...listWindow,
       locate: v.optional(nonNulText),
+      sort: v.optional(v.union([v.literal("name"), v.literal("modified")])),
     }),
     shaped<{ entries: FileEntry[]; total: number; located?: number }>(
       "files.list",
@@ -389,6 +434,15 @@ export const readMethods = {
     shaped<FileInfo>("files.info", {
       path: "string",
       absolutePath: "string",
+      kind: "string",
+    }),
+  ),
+  "files.properties": method(
+    v.object({ root, path: relative }),
+    shaped<FileProperties>("files.properties", {
+      path: "string",
+      absolutePath: "string",
+      name: "string",
       kind: "string",
     }),
   ),

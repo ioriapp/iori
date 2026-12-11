@@ -12,6 +12,7 @@ import {
   DialogTitle,
 } from "./components/ui/dialog.tsx";
 import { FilesPane, type FilesFlush } from "./files/FilesPane.tsx";
+import { QuickOpenDialog } from "./files/QuickOpenDialog.tsx";
 import { FileTransferDialogs } from "./files/FileUploads.tsx";
 import { fileTransfers } from "./files/transfers.ts";
 import type { AgentTarget } from "./forge/AgentTargetPicker.tsx";
@@ -246,6 +247,18 @@ export function PopoutFilesApp() {
     locale: navigator.language,
   }));
   const [closing, setClosing] = useState(false);
+  // Local requests use a different sequence from those arriving from the main window.
+  const localSequence = useRef(0);
+  const navigateFiles = useCallback((path?: string) => {
+    const id = --localSequence.current;
+    setShown((current) => {
+      if (typeof current !== "object") return current;
+      const { tabId } = current.payload;
+      return path === undefined
+        ? { ...current, searchRequest: { tabId, id } }
+        : { ...current, openRequest: { tabId, id, path } };
+    });
+  }, []);
   const [stopPrompt, setStopPrompt] = useState<{
     answer: (stop: boolean) => void;
   }>();
@@ -544,6 +557,7 @@ export function PopoutFilesApp() {
               onViewState={reportViewState}
               registerFlush={registerFlush}
               onRequestShown={requestShown}
+              onNavigateFiles={navigateFiles}
             />
           </div>
           <FileTransferDialogs />
@@ -614,6 +628,7 @@ function PopoutFilesView({
   onViewState,
   registerFlush,
   onRequestShown,
+  onNavigateFiles,
 }: {
   session: Session;
   locale: string;
@@ -622,6 +637,7 @@ function PopoutFilesView({
   onViewState: (id: number, state: unknown) => void;
   registerFlush: (flush: FilesFlush | undefined) => void;
   onRequestShown: (name: RequestName, id: number) => void;
+  onNavigateFiles: (path?: string) => void;
 }) {
   const { payload, clientOs } = session;
   const { scopeKey, hostKey, worktreePath } = payload;
@@ -640,6 +656,29 @@ function PopoutFilesView({
         : undefined,
     [payload.revealInFileManager, clientOs],
   );
+  const [quickOpen, setQuickOpen] = useState(false);
+  useEffect(() => {
+    if (viewKind !== "files") return;
+    const keydown = (event: KeyboardEvent) => {
+      if (
+        event.isComposing ||
+        event.altKey ||
+        !(event.ctrlKey || event.metaKey)
+      )
+        return;
+      const key = event.key.toLowerCase();
+      if (key === "p" && !event.shiftKey) {
+        event.preventDefault();
+        setQuickOpen(true);
+      } else if (key === "f" && event.shiftKey) {
+        event.preventDefault();
+        onNavigateFiles();
+      }
+    };
+    window.addEventListener("keydown", keydown);
+    return () => window.removeEventListener("keydown", keydown);
+  }, [viewKind, onNavigateFiles]);
+
   const selectWorktree = (path: string) =>
     void send({ kind: "select-worktree", scopeKey, path });
   const openFileInMain = (file: OpenFile, standalone?: boolean) =>
@@ -681,63 +720,76 @@ function PopoutFilesView({
   const standalone = viewKind === "file" ? payload.file : undefined;
   const external = payload.externalFolder;
   return (
-    <FilesPane
-      transport={transport}
-      hostKey={hostKey}
-      root={payload.file?.root ?? payload.cwd}
-      label={payload.label}
-      standalone={standalone}
-      externalFolder={external}
-      onOpenFile={standalone ? openFileInMain : undefined}
-      worktrees={external || standalone ? [] : session.worktrees}
-      onSelectWorktree={selectWorktree}
-      locale={locale}
-      viewState={viewState}
-      onViewState={(state) => onViewState(session.id, state)}
-      registerFlush={registerFlush}
-      revealInFileManager={revealInFileManager}
-      openRequest={session.openRequest}
-      onFileOpened={(id) => onRequestShown("openRequest", id)}
-      searchRequest={standalone ? undefined : session.searchRequest}
-      onSearchRequestShown={
-        standalone ? undefined : (id) => onRequestShown("searchRequest", id)
-      }
-      onFileHistory={
-        external || standalone
-          ? undefined
-          : (absolutePath) =>
-              void send({
-                kind: "file-history",
-                scopeKey,
-                worktreePath,
-                absolutePath,
-              })
-      }
-      onOpenDiff={
-        external || standalone
-          ? undefined
-          : (path) =>
-              void send({ kind: "open-diff", scopeKey, worktreePath, path })
-      }
-      onSendPathToTerminal={(absolutePath) =>
-        void send({
-          kind: "send-path-to-terminal",
-          scopeKey,
-          worktreePath,
-          absolutePath,
-        })
-      }
-      onOpenTerminalInFolder={
-        standalone
-          ? undefined
-          : (absolutePath) =>
-              void send({
-                kind: "open-terminal-in-folder",
-                scopeKey,
-                worktreePath,
-                absolutePath,
-              })
-      }
-    />
+    <>
+      <FilesPane
+        transport={transport}
+        hostKey={hostKey}
+        root={payload.file?.root ?? payload.cwd}
+        label={payload.label}
+        standalone={standalone}
+        externalFolder={external}
+        onOpenFile={standalone ? openFileInMain : undefined}
+        worktrees={external || standalone ? [] : session.worktrees}
+        onSelectWorktree={selectWorktree}
+        locale={locale}
+        viewState={viewState}
+        onViewState={(state) => onViewState(session.id, state)}
+        registerFlush={registerFlush}
+        revealInFileManager={revealInFileManager}
+        openRequest={session.openRequest}
+        onFileOpened={(id) => onRequestShown("openRequest", id)}
+        searchRequest={standalone ? undefined : session.searchRequest}
+        onSearchRequestShown={
+          standalone ? undefined : (id) => onRequestShown("searchRequest", id)
+        }
+        onFileHistory={
+          external || standalone
+            ? undefined
+            : (absolutePath) =>
+                void send({
+                  kind: "file-history",
+                  scopeKey,
+                  worktreePath,
+                  absolutePath,
+                })
+        }
+        onOpenDiff={
+          external || standalone
+            ? undefined
+            : (path) =>
+                void send({ kind: "open-diff", scopeKey, worktreePath, path })
+        }
+        onSendPathToTerminal={(absolutePath) =>
+          void send({
+            kind: "send-path-to-terminal",
+            scopeKey,
+            worktreePath,
+            absolutePath,
+          })
+        }
+        onOpenTerminalInFolder={
+          standalone
+            ? undefined
+            : (absolutePath) =>
+                void send({
+                  kind: "open-terminal-in-folder",
+                  scopeKey,
+                  worktreePath,
+                  absolutePath,
+                })
+        }
+      />
+      {viewKind === "files" && (
+        <QuickOpenDialog
+          open={quickOpen}
+          onOpenChange={setQuickOpen}
+          root={payload.cwd}
+          hostKey={hostKey}
+          transport={transport}
+          locale={locale}
+          onSelect={onNavigateFiles}
+        />
+      )}
+    </>
   );
 }

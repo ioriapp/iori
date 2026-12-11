@@ -9,7 +9,7 @@ import {
   ContextMenuShortcut,
 } from "../components/ui/context-menu";
 import { flushSync } from "react-dom";
-import { Copy, ListTree } from "lucide-react";
+import { Copy, Info, ListTree } from "lucide-react";
 import { native } from "../native.ts";
 
 export type MenuAction = {
@@ -40,6 +40,7 @@ export function PathMenu({
   locale = "en",
   selectable = false,
   showIcons = true,
+  onProperties,
 }: {
   children: ReactNode;
   path: string;
@@ -54,7 +55,9 @@ export function PathMenu({
   /** Text surfaces leave touch long-press and selection to the OS. */
   selectable?: boolean;
   showIcons?: boolean;
+  onProperties?: (returnFocus: HTMLElement) => void;
 }) {
+  const triggerRef = useRef<HTMLSpanElement>(null);
   const [error, setError] = useState(false);
   const [open, setOpen] = useState(false);
   const [touch, setTouch] = useState(false);
@@ -104,6 +107,7 @@ export function PathMenu({
       }}
     >
       <ContextMenuTrigger
+        ref={triggerRef}
         asChild
         selectable={selectable}
         disabled={selectable && touch}
@@ -175,6 +179,31 @@ export function PathMenu({
         )}
         {actions.length > 0 && separateActions && <ContextMenuSeparator />}
         {actions.map((item, index) => renderAction(item, index))}
+        {onProperties && (
+          <>
+            <ContextMenuSeparator />
+            {renderAction(
+              {
+                action: "file-properties",
+                label: t("Properties"),
+                icon: <Info />,
+                transfersFocus: true,
+                run: () => {
+                  const trigger = triggerRef.current;
+                  if (trigger)
+                    onProperties(
+                      trigger.closest<HTMLElement>('[role="tree"]') ??
+                        trigger.querySelector<HTMLElement>(
+                          '[role="tab"], [role="tree"]',
+                        ) ??
+                        trigger,
+                    );
+                },
+              },
+              0,
+            )}
+          </>
+        )}
         {error && (
           <p className="mx-2 my-1 text-xs text-status-failed-text" role="alert">
             {t("That did not work. Select it again.")}
