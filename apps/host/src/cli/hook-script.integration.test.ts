@@ -110,8 +110,9 @@ test("ioriの外のhookで応答欠落・大きい入力のEPIPE・撤去後の�
     const cur = JSON.parse(
       await readFile(join(home, ".cursor/hooks.json"), "utf8"),
     ).hooks;
+    assert.equal(agy.PreToolUse, undefined);
     for (const [command, expected] of [
-      [agy.PreToolUse[0].hooks[0].command, { decision: "ask" }],
+      [agy.PostToolUse[0].hooks[0].command, {}],
       [agy.Stop[0].command, { decision: "" }],
       [agy.PostInvocation[0].command, {}],
       [cur.beforeSubmitPrompt[0].command, { continue: true }],
@@ -159,6 +160,43 @@ test("ioriの外のhookで応答欠落・大きい入力のEPIPE・撤去後の�
     else process.env.HOME = original;
     await rm(home, { recursive: true, force: true });
   }
+});
+
+test("Antigravity の hook 更新で古い iori の PreToolUse を削除し、ユーザーの hook を保持する", async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "iori-antigravity-update-"));
+  const homeKey = process.platform === "win32" ? "USERPROFILE" : "HOME";
+  const original = process.env[homeKey];
+  process.env[homeKey] = home;
+  t.after(async () => {
+    if (original === undefined) delete process.env[homeKey];
+    else process.env[homeKey] = original;
+    await rm(home, { recursive: true, force: true });
+  });
+  const ctx = await hookInstallContext(
+    { id: "bash", label: "Bash", executable: "/bin/bash", args: [] },
+    "antigravity",
+  );
+  const directory = join(home, ".gemini", "config");
+  const path = join(directory, "hooks.json");
+  const preToolUse = (command: string) => ({
+    PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command }] }],
+  });
+  const custom = preToolUse("my-command");
+  await mkdir(directory, { recursive: true });
+  await writeFile(
+    path,
+    JSON.stringify({
+      "iori-status": preToolUse(
+        ctx.commandForEvent("PreToolUse", { decision: "ask" }),
+      ),
+      "my-custom-hook": custom,
+    }),
+  );
+
+  await antigravity.install(ctx);
+  const updated = JSON.parse(await readFile(path, "utf8"));
+  assert.equal(updated["iori-status"].PreToolUse, undefined);
+  assert.deepEqual(updated["my-custom-hook"], custom);
 });
 
 // A browser scenario cannot exercise a user's dotfile symlink or deletion of
@@ -324,11 +362,7 @@ test("チームの hook が対応するイベントで指示を返し、すべ�
       instructionFile = environment?.IORI_CLI_HOOK_INSTRUCTION_FILE,
     ) => {
       const reply =
-        id === "antigravity"
-          ? Buffer.from(
-              name === "PreToolUse" ? '{"decision":"ask"}' : "{}",
-            ).toString("base64url")
-          : "-";
+        id === "antigravity" ? Buffer.from("{}").toString("base64url") : "-";
       if (hookUrl) expectedEvents.push(name);
       const result = promisify(execFile)(
         process.execPath,
@@ -364,7 +398,7 @@ test("チームの hook が対応するイベントで指示を返し、すべ�
       assert.equal(await call(event, "another"), "{}\n");
       assert.equal(await call(event, id, ""), "{}\n");
       assert.equal(await call(event, id, url, join(dir, "missing")), "{}\n");
-      assert.equal(await call("PreToolUse"), '{"decision":"ask"}\n');
+      assert.equal(await call("PostToolUse"), "{}\n");
     }
   }
   assert.deepEqual(events, expectedEvents);

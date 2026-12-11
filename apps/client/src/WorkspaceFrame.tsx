@@ -456,6 +456,8 @@ function WorkspaceFrameInner({
     closeTab,
     removeTerminal,
     terminalClose,
+    terminalCloseAllDialog,
+    closeAllTerminals,
     closeTerminal,
     recentTerminal,
     splitGroup,
@@ -1529,6 +1531,7 @@ function WorkspaceFrameInner({
             });
         }}
         onCloseTerminal={closeTerminal}
+        onCloseAllTerminals={closeAllTerminals}
         onRestartCommand={(hostKey, terminalId) => {
           void changeCommandTerminalFor(hostKey, terminalId, true);
         }}
@@ -1667,7 +1670,12 @@ function WorkspaceFrameInner({
         </section>
       </main>
       <WorkspaceDialogs
-        terminalCloseDialog={terminalClose.dialog}
+        terminalCloseDialog={
+          <>
+            {terminalClose.dialog}
+            {terminalCloseAllDialog}
+          </>
+        }
         removalTarget={removalTarget}
         setRemovalTarget={setRemovalTarget}
         creationTarget={creationTarget}

@@ -123,6 +123,7 @@ export function Navigation({
   terminalErrors,
   onOpenTerminal,
   onCloseTerminal,
+  onCloseAllTerminals,
   onRestartCommand,
   onStopCommand,
 }: NavigationProps) {
@@ -382,6 +383,7 @@ export function Navigation({
         onDragView={onDragView}
         onOpenTerminal={onOpenTerminal}
         onCloseTerminal={onCloseTerminal}
+        onCloseAllTerminals={onCloseAllTerminals}
         onRestartCommand={onRestartCommand}
         onStopCommand={onStopCommand}
         onDeleteWorktree={onDeleteWorktree}
@@ -438,6 +440,18 @@ export function Navigation({
     );
     const { visible, archived } = partitionFolderItems(host, folder, items);
     if (visible.length === 0 && archived.length === 0) return null;
+    const nonArchivedPaths = items
+      .filter(
+        (item) =>
+          item.primary ||
+          !archivedSet.has(
+            worktreeOrgKey(host.publicKey, folder.workspacePath, item.path),
+          ),
+      )
+      .map((item) => item.path);
+    const hasCloseAll = nonArchivedPaths.some(
+      (path) => sessionsFor(host.publicKey, path).length > 0,
+    );
     visibleWorktreeCount += visible.length + archived.length;
     const rows = visible.map((item) =>
       renderWorktree(host, folder, item, false),
@@ -488,6 +502,16 @@ export function Navigation({
                 folder={folder}
                 t={t}
                 onSettings={onSettings}
+                onCloseAll={
+                  hasCloseAll && onCloseAllTerminals
+                    ? () =>
+                        onCloseAllTerminals(
+                          host,
+                          nonArchivedPaths,
+                          basename(folder.workspacePath),
+                        )
+                    : undefined
+                }
                 onDeleteWorktree={onDeleteWorktree}
                 onRemoveFolder={onRemoveFolder}
                 onCloseMobile={closeMobile}

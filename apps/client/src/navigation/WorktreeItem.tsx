@@ -26,6 +26,7 @@ import {
   Settings,
   Trash2,
   Workflow,
+  X,
 } from "lucide-react";
 import { cn } from "cn";
 import { Button } from "../components/ui/button.tsx";
@@ -213,6 +214,7 @@ export function WorktreeContextMenuContent({
   onTogglePin,
   onToggleArchive,
   onSettings,
+  onCloseAll,
   onDeleteWorktree,
   onRemoveFolder,
   onCloseMobile,
@@ -226,6 +228,7 @@ export function WorktreeContextMenuContent({
   onTogglePin?: () => void;
   onToggleArchive?: () => void;
   onSettings: NavigationProps["onSettings"];
+  onCloseAll?: () => void;
   onDeleteWorktree: NavigationProps["onDeleteWorktree"];
   onRemoveFolder: NavigationProps["onRemoveFolder"];
   onCloseMobile: () => void;
@@ -238,7 +241,7 @@ export function WorktreeContextMenuContent({
   const hasDelete = folder.kind === "git" && (!item || !item.primary);
   const hasRemove = !item || item.primary || folder.kind !== "git";
   const hasPrimaryActions = hasSettings || hasPin || hasArchive;
-  const hasDestructive = hasDelete || hasRemove;
+  const hasDestructive = Boolean(onCloseAll) || hasDelete || hasRemove;
 
   return (
     <ContextMenuContent>
@@ -288,6 +291,19 @@ export function WorktreeContextMenuContent({
         </ContextMenuItem>
       )}
       {hasPrimaryActions && hasDestructive && <ContextMenuSeparator />}
+      {onCloseAll && (
+        <ContextMenuItem
+          variant="destructive"
+          data-iori-action="terminals-close-all"
+          onSelect={() => {
+            onCloseAll();
+            onCloseMobile();
+          }}
+        >
+          <X className="size-3.5" aria-hidden="true" />
+          {t("Close all terminals")}
+        </ContextMenuItem>
+      )}
       {hasDelete && (
         <ContextMenuItem
           variant="destructive"
@@ -354,6 +370,7 @@ export function WorktreeItem({
   onDragView,
   onOpenTerminal,
   onCloseTerminal,
+  onCloseAllTerminals,
   onRestartCommand,
   onStopCommand,
   onDeleteWorktree,
@@ -393,6 +410,7 @@ export function WorktreeItem({
   onDragView: NavigationProps["onDragView"];
   onOpenTerminal: NavigationProps["onOpenTerminal"];
   onCloseTerminal: NavigationProps["onCloseTerminal"];
+  onCloseAllTerminals?: NavigationProps["onCloseAllTerminals"];
   onRestartCommand?: NavigationProps["onRestartCommand"];
   onStopCommand?: NavigationProps["onStopCommand"];
   onDeleteWorktree: NavigationProps["onDeleteWorktree"];
@@ -451,6 +469,10 @@ export function WorktreeItem({
       addActivity(child.cli);
 
   const hasDelete = !plain && !item.primary;
+  const closeAll =
+    sessions.length > 0 && onCloseAllTerminals
+      ? () => onCloseAllTerminals(host, [item.path], label)
+      : undefined;
   const hasRemove = plain || item.primary;
   const hasPin = !archived;
   const hasArchive = !plain && !item.primary;
@@ -670,8 +692,20 @@ export function WorktreeItem({
             {t(archived ? "Unarchive" : "Archive")}
           </DropdownMenuItem>
         )}
-        {(plain || hasPin || hasArchive) && (hasDelete || hasRemove) && (
-          <DropdownMenuSeparator />
+        {(plain || hasPin || hasArchive) &&
+          (closeAll || hasDelete || hasRemove) && <DropdownMenuSeparator />}
+        {closeAll && (
+          <DropdownMenuItem
+            variant="destructive"
+            data-iori-action="terminals-close-all"
+            onSelect={() => {
+              closeAll();
+              onCloseMobile();
+            }}
+          >
+            <X className="size-3.5" aria-hidden="true" />
+            {t("Close all terminals")}
+          </DropdownMenuItem>
         )}
         {hasDelete && (
           <DropdownMenuItem
@@ -801,6 +835,7 @@ export function WorktreeItem({
                 onTogglePin={onTogglePin}
                 onToggleArchive={onToggleArchive}
                 onSettings={onSettings}
+                onCloseAll={closeAll}
                 onDeleteWorktree={onDeleteWorktree}
                 onRemoveFolder={onRemoveFolder}
                 onCloseMobile={onCloseMobile}

@@ -15,11 +15,13 @@ import {
   type HookInstallContext,
   type HookState,
 } from "../hooks.ts";
+// PreToolUse has no neutral decision. "ask" forces confirmation for Step_Generic
+// tools and blocks ask_question. With AGY_CLI_OSC7501=on, observeOsc7501
+// receives question and permission prompts directly from the CLI.
 const events = [
   "SessionStart",
   "PreInvocation",
   "PostInvocation",
-  "PreToolUse",
   "PostToolUse",
   "Stop",
 ];
@@ -31,15 +33,7 @@ async function edit(ctx: HookInstallContext, install: boolean) {
     {
       ...ctx,
       commandForEvent: (event) =>
-        ctx.commandForEvent(
-          event,
-          // Ask preserves Antigravity's permission policy; never return allow.
-          event === "PreToolUse"
-            ? { decision: "ask" }
-            : event === "Stop"
-              ? { decision: "" }
-              : {},
-        ),
+        ctx.commandForEvent(event, event === "Stop" ? { decision: "" } : {}),
     },
     {
       file: path,
@@ -208,7 +202,8 @@ export const hooks: CliHooks = {
       (previous?.state === "done" || previous?.state === "idle")
     )
       return undefined;
-    if (events.includes(String(event))) return { state: "active" };
+    if (event === "PreToolUse" || events.includes(String(event)))
+      return { state: "active" };
     return undefined;
   },
 };

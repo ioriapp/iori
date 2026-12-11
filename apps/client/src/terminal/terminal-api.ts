@@ -12,6 +12,7 @@ type TerminalMethod = Extract<
   | "terminal.list"
   | "terminal.create"
   | "terminal.close"
+  | "terminal.closeAll"
   | "terminal.image.write"
   | "terminal.defaultShell.set"
 >;

@@ -26,6 +26,7 @@ import type { DockContextValue, DropDirection } from "../DockLayout.tsx";
 import { samePath } from "../host-path.ts";
 import { childCliStatus } from "../teams/children.ts";
 import { useTerminalClose } from "../terminal/terminal-close.tsx";
+import { useTerminalCloseAll } from "../terminal/terminal-close-all.tsx";
 import { terminalDropText } from "../terminal/terminal-drop-path.ts";
 import { queueTerminalInput } from "../terminal/terminal-input.ts";
 import type { createWorkspaceDockAdapter } from "../workspace-dock-adapter.ts";
@@ -727,22 +728,30 @@ export function useWorkspaceTabs({
 
   removeTerminalRef.current = removeTerminal;
 
+  const onTerminalsClosed = (hostKey: string, terminalIds: string[]) => {
+    setClosedParents((current) => ({
+      ...current,
+      [hostKey]: new Set([...(current[hostKey] ?? []), ...terminalIds]),
+    }));
+    for (const terminalId of terminalIds) removeTerminal(hostKey, terminalId);
+  };
+
   const terminalClose = useTerminalClose({
     onRefresh: () => {
       if (currentHostKey) void loadTerminals(currentHostKey);
     },
-    onClosed: (terminalId) => {
-      setClosedParents((current) => ({
-        ...current,
-        [currentHostKey]: new Set([
-          ...(current[currentHostKey] ?? []),
-          terminalId,
-        ]),
-      }));
-      removeTerminal(currentHostKey, terminalId);
-    },
+    onClosed: (terminalId) => onTerminalsClosed(currentHostKey, [terminalId]),
     t,
   });
+
+  const terminalCloseAll = useTerminalCloseAll({
+    connectionIdOf: connection.connectionIdOf,
+    onClosed: onTerminalsClosed,
+    onRefresh: (hostKey) => void loadTerminals(hostKey),
+    t,
+  });
+  const closeAllTerminals = (host: HostInfo, paths: string[], label: string) =>
+    terminalCloseAll.request(host.publicKey, paths, label);
 
   const closeTerminal = (terminalId: string) => {
     const connectionId = connection.connectionIdOf(currentHostKey);
@@ -1012,6 +1021,8 @@ export function useWorkspaceTabs({
     closeTab,
     removeTerminal,
     terminalClose,
+    terminalCloseAllDialog: terminalCloseAll.dialog,
+    closeAllTerminals,
     closeTerminal,
     recentTerminal,
     splitGroup,

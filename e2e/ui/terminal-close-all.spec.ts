@@ -1,0 +1,155 @@
+import type { Page } from "@playwright/test";
+import { mkdir } from "node:fs/promises";
+import { basename } from "node:path";
+import {
+  expect,
+  openFolder,
+  sendLine,
+  test,
+  visibleTerminal,
+  type App,
+} from "./fixtures/test.ts";
+import { git, repository } from "./support/reading.ts";
+
+function closeAllItem(page: Page) {
+  return page.getByRole("menuitem", {
+    name: "Close all terminals",
+    exact: true,
+  });
+}
+
+async function shell(page: Page, app: App, cwd: string) {
+  const { terminal } = await app.request("terminal.create", {
+    cwd,
+    shell: "bash",
+  });
+  const row = page.locator(`[data-iori-terminal-row="${terminal.id}"]`);
+  await expect(row).toBeVisible();
+  return { row, id: terminal.id };
+}
+
+test(
+  "リポジトリのメニューでmainと追加worktreeのTerminalを閉じ、アーカイブ済みは残す",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    const feature = `${app.folder}-feature`;
+    const archived = `${app.folder}-archived`;
+    git(app.folder, "worktree", "add", "-b", "feature", feature);
+    git(app.folder, "worktree", "add", "-b", "archived-work", archived);
+    await app.open(page);
+    await openFolder(page, app);
+    const mainShell = await shell(page, app, app.folder);
+    const featureShell = await shell(page, app, feature);
+    const kept = await shell(page, app, archived);
+    const archivedBranch = page.getByRole("button", {
+      name: "archived-work",
+      exact: true,
+    });
+    await archivedBranch.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Archive", exact: true }).click();
+    const archivedGroup = page.getByRole("button", { name: /^Archived/ });
+    await expect(archivedGroup).toBeVisible();
+
+    const repo = page.getByRole("button", {
+      name: basename(app.folder),
+      exact: true,
+    });
+    await repo.click({ button: "right" });
+    await closeAllItem(page).click();
+    await expect(mainShell.row).toHaveCount(0);
+    await expect(featureShell.row).toHaveCount(0);
+    await repo.click({ button: "right" });
+    await expect(page.getByRole("menu")).toBeVisible();
+    await expect(closeAllItem(page)).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await archivedGroup.click();
+    await archivedBranch.click();
+    await expect(kept.row).toBeVisible();
+  },
+);
+
+test(
+  "Gitでないフォルダーでは対象がある時だけメニューから配下のTerminalを閉じられる",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    const other = `${app.folder}-other`;
+    await mkdir(other);
+    await app.request("folders.open", { path: app.folder });
+    await app.request("folders.open", { path: other });
+    await app.open(page);
+    const folder = page.getByRole("button", {
+      name: basename(app.folder),
+      exact: true,
+    });
+    await folder.click({ button: "right" });
+    await expect(page.getByRole("menu")).toBeVisible();
+    await expect(closeAllItem(page)).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    const first = await shell(page, app, app.folder);
+    const second = await shell(page, app, app.folder);
+    const kept = await shell(page, app, other);
+    await folder.click({ button: "right" });
+    await closeAllItem(page).click();
+    await expect(first.row).toHaveCount(0);
+    await expect(second.row).toHaveCount(0);
+    await expect(kept.row).toBeVisible();
+  },
+);
+
+test(
+  "worktreeの実行中コマンドを確認し、キャンセルで残して確定で閉じる",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    const feature = `${app.folder}-feature`;
+    git(app.folder, "worktree", "add", "-b", "feature", feature);
+    await app.open(page);
+    await openFolder(page, app);
+    const busy = await shell(page, app, feature);
+    await busy.row.click();
+    await sendLine(
+      visibleTerminal(page),
+      `node -e "console.log('COMMAND_' + 'READY'); process.stdin.resume()"`,
+    );
+    await app.terminalText(busy.id, "COMMAND_READY");
+    const branch = page.getByRole("button", { name: "feature", exact: true });
+    await branch.click({ button: "right" });
+    await closeAllItem(page).click();
+    const dialog = page.getByRole("dialog", {
+      name: "Close all terminals in feature?",
+    });
+    const cancel = dialog.getByRole("button", { name: "Cancel", exact: true });
+    await expect(cancel).toBeFocused();
+    await expect(dialog.getByText(/Running node/)).toBeVisible();
+    await cancel.click();
+    await expect(dialog).toBeHidden();
+    await expect(busy.row).toBeVisible();
+    await branch.click({ button: "right" });
+    await closeAllItem(page).click();
+    await dialog
+      .getByRole("button", { name: "Close all", exact: true })
+      .click();
+    await expect(dialog).toBeHidden();
+    await expect(busy.row).toHaveCount(0);
+  },
+);
+
+test(
+  "一括で閉じる要求が失敗したら通知を表示し、Terminalを残す",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    await app.open(page);
+    await openFolder(page, app);
+    const kept = await shell(page, app, app.folder);
+    await app.faults.fail("terminal.closeAll");
+    await page
+      .getByRole("button", { name: basename(app.folder), exact: true })
+      .click({ button: "right" });
+    await closeAllItem(page).click();
+    await expect(
+      page.getByText("Could not close terminals. Try again.", { exact: true }),
+    ).toBeVisible();
+    await expect(kept.row).toBeVisible();
+  },
+);

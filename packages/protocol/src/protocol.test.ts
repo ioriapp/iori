@@ -142,6 +142,64 @@ test("フォルダーの作成は1階層の有効な名前だけを受け付け�
   }
 });
 
+test("Terminalをまとめて閉じる要求は対象パスと確認済みIDを検証する", () => {
+  const request = (paths: unknown, confirmedIds?: unknown) => ({
+    kind: "request",
+    operationId: "close-all",
+    method: "terminal.closeAll",
+    params: { paths, ...(confirmedIds === undefined ? {} : { confirmedIds }) },
+  });
+  for (const value of [
+    request(["/workspace"]),
+    request(Array(256).fill("/workspace"), Array(512).fill("child")),
+  ]) {
+    assert.deepEqual(parseRequest(value), value);
+  }
+  for (const value of [
+    request([]),
+    request(["relative"]),
+    request(Array(257).fill("/workspace")),
+    request(["/workspace"], [""]),
+    request(["/workspace"], Array(513).fill("child")),
+  ]) {
+    assert.throws(() => parseRequest(value), ProtocolValidationError);
+  }
+});
+
+test("Terminalをまとめて閉じる応答は作業中の項目と終了結果を検証する", () => {
+  const response = (result: unknown) =>
+    parseResponse("terminal.closeAll", { ok: true, result });
+  const closed = { closedIds: ["shell"], failedIds: ["team"], totalCount: 2 };
+  const item = { id: "shell", name: "", state: "running", command: "git" };
+  const preview = {
+    closedIds: [],
+    failedIds: [],
+    totalCount: 2,
+    confirmationRequired: true,
+    working: [item, { id: "child", name: "CLI", state: "question" }],
+  };
+  assert.deepEqual(response(preview), { ok: true, result: preview });
+  assert.deepEqual(response({ ...closed, confirmationRequired: false }), {
+    ok: true,
+    result: closed,
+  });
+  for (const invalid of [
+    { closedIds: [""] },
+    { failedIds: "team" },
+    { totalCount: -1 },
+    { confirmationRequired: "true" },
+    { working: null },
+    ...[{ id: "" }, { name: null }, { state: "idle" }, { command: "" }].map(
+      (fields) => ({ working: [{ ...item, ...fields }] }),
+    ),
+  ]) {
+    assert.throws(
+      () => response({ ...closed, ...invalid }),
+      ProtocolValidationError,
+    );
+  }
+});
+
 test("起動引数は空の消去を許し、長すぎる値と制御文字を拒否する", () => {
   const request = (argumentsValue: unknown) => ({
     kind: "request",

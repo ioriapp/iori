@@ -84,6 +84,21 @@ export interface TerminalClosedResult {
   command?: string;
 }
 
+export interface TerminalCloseWorking {
+  id: string;
+  name: string;
+  state: "running" | "approval" | "question";
+  command?: string;
+}
+
+export interface TerminalCloseAllResult {
+  closedIds: string[];
+  failedIds: string[];
+  totalCount: number;
+  confirmationRequired?: boolean;
+  working?: TerminalCloseWorking[];
+}
+
 export interface TerminalDefaultShellResult {
   shell: string;
 }

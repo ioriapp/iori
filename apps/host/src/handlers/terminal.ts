@@ -1,4 +1,5 @@
 import { worktreeSetup } from "../worktree-creation.ts";
+import { closeAllTerminals } from "../terminal/close-all.ts";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { Response } from "@iori/protocol";
@@ -127,6 +128,9 @@ export async function handleTerminal(
         request.params.terminalId,
         request.params.confirm ?? false,
       );
+      break;
+    case "terminal.closeAll":
+      response = await closeAllTerminals(host, operation, request.params);
       break;
     case "terminal.defaultShell.set":
       response = await host.terminalManager.setDefaultShell(

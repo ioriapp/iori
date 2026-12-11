@@ -81,6 +81,11 @@ export type NavigationProps = {
   terminalErrors: Record<string, string>;
   onOpenTerminal: (terminalId: string, hostKey: string) => void;
   onCloseTerminal: (terminalId: string) => void;
+  onCloseAllTerminals?: (
+    host: HostInfo,
+    paths: string[],
+    label: string,
+  ) => void;
   onRestartCommand?: (hostKey: string, terminalId: string) => void;
   onStopCommand?: (hostKey: string, terminalId: string) => void;
   onAddFolder: (hostKey: string) => void;

@@ -1542,6 +1542,18 @@ const japanese: Record<string, string> = {
   "Running {command}": "{command}を実行中",
   Exited: "終了",
   "Close terminal": "Terminalを閉じる",
+  "Close all terminals": "すべてのTerminalを閉じる",
+  "Close all": "すべて閉じる",
+  "Close all terminals in {name}?": "{name}のTerminalをすべて閉じますか？",
+  "Close 1 terminal. Its process will be stopped and its saved screen will be removed.":
+    "1件のTerminalを閉じます。プロセスを停止し、保存した画面を削除します。",
+  "Close {count} terminals. Their processes will be stopped and their saved screens will be removed.":
+    "{count}件のTerminalを閉じます。プロセスを停止し、保存した画面を削除します。",
+  "Could not close 1 terminal.": "1件のTerminalを閉じられませんでした。",
+  "Could not close {count} terminals.":
+    "{count}件のTerminalを閉じられませんでした。",
+  "Could not close terminals. Try again.":
+    "Terminalを閉じられませんでした。もう一度お試しください。",
   "Could not close this terminal. Choose Close terminal again.":
     "Terminalを閉じられませんでした。もう一度「Terminalを閉じる」を選択してください。",
   "The previous shell ended when the Host restarted. A new shell will start when this terminal is opened.":

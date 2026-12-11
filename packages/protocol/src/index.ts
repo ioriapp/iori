@@ -69,7 +69,9 @@ export {
 } from "./terminal.ts";
 export type {
   TerminalClientMessage,
+  TerminalCloseAllResult,
   TerminalClosedResult,
+  TerminalCloseWorking,
   TerminalCreatedResult,
   TerminalDefaultShellResult,
   TerminalEvent,
@@ -116,6 +118,7 @@ export {
 } from "./terminal.ts";
 export {
   parseCliSessionsListResult,
+  parseTerminalCloseAllResult,
   parseTerminalSnapshot,
   terminalServerMessageSchema,
 } from "./terminal-values.ts";

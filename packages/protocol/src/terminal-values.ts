@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { schema, identifier, pathSchema } from "./primitives.ts";
+import { schema, identifier, integer, pathSchema } from "./primitives.ts";
 import {
   fail,
   record,
@@ -21,6 +21,7 @@ import {
   type TerminalListResult,
   type TerminalCreatedResult,
   type TerminalClosedResult,
+  type TerminalCloseAllResult,
   type TerminalDefaultShellResult,
   type TerminalModes,
   type TerminalMouseTrackingMode,
@@ -466,6 +467,33 @@ export function parseTerminalClosedResult(
       : {}),
   };
 }
+
+export const parseTerminalCloseAllResult: (
+  value: unknown,
+) => TerminalCloseAllResult = schema(
+  v.pipe(
+    v.object({
+      closedIds: v.array(identifier),
+      failedIds: v.array(identifier),
+      totalCount: integer(0),
+      confirmationRequired: v.optional(v.boolean()),
+      working: v.optional(
+        v.array(
+          v.object({
+            id: identifier,
+            name: v.string(),
+            state: v.picklist(["running", "approval", "question"]),
+            command: v.optional(identifier),
+          }),
+        ),
+      ),
+    }),
+    v.transform(({ confirmationRequired, ...rest }) => ({
+      ...rest,
+      ...(confirmationRequired ? { confirmationRequired: true } : {}),
+    })),
+  ),
+).parse;
 
 export function parseTerminalDefaultShellResult(
   value: unknown,
