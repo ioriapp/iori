@@ -17,6 +17,7 @@ import type {
   Event,
   ForgeReadFailure,
   Response,
+  TeamParamsByMethod,
   TerminalCreatedResult,
 } from "@iori/protocol";
 import { issueWorktreeName } from "@iori/protocol";
@@ -107,6 +108,15 @@ export class AutomationManager {
     const operation = this.#tail.then(action);
     this.#tail = operation.catch(() => {});
     return operation;
+  }
+  // A scheduled run can still be writing the next occurrence from a prior definition.
+  replaceModels(
+    context: StoreContext,
+    params: TeamParamsByMethod["teams.model.replace"],
+  ) {
+    return this.#serial(async () =>
+      this.store.teamOperation(context, "teams.model.replace", params),
+    );
   }
   list(): AutomationList {
     if (this.#webhook.info()?.error === "port") {

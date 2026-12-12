@@ -396,6 +396,9 @@ export function parseTerminalSummary(value: unknown): TerminalSummary {
     ...(typeof input.teamName === "string" && input.teamName
       ? { teamName: input.teamName }
       : {}),
+    ...(typeof input.teamGoal === "string" && input.teamGoal
+      ? { teamGoal: input.teamGoal }
+      : {}),
     ...(typeof input.teamChild === "string" && input.teamChild
       ? { teamChild: input.teamChild }
       : {}),
@@ -468,6 +471,22 @@ export function parseTerminalClosedResult(
   };
 }
 
+const closeWorking = v.object({
+  id: identifier,
+  name: v.string(),
+  state: v.picklist(["running", "approval", "question"]),
+  command: v.optional(identifier),
+});
+const closeItem = v.object({
+  ...closeWorking.entries,
+  state: v.optional(closeWorking.entries.state),
+  subtitle: v.optional(v.string()),
+  worktreePath: pathSchema,
+  createdAt: integer(0),
+  isTeamParent: v.optional(v.boolean()),
+  workingChildren: v.optional(v.array(closeWorking)),
+});
+
 export const parseTerminalCloseAllResult: (
   value: unknown,
 ) => TerminalCloseAllResult = schema(
@@ -477,16 +496,8 @@ export const parseTerminalCloseAllResult: (
       failedIds: v.array(identifier),
       totalCount: integer(0),
       confirmationRequired: v.optional(v.boolean()),
-      working: v.optional(
-        v.array(
-          v.object({
-            id: identifier,
-            name: v.string(),
-            state: v.picklist(["running", "approval", "question"]),
-            command: v.optional(identifier),
-          }),
-        ),
-      ),
+      working: v.optional(v.array(closeWorking)),
+      items: v.optional(v.array(closeItem)),
     }),
     v.transform(({ confirmationRequired, ...rest }) => ({
       ...rest,

@@ -12,6 +12,7 @@ import {
   nameOrder,
   type CliDefinitionFailure,
   type CliSummary,
+  type ModelRef,
   type TeamDefinition,
   type TeamList,
   type TeamRecord as SavedRecord,
@@ -48,6 +49,7 @@ import {
   TeamMenuItems,
   TextPreview,
 } from "./editor/EditorPrimitives.tsx";
+import { ModelReplaceDialog } from "./editor/ModelReplaceDialog.tsx";
 import { OrchestratorSection } from "./editor/OrchestratorSection.tsx";
 import { RoleEditorSection } from "./editor/RoleEditorSection.tsx";
 import {
@@ -184,36 +186,44 @@ export function TeamEditor({
   const updateHost = (fn: (value: EditableHostTeams) => EditableHostTeams) =>
     setHosts((current) => ({ ...current, [host]: fn(current[host]) }));
 
-  const reload = async () => {
+  const reload = async (forReplacement = false) => {
     try {
       const response = await connection.requestHost(host, "teams.list", {});
-      if (!response?.ok) {
-        setLoadError(true);
-        return;
-      }
+      if (!response?.ok) throw new Error();
       setLoadError(false);
       setRemoteSettings(response.result);
       confirmedSettings.current = response.result;
-      setHosts((current) => ({
-        ...current,
-        [host]: {
-          ...response.result,
-          teams: response.result.teams.map((record) => {
-            const previous = current[host]?.teams.find(
-              (r) => r.saved.id === record.saved.id,
-            );
-            return {
-              ...record,
-              draft:
-                previous && isTeamDirty(previous)
-                  ? previous.draft
-                  : clone(record.saved),
-            };
-          }),
-        },
-      }));
+      updateHost((current) => {
+        const drafts = new Map(
+          current.teams.filter(isTeamDirty).map((r) => [r.saved.id, r]),
+        );
+        const teams: EditableTeamRecord[] = response.result.teams.map(
+          (record) => {
+            const draft =
+              drafts.get(record.saved.id)?.draft ?? clone(record.saved);
+            drafts.delete(record.saved.id);
+            return { ...record, draft };
+          },
+        );
+        // Keep unsaved work recoverable if a different team was deleted remotely.
+        if (forReplacement) teams.push(...drafts.values());
+        return { ...response.result, teams };
+      });
+      if (forReplacement && selection.page === "team" && !dirty) {
+        const saved = response.result.teams.find(
+          (r) => r.saved.id === selection.teamId,
+        )?.saved;
+        if (!saved) setSelection({ page: "teams" });
+        else if (
+          !["parent", "overview"].includes(selection.detail) &&
+          !saved.roles.some((role) => role.id === selection.detail)
+        )
+          setSelection({ ...selection, detail: "overview" });
+      }
+      return true;
     } catch {
-      setLoadError(true);
+      if (!forReplacement) setLoadError(true);
+      return false;
     }
   };
 
@@ -334,6 +344,10 @@ export function TeamEditor({
   };
 
   const [copyTeam, setCopyTeam] = useState<Team | null>(null);
+  const [replacement, setReplacement] = useState<{
+    contextTeamId?: string;
+    initialSource?: ModelRef;
+  }>();
   const [copyHost, setCopyHost] = useState("");
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyVersion, setHistoryVersion] = useState<number | null>(null);
@@ -703,6 +717,7 @@ export function TeamEditor({
       }
       onOpen={includeOpen ? () => openTeam(source.id) : undefined}
       onDuplicate={() => duplicate(source)}
+      onReplaceModel={() => setReplacement({ contextTeamId: source.id })}
       onCopy={() => {
         setCopyHost(
           connection
@@ -930,6 +945,17 @@ export function TeamEditor({
       total={total}
       parent={index === undefined}
       showServiceTier={showServiceTier}
+      onReplaceModel={() => {
+        if (team)
+          setReplacement({
+            contextTeamId: team.id,
+            initialSource: {
+              cli: item.cli,
+              cliName: item.cliName,
+              model: item.model,
+            },
+          });
+      }}
       onChange={(changes) =>
         index === undefined
           ? editTeam((value) => ({
@@ -1205,6 +1231,7 @@ export function TeamEditor({
                 saveSettings({ limits: data.limits, defaultTeam })
               }
               onNewTeam={openNewTeam}
+              onReplaceModel={() => setReplacement({})}
               onOpenTeam={(id) => openTeam(id)}
               formatDate={formatDate}
               renderTeamMenu={(source) => teamMenu(source)}
@@ -1397,6 +1424,63 @@ export function TeamEditor({
       </div>
 
       {/* Dialogs & Sheets */}
+      {replacement && (
+        <ModelReplaceDialog
+          {...replacement}
+          host={host}
+          data={data}
+          availableModels={selectableModels}
+          onClose={() => setReplacement(undefined)}
+          onReloadTeams={() => reload(true)}
+          onApplyDraft={(draft, count) => {
+            const apply = () => {
+              updateTeamDraft(draft.id, () => draft);
+              if (team?.id !== draft.id) selectTeamDetail(draft.id, "overview");
+              setMobileDetail(true);
+              setSaveMessage("");
+              setMessage(
+                count === 1
+                  ? t("Replaced 1 place in the draft.")
+                  : t("Replaced {count} places in the draft.").replace(
+                      "{count}",
+                      String(count),
+                    ),
+              );
+              setReplacement(undefined);
+            };
+            if (team?.id === draft.id) apply();
+            else guard(apply);
+          }}
+          onSaved={({ teams, settings }, count) => {
+            const saved = new Map(teams.map((r) => [r.saved.id, r]));
+            updateHost((current) => ({
+              ...current,
+              ...settings,
+              teams: current.teams.map((record) => {
+                const next = saved.get(record.saved.id);
+                return next
+                  ? { ...record, ...next, draft: clone(next.saved) }
+                  : record;
+              }),
+            }));
+            if (settings) {
+              confirmedSettings.current = settings;
+              setRemoteSettings(settings);
+            }
+            setMobileDetail(true);
+            if (team && saved.has(team.id)) setSaveMessage("");
+            setMessage(
+              count === 1
+                ? t("Replaced 1 place and saved.")
+                : t("Replaced {count} places and saved.").replace(
+                    "{count}",
+                    String(count),
+                  ),
+            );
+            setReplacement(undefined);
+          }}
+        />
+      )}
       <SaveConflictDialog
         saveConflict={saveConflict}
         conflictError={conflictError}

@@ -51,7 +51,7 @@ test("指定したフォルダーの入力待ちTerminalだけを確認なしで
     assert.deepEqual(await terminalIds(client), [kept]);
   }));
 
-async function launchTeam(client, root, cwd) {
+async function launchParent(client, root, cwd) {
   const cli = await registerScriptedCli(client, root);
   const worker = await registerLifecycleCli(client, root, "report-later");
   const candidate = {
@@ -91,6 +91,11 @@ async function launchTeam(client, root, cwd) {
   });
   const parent = await client.terminal(terminal.id);
   await parent.output("ACTOR_PROMPT:");
+  return { parent, terminal, events, teamName: saved.name };
+}
+
+async function launchTeam(client, root, cwd, worktree = "new") {
+  const { parent, terminal, events } = await launchParent(client, root, cwd);
   const delegated = await actorCommand(parent, "delegate", [
     "delegate",
     "--role",
@@ -100,7 +105,7 @@ async function launchTeam(client, root, cwd) {
     "--title",
     "Worker task",
     "--worktree",
-    "new",
+    worktree,
     "--body",
     "Work on the task.",
   ]);
@@ -123,6 +128,126 @@ async function launchTeam(client, root, cwd) {
   );
   return { parentId: terminal.id, child, events };
 }
+
+test("計画の目標を親の会話に配信し、待機中の親とシェルを閉じずに一覧にする", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const shell = await createShell(client, dataRoot);
+    const { parent, terminal, events, teamName } = await launchParent(
+      client,
+      dataRoot,
+      dataRoot,
+    );
+    const goal = "Review the release";
+    await actorCommand(parent, "goal", ["plan", "goal", "--body", goal]);
+    await events.waitFor(
+      (event) =>
+        event.type === "terminal.updated" &&
+        event.terminal.id === terminal.id &&
+        event.terminal.teamGoal === goal,
+    );
+
+    const preview = await client.request("terminal.closeAll", {
+      paths: [dataRoot],
+      preview: true,
+      terminalIds: [shell],
+    });
+    assert.equal(preview.confirmationRequired, true);
+    assert.equal(preview.totalCount, 2);
+    assert.deepEqual(preview.closedIds, []);
+    assert.deepEqual(preview.failedIds, []);
+    assert.deepEqual(preview.working, []);
+    const [conversation, idle] = preview.items;
+    assert.equal(conversation.id, terminal.id);
+    assert.equal(conversation.name, goal);
+    assert.equal(conversation.subtitle, teamName);
+    assert.equal(conversation.worktreePath, dataRoot);
+    assert.equal(conversation.createdAt, terminal.createdAt);
+    assert.equal(conversation.isTeamParent, true);
+    assert.equal(idle.id, shell);
+    const { terminals } = await client.request("terminal.list");
+    assert.equal(
+      terminals.find(({ id }) => id === terminal.id)?.teamGoal,
+      goal,
+    );
+    assert.ok(terminals.some(({ id }) => id === shell));
+  }));
+
+test("選択した待機中のTerminalだけを閉じ、作業中の親子と対象外のTerminalを残す", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const folder = join(dataRoot, "project");
+    await mkdir(folder);
+    const outside = await createShell(client, dataRoot);
+    const kept = await createShell(client, folder);
+    const selected = await createShell(client, folder);
+    const { parentId, child } = await launchTeam(
+      client,
+      dataRoot,
+      folder,
+      "parent",
+    );
+    const preview = await client.request("terminal.closeAll", {
+      paths: [folder],
+      preview: true,
+    });
+    const [parent] = preview.items;
+    assert.equal(parent.id, parentId);
+    assert.equal(parent.state, "running");
+    assert.deepEqual(parent.workingChildren, [
+      { id: child.id, name: child.title, state: "running" },
+    ]);
+
+    const result = await client.request("terminal.closeAll", {
+      paths: [folder],
+      terminalIds: [selected, outside],
+    });
+    assert.equal(result.confirmationRequired, undefined);
+    assert.equal(result.totalCount, 1);
+    assert.deepEqual(result.closedIds, [selected]);
+    assert.deepEqual(result.failedIds, []);
+    assert.deepEqual(
+      await terminalIds(client),
+      [outside, kept, parentId, child.terminalId].sort(),
+    );
+    const { children } = await client.request("teams.children");
+    assert.equal(children.find(({ id }) => id === child.id)?.state, "running");
+  }));
+
+test("プレビュー後に選択したTerminalで作業が始まると何も閉じずに再確認する", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const idle = await createShell(client, dataRoot);
+    const started = await createShell(client, dataRoot);
+    const kept = await createShell(client, dataRoot);
+    const paths = [dataRoot];
+    const preview = await client.request("terminal.closeAll", {
+      paths,
+      preview: true,
+    });
+    assert.deepEqual(preview.working, []);
+
+    await startCommand(client, started);
+    const result = await client.request("terminal.closeAll", {
+      paths,
+      terminalIds: [idle, started],
+      confirmedIds: preview.working.map(({ id }) => id),
+    });
+    assert.equal(result.confirmationRequired, true);
+    assert.deepEqual(result.closedIds, []);
+    assert.deepEqual(result.failedIds, []);
+    assert.equal(result.totalCount, 2);
+    assert.deepEqual(
+      result.items.map(({ id }) => id),
+      [started, idle],
+    );
+    assert.equal(result.items[0].state, "running");
+    assert.equal(result.items[1].state, undefined);
+    assert.deepEqual(
+      result.working.map(({ id }) => id),
+      [started],
+    );
+    assert.equal(result.working[0].state, "running");
+    assert.equal(result.items[0].command, result.working[0].command);
+    assert.deepEqual(await terminalIds(client), [idle, started, kept].sort());
+  }));
 
 test("確認後にコマンドが始まった場合は閉じずに再確認し、確定後も子のworktreeを残す", (t) =>
   runHostTest(t, async ({ client, dataRoot, stage }) => {

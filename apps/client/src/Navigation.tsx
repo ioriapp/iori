@@ -48,7 +48,7 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from "./components/ui/sidebar.tsx";
-import { basename } from "./workspace-panel.tsx";
+import { basename, worktreeLabel } from "./workspace-panel.tsx";
 import { isStalledCliStatus, useTick } from "./CliStatus.tsx";
 import { StatusDot } from "./components/StatusDot.tsx";
 import {
@@ -440,17 +440,15 @@ export function Navigation({
     );
     const { visible, archived } = partitionFolderItems(host, folder, items);
     if (visible.length === 0 && archived.length === 0) return null;
-    const nonArchivedPaths = items
-      .filter(
-        (item) =>
-          item.primary ||
-          !archivedSet.has(
-            worktreeOrgKey(host.publicKey, folder.workspacePath, item.path),
-          ),
-      )
-      .map((item) => item.path);
-    const hasCloseAll = nonArchivedPaths.some(
-      (path) => sessionsFor(host.publicKey, path).length > 0,
+    const nonArchived = items.filter(
+      (item) =>
+        item.primary ||
+        !archivedSet.has(
+          worktreeOrgKey(host.publicKey, folder.workspacePath, item.path),
+        ),
+    );
+    const hasCloseAll = nonArchived.some(
+      (item) => sessionsFor(host.publicKey, item.path).length > 0,
     );
     visibleWorktreeCount += visible.length + archived.length;
     const rows = visible.map((item) =>
@@ -507,8 +505,14 @@ export function Navigation({
                     ? () =>
                         onCloseAllTerminals(
                           host,
-                          nonArchivedPaths,
+                          nonArchived.map((item) => item.path),
                           basename(folder.workspacePath),
+                          Object.fromEntries(
+                            nonArchived.map(({ branch, path }) => [
+                              path,
+                              worktreeLabel(branch, path, folder.workspacePath),
+                            ]),
+                          ),
                         )
                     : undefined
                 }

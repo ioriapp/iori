@@ -1688,14 +1688,16 @@ export class TerminalRuntime {
       resumedConversation?.id;
     const isTeamParent =
       Boolean(teamConversation) && !childIdentity && !teamOptions?.role;
+    const conversation = isTeamParent
+      ? (resumedConversation ?? this.#store.teamConversation(teamConversation!))
+      : undefined;
     const teamId = isTeamParent
-      ? (teamOptions?.teamId ??
-        resumedConversation?.teamId ??
-        this.#store.teamConversation(teamConversation!)?.teamId)
+      ? (teamOptions?.teamId ?? conversation?.teamId)
       : undefined;
     const teamName = teamId
       ? this.#store.readTeam(teamId)?.saved.name
       : undefined;
+    const teamGoal = conversation?.plan?.goal?.trim() || undefined;
     return {
       ...toSummary(record, runtime?.cwdReported ?? false),
       ...(storedCommand
@@ -1714,6 +1716,7 @@ export class TerminalRuntime {
         : {}),
       ...(teamConversation ? { teamConversation } : {}),
       ...(teamName ? { teamName } : {}),
+      ...(teamGoal ? { teamGoal } : {}),
       ...(childIdentity ? { teamChild: childIdentity.child } : {}),
       worktreePath: this.#store.terminalWorktree(record.id) ?? record.cwd,
       ...(setup && recovery ? { cli: withCurrentCliIcon(recovery.cli) } : {}),

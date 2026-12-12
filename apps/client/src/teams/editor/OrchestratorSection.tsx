@@ -43,6 +43,7 @@ export function OrchestratorSection({
             parent
             showEffort={hasEffortOption(team.parent, catalogs, clis)}
             showServiceTier={showServiceTier}
+            showActions
           />
           <DndContext sensors={sensors}>
             {renderParentExecution(showServiceTier)}

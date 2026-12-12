@@ -84,15 +84,27 @@ export function SessionRow({
   onStopCommand?: NavigationProps["onStopCommand"];
   onCloseMobile: () => void;
 }) {
-  const teamName =
-    terminal.teamConversation && !terminal.teamChild
-      ? terminal.teamName
-      : undefined;
-  const stateLabel = teamName ? parentStateLabel(terminal, t, now) : undefined;
+  const isTeamParent = terminal.teamConversation && !terminal.teamChild;
+  const teamName = terminal.teamName;
+  const stateLabel = isTeamParent
+    ? parentStateLabel(terminal, t, now)
+    : undefined;
   const isCurrent = terminal.id === activeTerminalId;
-  const titleText = terminal.runCommand
-    ? terminal.runCommand.name
-    : terminalTitle(terminal.title);
+  const title = terminalTitle(terminal.title);
+  const titleText = terminal.runCommand?.name ?? title;
+  const rawTitle = title.trim();
+  const oscTitle =
+    rawTitle && rawTitle !== terminal.cli?.name && rawTitle !== terminal.shell
+      ? rawTitle
+      : "";
+  const conversationTitle = isTeamParent
+    ? terminal.teamGoal?.trim() || oscTitle
+    : "";
+  const tooltip = isTeamParent
+    ? [...new Set([conversationTitle, teamName, stateLabel])]
+        .filter(Boolean)
+        .join(" · ")
+    : withStalledDescription(titleText, terminal.cliStatus, t, now);
 
   return (
     <SidebarMenuItem className="[&:has(.nav-session_.state-dot)>.nav-children]:ml-4.5">
@@ -103,25 +115,14 @@ export function SessionRow({
               className={cn(
                 "nav-session flex h-auto min-h-6 min-w-0 flex-1 items-center gap-1.5 rounded-md py-0.5 pr-1.5 pl-2 text-[0.8125rem] text-sidebar-muted-foreground transition-colors [@media(pointer:coarse)]:min-h-10",
                 "[&>.cli-icon]:size-4 [&>.cli-icon]:shrink-0 [&>.cli-icon>img]:size-4 [&>.cli-icon>img]:shrink-0 [&_.cli-icon]:opacity-80",
-                teamName &&
+                isTeamParent &&
                   "is-team-parent flex-col items-stretch gap-0 [&:not(:has(.state-dot))_.nav-session-detail]:pl-0",
                 isCurrent &&
                   "is-current bg-primary/15 font-semibold text-foreground [&>svg:not(.state-dot_svg)]:text-primary [&_.nav-session-line>svg:not(.state-dot_svg)]:text-primary [&_.cli-icon]:opacity-100",
                 removing && "removal-disabled pointer-events-none opacity-50",
               )}
               aria-current={isCurrent ? "page" : undefined}
-              title={
-                teamName
-                  ? [teamName, titleText, stateLabel]
-                      .filter(Boolean)
-                      .join(" · ")
-                  : withStalledDescription(
-                      titleText,
-                      terminal.cliStatus,
-                      t,
-                      now,
-                    )
-              }
+              title={tooltip}
               disabled={removing}
               draggable={!removing && dragViews}
               onDragStart={onDragView("terminal", terminal.id, {
@@ -137,7 +138,7 @@ export function SessionRow({
                 onCloseMobile();
               }}
             >
-              {teamName ? (
+              {isTeamParent ? (
                 <>
                   <span className="nav-session-line flex w-full min-w-0 items-center gap-1.5 leading-normal">
                     <CliStateDot status={terminal.cliStatus} t={t} />
@@ -148,13 +149,13 @@ export function SessionRow({
                     <span className="nav-session-copy flex min-w-0 flex-1 overflow-hidden">
                       <span
                         className={cn(
-                          "nav-session-title nav-session-team-name truncate leading-snug",
+                          "nav-session-title truncate leading-snug",
                           isCurrent
                             ? "font-semibold text-foreground"
                             : "font-medium text-foreground/75",
                         )}
                       >
-                        {teamName}
+                        {conversationTitle || teamName}
                       </span>
                     </span>
                     <CliElapsed status={terminal.cliStatus} />
@@ -180,7 +181,9 @@ export function SessionRow({
                       />
                     )}
                     <span className="nav-child-model min-w-0 shrink truncate">
-                      {titleText}
+                      {conversationTitle
+                        ? teamName || terminal.cli?.name
+                        : titleText}
                     </span>
                     {stateLabel && (
                       <>
@@ -289,7 +292,7 @@ export function SessionRow({
                 variant="ghost"
                 size="icon-sm"
                 className="size-7 shrink-0 text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-focus-within/session:opacity-100 group-hover/session:opacity-100 data-[state=open]:opacity-100 [@media(pointer:coarse)]:-my-0.5 [@media(pointer:coarse)]:size-11 [@media(pointer:coarse)]:opacity-100"
-                aria-label={`${t("Terminal actions")} ${titleText}`}
+                aria-label={`${t("Terminal actions")} ${conversationTitle || titleText}`}
                 data-iori-action="terminal-menu"
               >
                 <MoreHorizontal className="size-3.5" aria-hidden="true" />

@@ -15,6 +15,7 @@ import {
   type Results,
 } from "./primitives.ts";
 import { parseChildrenResult } from "./terminal-values.ts";
+import type { Automation } from "./automations.ts";
 import {
   candidate,
   teamDefinition,
@@ -30,6 +31,75 @@ import type {
   RecordsData,
   TaskHistoryData,
 } from "./board.ts";
+
+export type TeamModelReplaceConflict =
+  | { kind: "team"; teamId: string; conflict: "changed"; current: TeamRecord }
+  | { kind: "team"; teamId: string; conflict: "deleted" }
+  | {
+      kind: "automation";
+      automationId: string;
+      conflict: "changed" | "deleted";
+    };
+
+export type TeamModelReplaceResult =
+  | { teams: TeamRecord[]; automations: Automation[]; settings?: TeamSettings }
+  | { conflicts: TeamModelReplaceConflict[] };
+
+const modelRef = v.object({
+  cli: identifier,
+  cliName: v.optional(v.string()),
+  model: v.string(),
+});
+const replaceModel = v.pipe(
+  v.object({
+    from: modelRef,
+    to: modelRef,
+    teams: v.pipe(
+      v.array(
+        v.object({
+          teamId: identifier,
+          definition: teamDefinition,
+          baseVersion: integer(1),
+          replacedCount: integer(1),
+        }),
+      ),
+      v.check(
+        (items) =>
+          new Set(items.map((item) => item.teamId)).size === items.length,
+      ),
+    ),
+    automations: v.optional(
+      v.pipe(
+        v.array(
+          v.object({
+            id: identifier,
+            expectedCli: identifier,
+            expectedModel: v.string(),
+            candidate,
+          }),
+        ),
+        v.check(
+          (items) =>
+            new Set(items.map((item) => item.id)).size === items.length,
+        ),
+      ),
+    ),
+    limitCopy: v.optional(
+      v.object({
+        cli: identifier,
+        model: identifier,
+        limit: v.pipe(v.string(), v.regex(/^[1-9][0-9]*$/u)),
+      }),
+    ),
+  }),
+  v.check(
+    ({ teams, automations, limitCopy }) =>
+      teams.length > 0 ||
+      (automations?.length ?? 0) > 0 ||
+      limitCopy !== undefined,
+  ),
+);
+
 const boardFilter = v.pipe(
   v.object({
     startAt: v.optional(v.pipe(v.number(), v.finite())),
@@ -99,6 +169,10 @@ export const teamMethods = {
     hostResult<TeamRecord>(),
   ),
   "teams.create": method(createTeam, hostResult<TeamRecord>()),
+  "teams.model.replace": method(
+    replaceModel,
+    hostResult<TeamModelReplaceResult>(),
+  ),
   "teams.save": method(
     v.object({
       teamId: identifier,

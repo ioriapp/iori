@@ -101,10 +101,21 @@ export type TeamChange = {
   name?: string;
   action: "added" | "removed" | "changed";
 };
+export type ReplacedModelRef = {
+  cli: string;
+  cliName?: string;
+  model: string;
+};
+export type ReplacedModelSummary = {
+  from: ReplacedModelRef;
+  to: ReplacedModelRef;
+  count: number;
+};
 export type TeamHistory = {
   team: Team;
   summary: string;
   changes?: TeamChange[];
+  replacedModel?: ReplacedModelSummary;
   restoredFrom?: number;
   overwrote?: number;
   memo?: string;

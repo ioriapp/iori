@@ -166,6 +166,30 @@ test("Terminalをまとめて閉じる要求は対象パスと確認済みIDを�
   }
 });
 
+test("Terminalをまとめて閉じる要求はプレビューと選択したIDを検証する", () => {
+  const request = (options: { preview?: unknown; terminalIds?: unknown }) => ({
+    kind: "request",
+    operationId: "close-all",
+    method: "terminal.closeAll",
+    params: { paths: ["/workspace"], ...options },
+  });
+  for (const value of [
+    request({ preview: true }),
+    request({ preview: false, terminalIds: ["shell"] }),
+    request({ terminalIds: Array(512).fill("shell") }),
+  ]) {
+    assert.deepEqual(parseRequest(value), value);
+  }
+  for (const value of [
+    request({ preview: "true" }),
+    request({ terminalIds: [] }),
+    request({ terminalIds: [""] }),
+    request({ terminalIds: Array(513).fill("shell") }),
+  ]) {
+    assert.throws(() => parseRequest(value), ProtocolValidationError);
+  }
+});
+
 test("Terminalをまとめて閉じる応答は作業中の項目と終了結果を検証する", () => {
   const response = (result: unknown) =>
     parseResponse("terminal.closeAll", { ok: true, result });

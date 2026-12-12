@@ -85,6 +85,7 @@ export type NavigationProps = {
     host: HostInfo,
     paths: string[],
     label: string,
+    worktreeLabels?: Record<string, string>,
   ) => void;
   onRestartCommand?: (hostKey: string, terminalId: string) => void;
   onStopCommand?: (hostKey: string, terminalId: string) => void;

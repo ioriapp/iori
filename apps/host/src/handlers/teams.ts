@@ -44,6 +44,18 @@ export async function handleTeams(
         request.params.childId,
       );
       break;
+    case "teams.model.replace": {
+      const replacement = request.params.automations?.length
+        ? await host.automationManager.replaceModels(operation, request.params)
+        : store.teamOperation(operation, request.method, request.params);
+      if (replacement.ok && !("conflicts" in replacement.result)) {
+        host.teamManager?.conditionsChanged();
+        if (replacement.result.automations.length)
+          host.events.publish({ type: "automation.changed" });
+      }
+      response = replacement;
+      break;
+    }
     case "teams.list":
     case "teams.read":
     case "teams.create":

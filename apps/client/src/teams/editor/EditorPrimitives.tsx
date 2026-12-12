@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import {
+  ArrowLeftRight,
   ChevronRight,
   Copy,
   Eye,
@@ -178,6 +179,12 @@ export function GrowingText({
   );
 }
 
+// The menu can finish closing after a dialog or its model picker has taken focus.
+export function keepDialogFocus(event: Event) {
+  if (document.activeElement?.closest('[role="dialog"]'))
+    event.preventDefault();
+}
+
 export function ActionsMenu({
   label,
   children,
@@ -206,7 +213,9 @@ export function ActionsMenu({
           <MoreHorizontal className="size-4" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">{children}</DropdownMenuContent>
+      <DropdownMenuContent align="end" onCloseAutoFocus={keepDialogFocus}>
+        {children}
+      </DropdownMenuContent>
     </DropdownMenu>
   );
 }
@@ -215,6 +224,7 @@ export function TeamMenuItems({
   context = false,
   onOpen,
   onDuplicate,
+  onReplaceModel,
   onCopy,
   onDelete,
   hidden,
@@ -223,6 +233,7 @@ export function TeamMenuItems({
   context?: boolean;
   onOpen?: () => void;
   onDuplicate: () => void;
+  onReplaceModel: () => void;
   onCopy: () => void;
   onDelete: () => void;
   hidden: boolean;
@@ -241,6 +252,10 @@ export function TeamMenuItems({
       <Item data-iori-action="team-duplicate" onSelect={onDuplicate}>
         <Copy className="size-3.5" aria-hidden="true" />
         {t("Duplicate")}
+      </Item>
+      <Item onSelect={onReplaceModel}>
+        <ArrowLeftRight className="size-3.5" aria-hidden="true" />
+        {t("Replace model")}
       </Item>
       <Item data-iori-action="team-copy" onSelect={onCopy}>
         <Server className="size-3.5" aria-hidden="true" />
@@ -309,11 +324,13 @@ export function ChildText({ value }: { value: Role }) {
 export function InlineAlertBanner({
   message,
   actionLabel,
+  actionPending,
   onAction,
   tone = "error",
 }: {
   message: string;
   actionLabel?: string;
+  actionPending?: boolean;
   onAction?: () => void;
   tone?: "error" | "status";
 }) {
@@ -329,7 +346,13 @@ export function InlineAlertBanner({
     >
       <span className="min-w-0 flex-1">{message}</span>
       {actionLabel && onAction && (
-        <Button type="button" variant="outline" size="xs" onClick={onAction}>
+        <Button
+          type="button"
+          variant="outline"
+          size="xs"
+          pending={actionPending}
+          onClick={onAction}
+        >
           {actionLabel}
         </Button>
       )}

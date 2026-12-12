@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, Plus, Users } from "lucide-react";
+import { ArrowLeftRight, Check, Plus, Users } from "lucide-react";
 import { AsyncState } from "../../components/AsyncState.tsx";
 import { FlatPageHeader } from "../../components/SectionLayout.tsx";
 import { Badge } from "../../components/ui/badge.tsx";
@@ -22,6 +22,7 @@ export function TeamsListView({
   defaultTeam,
   settingsError,
   onDefaultTeamChange,
+  onReplaceModel,
   onNewTeam,
   onOpenTeam,
   formatDate,
@@ -31,6 +32,7 @@ export function TeamsListView({
   defaultTeam: string;
   settingsError?: "defaultTeam" | "limits";
   onDefaultTeamChange: (teamId: string) => Promise<boolean>;
+  onReplaceModel: () => void;
   onNewTeam: () => void;
   onOpenTeam: (teamId: string) => void;
   formatDate: (value: string) => string;
@@ -124,12 +126,30 @@ export function TeamsListView({
       <FlatPageHeader
         title={t("Teams")}
         bordered={false}
-        className="pb-0"
+        className="pb-0 [&>div>div:first-child]:min-w-16 [&>div>div:last-child]:max-w-full"
         actions={
-          <Button type="button" size="sm" onClick={onNewTeam}>
-            <Plus className="size-3.5" aria-hidden="true" />
-            {t("New team")}
-          </Button>
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="max-md:min-h-11"
+              data-iori-action="team-replace-model"
+              onClick={onReplaceModel}
+            >
+              <ArrowLeftRight className="size-3.5" aria-hidden="true" />
+              {t("Replace model")}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              className="max-md:min-h-11"
+              onClick={onNewTeam}
+            >
+              <Plus className="size-3.5" aria-hidden="true" />
+              {t("New team")}
+            </Button>
+          </>
         }
       />
 

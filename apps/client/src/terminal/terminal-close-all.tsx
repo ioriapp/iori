@@ -1,7 +1,9 @@
 import { useState } from "react";
-import type { TerminalCloseWorking } from "@iori/protocol";
-import { FieldRow, SettingsSection } from "../components/page-layout.tsx";
+import { CornerDownRight } from "lucide-react";
+import type { TerminalCloseItem } from "@iori/protocol";
+import { Warning } from "../components/flow/Notice.tsx";
 import { Button } from "../components/ui/button.tsx";
+import { Checkbox } from "../components/ui/checkbox.tsx";
 import {
   Dialog,
   DialogBody,
@@ -12,18 +14,21 @@ import {
   DialogTitle,
 } from "../components/ui/dialog.tsx";
 import { notices } from "../notices.ts";
+import { basename } from "../workspace-panel.tsx";
 import { terminalRequest, TerminalRequestError } from "./terminal-api.ts";
 
 type CloseTarget = {
   hostKey: string;
   paths: string[];
   label: string;
+  worktreeLabels?: Record<string, string>;
 };
 
 type Confirmation = CloseTarget & {
   operationId: string;
-  totalCount: number;
-  working: TerminalCloseWorking[];
+  items: TerminalCloseItem[];
+  selectedIds: Set<string>;
+  revision: number;
 };
 
 const workStates = {
@@ -31,6 +36,34 @@ const workStates = {
   approval: "Approval",
   question: "Question",
 };
+
+const clock = new Intl.DateTimeFormat("en-US", {
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+const monthDay = new Intl.DateTimeFormat("en-US", {
+  month: "numeric",
+  day: "numeric",
+});
+
+function formatStartTime(createdAt: number) {
+  const date = new Date(createdAt);
+  const time = clock.format(date);
+  return date.toDateString() === new Date().toDateString()
+    ? time
+    : `${monthDay.format(date)} ${time}`;
+}
+
+function closeParams({ paths, items, selectedIds }: Confirmation) {
+  const confirmedIds: string[] = [];
+  for (const item of items) {
+    if (!selectedIds.has(item.id)) continue;
+    if (item.state) confirmedIds.push(item.id);
+    for (const child of item.workingChildren ?? []) confirmedIds.push(child.id);
+  }
+  return { paths, terminalIds: [...selectedIds], confirmedIds };
+}
 
 export function useTerminalCloseAll({
   connectionIdOf,
@@ -47,7 +80,7 @@ export function useTerminalCloseAll({
   const [busy, setBusy] = useState(false);
 
   const close = async (target: CloseTarget | Confirmation) => {
-    const { hostKey, paths, label } = target;
+    const { hostKey, paths, label, worktreeLabels } = target;
     const previous = "operationId" in target ? target : undefined;
     const connectionId = connectionIdOf(hostKey);
     if (!connectionId) {
@@ -57,7 +90,6 @@ export function useTerminalCloseAll({
       }
       return;
     }
-    const operationId = previous?.operationId ?? crypto.randomUUID();
     const notify = (text: string) =>
       notices.show({
         key: `terminal-close-all:${hostKey}`,
@@ -70,19 +102,30 @@ export function useTerminalCloseAll({
       const result = await terminalRequest(
         connectionId,
         "terminal.closeAll",
-        previous
-          ? { paths, confirmedIds: previous.working.map((work) => work.id) }
-          : { paths },
-        operationId,
+        previous ? closeParams(previous) : { paths, preview: true },
+        previous?.operationId ?? crypto.randomUUID(),
       );
+      if (result.totalCount === 0) {
+        setConfirmation(undefined);
+        onRefresh(hostKey);
+        return;
+      }
       if (result.confirmationRequired === true) {
+        const items = result.items ?? [];
+        const selectedIds = new Set(items.map((item) => item.id));
+        // A recheck only returns selected terminals. Keep the others available.
+        const unchecked = previous
+          ? previous.items.filter((item) => !previous.selectedIds.has(item.id))
+          : [];
         setConfirmation({
           hostKey,
           paths,
           label,
-          operationId,
-          totalCount: result.totalCount,
-          working: result.working ?? [],
+          worktreeLabels,
+          operationId: previous?.operationId ?? crypto.randomUUID(),
+          items: [...items, ...unchecked],
+          selectedIds,
+          revision: previous ? previous.revision + 1 : 0,
         });
         return;
       }
@@ -111,10 +154,27 @@ export function useTerminalCloseAll({
     }
   };
 
-  const request = (hostKey: string, paths: string[], label: string) => {
+  const request = (
+    hostKey: string,
+    paths: string[],
+    label: string,
+    worktreeLabels?: Record<string, string>,
+  ) => {
     if (paths.length && !busy && !confirmation) {
-      void close({ hostKey, paths, label });
+      void close({ hostKey, paths, label, worktreeLabels });
     }
+  };
+
+  const selectedCount = confirmation?.selectedIds.size ?? 0;
+  const includesTeam = confirmation?.items.some(
+    (item) => item.isTeamParent && confirmation.selectedIds.has(item.id),
+  );
+
+  const workLabel = ({ state, command }: TerminalCloseItem) => {
+    if (!state) return t("Idle");
+    return command
+      ? t("Running {command}").replace("{command}", () => command)
+      : t(workStates[state]);
   };
 
   const dialog = confirmation && (
@@ -131,55 +191,118 @@ export function useTerminalCloseAll({
       >
         <DialogHeader className="min-w-0 shrink-0 pr-0">
           <DialogTitle className="[overflow-wrap:anywhere]">
-            {t("Close all terminals in {name}?").replace(
+            {t("Close terminals in {name}?").replace(
               "{name}",
               () => confirmation.label,
             )}
           </DialogTitle>
           <DialogDescription>
-            {confirmation.totalCount === 1
-              ? t(
-                  "Close 1 terminal. Its process will be stopped and its saved screen will be removed.",
-                )
-              : t(
-                  "Close {count} terminals. Their processes will be stopped and their saved screens will be removed.",
-                ).replace("{count}", String(confirmation.totalCount))}
+            {selectedCount === 0
+              ? t("Select at least one terminal to close.")
+              : selectedCount === 1
+                ? t(
+                    "Close 1 terminal. Its process will be stopped and its saved screen will be removed.",
+                  )
+                : t(
+                    "Close {count} terminals. Their processes will be stopped and their saved screens will be removed.",
+                  ).replace("{count}", String(selectedCount))}
           </DialogDescription>
         </DialogHeader>
-        <DialogBody className="max-md:-mx-4 max-md:px-4">
-          <SettingsSection
-            data-iori-close-all-working=""
-            title={t("Work in progress will be stopped")}
-          >
-            <div className="section-rows">
-              {confirmation.working.map((work) => (
-                <FieldRow
-                  key={work.id}
-                  data-iori-close-all-work={work.id}
-                  label={
-                    <span
-                      className="block min-w-0 flex-1 truncate"
-                      title={work.name}
-                    >
-                      {work.name}
+        {/* Start at the new warning even after scrolling through a long list. */}
+        <DialogBody
+          key={confirmation.revision}
+          className="max-h-[min(50dvh,22.5rem)] min-w-0 gap-3 max-md:-mx-4 max-md:px-4"
+        >
+          {confirmation.revision > 0 && (
+            <Warning>
+              {t(
+                "New work started while confirming. Review the list and confirm again.",
+              )}
+            </Warning>
+          )}
+          {includesTeam && (
+            <Warning>
+              {t(
+                "Closing a team's orchestrator cannot be resumed as the same team conversation. Work files and records remain.",
+              )}
+            </Warning>
+          )}
+          <div className="min-w-0 divide-y divide-border-subtle">
+            {confirmation.items.map((item) => (
+              <label
+                key={item.id}
+                data-iori-close-all-item={item.id}
+                className="flex min-h-11 min-w-0 cursor-pointer items-start gap-3 py-2 hover:bg-accent"
+              >
+                <Checkbox
+                  className="mt-0.5"
+                  checked={confirmation.selectedIds.has(item.id)}
+                  disabled={busy}
+                  onCheckedChange={(checked) => {
+                    const selectedIds = new Set(confirmation.selectedIds);
+                    if (checked) selectedIds.add(item.id);
+                    else selectedIds.delete(item.id);
+                    setConfirmation({ ...confirmation, selectedIds });
+                  }}
+                />
+                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span className="flex min-w-0 items-baseline justify-between gap-2">
+                    <span className="truncate font-medium" title={item.name}>
+                      {item.name}
                     </span>
-                  }
-                >
-                  <span
-                    data-iori-close-all-work-state={work.state}
-                    className="[overflow-wrap:anywhere]"
-                  >
-                    {work.command
-                      ? t("Running {command}").replace(
-                          "{command}",
-                          () => work.command!,
-                        )
-                      : t(workStates[work.state])}
+                    <span
+                      data-iori-close-all-work={
+                        item.state ? item.id : undefined
+                      }
+                      data-iori-close-all-work-state={item.state}
+                      className={
+                        item.state
+                          ? "max-w-1/2 shrink-0 text-right text-xs font-medium text-status-waiting-text [overflow-wrap:anywhere]"
+                          : "shrink-0 text-xs text-muted-foreground"
+                      }
+                    >
+                      {workLabel(item)}
+                    </span>
                   </span>
-                </FieldRow>
-              ))}
-            </div>
-          </SettingsSection>
+                  <span className="text-2xs text-muted-foreground [overflow-wrap:anywhere]">
+                    {[
+                      item.subtitle,
+                      confirmation.worktreeLabels?.[item.worktreePath] ??
+                        basename(item.worktreePath),
+                      t("Started {time}").replace(
+                        "{time}",
+                        formatStartTime(item.createdAt),
+                      ),
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </span>
+                  {item.workingChildren?.map((child) => (
+                    <span
+                      key={child.id}
+                      data-iori-close-all-work={child.id}
+                      data-iori-close-all-work-state={child.state}
+                      className="mt-1 flex min-w-0 items-center gap-1.5 pl-2 text-xs"
+                    >
+                      <CornerDownRight
+                        aria-hidden="true"
+                        className="size-3.5 shrink-0 text-muted-foreground"
+                      />
+                      <span
+                        className="min-w-0 flex-1 truncate"
+                        title={child.name}
+                      >
+                        {child.name}
+                      </span>
+                      <span className="shrink-0 font-medium text-status-waiting-text">
+                        {t(workStates[child.state])}
+                      </span>
+                    </span>
+                  ))}
+                </span>
+              </label>
+            ))}
+          </div>
         </DialogBody>
         <DialogFooter className="shrink-0 max-md:flex-col-reverse">
           <Button
@@ -196,9 +319,15 @@ export function useTerminalCloseAll({
             data-iori-action="terminal-close-all-confirm"
             className="max-md:min-h-11 max-md:w-full max-md:text-sm"
             pending={busy}
+            disabled={busy || selectedCount === 0}
             onClick={() => void close(confirmation)}
           >
-            {t("Close all")}
+            {selectedCount === 1
+              ? t("Close 1 terminal")
+              : t("Close {count} terminals").replace(
+                  "{count}",
+                  String(selectedCount),
+                )}
           </Button>
         </DialogFooter>
       </DialogContent>

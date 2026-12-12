@@ -30,6 +30,7 @@ import {
   updateTeamCommandLocation,
   type Candidate,
   type ChildSummary,
+  type ConversationPlan,
   type Event,
   type Response,
   type TeamStallReason,
@@ -1310,7 +1311,10 @@ export class TeamManager {
     if (command.kind === "report" || command.kind === "ask")
       throw new Error("Only a child can use this command.");
     if (command.kind === "plan") {
-      const current = conversation.plan ?? { tasks: [], activity: [] };
+      const current: ConversationPlan = conversation.plan ?? {
+        tasks: [],
+        activity: [],
+      };
       const { plan, text } = applyPlanCommand(current, command, Date.now());
       if (plan !== current) {
         conversation.plan = plan;
@@ -1319,6 +1323,8 @@ export class TeamManager {
           (this.#planRevisions.get(conversation.id) ?? 0) + 1,
         );
         this.store.putTeamConversation(conversation);
+        if ((plan.goal ?? "") !== (current.goal ?? ""))
+          this.terminals.refreshSummary(conversation.terminalId);
       }
       return ok(text, plan);
     }

@@ -7,6 +7,7 @@ import {
   type RequestParamsByMethod,
   type Response,
   type TerminalCloseAllResult,
+  type TerminalCloseItem,
   type TerminalCloseWorking,
   type TerminalSummary,
 } from "@iori/protocol";
@@ -106,7 +107,7 @@ async function terminalWorking(
     return { id, name, state: "running", ...(command ? { command } : {}) };
 }
 
-const workOrder = { running: 0, approval: 1, question: 2 };
+const workOrder = { running: 0, approval: 1, question: 2, team: 3, idle: 4 };
 
 async function workingItems(host: HostServices, targets: Target[]) {
   const found: (TerminalCloseWorking & { at: number })[] = [];
@@ -133,6 +134,53 @@ async function workingItems(host: HostServices, targets: Target[]) {
   return found
     .sort((a, b) => workOrder[a.state] - workOrder[b.state] || a.at - b.at)
     .map(({ at: _at, ...item }) => item);
+}
+
+function closeTitle(summary: TerminalSummary, isTeamParent: boolean) {
+  if (summary.runCommand) return { name: summary.runCommand.name };
+  if (!isTeamParent) return { name: summary.title || summary.shell };
+
+  const cliName = summary.cli?.name;
+  const rawTitle = summary.title.replace(/^\s*\|\s*/u, "").trim();
+  const oscTitle =
+    rawTitle !== cliName && rawTitle !== summary.shell ? rawTitle : "";
+  const title = summary.teamGoal?.trim() || oscTitle;
+  if (title) return { name: title, subtitle: summary.teamName || cliName };
+  const name = summary.teamName || rawTitle || summary.shell;
+  return { name, subtitle: cliName && cliName !== name ? cliName : undefined };
+}
+
+function closeOrder(item: TerminalCloseItem) {
+  return Math.min(
+    workOrder[item.state ?? (item.isTeamParent ? "team" : "idle")],
+    workOrder[item.workingChildren?.[0]?.state ?? "idle"],
+  );
+}
+
+function closeItems(targets: Target[], working: TerminalCloseWorking[]) {
+  const byId = new Map(working.map((item) => [item.id, item]));
+  const items = targets.map(({ summary, children }): TerminalCloseItem => {
+    const isTeamParent = Boolean(
+      summary.teamConversation && !summary.teamChild,
+    );
+    const own = byId.get(summary.id);
+    // Children are already in creation order within each state.
+    const workingChildren = children
+      .flatMap(({ id }) => byId.get(id) ?? [])
+      .sort((a, b) => workOrder[a.state] - workOrder[b.state]);
+    return {
+      id: summary.id,
+      ...closeTitle(summary, isTeamParent),
+      worktreePath: summary.worktreePath ?? summary.cwd,
+      createdAt: summary.createdAt,
+      isTeamParent,
+      ...(own ? { state: own.state, command: own.command } : {}),
+      ...(workingChildren.length ? { workingChildren } : {}),
+    };
+  });
+  return items.sort(
+    (a, b) => closeOrder(a) - closeOrder(b) || creationOrder(a, b),
+  );
 }
 
 async function closeTarget(
@@ -164,23 +212,30 @@ async function inspectAndClose(
   context: StoreContext,
   params: Params,
 ): Promise<Response<TerminalCloseAllResult>> {
-  const targets = await closeTargets(host, params.paths);
+  const matches = await closeTargets(host, params.paths);
+  const selected =
+    !params.preview && params.terminalIds
+      ? new Set(params.terminalIds)
+      : undefined;
+  const targets = selected
+    ? matches.filter(({ summary }) => selected.has(summary.id))
+    : matches;
   const result: TerminalCloseAllResult = {
     closedIds: [],
     failedIds: [],
     totalCount: targets.length,
   };
   const working = await workingItems(host, targets);
-  const confirmed = params.confirmedIds
-    ? new Set(params.confirmedIds)
-    : undefined;
-  if (
-    working.length &&
-    (!confirmed || working.some((item) => !confirmed.has(item.id)))
-  ) {
+  const confirmed = new Set(params.confirmedIds);
+  if (params.preview || working.some((item) => !confirmed.has(item.id))) {
     return {
       ok: true,
-      result: { ...result, confirmationRequired: true, working },
+      result: {
+        ...result,
+        confirmationRequired: targets.length > 0,
+        working,
+        items: closeItems(targets, working),
+      },
     };
   }
   for (const target of targets) {
@@ -198,6 +253,7 @@ export async function closeAllTerminals(
   context: StoreContext,
   params: Params,
 ): Promise<Response<TerminalCloseAllResult>> {
+  if (params.preview) return inspectAndClose(host, context, params);
   const previous =
     host.store.terminalOperationResult<TerminalCloseAllResult>(context);
   if (previous) return { ok: true, result: previous };
@@ -208,7 +264,7 @@ export async function closeAllTerminals(
   ]);
   const active = pending.get(key);
   if (active) {
-    // A concurrent preview may still need confirmation with these IDs.
+    // The active request may return without closing if it needs confirmation.
     await active;
     return closeAllTerminals(host, context, params);
   }

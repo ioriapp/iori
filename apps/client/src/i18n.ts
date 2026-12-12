@@ -901,6 +901,66 @@ const japanese: Record<string, string> = {
   "Add candidate": "候補を追加",
   "Copy to difficulty": "別の難易度へコピー",
   "Copy to role": "別の役割へコピー",
+  "Replace model": "モデルを置換",
+  "Replace model across teams or within this team.":
+    "Team横断またはこのTeam内で、特定のモデル割り当てを別のモデルへ一括で置換します。",
+  Scope: "対象",
+  "This team only": "このTeamのみ",
+  "All teams": "すべてのTeam",
+  "replaceModel.From": "置換元",
+  To: "置換先",
+  "Select a model in use": "使われているモデルを選択",
+  "Select replacement model": "置換先のモデルを選択",
+  "No models are configured to replace.": "置換できるモデルがありません。",
+  "Choose a different model from the source.":
+    "置換元と同じモデルです。別のモデルを選択してください。",
+  "Not used in this scope.": "この対象では使用されていません。",
+  "{teams} teams · {matches} places": "{teams} Team・{matches}か所",
+  "1 team · {matches} places": "1 Team・{matches}か所",
+  "1 team · 1 place": "1 Team・1か所",
+  "{count} places": "{count}か所",
+  "1 place": "1か所",
+  "Automation {count}": "Automation {count}件",
+  "Limit {limit}": "上限 {limit}",
+  "Permission mapping": "許可の対応",
+  "Permissions differ by CLI and are not carried over automatically. Choose target permissions for each source permission as needed.":
+    "許可はCLIごとに異なるため、自動では引き継がれません。必要に応じて置換元の許可ごとに置換先の許可を選択してください。",
+  "The target CLI has no permission options. Permissions will be cleared.":
+    "置換先のCLIには許可の選択肢がないため、許可は指定なしになります。",
+  Preview: "プレビュー",
+  "Hidden teams": "非表示のTeam",
+  "No version history. To undo, change these manually.":
+    "バージョン履歴がないため、元に戻すには手動で変更します。",
+  "The source model limit stays unchanged. No version history.":
+    "置換元のモデルの上限は残ります。履歴がないため、元に戻すにはAI Agentsで変更します。",
+  "Set {model} limit to {limit}": "{model}の上限を{limit}に設定",
+  "Has unsaved changes. Save or undo first to include it.":
+    "未保存の変更があるため選択できません。先に保存するか、元に戻してください。",
+  "(Separate by difficulty is off)": "（難易度で分けるがオフ）",
+  "Removed as duplicate": "重複のため削除",
+  "Effort: {from} → Not specified": "Effort: {from} → 指定なし",
+  "Speed: {from} → Not specified": "速度: {from} → 指定なし",
+  "Usage window → Auto": "対象の利用枠 → 自動",
+  "Usage settings → None": "利用枠の設定 → なし",
+  "Permissions: {from} → {to}": "許可: {from} → {to}",
+  "Replace {count} (apply to draft)": "{count}件を置換（下書きに反映）",
+  "Replace {count} and save": "{count}件を置換して保存",
+  Replacing: "置換中",
+  "Replaced 1 place and saved.": "1か所を置換して保存しました。",
+  "Replaced {count} places and saved.": "{count}か所を置換して保存しました。",
+  "Replaced 1 place in the draft.": "1か所を下書きに反映しました。",
+  "Replaced {count} places in the draft.":
+    "{count}か所を下書きに反映しました。",
+  "Could not replace models because some items changed or were deleted on another device. Reload and try again.":
+    "別のデバイスで変更または削除された項目があるため、置換できませんでした。最新の状態を読み込んでから、もう一度お試しください。",
+  "Could not replace models. Try again.":
+    "モデルを置換できませんでした。もう一度お試しください。",
+  "Could not load Automations. Retry or continue with teams only.":
+    "Automationsを読み込めませんでした。再試行するか、Teamのみで続けてください。",
+  "Replaced model: {from} → {to} ({count})":
+    "モデルを置換: {from} → {to}（{count}か所）",
+  "#{position}": "{position}番目",
+  "Loading Automations": "Automationsを読み込み中",
   "Search CLI or model…": "CLI・モデルを検索…",
   "No matching models.": "一致するモデルがありません。",
   Tools: "ツール",
@@ -1579,9 +1639,18 @@ const japanese: Record<string, string> = {
   "Running {command}": "{command}を実行中",
   Exited: "終了",
   "Close terminal": "Terminalを閉じる",
-  "Close all terminals": "すべてのTerminalを閉じる",
+  "Close all terminals…": "すべてのTerminalを閉じる…",
   "Close all": "すべて閉じる",
-  "Close all terminals in {name}?": "{name}のTerminalをすべて閉じますか？",
+  "Close terminals in {name}?": "{name}のTerminalを閉じますか？",
+  "Close {count} terminals": "{count}件を閉じる",
+  "Close 1 terminal": "1件を閉じる",
+  "Select at least one terminal to close.":
+    "閉じるTerminalを1件以上選択してください。",
+  "Closing a team's orchestrator cannot be resumed as the same team conversation. Work files and records remain.":
+    "Orchestratorの会話を閉じると、同じTeam会話として再開できません（作業ファイルと記録は残ります）。",
+  "New work started while confirming. Review the list and confirm again.":
+    "確認中に新しい作業が始まりました。一覧を確認してからもう一度お試しください。",
+  "Started {time}": "{time} 開始",
   "Close 1 terminal. Its process will be stopped and its saved screen will be removed.":
     "1件のTerminalを閉じます。プロセスを停止し、保存した画面を削除します。",
   "Close {count} terminals. Their processes will be stopped and their saved screens will be removed.":
@@ -1974,6 +2043,7 @@ const japanese: Record<string, string> = {
 const english: Record<string, string> = {
   "files.End of line": "End of line",
   "files.Permissions": "Permissions",
+  "replaceModel.From": "From",
   "files.Read-only": "Read-only",
   "folder.added": "Added",
   "settings.files": "Files",

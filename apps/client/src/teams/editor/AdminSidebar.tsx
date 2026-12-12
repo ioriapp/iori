@@ -36,7 +36,7 @@ import {
 import { SidebarTrigger } from "../../components/ui/sidebar.tsx";
 import { useI18n } from "../context.tsx";
 import { pickerTeams, type Role, type Team } from "../team-data.ts";
-import { ActionsMenu } from "./EditorPrimitives.tsx";
+import { ActionsMenu, keepDialogFocus } from "./EditorPrimitives.tsx";
 import {
   isTeamDirty,
   type EditableTeamRecord,
@@ -314,7 +314,7 @@ export function AdminSidebar({
                         </button>
                       </CollapsibleTrigger>
                     </ContextMenuTrigger>
-                    <ContextMenuContent>
+                    <ContextMenuContent onCloseAutoFocus={keepDialogFocus}>
                       {renderTeamMenu(record.saved, true)}
                     </ContextMenuContent>
                   </ContextMenu>

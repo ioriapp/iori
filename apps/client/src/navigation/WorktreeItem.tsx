@@ -88,9 +88,9 @@ export function matchesWorktreeNeedle({
     matching(
       `${host.hostName} ${folder.path} ${item.branch ?? ""} ${item.path}`,
     ) ||
-    terminals.some(({ title, cli, teamName, runCommand }) =>
+    terminals.some(({ title, cli, teamName, teamGoal, runCommand }) =>
       matching(
-        `${terminalTitle(title)} ${cli?.name ?? ""} ${teamName ?? ""} ${runCommand?.name ?? ""}`,
+        `${terminalTitle(title)} ${cli?.name ?? ""} ${teamName ?? ""} ${teamGoal ?? ""} ${runCommand?.name ?? ""}`,
       ),
     ) ||
     children.some(({ role, title, model, cli }) =>
@@ -241,7 +241,7 @@ export function WorktreeContextMenuContent({
   const hasDelete = folder.kind === "git" && (!item || !item.primary);
   const hasRemove = !item || item.primary || folder.kind !== "git";
   const hasPrimaryActions = hasSettings || hasPin || hasArchive;
-  const hasDestructive = Boolean(onCloseAll) || hasDelete || hasRemove;
+  const hasDestructive = hasDelete || hasRemove;
 
   return (
     <ContextMenuContent>
@@ -290,10 +290,11 @@ export function WorktreeContextMenuContent({
           {t(archived ? "Unarchive" : "Archive")}
         </ContextMenuItem>
       )}
-      {hasPrimaryActions && hasDestructive && <ContextMenuSeparator />}
+      {hasPrimaryActions && (onCloseAll || hasDestructive) && (
+        <ContextMenuSeparator />
+      )}
       {onCloseAll && (
         <ContextMenuItem
-          variant="destructive"
           data-iori-action="terminals-close-all"
           onSelect={() => {
             onCloseAll();
@@ -301,9 +302,10 @@ export function WorktreeContextMenuContent({
           }}
         >
           <X className="size-3.5" aria-hidden="true" />
-          {t("Close all terminals")}
+          {t("Close all terminals…")}
         </ContextMenuItem>
       )}
+      {onCloseAll && hasDestructive && <ContextMenuSeparator />}
       {hasDelete && (
         <ContextMenuItem
           variant="destructive"
@@ -471,7 +473,8 @@ export function WorktreeItem({
   const hasDelete = !plain && !item.primary;
   const closeAll =
     sessions.length > 0 && onCloseAllTerminals
-      ? () => onCloseAllTerminals(host, [item.path], label)
+      ? () =>
+          onCloseAllTerminals(host, [item.path], label, { [item.path]: label })
       : undefined;
   const hasRemove = plain || item.primary;
   const hasPin = !archived;
@@ -696,7 +699,6 @@ export function WorktreeItem({
           (closeAll || hasDelete || hasRemove) && <DropdownMenuSeparator />}
         {closeAll && (
           <DropdownMenuItem
-            variant="destructive"
             data-iori-action="terminals-close-all"
             onSelect={() => {
               closeAll();
@@ -704,9 +706,10 @@ export function WorktreeItem({
             }}
           >
             <X className="size-3.5" aria-hidden="true" />
-            {t("Close all terminals")}
+            {t("Close all terminals…")}
           </DropdownMenuItem>
         )}
+        {closeAll && (hasDelete || hasRemove) && <DropdownMenuSeparator />}
         {hasDelete && (
           <DropdownMenuItem
             variant="destructive"

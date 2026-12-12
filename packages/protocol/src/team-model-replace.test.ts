@@ -1,0 +1,343 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { Automation } from "./automations.ts";
+import { parseTeamParams } from "./team-methods.ts";
+import {
+  applyModelReplacementToTeam,
+  buildModelReplacementPlan,
+  buildReplaceModelRequest,
+  evaluateTeamSelection,
+  extractUsedModels,
+  permissionValueKey,
+  replaceCandidateModel,
+} from "./team-model-replace.ts";
+import {
+  limitKey,
+  type Candidate,
+  type Team,
+  type TeamDefinition,
+} from "./teams.ts";
+
+const source = { cli: "original", model: "retired" };
+const target = { cli: "original", model: "current" };
+const options = { source, target, targetSupportsUsage: true };
+const candidate = (id: string, fields: Partial<Candidate> = {}): Candidate => ({
+  id,
+  ...source,
+  tools: [],
+  minimum: "",
+  ...fields,
+});
+const definition = (medium: Candidate[]): TeamDefinition => ({
+  name: "Development",
+  description: "",
+  instruction: "",
+  parent: candidate("parent", { cliName: "Original CLI" }),
+  roles: [
+    {
+      id: "worker",
+      name: "Worker",
+      when: "",
+      limit: "",
+      reuse: false,
+      split: false,
+      instruction: "",
+      request: "",
+      report: "",
+      candidates: { high: [], medium, low: [] },
+    },
+  ],
+});
+const automation: Automation = {
+  id: "nightly",
+  name: "Nightly",
+  instruction: "Run tests",
+  cwd: "/project",
+  target: { kind: "cli", candidate: candidate("run") },
+  enabled: true,
+  missed: "skip",
+  schedule: { kind: "daily", time: "06:00" },
+};
+const limits = { [limitKey(source.cli, "model", source.model)]: "2" };
+
+test("一覧から削除されたモデルと既定を含め、チーム数・箇所数と非表示の内訳、自動化、モデル別上限を集計する", () => {
+  const saved: Team = {
+    ...definition([candidate("first"), candidate("default", { model: "" })]),
+    id: "one",
+    version: 1,
+    updated: "2026-01-01",
+  };
+  const hidden = {
+    ...saved,
+    id: "two",
+    parent: candidate("empty", { cli: "", model: "" }),
+  };
+  const entries = extractUsedModels({
+    teams: [{ saved }, { saved: hidden, hidden: true }],
+    automations: [
+      automation,
+      { ...automation, id: "team", target: { kind: "team", teamId: saved.id } },
+      {
+        ...automation,
+        id: "other",
+        target: { kind: "cli", candidate: candidate("task", { cli: "beta" }) },
+      },
+    ],
+    limits: {
+      ...limits,
+      [limitKey("alpha", "model", "only-limit")]: "4",
+      [limitKey(source.cli, "provider", "provider")]: "3",
+      [limitKey(source.cli, "model", "another")]: "5",
+    },
+    cliOrder: [source.cli],
+  });
+  assert.deepEqual(
+    entries.map(({ cli, model }) => [cli, model]),
+    [
+      [source.cli, ""],
+      [source.cli, source.model],
+      [source.cli, "another"],
+      ["alpha", "only-limit"],
+      ["beta", source.model],
+    ],
+  );
+  assert.deepEqual(entries[1], {
+    ...source,
+    cliName: "Original CLI",
+    teamCount: 2,
+    teamMatchCount: 3,
+    hiddenTeamCount: 1,
+    hiddenTeamMatchCount: 1,
+    automationCount: 1,
+    limitValue: "2",
+  });
+  assert.equal(entries[0].teamMatchCount, 2);
+  assert.equal(entries[3].limitValue, "4");
+  assert.equal(entries[4].automationCount, 1);
+});
+
+const named = { name: "Retired models", minutes: 300 };
+const weekly = { minutes: 10080 };
+const configured = candidate("configured", {
+  cliName: "Original CLI",
+  effort: "high",
+  serviceTier: "priority",
+  permission: "ask",
+  sandbox: "workspace",
+  tools: ["write", "read"],
+  minimum: "20",
+  minimumWindow: named,
+  paceMargin: "10",
+  paceWindows: [named, weekly],
+});
+const targetCatalog = {
+  models: [
+    {
+      name: target.model,
+      efforts: ["high"],
+      serviceTiers: [{ id: "priority", name: "Fast" }],
+    },
+  ],
+  permissions: [],
+};
+
+test("同じCLIでは互換性のある指定と一覧未取得時の設定を保持し、非対応の指定だけを解除する", () => {
+  const preserved = { next: { ...configured, ...target }, notes: [] };
+  for (const catalog of [
+    targetCatalog,
+    { models: [], permissions: [] },
+    undefined,
+  ])
+    assert.deepEqual(
+      replaceCandidateModel(configured, { ...options, targetCatalog: catalog }),
+      preserved,
+    );
+  const { next, notes } = replaceCandidateModel(configured, {
+    ...options,
+    targetCatalog: {
+      models: [{ name: target.model, efforts: ["low"] }],
+      permissions: [],
+    },
+    targetUsage: {
+      windows: [
+        { ...named, remaining: 20, modelPatterns: ["retired*"] },
+        { ...weekly, remaining: 50 },
+      ],
+    },
+  });
+  const { effort, serviceTier, minimumWindow: _window, ...rest } = configured;
+  assert.deepEqual(next, { ...rest, ...target, paceWindows: [weekly] });
+  assert.deepEqual(notes, [
+    { kind: "effort-cleared", from: effort },
+    { kind: "speed-cleared", from: serviceTier },
+    { kind: "usage-windows-reset" },
+  ]);
+  for (const model of ["", "not-listed"]) {
+    const change = replaceCandidateModel(configured, {
+      ...options,
+      target: { ...target, model },
+      targetCatalog: model ? targetCatalog : undefined,
+    });
+    assert.deepEqual(change.next, { ...rest, model, minimumWindow: named });
+  }
+});
+
+test("別のCLIでは許可を組み合わせごとに変え、対応する場合だけ残量の下限と消費ペースの許容幅を保持する", () => {
+  const other = { cli: "other", model: target.model };
+  const from = {
+    permission: "ask",
+    sandbox: "workspace",
+    tools: ["write", "read"],
+  };
+  const to = { permission: "plan", tools: [] };
+  const key = permissionValueKey({ ...from, tools: ["read", "write"] });
+  const mapped = replaceCandidateModel(configured, {
+    ...options,
+    target: other,
+    targetCatalog,
+    permissionMap: { [key]: to },
+  });
+  assert.deepEqual(mapped.next, {
+    id: configured.id,
+    ...other,
+    effort: "high",
+    serviceTier: "priority",
+    ...to,
+    minimum: "20",
+    paceMargin: "10",
+  });
+  assert.deepEqual(mapped.notes, [
+    { kind: "permission-changed", from, to },
+    { kind: "usage-windows-reset" },
+  ]);
+  const cleared = replaceCandidateModel(configured, {
+    target: other,
+    targetSupportsUsage: false,
+  });
+  assert.deepEqual(cleared.next, candidate(configured.id, other));
+  assert.ok(cleared.notes.some((note) => note.kind === "usage-cleared"));
+});
+
+test("置換で重複した候補だけを優先順に従って削除し、選択を変えてもプレビューと適用結果が一致する", () => {
+  const original = definition([
+    configured,
+    { ...configured, id: "current", ...target, tools: ["read", "write"] },
+    { ...configured, id: "later" },
+    { ...configured, id: "different", paceMargin: "11" },
+    candidate("unchanged-1", { model: "untouched" }),
+    candidate("unchanged-2", { model: "untouched" }),
+  ]);
+  const plan = buildModelReplacementPlan({
+    ...options,
+    teams: [{ id: "dev", definition: original, version: 3 }],
+  });
+  const group = plan.teams[0];
+  const selected = new Set(plan.defaultSelectedIds);
+  const later = group.items.find((item) => item.candidateId === "later")!;
+  assert.equal(later.duplicateOf, "dev:worker:medium:configured");
+  assert.deepEqual(later.notes, [{ kind: "duplicate-removed" }]);
+  const preview = evaluateTeamSelection(group, selected);
+  assert.deepEqual(
+    preview.removedDuplicates.map((row) => row.candidateId),
+    ["current", "later"],
+  );
+  const result = applyModelReplacementToTeam(original, group, selected);
+  assert.equal(result.removedDuplicateCount, 2);
+  assert.equal(result.replacedCount, 4);
+  assert.deepEqual(
+    result.definition.roles[0].candidates.medium.map((row) => row.id),
+    ["configured", "different", "unchanged-1", "unchanged-2"],
+  );
+  const partial = new Set([later.id]);
+  const changed = evaluateTeamSelection(group, partial);
+  assert.deepEqual(
+    changed.removedDuplicates.map((row) => [row.candidateId, row.duplicateOf]),
+    [["later", "dev:worker:medium:current"]],
+  );
+  assert.deepEqual(
+    changed.definition,
+    applyModelReplacementToTeam(original, group, partial).definition,
+  );
+  assert.deepEqual(
+    evaluateTeamSelection(group, new Set()).definition,
+    original,
+  );
+  assert.deepEqual(configured.tools, ["write", "read"]);
+});
+
+test("難易度で分けない役割の高・低を含め、未保存と非表示のチームを既定の選択から除いて選択分だけ要求を作る", () => {
+  const team = definition([]);
+  team.roles[0].candidates.high.push(candidate("first"));
+  team.roles[0].candidates.low.push(candidate("last"));
+  const plan = buildModelReplacementPlan({
+    ...options,
+    automations: [automation],
+    limits,
+    dirtyTeamIds: new Set(["editing"]),
+    teams: [
+      { id: "hidden", definition: team, version: 1, hidden: true },
+      { id: "dev", definition: team, version: 3 },
+      { id: "editing", definition: team, version: 5 },
+    ],
+  });
+  const [dev, editing, hidden] = plan.teams;
+  assert.deepEqual(
+    dev.items.filter((item) => item.splitOff).map((item) => item.difficulty),
+    ["high", "low"],
+  );
+  assert.equal(editing.dirty, true);
+  assert.equal(hidden.hidden, true);
+  assert.deepEqual(plan.defaultSelectedIds, [
+    "dev:parent",
+    "dev:worker:high:first",
+    "dev:worker:low:last",
+    "automation:nightly",
+    "limit-copy",
+  ]);
+  assert.deepEqual(plan.distinctPermissions, [
+    { key: permissionValueKey(team.parent), value: { tools: [] }, count: 10 },
+  ]);
+  assert.equal(
+    buildReplaceModelRequest(plan, new Set(["editing:parent"])),
+    undefined,
+  );
+  const payload = buildReplaceModelRequest(
+    plan,
+    new Set([
+      "dev:worker:low:last",
+      "editing:parent",
+      "hidden:parent",
+      "automation:nightly",
+      "limit-copy",
+    ]),
+  );
+  const changed = structuredClone(team);
+  changed.roles[0].candidates.low[0].model = target.model;
+  assert.deepEqual(payload, {
+    from: source,
+    to: target,
+    teams: [
+      { teamId: "dev", baseVersion: 3, definition: changed, replacedCount: 1 },
+      {
+        teamId: "hidden",
+        baseVersion: 1,
+        definition: { ...team, parent: { ...team.parent, ...target } },
+        replacedCount: 1,
+      },
+    ],
+    automations: [
+      {
+        id: automation.id,
+        expectedCli: source.cli,
+        expectedModel: source.model,
+        candidate: candidate("run", target),
+      },
+    ],
+    limitCopy: { ...target, limit: "2" },
+  });
+  assert.deepEqual(parseTeamParams("teams.model.replace", payload), payload);
+  assert.deepEqual(
+    buildReplaceModelRequest(plan, new Set(["dev:worker:low:last"])),
+    { from: source, to: target, teams: [payload.teams[0]] },
+  );
+});

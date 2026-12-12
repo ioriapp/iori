@@ -750,8 +750,12 @@ export function useWorkspaceTabs({
     onRefresh: (hostKey) => void loadTerminals(hostKey),
     t,
   });
-  const closeAllTerminals = (host: HostInfo, paths: string[], label: string) =>
-    terminalCloseAll.request(host.publicKey, paths, label);
+  const closeAllTerminals = (
+    host: HostInfo,
+    paths: string[],
+    label: string,
+    worktreeLabels?: Record<string, string>,
+  ) => terminalCloseAll.request(host.publicKey, paths, label, worktreeLabels);
 
   const closeTerminal = (terminalId: string) => {
     const connectionId = connection.connectionIdOf(currentHostKey);

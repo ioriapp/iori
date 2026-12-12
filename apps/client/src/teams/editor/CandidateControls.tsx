@@ -2,6 +2,7 @@ import { useState } from "react";
 import {
   AlertTriangle,
   ArrowDown,
+  ArrowLeftRight,
   ArrowUp,
   ChevronDown,
   ChevronRight,
@@ -50,7 +51,11 @@ import { CliIcon, useCliName, useI18n, useModelLabel } from "../context.tsx";
 import { ModelPicker } from "../ModelPicker.tsx";
 import { Usage } from "../Usage.tsx";
 import type { Candidate, Difficulty, Role } from "../team-data.ts";
-import { ShortSelect } from "./EditorPrimitives.tsx";
+import {
+  ActionsMenu,
+  keepDialogFocus,
+  ShortSelect,
+} from "./EditorPrimitives.tsx";
 import {
   DIFFICULTY_LABELS,
   DIFFICULTY_LEVELS,
@@ -591,12 +596,21 @@ function candidateGridClass(showServiceTier: boolean) {
     : "md:@2xl/candidates:grid-cols-[88px_minmax(0,2.2fr)_84px_minmax(0,1fr)_140px_32px]";
 }
 
-function parentGridClass(showEffort: boolean, showServiceTier: boolean) {
-  if (showServiceTier)
-    return showEffort
-      ? "md:@md/orchestrator:grid-cols-[minmax(0,1.5fr)_104px_104px_minmax(0,1.25fr)]"
-      : "md:@md/orchestrator:grid-cols-[minmax(0,1.5fr)_104px_minmax(0,1.25fr)]";
-  return showEffort
+function parentGridClass(
+  showEffort: boolean,
+  showServiceTier: boolean,
+  showActions: boolean,
+) {
+  if (showActions) {
+    if (showEffort && showServiceTier)
+      return "md:@md/orchestrator:grid-cols-[minmax(0,1.5fr)_104px_104px_minmax(0,1.25fr)_32px]";
+    return showEffort || showServiceTier
+      ? "md:@md/orchestrator:grid-cols-[minmax(0,1.5fr)_104px_minmax(0,1.25fr)_32px]"
+      : "md:@md/orchestrator:grid-cols-[minmax(0,1.5fr)_minmax(0,1.25fr)_32px]";
+  }
+  if (showEffort && showServiceTier)
+    return "md:@md/orchestrator:grid-cols-[minmax(0,1.5fr)_104px_104px_minmax(0,1.25fr)]";
+  return showEffort || showServiceTier
     ? "md:@md/orchestrator:grid-cols-[minmax(0,1.5fr)_104px_minmax(0,1.25fr)]"
     : "md:@md/orchestrator:grid-cols-[minmax(0,1.5fr)_minmax(0,1.25fr)]";
 }
@@ -605,18 +619,21 @@ export function ExecutionHeading({
   parent = false,
   showEffort = true,
   showServiceTier = false,
+  showActions = false,
 }: {
   parent?: boolean;
   showEffort?: boolean;
   showServiceTier?: boolean;
+  showActions?: boolean;
 }) {
   const { t } = useI18n();
   return (
     <div
       className={cn(
-        "hidden items-center gap-2 border-b border-border px-2 py-1.5 text-2xs font-medium text-muted-foreground md:@2xl/candidates:grid md:@md/orchestrator:grid",
+        "hidden items-center gap-2 border-b border-border py-1.5 text-2xs font-medium text-muted-foreground md:@2xl/candidates:grid md:@md/orchestrator:grid",
+        !parent && "px-2",
         parent
-          ? parentGridClass(showEffort, showServiceTier)
+          ? parentGridClass(showEffort, showServiceTier, showActions)
           : candidateGridClass(showServiceTier),
       )}
     >
@@ -626,7 +643,7 @@ export function ExecutionHeading({
       {showServiceTier && <span>{t("Speed")}</span>}
       <span>{t("Permissions")}</span>
       {!parent && <span>{t("Usage")}</span>}
-      {!parent && <span aria-hidden="true" />}
+      {(!parent || showActions) && <span aria-hidden="true" />}
     </div>
   );
 }
@@ -638,6 +655,7 @@ export function ExecutionRow({
   parent = false,
   showServiceTier = false,
   onChange,
+  onReplaceModel,
   onRemove,
   onStep,
   onCopyLevel,
@@ -655,6 +673,7 @@ export function ExecutionRow({
   parent?: boolean;
   showServiceTier?: boolean;
   onChange: (changes: Partial<Candidate>) => void;
+  onReplaceModel?: () => void;
   onRemove?: () => void;
   onStep?: (direction: -1 | 1) => void;
   onCopyLevel?: (level: Difficulty) => void;
@@ -803,6 +822,12 @@ export function ExecutionRow({
       (usageCli?.usage || lowUsage || overPace || relevantLimits.length > 0)) ||
     missing ||
     missingModel;
+  const replaceModel = onReplaceModel && (
+    <DropdownMenuItem disabled={!item.cli} onSelect={onReplaceModel}>
+      <ArrowLeftRight className="size-3.5" aria-hidden="true" />
+      {t("Replace model")}
+    </DropdownMenuItem>
+  );
 
   return (
     <div
@@ -825,7 +850,14 @@ export function ExecutionRow({
         className={cn(
           "grid min-w-0 items-center gap-x-1.5 gap-y-2 md:gap-2",
           parent
-            ? cn("grid-cols-1", parentGridClass(showEffort, showServiceTier))
+            ? cn(
+                replaceModel ? "grid-cols-[minmax(0,1fr)_auto]" : "grid-cols-1",
+                parentGridClass(
+                  showEffort,
+                  showServiceTier,
+                  Boolean(replaceModel),
+                ),
+              )
             : cn(
                 "grid-cols-[auto_minmax(0,1fr)_auto]",
                 candidateGridClass(showServiceTier),
@@ -895,7 +927,7 @@ export function ExecutionRow({
           className={cn(
             "min-w-0",
             !parent && "col-start-2 row-start-1",
-            parent && "col-span-full md:@md/orchestrator:col-span-1",
+            parent && "col-start-1 row-start-1",
           )}
         >
           <CliModelSearch
@@ -986,6 +1018,14 @@ export function ExecutionRow({
         </div>
 
         {/* 6. Row … Menu (single 44px touch target on Mobile) */}
+        {parent && replaceModel && (
+          <ActionsMenu
+            label="Orchestrator action"
+            triggerClassName="col-start-[-2] row-start-1 justify-self-end max-md:size-11"
+          >
+            {replaceModel}
+          </ActionsMenu>
+        )}
         {!parent && (
           <div className="col-start-3 row-start-1 flex items-center justify-end md:@2xl/candidates:col-start-[-2]">
             <DropdownMenu>
@@ -1000,7 +1040,10 @@ export function ExecutionRow({
                   <MoreHorizontal className="size-4 max-md:size-5" />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
+              <DropdownMenuContent
+                align="end"
+                onCloseAutoFocus={keepDialogFocus}
+              >
                 {onStep && (
                   <>
                     <DropdownMenuItem
@@ -1054,6 +1097,7 @@ export function ExecutionRow({
                     ))}
                   </DropdownMenuSubContent>
                 </DropdownMenuSub>
+                {replaceModel}
                 <DropdownMenuSeparator />
                 <DropdownMenuItem variant="destructive" onSelect={onRemove}>
                   <Trash2 className="size-3.5" aria-hidden="true" />

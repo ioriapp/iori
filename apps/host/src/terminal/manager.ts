@@ -188,10 +188,7 @@ export class TerminalManager {
           .then(() => this.#connect(pending))
           .then(async () => {
             for (const terminal of this.#store.listTerminals())
-              this.#publish({
-                type: "terminal.updated",
-                terminal: this.summary(terminal.id)!,
-              });
+              this.refreshSummary(terminal.id);
             if (!this.continuedTerminals) this.onTerminalsLost?.();
             this.onCliProcessesChanged?.();
             if (this.#eventsReady) await this.#channel.call("commandsReady");
@@ -251,6 +248,10 @@ export class TerminalManager {
   }
   summary(id: string): TerminalSummary | undefined {
     return this.#runtime.summary(id);
+  }
+  refreshSummary(id: string) {
+    const terminal = this.summary(id);
+    if (terminal) this.#publish({ type: "terminal.updated", terminal });
   }
   visibleScreenLines(id: string): Promise<string[] | undefined> {
     return this.#call("visibleScreenLines", id);

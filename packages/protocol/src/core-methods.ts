@@ -229,6 +229,10 @@ export const coreMethods = {
   "terminal.closeAll": method(
     v.object({
       paths: v.pipe(v.array(pathSchema), v.minLength(1), v.maxLength(256)),
+      preview: v.optional(v.boolean()),
+      terminalIds: v.optional(
+        v.pipe(v.array(identifier), v.minLength(1), v.maxLength(512)),
+      ),
       confirmedIds: v.optional(v.pipe(v.array(identifier), v.maxLength(512))),
     }),
     { parse: parseTerminalCloseAllResult },

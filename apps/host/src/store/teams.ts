@@ -1,10 +1,16 @@
 import {
+  limitKey,
   nameOrder,
+  type Automation,
+  type ReplacedModelRef,
+  type ReplacedModelSummary,
   type Team,
   type TeamDefinition,
   type TeamRecord,
   type TeamSettings,
   type TeamMethod,
+  type TeamModelReplaceConflict,
+  type TeamModelReplaceResult,
   type TeamParamsByMethod,
   type TeamResultByMethod,
   type Response,
@@ -262,6 +268,94 @@ export function createTeamsRepository({
       ]),
     };
   }
+
+  function replaceModels(
+    params: TeamParamsByMethod["teams.model.replace"],
+  ): TeamModelReplaceResult {
+    const conflicts: TeamModelReplaceConflict[] = [];
+    const currentTeams = params.teams.map(({ teamId, baseVersion }) => {
+      const current = readTeam(teamId);
+      if (!current)
+        conflicts.push({ kind: "team", teamId, conflict: "deleted" });
+      else if (current.saved.version !== baseVersion)
+        conflicts.push({ kind: "team", teamId, conflict: "changed", current });
+      return current;
+    });
+    const automations: Automation[] = [];
+    const withName = <T extends ReplacedModelRef>(value: T): T => {
+      const cliName =
+        value.cliName ??
+        cliDefinitions.find((cli) => cli.id === value.cli)?.name;
+      return cliName ? { ...value, cliName } : value;
+    };
+    for (const {
+      id,
+      expectedCli,
+      expectedModel,
+      candidate,
+    } of params.automations ?? []) {
+      const row = database
+        .prepare("SELECT value_json FROM automations WHERE id = ?")
+        .get(id) as { value_json: string } | undefined;
+      if (!row) {
+        conflicts.push({
+          kind: "automation",
+          automationId: id,
+          conflict: "deleted",
+        });
+        continue;
+      }
+      const current = JSON.parse(row.value_json) as Automation;
+      const { target } = current;
+      if (
+        target.kind !== "cli" ||
+        target.candidate.cli !== expectedCli ||
+        target.candidate.model !== expectedModel
+      ) {
+        conflicts.push({
+          kind: "automation",
+          automationId: id,
+          conflict: "changed",
+        });
+        continue;
+      }
+      automations.push({
+        ...current,
+        target: { ...target, candidate: withName(candidate) },
+      });
+    }
+    if (conflicts.length) return { conflicts };
+
+    const from = withName(params.from);
+    const to = withName(params.to);
+    const teams = params.teams.map(
+      ({ teamId, definition, replacedCount }, index) =>
+        writeTeam(
+          teamId,
+          definition,
+          currentTeams[index],
+          undefined,
+          undefined,
+          { from, to, count: replacedCount },
+        ),
+    );
+    for (const automation of automations)
+      database
+        .prepare("UPDATE automations SET value_json = ? WHERE id = ?")
+        .run(JSON.stringify(automation), automation.id);
+    if (params.limitCopy) {
+      const { cli, model, limit } = params.limitCopy;
+      const settings = teamSettings();
+      const key = limitKey(cli, "model", model);
+      if (!settings.limits[key]) {
+        settings.limits[key] = limit;
+        saveTeamSettings(settings);
+        return { teams, automations, settings };
+      }
+    }
+    return { teams, automations };
+  }
+
   /** Synchronous SQLite transaction owns definitions, history and operation result together. */
   function teamOperation<M extends Exclude<TeamMethod, "cli.models">>(
     context: StoreContext,
@@ -285,7 +379,11 @@ export function createTeamsRepository({
     if (previous) return succeeded(previous);
     return transaction(() => {
       let result: unknown;
-      if (method === "teams.settings") {
+      if (method === "teams.model.replace") {
+        result = replaceModels(
+          params as TeamParamsByMethod["teams.model.replace"],
+        );
+      } else if (method === "teams.settings") {
         const settings = params as TeamSettings;
         result = {
           defaultTeam:
@@ -387,6 +485,7 @@ export function createTeamsRepository({
     before?: TeamRecord,
     restoredFrom?: number,
     editedFrom?: number,
+    replacedModel?: ReplacedModelSummary,
   ): TeamRecord {
     const {
       name,
@@ -432,6 +531,7 @@ export function createTeamsRepository({
     const history = {
       team,
       summary: before ? "" : "Team created",
+      ...(replacedModel ? { replacedModel } : {}),
       ...(restoredFrom === undefined
         ? before
           ? {

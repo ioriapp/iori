@@ -50,6 +50,7 @@ export interface TerminalSummary {
   cliResumePending?: boolean;
   teamConversation?: string;
   teamName?: string;
+  teamGoal?: string;
   /** Stable child identity, also after closing the parent or restarting Host. */
   teamChild?: string;
   cliResumeReason?: "exit";
@@ -91,12 +92,25 @@ export interface TerminalCloseWorking {
   command?: string;
 }
 
+export interface TerminalCloseItem {
+  id: string;
+  name: string;
+  subtitle?: string;
+  worktreePath: string;
+  createdAt: number;
+  isTeamParent?: boolean;
+  state?: "running" | "approval" | "question";
+  command?: string;
+  workingChildren?: TerminalCloseWorking[];
+}
+
 export interface TerminalCloseAllResult {
   closedIds: string[];
   failedIds: string[];
   totalCount: number;
   confirmationRequired?: boolean;
   working?: TerminalCloseWorking[];
+  items?: TerminalCloseItem[];
 }
 
 export interface TerminalDefaultShellResult {
