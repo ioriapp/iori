@@ -28,7 +28,6 @@ import {
 import { startUpdateChecks, useClientUpdate } from "./updates/controller.ts";
 import { UpdateMark } from "./updates/UpdateSettings.tsx";
 import {
-  createElement,
   useCallback,
   useEffect,
   useMemo,
@@ -45,6 +44,13 @@ import { translator } from "./i18n.ts";
 import { WorkspaceFrame, type LastWorkspaceTarget } from "./WorkspaceFrame.tsx";
 import { pruneOrgKeysForHosts } from "./navigation/sidebar-organization.ts";
 import { ReadingPanel } from "./reading/ReadingPanel.tsx";
+import {
+  DEFAULT_READING_VIEW_PREFERENCES,
+  mergeReadingViewPreferences,
+  readReadingViewPreferences,
+  type ReadingViewPreferences,
+} from "./reading/view-preferences.ts";
+import { ReadingViewPreferencesProvider } from "./reading/view-preferences-context.tsx";
 import {
   ErrorMessage,
   SettingsDialog,
@@ -96,6 +102,7 @@ const defaultPreferences: Preferences = {
   doubleClickMaximize: true,
   middleClickPopout: false,
   popoutCloseBehavior: "return",
+  readingView: DEFAULT_READING_VIEW_PREFERENCES,
   panelWidths: {},
   panelFullWidth: {},
 };
@@ -207,6 +214,7 @@ function readPreferences(value: unknown): Preferences {
       : defaultPreferences.middleClickPopout,
     popoutCloseBehavior:
       value.popoutCloseBehavior === "close" ? "close" : "return",
+    readingView: readReadingViewPreferences(value.readingView),
     hostOrder: value.hostOrder as string[] | undefined,
     sidebarCollapsed: stringArray(value.sidebarCollapsed),
     sidebarPinned: stringArray(value.sidebarPinned),
@@ -568,6 +576,16 @@ function AppContent({
       return savePreferences(next);
     },
     [savePreferences],
+  );
+
+  const changeReadingViewPreferences = useCallback(
+    (patch: Partial<ReadingViewPreferences>) => {
+      const current =
+        preferencesRef.current.readingView ?? DEFAULT_READING_VIEW_PREFERENCES;
+      const next = mergeReadingViewPreferences(current, patch);
+      if (next !== current) changePreferences({ readingView: next });
+    },
+    [changePreferences],
   );
 
   // Removing the last Host also unmounts the sidebar, so discard its keys here.
@@ -999,11 +1017,7 @@ function AppContent({
   const firstRun = !state.host || (state.revoked && adding);
   const canSetupHost = state.initial?.canSetupHost === true;
 
-  return createElement(
-    UsagePreferences.Provider,
-    {
-      value: usagePreferences,
-    },
+  const content = (
     <div
       className={cn(
         "relative h-dvh w-full overflow-hidden bg-background text-foreground",
@@ -1327,6 +1341,8 @@ function AppContent({
           doubleClickMaximize={preferences.doubleClickMaximize}
           middleClickPopout={preferences.middleClickPopout}
           popoutCloseBehavior={preferences.popoutCloseBehavior}
+          readingViewPreferences={preferences.readingView}
+          onReadingViewPreferencesChange={changeReadingViewPreferences}
           panelWidths={preferences.panelWidths}
           panelFullWidth={preferences.panelFullWidth}
           onPanelWidthsChange={(panelWidths) =>
@@ -1766,6 +1782,16 @@ function AppContent({
           </Button>
         </div>
       )}
-    </div>,
+    </div>
+  );
+  return (
+    <UsagePreferences.Provider value={usagePreferences}>
+      <ReadingViewPreferencesProvider
+        value={preferences.readingView}
+        onChange={changeReadingViewPreferences}
+      >
+        {content}
+      </ReadingViewPreferencesProvider>
+    </UsagePreferences.Provider>
   );
 }

@@ -47,13 +47,6 @@ import {
   type DiffComment,
 } from "./DiffComments.tsx";
 
-export type DiffPosition = TextPosition & { wrap: boolean };
-export const emptyDiffPosition = (): DiffPosition => ({
-  top: 0,
-  query: "",
-  wrap: false,
-});
-
 export const COMPACT_DIFF_HEADER_WIDTH = 480;
 
 export function isCompactDiffHeader(
@@ -346,6 +339,8 @@ export function DiffViewer({
   narrow = false,
   split = false,
   onSplitChange,
+  wrap,
+  onWrapChange,
   splitRatio,
   onSplitRatio,
   viewed,
@@ -367,8 +362,8 @@ export function DiffViewer({
   relativePath?: string;
   /** Increments when the Host may have a different diff for this source. */
   refreshKey: number;
-  position: DiffPosition;
-  onPosition: (value: DiffPosition) => void;
+  position: TextPosition;
+  onPosition: (value: TextPosition) => void;
   locale: string;
   lead?: ReactNode;
   title: ReactNode;
@@ -379,6 +374,8 @@ export function DiffViewer({
   narrow?: boolean;
   split?: boolean;
   onSplitChange?: (split: boolean) => void;
+  wrap: boolean;
+  onWrapChange: (wrap: boolean) => void;
   splitRatio?: number;
   onSplitRatio?: (ratio: number | undefined) => void;
   viewed?: boolean;
@@ -666,7 +663,7 @@ export function DiffViewer({
         effectiveSplit={effectiveSplit}
         split={split}
         viewed={viewed}
-        wrap={position.wrap}
+        wrap={wrap}
         locale={locale}
         onJumpHunk={jumpHunk}
         onOpenFind={() => setFindRequest((value) => value + 1)}
@@ -675,7 +672,7 @@ export function DiffViewer({
         onOpenInFiles={
           onOpenInFiles ? () => onOpenInFiles(openLine) : undefined
         }
-        onToggleWrap={() => onPosition({ ...position, wrap: !position.wrap })}
+        onToggleWrap={() => onWrapChange(!wrap)}
         onFileHistory={onFileHistory}
       />
       {shown.length > 0 && (
@@ -731,7 +728,7 @@ export function DiffViewer({
                 path={absolutePath}
                 relativePath={displayPath}
                 locale={locale}
-                wrap={position.wrap}
+                wrap={wrap}
                 scrollToRow={scrollToRow}
                 splitRatio={splitRatio}
                 onSplitRatio={onSplitRatio}
@@ -752,8 +749,8 @@ export function DiffViewer({
                 path={absolutePath}
                 lineOf={(index) => document.lineOf(index)}
                 position={position}
-                onPosition={(value) => onPosition({ ...position, ...value })}
-                wrap={position.wrap}
+                onPosition={onPosition}
+                wrap={wrap}
                 locale={locale}
                 dataId="git-diff"
                 findRequest={findRequest}

@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type RefObject,
@@ -28,6 +29,7 @@ import {
   type SavedPopoutFilesState,
 } from "../popout-files.ts";
 import { isSameMachineHost } from "../reading/local-file-manager.ts";
+import type { ReadingViewPreferences } from "../reading/view-preferences.ts";
 import {
   readingTabTarget,
   type DiffOpenRequest,
@@ -112,12 +114,21 @@ function findTargetByScopeKey(
   return undefined;
 }
 
+export type PopoutReadingViewProps = {
+  readingViewPreferences: ReadingViewPreferences;
+  onReadingViewPreferencesChange: (
+    patch: Partial<ReadingViewPreferences>,
+  ) => void;
+};
+
 export function usePopoutFiles({
   canPopout,
   theme,
   uiFontSize,
   language,
   popoutCloseBehavior,
+  readingViewPreferences,
+  onReadingViewPreferencesChange,
   scope,
   layoutScope,
   layoutLoading,
@@ -134,7 +145,7 @@ export function usePopoutFiles({
   updateScopeLayout,
   closeTabImmediate,
   viewServicesRef,
-}: {
+}: PopoutReadingViewProps & {
   canPopout: boolean;
   theme: string;
   uiFontSize: number;
@@ -195,14 +206,22 @@ export function usePopoutFiles({
   targetWorktreesRef.current = targetWorktrees;
   const agentTargetsRef = useRef(agentTargets);
   agentTargetsRef.current = agentTargets;
-  const themeRef = useRef(theme);
-  themeRef.current = theme;
-  const uiFontSizeRef = useRef(uiFontSize);
-  uiFontSizeRef.current = uiFontSize;
-  const languageRef = useRef(language);
-  languageRef.current = language;
-  const popoutCloseBehaviorRef = useRef(popoutCloseBehavior);
-  popoutCloseBehaviorRef.current = popoutCloseBehavior;
+  const preferences = useMemo(
+    () => ({
+      theme,
+      uiFontSize,
+      locale: language,
+      closeBehavior: popoutCloseBehavior,
+      readingView: readingViewPreferences,
+    }),
+    [theme, uiFontSize, language, popoutCloseBehavior, readingViewPreferences],
+  );
+  const preferencesRef = useRef(preferences);
+  preferencesRef.current = preferences;
+  const onReadingViewPreferencesChangeRef = useRef(
+    onReadingViewPreferencesChange,
+  );
+  onReadingViewPreferencesChangeRef.current = onReadingViewPreferencesChange;
 
   const registerFilesFlush = useCallback(
     (panelId: string, flush: FilesFlush | undefined) => {
@@ -299,10 +318,7 @@ export function usePopoutFiles({
         revealInFileManager,
         ...(initialViewState !== undefined ? { initialViewState } : {}),
         ...initialRequests,
-        theme: themeRef.current,
-        uiFontSize: uiFontSizeRef.current,
-        locale: languageRef.current,
-        closeBehavior: popoutCloseBehaviorRef.current,
+        ...preferencesRef.current,
         viewKind,
         ...(viewKind === "git" ? { agentTargets: agents } : {}),
       };
@@ -360,12 +376,7 @@ export function usePopoutFiles({
         lastAgentTargetsRef.current = JSON.stringify(
           agentTargetsCacheRef.current,
         );
-        lastPreferencesRef.current = JSON.stringify({
-          theme: payload.theme,
-          uiFontSize: payload.uiFontSize,
-          locale: payload.locale,
-          closeBehavior: payload.closeBehavior,
-        });
+        lastPreferencesRef.current = JSON.stringify(preferencesRef.current);
         lastWorktreesRef.current = JSON.stringify(payload.worktrees);
         await native.popoutOpen(
           POPOUT_FILES_LABEL,
@@ -588,25 +599,14 @@ export function usePopoutFiles({
     runAction(pendingAction.message);
   }, [loadedLayoutScope, layoutLoading, pendingAction, runAction, scope]);
 
-  // Sync theme, font size, locale, and close behavior changes to an open pop-out window.
+  // Device preferences apply even when the windows show different worktrees.
   useEffect(() => {
     if (!activePopout) return;
-    const serialized = JSON.stringify({
-      theme,
-      uiFontSize,
-      locale: language,
-      closeBehavior: popoutCloseBehavior,
-    });
+    const serialized = JSON.stringify(preferences);
     if (serialized === lastPreferencesRef.current) return;
     lastPreferencesRef.current = serialized;
-    void emitToPopout({
-      kind: "preferences",
-      theme,
-      uiFontSize,
-      locale: language,
-      closeBehavior: popoutCloseBehavior,
-    });
-  }, [activePopout, language, popoutCloseBehavior, theme, uiFontSize]);
+    void emitToPopout({ kind: "preferences", ...preferences });
+  }, [activePopout, preferences]);
 
   // Sync worktree list changes while viewing the popped-out tab's workspace.
   useEffect(() => {
@@ -639,6 +639,10 @@ export function usePopoutFiles({
   onMessageRef.current = (raw: string) => {
     const message = parsePopoutToMainMessage(raw);
     if (!message) return;
+    if (message.kind === "reading-view-preferences") {
+      onReadingViewPreferencesChangeRef.current(message.patch);
+      return;
+    }
     if (message.kind === "view-state") {
       if (message.scopeKey !== layoutScope.current) return;
       workspace.update((current) =>

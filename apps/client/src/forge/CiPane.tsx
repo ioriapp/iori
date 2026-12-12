@@ -49,6 +49,7 @@ import { cn } from "../lib/utils.ts";
 import type { OpenFile } from "../workspace-panel.tsx";
 import { SplitPane } from "../reading/SplitPane.tsx";
 import { useSavedViewState } from "../reading/savedViewState.ts";
+import { useReadingViewPreferences } from "../reading/view-preferences-context.tsx";
 import {
   WorktreePicker,
   type WorktreeChoice,
@@ -328,7 +329,6 @@ export type CiViewState = {
   selected?: Selection;
   listOpen: boolean;
   detailOpen: boolean;
-  wrap?: boolean;
   stepsOpen?: boolean;
   stepsHeight?: number;
   ratio?: number;
@@ -339,9 +339,13 @@ function readViewState(value: unknown): CiViewState {
   const saved: Partial<CiViewState> =
     value && typeof value === "object" ? { ...value } : {};
   return {
-    ...saved,
+    section: saved.section,
+    selected: saved.selected,
     listOpen: saved.listOpen !== false,
     detailOpen: saved.detailOpen === true,
+    stepsOpen: saved.stepsOpen,
+    stepsHeight: saved.stepsHeight,
+    ratio: saved.ratio,
   };
 }
 
@@ -442,6 +446,8 @@ function CiWorkspace({
   onSendTextToTerminal,
 }: CiPaneProps) {
   const t = translator(locale);
+  const { preferences, update: updatePreferences } =
+    useReadingViewPreferences();
   const [view, setView] = useState(() => readViewState(viewState));
   const activeSection: CiSection = view.section === "pr" ? "pr" : "ci";
   const update = (value: Partial<CiViewState>) =>
@@ -1154,7 +1160,7 @@ function CiWorkspace({
         }
         agentTargets={onSendTextToTerminal ? agentTargets : []}
         hasLogs={selected.kind === "job" && Boolean(ci.logs)}
-        wrap={view.wrap === true}
+        wrap={preferences.ciLogWrap}
         jobUrl={selected.kind === "job" ? selected.job.url : undefined}
         locale={locale}
         onSendFailure={(terminalId) => {
@@ -1169,7 +1175,9 @@ function CiWorkspace({
           onSendTextToTerminal(message, terminalId);
         }}
         onOpenFind={() => setFindRequest((value) => value + 1)}
-        onToggleWrap={() => update({ wrap: !view.wrap })}
+        onToggleWrap={() =>
+          updatePreferences({ ciLogWrap: !preferences.ciLogWrap })
+        }
         onOpenBrowser={
           selected.kind === "job" && selected.job.url
             ? () => openUrl(selected.job.url)
@@ -1191,7 +1199,7 @@ function CiWorkspace({
             hostKey={hostKey}
             root={root}
             job={selected.job}
-            wrap={view.wrap === true}
+            wrap={preferences.ciLogWrap}
             refresh={logRefresh}
             stepsOpen={view.stepsOpen !== false}
             onStepsOpen={(stepsOpen) => update({ stepsOpen })}

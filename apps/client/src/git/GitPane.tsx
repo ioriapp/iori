@@ -43,6 +43,8 @@ import { Input } from "../components/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "../components/ui/tabs";
 import { SplitPane } from "../reading/SplitPane.tsx";
 import { useSavedViewState } from "../reading/savedViewState.ts";
+import type { TextPosition } from "../reading/TextRows.tsx";
+import { useReadingViewPreferences } from "../reading/view-preferences-context.tsx";
 import {
   WorktreePicker,
   type WorktreeChoice,
@@ -55,11 +57,7 @@ import { usePagedList } from "../reading/paged.ts";
 import { readErrorCopy, type ReadingTransport } from "../reading/transport.ts";
 import { formatDate } from "../reading/format.ts";
 import { LIST_ROW_PROBE_CLASS, useRowHeight } from "../reading/rowHeight.ts";
-import {
-  DiffViewer,
-  emptyDiffPosition,
-  type DiffPosition,
-} from "./DiffViewer.tsx";
+import { DiffViewer } from "./DiffViewer.tsx";
 import { CommitDetail } from "./CommitDetail.tsx";
 import {
   ChangeIcon,
@@ -122,8 +120,6 @@ export type GitViewState = {
   mode: "changes" | "history";
   scope?: "working" | "branch";
   baseBranch?: string;
-  listLayout?: "flat" | "tree";
-  splitDiff?: boolean;
   splitDiffRatio?: number;
   commitDetailHeight?: number;
   change?: Selected;
@@ -135,7 +131,7 @@ export type GitViewState = {
   closed: GitChangeArea[];
   listOpen: boolean;
   detailOpen: boolean;
-  diff: DiffPosition;
+  diff: TextPosition;
   /** The list's share of the width, in percent. */
   ratio?: number;
   /** Review comments not yet sent to an Agent. */
@@ -152,23 +148,34 @@ type Row =
   | { section: GitChangeArea; count: number }
   | { area: GitChangeArea; index: number };
 
+function readDiffPosition(saved?: Partial<TextPosition>): TextPosition {
+  const { top = 0, query = "", selection, match } = saved ?? {};
+  return { top, query, selection, match };
+}
+
 // A saved state is read leniently; the shape is iori's own, so only the types
 // the View relies on are kept.
 function readViewState(value: unknown): ViewState {
   const saved: Partial<ViewState> =
     value && typeof value === "object" ? { ...value } : {};
   return {
-    ...saved,
     mode: saved.mode === "history" ? "history" : "changes",
     scope: saved.scope === "branch" ? "branch" : "working",
     baseBranch:
       typeof saved.baseBranch === "string" ? saved.baseBranch : undefined,
-    listLayout: saved.listLayout === "tree" ? "tree" : "flat",
-    splitDiff: saved.splitDiff === true,
+    splitDiffRatio: saved.splitDiffRatio,
+    commitDetailHeight: saved.commitDetailHeight,
+    change: saved.change,
+    stage: saved.stage,
+    commit: saved.commit,
+    parent: saved.parent,
+    commitFile: saved.commitFile,
+    filter: saved.filter,
     closed: Array.isArray(saved.closed) ? saved.closed : [],
     listOpen: saved.listOpen !== false,
     detailOpen: saved.detailOpen === true,
-    diff: { ...emptyDiffPosition(), ...saved.diff },
+    diff: readDiffPosition(saved.diff),
+    ratio: saved.ratio,
     comments: Array.isArray(saved.comments) ? saved.comments : [],
     viewedFingerprints:
       saved.viewedFingerprints && typeof saved.viewedFingerprints === "object"
@@ -212,6 +219,8 @@ function GitWorkspace({
 }: GitPaneProps) {
   const ja = locale.startsWith("ja");
   const t = translator(locale);
+  const { preferences, update: updatePreferences } =
+    useReadingViewPreferences();
   const [view, setView] = useState(() => readViewState(viewState));
   const [narrow, setNarrow] = useState(false);
   const [repository, setRepository] = useState<GitRepositoryStatus>();
@@ -324,7 +333,7 @@ function GitWorkspace({
             },
             stage: undefined,
             detailOpen: true,
-            diff: emptyDiffPosition(),
+            diff: readDiffPosition(),
           });
         } else {
           update({
@@ -379,7 +388,7 @@ function GitWorkspace({
           },
           stage: entry.stages?.includes(2) ? 2 : entry.stages?.[0],
           detailOpen: true,
-          diff: emptyDiffPosition(),
+          diff: readDiffPosition(),
         });
       } else {
         update({ mode: "changes", scope: "working" });
@@ -488,7 +497,7 @@ function GitWorkspace({
   );
 
   const scope = view.scope ?? "working";
-  const listLayout = view.listLayout ?? "flat";
+  const listLayout = preferences.gitListLayout;
   const matchedBase = view.baseBranch
     ? branchesState.branches.includes(view.baseBranch)
       ? view.baseBranch
@@ -727,7 +736,7 @@ function GitWorkspace({
         },
         stage: entry.stages?.includes(2) ? 2 : entry.stages?.[0],
         detailOpen: true,
-        diff: emptyDiffPosition(),
+        diff: readDiffPosition(),
       });
     },
     [],
@@ -1092,7 +1101,9 @@ function GitWorkspace({
           }
           title={listLayout === "tree" ? t("View as list") : t("View as tree")}
           onClick={() =>
-            update({ listLayout: listLayout === "tree" ? "flat" : "tree" })
+            updatePreferences({
+              gitListLayout: listLayout === "tree" ? "flat" : "tree",
+            })
           }
         >
           {listLayout === "tree" ? <List /> : <FolderTree />}
@@ -1735,6 +1746,17 @@ function GitWorkspace({
   const activeComments = change
     ? comments.filter((comment) => comment.path === change.path)
     : [];
+  const diffDisplay = {
+    split: preferences.gitSplitDiff,
+    onSplitChange: (gitSplitDiff: boolean) =>
+      updatePreferences({ gitSplitDiff }),
+    splitRatio: view.splitDiffRatio,
+    onSplitRatio: (splitDiffRatio?: number) => update({ splitDiffRatio }),
+    wrap: preferences.gitDiffWrap,
+    onWrapChange: (gitDiffWrap: boolean) => updatePreferences({ gitDiffWrap }),
+    position: view.diff,
+    onPosition: (diff: TextPosition) => update({ diff }),
+  };
   const detail =
     view.mode === "changes" ? (
       change && changeSource ? (
@@ -1744,10 +1766,7 @@ function GitWorkspace({
           onBackHandler={setImageBack}
           active={visible && (!narrow || view.detailOpen)}
           narrow={narrow}
-          split={Boolean(view.splitDiff)}
-          onSplitChange={(splitDiff) => update({ splitDiff })}
-          splitRatio={view.splitDiffRatio}
-          onSplitRatio={(splitDiffRatio) => update({ splitDiffRatio })}
+          {...diffDisplay}
           viewed={viewedPaths.has(change.path)}
           onToggleViewed={() => toggleViewed(change.path)}
           onOpenInFiles={
@@ -1805,8 +1824,6 @@ function GitWorkspace({
           absolutePath={change.absolutePath}
           relativePath={change.path}
           refreshKey={diffRefresh}
-          position={view.diff}
-          onPosition={(diff) => update({ diff })}
           locale={locale}
           lead={listToggle}
           title={
@@ -1858,7 +1875,7 @@ function GitWorkspace({
                         data-iori-action="git-conflict-stage"
                         data-stage={stage}
                         onClick={() =>
-                          update({ stage, diff: emptyDiffPosition() })
+                          update({ stage, diff: readDiffPosition() })
                         }
                       >
                         {stage === 1
@@ -1899,10 +1916,7 @@ function GitWorkspace({
         onBackHandler={setImageBack}
         active={visible && (!narrow || view.detailOpen)}
         narrow={narrow}
-        split={Boolean(view.splitDiff)}
-        onSplitChange={(splitDiff) => update({ splitDiff })}
-        splitRatio={view.splitDiffRatio}
-        onSplitRatio={(splitDiffRatio) => update({ splitDiffRatio })}
+        {...diffDisplay}
         onOpenInFiles={
           onOpenFile && view.commitFile.kind !== "deleted"
             ? (line) =>
@@ -1926,8 +1940,6 @@ function GitWorkspace({
         absolutePath={view.commitFile.absolutePath}
         relativePath={view.commitFile.path}
         refreshKey={0}
-        position={view.diff}
-        onPosition={(diff) => update({ diff })}
         locale={locale}
         lead={
           <>
@@ -1980,7 +1992,7 @@ function GitWorkspace({
         parent={view.parent}
         onParent={(parent) => update({ parent })}
         onOpenFile={(commitFile) =>
-          update({ commitFile, diff: emptyDiffPosition() })
+          update({ commitFile, diff: readDiffPosition() })
         }
         detailHeight={view.commitDetailHeight}
         onDetailHeight={(commitDetailHeight) => update({ commitDetailHeight })}

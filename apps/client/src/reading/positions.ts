@@ -4,7 +4,6 @@ import type { MarkdownPosition } from "../files/MarkdownSurface.tsx";
 
 /** Where the user was in one file: kept per Host, folder and path. */
 export type FilePosition = TextPosition & {
-  wrap: boolean;
   /** A Markdown file shown as source instead of drawn. */
   source: boolean;
   markdown: MarkdownPosition;
@@ -13,7 +12,6 @@ export type FilePosition = TextPosition & {
 export const emptyPosition = (): FilePosition => ({
   top: 0,
   query: "",
-  wrap: false,
   source: false,
   markdown: { line: 1, query: "" },
 });
@@ -30,9 +28,12 @@ export interface ReadingPositions {
 export const nativeReadingPositions: ReadingPositions = {
   async load(key) {
     const value = await native.loadView<Partial<FilePosition>>(key);
-    return value && typeof value === "object"
-      ? { ...emptyPosition(), ...value }
-      : null;
+    if (!value || typeof value !== "object") return null;
+    const { top, query, selection, match, source, markdown } = {
+      ...emptyPosition(),
+      ...value,
+    };
+    return { top, query, selection, match, source, markdown };
   },
   save(key, value) {
     return native.saveView(key, value);

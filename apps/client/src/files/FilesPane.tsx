@@ -41,7 +41,6 @@ import {
   type FileEntry,
   type FileInfo,
   type FilePropertiesText,
-  type FilesSortOrder,
   type GitChangeEntry,
 } from "@iori/protocol";
 import { cn } from "cn";
@@ -58,6 +57,7 @@ import {
   DropdownMenuTrigger,
 } from "../components/ui/dropdown-menu";
 import { SplitPane } from "../reading/SplitPane.tsx";
+import { useReadingViewPreferences } from "../reading/view-preferences-context.tsx";
 import {
   useSaveOnPageHide,
   useSavedViewState,
@@ -165,7 +165,6 @@ export type FilesViewState = {
   detailOpen: boolean;
   listOpen: boolean;
   expanded: string[];
-  sortOrder?: FilesSortOrder;
   /** The list's share of the width, in percent. */
   ratio?: number;
 };
@@ -185,7 +184,6 @@ function readViewState(value: unknown): FilesViewState {
     detailOpen: saved.detailOpen === true,
     listOpen: saved.listOpen !== false,
     expanded: strings(saved.expanded),
-    sortOrder: saved.sortOrder === "modified" ? "modified" : "name",
     ratio: typeof saved.ratio === "number" ? saved.ratio : undefined,
   };
 }
@@ -243,6 +241,8 @@ function FilesWorkspace({
   registerFlush,
 }: FilesPaneProps) {
   const t = translator(locale);
+  const { preferences, update } = useReadingViewPreferences();
+  const { filesWrap: wrap, filesSortOrder: sortOrder } = preferences;
   const [view, setView] = useState(() =>
     standalone
       ? {
@@ -1128,15 +1128,11 @@ function FilesWorkspace({
       entry.targetKind === "directory" &&
       entry.symlinkTarget === "inside_root");
 
-  const sortOrder = view.sortOrder ?? "name";
   const sortChoices = (
     <DropdownMenuRadioGroup
       value={sortOrder}
       onValueChange={(value) =>
-        setView((prev) => ({
-          ...prev,
-          sortOrder: value === "modified" ? "modified" : "name",
-        }))
+        update({ filesSortOrder: value === "modified" ? "modified" : "name" })
       }
     >
       <DropdownMenuRadioItem value="name">
@@ -1577,12 +1573,10 @@ function FilesWorkspace({
           size="icon-sm"
           className="aria-pressed:bg-accent aria-pressed:text-accent-foreground [@media(pointer:coarse)]:size-11"
           data-iori-action="file-wrap"
-          aria-pressed={Boolean(position?.wrap)}
+          aria-pressed={wrap}
           aria-label={t("Wrap lines")}
           title={t("Wrap lines")}
-          onClick={() =>
-            updatePosition((current) => ({ ...current, wrap: !current.wrap }))
-          }
+          onClick={() => update({ filesWrap: !wrap })}
         >
           <WrapText />
         </Button>
@@ -1671,7 +1665,7 @@ function FilesWorkspace({
         onPosition={(value) =>
           updatePosition((current) => ({ ...current, ...value }))
         }
-        wrap={position.wrap}
+        wrap={wrap}
         locale={locale}
         editing={!coarsePointer || mobileEditing}
         onEditingChange={(next) => {
@@ -1745,7 +1739,7 @@ function FilesWorkspace({
           onPosition={(value) =>
             updatePosition((current) => ({ ...current, ...value }))
           }
-          wrap={position.wrap}
+          wrap={wrap}
           locale={locale}
           findRequest={findRequest}
           goToRequest={goToRequest}

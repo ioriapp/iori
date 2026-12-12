@@ -37,6 +37,12 @@ import {
 } from "./popout-files.ts";
 import { revealInFileManagerLabelKey } from "./reading/local-file-manager.ts";
 import {
+  DEFAULT_READING_VIEW_PREFERENCES,
+  mergeReadingViewPreferences,
+  type ReadingViewPreferences,
+} from "./reading/view-preferences.ts";
+import { ReadingViewPreferencesProvider } from "./reading/view-preferences-context.tsx";
+import {
   createReadingTransport,
   type HostConnections,
 } from "./reading/transport.ts";
@@ -246,6 +252,16 @@ export function PopoutFilesApp() {
     uiFontSize: 16,
     locale: navigator.language,
   }));
+  const [readingView, setReadingView] = useState(
+    DEFAULT_READING_VIEW_PREFERENCES,
+  );
+  const changeReadingViewPreferences = useCallback(
+    (patch: Partial<ReadingViewPreferences>) => {
+      setReadingView((current) => mergeReadingViewPreferences(current, patch));
+      void send({ kind: "reading-view-preferences", patch });
+    },
+    [],
+  );
   const [closing, setClosing] = useState(false);
   // Local requests use a different sequence from those arriving from the main window.
   const localSequence = useRef(0);
@@ -280,6 +296,7 @@ export function PopoutFilesApp() {
 
   const show = async (payload: PopoutFilesPayload) => {
     const id = ++sessions.current;
+    setReadingView(payload.readingView ?? DEFAULT_READING_VIEW_PREFERENCES);
     const initial = await native.initial().catch(() => undefined);
     if (id !== sessions.current) return;
     const host = initial?.hosts.find(
@@ -394,6 +411,7 @@ export function PopoutFilesApp() {
     const message = parseMainToPopoutMessage(raw);
     if (!message) return;
     if (message.kind === "preferences") {
+      if (message.readingView) setReadingView(message.readingView);
       if (message.closeBehavior) {
         closeBehaviorRef.current = message.closeBehavior;
       }
@@ -513,7 +531,10 @@ export function PopoutFilesApp() {
     >
       <WindowChrome t={t} />
       {typeof shown === "object" && !closing && (
-        <>
+        <ReadingViewPreferencesProvider
+          value={readingView}
+          onChange={changeReadingViewPreferences}
+        >
           <header
             className={cn(
               "relative z-[1] flex h-[var(--window-caption-height,35px)] flex-none items-center gap-2 border-b border-border bg-sidebar pl-3",
@@ -561,7 +582,7 @@ export function PopoutFilesApp() {
             />
           </div>
           <FileTransferDialogs />
-        </>
+        </ReadingViewPreferencesProvider>
       )}
       {shown === "unavailable" && (
         <main className="grid min-h-0 flex-1 place-items-center p-6">

@@ -68,7 +68,10 @@ import {
   WorkspaceViewServicesContext,
   worktreeLabel,
 } from "./workspace-panel.tsx";
-import { usePopoutFiles } from "./workspace/use-popout-files.ts";
+import {
+  usePopoutFiles,
+  type PopoutReadingViewProps,
+} from "./workspace/use-popout-files.ts";
 import { createWorkspaceStore } from "./workspace-state.ts";
 import {
   useWorktreeRemovalFlow,
@@ -147,6 +150,8 @@ function WorkspaceFrameInner({
   doubleClickMaximize,
   middleClickPopout,
   popoutCloseBehavior,
+  readingViewPreferences,
+  onReadingViewPreferencesChange,
   panelWidths,
   panelFullWidth,
   onPanelWidthsChange,
@@ -175,10 +180,11 @@ function WorkspaceFrameInner({
   onMaintenanceClisReader,
   onUsageHostChange,
   onStatusCommandsChange,
-}: WorkspaceFrameProps & {
-  onUsageHostChange: (hostKey: string) => void;
-  onStatusCommandsChange: (state: WorkspaceStatusCommandsState) => void;
-}) {
+}: WorkspaceFrameProps &
+  PopoutReadingViewProps & {
+    onUsageHostChange: (hostKey: string) => void;
+    onStatusCommandsChange: (state: WorkspaceStatusCommandsState) => void;
+  }) {
   const { isMobile, openMobile, setOpenMobile } = useSidebar();
   const hosts = useMemo(() => state.initial?.hosts ?? [], [state.initial]);
   const nativeMobile = Boolean(state.initial?.mobile);
@@ -588,6 +594,8 @@ function WorkspaceFrameInner({
     uiFontSize,
     language,
     popoutCloseBehavior,
+    readingViewPreferences,
+    onReadingViewPreferencesChange,
     scope,
     layoutScope,
     layoutLoading,
@@ -1754,7 +1762,9 @@ function WorkspaceFrameInner({
   );
 }
 
-export function WorkspaceFrame(props: WorkspaceFrameProps) {
+export function WorkspaceFrame(
+  props: WorkspaceFrameProps & PopoutReadingViewProps,
+) {
   const [usageHost, setUsageHost] = useState(props.state.host?.publicKey ?? "");
   const [statusCommands, setStatusCommands] =
     useState<WorkspaceStatusCommandsState>();

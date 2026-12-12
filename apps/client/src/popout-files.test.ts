@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import test from "node:test";
 import ts from "typescript";
+import { DEFAULT_READING_VIEW_PREFERENCES } from "./reading/view-preferences.ts";
 import type {
   MainToPopoutMessage,
   PopoutFilesPayload,
@@ -166,6 +167,30 @@ test("a pop-out payload is read back from its JSON text as it was given", () => 
   assert.deepEqual(
     parsePopoutFilesPayload(JSON.stringify(requested)),
     requested,
+  );
+});
+
+test("the pop-out receives reading preferences on opening and on subsequent changes", () => {
+  const readingView = { filesWrap: true, gitListLayout: "tree", ciLogWrap: 1 };
+  const expected = {
+    ...DEFAULT_READING_VIEW_PREFERENCES,
+    filesWrap: true,
+    gitListLayout: "tree",
+  };
+  assert.deepEqual(
+    parsePopoutFilesPayload(JSON.stringify({ ...payload, readingView }))
+      ?.readingView,
+    expected,
+  );
+  const update = {
+    kind: "preferences",
+    theme: "dark",
+    uiFontSize: 16,
+    locale: "ja",
+  };
+  assert.deepEqual(
+    parseMainToPopoutMessage(JSON.stringify({ ...update, readingView })),
+    { ...update, readingView: expected },
   );
 });
 
@@ -368,6 +393,27 @@ test("each message the pop-out sends to the main window is read back as sent", (
     assert.deepEqual(
       parsePopoutToMainMessage(JSON.stringify(message)),
       message,
+    );
+});
+
+test("the pop-out can change only valid reading preferences without a workspace scope", () => {
+  const kind = "reading-view-preferences";
+  const patch = { gitDiffWrap: false, filesSortOrder: "size", theme: "light" };
+  assert.deepEqual(parsePopoutToMainMessage(JSON.stringify({ kind, patch })), {
+    kind,
+    patch: { gitDiffWrap: false },
+  });
+  for (const invalid of [
+    undefined,
+    null,
+    [],
+    {},
+    { filesWrap: 1 },
+    { theme: "light" },
+  ])
+    assert.equal(
+      parsePopoutToMainMessage(JSON.stringify({ kind, patch: invalid })),
+      undefined,
     );
 });
 

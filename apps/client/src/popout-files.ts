@@ -1,5 +1,10 @@
 import type { AgentTarget } from "./forge/AgentTargetPicker.tsx";
 import {
+  readReadingViewPreferences,
+  readReadingViewPreferencesPatch,
+  type ReadingViewPreferences,
+} from "./reading/view-preferences.ts";
+import {
   viewStateKey,
   type DiffOpenRequest,
   type FileHistoryRequest,
@@ -50,6 +55,7 @@ export type PopoutFilesPayload = {
   uiFontSize: number;
   locale: string;
   closeBehavior?: PopoutCloseBehavior;
+  readingView?: ReadingViewPreferences;
   viewKind?: PopoutViewKind;
   agentTargets?: AgentTarget[];
   /** Like `openRequest`, these travel with the payload to the View it opens. */
@@ -66,6 +72,7 @@ export type MainToPopoutMessage =
       uiFontSize: number;
       locale: string;
       closeBehavior?: PopoutCloseBehavior;
+      readingView?: ReadingViewPreferences;
     }
   | { kind: "worktrees"; worktrees: WorktreeChoice[] }
   | { kind: "agent-targets"; agentTargets: AgentTarget[] }
@@ -75,6 +82,7 @@ export type MainToPopoutMessage =
   | { kind: "close-tab" };
 
 export type PopoutToMainMessage =
+  | { kind: "reading-view-preferences"; patch: Partial<ReadingViewPreferences> }
   | {
       kind: "view-state";
       scopeKey: string;
@@ -175,6 +183,8 @@ const isCloseBehavior = (value: unknown): value is PopoutCloseBehavior =>
   value === "return" || value === "close";
 const isViewKind = (value: unknown): value is PopoutViewKind =>
   value === "files" || value === "file" || value === "git";
+const readOptionalReadingView = (value: unknown) =>
+  value === undefined ? undefined : readReadingViewPreferences(value);
 
 /** An absent member is fine; a member of another type is not. */
 const absentOr = <T>(
@@ -399,6 +409,7 @@ export function parsePopoutFilesPayload(
     uiFontSize,
     locale,
     closeBehavior,
+    readingView: readOptionalReadingView(value.readingView),
     viewKind,
     agentTargets,
     fileHistoryRequest,
@@ -434,6 +445,7 @@ export function parseMainToPopoutMessage(
             uiFontSize,
             locale,
             closeBehavior,
+            readingView: readOptionalReadingView(value.readingView),
           })
         : null;
     }
@@ -461,14 +473,19 @@ export function parseMainToPopoutMessage(
   }
 }
 
-/** A message from the pop-out to the main window; null when it is unusable. */
+/** An empty settings patch is ignored; malformed workspace messages return null. */
 export function parsePopoutToMainMessage(
   raw: string,
-): PopoutToMainMessage | null {
+): PopoutToMainMessage | null | undefined {
   const value = parseJson(raw);
-  if (!isFields(value) || !isText(value.scopeKey)) return null;
-  const { scopeKey } = value;
+  if (!isFields(value)) return null;
   const kind = value.kind;
+  if (kind === "reading-view-preferences") {
+    const patch = readReadingViewPreferencesPatch(value.patch);
+    return Object.keys(patch).length ? { kind, patch } : undefined;
+  }
+  const { scopeKey } = value;
+  if (!isText(scopeKey)) return null;
   switch (kind) {
     case "view-state": {
       const { tabId, panelId, state } = value;
