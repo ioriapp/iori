@@ -134,8 +134,9 @@ for (const { title, path, fragment, tab, content } of [
     tab: "Files",
     content: (page: Page) =>
       page
-        .locator('[data-iori-line="3"][data-selected="true"]')
-        .getByText(linkedFileBody),
+        .locator('[data-iori-part="markdown-rendered"]')
+        .getByText(linkedFileBody)
+        .and(page.locator('[data-iori-markdown-highlight="true"]')),
   },
 ]) {
   test(title, { tag: "@desktop" }, async ({ page, registeredApp: app }) => {

@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { access, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import { syncBuiltinESMExports } from "node:module";
 import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { chromium, devices } from "@playwright/test";
+import { parseArgs } from "node:util";
+import { chromium, devices, expect } from "@playwright/test";
 import { inviteToText } from "../../packages/protocol/src/index.ts";
 import { linkGit, writeFakeCli } from "../host/environment.mjs";
 import { startHostTest } from "../host/process.mjs";
@@ -17,80 +17,163 @@ syncBuiltinESMExports();
 
 const root = resolve(import.meta.dirname, "../..");
 const imagesDir = join(root, "docs/images");
-const fakeCliPath = fileURLToPath(new URL("./fake-cli.mjs", import.meta.url));
-const hostnameHookPath = fileURLToPath(
-  new URL("./hostname.mjs", import.meta.url),
+const fakeCli = new URL("./fake-cli.mjs", import.meta.url).href;
+const hostnameHook = new URL("./hostname.mjs", import.meta.url).href;
+
+const scenes = [
+  "hero",
+  "files-markdown",
+  "team-board",
+  "records",
+  "worktrees-git",
+  "automations",
+  "mobile-attention",
+  "mobile-terminal",
+];
+const { values } = parseArgs({
+  options: { only: { type: "string" }, theme: { type: "string" } },
+});
+const selected = new Set(values.only?.split(",") ?? scenes);
+for (const name of selected)
+  assert.ok(
+    scenes.includes(name),
+    `--only expects one or more of: ${scenes.join(", ")}`,
+  );
+const themes = values.theme === undefined ? ["dark", "light"] : [values.theme];
+assert.ok(
+  themes.every((theme) => ["dark", "light"].includes(theme)),
+  "--theme expects dark or light",
 );
 
-const initialLoginForm = `import { useState } from "react";
+const initialLoginForm = `import { useState, type FormEvent } from "react";
 import { signIn } from "./auth";
 
 export function LoginForm() {
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [isSubmitting, setSubmitting] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  async function handleSubmit(event) {
-    event.preventDefault();
-    setSubmitting(true);
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const data = new FormData(e.currentTarget);
+    setBusy(true);
     setError("");
+
     try {
-      await signIn(email, password);
-      setSubmitting(false);
+      await signIn(data);
+      setBusy(false);
     } catch {
-      setError("We couldn't sign you in. Please try again.");
+      setError("Sign-in failed. Please try again.");
     }
   }
 
   return (
-    <form onSubmit={handleSubmit}>
+    <form onSubmit={submit}>
       <h1>Welcome back</h1>
-      <label>Email<input value={email} onChange={e => setEmail(e.target.value)} /></label>
-      <label>Password<input type="password" value={password} onChange={e => setPassword(e.target.value)} /></label>
+      <label>Email <input name="email" /></label>
+      <label>Password
+        <input name="password" type="password" />
+      </label>
       {error && <p role="alert">{error}</p>}
-      <button disabled={isSubmitting}>{isSubmitting ? "Signing in…" : "Sign in"}</button>
+      <button disabled={busy}>
+        {busy ? "Signing in…" : "Sign in"}
+      </button>
     </form>
   );
 }
 `;
 
-const fixedLoginForm = initialLoginForm.replace(
-  `      await signIn(email, password);
-      setSubmitting(false);
-    } catch {
-      setError("We couldn't sign you in. Please try again.");
-    }`,
-  `      await signIn(email, password);
-    } catch {
-      setError("We couldn't sign you in. Please try again.");
-    } finally {
-      setSubmitting(false);
-    }`,
-);
+const fixedLoginForm = initialLoginForm
+  .replace("      setBusy(false);\n", "")
+  .replace("    }\n  }", "    } finally {\n      setBusy(false);\n    }\n  }");
+
+const signInGuide = `# Sign-in retries
+
+A failed request should never lock someone out of the sign-in form.
+
+## Request states
+
+| State | Submit button | Feedback |
+| --- | --- | --- |
+| Ready | Enabled | Sign in |
+| Pending | Disabled | Signing in… |
+| Failed | Enabled | Show an inline error |
+
+## Retry behavior
+
+When \`signIn\` fails, the form stays open. The user can correct a password and try again.
+
+- Keep the email address in the form.
+- Announce the error with \`role="alert"\`.
+- Reset \`busy\` in the \`finally\` block, even if the request fails.
+
+## Regression test
+
+Run the form tests before merging the fix.
+
+\`\`\`sh
+npm test -- LoginForm
+\`\`\`
+
+Check that the second request succeeds without a page reload.
+`;
 
 async function loadForbiddenValues() {
-  const { forbidden } = JSON.parse(
-    await readFile(join(os.homedir(), ".config/iori/publish.json"), "utf8"),
-  );
-  assert.ok(Array.isArray(forbidden) && forbidden.length > 0);
-  return [...forbidden, "/root/projects"];
+  let contents;
+  try {
+    contents = await readFile(
+      join(os.homedir(), ".config/iori/publish.json"),
+      "utf8",
+    );
+  } catch (error) {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  }
+  // A JSON syntax error can otherwise include the private values themselves.
+  try {
+    const { forbidden } = JSON.parse(contents);
+    if (
+      Array.isArray(forbidden) &&
+      forbidden.every((value) => typeof value === "string")
+    )
+      return forbidden;
+  } catch {
+    // Report only the name of the invalid field.
+  }
+  throw new Error("Expected a forbidden string array in publish.json");
 }
 
 async function prepareSampleRepository(projectsDir) {
   const repository = join(projectsDir, "acme-web");
   const settingsWorktree = join(projectsDir, "acme-web-settings");
-  const loginWorktree = join(projectsDir, "acme-web-login");
+  const loginWorktree = join(projectsDir, "login");
   await mkdir(join(repository, "src"), { recursive: true });
+  await mkdir(join(repository, "docs"));
+  await writeFile(
+    join(repository, "docs/sign-in.md"),
+    signInGuide.split("## Regression test")[0],
+  );
   await writeFile(join(repository, "src/LoginForm.tsx"), initialLoginForm);
   await writeFile(
+    join(repository, "src/App.tsx"),
+    'import { LoginForm } from "./LoginForm";\n\nexport default function App() {\n  return <main><LoginForm /></main>;\n}\n',
+  );
+  await writeFile(
+    join(repository, "README.md"),
+    "# Acme Web\n\n[Sign-in retries](docs/sign-in.md)\n",
+  );
+  await writeFile(join(repository, ".gitignore"), "node_modules/\ndist/\n");
+  await writeFile(
+    join(repository, "tsconfig.json"),
+    '{"compilerOptions":{"jsx":"react-jsx","strict":true}}\n',
+  );
+  await writeFile(
     join(repository, "src/auth.ts"),
-    'export async function signIn(email: string, password: string) {\n  return fetch("/api/session", { method: "POST", body: JSON.stringify({ email, password }) });\n}\n',
+    'export async function signIn(body: FormData) {\n  const response = await fetch("/api/session", { method: "POST", body });\n  if (!response.ok) throw new Error("Sign-in failed");\n}\n',
   );
   await writeFile(
     join(repository, "package.json"),
     JSON.stringify(
-      { name: "acme-web", private: true, scripts: { test: "node --test" } },
+      { name: "acme-web", private: true, scripts: { test: "vitest run" } },
       null,
       2,
     ) + "\n",
@@ -107,7 +190,7 @@ async function prepareSampleRepository(projectsDir) {
         "user.email=alex@example.invalid",
         ...args,
       ],
-      { stdio: "pipe" },
+      { stdio: "pipe", env: { HOME: projectsDir, PATH: process.env.PATH } },
     );
   git(repository, "init", "-b", "main");
   git(repository, "add", ".");
@@ -121,7 +204,11 @@ async function prepareSampleRepository(projectsDir) {
     settingsWorktree,
   );
   git(repository, "worktree", "add", "-b", "fix/login-retry", loginWorktree);
-  return { repository, settingsWorktree, loginWorktree };
+  const guide = join(loginWorktree, "docs/sign-in.md");
+  await writeFile(guide, signInGuide);
+  const modified = new Date("2026-09-17T09:30:00Z");
+  await utimes(guide, modified, modified);
+  return { repository, loginWorktree };
 }
 
 async function waitUntil(description, check, timeoutMs = 30_000) {
@@ -142,53 +229,128 @@ async function waitUntil(description, check, timeoutMs = 30_000) {
 }
 
 async function assertNoForbiddenText(page, forbidden) {
-  const found = await page.evaluate((values) => {
-    const normalize = (v) => v.toLowerCase().replace(/\s+/gu, "");
-    let text = document.body.innerText;
-    for (const el of document.querySelectorAll("input,textarea")) {
-      if (el.checkVisibility()) text += "\n" + el.value;
-    }
-    const renderer = (element) => {
-      for (let owner = element; owner; owner = owner.parentElement) {
-        const key = Object.keys(owner).find((k) =>
-          k.startsWith("__reactFiber$"),
-        );
-        for (let fiber = key && owner[key]; fiber; fiber = fiber.return) {
-          for (
-            let hook = fiber.memoizedState;
-            hook && typeof hook === "object";
-            hook = hook.next
-          ) {
-            const current = hook.memoizedState?.current;
-            if (current?.element === element && current.buffer?.active)
-              return current;
+  const found = await page.evaluate(
+    (values) => {
+      const normalize = (v) => v.toLowerCase().replace(/\s+/gu, "");
+      let text = document.body.innerText;
+      for (const el of document.querySelectorAll("input,textarea")) {
+        if (el.checkVisibility()) text += "\n" + el.value;
+      }
+      const renderer = (element) => {
+        for (let owner = element; owner; owner = owner.parentElement) {
+          const key = Object.keys(owner).find((k) =>
+            k.startsWith("__reactFiber$"),
+          );
+          for (let fiber = key && owner[key]; fiber; fiber = fiber.return) {
+            for (
+              let hook = fiber.memoizedState;
+              hook && typeof hook === "object";
+              hook = hook.next
+            ) {
+              const current = hook.memoizedState?.current;
+              if (current?.element === element && current.buffer?.active)
+                return current;
+            }
           }
         }
+      };
+      for (const el of document.querySelectorAll(
+        '[data-iori-view="terminal"][data-iori-displayed="true"] .xterm',
+      )) {
+        if (!el.checkVisibility()) continue;
+        const terminal = renderer(el);
+        if (!terminal) continue;
+        const buffer = terminal.buffer.active;
+        for (
+          let row = buffer.viewportY;
+          row < buffer.viewportY + terminal.rows;
+          row++
+        ) {
+          text += "\n" + (buffer.getLine(row)?.translateToString() ?? "");
+        }
       }
-    };
-    for (const el of document.querySelectorAll(
-      '[data-iori-view="terminal"][data-iori-displayed="true"] .xterm',
-    )) {
-      if (!el.checkVisibility()) continue;
-      const terminal = renderer(el);
-      if (!terminal) continue;
-      const buffer = terminal.buffer.active;
-      for (
-        let row = buffer.viewportY;
-        row < buffer.viewportY + terminal.rows;
-        row++
-      ) {
-        text += "\n" + (buffer.getLine(row)?.translateToString() ?? "");
+      const normalized = normalize(text);
+      for (const value of values) {
+        const n = normalize(value);
+        if (n && normalized.includes(n)) return true;
       }
-    }
-    const normalized = normalize(text);
-    for (const value of values) {
-      const n = normalize(value);
-      if (n && normalized.includes(n)) return true;
-    }
-    return false;
-  }, forbidden);
+      return false;
+    },
+    [...forbidden, "/root/projects"],
+  );
   assert.equal(found, false, "Forbidden value appeared on screen");
+}
+
+// Add past acme-web tasks at the web bridge. Records computes the table and
+// charts from the same task format as the live Worker and Reviewer.
+function sampleHistory(method, response) {
+  if (method !== "teams.records") return;
+  const frame = JSON.parse(response);
+  if (!frame.ok) return;
+  const { tasks } = frame.result;
+  const codex = {
+    cli: "codex",
+    cliName: "Codex",
+    model: "gpt-6-luna",
+    effort: "low",
+    serviceTier: "default",
+  };
+  const claude = {
+    cli: "claude",
+    cliName: "Claude Code",
+    model: "sonnet",
+    effort: "medium",
+    serviceTier: "fast",
+  };
+  for (const [
+    role,
+    candidate,
+    count,
+    revised,
+    seconds,
+    input,
+    output,
+    cacheRead,
+  ] of [
+    ["Worker", codex, 11, 2, 172, 32000, 2400, 24500],
+    ["Worker", claude, 9, 3, 117, 21500, 1680, 13400],
+    ["Reviewer", codex, 8, 1, 71, 12400, 745, 9800],
+    ["Reviewer", claude, 10, 2, 49, 16700, 1200, 12100],
+  ]) {
+    const task = tasks.find((entry) => entry.role === role);
+    for (let i = 0; i < count; i++) {
+      const id = `${role}-${candidate.cli}-${i}`;
+      const revisions = Number(i < revised);
+      const workMs = seconds * 1000;
+      const createdAt = task.createdAt - (i + 1) * 86400000;
+      tasks.push({
+        id,
+        role,
+        teamId: task.teamId,
+        team: task.team,
+        version: task.version,
+        conversation: id,
+        title: task.title,
+        difficulty: "medium",
+        createdAt,
+        decision: "accept",
+        decidedAt: createdAt + workMs,
+        revisions,
+        agents: [
+          {
+            id,
+            role,
+            candidate,
+            revisions,
+            createdAt,
+            workMs,
+            tokens: { input, output, cacheRead },
+          },
+        ],
+      });
+    }
+  }
+  return JSON.stringify(frame);
 }
 
 async function runTheme(theme, forbidden) {
@@ -208,7 +370,7 @@ async function runTheme(theme, forbidden) {
       environment: {
         TZ: "Asia/Tokyo",
         IORI_README_THEME: theme,
-        NODE_OPTIONS: `--import ${hostnameHookPath}`,
+        NODE_OPTIONS: `--import ${hostnameHook}`,
       },
       prepareEnvironment: async (dataRoot) => {
         const bin = join(dataRoot, "bin");
@@ -221,7 +383,7 @@ async function runTheme(theme, forbidden) {
           await writeFakeCli(
             bin,
             name,
-            `process.env.IORI_README_CLI = ${JSON.stringify(name)};\nawait import(${JSON.stringify(`file://${fakeCliPath}`)});\n`,
+            `process.env.IORI_README_CLI = ${JSON.stringify(name)};\nawait import(${JSON.stringify(fakeCli)});\n`,
           );
         }
         return {
@@ -235,145 +397,18 @@ async function runTheme(theme, forbidden) {
     const { repository, loginWorktree } =
       await prepareSampleRepository(projectsDir);
 
-    const { invite } = await host.client.request("invite.create");
-    const inviteText = inviteToText(invite);
-
-    web = await startWeb({
-      storageRoot: join(host.dataRoot, "client"),
-      port: 0,
-    });
-    const bridgeUrl = await (async () => {
-      // startWeb sets vite.config.define.__IORI_WEB_BRIDGE_URL__, so fetch index or use a tiny probe?
-      // Actually startWeb already injects __IORI_WEB_BRIDGE_URL__ into the web bundle,
-      // and we can read it from the page or pair via UI. Let's pair via UI for simplicity!
-      return null;
-    })();
-    void bridgeUrl;
-
-    const executablePath = await chromiumExecutable(chromium);
-    browser = await chromium.launch({ executablePath, headless: true });
-    const context = await browser.newContext({
-      viewport: { width: 1440, height: 1000 },
-      locale: "en-US",
-      colorScheme: theme,
-    });
-    const page = await context.newPage();
-    page.setDefaultTimeout(20_000);
-    await page.goto(web.url);
-
-    // Pair via bridge URL extracted from page module or UI invitation flow
-    const connectBtn = page.getByRole("button", {
-      name: "Connect with an invitation",
-      exact: true,
-    });
-    if (await connectBtn.isVisible().catch(() => false)) {
-      await connectBtn.click();
-    }
-    await page
-      .getByRole("textbox", { name: "Invitation", exact: true })
-      .fill(inviteText);
-    await page.getByRole("button", { name: "Continue", exact: true }).click();
-    await page.getByRole("button", { name: "Register", exact: true }).click();
-    await page
-      .getByRole("button", { name: "Add folder", exact: true })
-      .waitFor({ state: "visible" });
-
-    // Set Display language=en and theme=dark/light
-    await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await page.locator('[data-iori-action="settings-display"]').click();
-    await page.locator('[data-iori-action="display-language"]').click();
-    await page.locator('[data-iori-option="language-en"]').click();
-    await page.locator('[data-iori-action="display-theme"]').click();
-    await page.locator(`[data-iori-option="theme-${theme}"]`).click();
-    await page.locator('[data-iori-action="settings-close"]').click();
-
-    // Open acme-web folder and select fix/login-retry worktree
-    await page.getByRole("button", { name: "Add folder", exact: true }).click();
-    await page
-      .getByRole("combobox", { name: "Folder path", exact: true })
-      .fill(repository);
-    await page.locator('[data-iori-action="folder-open"]').click();
-    await page.locator(`[data-iori-worktree-path="${loginWorktree}"]`).click();
-    await waitUntil("fix/login-retry selected", async () => {
-      const current = await page
-        .locator("[data-iori-current-worktree-path]")
-        .getAttribute("data-iori-current-worktree-path");
-      return current === loginWorktree;
-    });
-
-    // Helper to send command to fake CLI over PTY and wait for ack file
-    let stepSeq = 0;
-    async function cliStep(terminalId, step) {
-      const label = step.command
-        ? `cmd:${step.command.slice(0, 2).join(" ")}`
-        : Object.keys(step).join(",");
-      console.log(`  cliStep(${terminalId.slice(0, 6)}, ${label})`);
-      if (!terminals.has(terminalId)) {
-        terminals.set(
-          terminalId,
-          await host.client.terminal(terminalId, { claimSize: false }),
-        );
-      }
-      const id = `step-${++stepSeq}`;
-      const ackFile = join(ackDir, `${id}.json`);
-      await terminals
-        .get(terminalId)
-        .input(JSON.stringify({ id, ...step }) + "\r");
-      const result = await waitUntil(
-        `cliStep ${id} (${label})`,
-        async () => {
-          try {
-            await access(ackFile);
-            const content = await readFile(ackFile, "utf8");
-            return JSON.parse(content);
-          } catch {
-            return null;
-          }
-        },
-        15_000,
-      );
-      if (result && result.ok === false) {
-        throw new Error(
-          `cliStep ${id} (${label}) failed: ${JSON.stringify(result)}`,
-        );
-      }
-      return result;
-    }
-
-    async function capture(name) {
-      await new Promise((resolve) => setTimeout(resolve, 400));
-      await assertNoForbiddenText(page, forbidden);
-      const outPath = join(imagesDir, `${name}-${theme}.png`);
-      await page.screenshot({ path: outPath });
-      const info = await stat(outPath);
-      console.log(`Captured ${name}-${theme}.png (${info.size} bytes)`);
-    }
-
-    async function openView(kind) {
-      const tab = page.locator(`[data-iori-tab-kind="${kind}"]`);
-      if (await tab.count()) {
-        await tab.first().click();
-        return;
-      }
-      await page
-        .getByRole("button", { name: "New tab", exact: true })
-        .first()
-        .click();
-      await page.locator(`[data-iori-action="workspace-open-${kind}"]`).click();
-    }
-
-    // Create Team "Web development"
+    // Create Team "Web team"
     const candidate = (id, cli, model, effort) => ({
       id,
       cli,
       model,
-      ...(effort ? { effort } : {}),
+      ...(effort ? { effort, serviceTier: "default" } : {}),
       tools: [],
       minimum: "",
     });
     const { saved: team } = await host.client.request("teams.create", {
       definition: {
-        name: "Web development",
+        name: "Web team",
         description: "Small changes, independent review",
         parent: candidate("parent", "claude", "sonnet"),
         instruction:
@@ -405,14 +440,149 @@ async function runTheme(theme, forbidden) {
       limits: {},
     });
 
-    // Launch team from New tab dialog
+    const { invite } = await host.client.request("invite.create");
+    const inviteText = inviteToText(invite);
+
+    web = await startWeb({
+      storageRoot: join(host.dataRoot, "client"),
+      port: Number(process.env.IORI_PORT) || 0,
+      transformResponse: sampleHistory,
+    });
+    const executablePath = await chromiumExecutable(chromium);
+    browser = await chromium.launch({ executablePath, headless: true });
+    const context = await browser.newContext({
+      viewport: { width: 1520, height: 950 },
+      timezoneId: "UTC",
+      reducedMotion: "reduce",
+      locale: "en-US",
+      colorScheme: theme,
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(20_000);
+    await page.goto(web.url);
+
+    // Pair the isolated client through the invitation flow.
+    const connectBtn = page.getByRole("button", {
+      name: "Connect with an invitation",
+      exact: true,
+    });
+    if (await connectBtn.isVisible().catch(() => false)) {
+      await connectBtn.click();
+    }
+    await page
+      .getByRole("textbox", { name: "Invitation", exact: true })
+      .fill(inviteText);
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await page.getByRole("button", { name: "Register", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Add folder", exact: true })
+      .waitFor({ state: "visible" });
+
+    // Set Display language=en and theme=dark/light
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page.locator('[data-iori-action="settings-display"]').click();
+    await page.locator('[data-iori-action="display-language"]').click();
+    await page.locator('[data-iori-option="language-en"]').click();
+    await page.locator('[data-iori-action="display-theme"]').click();
+    await page.locator(`[data-iori-option="theme-${theme}"]`).click();
+    await page.locator('[data-iori-action="settings-close"]').click();
+
+    // Open acme-web folder and select fix/login-retry worktree
+    await page.getByRole("button", { name: "Add folder", exact: true }).click();
+    const picker = page.locator('[data-iori-view="folder-picker"]');
+    await picker
+      .getByRole("combobox", { name: "Folder path", exact: true })
+      .or(
+        picker.getByRole("searchbox", {
+          name: "Search recent folders",
+          exact: true,
+        }),
+      )
+      .fill(repository);
+    await page.locator('[data-iori-action="folder-open"]').click();
+    await page.locator(`[data-iori-worktree-path="${loginWorktree}"]`).click();
+    await expect(
+      page.locator("[data-iori-current-worktree-path]"),
+    ).toHaveAttribute("data-iori-current-worktree-path", loginWorktree);
+
+    // Helper to send command to fake CLI over PTY and wait for ack file
+    let stepSeq = 0;
+    async function cliStep(terminalId, step, display) {
+      const label = step.command
+        ? `cmd:${step.command.slice(0, 2).join(" ")}`
+        : Object.keys(step).join(",");
+      if (!terminals.has(terminalId)) {
+        terminals.set(
+          terminalId,
+          await host.client.terminal(terminalId, { claimSize: false }),
+        );
+      }
+      const id = `step-${++stepSeq}`;
+      const ackFile = join(ackDir, `${id}.json`);
+      const input = JSON.stringify({ id, ...step });
+      if (display) {
+        // Sending input on a second PTY subscription would resize the
+        // display to its own dimensions and invalidate hovered links.
+        const textbox = display.getByRole("textbox");
+        await textbox.pressSequentially(input);
+        await textbox.press("Enter");
+      } else {
+        await terminals.get(terminalId).input(input + "\r");
+      }
+      const result = await waitUntil(
+        `cliStep ${id} (${label})`,
+        async () => {
+          try {
+            const content = await readFile(ackFile, "utf8");
+            return JSON.parse(content);
+          } catch {
+            return null;
+          }
+        },
+        15_000,
+      );
+      if (result && result.ok === false) {
+        throw new Error(`cliStep ${id} (${label}) failed`);
+      }
+      return result;
+    }
+
+    async function capture(name, target = page) {
+      const file = `${name}-${theme}.png`;
+      await target.mouse.move(0, 0);
+      await target.evaluate(() => document.fonts.ready);
+      await assertNoForbiddenText(target, forbidden);
+      const image = await target.screenshot({
+        path: join(imagesDir, file),
+        animations: "disabled",
+      });
+      const check = forbidden.length ? "passed" : "no configured values";
+      console.log(
+        `${file}  ${image.length.toLocaleString("en-US")} bytes  forbidden: ${check}`,
+      );
+    }
+
+    async function openView(kind) {
+      const tab = page.locator(`[data-iori-tab-kind="${kind}"]`);
+      if (await tab.count()) {
+        await tab.first().click();
+        return;
+      }
+      await page
+        .getByRole("button", { name: "New tab", exact: true })
+        .first()
+        .click();
+      await page.locator(`[data-iori-action="workspace-open-${kind}"]`).click();
+    }
+
+    // Launch the team from the Start tab.
     await page
       .getByRole("button", { name: "New tab", exact: true })
       .first()
       .click();
     await page
-      .getByRole("dialog")
-      .getByRole("button", { name: "Web development", exact: true })
+      .locator('[data-iori-view="workspace-start"]')
+      .locator(`[data-iori-team-id="${team.id}"]`)
       .click();
     const parentTab = page.locator('[data-iori-tab-cli="claude"]').first();
     await parentTab.waitFor({ state: "visible" });
@@ -426,88 +596,27 @@ async function runTheme(theme, forbidden) {
       )
       .waitFor({ state: "visible" });
 
-    // 1. HERO: Claude Code active + Files split right showing src/LoginForm.tsx
-    console.log("Step 1: hero");
     await cliStep(parentId, { hook: "UserPromptSubmit", payload: {} });
-    const existingFiles = page.locator('[data-iori-tab-kind="files"]');
-    if (await existingFiles.count()) {
-      await existingFiles.first().hover();
-      await page
-        .getByRole("button", { name: "Files Close", exact: true })
-        .click();
+    await cliStep(parentId, {
+      command: ["plan", "goal", "--body", "Fix sign-in retries"],
+    });
+    const tasks = [
+      "Reproduce the retry bug",
+      "Fix the submit state",
+      "Review error handling",
+      "Verify the retry flow",
+    ];
+    for (const [index, title] of tasks.entries()) {
+      await cliStep(parentId, {
+        command: [
+          "plan",
+          "add",
+          "--title",
+          title,
+          ...(index ? ["--after", String(index)] : []),
+        ],
+      });
     }
-    await page
-      .getByRole("button", { name: "Split right", exact: true })
-      .first()
-      .click();
-    await page
-      .getByRole("button", { name: "New tab", exact: true })
-      .last()
-      .click();
-    await page.locator('[data-iori-action="workspace-open-files"]').click();
-    const startTab = page.locator('[data-iori-tab-kind="start"]');
-    while (await startTab.count()) {
-      await startTab.first().hover();
-      await page
-        .getByRole("button", { name: "Start Close", exact: true })
-        .first()
-        .click();
-    }
-    await page.locator('[data-iori-file="src"]').click();
-    await page.locator('[data-iori-file="src/LoginForm.tsx"]').click();
-    await page
-      .locator('[data-iori-view="files"] .reading-body')
-      .waitFor({ state: "visible" });
-    await page.locator(`[data-iori-tab-id="terminal:${parentId}"]`).click();
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    await cliStep(parentId, { render: "hero" });
-    await capture("hero");
-
-    // Close Files pane
-    await page.locator('[data-iori-tab-kind="files"]').first().hover();
-    await page
-      .getByRole("button", { name: "Files Close", exact: true })
-      .click();
-    await page.locator(`[data-iori-tab-id="terminal:${parentId}"]`).click();
-
-    // 2. TEAM BOARD: 4 tasks plan, Worker running (+2 -1), Reviewer reported
-    console.log("Step 2: team-board");
-    await cliStep(parentId, {
-      command: ["plan", "goal", "--body", "Restore a reliable sign-in flow"],
-    });
-    await cliStep(parentId, {
-      command: ["plan", "add", "--title", "Reproduce the retry bug"],
-    });
-    await cliStep(parentId, {
-      command: [
-        "plan",
-        "add",
-        "--title",
-        "Fix the submit state",
-        "--after",
-        "1",
-      ],
-    });
-    await cliStep(parentId, {
-      command: [
-        "plan",
-        "add",
-        "--title",
-        "Review error handling",
-        "--after",
-        "2",
-      ],
-    });
-    await cliStep(parentId, {
-      command: [
-        "plan",
-        "add",
-        "--title",
-        "Verify the retry flow",
-        "--after",
-        "3",
-      ],
-    });
     await cliStep(parentId, {
       command: [
         "plan",
@@ -526,76 +635,60 @@ async function runTheme(theme, forbidden) {
       command: ["plan", "update", "3", "--state", "in_progress"],
     });
 
-    const wDel = await cliStep(parentId, {
-      command: [
-        "delegate",
-        "--role",
+    for (const [role, title, plan, body] of [
+      [
         "Worker",
-        "--difficulty",
-        "low",
-        "--title",
-        "Fix the login form",
-        "--worktree",
-        "parent",
-        "--plan",
+        "Fix the form",
         "2",
-        "--body",
-        "Fix the login form: reset isSubmitting in finally.",
+        "Move the busy state reset to the finally block.",
       ],
-    });
-    const rDel = await cliStep(parentId, {
-      command: [
-        "delegate",
-        "--role",
+      [
         "Reviewer",
-        "--difficulty",
-        "low",
-        "--title",
-        "Review the error handling",
-        "--worktree",
-        "parent",
-        "--plan",
+        "Check errors",
         "3",
-        "--body",
         "Review error handling and accessibility of the login form.",
       ],
-    });
-    console.log("  delegated:", JSON.stringify({ wDel, rDel }));
+    ]) {
+      await cliStep(parentId, {
+        command: [
+          "delegate",
+          "--role",
+          role,
+          "--difficulty",
+          "low",
+          "--title",
+          title,
+          "--worktree",
+          "parent",
+          "--plan",
+          plan,
+          "--body",
+          body,
+        ],
+      });
+    }
 
-    const isRole = (c, name) =>
-      c.role === name || c.roleName === name || c.role === name.toLowerCase();
-    let lastChildren = [];
-    const { children } = await waitUntil(
+    const { worker, reviewer } = await waitUntil(
       "Worker and Reviewer spawned",
       async () => {
-        const res = await host.client.request("teams.children", {
+        const { children } = await host.client.request("teams.children", {
           cwd: loginWorktree,
         });
-        lastChildren = res.children;
-        const w = res.children.find((c) => isRole(c, "Worker") && c.terminalId);
-        const r = res.children.find(
-          (c) => isRole(c, "Reviewer") && c.terminalId,
-        );
-        return w && r ? res : null;
+        const worker = children.find((c) => c.role === "Worker");
+        const reviewer = children.find((c) => c.role === "Reviewer");
+        return worker?.terminalId && reviewer?.terminalId
+          ? { worker, reviewer }
+          : null;
       },
       10_000,
-    ).catch((err) => {
-      console.error("  lastChildren:", JSON.stringify(lastChildren, null, 2));
-      throw err;
-    });
-    console.log(
-      "  children ready:",
-      children.map(
-        (c) => `${c.role ?? c.roleName}:${c.terminalId?.slice(0, 6)}`,
-      ),
     );
-    const worker = children.find((c) => isRole(c, "Worker"));
-    const reviewer = children.find((c) => isRole(c, "Reviewer"));
 
     // Worker makes the real file edit and stays Running with tokens
     await cliStep(worker.terminalId, {
       writeFile: { path: "src/LoginForm.tsx", content: fixedLoginForm },
     });
+    const modified = new Date("2026-09-17T09:32:00Z");
+    await utimes(join(loginWorktree, "src/LoginForm.tsx"), modified, modified);
     await cliStep(worker.terminalId, {
       tokens: { input: 18000, output: 900, cacheRead: 12000, reasoning: 200 },
     });
@@ -614,48 +707,103 @@ async function runTheme(theme, forbidden) {
       ],
     });
     await cliStep(reviewer.terminalId, { hook: "Stop", payload: {} });
-    await cliStep(parentId, { hook: "Stop", payload: {} });
-
-    await openView("board");
-    await waitUntil(
-      "Board shows 4 tasks, Worker diff, Reviewer reported",
-      async () => {
-        const hasTask4 = await page
-          .locator('[data-iori-plan-task="4"]')
-          .isVisible()
-          .catch(() => false);
-        const workerText = await page
-          .locator(`[data-iori-board-agent="${worker.id}"]`)
-          .innerText()
-          .catch(() => "");
-        const reviewerText = await page
-          .locator(`[data-iori-board-agent="${reviewer.id}"]`)
-          .innerText()
-          .catch(() => "");
-        return (
-          hasTask4 &&
-          workerText.includes("+2") &&
-          reviewerText.includes("Reported")
-        );
-      },
+    const terminal = page.locator(
+      `[data-iori-view="terminal"][data-iori-terminal-id="${parentId}"]`,
     );
-    await capture("team-board");
+    const src = page.locator('[data-iori-file="src"]');
+    if (selected.has("files-markdown")) {
+      // Follow a real line range link from the top left of the CLI.
+      await parentTab.click();
+      await cliStep(parentId, { render: "link" }, terminal);
+      const screen = terminal.locator(".xterm-screen");
+      await expect(terminal.getByRole("textbox")).toBeFocused();
+      const position = { x: 90, y: 10 };
+      await screen.hover({ position });
+      await expect(screen).toHaveClass(/xterm-cursor-pointer/);
+      await screen.click({ position });
+      await page.locator('h2[data-iori-markdown-highlight="true"]').waitFor();
+      await page
+        .locator('[data-iori-file="docs/sign-in.md"] [data-iori-git-status]')
+        .waitFor();
+      await page.locator('[data-iori-part="file-info-bar"]').waitFor();
+      const divider = page.getByRole("separator", { name: "List width" });
+      for (let i = 0; i < 3; i++) await divider.press("ArrowRight");
+      await src.click();
+      await page
+        .locator('[data-iori-file="src/LoginForm.tsx"] [data-iori-git-status]')
+        .waitFor();
+      await capture("files-markdown");
+      await parentTab.click();
+    }
 
-    // 3. WORKTREES & GIT: 3 worktrees in sidebar + Git diff of src/LoginForm.tsx
-    console.log("Step 3: worktrees-git");
-    await openView("git");
-    await page
-      .locator(
-        '[data-iori-action="git-change-select"][data-path="src/LoginForm.tsx"]',
-      )
-      .click();
-    await page
-      .locator('[data-iori-scroll="git-diff"]')
-      .waitFor({ state: "visible" });
-    await capture("worktrees-git");
+    if (selected.has("hero")) {
+      const filesTab = page.locator('[data-iori-tab-kind="files"]');
+      const closeFiles = async () => {
+        await filesTab.hover();
+        await page
+          .getByRole("button", { name: "Files Close", exact: true })
+          .click();
+      };
+      if (await filesTab.count()) await closeFiles();
+      const fullWidth = await terminal.getAttribute("data-iori-cols");
+      await page
+        .getByRole("button", { name: "Split right", exact: true })
+        .click();
+      await page.locator('[data-iori-action="workspace-open-files"]').click();
+      if ((await src.getAttribute("aria-expanded")) === "false")
+        await src.click();
+      await page.locator('[data-iori-file="src/LoginForm.tsx"]').click();
+      await page.locator('[data-iori-part="file-info-bar"]').waitFor();
+      await parentTab.click();
+      await expect(terminal).not.toHaveAttribute("data-iori-cols", fullWidth);
+      await cliStep(parentId, { render: "hero" }, terminal);
+      await page.getByRole("button", { name: /^Claude Code usage/ }).waitFor();
+      await capture("hero");
+      await closeFiles();
+    }
 
-    // 4. RECORDS: Worker reports and is accepted, open Records with X axis = Tokens
-    console.log("Step 4: records");
+    await cliStep(parentId, { hook: "Stop", payload: {} });
+    if (selected.has("team-board") || selected.has("worktrees-git")) {
+      await page.setViewportSize({ width: 1440, height: 800 });
+    }
+    if (selected.has("team-board")) {
+      await openView("board");
+      await page.locator('[data-iori-plan-task="4"]').waitFor();
+      const row = (child) =>
+        page.locator(`[data-iori-board-agent="${child.id}"]`);
+      await expect(row(worker)).toContainText(/Running.*\+\d+.*tokens/u);
+      await expect(row(reviewer)).toContainText(/Reported.*tokens/u);
+      await capture("team-board");
+    }
+
+    if (selected.has("worktrees-git")) {
+      await openView("git");
+      await page
+        .locator(
+          '[data-iori-action="git-change-select"][data-path="src/LoginForm.tsx"]',
+        )
+        .click();
+      const changed = page
+        .locator('[data-iori-scroll="git-diff"] [data-iori-new-line]')
+        .filter({ hasText: "finally" });
+      await changed.hover();
+      await changed.locator('[data-iori-action="diff-add-comment"]').click();
+      await page
+        .locator('[data-iori-field="diff-comment-input"]')
+        .fill("Can we test a failed request followed by a successful retry?");
+      await page.locator('[data-iori-action="diff-comment-save"]').click();
+      await page.locator('[data-iori-part="diff-comments-bar"]').waitFor();
+      await page
+        .locator('[data-iori-action="git-expand-context"]')
+        .first()
+        .click();
+      await capture("worktrees-git");
+    }
+
+    const mobile =
+      selected.has("mobile-attention") || selected.has("mobile-terminal");
+    const admin = selected.has("records") || selected.has("automations");
+    if (!admin && !mobile) return;
     await cliStep(worker.terminalId, {
       command: [
         "report",
@@ -676,59 +824,52 @@ async function runTheme(theme, forbidden) {
         "keep",
       ],
     });
-    await page
-      .getByRole("button", { name: "AI Agents/Teams", exact: true })
-      .click();
-    await page.getByRole("button", { name: "Records", exact: true }).click();
-    await page
-      .locator("[data-iori-record-candidate]")
-      .first()
-      .waitFor({ state: "visible" });
-    await page.getByRole("combobox", { name: "X axis", exact: true }).click();
-    await page.getByRole("option", { name: "Tokens", exact: true }).click();
-    await capture("records");
+    if (admin)
+      await page
+        .getByRole("button", { name: "AI Agents/Teams", exact: true })
+        .click();
+    if (selected.has("records")) {
+      await page.setViewportSize({ width: 1600, height: 1200 });
+      await page.getByRole("button", { name: "Records", exact: true }).click();
+      await page
+        .locator("[data-iori-record-candidate]")
+        .first()
+        .waitFor({ state: "visible" });
+      await page.getByRole("combobox", { name: "X axis", exact: true }).click();
+      await page.getByRole("option", { name: "Tokens", exact: true }).click();
+      await capture("records");
+    }
 
-    // 5 & 6. AUTOMATIONS LIST & AUTOMATIONS EDIT
-    console.log("Step 5 & 6: automations");
-    for (const [name, schedule] of [
-      ["Morning maintenance", { kind: "daily", time: "09:00" }],
-      ["Review dependency updates", { kind: "manual" }],
-      ["Weekly code health", { kind: "weekly", time: "10:00", days: [1] }],
-    ]) {
+    if (selected.has("automations")) {
       await host.client.request("automation.save", {
         definition: {
-          name,
+          name: "Morning maintenance",
           instruction:
-            "Review recent changes, run the project checks, and report any actionable maintenance work. Keep changes small and explain the result.",
+            "Review recent changes and triage open issues. Run the project checks, fix any regressions, and summarize the results.",
           cwd: "/workspace/acme-web",
           target: { kind: "team", teamId: team.id },
-          schedule,
+          schedule: { kind: "daily", time: "09:00" },
           missed: "skip",
+          issue: { label: "agent-ready" },
           enabled: false,
         },
       });
+      await page.setViewportSize({ width: 1520, height: 1270 });
+      await page
+        .getByRole("button", { name: "Automations", exact: true })
+        .click();
+      await page
+        .locator("[data-iori-automation-id]")
+        .filter({ hasText: "Morning maintenance" })
+        .click();
+      await page
+        .locator('[data-iori-field="automation-issue-label"]')
+        .waitFor();
+      await capture("automations");
     }
-    await page
-      .getByRole("button", { name: "Automations", exact: true })
-      .click();
-    await page
-      .locator("[data-iori-automation-id]")
-      .first()
-      .waitFor({ state: "visible" });
-    await capture("automations-list");
 
-    await page
-      .locator("[data-iori-automation-id]")
-      .filter({ hasText: "Morning maintenance" })
-      .click();
-    await page
-      .locator('[data-iori-field="automation-name"]')
-      .waitFor({ state: "visible" });
-    await capture("automations");
-
-    // 7 & 8. MOBILE ATTENTION & MOBILE TERMINAL
-    console.log("Step 7 & 8: mobile");
-    await page.locator(`[data-iori-worktree-path="${loginWorktree}"]`).click();
+    if (!mobile) return;
+    await page.locator(`[data-iori-terminal-row="${parentId}"]`).click();
     // Reviewer asks a question (shows Question 1 in Boards on Mobile Attention)
     await cliStep(reviewer.terminalId, {
       command: [
@@ -743,35 +884,21 @@ async function runTheme(theme, forbidden) {
       payload: {
         tool_name: "Bash",
         tool_input: {
-          command: "npm run test -- LoginForm",
+          command: "npm test -- LoginForm",
           description: "Check the login form regression tests",
         },
       },
     });
-    // Launch a direct Claude Code tab that asks a user question
+    // The separate conversation supplies the question alongside the approval.
+    await page.getByRole("button", { name: "New tab", exact: true }).click();
     await page
-      .getByRole("button", { name: "New tab", exact: true })
-      .first()
+      .locator('[data-iori-view="workspace-start"] [data-iori-cli-id="claude"]')
       .click();
-    await page
-      .getByRole("dialog")
-      .getByRole("button", { name: "Claude Code", exact: true })
-      .click();
-    const directTab = page
-      .locator(
-        `[data-iori-tab-cli="claude"]:not([data-iori-tab-id="terminal:${parentId}"])`,
-      )
-      .first();
-    await directTab.waitFor({ state: "visible" });
-    const directId = (await directTab.getAttribute("data-iori-tab-id")).replace(
-      /^terminal:/u,
-      "",
+    const direct = page.locator(
+      `[data-iori-view="terminal"][data-iori-displayed="true"][data-iori-stream-state="ready"]:not([data-iori-terminal-id="${parentId}"])`,
     );
-    await page
-      .locator(
-        `[data-iori-view="terminal"][data-iori-terminal-id="${directId}"][data-iori-stream-state="ready"]`,
-      )
-      .waitFor({ state: "visible" });
+    await direct.waitFor();
+    const directId = await direct.getAttribute("data-iori-terminal-id");
     await cliStep(directId, {
       hook: "PreToolUse",
       payload: {
@@ -789,12 +916,14 @@ async function runTheme(theme, forbidden) {
 
     // Open a real mobile context (touch + mobile UA, 390x844) so the mobile key bar renders
     const storageState = await context.storageState();
+    await context.close();
     const mobileContext = await browser.newContext({
       ...devices["Pixel 7"],
       viewport: { width: 390, height: 844 },
       deviceScaleFactor: 1,
       locale: "en-US",
       colorScheme: theme,
+      reducedMotion: "reduce",
       storageState,
     });
     const mobilePage = await mobileContext.newPage();
@@ -818,41 +947,34 @@ async function runTheme(theme, forbidden) {
     await mobileHome
       .locator(`[data-iori-attention-terminal="${directId}"]`)
       .waitFor({ state: "visible" });
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    await assertNoForbiddenText(mobilePage, forbidden);
-    const mobileAttentionPath = join(
-      imagesDir,
-      `mobile-attention-${theme}.png`,
-    );
-    await mobilePage.screenshot({ path: mobileAttentionPath });
-    console.log(
-      `Captured mobile-attention-${theme}.png (${(await stat(mobileAttentionPath)).size} bytes)`,
-    );
+    if (selected.has("mobile-attention"))
+      await capture("mobile-attention", mobilePage);
 
-    // Open parent terminal from Attention and render mobile approval screen with key bar
-    await mobileHome
-      .locator(`[data-iori-attention-terminal="${parentId}"]`)
-      .tap();
-    await mobilePage
-      .locator(
-        `[data-iori-view="terminal"][data-iori-terminal-id="${parentId}"][data-iori-displayed="true"][data-iori-stream-state="ready"]`,
-      )
-      .waitFor({ state: "visible" });
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    await cliStep(parentId, { render: "approval" });
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    await assertNoForbiddenText(mobilePage, forbidden);
-    const mobileTerminalPath = join(imagesDir, `mobile-terminal-${theme}.png`);
-    await mobilePage.screenshot({ path: mobileTerminalPath });
-    console.log(
-      `Captured mobile-terminal-${theme}.png (${(await stat(mobileTerminalPath)).size} bytes)`,
-    );
+    if (selected.has("mobile-terminal")) {
+      // Open parent terminal from Attention and render mobile approval screen with key bar
+      await mobileHome
+        .locator(`[data-iori-attention-terminal="${parentId}"]`)
+        .tap();
+      await mobilePage
+        .locator(
+          `[data-iori-view="terminal"][data-iori-terminal-id="${parentId}"][data-iori-displayed="true"][data-iori-stream-state="ready"]`,
+        )
+        .waitFor({ state: "visible" });
+      await mobilePage.locator("[data-iori-key]").first().waitFor();
+      const mobileTerminal = mobilePage.locator(
+        `[data-iori-view="terminal"][data-iori-terminal-id="${parentId}"]`,
+      );
+      await terminals
+        .get(parentId)
+        .resize(
+          Number(await mobileTerminal.getAttribute("data-iori-cols")),
+          Number(await mobileTerminal.getAttribute("data-iori-rows")),
+        );
+      await cliStep(parentId, { render: "approval" });
+      await capture("mobile-terminal", mobilePage);
+    }
     await mobileContext.close();
-  } catch (error) {
-    console.error("runTheme error:", error);
-    throw error;
   } finally {
-    console.log("Cleaning up...");
     for (const term of terminals.values()) {
       await term.close?.().catch(() => {});
     }
@@ -864,10 +986,6 @@ async function runTheme(theme, forbidden) {
   }
 }
 
-const themeArg = process.argv
-  .find((arg) => arg.startsWith("--theme="))
-  ?.slice(8);
-const themes = themeArg ? [themeArg] : ["dark", "light"];
 const forbidden = await loadForbiddenValues();
 
 for (const theme of themes) {

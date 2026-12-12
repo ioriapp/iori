@@ -33,6 +33,7 @@ import {
   type DiffOpenRequest,
   type FileHistoryRequest,
   type FileOpenRequest,
+  type FileOpenTarget,
   type WorkspaceSearchRequest,
   type WorkspaceTab,
   type WorkspaceViewServices,
@@ -480,16 +481,10 @@ export function usePopoutFiles({
   );
 
   const forwardOpenFile = useCallback(
-    (
-      tabId: string,
-      file: { path: string; kind?: "file" | "directory"; line?: number },
-      worktree?: WorktreeChoice,
-    ) => {
+    (tabId: string, file: FileOpenTarget, worktree?: WorktreeChoice) => {
       const request: FileOpenRequest = {
         tabId,
-        path: file.path,
-        kind: file.kind,
-        line: file.line,
+        ...file,
         id: nextRequestId(),
       };
       forwardToPopout(

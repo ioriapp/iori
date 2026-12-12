@@ -29,6 +29,7 @@ import {
 import type {
   OpenFile,
   FileOpenRequest,
+  LineJump,
   WorkspaceSearchRequest,
 } from "../workspace-panel.tsx";
 import {
@@ -191,6 +192,18 @@ function readViewState(value: unknown): FilesViewState {
 
 const isMarkdown = (path?: string) => /\.(md|markdown)$/iu.test(path ?? "");
 
+function sourceJumpPosition(
+  { line, endLine = line }: LineJump,
+  lineCount?: number,
+) {
+  const last = Math.max(1, lineCount ?? endLine);
+  const top = Math.min(line, last) - 1;
+  return {
+    top,
+    selection: { start: top, end: Math.min(endLine, last) - 1 },
+  };
+}
+
 /** A View of the workspace frame: the frame supplies the Host, the folder and the saved state. */
 export function FilesPane(props: FilesPaneProps) {
   // A different Host or folder starts from its own state.
@@ -332,11 +345,18 @@ function FilesWorkspace({
   const [searchFolder, setSearchFolder] = useState<string>();
   const [searchFocus, setSearchFocus] = useState(0);
   const [searchRefresh, setSearchRefresh] = useState(0);
-  const [jumpRequest, setJumpRequest] = useState<{
-    id: number;
-    path: string;
-    line: number;
-  }>();
+  const [jumpRequest, setJumpRequest] = useState<LineJump & { path: string }>();
+  const requestJump = useCallback(
+    (path: string, line: number, endLine?: number) => {
+      setJumpRequest((previous) => ({
+        id: Math.max(Date.now(), (previous?.id ?? 0) + 1),
+        path,
+        line,
+        endLine,
+      }));
+    },
+    [],
+  );
   const tree = useRef<FileTreeHandle>(null);
   const editorRef = useRef<CodeEditorHandle>(null);
   const listHeaderRef = useRef<HTMLDivElement>(null);
@@ -609,7 +629,6 @@ function FilesWorkspace({
     return () => registerFlush(undefined);
   }, [registerFlush]);
 
-  const [openRevision, setOpenRevision] = useState(0);
   useEffect(() => {
     if (
       !openRequest ||
@@ -621,31 +640,10 @@ function FilesWorkspace({
     )
       return;
     appliedOpen.current = openRequest.id;
-    if (openRequest.line) {
-      const top = openRequest.line - 1;
-      updatePosition((value) => ({
-        ...value,
-        top,
-        selection: { start: top, end: top },
-        source: true,
-      }));
-      setOpenRevision(openRequest.id);
-      setJumpRequest({
-        id: openRequest.id,
-        path: openRequest.path,
-        line: openRequest.line,
-      });
-    }
+    if (openRequest.line)
+      requestJump(openRequest.path, openRequest.line, openRequest.endLine);
     onFileOpened?.(openRequest.id);
-  }, [
-    openRequest,
-    position,
-    active,
-    hostKey,
-    root,
-    updatePosition,
-    onFileOpened,
-  ]);
+  }, [openRequest, position, active, hostKey, root, requestJump, onFileOpened]);
 
   // The open file follows changes on the Host without a button.
   useEffect(() => {
@@ -736,6 +734,7 @@ function FilesWorkspace({
   }, [transport, root, active, visible, infoRequest, locale, standalone]);
   useEffect(() => {
     setInfo((current) => (current?.path === active ? current : undefined));
+    setJumpRequest((jump) => (jump?.path === active ? jump : undefined));
     setInfoError(undefined);
     setMobileEditing(false);
     setEditorStatus(undefined);
@@ -848,6 +847,19 @@ function FilesWorkspace({
   const tooLarge =
     markdown && (current?.sizeBytes ?? 0) > MAX_RENDERED_MARKDOWN_BYTES;
   const rendered = markdown && !tooLarge && position && !position.source;
+  const jump = jumpRequest?.path === active ? jumpRequest : undefined;
+  const appliedJump = useRef<number>(undefined);
+  // Search and Terminal links may arrive before the saved mode or the file size.
+  useEffect(() => {
+    if (!jump || !current || !position || appliedJump.current === jump.id)
+      return;
+    appliedJump.current = jump.id;
+    updatePosition((value) =>
+      rendered
+        ? { ...value, markdown: { ...value.markdown, line: jump.line } }
+        : { ...value, ...sourceJumpPosition(jump, current.lineCount) },
+    );
+  }, [jump, current, position, rendered, updatePosition]);
   const isFallbackReadOnly = Boolean(
     current &&
     fallbackReadOnly &&
@@ -1354,11 +1366,7 @@ function FilesWorkspace({
             const navigate = () => {
               openDirect(path);
               tree.current?.reveal(path);
-              setJumpRequest((prev) => ({
-                id: (prev?.id ?? 0) + 1,
-                path,
-                line,
-              }));
+              requestJump(path, line);
             };
             if (path === active) navigate();
             else guardLeave(navigate);
@@ -1534,21 +1542,28 @@ function FilesWorkspace({
           }
           aria-label={position?.source ? t("Show rendered") : t("Show source")}
           onClick={() => {
-            const toggle = () =>
-              updatePosition((current) =>
-                current.source
+            const toggle = () => {
+              if (position?.source) setJumpRequest(undefined);
+              updatePosition((value) =>
+                value.source
                   ? {
-                      ...current,
+                      ...value,
                       source: false,
-                      markdown: { ...current.markdown, line: current.top + 1 },
+                      markdown: { ...value.markdown, line: value.top + 1 },
                     }
                   : {
-                      ...current,
+                      ...value,
                       source: true,
-                      top: Math.max(0, current.markdown.line - 1),
+                      ...(jump
+                        ? sourceJumpPosition(jump, current.lineCount)
+                        : {
+                            top: Math.max(0, value.markdown.line - 1),
+                            selection: undefined,
+                          }),
                       match: undefined,
                     },
               );
+            };
             if (position?.source) guardLeave(toggle);
             else toggle();
           }}
@@ -1627,6 +1642,8 @@ function FilesWorkspace({
         info={current}
         refresh={readRefresh}
         position={position.markdown}
+        jumpRequest={jump}
+        onClearJump={() => setJumpRequest(undefined)}
         onPosition={(markdownPosition) =>
           updatePosition((current) => ({
             ...current,
@@ -1663,11 +1680,7 @@ function FilesWorkspace({
         findRequest={findRequest}
         replaceRequest={replaceRequest}
         goToRequest={goToRequest}
-        jumpRequest={
-          jumpRequest && jumpRequest.path === active
-            ? { id: jumpRequest.id, line: jumpRequest.line }
-            : undefined
-        }
+        jumpRequest={jump}
         extraActions={menuActions}
         saveFile={(params) =>
           transport.request("files.write", {
@@ -1722,7 +1735,8 @@ function FilesWorkspace({
         )}
         <TextSurface
           onLanguage={setReadLanguage}
-          key={`${active}:${openRevision}`}
+          key={active}
+          jumpRequest={jump}
           transport={transport}
           root={root}
           info={current}

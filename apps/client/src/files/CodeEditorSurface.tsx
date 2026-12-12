@@ -69,6 +69,7 @@ import {
   X,
 } from "lucide-react";
 import type { FileInfo } from "@iori/protocol";
+import type { LineJump } from "../workspace-panel.tsx";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { translator } from "../i18n.ts";
@@ -158,7 +159,7 @@ export type CodeEditorSurfaceProps = {
   findRequest?: number;
   replaceRequest?: number;
   goToRequest?: number;
-  jumpRequest?: { id: number; line: number };
+  jumpRequest?: LineJump;
   extraActions?: MenuAction[];
   refresh: number;
   saveFile: (params: FileSaveParams) => Promise<FileSaveResult>;
@@ -574,9 +575,6 @@ export function CodeEditorSurface({
   const savedRevisionRef = useRef<string | undefined>(info.revision);
   const latestInfoRevisionRef = useRef<string | undefined>(info.revision);
   latestInfoRevisionRef.current = info.revision;
-  const pendingJumpRef = useRef<{ id: number; line: number } | undefined>(
-    jumpRequest,
-  );
   const appliedJumpIdRef = useRef<number | undefined>(undefined);
   const hasBomRef = useRef(false);
   const eolRef = useRef<"\n" | "\r\n">("\n");
@@ -937,24 +935,30 @@ export function CodeEditorSurface({
   );
   loadFromHostRef.current = loadFromHost;
 
-  const goToLine = useCallback((lineNumber: number) => {
+  const goToLine = useCallback((lineNumber: number, endLine?: number) => {
     const view = viewRef.current;
     if (!view) return;
-    const clamped = Math.min(
-      Math.max(1, Math.trunc(lineNumber)),
-      view.state.doc.lines,
+    const { doc } = view.state;
+    const line = doc.line(
+      Math.min(Math.max(1, Math.trunc(lineNumber)), doc.lines),
     );
-    const line = view.state.doc.line(clamped);
+    const last =
+      endLine !== undefined && endLine > lineNumber
+        ? doc.line(Math.min(Math.trunc(endLine), doc.lines))
+        : line;
     lineAnchorRef.current = undefined;
     view.dispatch({
-      selection: EditorSelection.cursor(line.from),
+      selection:
+        last.number > line.number
+          ? EditorSelection.range(line.from, last.to)
+          : EditorSelection.cursor(line.from),
       effects: EditorView.scrollIntoView(line.from, { y: "center" }),
     });
     view.focus();
     onPositionRef.current({
       ...latestPositionRef.current,
-      top: clamped - 1,
-      selection: { start: clamped - 1, end: clamped - 1 },
+      top: line.number - 1,
+      selection: { start: line.number - 1, end: last.number - 1 },
     });
   }, []);
 
@@ -1480,10 +1484,9 @@ export function CodeEditorSurface({
   }, [goToRequest, openGoTo]);
 
   useEffect(() => {
-    pendingJumpRef.current = jumpRequest;
     if (jumpRequest && loaded && appliedJumpIdRef.current !== jumpRequest.id) {
       appliedJumpIdRef.current = jumpRequest.id;
-      goToLine(jumpRequest.line);
+      goToLine(jumpRequest.line, jumpRequest.endLine);
     }
   }, [jumpRequest, loaded, goToLine]);
 

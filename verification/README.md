@@ -112,6 +112,15 @@ Windows Hostのプロセス停止とフォルダー削除は `node scripts/run-b
 - 認証ファイルをコピーして使わない。CLI の互換の監視は検証用の設定へ分離し、OwnerのCLIのログイン（Codex・Pi・OpenCode・omp）を参照しない。本物のモデルを使うのはClaude Codeの試験用トークンだけである。OAuthの更新が試験の側で起きると、元のCLIが認証できなくなるためである。
 - Claude Codeは認証ファイルを一時ファイルからrenameで置き換えるため、symlinkでは新しいrefresh tokenを検証用ホームへ書いてしまい、元のログインが使えなくなる。実モデルを使う検証のClaude Codeは、`claude setup-token` で作った試験専用のトークンを 準備時のエラーが示すファイル（0600、`CLAUDE_CODE_OAUTH_TOKEN=<トークン>` の1行）から読み、環境変数 `CLAUDE_CODE_OAUTH_TOKEN` だけで受け取る。検証用ホームに `.credentials.json` は置かず、元のファイルは開かない。Windowsで起動する時は標準入力で渡し、sshやPowerShellのコマンドラインに載せない。ファイルが無い時は準備の始めに置き場所を伝えて止まる。トークンの値はログ・証拠・結果・スクリーンショット・会話へ出さない。検証コードがClaudeの `.credentials.json` をリンク・コピーしようとするとlint（`iori/no-claude-credentials-link-copy`）が止める。
 
+## README のスクリーンショット
+
+[開発環境の準備](../DEVELOPMENT.md)を済ませ、Node 24 でリポジトリのルートから `pnpm readme:screenshots` を実行する。専用の一時 Host と HOME、台本の CLI、サンプルプロジェクト `acme-web` を使い、英語の画面をライトとダークで計 16 枚、`docs/images/` に上書きする。
+
+- `--only` には画面名をカンマで区切って指定する。対象は `hero`、`files-markdown`、`team-board`、`records`、`worktrees-git`、`automations`、`mobile-attention`、`mobile-terminal`。各画面のファイル名は `画面名-dark.png` と `画面名-light.png`。
+- `--theme=dark` または `--theme=light` で片方だけを指定できる。`pnpm readme:screenshots --only=hero,files-markdown --theme=light` なら 2 枚、`pnpm readme:screenshots --only=hero --theme=dark` なら 1 枚を更新する。
+
+機械名は `workstation` に置き換える。`~/.config/iori/publish.json` がある場合は、保存直前に画面のテキスト、入力欄、Terminal の表示を `forbidden` の各文字列と照合する。一致すると値を表示せずにエラーで終了する。実行後にファイル名・バイト数・照合結果を確認し、画像を開いて表示の崩れや個人情報の混入がないか確かめる。
+
 ## README の動画
 
 README の「Delegate to a team」の GIF（`docs/images/team-delegation-dark.gif`）は `verification/readme-demo/` で撮り直す。独立の npm のパッケージ（Remotion）で、workspace に入れていない。録画専用の Host・HOME・公開のサンプルのプロジェクト（acme-web）を使い、本物の Claude Code（試験用のトークン）と Codex（Owner のログイン。宣伝の録画だけの例外で、`CLAUDE.md` の決まりに従う）で、親 → Worker → 報告 → Reviewer → 親の受け入れを撮る。

@@ -10,6 +10,7 @@
     "format:check": "prettier --check .",
     "check": "pnpm -r check && tsc --project e2e/ui/tsconfig.json",
     "lint": "eslint .",
+    "readme:screenshots": "node scripts/run-bounded-check.mjs node verification/readme-demo/screenshots.mjs",
     "test": "node scripts/test.mjs",
     "tauri": "pnpm --filter @iori/client tauri",
     "release:build": "node scripts/release/build.mjs",

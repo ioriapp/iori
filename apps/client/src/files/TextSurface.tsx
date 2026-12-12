@@ -18,6 +18,7 @@ import {
   type ReadingTransport,
 } from "../reading/transport.ts";
 import type { MenuAction } from "../reading/PathMenu.tsx";
+import type { LineJump } from "../workspace-panel.tsx";
 
 const PAGE_LINES = 128;
 const CACHE_PAGES = 3;
@@ -396,6 +397,7 @@ export function TextSurface({
   locale,
   findRequest,
   goToRequest,
+  jumpRequest,
   extraActions,
   onLanguage,
   refresh,
@@ -409,6 +411,7 @@ export function TextSurface({
   locale: string;
   findRequest?: number;
   goToRequest?: number;
+  jumpRequest?: LineJump;
   extraActions?: MenuAction[];
   onLanguage?: (language?: string) => void;
   refresh: number;
@@ -443,6 +446,12 @@ export function TextSurface({
       dataId="file-text"
       findRequest={findRequest}
       goToRequest={goToRequest}
+      scrollToRow={
+        jumpRequest && {
+          id: jumpRequest.id,
+          row: Math.max(0, Math.min(jumpRequest.line, source.count) - 1),
+        }
+      }
       extraActions={extraActions}
       refresh={refresh}
     />

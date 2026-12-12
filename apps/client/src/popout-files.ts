@@ -214,7 +214,8 @@ function readWorktrees(value: unknown): WorktreeChoice[] | undefined {
 
 function readOpenFile(value: unknown): OpenFile | undefined {
   if (!isFields(value)) return undefined;
-  const { kind, absolutePath, root, path, displayPath, line, column } = value;
+  const { kind, absolutePath, root, path, displayPath, line, endLine, column } =
+    value;
   if (
     !isText(absolutePath) ||
     !isText(root) ||
@@ -222,24 +223,35 @@ function readOpenFile(value: unknown): OpenFile | undefined {
     !isText(displayPath) ||
     !absentOr(kind, isKind) ||
     !absentOr(line, isNumber) ||
+    !absentOr(endLine, isNumber) ||
     !absentOr(column, isNumber)
   )
     return undefined;
-  return present({ kind, absolutePath, root, path, displayPath, line, column });
+  return present({
+    kind,
+    absolutePath,
+    root,
+    path,
+    displayPath,
+    line,
+    endLine,
+    column,
+  });
 }
 
 function readOpenRequest(value: unknown): FileOpenRequest | undefined {
   if (!isFields(value)) return undefined;
-  const { tabId, path, kind, line, id } = value;
+  const { tabId, path, kind, line, endLine, id } = value;
   if (
     !isText(tabId) ||
     !isText(path) ||
     !isNumber(id) ||
     !absentOr(kind, isKind) ||
-    !absentOr(line, isNumber)
+    !absentOr(line, isNumber) ||
+    !absentOr(endLine, isNumber)
   )
     return undefined;
-  return present({ tabId, path, kind, line, id });
+  return present({ tabId, path, kind, line, endLine, id });
 }
 
 function readAgentTargets(value: unknown): AgentTarget[] | undefined {

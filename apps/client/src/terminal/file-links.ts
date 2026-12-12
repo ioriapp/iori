@@ -8,10 +8,11 @@ export type PathCandidate = {
   start: number;
   end: number;
   line?: number;
+  endLine?: number;
   column?: number;
 };
 
-const pathPosition = /:(\d+)(?::(\d+))?$/u;
+const pathPosition = /:(\d+)(?::(\d+))?(?:-(\d+)(?::\d+)?)?$/u;
 
 /** Quotes delimit paths containing spaces; bare paths end at terminal prose punctuation. */
 export function pathCandidates(text: string): PathCandidate[] {
@@ -42,12 +43,7 @@ export function pathCandidates(text: string): PathCandidate[] {
         path,
         start,
         end: start + value.length,
-        ...(suffix
-          ? {
-              line: Number(suffix[1]),
-              ...(suffix[2] ? { column: Number(suffix[2]) } : {}),
-            }
-          : {}),
+        ...filePosition(suffix),
       });
     };
     add(value);
@@ -71,14 +67,19 @@ function filePosition(match: RegExpExecArray | null) {
   const line = Number(match?.[1]);
   if (!Number.isSafeInteger(line) || line < 1) return;
   const column = Number(match?.[2]);
-  return Number.isSafeInteger(column) && column > 0
-    ? { line, column }
-    : { line };
+  const endLine = Number(match?.[3]);
+  return {
+    line,
+    ...(Number.isSafeInteger(column) && column > 0 ? { column } : {}),
+    ...(Number.isSafeInteger(endLine) && endLine >= line ? { endLine } : {}),
+  };
 }
 
 export function parseFileUri(
   uri: string,
-): { path: string; line?: number; column?: number } | undefined {
+):
+  | { path: string; line?: number; endLine?: number; column?: number }
+  | undefined {
   let url: URL;
   let path: string;
   try {
@@ -94,8 +95,8 @@ export function parseFileUri(
   if (/^\/[A-Za-z]:\//u.test(path)) path = path.slice(1);
 
   let position = filePosition(
-    /^#L(\d+)(?:C(\d+))?(?:-L\d+(?:C\d+)?)?$/iu.exec(url.hash) ??
-      /^#(\d+)(?::(\d+))?$/u.exec(url.hash),
+    /^#L(\d+)(?:C(\d+))?(?:-L(\d+)(?:C\d+)?)?$/iu.exec(url.hash) ??
+      /^#(\d+)(?::(\d+))?(?:-(\d+)(?::\d+)?)?$/u.exec(url.hash),
   );
   if (!position) {
     const suffix = pathPosition.exec(path);
@@ -123,7 +124,12 @@ export async function openFileUri(
     });
     const file = results[0];
     if (!file?.found) return false;
-    open({ ...file, line: parsed.line, column: parsed.column });
+    open({
+      ...file,
+      line: parsed.line,
+      endLine: parsed.endLine,
+      column: parsed.column,
+    });
     return true;
   } catch {
     return false;
@@ -190,7 +196,12 @@ export function terminalPathLinks(
       if (!target.found || found.has(candidate.start)) return [];
       found.add(candidate.start);
       const openTarget = () =>
-        open({ ...target, line: candidate.line, column: candidate.column });
+        open({
+          ...target,
+          line: candidate.line,
+          endLine: candidate.endLine,
+          column: candidate.column,
+        });
       return [
         {
           text: candidate.text,

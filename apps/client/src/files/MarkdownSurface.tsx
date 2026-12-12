@@ -3,6 +3,7 @@ import {
   createContext,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -11,7 +12,7 @@ import {
 import { Streamdown, defaultRehypePlugins, type Components } from "streamdown";
 import { ClipboardCopy } from "lucide-react";
 import GithubSlugger from "github-slugger";
-import type { OpenFile } from "../workspace-panel.tsx";
+import type { LineJump, OpenFile } from "../workspace-panel.tsx";
 import type { FileInfo } from "@iori/protocol";
 import { native } from "../native.ts";
 import { FindBar } from "../reading/FindBar.tsx";
@@ -32,6 +33,7 @@ import { ReadingError } from "../reading/ReadingError.tsx";
 import { ReadingLoading } from "../reading/ReadingStates.tsx";
 import "../reading/reading.css";
 import { readFileChunks } from "./read-file-chunks.ts";
+import { matchMarkdownLines } from "./markdown-line-match.ts";
 import { useConnectionRetry } from "../reading/useConnectionRetry.ts";
 
 /** Larger documents open as source; drawing them whole would stall scrolling. */
@@ -67,8 +69,28 @@ type HastNode = {
   type?: string;
   value?: string;
   children?: HastNode[];
-  position?: { start: { line: number } };
+  position?: { start: { line: number }; end: { line: number } };
 };
+const lineAttributes = (node?: HastNode) => ({
+  "data-iori-markdown-line": node?.position?.start.line,
+  "data-iori-markdown-end-line": node?.position?.end.line,
+});
+const blockSelector = "[data-iori-markdown-line]";
+function matchingBlocks(elements: HTMLElement[], jump: LineJump) {
+  const indices = new Map<Element, number>();
+  const blocks = elements.map((element, index) => {
+    indices.set(element, index);
+    const parent = element.parentElement?.closest(blockSelector);
+    return {
+      index,
+      startLine: Number(element.dataset.ioriMarkdownLine),
+      endLine: Number(element.dataset.ioriMarkdownEndLine),
+      parentIndex: parent ? indices.get(parent) : undefined,
+    };
+  });
+  return matchMarkdownLines(blocks, jump).map((index) => elements[index]!);
+}
+
 const textOf = (node: HastNode | undefined): string =>
   node?.type === "text"
     ? (node.value ?? "")
@@ -205,6 +227,8 @@ export function MarkdownSurface({
   onOpenFile,
   locale,
   findRequest = 0,
+  jumpRequest,
+  onClearJump,
   extraActions,
   refresh,
 }: {
@@ -218,6 +242,8 @@ export function MarkdownSurface({
   onOpenFile?: (file: OpenFile, standalone?: boolean) => void;
   locale: string;
   findRequest?: number;
+  jumpRequest?: LineJump;
+  onClearJump?: () => void;
   extraActions?: MenuAction[];
   refresh: number;
 }) {
@@ -234,6 +260,8 @@ export function MarkdownSurface({
   const latest = useRef(position);
   latest.current = position;
   const restored = useRef(false);
+  const scrolledJump = useRef<number>(undefined);
+  const jumpTop = useRef<number>(undefined);
   const { attempt, begin } = useConnectionRetry(refresh);
 
   useEffect(() => {
@@ -269,9 +297,7 @@ export function MarkdownSurface({
 
   // Blocks carry their source line so the reading position survives a switch to source.
   const blocks = () => [
-    ...(content.current?.querySelectorAll<HTMLElement>(
-      "[data-iori-markdown-line]",
-    ) ?? []),
+    ...(content.current?.querySelectorAll<HTMLElement>(blockSelector) ?? []),
   ];
   useEffect(() => {
     if (text === undefined || restored.current) return;
@@ -289,6 +315,9 @@ export function MarkdownSurface({
     const box = scroller.current;
     // A hidden view resets its scroll position; that is not the reader moving.
     if (!box || box.clientHeight === 0) return;
+    // Keep the linked source line while the viewport includes context above it.
+    if (box.scrollTop === jumpTop.current) return;
+    jumpTop.current = undefined;
     const top = box.getBoundingClientRect().top;
     const list = blocks();
     let low = 0;
@@ -393,22 +422,14 @@ export function MarkdownSurface({
       return value;
     };
     const block =
-      (tag: "p" | "li" | "blockquote" | "table" | "pre") =>
-      ({ node, children }: { node?: HastNode; children?: ReactNode }) => {
-        const Tag = tag;
-        return (
-          <Tag data-iori-markdown-line={node?.position?.start.line}>
-            {children}
-          </Tag>
-        );
-      };
+      (Tag: "p" | "li" | "blockquote" | "table" | "tr" | "pre") =>
+      ({ node, children }: { node?: HastNode; children?: ReactNode }) => (
+        <Tag {...lineAttributes(node)}>{children}</Tag>
+      );
     const heading =
       (Tag: "h1" | "h2" | "h3" | "h4" | "h5" | "h6") =>
       ({ node, children }: { node?: HastNode; children?: ReactNode }) => (
-        <Tag
-          id={anchor(node)}
-          data-iori-markdown-line={node?.position?.start.line}
-        >
+        <Tag id={anchor(node)} {...lineAttributes(node)}>
           {children}
         </Tag>
       );
@@ -423,6 +444,8 @@ export function MarkdownSurface({
       li: block("li"),
       blockquote: block("blockquote"),
       table: block("table"),
+      tr: block("tr"),
+      hr: ({ node }: { node?: HastNode }) => <hr {...lineAttributes(node)} />,
       // Code is one plain surface, not Streamdown's frame, header row and inner frame.
       pre: block("pre"),
       code: ({
@@ -513,6 +536,31 @@ export function MarkdownSurface({
     );
   }, [text, transport, root, info.path, locale, remarkPlugins, standalone]);
 
+  useLayoutEffect(() => {
+    const box = scroller.current;
+    if (!rendered || !box || !jumpRequest) return;
+    restored.current = true;
+    const matches = matchingBlocks(blocks(), jumpRequest);
+    for (const block of matches) block.dataset.ioriMarkdownHighlight = "true";
+    const first = matches[0];
+    // A theme change can recreate the blocks without a new navigation.
+    if (first && scrolledJump.current !== jumpRequest.id) {
+      scrolledJump.current = jumpRequest.id;
+      box.scrollTop = Math.max(
+        0,
+        box.scrollTop +
+          first.getBoundingClientRect().top -
+          box.getBoundingClientRect().top -
+          box.clientHeight / 4,
+      );
+      jumpTop.current = box.scrollTop;
+      if (!findOpen) box.focus({ preventScroll: true });
+    }
+    return () => {
+      for (const block of matches) delete block.dataset.ioriMarkdownHighlight;
+    };
+  }, [rendered, jumpRequest, findOpen]);
+
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
       {findOpen && (
@@ -588,7 +636,10 @@ export function MarkdownSurface({
               event.preventDefault();
               setFindOpen(true);
               setFindFocus((value) => value + 1);
-            } else if (event.key === "Escape") setFindOpen(false);
+            } else if (event.key === "Escape") {
+              if (findOpen) setFindOpen(false);
+              else onClearJump?.();
+            }
           }}
         >
           {text === undefined && !error ? (

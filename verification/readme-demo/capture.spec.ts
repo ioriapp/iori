@@ -66,24 +66,6 @@ test("README: real implementation, sequential review, acceptance and records", a
 }) => {
   await mkdir(output, { recursive: true });
   await demo.trust([demo.folder, dirname(app.folder), join(demo.home, ".tmp")]);
-  await app.open(page);
-  await openFolder(page, { ...app, folder: demo.folder });
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await page.locator('[data-iori-action="settings-display"]').click();
-  await page.locator('[data-iori-action="display-theme"]').click();
-  await page.locator('[data-iori-option="theme-dark"]').click();
-  await page.locator('[data-iori-action="terminal-text-size"]').click();
-  await page.locator('[data-iori-option="terminal-size-18"]').click();
-  await page.locator('[data-iori-action="settings-close"]').click();
-  const resize = page.getByRole("separator", {
-    name: "Resize sidebar",
-    exact: true,
-  });
-  const handle = (await resize.boundingBox())!;
-  await page.mouse.move(handle.x + handle.width / 2, handle.y + 50);
-  await page.mouse.down();
-  await page.mouse.move(240, handle.y + 50, { steps: 16 });
-  await page.mouse.up();
   const candidate = (cli: string) => ({
     id: cli,
     cli,
@@ -126,6 +108,24 @@ test("README: real implementation, sequential review, acceptance and records", a
     arguments:
       '--no-alt-screen -c model_reasoning_effort="medium" -c approvals_reviewer="user"',
   });
+  await app.open(page);
+  await openFolder(page, { ...app, folder: demo.folder });
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.locator('[data-iori-action="settings-display"]').click();
+  await page.locator('[data-iori-action="display-theme"]').click();
+  await page.locator('[data-iori-option="theme-dark"]').click();
+  await page.locator('[data-iori-action="terminal-text-size"]').click();
+  await page.locator('[data-iori-option="terminal-size-18"]').click();
+  await page.locator('[data-iori-action="settings-close"]').click();
+  const resize = page.getByRole("separator", {
+    name: "Resize sidebar",
+    exact: true,
+  });
+  const handle = (await resize.boundingBox())!;
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + 50);
+  await page.mouse.down();
+  await page.mouse.move(240, handle.y + 50, { steps: 16 });
+  await page.mouse.up();
   await launch(page, "Web development");
   await expect(visibleTerminal(page)).toHaveAttribute(
     "data-iori-stream-state",

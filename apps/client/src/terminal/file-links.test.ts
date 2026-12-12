@@ -19,24 +19,58 @@ test("file URI links decode Host paths without using the URI authority", () => {
   }
 });
 
-test("file URI links use the start of the line fragment or a path suffix", () => {
+test("file URI links preserve line ranges and the starting column", () => {
   const path = "/tmp/report.md";
-  for (const [suffix, line, column] of [
-    ["#L10", 10],
-    ["#L10-L20", 10],
-    ["#L10C5", 10, 5],
-    ["#l10c5-l20c15", 10, 5],
-    ["#10", 10],
-    ["#10:5", 10, 5],
-    [":12", 12],
-    [":12:4", 12, 4],
-    [":12:4#L0", 12, 4],
+  for (const [suffix, position] of [
+    ["#L10", { line: 10 }],
+    ["#L10-L20", { line: 10, endLine: 20 }],
+    ["#L10C5", { line: 10, column: 5 }],
+    ["#l10c5-l20c15", { line: 10, column: 5, endLine: 20 }],
+    ["#10", { line: 10 }],
+    ["#10:5", { line: 10, column: 5 }],
+    ["#10-20", { line: 10, endLine: 20 }],
+    ["#10:5-20:8", { line: 10, column: 5, endLine: 20 }],
+    [":12", { line: 12 }],
+    [":12:4", { line: 12, column: 4 }],
+    [":12:4#L0", { line: 12, column: 4 }],
+    [":10-20", { line: 10, endLine: 20 }],
+    [":10:5-20:8", { line: 10, column: 5, endLine: 20 }],
+    ["#L20-L10", { line: 20 }],
+    ["#10-9007199254740992", { line: 10 }],
   ] as const) {
     assert.deepEqual(
       parseFileUri(`file://${path}${suffix}`),
-      { path, line, ...(column === undefined ? {} : { column }) },
+      { path, ...position },
       suffix,
     );
+  }
+});
+
+test("terminal line ranges keep punctuation outside the link and ignore invalid ends", () => {
+  for (const [text, link, position] of [
+    ["notes.md:10-20。", "notes.md:10-20", { line: 10, endLine: 20 }],
+    ["「notes.md:10-20」", "notes.md:10-20", { line: 10, endLine: 20 }],
+    [
+      "sample.ts:10:5-20:8",
+      "sample.ts:10:5-20:8",
+      { line: 10, column: 5, endLine: 20 },
+    ],
+    ["notes.md:20-10", "notes.md:20-10", { line: 20 }],
+    [
+      "notes.md:10-9007199254740992",
+      "notes.md:10-9007199254740992",
+      { line: 10 },
+    ],
+  ] as const) {
+    const path = link.split(":")[0];
+    const candidate = pathCandidates(text).find((item) => item.path === path);
+    assert.deepEqual(candidate, {
+      text: link,
+      path,
+      start: text.indexOf(link),
+      end: text.indexOf(link) + link.length,
+      ...position,
+    });
   }
 });
 

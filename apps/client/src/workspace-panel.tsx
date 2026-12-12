@@ -121,15 +121,18 @@ export type OpenFile = {
   path: string;
   displayPath: string;
   line?: number;
+  endLine?: number;
   column?: number;
 };
-export type FileOpenRequest = {
+export type FileOpenTarget = Pick<
+  OpenFile,
+  "path" | "kind" | "line" | "endLine"
+>;
+export type FileOpenRequest = FileOpenTarget & {
   tabId: string;
-  path: string;
-  kind?: "file" | "directory";
-  line?: number;
   id: number;
 };
+export type LineJump = { id: number; line: number; endLine?: number };
 
 export type FileHistoryRequest = { tabId: string; path: string; id: number };
 export type DiffOpenRequest = {

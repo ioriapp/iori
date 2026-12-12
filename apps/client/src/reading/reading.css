@@ -109,6 +109,29 @@
   border: 0;
   border-top: 1px solid var(--border);
 }
+/* Extend into the margin without changing line breaks or shifting the text. */
+.reading-markdown [data-iori-markdown-highlight="true"] {
+  --reading-cover: color-mix(
+    in oklch,
+    var(--primary) 14%,
+    var(--reading-surface)
+  );
+  background-color: var(--reading-cover);
+  box-shadow:
+    -0.375rem 0 var(--reading-cover),
+    calc(-0.375rem - 2px) 0 var(--primary);
+}
+.reading-markdown
+  :is(table, pre, blockquote)[data-iori-markdown-highlight="true"],
+.reading-markdown tr[data-iori-markdown-highlight="true"] > :first-child {
+  box-shadow: inset 2px 0 var(--primary);
+}
+.reading-markdown tr[data-iori-markdown-highlight="true"] {
+  box-shadow: none;
+}
+.reading-markdown hr[data-iori-markdown-highlight="true"] {
+  border-color: var(--primary);
+}
 .reading-markdown [data-streamdown="code-block"] {
   margin: 0 0 0.9em;
   gap: 0;

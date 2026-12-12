@@ -229,7 +229,7 @@ function WorkspaceFrameInner({
     [],
   );
   const forwardOpenFileFromRef = useCallback<
-    NonNullable<Parameters<typeof useWorkspaceRouting>[0]["forwardOpenFile"]>
+    ReturnType<typeof usePopoutFiles>["forwardOpenFile"]
   >(
     (tabId, file, worktree) =>
       popoutRef.current?.forwardOpenFile(tabId, file, worktree),

@@ -1,106 +1,185 @@
-# iori
+<div align="center">
+  <img src="apps/client/src/assets/iori-icon.svg" alt="iori" width="72" height="72">
+  <h1>iori</h1>
+  <p><strong>Keep running CLI AI agents on your own machines — in their own terminals, from PC and Android. No account, no iori server.</strong></p>
 
-**Keep using CLI AI agents running on your own machine, in their own terminal, from your PC or phone. No account, and no iori server in between.**
+  <p>
+    <a href="https://github.com/ioriapp/iori/releases/latest"><img src="https://img.shields.io/github/v/release/ioriapp/iori?style=flat-square&color=3b82f6" alt="Latest release"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/github/license/ioriapp/iori?style=flat-square&color=475569" alt="MIT License"></a>
+    <img src="https://img.shields.io/badge/Client-Windows%20%7C%20Linux%20%7C%20Android-26324B?style=flat-square" alt="Client platforms: Windows, Linux, Android">
+    <img src="https://img.shields.io/badge/Host-Windows%20%7C%20Linux-26324B?style=flat-square" alt="Host platforms: Windows, Linux">
+  </p>
 
-CLI agents such as Claude Code and Codex run on the machine where you work. iori connects your device to that machine so you can keep working with your agents. You use the CLI’s own terminal throughout. When an agent pauses for a question or approval, you can review it and respond from your phone.
+  <p>
+    <strong>English</strong> | <a href="README.ja.md">日本語</a>
+  </p>
 
-- **No account, no iori server:** Your devices connect to the Host directly over your LAN or a VPN such as Tailscale, and the connection is encrypted between them. If you need a relay, you use one you run yourself.
-- **GitHub, Forgejo and Gitea:** Read Issues and CI, and start an agent when a label is added to an Issue.
-- **Notifications without Google services:** On Android, approval notifications can reach you through UnifiedPush (for example, ntfy) even when the app is closed.
-
-[English](README.md) | [日本語](README.ja.md)
+  <p>
+    <a href="#why-iori">Why iori</a> ·
+    <a href="#features">Features</a> ·
+    <a href="#supported-clis">Supported CLIs</a> ·
+    <a href="#architecture--privacy">Architecture &amp; Privacy</a> ·
+    <a href="#install">Install</a> ·
+    <a href="#guides">Guides</a> ·
+    <a href="#build-from-source">Build from source</a>
+  </p>
+</div>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.png">
   <source media="(prefers-color-scheme: light)" srcset="docs/images/hero-light.png">
-  <img alt="Claude Code running in iori, with the project files open beside it" src="docs/images/hero-dark.png">
+  <img alt="Claude Code running in iori beside a project file, with worktrees in the sidebar and usage quotas in the status bar" src="docs/images/hero-dark.png">
 </picture>
 
-iori consists of two programs. **iori Host** runs on the machine that has your projects, and **iori Client** connects your device to the Host. You can install the Host and Client on the same machine or on separate devices. Agents keep running on the Host when you close the Client, so you can step away or switch devices and pick up where you left off.
+> Screenshots show the English interface. You can also switch the app to Japanese.
 
-- **Client:** Windows, Linux and Android
-- **Host:** Windows and Linux
+## Why iori
 
-The screenshots show the English interface. You can also switch the app to Japanese.
+- **Real CLI terminals, zero lock-in:** Claude Code, Codex, Pi, OpenCode, Cursor CLI, Antigravity CLI, Grok Build and custom CLIs run in real PTYs rather than a custom chat wrapper. Your existing subscriptions, hooks, MCP servers, skills and sandboxes stay intact, and recent Claude Code and Codex conversations can be discovered and resumed directly.
+- **Always-on Host, direct encrypted connections:** **iori Host** runs on your Windows or Linux machines and **iori Client** connects from Windows, Linux or Android. Agents keep running when you close the Client, switch devices, or even update the Host. Devices connect directly over LAN or VPN (or a self-hosted Relay) with end-to-end encryption — no account and no iori-operated server.
+- **Multi-CLI Teams with budget awareness:** Coordinate an Orchestrator and specialist roles across different CLIs and models by difficulty. Fall back automatically when usage quotas or consumption pace tighten, replace models across teams in one step, and compare first-pass acceptance rates and tokens in **Records**.
+- **Complete workspace around the terminal:** Isolated Git worktrees with auto-allocated port blocks, saved run commands, automatic remote `localhost` port forwarding, an auto-saving code and Markdown editor, inline Git diff review comments sent straight to your agent, and GitHub, Forgejo and Gitea PR and CI integration.
 
-## What you can do
+## Features
 
-### Use agents in their own terminal
+### Multi-Host CLI workspace
 
-Claude Code, Codex, Pi, OpenCode, Cursor CLI, Antigravity CLI, Grok Build and other CLIs run in their own terminal, just as they do on your desktop. Alongside it, you can view the project’s files, Markdown and images, as well as Git changes and history.
+Connect one Client to as many Windows and Linux Hosts as you need and keep all active projects in one native app (Tauri + Rust).
 
-To show OpenCode Go usage limits in iori, see [OpenCode Go usage limits](guides/opencode-usage.md).
+- **Real PTY terminals with split panes and detachable windows:** Run multiple CLIs and shells side by side, and pop **Files** or **Git** tabs out into separate desktop windows while staying linked to the workspace.
+- **Quick Open across everything:** Press `Ctrl+Shift+K` (`Cmd+Shift+K`) to jump to any Host, worktree, agent, terminal or pull request, even while focused inside a terminal or editor.
+- **Stay organized at scale:** Pin important worktrees, archive finished ones without stopping running processes, filter the sidebar to active work, and review running terminals before closing them together.
+- **Live usage quotas and credits:** Track periodic quotas, consumption pace against ideal usage, pay-as-you-go credits and banked rate-limit resets right in the status bar.
 
-### Delegate to a team
+### Multi-CLI Teams, Board and Records
 
-<img alt="A parent agent plans and delegates; a Codex Worker makes the change and reports, a Claude Code Reviewer checks it, and the parent accepts both while the Board tracks the plan" src="docs/images/team-delegation-dark.gif">
+<img alt="An Orchestrator plans and delegates; a Codex Worker implements and reports, a Claude Code Reviewer inspects the change, and the Orchestrator accepts both while the Board tracks the plan" src="docs/images/team-delegation-dark.gif">
 
-For larger jobs, you can delegate to a **Team** of agents. A parent agent discusses the goal with you, writes a plan, and delegates work to child agents in roles such as Worker and Reviewer. For each role, you can set instructions and CLI and model candidates by difficulty, so simple tasks can go to a cheaper model. Teams come with templates for development, research and writing. Use a template as a starting point and customize its roles, model assignments and instructions. Create a team in **AI Agents/Teams → Teams**, then start it from the **+** menu or the **Start** tab, just like a CLI.
+For larger tasks, delegate to a **Team** of agents. An **Orchestrator** discusses the goal with you, writes a plan, and delegates subtasks to roles such as Worker, Reviewer, Scout or Advisor.
 
-When you start a team, the **Board** opens as a tab beside the parent agent. It shows the plan, which agent is working on which task, their changes and Tokens. Child agents report back to the parent agent, which checks the results and asks for any necessary fixes before accepting them.
+- **Mix CLIs and models per role and difficulty:** Assign different CLIs, models, effort levels and speeds (`Standard` / `Fast`) for high, medium and low difficulty tasks. Start from built-in templates for development, research and writing, or customize your own.
+- **Quota-aware fallback and bulk updates:** Set minimum remaining quota thresholds and pace tolerances per candidate so work falls back cleanly when a limit gets tight. Update a model across every team (or a single team draft) in one operation, with version history to roll back anytime.
+- **Live Board:** Opens beside the Orchestrator to track the plan, running and finished child agents, line diffs and token usage.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/team-board-dark.png">
   <source media="(prefers-color-scheme: light)" srcset="docs/images/team-board-light.png">
-  <img alt="The Board with a plan of four tasks, a Worker running and a Reviewer that has reported" src="docs/images/team-board-dark.png">
+  <img alt="The Board showing a four-task plan, a running Worker and a reported Reviewer with token and diff totals" src="docs/images/team-board-dark.png">
 </picture>
 
-**Records** in **AI Agents/Teams** compares how each CLI and model did in each role: how often their work was accepted the first time, revisions, time and Tokens. Use it to decide which models to give each role.
+- **Records:** Compare each CLI, model, effort and speed per role by first-pass acceptance rate, revisions, elapsed time, token usage and cache hit rate so you can tune role assignments from real runs.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/records-dark.png">
   <source media="(prefers-color-scheme: light)" srcset="docs/images/records-light.png">
-  <img alt="Records comparing candidates by first acceptance and tokens" src="docs/images/records-dark.png">
+  <img alt="Records comparing CLI and model candidates by first acceptance rate and tokens" src="docs/images/records-dark.png">
 </picture>
 
-### Keep each task in its own worktree
+### Git worktrees, diff review and Forge (GitHub / Forgejo / Gitea)
 
-Create a Git worktree for each task from the sidebar and start an agent or a team in it. Agents and changes are grouped by worktree, so you can work on several tasks in parallel.
+Create an isolated Git worktree per task from the sidebar and run separate agents or Teams in parallel without mixing changes.
+
+- **Diff review that talks to your agent:** Review working-tree changes or the full branch diff inline or side by side, mark files as viewed, leave line comments, and send all comments straight to the agent in one click.
+- **Everyday Git operations:** Stage or unstage files and hunks, discard changes, commit, fetch, pull, push and browse file history without leaving the workspace.
+- **GitHub, Forgejo and Gitea integration:** Open pull requests and CI runs in a dedicated PR/CI tab — create PRs, search CI logs, rerun or cancel jobs, send failing logs or review comments directly to the agent, and launch a new worktree straight from an Issue.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/worktrees-git-dark.png">
   <source media="(prefers-color-scheme: light)" srcset="docs/images/worktrees-git-light.png">
-  <img alt="Three worktrees in the sidebar and the Git changes of one of them" src="docs/images/worktrees-git-dark.png">
+  <img alt="Three worktrees in the sidebar with a Git diff and an inline review comment ready to send to the agent" src="docs/images/worktrees-git-dark.png">
 </picture>
 
-### Start work automatically
+### Built-in Files, saved commands and port forwarding
 
-**Automations** start an agent or a team at a set time, when a webhook arrives from your LAN, or when a label is added to an Issue on GitHub, Forgejo or Gitea.
+Inspect, edit and test code right beside your agents without switching to a separate editor.
+
+- **Files and Markdown:** Browse the file tree with Git change badges, sort by name or modified time, inspect file properties and a bottom info bar, edit with auto-save and external-change conflict protection, and search across files (`Ctrl+P`, `Ctrl+Shift+F`). Clicking line or line-range links in a terminal (such as `docs/sign-in.md:13-19` or `src/app.ts:10-20`) highlights the matching blocks directly in rendered Markdown or selects the exact range in source view. Drag files or images straight into a CLI.
+- **Saved run commands and clean worktree teardown:** Define per-workspace commands (dev servers, tests, builds) to start, restart or stop from the status bar, plus optional pre-remove commands before deleting a worktree.
+- **Zero-collision ports and remote `localhost` forwarding:** Each worktree receives its own contiguous 10-port block (`IORI_PORT`). When working on a remote Host, clicking a `localhost` URL in the terminal automatically forwards the port over the encrypted connection and opens it locally.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/files-markdown-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/files-markdown-light.png">
+  <img alt="Files view showing Git status badges in the tree, rendered Markdown with highlighted target blocks, and the bottom info bar" src="docs/images/files-markdown-dark.png">
+</picture>
+
+### Automations
+
+**Automations** start a CLI agent or a Team automatically on a schedule, when a webhook arrives from your LAN, or when a specific label is added to an Issue on GitHub, Forgejo or Gitea.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/automations-dark.png">
   <source media="(prefers-color-scheme: light)" srcset="docs/images/automations-light.png">
-  <img alt="Editing an automation that starts a team every morning" src="docs/images/automations-dark.png">
+  <img alt="Editing an automation with daily schedule, webhook and Issue label triggers" src="docs/images/automations-dark.png">
 </picture>
 
-### Answer from your phone
+### Android Client and unified Attention
 
-**Attention** collects the questions and approvals from all your agents and Hosts in one place. On your phone, you can open an agent's terminal and answer using the key bar at the bottom of the screen, which provides extra terminal keys.
+**Attention** collects only the approvals and questions that need your decision across every connected Host and Team. On Android, open the agent's real terminal, answer with the built-in terminal key bar or attach images, and receive background notifications via **UnifiedPush** (such as ntfy) without Google services.
 
 <p>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/mobile-attention-dark.png">
     <source media="(prefers-color-scheme: light)" srcset="docs/images/mobile-attention-light.png">
-    <img alt="Attention on a phone with an approval and a question" src="docs/images/mobile-attention-dark.png" width="320">
+    <img alt="Attention on Android listing an approval and a question across agents" src="docs/images/mobile-attention-dark.png" width="320">
   </picture>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/mobile-terminal-dark.png">
     <source media="(prefers-color-scheme: light)" srcset="docs/images/mobile-terminal-light.png">
-    <img alt="An agent's terminal on a phone with the key bar" src="docs/images/mobile-terminal-dark.png" width="320">
+    <img alt="Claude Code approval prompt on Android with the terminal key bar" src="docs/images/mobile-terminal-dark.png" width="320">
   </picture>
 </p>
 
-## Install iori Client
+## Supported CLIs
 
-- **Windows:** Run the [installer](https://github.com/ioriapp/iori/releases/latest/download/iori-setup-windows-x64.exe). The installer is not code-signed yet, so Microsoft Defender SmartScreen may show a warning. Select **More info**, then **Run anyway**. iori is installed for your user only.
-- **Linux** (Ubuntu 22.04, Debian 12 or later): Install the [deb package](https://github.com/ioriapp/iori/releases/latest/download/iori-linux-x64.deb) with `sudo apt install ./iori-linux-x64.deb`, or make the [AppImage](https://github.com/ioriapp/iori/releases/latest/download/iori-linux-x64.AppImage) executable and run it. Both need an OS keyring such as GNOME Keyring or KWallet.
-- **Android:** Open the [APK](https://github.com/ioriapp/iori/releases/latest/download/iori-android-arm64.apk). If Android asks, allow installing apps from the browser or file manager you used. You can also follow the releases with [Obtainium](https://github.com/ImranR98/Obtainium).
+The seven CLIs below are tested directly with iori. Definitions for several additional CLIs are bundled, and you can add any other CLI declaratively from **AI Agents → Add CLI** (see [Adding CLI definitions](guides/cli-definitions.md)).
 
-## Install iori Host
+| CLI                 | Status & approvals            | Usage & credits                                        | Model, effort & speed | Session resume                       |
+| ------------------- | ----------------------------- | ------------------------------------------------------ | --------------------- | ------------------------------------ |
+| **Claude Code**     | Status, approvals & questions | Quotas & pay-as-you-go credits                         | Model, effort & speed | Resume & discover past conversations |
+| **Codex**           | Status, approvals & questions | Quotas, credits & rate-limit resets                    | Model, effort & speed | Resume & discover past conversations |
+| **Pi**              | Status                        | —                                                      | Model & effort        | Resume sessions                      |
+| **OpenCode**        | Status, approvals & questions | OpenCode Go quotas ([guide](guides/opencode-usage.md)) | Model & effort        | Resume sessions                      |
+| **Cursor CLI**      | Status                        | —                                                      | Model                 | Resume sessions                      |
+| **Antigravity CLI** | Status & questions            | Quotas & credits                                       | Model & effort        | Resume sessions                      |
+| **Grok Build**      | Status & approvals            | Quotas                                                 | Model & effort        | Resume sessions                      |
 
-On Windows or Linux, open iori Client, choose **Set up iori Host**, and install it on **This PC**. Installation and registration with the Client happen automatically. To install the Host on another Linux or Windows machine, choose **Another machine (SSH)**. The Client uses your OpenSSH settings in `~/.ssh/config`. On Windows, the SSH user must be an administrator of that PC. If you are not an administrator there, install the Host on that PC itself (**This PC**, or the install command below), have an administrator allow connections from other devices, and register this Client with an invitation.
+> **Security note:** Read any third-party CLI definition before adding it. A definition runs commands and scripts on the Host as your user and can write hooks to the CLI's configuration.
 
-You can also install the Host from a terminal, as the user who works on the projects. No administrator rights are needed.
+## Architecture & Privacy
+
+```text
+PC Client (Windows / Linux)  ──┐
+                               ├─ End-to-end encrypted (iroh: direct LAN / VPN, or self-hosted Relay)
+Mobile Client (Android)      ──┘
+                               │
+                               ▼
+iori Host (Windows / Linux)  ──► Terminal daemon (real PTYs — survives Client close & Host updates)
+                             ──► Files, Git worktrees, Port forwarding, Forge & Automations
+```
+
+- **No account, no telemetry, no iori server:** All conversation state, settings and records stay on your own machines.
+- **Direct encrypted connections:** Devices connect directly over LAN or VPN (such as Tailscale or WireGuard) via [iroh](https://github.com/n0-computer/iroh). When a direct path is unavailable, you can configure your own `iroh-relay`.
+- **One-time invitations and OS secret storage:** New devices register with expiring one-time QR codes or invitation text and can be revoked anytime. Device keys and credentials are stored in your OS keyring (Linux GNOME Keyring / KWallet, Windows Credential Manager).
+- **Persistent Terminal daemon:** Running CLIs and shells stay alive in a dedicated daemon when you close the Client, switch devices, or update the Host.
+
+## Install
+
+### 1. Install iori Client
+
+| Platform                              | Download & notes                                                                                                                                                                                                                                                                                                                               |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Windows**                           | Run the [installer (`iori-setup-windows-x64.exe`)](https://github.com/ioriapp/iori/releases/latest/download/iori-setup-windows-x64.exe). Installs for your user only. Not code-signed yet, so Microsoft Defender SmartScreen may prompt — choose **More info → Run anyway**.                                                                   |
+| **Linux** (Ubuntu 22.04 / Debian 12+) | Install the [`.deb` package](https://github.com/ioriapp/iori/releases/latest/download/iori-linux-x64.deb) with `sudo apt install ./iori-linux-x64.deb`, or make the [AppImage](https://github.com/ioriapp/iori/releases/latest/download/iori-linux-x64.AppImage) executable and run it. Requires an OS keyring (GNOME Keyring, KWallet, etc.). |
+| **Android**                           | Open the [APK (`iori-android-arm64.apk`)](https://github.com/ioriapp/iori/releases/latest/download/iori-android-arm64.apk) and allow installing from your browser or file manager when prompted. You can also track releases with [Obtainium](https://github.com/ImranR98/Obtainium).                                                          |
+
+### 2. Install iori Host
+
+On Windows or Linux, open **iori Client**, choose **Set up iori Host**, and install on **This PC** — installation and pairing happen automatically.
+
+To install on another Linux or Windows machine over SSH, choose **Another machine (SSH)** (uses `~/.ssh/config`). On Windows, the SSH user must be an administrator on that PC; otherwise install the Host directly on that machine, have an administrator allow connections from other devices, and pair via invitation.
+
+You can also install the Host from a terminal as your regular user (no administrator rights required):
 
 ```sh
 # Linux
@@ -112,33 +191,24 @@ curl -fsSL https://github.com/ioriapp/iori/releases/latest/download/install.sh |
 irm https://github.com/ioriapp/iori/releases/latest/download/install.ps1 | iex
 ```
 
-When installed from a terminal, the Host shows an invitation as a QR code and text. In the Client, choose **Connect with an invitation**, paste the text or scan the QR code, and register. To add another device later, run `iori-host invite` on the Host.
+When installed from a terminal, the Host prints an invitation as a QR code and text. In **iori Client**, choose **Connect with an invitation**, paste the text or scan the QR code, and register. To add another device later, run `iori-host invite` on the Host.
 
-To run the Host inside WSL on Windows, see [Running iori Host in WSL](guides/wsl.md).
+### 3. Connect and update
 
-## Connect
+- **LAN / VPN & Windows Firewall:** Clients connect directly over LAN or VPN. On Windows, select **Allow connections from other devices** in the Host's **Connection** settings so your phone or another PC can reach it.
+- **Self-hosted Relay:** If a direct connection is not possible, enter the URL of your own `iroh-relay` in the Host's **Connection** settings. The Client always tries direct first and uses the Relay only when needed.
+- **Updates:** The Client checks for updates automatically and shows a badge on **Settings**. Update the Client in **Settings → This PC → General**, and update each Host from its **Version** settings so Host and Client stay in sync. Turn on **Receive development versions** in the same screen to receive pre-releases.
 
-Clients connect to the Host directly over your LAN or a VPN. Windows Firewall blocks incoming connections to a Windows Host. To connect from your phone or another PC, select **Allow connections from other devices** in the Host's **Connection** settings (Windows asks for administrator approval). One Client can use several Hosts at the same time.
+## Guides
 
-If the Host cannot be reached directly, you can run your own [iroh-relay](https://github.com/n0-computer/iroh) server and enter its URL in the Host's **Connection** settings. The Client tries a direct connection first and uses the relay only when needed.
-
-For setup instructions, see [Remote access](guides/remote-access.md).
-
-## Update
-
-The Client checks for updates and shows a badge on Settings when a new version is available. Update it from **Settings → This PC → General**. You can update the Host from its **Version** settings in the Client. The Host is updated to the same version as the Client.
-
-Updates use stable releases. To also receive development versions (pre-releases), turn on **Receive development versions** in the same settings.
-
-## Add other CLIs
-
-Claude Code, Codex, Pi, OpenCode, Cursor CLI, Antigravity CLI and Grok Build are tested with iori. Definitions for several other CLIs are included. You can add any other CLI from **Add CLI** in **AI Agents**. See [Adding CLI definitions](guides/cli-definitions.md) for how to write a definition.
-
-**Read a definition before you add one made by someone else.** A definition runs commands and scripts on the Host as your user, and can write hooks to the CLI's settings.
+- [Remote access](guides/remote-access.md) — Tailscale, VPN, self-hosted `iroh-relay` and UnifiedPush notifications
+- [Running iori Host in WSL](guides/wsl.md) — Setting up and connecting to a Host inside WSL on Windows
+- [Adding CLI definitions](guides/cli-definitions.md) — Writing declarative definitions, hooks, models and custom usage scripts for other CLIs
+- [OpenCode Go usage limits](guides/opencode-usage.md) — Showing OpenCode Go periodic quotas in iori
 
 ## Build from source
 
-You need Node.js 24, pnpm 11, the Rust toolchain in [rust-toolchain.toml](rust-toolchain.toml), and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS.
+Requires Node.js 24, pnpm 11, the Rust toolchain in [rust-toolchain.toml](rust-toolchain.toml), and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -148,10 +218,10 @@ pnpm --filter @iori/host invite  # in another terminal: create an invitation
 pnpm tauri dev                   # start the Client
 ```
 
-More details for development are in [DEVELOPMENT.md](DEVELOPMENT.md) (in Japanese).
+Development details are in [DEVELOPMENT.md](DEVELOPMENT.md) (in Japanese).
 
 ## About this project
 
-iori is developed by one person in their spare time. Support and responses are not guaranteed. Please report bugs and requests in [GitHub Issues](https://github.com/ioriapp/iori/issues). Pull requests are not accepted for now. To report a vulnerability, see [SECURITY.md](SECURITY.md).
+iori is developed by one person in their spare time. Support and responses are not guaranteed. Please report bugs and feature requests in [GitHub Issues](https://github.com/ioriapp/iori/issues). Pull requests are not accepted for now. To report a security vulnerability, see [SECURITY.md](SECURITY.md).
 
-iori is released under the [MIT License](LICENSE).
+Released under the [MIT License](LICENSE).

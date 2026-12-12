@@ -31,6 +31,7 @@ import {
   type DiffOpenRequest,
   type FileHistoryRequest,
   type FileOpenRequest,
+  type FileOpenTarget,
   type WorkspaceSearchRequest,
   type WorkspaceTab,
   type WorkspaceTarget,
@@ -157,7 +158,7 @@ export function useWorkspaceRouting({
   isPoppedOutTab?: (tabId?: string) => boolean;
   forwardOpenFile?: (
     tabId: string,
-    file: { path: string; kind?: "file" | "directory"; line?: number },
+    file: FileOpenTarget,
     worktree?: WorktreeChoice,
   ) => void;
   forwardFileHistory?: (
@@ -646,6 +647,14 @@ export function useWorkspaceRouting({
       openFile: (file, standalone) => {
         if (!selectedTarget) return;
         const isDirectory = file.kind === "directory";
+        const target: FileOpenTarget = isDirectory
+          ? { path: "", kind: "directory" }
+          : {
+              path: file.path,
+              kind: "file",
+              line: file.line,
+              endLine: file.endLine,
+            };
         const normalize = (path: string) =>
           path.replaceAll("\\", "/").replace(/\/$/, "");
         const absolute = normalize(file.absolutePath);
@@ -662,7 +671,7 @@ export function useWorkspaceRouting({
                   : absoluteKey.startsWith(`${itemKey}/`);
               });
         if (worktree) {
-          const path =
+          target.path =
             absoluteKey === hostPathKey(worktree.path)
               ? ""
               : absolute.slice(normalize(worktree.path).length + 1);
@@ -670,15 +679,7 @@ export function useWorkspaceRouting({
             .getSnapshot()
             .tabs.find((tab) => tab.kind === "files");
           if (existingFiles && isPoppedOutTab?.(existingFiles.id)) {
-            forwardOpenFile?.(
-              existingFiles.id,
-              {
-                path,
-                kind: isDirectory ? "directory" : "file",
-                line: isDirectory ? undefined : file.line,
-              },
-              worktree,
-            );
+            forwardOpenFile?.(existingFiles.id, target, worktree);
             return;
           }
           const targetTabId = addPanel("files");
@@ -686,9 +687,7 @@ export function useWorkspaceRouting({
           selectReadingWorktree(targetTabId, worktree.path);
           setFileOpenRequest((current) => ({
             tabId: targetTabId,
-            path,
-            kind: isDirectory ? "directory" : "file",
-            line: isDirectory ? undefined : file.line,
+            ...target,
             id: Math.max(Date.now(), (current?.id ?? 0) + 1),
           }));
         } else {
@@ -702,11 +701,7 @@ export function useWorkspaceRouting({
                 samePath(tab.file.absolutePath, file.absolutePath),
             );
           if (existing && isPoppedOutTab?.(existing.id)) {
-            forwardOpenFile?.(existing.id, {
-              path: isDirectory ? "" : file.path,
-              kind: isDirectory ? "directory" : "file",
-              line: isDirectory ? undefined : file.line,
-            });
+            forwardOpenFile?.(existing.id, target);
             return;
           }
           const targetTabId = existing?.id ?? `file:${crypto.randomUUID()}`;
@@ -724,9 +719,7 @@ export function useWorkspaceRouting({
           if (!isDirectory)
             setFileOpenRequest((current) => ({
               tabId: targetTabId,
-              path: file.path,
-              kind: "file",
-              line: file.line,
+              ...target,
               id: Math.max(Date.now(), (current?.id ?? 0) + 1),
             }));
         }
