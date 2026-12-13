@@ -477,7 +477,7 @@ test("dashと同じ実体の既定shellでCLIを開き、終了後に同じshell
     await terminal.output("DASH_CONTINUES");
   }));
 
-test("Antigravityの端末の状態の知らせの承認待ちをAttentionに出し、作業中に戻ると消す", (t) =>
+test("AntigravityのOSC 7501でコマンド承認はAttentionに表示し、Approve planでは承認待ちを残さない", (t) =>
   runHostTest(
     t,
     async ({ client, dataRoot, stage }) => {
@@ -494,10 +494,11 @@ test("Antigravityの端末の状態の知らせの承認待ちをAttentionに出
           "const lines = createInterface({ input: process.stdin, terminal: false });",
           "for await (const raw of lines) {",
           "  const line = raw.trim();",
-          '  if (line === "block") {',
-          `    const encoded = Buffer.from(${JSON.stringify(approvalMessage)}, "utf8").toString("base64");`,
+          '  if (line === "block" || line === "plan") {',
+          `    const message = line === "plan" ? "Approve plan" : ${JSON.stringify(approvalMessage)};`,
+          '    const encoded = Buffer.from(message, "utf8").toString("base64");',
           '    process.stdout.write("\\u001b]7501;state=blocked:kind=permission:app=antigravity:msg=" + encoded + "\\u0007");',
-          '    console.log("ACTOR_BLOCKED");',
+          '    console.log(line === "plan" ? "ACTOR_PLAN" : "ACTOR_BLOCKED");',
           '  } else if (line === "work") {',
           '    process.stdout.write("\\u001b]7501;state=working:app=antigravity\\u0007");',
           '    console.log("ACTOR_WORKING");',
@@ -515,10 +516,25 @@ test("Antigravityの端末の状態の知らせの承認待ちをAttentionに出
       });
       const events = await client.events();
       await events.waitFor((event) => event.type === "snapshot");
-      const { terminal: created } = await client.request("cli.launch", {
-        cliId: "antigravity",
-        cwd: dataRoot,
-      });
+      const launch = async () => {
+        const { terminal } = await client.request("cli.launch", {
+          cliId: "antigravity",
+          cwd: dataRoot,
+        });
+        return terminal;
+      };
+      const waitForApproval = (id) =>
+        events.waitFor(
+          (event) =>
+            event.type === "terminal.updated" &&
+            event.terminal.id === id &&
+            event.terminal.cliStatus?.state === "waiting",
+        );
+      const status = async (id) => {
+        const { terminals } = await client.request("terminal.list");
+        return terminals.find((item) => item.id === id).cliStatus;
+      };
+      const created = await launch();
       const terminal = await client.terminal(created.id);
       const { output } = await terminal.waitFor(
         ({ output }) =>
@@ -526,17 +542,10 @@ test("Antigravityの端末の状態の知らせの承認待ちをAttentionに出
           /ACTOR_OSC7501:[^\r\n]+\r?\n/u.test(output),
       );
       assert.match(output, /ACTOR_OSC7501:on\r?\n/u);
-      stage(
-        "承認待ちのOSC 7501を書き、Attentionの承認待ちが届くことを確かめる",
-      );
+      stage("コマンドの承認待ちをAttentionに表示する");
       await terminal.input("block\r");
       await terminal.output("ACTOR_BLOCKED");
-      const waiting = await events.waitFor(
-        (event) =>
-          event.type === "terminal.updated" &&
-          event.terminal.id === created.id &&
-          event.terminal.cliStatus?.state === "waiting",
-      );
+      const waiting = await waitForApproval(created.id);
       assert.equal(waiting.terminal.cliStatus.attention?.kind, "approval");
       assert.match(
         waiting.terminal.cliStatus.attention?.summary ?? "",
@@ -550,7 +559,7 @@ test("Antigravityの端末の状態の知らせの承認待ちをAttentionに出
         waiting.terminal.cliStatus.attention?.summary ?? "",
         /private-value/u,
       );
-      stage("作業中のOSC 7501を書き、Attentionが消えることを確かめる");
+      stage("作業を再開すると承認待ちが解除される");
       await terminal.input("work\r");
       await terminal.output("ACTOR_WORKING");
       const active = await events.waitFor(
@@ -560,6 +569,25 @@ test("Antigravityの端末の状態の知らせの承認待ちをAttentionに出
           event.terminal.cliStatus?.state === "active",
       );
       assert.equal(active.terminal.cliStatus.attention, undefined);
+
+      stage("Approve planを受け取っても元の状態を維持する");
+      await terminal.input("plan\r");
+      await terminal.output("ACTOR_PLAN");
+      // 承認待ちの表示には遅延があるため、後から送った別のTerminalの承認を待つ。
+      const other = await launch();
+      const command = await client.terminal(other.id);
+      await command.output("ACTOR_READY");
+      await command.input("block\r");
+      const approval = await waitForApproval(other.id);
+      assert.equal(approval.terminal.cliStatus.attention?.kind, "approval");
+      assert.equal((await status(created.id)).state, "active");
+
+      stage("コマンドの承認待ちの直後にApprove planを受け取ると待機中に戻る");
+      await command.input("plan\r");
+      await command.output("ACTOR_PLAN");
+      const idle = await status(other.id);
+      assert.equal(idle.state, "idle");
+      assert.equal(idle.attention, undefined);
     },
     { environment: { AGY_CLI_OSC7501: "off" } },
   ));

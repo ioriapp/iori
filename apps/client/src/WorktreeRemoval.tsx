@@ -33,11 +33,51 @@ import { MiddleEllipsis } from "./MiddleEllipsis.tsx";
 const workStates: Record<WorktreeRemovalWorking["state"], string> = {
   running: "Running",
   approval: "Approval",
-  question: "Question",
+  question: "Waiting for answer",
 };
 
 function countText(t: (key: string) => string, key: string, count: number) {
   return t(key).replace("{count}", String(count));
+}
+
+function changePaths(
+  { paths, morePaths }: WorktreeRemovalItem["changes"],
+  worktree?: string,
+) {
+  if (!paths?.length) return null;
+  return (
+    <span
+      data-iori-removal-paths={worktree}
+      className="font-mono [overflow-wrap:anywhere]"
+    >
+      {paths.join(", ")}
+      {morePaths ? ` +${morePaths}` : ""}
+    </span>
+  );
+}
+
+function cleanupWarnings(root: WorktreeRemovalItem) {
+  const tree = removalTree([root]);
+  const changed = tree.filter((item) => item.changes.files > 0);
+  const commits = tree.filter(
+    (item) =>
+      (item.detachedCommits ?? 0) > 0 ||
+      (item !== root && item.branch && !item.merged && !item.deleteBranch),
+  );
+  const working = root.working ?? [];
+  if (changed.length || commits.length || working.length)
+    return { changed, commits, working };
+}
+
+function initialSelection(
+  previews: WorktreeRemovalPreview[],
+  multiple: boolean,
+) {
+  return previews.flatMap((entry) =>
+    entry.items
+      .filter((item) => !multiple || !cleanupWarnings(item))
+      .map((item) => item.path),
+  );
 }
 
 function Name({
@@ -147,11 +187,14 @@ export function WorktreeRemoval({
             }),
           )
         : [
-            connection.requestHost(
-              host.publicKey,
-              cleanup ? "worktrees.cleanup" : "worktrees.preview",
-              { path },
-            ),
+            cleanup
+              ? connection.requestHost(host.publicKey, "worktrees.cleanup", {
+                  path,
+                  includeAll: true,
+                })
+              : connection.requestHost(host.publicKey, "worktrees.preview", {
+                  path,
+                }),
           ];
     void Promise.allSettled(reads).then((responses) => {
       if (!current) return;
@@ -169,22 +212,7 @@ export function WorktreeRemoval({
           : [],
       );
       setPreviews(loaded);
-      setSelected(
-        loaded.flatMap((entry) =>
-          entry.items
-            .filter(
-              (item) =>
-                !(failures && multiple) ||
-                !removalTree([item]).some(
-                  (tree) =>
-                    tree.changes.files > 0 ||
-                    (tree.detachedCommits ?? 0) > 0 ||
-                    (!tree.deleteBranch && (tree.commits ?? 0) > 0),
-                ),
-            )
-            .map((item) => item.path),
-        ),
-      );
+      setSelected(initialSelection(loaded, multiple));
       setBranches([]);
       setError(
         loaded.length || (failures && multiple)
@@ -231,6 +259,43 @@ export function WorktreeRemoval({
   ];
   const name = (item: WorktreeRemovalItem) =>
     worktreeLabel(item.branch, item.path, path);
+  const fileCount = (count: number) =>
+    countText(t, count === 1 ? "1 file" : "{count} files", count);
+  const commitCount = (count: number) =>
+    countText(t, count === 1 ? "1 commit" : "{count} commits", count);
+  const commitReason = (item: WorktreeRemovalItem) => {
+    if (item.detachedCommits)
+      return `${t("Commits not on any branch:")} ${commitCount(item.detachedCommits)}`;
+    if (item.commits === undefined) return t("Unmerged branch");
+    return `${t("Unmerged commits:")} ${commitCount(item.commits)}`;
+  };
+  const candidateReasons = (root: WorktreeRemovalItem) => {
+    const warnings = cleanupWarnings(root);
+    if (!warnings) return null;
+    return (
+      <span className="col-start-2 flex min-w-0 flex-col text-xs leading-relaxed font-normal text-muted-foreground [overflow-wrap:anywhere]">
+        {warnings.changed.map((item) => (
+          <span key={item.path}>
+            {item !== root && `${name(item)} · `}
+            {t("Uncommitted changes:")} {fileCount(item.changes.files)}
+            {item.changes.paths?.length ? " · " : ""}
+            {changePaths(item.changes)}
+          </span>
+        ))}
+        {warnings.commits.map((item) => (
+          <span key={item.path}>
+            {item !== root && `${name(item)} · `}
+            {commitReason(item)}
+          </span>
+        ))}
+        {warnings.working.map((work) => (
+          <span key={work.id}>
+            {work.name} · {t(workStates[work.state])}
+          </span>
+        ))}
+      </span>
+    );
+  };
   const changed = tree.filter((item) => item.changes.files > 0);
   const detached = tree.filter(
     (item) => (item.detachedCommits ?? 0) > 0 && !item.rebasingBranch,
@@ -245,10 +310,15 @@ export function WorktreeRemoval({
   const working = [
     ...new Map(
       previews
-        .filter((entry) =>
-          entry.items.some((item) => selected.includes(item.path)),
-        )
-        .flatMap((entry) => entry.working ?? [])
+        .flatMap((entry) => {
+          const roots = entry.items.filter((item) =>
+            selectedRoots.includes(item),
+          );
+          if (!roots.length) return [];
+          return entry.items.every((item) => item.working === undefined)
+            ? (entry.working ?? [])
+            : roots.flatMap((item) => item.working ?? []);
+        })
         .map((item) => [item.id, item]),
     ).values(),
   ];
@@ -307,7 +377,9 @@ export function WorktreeRemoval({
             !loading &&
             items.length > 0 && (
               <DialogDescription className="text-popover-foreground">
-                {countText(t, "{count} worktrees will be deleted.", count)}
+                {count === 0
+                  ? t("Select worktrees to delete.")
+                  : countText(t, "{count} worktrees will be deleted.", count)}
               </DialogDescription>
             )
           ) : (
@@ -363,7 +435,7 @@ export function WorktreeRemoval({
                     className="grid min-w-0 grid-cols-1 gap-1 py-2.5"
                   >
                     <label
-                      className="flex min-w-0 cursor-default items-center gap-3 text-sm font-medium text-foreground [@media(pointer:coarse)]:min-h-11"
+                      className="grid min-w-0 cursor-default grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-0.5 text-sm font-medium text-foreground [@media(pointer:coarse)]:min-h-11"
                       data-iori-removal-candidate={item.path}
                     >
                       <Checkbox
@@ -399,6 +471,7 @@ export function WorktreeRemoval({
                       <Name middle data-iori-removal-name={item.path}>
                         {name(item)}
                       </Name>
+                      {candidateReasons(item)}
                     </label>
                     {failures
                       ?.filter(
@@ -449,7 +522,7 @@ export function WorktreeRemoval({
                 </div>
               </div>
             )}
-            {(!cleanup || failures) && !loading && (
+            {!loading && (
               <>
                 {changed.length > 0 && (
                   <SettingsSection
@@ -459,23 +532,32 @@ export function WorktreeRemoval({
                     title={heading(t("Uncommitted changes will be lost"), true)}
                   >
                     <div className="section-rows">
-                      {changed.map((item) => (
-                        <FieldRow
-                          key={item.path}
-                          label={<Name middle>{name(item)}</Name>}
-                          data-iori-removal-changed={item.path}
-                        >
+                      {changed.map((item) => {
+                        const files = (
                           <span data-iori-removal-files={item.changes.files}>
-                            {countText(
-                              t,
-                              item.changes.files === 1
-                                ? "1 file"
-                                : "{count} files",
-                              item.changes.files,
-                            )}
+                            {fileCount(item.changes.files)}
                           </span>
-                        </FieldRow>
-                      ))}
+                        );
+                        const paths = changePaths(item.changes, item.path);
+                        return (
+                          <FieldRow
+                            key={item.path}
+                            label={<Name middle>{name(item)}</Name>}
+                            description={
+                              paths && (
+                                <>
+                                  {files}
+                                  {" · "}
+                                  {paths}
+                                </>
+                              )
+                            }
+                            data-iori-removal-changed={item.path}
+                          >
+                            {!paths && files}
+                          </FieldRow>
+                        );
+                      })}
                     </div>
                   </SettingsSection>
                 )}
@@ -495,15 +577,7 @@ export function WorktreeRemoval({
                           key={item.path}
                           label={<Name middle>{name(item)}</Name>}
                         >
-                          <span>
-                            {countText(
-                              t,
-                              item.detachedCommits === 1
-                                ? "1 commit"
-                                : "{count} commits",
-                              item.detachedCommits!,
-                            )}
-                          </span>
+                          <span>{commitCount(item.detachedCommits!)}</span>
                         </FieldRow>
                       ))}
                     </div>
@@ -528,15 +602,7 @@ export function WorktreeRemoval({
                             "Original commits stay on {branch}",
                           ).replace("{branch}", () => item.rebasingBranch!)}
                         >
-                          <span>
-                            {countText(
-                              t,
-                              item.detachedCommits === 1
-                                ? "1 commit"
-                                : "{count} commits",
-                              item.detachedCommits!,
-                            )}
-                          </span>
+                          <span>{commitCount(item.detachedCommits!)}</span>
                         </FieldRow>
                       ))}
                     </div>
@@ -580,17 +646,15 @@ export function WorktreeRemoval({
                                   checked ? "true" : undefined
                                 }
                               >
-                                {countText(
-                                  t,
-                                  checked
-                                    ? commits === 1
-                                      ? "1 commit will be lost."
-                                      : "{count} commits will be lost."
-                                    : commits === 1
-                                      ? "1 commit"
-                                      : "{count} commits",
-                                  commits,
-                                )}
+                                {checked
+                                  ? countText(
+                                      t,
+                                      commits === 1
+                                        ? "1 commit will be lost."
+                                        : "{count} commits will be lost.",
+                                      commits,
+                                    )
+                                  : commitCount(commits)}
                               </p>
                             </div>
                             <label className="ml-auto flex shrink-0 cursor-default items-center gap-2 text-xs font-normal text-foreground [@media(pointer:coarse)]:min-h-11">
@@ -630,7 +694,7 @@ export function WorktreeRemoval({
                           data-iori-removal-work={work.id}
                         >
                           <span data-iori-removal-work-state={work.state}>
-                            {workStates[work.state]}
+                            {t(workStates[work.state])}
                           </span>
                         </FieldRow>
                       ))}

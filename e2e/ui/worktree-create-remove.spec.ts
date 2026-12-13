@@ -2,7 +2,7 @@ import { createTeam } from "./fixtures/journeys.ts";
 import type { Page } from "@playwright/test";
 import type { App } from "./fixtures/test.ts";
 import { execFileSync } from "node:child_process";
-import { symlink, writeFile } from "node:fs/promises";
+import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   test,
@@ -105,7 +105,14 @@ function worktreeJourney(mobile: boolean) {
       "Uncommitted changes will be lost",
     );
     await expect(
-      page.locator(`[data-iori-removal-changed=${JSON.stringify(child!.cwd)}]`),
+      page
+        .locator(`[data-iori-removal-changed=${JSON.stringify(path)}]`)
+        .getByText("draft.txt", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page
+        .locator(`[data-iori-removal-changed=${JSON.stringify(child!.cwd)}]`)
+        .getByText("child-draft.txt", { exact: true }),
     ).toBeVisible();
     await expect(page.locator("[data-iori-removal-branches]")).toContainText(
       "feature",
@@ -120,32 +127,68 @@ function worktreeJourney(mobile: boolean) {
   };
 }
 
+async function mergedWorktree(folder: string, branch: string) {
+  const path = `${folder}-${branch}`;
+  git(folder, "worktree", "add", "-b", branch, path);
+  const file = `${branch}.txt`;
+  await writeFile(join(path, file), "Merged change\n");
+  git(path, "add", file);
+  git(path, "commit", "-m", "Merged change");
+  git(folder, "merge", "--no-ff", branch, "-m", "Merge worktree");
+  return path;
+}
+
+async function mergedWithDrafts(folder: string) {
+  const path = await mergedWorktree(folder, "drafts");
+  const local = join(path, ".local");
+  await mkdir(local);
+  await writeFile(join(local, "a.txt"), "Draft A\n");
+  await writeFile(join(local, "b.txt"), "Draft B\n");
+  return path;
+}
+
+async function openCleanup(page: Page, app: App, mobile = false) {
+  await app.open(page);
+  await openFolder(page, app, mobile);
+  if (mobile) await page.getByRole("button", { name: "Open sidebar" }).click();
+  const project = page.getByRole("button", { name: "project", exact: true });
+  if (mobile) await longPress(project);
+  else await project.click({ button: "right" });
+  await page
+    .getByRole("menuitem", { name: "Delete merged worktrees…" })
+    .click();
+  return page.getByRole("dialog", { name: "Delete merged worktrees?" });
+}
+
 function cleanup(mobile: boolean) {
   return async ({ page, registeredApp: app }: Args) => {
     await repository(app.folder);
-    const path = `${app.folder}-merged`;
-    git(app.folder, "worktree", "add", "-b", "merged", path);
-    await writeFile(join(path, "merged.txt"), "Merged change\n");
-    git(path, "add", "merged.txt");
-    git(path, "commit", "-m", "Merged change");
-    git(app.folder, "merge", "--no-ff", "merged", "-m", "Merge worktree");
-    await app.open(page);
-    await openFolder(page, app, mobile);
-    if (mobile)
-      await page.getByRole("button", { name: "Open sidebar" }).click();
-    const project = page.getByRole("button", { name: "project", exact: true });
-    if (mobile) await longPress(project);
-    else await project.click({ button: "right" });
-    await page
-      .getByRole("menuitem", { name: "Delete merged worktrees…" })
-      .click();
+    const clean = await mergedWorktree(app.folder, "merged");
+    const drafts = await mergedWithDrafts(app.folder);
+    const dialog = await openCleanup(page, app, mobile);
     await expect(
-      page.locator(`[data-iori-removal-select=${JSON.stringify(path)}]`),
+      dialog.getByRole("checkbox", { name: "merged" }),
     ).toBeChecked();
-    await page.locator('[data-iori-action="worktree-removal-confirm"]').click();
+    const candidate = dialog.getByRole("checkbox", { name: "drafts" });
+    await expect(candidate).not.toBeChecked();
     await expect(
-      page.locator(`[data-iori-worktree-path=${JSON.stringify(path)}]`),
-    ).toHaveCount(0);
+      dialog.getByText("Uncommitted changes: 2 files · .local/", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    const changes = dialog.locator("[data-iori-removal-changes]");
+    await expect(changes).toHaveCount(0);
+    await candidate.check();
+    await expect(changes).toContainText("Uncommitted changes will be lost");
+    await expect(changes.locator("[data-iori-removal-paths]")).toHaveText(
+      ".local/",
+    );
+    await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+    for (const path of [clean, drafts]) {
+      await expect(
+        page.locator(`[data-iori-worktree-path=${JSON.stringify(path)}]`),
+      ).toHaveCount(0);
+    }
   };
 }
 
@@ -216,6 +259,23 @@ test(
   "スマホで取り込み済みのworktreeを片付ける",
   { tag: "@phone" },
   cleanup(true),
+);
+
+test(
+  "取り込み済みのworktreeが未追跡フォルダー付きの1件だけなら初めは未選択で、選択すると削除ボタンが有効になる",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    await mergedWithDrafts(app.folder);
+    const dialog = await openCleanup(page, app);
+    const candidate = dialog.getByRole("checkbox", { name: "drafts" });
+    const remove = dialog.getByRole("button", { name: "Delete", exact: true });
+    await expect(candidate).not.toBeChecked();
+    await expect(remove).toBeDisabled();
+    await expect(dialog.getByText("Select worktrees to delete.")).toBeVisible();
+    await candidate.check();
+    await expect(remove).toBeEnabled();
+  },
 );
 
 test(

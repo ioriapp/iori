@@ -1,6 +1,13 @@
 import * as v from "valibot";
 import type { FoldersSuggestionsResult } from "./cli.ts";
-import { decoded, schema, pathSchema, identifier } from "./primitives.ts";
+import {
+  decoded,
+  schema,
+  pathSchema,
+  identifier,
+  integer,
+  nonNulText,
+} from "./primitives.ts";
 import {
   publicKey,
   relayUrl,
@@ -159,11 +166,20 @@ function optionalPort(value: unknown) {
   return { port: value };
 }
 
+const removalChanges = v.object({
+  files: integer(0),
+  added: integer(0),
+  removed: integer(0),
+  paths: v.optional(v.array(nonNulText)),
+  morePaths: v.optional(integer(1)),
+});
+const parseRemovalChanges = schema(removalChanges).parse;
+
 export interface WorktreeRemovalItem {
   removeCommand?: string;
   path: string;
   branch?: string;
-  changes: { files: number; added: number; removed: number };
+  changes: v.InferOutput<typeof removalChanges>;
   commits?: number;
   detachedCommits?: number;
   rebasingBranch?: string;
@@ -185,6 +201,8 @@ export interface WorktreeRemovalItem {
     open: boolean;
   }[];
   worktrees: WorktreeRemovalItem[];
+  /** Work stopped by this item, including its child worktrees. */
+  working?: WorktreeRemovalWorking[];
 }
 /** A CLI or team child whose work the deletion stops. */
 export interface WorktreeRemovalWorking {
@@ -595,9 +613,22 @@ export function parseWorktree(value: unknown): Worktree {
   };
 }
 
+const removalWork = schema(
+  v.object({
+    working: v.optional(
+      v.array(
+        v.object({
+          id: v.string(),
+          name: v.string(),
+          state: v.picklist(["running", "approval", "question"]),
+        }),
+      ),
+    ),
+  }),
+);
+
 function parseRemovalItem(value: unknown): WorktreeRemovalItem {
   const input = record(value);
-  const changes = record(input.changes);
   if (
     !Array.isArray(input.terminals) ||
     !Array.isArray(input.children) ||
@@ -623,11 +654,7 @@ function parseRemovalItem(value: unknown): WorktreeRemovalItem {
     ...(input.target === undefined
       ? {}
       : { target: string(input.target, "target") }),
-    changes: {
-      files: nonNegativeInteger(changes.files, "files"),
-      added: nonNegativeInteger(changes.added, "added"),
-      removed: nonNegativeInteger(changes.removed, "removed"),
-    },
+    changes: parseRemovalChanges(input.changes),
     merged: boolean(input.merged, "merged"),
     ...(input.removeCommand === undefined
       ? {}
@@ -661,34 +688,16 @@ function parseRemovalItem(value: unknown): WorktreeRemovalItem {
       };
     }),
     worktrees: input.worktrees.map(parseRemovalItem),
+    ...removalWork.parse(input),
   };
 }
 export function parseRemovalPreview(value: unknown): WorktreeRemovalPreview {
   const input = record(value);
   if (!Array.isArray(input.items)) return fail("items must be an array");
-  if (input.working !== undefined && !Array.isArray(input.working))
-    return fail("working must be an array");
   return {
     id: string(input.id, "id"),
     items: input.items.map(parseRemovalItem),
-    ...(input.working === undefined
-      ? {}
-      : {
-          working: input.working.map((value) => {
-            const work = record(value);
-            if (
-              work.state !== "running" &&
-              work.state !== "approval" &&
-              work.state !== "question"
-            )
-              return fail("Invalid work in progress state");
-            return {
-              id: string(work.id, "id"),
-              name: string(work.name, "name"),
-              state: work.state,
-            };
-          }),
-        }),
+    ...removalWork.parse(input),
     ...(input.fetchFailed === undefined
       ? {}
       : { fetchFailed: boolean(input.fetchFailed, "fetchFailed") }),

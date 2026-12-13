@@ -119,7 +119,10 @@ function observeOsc7501(): CliObserver {
       if (number !== 7501) return undefined;
       const parsed = parseOsc7501(data);
       if (!parsed) return undefined;
-      if (parsed.state === "blocked") {
+      // A pending artifact review leaves the prompt available for input.
+      const planReview =
+        parsed.kind === "permission" && parsed.message === "Approve plan";
+      if (parsed.state === "blocked" && !planReview) {
         if (parsed.kind === "permission") {
           oscBlocked = true;
           return attention(

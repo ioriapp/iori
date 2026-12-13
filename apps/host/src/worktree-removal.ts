@@ -40,7 +40,6 @@ import {
 
 interface Preview {
   items: WorktreeRemovalItem[];
-  working: WorktreeRemovalWorking[];
   changes: Map<string, Set<string>>;
   commits: Map<string, Set<string>>;
 }
@@ -75,31 +74,67 @@ async function lostCommits(
   for (const item of items) await visit(item);
   return result;
 }
+
+async function readStatus(path: string, untracked: "normal" | "all") {
+  const status = await collectGit(path, [
+    "status",
+    "--porcelain=v1",
+    "-z",
+    `--untracked-files=${untracked}`,
+  ]);
+  return status.stdout.toString("utf8");
+}
+
+function statusPaths(status: string): Set<string> {
+  const entries = status.split("\0");
+  const paths = new Set<string>();
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i]!;
+    if (!entry) continue;
+    paths.add(entry.slice(3));
+    // With -z the destination comes first, followed by the original path.
+    if (/[RC]/u.test(entry.slice(0, 2))) i++;
+  }
+  return paths;
+}
+
+export function summarizeStatusPaths(status: string) {
+  const all = statusPaths(status);
+  const paths = [...all].slice(0, 3);
+  const morePaths = all.size - paths.length;
+  return { paths, ...(morePaths ? { morePaths } : {}) };
+}
+
+async function removalChanges(
+  path: string,
+  cleanup: boolean,
+): Promise<WorktreeRemovalItem["changes"]> {
+  const status = await readStatus(path, "normal");
+  if (cleanup && !status) return { files: 0, added: 0, removed: 0 };
+  const changes = await worktreeChanges(path, undefined, false);
+  if (!status) return changes;
+  const summary = summarizeStatusPaths(status);
+  if (!changes.files)
+    changes.files = summary.paths.length + (summary.morePaths ?? 0);
+  return { ...changes, ...summary };
+}
+
 async function changedPaths(
   items: WorktreeRemovalItem[],
-): Promise<Map<string, Set<string>>> {
+  mode: "current" | "preview" = "current",
+  current?: Preview["changes"],
+): Promise<Preview["changes"]> {
   const result = new Map<string, Set<string>>();
   const visit = async (item: WorktreeRemovalItem) => {
-    const status = await collectGit(item.path, [
-      "status",
-      "--porcelain",
-      "-z",
-      "--untracked-files=all",
-    ]);
-    const entries = status.stdout.toString("utf8").split("\0").filter(Boolean);
-    const paths = new Set<string>();
-    for (let i = 0; i < entries.length; i++) {
-      const entry = entries[i]!;
-      paths.add(entry.slice(3));
-      if (
-        entry[0] === "R" ||
-        entry[1] === "R" ||
-        entry[0] === "C" ||
-        entry[1] === "C"
-      )
-        i++;
-    }
-    result.set(item.path, paths);
+    // Files created after a clean summary were never shown for confirmation.
+    if (mode === "preview" && item.changes.files === 0)
+      result.set(item.path, new Set());
+    else
+      result.set(
+        item.path,
+        current?.get(item.path) ??
+          statusPaths(await readStatus(item.path, "all")),
+      );
     for (const child of item.worktrees) await visit(child);
   };
   for (const item of items) await visit(item);
@@ -129,6 +164,16 @@ const workOrder: Record<WorktreeRemovalWorking["state"], number> = {
   question: 2,
 };
 
+// Older clients preselect every candidate and cannot show cleanup warnings.
+function safeForCleanup(item: WorktreeRemovalItem): boolean {
+  return (
+    item.changes.files === 0 &&
+    !item.detachedCommits &&
+    !item.working?.length &&
+    item.worktrees.every((child) => child.deleteBranch && safeForCleanup(child))
+  );
+}
+
 export class WorktreeRemover {
   readonly previews = new Map<string, Preview>();
   readonly store: HostStore;
@@ -157,6 +202,7 @@ export class WorktreeRemover {
   async preview(
     path: string,
     cleanup: boolean,
+    includeAll = false,
   ): Promise<WorktreeRemovalPreview> {
     path = await realpath(path);
     const { mainPath } = await worktreeOptions(path);
@@ -187,7 +233,6 @@ export class WorktreeRemover {
     };
     const stateOf = await worktreeStateReader(mainPath, records);
     const targets = new Map<string, WorktreeRemovalItem>();
-    const empty = new Set<string>();
     const childRecords = this.store.teamChildren();
     const childOf = new Map(childRecords.map((child) => [child.id, child]));
     const childByTerminal = new Map(
@@ -231,7 +276,6 @@ export class WorktreeRemover {
         detachedCommits && detachedCommits > 0
           ? await rebasingBranch(path)
           : undefined;
-      if (state.createdCommits === 0) empty.add(path);
       const conversations = new Set(
         children
           ? this.store
@@ -254,21 +298,7 @@ export class WorktreeRemover {
         ...(removeCommand.trim() ? { removeCommand } : {}),
         path,
         branch,
-        changes: cleanup
-          ? {
-              files: (
-                await collectGit(path, [
-                  "status",
-                  "--porcelain",
-                  "--untracked-files=normal",
-                ])
-              ).stdout.length
-                ? 1
-                : 0,
-              added: 0,
-              removed: 0,
-            }
-          : await worktreeChanges(path, undefined, false),
+        changes: await removalChanges(path, cleanup),
         target: state.target,
         commits: state.commits,
         ...(detachedCommits && detachedCommits > 0 ? { detachedCommits } : {}),
@@ -412,44 +442,43 @@ export class WorktreeRemover {
         .sort((a, b) => workOrder[a.state] - workOrder[b.state] || a.at - b.at)
         .map(({ id, name, state }) => ({ id, name, state }));
     };
-    const items: WorktreeRemovalItem[] = [];
+    let items: WorktreeRemovalItem[] = [];
     if (cleanup) {
       for (const record of records) {
         if (same(record.path, mainPath)) continue;
         try {
           const item = await inspect(await realpath(record.path));
-          const eligible = (
-            item: WorktreeRemovalItem,
-            child = false,
-          ): boolean =>
-            (item.merged || (child && empty.has(item.path))) &&
-            item.changes.files === 0 &&
-            item.worktrees.every((child) => eligible(child, true));
-          if (eligible(item) && work([item]).length === 0) items.push(item);
+          if (item.merged) items.push(item);
         } catch {
           /* Unreadable or prunable worktrees are not cleanup candidates. */
         }
       }
+    } else items.push(await inspect(path));
+    for (const item of items) {
+      const itemWorking = work([item]);
+      if (itemWorking.length) item.working = itemWorking;
+    }
+    if (cleanup) {
+      if (!includeAll) items = items.filter(safeForCleanup);
       const grouped = new Set(
         items.flatMap((item) => item.worktrees.map((child) => child.path)),
       );
       for (let index = items.length - 1; index >= 0; index--)
         if (grouped.has(items[index]!.path)) items.splice(index, 1);
-    } else items.push(await inspect(path));
+    }
     const id = randomUUID();
     items.sort(worktreeOrder);
     const working = work(items);
     this.previews.set(id, {
       items,
-      working,
-      changes: await changedPaths(items),
+      changes: await changedPaths(items, "preview"),
       commits: await lostCommits(items),
     });
     return {
       id,
       items,
       fetchFailed,
-      ...(cleanup ? {} : { working }),
+      ...(working.length ? { working } : {}),
     };
   }
 
@@ -520,16 +549,25 @@ export class WorktreeRemover {
         }
         return item.worktrees.some(increased);
       };
-      const oldWork = new Set(preview?.working.map((item) => item.id));
+      // An item without work must not inherit another candidate's active CLI.
+      const previousWork = originals?.flatMap((item) => item.working ?? []);
+      const oldWork = new Set(previousWork?.map((item) => item.id));
       if (
         !preview ||
         items.some(increased) ||
         working.some((item) => !oldWork.has(item.id))
       ) {
         const id = randomUUID();
-        this.previews.set(id, { items, working, changes, commits });
+        this.previews.set(id, {
+          items,
+          changes: await changedPaths(items, "preview", changes),
+          commits,
+        });
         this.previews.delete(previewId);
-        return { outcomes: [], preview: { id, items, working } };
+        return {
+          outcomes: [],
+          preview: { id, items, ...(working.length ? { working } : {}) },
+        };
       }
       refreshed = items;
     }

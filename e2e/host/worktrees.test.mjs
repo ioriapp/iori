@@ -606,12 +606,19 @@ test("未取り込みの変更とコミットを知らせ、ブランチを残�
     const worktree = add("task");
     await commit(git, worktree, "task");
     await writeFile(join(worktree, "task.txt"), "modified\n");
-    await writeFile(join(worktree, "untracked.txt"), "new\n");
+    for (const name of ["a.txt", "b.txt", "c.txt", "d.txt"])
+      await writeFile(join(worktree, name), "new\n");
     const preview = await client.request("worktrees.preview", {
       path: worktree,
     });
     assert.equal(preview.items[0].commits, 1);
-    assert.equal(preview.items[0].changes.files, 2);
+    assert.deepEqual(preview.items[0].changes, {
+      files: 5,
+      added: 1,
+      removed: 1,
+      paths: ["task.txt", "a.txt", "b.txt"],
+      morePaths: 2,
+    });
     assert.equal(preview.items[0].deleteBranch, false);
     assert.equal(
       (await remove(client, preview, [worktree])).outcomes[0].removed,
@@ -673,6 +680,42 @@ test("確認後に増えた変更は再確認し、減っただけなら削除�
     assert.equal(sameFileResult.outcomes[0].removed, true);
   }));
 
+test("初回と再確認で変更なしと判定した直後に増えたファイルは削除せずに知らせる", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const { add } = await repository(dataRoot);
+    const initial = add("initial");
+    const refreshed = add("refreshed");
+    // Write after Git has counted the untracked files for the dialog.
+    const gitPath = join(dataRoot, "bin", "git");
+    const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+    await rm(gitPath);
+    await writeFile(
+      gitPath,
+      `#!/bin/sh
+'${realGit}' "$@" || exit $?
+case "$*" in *"ls-files --others"*) : >> draft.txt ;; esac
+`,
+    );
+    await chmod(gitPath, 0o755);
+    const recheck = (path, previewId) =>
+      client.request("worktrees.remove", {
+        previewId,
+        paths: [path],
+        branches: [],
+        recheck: true,
+      });
+    const first = await client.request("worktrees.preview", { path: initial });
+    const next = await recheck(refreshed, "unknown");
+    for (const preview of [first, next.preview]) {
+      const [item] = preview.items;
+      assert.equal(item.changes.files, 0);
+      const result = await recheck(item.path, preview.id);
+      assert.deepEqual(result.outcomes, []);
+      assert.deepEqual(result.preview.items[0].changes.paths, ["draft.txt"]);
+      assert.equal(await exists(join(item.path, "draft.txt")), true);
+    }
+  }));
+
 test("確認を記憶していない時は削除せず新しい確認を返す", (t) =>
   runHostTest(t, async ({ client, dataRoot }) => {
     const { add } = await repository(dataRoot);
@@ -690,8 +733,10 @@ test("確認を記憶していない時は削除せず新しい確認を返す",
 
 test("確認後に始まったCLIの作業は停止せず再確認する", (t) =>
   runHostTest(t, async ({ client, dataRoot }) => {
-    const { add } = await repository(dataRoot);
+    const { path, git, add } = await repository(dataRoot);
     const worktree = add("new-work");
+    await commit(git, worktree, "new-work");
+    git(path, "merge", "--ff-only", "new-work");
     const cliId = await registerScriptedCli(client, dataRoot);
     const events = await client.events();
     await events.waitFor((event) => event.type === "snapshot");
@@ -723,6 +768,18 @@ test("確認後に始まったCLIの作業は停止せず再確認する", (t) =
       result.preview.working.some((work) => work.id === summary.id),
       true,
     );
+    const legacy = await client.request("worktrees.cleanup", { path });
+    assert.deepEqual(legacy.items, []);
+    const cleanup = await client.request("worktrees.cleanup", {
+      path,
+      includeAll: true,
+    });
+    assert.deepEqual(
+      cleanup.items.map((item) => item.path),
+      [worktree],
+    );
+    assert.deepEqual(cleanup.items[0].working, result.preview.working);
+    assert.deepEqual(result.preview.items[0].working, result.preview.working);
     assert.equal(await exists(worktree), true);
     await terminal.output("ACTOR_HOOK:start");
   }));
@@ -763,33 +820,82 @@ test("選択した未取り込みブランチをworktreeと一緒に削除する
     assert.equal(git(path, "branch", "--list", "task"), "");
   }));
 
-test("片付けは取り込み済みで変更のないworktreeだけを候補にする", (t) =>
+test("取り込み済みのworktreeを変更の有無にかかわらず一覧にし、選択したものだけを削除する", (t) =>
   runHostTest(t, async ({ client, dataRoot }) => {
     const { path, git, add } = await repository(dataRoot);
     const merged = add("merged");
     const dirty = add("dirty");
+    const untracked = add("untracked");
     const unmerged = add("unmerged");
     for (const [worktree, name] of [
       [merged, "merged"],
       [dirty, "dirty"],
+      [untracked, "untracked"],
       [unmerged, "unmerged"],
     ])
       await commit(git, worktree, name);
     git(path, "merge", "--no-ff", "merged", "-m", "merge");
     git(path, "merge", "--squash", "dirty");
     git(path, "commit", "-m", "squash");
+    git(path, "merge", "--no-ff", "untracked", "-m", "merge untracked");
     await writeFile(join(dirty, "dirty.txt"), "staged change\n");
     git(dirty, "add", "dirty.txt");
     await writeFile(join(dirty, "dirty.txt"), "dirty\n");
-    const preview = await client.request("worktrees.cleanup", { path });
+    await mkdir(join(untracked, ".local/evidence"), { recursive: true });
+    for (const name of [
+      ".local/evidence/a.txt",
+      ".local/evidence/b.txt",
+      "a",
+      "b",
+      "c",
+    ])
+      await writeFile(join(untracked, name), "new\n");
+    const legacy = await client.request("worktrees.cleanup", { path });
     assert.deepEqual(
-      preview.items.map((item) => item.path),
+      legacy.items.map((item) => item.path),
       [merged],
     );
-    assert.equal(
-      (await remove(client, preview, [merged])).outcomes[0].removed,
-      true,
+    const preview = await client.request("worktrees.cleanup", {
+      path,
+      includeAll: true,
+    });
+    assert.deepEqual(
+      preview.items.map((item) => item.path).sort(),
+      [merged, dirty, untracked].sort(),
     );
+    assert.deepEqual(
+      preview.items.find((item) => item.path === dirty).changes,
+      {
+        files: 1,
+        added: 2,
+        removed: 2,
+        paths: ["dirty.txt"],
+      },
+    );
+    assert.deepEqual(
+      preview.items.find((item) => item.path === untracked).changes,
+      {
+        files: 5,
+        added: 0,
+        removed: 0,
+        paths: [".local/", "a", "b"],
+        morePaths: 1,
+      },
+    );
+    const result = await client.request("worktrees.remove", {
+      previewId: preview.id,
+      paths: [merged, untracked],
+      branches: [],
+      recheck: true,
+    });
+    assert.deepEqual(
+      result.outcomes
+        .filter((item) => item.removed)
+        .map((item) => item.path)
+        .sort(),
+      [merged, untracked].sort(),
+    );
+    assert.equal(await exists(untracked), false);
     assert.equal(git(path, "branch", "--list", "merged"), "");
     assert.equal(await exists(dirty), true);
     assert.equal(await exists(unmerged), true);
@@ -2052,7 +2158,7 @@ test("取り込み済みの親子を一つの候補にまとめ、空の子も�
       assert.equal(await exists(target), false);
   }));
 
-test("取り込み済みのworktreeは作業中の子が終了すると削除候補になる", (t) =>
+test("取り込み済みのworktreeの削除候補に作業中の子を表示し、終了後は表示しない", (t) =>
   runHostTest(t, async ({ client, dataRoot }) => {
     const { path, git, add } = await repository(dataRoot);
     const parentPath = add("parent");
@@ -2069,8 +2175,20 @@ test("取り込み済みのworktreeは作業中の子が終了すると削除候
         event.terminal.id === child.terminalId &&
         event.terminal.cliStatus?.state === "active",
     );
-    const working = await client.request("worktrees.cleanup", { path });
-    assert.deepEqual(working.items, []);
+    const legacy = await client.request("worktrees.cleanup", { path });
+    assert.deepEqual(legacy.items, []);
+    const working = await client.request("worktrees.cleanup", {
+      path,
+      includeAll: true,
+    });
+    assert.deepEqual(
+      working.items.map((item) => item.path),
+      [parentPath],
+    );
+    assert.deepEqual(working.items[0].working, [
+      { id: child.id, name: child.title, state: "running" },
+    ]);
+    assert.deepEqual(working.working, working.items[0].working);
     await actorCommand(team.parent, "finish", [
       "finish",
       child.id,
@@ -2081,11 +2199,15 @@ test("取り込み済みのworktreeは作業中の子が終了すると削除候
       "--worktree",
       "keep",
     ]);
-    const finished = await client.request("worktrees.cleanup", { path });
+    const finished = await client.request("worktrees.cleanup", {
+      path,
+      includeAll: true,
+    });
     assert.deepEqual(
       finished.items.map((item) => item.path),
       [parentPath],
     );
+    assert.equal(finished.items[0].working, undefined);
   }));
 
 test("親のworktree削除で親子のCLIプロセスを停止する", (t) =>

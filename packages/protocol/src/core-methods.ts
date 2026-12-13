@@ -299,9 +299,10 @@ export const coreMethods = {
   "worktrees.preview": method(v.object({ path: pathSchema }), {
     parse: parseRemovalPreview,
   }),
-  "worktrees.cleanup": method(v.object({ path: pathSchema }), {
-    parse: parseRemovalPreview,
-  }),
+  "worktrees.cleanup": method(
+    v.object({ path: pathSchema, includeAll: v.optional(v.boolean()) }),
+    { parse: parseRemovalPreview },
+  ),
   "worktrees.remove": method(
     v.object({
       previewId: identifier,

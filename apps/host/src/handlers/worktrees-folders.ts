@@ -96,11 +96,13 @@ export async function handleWorkspaces(
     case "worktrees.preview":
     case "worktrees.cleanup":
       try {
+        const cleanup = request.method === "worktrees.cleanup";
         response = {
           ok: true,
           result: await worktreeRemover.preview(
             request.params.path,
-            request.method === "worktrees.cleanup",
+            cleanup,
+            cleanup && request.params.includeAll === true,
           ),
         };
       } catch {
