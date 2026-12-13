@@ -4,6 +4,7 @@ import {
   allowNetworkConnections,
 } from "./connection-scope.ts";
 import { FileUploads } from "./files-writing.ts";
+import { FileZips } from "./files-zip.ts";
 import { AutomationManager } from "./automations/manager.ts";
 import { ForgeWatcher } from "./forge-watch.ts";
 import { ForgeSites, activateForgeSites } from "./forge/sites.ts";
@@ -106,6 +107,7 @@ export async function startHost(
   const savedPort = store.listeningPort();
   let port = specifiedPort ?? savedPort ?? DEFAULT_PORT;
   const fileUploads = new FileUploads(storage.root);
+  const fileZips = new FileZips(storage.root, store);
   try {
     await storage.secureFile(storage.databasePath);
   } catch (error) {
@@ -559,6 +561,7 @@ export async function startHost(
     },
     maintenance,
     fileUploads,
+    fileZips,
     forge,
     forgeSites,
     ciLogKeep,
@@ -854,7 +857,7 @@ export async function startHost(
       await automationManager?.close();
       await teamManager?.close();
       await terminalManager.close();
-      await fileUploads.close();
+      await Promise.all([fileUploads.close(), fileZips.close()]);
       for (const session of sessions) {
         session.connection.close(0, Buffer.from("Host stopped"));
       }

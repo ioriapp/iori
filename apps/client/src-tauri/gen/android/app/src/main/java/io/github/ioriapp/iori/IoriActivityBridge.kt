@@ -4,9 +4,11 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.database.Cursor
 import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
+import android.provider.OpenableColumns
 import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.webkit.WebView
@@ -72,8 +74,22 @@ internal class IoriActivityBridge(private val activity: Activity) {
     }
   }
 
-  // Called only for the URI returned by our save picker, after a failed or
-  // cancelled download. ACTION_CREATE_DOCUMENT never replaces an old file.
+  // The picker can return an existing document. Unknown sizes must never
+  // be converted to zero by Cursor.getLong().
+  fun isSavedDocumentEmpty(invoke: Invoke) {
+    val empty = try {
+      val uri = Uri.parse(invoke.parseArgs(ViewArgs::class.java).value)
+      activity.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+        val size = cursor.getColumnIndex(OpenableColumns.SIZE)
+        size >= 0 && cursor.moveToFirst() &&
+          cursor.getType(size) == Cursor.FIELD_TYPE_INTEGER && cursor.getLong(size) == 0L
+      } == true
+    } catch (_: Exception) {
+      false
+    }
+    invoke.resolveObject(empty)
+  }
+
   fun deleteSavedDocument(invoke: Invoke) {
     try {
       val args = invoke.parseArgs(ViewArgs::class.java)

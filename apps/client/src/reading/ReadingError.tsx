@@ -12,6 +12,9 @@ export function ReadingError({
   retryLabel,
   action,
   onRetry,
+  dismissLabel,
+  dismissAction,
+  onDismiss,
   centered = false,
 }: {
   children: ReactNode;
@@ -19,6 +22,9 @@ export function ReadingError({
   /** The retry's data-iori-action, where tests press it. */
   action?: string;
   onRetry: () => void;
+  dismissLabel?: string;
+  dismissAction?: string;
+  onDismiss?: () => void;
   /** No content has been read yet; use the same placement as an empty surface. */
   centered?: boolean;
 }) {
@@ -53,20 +59,35 @@ export function ReadingError({
         </div>
       ) : (
         <>
-          <CircleAlert
-            className="size-3.5 flex-none text-status-failed-text"
-            aria-hidden="true"
-          />
-          <span className="min-w-0 [overflow-wrap:anywhere]">{children}</span>
-          <Button
-            variant="outline"
-            size="sm"
-            className="[@media(pointer:coarse)]:min-h-11"
-            data-iori-action={action}
-            onClick={onRetry}
-          >
-            {retryLabel}
-          </Button>
+          <div className="flex min-w-0 items-center gap-2.5">
+            <CircleAlert
+              className="size-3.5 flex-none text-status-failed-text"
+              aria-hidden="true"
+            />
+            <span className="min-w-0 [overflow-wrap:anywhere]">{children}</span>
+          </div>
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5">
+            <Button
+              variant="outline"
+              size="sm"
+              className="[@media(pointer:coarse)]:min-h-11"
+              data-iori-action={action}
+              onClick={onRetry}
+            >
+              {retryLabel}
+            </Button>
+            {onDismiss && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="[@media(pointer:coarse)]:min-h-11"
+                data-iori-action={dismissAction}
+                onClick={onDismiss}
+              >
+                {dismissLabel}
+              </Button>
+            )}
+          </div>
         </>
       )}
     </div>

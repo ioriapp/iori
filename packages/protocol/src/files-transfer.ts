@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import { MAX_READ_BYTES } from "./reading.ts";
 import {
   nonNulText,
   method,
@@ -14,7 +15,9 @@ import {
 } from "./primitives.ts";
 
 const sessionId = nonNulText;
-const uploadId = v.pipe(v.string(), v.regex(/^[a-f0-9-]{36}$/iu));
+const transferId = v.pipe(v.string(), v.regex(/^[a-f0-9-]{36}$/iu));
+const uploadId = transferId;
+const archive = { sessionId, archiveId: transferId };
 export const filesTransferMethods = {
   "files.put.session": method(
     v.object({ sessionId }),
@@ -50,6 +53,47 @@ export const filesTransferMethods = {
   ),
   "files.put.cancel": method(
     v.object({ sessionId, uploadId }),
+    hostResult<Record<string, never>>(),
+  ),
+  "files.zip.begin": method(
+    v.object({
+      ...archive,
+      root: nonNulText,
+      path: v.union([v.literal(""), nonNulText]),
+    }),
+    hostResult<{ archiveId: string; name: string }>(),
+  ),
+  "files.zip.status": method(
+    v.object(archive),
+    hostResult<{
+      state: "creating" | "ready" | "failed";
+      processedFiles: number;
+      size?: number;
+      skippedExcluded: number;
+      skippedSymlinks: number;
+      error?: ProtocolErrorCode;
+      errorPath?: string;
+    }>(),
+  ),
+  "files.zip.chunk": method(
+    v.object({
+      ...archive,
+      offset: integer(0),
+      maxBytes: integer(1, MAX_READ_BYTES),
+    }),
+    hostResult<{
+      data: string;
+      nextOffset: number;
+      eof: boolean;
+      size: number;
+    }>(),
+  ),
+  "files.zip.finish": method(
+    v.object(archive),
+    hostResult<Record<string, never>>(),
+  ),
+  "files.zip.cancel": method(
+    v.object(archive),
     hostResult<Record<string, never>>(),
   ),
 };

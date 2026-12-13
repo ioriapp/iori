@@ -131,6 +131,7 @@ export function PathMenu({
       </ContextMenuTrigger>
       <ContextMenuContent
         collisionPadding={8}
+        className="max-w-(--radix-context-menu-content-available-width)"
         onCloseAutoFocus={(event) => {
           if (!skipCloseAutoFocus.current) return;
           skipCloseAutoFocus.current = false;

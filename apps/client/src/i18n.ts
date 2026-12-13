@@ -58,6 +58,23 @@ const japanese: Record<string, string> = {
   "Filter by file name": "ファイル名で絞り込む",
   "Clear filter": "絞り込みを解除",
   "Download…": "ダウンロード…",
+  "Download as ZIP…": "ZIPとしてダウンロード…",
+  "Creating ZIP file": "ZIPファイルを作成中",
+  Downloading: "ダウンロード中",
+  "{count} excluded": "{count}件を除外",
+  "Not enough free space on the Host.": "Hostの空き領域が不足しています。",
+  "Not enough free space at the destination.":
+    "保存先の空き領域が不足しています。",
+  "Not enough free space for temporary files on this device.":
+    "このデバイスに一時ファイルを保存するための空き領域が不足しています。",
+  "You do not have permission to save to this location.":
+    "この場所に保存する権限がありません。",
+  "The ZIP file is no longer available on the Host.":
+    "Hostに作成したZIPファイルが見つかりません。",
+  "Could not create the ZIP file.": "ZIPファイルを作成できませんでした。",
+  "Could not download the ZIP file.":
+    "ZIPファイルをダウンロードできませんでした。",
+  "Could not save the ZIP file.": "ZIPファイルを保存できませんでした。",
   "broken link": "リンク切れ",
   outside: "フォルダーの外",
   "Replace files": "ファイルを置き換えますか？",
@@ -2026,8 +2043,8 @@ const japanese: Record<string, string> = {
   "No CLIs registered": "登録済みのCLIはありません",
   "settings.files": "ファイル",
   Exclude: "除外",
-  "Configure glob patterns for excluding files and folders from the file tree, file search, and workspace search. Direct paths and open tabs are not affected.":
-    "ファイルツリー、ファイル名の絞り込み、ワークスペース内検索から除外するファイルとフォルダーの glob パターンを設定します。パスの直接指定や開いているタブには影響しません。",
+  "Configure glob patterns to exclude files and folders from the file tree, file search, workspace search, and ZIP downloads. Direct paths and open tabs are not affected.":
+    "ファイルツリー、ファイル名の絞り込み、ワークスペース内検索、フォルダーのZIPダウンロードから除外するファイルとフォルダーの glob パターンを設定します。パスの直接指定や開いているタブには影響しません。",
   "Edit Exclude Item": "除外項目を編集",
   "Remove Exclude Item": "除外項目を削除",
   "Add Pattern": "パターンを追加",

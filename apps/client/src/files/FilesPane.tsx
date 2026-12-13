@@ -51,6 +51,7 @@ import {
   DropdownMenuItem,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
+  DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubTrigger,
   DropdownMenuSubContent,
@@ -382,7 +383,13 @@ function FilesWorkspace({
     media.addEventListener("change", update);
     return () => media.removeEventListener("change", update);
   }, []);
-  const uploads = useFileUploads(transport, hostKey, root, locale);
+  const uploads = useFileUploads(
+    transport,
+    hostKey,
+    root,
+    locale,
+    Boolean(standalone),
+  );
   const save = uploads.save;
   const revealAction = (path: string): MenuAction[] =>
     revealInFileManager
@@ -1147,7 +1154,7 @@ function FilesWorkspace({
     <>
       <div
         ref={listHeaderRef}
-        className="flex h-9 min-w-0 flex-none items-center gap-0 px-1.5 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:gap-0.5"
+        className="flex h-9 min-w-0 flex-none items-center gap-0 px-1 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:gap-0.5 [@media(pointer:coarse)]:px-1.5"
         data-iori-part="files-list-header"
       >
         <WorktreePicker
@@ -1161,7 +1168,7 @@ function FilesWorkspace({
           }
           field="files-worktree"
         />
-        <span className="min-w-1 flex-1" />
+        <span className="flex-1" />
         {!compactToolbar && (
           <>
             <DropdownMenu>
@@ -1270,70 +1277,84 @@ function FilesWorkspace({
         >
           <Search />
         </Button>
-        {compactToolbar && (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className="size-6 [@media(pointer:coarse)]:size-11"
-                aria-label={t("More actions")}
-                title={t("More actions")}
-                data-iori-action="files-toolbar-more"
-              >
-                <MoreHorizontal />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem
-                data-iori-action="files-toolbar-new-file"
-                onSelect={() =>
-                  setCreateTarget({ parentFolder: "", kind: "file" })
-                }
-              >
-                <FilePlus />
-                {t("New file…")}
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                data-iori-action="files-toolbar-new-folder"
-                onSelect={() =>
-                  setCreateTarget({ parentFolder: "", kind: "directory" })
-                }
-              >
-                <FolderPlus />
-                {t("New folder…")}
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                data-iori-action="files-toolbar-reload"
-                onSelect={() => {
-                  tree.current?.refresh();
-                  setInfoRequest((value) => value + 1);
-                  setGitStatusRequest((value) => value + 1);
-                }}
-              >
-                <RotateCw />
-                {t("Reload")}
-              </DropdownMenuItem>
-              <DropdownMenuSub>
-                <DropdownMenuSubTrigger
-                  data-iori-action="sort-files"
-                  className={cn(sortOrder === "modified" && "text-primary")}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="size-6 [@media(pointer:coarse)]:size-11"
+              aria-label={t("More actions")}
+              title={t("More actions")}
+              data-iori-action="files-toolbar-more"
+            >
+              <MoreHorizontal />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            {compactToolbar && (
+              <>
+                <DropdownMenuItem
+                  data-iori-action="files-toolbar-new-file"
+                  onSelect={() =>
+                    setCreateTarget({ parentFolder: "", kind: "file" })
+                  }
                 >
-                  <ArrowUpDown />
-                  {t("Sort")}
-                </DropdownMenuSubTrigger>
-                <DropdownMenuSubContent>{sortChoices}</DropdownMenuSubContent>
-              </DropdownMenuSub>
+                  <FilePlus />
+                  {t("New file…")}
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  data-iori-action="files-toolbar-new-folder"
+                  onSelect={() =>
+                    setCreateTarget({ parentFolder: "", kind: "directory" })
+                  }
+                >
+                  <FolderPlus />
+                  {t("New folder…")}
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  data-iori-action="files-toolbar-reload"
+                  onSelect={() => {
+                    tree.current?.refresh();
+                    setInfoRequest((value) => value + 1);
+                    setGitStatusRequest((value) => value + 1);
+                  }}
+                >
+                  <RotateCw />
+                  {t("Reload")}
+                </DropdownMenuItem>
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger
+                    data-iori-action="sort-files"
+                    className={cn(sortOrder === "modified" && "text-primary")}
+                  >
+                    <ArrowUpDown />
+                    {t("Sort")}
+                  </DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent>{sortChoices}</DropdownMenuSubContent>
+                </DropdownMenuSub>
+                <DropdownMenuItem
+                  data-iori-action="files-toolbar-collapse-all"
+                  onSelect={() => tree.current?.collapseAll()}
+                >
+                  <ChevronsDownUp />
+                  {t("Collapse all")}
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+              </>
+            )}
+            {uploads.folderActions("", true).map((item) => (
               <DropdownMenuItem
-                data-iori-action="files-toolbar-collapse-all"
-                onSelect={() => tree.current?.collapseAll()}
+                key={item.action}
+                data-iori-action={item.action}
+                disabled={item.disabled}
+                onSelect={item.run}
               >
-                <ChevronsDownUp />
-                {t("Collapse all")}
+                {item.icon}
+                {item.label}
               </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )}
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
       {manageError && (
         <ReadingError
@@ -1378,9 +1399,8 @@ function FilesWorkspace({
         <FileTree
           onSave={(path) => void save(path)}
           onPut={uploads.put}
-          onChoose={uploads.choose}
+          folderActions={uploads.folderActions}
           onFolderDrop={uploads.folderError}
-          footer={uploads.controls}
           handle={tree}
           transport={transport}
           root={root}
@@ -1438,6 +1458,7 @@ function FilesWorkspace({
           }}
         />
       </div>
+      {uploads.controls}
     </>
   );
 

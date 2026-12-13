@@ -28,7 +28,6 @@ import {
   Search,
   Terminal,
   Trash2,
-  Upload,
   X,
 } from "lucide-react";
 import { kindName } from "../git/changes.tsx";
@@ -106,10 +105,9 @@ export function FileTree({
   onExpanded,
   handle,
   onPut,
-  onChoose,
+  folderActions,
   onFolderDrop,
   onSave,
-  footer,
   gitStatusByPath,
   gitModifiedDirs,
   sortOrder,
@@ -129,9 +127,8 @@ export function FileTree({
 }: {
   onSave: (path: string) => void;
   onPut: (files: File[], folder: string) => void;
-  onChoose: (folder: string) => void;
+  folderActions: (folder: string, allowZip: boolean) => MenuAction[];
   onFolderDrop: () => void;
-  footer: React.ReactNode;
   transport: ReadingTransport;
   root: string;
   hostKey: string;
@@ -178,12 +175,6 @@ export function FileTree({
     targetFolder !== parentOf(source.path) &&
     targetFolder !== source.path &&
     !targetFolder.startsWith(`${source.path}/`);
-  const putAction = (folder: string): MenuAction => ({
-    label: t("Upload files…"),
-    icon: <Upload aria-hidden="true" />,
-    action: "files-put",
-    run: () => onChoose(folder),
-  });
   const editActionsFor = (entry: FileEntry): MenuAction[] => [
     ...(onRename
       ? [
@@ -939,7 +930,7 @@ export function FileTree({
       path={root}
       locale={locale}
       leadingActions={folderCreateActions("", root)}
-      actions={[putAction("")]}
+      actions={folderActions("", true)}
       onProperties={(trigger) => onProperties("", trigger)}
       separateActions={false}
     >
@@ -1214,7 +1205,10 @@ export function FileTree({
                   ]);
                 }
                 if (directory) {
-                  appendMenuGroup(actions, [putAction(entry.path)]);
+                  appendMenuGroup(
+                    actions,
+                    folderActions(entry.path, entry.kind === "directory"),
+                  );
                 } else if (downloadable) {
                   appendMenuGroup(actions, [
                     {
@@ -1247,6 +1241,11 @@ export function FileTree({
                         "data-[drop-target]:bg-accent data-[drop-target]:outline-1 data-[drop-target]:-outline-offset-1 data-[drop-target]:outline-ring",
                       )}
                       role="treeitem"
+                      onPointerDown={(event) => {
+                        // Keep the Root menu from also starting a long press.
+                        if (event.pointerType !== "mouse")
+                          event.stopPropagation();
+                      }}
                       aria-label={
                         gitLabel
                           ? searching
@@ -1368,7 +1367,6 @@ export function FileTree({
             />
           )}
         </div>
-        {footer}
       </div>
     </PathMenu>
   );

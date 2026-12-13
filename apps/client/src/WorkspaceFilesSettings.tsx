@@ -374,7 +374,7 @@ function ExcludeSection({
     <SettingsSection
       title={t("Exclude")}
       description={t(
-        "Configure glob patterns for excluding files and folders from the file tree, file search, and workspace search. Direct paths and open tabs are not affected.",
+        "Configure glob patterns to exclude files and folders from the file tree, file search, workspace search, and ZIP downloads. Direct paths and open tabs are not affected.",
       )}
       actions={
         <Button

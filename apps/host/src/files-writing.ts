@@ -82,8 +82,9 @@ async function destination(root: string, path: string) {
   if (info && !info.isFile()) throw new FilePutFailure("put_not_a_file");
   return { target, exists: Boolean(info), mode: info?.mode };
 }
+type UploadMethod = Extract<FilesTransferMethod, `files.put.${string}`>;
 type UploadParams = FilesTransferParams[Exclude<
-  FilesTransferMethod,
+  UploadMethod,
   "files.put.inspect" | "files.put.session"
 >];
 
@@ -161,7 +162,7 @@ export class FileUploads {
     this.#changes.set(owner, pending);
     return pending;
   }
-  async request<M extends FilesTransferMethod>(
+  async request<M extends UploadMethod>(
     owner: string,
     method: M,
     params: FilesTransferParams[M],
@@ -235,7 +236,7 @@ export class FileUploads {
   async #operate(
     owner: string,
     key: string,
-    method: FilesTransferMethod,
+    method: UploadMethod,
     value: UploadParams,
   ) {
     let upload = this.#uploads.get(key);

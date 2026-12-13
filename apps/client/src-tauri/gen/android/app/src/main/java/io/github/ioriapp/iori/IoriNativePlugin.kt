@@ -45,6 +45,9 @@ class IoriNativePlugin(private val activity: Activity) : Plugin(activity) {
   fun backgroundConnection(invoke: Invoke) = ui.backgroundConnection(invoke)
 
   @Command
+  fun isSavedDocumentEmpty(invoke: Invoke) = ui.isSavedDocumentEmpty(invoke)
+
+  @Command
   fun deleteSavedDocument(invoke: Invoke) = ui.deleteSavedDocument(invoke)
 
   @Command

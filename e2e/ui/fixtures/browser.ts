@@ -58,40 +58,87 @@ export async function fileManagerReveals(page: Page) {
 }
 
 /** Supply the OS file picker boundary, retaining the Client's real save calls. */
-export async function chooseSaveDestination(page: Page, path: string) {
+export async function chooseSaveDestination(page: Page, path: string | null) {
   let completed = false;
+  let aborted = false;
+  const names: string[] = [];
+  await page.exposeBinding("ioriChooseSaveFile", (_source, name: string) => {
+    names.push(name);
+    return path !== null;
+  });
+  await page.exposeBinding("ioriAbortSaveFile", () => {
+    aborted = true;
+  });
   await page.exposeBinding("ioriSaveFile", async (_source, bytes: number[]) => {
+    if (path === null) throw new Error("No destination selected");
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, Buffer.from(bytes));
     completed = true;
   });
   await page.addInitScript(() => {
+    const picker = window as unknown as {
+      ioriChooseSaveFile(name: string): Promise<boolean>;
+      ioriSaveFile(bytes: number[]): Promise<void>;
+      ioriAbortSaveFile(): Promise<void>;
+    };
     Object.defineProperty(window, "showSaveFilePicker", {
-      value: async () => ({
-        createWritable: async () => {
-          const chunks: BlobPart[] = [];
-          return {
-            write: async (bytes: Uint8Array) => {
-              chunks.push(new Uint8Array(bytes));
-            },
-            close: async () => {
-              const bytes = await new Blob(chunks).arrayBuffer();
-              await (
-                window as unknown as {
-                  ioriSaveFile(bytes: number[]): Promise<void>;
-                }
-              ).ioriSaveFile(Array.from(new Uint8Array(bytes)));
-            },
-            abort: async () => {},
-          };
-        },
-      }),
+      value: async ({ suggestedName }: { suggestedName: string }) => {
+        if (!(await picker.ioriChooseSaveFile(suggestedName)))
+          throw new DOMException("Cancelled", "AbortError");
+        return {
+          createWritable: async () => {
+            const chunks: BlobPart[] = [];
+            return {
+              write: async (bytes: Uint8Array) => {
+                chunks.push(new Uint8Array(bytes));
+              },
+              close: async () => {
+                const bytes = await new Blob(chunks).arrayBuffer();
+                await picker.ioriSaveFile(Array.from(new Uint8Array(bytes)));
+              },
+              abort: () => picker.ioriAbortSaveFile(),
+            };
+          },
+        };
+      },
     });
   });
   return {
+    async expectNames(expected: string[]) {
+      await expect.poll(() => names).toEqual(expected);
+    },
+    async expectAborted() {
+      await expect.poll(() => aborted).toBe(true);
+      expect(completed).toBe(false);
+    },
     async contents() {
+      if (path === null) throw new Error("No destination selected");
       await expect.poll(() => completed).toBe(true);
       return readFile(path);
+    },
+  };
+}
+
+/** Observe requests at the bridge, including cases where no ZIP should start. */
+export function observeZipRequests(page: Page) {
+  const methods: string[] = [];
+  page.on("websocket", (socket) => {
+    socket.on("framesent", ({ payload }) => {
+      if (typeof payload !== "string" || !payload.includes("files.zip."))
+        return;
+      const request = JSON.parse(payload) as {
+        command: string;
+        args: { json: string };
+      };
+      if (request.command !== "native_request") return;
+      const { method } = JSON.parse(request.args.json) as { method: string };
+      if (method.startsWith("files.zip.")) methods.push(method);
+    });
+  });
+  return {
+    methods,
+    async expectRequest(method: string) {
+      await expect.poll(() => methods).toContain(method);
     },
   };
 }

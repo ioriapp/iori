@@ -136,6 +136,15 @@ pub(crate) struct NativeContext {
 
 impl NativeContext {
     #[cfg(target_os = "android")]
+    pub(crate) fn is_saved_document_empty(&self, uri: &str) -> bool {
+        self.android_plugin.as_ref().is_ok_and(|plugin| {
+            plugin
+                .run_mobile_plugin("isSavedDocumentEmpty", serde_json::json!({ "value": uri }))
+                .unwrap_or(false)
+        })
+    }
+
+    #[cfg(target_os = "android")]
     pub(crate) fn delete_saved_document(&self, uri: &str) -> Result<(), String> {
         self.android_plugin
             .as_ref()

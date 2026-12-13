@@ -13,6 +13,7 @@ import type { TerminalManager } from "../terminal/manager.ts";
 import type { TeamManager } from "../teams/manager.ts";
 import type { AutomationManager } from "../automations/manager.ts";
 import type { FileUploads } from "../files-writing.ts";
+import type { FileZips } from "../files-zip.ts";
 import type { ForgeWatcher } from "../forge-watch.ts";
 import type { ForgeSites } from "../forge/sites.ts";
 import type { CiLogKeep } from "../forge/ci.ts";
@@ -53,6 +54,7 @@ export interface HostServices {
   readonly automationManager: AutomationManager;
   maintenance: MaintenanceManager;
   fileUploads: FileUploads;
+  fileZips: FileZips;
   forge: ForgeWatcher;
   forgeSites: ForgeSites;
   ciLogKeep(session: Session): CiLogKeep;

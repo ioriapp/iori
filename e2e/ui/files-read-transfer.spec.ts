@@ -1,11 +1,22 @@
 import {
   chooseSaveDestination,
   fileManagerReveals,
+  longPress,
+  observeZipRequests,
 } from "./fixtures/browser.ts";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import type { App } from "./fixtures/test.ts";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
   test,
@@ -17,6 +28,14 @@ import {
 import { git, openReading, png, repository } from "./support/reading.ts";
 
 type Args = { page: Page; registeredApp: App };
+
+function openContextMenu(target: Locator, mobile: boolean) {
+  return mobile ? longPress(target) : target.click({ button: "right" });
+}
+
+function clickOrTap(target: Locator, mobile: boolean) {
+  return mobile ? target.tap() : target.click();
+}
 
 function switchWorktree(mobile: boolean) {
   return async ({ page, registeredApp: app }: Args) => {
@@ -447,6 +466,278 @@ test(
   "スマホでFilesへファイルをアップロードする",
   { tag: "@phone" },
   upload(true),
+);
+
+test.describe("Filesの転送エラー", () => {
+  test.use({ locale: "ja-JP" });
+
+  async function openFiles(page: Page, app: App, isMobile: boolean) {
+    await mkdir(join(app.folder, "uploads"));
+    await app.request("folders.open", { path: app.folder });
+    await app.open(page);
+    const sidebar = page.getByRole("button", { name: "サイドバーを開く" });
+    if (isMobile) await sidebar.tap();
+    await page
+      .getByRole("button", { name: basename(app.folder), exact: true })
+      .click();
+    if (isMobile) {
+      await sidebar.tap();
+      await page.locator('[data-iori-action="sidebar-open-files"]').tap();
+    } else {
+      await page
+        .getByRole("button", { name: "新しいタブ", exact: true })
+        .click();
+      await page.locator('[data-iori-action="workspace-open-files"]').click();
+    }
+  }
+
+  async function dismiss(alert: Locator, mobile: boolean) {
+    let pickerOpened = false;
+    alert.page().once("filechooser", () => {
+      pickerOpened = true;
+    });
+    const close = alert.getByRole("button", { name: "閉じる", exact: true });
+    await expect(close).toBeVisible();
+    await clickOrTap(close, mobile);
+    await expect(alert).toBeHidden();
+    expect(pickerOpened).toBe(false);
+  }
+
+  async function chooseUpload(page: Page, mobile: boolean) {
+    const tree = page.getByRole("tree", { name: "ファイル" });
+    await openContextMenu(tree, mobile);
+    const chooser = page.waitForEvent("filechooser");
+    const upload = page.getByRole("menuitem", {
+      name: "ファイルをアップロード…",
+    });
+    await clickOrTap(upload, mobile);
+    return chooser;
+  }
+
+  test(
+    "フォルダーをドロップしたときは警告に「閉じる」だけを表示する",
+    { tag: ["@desktop", "@web-only"] },
+    async ({ page, registeredApp: app }) => {
+      await openFiles(page, app, false);
+      // Use an ASCII path so Chromium's CDP drag event accepts it under LANG=C.
+      const dropRoot = await mkdtemp(join(tmpdir(), "iori-drop-"));
+      const folder = join(dropRoot, "photos");
+      await mkdir(folder, { recursive: true });
+      try {
+        const target = page.getByRole("treeitem", { name: "uploads" });
+        await expect(target).toBeVisible();
+        const box = (await target.boundingBox())!;
+        // Chromium supplies the directory entry for a drop from the OS.
+        const session = await page.context().newCDPSession(page);
+        try {
+          for (const type of ["dragEnter", "dragOver", "drop"] as const) {
+            await session.send("Input.dispatchDragEvent", {
+              type,
+              x: box.x + box.width / 2,
+              y: box.y + box.height / 2,
+              data: { items: [], files: [folder], dragOperationsMask: 1 },
+            });
+          }
+        } finally {
+          await session.detach();
+        }
+
+        const alert = page.getByRole("alert").filter({
+          hasText:
+            "フォルダーはアップロードできません。ファイルだけをアップロードしてください。",
+        });
+        await expect(alert).toBeVisible();
+        await expect(alert.getByRole("button")).toHaveText(["閉じる"]);
+        await dismiss(alert, false);
+      } finally {
+        await rm(dropRoot, { recursive: true, force: true });
+      }
+    },
+  );
+
+  test(
+    "アップロードに失敗したときは「再試行」と「閉じる」を選べる",
+    { tag: ["@desktop", "@phone", "@web-only"] },
+    async ({ page, registeredApp: app, isMobile }) => {
+      await openFiles(page, app, isMobile);
+      await app.faults.fail("files.put.inspect");
+      const chooser = await chooseUpload(page, isMobile);
+      await chooser.setFiles({
+        name: "notes.md",
+        mimeType: "text/markdown",
+        buffer: Buffer.from("# Notes\n"),
+      });
+      const alert = page.getByRole("alert").filter({
+        hasText: "アップロードできませんでした。",
+      });
+      await expect(alert.getByRole("button", { name: "再試行" })).toBeVisible();
+      await dismiss(alert, isMobile);
+    },
+  );
+
+  test(
+    "一覧の余白から開始したZIPファイルの作成をキャンセルすると保存も中止する",
+    { tag: ["@desktop", "@phone", "@web-only"] },
+    async ({ page, registeredApp: app, isMobile }, info) => {
+      const requests = observeZipRequests(page);
+      const saved = await chooseSaveDestination(
+        page,
+        info.outputPath("work.zip"),
+      );
+      await app.faults.hold("files.zip.status");
+      await openFiles(page, app, isMobile);
+      const tree = page.getByRole("tree", { name: "ファイル" });
+      await openContextMenu(tree, isMobile);
+      const download = page.getByRole("menuitem", {
+        name: "ZIPとしてダウンロード…",
+      });
+      await clickOrTap(download, isMobile);
+      await requests.expectRequest("files.zip.status");
+      const creating = page.getByText("ZIPファイルを作成中");
+      await expect(creating).toBeVisible();
+      const cancel = page.getByRole("button", { name: "キャンセル" });
+      await clickOrTap(cancel, isMobile);
+      await expect(creating).toBeHidden();
+      await saved.expectAborted();
+      await requests.expectRequest("files.zip.cancel");
+      await app.faults.clear();
+      await expect(
+        page.getByRole("complementary").getByRole("alert"),
+      ).toHaveCount(0);
+    },
+  );
+
+  test(
+    "一覧上端から開始したZIPの作成に失敗したときは閉じるか保存先の選択から再試行できる",
+    { tag: ["@desktop", "@phone", "@web-only"] },
+    async ({ page, registeredApp: app, isMobile }, info) => {
+      const saved = await chooseSaveDestination(
+        page,
+        info.outputPath("work.zip"),
+      );
+      await app.faults.fail("files.zip.status");
+      await openFiles(page, app, isMobile);
+      const start = async () => {
+        const more = page.getByRole("button", {
+          name: "その他の操作",
+          exact: true,
+        });
+        await clickOrTap(more, isMobile);
+        const download = page.getByRole("menuitem", {
+          name: "ZIPとしてダウンロード…",
+        });
+        await clickOrTap(download, isMobile);
+      };
+      const error = page
+        .getByRole("alert")
+        .filter({ hasText: "ZIPファイルを作成できませんでした。" });
+      await start();
+      await dismiss(error, isMobile);
+      await start();
+      await expect(error).toBeVisible();
+      await app.faults.clear();
+      const retry = error.getByRole("button", { name: "再試行" });
+      await clickOrTap(retry, isMobile);
+      const name = basename(app.folder) + ".zip";
+      await saved.expectNames([name, name, name]);
+      await expect(page.getByText("保存済み")).toBeVisible();
+      await expect(error).toBeHidden();
+    },
+  );
+});
+
+test(
+  "フォルダーのZIPに階層と未追跡ファイルを含め、除外項目とシンボリックリンクを含めない",
+  { tag: ["@desktop", "@phone", "@web-only"] },
+  async ({ page, registeredApp: app, isMobile }, info) => {
+    await repository(app.folder);
+    const folder = "quarterly-reports-and-attachments-2026-09";
+    const name = folder + ".zip";
+    await mkdir(join(app.folder, folder, ".git"), { recursive: true });
+    await mkdir(join(app.folder, folder, "notes"));
+    await app.files({
+      [folder + "/.git/config"]: "private",
+      [folder + "/local.txt"]: "excluded",
+      [folder + "/notes/概要.md"]: "# レポート\n",
+      [folder + "/untracked.txt"]: "new file",
+    });
+    await symlink("notes", join(app.folder, folder, "latest"));
+    await app.request("workspace.files.set", {
+      path: app.folder,
+      exclude: { [folder + "/local.txt"]: true },
+    });
+    const saved = await chooseSaveDestination(page, info.outputPath(name));
+    await openReading(page, app, isMobile, "files");
+    const target = page.getByRole("treeitem", { name: folder, exact: true });
+    await openContextMenu(target, isMobile);
+    const download = page.getByRole("menuitem", { name: "Download as ZIP…" });
+    await clickOrTap(download, isMobile);
+    await saved.expectNames([name]);
+    const bytes = await saved.contents();
+    const { ZipReader, Uint8ArrayReader, TextWriter } = createRequire(
+      new URL("../../apps/host/package.json", import.meta.url),
+    )(
+      "@zip.js/zip.js",
+    ) as typeof import("../../apps/host/node_modules/@zip.js/zip.js/index.js");
+    const zip = new ZipReader(new Uint8ArrayReader(bytes), {
+      useWebWorkers: false,
+    });
+    const files: Record<string, string> = {};
+    const entries = await zip.getEntries();
+    for (const entry of entries.filter((item) => !item.directory)) {
+      files[entry.filename] = await entry.getData(new TextWriter());
+    }
+    await zip.close();
+    expect(files).toEqual({
+      [folder + "/notes/概要.md"]: "# レポート\n",
+      [folder + "/untracked.txt"]: "new file",
+    });
+    const status = page.getByRole("status").filter({ hasText: "Saved" });
+    await expect(status).toBeVisible();
+    await clickOrTap(status.getByRole("button", { name: "Close" }), isMobile);
+    await expect(status).toBeHidden();
+  },
+);
+
+test(
+  "ZIPの保存先の選択をキャンセルしたときはHostへ作成を要求しない",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    const requests = observeZipRequests(page);
+    const saved = await chooseSaveDestination(page, null);
+    await openReading(page, app, false, "files");
+    const more = page.getByRole("button", {
+      name: "More actions",
+      exact: true,
+    });
+    const download = page.getByRole("menuitem", { name: "Download as ZIP…" });
+    await more.click();
+    await download.click();
+    await saved.expectNames([basename(app.folder) + ".zip"]);
+    await expect(download).toBeHidden();
+    await more.click();
+    await expect(download).toBeEnabled();
+    expect(requests.methods).not.toContain("files.zip.begin");
+  },
+);
+
+test(
+  "フォルダーへのシンボリックリンクではZIPのダウンロードを表示しない",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await mkdir(join(app.folder, "reports"));
+    await symlink("reports", join(app.folder, "latest"));
+    await openReading(page, app, false, "files");
+    await page
+      .getByRole("treeitem", { name: "latest" })
+      .click({ button: "right" });
+    await expect(
+      page.getByRole("menuitem", { name: "Upload files…" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("menuitem", { name: "Download as ZIP…" }),
+    ).toHaveCount(0);
+  },
 );
 
 test(

@@ -1,5 +1,6 @@
 import { handleFileManage } from "../files-manage.ts";
 import { FilePutFailure } from "../files-writing.ts";
+import { isZipMethod, zipError } from "../files-zip.ts";
 import {
   isGitWriteMethod,
   type GitWriteMethod,
@@ -23,7 +24,7 @@ import {
 import { sendStreamResponse, responseError } from "../host-transport.ts";
 
 export async function handleFiles(
-  { fileUploads, store }: HostServices,
+  { fileUploads, fileZips, store }: HostServices,
   { session, stream, signal }: RequestContext,
   request: MethodRequest<
     FilesManageMethod | FilesTransferMethod | GitWriteMethod | ReadMethod
@@ -34,19 +35,27 @@ export async function handleFiles(
     matchesMethod(request, isFilesTransferMethod)
   ) {
     try {
+      if (request.method === "files.put.session")
+        await fileZips.session(session.publicKey, request.params.sessionId);
       const result = matchesMethod(request, isFilesManageMethod)
         ? await handleFileManage(request)
-        : await fileUploads.request(
-            session.publicKey,
-            request.method,
-            request.params,
-          );
+        : matchesMethod(request, isZipMethod)
+          ? await fileZips.request(session.publicKey, request)
+          : await fileUploads.request(
+              session.publicKey,
+              request.method,
+              request.params,
+            );
       await sendStreamResponse(stream, { ok: true, result });
     } catch (error) {
       await sendStreamResponse(
         stream,
         responseError(
-          error instanceof FilePutFailure ? error.code : "put_failed",
+          isZipMethod(request.method)
+            ? zipError(error)
+            : error instanceof FilePutFailure
+              ? error.code
+              : "put_failed",
         ),
       );
     }

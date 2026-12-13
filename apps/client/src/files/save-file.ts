@@ -2,6 +2,16 @@ import { MAX_READ_BYTES } from "@iori/protocol";
 import { native } from "../native.ts";
 import type { ReadingTransport } from "../reading/transport.ts";
 
+export async function chooseFileSave(name: string) {
+  const id = await native.fileSaveBegin(name);
+  if (id === null) return null;
+  return {
+    write: (data: string) => native.fileSaveWrite(id, data),
+    finish: () => native.fileSaveFinish(id),
+    cancel: () => native.fileSaveCancel(id),
+  };
+}
+
 /** OS selection precedes transfer; only one finite read range is held at once. */
 export async function saveFile(
   transport: ReadingTransport,
@@ -11,8 +21,8 @@ export async function saveFile(
   progress: (size: number, written: number) => void,
   recover: <T>(task: () => Promise<T>) => Promise<T>,
 ) {
-  const id = await native.fileSaveBegin(path.split("/").at(-1) ?? path);
-  if (id === null) return;
+  const save = await chooseFileSave(path.split("/").at(-1) ?? path);
+  if (!save) return;
   try {
     let offset = 0;
     for (;;) {
@@ -26,15 +36,15 @@ export async function saveFile(
       );
       progress(page.sizeBytes, offset);
       signal.throwIfAborted();
-      await native.fileSaveWrite(id, page.bytesBase64);
+      await save.write(page.bytesBase64);
       progress(page.sizeBytes, page.nextOffset);
       if (page.eof) break;
       offset = page.nextOffset;
     }
     signal.throwIfAborted();
-    await native.fileSaveFinish(id);
+    await save.finish();
   } catch (cause) {
-    await native.fileSaveCancel(id);
+    await save.cancel();
     throw cause;
   }
 }
