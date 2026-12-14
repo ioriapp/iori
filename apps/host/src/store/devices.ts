@@ -59,7 +59,8 @@ export function createDevicesRepository({
     publicKey: string,
     settings: PushNotificationSettings,
   ): void {
-    if (settings.subscription)
+    // A connected PC can enable monitoring without a Push endpoint.
+    if (settings.subscription || settings.repeatedOutput === true)
       database
         .prepare(
           "INSERT INTO push_subscriptions(device_public_key, value_json) VALUES (?, ?) ON CONFLICT(device_public_key) DO UPDATE SET value_json = excluded.value_json",
@@ -89,6 +90,18 @@ export function createDevicesRepository({
     settings: PushNotificationSettings,
   ): void {
     // A failed in-flight delivery must not remove a replacement registration.
+    if (settings.repeatedOutput === true) {
+      database
+        .prepare(
+          "UPDATE push_subscriptions SET value_json = ? WHERE device_public_key = ? AND value_json = ?",
+        )
+        .run(
+          JSON.stringify({ ...settings, subscription: undefined }),
+          publicKey,
+          JSON.stringify(settings),
+        );
+      return;
+    }
     database
       .prepare(
         "DELETE FROM push_subscriptions WHERE device_public_key = ? AND value_json = ?",

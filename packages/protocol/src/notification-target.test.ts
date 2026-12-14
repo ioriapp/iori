@@ -116,7 +116,14 @@ test("判断待ちと完了・失敗の通知文を日本語・英語で共用�
       kind: "git" as const,
       openedAt: 1,
       inSidebar: true,
-      worktrees: [{ path: terminal.cwd, branch: "branch", primary: false }],
+      worktrees: [
+        {
+          path: terminal.cwd,
+          branch: "branch",
+          primary: false,
+          detached: false,
+        },
+      ],
     },
   ];
   const cases = [

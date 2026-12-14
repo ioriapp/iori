@@ -26,6 +26,7 @@ import type { HostRpc } from "./daemon/protocol.ts";
 import type { Handlers } from "./daemon/channel.ts";
 import type { OscEvent } from "./daemon/parser-events.ts";
 import {
+  commandKey,
   executeRawCommand,
   type Caller,
   type CommandCaller,
@@ -52,11 +53,13 @@ export class TerminalManager {
   #runtime!: TerminalRuntime;
   #ready = Promise.resolve();
   #closing = false;
+  #repeatedOutputEnabled = false;
   #eventsReady = false;
   readonly #operationChains = new Map<string, Promise<void>>();
   continuedTerminals = false;
   onTerminalsLost?: () => void;
   onRestoreTeamTerminals?: (terminalId?: string) => Promise<void>;
+  onPreviousParentRemoved?: (conversationId: string) => void;
   onCliExit?: (id: string, reason: "exit" | "user") => void | Promise<void>;
   onSetupFailed?: (id: string, exitCode: number) => void | Promise<void>;
   onCliNotification?: (terminal: TerminalSummary) => void;
@@ -159,6 +162,8 @@ export class TerminalManager {
     );
     this.#runtime.onRestoreTeamTerminal = async (id) =>
       this.onRestoreTeamTerminals?.(id);
+    this.#runtime.onPreviousParentRemoved = (id) =>
+      this.onPreviousParentRemoved?.(id);
     this.#runtime.onCliExit = (id, reason) => {
       return this.onCliExit?.(id, reason);
     };
@@ -174,6 +179,7 @@ export class TerminalManager {
     this.#runtime.onCliProcessesChanged = () => this.onCliProcessesChanged?.();
     this.#runtime.onDelivered = (id) => this.onDelivered?.(id);
     await this.#runtime.restore(screens);
+    this.#runtime.setRepeatedOutputEnabled(this.#repeatedOutputEnabled);
     if (attached.continued) {
       for (const { id, terminalId, delivered } of deliveries)
         this.bindDelivery(id, delivered, terminalId);
@@ -219,7 +225,7 @@ export class TerminalManager {
     this.#runtime.bindDelivery(id, delivered, terminalId);
   }
   retireCommand(key: string) {
-    void this.#channel.call("retireRoute", key).catch(() => {});
+    return this.#channel.call("retireRoute", key).catch(() => {});
   }
   get preservesTerminals() {
     return !this.#channel.socket.destroyed;
@@ -233,6 +239,10 @@ export class TerminalManager {
   }
   isCliRunning(id: string) {
     return this.#runtime.isCliRunning(id);
+  }
+  setRepeatedOutputEnabled(enabled: boolean) {
+    this.#repeatedOutputEnabled = enabled;
+    this.#runtime.setRepeatedOutputEnabled(enabled);
   }
   runningClis() {
     return this.#runtime.runningClis();
@@ -361,7 +371,7 @@ export class TerminalManager {
     return cliDefinitions.find((d) => d.id === id)?.teamCommandDirectory?.();
   }
   async registerCommand(caller: Caller, base?: string) {
-    const key = caller.child ?? caller.conversation;
+    const key = commandKey(caller);
     const env = await this.#channel.call("commandRoute", key, caller, base);
     return { env, dispose: () => this.retireCommand(key) };
   }

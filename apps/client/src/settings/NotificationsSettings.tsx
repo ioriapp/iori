@@ -43,9 +43,20 @@ export function NotificationsSettings({
               "notifications-waiting",
             ],
             ["notifyDone", "Completion notifications", "notifications-done"],
+            [
+              "notifyRepeatedOutput",
+              "Notify about repeated output (Experimental)",
+              "notifications-repeated-output",
+              "Notify this device when a CLI keeps repeating the same output. Work won’t be interrupted automatically.",
+            ],
           ] as const
-        ).map(([key, label, action]) => (
-          <FieldRow key={key} label={t(label)} error={preferenceError(key)}>
+        ).map(([key, label, action, description]) => (
+          <FieldRow
+            key={key}
+            label={t(label)}
+            description={description && t(description)}
+            error={preferenceError(key)}
+          >
             <Switch
               checked={preferences[key]}
               aria-label={t(label)}

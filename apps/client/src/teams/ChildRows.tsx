@@ -26,6 +26,7 @@ import {
 } from "../components/ui/dropdown-menu.tsx";
 import { StatusDot } from "../components/StatusDot.tsx";
 import { CliIcon } from "../CliIcon.tsx";
+import { RepeatedOutputLabel } from "../RepeatedOutput.tsx";
 import { MiddleEllipsis } from "../MiddleEllipsis.tsx";
 import { childRank, childStatus } from "./children.ts";
 import { isStalledCliStatus, useTick } from "../CliStatus.tsx";
@@ -213,6 +214,12 @@ export function ChildRows(props: ChildRowProps) {
                   {reason ? ` · ${reason}` : ""}
                 </span>
               </span>
+              <RepeatedOutputLabel
+                host={props.hostKey}
+                terminalId={child.terminalId}
+                t={t}
+                className="pl-3"
+              />
             </span>
           </SidebarMenuButton>
           {!removing && !isEnded && (

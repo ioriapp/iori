@@ -2,6 +2,22 @@ import type { Event, Response } from "@iori/protocol";
 import type { HostServices, MethodRequest, RequestContext } from "./context.ts";
 import { sendStreamResponse, responseError } from "../host-transport.ts";
 
+export function refreshRepeatedOutput({
+  store,
+  sessionsByKey,
+  terminalManager,
+}: HostServices): void {
+  terminalManager.setRepeatedOutputEnabled(
+    store
+      .pushSubscriptions()
+      .some(
+        ({ publicKey, settings }) =>
+          settings.repeatedOutput === true &&
+          (settings.subscription !== undefined || sessionsByKey.has(publicKey)),
+      ),
+  );
+}
+
 export async function handleDevices(
   host: HostServices,
   context: RequestContext,
@@ -50,6 +66,7 @@ export async function handleDevices(
     }
     case "notifications.push.set":
       store.setPushNotificationSettings(session.publicKey, request.params);
+      refreshRepeatedOutput(host);
       response = { ok: true, result: {} };
       break;
     case "devices.list":
@@ -66,6 +83,7 @@ export async function handleDevices(
       response = mutation.response;
       mutationEvent = mutation.event;
       revokedPublicKey = mutation.revokedPublicKey;
+      if (revokedPublicKey) refreshRepeatedOutput(host);
       break;
     }
     case "host.relay.set": {

@@ -33,6 +33,7 @@ import { useIssueRepositories } from "./issues/issue-repositories.ts";
 import type { OpenWorktree } from "./MobileHome.tsx";
 import { hasWindowChrome } from "./native.ts";
 import { Navigation, worktreesOf } from "./Navigation.tsx";
+import { RepeatedOutputContext } from "./RepeatedOutput.tsx";
 import { QuickOpenAllDialog } from "./navigation/QuickOpenAllDialog.tsx";
 import {
   buildQuickOpenSnapshot,
@@ -55,6 +56,7 @@ import { worktreeLayoutDefault } from "./new-worktree-layout-store.ts";
 import { PortForwardPopover } from "./PortForwardPopover.tsx";
 import { WorkspaceCommandsPopover } from "./WorkspaceCommandsPopover.tsx";
 import { isPartialChildList } from "./teams/children.ts";
+import { TeamSessions } from "./teams/TeamHandoff.tsx";
 import { useMobileBoards } from "./teams/mobile-boards.ts";
 import { createWorkspaceDockAdapter } from "./workspace-dock-adapter.ts";
 import type { FilesFlush } from "./files/FilesPane.tsx";
@@ -303,6 +305,8 @@ function WorkspaceFrameInner({
     terminalLists,
     terminalStatus,
     applyTerminalEventFor,
+    applyHandoff,
+    replacementParent,
     loadTerminals,
     histories,
     loadedHistoryHosts,
@@ -485,6 +489,7 @@ function WorkspaceFrameInner({
     connectedHosts: state.connectedHosts,
     terminalLists,
     terminalStatus,
+    replacementParent,
     childrenByHost,
     childrenFor,
     currentHostKey,
@@ -523,6 +528,7 @@ function WorkspaceFrameInner({
   );
 
   const {
+    repeatedOutput,
     attentionItems,
     setAttentionToOpen,
     openAttention,
@@ -1330,8 +1336,8 @@ function WorkspaceFrameInner({
   );
   const activeMobileTab = tabs.find((tab) => tab.id === activeTabId) ?? tabs[0];
 
-  return (
-    <>
+  const content = (
+    <RepeatedOutputContext.Provider value={repeatedOutput}>
       <SidebarResize
         width={sidebarWidth}
         onWidthChange={onSidebarWidthChange}
@@ -1758,7 +1764,35 @@ function WorkspaceFrameInner({
           }
         }}
       />
-    </>
+    </RepeatedOutputContext.Provider>
+  );
+  return (
+    <TeamSessions
+      hosts={hosts}
+      terminalLists={terminalLists}
+      onHandedOff={applyHandoff}
+      loadTerminals={loadTerminals}
+      t={t}
+      language={language}
+      onInputPreferences={onInputPreferences}
+      display={{
+        foreground: state.foreground,
+        mobile: nativeMobile,
+        fontSize: terminalFontSize,
+        fontFamily: terminalFontFamily,
+        onFontSize: onTerminalFontSize,
+        rightClick: terminalRightClick,
+        linkOpen: terminalLinkOpen,
+        accessoryLayout,
+        inputPreferences,
+        onOpenFile: (hostKey, file) => {
+          if (hostKey === selectedTarget?.host.publicKey)
+            viewServices.openFile(file);
+        },
+      }}
+    >
+      {content}
+    </TeamSessions>
   );
 }
 

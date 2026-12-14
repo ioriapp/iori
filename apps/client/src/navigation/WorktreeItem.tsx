@@ -421,7 +421,12 @@ export function WorktreeItem({
   onCloseMobile: () => void;
 }) {
   const plain = folder.kind !== "git";
-  const terminals = [...sessions].sort(creationOrder);
+  const terminals = [...sessions].sort(
+    (a, b) =>
+      (a.teamConversationStartedAt ?? a.createdAt) -
+        (b.teamConversationStartedAt ?? b.createdAt) ||
+      (a.teamConversation ?? a.id).localeCompare(b.teamConversation ?? b.id),
+  );
   const childrenByParent = new Map<string, typeof childRows.children>();
   for (const child of [...childRows.children].sort(creationOrder)) {
     let children = childrenByParent.get(child.parentTerminalId);

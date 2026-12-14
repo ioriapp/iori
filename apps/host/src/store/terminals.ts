@@ -139,6 +139,14 @@ export function createTerminalsRepository({ database }: Connection) {
     return row ? toStoredTerminal(row) : undefined;
   }
 
+  function hasTerminalSnapshot(id: string): boolean {
+    return !!database
+      .prepare(
+        "SELECT 1 FROM terminals WHERE id = ? AND snapshot_json IS NOT NULL",
+      )
+      .get(id);
+  }
+
   function setTerminalImageSequence(id: string, imageSequence: number): void {
     database
       .prepare("UPDATE terminals SET image_sequence = ? WHERE id = ?")
@@ -345,6 +353,7 @@ export function createTerminalsRepository({ database }: Connection) {
     listTerminals,
     terminalSummary,
     terminal,
+    hasTerminalSnapshot,
     setTerminalImageSequence,
     putTerminal,
     terminalWorktree,

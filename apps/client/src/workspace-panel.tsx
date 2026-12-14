@@ -207,6 +207,8 @@ export type WorkspaceTab = {
   runCommand?: TerminalRunCommand;
   /** The Host Terminal of a terminal tab; one tab per Terminal. */
   terminalId?: string;
+  /** Stable parent identity for restoring a layout after a handoff on another device. */
+  teamConversation?: string;
   childId?: string;
   canStopChild?: boolean;
   filesWorktreePath?: string;

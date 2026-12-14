@@ -58,12 +58,16 @@ function teamRecord(
 }
 
 // Preserve the first conversation / last child in SQLite's row scan order.
-function terminalIndex<T extends { id: string; terminalId?: string }>(
-  values: T[],
-  lastMatch: boolean,
-) {
+function terminalIndex<
+  T extends {
+    id: string;
+    terminalId?: string;
+    previousParentTerminalId?: string;
+  },
+>(values: T[], lastMatch: boolean) {
   const byId = new Map<string, T>();
   const byTerminal = new Map<string, T>();
+  const previousParents = new Set<string>();
   const groups = new Map<string, Map<string, T>>();
   function refresh(terminalId: string, group: Map<string, T>) {
     if (!group.size) {
@@ -76,7 +80,10 @@ function terminalIndex<T extends { id: string; terminalId?: string }>(
     }
   }
   function remove(id: string) {
-    const terminalId = byId.get(id)?.terminalId;
+    const value = byId.get(id);
+    const terminalId = value?.terminalId;
+    if (value?.previousParentTerminalId)
+      previousParents.delete(value.previousParentTerminalId);
     byId.delete(id);
     if (!terminalId) return;
     const group = groups.get(terminalId)!;
@@ -86,6 +93,8 @@ function terminalIndex<T extends { id: string; terminalId?: string }>(
   function put(value: T) {
     remove(value.id);
     byId.set(value.id, value);
+    if (value.previousParentTerminalId)
+      previousParents.add(value.previousParentTerminalId);
     if (!value.terminalId) return;
     let group = groups.get(value.terminalId);
     if (!group) groups.set(value.terminalId, (group = new Map()));
@@ -93,7 +102,7 @@ function terminalIndex<T extends { id: string; terminalId?: string }>(
     refresh(value.terminalId, group);
   }
   for (const value of values) put(value);
-  return { byId, byTerminal, put, remove };
+  return { byId, byTerminal, previousParents, put, remove };
 }
 
 export function createTeamsRepository({
@@ -151,6 +160,9 @@ export function createTeamsRepository({
   ): TeamConversation | undefined {
     const value = getConversationIndex().byTerminal.get(terminalId);
     return value && structuredClone(value);
+  }
+  function isPreviousParent(terminalId: string): boolean {
+    return getConversationIndex().previousParents.has(terminalId);
   }
   function teamConversation(id: string): TeamConversation | undefined {
     const value = getConversationIndex().byId.get(id);
@@ -571,6 +583,7 @@ export function createTeamsRepository({
   return {
     teamConversations,
     teamConversationByTerminal,
+    isPreviousParent,
     teamConversation,
     teamChildIdentityByTerminal,
     teamTasks,

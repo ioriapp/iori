@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { cn } from "cn";
-import type { CliModels, HostInfo, Team, TeamList } from "@iori/protocol";
+import { useCliModels } from "./use-cli-models.ts";
+import type { HostInfo, Team, TeamList } from "@iori/protocol";
 import { CliIconHost } from "../CliIcon.tsx";
 import { useCliList } from "../cli-list.ts";
 import { AsyncState } from "../components/AsyncState.tsx";
@@ -64,11 +65,11 @@ export function TeamsScreen({
   const [initial, setInitial] = useState<TeamList>();
   const [drafts, setDrafts] = useState<Record<string, Team>>({});
   const [failed, setFailed] = useState(false);
-  const [catalogs, setCatalogs] = useState<Record<string, CliModels>>({});
-  const [loadingModels, setLoadingModels] = useState<Record<string, boolean>>(
-    {},
+  const { catalogs, loadingModels, loadModels } = useCliModels(
+    host.publicKey,
+    list.clis,
+    active,
   );
-  const modelRequests = useRef(new Map<string, Promise<void>>());
 
   const load = useCallback(async () => {
     setFailed(false);
@@ -90,64 +91,6 @@ export function TeamsScreen({
   useEffect(() => {
     if (active && !initial) void load();
   }, [active, initial, load]);
-
-  const loadModels = useCallback(
-    (id: string) => {
-      const pending = modelRequests.current.get(id);
-      if (pending) return pending;
-      setLoadingModels((current) => ({ ...current, [id]: true }));
-      const request = (async () => {
-        try {
-          const result = await connection.requestHost(
-            host.publicKey,
-            "cli.models",
-            { cliId: id },
-          );
-          setCatalogs((current) => ({
-            ...current,
-            [id]: result?.ok
-              ? result.result
-              : {
-                  models: current[id]?.models ?? [],
-                  permissions: current[id]?.permissions ?? [],
-                  error: "command_failed",
-                },
-          }));
-        } catch {
-          setCatalogs((current) => ({
-            ...current,
-            [id]: {
-              models: current[id]?.models ?? [],
-              permissions: current[id]?.permissions ?? [],
-              error: "command_failed",
-            },
-          }));
-        } finally {
-          modelRequests.current.delete(id);
-          setLoadingModels((current) => ({ ...current, [id]: false }));
-        }
-      })();
-      modelRequests.current.set(id, request);
-      return request;
-    },
-    [host.publicKey],
-  );
-
-  const cliIds = list.clis
-    .map((cli) => cli.id)
-    .sort()
-    .join("\0");
-
-  useEffect(() => {
-    setCatalogs((current) =>
-      Object.fromEntries(
-        Object.entries(current).filter(([id]) =>
-          list.clis.some((cli) => cli.id === id),
-        ),
-      ),
-    );
-    if (active) for (const cli of list.clis) void loadModels(cli.id);
-  }, [active, cliIds, loadModels]);
 
   const refreshUsage = useCallback(() => {
     void reload(true);

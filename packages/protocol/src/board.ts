@@ -73,6 +73,7 @@ export type BoardConversation = {
   terminalId: string;
   teamId: string;
   name?: string;
+  /** Matches teamConversationStartedAt even after a parent handoff. */
   createdAt: number;
   lastActiveAt?: number;
   plan?: ConversationPlan;

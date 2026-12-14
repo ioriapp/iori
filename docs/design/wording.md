@@ -147,9 +147,21 @@
 | ZIP を作成する（Creating ZIP file）                                        | ZIPファイルを作成中                                                         | —                                                                                | [Apple のファイルアプリ](https://support.apple.com/ja-jp/102532)（`Create a ZIP file`→ZIPファイルを作成する）                                                |
 | ファイルの転送・保存（Downloading / Saving）                               | ダウンロード中・保存中                                                      | —                                                                                | Android（`DOWNLOADING`→ダウンロード中）・iori のファイル編集（`Saving`→保存中）                                                                              |
 | 保存に必要な領域（Free space / Temporary files）                           | 空き領域・一時ファイル                                                      | —                                                                                | [Microsoft Windows][disk-space]（`free up space`→空き領域を増やす、`temporary files`→一時ファイル）                                                          |
+| 新たに開始するセッション（New Session）                                    | 新しいセッション                                                            | —                                                                                | [VS Code][new-session] [日本語言語パック][vscode-ja]（`mobileTopBar.newSession`→新しいセッション）                                                           |
+| 別のセッションで作業を続ける（Hand off）                                   | 引き継ぐ                                                                    | —                                                                                | [Apple][handoff]（`Hand off tasks`→タスクを引き継ぐ）                                                                                                        |
+| 引き継ぎ時の補足（Note (optional)）                                        | メモ（任意）                                                                | —                                                                                | [Microsoft][note]（`Add a note`→メモの追加）と[最初の指示（任意）](worktrees.md)の形                                                                         |
+| 同じ出力が続く状態（Repeated output）                                      | 出力の繰り返し                                                              | —                                                                                | [VS Code][repeated-lines]（`repeated log lines`→繰り返しログ行）の「繰り返し」と「出力」を組み合わせたioriの表現                                             |
+| 実験的な機能の表示（Experimental）                                         | (実験的)                                                                    | —                                                                                | [Microsoft][experimental]（`Experimental features`→実験的な機能）。[Power Apps][experimental-suffix]に合わせて末尾に `(Experimental)` を付ける               |
 
 [zip-download]: https://learn.microsoft.com/ja-jp/azure/devops/organizations/projects/delete-project?view=azure-devops
 [disk-space]: https://support.microsoft.com/ja-jp/windows/deployment/updates-lifecycle/free-up-space-for-windows-updates
+[new-session]: https://github.com/microsoft/vscode/blob/main/src/vs/sessions/browser/parts/mobile/mobileTitlebarPart.ts
+[vscode-ja]: https://github.com/microsoft/vscode-loc/blob/main/i18n/vscode-language-pack-ja/translations/main.i18n.json
+[handoff]: https://support.apple.com/ja-jp/guide/iphone/iphcec5d0a9d/ios
+[note]: https://learn.microsoft.com/ja-jp/power-automate/flows-designer
+[repeated-lines]: https://github.com/microsoft/vscode/blob/main/src/vs/workbench/contrib/terminalContrib/chatAgentTools/common/terminalChatAgentToolsConfiguration.ts
+[experimental]: https://learn.microsoft.com/ja-jp/power-automate/experimental-features
+[experimental-suffix]: https://learn.microsoft.com/ja-jp/power-apps/maker/canvas-apps/working-with-dynamic-schema
 
 ## 状態と件数
 

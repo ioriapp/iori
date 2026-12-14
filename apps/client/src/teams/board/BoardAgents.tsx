@@ -4,6 +4,7 @@ import type { BoardAgent, BoardData } from "@iori/protocol";
 import { ChevronDown, ChevronRight, Users } from "lucide-react";
 import { cn } from "cn";
 import { CliIcon } from "../../CliIcon.tsx";
+import { RepeatedOutputLabel } from "../../RepeatedOutput.tsx";
 import { isStalledCliStatus } from "../../CliStatus.tsx";
 import { StatusIndicator } from "../../components/StatusIndicator.tsx";
 import {
@@ -256,6 +257,11 @@ function BoardAgentRow({
             {/* Row 3: CLI/model/task/difficulty + ChangeAmount + Tokens + Orchestrator verdict */}
             <div className="mt-1.5 flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-2xs tabular-nums text-muted-foreground">
               <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                <RepeatedOutputLabel
+                  host={host}
+                  terminalId={agent.terminalId}
+                  t={t}
+                />
                 {agent.cli && (
                   <span className="inline-flex items-center gap-1 text-foreground/85">
                     <CliIcon cli={agent.cli} size={12} hostKey={host} />

@@ -85,7 +85,8 @@ async function sendRequestResponse(
     return handleDevices(host, context, request);
   if (inDomain(request, "host"))
     return handleMaintenance(host, context, request);
-  if (inDomain(request, "teams")) return handleTeams(host, context, request);
+  if (request.method === "team.handoff" || inDomain(request, "teams"))
+    return handleTeams(host, context, request);
   if (
     request.method === "team.launch" ||
     request.method === "cli.launch" ||

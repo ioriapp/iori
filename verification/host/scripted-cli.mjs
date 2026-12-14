@@ -1,6 +1,9 @@
-import { execFile } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { readFile } from "node:fs/promises";
+import { createConnection } from "node:net";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import { ioriCommand } from "./environment.mjs";
@@ -49,9 +52,16 @@ if (process.argv.includes("--version") || process.argv.includes("--help")) {
       `ACTOR_INSTRUCTIONS:${startupId}:${JSON.stringify(await readFile(process.argv[instructionIndex + 1], "utf8"))}`,
     );
   let requests = 0;
-  function handlePrompt(line) {
-    if (process.argv.includes("--capture-prompts"))
+  async function handlePrompt(line) {
+    if (process.argv.includes("--capture-prompts")) {
       console.log(`ACTOR_INPUT:${JSON.stringify(line)}`);
+      const directory = process.env.IORI_TEAM_FILES_DIRECTORY;
+      const handoff = directory && join(directory, "handoff.md");
+      if (handoff && line.includes(handoff))
+        console.log(
+          `ACTOR_HANDOFF:${JSON.stringify(await readFile(handoff, "utf8"))}`,
+        );
+    }
     if (!noReady) {
       // Like a real CLI accepting a prompt: the Host writes the text and the
       // Enter separately, so tests wait for this before typing their own lines.
@@ -66,7 +76,7 @@ if (process.argv.includes("--version") || process.argv.includes("--help")) {
   for await (let line of lines) {
     const commandStart = line.indexOf('{"id":');
     if (commandStart > 0) {
-      handlePrompt(line.slice(0, commandStart));
+      await handlePrompt(line.slice(0, commandStart));
       line = line.slice(commandStart);
     }
     if (line.startsWith("{")) {
@@ -74,20 +84,54 @@ if (process.argv.includes("--version") || process.argv.includes("--help")) {
       if (step.hook) {
         await hook(step.hook, { ...payload, ...step.payload });
         console.log(`ACTOR_HOOK:${step.id}`);
+        if (step.repeatOutput) {
+          const block = [
+            "Reading the project configuration",
+            "Checking the current working directory",
+            "Resolving the dependencies",
+            "Looking for a compatible package",
+            "The requested package could not be found",
+            "Retrying the same operation",
+          ].join("\r\n");
+          const timer = setInterval(
+            () => process.stdout.write("\r\n" + block),
+            40,
+          );
+          process.stdin.once("data", (chunk) => {
+            clearInterval(timer);
+            console.log(
+              `\r\nACTOR_REPEAT_INPUT:${JSON.stringify(chunk.toString())}`,
+            );
+          });
+        }
       } else if (step.command) {
         // Host-provided PATH/bin and authenticated route, just as real agents use.
-        const { stdout } = await run(
-          ioriCommand(process.env.IORI_COMMAND_BIN),
-          [...step.command, "--json"],
-        ).catch((error) => ({
-          stdout: error.stdout || JSON.stringify({ ok: false }),
-        }));
+        const cli = ioriCommand(process.env.IORI_COMMAND_BIN);
+        if (step.stdinSocket) {
+          // Keep an iori --body - invocation alive across a PTY exit.
+          const socket = createConnection(step.stdinSocket);
+          await once(socket, "connect");
+          const pending = spawn(cli, step.command, {
+            detached: true,
+            stdio: [socket, socket, socket],
+          });
+          await once(pending, "spawn");
+          socket.destroy();
+          pending.unref();
+          console.log(`ACTOR_STDIN:${step.id}`);
+          continue;
+        }
+        const { stdout } = await run(cli, [...step.command, "--json"]).catch(
+          (error) => ({
+            stdout: error.stdout || JSON.stringify({ ok: false }),
+          }),
+        );
         console.log(
           `ACTOR_RESULT:${step.id}:${JSON.stringify(JSON.parse(stdout))}`,
         );
       }
     } else {
-      handlePrompt(line);
+      await handlePrompt(line);
     }
   }
 }

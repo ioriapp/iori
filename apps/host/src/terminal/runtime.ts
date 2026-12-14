@@ -1,9 +1,12 @@
 import { setTimeout as delay } from "node:timers/promises";
 import {
   TerminalSession,
-  type TeamTerminalOptions,
+  type TeamTerminalOptions as SessionTeamOptions,
 } from "./terminal-session.ts";
-export type { TeamTerminalOptions } from "./terminal-session.ts";
+export type TeamTerminalOptions = SessionTeamOptions & {
+  /** The conversation switch publishes the new parent and saves the operation result. */
+  handoff?: boolean;
+};
 import {
   queueFrame,
   queueOutput,
@@ -24,13 +27,14 @@ import { commitAtomicFile } from "../fs/atomic-write.ts";
 import { copyDeliveryFile } from "../fs/delivery-file.ts";
 import { filterKittyKeyReleases } from "./kitty-key-release.ts";
 import { isNonKeyTerminalInput } from "./non-key-input.ts";
+import { CliRepeatedOutputMonitor } from "./cli-repeated-output-monitor.ts";
 import { CliStallMonitor } from "./cli-stall-monitor.ts";
 import type { TeamInputKey } from "../teams/commands.ts";
 import { trustTeamWorkspace } from "../teams/workspace-trust.ts";
 import { constants } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { realpath, stat, mkdir, open, rm } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
 import { RemotePtys } from "./remote-pty.ts";
 import type { PtyScreen } from "./daemon/protocol.ts";
 import type { CliCaller } from "../teams/local-command.ts";
@@ -123,9 +127,11 @@ import {
   withCommandPath,
   cliStartup,
   cliResumeCommand,
+  resolveShellCommand,
   shellCommand,
   shellDialect,
 } from "../cli/shell-command.ts";
+import { startupArgumentWords } from "../cli/team-startup-arguments.ts";
 import { LineEditorReady } from "./line-editor-ready.ts";
 import { shellOwnsForeground } from "./linux-foreground.ts";
 import { ShellIntegration } from "./shell-integration.ts";
@@ -238,6 +244,7 @@ export class TerminalRuntime {
   readonly #approvals: ApprovalBroker;
   onDelivered?: (id: string) => void;
   onRestoreTeamTerminal?: (id: string) => Promise<void>;
+  onPreviousParentRemoved?: (conversationId: string) => void;
   onCliExit?: (
     terminalId: string,
     reason: "exit" | "user",
@@ -254,9 +261,20 @@ export class TerminalRuntime {
   ) => void | Promise<void>;
   onCliStallCleared?: (terminalId: string) => void;
   onCliProcessesChanged?: () => void;
+  readonly #repeatedOutput = new CliRepeatedOutputMonitor(
+    this.#runtimes,
+    (id) => this.#remote.channel.call("visibleLines", id),
+    (session) => {
+      if (this.#stopping || session.stopped) return;
+      const terminal = this.#summary(session.record);
+      this.onCliNotification?.(terminal);
+      this.#publish({ type: "terminal.updated", terminal });
+    },
+  );
   readonly #stall = new CliStallMonitor(
     this.#runtimes,
     (session) => {
+      this.#repeatedOutput.reset(session);
       this.#saveCli(session);
       this.#publish({
         type: "terminal.updated",
@@ -276,6 +294,10 @@ export class TerminalRuntime {
   isCliRunning(id: string): boolean {
     const runtime = this.#runtimes.get(id);
     return Boolean(runtime?.pty && runtime.cli && !runtime.stopped);
+  }
+
+  setRepeatedOutputEnabled(enabled: boolean): void {
+    if (!this.#stopping) this.#repeatedOutput.setEnabled(enabled);
   }
 
   async visibleScreenLines(id: string): Promise<string[] | undefined> {
@@ -360,6 +382,7 @@ export class TerminalRuntime {
       | { key: TeamInputKey }
       | { sequence: string },
   ): Promise<boolean> {
+    if (this.#store.isPreviousParent(id)) return false;
     return this.#input.sendCliInput(this.#runtimes.get(id), input);
   }
   async sendLine(
@@ -376,12 +399,23 @@ export class TerminalRuntime {
     );
   }
   async stopTeamTerminal(id: string): Promise<void> {
-    const runtime = this.#runtimes.get(id);
+    const previous = this.#store.isPreviousParent(id);
+    const runtime = previous ? this.#storedSession(id) : this.#runtimes.get(id);
     if (!runtime) return;
     await runtime.runSerial(async () => {
-      await this.#persist(runtime);
+      if (runtime.stopped) return;
+      if (previous) {
+        // A parent already exited before a Host restart may only have a
+        // stored screen. Keep it if the daemon has no newer snapshot.
+        if (runtime.hasScreen) await this.#persist(runtime).catch(() => {});
+      } else await this.#persist(runtime);
       await this.#killAndWait(runtime);
       this.#clearCli(runtime, false);
+      if (previous) {
+        this.#store.setTerminalCli(id);
+        this.#store.saveTerminalSetup(id, undefined);
+        runtime.setup = undefined;
+      }
       runtime.record.state = "error";
       runtime.record.restartPending = false;
       runtime.record.exitCode = null;
@@ -458,7 +492,9 @@ export class TerminalRuntime {
         arguments: args,
       },
     );
-    await runtime.runSerial(async () => {
+    return runtime.runSerial(async () => {
+      // A handoff may have completed while the resume command was prepared.
+      if (runtime.stopped || this.#store.isPreviousParent(id)) return false;
       runtime.persistGeneration++;
       // A surviving shell can still carry an earlier command route. Pass the
       // current parent environment only through a newly spawned PTY.
@@ -507,8 +543,8 @@ export class TerminalRuntime {
         type: "terminal.updated",
         terminal: this.#summary(record),
       });
+      return true;
     });
-    return true;
   }
 
   private constructor(
@@ -924,6 +960,25 @@ export class TerminalRuntime {
       if (previous) return success(previous);
       const shell = resolveShell(this.#shells, shellId ?? this.#defaultShell);
       if (!shell) return failed("invalid_request");
+      if (teamOptions?.handoff) {
+        // Shell command discovery normally defers paths to the shell. A
+        // missing executable must not cost the user their current parent.
+        const definition = cliDefinitions.find((d) => d.id === cliId);
+        if (definition?.commandLine) {
+          const command =
+            shellDialect(shell) === "powershell"
+              ? definition.command.replace(/^\s*&\s+/u, "")
+              : definition.command;
+          const path = startupArgumentWords(command, shell)?.[0]?.value;
+          if (
+            path &&
+            isAbsolute(path) &&
+            !/[$%!*?[{`]/u.test(path) &&
+            !(await resolveShellCommand(shell, path))
+          )
+            return failed("invalid_request");
+        }
+      }
       let directory: string;
       try {
         directory = await realpath(cwd);
@@ -1039,7 +1094,7 @@ export class TerminalRuntime {
           } catch {
             this.#markDirty(runtime);
           }
-          this.#store.setLastUsedCli(launch.cli.id);
+          if (!teamOptions?.handoff) this.#store.setLastUsedCli(launch.cli.id);
         }
         if (setup) {
           runtime.setup = {
@@ -1059,10 +1114,11 @@ export class TerminalRuntime {
             launch?.env,
           ),
         );
-        this.#publish({
-          type: "terminal.created",
-          terminal: this.#summary(record),
-        });
+        if (!teamOptions?.handoff)
+          this.#publish({
+            type: "terminal.created",
+            terminal: this.#summary(record),
+          });
       } catch {
         const session = this.#runtimes.get(record.id);
         if (session) {
@@ -1077,7 +1133,8 @@ export class TerminalRuntime {
         return failed("internal_error");
       }
       const result = { terminal: this.#summary(record) };
-      this.#store.saveTerminalOperationResult(context, result);
+      if (!teamOptions?.handoff)
+        this.#store.saveTerminalOperationResult(context, result);
       return success(result);
     });
   }
@@ -1196,6 +1253,8 @@ export class TerminalRuntime {
       const previous =
         this.#store.terminalOperationResult<TerminalCreatedResult>(context);
       if (previous) return success(previous);
+      if (this.#store.isPreviousParent(terminalId))
+        return failed("invalid_request");
       const runtime = this.#storedSession(terminalId);
       if (!runtime) return failed("invalid_request");
       const saved = this.#store.terminalCli(terminalId);
@@ -1373,12 +1432,31 @@ export class TerminalRuntime {
     await this.#remote.remove(id);
     this.#remote.send("retireRoute", id);
     await this.#removeImages(join(this.#imagesRoot, id));
+    const conversation = this.#store.teamConversationByTerminal(id);
+    if (conversation)
+      this.#remote.send(
+        "retireRoute",
+        conversation.parentRouteId ?? conversation.id,
+      );
     this.#store.removeTerminal(id);
     this.#publish({
       type: "terminal.closed",
       terminalId: id,
       ...(processExited ? { processExited } : {}),
     });
+    if (conversation?.previousParentTerminalId) {
+      await this.closeTerminal(
+        {
+          clientPublicKey: `team:${conversation.id}`,
+          operationId: randomUUID(),
+        },
+        conversation.previousParentTerminalId,
+        true,
+      );
+      delete conversation.previousParentTerminalId;
+      this.#store.putTeamConversation(conversation);
+      this.onPreviousParentRemoved?.(conversation.id);
+    }
   }
 
   async closeTerminal(
@@ -1484,9 +1562,16 @@ export class TerminalRuntime {
             return;
           }
           const runCommand = this.#store.terminalCommand(runtime.record.id);
-          if (!runCommand && runtime.record.restartPending && !runtime.setup) {
+          const previous = this.#store.isPreviousParent(open.terminalId);
+          if (
+            !previous &&
+            !runCommand &&
+            runtime.record.restartPending &&
+            !runtime.setup
+          ) {
             await this.#startAfterHostRestart(runtime, open.cols, open.rows);
           } else if (
+            !previous &&
             !runCommand &&
             !runtime.setup &&
             runtime.record.state === "running" &&
@@ -1579,6 +1664,7 @@ export class TerminalRuntime {
 
   disconnected(): Promise<void> {
     this.#stopping = true;
+    this.#repeatedOutput.setEnabled(false);
     this.#checkpointQueue.clear();
     const closed = this.#approvals.close();
     void this.#stall.close();
@@ -1590,6 +1676,7 @@ export class TerminalRuntime {
   }
   async close(): Promise<void> {
     this.#stopping = true;
+    this.#repeatedOutput.setEnabled(false);
     this.#checkpointQueue.clear();
     for (const runtime of this.#runtimes.values()) runtime.clearPersistTimer();
     await this.#approvals.close();
@@ -1624,6 +1711,7 @@ export class TerminalRuntime {
     const team = runtime.teamOptions;
     const hadCli = Boolean(runtime.cli);
     this.#approvals.remove(runtime.record.id);
+    this.#repeatedOutput.reset(runtime);
     runtime.clearCli(!this.#stopping);
     if (!notifyExit || this.#stopping) return;
     this.onCliStallCleared?.(runtime.record.id);
@@ -1666,10 +1754,23 @@ export class TerminalRuntime {
   // otherwise it is where the shell started and may be out of date.
   #summary(record: StoredTerminal): TerminalSummary {
     const runtime = this.#runtimes.get(record.id);
+    if (this.#store.isPreviousParent(record.id))
+      return {
+        ...toSummary(record, runtime?.cwdReported ?? false),
+        worktreePath: this.#store.terminalWorktree(record.id) ?? record.cwd,
+        teamPreviousParent: true,
+      };
     const recovery = this.#store.terminalCli(record.id);
-    const presentedStatus = runtime?.waitPresentation
+    let presentedStatus = runtime?.waitPresentation
       ? runtime.waitPresentation.previous
       : runtime?.cliStatus;
+    // Derive this live flag when publishing. A new active hook cannot erase
+    // it, and neither the detector nor its timestamp enters saved CLI state.
+    if (runtime && presentedStatus?.state === "active") {
+      const repeatingSince = this.#repeatedOutput.repeatingSince(runtime);
+      if (repeatingSince !== undefined)
+        presentedStatus = { ...presentedStatus, repeatingSince };
+    }
     const storedCommand = this.#store.terminalCommand(record.id);
     const setup = runtime?.setup ?? this.#store.terminalSetup(record.id);
     const teamOptions = runtime?.teamOptions;
@@ -1679,7 +1780,7 @@ export class TerminalRuntime {
         ? this.#store.teamChildIdentityByTerminal(record.id)
         : undefined);
     const resumedConversation =
-      !teamOptions && !childIdentity && recovery?.resumePending
+      !teamOptions && !childIdentity && !runtime?.cli
         ? this.#store.teamConversationByTerminal(record.id)
         : undefined;
     const teamConversation =
@@ -1715,6 +1816,20 @@ export class TerminalRuntime {
         ? { setup: { state: setup.state, exitCode: setup.exitCode } }
         : {}),
       ...(teamConversation ? { teamConversation } : {}),
+      ...(isTeamParent
+        ? {
+            teamConversationStartedAt:
+              conversation?.startedAt ?? record.createdAt,
+            teamParentCandidate:
+              conversation?.parent ?? teamOptions?.team.candidate,
+            ...(conversation?.previousParentTerminalId
+              ? {
+                  previousParentTerminalId:
+                    conversation.previousParentTerminalId,
+                }
+              : {}),
+          }
+        : {}),
       ...(teamName ? { teamName } : {}),
       ...(teamGoal ? { teamGoal } : {}),
       ...(childIdentity ? { teamChild: childIdentity.child } : {}),
@@ -1780,6 +1895,7 @@ export class TerminalRuntime {
     runtime: TerminalSession,
     preserveBackgroundTasks = false,
   ): void {
+    this.#repeatedOutput.reset(runtime);
     if (!preserveBackgroundTasks) this.#endBackgroundWait(runtime);
     runtime.resetStallTracking();
     if (runtime.cliStatus?.stalledSince === undefined) return;
@@ -1803,6 +1919,8 @@ export class TerminalRuntime {
 
   #updateCliState(runtime: TerminalSession, next: HookState | undefined): void {
     if (!next || !runtime.cli || runtime.stopped || this.#stopping) return;
+    if (next.state !== "active" || runtime.cliStatus?.state !== "active")
+      this.#repeatedOutput.reset(runtime);
     const pending = runtime.cliStatus?.attention?.approval;
     if (pending && !next.attention?.approval) {
       if (next.state === "waiting" && next.attention?.kind === "approval") {
@@ -2483,6 +2601,7 @@ export class TerminalRuntime {
     runtime.exitDisposer = child.onExit(({ exitCode, signal }) => {
       if (runtime.pty === child) {
         runtime.ptyExited = true;
+        this.#repeatedOutput.reset(runtime);
         runtime.persistGeneration++;
       }
       return runtime
@@ -2707,7 +2826,11 @@ export class TerminalRuntime {
     subscriber: TerminalSubscriber,
     claimSize = true,
   ): void {
-    if (subscriber.sizeSuperseded) return;
+    if (
+      subscriber.sizeSuperseded ||
+      this.#store.isPreviousParent(runtime.record.id)
+    )
+      return;
     const { deviceClass, viewId, viewAttributes } = subscriber;
     if (!claimSize) {
       if (
@@ -2808,7 +2931,8 @@ export class TerminalRuntime {
         return;
       }
       await runtime.runSerial(async () => {
-        if (runtime.stopped) return;
+        if (runtime.stopped || this.#store.isPreviousParent(runtime.record.id))
+          return;
         if (message.kind === "terminal.seen") {
           if (
             runtime.cliStatus?.state === "done" &&
@@ -3034,6 +3158,7 @@ export class TerminalRuntime {
     runtime.detachPtyObservers();
     const exit = await this.#remote.kill(runtime.record.id);
     runtime.ptyExited = true;
+    this.#repeatedOutput.reset(runtime);
     runtime.pty = undefined;
     runtime.submissionStateChanged?.();
     this.onCliProcessesChanged?.();

@@ -19,6 +19,7 @@ import {
   type RecordsFilter,
   childTeamText,
   childRequestText,
+  parentHandoffText,
   parentTeamText,
   previousWorkerText,
   teamCheckInNotice,
@@ -33,10 +34,14 @@ import {
   type ConversationPlan,
   type Event,
   type Response,
+  type Team,
+  type TeamHandoffResult,
+  type TeamParamsByMethod,
   type TeamStallReason,
   type TerminalCreatedResult,
 } from "@iori/protocol";
 import type { HostStore, StoreContext } from "../store.ts";
+import { failure, succeeded } from "../store/connection.ts";
 import { cliDefinitions } from "../cli/definitions.ts";
 import type { HookState } from "../cli/hooks.ts";
 import {
@@ -71,7 +76,7 @@ import {
 } from "./records.ts";
 import type { TeamCommand } from "./commands.ts";
 import {
-  type LocalTeamCommand,
+  commandKey,
   type Caller,
   type CommandResult,
 } from "./local-command.ts";
@@ -136,10 +141,9 @@ export class TeamManager {
     string,
     Promise<import("@iori/protocol").Changes>
   >();
-  readonly #routes = new Map<
-    string,
-    Awaited<ReturnType<LocalTeamCommand["register"]>>
-  >();
+  readonly #childDeliveries = new Map<string, string>();
+  readonly #handoffs = new Map<string, (() => void)[]>();
+  readonly #latestNotice = new WeakMap<TeamChild, symbol>();
   readonly #serials = new Map<string, Promise<void>>();
   #allocation = Promise.resolve();
   readonly #startups = new Map<TeamChild, Promise<void>>();
@@ -198,10 +202,17 @@ export class TeamManager {
           : caller.conversation;
       return this.#run(() => this.#execute(caller, command), key);
     };
-    terminals.onTeamTerminal = (caller) =>
-      caller.child
-        ? this.#children.get(caller.child)?.terminalId
-        : this.#conversations.get(caller.conversation)?.terminalId;
+    terminals.onTeamTerminal = (caller) => {
+      if (caller.child) return this.#children.get(caller.child)?.terminalId;
+      const parent = this.#conversations.get(caller.conversation);
+      return parent?.parentRouteId === caller.parentRouteId
+        ? parent?.terminalId
+        : undefined;
+    };
+    terminals.onPreviousParentRemoved = (id) => {
+      const conversation = this.#conversations.get(id);
+      if (conversation) delete conversation.previousParentTerminalId;
+    };
     for (const c of store.teamConversations()) this.#conversations.set(c.id, c);
     for (const c of store.teamChildren()) {
       this.#children.set(c.id, c);
@@ -276,7 +287,7 @@ export class TeamManager {
             const parent = [...manager.#conversations.values()].find(
               (c) => c.terminalId === id,
             );
-            if (parent) {
+            if (parent && !manager.#handoffs.has(parent.id)) {
               // Keep the command route for reopening this parent conversation.
               for (const queued of manager.#children.values()) {
                 if (
@@ -886,7 +897,7 @@ export class TeamManager {
         // receives its launch environment when its Terminal is reopened.
         if (!configure && typeof instructions === "string") continue;
         const options = await this.#options(
-          { conversation: c.id },
+          { conversation: c.id, parentRouteId: c.parentRouteId },
           c.parent,
           c.instructionFile,
           instructions,
@@ -931,18 +942,18 @@ export class TeamManager {
     candidate: Candidate | AssignedCandidate,
     instructionFile: string,
     instructions: string | ((directory: string) => string),
-    initial?: (directory: string) => Promise<string>,
+    initial?: (directory: string, instruction: string) => Promise<string>,
     preserveRoute = false,
   ): Promise<TeamTerminalOptions> {
-    const key = caller.child ?? caller.conversation;
+    const key = commandKey(caller);
     if (!preserveRoute) this.#dispose(key);
     const route = await this.terminals.registerCommand(
       caller,
       this.terminals.teamCommandDirectory(candidate.cli),
     );
-    this.#routes.set(key, route);
     const commandDirectory = route.env.IORI_COMMAND_BIN!;
     const deliveryDirectory = route.env.IORI_TEAM_FILES_DIRECTORY!;
+    if (caller.child) this.#childDeliveries.set(key, deliveryDirectory);
     if (typeof instructions === "function") {
       instructions = instructions(commandDirectory);
       await writeFile(instructionFile, instructions, { mode: 0o600 });
@@ -958,12 +969,16 @@ export class TeamManager {
       deliveryDirectory,
       instructions,
     );
-    const initialInput = await initial?.(deliveryDirectory);
+    const initialInput = await initial?.(
+      deliveryDirectory,
+      deliveredInstruction,
+    );
     const child = caller.child ? this.#children.get(caller.child) : undefined;
     const role = child?.roleId;
     return {
       team: {
-        candidate: launchCandidate(candidate),
+        candidate:
+          "minimum" in candidate ? candidate : launchCandidate(candidate),
         instructionFile: deliveredInstruction,
         trustWorkspace: false,
         teamFilesDirectory: deliveryDirectory,
@@ -1183,9 +1198,8 @@ export class TeamManager {
     const child = this.#children.get(key);
     if (child?.terminalId)
       void this.terminals.releaseSessionTokens(child.terminalId);
-    this.terminals.retireCommand(key);
-    this.#routes.get(key)?.dispose();
-    this.#routes.delete(key);
+    void this.terminals.retireCommand(key);
+    this.#childDeliveries.delete(key);
   }
   async #file(directory: string, name: string, text: string): Promise<string> {
     const path = join(this.root, "team-files", directory);
@@ -1193,6 +1207,36 @@ export class TeamManager {
     const file = join(path, name);
     await writeFile(file, text, { mode: 0o600 });
     return file;
+  }
+  async #parentOptions(
+    caller: Caller,
+    team: Team,
+    parent: Candidate,
+    request?: { file: string; text?: string },
+  ) {
+    const directory = join(caller.conversation, caller.parentRouteId ?? "");
+    const file = await this.#file(directory, "parent.md", "");
+    const options = await this.#options(
+      caller,
+      parent,
+      file,
+      (directory) =>
+        parentTeamText(team, {
+          directory,
+          windows: process.platform === "win32",
+        }),
+      request &&
+        (async (directory, instruction) => {
+          const path = await copyDeliveryFile(
+            request.file,
+            directory,
+            request.text,
+          );
+          return `Read ${instruction} and follow its instructions. Then read ${path} and follow its instructions.`;
+        }),
+    );
+    options.teamId = team.id;
+    return { file, options };
   }
   async launch(
     context: StoreContext,
@@ -1209,26 +1253,12 @@ export class TeamManager {
       if (!team || !team.parent.cli)
         return { ok: false, error: { code: "invalid_request" } };
       const id = randomUUID();
-      const instructions = (directory: string) =>
-        parentTeamText(team, {
-          directory,
-          windows: process.platform === "win32",
-        });
-      const file = await this.#file(id, "parent.md", "");
-      const options = await this.#options(
+      const { file, options } = await this.#parentOptions(
         { conversation: id },
+        team,
         team.parent,
-        file,
-        instructions,
-        requestFile === undefined
-          ? undefined
-          : async (directory) => {
-              const parentFile = await copyDeliveryFile(file, directory);
-              const request = await copyDeliveryFile(requestFile, directory);
-              return `Read ${parentFile} and follow its instructions. Then read ${request} and follow its instructions.`;
-            },
+        requestFile === undefined ? undefined : { file: requestFile },
       );
-      options.teamId = teamId;
       const response = await this.terminals.createTerminal(
         context,
         cwd,
@@ -1244,6 +1274,7 @@ export class TeamManager {
       const conversation: TeamConversation = {
         id,
         terminalId: response.result.terminal.id,
+        startedAt: response.result.terminal.createdAt,
         teamId,
         teamVersion: team.version,
         teamName: team.name,
@@ -1255,6 +1286,161 @@ export class TeamManager {
       this.store.putTeamConversation(conversation);
       return response;
     });
+  }
+  #handoffText(conversation: TeamConversation, note?: string): string {
+    const completedAt = (child: TeamChild) =>
+      child.decidedAt ?? child.endedAt ?? child.createdAt;
+    const tasks = [...(this.#conversationChildren.get(conversation.id) ?? [])]
+      .map((id) => this.#children.get(id)!)
+      .sort((a, b) => completedAt(a) - completedAt(b))
+      .map((child) => ({
+        taskId: child.task,
+        planNumber: this.#tasks.get(child.task)?.plan,
+        childId: child.id,
+        role: child.role?.name ?? child.roleName ?? child.roleId,
+        title: child.title,
+        state: this.#replyState(child),
+        waitingReasons: [
+          ...(child.waiting ? [child.waiting] : []),
+          ...(child.waitingReasons ?? []).map((entry) => entry.reason),
+          ...(child.parentResponse === "unreported" ? ["no_report"] : []),
+        ],
+        worktree: child.worktreeRemoved ? undefined : child.cwd,
+        branch: child.worktreeRemoved ? undefined : child.branch,
+        decision: child.decision,
+        reason: child.reason ?? child.stoppedBy ?? child.failure,
+        reportFiles: child.reportFiles,
+        questionFiles: child.questionFiles,
+      }));
+    return parentHandoffText({
+      plan: conversation.plan,
+      tasks,
+      previousCli: conversation.parent.cli,
+      previousModel: conversation.parent.model,
+      handedOffAt: Date.now(),
+      note,
+    });
+  }
+  async handoff(
+    context: StoreContext,
+    params: TeamParamsByMethod["team.handoff"],
+  ): Promise<Response<TeamHandoffResult>> {
+    const { conversationId, expectedTerminalId: previousTerminalId } = params;
+    const prior =
+      this.store.terminalOperationResult<TeamHandoffResult>(context);
+    if (prior) return succeeded(prior);
+    const conversation = this.#conversations.get(conversationId);
+    if (!conversation) return failure("invalid_request");
+    if (
+      conversation.terminalId !== previousTerminalId ||
+      this.#handoffs.has(conversationId)
+    )
+      return failure("file_conflict");
+    const previous = this.store.terminalSummary(previousTerminalId);
+    const team = this.store.readTeam(conversation.teamId)?.saved;
+    if (!previous || !team) return failure("invalid_request");
+    const parent =
+      params.candidate ?? (team.parent.cli ? team.parent : conversation.parent);
+    const parentRouteId = randomUUID();
+    const previousRouteId = conversation.parentRouteId ?? conversation.id;
+    const older = conversation.previousParentTerminalId;
+    const notices: (() => void)[] = [];
+    this.#handoffs.set(conversationId, notices);
+    return this.#run(async () => {
+      let started: string | undefined;
+      let committed = false;
+      const close = (id: string) =>
+        this.terminals.closeTerminal(
+          { ...context, operationId: randomUUID() },
+          id,
+          true,
+        );
+      try {
+        if (
+          !parent.cli ||
+          !(await this.terminals.cliDefinitionIds()).has(parent.cli)
+        )
+          return failure("invalid_request");
+        const { file, options } = await this.#parentOptions(
+          { conversation: conversationId, parentRouteId },
+          team,
+          parent,
+          {
+            file: "handoff.md",
+            text: this.#handoffText(conversation, params.note),
+          },
+        );
+        const launch = await this.terminals.createTerminal(
+          context,
+          conversation.cwd,
+          undefined,
+          parent.cli,
+          { ...options, handoff: true },
+        );
+        if (!launch.ok) return launch;
+        started = launch.result.terminal.id;
+        // A close on another device can finish while the new PTY starts.
+        if (
+          this.#conversations.get(conversationId) !== conversation ||
+          !this.store.terminalSummary(previousTerminalId)
+        )
+          return failure("invalid_request");
+        const previousScreenAvailable =
+          this.store.hasTerminalSnapshot(previousTerminalId);
+        const next = {
+          ...conversation,
+          terminalId: started,
+          parent,
+          parentRouteId,
+          teamVersion: team.version,
+          instructionFile: file,
+          startedAt: conversation.startedAt ?? previous.createdAt,
+          previousParentTerminalId: previousScreenAvailable
+            ? previousTerminalId
+            : undefined,
+        };
+        const result = this.store.transaction(() => {
+          this.store.putTeamConversation(next);
+          this.store.setLastUsedCli(parent.cli);
+          const result = {
+            conversationId,
+            previousTerminalId,
+            terminal: this.terminals.summary(next.terminalId)!,
+            previousScreenAvailable,
+          };
+          this.store.saveTerminalOperationResult(context, result);
+          return result;
+        });
+        Object.assign(conversation, next);
+        committed = true;
+        // Clients must swap tabs before the old Terminal becomes read-only.
+        this.publish({ type: "team.handedOff", ...result });
+        this.publish({
+          type: "teams.children",
+          ...this.listChildren({ conversation: conversationId }),
+        });
+        await this.terminals.retireCommand(previousRouteId);
+        if (previousScreenAvailable)
+          await this.terminals.stopTeamTerminal(previousTerminalId);
+        else await close(previousTerminalId);
+        if (older) await close(older);
+        return succeeded(result);
+      } catch {
+        return failure("internal_error");
+      } finally {
+        if (!committed) {
+          await this.terminals.retireCommand(parentRouteId);
+          if (started) await close(started).catch(() => {});
+          await rm(
+            join(this.root, "team-files", conversationId, parentRouteId),
+            { recursive: true, force: true },
+          ).catch(() => {});
+        }
+        this.#handoffs.delete(conversationId);
+        for (const deliver of notices) deliver();
+        this.conditionsChanged();
+      }
+    }, conversationId);
   }
   #child(caller: Caller, id: string): TeamChild {
     const child = this.#children.get(id);
@@ -1270,6 +1456,8 @@ export class TeamManager {
   async #execute(caller: Caller, command: TeamCommand): Promise<CommandResult> {
     if (this.#closed) throw new Error("Host is stopping.");
     const conversation = this.#conversation(caller.conversation);
+    if (!caller.child && caller.parentRouteId !== conversation.parentRouteId)
+      throw new Error("This parent session has ended.");
     if (caller.child) {
       const child = this.#child(caller, caller.child);
       if (command.kind !== "report" && command.kind !== "ask")
@@ -1907,6 +2095,7 @@ export class TeamManager {
       if (this.#closed) return;
       if (child.state !== "waiting" || this.#startups.has(child)) continue;
       const conversation = this.#conversation(child.conversation);
+      if (this.#handoffs.has(conversation.id)) continue;
       if (!this.terminals.isCliRunning(conversation.terminalId)) {
         child.state = "stopped";
         child.stoppedBy = "parent_exit";
@@ -1989,18 +2178,13 @@ export class TeamManager {
           child.notified = true;
           if (!this.#delegating.has(child.id) && !alreadySentToParent) {
             child.parentCandidateNoticeSent = true;
-            child.parentNoticePending = true;
-            this.#saveChild(child);
             // A terminal notice uses the same one-line delivery as child events.
             // OS notification integration is separate from the CLI's own hooks.
             await this.terminals
               .sendLine(
                 conversation.terminalId,
                 `[iori] No available candidate for this delegation. Edit the team, then run iori tasks.`,
-                () => {
-                  delete child.parentNoticePending;
-                  this.#saveChild(child);
-                },
+                this.#pendingNotice(child),
               )
               .catch(() => {});
           }
@@ -2314,14 +2498,23 @@ export class TeamManager {
       delete child.startedAt;
     }
   }
+  #pendingNotice(child: TeamChild): () => void {
+    const notice = Symbol();
+    this.#latestNotice.set(child, notice);
+    child.parentNoticePending = true;
+    this.#saveChild(child);
+    return () => {
+      // A previous delivery can finish after a newer report or question.
+      if (this.#latestNotice.get(child) !== notice) return;
+      this.#latestNotice.delete(child);
+      delete child.parentNoticePending;
+      this.#saveChild(child);
+    };
+  }
   async #notice(
     child: TeamChild,
     event: Parameters<typeof teamNotice>[2],
   ): Promise<void> {
-    const parent = this.#conversation(child.conversation).terminalId;
-    child.parentNoticePending = true;
-    this.#saveChild(child);
-    if (!this.terminals.isCliRunning(parent)) return;
     await this.#sendParentNotice(
       child.conversation,
       teamNotice(
@@ -2331,10 +2524,7 @@ export class TeamManager {
         child.failure,
         child.cliError ? child.task : undefined,
       ),
-      () => {
-        delete child.parentNoticePending;
-        this.#saveChild(child);
-      },
+      this.#pendingNotice(child),
     );
   }
   async #sendParentNotice(
@@ -2342,7 +2532,16 @@ export class TeamManager {
     text: string,
     delivered?: () => void,
   ): Promise<void> {
-    const conversation = this.#conversation(conversationId);
+    const notices = this.#handoffs.get(conversationId);
+    if (notices) {
+      notices.push(
+        () => void this.#sendParentNotice(conversationId, text, delivered),
+      );
+      return;
+    }
+    const conversation = this.#conversations.get(conversationId);
+    if (!conversation || !this.terminals.isCliRunning(conversation.terminalId))
+      return;
     const revision = this.#planRevisions.get(conversationId) ?? 0;
     const previous = this.#lastNotice.get(conversationId);
     const plan = conversation.plan;
@@ -2471,7 +2670,7 @@ export class TeamManager {
   ): Promise<"queued" | "delivered"> {
     const deliveredFile = await copyDeliveryFile(
       file,
-      this.#routes.get(child.id)!.env.IORI_TEAM_FILES_DIRECTORY!,
+      this.#childDeliveries.get(child.id)!,
     );
     return this.terminals.sendLine(
       child.terminalId!,

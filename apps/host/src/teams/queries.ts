@@ -105,12 +105,13 @@ export class TeamQueries {
     for (const conversation of conversations.values()) {
       const terminal = store.terminalSummary(conversation.terminalId);
       if (!terminal) continue;
+      const createdAt = conversation.startedAt ?? terminal.createdAt;
       const parentActivity = conversation.lastActiveAt ?? 0;
       const parentStatus = terminals.summary(
         conversation.terminalId,
       )?.cliStatus;
       const lastActivityAt = Math.max(
-        terminal.createdAt,
+        createdAt,
         parentActivity,
         parentStatus?.since ?? 0,
       );
@@ -118,7 +119,7 @@ export class TeamQueries {
       if (!group) {
         group = {
           summary: {
-            createdAt: terminal.createdAt,
+            createdAt,
             cwd: conversation.cwd,
             conversation: conversation.id,
             terminalId: conversation.terminalId,
@@ -127,14 +128,11 @@ export class TeamQueries {
             children: [],
           },
           parentActivity,
-          createdAt: terminal.createdAt,
+          createdAt,
         };
         groups.set(conversation.cwd, group);
       } else {
-        group.summary.createdAt = Math.min(
-          group.summary.createdAt,
-          terminal.createdAt,
-        );
+        group.summary.createdAt = Math.min(group.summary.createdAt, createdAt);
         group.summary.hasActive ||= parentStatus?.state === "active";
         group.summary.lastActivityAt = Math.max(
           group.summary.lastActivityAt,
@@ -143,12 +141,12 @@ export class TeamQueries {
         if (
           parentActivity > group.parentActivity ||
           (parentActivity === group.parentActivity &&
-            terminal.createdAt > group.createdAt)
+            createdAt > group.createdAt)
         ) {
           group.summary.conversation = conversation.id;
           group.summary.terminalId = conversation.terminalId;
           group.parentActivity = parentActivity;
-          group.createdAt = terminal.createdAt;
+          group.createdAt = createdAt;
         }
       }
       for (const id of conversationChildren.get(conversation.id) ?? []) {
@@ -189,7 +187,7 @@ export class TeamQueries {
           ? [
               {
                 ...conversation,
-                createdAt: terminal.createdAt,
+                createdAt: conversation.startedAt ?? terminal.createdAt,
                 title: terminal.title,
               },
             ]

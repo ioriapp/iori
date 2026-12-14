@@ -727,6 +727,33 @@ const japanese: Record<string, string> = {
   Type: "種類",
   Folder: "フォルダー",
   "Open conversation": "会話を開く",
+  "Hand off to a new session…": "新しいセッションに引き継ぐ…",
+  "Open the previous session’s final screen":
+    "前のセッションの最後の画面を開く",
+  "Previous session’s final screen": "前のセッションの最後の画面",
+  "Could not load the previous session’s screen.":
+    "前のセッションの画面を読み込めませんでした。",
+  "Hand off the orchestrator’s work to a new session?":
+    "Orchestratorの作業を新しいセッションに引き継ぎますか？",
+  "The current orchestrator will stop. Any response in progress will be interrupted.":
+    "現在のOrchestratorを停止します。実行中の応答は中断されます。",
+  "The orchestrator’s pending approvals, questions and unsent input won’t carry over.":
+    "Orchestrator自身の承認待ちの操作や質問、入力中の内容は引き継がれません。",
+  "The Plan and Task records will be kept. Running and waiting children will continue as they are.":
+    "Planとタスクの記録は残ります。実行中と待機中の子はそのまま作業を続けます。",
+  "The Plan, a summary of the children’s work, report file locations and your note will be sent to {cli}. The full conversation won’t be sent.":
+    "{cli}にPlan、子の作業の要約、報告ファイルの場所、メモを送信します。会話の全文は送信しません。",
+  "Changes apply only to the new session.":
+    "変更は新しいセッションにのみ適用されます。",
+  "If you don’t specify permissions, the CLI’s settings apply.":
+    "許可を指定しない場合はCLIの設定が適用されます。",
+  "Note (optional)": "メモ（任意）",
+  "Stop and hand off": "停止して引き継ぐ",
+  "Hand off": "引き継ぐ",
+  "Handing off": "引き継ぎ中",
+  "Could not start the handoff.": "引き継ぎを開始できませんでした。",
+  "Could not start the new session.":
+    "新しいセッションを開始できませんでした。",
   Scheduled: "スケジュール",
   Started: "開始時刻",
   "Delete automation": "Automationを削除",
@@ -1454,6 +1481,13 @@ const japanese: Record<string, string> = {
   "Waiting for approval": "承認待ち",
   "Completion notifications": "完了の通知",
   "Attention notifications": "Attentionの通知",
+  "Notify about repeated output (Experimental)":
+    "出力の繰り返しを通知 (実験的)",
+  "Notify this device when a CLI keeps repeating the same output. Work won’t be interrupted automatically.":
+    "CLIが同じ内容を繰り返し出力すると、このデバイスに通知します。処理は自動で中断されません。",
+  "Repeated output": "出力の繰り返し",
+  "The CLI is repeating the same output.":
+    "CLIが同じ内容を繰り返し出力しています。",
   "{value1} notification": "通知 {value1}件",
   "{value1} notifications": "通知 {value1}件",
   "No remotes. Add a remote in a Terminal.":

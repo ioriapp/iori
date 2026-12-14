@@ -18,6 +18,7 @@ import {
   type TerminalLinkOpen,
 } from "./link-click.ts";
 import { createReadingTransport } from "../reading/transport.ts";
+import { useSeeRepeatedOutput } from "../RepeatedOutput.tsx";
 import type { OpenFile } from "../workspace-panel.tsx";
 import { pinchedTerminalFontSize } from "./terminal-font-size.ts";
 import {
@@ -147,7 +148,15 @@ export type TerminalInputPreferences = {
   desktopWidth: boolean;
   terminals?: Record<
     string,
-    Record<string, { live?: boolean; draft?: string }>
+    Record<
+      string,
+      {
+        live?: boolean;
+        draft?: string;
+        conversation?: string;
+        handoffNote?: string;
+      }
+    >
   >;
 };
 export type UpdateTerminalInputPreferences = (
@@ -314,6 +323,7 @@ export function TerminalPane({
   const isRunCommandRef = useRef(Boolean(summary.runCommand));
   isRunCommandRef.current = Boolean(summary.runCommand);
   const windowForeground = useClientWindowForeground();
+  useSeeRepeatedOutput(hostKey, summary.id, visible && windowForeground);
   const pasteTargetRef = useRef({ hostKey, connectionId, summary });
   pasteTargetRef.current = { hostKey, connectionId, summary };
   const displayRef = useRef<HTMLDivElement>(null);
@@ -350,9 +360,11 @@ export function TerminalPane({
   const pendingImagesRef = useRef<
     Array<{ hostKey: string; terminalId: string; files: File[] }>
   >([]);
-  const allowedInputRef = useRef(
-    summary.state !== "exited" && summary.state !== "error",
-  );
+  const readOnly =
+    summary.teamPreviousParent ||
+    summary.state === "exited" ||
+    summary.state === "error";
+  const allowedInputRef = useRef(!readOnly);
   const localDimensionsRef = useRef({ cols: 80, rows: 24 });
   const desktopDimensionsRef = useRef(desktopDimensions(summary));
   const applyingHostSizeRef = useRef(false);
@@ -472,11 +484,14 @@ export function TerminalPane({
   const [desktopScale, setDesktopScale] = useState(1);
   const [batchText, setLocalBatchText] = useState(savedInput?.draft ?? "");
   const batchTextRef = useRef(batchText);
+  const edited = useRef(false);
   const submitResultRef = useRef(false);
   const pendingBatchesRef = useRef(new Map<string, string>());
   const updateInput = (change: { live?: boolean; draft?: string }) => {
     onInputPreferences((current) => {
       const next = { ...current.terminals?.[hostKey]?.[summary.id], ...change };
+      if (summary.teamConversation && !summary.teamChild)
+        next.conversation = summary.teamConversation;
       if (!next.draft) delete next.draft;
       return {
         ...current,
@@ -510,6 +525,7 @@ export function TerminalPane({
   }, [savedBatchText]);
   const setBatchText = useCallback(
     (draft: string) => {
+      edited.current = true;
       batchTextRef.current = draft;
       setLocalBatchText(draft);
       clearTimeout(draftSaveTimer.current);
@@ -537,8 +553,7 @@ export function TerminalPane({
   const [settingsReady, setSettingsReady] = useState(false);
 
   connectedRef.current = connected;
-  allowedInputRef.current =
-    summary.state !== "exited" && summary.state !== "error";
+  allowedInputRef.current = !readOnly;
   mobileRef.current = mobile;
   desktopWidthRef.current = desktopWidth;
   tRef.current = t;
@@ -1009,12 +1024,16 @@ export function TerminalPane({
     if (!inputPreferences || settingsReady) return;
     desktopWidthRef.current = inputPreferences.desktopWidth;
     setDesktopWidth(inputPreferences.desktopWidth);
-    const draft =
-      inputPreferences.terminals?.[hostKey]?.[summary.id]?.draft ?? "";
-    batchTextRef.current = draft;
-    setLocalBatchText(draft);
     setSettingsReady(true);
-  }, [inputPreferences, settingsReady, hostKey, summary.id]);
+  }, [inputPreferences, settingsReady]);
+
+  // A handoff can mount the replacement before the old pane's final save.
+  // Never overwrite new edits or restore text after it has been submitted.
+  useEffect(() => {
+    if (edited.current || !savedInput?.draft) return;
+    batchTextRef.current = savedInput.draft;
+    setLocalBatchText(savedInput.draft);
+  }, [savedInput?.draft]);
 
   useEffect(() => {
     const mount = mountRef.current;
@@ -1481,10 +1500,7 @@ export function TerminalPane({
     const terminal = terminalRef.current;
     if (!terminal || !mounted) return;
     terminal.options.disableStdin =
-      !connected ||
-      (mobile && !liveInput) ||
-      summary.state === "exited" ||
-      summary.state === "error";
+      !connected || (mobile && !liveInput) || readOnly;
     fitTerminal();
   }, [
     connected,
@@ -1496,7 +1512,7 @@ export function TerminalPane({
     // The snapshot restores both the Host grid and its owner. Fit again once
     // that owner is known; a passive view still cannot claim another's size.
     streamReady,
-    summary.state,
+    readOnly,
     fitTerminal,
   ]);
 
@@ -1864,8 +1880,7 @@ export function TerminalPane({
       .catch(() => {})
       .finally(() => setResumingOn(undefined));
   };
-  const disabledInput =
-    !connected || summary.state === "exited" || summary.state === "error";
+  const disabledInput = !connected || readOnly;
   const screenWidthClass = mobile && desktopWidth ? "is-desktop-width" : "";
   const scaleStyle = {
     "--terminal-scale": String(desktopScale),
@@ -1911,7 +1926,8 @@ export function TerminalPane({
     <section
       ref={paneRef}
       onPasteCapture={(event) => {
-        if (!mobile || event.clipboardData.getData("text/plain")) return;
+        if (!mobile || readOnly || event.clipboardData.getData("text/plain"))
+          return;
         const files = Array.from(event.clipboardData.files);
         if (!files.length) return;
         event.preventDefault();
@@ -2004,7 +2020,9 @@ export function TerminalPane({
           className="m-0 flex shrink-0 flex-wrap items-center gap-2 border-b border-status-failed-border bg-status-failed-bg/35 px-3 py-1.5 text-xs text-status-failed-text"
           role="alert"
         >
-          {transportError}
+          {summary.teamPreviousParent
+            ? t("Could not load the previous session’s screen.")
+            : transportError}
           <Button
             variant="outline"
             size="xs"
@@ -2016,7 +2034,7 @@ export function TerminalPane({
               stream.reopen();
             }}
           >
-            {t("Reopen")}
+            {t(summary.teamPreviousParent ? "Retry" : "Reopen")}
           </Button>
         </p>
       )}
@@ -2381,7 +2399,7 @@ export function TerminalPane({
           {t("Could not resume the CLI. Retry.")}
         </p>
       )}
-      {mobile && (
+      {mobile && !summary.teamPreviousParent && (
         <MobileInputControls
           handle={mobileInputRef}
           visible={visible}

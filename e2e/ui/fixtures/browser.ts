@@ -308,7 +308,13 @@ export async function unifiedPushAndroid(page: Page, app: App) {
       await expect
         .poll(() => received)
         .toContainEqual({
-          params: { subscription, language: "en", waiting: true, done: true },
+          params: {
+            subscription,
+            language: "en",
+            waiting: true,
+            done: true,
+            repeatedOutput: false,
+          },
           response: expect.objectContaining({ ok: false }),
         });
     },
@@ -319,7 +325,13 @@ export async function unifiedPushAndroid(page: Page, app: App) {
       await expect
         .poll(() => received)
         .toContainEqual({
-          params: { subscription, language: "en", waiting: true, done: true },
+          params: {
+            subscription,
+            language: "en",
+            waiting: true,
+            done: true,
+            repeatedOutput: false,
+          },
           response: expect.objectContaining({ ok: true }),
         });
       await expect
@@ -329,6 +341,7 @@ export async function unifiedPushAndroid(page: Page, app: App) {
           language: "en",
           waiting: true,
           done: true,
+          repeatedOutput: false,
         });
     },
   };

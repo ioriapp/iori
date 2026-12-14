@@ -8,29 +8,32 @@ import type {
 } from "@iori/protocol";
 import type { HostStore } from "./store.ts";
 
+type NotificationState = { terminal: TerminalSummary; sent: Set<string> };
+
 /** Delivery is independent of team handlers and never blocks CLI state changes. */
 export class PushNotifications {
   readonly #agent = new Agent();
   #closed = false;
-  readonly #states = new Map<
-    string,
-    { terminal: TerminalSummary; sent: Set<string> }
-  >();
+  readonly #states = new Map<string, NotificationState>();
+  readonly #repeated = new Map<string, NotificationState>();
   readonly #store: HostStore;
   readonly #hostKey: string;
   readonly #connected: (publicKey: string) => boolean;
   readonly #folders: () => Promise<{ folders: FolderHistoryItem[] }>;
+  readonly #subscriptionRemoved?: () => void;
 
   constructor(
     store: HostStore,
     hostKey: string,
     connected: (publicKey: string) => boolean,
     folders: () => Promise<{ folders: FolderHistoryItem[] }>,
+    subscriptionRemoved?: () => void,
   ) {
     this.#store = store;
     this.#hostKey = hostKey;
     this.#connected = connected;
     this.#folders = folders;
+    this.#subscriptionRemoved = subscriptionRemoved;
   }
 
   close(): void {
@@ -40,12 +43,25 @@ export class PushNotifications {
 
   forget(terminalId: string): void {
     this.#states.delete(terminalId);
+    this.#repeated.delete(terminalId);
   }
 
   notify(terminal: TerminalSummary): void {
     if (this.#closed) return;
     const status = terminal.cliStatus;
-    if (!status) return;
+    if (!status) return this.forget(terminal.id);
+    if (status.state === "active" && status.repeatingSince !== undefined) {
+      const previous = this.#repeated.get(terminal.id);
+      if (
+        previous?.terminal.cliStatus?.repeatingSince === status.repeatingSince
+      )
+        return;
+      const state = { terminal, sent: new Set<string>() };
+      this.#repeated.set(terminal.id, state);
+      this.#deliver(state, "repeatedOutput");
+      return;
+    }
+    this.#repeated.delete(terminal.id);
     const previous = this.#states.get(terminal.id);
     const old = previous?.terminal.cliStatus;
     const same =
@@ -61,35 +77,37 @@ export class PushNotifications {
     state.terminal = terminal;
     this.#states.set(terminal.id, state);
     if (status.state === "waiting" || status.state === "done")
-      this.#deliver(state);
+      this.#deliver(state, status.state);
   }
 
   disconnected(publicKey: string): void {
     for (const state of this.#states.values())
       if (state.terminal.cliStatus?.state === "waiting")
-        this.#deliver(state, publicKey);
+        this.#deliver(state, "waiting", publicKey);
   }
 
   #deliver(
-    state: { terminal: TerminalSummary; sent: Set<string> },
+    state: NotificationState,
+    setting: "repeatedOutput" | "waiting" | "done",
     only?: string,
   ): void {
     const { terminal } = state;
-    const status = terminal.cliStatus!;
+    const states = setting === "repeatedOutput" ? this.#repeated : this.#states;
     const destinations = () =>
       this.#store
         .pushSubscriptions()
         .filter(
           ({ publicKey, settings }) =>
             (!only || publicKey === only) &&
+            settings.subscription !== undefined &&
             !state.sent.has(publicKey) &&
             !this.#connected(publicKey) &&
-            (status.state === "waiting" ? settings.waiting : settings.done),
+            settings[setting] === true,
         );
     if (!destinations().length) return;
     void this.#folders()
       .then(({ folders }) => {
-        if (this.#closed || this.#states.get(terminal.id) !== state) return;
+        if (this.#closed || states.get(terminal.id) !== state) return;
         for (const { publicKey, settings } of destinations()) {
           if (!settings.subscription) continue;
           const notification = createCliNotification(
@@ -118,8 +136,10 @@ export class PushNotifications {
                 error && typeof error === "object" && "statusCode" in error
                   ? error.statusCode
                   : undefined;
-              if (statusCode === 404 || statusCode === 410)
+              if (statusCode === 404 || statusCode === 410) {
                 this.#store.removePushSubscription(publicKey, settings);
+                this.#subscriptionRemoved?.();
+              }
               // Error objects include endpoint/keys and response bodies: never log them.
               else
                 console.error(

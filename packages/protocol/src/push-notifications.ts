@@ -1,6 +1,6 @@
 import * as v from "valibot";
 import { cliNotificationId, notificationText } from "./cli.ts";
-import type { CliNotification } from "./cli.ts";
+import type { CliNotification, CliNotificationTarget } from "./cli.ts";
 import type { FolderHistoryItem } from "./host-values.ts";
 import type { TerminalSummary } from "./terminal.ts";
 
@@ -28,6 +28,7 @@ export const pushSettings = v.object({
   language: v.picklist(["ja", "en"]),
   waiting: v.boolean(),
   done: v.boolean(),
+  repeatedOutput: v.optional(v.boolean()),
   subscription: v.optional(pushSubscription),
 });
 export type PushSubscription = v.InferOutput<typeof pushSubscription>;
@@ -53,12 +54,18 @@ export const notificationLabels = {
     Done: "完了",
     "Needs input": "入力待ち",
     "Waiting for approval": "承認待ち",
+    "Repeated output": "出力の繰り返し",
+    "The CLI is repeating the same output.":
+      "CLIが同じ内容を繰り返し出力しています。",
   },
   en: {
     Failed: "Failed",
     Done: "Done",
     "Needs input": "Needs input",
     "Waiting for approval": "Waiting for approval",
+    "Repeated output": "Repeated output",
+    "The CLI is repeating the same output.":
+      "The CLI is repeating the same output.",
   },
 };
 
@@ -68,6 +75,14 @@ const basename = (path: string) =>
     .split(/[\\/]/)
     .at(-1) || path;
 
+export function cliRepeatedOutputNotificationId(
+  target: CliNotificationTarget,
+): number {
+  // Pair adjacent IDs so the same Terminal's wait/completion ID stays distinct.
+  // The reserved IDs 0 and 1 form a separate pair.
+  return cliNotificationId(target) ^ 1;
+}
+
 export function createCliNotification(
   hostKey: string,
   terminal: TerminalSummary,
@@ -75,16 +90,18 @@ export function createCliNotification(
   t: (key: keyof typeof notificationLabels.en) => string,
 ): CliNotification | undefined {
   const status = terminal.cliStatus;
-  if (!terminal.cli || !status || !["waiting", "done"].includes(status.state))
-    return undefined;
-  const kind =
-    status.state === "done"
-      ? status.outcome === "failure"
-        ? "Failed"
-        : "Done"
-      : status.attention?.kind === "question"
+  if (!terminal.cli || !status) return undefined;
+  let kind: keyof typeof notificationLabels.en;
+  if (status.state === "active" && status.repeatingSince !== undefined)
+    kind = "Repeated output";
+  else if (status.state === "done")
+    kind = status.outcome === "failure" ? "Failed" : "Done";
+  else if (status.state === "waiting")
+    kind =
+      status.attention?.kind === "question"
         ? "Needs input"
         : "Waiting for approval";
+  else return undefined;
   const worktreePath = terminal.worktreePath ?? terminal.cwd;
   const folder = folders.find(
     (folder) =>
@@ -98,13 +115,19 @@ export function createCliNotification(
     .filter(Boolean)
     .join(" / ");
   const target = { hostKey, terminalId: terminal.id };
+  const repeating = kind === "Repeated output";
   return {
-    id: cliNotificationId(target),
+    id: repeating
+      ? cliRepeatedOutputNotificationId(target)
+      : cliNotificationId(target),
     title: `${notificationPreview(context, 80)} - ${notificationPreview(terminal.cli.name, 40)} ${t(kind)}`,
-    body: notificationPreview(
-      (status.state === "done" ? status.response : status.attention?.summary) ||
-        terminal.title,
-    ),
+    body: repeating
+      ? t("The CLI is repeating the same output.")
+      : notificationPreview(
+          (status.state === "done"
+            ? status.response
+            : status.attention?.summary) || terminal.title,
+        ),
     target,
   };
 }

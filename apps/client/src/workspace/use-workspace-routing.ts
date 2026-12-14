@@ -281,14 +281,16 @@ export function useWorkspaceRouting({
       .requestHost(hostKey, "terminal.list", {})
       .then((result) => {
         const terminal = result?.ok
-          ? result.result.terminals.find((item) => item.id === terminalId)
+          ? result.result.terminals.find(
+              (item) => item.id === terminalId && !item.teamPreviousParent,
+            )
           : undefined;
         if (terminal) void openAttentionRef.current({ host, terminal });
       })
       .catch(() => {});
   }, [openAttentionRef, terminalToOpen]);
 
-  useCliNotifications(
+  const repeatedOutput = useCliNotifications(
     hosts,
     terminalLists,
     childrenByHost,
@@ -321,7 +323,8 @@ export function useWorkspaceRouting({
         .then((result) => {
           const terminal = result?.ok
             ? result.result.terminals.find(
-                (item) => item.id === target.terminalId,
+                (item) =>
+                  item.id === target.terminalId && !item.teamPreviousParent,
               )
             : undefined;
           if (terminal) void openAttention({ host, terminal });
@@ -864,6 +867,7 @@ export function useWorkspaceRouting({
   );
 
   return {
+    repeatedOutput,
     attentionItems,
     attentionToOpen,
     setAttentionToOpen,

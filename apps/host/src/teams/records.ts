@@ -51,6 +51,10 @@ export function launchCandidate(candidate: AssignedCandidate): Candidate {
 export interface TeamConversation {
   id: string;
   terminalId: string;
+  startedAt?: number;
+  previousParentTerminalId?: string;
+  /** The first parent uses the conversation ID. Each successor has its own route. */
+  parentRouteId?: string;
   teamId: string;
   teamVersion: number;
   cwd: string;

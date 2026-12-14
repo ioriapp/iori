@@ -12,6 +12,7 @@ import type {
   Event as HostEvent,
   FolderHistoryItem,
   HostInfo,
+  TeamHandoffResult,
   TerminalEvent,
   TerminalListResult,
 } from "@iori/protocol";
@@ -82,6 +83,21 @@ export function useHostData({
   const terminalRequests = useRef(new Set<string>());
   const terminalEventsDuringLoad = useRef(new Map<string, TerminalEvent[]>());
   const connectedHostsRef = useRef<string[]>([]);
+  const handoffs = useRef(new Map<string, string>());
+  const replacementParent = useCallback(
+    (hostKey: string, id: string, conversation?: string) => {
+      const team =
+        conversation ?? handoffs.current.get(JSON.stringify([hostKey, id]));
+      return terminalLists[hostKey]?.terminals.find(
+        (item) =>
+          item.teamConversation &&
+          !item.teamChild &&
+          (item.teamConversation === team ||
+            item.previousParentTerminalId === id),
+      );
+    },
+    [terminalLists],
+  );
 
   // Only received Host lists prune saved input; a disconnected Host retains it.
   useEffect(() => {
@@ -93,18 +109,33 @@ export function useHostData({
         const saved = terminals[hostKey];
         if (!saved) continue;
         const ids = new Set(list.terminals.map((terminal) => terminal.id));
-        const retained = Object.fromEntries(
-          Object.entries(saved).filter(([id]) => ids.has(id)),
-        );
-        if (Object.keys(retained).length === Object.keys(saved).length)
-          continue;
+        const removed = Object.keys(saved).filter((id) => !ids.has(id));
+        if (!removed.length) continue;
+        const retained = { ...saved };
+        for (const id of removed) {
+          const { draft, conversation } = saved[id] ?? {};
+          delete retained[id];
+          if (!draft) continue;
+          const parent = replacementParent(hostKey, id, conversation);
+          if (!parent) continue;
+          // Restore the Client draft as editable text, never as CLI input.
+          // The handoff note is specific to the old Terminal and is discarded.
+          retained[parent.id] = {
+            ...retained[parent.id],
+            conversation: parent.teamConversation,
+            live: false,
+            draft: [draft, retained[parent.id]?.draft]
+              .filter(Boolean)
+              .join("\n"),
+          };
+        }
         changed = true;
         if (Object.keys(retained).length) terminals[hostKey] = retained;
         else delete terminals[hostKey];
       }
       return changed ? { ...current, terminals } : current;
     });
-  }, [terminalLists, inputPreferences, onInputPreferences]);
+  }, [terminalLists, inputPreferences, onInputPreferences, replacementParent]);
 
   const childrenByHost = useTeamChildren(connectedHosts, terminalLists);
   const maintenanceSources = useRef({ terminalLists, childrenByHost });
@@ -152,8 +183,17 @@ export function useHostData({
           const terminalIds = new Set<string>();
           const parentCwds = new Set<string>();
           const childCwds = new Set<string>();
+          const parentIds = new Map(
+            (terminalLists[host]?.terminals ?? []).flatMap((terminal) =>
+              terminal.teamConversation && !terminal.teamChild
+                ? [[terminal.teamConversation, terminal.id] as const]
+                : [],
+            ),
+          );
           const displayed = children.map((child) => ({
             ...child,
+            parentTerminalId:
+              parentIds.get(child.conversation) ?? child.parentTerminalId,
             cliStatus: childTerminalStatuses[host]?.get(child.terminalId ?? ""),
           }));
           const parents = new Set(
@@ -223,6 +263,44 @@ export function useHostData({
     [],
   );
 
+  // The response and event describe the same transition. Apply it once,
+  // including to any list already in flight, without closing the logical tab.
+  const applyHandoff = useCallback(
+    (hostKey: string, result: TeamHandoffResult) => {
+      const { previousTerminalId, conversationId, terminal } = result;
+      const key = JSON.stringify([hostKey, previousTerminalId]);
+      if (handoffs.current.has(key)) return;
+      handoffs.current.set(key, conversationId);
+      const events: TerminalEvent[] = [
+        { type: "terminal.closed", terminalId: previousTerminalId },
+        { type: "terminal.created", terminal },
+      ];
+      terminalEventsDuringLoad.current.get(hostKey)?.push(...events);
+      setTerminalLists((current) => {
+        const list = current[hostKey];
+        if (
+          !list ||
+          list.terminals.some(
+            (item) =>
+              item.teamConversation === conversationId &&
+              !item.teamChild &&
+              item.id !== previousTerminalId &&
+              item.id !== terminal.id,
+          )
+        )
+          return current;
+        const remaining = applyTerminalEvent(list, events[0]);
+        return {
+          ...current,
+          [hostKey]: remaining.terminals.some((item) => item.id === terminal.id)
+            ? remaining
+            : applyTerminalEvent(remaining, events[1]),
+        };
+      });
+    },
+    [],
+  );
+
   const loadTerminals = useCallback(async (hostKey: string) => {
     if (terminalRequests.current.has(hostKey)) return;
     terminalRequests.current.add(hostKey);
@@ -239,7 +317,12 @@ export function useHostData({
       }
       const list = (terminalEventsDuringLoad.current.get(hostKey) ?? []).reduce(
         applyTerminalEvent,
-        result.result,
+        {
+          ...result.result,
+          terminals: result.result.terminals.filter(
+            (item) => !item.teamPreviousParent,
+          ),
+        },
       );
       setTerminalLists((current) => ({ ...current, [hostKey]: list }));
       setTerminalStatus((current) => ({ ...current, [hostKey]: "loaded" }));
@@ -304,6 +387,17 @@ export function useHostData({
 
   const translateEvent = useCallback(
     (hostKey: string, event: HostEvent) => {
+      if (event.type === "team.handedOff") {
+        applyHandoff(hostKey, event);
+        return;
+      }
+      if (
+        (event.type === "terminal.created" ||
+          event.type === "terminal.updated") &&
+        (event.terminal.teamPreviousParent ||
+          handoffs.current.has(JSON.stringify([hostKey, event.terminal.id])))
+      )
+        return;
       if (
         event.type === "terminal.created" ||
         event.type === "terminal.updated" ||
@@ -322,6 +416,8 @@ export function useHostData({
           ),
         }));
       } else if (event.type === "terminal.closed") {
+        if (handoffs.current.has(JSON.stringify([hostKey, event.terminalId])))
+          return;
         removeTerminalRef.current(
           hostKey,
           event.terminalId,
@@ -334,7 +430,7 @@ export function useHostData({
         applyTerminalEventFor(hostKey, event);
       }
     },
-    [refreshHistory, applyTerminalEventFor, removeTerminalRef],
+    [refreshHistory, applyTerminalEventFor, applyHandoff, removeTerminalRef],
   );
 
   useEffect(() => {
@@ -493,6 +589,8 @@ export function useHostData({
     terminalLists,
     terminalStatus,
     applyTerminalEventFor,
+    applyHandoff,
+    replacementParent,
     loadTerminals,
     histories,
     loadedHistoryHosts,

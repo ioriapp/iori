@@ -12,11 +12,15 @@ import {
 } from "./commands.ts";
 import { parseForgeCommand, type ForgeCommand } from "../forge-commands.ts";
 import type {
-  Caller,
+  Caller as TeamCaller,
   CommandResult,
 } from "../terminal/daemon/command-receiver.ts";
 export { commandFailure };
-export type { Caller, CommandResult };
+export type { CommandResult };
+export type Caller = TeamCaller & { parentRouteId?: string };
+export function commandKey(caller: Caller) {
+  return caller.child ?? caller.parentRouteId ?? caller.conversation;
+}
 /** A CLI that iori started outside a team, named by its Terminal. */
 export type CliCaller = { terminal: string };
 /** The CLI that called `iori`. The Host gave it this identity with its route. */

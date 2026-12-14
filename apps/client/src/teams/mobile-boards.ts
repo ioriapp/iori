@@ -167,7 +167,11 @@ export function useMobileBoards(
           return;
       } else if (event.type === "terminal.closed") {
         terminalStates.current.get(host)?.delete(event.terminalId);
-      } else if (!event.type.startsWith("teams.")) return;
+      } else if (
+        event.type !== "team.handedOff" &&
+        !event.type.startsWith("teams.")
+      )
+        return;
       void load(host);
     });
     for (const host of connectedHosts) void load(host);

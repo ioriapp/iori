@@ -117,6 +117,7 @@ pub fn run() {
             notifications::native_notification_permission,
             notifications::native_notification_request_permission,
             notifications::native_notify,
+            notifications::native_clear_repeated_output,
             notifications::native_take_notifications,
             native::native_background_connection,
             native::native_unifiedpush_distributors,

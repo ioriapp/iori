@@ -34,7 +34,7 @@ export type UnifiedPushSettingsState = {
 };
 
 export function useUnifiedPush(
-  enabled: boolean,
+  preferencesLoaded: boolean,
   state: ConnectionState,
   preferences: Preferences,
   changePreferences: (
@@ -42,6 +42,7 @@ export function useUnifiedPush(
   ) => Promise<boolean> | undefined,
   language: string,
 ): UnifiedPushSettingsState {
+  const enabled = preferencesLoaded && state.initial?.mobile;
   const [distributors, setDistributors] = useState<PushDistributor[]>([]);
   const [subscription, setSubscription] = useState<PushSubscription>();
   const [ready, setReady] = useState(false);
@@ -180,7 +181,12 @@ export function useUnifiedPush(
   const sent = useRef(new Map<string, string>());
   const hostQueues = useRef(new Map<string, Promise<void>>());
   useEffect(() => {
-    if (!enabled || !ready) return;
+    // Desktop also synchronizes notification preferences, without a Push endpoint.
+    if (
+      !preferencesLoaded ||
+      (enabled && preferences.unifiedPushDistributor && !ready)
+    )
+      return;
     const params: PushNotificationSettings = {
       ...(preferences.unifiedPushDistributor && subscription
         ? { subscription }
@@ -188,6 +194,7 @@ export function useUnifiedPush(
       language: language.toLowerCase().startsWith("ja") ? "ja" : "en",
       waiting: preferences.notifyWaiting,
       done: preferences.notifyDone,
+      repeatedOutput: preferences.notifyRepeatedOutput,
     };
     for (const key of sent.current.keys())
       if (!state.connectedHosts.includes(key)) sent.current.delete(key);
@@ -225,12 +232,14 @@ export function useUnifiedPush(
       });
     }
   }, [
+    preferencesLoaded,
     enabled,
     ready,
     preferences.unifiedPushDistributor,
     subscription,
     preferences.notifyWaiting,
     preferences.notifyDone,
+    preferences.notifyRepeatedOutput,
     language,
     state.connectedHosts,
     state.initial?.hosts,

@@ -96,6 +96,8 @@ import {
   type DockGroup,
 } from "./workspace/dock-adapter.ts";
 import { tabActivationTakesFocus } from "./workspace/tab-focus.ts";
+import { ParentSessionMenuItems } from "./teams/ParentSessionMenuItems.tsx";
+import { keepDialogFocus } from "./teams/editor/EditorPrimitives.tsx";
 import "./dock.css";
 
 export type { DockGroup };
@@ -540,6 +542,7 @@ function DockTabHeader(panel: IDockviewPanelHeaderProps<{ tabId: string }>) {
         </div>
       </ContextMenuTrigger>
       <ContextMenuContent
+        onCloseAutoFocus={keepDialogFocus}
         sticky="always"
         collisionPadding={{
           top: menuOpen
@@ -597,6 +600,13 @@ function DockTabHeader(panel: IDockviewPanelHeaderProps<{ tabId: string }>) {
             <LayoutTemplate aria-hidden="true" />
             {t("Use this layout for new worktrees")}
           </ContextMenuItem>
+        )}
+        {tab.terminalId && !tab.childId && (
+          <ParentSessionMenuItems
+            hostKey={tab.target.host.publicKey}
+            terminalId={tab.terminalId}
+            t={t}
+          />
         )}
         <ContextMenuSeparator />
         <ContextMenuItem onSelect={() => closeTab(tab.id, panel.api.id)}>

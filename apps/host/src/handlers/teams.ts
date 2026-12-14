@@ -5,12 +5,15 @@ import { sendStreamResponse } from "../host-transport.ts";
 export async function handleTeams(
   host: HostServices,
   context: RequestContext,
-  request: MethodRequest<`teams.${string}`>,
+  request: MethodRequest<"team.handoff" | `teams.${string}`>,
 ): Promise<void> {
   const { store } = host;
   const { operation, stream } = context;
   let response: Response<unknown>;
   switch (request.method) {
+    case "team.handoff":
+      response = await host.teamManager.handoff(operation, request.params);
+      break;
     case "teams.boards":
       response = { ok: true, result: host.teamManager.boards() };
       break;

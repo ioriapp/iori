@@ -1,6 +1,112 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { teamCheckInNotice, teamStallNotice } from "./team-text.ts";
+import {
+  parentHandoffText,
+  teamCheckInNotice,
+  teamStallNotice,
+} from "./team-text.ts";
+
+test("新しい親に現在のPlanと確認手順を渡し、過去の目標を省いてユーザーのメモを分ける", () => {
+  const text = parentHandoffText({
+    plan: {
+      goal: "接続を復元する",
+      tasks: [
+        {
+          number: 4,
+          title: "再接続の確認",
+          state: "in_progress",
+          checkpoint: "PCは確認済み",
+          updatedAt: 1,
+          added: false,
+        },
+      ],
+      activity: [
+        { at: 1, kind: "goal", request: true, previousGoal: "旧目標" },
+      ],
+    },
+    tasks: [],
+    note: "Mobileを優先\n変更はまだ公開しない",
+  });
+  assert.match(text, /iori plan show/);
+  assert.match(text, /iori tasks/);
+  assert.match(text, /iori read CHILD_ID/);
+  assert.match(text, /## Current plan\n[\s\S]*接続を復元する/);
+  assert.match(text, /Task 4.*in_progress.*再接続の確認.*PCは確認済み/);
+  assert.doesNotMatch(text, /旧目標/);
+  assert.match(
+    text,
+    /## Note from the user\n+Mobileを優先\n変更はまだ公開しない/,
+  );
+});
+
+test("Planやメモがなくても全件の進行状況と直近10件の判定・報告を引き継ぐ", () => {
+  const worker = {
+    taskId: "task1",
+    childId: "c1",
+    role: "Worker",
+    title: "接続を修正",
+  };
+  const text = parentHandoffText({
+    tasks: [
+      {
+        ...worker,
+        state: "running",
+        planNumber: 3,
+        worktree: "/src",
+        branch: "fix",
+      },
+      {
+        ...worker,
+        state: "waiting",
+        childId: "c2",
+        taskId: "task2",
+        waitingReasons: ["capacity"],
+      },
+      {
+        ...worker,
+        state: "reported",
+        childId: "c3",
+        taskId: "task3",
+        reportFiles: ["report.md"],
+      },
+      {
+        ...worker,
+        state: "question",
+        childId: "c4",
+        taskId: "task4",
+        questionFiles: ["question.md"],
+      },
+      ...Array.from({ length: 11 }, (_, index) => ({
+        ...worker,
+        taskId: `done-${index}`,
+        childId: `finished-${index}`,
+        state: "finished",
+        decision: "accept" as const,
+        reason: "確認済み",
+        reportFiles: [`done-${index}.md`],
+      })),
+    ],
+  });
+  assert.match(
+    text,
+    /Task 3.*running.*Worker.*接続を修正.*task1.*c1.*\/src.*fix/,
+  );
+  assert.match(text, /waiting.*c2.*capacity/);
+  assert.match(text, /reported.*c3.*report\.md/);
+  assert.match(text, /question.*c4.*question\.md/);
+  assert.doesNotMatch(text, /done-0|## Current plan|## Note from the user/);
+  assert.match(text, /finished-1\b.*accept.*確認済み.*done-1\.md/);
+  assert.match(text, /finished-10.*done-10\.md/);
+});
+
+test("引き継ぎ文書に空の見出しや未指定の項目を残さない", () => {
+  const text = parentHandoffText({
+    plan: { tasks: [], activity: [], goal: "" },
+    tasks: [],
+    note: "  ",
+  });
+  assert.doesNotMatch(text, /## |undefined|Previous parent|Handed off at/);
+});
 
 test("止まりの知らせは1件の書式と複数件の連結を保ち、制御文字を1行へ潰す", () => {
   assert.equal(

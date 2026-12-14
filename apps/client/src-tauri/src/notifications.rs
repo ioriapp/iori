@@ -42,6 +42,9 @@ pub(crate) struct NotificationTarget {
 #[derive(Deserialize)]
 pub(crate) struct CliNotification {
     pub id: i32,
+    #[cfg(windows)]
+    #[serde(default, rename = "repeatedOutput")]
+    pub repeated_output: bool,
     pub title: String,
     pub body: String,
     pub target: NotificationTarget,
@@ -162,6 +165,25 @@ pub(crate) async fn native_notification_request_permission(
     .await
     .map_err(|error| error.to_string())?
 }
+
+#[tauri::command]
+pub(crate) fn native_clear_repeated_output(
+    app: AppHandle,
+    host_key: String,
+    id: i32,
+) -> Result<(), String> {
+    #[cfg(windows)]
+    return crate::windows_notifications::clear_repeated_output(&app, &host_key, id)
+        .map_err(|error| error.to_string());
+    #[cfg(not(windows))]
+    {
+        let _ = host_key;
+        app.notification()
+            .remove_active(vec![id])
+            .map_err(|error| error.to_string())
+    }
+}
+
 #[tauri::command]
 pub(crate) fn native_notify(app: AppHandle, notification: CliNotification) -> Result<(), String> {
     #[cfg(windows)]

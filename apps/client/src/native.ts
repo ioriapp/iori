@@ -191,7 +191,13 @@ export const native = {
     invoke<string>("native_notification_permission"),
   requestNotificationPermission: () =>
     invoke<string>("native_notification_request_permission"),
-  notify: (notification: import("@iori/protocol").CliNotification) => {
+  clearRepeatedOutput: (hostKey: string, id: number) =>
+    invoke<void>("native_clear_repeated_output", { hostKey, id }),
+  notify: (
+    notification: import("@iori/protocol").CliNotification & {
+      repeatedOutput?: boolean;
+    },
+  ) => {
     if (!mobile) return invoke<void>("native_notify", { notification });
     const options = {
       id: notification.id,

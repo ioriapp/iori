@@ -94,6 +94,22 @@ fn xml_text(text: &str) -> String {
         .replace('\'', "&apos;")
 }
 
+fn repeated_output_tag(id: i32) -> HSTRING {
+    HSTRING::from(format!("repeat-{id}"))
+}
+
+pub(crate) fn clear_repeated_output(
+    app: &AppHandle,
+    host_key: &str,
+    id: i32,
+) -> windows::core::Result<()> {
+    ToastNotificationManager::History()?.RemoveGroupedTagWithId(
+        &repeated_output_tag(id),
+        &HSTRING::from(host_key),
+        &HSTRING::from(&app.config().identifier),
+    )
+}
+
 pub(crate) fn show(app: &AppHandle, notification: CliNotification) -> windows::core::Result<()> {
     let mut url = Url::parse(&format!("{}://cli", scheme(app))).expect("bundled notification URL");
     url.query_pairs_mut()
@@ -108,7 +124,12 @@ pub(crate) fn show(app: &AppHandle, notification: CliNotification) -> windows::c
         xml_text(url.as_str()), xml_text(&notification.title), xml_text(&notification.body)
     )))?;
     let toast = ToastNotification::CreateToastNotification(&document)?;
-    toast.SetTag(&HSTRING::from(&notification.target.terminal_id))?;
+    let tag = if notification.repeated_output {
+        repeated_output_tag(notification.id)
+    } else {
+        HSTRING::from(&notification.target.terminal_id)
+    };
+    toast.SetTag(&tag)?;
     toast.SetGroup(&HSTRING::from(&notification.target.host_key))?;
     ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(&app.config().identifier))?
         .Show(&toast)

@@ -63,7 +63,12 @@ async function closeTargets(
   );
   return matching.flatMap((terminal) => {
     const summary = terminalManager.summary(terminal.id) ?? terminal;
-    if (summary.teamChild || childTerminalIds.has(terminal.id)) return [];
+    if (
+      summary.teamPreviousParent ||
+      summary.teamChild ||
+      childTerminalIds.has(terminal.id)
+    )
+      return [];
     const conversation =
       conversations.get(terminal.id) ?? summary.teamConversation;
     return [

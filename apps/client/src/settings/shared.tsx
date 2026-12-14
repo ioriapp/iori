@@ -20,6 +20,7 @@ export const UI_FONT_DEFAULT = 16;
 export type Preferences = {
   notifyWaiting: boolean;
   notifyDone: boolean;
+  notifyRepeatedOutput: boolean;
   backgroundConnection: boolean;
   unifiedPushDistributor?: string;
   notificationPrompted: boolean;

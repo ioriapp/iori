@@ -494,6 +494,8 @@ export interface CliStatus {
   /** While active: when the Host saw the CLI stop making progress (no
    * terminal output for 2 minutes, or a stopped descendant process). */
   stalledSince?: number;
+  /** While active: first confirmation of the current repeated output. */
+  repeatingSince?: number;
 }
 
 export function parseCliStatus(value: unknown): CliStatus | undefined {
@@ -581,6 +583,11 @@ export function parseCliStatus(value: unknown): CliStatus | undefined {
     typeof input.stalledSince === "number" &&
     Number.isFinite(input.stalledSince)
       ? { stalledSince: input.stalledSince }
+      : {}),
+    ...(state === "active" &&
+    typeof input.repeatingSince === "number" &&
+    Number.isFinite(input.repeatingSince)
+      ? { repeatingSince: input.repeatingSince }
       : {}),
     ...(typeof input.response === "string"
       ? { response: input.response.slice(0, 4096) }

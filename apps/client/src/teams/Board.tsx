@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Users } from "lucide-react";
-import type { BoardData, Changes } from "@iori/protocol";
+import type { BoardData, Changes, TerminalSummary } from "@iori/protocol";
+import { samePath } from "../host-path.ts";
 import { cn } from "cn";
 import { connection } from "../connection.ts";
 import { AsyncState, type AsyncViewMode } from "../components/AsyncState.tsx";
@@ -21,6 +22,7 @@ export { ChangeAmount } from "./ChangeAmount.tsx";
 
 export function Board({
   host,
+  terminals,
   cwd,
   visible,
   t: translate,
@@ -32,6 +34,7 @@ export function Board({
   onViewState,
 }: {
   host: string;
+  terminals: TerminalSummary[];
   cwd: string;
   visible: boolean;
   t: (key: string) => string;
@@ -57,6 +60,13 @@ export function Board({
   selectedRef.current = selected;
   const scopeRef = useRef(`${host}\0${cwd}`);
   const loadRef = useRef<(() => Promise<void>) | undefined>(undefined);
+  const parents = terminals.filter(
+    (item) =>
+      item.teamConversation &&
+      !item.teamChild &&
+      samePath(item.worktreePath ?? item.cwd, cwd),
+  );
+  const parentIds = JSON.stringify(parents.map((item) => item.id));
 
   useEffect(() => {
     const scope = `${host}\0${cwd}`;
@@ -144,7 +154,7 @@ export function Board({
       unsubscribe();
       clearInterval(timer);
     };
-  }, [host, cwd, visible]);
+  }, [host, cwd, visible, parentIds]);
 
   const handleRetry = useCallback(() => {
     setFailed(false);
@@ -293,6 +303,8 @@ export function Board({
         {conversation && data && (
           <>
             <BoardHeader
+              host={host}
+              parents={parents}
               conversations={data.conversations}
               conversation={conversation}
               teamName={teamName}

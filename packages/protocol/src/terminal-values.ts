@@ -44,6 +44,9 @@ import {
   type CliDefinitionFailure,
   type CliDefinitionReason,
 } from "./cli-definitions.ts";
+import { candidate } from "./teams.ts";
+
+const candidateSchema = schema(candidate);
 
 export const parseCliSessionsListResult: (
   value: unknown,
@@ -393,6 +396,26 @@ export function parseTerminalSummary(value: unknown): TerminalSummary {
     ...(typeof input.teamConversation === "string"
       ? { teamConversation: input.teamConversation }
       : {}),
+    ...(typeof input.teamConversationStartedAt === "number" &&
+    Number.isSafeInteger(input.teamConversationStartedAt) &&
+    input.teamConversationStartedAt >= 0
+      ? { teamConversationStartedAt: input.teamConversationStartedAt }
+      : {}),
+    ...(typeof input.previousParentTerminalId === "string" &&
+    input.previousParentTerminalId
+      ? { previousParentTerminalId: input.previousParentTerminalId }
+      : {}),
+    ...(typeof input.teamPreviousParent === "boolean"
+      ? { teamPreviousParent: input.teamPreviousParent }
+      : {}),
+    ...(input.teamParentCandidate === undefined
+      ? {}
+      : {
+          teamParentCandidate: readable(
+            candidateSchema.parse,
+            input.teamParentCandidate,
+          ),
+        }),
     ...(typeof input.teamName === "string" && input.teamName
       ? { teamName: input.teamName }
       : {}),

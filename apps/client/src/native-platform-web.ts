@@ -196,6 +196,7 @@ export async function invoke<T>(
   }
   if (
     command === "native_background_connection" ||
+    command === "native_clear_repeated_output" ||
     command === "native_client_options"
   )
     return undefined as T;

@@ -619,11 +619,13 @@ export function ExecutionHeading({
   parent = false,
   showEffort = true,
   showServiceTier = false,
+  showPermissions = true,
   showActions = false,
 }: {
   parent?: boolean;
   showEffort?: boolean;
   showServiceTier?: boolean;
+  showPermissions?: boolean;
   showActions?: boolean;
 }) {
   const { t } = useI18n();
@@ -641,7 +643,7 @@ export function ExecutionHeading({
       <span>{t("CLI and model")}</span>
       {(!parent || showEffort) && <span>Effort</span>}
       {showServiceTier && <span>{t("Speed")}</span>}
-      <span>{t("Permissions")}</span>
+      {showPermissions && <span>{t("Permissions")}</span>}
       {!parent && <span>{t("Usage")}</span>}
       {(!parent || showActions) && <span aria-hidden="true" />}
     </div>
@@ -654,6 +656,8 @@ export function ExecutionRow({
   total,
   parent = false,
   showServiceTier = false,
+  showPermissions = true,
+  showEffort: effortVisible,
   onChange,
   onReplaceModel,
   onRemove,
@@ -672,6 +676,8 @@ export function ExecutionRow({
   total?: number;
   parent?: boolean;
   showServiceTier?: boolean;
+  showPermissions?: boolean;
+  showEffort?: boolean;
   onChange: (changes: Partial<Candidate>) => void;
   onReplaceModel?: () => void;
   onRemove?: () => void;
@@ -812,7 +818,8 @@ export function ExecutionRow({
       ].filter(Boolean),
     ),
   ];
-  const showEffort = hasEffortOption(item, catalogs, usageClis);
+  const showEffort =
+    effortVisible ?? hasEffortOption(item, catalogs, usageClis);
   const tierOptions = serviceTierOptions(item, catalogs);
   const isFirst = index === 0;
   const isLast =
@@ -989,9 +996,11 @@ export function ExecutionRow({
             ))}
 
           {/* 4. Permissions Popover */}
-          <div className="min-w-0 max-w-full">
-            <PermissionsPopover item={item} onChange={onChange} />
-          </div>
+          {showPermissions && (
+            <div className="min-w-0 max-w-full">
+              <PermissionsPopover item={item} onChange={onChange} />
+            </div>
+          )}
 
           {/* 5. Usage Popover */}
           {!parent &&

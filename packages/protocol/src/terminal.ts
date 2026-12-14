@@ -7,6 +7,7 @@ import {
   record,
 } from "./primitives.ts";
 import type { CliSummary, CliStatus } from "./cli.ts";
+import type { Candidate } from "./teams.ts";
 export const MAX_TERMINAL_SNAPSHOT_LINES = 5_000;
 export const MAX_TERMINAL_SNAPSHOT_BYTES = 4 * 1024 * 1024;
 export const MOBILE_TERMINAL_SNAPSHOT_LINES = 1_000;
@@ -49,6 +50,14 @@ export interface TerminalSummary {
   /** The CLI was lost at Host restart; only an explicit resume launches it. */
   cliResumePending?: boolean;
   teamConversation?: string;
+  /** Original conversation start, independent of the current parent session. */
+  teamConversationStartedAt?: number;
+  /** On the current parent, the previous parent's final screen if retained. */
+  previousParentTerminalId?: string;
+  /** Read-only final screen, never a separate sidebar entry. */
+  teamPreviousParent?: boolean;
+  /** Current parent launch settings for handoff without overwriting Team definition. */
+  teamParentCandidate?: Candidate;
   teamName?: string;
   teamGoal?: string;
   /** Stable child identity, also after closing the parent or restarting Host. */

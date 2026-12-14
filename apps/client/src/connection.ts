@@ -423,6 +423,7 @@ export class ConnectionController {
         language: "en",
         waiting: false,
         done: false,
+        repeatedOutput: false,
       }).catch(() => {});
     if (!this.forgottenHosts.includes(key)) {
       this.forgottenHosts = [...this.forgottenHosts, key];

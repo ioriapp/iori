@@ -70,6 +70,7 @@ export function useWorkspaceTabs({
   connectedHosts,
   terminalLists,
   terminalStatus,
+  replacementParent,
   childrenByHost,
   childrenFor,
   currentHostKey,
@@ -99,6 +100,11 @@ export function useWorkspaceTabs({
   connectedHosts: string[];
   terminalLists: Record<string, TerminalListResult>;
   terminalStatus: Record<string, ShellStatus>;
+  replacementParent: (
+    host: string,
+    id: string,
+    conversation?: string,
+  ) => TerminalSummary | undefined;
   childrenByHost: Record<string, ChildSummary[]>;
   childrenFor: (hostKey: string) => ChildSummary[];
   currentHostKey: string;
@@ -350,6 +356,9 @@ export function useWorkspaceTabs({
             kind: "terminal",
             title: summary.runCommand?.name || summary.title || summary.shell,
             terminalId: summary.id,
+            teamConversation: summary.teamChild
+              ? undefined
+              : summary.teamConversation,
             target: selectedTarget,
           });
         }
@@ -390,6 +399,9 @@ export function useWorkspaceTabs({
           kind: "terminal",
           title: summary.runCommand?.name || summary.title || summary.shell,
           terminalId: summary.id,
+          teamConversation: summary.teamChild
+            ? undefined
+            : summary.teamConversation,
           target: selectedTarget,
         },
         groupId,
@@ -818,7 +830,7 @@ export function useWorkspaceTabs({
         ? summary &&
           workspace
             .getSnapshot()
-            .tabs.find((tab) => tab.id === terminalTabId(summary.id))
+            .tabs.find((tab) => tab.terminalId === summary.id)
         : workspace.getSnapshot().tabs.find((tab) => tab.kind === payload.kind);
     if (existing) {
       dock.move(existing.id, group, direction);
@@ -944,18 +956,57 @@ export function useWorkspaceTabs({
     )
       return;
     const ids = new Set(terminalList.terminals.map((terminal) => terminal.id));
+    // Keep the tab ID, Dockview placement and selection. Only the Terminal
+    // bound to that tab changes, also when reconnecting after a handoff.
+    const missing = missingWorkspaceTerminals({ tabs }, ids);
+    const replacements = new Map<string, TerminalSummary>();
+    for (const tab of missing) {
+      const next = replacementParent(
+        currentHostKey,
+        tab.terminalId!,
+        tab.teamConversation,
+      );
+      if (next) replacements.set(tab.terminalId!, next);
+    }
+    const last = workspace.getSnapshot().lastTerminalId;
+    if (last && !ids.has(last) && !replacements.has(last)) {
+      const next = replacementParent(currentHostKey, last);
+      if (next) replacements.set(last, next);
+    }
+    if (replacements.size) {
+      workspace.update((current) => ({
+        ...current,
+        tabs: current.tabs.map((tab) => {
+          const next = tab.terminalId && replacements.get(tab.terminalId);
+          return next
+            ? {
+                ...tab,
+                terminalId: next.id,
+                title: next.title || next.shell,
+                teamConversation: next.teamConversation,
+              }
+            : tab;
+        }),
+        lastTerminalId:
+          replacements.get(current.lastTerminalId ?? "")?.id ??
+          current.lastTerminalId,
+      }));
+    }
     // A launch can update the store before this effect runs. Only compare
     // tabs from this render with the Host list from the same render.
-    for (const tab of missingWorkspaceTerminals({ tabs }, ids)) {
+    for (const tab of missing) {
       terminalViewIds.current.delete(
         `${tab.target.host.publicKey}:${tab.terminalId}`,
       );
+      if (replacements.has(tab.terminalId!)) continue;
       closeTab(tab.id);
     }
   }, [
     closeTab,
     terminalList,
     terminalStatus,
+    replacementParent,
+    workspace,
     currentHostKey,
     loadedLayoutScope,
     scope,

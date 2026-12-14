@@ -85,6 +85,7 @@ function clampUiFontSize(raw: number): number {
 const defaultPreferences: Preferences = {
   notifyWaiting: true,
   notifyDone: true,
+  notifyRepeatedOutput: false,
   backgroundConnection: false,
   notificationPrompted: false,
   closeToExit: false,
@@ -159,6 +160,7 @@ function readPreferences(value: unknown): Preferences {
         [
           "notifyWaiting",
           "notifyDone",
+          "notifyRepeatedOutput",
           "backgroundConnection",
           "notificationPrompted",
           "closeToExit",
@@ -172,6 +174,7 @@ function readPreferences(value: unknown): Preferences {
       Preferences,
       | "notifyWaiting"
       | "notifyDone"
+      | "notifyRepeatedOutput"
       | "backgroundConnection"
       | "notificationPrompted"
       | "closeToExit"
@@ -837,7 +840,7 @@ function AppContent({
   };
 
   const unifiedPush = useUnifiedPush(
-    preferencesLoaded && !!state.initial?.mobile,
+    preferencesLoaded,
     state,
     preferences,
     changePreferences,
@@ -904,7 +907,9 @@ function AppContent({
       !settingsOpen &&
       !adding &&
       !preferences.notificationPrompted &&
-      (preferences.notifyWaiting || preferences.notifyDone)
+      (preferences.notifyWaiting ||
+        preferences.notifyDone ||
+        preferences.notifyRepeatedOutput)
     )
       void native
         .notificationPermission()
@@ -923,6 +928,7 @@ function AppContent({
     preferences.notificationPrompted,
     preferences.notifyWaiting,
     preferences.notifyDone,
+    preferences.notifyRepeatedOutput,
   ]);
   useEffect(() => {
     if (!preferencesLoaded || !state.initial) return;

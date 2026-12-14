@@ -46,11 +46,10 @@ import {
 } from "../workspace-panel.tsx";
 import { dockGroupElement, type DockGroup } from "./dock-adapter.ts";
 import { TerminalWaiting } from "./TerminalWaiting.tsx";
-import {
-  terminalTabId,
-  type AttentionRequest,
-  type PendingFocusRequest,
-  type TeamToOpen,
+import type {
+  AttentionRequest,
+  PendingFocusRequest,
+  TeamToOpen,
 } from "./types.ts";
 import {
   WorkspaceEmptySurface,
@@ -191,6 +190,7 @@ export function createWorkspacePanelRenderer({
       return (
         <Board
           host={props.host.publicKey}
+          terminals={terminalLists[props.host.publicKey]?.terminals ?? []}
           cwd={props.cwd}
           visible={props.visible && !teamsHost}
           t={t}
@@ -294,7 +294,7 @@ export function createWorkspacePanelRenderer({
               (child) => child.terminalId === terminalId,
             )
           ) {
-            closeTab(terminalTabId(terminalId), undefined, true);
+            closeTab(props.tabId, undefined, true);
             void loadTerminals(hostKey);
           } else removeTerminal(hostKey, terminalId, true);
         }}

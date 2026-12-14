@@ -14,7 +14,10 @@ import {
   type Params,
   type Results,
 } from "./primitives.ts";
-import { parseChildrenResult } from "./terminal-values.ts";
+import {
+  parseChildrenResult,
+  parseTerminalSummary,
+} from "./terminal-values.ts";
 import type { Automation } from "./automations.ts";
 import {
   candidate,
@@ -31,6 +34,14 @@ import type {
   RecordsData,
   TaskHistoryData,
 } from "./board.ts";
+
+const handoffResult = v.object({
+  conversationId: identifier,
+  previousTerminalId: identifier,
+  terminal: decoded(parseTerminalSummary),
+  previousScreenAvailable: v.boolean(),
+});
+export type TeamHandoffResult = v.InferOutput<typeof handoffResult>;
 
 export type TeamModelReplaceConflict =
   | { kind: "team"; teamId: string; conflict: "changed"; current: TeamRecord }
@@ -145,6 +156,15 @@ const createTeam = decoded((value) => {
   });
 });
 export const teamMethods = {
+  "team.handoff": method(
+    v.object({
+      conversationId: identifier,
+      expectedTerminalId: identifier,
+      candidate: v.optional(candidate),
+      note: v.optional(v.pipe(v.string(), v.maxLength(16_000))),
+    }),
+    schema(handoffResult),
+  ),
   "teams.board": method(v.object({ cwd: identifier }), hostResult<BoardData>()),
   "teams.boards": method(emptyParams, hostResult<{ boards: BoardSummary[] }>()),
   "teams.records": method(boardFilter, hostResult<RecordsData>()),

@@ -25,6 +25,7 @@ import {
   parseReadingChangedEvent,
 } from "./reading.ts";
 import { type TerminalEvent } from "./terminal.ts";
+import { teamMethods, type TeamHandoffResult } from "./team-methods.ts";
 import {
   record,
   fail,
@@ -43,6 +44,7 @@ import {
 export type Event =
   | { type: "automation.changed" }
   | { type: "host.maintenance.changed"; status: MaintenanceStatus }
+  | ({ type: "team.handedOff" } & TeamHandoffResult)
   | { type: "teams.children.removed"; ids: string[] }
   | { type: "teams.children"; children: import("./teams.ts").ChildSummary[] }
   | { type: "teams.child.updated"; child: import("./teams.ts").ChildSummary }
@@ -108,6 +110,8 @@ function parseEvent(value: unknown): Event | undefined {
         type: "host.maintenance.changed",
         status: parseMaintenanceStatus(input.status),
       };
+    case "team.handedOff":
+      return { type: input.type, ...teamMethods["team.handoff"].parse(input) };
     case "teams.children.removed":
       if (!Array.isArray(input.ids)) return fail("ids must be an array");
       return {

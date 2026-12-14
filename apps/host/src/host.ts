@@ -52,6 +52,7 @@ import {
 } from "./diagnostics.ts";
 import { EventHub } from "./event-hub.ts";
 import { handleStream } from "./handlers/dispatch.ts";
+import { refreshRepeatedOutput } from "./handlers/devices.ts";
 import type { HostServices } from "./handlers/context.ts";
 import {
   availablePort,
@@ -219,8 +220,7 @@ export async function startHost(
           storage.root,
           forgeCommand,
         );
-        terminalManager.onCliNotification = (terminal) =>
-          pushNotifications.notify(terminal);
+        configureNotifications();
         teamManager = await TeamManager.create(
           store,
           terminalManager,
@@ -314,7 +314,13 @@ export async function startHost(
     identity.publicKey,
     (publicKey) => (sessionsByKey.get(publicKey)?.size ?? 0) > 0,
     () => workspaces.history(),
+    () => refreshRepeatedOutput(services),
   );
+  function configureNotifications() {
+    terminalManager.onCliNotification = (terminal) =>
+      pushNotifications.notify(terminal);
+    refreshRepeatedOutput(services);
+  }
   const publishTerminalEvent = (event: Event) => {
     if (event.type === "terminal.closed")
       pushNotifications.forget(event.terminalId);
@@ -586,7 +592,10 @@ export async function startHost(
     peerSessions?.delete(session);
     if (peerSessions?.size === 0) {
       sessionsByKey.delete(session.publicKey);
-      if (!stopping) pushNotifications.disconnected(session.publicKey);
+      if (!stopping) {
+        refreshRepeatedOutput(services);
+        pushNotifications.disconnected(session.publicKey);
+      }
     }
   }
 
@@ -649,6 +658,8 @@ export async function startHost(
         sessionsByKey.set(publicKey, peerSessions);
       }
       peerSessions.add(activeSession);
+      if (registered && peerSessions.size === 1)
+        refreshRepeatedOutput(services);
       void connection
         .closed()
         .then((reason) => {
@@ -706,8 +717,7 @@ export async function startHost(
       storage.root,
       forgeCommand,
     );
-    terminalManager.onCliNotification = (terminal) =>
-      pushNotifications.notify(terminal);
+    configureNotifications();
     await maintenance.initialize();
     teamManager = await TeamManager.create(
       store,

@@ -9,6 +9,7 @@ import type {
 import { native } from "./native.ts";
 import { connection } from "./connection.ts";
 import { isClientWindowForeground } from "./window-presence.ts";
+import { terminalDisplayed, useRepeatedOutput } from "./RepeatedOutput.tsx";
 import {
   parseCliNotificationTarget,
   cliNotificationId,
@@ -20,6 +21,7 @@ import { isLiveChildUpdate, isPartialChildList } from "./teams/children.ts";
 export type NotificationPreferences = {
   notifyWaiting: boolean;
   notifyDone: boolean;
+  notifyRepeatedOutput: boolean;
   backgroundConnection: boolean;
 };
 
@@ -249,17 +251,7 @@ export function useCliNotifications(
           !preferences.backgroundConnection
         )
           continue;
-        const displayed = [
-          ...document.querySelectorAll<HTMLElement>(
-            '[data-iori-view="terminal"][data-iori-displayed="true"]',
-          ),
-        ].some(
-          (pane) =>
-            pane.dataset.ioriTerminalId === terminal.id &&
-            pane.dataset.ioriHostKey === host.publicKey,
-        );
-        if (clientState.foreground && displayed && isClientWindowForeground())
-          continue;
+        if (terminalDisplayed(host.publicKey, terminal.id)) continue;
         const notification = createCliNotification(
           host.publicKey,
           terminal,
@@ -300,4 +292,13 @@ export function useCliNotifications(
     t,
     loaded,
   ]);
+  return useRepeatedOutput(
+    hosts,
+    lists,
+    connectedHosts,
+    folders,
+    preferences,
+    t,
+    open,
+  );
 }

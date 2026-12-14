@@ -33,7 +33,10 @@ import {
   SidebarMenuItem,
 } from "../components/ui/sidebar.tsx";
 import { ChildRows, type ChildRowProps } from "../teams/ChildRows.tsx";
+import { ParentSessionMenuItems } from "../teams/ParentSessionMenuItems.tsx";
+import { keepDialogFocus } from "../teams/editor/EditorPrimitives.tsx";
 import { CliIcon } from "../CliIcon.tsx";
+import { RepeatedOutputLabel } from "../RepeatedOutput.tsx";
 import {
   CliElapsed,
   CliStateDot,
@@ -84,7 +87,10 @@ export function SessionRow({
   onStopCommand?: NavigationProps["onStopCommand"];
   onCloseMobile: () => void;
 }) {
-  const isTeamParent = terminal.teamConversation && !terminal.teamChild;
+  const isTeamParent =
+    terminal.teamConversation &&
+    !terminal.teamChild &&
+    !terminal.teamPreviousParent;
   const teamName = terminal.teamName;
   const stateLabel = isTeamParent
     ? parentStateLabel(terminal, t, now)
@@ -196,6 +202,12 @@ export function SessionRow({
                       </>
                     )}
                   </span>
+                  <RepeatedOutputLabel
+                    host={host.publicKey}
+                    terminalId={terminal.id}
+                    t={t}
+                    className="pl-3"
+                  />
                 </>
               ) : (
                 <>
@@ -219,10 +231,15 @@ export function SessionRow({
                       aria-hidden="true"
                     />
                   )}
-                  <span className="nav-session-copy flex min-w-0 flex-1 overflow-hidden">
+                  <span className="nav-session-copy flex min-w-0 flex-1 flex-col overflow-hidden">
                     <span className="nav-session-title truncate leading-snug">
                       {titleText}
                     </span>
+                    <RepeatedOutputLabel
+                      host={host.publicKey}
+                      terminalId={terminal.id}
+                      t={t}
+                    />
                   </span>
                   <CliElapsed status={terminal.cliStatus} />
                   {!terminal.runCommand &&
@@ -236,7 +253,15 @@ export function SessionRow({
               )}
             </SidebarMenuButton>
           </ContextMenuTrigger>
-          <ContextMenuContent>
+          <ContextMenuContent onCloseAutoFocus={keepDialogFocus}>
+            {isTeamParent && (
+              <ParentSessionMenuItems
+                sidebar
+                hostKey={host.publicKey}
+                terminalId={terminal.id}
+                t={t}
+              />
+            )}
             {terminal.runCommand &&
               (terminal.runCommand.state === "running" ? (
                 <>
@@ -298,7 +323,16 @@ export function SessionRow({
                 <MoreHorizontal className="size-3.5" aria-hidden="true" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
+            <DropdownMenuContent align="end" onCloseAutoFocus={keepDialogFocus}>
+              {isTeamParent && (
+                <ParentSessionMenuItems
+                  sidebar
+                  dropdown
+                  hostKey={host.publicKey}
+                  terminalId={terminal.id}
+                  t={t}
+                />
+              )}
               {terminal.runCommand &&
                 (terminal.runCommand.state === "running" ? (
                   <>
