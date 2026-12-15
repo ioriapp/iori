@@ -4,7 +4,7 @@ Releaseの配布物・バージョンと公開方針を変える時に読む。�
 
 ## 配布物
 
-配布元はGitHubのReleaseで、tagは `v<版>` とする。各Releaseに次を置く。名前にバージョンを入れず、`latest/download/<名前>` で最新バージョンを取れるようにする。
+GitHubのReleaseには `vX.Y.Z` のタグを付け、次のファイルを添付する。ファイル名にバージョンを含めず、`latest/download/<名前>` で最新の安定バージョンを取得できるようにする。
 
 | 名前                                                      | 内容                                                                                               |
 | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
@@ -12,15 +12,20 @@ Releaseの配布物・バージョンと公開方針を変える時に読む。�
 | `iori-linux-x64.deb`、`iori-linux-x64.AppImage`           | Linux Client。Ubuntu 22.04のDockerでbuildし、Ubuntu 22.04・Debian 12以降で動かす                   |
 | `iori-android-arm64.apk`                                  | Android Client。安定の署名鍵で署名する。package名は `io.github.ioriapp.iori`                       |
 | `iori-host-linux-x64.tar.gz`、`iori-host-windows-x64.zip` | Host。Nodeのruntimeとnative module（irohのaddon、node-pty）を含み、Nodeやpackage managerを求めない |
+| `iori-web-linux-x64.tar.gz`、`iori-web-windows-x64.zip`   | セルフホストWebUIの単体実行ファイル（`iori-web`・`iori-web.exe`）。Hostとは別に導入する            |
 | `install.sh`、`install.ps1`                               | Hostをコマンドで導入・更新するスクリプト                                                           |
 | `release.json`、`release.json.sig`                        | バージョン、commit、各配布物の名前・サイズ・SHA-256と、`release.json`の元のbyte列へのEd25519署名   |
 | `updater.json`と各Client配布物の `.sig`                   | Tauri updater用のバージョン・Windowsのインストーラーと形式ごとのLinux配布物のURL・署名             |
+
+[セルフホストWebUI](self-hosted-webui.md)の単体実行ファイルにはWeb画面を埋め込む。Linux向けの配布物は、公開前に `web-linux` で起動から終了までを確認する。
+
+Dockerを使う場合は、GitHub Container Registry（GHCR）から `ghcr.io/ioriapp/iori-web:vX.Y.Z` を取得できる。Releaseの公開後にGitHub Actionsが `linux/amd64` と `linux/arm64` 向けのイメージを作成し、同じタグで公開する。開発バージョン（pre-release）では `latest` を更新しない。安定バージョンに昇格すると、同じイメージを `ghcr.io/ioriapp/iori-web:latest` でも取得できる。
 
 Release情報、Tauri updater、APK、Windowsのコード署名は別の鍵である。updaterの公開鍵はClientの `tauri.conf.json` に埋め込む。Release情報の署名の公開鍵の正本は [release-public-key.txt](../../release-public-key.txt)。Android Clientはこの署名を自己更新の時に確かめる。人がコマンドで実行する導入スクリプト（`install.sh`・`install.ps1`）もRelease情報のEd25519署名と配布物のサイズ・SHA-256を確かめてから展開する（LinuxはOpenSSLを使う）。ClientからのSSH導入では、ClientがRelease情報の署名を確かめ、そのSHA-256を同梱の導入スクリプトへ渡して接続先の取得物を確かめる。Windowsのコード署名は[公開の準備](#公開の準備)に従う。
 
 ## バージョン
 
-バージョンの正本はrepository rootの`release-version.json`の`version`（SemVer）だけである。Client、Host、APK、Release情報に同じバージョンを埋め込む。Androidの`versionCode`はバージョンから `major × 1,000,000 + minor × 1,000 + patch` で求め、別の連番を持たない。公開のたびにバージョンを上げるcommitをmainへ載せる。
+バージョンの正本はリポジトリのルートにある `release-version.json` の `version`（SemVer）だけである。Client、Host、`iori-web`、APK、Release情報に同じバージョンを埋め込む。Androidの`versionCode`はバージョンから `major × 1,000,000 + minor × 1,000 + patch` で求め、別の連番を持たない。公開のたびにバージョンを上げるcommitをmainへマージする。
 
 ## 届けることと戻すこと
 
@@ -32,7 +37,7 @@ Windows ClientはReleaseから前のインストーラーを入れ直して戻�
 
 - **アイコン**: 藍の地に斜めの帯3本のアイコンへ、公開の前に替える。
 - **ライセンス**: MIT。同梱するNodeのruntime・フォント（OFL）・caniuse-lite（CC-BY）などの第三者のライセンス表示を配布物とリポジトリに置く。
-- **配布の経路と更新のチャンネル**: 公開の後は、Releaseを公開用のGitHubリポジトリだけに置き、ForgejoのReleaseはやめる。開発はForgejoのまま。Windowsのインストーラー、LinuxのClient、AndroidのAPK、Hostを置く。開発バージョンは細かい直しごとにpre-releaseとして出す。安定バージョンは、確かめた開発バージョンのReleaseのpre-releaseの指定を削除して出し、作り直さない。ClientとHostの更新は、既定では安定バージョンだけを対象にし、Clientの設定「開発バージョンを受け取る」でpre-releaseも対象にする。配布物は作成機で作って署名し、GitHubのCIに秘密を置かない。
+- **配布の経路と更新のチャンネル**　開発はForgejoで続け、Releaseは公開用のGitHubリポジトリだけに置く。開発バージョンは細かな修正ごとにpre-releaseとして公開する。確認済みの開発バージョンは、配布物を作り直さずにpre-releaseの指定を解除して安定バージョンに昇格する。ClientとHostの更新は、既定では安定バージョンだけを対象にし、Clientの設定「開発バージョンを受け取る」でpre-releaseも対象にする。Releaseの添付ファイルは作成機で作り、Release情報に署名する。署名鍵をGitHub Actionsに渡さない。
 - **バージョンの間の互換**: 公開の後は、最後の安定バージョンの保存データ・設定・デバイスの登録を、後のバージョンがそのまま引き継ぐ。安定バージョンの間の開発バージョンだけで使った一時的な形は、引き継がなくてよい。
 - **公開用のREADME**: 英語を主にし、日本語版（`README.ja.md`）を並べる。何ができるか、入れ方、接続方法（LAN・VPNか、自分で立てたRelay）、WindowsのSmartScreenの警告の進み方を書く。個人の開発で対応を約束しないことも書く。
 - **報告の窓口**: 使う人からの報告はGitHubのIssueで受ける。脆弱性は `SECURITY.md` とGitHubの非公開の報告（private vulnerability reporting）で受ける。

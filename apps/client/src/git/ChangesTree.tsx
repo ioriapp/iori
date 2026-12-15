@@ -113,6 +113,12 @@ export function ChangesTreeList({
       <VirtualRows
         count={rows.length}
         rowHeight={row.height}
+        rowKey={(index) => {
+          const node = rows[index];
+          return node.kind === "folder"
+            ? `folder:${node.path}`
+            : `file:${getEntryKey(node.entry)}`;
+        }}
         dataId="git-changes-tree"
         className="py-0.5 [&_.reading-virtual-row]:w-full"
         label={t("Changed files")}

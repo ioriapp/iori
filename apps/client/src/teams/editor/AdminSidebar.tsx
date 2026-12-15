@@ -74,7 +74,7 @@ function TeamRoleRow({
       ref={setNodeRef}
       className={cn(
         "group relative flex min-w-0 items-center",
-        sortable && "-ml-5 max-md:-ml-7 [@media(pointer:coarse)]:min-h-11",
+        sortable && "-ml-5 mobile:-ml-7 [@media(pointer:coarse)]:min-h-11",
         isDragging && "z-(--z-popover) rounded-md bg-sidebar shadow-md",
       )}
       style={{
@@ -89,7 +89,7 @@ function TeamRoleRow({
           type="button"
           variant="ghost"
           size="icon-xs"
-          className="relative z-1 w-5 shrink-0 cursor-grab touch-none text-muted-foreground hover:text-foreground max-md:w-7 [@media(pointer:coarse)]:before:absolute [@media(pointer:coarse)]:before:top-1/2 [@media(pointer:coarse)]:before:-right-2 [@media(pointer:coarse)]:before:size-11 [@media(pointer:coarse)]:before:-translate-y-1/2"
+          className="relative z-1 w-5 shrink-0 cursor-grab touch-none text-muted-foreground hover:text-foreground mobile:w-7 [@media(pointer:coarse)]:before:absolute [@media(pointer:coarse)]:before:top-1/2 [@media(pointer:coarse)]:before:-right-2 [@media(pointer:coarse)]:before:size-11 [@media(pointer:coarse)]:before:-translate-y-1/2"
           ref={setActivatorNodeRef}
           {...attributes}
           {...listeners}
@@ -115,9 +115,9 @@ function TeamRoleRow({
         data-iori-role-id={role.id}
         onClick={onOpen}
         className={cn(
-          "relative flex min-h-7 min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs font-medium transition-colors max-md:min-h-11 max-md:text-sm",
+          "relative flex min-h-7 min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs font-medium transition-colors mobile:min-h-11 mobile:text-sm",
           selected
-            ? "md:rounded-l-none md:bg-sidebar-accent md:text-foreground md:before:pointer-events-none md:before:absolute md:before:inset-y-0 md:before:left-0 md:before:w-0.5 md:before:bg-primary"
+            ? "desktop:rounded-l-none desktop:bg-sidebar-accent desktop:text-foreground desktop:before:pointer-events-none desktop:before:absolute desktop:before:inset-y-0 desktop:before:left-0 desktop:before:w-0.5 desktop:before:bg-primary"
             : "text-sidebar-foreground/85 hover:bg-sidebar-accent/70 hover:text-foreground",
         )}
       >
@@ -178,9 +178,9 @@ export function AdminSidebar({
 
   const navItemClass = (active: boolean) =>
     cn(
-      "relative flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1 text-left text-xs font-medium transition-colors max-md:min-h-11 max-md:text-sm",
+      "relative flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1 text-left text-xs font-medium transition-colors mobile:min-h-11 mobile:text-sm",
       active
-        ? "md:rounded-l-none md:bg-sidebar-accent md:text-foreground md:before:pointer-events-none md:before:absolute md:before:inset-y-0 md:before:left-0 md:before:w-0.5 md:before:bg-primary"
+        ? "desktop:rounded-l-none desktop:bg-sidebar-accent desktop:text-foreground desktop:before:pointer-events-none desktop:before:absolute desktop:before:inset-y-0 desktop:before:left-0 desktop:before:w-0.5 desktop:before:bg-primary"
         : "text-sidebar-foreground/85 hover:bg-sidebar-accent/70 hover:text-foreground",
     );
 
@@ -188,14 +188,14 @@ export function AdminSidebar({
     <nav
       aria-label={t("AI Agents/Teams")}
       className={cn(
-        "flex w-60 shrink-0 flex-col overflow-y-auto border-r border-sidebar-border bg-sidebar p-3 [scrollbar-gutter:stable] max-lg:w-56 max-md:w-full max-md:flex-1 max-md:border-r-0 max-md:p-0",
-        mobileDetail && "max-md:hidden",
+        "flex w-60 shrink-0 flex-col overflow-y-auto border-r border-sidebar-border bg-sidebar p-3 [scrollbar-gutter:stable] max-lg:w-56 mobile:w-full mobile:flex-1 mobile:border-r-0 mobile:p-0",
+        mobileDetail && "mobile:hidden",
       )}
     >
       {/* Top workspace-back / host bar */}
-      <div className="mb-3 flex min-h-8 items-center gap-1.5 px-1 max-md:mb-2 max-md:min-h-12 max-md:border-b max-md:border-border max-md:px-1.5">
+      <div className="mb-3 flex min-h-8 items-center gap-1.5 px-1 mobile:mb-2 mobile:min-h-12 mobile:border-b mobile:border-border mobile:px-1.5">
         <SidebarTrigger
-          className="hidden size-11 max-md:inline-flex"
+          className="hidden size-11 mobile:inline-flex"
           aria-label={t("Open sidebar")}
           title={t("Open sidebar")}
           data-iori-action="sidebar-toggle"
@@ -204,20 +204,20 @@ export function AdminSidebar({
           <button
             type="button"
             onClick={onBack}
-            className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground max-md:min-h-10 max-md:text-sm"
+            className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground mobile:min-h-10 mobile:text-sm"
           >
             <ArrowLeft className="size-3.5 shrink-0" aria-hidden="true" />
             <span className="truncate">{hostName}</span>
           </button>
         ) : (
-          <span className="truncate px-1.5 text-xs font-semibold text-muted-foreground max-md:text-sm">
+          <span className="truncate px-1.5 text-xs font-semibold text-muted-foreground mobile:text-sm">
             {hostName}
           </span>
         )}
       </div>
 
       {/* 4-Area Management Navigation */}
-      <div className="flex flex-1 flex-col gap-0.5 max-md:px-3 max-md:pb-6">
+      <div className="flex flex-1 flex-col gap-0.5 mobile:px-3 mobile:pb-6">
         {/* 1. AI Agents */}
         <button
           type="button"
@@ -229,7 +229,7 @@ export function AdminSidebar({
             className={cn(
               "size-4 shrink-0",
               selection.page === "agents"
-                ? "md:text-primary"
+                ? "desktop:text-primary"
                 : "text-muted-foreground",
             )}
             aria-hidden="true"
@@ -250,7 +250,7 @@ export function AdminSidebar({
                 className={cn(
                   "size-4 shrink-0",
                   selection.page === "teams"
-                    ? "md:text-primary"
+                    ? "desktop:text-primary"
                     : "text-muted-foreground",
                 )}
                 aria-hidden="true"
@@ -263,7 +263,7 @@ export function AdminSidebar({
               size="icon-sm"
               aria-label={t("New team")}
               data-iori-action="team-new"
-              className="shrink-0 text-muted-foreground hover:text-foreground max-md:size-11"
+              className="shrink-0 text-muted-foreground hover:text-foreground mobile:size-11"
               onClick={onNewTeam}
             >
               <Plus className="size-4" />
@@ -289,7 +289,7 @@ export function AdminSidebar({
                       <CollapsibleTrigger asChild>
                         <button
                           type="button"
-                          className="team-tree-team flex min-h-7 min-w-0 flex-1 cursor-pointer items-start gap-1.5 rounded-md px-2 py-1 text-left text-xs font-medium text-sidebar-foreground transition-colors hover:bg-sidebar-accent/70 max-md:min-h-11 max-md:text-sm"
+                          className="team-tree-team flex min-h-7 min-w-0 flex-1 cursor-pointer items-start gap-1.5 rounded-md px-2 py-1 text-left text-xs font-medium text-sidebar-foreground transition-colors hover:bg-sidebar-accent/70 mobile:min-h-11 mobile:text-sm"
                           data-iori-team-id={record.draft.id}
                         >
                           <span className="mt-0.5 flex shrink-0 items-center text-muted-foreground">
@@ -328,7 +328,7 @@ export function AdminSidebar({
                   </div>
                 </div>
 
-                <CollapsibleContent className="ml-5 flex flex-col gap-0.5 border-l border-sidebar-border/80 pl-2 max-md:ml-6">
+                <CollapsibleContent className="ml-5 flex flex-col gap-0.5 border-l border-sidebar-border/80 pl-2 mobile:ml-6">
                   <button
                     type="button"
                     data-iori-action="team-overview"
@@ -387,7 +387,7 @@ export function AdminSidebar({
                     variant="ghost"
                     size="sm"
                     onClick={() => onAddRole(record.draft.id)}
-                    className="my-1 justify-start gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground max-md:min-h-11 max-md:text-sm"
+                    className="my-1 justify-start gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground mobile:min-h-11 mobile:text-sm"
                   >
                     <Plus className="size-3.5" aria-hidden="true" />
                     {t("Add role")}
@@ -415,7 +415,7 @@ export function AdminSidebar({
             className={cn(
               "size-4 shrink-0",
               selection.page === "automations"
-                ? "md:text-primary"
+                ? "desktop:text-primary"
                 : "text-muted-foreground",
             )}
             aria-hidden="true"
@@ -434,7 +434,7 @@ export function AdminSidebar({
             className={cn(
               "size-4 shrink-0",
               selection.page === "records"
-                ? "md:text-primary"
+                ? "desktop:text-primary"
                 : "text-muted-foreground",
             )}
             aria-hidden="true"

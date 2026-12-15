@@ -7,7 +7,7 @@ ioriは、作業先のiori Hostへ手元のiori Clientから接続し、Agentと
 
 同じマシンでも別のマシンでも、ユーザーが開発内容を理解して続けられる。一人がPCとMobileを行き来する使い方を対象とし、ユーザー同士の共同操作は提供しない。
 
-ClientはWindows、Linux、macOS、Android、iOS、iPadOSのnativeアプリ、HostはWindows、Linux、macOSを対象とする。共通UIと共通処理を使い、ブラウザー配信のWebアプリやPWAは提供しない。初期ClientはWindows・Linux・Android、初期HostはWindowsとLinux。macOSはApple Silicon（arm64）のClient・Hostの導入と更新の基盤も整える。初期の5種で問題なく使えるところまで進め、公開前に他のOSを足すかは、その時に決める。AgentはClaude Code・Codex・Pi・OpenCode・Cursor CLI・Antigravity CLI・Grok Buildの7つに正式対応し、他のCLIもHostに入っていれば起動でき、値で書いた定義ファイルで足せる。どのCLIもCLI自身の画面（PTY）で使え、チームを含むioriの主な機能を使える。出せないのは、CLIが外へ出さない値（トークン数の集計など）だけである。接続はLAN / VPN経由で、届かない時はユーザーが用意したRelayを通せる。複数Hostを同時に使える。
+ClientはWindows、Linux、macOS、Android、iOS、iPadOSのnativeアプリ、HostはWindows、Linux、macOSを対象とする。加えて、ユーザー自身の閉じたネットワーク（LAN・VPN等）で別途導入して動かすセルフホストWebUI（ブラウザー・PWA。仕様は[セルフホスト WebUI](design/self-hosted-webui.md)）も同じ共通UIと共通処理で提供する。初期ClientはWindows・Linux・Android、初期HostはWindowsとLinux。macOSはApple Silicon（arm64）のClient・Hostの導入と更新の基盤も整える。初期の5種で問題なく使えるところまで進め、公開前に他のOSを足すかは、その時に決める。AgentはClaude Code・Codex・Pi・OpenCode・Cursor CLI・Antigravity CLI・Grok Buildの7つに正式対応し、他のCLIもHostに入っていれば起動でき、値で書いた定義ファイルで足せる。どのCLIもCLI自身の画面（PTY）で使え、チームを含むioriの主な機能を使える。出せないのは、CLIが外へ出さない値（トークン数の集計など）だけである。接続はLAN / VPN経由で、届かない時はユーザーが用意したRelayを通せる。複数Hostを同時に使える。
 
 既存CLIの認証・契約・設定・Skill・hooks・MCP・sandboxを尊重する。iori専用のCLI環境への移行や、使わないCLIの導入を求めない。CLIが持つモデル・許可モード・ツール・コマンドは、その名前と意味で扱う。
 
@@ -97,5 +97,5 @@ Attentionは全Hostを横断して、ユーザーが回答できる質問と権�
 
 ## 対象外と未決
 
-ユーザー同士の共同操作、Web/PWA、破壊的なGit履歴改変操作（rebase・merge・reset --hard・force push・ブランチ削除・stash）は対象外。動いているCLIプロセスの引き渡し、Files/Gitの永続offline cache、自由なcwd変更の画面は未定。ライセンスと配布の経路は[Releaseと公開](design/release.md#公開の準備)が持つ。
+ユーザー同士の共同操作、運営側による公式WebUIホスティング、破壊的なGit履歴改変操作（rebase・merge・reset --hard・force push・ブランチ削除・stash）は対象外。動いているCLIプロセスの引き渡し、Files/Gitの永続offline cache、自由なcwd変更の画面は未定。ライセンスと配布の経路は[Releaseと公開](design/release.md#公開の準備)が持つ。
 LAN・VPNで届かない時の中継を変える時は[Relay](design/relay.md)、保存した指示を時刻・Webhook・Issueのラベルを契機にAgentへ渡す機能を変える時は[Automations](design/automations.md)を読む。

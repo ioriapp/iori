@@ -5,6 +5,7 @@ import type {
   TeamRecord as SavedRecord,
   TeamSettings,
 } from "@iori/protocol";
+import { randomUuid } from "../random-uuid.ts";
 export type { Candidate, Role, Team, Difficulty } from "@iori/protocol";
 export type TeamRecord = SavedRecord & { draft: Team };
 export type HostTeams = TeamSettings & { teams: TeamRecord[] };
@@ -14,7 +15,7 @@ export const candidate = (
   model: string,
   cliName?: string,
 ): Candidate => ({
-  id: crypto.randomUUID(),
+  id: randomUuid(),
   cli,
   cliName,
   model,
@@ -23,7 +24,7 @@ export const candidate = (
 });
 export function role(name: string, request: string, report: string): Role {
   return {
-    id: crypto.randomUUID(),
+    id: randomUuid(),
     name,
     when: "",
     limit: "",

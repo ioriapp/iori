@@ -83,6 +83,7 @@ const japanese: Record<string, string> = {
   "Folders cannot be uploaded. Upload files only.":
     "フォルダーはアップロードできません。ファイルだけをアップロードしてください。",
   "File not found": "ファイルが見つかりません",
+  "Workspace not found.": "ワークスペースが見つかりません。",
   "File history": "ファイル履歴",
   Path: "パス",
   "Large documents are shown as source": "大きいファイルはソースで表示します",
@@ -1474,6 +1475,25 @@ const japanese: Record<string, string> = {
   "To receive notifications while the app is in the background, keep the connection active. This shows one persistent notification and uses battery.":
     "アプリがバックグラウンドにあるときも通知を受け取るには、バックグラウンドで接続を維持してください。通知が常に1件表示され、バッテリーを消費します。",
   "Receive notifications": "通知を受け取る",
+  "Receive push notifications in this browser":
+    "このブラウザーでプッシュ通知を受け取る",
+  "Depending on your browser, notifications go through servers operated by Apple, Google, or other providers. Notification content is encrypted. Notifications include a preview of the conversation.":
+    "ブラウザーに応じて、AppleやGoogleなどのサーバーを経由します。通知の内容は暗号化されます。通知に会話の一部が表示されます。",
+  "Choose which notifications to receive.": "受け取る通知を選んでください。",
+  "Connect over HTTPS to receive push notifications.":
+    "プッシュ通知を受け取るには、HTTPSで接続してください。",
+  "Choose Add to Home Screen in the Share menu, then open iori from the Home Screen.":
+    "共有メニューで「ホーム画面に追加」を選び、ホーム画面からioriを開いてください。",
+  "This browser doesn’t support push notifications.":
+    "このブラウザーはプッシュ通知に対応していません。",
+  "Allow notifications for this site in your browser settings.":
+    "ブラウザーの設定で、このサイトの通知を許可してください。",
+  "Allow notifications for iori in your device settings.":
+    "デバイスの設定で、ioriの通知を許可してください。",
+  "Setting up notifications": "通知を設定中",
+  "Turning off notifications": "通知を停止中",
+  "Could not set up notifications.": "通知を設定できませんでした。",
+  "Could not turn off notifications.": "通知を停止できませんでした。",
   "Allow OS notifications": "OSの通知を許可",
   "Background connection shows a persistent notification and uses battery. When it is off or notifications are denied, return to the app to check pending decisions.":
     "通知が常に1件表示され、バッテリーを消費します。オフの場合や通知を拒否した場合は、アプリを開いてAttentionを確認してください。",
@@ -1587,6 +1607,42 @@ const japanese: Record<string, string> = {
   "Use an invitation from iori-host invite on the Host or Devices → Invite a new device on a registered device.":
     "Hostでiori-host inviteを実行するか、登録済みのデバイスで「デバイス」→「新しいデバイスを招待する」を選んで招待を発行し、下に貼り付けてください。",
   Invitation: "招待コード",
+  "Register this browser": "このブラウザーを登録",
+  "Use an invitation from iori-web invite or Settings → Browsers in a registered browser.":
+    "iori-web inviteを実行するか、登録済みのブラウザーで「設定」→「ブラウザー」を開いて招待コードを発行してください。",
+  "Device name": "デバイス名",
+  "web.Register": "登録",
+  "This connection is not encrypted. Use HTTPS to protect your data.":
+    "通信が暗号化されていません。データを保護するため、HTTPSでの接続をおすすめします。",
+  "This connection is not encrypted. Use HTTPS to protect your data. Your browser may restrict features such as clipboard access.":
+    "通信が暗号化されていません。データを保護するため、HTTPSでの接続をおすすめします。クリップボードなど一部の機能を使用できない場合があります。",
+  "This invitation cannot be used. Create a new invitation.":
+    "この招待コードは使えません。新しい招待コードを発行してください。",
+  "Too many registration attempts. Try again later.":
+    "登録の試行回数が上限に達しました。しばらくしてからもう一度お試しください。",
+  "Could not register this browser. Check the invitation and device name.":
+    "このブラウザーを登録できませんでした。招待コードとデバイス名を確認してください。",
+  "Could not connect to iori-web. Check your connection and try again.":
+    "iori-webに接続できませんでした。接続を確認して、もう一度お試しください。",
+  "Disconnected from iori-web.": "iori-webから切断されました。",
+  "Your browser registration has expired or been revoked. Register again with a new invitation.":
+    "ブラウザーの登録が解除されたか、有効期限が切れました。新しい招待コードで再登録してください。",
+  "This page and iori-web use different versions. Copy any unsaved drafts before reloading.":
+    "このページとiori-webのバージョンが異なります。未保存の下書きをコピーしてから、ページを再読み込みしてください。",
+  "Reload page": "ページを再読み込み",
+  Browsers: "ブラウザー",
+  "Registered browsers": "登録済みのブラウザー",
+  "This browser": "このブラウザー",
+  "Last used": "最終使用日時",
+  "Invite a new browser": "新しいブラウザーを招待する",
+  "Invitation link": "招待リンク",
+  "Copy link": "リンクをコピー",
+  "Could not load the list of browsers. Retry.":
+    "ブラウザーの一覧を読み込めませんでした。もう一度お試しください。",
+  "Could not create the invitation. Retry.":
+    "招待を発行できませんでした。もう一度お試しください。",
+  "This browser will disconnect immediately. To use iori again, register it with a new invitation.":
+    "このブラウザーの接続をすぐに切断します。再びioriを使用するには、新しい招待コードで再登録してください。",
   "Enlarge QR code": "QRコードを拡大",
   Continue: "次へ",
   "Scan QR code": "QRコードを読み取る",
@@ -1659,6 +1715,8 @@ const japanese: Record<string, string> = {
   Cancel: "キャンセル",
   "This device will no longer connect to this Host. Files and work on the Host, and data on this device, are not deleted.":
     "このデバイスからこのHostに接続できなくなります。Hostのファイルと作業、このデバイスに残っているデータは削除されません。",
+  "All browsers using this iori-web server will lose access to this Host. Files and work on the Host, and data in iori-web, are not deleted.":
+    "このiori-webを使うすべてのブラウザーが、このHostに接続できなくなります。Hostのファイルと作業、iori-webに残っているデータは削除されません。",
   "This device’s registration was revoked.":
     "このデバイスの登録は解除されました。",
   "Get a new invitation and register again.":
@@ -1737,6 +1795,14 @@ const japanese: Record<string, string> = {
   "Could not copy terminal selection.":
     "選択した文字をコピーできませんでした。",
   "Could not send the image.": "画像を送信できませんでした。",
+  "Sending image": "画像を送信中",
+  "Connect over HTTPS to use the clipboard.":
+    "クリップボードを使用するには、HTTPSで接続してください。",
+  "Allow clipboard access in your browser settings.":
+    "ブラウザーの設定で、クリップボードへのアクセスを許可してください。",
+  "No text or images to paste.": "貼り付けられるテキストや画像がありません。",
+  "The browser can't forward ports from the Host. Open this link in iori Client on your PC.":
+    "ブラウザーではHostのポートを転送できません。PCのiori Clientでこのリンクを開いてください。",
   "Could not read the clipboard.": "クリップボードを読み取れませんでした。",
   "Could not open this link.": "リンクを開けませんでした。",
   "Exited with code": "終了コード",
@@ -2000,6 +2066,10 @@ const japanese: Record<string, string> = {
   "Stop forwarding": "転送を停止",
   "Local address": "ローカルアドレス",
   "Move into New Window": "新しいウィンドウに移動",
+  "Open in a new tab": "新しいタブで開く",
+  "Could not open a new tab.": "新しいタブを開けませんでした。",
+  "Could not open a new tab. Allow pop-ups for this site.":
+    "新しいタブを開けませんでした。このサイトのポップアップを許可してください。",
   "Move to Main Window": "メインウィンドウに移動",
   "Middle-click a tab to move into a new window":
     "タブの中クリックで新しいウィンドウに移動",
@@ -2098,6 +2168,7 @@ const japanese: Record<string, string> = {
     "除外パターンは最大{max}件まで設定できます。",
 };
 const english: Record<string, string> = {
+  "web.Register": "Register",
   "files.End of line": "End of line",
   "files.Permissions": "Permissions",
   "replaceModel.From": "From",

@@ -7,7 +7,7 @@ import {
 } from "./fixtures/test.ts";
 import { openPath, launch } from "./fixtures/journeys.ts";
 import type { Page } from "@playwright/test";
-import type { App } from "./fixtures/test.ts";
+import type { App, ClientPlatform } from "./fixtures/test.ts";
 
 function readingJourney(restart: boolean) {
   return async ({
@@ -72,9 +72,11 @@ function draftJourney(restart: boolean) {
   return async ({
     page,
     registeredApp: app,
+    clientPlatform,
   }: {
     page: Page;
     registeredApp: App;
+    clientPlatform: ClientPlatform;
   }) => {
     await app.open(page);
     await openFolder(page, app, true);
@@ -93,7 +95,8 @@ function draftJourney(restart: boolean) {
     });
     await input.fill("printf 'DRAFT:%s\\n' retained");
     await page.reload();
-    await page.getByRole("button", { name: /project/ }).tap();
+    if (clientPlatform === "android")
+      await page.getByRole("button", { name: /project/ }).tap();
     await expect(input).toHaveValue("printf 'DRAFT:%s\\n' retained");
     if (restart) {
       await app.host.restart();

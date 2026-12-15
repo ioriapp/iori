@@ -37,18 +37,18 @@ mod desktop {
     pub(crate) struct Forwards(BTreeMap<(String, u16), Forward>);
 
     async fn relay(socket: TcpStream, state: &NativeState, host_key: &str, port: u16) {
-        let Some(peer) = state.connection_for_host(host_key).await else {
+        let Some(peer) = state.core.connection_for_host(host_key).await else {
             return;
         };
         let Ok((mut send, mut recv)) = peer.open_bi().await else {
             return;
         };
         let request = serde_json::json!({ "kind": "port-forward", "port": port });
-        let acknowledged = crate::native::write_frame(&mut send, request.to_string().as_bytes())
+        let acknowledged = iori_client_core::write_frame(&mut send, request.to_string().as_bytes())
             .await
             .is_ok()
             && matches!(
-                crate::native::read_frame(&mut recv).await,
+                iori_client_core::read_frame(&mut recv).await,
                 Ok(Some(json)) if serde_json::from_str::<serde_json::Value>(&json)
                     .is_ok_and(|value| value.get("ok").and_then(|ok| ok.as_bool()) == Some(true))
             );

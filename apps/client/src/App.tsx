@@ -40,6 +40,8 @@ import { inviteFromText, type Invite } from "@iori/protocol";
 import { connection } from "./connection.ts";
 import { WindowChrome } from "./WindowChrome.tsx";
 import { native, hasWindowChrome } from "./native.ts";
+import { useWebPresence, WebNotifications } from "./notifications.ts";
+import { webPush } from "./web-push.ts";
 import { translator } from "./i18n.ts";
 import { WorkspaceFrame, type LastWorkspaceTarget } from "./WorkspaceFrame.tsx";
 import { pruneOrgKeysForHosts } from "./navigation/sidebar-organization.ts";
@@ -55,6 +57,7 @@ import {
   ErrorMessage,
   SettingsDialog,
   DEFAULT_SIDEBAR_WIDTH,
+  type CloseSettings,
   type Preferences,
   type SettingsSection,
 } from "./Settings.tsx";
@@ -71,6 +74,13 @@ import {
 } from "./components/ui/dialog.tsx";
 import { normalizeTerminalAccessoryLayout } from "./terminal/terminal-accessory-layout.ts";
 import { useIsMobile } from "./hooks/use-mobile.ts";
+import { useWebViewport } from "./hooks/use-web-viewport.ts";
+import { useMobileWorkspaceSession } from "./hooks/use-mobile-workspace.ts";
+import {
+  OPEN_RADIX_LAYER_SELECTOR,
+  useWebBack,
+  WebBackDepth,
+} from "./hooks/use-web-back.ts";
 import { cn } from "cn";
 
 const UI_FONT_MIN = 12;
@@ -265,15 +275,11 @@ export default function App() {
   );
 }
 
-const OPEN_RADIX_LAYER_SELECTOR = [
-  '[data-state="open"][role="dialog"]',
-  '[data-state="open"][role="alertdialog"]',
-  '[data-state="open"][role="menu"]',
-  '[data-state="open"][role="listbox"]',
-].join(", ");
-
-function dismissOpenRadixLayer(): boolean {
-  if (!document.querySelector(OPEN_RADIX_LAYER_SELECTOR)) return false;
+function dismissOpenRadixLayer(mobileWeb: boolean): boolean {
+  const layers = document.querySelectorAll(OPEN_RADIX_LAYER_SELECTOR);
+  const top = layers[layers.length - 1];
+  if (!top || (mobileWeb && top.matches('[data-iori-view="settings"]')))
+    return false;
   // bubbles: false keeps window-level Escape handlers (such as workspace maximize)
   // from firing while still reaching Radix's capture listener on document.
   document.dispatchEvent(
@@ -323,6 +329,10 @@ function AppContent({
   useEffect(startUninstallFlows, []);
   const clientUpdate = useClientUpdate();
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const setWebPresence = useWebPresence(
+    native.isProductWeb && !!state.initial,
+    settingsOpen,
+  );
   const [settingsInitialDetail, setSettingsInitialDetail] = useState(false);
   const [settingsRepository, setSettingsRepository] = useState<string>();
   const [terminalToOpen, setTerminalToOpen] = useState<{
@@ -350,10 +360,11 @@ function AppContent({
   const attemptedSidebarCleanups = useRef(new Set<string>());
   const [preferencesError, setPreferencesError] = useState<"load" | "save">();
   const [preferencesLoaded, setPreferencesLoaded] = useState(false);
+  const nativePreferencesLoaded = preferencesLoaded && !native.isProductWeb;
   useEffect(() => {
-    if (preferencesLoaded)
+    if (nativePreferencesLoaded)
       return startUpdateChecks(preferences.receiveDevelopmentVersions ?? false);
-  }, [preferencesLoaded, preferences.receiveDevelopmentVersions]);
+  }, [nativePreferencesLoaded, preferences.receiveDevelopmentVersions]);
   const accessoryLayout = useMemo(
     () => normalizeTerminalAccessoryLayout(preferences.keyboard),
     [preferences.keyboard],
@@ -367,7 +378,7 @@ function AppContent({
   );
   const workspaceBackRef = useRef<() => boolean>(() => false);
   const nestedBackRef = useRef<(() => void) | undefined>(undefined);
-  const settingsCloseRef = useRef<(() => void) | undefined>(undefined);
+  const settingsCloseRef = useRef<CloseSettings | undefined>(undefined);
   const settingsOpenRef = useRef(settingsOpen);
   settingsOpenRef.current = settingsOpen;
   const inviteRef = useRef(invite);
@@ -400,6 +411,12 @@ function AppContent({
       ? (state.initial?.language ?? navigator.language)
       : languagePreference;
   const t = useMemo(() => translator(language), [language]);
+  useEffect(() => {
+    if (native.isProductWeb && preferencesLoaded)
+      void webPush.setLanguage(
+        language.toLowerCase().startsWith("ja") ? "ja" : "en",
+      );
+  }, [language, preferencesLoaded]);
   const notifyUninstall = (flow: UninstallFlow) => {
     const signature = JSON.stringify([flow.operationId, flow.phase]);
     if (notifiedUninstalls.current.get(flow.hostKey)?.signature === signature)
@@ -694,7 +711,10 @@ function AppContent({
   }, []);
 
   const isMobile = useIsMobile();
-  const isMobileDevice = isMobile || Boolean(state.initial?.mobile);
+  useWebViewport(isMobile);
+  const mobileSession = useMobileWorkspaceSession(isMobile, state);
+  const isMobileDevice =
+    isMobile || (!native.isWebRuntime && Boolean(state.initial?.mobile));
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", resolvedTheme === "dark");
@@ -771,11 +791,33 @@ function AppContent({
   const setNestedBack = useCallback((close?: () => void) => {
     nestedBackRef.current = close;
   }, []);
-  const setSettingsClose = useCallback((close?: () => void) => {
+  const setSettingsClose = useCallback((close?: CloseSettings) => {
     settingsCloseRef.current = close;
   }, []);
+  const webNotifications = useMemo(
+    () => ({
+      setTarget: setWebPresence,
+      open(action: () => void) {
+        if (
+          native.isProductWeb &&
+          settingsOpenRef.current &&
+          settingsCloseRef.current
+        )
+          settingsCloseRef.current(action);
+        else action();
+      },
+    }),
+    [setWebPresence],
+  );
+  const mobileWeb = native.isWebRuntime && isMobile;
+  const webDepth = useWebBack(
+    isMobile,
+    Boolean(mobileSession.pending),
+    Boolean(invite && !state.host),
+    backHandlerRef,
+  );
   backHandlerRef.current = () => {
-    if (dismissOpenRadixLayer()) return true;
+    if (dismissOpenRadixLayer(mobileWeb)) return true;
     if (nestedBackRef.current) {
       nestedBackRef.current();
       return true;
@@ -797,9 +839,12 @@ function AppContent({
       connection.clearError();
       return true;
     }
+    if (mobileWeb && mobileSession.pending) mobileSession.clear();
     return workspaceBackRef.current();
   };
   useEffect(() => {
+    // On mobile Web, Alt+Left already navigates the browser history.
+    if (mobileWeb) return;
     let active = true;
     let dispose: (() => void) | undefined;
     void native
@@ -813,7 +858,7 @@ function AppContent({
       active = false;
       dispose?.();
     };
-  }, []);
+  }, [mobileWeb]);
 
   const parse = (value: string) => {
     try {
@@ -840,7 +885,7 @@ function AppContent({
   };
 
   const unifiedPush = useUnifiedPush(
-    preferencesLoaded,
+    nativePreferencesLoaded,
     state,
     preferences,
     changePreferences,
@@ -851,8 +896,9 @@ function AppContent({
   const [notificationPermissionGranted, setNotificationPermissionGranted] =
     useState(false);
   const notificationPermissionRevision = useRef(0);
+  const mobileNotifications = !native.isProductWeb && state.initial?.mobile;
   const refreshNotificationPermission = useCallback(() => {
-    if (!state.initial?.mobile) return;
+    if (!mobileNotifications) return;
     const revision = ++notificationPermissionRevision.current;
     void native
       .notificationPermission()
@@ -864,9 +910,9 @@ function AppContent({
         if (revision === notificationPermissionRevision.current)
           setNotificationPermissionGranted(false);
       });
-  }, [state.initial?.mobile]);
+  }, [mobileNotifications]);
   useEffect(() => {
-    if (!state.initial?.mobile) return;
+    if (!mobileNotifications) return;
     refreshNotificationPermission();
     let active = true;
     let stop: (() => void) | undefined;
@@ -883,17 +929,18 @@ function AppContent({
       active = false;
       stop?.();
     };
-  }, [state.initial?.mobile, refreshNotificationPermission]);
+  }, [mobileNotifications, refreshNotificationPermission]);
   useEffect(() => {
     if (settingsOpen && settingsSection === "notifications")
       refreshNotificationPermission();
   }, [settingsOpen, settingsSection, refreshNotificationPermission]);
   const requestNotificationPermission = async () => {
+    if (native.isProductWeb) return;
     try {
       const permission = await native.notificationPermission();
       setNotificationPermissionGranted(permission === "granted");
       if (permission === "granted") return;
-      if (state.initial?.mobile) setNotificationDialog(true);
+      if (mobileNotifications) setNotificationDialog(true);
       else await native.requestNotificationPermission();
     } catch {
       setNotificationError(true);
@@ -902,7 +949,7 @@ function AppContent({
   useEffect(() => {
     if (
       preferencesLoaded &&
-      state.initial?.mobile &&
+      mobileNotifications &&
       state.connected &&
       !settingsOpen &&
       !adding &&
@@ -921,7 +968,7 @@ function AppContent({
         .catch(() => setNotificationError(true));
   }, [
     preferencesLoaded,
-    state.initial?.mobile,
+    mobileNotifications,
     state.connected,
     settingsOpen,
     adding,
@@ -931,7 +978,7 @@ function AppContent({
     preferences.notifyRepeatedOutput,
   ]);
   useEffect(() => {
-    if (!preferencesLoaded || !state.initial) return;
+    if (!nativePreferencesLoaded || !state.initial) return;
     if (!state.initial.mobile) {
       connection.setBackgroundConnection(true);
       return;
@@ -958,16 +1005,16 @@ function AppContent({
       active = false;
     };
   }, [
-    preferencesLoaded,
+    nativePreferencesLoaded,
     preferences.backgroundConnection,
     preferences.unifiedPushDistributor,
     state.initial?.mobile,
     t,
   ]);
   useEffect(() => {
-    if (preferencesLoaded)
+    if (nativePreferencesLoaded)
       void native.clientOptions(preferences.closeToExit, t("Open"), t("Exit"));
-  }, [preferencesLoaded, preferences.closeToExit, t]);
+  }, [nativePreferencesLoaded, preferences.closeToExit, t]);
   const allowNotifications = async (background: boolean) => {
     try {
       const permission = await native.requestNotificationPermission();
@@ -1026,7 +1073,10 @@ function AppContent({
   const content = (
     <div
       className={cn(
-        "relative h-dvh w-full overflow-hidden bg-background text-foreground",
+        "w-full overflow-hidden bg-background text-foreground",
+        native.isWebRuntime
+          ? "fixed inset-x-0 top-[var(--iori-viewport-top,0px)] h-[var(--iori-viewport-height,100dvh)]"
+          : "relative h-dvh",
         hasWindowChrome && "has-window-chrome",
       )}
     >
@@ -1287,6 +1337,7 @@ function AppContent({
         </main>
       ) : (
         <WorkspaceFrame
+          mobileSession={mobileSession}
           onMaintenanceClisReader={onMaintenanceClisReader}
           onOpenIntegrations={(hostKey) => {
             void connection.selectHost(hostKey);
@@ -1342,7 +1393,9 @@ function AppContent({
               }}
             />
           )}
-          notificationPreferences={preferencesLoaded ? preferences : undefined}
+          notificationPreferences={
+            nativePreferencesLoaded ? preferences : undefined
+          }
           showForgeStatus={preferences.showForgeStatus !== false}
           doubleClickMaximize={preferences.doubleClickMaximize}
           middleClickPopout={preferences.middleClickPopout}
@@ -1796,7 +1849,11 @@ function AppContent({
         value={preferences.readingView}
         onChange={changeReadingViewPreferences}
       >
-        {content}
+        <WebBackDepth.Provider value={webDepth}>
+          <WebNotifications.Provider value={webNotifications}>
+            {content}
+          </WebNotifications.Provider>
+        </WebBackDepth.Provider>
       </ReadingViewPreferencesProvider>
     </UsagePreferences.Provider>
   );

@@ -24,6 +24,7 @@ import type { ShellStatus } from "../CliLauncher.tsx";
 import { connection } from "../connection.ts";
 import type { DockContextValue, DropDirection } from "../DockLayout.tsx";
 import { samePath } from "../host-path.ts";
+import { randomUuid } from "../random-uuid.ts";
 import { childCliStatus } from "../teams/children.ts";
 import { useTerminalClose } from "../terminal/terminal-close.tsx";
 import { useTerminalCloseAll } from "../terminal/terminal-close-all.tsx";
@@ -267,7 +268,7 @@ export function useWorkspaceTabs({
           group.panels.some((panel) => dockPanelTabId(panel) === tab.id),
       );
     const previous = group.activePanel && dockPanelTabId(group.activePanel);
-    const id = existing?.id ?? `start:${crypto.randomUUID()}`;
+    const id = existing?.id ?? `start:${randomUuid()}`;
     if (previous && previous !== id)
       previousTabByStartTab.current.set(id, previous);
     if (existing) {
@@ -308,7 +309,7 @@ export function useWorkspaceTabs({
         .tabs.find((tab) => tab.kind === kind);
       // A new reading view keeps the panel's ID, which also owns its saved reading position.
       const tab = existing ?? {
-        id: startTabId ?? `${kind}:${crypto.randomUUID()}`,
+        id: startTabId ?? `${kind}:${randomUuid()}`,
         kind,
         title: initialTabTitle(
           kind === "file" || kind === "start" ? "git" : kind,
@@ -369,7 +370,7 @@ export function useWorkspaceTabs({
         ) {
           workspace.update((current) =>
             addWorkspaceTab(current, {
-              id: `board:${crypto.randomUUID()}`,
+              id: `board:${randomUuid()}`,
               kind: "board",
               title: "Board",
               target: selectedTarget,
@@ -657,7 +658,7 @@ export function useWorkspaceTabs({
           ? (groupId) =>
               addTab(
                 {
-                  id: `start:${crypto.randomUUID()}`,
+                  id: `start:${randomUuid()}`,
                   kind: "start",
                   title: "Start",
                   target: selectedTarget,
@@ -689,7 +690,7 @@ export function useWorkspaceTabs({
         !(preservePane && workspace.getSnapshot().layout)
       )
         addTab({
-          id: `start:${crypto.randomUUID()}`,
+          id: `start:${randomUuid()}`,
           kind: "start",
           title: "Start",
           target: selectedTarget,
@@ -786,7 +787,7 @@ export function useWorkspaceTabs({
     if (!selectedTarget) return;
     addTab(
       {
-        id: `start:${crypto.randomUUID()}`,
+        id: `start:${randomUuid()}`,
         kind: "start",
         title: "Start",
         target: selectedTarget,

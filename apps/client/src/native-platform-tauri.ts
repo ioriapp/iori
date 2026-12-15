@@ -1,9 +1,40 @@
+import { onBackButtonPress } from "@tauri-apps/api/app";
+import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
-export { invoke } from "@tauri-apps/api/core";
+export { invoke };
 export { listen } from "@tauri-apps/api/event";
-export { onBackButtonPress } from "@tauri-apps/api/app";
+
+export const isWebRuntime: boolean = false;
+export const isProductWeb: boolean = false;
+
+export async function onBack(handler: () => boolean): Promise<() => void> {
+  let disposed = false;
+  let listener: Awaited<ReturnType<typeof onBackButtonPress>> | undefined;
+  const register = async () => {
+    listener = await onBackButtonPress(() => {
+      if (handler()) return;
+      // Remove our listener before forwarding to Android's normal back handling.
+      void (async () => {
+        try {
+          await listener?.unregister();
+          listener = undefined;
+          await invoke<void>("native_back_default");
+        } finally {
+          // The next back press is handled here again, also after a failure.
+          if (!disposed && !listener) await register();
+        }
+      })();
+    });
+    if (disposed) await listener.unregister();
+  };
+  await register();
+  return () => {
+    disposed = true;
+    void listener?.unregister();
+  };
+}
 
 // Only the Windows plugin injects this capability before application scripts.
 export const hasWindowChrome = "__IORI_WINDOW_CHROME__" in window;

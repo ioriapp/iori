@@ -3,6 +3,7 @@ import {
   useEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type RefObject,
 } from "react";
 import type { DockviewApi, SerializedDockview } from "dockview-react";
@@ -11,6 +12,8 @@ import { connection } from "../connection.ts";
 import { samePath } from "../host-path.ts";
 import { issueRepositoryKey } from "../issues/issue-repositories.ts";
 import { native } from "../native.ts";
+import { createViewSaves } from "../view-saves.ts";
+import { randomUuid } from "../random-uuid.ts";
 import {
   mergePopoutViewStateIntoViews,
   parseSavedPopoutFilesState,
@@ -43,6 +46,10 @@ import {
   terminalTabId,
   type AttentionRequest,
 } from "./types.ts";
+
+const layoutSaves = createViewSaves<SavedLayout>(native.saveWorkspaceLayout);
+if (native.isProductWeb) void native.onWebReconnected(layoutSaves.retryFailed);
+const saveLayout = layoutSaves.save;
 
 export function useWorkspaceLayout({
   workspace,
@@ -83,16 +90,19 @@ export function useWorkspaceLayout({
 }) {
   const [layoutLoading, setLayoutLoading] = useState(false);
   const [loadedLayoutScope, setLoadedLayoutScope] = useState("");
-  const [layoutErrors, setLayoutErrors] = useState<
-    Record<string, "load" | "save">
-  >({});
+  const [loadErrorScope, setLoadErrorScope] = useState<string>();
+  const saveFailed = useSyncExternalStore(layoutSaves.subscribe, () =>
+    layoutSaves.failed(scope),
+  );
+  const layoutError =
+    loadErrorScope === scope
+      ? ("load" as const)
+      : saveFailed
+        ? ("save" as const)
+        : undefined;
 
   const layoutScope = useRef("");
   const layoutSaved = useRef(false);
-  const saveQueue = useRef<Promise<void>>(Promise.resolve());
-  const pendingLayoutSaves = useRef<Record<string, SavedLayout>>({});
-  // Worktrees whose most recent save failed; only they show the save failure.
-  const failedLayoutSaves = useRef(new Set<string>());
   // Panels closed by the user; the save a closing View sends is not kept.
   const closedPanels = useRef(new Set<string>());
   const nativeMobileRef = useRef(nativeMobile);
@@ -105,38 +115,6 @@ export function useWorkspaceLayout({
   onScopeChangeRef.current = onScopeChange;
   const isPopoutOpenForRef = useRef(isPopoutOpenFor);
   isPopoutOpenForRef.current = isPopoutOpenFor;
-
-  // Each change saves the latest layout, also after a failed save; the failure
-  // shows only while the most recent save of that worktree has failed.
-  const saveLayout = useCallback(
-    (targetScope: string, payload: SavedLayout) => {
-      pendingLayoutSaves.current[targetScope] = payload;
-      saveQueue.current = saveQueue.current
-        .catch(() => undefined)
-        .then(() => native.saveWorkspaceLayout(targetScope, payload))
-        .then(
-          () => {
-            if (pendingLayoutSaves.current[targetScope] !== payload) return;
-            delete pendingLayoutSaves.current[targetScope];
-            failedLayoutSaves.current.delete(targetScope);
-            setLayoutErrors((current) => {
-              const next = { ...current };
-              delete next[targetScope];
-              return next;
-            });
-          },
-          () => {
-            if (pendingLayoutSaves.current[targetScope] !== payload) return;
-            failedLayoutSaves.current.add(targetScope);
-            setLayoutErrors((current) => ({
-              ...current,
-              [targetScope]: "save",
-            }));
-          },
-        );
-    },
-    [],
-  );
 
   const loadTargetLayout = useCallback(
     async (targetScope: string, target?: WorkspaceTarget, mobile = false) => {
@@ -156,7 +134,7 @@ export function useWorkspaceLayout({
           popoutSaved.scopeKey === targetScope &&
           !isPopoutOpenForRef.current?.(popoutSaved),
         );
-        const pending = pendingLayoutSaves.current[targetScope];
+        const pending = layoutSaves.pending(targetScope);
         if (pending) {
           layoutSaved.current = true;
           const mergedViews = mergePopoutViewStateIntoViews(
@@ -179,11 +157,7 @@ export function useWorkspaceLayout({
               .saveView(POPOUT_FILES_STATE_VIEW_KEY, null)
               .catch(() => undefined);
           setLoadedLayoutScope(targetScope);
-          if (failedLayoutSaves.current.has(targetScope))
-            setLayoutErrors((current) => ({
-              ...current,
-              [targetScope]: "save",
-            }));
+          setLoadErrorScope(undefined);
           setLayoutLoading(false);
           return;
         }
@@ -257,7 +231,7 @@ export function useWorkspaceLayout({
                 }
               } else {
                 tab = {
-                  id: `${kind}:${crypto.randomUUID()}`,
+                  id: `${kind}:${randomUuid()}`,
                   kind,
                   title: initialTabTitle(kind),
                   target,
@@ -285,7 +259,7 @@ export function useWorkspaceLayout({
               }
               if (!initialTabs.some((tab) => tab.kind === "start")) {
                 const start: WorkspaceTab = {
-                  id: `start:${crypto.randomUUID()}`,
+                  id: `start:${randomUuid()}`,
                   kind: "start",
                   title: "Start",
                   target,
@@ -321,14 +295,13 @@ export function useWorkspaceLayout({
           Object.keys(saved?.layout?.panels ?? {}).length === 0
         )
           restoredTabs.push({
-            id: `start:${crypto.randomUUID()}`,
+            id: `start:${randomUuid()}`,
             kind: "start",
             title: "Start",
             target,
           });
         // A closing View can save while React is committing the new layout.
         // Keep the synchronous snapshot aligned with the new scope first.
-        delete pendingLayoutSaves.current[targetScope];
         layoutSaved.current = true;
         const mergedViews = mergePopoutViewStateIntoViews(
           saved?.views ?? {},
@@ -353,19 +326,15 @@ export function useWorkspaceLayout({
             .saveView(POPOUT_FILES_STATE_VIEW_KEY, null)
             .catch(() => undefined);
         setLoadedLayoutScope(targetScope);
-        setLayoutErrors((current) => {
-          const next = { ...current };
-          delete next[targetScope];
-          return next;
-        });
+        setLoadErrorScope(undefined);
         setLayoutLoading(false);
       } catch {
         if (layoutScope.current !== targetScope) return;
-        setLayoutErrors((current) => ({ ...current, [targetScope]: "load" }));
+        setLoadErrorScope(targetScope);
         setLayoutLoading(false);
       }
     },
-    [applyTerminalEventFor, saveLayout, startingAttentionRef, workspace],
+    [applyTerminalEventFor, startingAttentionRef, workspace],
   );
 
   useEffect(() => {
@@ -385,7 +354,7 @@ export function useWorkspaceLayout({
   const readScopeLayout = useCallback(
     async (targetScope: string): Promise<WorkspaceState | undefined> => {
       if (layoutScope.current === targetScope) return workspace.getSnapshot();
-      const pending = pendingLayoutSaves.current[targetScope];
+      const pending = layoutSaves.pending(targetScope);
       if (pending)
         return {
           ...pending,
@@ -414,7 +383,7 @@ export function useWorkspaceLayout({
       const next = updater(existing);
       if (next !== existing) saveLayout(targetScope, writeSavedLayout(next));
     },
-    [readScopeLayout, saveLayout, workspace],
+    [readScopeLayout, workspace],
   );
 
   // The handler belongs to the ledger, so a closing View can still queue its
@@ -425,18 +394,13 @@ export function useWorkspaceLayout({
       if (currentScope && layoutSaved.current)
         saveLayout(currentScope, writeSavedLayout(workspace.getSnapshot()));
     });
-  }, [workspace, saveLayout]);
-
-  const retryLayoutSave = (targetScope: string) => {
-    const pending = pendingLayoutSaves.current[targetScope];
-    if (pending) saveLayout(targetScope, pending);
-  };
+  }, [workspace]);
 
   // Discarding an unreadable layout leaves a usable Start tab in its place.
   const discardLayout = (targetScope: string) => {
     if (layoutScope.current !== targetScope || !selectedTarget) return;
     const start: WorkspaceTab = {
-      id: `start:${crypto.randomUUID()}`,
+      id: `start:${randomUuid()}`,
       kind: "start",
       title: "Start",
       target: selectedTarget,
@@ -450,11 +414,7 @@ export function useWorkspaceLayout({
       lastTerminalId: "",
     }));
     setLoadedLayoutScope(targetScope);
-    setLayoutErrors((current) => {
-      const next = { ...current };
-      delete next[targetScope];
-      return next;
-    });
+    setLoadErrorScope(undefined);
   };
 
   const onDockReady = (api: DockviewApi) => {
@@ -486,7 +446,7 @@ export function useWorkspaceLayout({
       }
       if (selectedTarget && workspace.getSnapshot().tabs.length === 0) {
         const start: WorkspaceTab = {
-          id: `start:${crypto.randomUUID()}`,
+          id: `start:${randomUuid()}`,
           kind: "start",
           title: "Start",
           target: selectedTarget,
@@ -601,10 +561,10 @@ export function useWorkspaceLayout({
     layoutScope,
     layoutLoading,
     loadedLayoutScope,
-    layoutErrors,
+    layoutError,
     closedPanels,
     loadTargetLayout,
-    retryLayoutSave,
+    retryLayoutSave: layoutSaves.flush,
     discardLayout,
     onDockReady,
     readScopeLayout,

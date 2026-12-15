@@ -56,7 +56,11 @@ import type { RevealInFileManager } from "../reading/local-file-manager.ts";
 import { PathMenu, type MenuAction } from "../reading/PathMenu.tsx";
 import { carriesPath, readPathDrag, writePathDrag } from "../path-drag.ts";
 import { PagedList } from "../reading/paged.ts";
-import { readErrorCopy, type ReadingTransport } from "../reading/transport.ts";
+import {
+  ReadError,
+  readErrorCopy,
+  type ReadingTransport,
+} from "../reading/transport.ts";
 import { LIST_ROW_PROBE_CLASS, useRowHeight } from "../reading/rowHeight.ts";
 import { ReadingError } from "../reading/ReadingError.tsx";
 import { ReadingEmpty, ReadingLoading } from "../reading/ReadingStates.tsx";
@@ -96,6 +100,7 @@ const appendMenuGroup = (target: MenuAction[], group: MenuAction[]) => {
  */
 export function FileTree({
   transport,
+  onMissingRoot,
   root,
   hostKey,
   selected,
@@ -125,6 +130,7 @@ export function FileTree({
   onFindInFolder,
   onExcludeFromList,
 }: {
+  onMissingRoot?: () => void;
   onSave: (path: string) => void;
   onPut: (files: File[], folder: string) => void;
   folderActions: (folder: string, allowZip: boolean) => MenuAction[];
@@ -915,6 +921,15 @@ export function FileTree({
   const failed =
     findList.current?.error ??
     [...lists.current.values()].find((list) => list.error)?.error;
+  const rootError = lists.current.get("")?.error;
+  useEffect(() => {
+    if (
+      rootError instanceof ReadError &&
+      (rootError.code === "path_not_found" ||
+        rootError.code === "not_a_directory")
+    )
+      onMissingRoot?.();
+  }, [rootError, onMissingRoot]);
 
   const activate = (entry: FileEntry, index: number) => {
     if (searching) {
@@ -1059,6 +1074,7 @@ export function FileTree({
             <VirtualRows
               count={total}
               rowHeight={row.height}
+              rowKey={(index) => entryAt(index).entry?.absolutePath ?? index}
               dataId={searching ? "file-find" : "file-tree"}
               role="tree"
               label={ja ? "ファイル" : "Files"}

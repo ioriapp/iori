@@ -30,6 +30,10 @@ const configurations = [
     "apps/client/src-tauri/Cargo.toml",
     "aarch64-linux-android",
   ],
+  ["web", "apps/web/Cargo.toml", "x86_64-unknown-linux-gnu"],
+  ["web", "apps/web/Cargo.toml", "aarch64-unknown-linux-gnu"],
+  ["web", "apps/web/Cargo.toml", "aarch64-apple-darwin"],
+  ["web", "apps/web/Cargo.toml", "x86_64-pc-windows-msvc"],
 ];
 const metadata = new Map();
 for (const manifest of new Set(configurations.map(([, file]) => file))) {
@@ -64,8 +68,10 @@ for (const [profile, manifest, target] of configurations) {
     "{p}",
   ];
   if (profile.startsWith("client")) args.push("-p", "iori-client");
+  else if (profile === "web") args.push("-p", "iori-web");
+  else args.push("-p", "iori-iroh-host-native", "-p", "iori-terminal-native");
   const lines = cargo(...args).split("\n");
-  const selected = new Set();
+  const selected = new Set(profiles[profile]);
   let skippedDepth;
   for (const line of lines) {
     const match = /^(\d+)(\S+) v(\S+)/.exec(line);

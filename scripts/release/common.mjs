@@ -12,6 +12,8 @@ export const output = path.join(root, ".local/release", version);
 export const assets = [
   "iori-host-linux-x64.tar.gz",
   "iori-host-windows-x64.zip",
+  "iori-web-linux-x64.tar.gz",
+  "iori-web-windows-x64.zip",
   "iori-setup-windows-x64.exe",
   "iori-linux-x64.deb",
   "iori-linux-x64.AppImage",

@@ -230,6 +230,7 @@ export type DockContextValue = {
   focusRequest?: { tabId: string; nonce: number };
   focusConsumed: (nonce: number) => boolean;
   canPopout?: boolean;
+  openFilesTab?: (panelId: string, showError: () => void) => void;
   isTabPoppedOut?: (tabId: string) => boolean;
   popoutTab?: (tabId: string, panelId: string) => void;
   focusPopout?: () => void;
@@ -353,6 +354,7 @@ function DockTabHeader(panel: IDockviewPanelHeaderProps<{ tabId: string }>) {
     dropSidebarView,
     dropPath,
     canPopout,
+    openFilesTab,
     isTabPoppedOut,
     popoutTab,
     focusPopout,
@@ -574,6 +576,18 @@ function DockTabHeader(panel: IDockviewPanelHeaderProps<{ tabId: string }>) {
             {t("Move into New Window")}
           </ContextMenuItem>
         )}
+        {openFilesTab &&
+          (tab.kind === "files" || (tab.kind === "file" && tab.file)) && (
+            <ContextMenuItem
+              data-iori-action="tab-open-new-tab"
+              onSelect={() =>
+                openFilesTab(panel.api.id, () => panel.api.setActive())
+              }
+            >
+              <SquareArrowOutUpRight aria-hidden="true" />
+              {t("Open in a new tab")}
+            </ContextMenuItem>
+          )}
         {canPopoutTab && poppedOut && (
           <>
             <ContextMenuItem

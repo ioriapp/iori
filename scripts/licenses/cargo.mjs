@@ -18,6 +18,9 @@ export const cargoInputs = [
   "apps/host/native/Cargo.toml",
   "apps/host/terminal-native/Cargo.toml",
   "crates/iori-iroh-config/Cargo.toml",
+  "crates/iori-client-core/Cargo.toml",
+  "apps/web/Cargo.toml",
+  "apps/web/Cargo.lock",
   "apps/client/src-tauri/Cargo.lock",
   "apps/client/src-tauri/Cargo.toml",
   "apps/client/src-tauri/plugins/apk-installer/Cargo.toml",
@@ -43,6 +46,15 @@ export async function cargoHashes(ref) {
     ),
   );
 }
+function usedBy(profile, file) {
+  if (file.startsWith("apps/web/")) return profile === "web";
+  if (file.startsWith("apps/client/")) return profile.startsWith("client");
+  if (file.startsWith("apps/host/") || file === "Cargo.lock")
+    return profile.startsWith("host");
+  if (file === "crates/iori-client-core/Cargo.toml")
+    return !profile.startsWith("host");
+  return true;
+}
 export async function cargoNotice(
   profile,
   { strict = true, warn = () => {}, ref } = {},
@@ -64,12 +76,7 @@ export async function cargoNotice(
   }
   const actual = await cargoHashes(ref);
   for (const [file, hash] of Object.entries(actual))
-    if (
-      (profile.startsWith("host")
-        ? !file.startsWith("apps/client/")
-        : !file.startsWith("apps/host/") && file !== "Cargo.lock") &&
-      index.inputs[file] !== hash
-    ) {
+    if (usedBy(profile, file) && index.inputs[file] !== hash) {
       if (strict)
         throw new Error(
           `${file}: Cargo license inventory is stale; run node scripts/licenses/update-cargo.mjs`,

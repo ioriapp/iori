@@ -8,6 +8,7 @@ import {
   parseFileUri,
   terminalPathLinks,
   tapTerminalLink,
+  terminalUrlKind,
   terminalUrlRegex,
 } from "./file-links.ts";
 import {
@@ -27,11 +28,10 @@ import {
 } from "./terminal-touch-coordinates.ts";
 import { terminalText, type TerminalText } from "./terminal-text.ts";
 import { TerminalTextSheet } from "./TerminalTextSheet.tsx";
-import {
-  terminalImageExtension,
-  sendTerminalImages,
-} from "./terminal-images.ts";
-import { pasteData, pasteImagePaths } from "./terminal-paste-data.ts";
+import { sendTerminalImages } from "./terminal-images.ts";
+import { clipboardEventContent } from "./terminal-clipboard.ts";
+import { createTerminalPaste, type PasteState } from "./terminal-paste.ts";
+import { pasteData } from "./terminal-paste-data.ts";
 import {
   MAX_TERMINAL_SNAPSHOT_LINES,
   buildTerminalSnapshotRestoreSequence,
@@ -71,9 +71,11 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { connection } from "../connection.ts";
-import { native, portForwardingSupported } from "../native.ts";
+import { native } from "../native.ts";
+import { randomUuid } from "../random-uuid.ts";
 import {
   forwardPort,
   hostSupportsPortForwarding,
@@ -195,15 +197,6 @@ function viewAttributes(
 
 function desktopDimensions(summary: TerminalSummary): TerminalDimensions {
   return summary.lastDesktopSize ?? { cols: summary.cols, rows: summary.rows };
-}
-
-function validLink(value: string) {
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" || url.protocol === "http:";
-  } catch {
-    return false;
-  }
 }
 
 function colorHex(value: string, fallback: string) {
@@ -357,9 +350,6 @@ export function TerminalPane({
     Array<{ text: string; options?: TerminalInputOptions }>
   >([]);
   if (!connected) pendingDroppedPathsRef.current = [];
-  const pendingImagesRef = useRef<
-    Array<{ hostKey: string; terminalId: string; files: File[] }>
-  >([]);
   const readOnly =
     summary.teamPreviousParent ||
     summary.state === "exited" ||
@@ -387,63 +377,10 @@ export function TerminalPane({
   const [terminalEnded, setTerminalEnded] = useState(false);
   const [transportError, setTransportError] = useState<string>();
   const [actionError, setActionError] = useState<string>();
+  const [showLocalPortNotice, setShowLocalPortNotice] = useState(false);
   const mobileInputRef = useRef<MobileInputHandle>(null);
-  function pasteClipboard() {
-    const terminal = terminalRef.current;
-    if (!terminal) return;
-    setActionError(undefined);
-    if (mobileRef.current && !liveInputRef.current) {
-      void native
-        .clipboardContent()
-        .then((content) => {
-          if ("text" in content) mobileInputRef.current?.paste(content.text);
-          else
-            pasteImages([
-              new File([content.image], `clipboard.${content.extension}`, {
-                type: content.image.type,
-              }),
-            ]);
-        })
-        .catch(() =>
-          setActionError(tRef.current("Could not read the clipboard.")),
-        );
-      return;
-    }
-    if (
-      !connectedRef.current ||
-      !allowedInputRef.current ||
-      !stream.acceptsInput
-    )
-      return;
-    const bracketed = terminal.modes.bracketedPasteMode;
-    const target = pasteTargetRef.current;
-    setActionError(undefined);
-    sendInput(
-      (async () => {
-        let content: Awaited<ReturnType<typeof native.clipboardContent>>;
-        try {
-          content = await native.clipboardContent();
-        } catch {
-          setActionError(tRef.current("Could not read the clipboard."));
-          return "";
-        }
-        if ("text" in content) {
-          return pasteData(content.text, bracketed);
-        }
-        try {
-          return pasteImagePaths(
-            await sendTerminalImages(target, [
-              { blob: content.image, extension: content.extension },
-            ]),
-            bracketed,
-          );
-        } catch {
-          setActionError(tRef.current("Could not send the image."));
-          return "";
-        }
-      })(),
-    );
-  }
+  const imagePicker = useRef<HTMLInputElement>(null);
+  const [pasteState, setPasteState] = useState<PasteState>({});
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchText, setSearchText] = useState("");
@@ -698,64 +635,54 @@ export function TerminalPane({
     [focusTerminal, stream],
   );
 
-  // A photo picker may return its files before the foreground connection and
-  // Terminal stream have been restored. Reserve the send only once both can
-  // accept it, and use the restored Terminal's bracketed-paste mode.
-  const flushPendingImages = useCallback(() => {
-    const target = pasteTargetRef.current;
-    const pending = pendingImagesRef.current.filter(
-      (item) =>
-        visibleRef.current &&
-        item.hostKey === target.hostKey &&
-        item.terminalId === target.summary.id,
-    );
-    pendingImagesRef.current = pending;
-    if (!pending.length) return;
-    if (terminalEndedRef.current || !allowedInputRef.current) {
-      pendingImagesRef.current = [];
-      setActionError(tRef.current("Could not send the image."));
-      return;
-    }
-    const terminal = terminalRef.current;
-    if (
-      !terminal ||
-      !connectedRef.current ||
-      !stream.acceptsInput ||
-      !stream.snapshot().ready
-    )
-      return;
-    const bracketed = terminal.modes.bracketedPasteMode;
-    pendingImagesRef.current = [];
-    for (const { files } of pending) {
-      setActionError(undefined);
-      sendInput(
-        (async () => {
-          try {
-            const images = files.map((file) => ({
-              blob: file,
-              extension: terminalImageExtension(file),
-            }));
-            return pasteImagePaths(
-              await sendTerminalImages(target, images),
-              bracketed,
-            );
-          } catch {
-            setActionError(tRef.current("Could not send the image."));
-            return "";
-          }
-        })(),
-      );
-    }
-  }, [sendInput, stream]);
-
-  function pasteImages(files: File[]) {
-    const target = pasteTargetRef.current;
-    pendingImagesRef.current.push({
-      hostKey: target.hostKey,
-      terminalId: target.summary.id,
-      files,
-    });
-    flushPendingImages();
+  const paste = useMemo(
+    () =>
+      createTerminalPaste(
+        () => {
+          const target = pasteTargetRef.current;
+          const terminal = terminalRef.current;
+          if (
+            !terminal ||
+            !visibleRef.current ||
+            hostKey !== target.hostKey ||
+            summary.id !== target.summary.id
+          )
+            return;
+          const { id, ready } = stream.snapshot();
+          const readOnly = terminalEndedRef.current || !allowedInputRef.current;
+          return {
+            readOnly,
+            draft:
+              mobileRef.current && !liveInputRef.current
+                ? (text: string) => mobileInputRef.current?.paste(text)
+                : undefined,
+            input:
+              !readOnly && id && ready && stream.acceptsInput
+                ? {
+                    id,
+                    bracketed: terminal.modes.bracketedPasteMode,
+                    send: sendInput,
+                    upload: (files: File[]) =>
+                      sendTerminalImages(target, files),
+                  }
+                : undefined,
+          };
+        },
+        native.clipboardContent,
+        (state) => {
+          setPasteState(state);
+          if (!native.isWebRuntime)
+            setActionError(state.error ? tRef.current(state.error) : undefined);
+        },
+      ),
+    [hostKey, summary.id, sendInput, stream],
+  );
+  const pasteClipboard = () => paste.start();
+  const pickerTarget = useRef<typeof paste>(undefined);
+  function chooseImages() {
+    if (pasteState.busy) return;
+    pickerTarget.current = paste;
+    imagePicker.current?.click();
   }
 
   const { modifiers, sendKey, attachInput, modifyInput } = useTerminalModifiers(
@@ -1042,15 +969,18 @@ export function TerminalPane({
     const cwd = () => pasteTargetRef.current.summary.cwd;
     const openFile = (file: OpenFile) => openFileRef.current(file);
     const openUri = (uri: string) => openFileUri(uri, transport, cwd, openFile);
+    const showLocalPort = () => setShowLocalPortNotice(true);
     const openLink = (uri: string) => {
-      if (!validLink(uri)) return;
+      const kind = terminalUrlKind(uri, native.isProductWeb);
+      if (!kind) return;
+      if (kind === "local") return showLocalPort();
       const state = connection.getSnapshot();
       const host =
         state.observedHosts[hostKey] ??
         state.initial?.hosts.find((item) => item.publicKey === hostKey) ??
         (state.host?.publicKey === hostKey ? state.host : undefined);
       const parsed =
-        portForwardingSupported() && host && hostSupportsPortForwarding(host)
+        native.canPortForward() && host && hostSupportsPortForwarding(host)
           ? parseLocalhostUrl(uri)
           : null;
       if (host && parsed) {
@@ -1110,7 +1040,8 @@ export function TerminalPane({
       });
     const hoverOscLink = (event: MouseEvent, uri: string) => {
       // xterm exposes all OSC protocols when file links are enabled.
-      const allowed = validLink(uri) || Boolean(parseFileUri(uri));
+      const allowed =
+        terminalUrlKind(uri, native.isProductWeb) || parseFileUri(uri);
       queueMicrotask(() => {
         ignoredOscLinkRef.current = allowed ? undefined : hoveredLink(terminal);
         showLinkClickable(event.ctrlKey);
@@ -1151,6 +1082,7 @@ export function TerminalPane({
     const pathLinks = terminalPathLinks(terminal, transport, cwd, openFile, {
       opens: opensLink,
       hover: hoverLink,
+      onLocalPort: native.isProductWeb ? showLocalPort : undefined,
     });
     terminal.registerLinkProvider({
       provideLinks: (y, callback) => {
@@ -1269,17 +1201,16 @@ export function TerminalPane({
         void copySelection(terminal, tRef.current, setActionError);
         return false;
       }
-      if (modifier && event.shiftKey && key === "v") {
-        event.preventDefault();
-        pasteClipboard();
-        return false;
-      }
       if (modifier && key === "c" && terminal.hasSelection()) {
         event.preventDefault();
         void copySelection(terminal, tRef.current, setActionError);
         return false;
       }
       if (modifier && key === "v") {
+        // Let the browser supply clipboardData via paste on Ctrl/Cmd+V without
+        // requesting programmatic clipboard access. Ctrl/Cmd+Shift+V drops
+        // images (or omits paste) in browsers, so read via Clipboard API.
+        if (native.isWebRuntime && !event.shiftKey) return false;
         event.preventDefault();
         pasteClipboard();
         return false;
@@ -1328,6 +1259,7 @@ export function TerminalPane({
         pathLinks,
         openLink,
         openUri,
+        native.isProductWeb,
       );
       if (typeof opened === "boolean") {
         if (!opened) focusFromTap();
@@ -1349,7 +1281,8 @@ export function TerminalPane({
       terminal.focus();
       focusTerminal();
       // The touch was cancelled, so the WebView does not open the keyboard itself.
-      void native.showKeyboard().catch(() => undefined);
+      if (!native.isWebRuntime)
+        void native.showKeyboard().catch(() => undefined);
     };
     screenElement?.addEventListener(XTERM_TAP_EVENT, onTap);
     // The rest of the history loads when the user scrolls to the top of a
@@ -1517,7 +1450,7 @@ export function TerminalPane({
   ]);
 
   useEffect(() => {
-    if (!mobile || !visible) return;
+    if (native.isWebRuntime || !mobile || !visible) return;
     // Android's IME insets shrink the WebView itself. Back/Gboard dismisses
     // the keyboard without blurring the DOM input, so release focus once the
     // full height returns. Intermediate keyboard animation sizes keep focus.
@@ -1647,9 +1580,9 @@ export function TerminalPane({
   ]);
 
   useEffect(() => {
-    flushPendingImages();
+    paste.flush();
   }, [
-    flushPendingImages,
+    paste,
     hostKey,
     summary.id,
     summary.state,
@@ -1680,13 +1613,6 @@ export function TerminalPane({
       stream.reopen();
     }
   }, [summary.runCommand?.state, visible, connected, mounted, stream]);
-
-  useEffect(
-    () => () => {
-      pendingImagesRef.current = [];
-    },
-    [hostKey, summary.id],
-  );
 
   useEffect(() => {
     const display = displayRef.current;
@@ -1881,6 +1807,39 @@ export function TerminalPane({
       .finally(() => setResumingOn(undefined));
   };
   const disabledInput = !connected || readOnly;
+  const imagesDisabled = disabledInput || !settingsReady || !!pasteState.busy;
+  const pasteNotice =
+    native.isWebRuntime &&
+    (pasteState.error ? (
+      <div
+        role="status"
+        data-iori-state="terminal-paste-error"
+        className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border-subtle bg-muted/40 px-3 py-1.5 text-xs text-foreground"
+      >
+        <span className="min-w-0 flex-1 basis-max">{t(pasteState.error)}</span>
+        <div className="ml-auto flex items-center gap-1">
+          <Button
+            variant="outline"
+            size={mobile ? "default" : "xs"}
+            onPointerDown={(event) => event.preventDefault()}
+            onClick={chooseImages}
+            disabled={imagesDisabled}
+          >
+            {t("Choose an image")}
+          </Button>
+          <Button
+            variant="ghost"
+            size={mobile ? "default" : "xs"}
+            onPointerDown={(event) => event.preventDefault()}
+            onClick={() => setPasteState({})}
+          >
+            {t("Close")}
+          </Button>
+        </div>
+      </div>
+    ) : (
+      pasteState.busy === "sending" && <SendingImage t={t} />
+    ));
   const screenWidthClass = mobile && desktopWidth ? "is-desktop-width" : "";
   const scaleStyle = {
     "--terminal-scale": String(desktopScale),
@@ -1926,13 +1885,33 @@ export function TerminalPane({
     <section
       ref={paneRef}
       onPasteCapture={(event) => {
-        if (!mobile || readOnly || event.clipboardData.getData("text/plain"))
+        const draft = mobileInputRef.current?.isDraft(event.target);
+        if (
+          !draft &&
+          !(
+            event.target instanceof Node &&
+            mountRef.current?.contains(event.target)
+          )
+        )
           return;
-        const files = Array.from(event.clipboardData.files);
-        if (!files.length) return;
+        const text = event.clipboardData.getData("text/plain");
+        if (!native.isWebRuntime && (!mobile || readOnly || text)) return;
+        // Let the browser edit text in the draft, keeping native undo and
+        // selection. Image-only pastes must never replace selected text.
+        if (draft && text && pasteState.busy !== "reading") {
+          if (pasteState.error) setPasteState({});
+          return;
+        }
         event.preventDefault();
         event.stopPropagation();
-        pasteImages(files);
+        const files = Array.from(event.clipboardData.files);
+        if (!text && !files.length) {
+          for (const item of event.clipboardData.items) {
+            const file = item.getAsFile();
+            if (file) files.push(file);
+          }
+        }
+        paste.start(clipboardEventContent(text, files));
       }}
       className="terminal-workspace flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground"
       data-iori-view="terminal"
@@ -2005,6 +1984,27 @@ export function TerminalPane({
               </Button>
             </div>
           )}
+        </div>
+      )}
+      {showLocalPortNotice && (
+        <div
+          className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border-subtle bg-muted/40 px-3 py-1.5 text-xs text-foreground"
+          data-iori-state="terminal-local-port"
+          role="status"
+        >
+          <span className="min-w-0 flex-1">
+            {t(
+              "The browser can't forward ports from the Host. Open this link in iori Client on your PC.",
+            )}
+          </span>
+          <Button
+            variant="ghost"
+            size={mobile ? "default" : "xs"}
+            onPointerDown={(event) => event.preventDefault()}
+            onClick={() => setShowLocalPortNotice(false)}
+          >
+            {t("Close")}
+          </Button>
         </div>
       )}
       {actionError && (
@@ -2223,7 +2223,7 @@ export function TerminalPane({
               {t("Copy")}
             </DropdownMenuItem>
             <DropdownMenuItem
-              disabled={disabledInput}
+              disabled={disabledInput || !!pasteState.busy}
               onSelect={() => {
                 setContextMenu(undefined);
                 pasteClipboard();
@@ -2232,6 +2232,18 @@ export function TerminalPane({
             >
               {t("Paste")}
             </DropdownMenuItem>
+            {native.isWebRuntime && !mobile && (
+              <DropdownMenuItem
+                disabled={imagesDisabled}
+                onSelect={() => {
+                  setContextMenu(undefined);
+                  chooseImages();
+                }}
+                data-iori-action="terminal-images-menu"
+              >
+                {t("Choose an image")}
+              </DropdownMenuItem>
+            )}
             {onStopChild && (
               <DropdownMenuItem
                 data-iori-action="child-tab-stop"
@@ -2399,6 +2411,22 @@ export function TerminalPane({
           {t("Could not resume the CLI. Retry.")}
         </p>
       )}
+      <input
+        ref={imagePicker}
+        type="file"
+        accept="image/*"
+        multiple
+        hidden
+        data-iori-field="terminal-images"
+        onChange={(event) => {
+          const files = Array.from(event.currentTarget.files ?? []);
+          event.currentTarget.value = "";
+          if (files.length && pickerTarget.current === paste)
+            paste.start({ images: files });
+          pickerTarget.current = undefined;
+        }}
+      />
+      {!(mobile && !liveInput && inputExpanded) && pasteNotice}
       {mobile && !summary.teamPreviousParent && (
         <MobileInputControls
           handle={mobileInputRef}
@@ -2414,7 +2442,11 @@ export function TerminalPane({
           live={liveInput}
           desktopWidth={desktopWidth}
           disabled={disabledInput || !settingsReady}
-          pasteDisabled={!settingsReady || (liveInput && disabledInput)}
+          pasteDisabled={
+            !settingsReady || !!pasteState.busy || (liveInput && disabledInput)
+          }
+          imagesDisabled={imagesDisabled}
+          pasteNotice={inputExpanded && pasteNotice}
           batchText={batchText}
           onLive={setInputMode}
           onWidth={setWidthMode}
@@ -2424,9 +2456,7 @@ export function TerminalPane({
             const value = batchTextRef.current;
             if (!value) return false;
             focusTerminal();
-            const id = submitResultRef.current
-              ? crypto.randomUUID()
-              : undefined;
+            const id = submitResultRef.current ? randomUuid() : undefined;
             if (id) pendingBatchesRef.current.set(id, value);
             const sent = sendMessage(
               { kind: "terminal.submit", data: value, ...(id ? { id } : {}) },
@@ -2446,12 +2476,32 @@ export function TerminalPane({
             }
             return sent;
           }}
-          onImages={pasteImages}
+          onImages={chooseImages}
           onPaste={pasteClipboard}
           onKey={sendKey}
           t={t}
         />
       )}
     </section>
+  );
+}
+
+// Match TerminalWaiting: quick transfers should not resize the Terminal.
+function SendingImage({ t }: { t: (key: string) => string }) {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setShown(true), 150);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return (
+    shown && (
+      <div
+        role="status"
+        className="flex shrink-0 items-center gap-2 border-t border-border-subtle px-3 py-1.5 text-xs text-muted-foreground"
+      >
+        <Spinner aria-hidden="true" className="size-3.5" />
+        {t("Sending image")}
+      </div>
+    )
   );
 }

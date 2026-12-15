@@ -13,6 +13,22 @@ function properties(page: Page) {
 }
 
 test(
+  "メニューを開いたまま上にファイルが増えても元のファイルのプロパティが開く",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await app.files({ "report.txt": "original" });
+    await openReading(page, app, false, "files");
+    await row(page, "report.txt").click({ button: "right" });
+    const action = page.getByRole("menuitem", { name: "Properties" });
+    await expect(action).toBeVisible();
+    await app.files({ "earlier.txt": "added" });
+    await expect(page.getByText("earlier.txt", { exact: true })).toBeVisible();
+    await action.click();
+    await expect(properties(page)).toContainText("report.txt");
+  },
+);
+
+test(
   "情報バーとプロパティにファイルの詳細、フォルダーの項目数、開いたフォルダーの外へのリンク先が表示される",
   { tag: "@desktop" },
   async ({ page, registeredApp: app }) => {

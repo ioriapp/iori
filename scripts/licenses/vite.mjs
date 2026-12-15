@@ -20,7 +20,7 @@ async function packageDirectory(file) {
   }
 }
 
-export function thirdPartyLicenses() {
+export function thirdPartyLicenses(profile) {
   return {
     name: "iori-third-party-licenses",
     apply: "build",
@@ -51,7 +51,7 @@ export function thirdPartyLicenses() {
         },
       };
       const npm = await npmNotice(packages, options);
-      const cargo = await cargoNotice("client", options);
+      const cargo = await cargoNotice(profile, options);
       const copied = [
         "apps/client/third-party/ORCA-MIT-LICENSE.txt",
         "apps/client/third-party/TAURI-WINDOW-CONTROLS-MIT-LICENSE.txt",

@@ -1,0 +1,371 @@
+use crate::{
+    assets,
+    auth::{self, Auth, Browser, SESSION_SECONDS},
+    push::{self, Push},
+    socket::{self, Hub},
+    storage::{self, FileStore, KeyStore},
+    transfer::{self, Transfers},
+};
+use axum::{
+    Json, Router,
+    body::Bytes,
+    extract::{DefaultBodyLimit, Extension, Path, Request, State, rejection::JsonRejection},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header::*},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use iori_client_core::{ClientCore, new_upload_session_id};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    fs, io,
+    path::Path as FsPath,
+    sync::{Arc, LazyLock},
+};
+use url::Url;
+
+pub const PROTOCOL: u32 = 1;
+pub static VERSION: LazyLock<String> = LazyLock::new(|| {
+    serde_json::from_str::<Value>(include_str!("../../../release-version.json")).unwrap()["version"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+});
+
+pub struct Site {
+    pub origin: String,
+    authority: String,
+    pub secure: bool,
+    csp: HeaderValue,
+}
+
+impl Site {
+    pub fn parse(input: &str) -> io::Result<Self> {
+        let invalid = || {
+            io::Error::other(
+                "expected --public-url http://HOST[:PORT] or https://HOST[:PORT] without credentials, path, query or fragment",
+            )
+        };
+        let input = input.strip_suffix('/').unwrap_or(input);
+        let (_, authority) = input.split_once("://").ok_or_else(invalid)?;
+        if authority.contains(['/', '\\', '@', '?', '#'])
+            || authority.ends_with(':')
+            || input.chars().any(|c| c.is_whitespace() || c.is_control())
+        {
+            return Err(invalid());
+        }
+        let url = Url::parse(input).map_err(|_| invalid())?;
+        if !matches!(url.scheme(), "http" | "https") || !url.has_host() {
+            return Err(invalid());
+        }
+        let secure = url.scheme() == "https";
+        let origin = url.origin().ascii_serialization();
+        let authority = origin.split_once("://").ok_or_else(invalid)?.1.to_owned();
+        let ws = if secure { "wss" } else { "ws" };
+        let csp = HeaderValue::from_str(&format!(
+            "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+             connect-src 'self' {ws}://{authority}; img-src 'self' data: blob:; font-src 'self' data:; \
+             worker-src 'self'; manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'; \
+             object-src 'none'; form-action 'self'"
+        )).map_err(|_|invalid())?;
+        Ok(Self {
+            origin,
+            authority,
+            secure,
+            csp,
+        })
+    }
+
+    fn cookie(&self) -> &'static str {
+        if self.secure {
+            "__Host-iori_session"
+        } else {
+            "iori_session"
+        }
+    }
+
+    fn check(&self, request: &Request) -> Result<(), StatusCode> {
+        let headers = request.headers();
+        let path = request.uri().path();
+        let read = matches!(*request.method(), Method::GET | Method::HEAD);
+        match one(headers, ORIGIN)? {
+            Some(origin) if origin == self.origin.as_bytes() => (),
+            None if read && path != "/ws" => (),
+            _ => return Err(StatusCode::FORBIDDEN),
+        }
+        if (read || path.starts_with("/api/push/"))
+            && path.starts_with("/api/")
+            && one(headers, "sec-fetch-site")?.is_some_and(|v| v != b"same-origin")
+        {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        if request.method() == Method::POST && one(headers, "x-iori-request")? != Some(b"1") {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        Ok(())
+    }
+}
+
+pub fn one(headers: &HeaderMap, name: impl AsHeaderName) -> Result<Option<&[u8]>, StatusCode> {
+    let mut values = headers.get_all(name).iter();
+    let value = values.next().map(HeaderValue::as_bytes);
+    if values.next().is_some() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    Ok(value)
+}
+
+pub type Assets = HashMap<String, Bytes>;
+pub fn assets(dir: Option<&FsPath>) -> io::Result<Assets> {
+    if let Some(root) = dir {
+        return assets::files(root)?
+            .into_iter()
+            .map(|(name, path)| Ok((name, Bytes::from(fs::read(path)?))))
+            .collect();
+    }
+    #[cfg(feature = "embed-web")]
+    {
+        let entries: &[(&str, &'static [u8])] = include!(concat!(env!("OUT_DIR"), "/assets.rs"));
+        Ok(entries
+            .iter()
+            .map(|(name, data)| (name.to_string(), Bytes::from_static(data)))
+            .collect())
+    }
+    #[cfg(not(feature = "embed-web"))]
+    Err(io::Error::other(
+        "specify --static-dir DIR or build iori-web with --features embed-web",
+    ))
+}
+
+pub struct Web {
+    pub site: Site,
+    assets: Assets,
+    pub auth: Auth,
+    pub push: Push,
+    pub core: Arc<ClientCore>,
+    pub store: FileStore,
+    pub hub: Hub,
+    pub transfers: Transfers,
+    pub session_id: String,
+}
+
+impl Web {
+    pub async fn open(dir: &FsPath, site: Site, assets: Assets) -> io::Result<Arc<Self>> {
+        let store = FileStore;
+        let key = store.device_key(dir)?;
+        let core = Arc::new(ClientCore::new(key, storage::registrations(dir)?, &store).await);
+        // A damaged 32-byte Ed25519 seed is still a valid key, but identifies
+        // a different device. Preserve the original identity on such failures.
+        match core
+            .load_view::<String>("device-public-key", &store)
+            .await
+            .map_err(io::Error::other)?
+        {
+            Some(public) if public != core.public_key() => {
+                return Err(io::Error::other(
+                    "device-key does not match this data directory; restore the original key",
+                ));
+            }
+            None => core
+                .save_view("device-public-key", json!(core.public_key()), &store)
+                .await
+                .map_err(io::Error::other)?,
+            _ => (),
+        }
+        let auth = Auth::open(dir)?;
+        let (push, updates) = Push::new(&auth)?;
+        let web = Arc::new(Self {
+            site,
+            assets,
+            auth,
+            push,
+            core,
+            store,
+            hub: Hub::default(),
+            transfers: Transfers::default(),
+            session_id: new_upload_session_id(),
+        });
+        Push::start(&web, updates);
+        Ok(web)
+    }
+
+    pub fn revoke(self: &Arc<Self>, id: &str) -> Result<(), StatusCode> {
+        self.auth.revoke(id)?;
+        self.push.refresh();
+        self.transfers.revoke(self, id);
+        Ok(())
+    }
+
+    fn authenticate(&self, headers: &HeaderMap) -> Result<Browser, StatusCode> {
+        let cookie = one(headers, COOKIE)?
+            .and_then(|v| std::str::from_utf8(v).ok())
+            .ok_or(StatusCode::UNAUTHORIZED)?;
+        let mut tokens = cookie
+            .split(';')
+            .filter_map(|s| s.trim().split_once('='))
+            .filter(|(key, _)| *key == self.site.cookie());
+        let (_, token) = tokens.next().ok_or(StatusCode::UNAUTHORIZED)?;
+        if tokens.next().is_some() {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
+        self.auth.authenticate(token)
+    }
+
+    fn authorize(&self, request: &mut Request) -> Result<(), StatusCode> {
+        self.site.check(request)?;
+        match request.uri().path() {
+            "/api/invites/accept" => self.auth.attempt()?,
+            path if path == "/ws" || path.starts_with("/api/") => {
+                match self.authenticate(request.headers()) {
+                    Ok(browser) => {
+                        request.extensions_mut().insert(browser);
+                    }
+                    Err(StatusCode::UNAUTHORIZED) if path == "/api/session" => (),
+                    Err(status) => return Err(status),
+                }
+            }
+            _ => (),
+        }
+        Ok(())
+    }
+
+    fn session(&self, browser: Option<&Browser>) -> Json<Value> {
+        Json(json!({
+            "authenticated": browser.is_some(),
+            "browserId": browser.map(|b| &b.id),
+            "browserName": browser.map(|b| &b.name),
+            "version": *VERSION,
+            "protocolVersion": PROTOCOL,
+            "secure": self.site.secure,
+            "httpWarning": !self.site.secure,
+        }))
+    }
+}
+
+pub fn router(web: Arc<Web>) -> Router {
+    Router::new()
+        .merge(push::routes())
+        .route("/api/session", get(session))
+        .route(
+            "/api/invites/accept",
+            post(accept).layer(DefaultBodyLimit::max(4096)),
+        )
+        .route("/api/invites", post(invite))
+        .route("/api/browsers", get(browsers))
+        .route("/api/browsers/{id}/revoke", post(revoke))
+        .route("/api/uploads/{id}", post(transfer::upload))
+        .route("/api/downloads", post(transfer::prepare))
+        .route("/api/downloads/{id}", get(transfer::download))
+        .route("/ws", get(socket::upgrade))
+        .fallback(get(asset))
+        .layer(middleware::from_fn_with_state(web.clone(), protect))
+        .with_state(web)
+}
+
+async fn protect(State(web): State<Arc<Web>>, mut request: Request, next: Next) -> Response {
+    let path = request.uri().path();
+    let cache = if path.starts_with("/assets/") {
+        "public, max-age=31536000, immutable"
+    } else if path.starts_with("/api/") || path == "/ws" {
+        "no-store"
+    } else {
+        "no-cache"
+    };
+    let mut response = match one(request.headers(), HOST) {
+        Ok(Some(host)) if host == web.site.authority.as_bytes() => {
+            match web.authorize(&mut request) {
+                Ok(()) => next.run(request).await,
+                Err(status) => status.into_response(),
+            }
+        }
+        Ok(_) => (
+            StatusCode::FORBIDDEN,
+            "Open iori-web at the configured public URL.",
+        )
+            .into_response(),
+        Err(status) => status.into_response(),
+    };
+    let headers = response.headers_mut();
+    headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    headers.insert(REFERRER_POLICY, HeaderValue::from_static("same-origin"));
+    headers.insert(CONTENT_SECURITY_POLICY, web.site.csp.clone());
+    headers.insert(CACHE_CONTROL, HeaderValue::from_static(cache));
+    response
+}
+
+async fn asset(
+    State(web): State<Arc<Web>>,
+    request: Request,
+) -> Result<impl IntoResponse, StatusCode> {
+    let path = request
+        .uri()
+        .path()
+        .strip_prefix('/')
+        .ok_or(StatusCode::NOT_FOUND)?;
+    let name = if path.is_empty() { "index.html" } else { path };
+    let asset = web.assets.get(name).ok_or(StatusCode::NOT_FOUND)?;
+    Ok((
+        [(
+            CONTENT_TYPE,
+            assets::content_type(name).ok_or(StatusCode::NOT_FOUND)?,
+        )],
+        asset.clone(),
+    ))
+}
+
+async fn session(State(web): State<Arc<Web>>, browser: Option<Extension<Browser>>) -> Json<Value> {
+    web.session(browser.as_deref())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Accept {
+    code: String,
+    device_name: String,
+}
+
+async fn accept(
+    State(web): State<Arc<Web>>,
+    input: Result<Json<Accept>, JsonRejection>,
+) -> Result<impl IntoResponse, StatusCode> {
+    let Json(input) = input.map_err(|error| error.status())?;
+    let token = web
+        .auth
+        .accept(&input.code, &input.device_name, auth::now())?;
+    let secure = if web.site.secure { "; Secure" } else { "" };
+    let cookie = format!(
+        "{}={token}; Path=/; HttpOnly{secure}; SameSite=Strict; Max-Age={SESSION_SECONDS}",
+        web.site.cookie()
+    );
+    Ok((
+        [(SET_COOKIE, cookie)],
+        web.session(Some(&web.auth.authenticate(&token)?)),
+    ))
+}
+
+async fn invite(
+    State(web): State<Arc<Web>>,
+    Extension(browser): Extension<Browser>,
+) -> Result<Json<auth::Invitation>, StatusCode> {
+    web.auth
+        .invite(&web.site.origin, &browser.id, auth::now())
+        .map(Json)
+}
+
+async fn browsers(
+    State(web): State<Arc<Web>>,
+    Extension(browser): Extension<Browser>,
+) -> Result<Json<Value>, StatusCode> {
+    Ok(Json(json!({"browsers":web.auth.list(&browser.id)?})))
+}
+
+async fn revoke(
+    State(web): State<Arc<Web>>,
+    Extension(_): Extension<Browser>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, StatusCode> {
+    web.revoke(&id)?;
+    Ok(StatusCode::NO_CONTENT)
+}

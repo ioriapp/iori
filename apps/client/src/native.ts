@@ -1,13 +1,16 @@
 import {
   destroyCurrentWindow,
   invoke,
+  isProductWeb,
+  isWebRuntime,
   listen,
   listenCurrentWindow,
-  onBackButtonPress,
+  onBack,
   onCurrentWindowCloseRequested,
 } from "#native-platform";
 export { hasWindowChrome } from "#native-platform";
 import type { HostInfo as ProtocolHostInfo } from "@iori/protocol";
+import type { ClipboardContent } from "./terminal/terminal-clipboard.ts";
 
 export type HostInfo = ProtocolHostInfo & { sshDestination?: string };
 export type ClientOs = "windows" | "macos" | "linux";
@@ -23,6 +26,7 @@ export type InitialState = {
   language: string;
   canScanQr: boolean;
   mobile: boolean;
+  canPortForward?: boolean;
   clientOs?: ClientOs;
   canSetupHost: boolean;
   canCloseToExit: boolean;
@@ -54,7 +58,11 @@ export type UnifiedPushState = {
 };
 
 let mobile = false;
+let canPortForward: boolean | undefined;
 export const native = {
+  isWebRuntime,
+  isProductWeb,
+  canPortForward: portForwardingSupported,
   resetRegistration: () => invoke<void>("native_reset_registration"),
   fileSaveBegin: (name: string) =>
     invoke<string | null>("native_file_save_begin", { name }),
@@ -279,8 +287,11 @@ export const native = {
     invoke<void>("native_terminal_open", { connectionId, streamId, json }),
   terminalWrite: (streamId: string, json: string) =>
     invoke<void>("native_terminal_write", { streamId, json }),
-  terminalAcknowledge: (streamId: string) =>
-    invoke<void>("native_terminal_acknowledge", { streamId }),
+  terminalAcknowledge: (streamId: string, sequence?: number) =>
+    invoke<void>(
+      "native_terminal_acknowledge",
+      sequence === undefined ? { streamId } : { streamId, sequence },
+    ),
   terminalDetach: (streamId: string) =>
     invoke<void>("native_terminal_detach", { streamId }),
   onTerminalFrame: (
@@ -288,12 +299,15 @@ export const native = {
       connectionId: string;
       streamId: string;
       json: string;
+      sequence?: number;
     }) => void,
   ) =>
-    listen<{ connectionId: string; streamId: string; json: string }>(
-      "native://terminal-frame",
-      ({ payload }) => fn(payload),
-    ),
+    listen<{
+      connectionId: string;
+      streamId: string;
+      json: string;
+      sequence?: number;
+    }>("native://terminal-frame", ({ payload }) => fn(payload)),
   onTerminalEnded: (
     fn: (value: {
       connectionId: string;
@@ -305,19 +319,12 @@ export const native = {
       "native://terminal-ended",
       ({ payload }) => fn(payload),
     ),
-  clipboardContent: async (): Promise<
-    | { text: string }
-    | { image: Blob; extension: "png" | "jpg" | "webp" | "gif" }
-  > => {
-    const content = await invoke<
-      { text: string } | { png: Blob } | ArrayBuffer
-    >("native_clipboard_content");
-    if (!(content instanceof ArrayBuffer) && "text" in content) return content;
-    // The browser bridge supplies a Blob; native Clients return encoded bytes.
-    const bytes =
-      content instanceof ArrayBuffer
-        ? content
-        : await content.png.arrayBuffer();
+  clipboardContent: async (): Promise<ClipboardContent> => {
+    const bytes = await invoke<ClipboardContent | ArrayBuffer>(
+      "native_clipboard_content",
+    );
+    if (!(bytes instanceof ArrayBuffer)) return bytes;
+    // Native Clients return encoded image bytes.
     const header = new Uint8Array(bytes, 0, Math.min(12, bytes.byteLength));
     const matches = (signature: number[], offset = 0) =>
       signature.every((byte, index) => header[offset + index] === byte);
@@ -341,7 +348,7 @@ export const native = {
     } else {
       throw new Error("Unknown image format");
     }
-    return { image: new Blob([bytes], { type }), extension };
+    return { images: [new File([bytes], `clipboard.${extension}`, { type })] };
   },
   clipboardRead: () => invoke<string>("native_clipboard_read"),
   clipboardWrite: (text: string) =>
@@ -352,32 +359,7 @@ export const native = {
   openUrl: (url: string) => invoke<void>("native_open_url", { url }),
   revealInFileManager: (path: string, openDirectory = false) =>
     invoke<void>("native_reveal_in_file_manager", { path, openDirectory }),
-  onBack: async (fn: () => boolean): Promise<() => void> => {
-    let disposed = false;
-    let listener: Awaited<ReturnType<typeof onBackButtonPress>> | undefined;
-    const register = async () => {
-      listener = await onBackButtonPress(() => {
-        if (fn()) return;
-        // Remove our listener before forwarding to Android's normal back handling.
-        void (async () => {
-          try {
-            await listener?.unregister();
-            listener = undefined;
-            await invoke<void>("native_back_default");
-          } finally {
-            // The next back press is handled here again, also after a failure.
-            if (!disposed && !listener) await register();
-          }
-        })();
-      });
-      if (disposed) await listener.unregister();
-    };
-    await register();
-    return () => {
-      disposed = true;
-      void listener?.unregister();
-    };
-  },
+  onBack,
   /** A View's own saved state, such as the reading position in a file. */
   loadView: <T>(scope: string) =>
     invoke<T | null>("native_load_view", { scope }),
@@ -395,6 +377,7 @@ export const native = {
   initial: async () => {
     const state = await invoke<InitialState>("native_initial_state");
     mobile = state.mobile;
+    canPortForward = state.canPortForward;
     return state;
   },
   saveHost: (host: HostInfo, select = false) =>
@@ -448,6 +431,14 @@ export const native = {
       "native://disconnected",
       ({ payload }) => fn(payload),
     ),
+  onWebReconnected: (fn: () => void) =>
+    listen<void>("native://web-reconnected", fn),
+  webPresence: (presence: {
+    visible: boolean;
+    hostKey?: string;
+    terminalId?: string;
+    teamId?: string;
+  }) => invoke<void>("native_web_presence", presence),
   onSubscriptionEnded: (
     fn: (value: { connectionId: string; subscriptionId: string }) => void,
   ) =>
@@ -483,7 +474,7 @@ export function listPortForwards(): Promise<ForwardedPort[]> {
   return invoke<ForwardedPort[]>("native_port_forward_list");
 }
 
-/** Only Desktop Clients listen on the forwarded port. */
+/** Product Web cannot listen on the browser device's loopback address. */
 export function portForwardingSupported(): boolean {
-  return !mobile;
+  return !isProductWeb && (canPortForward ?? !mobile);
 }

@@ -31,9 +31,12 @@ import { forgeKey, forgeMark } from "./forge-status.ts";
 import { hostPathKey, samePath } from "./host-path.ts";
 import { useIssueRepositories } from "./issues/issue-repositories.ts";
 import type { OpenWorktree } from "./MobileHome.tsx";
-import { hasWindowChrome } from "./native.ts";
+import { hasWindowChrome, native } from "./native.ts";
+import { useIsMobile } from "./hooks/use-mobile.ts";
+import { useMobileWorkspaceRestore } from "./hooks/use-mobile-workspace.ts";
 import { Navigation, worktreesOf } from "./Navigation.tsx";
 import { RepeatedOutputContext } from "./RepeatedOutput.tsx";
+import { useWebPresenceTarget } from "./notifications.ts";
 import { QuickOpenAllDialog } from "./navigation/QuickOpenAllDialog.tsx";
 import {
   buildQuickOpenSnapshot,
@@ -59,7 +62,11 @@ import { isPartialChildList } from "./teams/children.ts";
 import { TeamSessions } from "./teams/TeamHandoff.tsx";
 import { useMobileBoards } from "./teams/mobile-boards.ts";
 import { createWorkspaceDockAdapter } from "./workspace-dock-adapter.ts";
-import type { FilesFlush } from "./files/FilesPane.tsx";
+import {
+  WebFilesTabContext,
+  type FilesFlush,
+  type OpenFilesTab,
+} from "./files/FilesPane.tsx";
 import type {
   WorkspaceTab,
   WorkspaceViewKind,
@@ -122,7 +129,6 @@ export {
 export type { LastWorkspaceTarget };
 
 type WorkspaceStatusCommandsState = {
-  isMobile: boolean;
   commands: WorkspaceCommand[];
   commandTerminals: TerminalSummary[];
   assignedPort?: { name: string; port: number };
@@ -134,6 +140,7 @@ type WorkspaceStatusCommandsState = {
 };
 
 function WorkspaceFrameInner({
+  mobileSession,
   terminalToOpen,
   notificationPreferences,
   state,
@@ -189,7 +196,10 @@ function WorkspaceFrameInner({
   }) {
   const { isMobile, openMobile, setOpenMobile } = useSidebar();
   const hosts = useMemo(() => state.initial?.hosts ?? [], [state.initial]);
-  const nativeMobile = Boolean(state.initial?.mobile);
+  const nativeMobile = !native.isWebRuntime && Boolean(state.initial?.mobile);
+  const mobileInput = native.isWebRuntime ? isMobile : nativeMobile;
+  const canPopout = !native.isProductWeb && Boolean(state.initial?.canPopout);
+  const filesTabOpeners = useRef(new Map<string, OpenFilesTab>());
 
   const [workspace] = useState(createWorkspaceStore);
   const workspaceState = useSyncExternalStore(
@@ -291,6 +301,7 @@ function WorkspaceFrameInner({
     goHome,
     activateTab,
   } = useWorkspaceSelection({
+    onGoHome: mobileSession.clear,
     isMobile,
     openMobile,
     setOpenMobile,
@@ -392,7 +403,7 @@ function WorkspaceFrameInner({
     layoutScope,
     layoutLoading,
     loadedLayoutScope,
-    layoutErrors,
+    layoutError,
     closedPanels,
     loadTargetLayout,
     retryLayoutSave,
@@ -595,7 +606,7 @@ function WorkspaceFrameInner({
   viewServicesRef.current = viewServices;
 
   const popout = usePopoutFiles({
-    canPopout: Boolean(state.initial?.canPopout),
+    canPopout,
     theme,
     uiFontSize,
     language,
@@ -927,6 +938,22 @@ function WorkspaceFrameInner({
     ],
   );
 
+  useMobileWorkspaceRestore({
+    session: mobileSession,
+    isMobile,
+    openMobile,
+    teamsHost,
+    state,
+    histories,
+    loadedHistoryHosts,
+    historyError,
+    selectedTarget,
+    openTarget,
+    hasPendingTransition,
+    workspace,
+    activeTabId,
+  });
+
   useWorkspaceBackAndShortcuts({
     isMobile,
     openMobile,
@@ -1117,7 +1144,6 @@ function WorkspaceFrameInner({
 
   useEffect(() => {
     onStatusCommandsChange({
-      isMobile,
       commands: workspaceCommands,
       commandTerminals,
       assignedPort,
@@ -1128,7 +1154,6 @@ function WorkspaceFrameInner({
       onEditCommands: statusOnEditCommands,
     });
   }, [
-    isMobile,
     workspaceCommands,
     commandTerminals,
     assignedPort,
@@ -1215,7 +1240,45 @@ function WorkspaceFrameInner({
     openGit,
     openTeams,
     setTeamToOpen,
-    renderPanel,
+    renderPanel: (props) => {
+      const panel = renderPanel?.(props);
+      if (
+        !native.isProductWeb ||
+        !target ||
+        (props.kind !== "files" && props.kind !== "file")
+      )
+        return panel;
+      return (
+        <WebFilesTabContext.Provider
+          value={{
+            source: {
+              hostLabel: (
+                state.observedHosts[props.host.publicKey] ?? props.host
+              ).hostName,
+              workspacePath: props.workspacePath,
+              folderPath: props.folderPath,
+              worktreePath: target.worktree.path,
+              worktrees: props.worktrees.map((item) => ({
+                ...item,
+                outsideWorkspace:
+                  item.path !== target.worktree.path &&
+                  !targetFolder?.worktrees?.some(
+                    (tree) => tree.path === item.path,
+                  ),
+              })),
+              theme,
+              uiFontSize,
+            },
+            register(open) {
+              filesTabOpeners.current.set(props.panelId, open);
+              return () => filesTabOpeners.current.delete(props.panelId);
+            },
+          }}
+        >
+          {panel}
+        </WebFilesTabContext.Provider>
+      );
+    },
     terminalViewIds,
     childrenByHost,
     stopChild,
@@ -1224,7 +1287,7 @@ function WorkspaceFrameInner({
       changeCommandTerminalFor(hostKey, terminalId, true),
     connectedHosts: state.connectedHosts,
     foreground: state.foreground,
-    nativeMobile,
+    mobileInput,
     focusRequest,
     focusConsumed,
     claimTerminals,
@@ -1324,8 +1387,12 @@ function WorkspaceFrameInner({
     dropPath,
     focusRequest,
     focusConsumed,
-    canPopout: Boolean(state.initial?.canPopout),
+    canPopout,
     isTabPoppedOut: popout.isPoppedOutTab,
+    openFilesTab: native.isProductWeb
+      ? (panelId, showError) =>
+          filesTabOpeners.current.get(panelId)?.(showError)
+      : undefined,
     popoutTab: (tabId, panelId) => void popout.popoutTab(tabId, panelId),
     focusPopout: popout.focusPopout,
     returnPopout: popout.returnPopout,
@@ -1335,6 +1402,14 @@ function WorkspaceFrameInner({
     target && !layoutLoading && loadedLayoutScope === scope,
   );
   const activeMobileTab = tabs.find((tab) => tab.id === activeTabId) ?? tabs[0];
+  const displayedTab = isMobile ? activeMobileTab : activeTab;
+  useWebPresenceTarget({
+    hostKey: currentHostKey,
+    terminalId:
+      layoutReady && !teamsHost && displayedTab?.kind === "terminal"
+        ? displayedTab.terminalId
+        : undefined,
+  });
 
   const content = (
     <RepeatedOutputContext.Provider value={repeatedOutput}>
@@ -1601,7 +1676,7 @@ function WorkspaceFrameInner({
           data-iori-layout-scope={scope}
           data-iori-current-worktree-path={target?.worktree.path}
         >
-          {target && layoutErrors[scope] === "save" && (
+          {target && layoutError === "save" && (
             <WorkspaceInlineAlert>
               <p>{t("Could not save this workspace layout. Retry saving.")}</p>
               <Button
@@ -1626,7 +1701,7 @@ function WorkspaceFrameInner({
               scope={scope}
               isMobile={isMobile}
               sidebarHasFolders={sidebarFolders.length > 0}
-              layoutError={layoutErrors[scope]}
+              layoutError={layoutError}
               layoutLoading={layoutLoading}
               layoutReady={layoutReady}
               pendingOpen={Boolean(boardToOpen || viewToOpen)}
@@ -1777,7 +1852,7 @@ function WorkspaceFrameInner({
       onInputPreferences={onInputPreferences}
       display={{
         foreground: state.foreground,
-        mobile: nativeMobile,
+        mobile: mobileInput,
         fontSize: terminalFontSize,
         fontFamily: terminalFontFamily,
         onFontSize: onTerminalFontSize,
@@ -1799,6 +1874,7 @@ function WorkspaceFrameInner({
 export function WorkspaceFrame(
   props: WorkspaceFrameProps & PopoutReadingViewProps,
 ) {
+  const isMobile = useIsMobile();
   const [usageHost, setUsageHost] = useState(props.state.host?.publicKey ?? "");
   const [statusCommands, setStatusCommands] =
     useState<WorkspaceStatusCommandsState>();
@@ -1809,7 +1885,7 @@ export function WorkspaceFrame(
     <TooltipProvider>
       <div
         className={cn(
-          "workspace-app flex h-dvh flex-col overflow-hidden [&_.terminal-mobile-controls]:pb-[5px]",
+          "workspace-app flex h-full flex-col overflow-hidden",
           hasWindowChrome && "relative",
         )}
         data-iori-view="workspace"
@@ -1850,7 +1926,7 @@ export function WorkspaceFrame(
           defaultShellChange={props.defaultShellChange}
           accessory={
             <div className="ms-auto flex items-center gap-1">
-              {statusCommands && !statusCommands.isMobile && (
+              {statusCommands && !isMobile && (
                 <WorkspaceCommandsPopover
                   commands={statusCommands.commands}
                   commandTerminals={statusCommands.commandTerminals}
@@ -1863,12 +1939,14 @@ export function WorkspaceFrame(
                   t={props.t}
                 />
               )}
-              <PortForwardPopover
-                hosts={statusHosts}
-                connectedHosts={props.state.connectedHosts}
-                assignedPort={statusCommands?.assignedPort}
-                t={props.t}
-              />
+              {!isMobile && native.canPortForward() && (
+                <PortForwardPopover
+                  hosts={statusHosts}
+                  connectedHosts={props.state.connectedHosts}
+                  assignedPort={statusCommands?.assignedPort}
+                  t={props.t}
+                />
+              )}
             </div>
           }
         />

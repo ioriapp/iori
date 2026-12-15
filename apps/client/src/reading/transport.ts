@@ -20,6 +20,7 @@ import {
   type ResultByMethod,
 } from "@iori/protocol";
 import { native } from "../native.ts";
+import { randomUuid } from "../random-uuid.ts";
 import {
   connection,
   type ConnectionController,
@@ -110,7 +111,7 @@ export function createReadingTransport(
       const connectionId = currentConnection();
       if (!connectionId) throw new ReadConnectionLost();
       signal?.throwIfAborted();
-      const cancelKey = crypto.randomUUID();
+      const cancelKey = randomUuid();
       const abort = () => {
         void native.cancelStream(cancelKey).catch(() => undefined);
       };
@@ -158,7 +159,7 @@ export function createReadingTransport(
         release();
         if (!id) return;
         connectionId = id;
-        const operationId = crypto.randomUUID();
+        const operationId = randomUuid();
         subscription = operationId;
         void native
           .subscribe(

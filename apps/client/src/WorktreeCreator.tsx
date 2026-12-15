@@ -13,6 +13,7 @@ import type {
   WorktreeCreation,
 } from "@iori/protocol";
 import { connection } from "./connection.ts";
+import { randomUuid } from "./random-uuid.ts";
 import { CliLauncher } from "./CliLauncher.tsx";
 import { Button } from "./components/ui/button.tsx";
 import { Input } from "./components/ui/input.tsx";
@@ -83,7 +84,7 @@ export function WorktreeCreator({
   const [pressed, setPressed] = useState<string>();
   const busy = pressed !== undefined;
   const [creationId, setCreationId] = useState<string>();
-  const creationAttempt = useRef<ReturnType<Crypto["randomUUID"]>>(undefined);
+  const creationAttempt = useRef<string>(undefined);
   const [createdPath, setCreatedPath] = useState<string>();
   const nameInput = useRef<HTMLInputElement>(null);
   const [loading, setLoading] = useState(true);
@@ -239,7 +240,7 @@ export function WorktreeCreator({
           !!createdPath,
         );
       else {
-        const id = creationAttempt.current ?? crypto.randomUUID();
+        const id = creationAttempt.current ?? randomUuid();
         creationAttempt.current = id;
         setCreationId(id);
         const response = await connection.requestHost(

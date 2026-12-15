@@ -93,11 +93,19 @@ Invoke-TimedStep "host-bundle" {
   if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
   Compress-Archive -Path host\\* -DestinationPath iori-host-windows-x64.zip
 }
+$env:IORI_RELEASE_BUILD="1"
 Invoke-TimedStep "client-tauri-nsis" {
-  $env:IORI_RELEASE_BUILD="1"
   pnpm --filter @iori/client tauri build --bundles nsis
   if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
   Copy-Item -LiteralPath ${ps(windowsCache + "\\cargo-target\\release\\bundle\\nsis\\iori_" + version + "_x64-setup.exe")} -Destination iori-setup-windows-x64.exe
+}
+Invoke-TimedStep "web" {
+  $env:CARGO_TARGET_DIR=${ps(windowsCache + "\\web-cargo-target")}
+  pnpm --filter @iori/client build:web
+  if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+  cargo build --manifest-path apps/web/Cargo.toml --release --features embed-web --locked
+  if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+  Compress-Archive -LiteralPath "$env:CARGO_TARGET_DIR\\release\\iori-web.exe" -DestinationPath iori-web-windows-x64.zip
 }
 `,
   );
@@ -117,6 +125,7 @@ Invoke-TimedStep "client-tauri-nsis" {
     for (const asset of [
       "iori-host-windows-x64.zip",
       "iori-setup-windows-x64.exe",
+      "iori-web-windows-x64.zip",
     ])
       await command("scp", [
         `${verificationLocal.windows.host}:${remote.replaceAll("\\", "/")}/${asset}`,

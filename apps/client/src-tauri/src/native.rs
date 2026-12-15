@@ -3,59 +3,36 @@ mod linux_storage;
 #[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
 mod macos_storage;
 mod storage;
-mod transport;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod view_cipher;
-use iroh::SecretKey;
-use serde::{Deserialize, Serialize};
-use std::{
-    collections::HashMap,
-    sync::{
-        Arc, Mutex as StdMutex,
-        atomic::{AtomicBool, AtomicU64},
-    },
+use iori_client_core::{
+    ClientCore, ConnectionResponse, EventSink, HostCleanup, HostInfo, RelaySettings,
+    SubscriptionResponse, new_upload_session_id,
 };
-use storage::ClientDatabase;
+use iroh::SecretKey;
+#[cfg(target_os = "android")]
+use serde::Deserialize;
+use serde::Serialize;
+use std::sync::{Arc, atomic::AtomicBool};
+#[cfg(target_os = "android")]
+use tauri::plugin::PluginHandle;
 use tauri::{
-    AppHandle, Manager, State, Wry,
+    AppHandle, Emitter, Manager, State, Wry,
     plugin::{Builder, TauriPlugin},
 };
-#[cfg(target_os = "android")]
-use tauri::{Emitter, plugin::PluginHandle};
-#[cfg(windows)]
-pub(crate) use transport::MAX_FRAME_BYTES;
-use transport::{ConnectionResponse, SubscriptionResponse};
-pub(crate) use transport::{get_connection, read_frame, write_frame};
+use tokio::sync::Mutex;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use zeroize::Zeroizing;
-static NEXT_NATIVE_ID: AtomicU64 = AtomicU64::new(1);
 
-#[derive(Clone, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct HostInfo {
-    #[serde(flatten)]
-    metadata: HostMetadata,
-    relay: Option<RelaySettings>,
-}
+#[derive(Clone)]
+pub(crate) struct TauriEvents(pub(crate) AppHandle<Wry>);
 
-// Only these registration fields may be written to the plaintext SQLite tables.
-#[derive(Clone, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct HostMetadata {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    connection_scope: Option<String>,
-    public_key: String,
-    host_name: String,
-    #[serde(default)]
-    ssh_destination: Option<String>,
-    addresses: Vec<String>,
-}
-
-#[derive(Clone, Deserialize, Serialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct RelaySettings {
-    url: String,
-    token: Option<String>,
+impl EventSink for TauriEvents {
+    fn emit<T: Serialize + Clone>(&self, name: &'static str, payload: T) -> Result<(), String> {
+        self.0
+            .emit(name, payload)
+            .map_err(|error| error.to_string())
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -86,40 +63,20 @@ struct PlatformIdentity {
 }
 
 pub(crate) struct NativeState {
-    secret_key: SecretKey,
-    public_key: String,
+    pub(crate) core: Arc<ClientCore>,
     device_name: String,
     language: String,
     can_scan_qr: bool,
-    database: ClientDatabase,
-    pub(crate) terminals:
-        tauri::async_runtime::Mutex<HashMap<String, Arc<crate::terminal::TerminalStream>>>,
-    endpoint: tauri::async_runtime::Mutex<transport::RelayEndpoint>,
-    connections: tauri::async_runtime::Mutex<transport::ConnectionTable>,
     #[cfg(not(target_os = "android"))]
-    pub(crate) forwards: tokio::sync::Mutex<crate::port_forward::Forwards>,
-    connect_gates: StdMutex<HashMap<String, Arc<tauri::async_runtime::Mutex<()>>>>,
-    stream_stops: Arc<tauri::async_runtime::Mutex<transport::StreamStops>>,
+    pub(crate) forwards: Mutex<crate::port_forward::Forwards>,
 }
 
-impl NativeState {
-    fn new(identity: PlatformIdentity, database: ClientDatabase) -> Self {
-        let public_key = encode_hex(identity.secret_key.public().as_bytes());
-        Self {
-            secret_key: identity.secret_key,
-            public_key,
-            device_name: identity.device_name,
-            language: identity.language,
-            can_scan_qr: identity.can_scan_qr,
-            database,
-            terminals: tauri::async_runtime::Mutex::new(HashMap::new()),
-            endpoint: Default::default(),
-            connections: Default::default(),
-            #[cfg(not(target_os = "android"))]
-            forwards: Default::default(),
-            connect_gates: StdMutex::new(HashMap::new()),
-            stream_stops: Default::default(),
-        }
+impl HostCleanup for NativeState {
+    async fn stop_host(&self, key: &str) {
+        #[cfg(not(target_os = "android"))]
+        self.forwards.lock().await.stop_host(key).await;
+        #[cfg(target_os = "android")]
+        let _ = key;
     }
 }
 
@@ -127,11 +84,11 @@ pub(crate) struct NativeContext {
     app: AppHandle<Wry>,
     #[cfg(target_os = "android")]
     android_plugin: Result<PluginHandle<Wry>, String>,
-    initialized: tauri::async_runtime::Mutex<Option<Arc<NativeState>>>,
+    initialized: Mutex<Option<Arc<NativeState>>>,
     registration_reset_allowed: AtomicBool,
     upload_session_id: String,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    storage_key: tauri::async_runtime::Mutex<Option<Zeroizing<[u8; 32]>>>,
+    storage_key: Mutex<Option<Zeroizing<[u8; 32]>>>,
 }
 
 impl NativeContext {
@@ -165,30 +122,13 @@ impl NativeContext {
             app,
             #[cfg(target_os = "android")]
             android_plugin,
-            initialized: tauri::async_runtime::Mutex::new(None),
+            initialized: Mutex::new(None),
             registration_reset_allowed: AtomicBool::new(false),
             upload_session_id: new_upload_session_id(),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
-            storage_key: tauri::async_runtime::Mutex::new(None),
+            storage_key: Mutex::new(None),
         }
     }
-}
-
-/// A random UUID (RFC 4122 version 4) in its hyphenated form.
-fn new_upload_session_id() -> String {
-    let mut bytes = [0u8; 16];
-    bytes.copy_from_slice(&SecretKey::generate().to_bytes()[..16]);
-    bytes[6] = (bytes[6] & 0x0f) | 0x40;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    let hex = encode_hex(bytes);
-    format!(
-        "{}-{}-{}-{}-{}",
-        &hex[0..8],
-        &hex[8..12],
-        &hex[12..16],
-        &hex[16..20],
-        &hex[20..32]
-    )
 }
 
 /// A View's saved state, encrypted with the OS-protected key like the layout.
@@ -294,23 +234,8 @@ pub(crate) async fn native_initial_state(
     context: State<'_, Arc<NativeContext>>,
 ) -> Result<InitialState, String> {
     let state = context.native_state().await?;
-    let registered = state.database.hosts()?;
-    let hosts = {
-        let endpoint = state.endpoint.lock().await;
-        registered
-            .into_iter()
-            .map(|metadata| {
-                let relay = endpoint
-                    .hosts
-                    .iter()
-                    .find(|(key, _)| key == &metadata.public_key)
-                    .map(|(_, relay)| relay.clone());
-                HostInfo { metadata, relay }
-            })
-            .collect()
-    };
     Ok(InitialState {
-        public_key: state.public_key.clone(),
+        public_key: state.core.public_key(),
         device_name: state.device_name.clone(),
         language: state.language.clone(),
         can_scan_qr: state.can_scan_qr,
@@ -327,8 +252,8 @@ pub(crate) async fn native_initial_state(
         can_close_to_exit: cfg!(windows),
         can_popout: cfg!(desktop),
         upload_session_id: context.upload_session_id.clone(),
-        hosts,
-        active_host_key: state.database.active_host_key()?,
+        hosts: state.core.hosts().await?,
+        active_host_key: state.core.active_host_key()?,
     })
 }
 
@@ -338,25 +263,12 @@ pub(crate) async fn native_save_host(
     select: bool,
     context: State<'_, Arc<NativeContext>>,
 ) -> Result<(), String> {
-    let state = context.native_state().await?;
-    state.database.save_host(&host.metadata, select)?;
-    let mut endpoint = state.endpoint.lock().await;
-    let previous = endpoint
-        .hosts
-        .iter()
-        .find(|(key, _)| key == &host.metadata.public_key)
-        .map(|(_, relay)| relay);
-    if previous == host.relay.as_ref() {
-        return Ok(());
-    }
-    let mut hosts = endpoint.hosts.clone();
-    hosts.retain(|(key, _)| key != &host.metadata.public_key);
-    if let Some(relay) = host.relay {
-        hosts.push((host.metadata.public_key, relay));
-    }
-    context.save_relays(&state.database, &hosts).await?;
-    endpoint.hosts = hosts;
-    Ok(())
+    context
+        .native_state()
+        .await?
+        .core
+        .save_host(host, select, context.as_ref())
+        .await
 }
 
 #[tauri::command]
@@ -367,14 +279,17 @@ pub(crate) async fn native_connect(
     app: AppHandle<Wry>,
     context: State<'_, Arc<NativeContext>>,
 ) -> Result<ConnectionResponse, String> {
-    transport::connect(
-        public_key,
-        addresses,
-        relay,
-        app,
-        context.native_state().await?,
-    )
-    .await
+    let state = context.native_state().await?;
+    state
+        .core
+        .connect(
+            public_key,
+            addresses,
+            relay,
+            TauriEvents(app),
+            state.clone(),
+        )
+        .await
 }
 
 #[tauri::command]
@@ -384,13 +299,12 @@ pub(crate) async fn native_request(
     cancel_key: Option<String>,
     context: State<'_, Arc<NativeContext>>,
 ) -> Result<String, String> {
-    transport::request(
-        connection_id,
-        json,
-        cancel_key,
-        context.native_state().await?,
-    )
-    .await
+    context
+        .native_state()
+        .await?
+        .core
+        .request(connection_id, json, cancel_key)
+        .await
 }
 
 #[tauri::command]
@@ -401,14 +315,12 @@ pub(crate) async fn native_subscribe(
     app: AppHandle<Wry>,
     context: State<'_, Arc<NativeContext>>,
 ) -> Result<SubscriptionResponse, String> {
-    transport::subscribe(
-        connection_id,
-        json,
-        cancel_key,
-        app,
-        context.native_state().await?,
-    )
-    .await
+    context
+        .native_state()
+        .await?
+        .core
+        .subscribe(connection_id, json, cancel_key, TauriEvents(app))
+        .await
 }
 
 #[tauri::command]
@@ -416,7 +328,12 @@ pub(crate) async fn native_cancel_stream(
     stream_id: String,
     context: State<'_, Arc<NativeContext>>,
 ) -> Result<(), String> {
-    transport::cancel_stream(stream_id, context.native_state().await?).await
+    context
+        .native_state()
+        .await?
+        .core
+        .cancel_stream(stream_id)
+        .await
 }
 
 #[tauri::command]
@@ -424,7 +341,8 @@ pub(crate) async fn native_disconnect(
     connection_id: String,
     context: State<'_, Arc<NativeContext>>,
 ) -> Result<(), String> {
-    transport::disconnect(connection_id, context.native_state().await?).await
+    let state = context.native_state().await?;
+    state.core.disconnect(connection_id, state.as_ref()).await
 }
 
 #[tauri::command]
@@ -500,42 +418,6 @@ pub(crate) async fn native_scan_qr(
         let _ = context;
         Err("QR scanning is available on Android only".to_owned())
     }
-}
-
-fn decode_hex(input: &str) -> Result<Vec<u8>, String> {
-    if !input.len().is_multiple_of(2) {
-        return Err("hex value has an odd number of characters".to_owned());
-    }
-    input
-        .as_bytes()
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pair| {
-            let high = hex_nibble(pair[0])?;
-            let low = hex_nibble(pair[1])?;
-            Ok((high << 4) | low)
-        })
-        .collect()
-}
-
-fn hex_nibble(value: u8) -> Result<u8, String> {
-    match value {
-        b'0'..=b'9' => Ok(value - b'0'),
-        b'a'..=b'f' => Ok(value - b'a' + 10),
-        b'A'..=b'F' => Ok(value - b'A' + 10),
-        _ => Err("hex value contains a non-hexadecimal character".to_owned()),
-    }
-}
-
-fn encode_hex(bytes: impl AsRef<[u8]>) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut encoded = String::with_capacity(bytes.as_ref().len() * 2);
-    for byte in bytes.as_ref() {
-        encoded.push(char::from(HEX[usize::from(byte >> 4)]));
-        encoded.push(char::from(HEX[usize::from(byte & 0x0f)]));
-    }
-    encoded
 }
 
 #[tauri::command]

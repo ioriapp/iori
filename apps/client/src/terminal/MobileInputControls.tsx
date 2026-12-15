@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type Ref,
+  type ReactNode,
 } from "react";
 import { cn } from "cn";
 import {
@@ -40,6 +41,7 @@ const BATCH_INPUT_MAX_LINES = 5;
 
 export type MobileInputHandle = {
   paste: (text: string) => void;
+  isDraft: (target: EventTarget) => boolean;
   contains: (element: HTMLElement) => boolean;
 };
 
@@ -59,6 +61,8 @@ type Props = {
   desktopWidth: boolean;
   disabled: boolean;
   pasteDisabled: boolean;
+  imagesDisabled: boolean;
+  pasteNotice: ReactNode;
   batchText: string;
   onLive: (value: boolean) => void;
   onWidth: (value: boolean) => void;
@@ -66,7 +70,7 @@ type Props = {
   onBatchBlur: () => void;
   onBatchSend: () => boolean;
   onPaste: () => void;
-  onImages: (files: File[]) => void;
+  onImages: () => void;
   onKey: (key: TerminalAccessoryKey) => void;
   t: (key: string) => string;
 };
@@ -95,11 +99,12 @@ export function MobileInputControls({
   onBatchSend,
   onPaste,
   pasteDisabled,
+  imagesDisabled,
+  pasteNotice,
   onImages,
   onKey,
   t,
 }: Props) {
-  const imagePicker = useRef<HTMLInputElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const expandedField = useRef<HTMLTextAreaElement>(null);
   const expandedContent = useRef<HTMLDivElement>(null);
@@ -128,6 +133,9 @@ export function MobileInputControls({
     [attachInput],
   );
   useImperativeHandle(handle, () => ({
+    isDraft(target) {
+      return target === field.current || target === expandedField.current;
+    },
     contains(element) {
       // The expanded sheet is rendered in a portal outside the Terminal pane.
       return expandedContent.current?.contains(element) ?? false;
@@ -157,11 +165,22 @@ export function MobileInputControls({
     const textarea = field.current;
     if (!visible || !textarea) return;
     let width = textarea.clientWidth;
+    let height = textarea.clientHeight;
     const observer = new ResizeObserver(() => {
       const nextWidth = textarea.clientWidth;
-      if (nextWidth === width) return;
-      width = nextWidth;
-      resizeField();
+      if (nextWidth !== width) {
+        width = nextWidth;
+        resizeField();
+      }
+      // The keyboard can reduce the available height after the browser
+      // has already scrolled the caret into view.
+      if (
+        textarea.clientHeight < height &&
+        document.activeElement === textarea &&
+        textarea.selectionStart === textarea.value.length
+      )
+        textarea.scrollTop = textarea.scrollHeight;
+      height = textarea.clientHeight;
     });
     observer.observe(textarea);
     return () => observer.disconnect();
@@ -188,7 +207,10 @@ export function MobileInputControls({
   return (
     <div
       ref={registerLowerBand}
-      className="mobile-terminal-controls terminal-mobile-controls z-(--z-sticky) w-full shrink-0 border-t border-border bg-background pb-[max(0.3125rem,env(safe-area-inset-bottom))]"
+      className={cn(
+        "mobile-terminal-controls terminal-mobile-controls z-(--z-sticky) flex max-h-full w-full shrink-0 flex-col border-t border-border bg-background",
+        live && "pb-[max(0.3125rem,env(safe-area-inset-bottom))]",
+      )}
       data-iori-panel="terminal-mobile-controls"
     >
       <div className="flex min-h-11 min-w-0 items-center gap-0.5 px-1 py-0.5">
@@ -239,26 +261,13 @@ export function MobileInputControls({
             <Clipboard />
             {showButtonNames && t("Paste")}
           </Button>
-          <input
-            ref={imagePicker}
-            type="file"
-            accept="image/*"
-            multiple
-            hidden
-            data-iori-field="terminal-images"
-            onChange={(event) => {
-              const files = Array.from(event.currentTarget.files ?? []);
-              event.currentTarget.value = "";
-              if (files.length) onImages(files);
-            }}
-          />
           <Button
             variant="ghost"
             size={showButtonNames ? "sm" : "icon-sm"}
             className={toolbarButtonClass}
             onPointerDown={(event) => event.preventDefault()}
-            onClick={() => imagePicker.current?.click()}
-            disabled={disabled}
+            onClick={onImages}
+            disabled={imagesDisabled}
             aria-label={t("Image")}
             data-iori-action="terminal-images"
           >
@@ -282,12 +291,14 @@ export function MobileInputControls({
       </div>
       {!live && (
         <Sheet open={expanded} onOpenChange={setExpanded}>
-          <div className="flex items-end gap-1.5 border-t border-border bg-background px-2 pt-1.5 pb-[max(0.3125rem,env(safe-area-inset-bottom))]">
+          <div className="flex min-h-0 items-end gap-1.5 border-t border-border bg-background px-2 pt-1.5 pb-[max(0.3125rem,env(safe-area-inset-bottom))]">
             <Textarea
               ref={bindField}
               rows={1}
               className="min-h-10 min-w-0 flex-1 field-sizing-fixed overflow-y-auto rounded-md border border-input bg-card px-2.5 py-2 text-[1rem] leading-5 text-foreground"
-              style={{ maxHeight: `calc(${BATCH_INPUT_MAX_LINES}lh + 1rem)` }}
+              style={{
+                maxHeight: `min(100%, ${BATCH_INPUT_MAX_LINES}lh + 1rem)`,
+              }}
               value={batchText}
               onChange={(event) => onBatchText(event.target.value)}
               onBlur={onBatchBlur}
@@ -313,7 +324,7 @@ export function MobileInputControls({
           <SheetContent
             ref={expandedContent}
             side="bottom"
-            className="inset-0 h-full gap-3 p-3"
+            className="terminal-expanded-sheet gap-3 p-3"
             showCloseButton={false}
             aria-describedby={undefined}
             onOpenAutoFocus={(event) => {
@@ -350,6 +361,7 @@ export function MobileInputControls({
               aria-label={t("Type a command…")}
               data-iori-field="terminal-expanded-input"
             />
+            {pasteNotice}
             <div className="flex shrink-0 items-center justify-end">
               {sendButton}
             </div>

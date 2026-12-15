@@ -95,7 +95,7 @@ fn local_exchange(method: &str) -> Result<Value, String> {
     let mut header = [0u8; 4];
     socket.read_exact(&mut header).map_err(|_| "local")?;
     let length = u32::from_be_bytes(header) as usize;
-    if length > crate::native::MAX_FRAME_BYTES {
+    if length > iori_client_core::MAX_FRAME_BYTES {
         return Err("local".into());
     }
     let mut body = vec![0; length];

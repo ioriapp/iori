@@ -1,0 +1,59 @@
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
+
+pub fn content_type(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "index.html" => "text/html; charset=utf-8",
+        "sw.js" => "text/javascript; charset=utf-8",
+        "manifest.webmanifest" => "application/manifest+json",
+        "THIRD-PARTY-LICENSES.txt" => "text/plain; charset=utf-8",
+        "icons/icon-192.png" | "icons/icon-512.png" => "image/png",
+        _ => match name.strip_prefix("assets/")?.rsplit_once('.')?.1 {
+            "js" => "text/javascript; charset=utf-8",
+            "css" => "text/css; charset=utf-8",
+            "svg" => "image/svg+xml",
+            "png" => "image/png",
+            "webp" => "image/webp",
+            "jpg" | "jpeg" => "image/jpeg",
+            "woff" => "font/woff",
+            "woff2" => "font/woff2",
+            "ttf" => "font/ttf",
+            "wasm" => "application/wasm",
+            _ => return None,
+        },
+    })
+}
+
+// Enumerate the build output once. Request paths never reach the filesystem.
+pub fn files(root: &Path) -> io::Result<Vec<(String, PathBuf)>> {
+    fn visit(dir: &Path, prefix: &str, files: &mut Vec<(String, PathBuf)>) -> io::Result<()> {
+        if !dir.symlink_metadata()?.is_dir() {
+            return Err(io::Error::other(
+                "expected a static directory without symlinks",
+            ));
+        }
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            if kind.is_symlink() {
+                return Err(io::Error::other("symlinks in web assets are not allowed"));
+            }
+            let name = format!("{prefix}{}", entry.file_name().to_string_lossy());
+            if kind.is_dir() && matches!(name.as_str(), "assets" | "icons") {
+                visit(&entry.path(), &format!("{name}/"), files)?;
+            } else if kind.is_file() && content_type(&name).is_some() {
+                files.push((name, entry.path()));
+            }
+        }
+        Ok(())
+    }
+    let mut result = Vec::new();
+    visit(root, "", &mut result)?;
+    if !result.iter().any(|(name, _)| name == "index.html") {
+        return Err(io::Error::other("web assets are missing index.html"));
+    }
+    result.sort();
+    Ok(result)
+}

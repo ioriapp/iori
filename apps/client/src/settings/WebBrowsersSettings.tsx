@@ -1,0 +1,249 @@
+import { useCallback, useEffect, useState } from "react";
+import { FieldRow, SettingsSection } from "../components/page-layout.tsx";
+import { Badge } from "../components/ui/badge.tsx";
+import { Button } from "../components/ui/button.tsx";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../components/ui/dialog.tsx";
+import { Input } from "../components/ui/input.tsx";
+import { native } from "../native.ts";
+import {
+  blockWebSession,
+  inviteWebBrowser,
+  listWebBrowsers,
+  revokeWebBrowser,
+  type WebBrowser,
+  type WebInvitation,
+} from "../web-session.ts";
+import { ErrorMessage, type Translate } from "./shared.tsx";
+
+function InvitationField({
+  label,
+  value,
+  action,
+  t,
+}: {
+  label: string;
+  value: string;
+  action: string;
+  t: Translate;
+}) {
+  const [result, setResult] = useState<"copied" | "error">();
+  return (
+    <FieldRow stacked label={label}>
+      <div className="flex min-w-0 items-center gap-2">
+        <Input
+          className="font-mono"
+          aria-label={label}
+          readOnly
+          value={value}
+          onFocus={(event) => event.currentTarget.select()}
+        />
+        <Button
+          variant="outline"
+          onClick={() => {
+            void native.clipboardWrite(value).then(
+              () => setResult("copied"),
+              () => setResult("error"),
+            );
+          }}
+        >
+          {result === "copied" ? t("Copied") : action}
+        </Button>
+      </div>
+      {result === "error" && (
+        <ErrorMessage
+          message={t("Could not copy. Select the text and copy it.")}
+        />
+      )}
+    </FieldRow>
+  );
+}
+
+export function WebBrowsersSettings({
+  t,
+  language,
+  onNestedBack,
+}: {
+  t: Translate;
+  language: string;
+  onNestedBack: (close?: () => void) => void;
+}) {
+  const [browsers, setBrowsers] = useState<WebBrowser[]>();
+  const [invitation, setInvitation] = useState<WebInvitation>();
+  const [selected, setSelected] = useState<WebBrowser>();
+  const [busy, setBusy] = useState<"invite" | "revoke">();
+  const revoking = busy === "revoke";
+  const [error, setError] = useState<string>();
+  const [refresh, setRefresh] = useState(0);
+  const reload = () => setRefresh((value) => value + 1);
+
+  useEffect(() => {
+    let active = true;
+    window.addEventListener("focus", reload);
+    void listWebBrowsers().then(
+      ({ browsers }) => {
+        if (active) {
+          setBrowsers(browsers);
+          setError(undefined);
+        }
+      },
+      () => {
+        if (active) setError("Could not load the list of browsers. Retry.");
+      },
+    );
+    return () => {
+      active = false;
+      window.removeEventListener("focus", reload);
+    };
+  }, [refresh]);
+
+  const closeDialog = useCallback(() => {
+    if (!revoking) setSelected(undefined);
+  }, [revoking]);
+
+  useEffect(() => {
+    onNestedBack(selected ? closeDialog : undefined);
+    return () => onNestedBack(undefined);
+  }, [onNestedBack, selected, closeDialog]);
+
+  async function invite() {
+    setBusy("invite");
+    setError(undefined);
+    try {
+      setInvitation(await inviteWebBrowser());
+    } catch {
+      setError("Could not create the invitation. Retry.");
+    } finally {
+      setBusy(undefined);
+    }
+  }
+
+  async function revoke(browser: WebBrowser) {
+    setBusy("revoke");
+    setError(undefined);
+    try {
+      await revokeWebBrowser(browser.id);
+      if (browser.current) blockWebSession("expired");
+      else reload();
+    } catch {
+      setError("Could not revoke this registration. Retry.");
+    } finally {
+      setBusy(undefined);
+      setSelected(undefined);
+    }
+  }
+
+  const dates = new Intl.DateTimeFormat(language, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+  return (
+    <>
+      <SettingsSection
+        actions={
+          <Button variant="outline" onClick={reload}>
+            {t("Reload")}
+          </Button>
+        }
+        title={t("Registered browsers")}
+      >
+        {error && <ErrorMessage message={t(error)} />}
+        {!browsers && !error && <p role="status">{t("Loading")}</p>}
+        <div role="list" className="section-rows">
+          {browsers?.map((browser) => (
+            <FieldRow key={browser.id} role="listitem">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2 text-sm font-medium [overflow-wrap:anywhere]">
+                  {browser.name}
+                  {browser.current && (
+                    <Badge variant="outline">{t("This browser")}</Badge>
+                  )}
+                </div>
+                <p className="mt-0.5 mb-0 text-xs text-muted-foreground">
+                  {t("Last used")} {dates.format(browser.lastSeenAt)}
+                </p>
+              </div>
+              <Button
+                variant="outline"
+                disabled={Boolean(busy)}
+                onClick={() => setSelected(browser)}
+              >
+                {t("Revoke registration")}
+              </Button>
+            </FieldRow>
+          ))}
+        </div>
+      </SettingsSection>
+      <SettingsSection
+        description={t("Valid for 10 minutes. Can be used once.")}
+        actions={
+          <Button
+            pending={busy === "invite"}
+            disabled={Boolean(busy)}
+            onClick={() => void invite()}
+          >
+            {t("Invite a new browser")}
+          </Button>
+        }
+      >
+        {invitation && (
+          <>
+            <InvitationField
+              key={invitation.inviteUrl}
+              label={t("Invitation link")}
+              action={t("Copy link")}
+              value={invitation.inviteUrl}
+              t={t}
+            />
+            <InvitationField
+              key={invitation.code}
+              label={t("Invitation")}
+              action={t("Copy invitation")}
+              value={invitation.code}
+              t={t}
+            />
+          </>
+        )}
+      </SettingsSection>
+      <Dialog
+        open={Boolean(selected)}
+        onOpenChange={(open) => !open && closeDialog()}
+      >
+        <DialogContent showCloseButton={false}>
+          <DialogHeader>
+            <DialogTitle>{t("Revoke registration")}</DialogTitle>
+            <DialogDescription className="[overflow-wrap:anywhere]">
+              {selected?.name}
+            </DialogDescription>
+          </DialogHeader>
+          <p className="m-0 text-sm leading-relaxed text-muted-foreground">
+            {t(
+              "This browser will disconnect immediately. To use iori again, register it with a new invitation.",
+            )}
+          </p>
+          <DialogFooter>
+            <DialogClose asChild>
+              <Button variant="outline" disabled={revoking}>
+                {t("Cancel")}
+              </Button>
+            </DialogClose>
+            <Button
+              variant="destructive"
+              pending={revoking}
+              onClick={() => selected && void revoke(selected)}
+            >
+              {t("Revoke registration")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}

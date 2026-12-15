@@ -55,6 +55,7 @@ export type Preferences = {
 
 export type SettingsSection =
   | "general"
+  | "browsers"
   | "notifications"
   | "display"
   | "keyboard"

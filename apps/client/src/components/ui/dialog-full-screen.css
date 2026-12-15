@@ -1,13 +1,13 @@
 /* A dialog shown in full on a phone is the screen itself: it has no frame,
    rounded corners or shadow (dialogs.md). */
-@media (max-width: 767px) {
+html[data-iori-mobile="true"] {
   /* Above each dialog's own frame, whatever order the styles load in. */
   .dialog-full-screen[data-slot="dialog-content"][role="dialog"] {
-    inset: 0;
+    inset: var(--iori-viewport-top, 0px) 0 auto;
     width: 100%;
     max-width: 100%;
-    height: 100dvh;
-    max-height: 100dvh;
+    height: var(--iori-viewport-height, 100dvh);
+    max-height: var(--iori-viewport-height, 100dvh);
     translate: none;
     border: 0;
     border-radius: 0;
@@ -28,7 +28,7 @@
   inset: -0.5rem 0 auto;
   border-top: 1px solid var(--border);
 }
-@media (max-width: 767px) {
+html[data-iori-mobile="true"] {
   [data-slot="dialog-content"] {
     --dialog-mobile-control-size: 44px;
     --dialog-mobile-edge: 0.5rem;

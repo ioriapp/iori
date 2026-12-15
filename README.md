@@ -202,6 +202,7 @@ When installed from a terminal, the Host prints an invitation as a QR code and t
 ## Guides
 
 - [Remote access](guides/remote-access.md) — Tailscale, VPN, self-hosted `iroh-relay` and UnifiedPush notifications
+- [Self-hosted WebUI](guides/self-hosted-webui.md) — Running `iori-web` with or without Docker to use iori from a browser or PWA
 - [Running iori Host in WSL](guides/wsl.md) — Setting up and connecting to a Host inside WSL on Windows
 - [Adding CLI definitions](guides/cli-definitions.md) — Writing declarative definitions, hooks, models and custom usage scripts for other CLIs
 - [OpenCode Go usage limits](guides/opencode-usage.md) — Showing OpenCode Go periodic quotas in iori

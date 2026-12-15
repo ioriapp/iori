@@ -5,7 +5,10 @@ import {
   type Locator,
   type BrowserContext,
 } from "@playwright/test";
-import { fork } from "node:child_process";
+import { execFileSync, fork, spawn } from "node:child_process";
+import { once } from "node:events";
+import { createServer } from "node:net";
+import { join, resolve } from "node:path";
 import type {
   PushNotificationSettings,
   RequestMethod,
@@ -21,6 +24,7 @@ import {
 export type ClientPlatform = "web" | "windows" | "android";
 export type TestOptions = {
   clientUpdates: boolean;
+  selfHostedWeb: boolean;
   clientPlatform: ClientPlatform;
   hostEnvironment: Record<string, string> | undefined;
 };
@@ -90,13 +94,60 @@ export type App = Started & {
     restart(page: Page, trigger: () => Promise<void>): Promise<Page>;
   };
 };
-type Fixtures = {
+type Fixtures = TestOptions & {
   app: App;
   registeredApp: App;
-  clientUpdates: boolean;
-  clientPlatform: ClientPlatform;
-  hostEnvironment: Record<string, string> | undefined;
 };
+
+async function withWebServer(
+  app: Started,
+  use: (url: string) => Promise<void>,
+) {
+  const binary = resolve(
+    process.env.CARGO_TARGET_DIR ?? "apps/web/target",
+    "debug",
+    process.platform === "win32" ? "iori-web.exe" : "iori-web",
+  );
+  const data = ["--data-dir", join(app.folder, "..", "web")];
+  const port = createServer();
+  port.listen(Number(process.env.IORI_PORT) || 0, "127.0.0.1");
+  await once(port, "listening");
+  const address = port.address();
+  if (!address || typeof address === "string") throw new Error("Missing port");
+  const listen = `127.0.0.1:${address.port}`;
+  const origin = `http://${listen}`;
+  await port[Symbol.asyncDispose]();
+  execFileSync(binary, [
+    "config",
+    "set",
+    "--listen",
+    listen,
+    "--public-url",
+    origin,
+    ...data,
+  ]);
+  const server = spawn(binary, ["serve", ...data], { stdio: "inherit" });
+  const closed = once(server, "exit");
+  try {
+    await expect
+      .poll(async () => {
+        const session = await fetch(origin + "/api/session").catch(
+          () => undefined,
+        );
+        return session?.ok ? session.json() : undefined;
+      })
+      .toMatchObject({ authenticated: false });
+    const [, url] = execFileSync(binary, ["invite", ...data], {
+      encoding: "utf8",
+    })
+      .trim()
+      .split(/\r?\n/);
+    await use(url);
+  } finally {
+    server.kill("SIGINT");
+    await closed;
+  }
+}
 
 const queuedUiRegistration = new WeakSet<App>();
 const realClients = new WeakMap<
@@ -127,6 +178,7 @@ async function registerRealClientThroughUi(
 
 export const test = base.extend<Fixtures>({
   clientUpdates: [false, { option: true }],
+  selfHostedWeb: [false, { option: true }],
   clientPlatform: ["web", { option: true }],
   hostEnvironment: [undefined, { option: true }],
   page: [
@@ -170,7 +222,7 @@ export const test = base.extend<Fixtures>({
     { scope: "test", timeout: 90_000 },
   ],
   app: async (
-    { browser, clientUpdates, clientPlatform, hostEnvironment },
+    { browser, clientUpdates, clientPlatform, hostEnvironment, selfHostedWeb },
     use,
     info,
   ) => {
@@ -278,6 +330,10 @@ export const test = base.extend<Fixtures>({
           const client = realClients.get(targetPage);
           if (client?.back) {
             await client.back();
+            return;
+          }
+          if (clientPlatform === "web" && info.project.use.isMobile) {
+            await targetPage.goBack();
             return;
           }
           await targetPage.keyboard.press("Alt+ArrowLeft");
@@ -449,7 +505,7 @@ export const test = base.extend<Fixtures>({
     try {
       const app = await call<Started>("start", {
         updates: clientUpdates,
-        realClient,
+        realClient: realClient || selfHostedWeb,
         environment: hostEnvironment,
       });
       info.annotations.push(
@@ -457,7 +513,9 @@ export const test = base.extend<Fixtures>({
         { type: "setupMs", description: String(performance.now() - started) },
       );
       bodyStarted = performance.now();
-      await use(makeApp(app));
+      if (selfHostedWeb)
+        await withWebServer(app, (url) => use(makeApp({ ...app, url })));
+      else await use(makeApp(app));
     } finally {
       if (bodyStarted !== undefined) {
         const registrationMs = Number(

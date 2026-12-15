@@ -1,4 +1,5 @@
 import { translator } from "../i18n.ts";
+import { randomUuid } from "../random-uuid.ts";
 import { useNarrowBack } from "../reading/useNarrowBack.ts";
 import {
   useCallback,
@@ -1793,7 +1794,7 @@ function GitWorkspace({
             setComments((current) => [
               ...current,
               {
-                id: crypto.randomUUID(),
+                id: randomUuid(),
                 path: change.path,
                 absolutePath: change.absolutePath,
                 ...draft,

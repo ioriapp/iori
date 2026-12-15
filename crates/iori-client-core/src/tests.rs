@@ -1,0 +1,215 @@
+use super::*;
+use iori_iroh_config::endpoint_builder;
+use iroh::{Endpoint, endpoint::Connection};
+use serde_json::{Value, json};
+use std::{fs, path::PathBuf};
+use tokio::sync::mpsc;
+
+struct TestCipher;
+
+impl ViewCipher for TestCipher {
+    async fn protect_view(&self, plaintext: &str) -> Result<Vec<u8>, String> {
+        Ok(plaintext.bytes().map(|byte| !byte).collect())
+    }
+
+    async fn unprotect_view(&self, bytes: &[u8]) -> Result<String, String> {
+        String::from_utf8(bytes.iter().map(|byte| !byte).collect()).map_err(|e| e.to_string())
+    }
+}
+
+struct TestDevice {
+    dir: PathBuf,
+    key: SecretKey,
+}
+
+impl TestDevice {
+    fn new() -> Self {
+        let dir = std::env::temp_dir().join(new_upload_session_id());
+        fs::create_dir(&dir).unwrap();
+        Self {
+            dir,
+            key: SecretKey::generate(),
+        }
+    }
+
+    async fn open(&self) -> Arc<ClientCore> {
+        let database = ClientDatabase::open(&self.dir).unwrap();
+        Arc::new(ClientCore::new(self.key.clone(), database, &TestCipher).await)
+    }
+}
+
+impl Drop for TestDevice {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+#[tokio::test]
+async fn reopening_restores_registrations_selection_and_encrypted_views() {
+    let device = TestDevice::new();
+    let core = device.open().await;
+    assert!(core.hosts().await.unwrap().is_empty());
+    assert_eq!(core.active_host_key().unwrap(), None);
+    let first = json!({
+        "publicKey": "a", "hostName": "first", "addresses": ["host:1"],
+        "sshDestination": "ssh-host", "relay": {"url": "https://relay.example/", "token": "secret"}
+    });
+    let second = json!({
+        "publicKey": "b", "hostName": "second", "addresses": ["127.0.0.1:2"],
+        "sshDestination": null, "connectionScope": "loopback", "relay": null
+    });
+    let mut host: HostInfo = serde_json::from_value(first.clone()).unwrap();
+    core.save_host(host.clone(), true, &TestCipher)
+        .await
+        .unwrap();
+    host.metadata.ssh_destination = None;
+    core.save_host(host, false, &TestCipher).await.unwrap();
+    core.save_host(
+        serde_json::from_value(second.clone()).unwrap(),
+        false,
+        &TestCipher,
+    )
+    .await
+    .unwrap();
+    let draft = json!({ "draft": "保存した下書き" });
+    core.save_view("view:editor", draft.clone(), &TestCipher)
+        .await
+        .unwrap();
+    drop(core);
+
+    let stored: Vec<u8> = rusqlite::Connection::open(device.dir.join(DATABASE_FILE))
+        .unwrap()
+        .query_row(
+            "SELECT ciphertext FROM client_views WHERE scope = 'view:editor'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        stored,
+        TestCipher.protect_view(&draft.to_string()).await.unwrap()
+    );
+    let restored = device.open().await;
+    assert_eq!(restored.active_host_key().unwrap().as_deref(), Some("a"));
+    assert_eq!(
+        serde_json::to_value(restored.hosts().await.unwrap()).unwrap(),
+        json!([first, second])
+    );
+    assert_eq!(
+        restored
+            .load_view::<Value>("view:editor", &TestCipher)
+            .await
+            .unwrap(),
+        Some(draft)
+    );
+}
+
+#[derive(Clone)]
+struct Events(mpsc::UnboundedSender<(&'static str, Value)>);
+
+impl EventSink for Events {
+    fn emit<T: Serialize + Clone>(&self, name: &'static str, payload: T) -> Result<(), String> {
+        self.0
+            .send((name, serde_json::to_value(payload).unwrap()))
+            .map_err(|e| e.to_string())
+    }
+}
+
+struct Cleanup;
+
+impl HostCleanup for Cleanup {
+    async fn stop_host(&self, _: &str) {}
+}
+
+async fn connect(core: &Arc<ClientCore>) -> (Endpoint, Connection, String) {
+    let host = endpoint_builder(SecretKey::generate(), &[([127, 0, 0, 1], 0).into()], vec![])
+        .unwrap()
+        .bind()
+        .await
+        .unwrap();
+    let (events, _) = mpsc::unbounded_channel();
+    let (peer, client) = tokio::join!(
+        async { host.accept().await.unwrap().await.unwrap() },
+        async {
+            core.connect(
+                encode_hex(host.id().as_bytes()),
+                vec![host.bound_sockets()[0].to_string()],
+                None,
+                Events(events),
+                Arc::new(Cleanup),
+            )
+            .await
+            .unwrap()
+        }
+    );
+    (host, peer, client.connection_id)
+}
+
+#[tokio::test]
+async fn frames_use_big_endian_byte_lengths_and_reject_more_than_four_mib() {
+    let device = TestDevice::new();
+    let core = device.open().await;
+    let (_host, peer, id) = connect(&core).await;
+    let client = core.get_connection(&id).await.unwrap();
+    let (mut send, _receive) = client.open_bi().await.unwrap();
+    let frame = encode_frame("字".as_bytes()).unwrap();
+    assert_eq!(&frame[..4], &[0, 0, 0, 3]);
+    send.write_all(&frame).await.unwrap();
+    let limit = 4 * 1024 * 1024;
+    assert!(encode_frame(&vec![0; limit]).is_ok());
+    assert!(encode_frame(&vec![0; limit + 1]).is_err());
+    send.write_all(&((limit + 1) as u32).to_be_bytes())
+        .await
+        .unwrap();
+    send.finish().unwrap();
+    let (_send, mut receive) = peer.accept_bi().await.unwrap();
+    assert_eq!(
+        read_frame(&mut receive).await.unwrap().as_deref(),
+        Some("字")
+    );
+    assert!(matches!(
+        read_frame(&mut receive).await,
+        Err(FrameReadError::TooLarge)
+    ));
+}
+
+#[tokio::test]
+async fn terminal_input_drains_and_finishes_after_the_host_ends_output() {
+    let device = TestDevice::new();
+    let core = device.open().await;
+    let (_host, peer, id) = connect(&core).await;
+    let (events, mut received) = mpsc::unbounded_channel();
+    let open = r#"{"kind":"terminal","action":"open","terminalId":"term"}"#;
+    core.terminal_open(id.clone(), "term".into(), open.into(), Events(events))
+        .await
+        .unwrap();
+    let (mut output, mut input) = peer.accept_bi().await.unwrap();
+    assert_eq!(read_frame(&mut input).await.unwrap().as_deref(), Some(open));
+    let frame = r#"{"kind":"terminal.output","data":"ready","sequence":1}"#;
+    write_frame(&mut output, frame.as_bytes()).await.unwrap();
+    output.finish().unwrap();
+    assert_eq!(
+        received.recv().await.unwrap(),
+        (
+            "native://terminal-frame",
+            json!({"connectionId": id, "streamId": "term", "json": frame})
+        )
+    );
+    core.terminal_acknowledge("term".into()).await.unwrap();
+    assert_eq!(
+        received.recv().await.unwrap(),
+        (
+            "native://terminal-ended",
+            json!({"connectionId": id, "streamId": "term", "reason": null})
+        )
+    );
+    let last = r#"{"kind":"terminal.input","data":"last"}"#;
+    core.terminal_write("term".into(), last.into())
+        .await
+        .unwrap();
+    // Keep a reference so that dropping the QUIC writer cannot send FIN for us.
+    let _writer = core.terminals.lock().await["term"].clone();
+    core.terminal_detach("term".into()).await.unwrap();
+    assert_eq!(read_frame(&mut input).await.unwrap().as_deref(), Some(last));
+    assert_eq!(read_frame(&mut input).await.unwrap(), None);
+}

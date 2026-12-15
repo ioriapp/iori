@@ -28,8 +28,8 @@ fn parse_keys(text: &[u8]) -> Result<(SecretKey, Zeroizing<[u8; 32]>), &'static 
     let mut keys = Zeroizing::new([[0; 32]; 2]);
     for (key, encoded) in keys.iter_mut().zip(text.as_chunks::<64>().0) {
         for (byte, pair) in key.iter_mut().zip(encoded.as_chunks::<2>().0) {
-            let high = super::hex_nibble(pair[0]).map_err(|_| KEYCHAIN_READ_ERROR)?;
-            let low = super::hex_nibble(pair[1]).map_err(|_| KEYCHAIN_READ_ERROR)?;
+            let high = iori_client_core::hex_nibble(pair[0]).map_err(|_| KEYCHAIN_READ_ERROR)?;
+            let low = iori_client_core::hex_nibble(pair[1]).map_err(|_| KEYCHAIN_READ_ERROR)?;
             *byte = high << 4 | low;
         }
     }
@@ -64,7 +64,7 @@ mod keychain {
         data: &Path,
     ) -> Result<(SecretKey, Zeroizing<[u8; 32]>), String> {
         let has_database = data
-            .join(crate::native::storage::DATABASE_FILE)
+            .join(iori_client_core::DATABASE_FILE)
             .try_exists()
             .map_err(|e| e.to_string())?;
         if let Some(secret) = read(identifier)? {
@@ -75,7 +75,9 @@ mod keychain {
         }
 
         let keys = Zeroizing::new(<[u8; 64]>::try_generate().map_err(|_| KEYCHAIN_ACCESS_ERROR)?);
-        let text = Arc::new(Zeroizing::new(crate::native::encode_hex(keys.as_slice())));
+        let text = Arc::new(Zeroizing::new(iori_client_core::encode_hex(
+            keys.as_slice(),
+        )));
         // SecItemAdd without kSecUseDataProtectionKeychain uses the file keychain.
         // Add only: a second Client starting up must retain the first Client's keys.
         let mut item = ItemAddOptions::new(ItemAddValue::Data {

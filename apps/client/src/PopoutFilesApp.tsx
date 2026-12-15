@@ -24,6 +24,7 @@ import {
   type ClientOs,
   type HostInfo,
 } from "./native.ts";
+import { randomUuid } from "./random-uuid.ts";
 import {
   MAIN_WINDOW_LABEL,
   POPOUT_FILES_LABEL,
@@ -79,7 +80,7 @@ const send = (message: PopoutToMainMessage) =>
  * connection again when that one is lost, and never closes it, because the main
  * window may be using it.
  */
-class PopoutConnection implements HostConnections {
+export class PopoutConnection implements HostConnections {
   #host?: HostInfo;
   #connectionId?: string;
   #snapshot: { connectedHosts: string[] } = { connectedHosts: [] };
@@ -120,7 +121,7 @@ class PopoutConnection implements HostConnections {
     };
   }
 
-  attach(host: HostInfo, connectionId: string) {
+  attach(host: HostInfo, connectionId = "") {
     this.detach();
     this.#host = host;
     const attachment = this.#attachment;
@@ -136,7 +137,7 @@ class PopoutConnection implements HostConnections {
         JSON.stringify({
           kind: "request",
           method: "host.info",
-          operationId: crypto.randomUUID(),
+          operationId: randomUuid(),
           params: {},
         }),
       )
@@ -222,7 +223,7 @@ type RequestName =
 /** undefined while loading; "unavailable" when there is nothing usable to show. */
 type Shown = Session | "unavailable" | undefined;
 
-function useAppearance({ theme, uiFontSize, locale }: Appearance) {
+export function useAppearance({ theme, uiFontSize, locale }: Appearance) {
   const [systemDark, setSystemDark] = useState(
     () => window.matchMedia("(prefers-color-scheme: dark)").matches,
   );
@@ -641,6 +642,35 @@ export function PopoutFilesApp() {
   );
 }
 
+export function useFilesShortcuts(
+  enabled: boolean,
+  onNavigateFiles: (path?: string) => void,
+) {
+  const [quickOpen, setQuickOpen] = useState(false);
+  useEffect(() => {
+    if (!enabled) return;
+    const keydown = (event: KeyboardEvent) => {
+      if (
+        event.isComposing ||
+        event.altKey ||
+        !(event.ctrlKey || event.metaKey)
+      )
+        return;
+      const key = event.key.toLowerCase();
+      if (key === "p" && !event.shiftKey) {
+        event.preventDefault();
+        setQuickOpen(true);
+      } else if (key === "f" && event.shiftKey) {
+        event.preventDefault();
+        onNavigateFiles();
+      }
+    };
+    window.addEventListener("keydown", keydown);
+    return () => window.removeEventListener("keydown", keydown);
+  }, [enabled, onNavigateFiles]);
+  return { quickOpen, setQuickOpen };
+}
+
 function PopoutFilesView({
   session,
   locale,
@@ -677,28 +707,10 @@ function PopoutFilesView({
         : undefined,
     [payload.revealInFileManager, clientOs],
   );
-  const [quickOpen, setQuickOpen] = useState(false);
-  useEffect(() => {
-    if (viewKind !== "files") return;
-    const keydown = (event: KeyboardEvent) => {
-      if (
-        event.isComposing ||
-        event.altKey ||
-        !(event.ctrlKey || event.metaKey)
-      )
-        return;
-      const key = event.key.toLowerCase();
-      if (key === "p" && !event.shiftKey) {
-        event.preventDefault();
-        setQuickOpen(true);
-      } else if (key === "f" && event.shiftKey) {
-        event.preventDefault();
-        onNavigateFiles();
-      }
-    };
-    window.addEventListener("keydown", keydown);
-    return () => window.removeEventListener("keydown", keydown);
-  }, [viewKind, onNavigateFiles]);
+  const { quickOpen, setQuickOpen } = useFilesShortcuts(
+    viewKind === "files",
+    onNavigateFiles,
+  );
 
   const selectWorktree = (path: string) =>
     void send({ kind: "select-worktree", scopeKey, path });

@@ -6,6 +6,7 @@ import type {
   WorktreeRemovalPreview,
 } from "@iori/protocol";
 import { connection } from "./connection.ts";
+import { randomUuid } from "./random-uuid.ts";
 import { notices } from "./notices.ts";
 import { worktreeLabel } from "./workspace-panel.tsx";
 
@@ -70,7 +71,7 @@ function failedNotice(
   t: (key: string) => string,
 ) {
   if (!failures.length) return;
-  const key = `worktree-removal:${crypto.randomUUID()}`;
+  const key = `worktree-removal:${randomUuid()}`;
   const retry = failures.filter((item) => !item.removed);
   const branchOnly = failures.length === 1 && failures[0].removed;
   const removeCommandOnly =
@@ -184,7 +185,7 @@ export const worktreeRemovalFlow = {
       removalTree(preview.items.filter((item) => paths.includes(item.path))),
     );
     const pending: Pending = {
-      id: crypto.randomUUID(),
+      id: randomUuid(),
       hostKey: target.host.publicKey,
       paths: items.map((item) => item.path),
       disconnected: false,

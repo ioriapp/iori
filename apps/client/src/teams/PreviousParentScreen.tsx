@@ -1,6 +1,7 @@
 import { useEffect, useState, type ComponentProps } from "react";
 import type { TerminalSummary, TerminalWindowsPty } from "@iori/protocol";
 import { connection } from "../connection.ts";
+import { randomUuid } from "../random-uuid.ts";
 import { TerminalPane } from "../terminal/TerminalPane.tsx";
 import { Button } from "../components/ui/button.tsx";
 import {
@@ -38,7 +39,7 @@ export function PreviousParentScreen({
   t: (key: string) => string;
   onClose: () => void;
 }) {
-  const [viewId] = useState(() => crypto.randomUUID());
+  const [viewId] = useState(() => randomUuid());
   const [screen, setScreen] = useState<{
     terminal: TerminalSummary;
     windowsPty?: TerminalWindowsPty;

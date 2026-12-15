@@ -1,6 +1,7 @@
 .pnpm/
 .local/
 **/dist/
+**/dist-web/
 **/target/
 **/gen/
 **/node_modules/

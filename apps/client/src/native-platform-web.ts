@@ -1,15 +1,24 @@
-// Development only: Vite never resolves this module for a product build.
-import { isTauri } from "@tauri-apps/api/core";
-import * as tauri from "./native-platform-tauri.ts";
+import release from "../../../release-version.json" with { type: "json" };
+import { translator } from "./i18n.ts";
+import { readWebClipboard } from "./terminal/terminal-clipboard.ts";
+import {
+  blockWebSession,
+  getWebSession,
+  onWebSessionProblem,
+  webSessionProblem,
+} from "./web-session.ts";
+import { randomUuid } from "./random-uuid.ts";
+import { readWebNotification, registerWebWorker } from "./web-push.ts";
 
+declare const __IORI_WEB_BUILD__: boolean;
 declare const __IORI_WEB_BRIDGE_URL__: string;
+
+export const isWebRuntime: boolean = true;
+export const isProductWeb = __IORI_WEB_BUILD__;
+export const hasWindowChrome = false;
 
 type Receiver = (event: { payload: unknown }) => void;
 const listeners = new Map<string, Set<Receiver>>();
-const pending = new Map<
-  number,
-  { resolve: (value: unknown) => void; reject: (error: Error) => void }
->();
 let nextId = 0;
 const fileSaves = new Map<string, FileSystemWritableFileStream>();
 declare global {
@@ -19,66 +28,176 @@ declare global {
     }) => Promise<FileSystemFileHandle>;
   }
 }
-let socket: WebSocket | undefined;
-let opening: Promise<WebSocket> | undefined;
+let bridge: ReturnType<typeof openBridge> | undefined;
+let checkingSession: Promise<boolean> | undefined;
+let receivedHello = false;
 
-// Development counterpart of the OS click queue, consumed by the same controller.
+if (isProductWeb) onWebSessionProblem(() => bridge?.disconnect());
+
 const notificationClicks: unknown[] = [];
-window.addEventListener("iori:notification-click", (event) => {
-  notificationClicks.push((event as CustomEvent<unknown>).detail);
+function queueNotification(target: unknown) {
+  notificationClicks.push(target);
   deliver("native://notification-pending", undefined);
-});
+}
+if (isProductWeb) {
+  const target = readWebNotification();
+  if (target) queueNotification(target);
+  if (window.isSecureContext && navigator.serviceWorker) {
+    navigator.serviceWorker.addEventListener("message", ({ data }) => {
+      if (data?.type === "iori:notification-click")
+        queueNotification(data.target);
+    });
+    void registerWebWorker().catch(() => undefined);
+  }
+} else {
+  window.addEventListener("iori:notification-click", (event) => {
+    queueNotification((event as CustomEvent<unknown>).detail);
+  });
+}
 
 function deliver(event: string, payload: unknown) {
   for (const fn of [...(listeners.get(event) ?? [])]) fn({ payload });
 }
 
-// A path is the bridge on the server that served this page. Resolve it against
-// the address the browser used, which a forwarded port changes.
+// A restart can make the first session check fail too. Share the check while
+// it is running, but verify the current registration when reconnecting later.
+function checkSession() {
+  return (checkingSession ??= getWebSession()
+    .then(
+      (session) =>
+        session.authenticated && !!session.browserId && !webSessionProblem(),
+    )
+    .catch(() => false)
+    .finally(() => {
+      checkingSession = undefined;
+    }));
+}
+
+// The product build supplies a fixed path. Only development can inject a
+// separate WebSocket URL, including the per-test URL from the E2E server.
 function bridgeUrl() {
   const url = __IORI_WEB_BRIDGE_URL__;
-  if (!url.startsWith("/")) return url;
+  if (!isProductWeb && !url.startsWith("/")) return url;
   const scheme = location.protocol === "https:" ? "wss:" : "ws:";
   return `${scheme}//${location.host}${url}`;
 }
 
-function connect() {
-  if (socket?.readyState === WebSocket.OPEN) return Promise.resolve(socket);
-  if (opening) return opening;
+function bridgeError(opened: boolean) {
+  if (!isProductWeb)
+    return new Error(
+      opened
+        ? "開発用bridgeから切断されました。ページを再読み込みしてください。"
+        : "開発用bridgeに接続できませんでした。bridgeを再起動してください。",
+    );
+  const t = translator(document.documentElement.lang || navigator.language);
+  return new Error(
+    t(
+      opened
+        ? "Disconnected from iori-web."
+        : "Could not connect to iori-web. Check your connection and try again.",
+    ),
+  );
+}
+
+function openBridge() {
   const ws = new WebSocket(bridgeUrl());
-  socket = ws;
-  opening = new Promise<WebSocket>((resolve, reject) => {
-    ws.addEventListener("open", () => {
-      opening = undefined;
-      resolve(ws);
-    });
-    ws.addEventListener("error", () => {
-      reject(
-        new Error(
-          "開発用bridgeに接続できませんでした。bridgeを再起動してください。",
-        ),
-      );
-    });
-    ws.addEventListener("close", () => {
-      opening = undefined;
-      const error = new Error(
-        "開発用bridgeから切断されました。ページを再読み込みしてください。",
-      );
-      reject(error);
-      for (const call of pending.values()) call.reject(error);
-      pending.clear();
-      // No requests are replayed. A page reload opens a fresh bridge session.
-    });
+  const connections = new Set<string>();
+  const pending = new Map<
+    number,
+    { resolve: (value: unknown) => void; reject: (error: Error) => void }
+  >();
+  let opened = false;
+  let probe: { id: number; timer: number } | undefined;
+  let rejectOpening: (error: Error) => void;
+
+  function clearProbe() {
+    if (probe) clearTimeout(probe.timer);
+    probe = undefined;
+  }
+
+  function foreground() {
+    clearProbe();
+    if (
+      document.visibilityState !== "visible" ||
+      ws.readyState !== WebSocket.OPEN
+    )
+      return;
+    const id = ++nextId;
+    ws.send(JSON.stringify({ type: "ping", id }));
+    probe = { id, timer: window.setTimeout(disconnect, 5000) };
+  }
+
+  function disconnect() {
+    if (bridge?.ws !== ws) return;
+    bridge = undefined;
+    clearProbe();
+    document.removeEventListener("visibilitychange", foreground);
+    ws.close();
+    const error = bridgeError(opened);
+    rejectOpening(error);
+    for (const call of pending.values()) call.reject(error);
+    pending.clear();
+    // A WebSocket close carries no HTTP status. Check the cookie even when
+    // there are no Hosts to reconnect, and before opening another socket.
+    if (isProductWeb && !webSessionProblem()) void checkSession();
+    for (const connectionId of connections)
+      deliver("native://disconnected", {
+        connectionId,
+        reason: "bridge_disconnected",
+      });
+    connections.clear();
+  }
+
+  const ready = new Promise<void>((resolve, reject) => {
+    rejectOpening = reject;
+    if (isProductWeb) document.addEventListener("visibilitychange", foreground);
+    else
+      ws.addEventListener("open", () => {
+        opened = true;
+        resolve();
+      });
+    ws.addEventListener("error", disconnect);
+    ws.addEventListener("close", disconnect);
     ws.addEventListener("message", ({ data }) => {
+      if (bridge?.ws !== ws) return;
       const message = JSON.parse(String(data)) as {
+        type?: string;
+        version?: string;
+        protocolVersion?: number;
         id?: number;
         event?: string;
-        payload?: unknown;
+        payload?: { connectionId?: string };
         result?: unknown;
         error?: string;
       };
-      if (message.event) deliver(message.event, message.payload);
-      else if (message.id !== undefined) {
+      if (isProductWeb && message.type === "hello") {
+        if (opened) return;
+        if (
+          message.version !== release.version ||
+          message.protocolVersion !== 1
+        ) {
+          blockWebSession("outdated");
+          return;
+        }
+        opened = true;
+        resolve();
+        if (receivedHello) deliver("native://web-reconnected", undefined);
+        receivedHello = true;
+        return;
+      }
+      if (isProductWeb && message.type === "pong") {
+        if (probe && message.id === probe.id) clearProbe();
+        return;
+      }
+      if (!opened) return;
+      if (message.event) {
+        if (
+          message.event === "native://disconnected" &&
+          message.payload?.connectionId
+        )
+          connections.delete(message.payload.connectionId);
+        deliver(message.event, message.payload);
+      } else if (message.id !== undefined) {
         const call = pending.get(message.id);
         pending.delete(message.id);
         if (message.error) call?.reject(new Error(message.error));
@@ -86,21 +205,20 @@ function connect() {
       }
     });
   });
-  return opening;
+  return { ws, ready, disconnect, pending, connections };
 }
 
 export async function invoke<T>(
   command: string,
   args: Record<string, unknown> = {},
 ): Promise<T> {
-  if (isTauri()) return tauri.invoke<T>(command, args);
   if (command === "native_file_save_begin") {
     try {
       const target = await window.showSaveFilePicker({
         suggestedName: String(args.name),
       });
       const stream = await target.createWritable();
-      const id = crypto.randomUUID();
+      const id = randomUuid();
       fileSaves.set(id, stream);
       return id as T;
     } catch (error) {
@@ -130,20 +248,9 @@ export async function invoke<T>(
     }
     return undefined as T;
   }
-  // Browser/OS gestures stay in Chromium, rather than changing this LXC's clipboard.
-  if (command === "native_clipboard_content") {
-    const items = await navigator.clipboard.read();
-    for (const item of items) {
-      if (!item.types.includes("text/plain")) continue;
-      const text = await (await item.getType("text/plain")).text();
-      if (text) return { text } as T;
-    }
-    for (const item of items) {
-      if (!item.types.includes("image/png")) continue;
-      return { png: await item.getType("image/png") } as T;
-    }
-    return { text: "" } as T;
-  }
+  // Clipboard access belongs to the browser device.
+  if (command === "native_clipboard_content")
+    return (await readWebClipboard(window.isSecureContext, navigator)) as T;
   if (command === "native_clipboard_read")
     return (await navigator.clipboard.readText()) as T;
   if (command === "native_clipboard_write") {
@@ -157,7 +264,7 @@ export async function invoke<T>(
     window.open(url.href, "_blank", "noopener,noreferrer");
     return undefined as T;
   }
-  if (command === "native_reveal_in_file_manager") {
+  if (!isProductWeb && command === "native_reveal_in_file_manager") {
     const { path } = args;
     if (
       typeof path !== "string" ||
@@ -174,7 +281,7 @@ export async function invoke<T>(
     );
     return undefined as T;
   }
-  // The development browser has no second window. It never offers a pop-out,
+  // The browser has no second window. It never offers a pop-out,
   // and refuses one rather than hiding a View in a window that cannot open.
   if (command === "native_popout_open")
     throw new Error("Pop-out windows are not available in the browser");
@@ -182,9 +289,9 @@ export async function invoke<T>(
   if (command === "native_popout_get_payload") return null as T;
   if (command === "native_popout_close" || command === "native_popout_emit")
     return undefined as T;
-  if (command === "native_notification_request_permission")
+  if (!isProductWeb && command === "native_notification_request_permission")
     return "granted" as T;
-  if (command === "native_notify") {
+  if (!isProductWeb && command === "native_notify") {
     // E2E observes the request at the same boundary as OS delivery. No browser
     // notification is presented or claimed as native acceptance.
     window.dispatchEvent(
@@ -202,19 +309,48 @@ export async function invoke<T>(
     return undefined as T;
   if (command === "native_take_notifications")
     return notificationClicks.splice(0) as T;
+  // Presence is refreshed on reconnect. Hiding a tab must not open a socket.
+  if (
+    command === "native_web_presence" &&
+    bridge?.ws.readyState !== WebSocket.OPEN
+  )
+    return undefined as T;
   if (command === "native_initial_state")
     args = {
       language: navigator.language,
       mobile: matchMedia("(max-width: 767px)").matches,
     };
-  const ws = await connect();
+  if (bridge && bridge.ws.readyState >= WebSocket.CLOSING) bridge.disconnect();
+  if (isProductWeb) {
+    if (webSessionProblem()) throw bridgeError(true);
+    if (
+      !bridge &&
+      (receivedHello || checkingSession) &&
+      !(await checkSession())
+    )
+      throw bridgeError(true);
+  }
+  const current = (bridge ??= openBridge());
+  await current.ready;
+  if (current !== bridge) throw bridgeError(true);
   const id = ++nextId;
   return new Promise<T>((resolve, reject) => {
-    pending.set(id, { resolve: (value) => resolve(value as T), reject });
+    current.pending.set(id, {
+      resolve(value) {
+        if (isProductWeb && command === "native_connect")
+          current.connections.add(
+            (value as { connectionId: string }).connectionId,
+          );
+        if (isProductWeb && command === "native_disconnect")
+          current.connections.delete(String(args.connectionId));
+        resolve(value as T);
+      },
+      reject,
+    });
     try {
-      ws.send(JSON.stringify({ id, command, args }));
+      current.ws.send(JSON.stringify({ id, command, args }));
     } catch (error) {
-      pending.delete(id);
+      current.pending.delete(id);
       reject(error);
     }
   });
@@ -224,7 +360,6 @@ export async function listen<T>(
   event: string,
   fn: (event: { payload: T }) => void,
 ): Promise<() => void> {
-  if (isTauri()) return tauri.listen<T>(event, fn);
   const receiver: Receiver = ({ payload }) => fn({ payload: payload as T });
   const receivers = listeners.get(event) ?? new Set<Receiver>();
   receivers.add(receiver);
@@ -241,39 +376,24 @@ export async function listen<T>(
   };
 }
 
-export async function listenCurrentWindow<T>(
-  event: string,
-  fn: (event: { payload: T }) => void,
-): Promise<() => void> {
-  if (isTauri()) return tauri.listenCurrentWindow<T>(event, fn);
-  return listen<T>(event, fn);
-}
+export const listenCurrentWindow = listen;
 
-export async function onBackButtonPress(fn: () => void) {
-  if (isTauri()) return tauri.onBackButtonPress(fn);
-  // The development browser uses Alt+Left for the Android back callback.
+export async function onBack(handler: () => boolean): Promise<() => void> {
   const back = (event: KeyboardEvent) => {
     if (event.altKey && event.key === "ArrowLeft") {
       event.preventDefault();
-      fn();
+      handler();
     }
   };
   window.addEventListener("keydown", back);
-  return {
-    unregister: async () => window.removeEventListener("keydown", back),
-  };
+  return () => window.removeEventListener("keydown", back);
 }
 
-export const hasWindowChrome = isTauri() && tauri.hasWindowChrome;
-
-export async function destroyCurrentWindow() {
-  if (isTauri()) await tauri.destroyCurrentWindow();
-}
+export async function destroyCurrentWindow() {}
 
 export async function onCurrentWindowCloseRequested(
-  handler: () => Promise<boolean> | boolean,
+  _handler: () => Promise<boolean> | boolean,
 ): Promise<() => void> {
   // A browser tab closes by itself; there is nothing to hold back.
-  if (isTauri()) return tauri.onCurrentWindowCloseRequested(handler);
   return () => {};
 }

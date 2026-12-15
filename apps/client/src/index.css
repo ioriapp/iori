@@ -14,6 +14,16 @@
 }
 
 @custom-variant dark (&:is(.dark *));
+@custom-variant mobile (&:is(html[data-iori-mobile="true"] *));
+@custom-variant desktop (&:is(html[data-iori-mobile="false"] *));
+
+/* The drawer and expanded input are portalled outside the app frame. */
+[data-slot="sidebar"][data-mobile="true"],
+.terminal-expanded-sheet {
+  top: var(--iori-viewport-top, 0px);
+  bottom: auto;
+  height: var(--iori-viewport-height, 100dvh);
+}
 
 @theme inline {
   /* Typography scale (all rem so html font-size 12px-24px scales cleanly) */

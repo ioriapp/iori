@@ -9,8 +9,10 @@
 | `packages/protocol/`                   | HostとReactが共有する要求・出来事・招待・枠と入口の検査               |
 | `apps/host/native/`                    | Hostからirohを呼ぶNode addon                                          |
 | `crates/iori-iroh-config/`             | HostとClientのiroh endpoint設定                                       |
+| `crates/iori-client-core/`             | Clientの通信、Terminalストリーム、登録情報と画面状態のSQLiteへの保存  |
 | `apps/host/src/main.ts`                | Hostの起動と終了。Node.js 24がTypeScriptを直接実行する                |
 | `apps/client/src/`                     | Reactの画面本体（Tailwind CSS v4・shadcn/uiのフラット・ヘアラインUI） |
+| `apps/web/`                            | セルフホストWebUIの配信・ブラウザーの登録・Hostへの接続               |
 | `apps/client/src-tauri/`               | Tauriのnative入口とAndroidプロジェクト                                |
 | `scripts/eslint-plugin-iori/`          | 作りの原則を守るESLint規則と純粋な試験                                |
 | `scripts/`                             | 検査とCIの道具                                                        |
@@ -59,7 +61,7 @@ Hostは初めての起動で待受portに49171を試し、使用中ならOSが�
 
 ### ブラウザーで画面を開発する
 
-依存とHost addonを上の手順で準備した後、`pnpm --filter @iori/client dev:web` で開発専用bridgeと画面serverを起動する。表示されたlocalhostのURLをChromiumで開き、検証用Hostの招待で登録する。Tauriの通常起動・製品buildはnativeを使う。ブラウザー用の実装は製品buildに含めない。
+依存とHost addonを上の手順で準備した後、`pnpm --filter @iori/client dev:web` で開発専用bridgeと画面serverを起動する。表示されたlocalhostのURLをChromiumで開き、検証用Hostの招待で登録する。Tauriの通常起動・製品buildはnativeを使い、開発用bridgeを含めない。
 
 手動確認のHostも日常の保存先・portとは分ける。repository rootの別shellで次を実行し、招待の発行にも同じ環境変数を渡す。
 
@@ -73,6 +75,23 @@ pnpm --filter @iori/host invite
 bridgeのWebSocketは画面serverと同じ127.0.0.1のportで受けるので、別machineで動かす時は、そのport 1つを転送すれば手元のブラウザーから開ける。irohのUDP endpointは製品Clientと同じ設定でbindし、別machineの検証Hostにも通常の招待で接続する。鍵と画面の保存を `.local/web-client/` に持つ（`IORI_WEB_CLIENT_DATA` で変更可）。製品のDPAPI/Keystoreによる保護とは異なり、開発用の鍵・SQLiteを本人限定のdirectory/fileに保存する。製品Clientの保存先や鍵を指定しない。clipboard・リンクを開く・前面状態はChromiumのAPIを使い、QR読取は使えない。開発ブラウザーではAlt+←でAndroidと同じ戻る処理を呼ぶ。`IORI_WEB_PORT` で画面serverのportを変更できる。
 
 画面の操作確認は[画面の試験](verification/README.md#画面の試験)を使う。
+
+### セルフホスト WebUI をビルドして検査する
+
+リポジトリのルートで Web 画面をビルドしてから、`apps/client/dist-web` を埋め込んだ `iori-web` を作る。画面の試験は一時的な保存先と Host を使う。Host addon は上の手順で準備する。
+
+```sh
+pnpm --filter @iori/client build:web
+cargo build --manifest-path apps/web/Cargo.toml --features embed-web --locked
+cargo fmt --manifest-path apps/web/Cargo.toml --all --check
+cargo clippy --manifest-path apps/web/Cargo.toml --workspace --all-targets --locked -- -D warnings
+cargo test --manifest-path apps/web/Cargo.toml --workspace --locked
+pnpm e2e:ui --project=desktop self-hosted-web
+```
+
+Docker イメージも同じ `dist-web` を使う。`docker buildx build --platform linux/amd64,linux/arm64 -f apps/web/Dockerfile -t iori-web --output type=oci,dest=iori-web.tar .` で両方の CPU 向けにビルドできる。コンテナーの保存先は `/data`（UID・GID ともに `10001`）。起動前に同じボリュームで `config set --public-url <公開URL> --listen 0.0.0.0:8787` を実行し、稼働中の招待発行は別コンテナーではなく稼働中コンテナーへ `docker exec <コンテナー> iori-web invite` を実行する（管理用ローカル TCP はコンテナー内の loopback に待ち受けるため）。保存先を読めるユーザーは登録済みの全 Host を操作できる。
+
+### Tauri の開発
 
 Clientのnative開発には[Tauriの前提条件](https://v2.tauri.app/start/prerequisites/)を揃える。AndroidはSDK 36・Build Tools 36.0.0・NDK 27.2.12479018・JDK 21を設定してから実行する。
 
@@ -89,10 +108,12 @@ pnpm tauri android build --debug --apk --target aarch64
 | `pnpm test`                                                                                         | Host・Clientと検査規則の `node --test`。各試験の上限は1分 |
 | `pnpm format:check`                                                                                 | Prettier                                                  |
 | `pnpm check:docs`                                                                                   | 文書リンクと検査器の自己試験                              |
-| `cargo fmt --all --check`                                                                           | 共有通信crate・Host addonのRust整形                       |
-| `cargo clippy --workspace --all-targets --locked -- -D warnings`                                    | 共有通信crate・Host addonのRust静的検査                   |
+| `cargo fmt --all --check`                                                                           | 共通crate・Host addonのRust整形                           |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings`                                    | 共通crate・Host addonのRust静的検査                       |
+| `cargo test -p iori-client-core --lib --locked`                                                     | Clientの通信・保存・Terminalストリームの試験              |
 | `cargo fmt --manifest-path apps/client/src-tauri/Cargo.toml --all --check`                          | ClientとpluginのRust整形                                  |
 | `cargo clippy --manifest-path apps/client/src-tauri/Cargo.toml --workspace --locked -- -D warnings` | 実行OS向けのClient/pluginのRust静的検査                   |
+| `cargo test --manifest-path apps/client/src-tauri/Cargo.toml --lib --locked`                        | 実行OS向けのTauri Clientの試験                            |
 
 Linux上のClient用clippyはAndroid向けのコードを検査しない。Android向けのRust・Kotlinの型の検査は `verification/connection/build-android.mjs` のAPK buildで行う。
 

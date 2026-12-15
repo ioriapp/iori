@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useState,
@@ -20,8 +21,10 @@ import { connection } from "../connection.ts";
 import type { DropDirection } from "../DockLayout.tsx";
 import { hostPathKey, samePath } from "../host-path.ts";
 import { worktreesOf } from "../Navigation.tsx";
+import { randomUuid } from "../random-uuid.ts";
 import {
   useCliNotifications,
+  WebNotifications,
   type NotificationPreferences,
 } from "../notifications.ts";
 import type { FilesFlush } from "../files/FilesPane.tsx";
@@ -290,6 +293,7 @@ export function useWorkspaceRouting({
       .catch(() => {});
   }, [openAttentionRef, terminalToOpen]);
 
+  const { open: openNotification } = useContext(WebNotifications);
   const repeatedOutput = useCliNotifications(
     hosts,
     terminalLists,
@@ -306,14 +310,16 @@ export function useWorkspaceRouting({
           .requestHost(target.hostKey, "teams.read", { teamId: target.teamId })
           .then((result) => {
             if (!result?.ok) return;
-            leaveTeams(() => {
-              setTeamToOpen({
-                hostKey: host.publicKey,
-                teamId: target.teamId!,
-                nonce: Date.now(),
-              });
-              openTeams(host, "teams");
-            });
+            openNotification(() =>
+              leaveTeams(() => {
+                setTeamToOpen({
+                  hostKey: host.publicKey,
+                  teamId: target.teamId!,
+                  nonce: Date.now(),
+                });
+                openTeams(host, "teams");
+              }),
+            );
           })
           .catch(() => {});
         return;
@@ -327,7 +333,8 @@ export function useWorkspaceRouting({
                   item.id === target.terminalId && !item.teamPreviousParent,
               )
             : undefined;
-          if (terminal) void openAttention({ host, terminal });
+          if (terminal)
+            openNotification(() => void openAttention({ host, terminal }));
         })
         .catch(() => {});
     },
@@ -707,7 +714,7 @@ export function useWorkspaceRouting({
             forwardOpenFile?.(existing.id, target);
             return;
           }
-          const targetTabId = existing?.id ?? `file:${crypto.randomUUID()}`;
+          const targetTabId = existing?.id ?? `file:${randomUuid()}`;
           if (existing) activateTab(targetTabId);
           else
             addTab({

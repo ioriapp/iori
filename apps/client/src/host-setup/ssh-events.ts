@@ -1,6 +1,6 @@
 import type { HostInfo } from "../native.ts";
 
-export type SshSession = string; // crypto.randomUUID()。UI が作り、全ての呼び出しに渡す（今と同じ）
+export type SshSession = string; // UI が生成した UUID を全ての呼び出しに渡す。
 
 export type SshStage =
   | "connect"

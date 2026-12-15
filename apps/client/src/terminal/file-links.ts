@@ -1,6 +1,7 @@
 import type { ILink, Terminal } from "@xterm/xterm";
 import type { OpenFile } from "../workspace-panel.tsx";
 import type { ReadingTransport } from "../reading/transport.ts";
+import { parseLocalhostUrl } from "../port-forward.ts";
 
 export type PathCandidate = {
   text: string;
@@ -10,12 +11,38 @@ export type PathCandidate = {
   line?: number;
   endLine?: number;
   column?: number;
+  localPort?: boolean;
 };
 
 const pathPosition = /:(\d+)(?::(\d+))?(?:-(\d+)(?::\d+)?)?$/u;
 
+function bareLocalPort(value: string) {
+  return (
+    /^(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0):\d+$/iu.test(value) &&
+    parseLocalhostUrl(value) !== null
+  );
+}
+
+/** Classify OSC 8 and ordinary URLs by destination. */
+export function terminalUrlKind(value: string, productWeb: boolean) {
+  if (productWeb && bareLocalPort(value)) return "local";
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:" && url.protocol !== "http:") return;
+    // A local address stays local even when its port cannot be forwarded.
+    if (productWeb && parseLocalhostUrl(`${url.protocol}//${url.hostname}`))
+      return "local";
+    return "external";
+  } catch {
+    return;
+  }
+}
+
 /** Quotes delimit paths containing spaces; bare paths end at terminal prose punctuation. */
-export function pathCandidates(text: string): PathCandidate[] {
+export function pathCandidates(
+  text: string,
+  productWeb = false,
+): PathCandidate[] {
   const result: PathCandidate[] = [];
   // Quotes following prose/punctuation delimit paths, but apostrophes in
   // ASCII words (I've, it's) stay part of the word.
@@ -59,6 +86,33 @@ export function pathCandidates(text: string): PathCandidate[] {
         value,
       )?.[1];
     if (quoted === undefined && prefix) add(prefix);
+  }
+  if (productWeb) {
+    // Match a whole token. A port inside another URL or path is not a link.
+    // Ask the Host about both the existing file:line candidate and the literal
+    // name before offering the notice as a fallback.
+    for (const match of text.matchAll(/\S+/gu)) {
+      const raw = match[0];
+      const token = raw.replace(
+        /^[("'`<（「『【“‘]+|[)"'`>）」』】”’.,;!?。、]+$/gu,
+        "",
+      );
+      if (!bareLocalPort(token)) continue;
+      const start = match.index + raw.indexOf(token);
+      if (
+        result.some(
+          (other) => other.start < start && other.end >= start + token.length,
+        )
+      )
+        continue;
+      result.push({
+        text: token,
+        path: token,
+        start,
+        end: start + token.length,
+        localPort: true,
+      });
+    }
   }
   return result;
 }
@@ -170,6 +224,7 @@ export function terminalPathLinks(
   pointer: {
     opens: (event: MouseEvent) => boolean;
     hover: (event: MouseEvent) => void;
+    onLocalPort?: () => void;
   },
 ) {
   // Only the most recently inspected logical line is kept. Tap and hover
@@ -186,22 +241,27 @@ export function terminalPathLinks(
       paths: candidates.map((candidate) => candidate.path),
     });
   const materialize = (
-    { text, cells }: ReturnType<typeof logicalLine>,
-    { results }: Awaited<ReturnType<typeof resolve>>,
+    cells: ReturnType<typeof logicalLine>["cells"],
+    candidates: PathCandidate[],
+    results: Awaited<ReturnType<typeof resolve>>["results"],
   ): PathLink[] => {
-    const candidates = pathCandidates(text);
     const found = new Set<number>();
     return candidates.flatMap((candidate, index): PathLink[] => {
-      const target = results[index]!;
-      if (!target.found || found.has(candidate.start)) return [];
+      const target = results[index];
+      if (found.has(candidate.start)) return [];
+      const openTarget = target?.found
+        ? () =>
+            open({
+              ...target,
+              line: candidate.line,
+              endLine: candidate.endLine,
+              column: candidate.column,
+            })
+        : candidate.localPort
+          ? pointer.onLocalPort
+          : undefined;
+      if (!openTarget) return [];
       found.add(candidate.start);
-      const openTarget = () =>
-        open({
-          ...target,
-          line: candidate.line,
-          endLine: candidate.endLine,
-          column: candidate.column,
-        });
       return [
         {
           text: candidate.text,
@@ -220,7 +280,7 @@ export function terminalPathLinks(
   };
   const links = async (y: number): Promise<PathLink[]> => {
     const { text, cells } = logicalLine(terminal, y);
-    const candidates = pathCandidates(text);
+    const candidates = pathCandidates(text, !!pointer.onLocalPort);
     if (!candidates.length) return [];
     const root = cwd();
     if (!cached || cached.text !== text || cached.root !== root) {
@@ -232,9 +292,9 @@ export function terminalPathLinks(
     }
     try {
       const { results } = await cached.result;
-      return materialize({ text, cells }, { results });
+      return materialize(cells, candidates, results);
     } catch {
-      return [];
+      return materialize(cells, candidates, []);
     }
   };
   return links;
@@ -243,7 +303,7 @@ export function terminalPathLinks(
 // Based on @xterm/addon-web-links (MIT), with Japanese prose boundaries.
 // Shared with the desktop addon so touch and pointer use the same boundaries.
 export const terminalUrlRegex =
-  /(https?|HTTPS?):[/]{2}[^\s"'!*(){}|\\\^<>`（）「」『』【】〈〉《》〔〕［］｛｝‘’“”]*[^\s"':,.!?{}|\\\^~\[\]`()<>。、（）「」『』【】〈〉《》〔〕［］｛｝‘’“”]/;
+  /https?:[/]{2}[^\s"'!*(){}|\\\^<>`（）「」『』【】〈〉《》〔〕［］｛｝‘’“”]*(?:[^\s"':,.!?{}|\\\^~\[\]`()<>。、（）「」『』【】〈〉《》〔〕［］｛｝‘’“”]|(?<=\[::1)\])/i;
 
 type OscTerminal = {
   _core?: {
@@ -258,6 +318,7 @@ export function tapTerminalLink(
   paths: ReturnType<typeof terminalPathLinks>,
   openUrl: (url: string) => void,
   openFileUri: (uri: string) => Promise<boolean>,
+  productWeb = false,
 ): boolean | Promise<boolean> {
   const point = event as Event & { pageX: number; pageY: number };
   const bounds = terminal
@@ -292,7 +353,8 @@ export function tapTerminalLink(
     )._core?._oscLinkService?.getLinkData?.(urlId)?.uri;
     if (uri) {
       if (parseFileUri(uri)) return openFileUri(uri);
-      if (!/^https?:\/\//iu.test(uri)) return false;
+      if (!/^https?:\/\//iu.test(uri) && !(productWeb && bareLocalPort(uri)))
+        return false;
       openUrl(uri);
       return true;
     }
@@ -301,13 +363,15 @@ export function tapTerminalLink(
   let at = cells.length - 1;
   while (at >= 0 && (cells[at]!.y !== y || cells[at]!.x > x)) at--;
   if (at < 0) return false;
-  for (const match of text.matchAll(new RegExp(terminalUrlRegex.source, "g"))) {
+  for (const match of text.matchAll(
+    new RegExp(terminalUrlRegex.source, "gi"),
+  )) {
     if (at >= match.index && at < match.index + match[0].length) {
       openUrl(match[0]);
       return true;
     }
   }
-  const candidates = pathCandidates(text).filter(
+  const candidates = pathCandidates(text, productWeb).filter(
     (candidate) => at >= candidate.start && at < candidate.end,
   );
   if (!candidates.length) return false;
@@ -318,7 +382,11 @@ export function tapTerminalLink(
     return true;
   };
   // Bare words always focus input on touch; pointer links still resolve them.
-  if (!candidates.some((candidate) => /[/\\.~]/u.test(candidate.path)))
+  if (
+    !candidates.some(
+      (candidate) => candidate.localPort || /[/\\.~]/u.test(candidate.path),
+    )
+  )
     return false;
   return paths(y).then(activate);
 }

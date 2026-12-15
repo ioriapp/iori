@@ -1,12 +1,15 @@
 {
   "inputs": {
-    "Cargo.lock": "acabfb8437335a8bd3fc661fa351942d93106781cb75c3d5a883ddeb0bbd9757",
-    "Cargo.toml": "0f80888b59ab83af332432892146d1e9ffd529238dde2b01d40891a64875ecf3",
+    "Cargo.lock": "8aa40d413948f76c70aa62749f3ea144e548ac975a0d759ccdde99c30b2468a1",
+    "Cargo.toml": "d5e44ea04c2b2e2febee2d9fe2615ef71d7055c14c94f284452a1e8a251d6ba1",
     "apps/host/native/Cargo.toml": "e78277818174b86baf06268f1961be5cc99475e92f7dcfd48ab5c283ef74e854",
     "apps/host/terminal-native/Cargo.toml": "9fb4b752358f088a7ce362fee2b1cb2035904e22b0657aa3bbfe30ccbda31873",
     "crates/iori-iroh-config/Cargo.toml": "8922013ae58173d5f63aef308ed7a800175bd9acbf5458a572343652effb2a52",
-    "apps/client/src-tauri/Cargo.lock": "0282df631b2ceb53e9fc576fa66071688cee9ddef4f13b338f8a700313fb6715",
-    "apps/client/src-tauri/Cargo.toml": "06248232e7b972191d7466c08e9c4c90bbbd13c2211ad4e21c9660f1d1b48bae",
+    "crates/iori-client-core/Cargo.toml": "952f56eafce92efda2d1ac1bb6221e73681167d696b3208529d668f819761ac2",
+    "apps/web/Cargo.toml": "5d60a6820abb96f1df83612f7b21d3a69ef79e043a97ebecf96de117964e58a4",
+    "apps/web/Cargo.lock": "fe215a8990279b573696b8d05649923835224feef15025f824069e62c118ca5f",
+    "apps/client/src-tauri/Cargo.lock": "4b063f63f31049960319f80771b783bcf12a98e4b3a36735d0f7835afe9d4279",
+    "apps/client/src-tauri/Cargo.toml": "78a154c83d5b2fc474ba08779e3b0a1d8149135bf83fd3a9b807e8a995fd2987",
     "apps/client/src-tauri/plugins/apk-installer/Cargo.toml": "d536a9b615c6e7e7fbfc88bae0dc5691ddbf4843bfd844e951102596798ced00",
     "apps/client/src-tauri/plugins/clipboard-image/Cargo.toml": "3cf0e502966548836bc7299feb678528463a17469d1b03ffae911ab02440dc98"
   },
@@ -2186,6 +2189,308 @@
       "zerovec@0.11.8",
       "zmij@1.0.23"
     ],
+    "web": [
+      "aead@0.5.2",
+      "aead@0.6.1",
+      "aes-gcm@0.10.3",
+      "aes-gcm@0.11.1",
+      "aes@0.8.4",
+      "aes@0.9.4",
+      "aho-corasick@1.1.5",
+      "arc-swap@1.9.3",
+      "arrayvec@0.7.8",
+      "atomic-waker@1.1.2",
+      "attohttpc@0.30.1",
+      "axum-core@0.5.6",
+      "axum@0.8.9",
+      "backon@1.6.0",
+      "base16ct@1.0.0",
+      "base64@0.22.1",
+      "base64@0.23.1",
+      "base64ct@1.8.3",
+      "bitflags@2.13.2",
+      "blake3@1.8.7",
+      "block-buffer@0.10.4",
+      "block-buffer@0.12.1",
+      "block2@0.6.2",
+      "bytes@1.12.1",
+      "cfg-if@1.0.5",
+      "chacha20@0.10.2",
+      "chrono@0.4.45",
+      "cipher@0.4.4",
+      "cipher@0.5.2",
+      "cmov@0.5.4",
+      "cobs@0.3.0",
+      "const-oid@0.10.2",
+      "constant_time_eq@0.4.2",
+      "cordyceps@0.3.5",
+      "core-foundation-sys@0.8.7",
+      "core-foundation@0.10.1",
+      "cpubits@0.1.1",
+      "cpufeatures@0.2.17",
+      "cpufeatures@0.3.1",
+      "critical-section@1.2.0",
+      "crossbeam-channel@0.5.17",
+      "crossbeam-epoch@0.9.21",
+      "crossbeam-utils@0.8.23",
+      "crypto-bigint@0.7.12",
+      "crypto-common@0.1.7",
+      "crypto-common@0.2.2",
+      "ct-codecs@1.1.8",
+      "ctr@0.10.1",
+      "ctr@0.9.2",
+      "ctutils@0.4.9",
+      "curve25519-dalek@5.0.0",
+      "data-encoding-macro@0.1.21",
+      "data-encoding@2.11.1",
+      "der@0.8.3",
+      "deranged@0.5.9",
+      "derive_more@2.1.1",
+      "diatomic-waker@0.2.3",
+      "digest@0.10.7",
+      "digest@0.11.3",
+      "dispatch2@0.3.1",
+      "ecdsa@0.17.1",
+      "ed25519-dalek@3.0.0",
+      "ed25519@3.0.0",
+      "either@1.19.0",
+      "elliptic-curve@0.14.3",
+      "equivalent@1.0.3",
+      "errno@0.3.14",
+      "fallible-iterator@0.3.0",
+      "fallible-streaming-iterator@0.1.9",
+      "fastrand@2.5.0",
+      "ff@0.14.0",
+      "fnv@1.0.7",
+      "foldhash@0.2.0",
+      "form_urlencoded@1.2.2",
+      "futures-buffered@0.2.13",
+      "futures-channel@0.3.34",
+      "futures-core@0.3.34",
+      "futures-executor@0.3.34",
+      "futures-io@0.3.34",
+      "futures-lite@2.6.1",
+      "futures-sink@0.3.34",
+      "futures-task@0.3.34",
+      "futures-util@0.3.34",
+      "futures@0.3.34",
+      "generic-array@0.14.7",
+      "getrandom@0.2.17",
+      "getrandom@0.3.4",
+      "getrandom@0.4.3",
+      "ghash@0.5.1",
+      "ghash@0.6.0",
+      "group@0.14.0",
+      "h2@0.4.20",
+      "hashbrown@0.17.1",
+      "hashlink@0.12.2",
+      "hickory-net@0.26.3",
+      "hickory-proto@0.26.3",
+      "hickory-resolver@0.26.3",
+      "hkdf@0.13.0",
+      "hmac@0.13.0",
+      "http-body-util@0.1.5",
+      "http-body@1.1.0",
+      "http@1.5.0",
+      "httparse@1.10.1",
+      "httpdate@1.0.3",
+      "hybrid-array@0.4.15",
+      "hyper-rustls@0.27.10",
+      "hyper-util@0.1.21",
+      "hyper@1.12.0",
+      "icu_collections@2.4.0",
+      "icu_locale_core@2.4.0",
+      "icu_normalizer@2.4.0",
+      "icu_normalizer_data@2.4.0",
+      "icu_properties@2.4.0",
+      "icu_properties_data@2.4.0",
+      "icu_provider@2.4.0",
+      "identity-hash@0.1.0",
+      "idna@1.1.0",
+      "idna_adapter@1.2.2",
+      "igd-next@0.17.1",
+      "indexmap@2.14.2",
+      "inout@0.1.4",
+      "inout@0.2.6",
+      "ipconfig@0.3.4",
+      "ipnet@2.12.2",
+      "iroh-base@1.4.1",
+      "iroh-dns@1.4.1",
+      "iroh-metrics@1.0.2",
+      "iroh-relay@1.4.1",
+      "iroh@1.1.0",
+      "itoa@1.0.18",
+      "libc@0.2.191",
+      "libsqlite3-sys@0.38.2",
+      "litemap@0.8.3",
+      "lock_api@0.4.14",
+      "log@0.4.34",
+      "lru-slab@0.1.3",
+      "lru@0.18.5",
+      "mac-addr@0.3.0",
+      "matchit@0.8.4",
+      "memchr@2.8.3",
+      "mime@0.3.17",
+      "mio@1.2.4",
+      "moka@0.12.16",
+      "n0-dns-resolver@0.1.0",
+      "n0-error@1.0.1",
+      "n0-future@0.3.2",
+      "n0-watcher@1.0.1",
+      "netdev@0.45.1",
+      "netdev@0.46.3",
+      "netlink-packet-core@0.8.2",
+      "netlink-packet-core@0.9.0",
+      "netlink-packet-route@0.31.0",
+      "netlink-packet-route@0.33.0",
+      "netlink-proto@0.12.2",
+      "netlink-sys@0.8.8",
+      "netlink-sys@0.9.0",
+      "netwatch@0.19.3",
+      "noq-proto@1.4.0",
+      "noq-udp@1.4.0",
+      "noq@1.4.0",
+      "num-conv@0.2.2",
+      "num-traits@0.2.19",
+      "num_enum@0.7.6",
+      "objc2-core-foundation@0.3.2",
+      "objc2-encode@4.1.0",
+      "objc2-security@0.3.2",
+      "objc2-system-configuration@0.3.2",
+      "objc2@0.6.5",
+      "once_cell@1.21.4",
+      "opaque-debug@0.3.1",
+      "openssl-probe@0.2.2",
+      "p256@0.14.0",
+      "papaya@0.2.5",
+      "parking@2.2.1",
+      "parking_lot@0.12.5",
+      "parking_lot_core@0.9.12",
+      "pem-rfc7468@1.0.0",
+      "percent-encoding@2.3.2",
+      "pin-project-lite@0.2.17",
+      "pin-project@1.1.13",
+      "pkcs8@0.11.0",
+      "plist@1.10.1",
+      "polyval@0.6.2",
+      "polyval@0.7.3",
+      "portable-atomic@1.15.0",
+      "portmapper@0.19.3",
+      "postcard@1.1.3",
+      "potential_utf@0.1.6",
+      "powerfmt@0.2.1",
+      "ppv-lite86@0.2.21",
+      "prefix-trie@0.8.4",
+      "primefield@0.14.0",
+      "primeorder@0.14.0",
+      "quick-xml@0.42.0",
+      "rand@0.10.3",
+      "rand@0.9.5",
+      "rand_chacha@0.9.0",
+      "rand_core@0.10.1",
+      "rand_core@0.9.5",
+      "rand_pcg@0.10.2",
+      "regex-automata@0.4.18",
+      "regex-syntax@0.8.11",
+      "regex@1.13.1",
+      "reqwest@0.13.5",
+      "rfc6979@0.6.0",
+      "ring@0.17.14",
+      "rusqlite@0.40.2",
+      "rustc-hash@2.1.3",
+      "rustls-native-certs@0.8.5",
+      "rustls-pki-types@1.15.1",
+      "rustls-platform-verifier@0.7.1",
+      "rustls-webpki@0.103.16",
+      "rustls@0.23.46",
+      "ryu@1.0.23",
+      "sad-web-push@0.12.0",
+      "schannel@0.1.29",
+      "scopeguard@1.2.0",
+      "sec1@0.8.1",
+      "security-framework-sys@2.17.0",
+      "security-framework@3.7.0",
+      "seize@0.5.1",
+      "serde@1.0.229",
+      "serde_bytes@0.11.19",
+      "serde_core@1.0.229",
+      "serde_json@1.0.151",
+      "serde_path_to_error@0.1.20",
+      "serdect@0.4.3",
+      "sha1@0.10.7",
+      "sha1_smol@1.0.1",
+      "sha2@0.11.0",
+      "signal-hook-registry@1.4.8",
+      "signature@3.0.0",
+      "simdutf8@0.1.5",
+      "simple-dns@0.12.0",
+      "slab@0.4.12",
+      "slotmap@1.1.1",
+      "smallvec@1.16.4",
+      "socket2@0.6.5",
+      "sorted-index-buffer@0.2.1",
+      "spin@0.10.1",
+      "spki@0.8.1",
+      "stable_deref_trait@1.2.1",
+      "strum@0.28.0",
+      "subtle@2.6.1",
+      "sync_wrapper@1.0.2",
+      "system-configuration-sys@0.6.0",
+      "system-configuration@0.8.0",
+      "tagptr@0.2.0",
+      "thiserror@2.0.21",
+      "time-core@0.1.9",
+      "time@0.3.55",
+      "tinystr@0.8.5",
+      "tinyvec@1.13.3",
+      "tokio-rustls@0.26.6",
+      "tokio-stream@0.1.19",
+      "tokio-tungstenite@0.29.0",
+      "tokio-util@0.7.20",
+      "tokio-websockets@0.13.3",
+      "tokio@1.53.2",
+      "tower-http@0.6.11",
+      "tower-layer@0.3.3",
+      "tower-service@0.3.3",
+      "tower@0.5.3",
+      "tracing-core@0.1.36",
+      "tracing@0.1.44",
+      "try-lock@0.2.5",
+      "tungstenite@0.29.0",
+      "typenum@1.20.1",
+      "universal-hash@0.5.1",
+      "universal-hash@0.6.1",
+      "untrusted@0.9.0",
+      "url@2.5.8",
+      "utf8_iter@1.0.4",
+      "uuid@1.29.0",
+      "want@0.3.2",
+      "webpki-roots@1.0.11",
+      "widestring@1.2.1",
+      "windows-collections@0.3.2",
+      "windows-core@0.62.2",
+      "windows-future@0.3.2",
+      "windows-link@0.2.1",
+      "windows-numerics@0.3.1",
+      "windows-registry@0.6.1",
+      "windows-result@0.4.1",
+      "windows-strings@0.5.1",
+      "windows-sys@0.61.2",
+      "windows-threading@0.2.1",
+      "windows@0.62.2",
+      "wmi@0.18.4",
+      "wnaf@0.14.1",
+      "writeable@0.6.4",
+      "xml-rs@0.8.29",
+      "xmltree@0.10.3",
+      "yoke@0.8.4",
+      "zerocopy@0.8.63",
+      "zerofrom@0.1.8",
+      "zeroize@1.9.1",
+      "zerotrie@0.2.5",
+      "zerovec@0.11.9",
+      "zmij@1.0.23"
+    ],
     "client": [
       "adler2@2.0.1",
       "aead@0.5.2",
@@ -2837,6 +3142,22 @@
         }
       ]
     },
+    "aes@0.9.4": {
+      "license": "MIT OR Apache-2.0",
+      "authors": ["RustCrypto Developers"],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "hash": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+          "source": "https://crates.io/api/v1/crates/aes/0.9.4/download"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "hash": "25f77efa393854f7c15eaf6a2589a2071db2d7337642742763adb12bdecf0445",
+          "source": "https://crates.io/api/v1/crates/aes/0.9.4/download"
+        }
+      ]
+    },
     "aho-corasick@1.1.5": {
       "license": "Unlicense OR MIT",
       "authors": ["Andrew Gallant"],
@@ -2925,6 +3246,22 @@
           "name": "LICENSE-MIT",
           "hash": "ff3f1cd12af8866d9bde961d6cc40df774cd131d484de31d3170c4b02b21a7b5",
           "source": "https://crates.io/api/v1/crates/arc-swap/1.9.2/download"
+        }
+      ]
+    },
+    "arc-swap@1.9.3": {
+      "license": "MIT OR Apache-2.0",
+      "authors": ["Michal 'vorner' Vaner"],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "hash": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "source": "https://crates.io/api/v1/crates/arc-swap/1.9.3/download"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "hash": "ff3f1cd12af8866d9bde961d6cc40df774cd131d484de31d3170c4b02b21a7b5",
+          "source": "https://crates.io/api/v1/crates/arc-swap/1.9.3/download"
         }
       ]
     },
@@ -3150,6 +3487,28 @@
           "name": "LICENSE",
           "hash": "728536b4160e051f86d7c9c388f704866b3d512cd7df97ac3516c65279523c4e",
           "source": "https://crates.io/api/v1/crates/aws-lc-sys/0.46.0/download"
+        }
+      ]
+    },
+    "axum-core@0.5.6": {
+      "license": "MIT",
+      "authors": [],
+      "files": [
+        {
+          "name": "LICENSE",
+          "hash": "008c87afcd2e626eaf564093250bed06dd7efb5732113264bba3dda8f1c556a1",
+          "source": "https://crates.io/api/v1/crates/axum-core/0.5.6/download"
+        }
+      ]
+    },
+    "axum@0.8.9": {
+      "license": "MIT",
+      "authors": [],
+      "files": [
+        {
+          "name": "LICENSE",
+          "hash": "6a13bc24a100a6812f053879ec51b126b103af7cda6dbf48c4188722da44da9f",
+          "source": "https://crates.io/api/v1/crates/axum/0.8.9/download"
         }
       ]
     },
@@ -4039,6 +4398,22 @@
         }
       ]
     },
+    "crypto-bigint@0.7.12": {
+      "license": "Apache-2.0 OR MIT",
+      "authors": ["RustCrypto Developers"],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "hash": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+          "source": "https://crates.io/api/v1/crates/crypto-bigint/0.7.12/download"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "hash": "57a4d75c1d095bb94754a478f3cd15e60ac66a5c5627d844be01a918eea5fe88",
+          "source": "https://crates.io/api/v1/crates/crypto-bigint/0.7.12/download"
+        }
+      ]
+    },
     "crypto-common@0.1.7": {
       "license": "MIT OR Apache-2.0",
       "authors": ["RustCrypto Developers"],
@@ -4079,6 +4454,17 @@
           "name": "LICENSE",
           "hash": "fab3dd6bdab226f1c08630b1dd917e11fcb4ec5e1e020e2c16f83a0a13863e85",
           "source": "https://crates.io/api/v1/crates/cssparser/0.37.0/download"
+        }
+      ]
+    },
+    "ct-codecs@1.1.8": {
+      "license": "MIT",
+      "authors": ["Frank Denis"],
+      "files": [
+        {
+          "name": "LICENSE",
+          "hash": "d4ea02a54d266337ef2bc54d3d674dab3d407e28330ab1bd9fc4733ef261528b",
+          "source": "https://crates.io/api/v1/crates/ct-codecs/1.1.8/download"
         }
       ]
     },
@@ -4143,6 +4529,22 @@
           "name": "LICENSE-MIT",
           "hash": "91585c36e4fb9ab4ca0d3dfac5d66d3c0c62cc51f640a0e1196542daf2267eae",
           "source": "https://crates.io/api/v1/crates/ctutils/0.4.3/download"
+        }
+      ]
+    },
+    "ctutils@0.4.9": {
+      "license": "Apache-2.0 OR MIT",
+      "authors": ["RustCrypto Developers"],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "hash": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "source": "https://crates.io/api/v1/crates/ctutils/0.4.9/download"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "hash": "91585c36e4fb9ab4ca0d3dfac5d66d3c0c62cc51f640a0e1196542daf2267eae",
+          "source": "https://crates.io/api/v1/crates/ctutils/0.4.9/download"
         }
       ]
     },
@@ -4211,6 +4613,22 @@
         }
       ]
     },
+    "der@0.8.3": {
+      "license": "Apache-2.0 OR MIT",
+      "authors": ["RustCrypto Developers"],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "hash": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+          "source": "https://crates.io/api/v1/crates/der/0.8.3/download"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "hash": "73b9dc2e79c7308998dd30296e073aefaefb944a68fb89aa412c23c0edcabcaa",
+          "source": "https://crates.io/api/v1/crates/der/0.8.3/download"
+        }
+      ]
+    },
     "deranged@0.5.8": {
       "license": "MIT OR Apache-2.0",
       "authors": ["Jacob Pratt"],
@@ -4224,6 +4642,22 @@
           "name": "LICENSE-MIT",
           "hash": "231c837c45eb53f108fb48929e488965bc4fcc14e9ea21d35f50e6b99d98685b",
           "source": "https://crates.io/api/v1/crates/deranged/0.5.8/download"
+        }
+      ]
+    },
+    "deranged@0.5.9": {
+      "license": "MIT OR Apache-2.0",
+      "authors": ["Jacob Pratt"],
+      "files": [
+        {
+          "name": "LICENSE-Apache",
+          "hash": "edd65bdd88957a205c47d53fa499eed8865a70320f0f03f6391668cb304ea376",
+          "source": "https://crates.io/api/v1/crates/deranged/0.5.9/download"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "hash": "231c837c45eb53f108fb48929e488965bc4fcc14e9ea21d35f50e6b99d98685b",
+          "source": "https://crates.io/api/v1/crates/deranged/0.5.9/download"
         }
       ]
     },
@@ -4459,6 +4893,22 @@
         }
       ]
     },
+    "ecdsa@0.17.1": {
+      "license": "Apache-2.0 OR MIT",
+      "authors": ["RustCrypto Developers"],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "hash": "78779d420019e6b4630376af8e86b6b335ee8a2f89ede6e0411e0469a326aaa4",
+          "source": "https://crates.io/api/v1/crates/ecdsa/0.17.1/download"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "hash": "9aa4f92bfcde293ebeca9e2379fa18d1d61f000977da144c7b74c2986c9b6466",
+          "source": "https://crates.io/api/v1/crates/ecdsa/0.17.1/download"
+        }
+      ]
+    },
     "ed25519-dalek@3.0.0": {
       "license": "BSD-3-Clause",
       "authors": ["isis lovecruft", "Tony Arcieri", "Michael Rosenberg"],
@@ -4499,6 +4949,22 @@
           "name": "LICENSE-MIT",
           "hash": "7576269ea71f767b99297934c0b2367532690f8c4badc695edf8e04ab6a1e545",
           "source": "https://crates.io/api/v1/crates/either/1.19.0/download"
+        }
+      ]
+    },
+    "elliptic-curve@0.14.3": {
+      "license": "Apache-2.0 OR MIT",
+      "authors": ["RustCrypto Developers"],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "hash": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+          "source": "https://crates.io/api/v1/crates/elliptic-curve/0.14.3/download"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "hash": "d8c4ab431f20da8452c9a217084163822e5fd9d134e1343903c929f2859fc8fd",
+          "source": "https://crates.io/api/v1/crates/elliptic-curve/0.14.3/download"
         }
       ]
     },
@@ -4558,6 +5024,22 @@
           "name": "LICENSE-MIT",
           "hash": "7365cc8878a1d7ce155a58c4ca09c3d7a6be413efa5334a80ea842912b669349",
           "source": "https://crates.io/api/v1/crates/equivalent/1.0.2/download"
+        }
+      ]
+    },
+    "equivalent@1.0.3": {
+      "license": "Apache-2.0 OR MIT",
+      "authors": [],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "hash": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "source": "https://crates.io/api/v1/crates/equivalent/1.0.3/download"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "hash": "7365cc8878a1d7ce155a58c4ca09c3d7a6be413efa5334a80ea842912b669349",
+          "source": "https://crates.io/api/v1/crates/equivalent/1.0.3/download"
         }
       ]
     },
@@ -4708,6 +5190,22 @@
           "name": "LICENSE-MIT",
           "hash": "c77a4cf9da729987d0fe7ccd811e3bd27393914ddf3d23467c18cc22954513b3",
           "source": "https://crates.io/api/v1/crates/fdeflate/0.3.7/download"
+        }
+      ]
+    },
+    "ff@0.14.0": {
+      "license": "MIT/Apache-2.0",
+      "authors": ["Sean Bowe", "Jack Grigg"],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "hash": "3708458dee7f359ac6c9c5558023ed481be87e5372c43ebd7f2ca7ad23c12026",
+          "source": "https://crates.io/api/v1/crates/ff/0.14.0/download"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "hash": "8d0c1d1d4b2bebf5b9211f0e883d5a482b7808f3ed31320da14ddee95811f4ef",
+          "source": "https://crates.io/api/v1/crates/ff/0.14.0/download"
         }
       ]
     },
@@ -5360,6 +5858,27 @@
         }
       ]
     },
+    "group@0.14.0": {
+      "license": "MIT/Apache-2.0",
+      "authors": ["Sean Bowe", "Jack Grigg"],
+      "files": [
+        {
+          "name": "COPYRIGHT",
+          "hash": "7429802d3e67e3308471b91fbea341e484c4e0a23d0fb230a8636c38184cec79",
+          "source": "https://crates.io/api/v1/crates/group/0.14.0/download"
+        },
+        {
+          "name": "LICENSE-APACHE",
+          "hash": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "source": "https://crates.io/api/v1/crates/group/0.14.0/download"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "hash": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+          "source": "https://crates.io/api/v1/crates/group/0.14.0/download"
+        }
+      ]
+    },
     "gtk-sys@0.18.2": {
       "license": "MIT",
       "authors": ["The gtk-rs Project Developers"],
@@ -5730,6 +6249,17 @@
         }
       ]
     },
+    "icu_collections@2.4.0": {
+      "license": "Unicode-3.0",
+      "authors": ["The ICU4X Project Developers"],
+      "files": [
+        {
+          "name": "LICENSE",
+          "hash": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2",
+          "source": "https://crates.io/api/v1/crates/icu_collections/2.4.0/download"
+        }
+      ]
+    },
     "icu_locale_core@2.3.0": {
       "license": "Unicode-3.0",
       "authors": ["The ICU4X Project Developers"],
@@ -5738,6 +6268,17 @@
           "name": "LICENSE",
           "hash": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2",
           "source": "https://crates.io/api/v1/crates/icu_locale_core/2.3.0/download"
+        }
+      ]
+    },
+    "icu_locale_core@2.4.0": {
+      "license": "Unicode-3.0",
+      "authors": ["The ICU4X Project Developers"],
+      "files": [
+        {
+          "name": "LICENSE",
+          "hash": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2",
+          "source": "https://crates.io/api/v1/crates/icu_locale_core/2.4.0/download"
         }
       ]
     },
@@ -5752,6 +6293,17 @@
         }
       ]
     },
+    "icu_normalizer@2.4.0": {
+      "license": "Unicode-3.0",
+      "authors": ["The ICU4X Project Developers"],
+      "files": [
+        {
+          "name": "LICENSE",
+          "hash": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2",
+          "source": "https://crates.io/api/v1/crates/icu_normalizer/2.4.0/download"
+        }
+      ]
+    },
     "icu_normalizer_data@2.3.0": {
       "license": "Unicode-3.0",
       "authors": ["The ICU4X Project Developers"],
@@ -5760,6 +6312,17 @@
           "name": "LICENSE",
           "hash": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2",
           "source": "https://crates.io/api/v1/crates/icu_normalizer_data/2.3.0/download"
+        }
+      ]
+    },
+    "icu_normalizer_data@2.4.0": {
+      "license": "Unicode-3.0",
+      "authors": ["The ICU4X Project Developers"],
+      "files": [
+        {
+          "name": "LICENSE",
+          "hash": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2",
+          "source": "https://crates.io/api/v1/crates/icu_normalizer_data/2.4.0/download"
         }
       ]
     },
@@ -5774,6 +6337,17 @@
         }
       ]
     },
+    "icu_properties@2.4.0": {
+      "license": "Unicode-3.0",
+      "authors": ["The ICU4X Project Developers"],
+      "files": [
+        {
+          "name": "LICENSE",
+          "hash": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2",
+          "source": "https://crates.io/api/v1/crates/icu_properties/2.4.0/download"
+        }
+      ]
+    },
     "icu_properties_data@2.3.0": {
       "license": "Unicode-3.0",
       "authors": ["The ICU4X Project Developers"],
@@ -5785,6 +6359,17 @@
         }
       ]
     },
+    "icu_properties_data@2.4.0": {
+      "license": "Unicode-3.0",
+      "authors": ["The ICU4X Project Developers"],
+      "files": [
+        {
+          "name": "LICENSE",
+          "hash": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2",
+          "source": "https://crates.io/api/v1/crates/icu_properties_data/2.4.0/download"
+        }
+      ]
+    },
     "icu_provider@2.3.1": {
       "license": "Unicode-3.0",
       "authors": ["The ICU4X Project Developers"],
@@ -5793,6 +6378,17 @@
           "name": "LICENSE",
           "hash": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2",
           "source": "https://crates.io/api/v1/crates/icu_provider/2.3.1/download"
+        }
+      ]
+    },
+    "icu_provider@2.4.0": {
+      "license": "Unicode-3.0",
+      "authors": ["The ICU4X Project Developers"],
+      "files": [
+        {
+          "name": "LICENSE",
+          "hash": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2",
+          "source": "https://crates.io/api/v1/crates/icu_provider/2.4.0/download"
         }
       ]
     },
@@ -5952,6 +6548,22 @@
         }
       ]
     },
+    "inout@0.2.6": {
+      "license": "MIT OR Apache-2.0",
+      "authors": ["RustCrypto Developers"],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "hash": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+          "source": "https://crates.io/api/v1/crates/inout/0.2.6/download"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "hash": "a07fcacc3c60de4dc0fab10ac9d6aaba7379974e28451c99da7f7df09c25b28c",
+          "source": "https://crates.io/api/v1/crates/inout/0.2.6/download"
+        }
+      ]
+    },
     "ipconfig@0.3.4": {
       "license": "MIT/Apache-2.0",
       "authors": ["Liran Ringel"],
@@ -6000,6 +6612,22 @@
         }
       ]
     },
+    "iroh-base@1.4.1": {
+      "license": "MIT OR Apache-2.0",
+      "authors": ["n0 team"],
+      "files": [
+        {
+          "name": "LICENSE-MIT",
+          "hash": "f169adb8124d3b005416d8485d00777c9a7bdd9099982c52a4493f9732e6d050",
+          "source": "https://raw.githubusercontent.com/n0-computer/iroh/d6c6963b9602d1b8dd2ba53b6519e7eb19cc7940/LICENSE-MIT"
+        },
+        {
+          "name": "LICENSE-APACHE",
+          "hash": "903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab",
+          "source": "https://raw.githubusercontent.com/n0-computer/iroh/d6c6963b9602d1b8dd2ba53b6519e7eb19cc7940/LICENSE-APACHE"
+        }
+      ]
+    },
     "iroh-dns@1.3.0": {
       "license": "MIT OR Apache-2.0",
       "authors": ["n0 team"],
@@ -6013,6 +6641,22 @@
           "name": "LICENSE-APACHE",
           "hash": "903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab",
           "source": "https://raw.githubusercontent.com/n0-computer/iroh/17c0612f80f78f5288e97b818b1360ae6ea0a51a/LICENSE-APACHE"
+        }
+      ]
+    },
+    "iroh-dns@1.4.1": {
+      "license": "MIT OR Apache-2.0",
+      "authors": ["n0 team"],
+      "files": [
+        {
+          "name": "LICENSE-MIT",
+          "hash": "f169adb8124d3b005416d8485d00777c9a7bdd9099982c52a4493f9732e6d050",
+          "source": "https://raw.githubusercontent.com/n0-computer/iroh/d6c6963b9602d1b8dd2ba53b6519e7eb19cc7940/LICENSE-MIT"
+        },
+        {
+          "name": "LICENSE-APACHE",
+          "hash": "903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab",
+          "source": "https://raw.githubusercontent.com/n0-computer/iroh/d6c6963b9602d1b8dd2ba53b6519e7eb19cc7940/LICENSE-APACHE"
         }
       ]
     },
@@ -6040,6 +6684,17 @@
           "name": "LICENSE-BSD3",
           "hash": "bcaa9acadee6c20991d4b5eb56e226191411a3f6ceb92587b272f2ef0221ed71",
           "source": "https://crates.io/api/v1/crates/iroh-relay/1.3.0/download"
+        }
+      ]
+    },
+    "iroh-relay@1.4.1": {
+      "license": "MIT OR Apache-2.0",
+      "authors": ["n0 team"],
+      "files": [
+        {
+          "name": "LICENSE-BSD3",
+          "hash": "bcaa9acadee6c20991d4b5eb56e226191411a3f6ceb92587b272f2ef0221ed71",
+          "source": "https://crates.io/api/v1/crates/iroh-relay/1.4.1/download"
         }
       ]
     },
@@ -6258,6 +6913,22 @@
         }
       ]
     },
+    "libc@0.2.191": {
+      "license": "MIT OR Apache-2.0",
+      "authors": [],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "hash": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+          "source": "https://crates.io/api/v1/crates/libc/0.2.191/download"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "hash": "123a331b5dbf04c30097fa43b8f858bc85df671fe776de498d01f3d6b7c1f69e",
+          "source": "https://crates.io/api/v1/crates/libc/0.2.191/download"
+        }
+      ]
+    },
     "libdbus-sys@0.2.7": {
       "license": "Apache-2.0/MIT",
       "authors": ["David Henningsson"],
@@ -6454,6 +7125,22 @@
           "name": "LICENSE",
           "hash": "a47129d738752a6ae52247fea645b42cb320d19e9327f1eb2d1a7f99d9455ad3",
           "source": "https://crates.io/api/v1/crates/matchers/0.2.0/download"
+        }
+      ]
+    },
+    "matchit@0.8.4": {
+      "license": "MIT AND BSD-3-Clause",
+      "authors": ["Ibraheem Ahmed"],
+      "files": [
+        {
+          "name": "LICENSE",
+          "hash": "de701d0618d694feb1af90f02181a1763d9b0bdeb70a3a592781e529077dba65",
+          "source": "https://crates.io/api/v1/crates/matchit/0.8.4/download"
+        },
+        {
+          "name": "LICENSE.httprouter",
+          "hash": "162ce11ad71338d0a0c6ebaf5c48af72c6ae237b468859d3656fe2d9ed3f3a85",
+          "source": "https://crates.io/api/v1/crates/matchit/0.8.4/download"
         }
       ]
     },
@@ -6701,6 +7388,22 @@
         }
       ]
     },
+    "n0-watcher@1.0.1": {
+      "license": "MIT OR Apache-2.0",
+      "authors": ["dignifiedquire", "n0 team"],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "hash": "7953ad8cebf4e01199521a5faa221ef59bec5cee0a9856b179590613a8560cbc",
+          "source": "https://crates.io/api/v1/crates/n0-watcher/1.0.1/download"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "hash": "339060c99d5c80c2742cae417f765980afe6b0149a78f959bbf2a79f19ab3af5",
+          "source": "https://crates.io/api/v1/crates/n0-watcher/1.0.1/download"
+        }
+      ]
+    },
     "napi-sys@3.4.0": {
       "license": "MIT",
       "authors": ["LongYinan"],
@@ -6945,6 +7648,22 @@
         }
       ]
     },
+    "noq-proto@1.4.0": {
+      "license": "MIT OR Apache-2.0",
+      "authors": [],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "hash": "a237a9d796dd30eebc8def7ee282c691be4c884454444510d702644f20669c15",
+          "source": "https://crates.io/api/v1/crates/noq-proto/1.4.0/download"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "hash": "9e654cd17a17880f43a84c9c024f9ca7a320ed906d521072c15aa2e8daff8df0",
+          "source": "https://crates.io/api/v1/crates/noq-proto/1.4.0/download"
+        }
+      ]
+    },
     "noq-udp@1.3.0": {
       "license": "MIT OR Apache-2.0",
       "authors": [],
@@ -6961,6 +7680,22 @@
         }
       ]
     },
+    "noq-udp@1.4.0": {
+      "license": "MIT OR Apache-2.0",
+      "authors": [],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "hash": "a237a9d796dd30eebc8def7ee282c691be4c884454444510d702644f20669c15",
+          "source": "https://crates.io/api/v1/crates/noq-udp/1.4.0/download"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "hash": "9e654cd17a17880f43a84c9c024f9ca7a320ed906d521072c15aa2e8daff8df0",
+          "source": "https://crates.io/api/v1/crates/noq-udp/1.4.0/download"
+        }
+      ]
+    },
     "noq@1.3.0": {
       "license": "MIT OR Apache-2.0",
       "authors": [],
@@ -6974,6 +7709,22 @@
           "name": "LICENSE-MIT",
           "hash": "9e654cd17a17880f43a84c9c024f9ca7a320ed906d521072c15aa2e8daff8df0",
           "source": "https://crates.io/api/v1/crates/noq/1.3.0/download"
+        }
+      ]
+    },
+    "noq@1.4.0": {
+      "license": "MIT OR Apache-2.0",
+      "authors": [],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "hash": "a237a9d796dd30eebc8def7ee282c691be4c884454444510d702644f20669c15",
+          "source": "https://crates.io/api/v1/crates/noq/1.4.0/download"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "hash": "9e654cd17a17880f43a84c9c024f9ca7a320ed906d521072c15aa2e8daff8df0",
+          "source": "https://crates.io/api/v1/crates/noq/1.4.0/download"
         }
       ]
     },
@@ -7369,6 +8120,22 @@
         }
       ]
     },
+    "openssl-probe@0.2.2": {
+      "license": "MIT OR Apache-2.0",
+      "authors": ["Alex Crichton"],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "hash": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "source": "https://crates.io/api/v1/crates/openssl-probe/0.2.2/download"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "hash": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397",
+          "source": "https://crates.io/api/v1/crates/openssl-probe/0.2.2/download"
+        }
+      ]
+    },
     "option-ext@0.2.0": {
       "license": "MPL-2.0",
       "authors": ["Simon Ochsenreither"],
@@ -7404,6 +8171,22 @@
           "name": "LICENSE",
           "hash": "8f71659370c5268d9a1dc962a46232540e8fca63462586d8efaa95aab492a208",
           "source": "https://crates.io/api/v1/crates/os_pipe/1.2.3/download"
+        }
+      ]
+    },
+    "p256@0.14.0": {
+      "license": "Apache-2.0 OR MIT",
+      "authors": ["RustCrypto Developers"],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "hash": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+          "source": "https://crates.io/api/v1/crates/p256/0.14.0/download"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "hash": "d8c4ab431f20da8452c9a217084163822e5fd9d134e1343903c929f2859fc8fd",
+          "source": "https://crates.io/api/v1/crates/p256/0.14.0/download"
         }
       ]
     },
@@ -7857,6 +8640,38 @@
         }
       ]
     },
+    "primefield@0.14.0": {
+      "license": "Apache-2.0 OR MIT",
+      "authors": ["RustCrypto Developers"],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "hash": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+          "source": "https://crates.io/api/v1/crates/primefield/0.14.0/download"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "hash": "4621bda86773a67b5645bbd25cf1bf8b6820d4fcec3885b23b9ceec612007f63",
+          "source": "https://crates.io/api/v1/crates/primefield/0.14.0/download"
+        }
+      ]
+    },
+    "primeorder@0.14.0": {
+      "license": "Apache-2.0 OR MIT",
+      "authors": ["RustCrypto Developers"],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "hash": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+          "source": "https://crates.io/api/v1/crates/primeorder/0.14.0/download"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "hash": "233b95ccbf90dc67e32f3e8995c489f6312d9191ebd141a931c3b684f1e3be6d",
+          "source": "https://crates.io/api/v1/crates/primeorder/0.14.0/download"
+        }
+      ]
+    },
     "proc-macro2@1.0.107": {
       "license": "MIT OR Apache-2.0",
       "authors": ["David Tolnay", "Alex Crichton"],
@@ -8147,6 +8962,22 @@
         }
       ]
     },
+    "rfc6979@0.6.0": {
+      "license": "Apache-2.0 OR MIT",
+      "authors": ["RustCrypto Developers"],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "hash": "78779d420019e6b4630376af8e86b6b335ee8a2f89ede6e0411e0469a326aaa4",
+          "source": "https://crates.io/api/v1/crates/rfc6979/0.6.0/download"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "hash": "9aa4f92bfcde293ebeca9e2379fa18d1d61f000977da144c7b74c2986c9b6466",
+          "source": "https://crates.io/api/v1/crates/rfc6979/0.6.0/download"
+        }
+      ]
+    },
     "rfd@0.16.1": {
       "license": "MIT",
       "authors": ["Poly"],
@@ -8258,6 +9089,32 @@
         }
       ]
     },
+    "rustls-native-certs@0.8.5": {
+      "license": "Apache-2.0 OR ISC OR MIT",
+      "authors": [],
+      "files": [
+        {
+          "name": "LICENSE",
+          "hash": "d75967ce788187f83c3bd3328210974acfc443d4dc44909f1d7e34f21623a0c6",
+          "source": "https://crates.io/api/v1/crates/rustls-native-certs/0.8.5/download"
+        },
+        {
+          "name": "LICENSE-APACHE",
+          "hash": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "source": "https://crates.io/api/v1/crates/rustls-native-certs/0.8.5/download"
+        },
+        {
+          "name": "LICENSE-ISC",
+          "hash": "7cfafc877eccc46c0e346ccbaa5c51bb6b894d2b818e617d970211e232785ad4",
+          "source": "https://crates.io/api/v1/crates/rustls-native-certs/0.8.5/download"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "hash": "709e3175b4212f7b13aa93971c9f62ff8c69ec45ad8c6532a7e0c41d7a7d6f8c",
+          "source": "https://crates.io/api/v1/crates/rustls-native-certs/0.8.5/download"
+        }
+      ]
+    },
     "rustls-pki-types@1.15.1": {
       "license": "MIT OR Apache-2.0",
       "authors": [],
@@ -8327,6 +9184,17 @@
         }
       ]
     },
+    "rustls-webpki@0.103.16": {
+      "license": "ISC",
+      "authors": [],
+      "files": [
+        {
+          "name": "LICENSE",
+          "hash": "5b698ca13897be3afdb7174256fa1574f8c6892b8bea1a66dd6469d3fe27885a",
+          "source": "https://crates.io/api/v1/crates/rustls-webpki/0.103.16/download"
+        }
+      ]
+    },
     "rustls@0.23.45": {
       "license": "Apache-2.0 OR ISC OR MIT",
       "authors": [],
@@ -8348,6 +9216,27 @@
         }
       ]
     },
+    "rustls@0.23.46": {
+      "license": "Apache-2.0 OR ISC OR MIT",
+      "authors": [],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "hash": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "source": "https://crates.io/api/v1/crates/rustls/0.23.46/download"
+        },
+        {
+          "name": "LICENSE-ISC",
+          "hash": "7cfafc877eccc46c0e346ccbaa5c51bb6b894d2b818e617d970211e232785ad4",
+          "source": "https://crates.io/api/v1/crates/rustls/0.23.46/download"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "hash": "709e3175b4212f7b13aa93971c9f62ff8c69ec45ad8c6532a7e0c41d7a7d6f8c",
+          "source": "https://crates.io/api/v1/crates/rustls/0.23.46/download"
+        }
+      ]
+    },
     "ryu@1.0.23": {
       "license": "Apache-2.0 OR BSL-1.0",
       "authors": ["David Tolnay"],
@@ -8361,6 +9250,22 @@
           "name": "LICENSE-BOOST",
           "hash": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566",
           "source": "https://crates.io/api/v1/crates/ryu/1.0.23/download"
+        }
+      ]
+    },
+    "sad-web-push@0.12.0": {
+      "license": "Apache-2.0",
+      "authors": ["Sadco Security Team", "Julius de Bruijn", "Andrew Ealovega"],
+      "files": [
+        {
+          "name": "LICENSE",
+          "hash": "2f21417e6c950d0b5551b3898f606b4291a23e1e4525e014d7a8029d53ff64d3",
+          "source": "https://crates.io/api/v1/crates/sad-web-push/0.12.0/download"
+        },
+        {
+          "name": "NOTICE",
+          "hash": "eccd6f96caa61e475229e61f6d5695e536c387ae6b0b75a206957562305ec7dc",
+          "source": "https://crates.io/api/v1/crates/sad-web-push/0.12.0/download"
         }
       ]
     },
@@ -8385,6 +9290,17 @@
         }
       ]
     },
+    "schannel@0.1.29": {
+      "license": "MIT",
+      "authors": ["Steven Fackler", "Steffen Butzer"],
+      "files": [
+        {
+          "name": "LICENSE.md",
+          "hash": "aa72991ac35b4de0034da0afe943e62b48c4092fc2ba13ae47806d8e9a4ad551",
+          "source": "https://crates.io/api/v1/crates/schannel/0.1.29/download"
+        }
+      ]
+    },
     "scopeguard@1.2.0": {
       "license": "MIT OR Apache-2.0",
       "authors": ["bluss"],
@@ -8398,6 +9314,22 @@
           "name": "LICENSE-MIT",
           "hash": "fb77f0a9c53e473abe5103c8632ef9f0f2874d4fb3f17cb2d8c661aab9cee9d7",
           "source": "https://crates.io/api/v1/crates/scopeguard/1.2.0/download"
+        }
+      ]
+    },
+    "sec1@0.8.1": {
+      "license": "Apache-2.0 OR MIT",
+      "authors": ["RustCrypto Developers"],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "hash": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+          "source": "https://crates.io/api/v1/crates/sec1/0.8.1/download"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "hash": "57a4d75c1d095bb94754a478f3cd15e60ac66a5c5627d844be01a918eea5fe88",
+          "source": "https://crates.io/api/v1/crates/sec1/0.8.1/download"
         }
       ]
     },
@@ -8583,6 +9515,22 @@
         }
       ]
     },
+    "serde_path_to_error@0.1.20": {
+      "license": "MIT OR Apache-2.0",
+      "authors": ["David Tolnay"],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "hash": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+          "source": "https://crates.io/api/v1/crates/serde_path_to_error/0.1.20/download"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "hash": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+          "source": "https://crates.io/api/v1/crates/serde_path_to_error/0.1.20/download"
+        }
+      ]
+    },
     "serde_spanned@1.1.2": {
       "license": "MIT OR Apache-2.0",
       "authors": [],
@@ -8660,6 +9608,22 @@
           "name": "LICENSE-MIT",
           "hash": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
           "source": "https://crates.io/api/v1/crates/servo_arc/0.4.3/download"
+        }
+      ]
+    },
+    "sha1@0.10.7": {
+      "license": "MIT OR Apache-2.0",
+      "authors": ["RustCrypto Developers"],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "hash": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+          "source": "https://crates.io/api/v1/crates/sha1/0.10.7/download"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "hash": "b4eb00df6e2a4d22518fcaa6a2b4646f249b3a3c9814509b22bd2091f1392ff1",
+          "source": "https://crates.io/api/v1/crates/sha1/0.10.7/download"
         }
       ]
     },
@@ -8835,6 +9799,17 @@
         }
       ]
     },
+    "slotmap@1.1.1": {
+      "license": "Zlib",
+      "authors": ["Orson Peters"],
+      "files": [
+        {
+          "name": "LICENSE",
+          "hash": "6cec81441b2ab2b5090954c1fb5d0bcca81b86487b5849061fa8952d20ef67d4",
+          "source": "https://crates.io/api/v1/crates/slotmap/1.1.1/download"
+        }
+      ]
+    },
     "smallvec@1.16.3": {
       "license": "MIT OR Apache-2.0",
       "authors": ["The Servo Project Developers"],
@@ -8848,6 +9823,22 @@
           "name": "LICENSE-MIT",
           "hash": "0b28172679e0009b655da42797c03fd163a3379d5cfa67ba1f1655e974a2a1a9",
           "source": "https://crates.io/api/v1/crates/smallvec/1.16.3/download"
+        }
+      ]
+    },
+    "smallvec@1.16.4": {
+      "license": "MIT OR Apache-2.0",
+      "authors": ["The Servo Project Developers"],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "hash": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "source": "https://crates.io/api/v1/crates/smallvec/1.16.4/download"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "hash": "0b28172679e0009b655da42797c03fd163a3379d5cfa67ba1f1655e974a2a1a9",
+          "source": "https://crates.io/api/v1/crates/smallvec/1.16.4/download"
         }
       ]
     },
@@ -9544,6 +10535,17 @@
         }
       ]
     },
+    "tinystr@0.8.5": {
+      "license": "Unicode-3.0",
+      "authors": ["The ICU4X Project Developers"],
+      "files": [
+        {
+          "name": "LICENSE",
+          "hash": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2",
+          "source": "https://crates.io/api/v1/crates/tinystr/0.8.5/download"
+        }
+      ]
+    },
     "tinyvec@1.13.3": {
       "license": "Zlib OR Apache-2.0 OR MIT",
       "authors": ["Lokathor"],
@@ -9589,6 +10591,17 @@
           "name": "LICENSE",
           "hash": "253cd04c6714889df2d32f3f64d669179a1c95c76ac43c40882c52eb06bc3552",
           "source": "https://crates.io/api/v1/crates/tokio-stream/0.1.19/download"
+        }
+      ]
+    },
+    "tokio-tungstenite@0.29.0": {
+      "license": "MIT",
+      "authors": ["Daniel Abramov", "Alexey Galakhov"],
+      "files": [
+        {
+          "name": "LICENSE",
+          "hash": "fdd55e2b2da854b0fbdc1e607df7c2ba1e1ebf91ecb77c515511ebeef972bc8f",
+          "source": "https://crates.io/api/v1/crates/tokio-tungstenite/0.29.0/download"
         }
       ]
     },
@@ -9820,6 +10833,22 @@
         }
       ]
     },
+    "tungstenite@0.29.0": {
+      "license": "MIT OR Apache-2.0",
+      "authors": ["Alexey Galakhov", "Daniel Abramov"],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "hash": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "source": "https://crates.io/api/v1/crates/tungstenite/0.29.0/download"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "hash": "7fea0ee51a4ca5d5cea7464135fd55e8b09caf3a61da3d451ac8a22af95c033f",
+          "source": "https://crates.io/api/v1/crates/tungstenite/0.29.0/download"
+        }
+      ]
+    },
     "typeid@1.0.3": {
       "license": "MIT OR Apache-2.0",
       "authors": ["David Tolnay"],
@@ -10006,6 +11035,22 @@
         }
       ]
     },
+    "uuid@1.29.0": {
+      "license": "Apache-2.0 OR MIT",
+      "authors": ["Ashley Mannix", "Dylan DPC", "Hunar Roop Kahlon"],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "hash": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "source": "https://crates.io/api/v1/crates/uuid/1.29.0/download"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "hash": "436bc5a105d8e57dcd8778730f3754f7bf39c14d2f530e4cde4bd2d17a83ec3d",
+          "source": "https://crates.io/api/v1/crates/uuid/1.29.0/download"
+        }
+      ]
+    },
     "walkdir@2.5.0": {
       "license": "Unlicense/MIT",
       "authors": ["Andrew Gallant"],
@@ -10155,6 +11200,17 @@
           "name": "LICENSE",
           "hash": "e271993808fec50ab29350b39539cdec611a9103f827e0aa26d61da70e2d33f8",
           "source": "https://crates.io/api/v1/crates/webpki-root-certs/1.0.9/download"
+        }
+      ]
+    },
+    "webpki-roots@1.0.11": {
+      "license": "CDLA-Permissive-2.0",
+      "authors": [],
+      "files": [
+        {
+          "name": "LICENSE",
+          "hash": "e271993808fec50ab29350b39539cdec611a9103f827e0aa26d61da70e2d33f8",
+          "source": "https://crates.io/api/v1/crates/webpki-roots/1.0.11/download"
         }
       ]
     },
@@ -10580,6 +11636,22 @@
         }
       ]
     },
+    "wnaf@0.14.1": {
+      "license": "Apache-2.0 OR MIT",
+      "authors": ["RustCrypto Developers"],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "hash": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+          "source": "https://crates.io/api/v1/crates/wnaf/0.14.1/download"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "hash": "c1c9d5ca65122bab96e368709f8cfe9b92b443a3c21306c3260fc98eaac7e5fc",
+          "source": "https://crates.io/api/v1/crates/wnaf/0.14.1/download"
+        }
+      ]
+    },
     "writeable@0.6.4": {
       "license": "Unicode-3.0",
       "authors": ["The ICU4X Project Developers"],
@@ -10730,6 +11802,17 @@
         }
       ]
     },
+    "yoke@0.8.4": {
+      "license": "Unicode-3.0",
+      "authors": ["Manish Goregaokar"],
+      "files": [
+        {
+          "name": "LICENSE",
+          "hash": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2",
+          "source": "https://crates.io/api/v1/crates/yoke/0.8.4/download"
+        }
+      ]
+    },
     "zbus@5.19.0": {
       "license": "MIT",
       "authors": ["Zeeshan Ali Khan"],
@@ -10784,6 +11867,27 @@
         }
       ]
     },
+    "zerocopy@0.8.63": {
+      "license": "BSD-2-Clause OR Apache-2.0 OR MIT",
+      "authors": [],
+      "files": [
+        {
+          "name": "LICENSE-APACHE",
+          "hash": "9d185ac6703c4b0453974c0d85e9eee43e6941009296bb1f5eb0b54e2329e9f3",
+          "source": "https://crates.io/api/v1/crates/zerocopy/0.8.63/download"
+        },
+        {
+          "name": "LICENSE-BSD",
+          "hash": "83c1763356e822adde0a2cae748d938a73fdc263849ccff6b27776dff213bd32",
+          "source": "https://crates.io/api/v1/crates/zerocopy/0.8.63/download"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "hash": "1a2f5c12ddc934d58956aa5dbdd3255fe55fd957633ab7d0d39e4f0daa73f7df",
+          "source": "https://crates.io/api/v1/crates/zerocopy/0.8.63/download"
+        }
+      ]
+    },
     "zerofrom@0.1.8": {
       "license": "Unicode-3.0",
       "authors": ["The ICU4X Project Developers"],
@@ -10830,6 +11934,17 @@
           "name": "LICENSE",
           "hash": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2",
           "source": "https://crates.io/api/v1/crates/zerovec/0.11.8/download"
+        }
+      ]
+    },
+    "zerovec@0.11.9": {
+      "license": "Unicode-3.0",
+      "authors": ["The ICU4X Project Developers"],
+      "files": [
+        {
+          "name": "LICENSE",
+          "hash": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2",
+          "source": "https://crates.io/api/v1/crates/zerovec/0.11.9/download"
         }
       ]
     },

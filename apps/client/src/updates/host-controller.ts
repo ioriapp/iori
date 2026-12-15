@@ -10,6 +10,7 @@ import {
 import release from "../../../../release-version.json";
 import source from "../../../../release-source.txt?raw";
 import { connection } from "../connection.ts";
+import { randomUuid } from "../random-uuid.ts";
 
 export const clientVersion = release.version;
 export const hostReleaseNotes = `${source.trim()}/tag/v${clientVersion}`;
@@ -171,7 +172,7 @@ export async function performHostMaintenance(
     await uninstallFlow.start(hostKey, { deleteData });
     return;
   }
-  const operationId = crypto.randomUUID();
+  const operationId = randomUuid();
   const status: MaintenanceStatus = {
     operationId,
     kind,

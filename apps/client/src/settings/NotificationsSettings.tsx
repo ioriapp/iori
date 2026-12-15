@@ -9,6 +9,56 @@ import { UnifiedPushSettings } from "../UnifiedPushSettings.tsx";
 import type { UnifiedPushSettingsState } from "../unified-push.ts";
 import { ErrorMessage, type Preferences, type Translate } from "./shared.tsx";
 
+const choices = [
+  [
+    "waiting",
+    "notifyWaiting",
+    "Attention notifications",
+    "notifications-waiting",
+  ],
+  ["done", "notifyDone", "Completion notifications", "notifications-done"],
+  [
+    "repeatedOutput",
+    "notifyRepeatedOutput",
+    "Notify about repeated output (Experimental)",
+    "notifications-repeated-output",
+    "Notify this device when a CLI keeps repeating the same output. Work won’t be interrupted automatically.",
+  ],
+] as const;
+type Choice = (typeof choices)[number];
+
+export function NotificationChoices({
+  t,
+  control,
+  preferenceError,
+}: {
+  t: Translate;
+  control: (
+    key: Choice[0],
+    preference: Choice[1],
+  ) => {
+    checked: boolean;
+    disabled?: boolean;
+    onCheckedChange: (checked: boolean) => void;
+  };
+  preferenceError?: (field: string) => ReactNode;
+}) {
+  return choices.map(([key, preference, label, action, description]) => (
+    <FieldRow
+      key={key}
+      label={t(label)}
+      description={description && t(description)}
+      error={preferenceError?.(preference)}
+    >
+      <Switch
+        aria-label={t(label)}
+        data-iori-action={action}
+        {...control(key, preference)}
+      />
+    </FieldRow>
+  ));
+}
+
 export function NotificationsSettings({
   preferences,
   mobile,
@@ -35,39 +85,17 @@ export function NotificationsSettings({
   return (
     <>
       <Section>
-        {(
-          [
-            [
-              "notifyWaiting",
-              "Attention notifications",
-              "notifications-waiting",
-            ],
-            ["notifyDone", "Completion notifications", "notifications-done"],
-            [
-              "notifyRepeatedOutput",
-              "Notify about repeated output (Experimental)",
-              "notifications-repeated-output",
-              "Notify this device when a CLI keeps repeating the same output. Work won’t be interrupted automatically.",
-            ],
-          ] as const
-        ).map(([key, label, action, description]) => (
-          <FieldRow
-            key={key}
-            label={t(label)}
-            description={description && t(description)}
-            error={preferenceError(key)}
-          >
-            <Switch
-              checked={preferences[key]}
-              aria-label={t(label)}
-              data-iori-action={action}
-              onCheckedChange={(checked) => {
-                onPreferencesChange({ [key]: checked });
-                if (checked) onNotificationPermission();
-              }}
-            />
-          </FieldRow>
-        ))}
+        <NotificationChoices
+          t={t}
+          preferenceError={preferenceError}
+          control={(_, key) => ({
+            checked: preferences[key],
+            onCheckedChange: (checked) => {
+              onPreferencesChange({ [key]: checked });
+              if (checked) onNotificationPermission();
+            },
+          })}
+        />
       </Section>
       {mobile && unifiedPush && (
         <UnifiedPushSettings

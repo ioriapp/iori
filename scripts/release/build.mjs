@@ -26,6 +26,7 @@ const {
   previousRelease,
   windowsAcceptance,
   linuxClientAcceptance,
+  webLinuxAcceptance,
   checkUpdaterStatic,
 } = await import("./acceptance.mjs");
 const { previous: previousOption, args: extraArgs } = parsePreviousArgs(
@@ -114,9 +115,11 @@ try {
     android: ["iori-android-arm64.apk"],
     // writeUpdater signs these after collection.
     "linux-client": ["iori-linux-x64.deb", "iori-linux-x64.AppImage"],
+    "web-linux": ["iori-web-linux-x64.tar.gz"],
     windows: [
       "iori-host-windows-x64.zip",
       "iori-setup-windows-x64.exe",
+      "iori-web-windows-x64.zip",
       "install.ps1",
     ],
   };
@@ -212,6 +215,15 @@ try {
       if (platform === "linux-client")
         await timed("acceptance/linux-client", () =>
           linuxClientAcceptance(cwd, output, env, firstFailures),
+        );
+      if (platform === "web-linux")
+        await timed("acceptance/web-linux", () =>
+          webLinuxAcceptance(
+            cwd,
+            path.join(output, "iori-web-linux-x64.tar.gz"),
+            env,
+            firstFailures,
+          ),
         );
       if (platform === "windows")
         await timed("acceptance/windows", () =>

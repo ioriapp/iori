@@ -35,15 +35,18 @@ Terminalのデーモン（Host本体と別のNodeプロセス）
   └ ioriコマンドの受け口（Host本体へ渡す）
 ```
 
-| 部分     | 採用                                                                                                      |
-| -------- | --------------------------------------------------------------------------------------------------------- |
-| Host     | Node.js LTS・TypeScript。node-ptyを直接使える。ClientにNodeを要求しない                                   |
-| Client   | Tauri 2・React。PCとAndroidで同じ画面を使う。Tailwind CSS v4とshadcn/uiのフラット・ヘアラインUIで構成する |
-| 通信     | iroh。HostもClientもRustの`iroh`を使い、Hostは自前の小さいNode addonで呼ぶ                                |
-| 保存     | HostとClientはSQLiteを使う。Clientで暗号化する値は[保存](#保存)を参照                                     |
-| Terminal | 別のデーモンのnode-ptyとheadlessのterminal emulator、Clientのxterm.js                                     |
+| 部分     | 採用                                                                                                                                                                                                                               |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Host     | Node.js LTS・TypeScript。node-ptyを直接使える。ClientにNodeを要求しない                                                                                                                                                            |
+| Client   | Tauri 2・React。PCとAndroidで同じ画面を使う。Tailwind CSS v4とshadcn/uiのフラット・ヘアラインUIで構成する                                                                                                                          |
+| WebUI    | 別途導入の独立ブリッジ（`iori-web`、単体実行ファイル／Docker）。`crates/iori-client-core`でTauri ClientとRust通信コアを共有し、Hostとは通常の`iroh`クライアントとして接続する（[セルフホスト WebUI](design/self-hosted-webui.md)） |
+| 通信     | iroh。HostもClientもRustの`iroh`を使い、Hostは自前の小さいNode addonで呼ぶ                                                                                                                                                         |
+| 保存     | HostとClientはSQLiteを使う。Clientで暗号化する値は[保存](#保存)を参照                                                                                                                                                              |
+| Terminal | 別のデーモンのnode-ptyとheadlessのterminal emulator、Clientのxterm.js                                                                                                                                                              |
 
 資源の使い方と性能の目標は[HostとClientの資源の使い方](design/resource-use.md)が定める。
+
+`apps/web`（`iori-web`）はルート `Cargo.toml` の `exclude` に置き、独自の `apps/web/Cargo.lock` と `scripts/licenses/` の `web` プロファイルで管理する（HTTP / WebSocket 依存をルート `Cargo.lock` へ混ぜて Terminal デーモンの互換性検査へ影響させないため）。共通の `crates/iori-client-core` はルート・`apps/client/src-tauri`・`apps/web` の 3 つの workspace から共有する。
 
 依存のバージョン、native ABI、lockfileは固定する。調査時のバージョンや一つの環境での成功を、将来のバージョンや全OSの保証にしない。開発環境のマシン・ユーザー・パス・port・モデルを製品の既定値にしない。
 
@@ -55,7 +58,7 @@ Terminalのデーモン（Host本体と別のNodeプロセス）
 
 Windowsの通知は標準のWinRT通知にprotocol activationのURLを付け、Tauri公式のdeep-linkとsingle-instance pluginで起動中・終了後とも同じ入口へ渡す。単一起動pluginが通知の押下で起動したprocessから前面表示の権限を既存Clientへ渡す。通知センターの履歴からも開けるように、実行中process内だけの通知callbackには依存しない。URLにフォルダーのパスや起動コマンドは載せず、Host公開鍵とTerminal IDから登録済みHost上の既存の対象を探す。
 
-Hostは応答を通知用の一時状態にだけ持ち、会話の保存はCLIが担う。通知に出す文字は共通の処理で秘密を伏せ、制御文字を除く。WindowsのTagとGroupはTerminal IDとHost公開鍵、AndroidのIDは同じ対象からの安定した整数を使う。
+Hostは応答を通知用の一時状態にだけ持ち、会話の保存はCLIが担う。通知に出す文字は共通の処理で秘密を伏せ、制御文字を除く。WindowsのTagとGroupはTerminal IDとHost公開鍵、AndroidのIDは同じ対象からの安定した整数を使い、出力の繰り返し通知（実験的）は承認待ち・完了通知と別のTag・別の整数IDで上書きしない。
 
 Clientの自己更新はHostとの通信から独立する。Reactは確認・取得・導入の小さなnativeのAPIと取得の進捗を使う。Windows・LinuxはTauri公式updaterが取得と署名確認を持ち、WindowsのNSISとLinuxのAppImageを入れ替える。Linuxのdebは確認済みのbytesだけを本人限定の一時フォルダーへ置き、nativeが `pkexec dpkg -i` を1回実行し、成否に関わらず一時ファイルを回収する。AndroidはRustでRelease署名とAPKのサイズ・SHA-256を確認してからnative installerへ渡す。取得先の正本は `release-source.txt` とし、buildに固定したHTTPSだけを許可する。AndroidのHTTPSはバージョンを固定したMozilla公開CA集（`webpki-root-certs`）で検証し、依存の更新に合わせてCA集を更新する。
 

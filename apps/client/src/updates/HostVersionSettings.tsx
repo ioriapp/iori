@@ -158,6 +158,10 @@ export function HostVersionSettings({
   const waitingForHost = pending && disconnectedSeconds > 10;
   const showReconnect = waitingForHost || reason === "restore";
   const needsUpdate = !host.version || hostNeedsUpdate(host);
+  const showClientUpdate =
+    !native.isProductWeb &&
+    host.version &&
+    compareVersions(host.version, clientVersion) > 0;
   return (
     <SettingsSection data-iori-view="host-version" title="iori Host">
       <FieldRow label={t("Current version")}>
@@ -213,7 +217,7 @@ export function HostVersionSettings({
           {t("Update iori Host")}
         </Button>
       </FieldRow>
-      {host.version && compareVersions(host.version, clientVersion) > 0 && (
+      {showClientUpdate && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="m-0 text-xs leading-relaxed text-muted-foreground">
             {t(

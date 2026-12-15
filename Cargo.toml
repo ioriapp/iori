@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
-members = ["crates/iori-iroh-config", "apps/host/native", "apps/host/terminal-native"]
-exclude = ["apps/client/src-tauri"]
+members = ["crates/iori-iroh-config", "crates/iori-client-core", "apps/host/native", "apps/host/terminal-native"]
+exclude = ["apps/client/src-tauri", "apps/web"]
 
 [workspace.package]
 edition = "2024"

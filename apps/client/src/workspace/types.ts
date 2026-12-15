@@ -9,8 +9,10 @@ import type {
 } from "@iori/protocol";
 import type { AttentionItem } from "../attention.ts";
 import type { ConnectionState } from "../connection.ts";
+import type { MobileWorkspaceSession } from "../hooks/use-mobile-workspace.ts";
 import type { NotificationPreferences } from "../notifications.ts";
 import type { PopoutCloseBehavior } from "../popout-files.ts";
+import { randomUuid } from "../random-uuid.ts";
 import type { TerminalLinkOpen } from "../terminal/link-click.ts";
 import type { TerminalAccessoryLayout } from "../terminal/terminal-accessory-layout.ts";
 import type {
@@ -34,6 +36,7 @@ export type LastWorkspaceTarget = {
 };
 
 export type WorkspaceFrameProps = {
+  mobileSession: MobileWorkspaceSession;
   onMaintenanceClisReader: (
     read: () => Record<string, Record<string, CliSummary>>,
   ) => void;
@@ -181,7 +184,7 @@ export function defaultTabsForTarget(
       ...(!mobile && target.folder.kind === "git" ? ["git" as const] : []),
     ] as const
   ).map((kind) => ({
-    id: `${kind}:${crypto.randomUUID()}`,
+    id: `${kind}:${randomUuid()}`,
     kind,
     title: initialTabTitle(kind),
     target,

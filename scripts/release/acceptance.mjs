@@ -22,6 +22,7 @@ export const acceptanceScenarios = [
   "windows-host",
   "windows-client",
   "linux-client",
+  "web-linux",
 ];
 
 const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
@@ -499,6 +500,32 @@ export async function linuxClientAcceptance(
   }
 }
 
+export async function webLinuxAcceptance(
+  cwd,
+  archive,
+  env = process.env,
+  firstFailures = [],
+) {
+  const evidenceRoot = resolveEvidenceRoot(env);
+  await mkdir(evidenceRoot, { recursive: true });
+  await runAcceptanceChecks(
+    cwd,
+    await mkdtemp(path.join(evidenceRoot, "acceptance-web-linux-")),
+    [
+      {
+        name: "web-linux",
+        args: [
+          process.execPath,
+          "scripts/release/web-linux-smoke.mjs",
+          path.resolve(archive),
+        ],
+      },
+    ],
+    cleanChildEnv(env),
+    firstFailures,
+  );
+}
+
 function parseMinisignPublicKey(encoded) {
   if (typeof encoded !== "string" || !encoded.trim())
     throw new Error("updater の公開鍵がありません");
@@ -754,6 +781,9 @@ if (process.argv[1] === import.meta.filename) {
         process.env,
         firstFailures,
       );
+    } else if (mode === "--web-linux") {
+      if (!rest[0]) throw new Error("iori-web の配布物を指定してください");
+      await webLinuxAcceptance(root, rest[0], process.env, firstFailures);
     } else if (mode === "--updater-static") {
       const previousArg = rest.find((arg) => arg.startsWith("--previous-tag="));
       const dirArg = rest.find((arg) => !arg.startsWith("-"));

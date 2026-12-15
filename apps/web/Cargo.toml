@@ -1,0 +1,41 @@
+[workspace]
+
+[package]
+name = "iori-web"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+license = "MIT"
+
+[features]
+embed-web = []
+
+[dependencies]
+iori-client-core = { path = "../../crates/iori-client-core" }
+iroh = "=1.1.0"
+tokio = { version = "=1.53.2", features = ["macros", "rt-multi-thread", "net", "sync", "time", "signal", "io-util"] }
+axum = { version = "=0.8.9", default-features = false, features = ["http1", "ws", "json"] }
+futures-util = "=0.3.34"
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.151"
+rusqlite = { version = "=0.40.2", features = ["bundled"] }
+url = "=2.5.8"
+percent-encoding = "=2.3.2"
+getrandom = "=0.4.3"
+sha2 = "=0.11.0"
+subtle = "=2.6.1"
+base64 = "=0.22.1"
+sad-web-push = "=0.12.0"
+p256 = { version = "=0.14.0", features = ["getrandom"] }
+regex = "=1.13.1"
+
+[dev-dependencies]
+aes-gcm = "=0.11.1"
+hkdf = "=0.13.0"
+tempfile = "=3.27.0"
+tokio-tungstenite = "=0.29.0"
+tower = { version = "=0.5.3", features = ["util"] }
+
+[lints.clippy]
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"

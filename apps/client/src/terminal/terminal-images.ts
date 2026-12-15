@@ -1,38 +1,18 @@
-import {
-  MAX_FRAME_BYTES,
-  isTerminalImageExtension,
-  type TerminalImageExtension,
-  type TerminalSummary,
-} from "@iori/protocol";
+import { MAX_FRAME_BYTES, type TerminalSummary } from "@iori/protocol";
+import { randomUuid } from "../random-uuid.ts";
+import { terminalImageExtension } from "./terminal-clipboard.ts";
 import { terminalRequest } from "./terminal-api.ts";
 import { terminalDropText } from "./terminal-drop-path.ts";
 
-export function terminalImageExtension(file: File): TerminalImageExtension {
-  const mimeExtensions: Record<string, TerminalImageExtension> = {
-    "image/png": "png",
-    "image/jpeg": "jpg",
-    "image/gif": "gif",
-    "image/webp": "webp",
-    "image/heic": "heic",
-    "image/heif": "heif",
-    "image/avif": "avif",
-    "image/bmp": "bmp",
-  };
-  const extension =
-    mimeExtensions[file.type.toLowerCase()] ??
-    file.name.match(/\.([^.]+)$/u)?.[1]?.toLowerCase();
-  if (!isTerminalImageExtension(extension))
-    throw new Error("Unknown image format");
-  return extension;
-}
-
 export async function sendTerminalImages(
   target: { connectionId: string; summary: TerminalSummary },
-  images: { blob: Blob; extension: TerminalImageExtension }[],
+  images: File[],
 ): Promise<string[]> {
   const paths: string[] = [];
-  for (const { blob, extension } of images) {
-    const imageId = crypto.randomUUID();
+  for (const blob of images) {
+    const extension = terminalImageExtension(blob);
+    if (!extension || !blob.size) throw new Error("Unknown image format");
+    const imageId = randomUuid();
     // Leave room for JSON metadata and base64's 4/3 expansion in a 4 MiB frame.
     const chunkBytes = Math.floor(MAX_FRAME_BYTES / 2 / 3) * 3;
     for (let offset = 0; offset < blob.size; offset += chunkBytes) {

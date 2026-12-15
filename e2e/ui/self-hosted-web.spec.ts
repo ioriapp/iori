@@ -1,0 +1,574 @@
+import type { Page } from "@playwright/test";
+import { once } from "node:events";
+import { watch } from "node:fs";
+import { mkdir, readdir, readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+import { observeWebTerminal } from "./fixtures/browser.ts";
+import { hostSettings, launch, openPath } from "./fixtures/journeys.ts";
+import { png, repository } from "./support/reading.ts";
+import {
+  test,
+  expect,
+  visibleTerminal,
+  terminalId,
+  sendLine,
+  type App,
+} from "./fixtures/test.ts";
+
+test.use({ selfHostedWeb: true });
+// When a worktree has an assigned port, these servers share it.
+if (process.env.IORI_PORT) test.describe.configure({ mode: "default" });
+
+const registration = (page: Page) =>
+  page.getByRole("heading", { name: "Register this browser" });
+
+async function register(page: Page, url: string, name: string) {
+  await page.goto(url);
+  await expect(registration(page)).toBeVisible();
+  await expect(page).toHaveURL(new URL("/", url).href);
+  await expect(page.getByLabel("Invitation", { exact: true })).toHaveValue(
+    new URLSearchParams(new URL(url).hash.slice(1)).get("invite")!,
+  );
+  await page.getByLabel("Device name").fill(name);
+  await page.getByRole("button", { name: "Register", exact: true }).click();
+  await expect(registration(page)).toBeHidden();
+}
+
+async function registerHost(page: Page, app: App) {
+  await register(page, app.url, "Desk");
+  await page
+    .getByRole("textbox", { name: "Invitation", exact: true })
+    .fill(app.inviteText);
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await expect(page.locator('[data-iori-value="host-name"]')).toHaveText(
+    app.hostName,
+  );
+  await page.getByRole("button", { name: "Register", exact: true }).click();
+}
+
+async function upload(page: Page, body: string) {
+  const uploads = page.getByRole("treeitem", { name: "uploads", exact: true });
+  await uploads.click({ button: "right" });
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("menuitem", { name: "Upload files…" }).click();
+  await (
+    await chooser
+  ).setFiles({
+    name: "test.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from(body),
+  });
+  return uploads;
+}
+
+async function download(page: Page, name: string, action: string) {
+  await page
+    .getByRole("treeitem", { name, exact: true })
+    .click({ button: "right" });
+  const saved = page.waitForEvent("download");
+  await page.getByRole("menuitem", { name: action, exact: true }).click();
+  const file = await saved;
+  expect(file.url()).toContain("/api/downloads/");
+  expect(file.suggestedFilename()).toBe(
+    action === "Download…" ? name : name + ".zip",
+  );
+  return readFile(await file.path());
+}
+
+const settings = (page: Page) =>
+  page.getByRole("button", { name: "Settings", exact: true }).click();
+const theme = (page: Page) => page.getByRole("combobox", { name: "Theme" });
+const draft = (page: Page) =>
+  page.getByRole("textbox", { name: "Type a command…" });
+
+async function revokeCurrentBrowser(page: Page) {
+  await settings(page);
+  await page.getByRole("button", { name: "Browsers", exact: true }).click();
+  const revoke = { name: "Revoke registration" };
+  const current = page
+    .getByRole("listitem")
+    .filter({ hasText: "This browser" })
+    .getByRole("button", revoke);
+  await expect(current).toBeVisible();
+  await current.click();
+  const dialog = page.getByRole("dialog", revoke);
+  await expect(dialog).toContainText("Desk");
+  await dialog.getByRole("button", revoke).click();
+  await expect(registration(page)).toBeVisible();
+}
+
+test(
+  "ブラウザー登録中に配色と招待リンクの変更を反映し、リンクの貼り付けでも登録できる",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ app, page }) => {
+    const url = new URL(app.url);
+    const code = new URLSearchParams(url.hash.slice(1)).get("invite")!;
+    const field = page.getByLabel("Invitation", { exact: true });
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.goto(url.origin);
+    await expect(registration(page)).toBeVisible();
+    await expect(page.locator("html")).toHaveClass(/\bdark\b/);
+    await page.emulateMedia({ colorScheme: "light" });
+    await expect(page.locator("html")).not.toHaveClass(/\bdark\b/);
+    await expect(
+      page.getByText("This connection is not encrypted.", { exact: false }),
+    ).toBeVisible();
+    await expect(page.getByText(/clipboard access/i)).toHaveCount(0);
+    await page.goto(app.url);
+    await expect(field).toHaveValue(code);
+    await expect(page).toHaveURL(url.origin + "/");
+    await field.clear();
+    await field.fill(app.url);
+    await expect(field).toHaveValue(code);
+    await page.getByLabel("Device name").fill("Laptop");
+    await page.getByRole("button", { name: "Register", exact: true }).click();
+    await expect(registration(page)).toBeHidden();
+  },
+);
+
+test(
+  "Host の登録解除は全ブラウザーへの影響を示し、使用中のブラウザーだけを設定から解除できる",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ app, page }) => {
+    await registerHost(page, app);
+    await hostSettings(page, app.hostKey, "open-devices");
+    const dialog = page.getByRole("dialog", { name: "Revoke registration" });
+    const revoke = { name: "Revoke registration" };
+    await page
+      .getByRole("listitem")
+      .filter({ hasText: "This device" })
+      .getByRole("button", revoke)
+      .click();
+    await expect(dialog).toContainText("All browsers using this iori-web");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await page.locator('[data-iori-action="settings-close"]').click();
+    await revokeCurrentBrowser(page);
+    await page.reload();
+    await expect(registration(page)).toBeVisible();
+  },
+);
+
+async function openFilesTab(page: Page, name: string) {
+  await page.getByRole("tab", { name, exact: true }).click({ button: "right" });
+  const opened = page.context().waitForEvent("page");
+  await page.getByRole("menuitem", { name: "Open in a new tab" }).click();
+  const tab = await opened;
+  await expect(tab).toHaveURL(
+    /^https?:\/\/[^/]+\/#files-tab=[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i,
+  );
+  return tab;
+}
+
+test(
+  "Files とファイルの各タブを独立して開き、元のタブを閉じても復元し、登録解除で閲覧を終了する",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ app, page, context }) => {
+    const name =
+      "release-notes-for-the-desktop-and-mobile-applications-in-production.md";
+    await repository(app.folder);
+    await app.files({ [name]: "# Release notes\n" });
+    await registerHost(page, app);
+    await openPath(page, app.folder, app.hostKey);
+    await launch(page, "Files");
+    await page.getByRole("treeitem", { name }).click();
+    await page.getByRole("treeitem", { name: "notes.md", exact: true }).click();
+    const files = await openFilesTab(page, "Files");
+    await expect(
+      files.getByRole("heading", { name: "Initial notes" }),
+    ).toBeVisible();
+    const file = await openFilesTab(page, name);
+    const heading = file.getByRole("heading", { name: "Release notes" });
+    await expect(heading).toBeVisible();
+    await page.close();
+    await file.reload();
+    await expect(heading).toBeVisible();
+    await file.getByRole("treeitem", { name }).click({ button: "right" });
+    await expect(
+      file.getByRole("menuitem", { name: "Copy path", exact: true }),
+    ).toBeVisible();
+    await expect(
+      file.getByRole("menuitem", { name: "Send path to Terminal" }),
+    ).toHaveCount(0);
+    await file.keyboard.press("Escape");
+
+    await file.setViewportSize({ width: 390, height: 844 });
+    const header = file.locator('[data-iori-part="files-tab-header"]');
+    await expect(header).toContainText(/release.*….*production\.md/);
+    await expect(header).toContainText("main");
+    await expect(header).toContainText(app.hostName);
+    await header.getByRole("button").click();
+    await expect(
+      file.getByText(join(app.folder, name), { exact: true }),
+    ).toBeVisible();
+
+    const manager = await context.newPage();
+    await manager.goto(new URL("/", app.url).href);
+    await revokeCurrentBrowser(manager);
+    await expect(registration(file)).toBeVisible();
+    await expect(heading).toBeHidden();
+    await files.reload();
+    await expect(registration(files)).toBeVisible();
+  },
+);
+
+test(
+  "Terminal の localhost と 127.0.0.1 のリンクは新しいタブを開かず、上端の案内を閉じられる",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ app, page, context }) => {
+    const expectOutput = observeWebTerminal(page);
+    await registerHost(page, app);
+    await openPath(page, app.folder, app.hostKey);
+    await launch(page, "Bash");
+    const terminal = visibleTerminal(page);
+    const screen = terminal.locator(".xterm-screen");
+    const notice = terminal.getByRole("status").filter({
+      hasText: "The browser can't forward ports from the Host.",
+    });
+    for (const link of ["http://localhost:3000", "127.0.0.1:8080"]) {
+      // Print each link at the top left, away from the command echo.
+      await sendLine(terminal, `printf '\\033[2J\\033[H%s\\n' '${link}'`);
+      await expectOutput("\x1b[H" + link);
+      const position = { x: 1, y: 1 };
+      // xterm checks the link again when the pointer enters a different cell.
+      await screen.hover();
+      await screen.hover({ position });
+      await expect(screen).toHaveClass(/xterm-cursor-pointer/);
+      await screen.click({ position });
+      await expect(notice).toHaveCount(1);
+      await expect(notice).toBeInViewport();
+      await notice.getByRole("button", { name: "Close" }).click();
+      await expect(notice).toBeHidden();
+      expect(context.pages()).toHaveLength(1);
+    }
+  },
+);
+
+test(
+  "PC の Terminal でクリップボードを拒否されても案内から画像を選んで貼り付けられる",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ app, page, context }) => {
+    await context.grantPermissions([], { origin: new URL(app.url).origin });
+    const expectOutput = observeWebTerminal(page);
+    await registerHost(page, app);
+    await openPath(page, app.folder, app.hostKey);
+    await launch(page, "Bash");
+    const terminal = visibleTerminal(page);
+    await sendLine(terminal, "printf 'Image %s\\n' ready; IFS= read -r image");
+    await expectOutput("Image ready");
+    await terminal
+      .locator('[data-iori-part="terminal-viewport"]')
+      .click({ button: "right" });
+    const choose = { name: "Choose an image" };
+    await expect(page.getByRole("menuitem", choose)).toBeEnabled();
+    await page.getByRole("menuitem", { name: "Paste" }).click();
+    const notice = terminal.getByRole("status").filter({
+      hasText: "Allow clipboard access in your browser settings.",
+    });
+    const picker = page.waitForEvent("filechooser");
+    await notice.getByRole("button", choose).click();
+    await (
+      await picker
+    ).setFiles({ name: "photo.png", mimeType: "image/png", buffer: png });
+    await expectOutput(".png");
+    await expect(notice).toBeHidden();
+  },
+);
+
+test(
+  "プッシュ通知は既定でオフで、配信経路と暗号化とプレビューを有効化前に確認できる",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ app, page }) => {
+    await registerHost(page, app);
+    await expect(
+      page.getByRole("button", { name: "Add folder", exact: true }),
+    ).toBeVisible();
+    await settings(page);
+    await page
+      .getByRole("button", { name: "Notifications", exact: true })
+      .click();
+    const toggle = page.getByRole("switch", {
+      name: "Receive push notifications in this browser",
+    });
+    await expect(toggle).toBeVisible();
+    await expect(toggle).not.toBeChecked();
+    await expect(
+      page.getByText(
+        /Apple, Google.*content is encrypted.*preview of the conversation/,
+      ),
+    ).toBeVisible();
+  },
+);
+
+test(
+  "プッシュ通知のリンクを開くと対象の会話に移動して URL から通知情報を除去する",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ app, page, context }) => {
+    await registerHost(page, app);
+    await openPath(page, app.folder, app.hostKey);
+    await launch(page, app.cliId);
+    const id = await terminalId(visibleTerminal(page));
+    await launch(page, "Files");
+    await expect(visibleTerminal(page)).toHaveCount(0);
+
+    const target = Buffer.from(
+      JSON.stringify({ hostKey: app.hostKey, terminalId: id }),
+    ).toString("base64url");
+    const notified = await context.newPage();
+    const root = new URL("/", app.url).href;
+    await notified.goto(root + "#notify=" + target);
+    await expect(visibleTerminal(notified)).toHaveAttribute(
+      "data-iori-terminal-id",
+      id,
+    );
+    await expect(notified).toHaveURL(root);
+  },
+);
+
+test(
+  "iori-web への再接続で保存に失敗した最新の配置と読み位置を自動保存する",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ app, page }) => {
+    let disconnect: (() => Promise<void>) | undefined;
+    await page.routeWebSocket("**/ws", (socket) => {
+      const server = socket.connectToServer();
+      if (disconnect) return;
+      disconnect = () => server.close();
+      socket.onMessage((data) => {
+        const { command, id, args } = JSON.parse(String(data));
+        if (
+          command === "native_save_workspace_layout" ||
+          (command === "native_save_view" &&
+            args.scope.startsWith("files-position:"))
+        ) {
+          socket.send(JSON.stringify({ id, error: "Save failed" }));
+        } else server.send(data);
+      });
+    });
+    await app.files({
+      "guide.md":
+        "# Guide\n\n" + "Read this first.\n\n".repeat(80) + "## Next steps\n",
+    });
+    await registerHost(page, app);
+    await openPath(page, app.folder, app.hostKey);
+    await launch(page, "Files");
+    await page.getByRole("treeitem", { name: "guide.md" }).click();
+    const end = page.getByRole("heading", { name: "Next steps" });
+    await end.scrollIntoViewIfNeeded();
+    const layoutError = page.getByText(
+      "Could not save this workspace layout. Retry saving.",
+    );
+    const positionError = page.getByText(
+      "Could not save the reading position.",
+    );
+    await expect(layoutError).toBeVisible();
+    await expect(positionError).toBeVisible();
+    await disconnect!();
+    await expect(layoutError).toBeHidden();
+    await expect(positionError).toBeHidden();
+    await page.reload();
+    await expect(end).toBeInViewport();
+  },
+);
+
+test(
+  "アップロード中に一時的に切断しても再接続後に転送を完了できる",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ app, page }) => {
+    let disconnect!: () => Promise<void>;
+    await page.routeWebSocket("**/ws", (socket) => {
+      const server = socket.connectToServer();
+      disconnect = () => server.close();
+    });
+    await registerHost(page, app);
+    await mkdir(join(app.folder, "uploads"));
+    await openPath(page, app.folder, app.hostKey);
+    await launch(page, "Files");
+    await page.route(
+      "**/api/uploads/*",
+      async (route) => {
+        const session = page.waitForResponse("**/api/session");
+        await disconnect();
+        await session;
+        await route.abort();
+      },
+      { times: 1 },
+    );
+    const uploads = await upload(page, "resumed upload");
+    await uploads.click();
+    const file = page.getByRole("treeitem", { name: "test.txt" });
+    await expect(file).toBeVisible();
+    await file.click();
+    await expect(page.getByText("resumed upload")).toBeVisible();
+  },
+);
+
+test(
+  "アップロード中の再読み込みを確認し、切断後に Host の一時ファイルを削除する",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ app, page }) => {
+    await registerHost(page, app);
+    const dir = join(app.folder, "uploads");
+    await mkdir(dir);
+    await openPath(page, app.folder, app.hostKey);
+    await launch(page, "Files");
+    // Hold the first HTTP chunk after the Host accepted the upload.
+    await page.route("**/api/uploads/*", () => {});
+    const chunk = page.waitForRequest("**/api/uploads/*");
+    await upload(page, "unfinished");
+    await chunk;
+    expect(await readdir(dir)).toEqual([expect.stringMatching(/^\.iori-put-/)]);
+    const watcher = watch(dir);
+    try {
+      const removed = once(watcher, "change");
+      let confirmation: string | undefined;
+      page.once("dialog", async (dialog) => {
+        confirmation = dialog.type();
+        await dialog.accept();
+      });
+      await page.reload();
+      expect(confirmation).toBe("beforeunload");
+      await removed;
+      expect(await readdir(dir)).toEqual([]);
+    } finally {
+      watcher.close();
+    }
+  },
+);
+
+test(
+  "iori-webで登録したHostを操作し、別のブラウザーの設定と下書きを分けて登録を解除する",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ app, page, browser }) => {
+    const expectOutput = observeWebTerminal(page);
+    await registerHost(page, app);
+    await mkdir(join(app.folder, "uploads"));
+    await openPath(page, app.folder, app.hostKey);
+    await launch(page, "Bash");
+    const terminal = visibleTerminal(page);
+    const id = await terminalId(terminal);
+    await sendLine(terminal, "printf 'WEB:%s\\n' ready");
+    await expectOutput("WEB:ready");
+
+    await launch(page, "Files");
+    const sent = page.waitForResponse(
+      (response) =>
+        response.url().includes("/api/uploads/") &&
+        response.request().method() === "POST",
+    );
+    const body = "Web upload";
+    const uploads = await upload(page, body);
+    expect((await sent).ok()).toBe(true);
+    await uploads.click();
+    await page.getByRole("treeitem", { name: "test.txt" }).click();
+    await expect(page.getByText(body)).toBeVisible();
+    expect((await download(page, "test.txt", "Download…")).toString()).toBe(
+      body,
+    );
+    const bytes = await download(page, "uploads", "Download as ZIP…");
+    const { ZipReader, Uint8ArrayReader, TextWriter } = createRequire(
+      new URL("../../apps/host/package.json", import.meta.url),
+    )(
+      "@zip.js/zip.js",
+    ) as typeof import("../../apps/host/node_modules/@zip.js/zip.js/index.js");
+    const zip = new ZipReader(new Uint8ArrayReader(bytes), {
+      useWebWorkers: false,
+    });
+    const entry = (await zip.getEntries()).find(
+      (item) => item.filename === "uploads/test.txt",
+    );
+    expect(
+      entry && !entry.directory && (await entry.getData(new TextWriter())),
+    ).toBe(body);
+    await zip.close();
+
+    await page.locator(`[data-iori-terminal-row="${id}"]`).click();
+    const desktop = page.viewportSize()!;
+    const phone = { width: 400, height: 800 };
+    await page.setViewportSize(phone);
+    await page.getByRole("button", { name: "Switch to batch input" }).click();
+    await draft(page).fill("first browser draft");
+    await draft(page).blur();
+    await page.setViewportSize(desktop);
+    await settings(page);
+    await theme(page).click();
+    await page.getByRole("option", { name: "Dark", exact: true }).click();
+    await page.getByRole("button", { name: "Browsers", exact: true }).click();
+    await page.getByRole("button", { name: "Invite a new browser" }).click();
+    const url = await page
+      .getByLabel("Invitation link", { exact: true })
+      .inputValue();
+    await expect(page.getByLabel("Invitation", { exact: true })).toHaveValue(
+      new URLSearchParams(new URL(url).hash.slice(1)).get("invite")!,
+    );
+
+    const context = await browser.newContext({
+      locale: "en-US",
+      viewport: desktop,
+    });
+    try {
+      const second = await context.newPage();
+      await register(second, url, "Tablet");
+      await openPath(second, app.folder, app.hostKey);
+      await second.locator(`[data-iori-terminal-row="${id}"]`).click();
+      await settings(second);
+      await expect(theme(second)).not.toHaveText("Dark");
+      await theme(second).click();
+      await second.getByRole("option", { name: "Light", exact: true }).click();
+      await second.locator('[data-iori-action="settings-close"]').click();
+      await second.setViewportSize(phone);
+      await second
+        .getByRole("button", { name: "Switch to batch input" })
+        .click();
+      await expect(draft(second)).toHaveValue("");
+      await draft(second).fill("second browser draft");
+      await draft(second).blur();
+
+      await page.reload();
+      await settings(page);
+      await expect(theme(page)).toHaveText("Dark");
+      await page.locator('[data-iori-action="settings-close"]').click();
+      await page.locator(`[data-iori-terminal-row="${id}"]`).click();
+      await page.setViewportSize(phone);
+      await expect(draft(page)).toHaveValue("first browser draft");
+      await page.setViewportSize(desktop);
+      await settings(page);
+      await page.getByRole("button", { name: "Browsers", exact: true }).click();
+      await page
+        .getByRole("listitem")
+        .filter({ hasText: "Tablet" })
+        .getByRole("button", { name: "Revoke registration" })
+        .click();
+      const dialog = page.getByRole("dialog", { name: "Revoke registration" });
+      let release!: () => void;
+      const blocked = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await page.route("**/api/browsers/*/revoke", async (route) => {
+        await blocked;
+        await route.continue();
+      });
+      try {
+        await dialog
+          .getByRole("button", { name: "Revoke registration" })
+          .click();
+        await expect(
+          dialog.getByRole("button", { name: "Cancel" }),
+        ).toBeDisabled();
+        await page.keyboard.press("Escape");
+        await expect(dialog).toBeVisible();
+        await page.mouse.click(1, 1);
+        await expect(dialog).toBeVisible();
+      } finally {
+        release();
+      }
+      await expect(registration(second)).toBeVisible();
+      await expect(page.getByText("Tablet", { exact: true })).toBeHidden();
+      await expect(
+        page.getByText("This browser", { exact: true }),
+      ).toBeVisible();
+    } finally {
+      await context.close();
+    }
+  },
+);

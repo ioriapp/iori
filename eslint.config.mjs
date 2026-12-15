@@ -96,6 +96,7 @@ export default [
     ignores: [
       "**/node_modules/**",
       "**/dist/**",
+      "**/dist-web/**",
       "**/target/**",
       "**/generated/**",
       "**/gen/**",

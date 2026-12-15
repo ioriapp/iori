@@ -69,7 +69,7 @@ function TerminalFontSettings({
   const [input, setInput] = useState<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    if (mobile) return;
+    if (native.isProductWeb || mobile) return;
     let active = true;
     void native.fontFamilies().then(
       (names) => {

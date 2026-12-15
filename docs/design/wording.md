@@ -152,7 +152,31 @@
 | 引き継ぎ時の補足（Note (optional)）                                        | メモ（任意）                                                                | —                                                                                | [Microsoft][note]（`Add a note`→メモの追加）と[最初の指示（任意）](worktrees.md)の形                                                                         |
 | 同じ出力が続く状態（Repeated output）                                      | 出力の繰り返し                                                              | —                                                                                | [VS Code][repeated-lines]（`repeated log lines`→繰り返しログ行）の「繰り返し」と「出力」を組み合わせたioriの表現                                             |
 | 実験的な機能の表示（Experimental）                                         | (実験的)                                                                    | —                                                                                | [Microsoft][experimental]（`Experimental features`→実験的な機能）。[Power Apps][experimental-suffix]に合わせて末尾に `(Experimental)` を付ける               |
+| Web で使うブラウザーの登録（Register this browser）                        | このブラウザーを登録・登録                                                  | —                                                                                | [Microsoft][web-browser]（ブラウザー）と[デバイスの登録][web-register]。「このデバイスを登録」と同じ形                                                       |
+| 登録するデバイスの名前（Device name）                                      | デバイス名                                                                  | —                                                                                | [Microsoft Windows][web-device]（デバイス名とモデル）                                                                                                        |
+| ブラウザーの招待（Invitation link / Copy link）                            | 招待リンク・リンクをコピー                                                  | —                                                                                | [Microsoft To Do][web-invite]（`Create Invitation Link`→招待リンクを作成、`Copy Link`→リンクをコピー）                                                       |
+| 一覧の最終使用日時（Last used）                                            | 最終使用日時                                                                | —                                                                                | [Microsoft Power Query][web-last-used]（最近使用した項目の最終使用日時）                                                                                     |
+| ページの更新（Reload Page）                                                | ページを再読み込み                                                          | —                                                                                | [Apple Safari][web-reload]（`Reload Page`→ページを再読み込み）                                                                                               |
+| Web の接続（HTTPS）                                                        | HTTPS・通信の暗号化                                                         | —                                                                                | [Microsoft Power Pages][web-https]（HTTPSの安全な接続）                                                                                                      |
+| クリップボードの読み取り許可（Allow clipboard access）                     | クリップボードへのアクセスを許可                                            | —                                                                                | Office for the web（[英語][clipboard-en]・[日本語][clipboard-ja]）                                                                                           |
+| 新しいタブで開く（Open in a new tab）                                      | 新しいタブで開く                                                            | —                                                                                | Microsoft SharePoint（[英語][new-tab-en]・[日本語][new-tab-ja]）                                                                                             |
+| ポップアップの許可（Allow pop-ups for this site）                          | このサイトのポップアップを許可                                              | —                                                                                | Microsoft Edge（[英語][pop-ups-en]・[日本語][pop-ups-ja]）                                                                                                   |
+| プッシュ通知のオン・オフ（Turn push notifications on or off）              | プッシュ通知                                                                | —                                                                                | Microsoft Outlook（[英語][push-en]・[日本語][push-ja]）                                                                                                      |
+| 通知を許可（Allow Notifications）                                          | 通知を許可                                                                  | —                                                                                | Apple（[英語][allow-notifications-en]・[日本語][allow-notifications-ja]）                                                                                    |
+| ホーム画面への追加（Add to Home Screen / Open as Web App）                 | ホーム画面に追加・ウェブアプリとして開く                                    | —                                                                                | Apple Safari（[英語][home-screen-en]・[日本語][home-screen-ja]）                                                                                             |
 
+[new-tab-ja]: https://support.microsoft.com/ja-jp/sharepoint/sites-pages/add-file-and-media-to-a-sharepoint-space
+[new-tab-en]: https://support.microsoft.com/en-us/sharepoint/sites-pages/add-file-and-media-to-a-sharepoint-space
+[pop-ups-ja]: https://support.microsoft.com/ja-jp/edge/block-pop-ups-in-microsoft-edge
+[pop-ups-en]: https://support.microsoft.com/en-us/edge/block-pop-ups-in-microsoft-edge
+[push-ja]: https://support.microsoft.com/ja-jp/outlook/how-can-i-turn-push-notifications-and-sounds-on-or-off
+[push-en]: https://support.microsoft.com/en-us/outlook/how-can-i-turn-push-notifications-and-sounds-on-or-off
+[allow-notifications-ja]: https://support.apple.com/ja-jp/guide/iphone/iph7c3d96bab/27/ios/27
+[allow-notifications-en]: https://support.apple.com/en-ie/guide/iphone/iph7c3d96bab/ios
+[home-screen-ja]: https://support.apple.com/ja-jp/guide/iphone/iphea86e5236/27/ios/27
+[home-screen-en]: https://support.apple.com/guide/iphone/open-as-web-app-iphea86e5236/27/ios/27
+[clipboard-ja]: https://support.microsoft.com/ja-jp/office/troubleshoot-copy-and-paste-errors-in-office-for-the-web
+[clipboard-en]: https://support.microsoft.com/en-us/office/troubleshoot-copy-and-paste-errors-in-office-for-the-web
 [zip-download]: https://learn.microsoft.com/ja-jp/azure/devops/organizations/projects/delete-project?view=azure-devops
 [disk-space]: https://support.microsoft.com/ja-jp/windows/deployment/updates-lifecycle/free-up-space-for-windows-updates
 [new-session]: https://github.com/microsoft/vscode/blob/main/src/vs/sessions/browser/parts/mobile/mobileTitlebarPart.ts
@@ -162,6 +186,13 @@
 [repeated-lines]: https://github.com/microsoft/vscode/blob/main/src/vs/workbench/contrib/terminalContrib/chatAgentTools/common/terminalChatAgentToolsConfiguration.ts
 [experimental]: https://learn.microsoft.com/ja-jp/power-automate/experimental-features
 [experimental-suffix]: https://learn.microsoft.com/ja-jp/power-apps/maker/canvas-apps/working-with-dynamic-schema
+[web-browser]: https://support.microsoft.com/ja-jp/accounts-billing/manage/avoid-staying-signed-in-on-a-public-computer
+[web-register]: https://support.microsoft.com/ja-jp/accounts-billing/manage/manage-devices-used-with-your-microsoft-account
+[web-device]: https://support.microsoft.com/ja-jp/windows/experience/find-information-about-your-windows-device
+[web-invite]: https://support.microsoft.com/ja-jp/todo/create-and-share-lists
+[web-last-used]: https://learn.microsoft.com/ja-jp/power-query/get-data-recent-items-saved-queries
+[web-reload]: https://support.apple.com/ja-jp/102564
+[web-https]: https://learn.microsoft.com/ja-jp/power-pages/security/advanced-settings
 
 ## 状態と件数
 

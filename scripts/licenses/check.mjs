@@ -47,7 +47,7 @@ async function dependencies(directory) {
 for (const name of ["apps/host", "apps/client"])
   await dependencies(path.join(root, name));
 await npmNotice(seen, { keyringParent });
-for (const profile of ["host-linux", "host-windows", "client"])
+for (const profile of ["host-linux", "host-windows", "client", "web"])
   await cargoNotice(profile, {
     ref: process.argv.includes("--head") ? "HEAD" : undefined,
   });

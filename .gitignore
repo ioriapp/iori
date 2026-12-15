@@ -1,6 +1,8 @@
 node_modules/
 /target/
+apps/web/target/
 dist/
+dist-web/
 dist-process/
 dist-runtime/
 screenshots/

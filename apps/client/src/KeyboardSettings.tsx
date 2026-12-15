@@ -13,6 +13,7 @@ import {
   SelectValue,
 } from "./components/ui/select.tsx";
 import { Switch } from "./components/ui/switch.tsx";
+import { randomUuid } from "./random-uuid.ts";
 import {
   normalizeShortcutKeyInput,
   TERMINAL_SHORTCUT_SPECIAL_KEYS,
@@ -140,7 +141,7 @@ export function KeyboardSettings({
       setKeyError(t("Enter one key or one text string."));
       return;
     }
-    const id = `custom-${crypto.randomUUID()}`;
+    const id = `custom-${randomUuid()}`;
     const added: TerminalCustomKey | undefined = textValue
       ? { id, kind: "text", text: textValue, enter: sendEnter }
       : key

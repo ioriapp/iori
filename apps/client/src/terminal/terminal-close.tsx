@@ -8,6 +8,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { randomUuid } from "../random-uuid.ts";
 import { terminalRequest, TerminalRequestError } from "./terminal-api.ts";
 
 type Pending = { connectionId: string; terminalId: string; command?: string };
@@ -34,8 +35,7 @@ export function useTerminalClose({
 
   const close = useCallback(
     async (connectionId: string, terminalId: string, confirm: boolean) => {
-      const operationId =
-        operationIds.current.get(terminalId) ?? crypto.randomUUID();
+      const operationId = operationIds.current.get(terminalId) ?? randomUuid();
       operationIds.current.set(terminalId, operationId);
       setBusy(true);
       setErrors(({ [terminalId]: _removed, ...rest }) => rest);

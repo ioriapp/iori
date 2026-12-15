@@ -20,7 +20,9 @@ import {
   type Request,
 } from "@iori/protocol";
 import { native, type InitialState, type HostInfo } from "./native.ts";
+import { randomUuid } from "./random-uuid.ts";
 import { stopPortForwards } from "./port-forward.ts";
+import { webSessionProblem } from "./web-session.ts";
 
 function mergeAddresses(...groups: string[][]) {
   return [
@@ -416,6 +418,7 @@ export class ConnectionController {
   }
   async forgetHost(key: string) {
     if (
+      !native.isProductWeb &&
       this.state.connectedHosts.includes(key) &&
       this.state.observedHosts[key]?.pushNotifications
     )
@@ -469,6 +472,8 @@ export class ConnectionController {
   /** The open connection to a Host, for streams such as Terminals. */
   connectionIdOf = (hostKey: string) =>
     this.connections.get(hostKey)?.connectionId;
+  isRevoked = (hostKey: string) =>
+    this.connections.get(hostKey)?.revoked === true;
   subscribeHostEvents = (
     listener: (hostKey: string, event: HostEvent) => void,
   ) => {
@@ -531,7 +536,7 @@ export class ConnectionController {
     hostKey: string,
     method: M,
     params: RequestParamsByMethod[M],
-    operationId = crypto.randomUUID(),
+    operationId = randomUuid(),
     /** Stops the request's stream, as reads are cancelled; the Host stops too. */
     signal?: AbortSignal,
   ): Promise<
@@ -610,6 +615,7 @@ export class ConnectionController {
       void native.disconnect(connectionId).catch(() => undefined);
   }
   private canReconnect() {
+    if (native.isProductWeb && webSessionProblem()) return false;
     return (
       !this.state.initial?.mobile ||
       this.foreground ||
@@ -732,7 +738,7 @@ export class ConnectionController {
           {
             kind: "request",
             method: "host.info",
-            operationId: crypto.randomUUID(),
+            operationId: randomUuid(),
             params: {},
           },
           false,
@@ -855,7 +861,7 @@ export class ConnectionController {
       relay: invite.relayUrl ? { url: invite.relayUrl } : undefined,
     };
     if (this.pairOperation?.secret !== invite.secret)
-      this.pairOperation = { secret: invite.secret, id: crypto.randomUUID() };
+      this.pairOperation = { secret: invite.secret, id: randomUuid() };
     let id: string;
     try {
       id = await this.connect(host);
@@ -926,7 +932,7 @@ export class ConnectionController {
     record: { eventSubscriptionId?: string },
     id: string,
   ) {
-    const subscriptionId = crypto.randomUUID();
+    const subscriptionId = randomUuid();
     record.eventSubscriptionId = subscriptionId;
     await native.subscribe(
       id,
@@ -990,7 +996,7 @@ export class ConnectionController {
     const { connectionId, host } = this.state;
     if (!connectionId || !host) return;
     this.clearError();
-    const operationId = crypto.randomUUID();
+    const operationId = randomUuid();
     this.pendingInvitationOperationId = operationId;
     this.pendingInvitationStatus = undefined;
     try {
@@ -1032,7 +1038,7 @@ export class ConnectionController {
         {
           kind: "request",
           method: "devices.revoke",
-          operationId: crypto.randomUUID(),
+          operationId: randomUuid(),
           params: { publicKey },
         },
         false,

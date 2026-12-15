@@ -9,8 +9,10 @@ import { ArrowLeft, FolderGit2, X } from "lucide-react";
 import type { FolderHistoryItem } from "@iori/protocol";
 import { cn } from "cn";
 import { connection } from "./connection.ts";
+import { native } from "./native.ts";
 import { basename } from "./workspace-panel.tsx";
 import { useIsMobile } from "./hooks/use-mobile.ts";
+import { useWebBackDepth } from "./hooks/use-web-back.ts";
 import { AsyncState } from "./components/AsyncState.tsx";
 import { Connecting } from "./components/flow/Notice.tsx";
 import { PageBody, PageHeader } from "./components/page-layout.tsx";
@@ -38,9 +40,11 @@ import { HostVersionSettings } from "./updates/HostVersionSettings.tsx";
 import { useUninstallFlow } from "./updates/uninstall-flow.ts";
 import { ConnectionSettings } from "./settings/ConnectionSettings.tsx";
 import { DevicesSettings } from "./settings/DevicesSettings.tsx";
+import { WebBrowsersSettings } from "./settings/WebBrowsersSettings.tsx";
 import { DisplaySettings } from "./settings/DisplaySettings.tsx";
 import { GeneralSettings } from "./settings/GeneralSettings.tsx";
 import { NotificationsSettings } from "./settings/NotificationsSettings.tsx";
+import { WebPushSettings } from "./WebPushSettings.tsx";
 import { SettingsNav, hostSections } from "./settings/SettingsNav.tsx";
 import {
   DEFAULT_SIDEBAR_WIDTH,
@@ -53,6 +57,7 @@ import {
 
 export { DEFAULT_SIDEBAR_WIDTH, ErrorMessage };
 export type { Preferences, SettingsSection };
+export type CloseSettings = (afterClose?: () => void) => void;
 
 export function SettingsDialog({
   uninstallActions,
@@ -93,7 +98,7 @@ export function SettingsDialog({
   section: SettingsSection;
   initialDetail?: boolean;
   onOpenChange: (open: boolean) => void;
-  onCloseHandler: (close?: () => void) => void;
+  onCloseHandler: (close?: CloseSettings) => void;
   onSectionChange: (section: SettingsSection) => void;
   preferences: Preferences;
   preferencesError?: "load" | "save";
@@ -221,14 +226,21 @@ export function SettingsDialog({
   };
 
   useLayoutEffect(() => {
-    onCloseHandler(() => {
-      void leave(() => onOpenChange(false));
+    onCloseHandler((afterClose) => {
+      leave(() => {
+        onOpenChange(false);
+        afterClose?.();
+      });
     });
     return () => onCloseHandler();
   }, [leave, onCloseHandler, onOpenChange]);
 
   const isMobile = useIsMobile();
+  const mobileInput = native.isWebRuntime
+    ? isMobile
+    : Boolean(state.initial?.mobile);
   const [mobileDetail, setMobileDetail] = useState(initialDetail);
+  useWebBackDepth(Number(open && mobileDetail));
   const childBack = useRef<(() => void) | undefined>(undefined);
   const setChildBack = useCallback((back?: () => void) => {
     childBack.current = back;
@@ -324,13 +336,17 @@ export function SettingsDialog({
     repositoryItems.find((item) => item.workspacePath === repositoryPath) ??
     repositoryItems[0];
 
+  const defaultSection = native.isProductWeb ? "display" : "general";
   const current =
-    section === "keyboard" && !state.initial?.mobile
-      ? "general"
-      : host ||
-          ["general", "notifications", "display", "keyboard"].includes(section)
-        ? section
-        : "general";
+    (section === "keyboard" && !mobileInput) ||
+    (section === "browsers" && !native.isProductWeb) ||
+    (native.isProductWeb && section === "general") ||
+    (!host &&
+      !["general", "notifications", "display", "keyboard", "browsers"].includes(
+        section,
+      ))
+      ? defaultSection
+      : section;
 
   const onSectionChange = (next: SettingsSection) => {
     const select = () => {
@@ -362,13 +378,16 @@ export function SettingsDialog({
                 ? t("Display")
                 : current === "keyboard"
                   ? t("Keyboard")
-                  : `${host?.hostName} › ${t(hostSections.find((item) => item.id === current)?.title ?? "")}`;
+                  : current === "browsers"
+                    ? t("Browsers")
+                    : `${host?.hostName} › ${t(hostSections.find((item) => item.id === current)?.title ?? "")}`;
 
   const mobileTitle = [
     "general",
     "notifications",
     "display",
     "keyboard",
+    "browsers",
   ].includes(current)
     ? `${t("This device")} › ${title}`
     : title;
@@ -402,7 +421,7 @@ export function SettingsDialog({
           "dialog-full-screen flex flex-col gap-0 overflow-hidden p-0 outline-none",
           "h-[min(51.25rem,calc(100dvh-4rem))] max-h-none w-[min(60rem,calc(100vw-1.75rem))] max-w-[calc(100vw-1.75rem)] sm:max-w-[min(60rem,calc(100vw-1.75rem))]",
           "rounded-lg border border-border bg-popover shadow-lg",
-          "max-md:bg-background",
+          "mobile:bg-background",
         )}
         data-iori-view="settings"
         showCloseButton={false}
@@ -416,8 +435,8 @@ export function SettingsDialog({
         <div
           className={cn(
             "flex min-w-0 shrink-0 items-center justify-between gap-2 border-b border-border bg-popover px-4 py-2.5",
-            "max-md:min-h-14 max-md:bg-background max-md:px-2 max-md:py-2",
-            !mobileDetail && "max-md:pl-5",
+            "mobile:min-h-14 mobile:bg-background mobile:px-2 mobile:py-2",
+            !mobileDetail && "mobile:pl-5",
           )}
         >
           <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -425,7 +444,7 @@ export function SettingsDialog({
               <Button
                 variant="ghost"
                 size="icon"
-                className="hidden shrink-0 max-md:inline-flex max-md:size-11"
+                className="hidden shrink-0 mobile:inline-flex mobile:size-11"
                 aria-label={t("Settings")}
                 title={t("Settings")}
                 data-iori-action="settings-back"
@@ -434,10 +453,10 @@ export function SettingsDialog({
                 <ArrowLeft className="size-4" aria-hidden="true" />
               </Button>
             )}
-            <span className="truncate font-heading text-sm font-semibold text-foreground max-md:hidden">
+            <span className="truncate font-heading text-sm font-semibold text-foreground mobile:hidden">
               {t("Settings")}
             </span>
-            <span className="hidden min-w-0 flex-1 truncate font-heading text-sm font-medium text-foreground max-md:block">
+            <span className="hidden min-w-0 flex-1 truncate font-heading text-sm font-medium text-foreground mobile:block">
               {mobileDetail ? mobileTitle : t("Settings")}
             </span>
             {hasUnsavedChanges && (
@@ -446,7 +465,7 @@ export function SettingsDialog({
               </Badge>
             )}
             {mobileDetail && isDeviceSection && (
-              <span className="hidden max-md:inline-flex">
+              <span className="hidden mobile:inline-flex">
                 <InstantSavedStatus visible={instantSaved} t={t} />
               </span>
             )}
@@ -455,7 +474,7 @@ export function SettingsDialog({
             <Button
               variant="ghost"
               size="icon-sm"
-              className="shrink-0 max-md:size-11"
+              className="shrink-0 mobile:size-11"
               aria-label={t("Close")}
               title={t("Close")}
               data-iori-action="settings-close"
@@ -470,6 +489,7 @@ export function SettingsDialog({
           <div className="flex min-h-0 flex-1 overflow-hidden">
             <SettingsNav
               current={current}
+              mobileInput={mobileInput}
               mobileDetail={mobileDetail}
               host={host}
               state={state}
@@ -486,14 +506,14 @@ export function SettingsDialog({
             <section
               ref={contentRef}
               className={cn(
-                "min-w-0 flex-1 overflow-y-auto bg-background px-8 pt-6 pb-14 max-md:px-4 max-md:pt-5 max-md:pb-12",
-                !mobileDetail && "max-md:hidden",
+                "min-w-0 flex-1 overflow-y-auto bg-background px-8 pt-6 pb-14 mobile:px-4 mobile:pt-5 mobile:pb-12",
+                !mobileDetail && "mobile:hidden",
               )}
             >
               <PageBody>
                 <PageHeader
                   title={current === "version" ? t("Version") : title}
-                  className="max-md:hidden"
+                  className="mobile:hidden"
                   actions={
                     isDeviceSection ? (
                       <InstantSavedStatus visible={instantSaved} t={t} />
@@ -543,7 +563,10 @@ export function SettingsDialog({
                   />
                 )}
 
-                {current === "notifications" && (
+                {current === "notifications" && native.isProductWeb && (
+                  <WebPushSettings t={t} onSaved={flashInstantSaved} />
+                )}
+                {current === "notifications" && !native.isProductWeb && (
                   <NotificationsSettings
                     preferences={preferences}
                     mobile={Boolean(state.initial?.mobile)}
@@ -571,9 +594,11 @@ export function SettingsDialog({
                 {current === "display" && (
                   <DisplaySettings
                     preferences={preferences}
-                    isNativeMobile={Boolean(state.initial?.mobile)}
+                    isNativeMobile={mobileInput}
                     isNarrowViewport={isMobile}
-                    canPopout={Boolean(state.initial?.canPopout)}
+                    canPopout={
+                      !native.isProductWeb && Boolean(state.initial?.canPopout)
+                    }
                     onPreferencesChange={onPreferencesChange}
                     onTerminalFontSave={async (terminalFontFamily) => {
                       setPreferenceField("terminalFontFamily");
@@ -703,6 +728,14 @@ export function SettingsDialog({
                       </AsyncState>
                     </div>
                   )}
+
+                {native.isProductWeb && current === "browsers" && (
+                  <WebBrowsersSettings
+                    t={t}
+                    language={language}
+                    onNestedBack={setChildBack}
+                  />
+                )}
 
                 {current === "devices" && host && (
                   <DevicesSettings

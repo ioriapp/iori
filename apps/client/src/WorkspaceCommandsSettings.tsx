@@ -6,6 +6,7 @@ import type {
 } from "@iori/protocol";
 import { connection } from "./connection.ts";
 import { samePath } from "./host-path.ts";
+import { randomUuid } from "./random-uuid.ts";
 import { SavedText, withCode } from "./GitSettings.tsx";
 import { AsyncState } from "./components/AsyncState.tsx";
 import {
@@ -227,7 +228,7 @@ function RunCommandsSection({
           onClick={() =>
             updateCommands([
               ...draft.current,
-              { id: crypto.randomUUID(), name: "", command: "" },
+              { id: randomUuid(), name: "", command: "" },
             ])
           }
         >

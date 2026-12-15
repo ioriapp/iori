@@ -10,6 +10,7 @@ import { inviteToText, type Device, type Invite } from "@iori/protocol";
 import { connection } from "../connection.ts";
 import { registeredDateMessage, registeredMessage } from "../i18n.ts";
 import { InviteQr } from "../InviteQr.tsx";
+import { native } from "../native.ts";
 import {
   FieldRow,
   SettingsSection as Section,
@@ -30,11 +31,13 @@ import { ErrorMessage, type Translate } from "./shared.tsx";
 
 function RevokeDialog({
   device,
+  webDevice,
   onClose,
   onRevoke,
   t,
 }: {
   device?: Device;
+  webDevice: boolean;
   onClose: () => void;
   onRevoke: () => Promise<boolean>;
   t: Translate;
@@ -53,7 +56,9 @@ function RevokeDialog({
         </DialogHeader>
         <p className="m-0 text-sm leading-relaxed text-muted-foreground">
           {t(
-            "This device will no longer connect to this Host. Files and work on the Host, and data on this device, are not deleted.",
+            webDevice
+              ? "All browsers using this iori-web server will lose access to this Host. Files and work on the Host, and data in iori-web, are not deleted."
+              : "This device will no longer connect to this Host. Files and work on the Host, and data on this device, are not deleted.",
           )}
         </p>
         <DialogFooter>
@@ -361,6 +366,9 @@ export function DevicesSettings({
       )}
       <RevokeDialog
         device={revoke}
+        webDevice={
+          native.isProductWeb && revoke?.publicKey === state.initial?.publicKey
+        }
         t={t}
         onClose={() => setRevoke(undefined)}
         onRevoke={async () => {

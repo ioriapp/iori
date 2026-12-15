@@ -202,6 +202,7 @@ irm https://github.com/ioriapp/iori/releases/latest/download/install.ps1 | iex
 ## ガイド
 
 - [外出先から iori に接続する](guides/remote-access.ja.md) — Tailscale・VPN・自前 `iroh-relay`・UnifiedPush 通知の設定手順
+- [セルフホスト WebUI](guides/self-hosted-webui.ja.md) — `iori-web` を単体または Docker で起動し、ブラウザーや PWA から iori を使う手順
 - [WSL で iori Host を動かす](guides/wsl.ja.md) — Windows 上の WSL 内で Host を導入・接続する手順
 - [CLI 定義追加手順](guides/cli-definitions.ja.md) — ほかの CLI 向けの定義ファイル・hooks・モデル一覧・利用枠スクリプトの書き方
 - [OpenCode Go の利用枠](guides/opencode-usage.ja.md) — OpenCode Go の周期利用枠を iori に表示する設定

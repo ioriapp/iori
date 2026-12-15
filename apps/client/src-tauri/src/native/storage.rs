@@ -1,185 +1,31 @@
-#[cfg(target_os = "windows")]
-use super::NEXT_NATIVE_ID;
 #[cfg(target_os = "linux")]
 use super::linux_storage;
 #[cfg(target_os = "macos")]
 use super::macos_storage;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use super::view_cipher;
-use super::{HostMetadata, NativeContext, NativeState, PlatformIdentity};
+use super::{NativeContext, NativeState, PlatformIdentity};
+#[cfg(target_os = "windows")]
+use iori_client_core::next_native_sequence;
+use iori_client_core::{ClientCore, ClientDatabase, DATABASE_FILE, ViewCipher};
 #[cfg(target_os = "android")]
-use super::{decode_hex, encode_hex};
+use iori_client_core::{decode_hex, encode_hex};
 #[cfg(any(target_os = "windows", target_os = "android"))]
 use iroh::SecretKey;
-use rusqlite::{Connection as SqliteConnection, OptionalExtension, params};
 #[cfg(target_os = "android")]
 use serde::Deserialize;
 #[cfg(target_os = "windows")]
 use std::path::PathBuf;
 use std::{
     path::Path,
-    sync::{Arc, Mutex, atomic::Ordering},
+    sync::{Arc, atomic::Ordering},
 };
 use tauri::Manager;
 #[cfg(any(target_os = "android", target_os = "windows"))]
 use zeroize::Zeroizing;
 
-struct Ciphertext(Vec<u8>);
-
-pub(super) struct ClientDatabase {
-    connection: Mutex<SqliteConnection>,
-}
-
-pub(super) const DATABASE_FILE: &str = "registrations.sqlite3";
 #[cfg(target_os = "windows")]
 const WINDOWS_KEY_READ_ERROR: &str = "Cannot read iori's key on this device.";
-
-impl ClientDatabase {
-    pub(super) fn hosts(&self) -> Result<Vec<HostMetadata>, String> {
-        let database = self
-            .connection
-            .lock()
-            .map_err(|_| "registration database is unavailable".to_owned())?;
-        let mut statement = database
-            .prepare("SELECT hosts.public_key, host_name, addresses_json, host_setup.destination, host_network.scope FROM hosts LEFT JOIN host_setup ON host_setup.public_key = hosts.public_key LEFT JOIN host_network ON host_network.public_key = hosts.public_key ORDER BY hosts.rowid")
-            .map_err(|error| error.to_string())?;
-        let rows = statement
-            .query_map([], |row| {
-                let addresses_json: String = row.get(2)?;
-                let addresses = serde_json::from_str(&addresses_json).map_err(|error| {
-                    rusqlite::Error::FromSqlConversionFailure(
-                        2,
-                        rusqlite::types::Type::Text,
-                        Box::new(error),
-                    )
-                })?;
-                Ok(HostMetadata {
-                    connection_scope: row.get(4)?,
-                    public_key: row.get(0)?,
-                    host_name: row.get(1)?,
-                    ssh_destination: row.get(3)?,
-                    addresses,
-                })
-            })
-            .map_err(|error| error.to_string())?;
-        rows.map(|row| row.map_err(|error| error.to_string()))
-            .collect()
-    }
-
-    pub(super) fn active_host_key(&self) -> Result<Option<String>, String> {
-        self.connection
-            .lock()
-            .map_err(|_| "registration database is unavailable".to_owned())?
-            .query_row(
-                "SELECT public_key FROM active_host WHERE singleton = 1",
-                [],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(|error| error.to_string())
-    }
-
-    pub(super) fn save_host(&self, host: &HostMetadata, select: bool) -> Result<(), String> {
-        let addresses_json =
-            serde_json::to_string(&host.addresses).map_err(|error| error.to_string())?;
-        let mut database = self
-            .connection
-            .lock()
-            .map_err(|_| "registration database is unavailable".to_owned())?;
-        let transaction = database.transaction().map_err(|error| error.to_string())?;
-        transaction
-            .execute(
-                "INSERT INTO hosts (public_key, host_name, addresses_json) VALUES (?1, ?2, ?3) \
-                 ON CONFLICT(public_key) DO UPDATE SET host_name = excluded.host_name, addresses_json = excluded.addresses_json",
-                params![host.public_key, host.host_name, addresses_json],
-            )
-            .map_err(|error| error.to_string())?;
-        transaction.execute("INSERT INTO host_network (public_key, scope) VALUES (?1, ?2) ON CONFLICT(public_key) DO UPDATE SET scope = excluded.scope", params![host.public_key, host.connection_scope]).map_err(|error| error.to_string())?;
-        if let Some(destination) = &host.ssh_destination {
-            transaction.execute("INSERT INTO host_setup (public_key, destination) VALUES (?1, ?2) ON CONFLICT(public_key) DO UPDATE SET destination = excluded.destination", params![host.public_key, destination]).map_err(|error| error.to_string())?;
-        }
-        if select {
-            transaction
-                .execute(
-                    "INSERT INTO active_host (singleton, public_key) VALUES (1, ?1) \
-                 ON CONFLICT(singleton) DO UPDATE SET public_key = excluded.public_key",
-                    params![host.public_key],
-                )
-                .map_err(|error| error.to_string())?;
-        }
-        transaction.commit().map_err(|error| error.to_string())?;
-        Ok(())
-    }
-
-    fn stored_view(&self, scope: &str) -> Result<Option<Ciphertext>, String> {
-        self.connection
-            .lock()
-            .map_err(|_| "view database is unavailable".to_owned())?
-            .query_row(
-                "SELECT ciphertext FROM client_views WHERE scope = ?1",
-                params![scope],
-                |row| row.get(0).map(Ciphertext),
-            )
-            .optional()
-            .map_err(|error| error.to_string())
-    }
-
-    fn save_view(&self, scope: &str, ciphertext: &Ciphertext) -> Result<(), String> {
-        self.connection
-            .lock()
-            .map_err(|_| "view database is unavailable".to_owned())?
-            .execute(
-                "INSERT INTO client_views (scope, ciphertext) VALUES (?1, ?2) \
-                 ON CONFLICT(scope) DO UPDATE SET ciphertext = excluded.ciphertext",
-                params![scope, ciphertext.0],
-            )
-            .map_err(|error| error.to_string())?;
-        Ok(())
-    }
-
-    fn open(app_data_dir: &Path) -> Result<Self, String> {
-        std::fs::create_dir_all(app_data_dir).map_err(|error| error.to_string())?;
-        let database = SqliteConnection::open(app_data_dir.join(DATABASE_FILE))
-            .map_err(|error| error.to_string())?;
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(
-                app_data_dir.join(DATABASE_FILE),
-                std::fs::Permissions::from_mode(0o600),
-            )
-            .map_err(|error| error.to_string())?;
-        }
-        database
-            .execute_batch(
-                "CREATE TABLE IF NOT EXISTS hosts (\
-               public_key TEXT PRIMARY KEY NOT NULL,\
-               host_name TEXT NOT NULL,\
-               addresses_json TEXT NOT NULL\
-             );\
-             CREATE TABLE IF NOT EXISTS host_setup (\
-               public_key TEXT PRIMARY KEY NOT NULL,\
-               destination TEXT NOT NULL\
-             );\
-             CREATE TABLE IF NOT EXISTS host_network (\
-               public_key TEXT PRIMARY KEY NOT NULL,\
-               scope TEXT\
-             );\
-             CREATE TABLE IF NOT EXISTS active_host (\
-               singleton INTEGER PRIMARY KEY,\
-               public_key TEXT NOT NULL\
-             );\
-             CREATE TABLE IF NOT EXISTS client_views (\
-               scope TEXT PRIMARY KEY NOT NULL,\
-               ciphertext BLOB NOT NULL\
-             );",
-            )
-            .map_err(|error| error.to_string())?;
-        Ok(Self {
-            connection: Mutex::new(database),
-        })
-    }
-}
 
 impl NativeContext {
     pub(crate) async fn native_state(&self) -> Result<Arc<NativeState>, String> {
@@ -224,13 +70,15 @@ impl NativeContext {
                 }
             })?;
         let database = ClientDatabase::open(&app_data_dir)?;
-        let state = Arc::new(NativeState::new(identity, database));
-        if let Ok(Some(ciphertext)) = state.database.stored_view("host-relays")
-            && let Ok(plaintext) = self.unprotect_view(&ciphertext).await
-            && let Ok(hosts) = serde_json::from_str(&plaintext)
-        {
-            state.endpoint.lock().await.hosts = hosts;
-        }
+        let core = ClientCore::new(identity.secret_key, database, self).await;
+        let state = Arc::new(NativeState {
+            core: Arc::new(core),
+            device_name: identity.device_name,
+            language: identity.language,
+            can_scan_qr: identity.can_scan_qr,
+            #[cfg(not(target_os = "android"))]
+            forwards: Default::default(),
+        });
         self.registration_reset_allowed
             .store(false, Ordering::SeqCst);
         *initialized = Some(state.clone());
@@ -350,10 +198,28 @@ impl NativeContext {
         }
     }
 
-    async fn protect_view(&self, plaintext: &str) -> Result<Ciphertext, String> {
+    pub(super) async fn load_view(&self, scope: &str) -> Result<Option<serde_json::Value>, String> {
+        self.native_state().await?.core.load_view(scope, self).await
+    }
+
+    pub(super) async fn save_view(
+        &self,
+        scope: &str,
+        value: serde_json::Value,
+    ) -> Result<(), String> {
+        self.native_state()
+            .await?
+            .core
+            .save_view(scope, value, self)
+            .await
+    }
+}
+
+impl ViewCipher for NativeContext {
+    async fn protect_view(&self, plaintext: &str) -> Result<Vec<u8>, String> {
         #[cfg(target_os = "windows")]
         {
-            dpapi_protect(plaintext.as_bytes()).map(Ciphertext)
+            dpapi_protect(plaintext.as_bytes())
         }
         #[cfg(target_os = "android")]
         {
@@ -369,7 +235,7 @@ impl NativeContext {
                 .run_mobile_plugin_async("protectView", serde_json::json!({ "value": plaintext }))
                 .await
                 .map_err(|error| error.to_string())?;
-            decode_hex(&response.value).map(Ciphertext)
+            decode_hex(&response.value)
         }
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
@@ -378,7 +244,6 @@ impl NativeContext {
                 key.as_ref().ok_or("Client storage key unavailable")?,
                 plaintext,
             )
-            .map(Ciphertext)
         }
         #[cfg(not(any(
             target_os = "windows",
@@ -392,10 +257,10 @@ impl NativeContext {
         }
     }
 
-    async fn unprotect_view(&self, ciphertext: &Ciphertext) -> Result<String, String> {
+    async fn unprotect_view(&self, ciphertext: &[u8]) -> Result<String, String> {
         #[cfg(target_os = "windows")]
         {
-            let plaintext = Zeroizing::new(dpapi_unprotect(&ciphertext.0)?);
+            let plaintext = Zeroizing::new(dpapi_unprotect(ciphertext)?);
             String::from_utf8(plaintext.to_vec()).map_err(|error| error.to_string())
         }
         #[cfg(target_os = "android")]
@@ -411,7 +276,7 @@ impl NativeContext {
             let response: PlainView = plugin
                 .run_mobile_plugin_async(
                     "unprotectView",
-                    serde_json::json!({ "value": encode_hex(&ciphertext.0) }),
+                    serde_json::json!({ "value": encode_hex(ciphertext) }),
                 )
                 .await
                 .map_err(|error| error.to_string())?;
@@ -422,7 +287,7 @@ impl NativeContext {
             let key = self.storage_key.lock().await;
             view_cipher::unprotect(
                 key.as_ref().ok_or("Client storage key unavailable")?,
-                &ciphertext.0,
+                ciphertext,
             )
         }
         #[cfg(not(any(
@@ -435,39 +300,6 @@ impl NativeContext {
             let _ = ciphertext;
             Err("Client view storage is supported on Windows and Android".to_owned())
         }
-    }
-
-    pub(super) async fn load_view(&self, scope: &str) -> Result<Option<serde_json::Value>, String> {
-        let state = self.native_state().await?;
-        let Some(ciphertext) = state.database.stored_view(scope)? else {
-            return Ok(None);
-        };
-        let plaintext = self.unprotect_view(&ciphertext).await?;
-        serde_json::from_str(&plaintext)
-            .map(Some)
-            .map_err(|error| error.to_string())
-    }
-
-    pub(super) async fn save_view(
-        &self,
-        scope: &str,
-        value: serde_json::Value,
-    ) -> Result<(), String> {
-        let state = self.native_state().await?;
-        let plaintext = serde_json::to_string(&value).map_err(|error| error.to_string())?;
-        let ciphertext = self.protect_view(&plaintext).await?;
-        state.database.save_view(scope, &ciphertext)
-    }
-
-    pub(super) async fn save_relays(
-        &self,
-        database: &ClientDatabase,
-        hosts: &[(String, super::RelaySettings)],
-    ) -> Result<(), String> {
-        let plaintext =
-            serde_json::to_string(hosts).map_err(|_| "could not save Relay settings".to_owned())?;
-        let ciphertext = self.protect_view(&plaintext).await?;
-        database.save_view("host-relays", &ciphertext)
     }
 }
 
@@ -545,7 +377,7 @@ fn identity_temporary_path(path: &Path) -> PathBuf {
     path.with_file_name(format!(
         "{file_name}.{}.{}.tmp",
         std::process::id(),
-        NEXT_NATIVE_ID.fetch_add(1, Ordering::Relaxed)
+        next_native_sequence()
     ))
 }
 

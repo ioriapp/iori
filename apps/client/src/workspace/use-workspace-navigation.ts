@@ -7,6 +7,8 @@ import {
 } from "react";
 import type { FolderHistoryItem, HostInfo, Worktree } from "@iori/protocol";
 import { connection } from "../connection.ts";
+import { useWebBackDepth } from "../hooks/use-web-back.ts";
+import { native } from "../native.ts";
 import type { LeaveGuard } from "../teams/TeamEditor.tsx";
 import type { createWorkspaceDockAdapter } from "../workspace-dock-adapter.ts";
 import type { WorkspaceTab, WorkspaceTarget } from "../workspace-panel.tsx";
@@ -30,6 +32,7 @@ import {
 } from "./types.ts";
 
 export function useWorkspaceSelection({
+  onGoHome,
   isMobile,
   openMobile,
   setOpenMobile,
@@ -37,6 +40,7 @@ export function useWorkspaceSelection({
   workspace,
   setTeamToOpen,
 }: {
+  onGoHome: () => void;
   isMobile: boolean;
   openMobile: boolean;
   setOpenMobile: (open: boolean) => void;
@@ -181,11 +185,12 @@ export function useWorkspaceSelection({
   );
 
   const goHome = useCallback(() => {
+    onGoHome();
     if (!selectedTarget) return false;
     setVisitedTargets([]);
     setSelectedTarget(undefined);
     return true;
-  }, [selectedTarget]);
+  }, [onGoHome, selectedTarget]);
 
   const scope = selectedTarget
     ? scopeKey(
@@ -293,7 +298,7 @@ export function useWorkspaceRestoreAndRemoval({
     );
   }, [histories, removalState, selectedTarget, openTarget]);
 
-  // PC reopens the last worktree. Mobile starts from its first screen.
+  // The desktop preference is independent of a mobile browser tab's session.
   useEffect(() => {
     if (isMobile || selectedTarget || !lastWorkspaceTarget) return;
     const { hostKey, workspacePath, folderPath, worktreePath } =
@@ -424,6 +429,22 @@ export function useWorkspaceBackAndShortcuts({
 }) {
   const touchStart = useRef<{ x: number; y: number } | undefined>(undefined);
   const keySequence = useRef(false);
+  // Each Back skips closed tabs and consecutive visits to the displayed tab.
+  // The detail views and Radix layers contribute their own history entries.
+  let depth = Number(Boolean(teamsHost));
+  if (native.isWebRuntime && isMobile && scope) {
+    depth += 1 + visitedTargets.length;
+    const openTabs = new Set(tabs.map((tab) => tab.id));
+    let shown = activeTabId;
+    for (let index = tabVisitHistory.length - 1; index >= 0; index--) {
+      const id = tabVisitHistory[index];
+      if (id && id !== shown && openTabs.has(id)) {
+        depth++;
+        shown = id;
+      }
+    }
+  }
+  useWebBackDepth(depth);
 
   // Mobile: a swipe from the left edge opens the sidebar drawer. Vertical
   // scrolling wins whenever the gesture moves more vertically.

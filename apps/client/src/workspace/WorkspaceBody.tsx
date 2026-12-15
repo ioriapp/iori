@@ -26,6 +26,7 @@ import {
   type MobileViewTab,
 } from "../MobileWorkspace.tsx";
 import { hasWindowChrome } from "../native.ts";
+import { randomUuid } from "../random-uuid.ts";
 import { Board } from "../teams/Board.tsx";
 import type { useMobileBoards } from "../teams/mobile-boards.ts";
 import {
@@ -115,7 +116,7 @@ export function createWorkspacePanelRenderer({
   onRestartCommand,
   connectedHosts,
   foreground,
-  nativeMobile,
+  mobileInput,
   focusRequest,
   focusConsumed,
   claimTerminals,
@@ -152,7 +153,7 @@ export function createWorkspacePanelRenderer({
   onRestartCommand?: (hostKey: string, terminalId: string) => Promise<boolean>;
   connectedHosts: string[];
   foreground: boolean;
-  nativeMobile: boolean;
+  mobileInput: boolean;
   focusRequest?: PendingFocusRequest;
   focusConsumed: (nonce: number) => boolean;
   claimTerminals: Set<string>;
@@ -227,7 +228,7 @@ export function createWorkspacePanelRenderer({
     const viewKey = `${hostKey}:${summary.id}`;
     let viewId = terminalViewIds.current.get(viewKey);
     if (!viewId) {
-      viewId = crypto.randomUUID();
+      viewId = randomUuid();
       terminalViewIds.current.set(viewKey, viewId);
     }
     return (
@@ -278,7 +279,7 @@ export function createWorkspacePanelRenderer({
         connectionId={connectionId ?? ""}
         connected={connectedHosts.includes(hostKey)}
         foreground={foreground}
-        mobile={nativeMobile}
+        mobile={mobileInput}
         focusNonce={
           focusRequest?.tabId === props.tabId ? focusRequest.nonce : undefined
         }

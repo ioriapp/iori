@@ -2823,13 +2823,11 @@ dependencies = [
  "core-foundation 0.10.1",
  "ed25519-dalek",
  "font-kit",
- "futures-lite",
  "glob",
  "image",
- "iori-iroh-config",
+ "iori-client-core",
  "iroh",
  "reqwest",
- "rusqlite",
  "secret-service",
  "security-framework",
  "semver",
@@ -2858,6 +2856,19 @@ dependencies = [
  "windows",
  "windows-sys 0.61.2",
  "zeroize",
+]
+
+[[package]]
+name = "iori-client-core"
+version = "0.1.0"
+dependencies = [
+ "futures-lite",
+ "iori-iroh-config",
+ "iroh",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

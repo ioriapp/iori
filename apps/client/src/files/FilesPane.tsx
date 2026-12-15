@@ -1,9 +1,29 @@
 import { translator } from "../i18n.ts";
 import { connection } from "../connection.ts";
+import { native } from "../native.ts";
+import { currentWebBrowserId } from "../web-session.ts";
+import {
+  filesTabView,
+  openFilesTab,
+  type FilesTabFailure,
+  type WebFilesSource,
+  type WebFilesTab,
+} from "../web-files-tab.ts";
+import { createViewSaves } from "../view-saves.ts";
 import { useNarrowBack } from "../reading/useNarrowBack.ts";
 import { useFileUploads } from "./FileUploads.tsx";
 import { MiddleEllipsis } from "../MiddleEllipsis.tsx";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   ArrowLeft,
   ArrowUpDown,
@@ -23,6 +43,7 @@ import {
   Pencil,
   RotateCw,
   Search,
+  SquareArrowOutUpRight,
   WrapText,
   X,
 } from "lucide-react";
@@ -127,6 +148,13 @@ import {
  */
 export type FilesFlush = () => Promise<{ ok: boolean; viewState: unknown }>;
 
+export type OpenFilesTab = (showError: () => void) => void;
+export const WebFilesTabContext = createContext<
+  | { source: WebFilesSource; register: (open: OpenFilesTab) => () => void }
+  | { source: WebFilesTab; register?: undefined; missing: boolean }
+  | null
+>(null);
+
 export type FilesPaneProps = {
   standalone?: OpenFile;
   externalFolder?: boolean;
@@ -203,6 +231,11 @@ function sourceJumpPosition(
   };
 }
 
+// Shared across tabs, including a file closed before the bridge reconnected.
+const positionSaves = createViewSaves(nativeReadingPositions.save);
+if (native.isProductWeb)
+  void native.onWebReconnected(positionSaves.retryFailed);
+
 /** A View of the workspace frame: the frame supplies the Host, the folder and the saved state. */
 export function FilesPane(props: FilesPaneProps) {
   // A different Host or folder starts from its own state.
@@ -262,7 +295,6 @@ function FilesWorkspace({
   }>();
   const [watchError, setWatchError] = useState<string>();
   const [watchRetry, setWatchRetry] = useState(0);
-  const [saveFailed, setSaveFailed] = useState(false);
   const [position, setPosition] = useState<FilePosition>();
   const [infoRequest, setInfoRequest] = useState(0);
   const [readRefresh, setReadRefresh] = useState(0);
@@ -336,6 +368,24 @@ function FilesWorkspace({
   );
   const [mobileEditing, setMobileEditing] = useState(false);
   const [editorStatus, setEditorStatus] = useState<CodeEditorStatus>();
+  const webTab = useContext(WebFilesTabContext);
+  const independentTab = !!webTab && !webTab.register;
+  const [folderMissing, setRootMissing] = useState(false);
+  const rootMissing = folderMissing || (independentTab && webTab.missing);
+  const [tabError, setTabError] = useState<{
+    reason: FilesTabFailure;
+    path?: string;
+    link?: OpenFile;
+  }>();
+  useEffect(() => {
+    if (!native.isProductWeb || !editorStatus?.dirty) return;
+    const confirmLeave = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener("beforeunload", confirmLeave);
+    return () => window.removeEventListener("beforeunload", confirmLeave);
+  }, [editorStatus?.dirty]);
   const [fallbackReadOnly, setFallbackReadOnly] = useState<{
     path: string;
     revision?: string;
@@ -547,6 +597,24 @@ function FilesWorkspace({
   });
 
   // Reading positions are kept per file.
+  const saves = useMemo(
+    () =>
+      positions === nativeReadingPositions
+        ? positionSaves
+        : createViewSaves<FilePosition>((key, value) =>
+            positions.save(key, value),
+          ),
+    [positions],
+  );
+  const activeKey = active && positionKey(hostKey, root, active);
+  const saveFailed = useSyncExternalStore(
+    saves.subscribe,
+    () => !!activeKey && saves.failed(activeKey),
+  );
+  const loadPosition = useCallback(
+    (key: string) => Promise.resolve(saves.pending(key) ?? positions.load(key)),
+    [saves, positions],
+  );
   const latest = useRef<{ key: string; value: FilePosition } | undefined>(
     undefined,
   );
@@ -555,11 +623,8 @@ function FilesWorkspace({
     clearTimeout(saveTimer.current);
     const value = latest.current;
     if (!value) return Promise.resolve();
-    return positions.save(value.key, value.value).then(
-      () => setSaveFailed(false),
-      () => setSaveFailed(true),
-    );
-  }, [positions]);
+    return saves.flush(value.key);
+  }, [saves]);
   useSaveOnPageHide(persist);
   useEffect(
     () => () => {
@@ -569,15 +634,14 @@ function FilesWorkspace({
     [persist],
   );
   useEffect(() => {
-    if (!active) return;
+    if (!activeKey) return;
     let disposed = false;
     clearTimeout(saveTimer.current);
     persist();
-    const key = positionKey(hostKey, root, active);
+    const key = activeKey;
     latest.current = undefined;
     setPosition(undefined);
-    void positions
-      .load(key)
+    void loadPosition(key)
       .catch(() => null)
       .then((stored) => {
         if (disposed) return;
@@ -589,18 +653,19 @@ function FilesWorkspace({
     return () => {
       disposed = true;
     };
-  }, [positions, hostKey, root, active]);
+  }, [loadPosition, activeKey, persist]);
   // Changes apply to the latest position, which may be newer than the last render.
   const updatePosition = useCallback(
     (change: (current: FilePosition) => FilePosition) => {
       if (!latest.current) return;
       const value = change(latest.current.value);
       latest.current = { key: latest.current.key, value };
+      saves.stage(latest.current.key, value);
       setPosition(value);
       clearTimeout(saveTimer.current);
       saveTimer.current = setTimeout(persist, 250);
     },
-    [persist],
+    [persist, saves],
   );
 
   // A window that closes this View by itself first saves what is pending and
@@ -636,6 +701,74 @@ function FilesWorkspace({
     return () => registerFlush(undefined);
   }, [registerFlush]);
 
+  // The outer tab, an inner file tab and the list menu all capture this
+  // panel's current view. Opening a copy never asks to discard an edit.
+  const openInNewTab = (
+    path?: string,
+    showError?: () => void,
+    link?: OpenFile,
+  ) => {
+    if (!webTab) return;
+    setTabError(undefined);
+    void openFilesTab(t("Loading"), async () => {
+      const browserId = currentWebBrowserId();
+      if (!browserId) return;
+      const editor = editorRef.current;
+      if (!link && (!path || path === active) && editor?.isDirty()) {
+        if (
+          editor.hasConflict() ||
+          !(await editor.save(false)) ||
+          editor.isDirty()
+        )
+          return;
+      }
+      const entry = latest.current;
+      const tabView = link
+        ? readViewState(undefined)
+        : filesTabView({ ...view, ratio: latestRatio.current }, path);
+      return {
+        ...webTab.source,
+        browserId,
+        hostKey,
+        root: link?.root ?? root,
+        label: link?.displayPath ?? label,
+        standalone: link
+          ? link.kind === "directory"
+            ? undefined
+            : link
+          : standalone,
+        externalFolder: link ? link.kind === "directory" : externalFolder,
+        locale,
+        readingView: preferences,
+        view: tabView,
+        positions: link
+          ? {}
+          : {
+              ...(!webTab.register && webTab.source.positions),
+              ...(entry && { [entry.key]: entry.value }),
+            },
+      };
+    }).then((reason) => {
+      if (!reason) return;
+      setTabError({ reason, path, link });
+      if (!visible) showError?.();
+    });
+  };
+  useLayoutEffect(() =>
+    webTab?.register?.((showError) => openInNewTab(undefined, showError)),
+  );
+  const openTabAction = (path: string): MenuAction[] =>
+    webTab
+      ? [
+          {
+            label: t("Open in a new tab"),
+            icon: <SquareArrowOutUpRight aria-hidden="true" />,
+            action: "file-tab-open-new-tab",
+            run: () => openInNewTab(path),
+          },
+        ]
+      : [];
+
   useEffect(() => {
     if (
       !openRequest ||
@@ -669,9 +802,24 @@ function FilesWorkspace({
           setInfoRequest((value) => value + 1);
         setGitStatusRequest((value) => value + 1);
       },
-      (error) => setWatchError(readErrorCopy(error, locale)),
+      (error) => {
+        if (
+          independentTab &&
+          (error.code === "path_not_found" || error.code === "not_a_directory")
+        )
+          setRootMissing(true);
+        else setWatchError(readErrorCopy(error, locale));
+      },
     );
-  }, [transport, root, visible, watchRetry, locale, standalone]);
+  }, [
+    transport,
+    root,
+    visible,
+    watchRetry,
+    locale,
+    standalone,
+    independentTab,
+  ]);
   useEffect(() => {
     if (standalone) return;
     const stop = connection.subscribeHostEvents((host, event) => {
@@ -727,7 +875,7 @@ function FilesWorkspace({
         )
           return;
         if (cause instanceof ReadError && cause.code === "path_not_found") {
-          setInfo(undefined);
+          if (!webTab || !editorRef.current?.isDirty()) setInfo(undefined);
           setInfoError({
             message: t("File not found"),
             missing: true,
@@ -980,13 +1128,14 @@ function FilesWorkspace({
       const storedPosition =
         latest.current?.key === positionKey(hostKey, root, from)
           ? latest.current.value
-          : await positions
-              .load(positionKey(hostKey, root, from))
-              .catch(() => null);
+          : await loadPosition(positionKey(hostKey, root, from)).catch(
+              () => null,
+            );
       if (storedPosition) {
-        await positions
-          .save(positionKey(hostKey, root, renamed.path), storedPosition)
-          .catch(() => undefined);
+        await saves.save(
+          positionKey(hostKey, root, renamed.path),
+          storedPosition,
+        );
       }
       setView((current) => {
         const tabs = current.tabs.map((tab) =>
@@ -1353,6 +1502,18 @@ function FilesWorkspace({
                 {item.label}
               </DropdownMenuItem>
             ))}
+            {webTab && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  data-iori-action="files-toolbar-open-new-tab"
+                  onSelect={() => openInNewTab()}
+                >
+                  <SquareArrowOutUpRight />
+                  {t("Open in a new tab")}
+                </DropdownMenuItem>
+              </>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
@@ -1397,6 +1558,9 @@ function FilesWorkspace({
         }
       >
         <FileTree
+          onMissingRoot={
+            independentTab ? () => setRootMissing(true) : undefined
+          }
           onSave={(path) => void save(path)}
           onPut={uploads.put}
           folderActions={uploads.folderActions}
@@ -1473,6 +1637,7 @@ function FilesWorkspace({
         relativePath={standalone ? undefined : active}
         locale={locale}
         actions={[
+          ...(standalone ? openTabAction(active) : []),
           ...revealAction(
             current?.absolutePath ??
               standalone?.absolutePath ??
@@ -1667,7 +1832,12 @@ function FilesWorkspace({
         }
         onOpen={open}
         standalone={Boolean(standalone)}
-        onOpenFile={onOpenFile}
+        onOpenFile={
+          onOpenFile ??
+          (webTab && standalone
+            ? (file) => openInNewTab(undefined, undefined, file)
+            : undefined)
+        }
         locale={locale}
         findRequest={findRequest}
         extraActions={menuActions}
@@ -1873,6 +2043,22 @@ function FilesWorkspace({
 
   const activeTabIndex = active ? view.tabs.indexOf(active) : -1;
   const focusableTabIndex = activeTabIndex >= 0 ? activeTabIndex : 0;
+  const missingRootError = rootMissing && (
+    <ReadingError
+      centered={!editorStatus?.dirty}
+      retryLabel={t("Reload")}
+      onRetry={() => location.reload()}
+    >
+      {t("Workspace not found.")}
+    </ReadingError>
+  );
+  if (rootMissing && !editorStatus?.dirty)
+    return (
+      <>
+        {missingRootError}
+        {uploads.controls}
+      </>
+    );
 
   return (
     <div
@@ -1881,6 +2067,22 @@ function FilesWorkspace({
       data-iori-view={standalone ? "file" : "files"}
       hidden={!visible}
     >
+      {missingRootError}
+      {tabError && (
+        <ReadingError
+          action="files-open-new-tab-retry"
+          retryLabel={t("Retry")}
+          onRetry={() => openInNewTab(tabError.path, undefined, tabError.link)}
+          dismissLabel={t("Close")}
+          onDismiss={() => setTabError(undefined)}
+        >
+          {t(
+            tabError.reason === "blocked"
+              ? "Could not open a new tab. Allow pop-ups for this site."
+              : "Could not open a new tab.",
+          )}
+        </ReadingError>
+      )}
       {(watchError || saveFailed) && (
         <ReadingError
           retryLabel={t("Retry")}
@@ -1989,6 +2191,7 @@ function FilesWorkspace({
                         },
                       ]}
                       actions={[
+                        ...openTabAction(path),
                         {
                           label: t("Reveal in file tree"),
                           action: "file-tab-reveal",

@@ -6,6 +6,7 @@ import {
   type ResultByMethod,
 } from "@iori/protocol";
 import { native } from "../native.ts";
+import { randomUuid } from "../random-uuid.ts";
 
 type TerminalMethod = Extract<
   RequestMethod,
@@ -23,7 +24,7 @@ export async function terminalRequest<M extends TerminalMethod>(
   connectionId: string,
   method: M,
   params: Record<string, unknown>,
-  operationId: string = crypto.randomUUID(),
+  operationId: string = randomUuid(),
 ): Promise<ResultByMethod[M]> {
   const request = {
     kind: "request",

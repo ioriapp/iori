@@ -21,7 +21,10 @@ import {
 import { pickerClis } from "../cli-list.ts";
 import { connection } from "../connection.ts";
 import { useIsMobile } from "../hooks/use-mobile.ts";
+import { useWebBackDepth } from "../hooks/use-web-back.ts";
 import { native } from "../native.ts";
+import { useWebPresenceTarget } from "../notifications.ts";
+import { randomUuid } from "../random-uuid.ts";
 import type { SettingsEditor } from "../settings-save.ts";
 import { Button } from "../components/ui/button.tsx";
 import { DropdownMenuItem } from "../components/ui/dropdown-menu.tsx";
@@ -300,6 +303,7 @@ export function TeamEditor({
   });
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [mobileDetail, setMobileDetail] = useState(false);
+  useWebBackDepth(Number(active && mobileDetail));
   const [candidateSearchOpen, setCandidateSearchOpen] = useState(false);
   const [difficulty, setDifficulty] = useState<Difficulty>("medium");
   const [newTeamOpen, setNewTeamOpen] = useState(false);
@@ -379,6 +383,10 @@ export function TeamEditor({
       ? data.teams.find((r) => r.draft.id === selection.teamId)
       : undefined;
   const team = selectedRecord?.draft;
+  useWebPresenceTarget({
+    hostKey: host,
+    teamId: active && (!isMobile || mobileDetail) ? team?.id : undefined,
+  });
   const recentModels = team
     ? Array.from(
         new Map(
@@ -842,12 +850,12 @@ export function TeamEditor({
         onSelect={() =>
           roleAction(teamId, () => {
             const fresh = clone(r);
-            fresh.id = crypto.randomUUID();
+            fresh.id = randomUuid();
             fresh.name += ` — ${t("Duplicate")}`;
             Object.values(fresh.candidates)
               .flat()
               .forEach((c) => {
-                c.id = crypto.randomUUID();
+                c.id = randomUuid();
               });
             updateTeamDraft(teamId, (draft) => ({
               ...draft,
@@ -983,7 +991,7 @@ export function TeamEditor({
             ...selectedRole!.candidates,
             [level]: [
               ...selectedRole!.candidates[level],
-              { ...clone(item), id: crypto.randomUUID() },
+              { ...clone(item), id: randomUuid() },
             ],
           },
         })
@@ -999,7 +1007,7 @@ export function TeamEditor({
                     ...r.candidates,
                     [actualDifficulty]: [
                       ...r.candidates[actualDifficulty],
-                      { ...clone(item), id: crypto.randomUUID() },
+                      { ...clone(item), id: randomUuid() },
                     ],
                   },
                 }
@@ -1150,11 +1158,11 @@ export function TeamEditor({
       <div
         className={cn(
           "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background",
-          !mobileDetail && "max-md:hidden",
+          !mobileDetail && "mobile:hidden",
         )}
       >
         {/* Mobile top navigation strip (non-team sections, or sidebar opener) */}
-        <div className="hidden min-h-12 shrink-0 items-center gap-1.5 border-b border-border bg-background px-1.5 max-md:flex">
+        <div className="hidden min-h-12 shrink-0 items-center gap-1.5 border-b border-border bg-background px-1.5 mobile:flex">
           <SidebarTrigger
             className="size-11"
             aria-label={t("Open sidebar")}
@@ -1196,7 +1204,7 @@ export function TeamEditor({
 
         {/* Inline Status / Error Banners */}
         {(draftError || loadError || message) && (
-          <div className="mx-auto flex w-full max-w-[960px] shrink-0 flex-col gap-2 px-6 pt-3 max-md:px-4">
+          <div className="mx-auto flex w-full max-w-[960px] shrink-0 flex-col gap-2 px-6 pt-3 mobile:px-4">
             {draftError && (
               <InlineAlertBanner
                 message={t(

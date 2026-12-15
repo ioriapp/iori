@@ -34,13 +34,13 @@ pub async fn identity(
         Zeroizing::new(item.get_secret().await.map_err(keyring_error)?)
     } else {
         // A missing key with saved data is not a fresh installation.
-        if data.join(super::storage::DATABASE_FILE).exists() {
+        if data.join(iori_client_core::DATABASE_FILE).exists() {
             return Err(KEYRING_READ_ERROR.into());
         }
         let mut bytes = Zeroizing::new(Vec::with_capacity(64));
         bytes.extend_from_slice(&SecretKey::generate().to_bytes());
         bytes.extend_from_slice(&SecretKey::generate().to_bytes());
-        let text = Zeroizing::new(super::encode_hex(&bytes));
+        let text = Zeroizing::new(iori_client_core::encode_hex(&bytes));
         let collection = service
             .get_default_collection()
             .await
@@ -60,7 +60,7 @@ pub async fn identity(
     };
     // Text also works with KWallet's Secret Service implementation.
     let text = std::str::from_utf8(&secret).map_err(|_| KEYRING_READ_ERROR)?;
-    let bytes = Zeroizing::new(super::decode_hex(text).map_err(|_| KEYRING_READ_ERROR)?);
+    let bytes = Zeroizing::new(iori_client_core::decode_hex(text).map_err(|_| KEYRING_READ_ERROR)?);
     let bytes: [u8; 64] = bytes
         .as_slice()
         .try_into()

@@ -1,0 +1,488 @@
+mod flow;
+mod hub;
+
+use crate::{
+    auth::Browser,
+    http::{PROTOCOL, VERSION, Web},
+    push::Presence,
+    transfer,
+};
+use axum::{
+    body::Bytes,
+    extract::{
+        Extension, State,
+        ws::{Message, WebSocket, WebSocketUpgrade},
+    },
+    response::Response,
+};
+use flow::Flow;
+use futures_util::{SinkExt, StreamExt, stream::FuturesUnordered};
+pub use hub::{Hub, Lease, Link};
+use iori_client_core::{EventSink, HostInfo, RelaySettings, next_native_id, next_native_sequence};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, Weak},
+};
+use tokio::{
+    sync::mpsc,
+    time::{Duration, Instant, interval_at},
+};
+
+type Sender = mpsc::UnboundedSender<String>;
+
+pub async fn upgrade(
+    State(web): State<Arc<Web>>,
+    Extension(browser): Extension<Browser>,
+    ws: WebSocketUpgrade,
+) -> Response {
+    ws.on_upgrade(move |socket| run(web, browser, socket))
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "command", content = "args", rename_all_fields = "camelCase")]
+enum Command {
+    #[serde(rename = "native_web_presence")]
+    Presence(Presence),
+    #[serde(rename = "native_initial_state")]
+    Initial {
+        #[serde(default)]
+        language: String,
+        #[serde(default)]
+        mobile: bool,
+    },
+    #[serde(rename = "native_save_host")]
+    SaveHost {
+        host: HostInfo,
+        #[serde(default)]
+        select: bool,
+    },
+    #[serde(rename = "native_load_view")]
+    LoadView { scope: String },
+    #[serde(rename = "native_save_view")]
+    SaveView { scope: String, value: Value },
+    #[serde(rename = "native_load_workspace_layout")]
+    LoadLayout { scope_key: String },
+    #[serde(rename = "native_save_workspace_layout")]
+    SaveLayout { scope_key: String, layout: Value },
+    #[serde(rename = "native_load_client_preferences")]
+    LoadPreferences {},
+    #[serde(rename = "native_save_client_preferences")]
+    SavePreferences { preferences: Value },
+    #[serde(rename = "native_connect")]
+    Connect {
+        public_key: String,
+        addresses: Vec<String>,
+        relay: Option<RelaySettings>,
+    },
+    #[serde(rename = "native_request")]
+    Request {
+        connection_id: String,
+        json: String,
+        cancel_key: Option<String>,
+    },
+    #[serde(rename = "native_subscribe")]
+    Subscribe {
+        connection_id: String,
+        json: String,
+        cancel_key: Option<String>,
+    },
+    #[serde(rename = "native_cancel_stream")]
+    Cancel { stream_id: String },
+    #[serde(rename = "native_disconnect")]
+    Disconnect { connection_id: String },
+    #[serde(rename = "native_terminal_open")]
+    Open {
+        connection_id: String,
+        stream_id: String,
+        json: String,
+    },
+    #[serde(rename = "native_terminal_write")]
+    Write { stream_id: String, json: String },
+    #[serde(rename = "native_terminal_acknowledge")]
+    Acknowledge {
+        stream_id: String,
+        sequence: Option<u64>,
+    },
+    #[serde(rename = "native_terminal_detach")]
+    Detach { stream_id: String },
+}
+
+struct Resource {
+    logical: String,
+    terminal: bool,
+}
+
+struct Peer {
+    web: Arc<Web>,
+    id: u64,
+    browser: Browser,
+    tx: Sender,
+    resources: Mutex<HashMap<String, Resource>>,
+    flow: Mutex<Flow>,
+}
+
+#[derive(Clone)]
+struct Events {
+    peer: Weak<Peer>,
+    connection: String,
+    stream: String,
+}
+
+impl EventSink for Events {
+    fn emit<T: Serialize + Clone>(&self, name: &'static str, payload: T) -> Result<(), String> {
+        let peer = self.peer.upgrade().ok_or("socket closed")?;
+        let mut payload = serde_json::to_value(payload).map_err(|_| "invalid stream event")?;
+        payload["connectionId"] = json!(self.connection);
+        let terminal = payload.get("streamId").is_some();
+        payload[if terminal {
+            "streamId"
+        } else {
+            "subscriptionId"
+        }] = json!(self.stream);
+        if name == "native://terminal-frame" {
+            let data = payload["json"].as_str().ok_or("invalid frame")?;
+            let snapshot =
+                serde_json::from_str::<Frame>(data).is_ok_and(|f| f.kind == "terminal.snapshot");
+            let ready = {
+                let mut flow = peer.flow.lock().unwrap();
+                if !peer
+                    .resources
+                    .lock()
+                    .unwrap()
+                    .contains_key(&peer.key(&self.stream))
+                {
+                    return Err("Terminal closed".to_owned());
+                }
+                payload["sequence"] = json!(flow.next(&self.stream));
+                let message = json!({"event":name,"payload":payload}).to_string();
+                flow.queue(&self.stream, message, snapshot, &peer.tx)
+            };
+            if !ready.is_empty() {
+                tokio::spawn(async move {
+                    peer.advance(ready).await;
+                });
+            }
+            return Ok(());
+        } else if name == "native://subscription-ended" {
+            peer.resources
+                .lock()
+                .unwrap()
+                .remove(&peer.key(&self.stream));
+        }
+        peer.tx
+            .send(json!({"event":name,"payload":payload}).to_string())
+            .map_err(|_| "socket closed")?;
+        Ok(())
+    }
+}
+
+#[derive(Deserialize)]
+struct Frame {
+    kind: String,
+}
+
+impl Peer {
+    fn key(&self, id: &str) -> String {
+        format!("{}/{id}", self.id)
+    }
+
+    fn track(&self, id: &str, logical: &str, terminal: bool) -> Result<String, String> {
+        let key = self.key(id);
+        let mut resources = self.resources.lock().unwrap();
+        if resources.contains_key(&key) {
+            return Err("stream already open".to_owned());
+        }
+        resources.insert(
+            key.clone(),
+            Resource {
+                logical: logical.to_owned(),
+                terminal,
+            },
+        );
+        Ok(key)
+    }
+
+    async fn advance(&self, mut ids: Vec<String>) {
+        ids.extend(self.flow.lock().unwrap().flush(&self.tx));
+        for id in ids {
+            let _ = self.web.core.terminal_acknowledge(self.key(&id)).await;
+        }
+    }
+
+    async fn detach(&self, id: &str) -> Result<(), String> {
+        let key = self.key(id);
+        self.web.core.terminal_detach(key.clone()).await?;
+        self.resources.lock().unwrap().remove(&key);
+        let resume = self.flow.lock().unwrap().detach(id);
+        self.advance(resume).await;
+        Ok(())
+    }
+
+    async fn cleanup(&self, logical: Option<&str>) {
+        let streams: Vec<_> = self
+            .resources
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, stream)| logical.is_none_or(|id| stream.logical == id))
+            .map(|(key, stream)| (key.clone(), stream.terminal))
+            .collect();
+        for (key, terminal) in streams {
+            if terminal {
+                if let Some((_, id)) = key.split_once('/') {
+                    let _ = self.detach(id).await;
+                }
+            } else {
+                let _ = self.web.core.cancel_stream(key.clone()).await;
+                self.resources.lock().unwrap().remove(&key);
+            }
+        }
+        self.web.hub.leave(self, logical);
+    }
+
+    fn scope(&self, name: &str) -> String {
+        format!("browser/{}/{name}", self.browser.id)
+    }
+    async fn load(&self, name: &str) -> Result<Value, String> {
+        Ok(self
+            .web
+            .core
+            .load_view(&self.scope(name), &self.web.store)
+            .await?
+            .unwrap_or(Value::Null))
+    }
+    async fn save(&self, name: &str, value: Value) -> Result<(), String> {
+        self.web
+            .core
+            .save_view(&self.scope(name), value, &self.web.store)
+            .await
+    }
+
+    async fn invoke(self: &Arc<Self>, command: Command) -> Result<Value, String> {
+        let core = &self.web.core;
+        match command {
+            Command::Presence(presence) => {
+                self.web
+                    .push
+                    .presence(self.id, &self.browser.id, Some(presence));
+            }
+            Command::Initial { language, mobile } => {
+                return Ok(json!({
+                    "publicKey": core.public_key(),
+                    "deviceName": "iori-web",
+                    "language": language,
+                    "mobile": mobile,
+                    "canScanQr": false,
+                    "canPortForward": false,
+                    "canSetupHost": false,
+                    "canCloseToExit": false,
+                    "canPopout": false,
+                    "uploadSessionId": self.web.session_id,
+                    "hosts": core.hosts().await?,
+                    "activeHostKey": self.load("activeHostKey").await?,
+                }));
+            }
+            Command::SaveHost { mut host, select } => {
+                host.metadata.ssh_destination = None;
+                let key = host.metadata.public_key.clone();
+                core.save_host(host, false, &self.web.store).await?;
+                self.web.push.refresh();
+                if select {
+                    self.save("activeHostKey", json!(key)).await?;
+                }
+            }
+            Command::LoadView { scope } => return self.load(&format!("view:{scope}")).await,
+            Command::SaveView { scope, value } => {
+                self.save(&format!("view:{scope}"), value).await?;
+                if scope == "forgotten-hosts" {
+                    self.web.push.refresh();
+                }
+            }
+            Command::LoadLayout { scope_key } => {
+                return self.load(&format!("workspace:{scope_key}")).await;
+            }
+            Command::SaveLayout { scope_key, layout } => {
+                self.save(&format!("workspace:{scope_key}"), layout).await?
+            }
+            Command::LoadPreferences {} => return self.load("preferences").await,
+            Command::SavePreferences { preferences } => {
+                self.save("preferences", preferences).await?
+            }
+            Command::Connect {
+                public_key,
+                addresses,
+                relay,
+            } => {
+                return self
+                    .web
+                    .hub
+                    .connect(self, public_key.to_ascii_lowercase(), addresses, relay)
+                    .await;
+            }
+            Command::Request {
+                connection_id,
+                json,
+                cancel_key,
+            } => {
+                let link = self.web.hub.link(self.id, &connection_id)?;
+                let key = cancel_key
+                    .map(|id| self.track(&id, &connection_id, false))
+                    .transpose()?;
+                let result =
+                    transfer::request(&self.web, &self.browser, self.id, link, &json, key.clone())
+                        .await;
+                if let Some(key) = key {
+                    self.resources.lock().unwrap().remove(&key);
+                }
+                return result.map(Value::String);
+            }
+            Command::Subscribe {
+                connection_id,
+                json,
+                cancel_key,
+            } => {
+                let link = self.web.hub.link(self.id, &connection_id)?;
+                let input: Value =
+                    serde_json::from_str(&json).map_err(|_| "invalid subscription")?;
+                if input["kind"] != "subscribe"
+                    || !matches!(input["method"].as_str(), Some("reading.watch" | "events"))
+                {
+                    return Err("invalid subscription".to_owned());
+                }
+                let id = cancel_key.unwrap_or_else(|| next_native_id("subscription"));
+                let key = self.track(&id, &connection_id, false)?;
+                let events = Events {
+                    peer: Arc::downgrade(self),
+                    connection: connection_id,
+                    stream: id.clone(),
+                };
+                if let Err(error) = core
+                    .subscribe(link.raw, input.to_string(), Some(key.clone()), events)
+                    .await
+                {
+                    self.resources.lock().unwrap().remove(&key);
+                    return Err(error);
+                }
+                return Ok(json!({"subscriptionId":id}));
+            }
+            Command::Cancel { stream_id } => core.cancel_stream(self.key(&stream_id)).await?,
+            Command::Disconnect { connection_id } => self.cleanup(Some(&connection_id)).await,
+            Command::Open {
+                connection_id,
+                stream_id,
+                json,
+            } => {
+                let link = self.web.hub.link(self.id, &connection_id)?;
+                let input: Value = serde_json::from_str(&json).map_err(|_| "invalid Terminal")?;
+                if input["kind"] != "terminal" || input["action"] != "open" {
+                    return Err("invalid Terminal".to_owned());
+                }
+                let key = self.track(&stream_id, &connection_id, true)?;
+                let events = Events {
+                    peer: Arc::downgrade(self),
+                    connection: connection_id,
+                    stream: stream_id.clone(),
+                };
+                if let Err(error) = core
+                    .terminal_open(link.raw, key, input.to_string(), events)
+                    .await
+                {
+                    self.detach(&stream_id).await?;
+                    return Err(error);
+                }
+            }
+            Command::Write { stream_id, json } => {
+                core.terminal_write(self.key(&stream_id), json).await?
+            }
+            Command::Acknowledge {
+                stream_id,
+                sequence,
+            } => {
+                let resume = self.flow.lock().unwrap().applied(&stream_id, sequence);
+                self.advance(resume).await;
+            }
+            Command::Detach { stream_id } => self.detach(&stream_id).await?,
+        }
+        Ok(Value::Null)
+    }
+
+    async fn respond(self: &Arc<Self>, input: Value) {
+        let Some(id) = input["id"].as_u64() else {
+            return;
+        };
+        let reply = match serde_json::from_value::<Command>(input) {
+            Ok(command) => match self.invoke(command).await {
+                Ok(result) => json!({"id":id,"result":result}),
+                Err(_) => json!({"id":id,"error":"Web bridge request failed"}),
+            },
+            Err(_) => json!({"id":id,"error":"Unsupported command or invalid arguments"}),
+        };
+        let _ = self.tx.send(reply.to_string());
+    }
+}
+
+async fn run(web: Arc<Web>, browser: Browser, socket: WebSocket) {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let peer = Arc::new(Peer {
+        web,
+        browser,
+        tx,
+        id: next_native_sequence(),
+        resources: Mutex::default(),
+        flow: Mutex::default(),
+    });
+    let (mut sink, mut source) = socket.split();
+    let _ = peer
+        .tx
+        .send(json!({"type":"hello","version":*VERSION,"protocolVersion":PROTOCOL}).to_string());
+    let write = async {
+        // Keep idle WebSockets open through reverse proxies.
+        let period = Duration::from_secs(30);
+        let mut ping = interval_at(Instant::now() + period, period);
+        loop {
+            let message = tokio::select! {
+                message = rx.recv() => match message {
+                    Some(text) => Message::Text(text.into()),
+                    None => break,
+                },
+                _ = ping.tick() => Message::Ping(Bytes::new()),
+            };
+            if sink.send(message).await.is_err() {
+                break;
+            }
+        }
+    };
+    let read = async {
+        let mut calls = FuturesUnordered::new();
+        loop {
+            tokio::select! {
+                Some(_) = calls.next(), if !calls.is_empty() => (),
+                message = source.next() => match message {
+                    Some(Ok(Message::Text(text))) => {
+                        let Ok(value) = serde_json::from_str::<Value>(&text) else { break; };
+                        if value["type"] == "ping" {
+                            let _ = peer.tx.send(json!({"type":"pong","id":value["id"]}).to_string());
+                        } else {
+                            calls.push(peer.respond(value));
+                        }
+                    }
+                    Some(Ok(Message::Ping(_) | Message::Pong(_))) => (),
+                    _ => break,
+                }
+            }
+        }
+    };
+    tokio::select! {
+        biased;
+        _ = peer.browser.ended() => (),
+        _ = read => (),
+        _ = write => (),
+    }
+    drop(source);
+    drop(sink);
+    peer.web.push.presence(peer.id, &peer.browser.id, None);
+    peer.web.transfers.disconnected(&peer.web, peer.id);
+    peer.cleanup(None).await;
+}

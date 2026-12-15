@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type {
   HostInfo,
   TerminalListResult,
@@ -17,6 +17,67 @@ import {
   createCliNotification,
 } from "@iori/protocol";
 import { isLiveChildUpdate, isPartialChildList } from "./teams/children.ts";
+
+type DisplayedTarget = {
+  hostKey: string;
+  terminalId?: string;
+  teamId?: string;
+};
+export const WebNotifications = createContext<{
+  setTarget?: (target?: DisplayedTarget) => void;
+  open: (action: () => void) => void;
+}>({ open: (action) => action() });
+
+export function useWebPresenceTarget({
+  hostKey,
+  terminalId,
+  teamId,
+}: DisplayedTarget) {
+  const { setTarget } = useContext(WebNotifications);
+  useEffect(() => {
+    if (!setTarget || !hostKey || (!terminalId && !teamId)) return;
+    setTarget({ hostKey, terminalId, teamId });
+    return () => setTarget();
+  }, [hostKey, terminalId, teamId, setTarget]);
+}
+
+export function useWebPresence(ready: boolean, settingsOpen: boolean) {
+  const [target, setTarget] = useState<DisplayedTarget>();
+  const displayed = settingsOpen ? undefined : target;
+  useEffect(() => {
+    if (!ready) return;
+    let lastVisible: boolean | undefined;
+    const send = (visible: boolean) => {
+      if (lastVisible === visible) return;
+      lastVisible = visible;
+      void native
+        .webPresence(visible ? { visible, ...displayed } : { visible })
+        .catch(() => {});
+    };
+    const sync = () =>
+      send(document.visibilityState === "visible" && document.hasFocus());
+    const hide = () => send(false);
+    const stop = native.onWebReconnected(() => {
+      lastVisible = undefined;
+      sync();
+    });
+    window.addEventListener("focus", sync);
+    window.addEventListener("blur", hide);
+    window.addEventListener("pagehide", hide);
+    window.addEventListener("pageshow", sync);
+    document.addEventListener("visibilitychange", sync);
+    sync();
+    return () => {
+      void stop.then((unlisten) => unlisten());
+      window.removeEventListener("focus", sync);
+      window.removeEventListener("blur", hide);
+      window.removeEventListener("pagehide", hide);
+      window.removeEventListener("pageshow", sync);
+      document.removeEventListener("visibilitychange", sync);
+    };
+  }, [ready, displayed]);
+  return ready ? setTarget : undefined;
+}
 
 export type NotificationPreferences = {
   notifyWaiting: boolean;

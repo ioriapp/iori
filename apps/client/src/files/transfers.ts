@@ -2,6 +2,7 @@ import { translator } from "../i18n.ts";
 import { MAX_FRAME_BYTES, MAX_READ_BYTES } from "@iori/protocol";
 import { connection } from "../connection.ts";
 import { native } from "../native.ts";
+import { randomUuid } from "../random-uuid.ts";
 import {
   createReadingTransport,
   ReadConnectionLost,
@@ -9,7 +10,12 @@ import {
   type HostConnections,
   type ReadingTransport,
 } from "../reading/transport.ts";
-import { chooseFileSave, saveFile } from "./save-file.ts";
+import { chooseFileSave, saveFile, startWebDownload } from "./save-file.ts";
+import {
+  onWebSessionProblem,
+  uploadWebChunk,
+  webSessionProblem,
+} from "../web-session.ts";
 
 const CHUNK_BYTES = Math.floor(MAX_FRAME_BYTES / 2 / 3) * 3;
 let sharedSessionId: Promise<string> | undefined;
@@ -20,8 +26,8 @@ let sharedSessionId: Promise<string> | undefined;
 const uploadSessionId = () =>
   (sharedSessionId ??= native
     .initial()
-    .then((state) => state.uploadSessionId ?? crypto.randomUUID())
-    .catch(() => crypto.randomUUID()));
+    .then((state) => state.uploadSessionId ?? randomUuid())
+    .catch(() => randomUuid()));
 type FileTransfer = {
   id: string;
   host: string;
@@ -201,6 +207,25 @@ class FileTransfers {
   cancelAll() {
     for (const transfer of this.#snapshot.transfers) this.cancel(transfer);
   }
+  #watchWebTransfers() {
+    const confirmLeave = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    const update = () => {
+      if (this.hasActive())
+        window.addEventListener("beforeunload", confirmLeave);
+      else window.removeEventListener("beforeunload", confirmLeave);
+    };
+    update();
+    const stop = this.subscribe(update);
+    const stopSession = onWebSessionProblem(() => this.cancelAll());
+    return () => {
+      stopSession();
+      stop();
+      window.removeEventListener("beforeunload", confirmLeave);
+    };
+  }
   start() {
     const connections = this.#connections;
     const connected = () => {
@@ -211,8 +236,12 @@ class FileTransfers {
         ).catch(() => undefined);
     };
     const stop = connections.subscribe(connected);
+    const stopWeb = native.isProductWeb ? this.#watchWebTransfers() : undefined;
     connected();
-    return stop;
+    return () => {
+      stopWeb?.();
+      stop();
+    };
   }
   #session(host: string, transport: ReadingTransport) {
     const connections = this.#connections;
@@ -251,7 +280,11 @@ class FileTransfers {
         return await task();
       } catch (error) {
         signal?.throwIfAborted();
-        if (!(error instanceof ReadConnectionLost)) throw error;
+        if (
+          !(error instanceof ReadConnectionLost) ||
+          (native.isProductWeb && webSessionProblem())
+        )
+          throw error;
         disconnected?.();
         await afterReconnect(this.#connections, host, signal);
         if (reconnected) await this.#recover(host, reconnected, signal);
@@ -335,7 +368,7 @@ class FileTransfers {
     const batch = files.map((file) => ({
       file,
       transfer: {
-        id: crypto.randomUUID(),
+        id: randomUuid(),
         host,
         root,
         path: [folder, file.name].filter(Boolean).join("/"),
@@ -426,8 +459,10 @@ class FileTransfers {
               replace: Boolean(inspectedFile.exists),
             }),
           );
+          let uploadConnection: string | undefined;
           const status = async () => {
             await this.#session(host, transport);
+            uploadConnection = this.#connections.connectionIdOf(host);
             transfer.written = (
               await transport.request("files.put.status", params)
             ).written;
@@ -437,9 +472,38 @@ class FileTransfers {
           while (transfer.written < file.size) {
             await recover(async () => {
               const offset = transfer.written;
-              const data = await base64(
-                file.slice(offset, offset + CHUNK_BYTES),
-              );
+              const chunk = file.slice(offset, offset + CHUNK_BYTES);
+              if (native.isProductWeb) {
+                // A lost response may cover the final chunk. Resume from the
+                // Host's offset even if the WebSocket survived the HTTP error.
+                if (offset >= file.size) return;
+                const connectionId = this.#connections.connectionIdOf(host);
+                // A successful HTTP chunk can outlive its WebSocket. Reclaim
+                // this upload on the new socket before sending another chunk.
+                if (!connectionId || connectionId !== uploadConnection)
+                  throw new ReadConnectionLost();
+                try {
+                  transfer.written = (
+                    await uploadWebChunk(transfer.id, offset, chunk, signal)
+                  ).written;
+                } catch (error) {
+                  signal.throwIfAborted();
+                  if (
+                    connectionId !== this.#connections.connectionIdOf(host) ||
+                    !this.#connections
+                      .getSnapshot()
+                      .connectedHosts.includes(host)
+                  )
+                    throw new ReadConnectionLost();
+                  if (!(error instanceof TypeError)) throw error;
+                  await status();
+                  if (transfer.written === offset) throw error;
+                  return;
+                }
+                this.#update();
+                return;
+              }
+              const data = await base64(chunk);
               signal.throwIfAborted();
               transfer.written = (
                 await transport.request("files.put.chunk", {
@@ -494,7 +558,7 @@ class FileTransfers {
   ) {
     if (this.isZipping(host, root, path)) return;
     const transfer: ZipTransfer = {
-      id: crypto.randomUUID(),
+      id: randomUuid(),
       host,
       root,
       path,
@@ -517,8 +581,10 @@ class FileTransfers {
     });
     let errorPath: string | undefined;
     try {
-      const save = await chooseFileSave(zipName(root, path));
-      if (!save) return;
+      const save = native.isProductWeb
+        ? undefined
+        : await chooseFileSave(zipName(root, path));
+      if (save === null) return;
       const params = {
         sessionId: await uploadSessionId(),
         archiveId: transfer.id,
@@ -529,7 +595,7 @@ class FileTransfers {
         );
       };
       const cancel = () => {
-        void save.cancel().catch(() => undefined);
+        void save?.cancel().catch(() => undefined);
         release("files.zip.cancel");
       };
       if (signal.aborted) return cancel();
@@ -570,6 +636,7 @@ class FileTransfers {
             if (transfer.phase !== "creating") phase("creating");
             await new Promise((resolve) => setTimeout(resolve, 500));
           }
+          if (!save) return;
           for (;;) {
             const chunk = await transport.request(
               "files.zip.chunk",
@@ -591,6 +658,15 @@ class FileTransfers {
         { disconnected: () => phase("reconnecting") },
       );
       signal.throwIfAborted();
+      if (!save) {
+        await startWebDownload(
+          { hostKey: host, archiveId: transfer.id },
+          signal,
+        );
+        // iori-web finishes or cancels the archive when the HTTP stream ends.
+        signal.removeEventListener("abort", cancel);
+        return;
+      }
       phase("saving");
       await save.finish();
       signal.removeEventListener("abort", cancel);
@@ -627,7 +703,7 @@ class FileTransfers {
     path: string,
   ) {
     const transfer: Transfer = {
-      id: crypto.randomUUID(),
+      id: randomUuid(),
       host,
       root,
       path,
@@ -636,18 +712,24 @@ class FileTransfers {
       controller: new AbortController(),
     };
     this.#update({ transfers: [...this.#snapshot.transfers, transfer] });
-    void saveFile(
-      transport,
-      root,
-      path,
-      transfer.controller.signal,
-      (size, written) => {
-        transfer.size = size;
-        transfer.written = written;
-        this.#update();
-      },
-      (task) => this.#recover(host, task, transfer.controller.signal),
-    )
+    const started = native.isProductWeb
+      ? startWebDownload(
+          { hostKey: host, root, path },
+          transfer.controller.signal,
+        )
+      : saveFile(
+          transport,
+          root,
+          path,
+          transfer.controller.signal,
+          (size, written) => {
+            transfer.size = size;
+            transfer.written = written;
+            this.#update();
+          },
+          (task) => this.#recover(host, task, transfer.controller.signal),
+        );
+    void started
       .catch(() => {
         if (!transfer.controller.signal.aborted)
           this.fail({

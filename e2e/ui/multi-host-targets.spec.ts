@@ -4,6 +4,7 @@ import {
   visibleTerminal,
   terminalId,
   sendLine,
+  type ClientPlatform,
 } from "./fixtures/test.ts";
 import { openPath, launch, sidebar } from "./fixtures/journeys.ts";
 import type { Page, Locator } from "@playwright/test";
@@ -53,9 +54,11 @@ function journey(mobile: boolean) {
   return async ({
     page,
     registeredApp: app,
+    clientPlatform,
   }: {
     page: Page;
     registeredApp: import("./fixtures/test.ts").App;
+    clientPlatform: ClientPlatform;
   }) => {
     const git = await app.host.forge();
     const second = await app.addHost();
@@ -105,7 +108,7 @@ function journey(mobile: boolean) {
     else await firstHost.click();
     await expect(firstHost).toHaveAttribute("aria-expanded", "false");
     await page.reload();
-    if (mobile)
+    if (clientPlatform === "android")
       await expect(
         page.getByRole("heading", { name: /^Worktree/ }),
       ).toBeVisible();

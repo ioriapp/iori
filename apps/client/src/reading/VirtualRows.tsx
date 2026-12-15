@@ -33,6 +33,7 @@ type Props = {
   /** Keep native selection endpoints mounted outside the visible window. */
   retained?: number[];
   rowHeight: number;
+  rowKey?: (index: number) => string | number;
   renderRow: (index: number) => ReactNode;
   onRange?: (first: number, last: number) => void;
   onPosition?: (index: number) => void;
@@ -91,6 +92,7 @@ function FixedRows({
   count,
   retained = [],
   rowHeight,
+  rowKey,
   renderRow,
   onRange,
   onPosition,
@@ -277,7 +279,7 @@ function FixedRows({
   for (const index of [...indices].sort((a, b) => a - b))
     rows.push(
       <div
-        key={index}
+        key={rowKey?.(index) ?? index}
         className="reading-virtual-row absolute left-0 w-max min-w-full"
         data-index={index}
         style={{
@@ -330,6 +332,7 @@ function MeasuredRows({
   count,
   retained = [],
   rowHeight,
+  rowKey,
   renderRow,
   onRange,
   onPosition,
@@ -346,6 +349,7 @@ function MeasuredRows({
   const safeTopPadding = Math.max(0, topPadding);
   const virtual = useVirtualizer({
     count,
+    getItemKey: rowKey,
     getScrollElement: () => ref.current,
     estimateSize: () => rowHeight,
     overscan: OVERSCAN,

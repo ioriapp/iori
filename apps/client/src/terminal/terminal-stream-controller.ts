@@ -9,6 +9,7 @@ import {
   type TerminalServerMessage,
 } from "@iori/protocol";
 import { native } from "../native.ts";
+import { randomUuid } from "../random-uuid.ts";
 
 type StreamState = { id?: string; opened: boolean; ready: boolean };
 const closed: StreamState = { opened: false, ready: false };
@@ -137,7 +138,7 @@ export class TerminalStreamController {
   reopen = () => this.#reopen?.("open");
 
   #receive(
-    frame: { streamId: string; json: string },
+    frame: { streamId: string; json: string; sequence?: number },
     view: View,
     current: () => boolean,
   ) {
@@ -154,15 +155,22 @@ export class TerminalStreamController {
         )
           this.#sizeOwner = message.sizeOwnerViewId;
         await view.apply(message, frame.streamId);
+        if (native.isProductWeb && frame.sequence !== undefined && current())
+          void native
+            .terminalAcknowledge(frame.streamId, frame.sequence)
+            .catch(() => undefined);
         if (message.kind === "terminal.snapshot" && current())
           this.#publish({ ...this.#state, ready: true });
       })
       .catch(() => {
         if (current() && !this.#state.ready) this.#error("display");
       })
-      .finally(() =>
-        native.terminalAcknowledge(frame.streamId).catch(() => undefined),
-      );
+      .finally(() => {
+        if (!native.isProductWeb || frame.sequence === undefined)
+          return native
+            .terminalAcknowledge(frame.streamId)
+            .catch(() => undefined);
+      });
   }
 
   attach(view: View): () => void {
@@ -211,7 +219,7 @@ export class TerminalStreamController {
     };
     this.#reopen = (reason) => {
       this.#detach();
-      const id = crypto.randomUUID();
+      const id = randomUuid();
       this.#publish({ id, opened: false, ready: false });
       let failure: "listen" | "open" | "reopen" = "listen";
       this.#opening = this.#opening
@@ -229,7 +237,7 @@ export class TerminalStreamController {
             id,
             JSON.stringify({
               kind: "terminal",
-              operationId: crypto.randomUUID(),
+              operationId: randomUuid(),
               action: "open",
               viewId: this.#viewId,
               claimSize: claim && fitted && this.#state.id === id,

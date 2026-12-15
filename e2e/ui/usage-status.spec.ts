@@ -2,7 +2,19 @@ import { randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import { test, expect, openFolder, type App } from "./fixtures/test.ts";
+import {
+  test,
+  expect,
+  openFolder,
+  type App,
+  type ClientPlatform,
+} from "./fixtures/test.ts";
+
+function screenAfterReload(page: Page, platform: ClientPlatform) {
+  return platform === "android"
+    ? page.getByRole("region", { name: /^Boards/ })
+    : page.locator('[data-iori-part="mobile-location"]');
+}
 
 async function journey(page: Page, app: App, mobile: boolean) {
   await app.open(page);
@@ -72,21 +84,19 @@ test(
 test(
   "スマホで戻る操作が利用枠のポップオーバーだけを閉じる",
   { tag: "@phone" },
-  async ({ page, registeredApp: app }) => {
+  async ({ page, registeredApp: app, clientPlatform }) => {
     const usage = await journey(page, app, true);
     const heading = page.getByRole("heading", {
       name: "Usage test",
       exact: true,
     });
-    // After the reload, the phone shows the first screen, which has no
-    // earlier view: Android would leave the app on this back.
-    const firstScreen = page.getByRole("region", { name: /^Boards/ });
+    const underlyingScreen = screenAfterReload(page, clientPlatform);
     await expect(heading).toBeVisible();
-    await expect(firstScreen).toBeVisible();
+    await expect(underlyingScreen).toBeVisible();
     await app.back(page);
     await expect(heading).toBeHidden();
     await expect(usage).toBeVisible();
-    await expect(firstScreen).toBeVisible();
+    await expect(underlyingScreen).toBeVisible();
   },
 );
 

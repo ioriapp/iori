@@ -11,6 +11,7 @@ import {
   Plus,
   Settings as SettingsIcon,
   Terminal,
+  Globe,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import {
@@ -20,6 +21,7 @@ import {
 } from "@iori/protocol";
 import { cn } from "cn";
 import { connection } from "../connection.ts";
+import { native } from "../native.ts";
 import { basename } from "../workspace-panel.tsx";
 import {
   Select,
@@ -36,6 +38,7 @@ export const hostSections: {
   id: Exclude<
     SettingsSection,
     | "general"
+    | "browsers"
     | "notifications"
     | "display"
     | "keyboard"
@@ -97,9 +100,9 @@ function NavItemButton({
       onClick={onClick}
       className={cn(
         "relative flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 text-left text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
-        "min-h-11 md:min-h-0 md:h-7",
+        "min-h-11 desktop:min-h-0 desktop:h-7",
         active
-          ? "text-foreground md:rounded-l-none md:bg-sidebar-accent md:before:pointer-events-none md:before:absolute md:before:inset-y-0 md:before:left-0 md:before:w-0.5 md:before:bg-primary"
+          ? "text-foreground desktop:rounded-l-none desktop:bg-sidebar-accent desktop:before:pointer-events-none desktop:before:absolute desktop:before:inset-y-0 desktop:before:left-0 desktop:before:w-0.5 desktop:before:bg-primary"
           : "text-sidebar-foreground/85 [@media(hover:hover)]:hover:bg-sidebar-accent/70 [@media(hover:hover)]:hover:text-foreground",
       )}
     >
@@ -108,7 +111,7 @@ function NavItemButton({
           className={cn(
             "size-3.5 shrink-0",
             active
-              ? "text-muted-foreground md:text-primary"
+              ? "text-muted-foreground desktop:text-primary"
               : "text-muted-foreground",
           )}
           aria-hidden="true"
@@ -122,6 +125,7 @@ function NavItemButton({
 
 export function SettingsNav({
   current,
+  mobileInput,
   mobileDetail,
   host,
   state,
@@ -136,6 +140,7 @@ export function SettingsNav({
   t,
 }: {
   current: SettingsSection;
+  mobileInput: boolean;
   mobileDetail: boolean;
   host?: HostInfo;
   state: ReturnType<typeof connection.getSnapshot>;
@@ -157,13 +162,23 @@ export function SettingsNav({
       />
     ) : null;
 
+  const notifications = (
+    <NavItemButton
+      active={current === "notifications"}
+      icon={Bell}
+      label={t("Notifications")}
+      action="settings-notifications"
+      onClick={() => onSectionChange("notifications")}
+    />
+  );
+
   return (
     <nav
       aria-label={t("Settings")}
       className={cn(
-        "flex shrink-0 flex-col gap-4 overflow-y-auto bg-sidebar p-2.5 md:w-[min(13.5rem,32%)] md:border-r md:border-border",
-        "max-md:w-full max-md:bg-background max-md:px-4 max-md:pt-4 max-md:pb-12",
-        mobileDetail && "max-md:hidden",
+        "flex shrink-0 flex-col gap-4 overflow-y-auto bg-sidebar p-2.5 desktop:w-[min(13.5rem,32%)] desktop:border-r desktop:border-border",
+        "mobile:w-full mobile:bg-background mobile:px-4 mobile:pt-4 mobile:pb-12",
+        mobileDetail && "mobile:hidden",
       )}
     >
       {/* This device */}
@@ -174,21 +189,19 @@ export function SettingsNav({
         >
           {t("This device")}
         </div>
-        <NavItemButton
-          active={current === "general"}
-          icon={SettingsIcon}
-          label={t("General")}
-          action="settings-general"
-          onClick={() => onSectionChange("general")}
-          trailing={<UpdateMark t={t} />}
-        />
-        <NavItemButton
-          active={current === "notifications"}
-          icon={Bell}
-          label={t("Notifications")}
-          action="settings-notifications"
-          onClick={() => onSectionChange("notifications")}
-        />
+        {!native.isProductWeb && (
+          <>
+            <NavItemButton
+              active={current === "general"}
+              icon={SettingsIcon}
+              label={t("General")}
+              action="settings-general"
+              onClick={() => onSectionChange("general")}
+              trailing={<UpdateMark t={t} />}
+            />
+            {notifications}
+          </>
+        )}
         <NavItemButton
           active={current === "display"}
           icon={Monitor}
@@ -197,7 +210,17 @@ export function SettingsNav({
           onClick={() => onSectionChange("display")}
           trailing={dirtyDot("display")}
         />
-        {state.initial?.mobile && (
+        {native.isProductWeb && notifications}
+        {native.isProductWeb && (
+          <NavItemButton
+            active={current === "browsers"}
+            icon={Globe}
+            label={t("Browsers")}
+            action="settings-browsers"
+            onClick={() => onSectionChange("browsers")}
+          />
+        )}
+        {mobileInput && (
           <NavItemButton
             active={current === "keyboard"}
             icon={Keyboard}

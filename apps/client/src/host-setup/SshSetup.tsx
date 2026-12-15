@@ -14,6 +14,7 @@ import {
 import { ChevronRight } from "lucide-react";
 import { native } from "../native.ts";
 import { connection } from "../connection.ts";
+import { randomUuid } from "../random-uuid.ts";
 import { notices } from "../notices.ts";
 import { clientVersion } from "../updates/host-controller.ts";
 import { Button } from "../components/ui/button.tsx";
@@ -340,7 +341,7 @@ export function SshSetup({
   }
   async function choose(value: string): Promise<Machine | undefined> {
     await stop();
-    const id = crypto.randomUUID();
+    const id = randomUuid();
     session.current = id;
     existing.current = false;
     complete.current = false;

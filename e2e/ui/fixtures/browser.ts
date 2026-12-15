@@ -5,6 +5,46 @@ import { mkdir, writeFile, readFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { CliNotification } from "../../../packages/protocol/src/index.ts";
 
+/** The product browser acknowledges output only after xterm applies it. */
+export function observeWebTerminal(page: Page) {
+  let displayed = "";
+  page.on("websocket", (socket) => {
+    const streams = new Map<string, Map<number, string>>();
+    socket.on("framereceived", ({ payload }) => {
+      if (
+        typeof payload !== "string" ||
+        !payload.includes("native://terminal-frame")
+      )
+        return;
+      const { event, payload: frame } = JSON.parse(payload);
+      if (event !== "native://terminal-frame") return;
+      const message = JSON.parse(frame.json);
+      if (message.kind !== "terminal.output") return;
+      const stream = streams.get(frame.streamId) ?? new Map<number, string>();
+      stream.set(frame.sequence, message.data);
+      streams.set(frame.streamId, stream);
+    });
+    socket.on("framesent", ({ payload }) => {
+      if (
+        typeof payload !== "string" ||
+        !payload.includes("native_terminal_acknowledge")
+      )
+        return;
+      const { command, args } = JSON.parse(payload);
+      if (command !== "native_terminal_acknowledge") return;
+      const stream = streams.get(args.streamId);
+      if (!stream) return;
+      for (const [sequence, text] of stream) {
+        if (sequence <= args.sequence) {
+          displayed += text;
+          stream.delete(sequence);
+        }
+      }
+    });
+  });
+  return (text: string) => expect.poll(() => displayed).toContain(text);
+}
+
 /** Observe the development native boundary; no OS notification is displayed. */
 export async function notificationRequests(page: Page) {
   const requests: CliNotification[] = [];

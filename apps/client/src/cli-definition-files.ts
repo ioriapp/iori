@@ -4,6 +4,7 @@ import {
   type CliDefinitionReason,
 } from "@iori/protocol";
 import { connection } from "./connection.ts";
+import { randomUuid } from "./random-uuid.ts";
 
 /** The frame size bounds each transfer, not the file's size or count. */
 export async function uploadDefinitionFiles(
@@ -14,7 +15,7 @@ export async function uploadDefinitionFiles(
   const attached: CliDefinitionAttachment[] = [];
   const chunkBytes = Math.floor(MAX_FRAME_BYTES / 2 / 3) * 3;
   for (const file of files) {
-    const uploadId = crypto.randomUUID();
+    const uploadId = randomUuid();
     remember(uploadId);
     for (
       let offset = 0;

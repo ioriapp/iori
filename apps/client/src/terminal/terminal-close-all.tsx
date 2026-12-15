@@ -15,6 +15,7 @@ import {
 } from "../components/ui/dialog.tsx";
 import { notices } from "../notices.ts";
 import { basename } from "../workspace-panel.tsx";
+import { randomUuid } from "../random-uuid.ts";
 import { terminalRequest, TerminalRequestError } from "./terminal-api.ts";
 
 type CloseTarget = {
@@ -103,7 +104,7 @@ export function useTerminalCloseAll({
         connectionId,
         "terminal.closeAll",
         previous ? closeParams(previous) : { paths, preview: true },
-        previous?.operationId ?? crypto.randomUUID(),
+        previous?.operationId ?? randomUuid(),
       );
       if (result.totalCount === 0) {
         setConfirmation(undefined);
@@ -122,7 +123,7 @@ export function useTerminalCloseAll({
           paths,
           label,
           worktreeLabels,
-          operationId: previous?.operationId ?? crypto.randomUUID(),
+          operationId: previous?.operationId ?? randomUuid(),
           items: [...items, ...unchecked],
           selectedIds,
           revision: previous ? previous.revision + 1 : 0,

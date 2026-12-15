@@ -1,6 +1,20 @@
 import { MAX_READ_BYTES } from "@iori/protocol";
 import { native } from "../native.ts";
 import type { ReadingTransport } from "../reading/transport.ts";
+import { prepareWebDownload } from "../web-session.ts";
+
+/** The browser owns the transfer and its final status once it follows this link. */
+export async function startWebDownload(
+  source: Parameters<typeof prepareWebDownload>[0],
+  signal: AbortSignal,
+) {
+  const { id, filename } = await prepareWebDownload(source, signal);
+  signal.throwIfAborted();
+  const link = document.createElement("a");
+  link.href = `/api/downloads/${encodeURIComponent(id)}`;
+  link.download = filename;
+  link.click();
+}
 
 export async function chooseFileSave(name: string) {
   const id = await native.fileSaveBegin(name);

@@ -14,7 +14,7 @@ import { createSourceCopy } from "../../verification/native/source.mjs";
 import { sh } from "../../verification/native/remote.mjs";
 import { withoutWindowsTauri } from "../licenses/cargo.mjs";
 
-const docker = (args) =>
+export const docker = (args) =>
   command("docker", ["--config", "/tmp/iori-linux-client-docker", ...args]);
 
 export async function linuxClientImage() {

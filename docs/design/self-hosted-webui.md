@@ -1,0 +1,115 @@
+# セルフホスト WebUI（ブラウザー・PWA）
+
+読むのは、セルフホスト WebUI（単体実行ファイル・Docker・PWA）の構成、認証とセキュリティ境界、ブラウザー向け画面、ファイル転送、通知を設計・実装・変更する時である。共通の画面と操作は [製品仕様](../product.md)、既存の通信・認可・Terminal の原則は [技術設計](../architecture.md) が持つ。
+
+## 目的と位置づけ
+
+自宅 LAN や Tailscale 等の閉じたネットワーク内にユーザー自身が WebUI サーバーを常駐させ、PC・Android・将来的な iOS/iPadOS のブラウザーや PWA から iori Host を操作できるようにする。
+
+- 既存のネイティブ Client（Tauri）と共通の React 画面および Rust 通信コアを共有し、長期的な技術的負債を最小にする。
+- 運営側による公式 WebUI ホスティングは前提とせず、認証と WebUI の運用境界はユーザー自身の環境内で完結させる（オプトインの Web Push 配送経路を除く）。一方、Rust 通信コアをネイティブ Client と共有するため、ユーザー自前または将来の外部 Relay 経由の Host 接続にはそのまま対応できる。
+- **別途導入（オプトイン配布）**: Host 配布物へ強制同梱せず、WebUI を使いたいユーザーだけが `iori-web`（単体実行ファイルまたはマルチアーキテクチャ Docker イメージ）を別途導入する。1 台の PC で Host と並べて動かす運用（Docker 不要）と、自宅サーバー等で Docker により複数 Host を 1 つの WebUI へまとめる運用の両方を同じ実装で提供する。通常は 1 人あたり 1 つの `iori-web` へ複数 Host を登録して運用する。
+- 対応ブラウザーの初期対象は Android Chrome とデスクトップ主要ブラウザー（Chrome・Firefox・Edge・Safari）とし、iOS Safari は既知の制約（ファイル保存・仮想キーボード・背面復帰・ホーム画面追加時の Web Push）を前提に設計して、実機入手後に検証・正式対応する。
+
+## 全体構成（Rust 共通コア＋独立 Web ブリッジ）
+
+```text
+ブラウザー / モバイル PWA（React 共通画面）
+  │ HTTPS（推奨: Tailscale Serve / リバースプロキシ）
+  │ 認証済み Cookie + 厳格な Origin / Host 照合
+  │ ├ WebSocket: 制御要求・イベント購読・Terminal 双方向ストリーム
+  │ └ HTTP: 静的資産配信・ファイル / ZIP ダウンロード・アップロード
+iori-web（独立 Web ブリッジ: 単体実行ファイル / Docker イメージ）
+  ├ 静的フロントエンド資産（バイナリ同梱）
+  ├ HTTP / WebSocket サーバー（axum 等）
+  ├ ブラウザー登録・セッション管理・ブラウザー別の保存領域分離
+  └ crates/iori-client-core（Tauri Client と共有する Rust コア）
+        ├ 通信: iroh QUIC、共有 RelayEndpoint、複数 Relay 集約
+        ├ Terminal ストリーム管理
+        └ SQLite クライアント DB 層
+  │ iroh QUIC（ALPN iori、通常の登録済みクライアントとして接続）
+iori Host（1 台以上、OS 上に直接常駐。既存プロトコル・認可を変更しない）
+```
+
+- **Host との分離**: `iori-web` は Host 本体と別プロセスで動かし、Host へは通常の登録済み `iroh` クライアントとして接続する。Host 側へ HTTP 認証やブラウザー向け防御を混ぜず、複数 Host への同時接続をそのまま保つ。
+- **独立 Cargo workspace**: `apps/web` はルート `Cargo.toml` の `exclude` に置き、独自の `apps/web/Cargo.lock` と `scripts/licenses/` の `web` プロファイルを持つ（ルート `Cargo.lock` に HTTP / WebSocket 依存を混ぜて Terminal デーモンの互換性検査へ影響させないため）。
+- **配布形態**: ビルド済みフロントエンド資産（`apps/client/dist-web`）を `--features embed-web` で埋め込んだ単体実行ファイル（`iori-web-linux-x64.tar.gz`・`iori-web-windows-x64.zip`、署名付き Release へ同梱）と、同一ソースから公開用 GitHub Actions で生成するマルチアーキテクチャ Docker イメージ（[apps/web/Dockerfile](../../apps/web/Dockerfile) → `ghcr.io/ioriapp/iori-web`、`linux/amd64`・`linux/arm64`、非 root UID `10001`）を提供する。導入手順は [セルフホスト WebUI ガイド](../../guides/self-hosted-webui.ja.md)（[English](../../guides/self-hosted-webui.md)）に置く。
+- **Tauri Client との共通化**: 通信・複数 Relay 集約・キャンセル・Terminal ストリーム管理・SQLite クエリ層を `crates/iori-client-core` として Tauri Client と共有する。Tauri のウィンドウ・OS 鍵保存・通知・自己更新・SSH 導入は Tauri 側に残す。
+
+## 信頼境界とセキュリティ設計
+
+PTY（実質フル権限のシェル）をブラウザー越しに扱うため、安全の土台は仕組み側で強制し、危険が大きすぎる機能は提供しない。ユーザー側で必要な防御策は設定画面と導入案内で明確に説明する。
+
+### 鍵とデバイスのモデル
+
+- **ブリッジ単位の `iroh` 鍵**: `iori-web` は 1 組の Ed25519 鍵を持ち、各 Host からは 1 台の登録デバイスとして見える。Host とのペアリングは 1 回で済み、Host 側のプロトコルを変更しない。Host のデバイス一覧で `iori-web` 自身の登録を解除するときは、「この `iori-web` を使うすべてのブラウザーが、この Host に接続できなくなる」旨を確認ダイアログで明示する。
+- **ブラウザー単位の個別登録と分離**: `iori-web` の内部で、接続するブラウザー（PC・スマホ等）ごとに個別の登録 ID・セッション・表示領域（下書き・配置・読み位置・設定・`activeHostKey`）をサーバー側プレフィックス強制で分離して保持する。PC ブラウザーとスマホ PWA の配置や下書きが混ざらないようにし、他ブラウザーだけでなく共用 PC から離脱するための現在のブラウザー自身の登録解除もできる（送信中はキャンセル・Esc・枠外クリックを無効化する）。
+- **転送セッションの統一**: `iori-web` は起動ごとに 1 つの `uploadSessionId` を生成してサーバー側で強制統一し、ブラウザーごとの転送 ID もサーバー内部のランダム ID へ対応付ける。これにより、同じ `iroh` 公開鍵を使う複数タブ・複数ブラウザー間で Host の `files.put.session` による進行中アップロード・ZIP の破棄や他ブラウザー転送への干渉を防ぐ。
+
+### 認証（常時必須・招待方式）
+
+- **認証なし起動の禁止**: loopback（`127.0.0.1`）待受であっても認証と `--public-url` の明示設定を必須とする。DNS Rebinding や同一マシン上の別プロセスからの無許可アクセスを防ぐためである。
+- **期限付き・一回限りの招待**: パスワード管理・総当たり攻撃を避け、既存の Host 登録と同じ「期限付き（10 分）・一回限りの招待」でブラウザーを登録する。招待コードとセッショントークンは 32 バイト乱数を使い、認証用 SQLite（`web-auth.sqlite3`）には SHA-256 ハッシュだけを保存して定数時間で照合する。消費・登録・セッション発行は単一トランザクションで原子的に行い、未認証の受け入れ入口には本文 4 KiB 上限と全体 30 回/分の試行上限を置く。
+- **招待の受け取り**: 初回は稼働中 `iori-web` へ管理用ローカル TCP（`control.json` の起動ごとトークンで保護）経由で `iori-web invite` を実行して発行する（Docker では稼働中コンテナーへ `docker exec <コンテナー> iori-web invite` を実行する）。登録済みブラウザーの設定「ブラウザー」からも招待発行・一覧確認・個別登録解除ができる。招待リンクは `/#invite=<コード>` のフラグメントを使い、ページ読み込み時および `hashchange` 時に即座にメモリーへ移して `history.replaceState` でアドレス欄から除去する。コード入力欄へのリンク全体貼り付けからも `#invite=` を抽出する。
+- **セッション Cookie**: 登録成功時に有効期間 1 年（`Max-Age=31536000`）の `HttpOnly; SameSite=Strict` Cookie を発行する。公開 URL が `https://` のときは `Secure` と `__Host-` 接頭辞を必須とし、`http://` 明示時は別名 Cookie（`Secure` なし）へ分ける。URL のパスやクエリへトークンを含めない。
+
+### Origin・Host 検証と HTTPS（Secure Context）
+
+- **明示的な公開 URL のみ許可**: `X-Forwarded-*` ヘッダーは偽装リスクがあるため信用しない。ユーザーが設定へ明示した「ブラウザーで開く公開 URL」（例: `https://iori.tailnet.ts.net`、末尾の単一 `/` は正規化）と完全一致する単一の `Host` ヘッダーを全 HTTP / WebSocket 要求で必須とし、不一致時は秘密を含まない案内付きの 403 を返す。
+- **Origin・CSRF 検証**: WebSocket upgrade（`/ws`）と状態変更要求（`POST` 等）では `Origin` ヘッダーの完全一致を必須とし、`GET`/`HEAD` はブラウザー仕様により `Origin` 欠落を許容し付与時のみ完全一致を照合する。認証済み `GET /api/*` は `Sec-Fetch-Site` が付与されている場合に `same-origin` のみ許可し、全 `POST` は独自ヘッダー `X-Iori-Request: 1` を必須とする。外部 CORS は許可しない。
+- **HTTPS を正式な運用とする**: `iori-web` 自身に TLS 終端は持たず、Tailscale Serve や Caddy 等のリバースプロキシによる HTTPS を正式な運用として案内する。
+- **LAN 内 HTTP の制限付き許可**: 暗号化なしの `http://` 公開 URL は、ユーザーが設定で明示的に指定した場合だけ許可する。この状態では通信の盗聴リスクがあることを画面と文書で明示し、さらに非 Secure Context（`localhost` / `127.0.0.1` 以外の HTTP）では PWA インストール・Web Push・クリップボード API 等が動作しないことも案内する。LAN 内 HTTP でも動作するよう、Client の UUID 生成は `crypto.getRandomValues` フォールバックを持つ。
+
+### CSP と保存データの保護
+
+- **CSP・フレーム抑止**: 全応答へ `Content-Security-Policy`（`default-src 'none'`、`script-src 'self'`、`style-src 'self' 'unsafe-inline'`［`@xterm/xterm` の DOM 描画に必要な最小緩和］、`connect-src 'self' <ws(s)://公開authority>`、`img-src 'self' data: blob:`、`font-src 'self' data:`、`worker-src 'self'`、`manifest-src 'self'`、`base-uri 'none'`、`frame-ancestors 'none'`、`object-src 'none'`、`form-action 'self'`）、`X-Content-Type-Options: nosniff`、`Referrer-Policy: same-origin` を付与する。API / WebSocket は `Cache-Control: no-store`、HTML / `sw.js` は `no-cache`、`/assets/` のみ長期キャッシュとする。
+- **保存領域の保護**: データディレクトリ単位の単一起動ロック（`flock`）で多重起動を防ぎ、保存ディレクトリ `0700`・鍵／設定／SQLite／`control.json` のファイル権限 `0600` を強制する。初回生成した公開鍵を DB へ保存して起動ごとに照合し、`device-key` の破損・欠損時に黙って新しい鍵を作り直さない。Docker コンテナーは非 root 実行とし、同じボリューム内に暗号化鍵を並べる見せかけの暗号化は行わず、「データディレクトリを読める権限は登録済み全 Host の操作権限と等価である」ことを導入手順へ明記する（デスクトップ環境向けの OS キーリング連携は未実装・今後の強化候補）。
+
+## 通信・ファイル転送・再接続
+
+- **制御とイベント**: 製品 Web ビルド（`pnpm --filter @iori/client build:web` → `apps/client/dist-web`）は Tauri 依存を一切含まず、認証済み WebSocket（`/ws`）で `iori-web` の許可 17 コマンドと接続する。`iori-web` はプロセス共有の `ClientCore` 上で Host 接続を多重化し、最後の利用タブ・転送が終了したときだけ Host 接続を閉じる。
+- **切断検知・プロキシ維持・自動再接続**: `iori-web` はリバースプロキシの無操作切断を防ぐため 30 秒ごとに WebSocket の Ping を送り、Unix では `SIGINT`・`SIGTERM` の両方で即時終了する。WebSocket 切断時、Web プラットフォーム層は保持中の Host 接続へ `native://disconnected` を発火して既存の自動再接続・再購読へ合流させる。同一ブラウザー・バージョン一致で再接続したときは、一時失敗していたワークスペース配置と Files スクロール位置の保存だけをキー別の最新値で自動再保存する（一般操作や Terminal 入力は自動再送しない）。モバイルブラウザーの黙示的切断に備え、`visibilitychange` で前面へ戻った直後に 1 回だけ JSON ping を行い、応答がなければ即座に張り直す。失効や認証切れ時は再接続を止めて登録画面へ戻す。
+- **Terminal 流量制御**: `iori-web` は各 Terminal ストリームに連番 `sequence` を付与し、未確認バイト数の上限（128 KiB）・下限（32 KiB）で制御する。ブラウザーは `view.apply` 完了後に累積 `sequence` を非ブロッキング送信し、遅延のあるモバイル回線でも大量出力が詰まらないようにする（snapshot は単独 1 件許可して適用を待つ）。
+- **ファイル転送の HTTP 分離**: Files の単体ダウンロード・フォルダー ZIP ダウンロードは `POST /api/downloads` で当該ブラウザー所有の短期参照（10 分・1 回限り）を作成し、Cookie 認証の `GET /api/downloads/{id}`（`Content-Disposition: attachment`・ストリーミング）で配信する。HTML ダウンロードは OS のディスク保存完了を取得できないため、ZIP 作成中の進捗とキャンセルを扱い、ブラウザーへ渡しただけで「保存済み」と表示しない。アップロードは `POST /api/uploads/{id}`（`X-Iori-Request: 1`・`X-Iori-Offset`）でチャンク送信し、転送中は `beforeunload` で離脱確認を出す。WebSocket 切断時は 15 秒の再開猶予を置き、猶予内に同一ブラウザーから再開がなければ自動で `files.put.cancel` を送って Host の一時ファイル（`.iori-put-…`）を回収する。
+- **バージョン不整合の解消**: WebSocket 接続時にサーバーから `release-version.json` のバージョンとプロトコル番号を `hello` で送り、不一致時は操作を再送せず下書きを保持したまま再読み込みを促す。
+
+## モバイルブラウザー・PWA の体験要件
+
+Android 実機での事前試行（Phase 0）で確認した実機課題を踏まえ、以下を満たす。
+
+1. **仮想キーボード表示時のレイアウト追従**
+   - `viewport` に `interactive-widget=resizes-content` を設定し（Android Chrome 向け）、あわせて `visualViewport` の高さ・オフセット変化へ CSS 変数で追従する（将来の iOS Safari 向け）。キーボード表示中もトップバー・入力欄・補助キー帯が隠れない高さを保つ。
+2. **横画面回転時のレイアウト維持と能力判定の分離**
+   - Web では幅 768px 未満または高さ 500px 未満をモバイル表示とし、スマホ横向き（例: 965×450px）でもモバイル表示を維持する（入力中の高さ縮小だけで PC からモバイルへ急変しないよう抑止する）。起動時の幅スナップショットではなくリアルタイムの画面判定と機能可否（ポート転送・別ウィンドウ・OS 通知等）を分離し、製品 Web では非対応機能を表示しない。
+3. **ブラウザーの「戻る」操作との連動**
+   - History API（`pushState` / `popstate`）を既存の戻る操作（ダイアログ・ドロワー・設定・詳細・前タブ・ホーム）と連動させ、画面操作で閉じたときの二重処理を防ぎつつ、戻る操作で意図せずページ外へ抜けないようにする。
+4. **OS によるタブ破棄・再読み込みからの画面復帰**
+   - Web モバイルでは開いている対象（Host・workspace・フォルダー・worktree・アクティブタブ）を `sessionStorage` へ随時保持し、OS によるタブ再読み込み後も直前の画面へ自動復帰する。明示的なホーム移動・Host 削除・失効・対象消滅時は保持を解除する。
+5. **PWA インストールとオプトイン Web Push**
+   - `apps/client/public-web/` に Web App Manifest（`display: standalone`、`crossorigin="use-credentials"`）・192/512 PNG アイコン・最小構成の Service Worker（オフラインキャッシュや `fetch` 横取りは行わず、通知表示とクリック遷移のみを担当）を配置し、製品 Web ビルドの Secure Context でのみ登録する。
+   - Web Push は既定オフのオプトインとし、設定 › このデバイス › 通知 でブラウザー単位に有効化・種別切替（Attention・完了・出力の繰り返し(実験的)）ができる。有効化前から Apple / Google 等の外部サーバー経由・本文エンドツーエンド暗号化・会話の一部表示を明示する。
+   - 有効な購読を持つブラウザーが 1 台以上ある Host に対してのみ、`iori-web` が共有接続上でバックグラウンド監視を維持し、前面表示中タブの抑止・初回既読・重複抑止を経て VAPID（`sub` は `https://github.com/ioriapp/iori` 固定・JWT 12 時間キャッシュ・TTL 86400 秒・HTTPS と公開 IP 検証による SSRF 保護）で配送する。ブラウザー登録解除・404/410 失効時は該当購読を削除し、有効購読ゼロの Host は監視を停止する。通知クリック時は Files 専用タブを除いた既存メインタブを前面化（無ければ新規メインタブを `/#notify=...` で起動し即座に URL から除去）して対象会話・Team へ遷移する。
+
+## Tauri 固有機能の切り分け
+
+| 機能                                                        | 扱い                   | 方針                                                                                                                                                                                                                                     |
+| ----------------------------------------------------------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ファイル・ZIP ダウンロード／アップロード                    | 対応済み（代替実装）   | ブリッジの認証付き HTTP ストリーミングへ分離（Android・iOS・PC 共通）。                                                                                                                                                                  |
+| 画像添付（ファイル選択・クリップボード貼り付け）            | 対応済み               | 既存の `<input type="file">` 経由の添付に加え、`paste` イベントと Secure Context 下の Clipboard API を分離して 1 操作 1 回で添付する。PC 右クリックの「画像を選ぶ」および非 HTTPS・拒否時のファイル選択回復を備える。                    |
+| Web Push 通知                                               | 対応済み（オプトイン） | 既定オフ。有効化時のみ、`iori-web` がバックグラウンド監視で各ブラウザーの Push 購読へ暗号化配送する（Host の変更不要）。Apple / Google 等の配送サーバー経由・内容暗号化・会話の一部表示を設定画面で明示する。                            |
+| 別ウィンドウ（Files ポップアウト）                          | 対応済み（代替実装）   | 元の Files を残したままブラウザーの「新しいタブで開く」（Files・一時 Files・単一ファイル対象）。URL にパスや未保存本文を含めず、同期確保した同一オリジンタブの `sessionStorage` へ直接受け渡し、`browserId` で登録を照合する。           |
+| ポート転送（ローカル TCP）                                  | 非対応                 | ブリッジとブラウザーが別マシンの場合に `127.0.0.1` が一致せず、同一オリジン HTTP プロキシでの代替は PTY 乗っ取りの重大な脆弱性になるため非対応とする。Terminal 内の `localhost` / `127.0.0.1` 等リンク押下時は通信せず非対応案内を出す。 |
+| SSH による Host 導入                                        | 非対応                 | `iori-web` に SSH 鍵・パスワードを集約しない。Host 接続は招待コードの貼り付けで行う。                                                                                                                                                    |
+| QR カメラ読み取り                                           | 非対応                 | ブラウザー登録は招待 URL を開くだけで済み、Host 追加も招待コード貼り付けで代替できるため。                                                                                                                                               |
+| Client 自己更新・ローカルフォント一覧・カスタムタイトルバー | 非対応                 | 更新は `iori-web` 側の更新で自動反映。フォントは固定一覧を使用。                                                                                                                                                                         |
+
+## 今後の確認・検討事項
+
+- **実機確認**: Android 実機（Chrome / PWA）での本物の `iori-web`（招待登録・PWA インストール・Web Push 配信・Files 新規タブ・画像貼り付け等）動作確認、および iPhone 実機入手後の iOS Safari / ホーム画面 PWA 検証。
+- **デスクトップ単体実行時の OS キーリング連携**: DPAPI / Secret Service / キーチェーン連携は未実装（現状は `0600` 権限強制とデータディレクトリ権限の明記で保護し、需要に応じて別タスクで検討する）。
+
+## 正本文書との対応
+
+- [製品仕様](../product.md): セルフホスト WebUI（ブラウザー・PWA）の位置づけと、本書への参照を持つ。
+- [技術設計](../architecture.md): `crates/iori-client-core` と `apps/web`（`iori-web`）の技術境界・独立 Cargo workspace・配布形態を持つ。
+- [用語集](wording.md): ブラウザー登録・管理・再読み込み等の基本語を追加済み。Web Push 等で新しく画面の文を足すときも基準製品で照合して追加する。

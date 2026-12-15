@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   parseFileUri,
   pathCandidates,
+  terminalUrlKind,
   terminalUrlRegex,
 } from "./file-links.ts";
 
@@ -201,4 +202,78 @@ test("folder paths with trailing slash in Japanese prose are extracted and singl
     assert.equal(text.slice(candidate.start, candidate.end), folder);
   }
   assert.deepEqual(pathCandidates("/ \\ . .."), []);
+});
+
+test("the whole loopback URL is clickable, including a final IPv6 bracket", () => {
+  for (const url of [
+    "http://localhost",
+    "https://[::1]",
+    "http://[::1]:5173",
+    "https://127.0.0.1:8080/index",
+    "http://0.0.0.0:9000/",
+  ]) {
+    assert.equal(`open (${url}).`.match(terminalUrlRegex)?.[0], url);
+    assert.equal(terminalUrlKind(url, true), "local");
+    assert.equal(terminalUrlKind(url, false), "external");
+  }
+});
+
+test("Web identifies OSC 8 destinations by hostname without treating other links as local", () => {
+  assert.equal(
+    terminalUrlKind("https://user:pass@LOCALHOST:8443/a?q=x", true),
+    "local",
+  );
+  assert.equal(terminalUrlKind("http://localhost:0", true), "local");
+  assert.equal(
+    terminalUrlKind("https://localhost:3000@host.test/", true),
+    "external",
+  );
+  assert.equal(
+    terminalUrlKind("https://localhost.test/a?next=localhost:3000", true),
+    "external",
+  );
+  assert.equal(terminalUrlKind("file://localhost/tmp/file", true), undefined);
+  assert.equal(terminalUrlKind("ftp://localhost", true), undefined);
+});
+
+test("Web offers only standalone local host:port tokens after file candidates", () => {
+  const tokens = [
+    "localhost:3000",
+    "127.0.0.1:80",
+    "[::1]:5173",
+    "0.0.0.0:443",
+  ];
+  const text = '起動 (localhost:3000) 127.0.0.1:80, "[::1]:5173" 0.0.0.0:443。';
+  const ports = pathCandidates(text, true).filter((item) => item.localPort);
+  assert.deepEqual(
+    ports.map(({ start, end }) => text.slice(start, end)),
+    tokens,
+  );
+  assert.equal(
+    pathCandidates(text).some((item) => item.localPort),
+    false,
+  );
+  const paths = [
+    "localhost",
+    "localhost:0",
+    "localhost:65536",
+    "localhost:3a",
+    "dev.localhost:123",
+    "name@localhost:2222",
+    "localhost:5173/foo",
+    "src/localhost:3000",
+    "C:\\log\\127.0.0.1:90",
+    "./[::1]:2222",
+    '"dir/file localhost:3000"',
+    "https://host/test/localhost:8080",
+    "https://host/path?q=127.0.0.1:8000",
+    "https://host/path?url=(localhost:3000)",
+    "file:///src/[::1]:99",
+  ];
+  for (const path of paths)
+    assert.equal(
+      pathCandidates(path, true).some((item) => item.localPort),
+      false,
+      path,
+    );
 });

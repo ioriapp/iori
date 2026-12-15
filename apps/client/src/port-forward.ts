@@ -105,7 +105,8 @@ export async function unforwardPort(
 }
 
 export async function refreshForwardedPorts(): Promise<void> {
-  const { listPortForwards } = await import("./native.ts");
+  const { native, listPortForwards } = await import("./native.ts");
+  if (!native.canPortForward()) return;
   const startedAt = revision;
   const listed = await listPortForwards();
   if (startedAt !== revision) return;
@@ -121,6 +122,7 @@ export async function stopPortForwards(hostKey: string): Promise<void> {
   let stopPortForward: typeof import("./native.ts").stopPortForward | undefined;
   try {
     const nativePorts = await import("./native.ts");
+    if (!nativePorts.native.canPortForward()) return;
     stopPortForward = nativePorts.stopPortForward;
     listed = await nativePorts.listPortForwards().catch(() => []);
   } catch {

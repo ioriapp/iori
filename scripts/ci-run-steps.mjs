@@ -90,6 +90,44 @@ const rustSteps = [
     "warnings",
   ],
   [
+    "rust-test-client-core",
+    "test",
+    "--manifest-path",
+    "Cargo.toml",
+    "-p",
+    "iori-client-core",
+    "--lib",
+    "--locked",
+  ],
+  [
+    "rust-fmt-web",
+    "fmt",
+    "--manifest-path",
+    "apps/web/Cargo.toml",
+    "--all",
+    "--check",
+  ],
+  [
+    "rust-clippy-web",
+    "clippy",
+    "--manifest-path",
+    "apps/web/Cargo.toml",
+    "--workspace",
+    "--all-targets",
+    "--locked",
+    "--",
+    "-D",
+    "warnings",
+  ],
+  [
+    "rust-test-web",
+    "test",
+    "--manifest-path",
+    "apps/web/Cargo.toml",
+    "--workspace",
+    "--locked",
+  ],
+  [
     "rust-fmt-client",
     "fmt",
     "--manifest-path",
@@ -117,6 +155,8 @@ const rustSteps = [
     "--locked",
     "--",
     "host_setup::ssh::",
+    "native::",
+    "terminal::file_manager::",
     "updates::release::",
   ],
 ];
@@ -219,6 +259,13 @@ async function main() {
       "@iori/client",
       "build",
     );
+    const clientWebBuild = bounded(
+      "client-build-web",
+      "pnpm",
+      "--filter",
+      "@iori/client",
+      "build:web",
+    );
     const checkStatic = () =>
       Promise.all([
         licenses,
@@ -234,10 +281,23 @@ async function main() {
           ),
       ]);
     const checks = parallelSuites ? undefined : checkStatic();
-    await clientBuild;
+    const [, webBuild] = await Promise.all([clientBuild, clientWebBuild]);
+    const webBinary =
+      webBuild ||
+      (await bounded(
+        "web-build",
+        "cargo",
+        "build",
+        "--manifest-path",
+        "apps/web/Cargo.toml",
+        "--features",
+        "embed-web",
+        "--locked",
+      ));
     const tests = !native && bounded("test", "pnpm", "test");
     const testUi = () =>
       !native &&
+      !webBinary &&
       bounded(
         "e2e-ui",
         "node",

@@ -6,6 +6,7 @@ import {
 } from "@iori/protocol";
 import { connection } from "../connection.ts";
 import { native } from "../native.ts";
+import { randomUuid } from "../random-uuid.ts";
 import type { SshEvent, SshFailure } from "../host-setup/ssh-events.ts";
 import type { HostRemoval } from "./host-lifecycle.ts";
 import type {
@@ -212,7 +213,7 @@ async function connectSsh(key: string) {
   const run = runtime(key);
   if (!run?.destination) return false;
   run.connecting = true;
-  const session = crypto.randomUUID();
+  const session = randomUuid();
   run.session = session;
   publish(key, { phase: { type: "sshConnecting" } });
   try {
@@ -323,7 +324,7 @@ async function send(key: string) {
   const run = runtime(key);
   const flow = flows[key];
   if (!run?.plan || !flow || flow.operationId) return;
-  const operationId = crypto.randomUUID();
+  const operationId = randomUuid();
   const status: MaintenanceStatus = {
     operationId,
     kind: "uninstall",

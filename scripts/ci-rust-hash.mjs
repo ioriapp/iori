@@ -16,6 +16,7 @@ const inputs = [
   "apps/host/native",
   "apps/host/terminal-native",
   "apps/client/src-tauri",
+  "apps/web",
   // Tauri reads these files outside its workspace when compiling.
   "release-version.json",
   "release-public-key.txt",

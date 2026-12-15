@@ -5,6 +5,16 @@ import "./index.css";
 import App from "./App";
 import { FileTransferDialogs } from "./files/FileUploads.tsx";
 import { PopoutFilesApp } from "./PopoutFilesApp.tsx";
+import { native } from "./native.ts";
+import { readWebInvitation } from "./web-session.ts";
+import { WebRegistrationGate } from "./WebRegistrationGate.tsx";
+import { WebFilesTabApp } from "./WebFilesTabApp.tsx";
+import { readFilesTabId } from "./web-files-tab.ts";
+
+const initialCode = native.isProductWeb ? readWebInvitation() : "";
+const filesTabId = native.isProductWeb
+  ? readFilesTabId(location.hash)
+  : undefined;
 
 // Let component menus handle the event first; suppress only the WebView menu.
 document.addEventListener("contextmenu", (event) => {
@@ -31,15 +41,23 @@ for (const type of ["dragover", "drop"]) {
 const popoutFiles =
   new URLSearchParams(window.location.search).get("popout") === "files";
 
+const client = (
+  <>
+    <App />
+    <FileTransferDialogs />
+  </>
+);
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    {popoutFiles ? (
+    {native.isProductWeb ? (
+      <WebRegistrationGate initialCode={initialCode}>
+        {filesTabId === undefined ? client : <WebFilesTabApp id={filesTabId} />}
+      </WebRegistrationGate>
+    ) : popoutFiles ? (
       <PopoutFilesApp />
     ) : (
-      <>
-        <App />
-        <FileTransferDialogs />
-      </>
+      client
     )}
   </StrictMode>,
 );
