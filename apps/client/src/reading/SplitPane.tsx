@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useIsMobile } from "../hooks/use-mobile.ts";
 import "./reading.css";
 
 export type Worktree = { path: string; label: string };
@@ -40,7 +41,8 @@ export function SplitPane({
   onRatio?: (ratio: number) => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
-  const [narrow, setNarrow] = useState(false);
+  const isMobile = useIsMobile();
+  const [narrow, setNarrow] = useState(isMobile);
   const [ratio, setRatio] = useState(() =>
     Number.isFinite(savedRatio)
       ? Math.min(MAX_RATIO, Math.max(MIN_RATIO, savedRatio))
@@ -51,15 +53,16 @@ export function SplitPane({
     const element = root.current;
     if (!element) return;
     const measure = () => {
-      const value = element.clientWidth < NARROW_WIDTH;
+      const value = isMobile || element.clientWidth < NARROW_WIDTH;
       setNarrow(value);
       onNarrow?.(value);
     };
     measure();
+    if (isMobile) return;
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [onNarrow]);
+  }, [isMobile, onNarrow]);
 
   const change = (value: number) => {
     const next = Math.min(MAX_RATIO, Math.max(MIN_RATIO, value));

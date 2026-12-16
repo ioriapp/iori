@@ -353,15 +353,16 @@ export class ConnectionController {
           this.setForeground(foreground),
         ),
       );
-      const removals = await loadHostRemovals();
-      this.forgottenHosts =
-        (await native.loadView<string[]>("forgotten-hosts")) ?? [];
-      const initial = await native.initial();
+      const [removals, forgotten, initial] = await Promise.all([
+        loadHostRemovals(),
+        native.loadView<string[]>("forgotten-hosts"),
+        native.initial(),
+      ]);
+      this.forgottenHosts = forgotten ?? [];
       initial.hosts = initial.hosts.filter(
         (host) => !this.forgottenHosts.includes(host.publicKey),
       );
-      this.update({ removals });
-      this.update({ initial, error: undefined });
+      this.update({ removals, initial, error: undefined });
       for (const host of initial.hosts) this.recordFor(host);
       const activeHostKey = initial.activeHostKey;
       const host =
@@ -616,11 +617,11 @@ export class ConnectionController {
   }
   private canReconnect() {
     if (native.isProductWeb && webSessionProblem()) return false;
-    return (
-      !this.state.initial?.mobile ||
-      this.foreground ||
-      this.backgroundConnection
-    );
+    // useWebViewport follows rotation and ignores a software keyboard resize.
+    const mobile = native.isWebRuntime
+      ? document.documentElement.dataset.ioriMobile === "true"
+      : this.state.initial?.mobile;
+    return !mobile || this.foreground || this.backgroundConnection;
   }
   setForeground = (foreground: boolean) => {
     if (this.foreground !== foreground) {

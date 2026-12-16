@@ -245,13 +245,8 @@ async fn expect_sync(peer: &Connection, repeated: bool) {
     respond(send, json!({})).await;
 }
 
-#[tokio::test]
-async fn background_events_are_encrypted_and_only_the_monitor_controls_shared_host_settings() {
-    let app = App::start().await;
-    let phone = app.register("phone").await;
-    let pc = app.register("pc").await;
-    let key = SecretKey::generate();
-    let (tx, mut messages) = mpsc::unbounded_channel();
+async fn mock_push(app: &App) -> mpsc::UnboundedReceiver<(HeaderMap, Bytes)> {
+    let (tx, messages) = mpsc::unbounded_channel();
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     app.web.push.mock_endpoint(listener.local_addr().unwrap());
     tokio::spawn(async move {
@@ -264,14 +259,125 @@ async fn background_events_are_encrypted_and_only_the_monitor_controls_shared_ho
             .unwrap();
     });
 
-    let host = Builder::new(presets::Minimal)
+    messages
+}
+
+async fn mock_host() -> iroh::Endpoint {
+    Builder::new(presets::Minimal)
         .clear_ip_transports()
         .bind_addr((std::net::Ipv4Addr::LOCALHOST, 0))
         .unwrap()
         .alpns(vec![b"iori".to_vec()])
         .bind()
         .await
+        .unwrap()
+}
+
+async fn initial_lists(host: &iroh::Endpoint, terminals: Value) -> (Connection, SendStream) {
+    let peer = host.accept().await.unwrap().await.unwrap();
+    let (mut events, subscribe) = host_request(&peer).await;
+    assert_eq!(subscribe["method"], "events");
+    write_frame(&mut events, br#"{"type":"snapshot"}"#)
+        .await
         .unwrap();
+    let mut methods = std::collections::HashSet::from([
+        "notifications.push.set",
+        "terminal.list",
+        "folders.history",
+        "teams.children",
+    ]);
+    while !methods.is_empty() {
+        let (send, request) = host_request(&peer).await;
+        let method = request["method"].as_str().unwrap();
+        assert!(methods.remove(method));
+        let result = match method {
+            "notifications.push.set" => {
+                assert_eq!(request["params"]["repeatedOutput"], false);
+                assert!(request["params"].get("subscription").is_none());
+                json!({})
+            }
+            "terminal.list" => json!({"terminals":terminals}),
+            "folders.history" => {
+                json!({"folders":[{"kind":"git","workspacePath":"/source/repo","path":"/source/topic"}]})
+            }
+            "teams.children" => json!({"children":[]}),
+            _ => unreachable!(),
+        };
+        respond(send, result).await;
+    }
+    (peer, events)
+}
+
+#[tokio::test]
+async fn reconnect_notifies_only_a_new_unresolved_wait_from_the_list() {
+    let app = App::start().await;
+    let phone = app.register("phone").await;
+    let key = SecretKey::generate();
+    let mut messages = mock_push(&app).await;
+    let host = mock_host().await;
+    let mut sub = subscription(&key);
+    sub["settings"] = settings(false);
+    sub["settings"]["done"] = json!(true);
+    push(&app, SUBSCRIBE, &phone, Some(sub)).await;
+    let mut socket = app.socket(&phone).await;
+    invoke(
+        &mut socket,
+        "native_save_host",
+        json!({"host":{
+            "publicKey":encode_hex(host.id().as_bytes()), "hostName":"test",
+            "addresses":[host.bound_sockets()[0].to_string()]
+        }}),
+    )
+    .await;
+    socket.close(None).await.unwrap();
+
+    let wait = |id: &str, since: i64, summary: &str| {
+        json!({
+            "id":id,"cwd":"/project","cli":{"name":"CLI"},
+            "cliStatus":{"state":"waiting","since":since,"waitingSince":since,
+                "attention":{"kind":"approval","summary":summary}}
+        })
+    };
+    let existing = wait("existing", 1, "before subscription");
+    let (peer, mut events) = initial_lists(&host, json!([existing])).await;
+    let same = wait("unchanged", 2, "unchanged");
+    for (terminal, expected) in [(same.clone(), "unchanged"), (wait("t", 3, "A"), "A")] {
+        let event = json!({"type":"terminal.updated","terminal":terminal});
+        write_frame(&mut events, event.to_string().as_bytes())
+            .await
+            .unwrap();
+        assert_eq!(
+            decrypt(&messages.recv().await.unwrap().1, &key)["body"],
+            expected
+        );
+    }
+    peer.close(0u32.into(), b"offline");
+
+    // No events for these terminals after reconnect. Only the new wait B merits a push.
+    let done = json!({"id":"done","cwd":"/project","cli":{"name":"CLI"},
+        "cliStatus":{"state":"done","since":4,"response":"completed offline"}});
+    let (_peer, mut events) =
+        initial_lists(&host, json!([existing, same, done, wait("t", 5, "B")])).await;
+    let next = json!({"type":"terminal.updated","terminal":wait("next",6,"next event")});
+    write_frame(&mut events, next.to_string().as_bytes())
+        .await
+        .unwrap();
+    for expected in ["B", "next event"] {
+        assert_eq!(
+            decrypt(&messages.recv().await.unwrap().1, &key)["body"],
+            expected
+        );
+    }
+}
+
+#[tokio::test]
+async fn background_events_are_encrypted_and_only_the_monitor_controls_shared_host_settings() {
+    let app = App::start().await;
+    let phone = app.register("phone").await;
+    let pc = app.register("pc").await;
+    let key = SecretKey::generate();
+    let mut messages = mock_push(&app).await;
+    let host = mock_host().await;
     let host_key = encode_hex(host.id().as_bytes());
     let addresses = vec![host.bound_sockets()[0].to_string()];
     let mut mobile = app.socket(&phone).await;
@@ -305,37 +411,7 @@ async fn background_events_are_encrypted_and_only_the_monitor_controls_shared_ho
     .await;
     desktop.close(None).await.unwrap();
 
-    let peer = host.accept().await.unwrap().await.unwrap();
-    let (mut events, subscribe) = host_request(&peer).await;
-    assert_eq!(subscribe["method"], "events");
-    write_frame(&mut events, br#"{"type":"snapshot"}"#)
-        .await
-        .unwrap();
-    let mut methods = std::collections::HashSet::from([
-        "notifications.push.set",
-        "terminal.list",
-        "folders.history",
-        "teams.children",
-    ]);
-    while !methods.is_empty() {
-        let (send, request) = host_request(&peer).await;
-        let method = request["method"].as_str().unwrap();
-        assert!(methods.remove(method));
-        let result = match method {
-            "notifications.push.set" => {
-                assert_eq!(request["params"]["repeatedOutput"], false);
-                assert!(request["params"].get("subscription").is_none());
-                json!({})
-            }
-            "terminal.list" => json!({"terminals":[]}),
-            "folders.history" => {
-                json!({"folders":[{"kind":"git","workspacePath":"/source/repo","path":"/source/topic"}]})
-            }
-            "teams.children" => json!({"children":[]}),
-            _ => unreachable!(),
-        };
-        respond(send, result).await;
-    }
+    let (peer, mut events) = initial_lists(&host, json!([])).await;
     let update = json!({"type":"terminal.updated","terminal":{
         "id":"t","cwd":"/source/topic","cli":{"name":"Codex"},
         "cliStatus":{"state":"waiting","since":7,"waitingSince":7,

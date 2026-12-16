@@ -118,15 +118,20 @@ export function QuickOpenDialog({
       onOpenChange={onOpenChange}
       title={t("Go to file")}
       description={t("Type a file name to open…")}
+      className="mobile:inset-x-3 mobile:top-[calc(var(--iori-viewport-top,0px)+1.5rem)] mobile:flex mobile:max-h-[calc(var(--iori-viewport-height,100dvh)-3rem)] mobile:w-auto mobile:max-w-none mobile:translate-x-0 mobile:flex-col mobile:gap-0"
     >
-      <Command shouldFilter={false} data-iori-view="quick-open">
+      <Command
+        shouldFilter={false}
+        data-iori-view="quick-open"
+        className="mobile:min-h-0 mobile:flex-1"
+      >
         <CommandInput
           value={query}
           onValueChange={setQuery}
           placeholder={t("Type a file name to open…")}
           data-iori-field="quick-open-input"
         />
-        <CommandList>
+        <CommandList className="mobile:min-h-0 mobile:max-h-none mobile:flex-1">
           {error ? (
             <p
               className="px-3 py-4 text-center text-xs text-status-failed-text"

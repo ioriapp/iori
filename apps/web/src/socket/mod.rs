@@ -3,6 +3,7 @@ mod hub;
 
 use crate::{
     auth::Browser,
+    diagnostics::{Failure, host_error, lock},
     http::{PROTOCOL, VERSION, Web},
     push::Presence,
     transfer,
@@ -133,7 +134,10 @@ struct Events {
 impl EventSink for Events {
     fn emit<T: Serialize + Clone>(&self, name: &'static str, payload: T) -> Result<(), String> {
         let peer = self.peer.upgrade().ok_or("socket closed")?;
-        let mut payload = serde_json::to_value(payload).map_err(|_| "invalid stream event")?;
+        let mut payload = serde_json::to_value(payload).map_err(|_| {
+            Failure::new("stream", "invalid_event").log("socket-failed");
+            "invalid stream event"
+        })?;
         payload["connectionId"] = json!(self.connection);
         let terminal = payload.get("streamId").is_some();
         payload[if terminal {
@@ -142,17 +146,15 @@ impl EventSink for Events {
             "subscriptionId"
         }] = json!(self.stream);
         if name == "native://terminal-frame" {
-            let data = payload["json"].as_str().ok_or("invalid frame")?;
+            let data = payload["json"].as_str().ok_or_else(|| {
+                Failure::new("terminal_frame", "invalid_event").log("socket-failed");
+                "invalid frame"
+            })?;
             let snapshot =
                 serde_json::from_str::<Frame>(data).is_ok_and(|f| f.kind == "terminal.snapshot");
             let ready = {
-                let mut flow = peer.flow.lock().unwrap();
-                if !peer
-                    .resources
-                    .lock()
-                    .unwrap()
-                    .contains_key(&peer.key(&self.stream))
-                {
+                let mut flow = lock(&peer.flow, "terminal_flow");
+                if !lock(&peer.resources, "streams").contains_key(&peer.key(&self.stream)) {
                     return Err("Terminal closed".to_owned());
                 }
                 payload["sequence"] = json!(flow.next(&self.stream));
@@ -166,10 +168,20 @@ impl EventSink for Events {
             }
             return Ok(());
         } else if name == "native://subscription-ended" {
-            peer.resources
-                .lock()
-                .unwrap()
-                .remove(&peer.key(&self.stream));
+            if lock(&peer.resources, "streams")
+                .remove(&peer.key(&self.stream))
+                .is_some()
+                && !peer.tx.is_closed()
+                && payload["reason"].is_string()
+            {
+                Failure::new("subscription", "stream_error").log("socket-failed");
+            }
+        } else if name == "native://terminal-ended"
+            && !peer.tx.is_closed()
+            && payload["reason"].is_string()
+            && lock(&peer.resources, "streams").contains_key(&peer.key(&self.stream))
+        {
+            Failure::new("terminal", "stream_error").log("socket-failed");
         }
         peer.tx
             .send(json!({"event":name,"payload":payload}).to_string())
@@ -190,7 +202,7 @@ impl Peer {
 
     fn track(&self, id: &str, logical: &str, terminal: bool) -> Result<String, String> {
         let key = self.key(id);
-        let mut resources = self.resources.lock().unwrap();
+        let mut resources = lock(&self.resources, "streams");
         if resources.contains_key(&key) {
             return Err("stream already open".to_owned());
         }
@@ -205,26 +217,29 @@ impl Peer {
     }
 
     async fn advance(&self, mut ids: Vec<String>) {
-        ids.extend(self.flow.lock().unwrap().flush(&self.tx));
+        ids.extend(lock(&self.flow, "terminal_flow").flush(&self.tx));
         for id in ids {
-            let _ = self.web.core.terminal_acknowledge(self.key(&id)).await;
+            if let Err(error) = self.web.core.terminal_acknowledge(self.key(&id)).await {
+                host_error("terminal_acknowledge", &error);
+            }
         }
     }
 
     async fn detach(&self, id: &str) -> Result<(), String> {
         let key = self.key(id);
-        self.web.core.terminal_detach(key.clone()).await?;
-        self.resources.lock().unwrap().remove(&key);
-        let resume = self.flow.lock().unwrap().detach(id);
+        self.web
+            .core
+            .terminal_detach(key.clone())
+            .await
+            .inspect_err(|error| host_error("terminal_detach", error))?;
+        lock(&self.resources, "streams").remove(&key);
+        let resume = lock(&self.flow, "terminal_flow").detach(id);
         self.advance(resume).await;
         Ok(())
     }
 
     async fn cleanup(&self, logical: Option<&str>) {
-        let streams: Vec<_> = self
-            .resources
-            .lock()
-            .unwrap()
+        let streams: Vec<_> = lock(&self.resources, "streams")
             .iter()
             .filter(|(_, stream)| logical.is_none_or(|id| stream.logical == id))
             .map(|(key, stream)| (key.clone(), stream.terminal))
@@ -235,8 +250,10 @@ impl Peer {
                     let _ = self.detach(id).await;
                 }
             } else {
-                let _ = self.web.core.cancel_stream(key.clone()).await;
-                self.resources.lock().unwrap().remove(&key);
+                if let Err(error) = self.web.core.cancel_stream(key.clone()).await {
+                    host_error("cancel_stream", &error);
+                }
+                lock(&self.resources, "streams").remove(&key);
             }
         }
         self.web.hub.leave(self, logical);
@@ -250,7 +267,8 @@ impl Peer {
             .web
             .core
             .load_view(&self.scope(name), &self.web.store)
-            .await?
+            .await
+            .inspect_err(|_| Failure::new("load_view", "database").log("socket-failed"))?
             .unwrap_or(Value::Null))
     }
     async fn save(&self, name: &str, value: Value) -> Result<(), String> {
@@ -258,6 +276,7 @@ impl Peer {
             .core
             .save_view(&self.scope(name), value, &self.web.store)
             .await
+            .inspect_err(|_| Failure::new("save_view", "database").log("socket-failed"))
     }
 
     async fn invoke(self: &Arc<Self>, command: Command) -> Result<Value, String> {
@@ -269,6 +288,10 @@ impl Peer {
                     .presence(self.id, &self.browser.id, Some(presence));
             }
             Command::Initial { language, mobile } => {
+                let hosts = core
+                    .hosts()
+                    .await
+                    .inspect_err(|_| Failure::new("load_hosts", "database").log("socket-failed"))?;
                 return Ok(json!({
                     "publicKey": core.public_key(),
                     "deviceName": "iori-web",
@@ -280,14 +303,16 @@ impl Peer {
                     "canCloseToExit": false,
                     "canPopout": false,
                     "uploadSessionId": self.web.session_id,
-                    "hosts": core.hosts().await?,
+                    "hosts": hosts,
                     "activeHostKey": self.load("activeHostKey").await?,
                 }));
             }
             Command::SaveHost { mut host, select } => {
                 host.metadata.ssh_destination = None;
                 let key = host.metadata.public_key.clone();
-                core.save_host(host, false, &self.web.store).await?;
+                core.save_host(host, false, &self.web.store)
+                    .await
+                    .inspect_err(|_| Failure::new("save_host", "database").log("socket-failed"))?;
                 self.web.push.refresh();
                 if select {
                     self.save("activeHostKey", json!(key)).await?;
@@ -334,7 +359,7 @@ impl Peer {
                     transfer::request(&self.web, &self.browser, self.id, link, &json, key.clone())
                         .await;
                 if let Some(key) = key {
-                    self.resources.lock().unwrap().remove(&key);
+                    lock(&self.resources, "streams").remove(&key);
                 }
                 return result.map(Value::String);
             }
@@ -362,12 +387,16 @@ impl Peer {
                     .subscribe(link.raw, input.to_string(), Some(key.clone()), events)
                     .await
                 {
-                    self.resources.lock().unwrap().remove(&key);
+                    host_error("subscribe", &error);
+                    lock(&self.resources, "streams").remove(&key);
                     return Err(error);
                 }
                 return Ok(json!({"subscriptionId":id}));
             }
-            Command::Cancel { stream_id } => core.cancel_stream(self.key(&stream_id)).await?,
+            Command::Cancel { stream_id } => core
+                .cancel_stream(self.key(&stream_id))
+                .await
+                .inspect_err(|error| host_error("cancel_stream", error))?,
             Command::Disconnect { connection_id } => self.cleanup(Some(&connection_id)).await,
             Command::Open {
                 connection_id,
@@ -389,18 +418,20 @@ impl Peer {
                     .terminal_open(link.raw, key, input.to_string(), events)
                     .await
                 {
+                    host_error("terminal_open", &error);
                     self.detach(&stream_id).await?;
                     return Err(error);
                 }
             }
-            Command::Write { stream_id, json } => {
-                core.terminal_write(self.key(&stream_id), json).await?
-            }
+            Command::Write { stream_id, json } => core
+                .terminal_write(self.key(&stream_id), json)
+                .await
+                .inspect_err(|error| host_error("terminal_write", error))?,
             Command::Acknowledge {
                 stream_id,
                 sequence,
             } => {
-                let resume = self.flow.lock().unwrap().applied(&stream_id, sequence);
+                let resume = lock(&self.flow, "terminal_flow").applied(&stream_id, sequence);
                 self.advance(resume).await;
             }
             Command::Detach { stream_id } => self.detach(&stream_id).await?,

@@ -3,12 +3,18 @@ import { translator } from "./i18n.ts";
 import { readWebClipboard } from "./terminal/terminal-clipboard.ts";
 import {
   blockWebSession,
+  currentWebBrowserId,
   getWebSession,
   onWebSessionProblem,
   webSessionProblem,
 } from "./web-session.ts";
 import { randomUuid } from "./random-uuid.ts";
-import { readWebNotification, registerWebWorker } from "./web-push.ts";
+import {
+  readWebNotification,
+  registerWebWorker,
+  webNotifications,
+  webPush,
+} from "./web-push.ts";
 
 declare const __IORI_WEB_BUILD__: boolean;
 declare const __IORI_WEB_BRIDGE_URL__: string;
@@ -32,11 +38,16 @@ let bridge: ReturnType<typeof openBridge> | undefined;
 let checkingSession: Promise<boolean> | undefined;
 let receivedHello = false;
 
-if (isProductWeb) onWebSessionProblem(() => bridge?.disconnect());
+if (isProductWeb)
+  onWebSessionProblem(() => {
+    webNotifications.cancel();
+    bridge?.disconnect();
+  });
 
 const notificationClicks: unknown[] = [];
 function queueNotification(target: unknown) {
-  notificationClicks.push(target);
+  if (isProductWeb) webNotifications.queue(target);
+  else notificationClicks.push(target);
   deliver("native://notification-pending", undefined);
 }
 if (isProductWeb) {
@@ -46,6 +57,11 @@ if (isProductWeb) {
     navigator.serviceWorker.addEventListener("message", ({ data }) => {
       if (data?.type === "iori:notification-click")
         queueNotification(data.target);
+      if (
+        data?.type === "iori:push-subscription-change" &&
+        currentWebBrowserId()
+      )
+        void webPush.run({ kind: "check" });
     });
     void registerWebWorker().catch(() => undefined);
   }
@@ -308,7 +324,9 @@ export async function invoke<T>(
   )
     return undefined as T;
   if (command === "native_take_notifications")
-    return notificationClicks.splice(0) as T;
+    return (
+      isProductWeb ? webNotifications.take() : notificationClicks.splice(0)
+    ) as T;
   // Presence is refreshed on reconnect. Hiding a tab must not open a socket.
   if (
     command === "native_web_presence" &&
@@ -318,7 +336,7 @@ export async function invoke<T>(
   if (command === "native_initial_state")
     args = {
       language: navigator.language,
-      mobile: matchMedia("(max-width: 767px)").matches,
+      mobile: window.innerWidth < 768 || window.innerHeight < 500,
     };
   if (bridge && bridge.ws.readyState >= WebSocket.CLOSING) bridge.disconnect();
   if (isProductWeb) {

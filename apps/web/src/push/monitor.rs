@@ -4,6 +4,7 @@ use super::{
 };
 use crate::{
     auth::now,
+    diagnostics::{Failure, Incident},
     http::Web,
     socket::{Hub, Lease},
 };
@@ -32,24 +33,31 @@ impl Plan {
     }
 }
 
+const RETRY: Duration = Duration::from_secs(5);
 type Plans = (HashMap<String, Plan>, Option<i64>);
 
-async fn plans(web: &Web) -> Result<Plans, ()> {
-    let subscribers = web.auth.subscribers().map_err(|_| ())?;
+async fn plans(web: &Web) -> Result<Plans, Failure> {
+    let subscribers = web.auth.subscribers()?;
     let mut plans = HashMap::new();
     let expiry = subscribers.iter().map(|s| s.expires).min();
     if subscribers.is_empty() {
         return Ok((plans, expiry));
     }
-    let mut hosts = web.core.hosts().await.map_err(|_| ())?;
-    let revoked = web.auth.revoked_push_hosts().map_err(|_| ())?;
+    let mut hosts = web
+        .core
+        .hosts()
+        .await
+        .map_err(|_| Failure::new("hosts", "database"))?;
+    let revoked = web.push.revoked_hosts(&web.auth)?;
     hosts.retain(|host| !revoked.contains(&host.metadata.public_key));
     for sub in subscribers {
         let scope = format!("browser/{}/view:forgotten-hosts", sub.browser);
-        let Ok(forgotten) = web.core.load_view::<Vec<String>>(&scope, &web.store).await else {
-            continue;
-        };
-        let forgotten = forgotten.unwrap_or_default();
+        let forgotten = web
+            .core
+            .load_view::<Vec<String>>(&scope, &web.store)
+            .await
+            .map_err(|_| Failure::new("forgotten_hosts", "database"))?
+            .unwrap_or_default();
         for host in &hosts {
             let key = &host.metadata.public_key;
             if !forgotten.contains(key) {
@@ -69,11 +77,11 @@ async fn plans(web: &Web) -> Result<Plans, ()> {
 
 fn update_monitors(
     tasks: &mut HashMap<String, watch::Sender<Plan>>,
-    result: Result<Plans, ()>,
+    result: Result<Plans, Failure>,
     mut start: impl FnMut(watch::Receiver<Plan>),
 ) -> Option<Duration> {
     let Ok((plans, expiry)) = result else {
-        return Some(Duration::from_secs(5));
+        return Some(RETRY);
     };
     tasks.retain(|key, tx| !tx.is_closed() && plans.contains_key(key));
     for (key, plan) in plans {
@@ -101,17 +109,29 @@ fn update_monitors(
 // then all watch senders; outstanding Host leases are released by their owners.
 pub(super) async fn supervise(web: Weak<Web>, mut refresh: watch::Receiver<()>) {
     let mut tasks = HashMap::new();
+    let mut failures = Incident::default();
     loop {
         let delay = {
             let Some(server) = web.upgrade() else { return };
-            update_monitors(&mut tasks, plans(&server).await, |rx| {
+            let pending = server.push.retry_revocations(&server.auth);
+            let result = plans(&server).await;
+            match &result {
+                Err(error) => failures.failed(*error),
+                Ok(_) => failures.recovered(),
+            }
+            let delay = update_monitors(&mut tasks, result, |rx| {
                 tokio::spawn(monitor(
                     web.clone(),
                     server.core.clone(),
                     server.hub.clone(),
                     rx,
                 ));
-            })
+            });
+            if pending {
+                Some(delay.map_or(RETRY, |delay| delay.min(RETRY)))
+            } else {
+                delay
+            }
         };
         let scheduled = async {
             if let Some(delay) = delay {
@@ -129,11 +149,21 @@ pub(super) async fn supervise(web: Weak<Web>, mut refresh: watch::Receiver<()>) 
 
 #[derive(Debug)]
 enum End {
-    Retry,
+    Retry(Failure),
     Revoked,
     Stop,
 }
 type ResultOrEnd<T> = Result<T, End>;
+
+fn retry(stage: &'static str, reason: &'static str) -> End {
+    End::Retry(Failure::new(stage, reason))
+}
+
+impl From<Failure> for End {
+    fn from(error: Failure) -> Self {
+        Self::Retry(error)
+    }
+}
 
 async fn stopped(mut rx: watch::Receiver<Plan>) {
     while rx.changed().await.is_ok() {}
@@ -141,7 +171,7 @@ async fn stopped(mut rx: watch::Receiver<Plan>) {
 
 fn reconnect_delay(previous: Duration, online: bool) -> Duration {
     if online || previous.is_zero() {
-        Duration::from_secs(5)
+        RETRY
     } else {
         (previous * 2).min(Duration::from_secs(60))
     }
@@ -154,6 +184,7 @@ async fn monitor(
     mut plans: watch::Receiver<Plan>,
 ) {
     let mut delay = Duration::ZERO;
+    let mut failures = Incident::default();
     loop {
         let host = plans.borrow_and_update().host.clone();
         let connected = tokio::select! {
@@ -166,31 +197,38 @@ async fn monitor(
             let mut repeated = None;
             let result = tokio::select! {
                 biased;
-                reason = disconnected => if reason.as_deref() == Ok("not_registered") {
-                    Err(End::Revoked)
-                } else { Err(End::Retry) },
+                reason = disconnected => match reason.as_deref() {
+                    Ok("not_registered") => Err(End::Revoked),
+                    Ok(_) => Err(retry("stream", "disconnected")),
+                    Err(_) => Err(retry("stream", "channel_closed")),
+                },
                 _ = stopped(plans.clone()) => Err(End::Stop),
-                result = observe(&web, &lease, &stream, &mut plans, &mut repeated, &mut online) => result,
+                result = observe(&web, &lease, &stream, &mut plans, &mut repeated, &mut online, &mut failures) => result,
             };
-            let _ = core.cancel_stream(stream).await;
+            if core.cancel_stream(stream).await.is_err() {
+                failures.failed(Failure::new("cancel_stream", "host_request"));
+            }
             match result {
                 Err(End::Revoked) => {
                     if let Some(web) = web.upgrade() {
                         let key = &plans.borrow().host.metadata.public_key;
-                        if web.auth.set_push_revoked(key, true).is_ok() {
-                            web.push.refresh();
-                        }
+                        web.push.revoked(&web.auth, key, true);
                     }
                     return;
                 }
                 Err(End::Stop) => {
-                    if repeated == Some(true) {
-                        let _ = sync(&lease, false).await;
+                    if repeated == Some(true)
+                        && let Err(End::Retry(error)) = sync(&lease, false).await
+                    {
+                        failures.failed(error);
                     }
                     return;
                 }
-                _ => (),
+                Err(End::Retry(error)) => failures.failed(error),
+                Ok(()) => return,
             }
+        } else {
+            failures.failed(Failure::new("connect", "disconnected"));
         }
         delay = reconnect_delay(delay, online);
         tokio::select! {
@@ -201,36 +239,40 @@ async fn monitor(
 }
 
 #[derive(Clone)]
-struct Events(mpsc::UnboundedSender<Value>);
+struct Events(mpsc::UnboundedSender<ResultOrEnd<Value>>);
 
 impl EventSink for Events {
     fn emit<T: Serialize + Clone>(&self, name: &'static str, payload: T) -> Result<(), String> {
         let event = match name {
-            "native://stream" => {
-                let payload = serde_json::to_value(payload).map_err(|_| "invalid event")?;
-                serde_json::from_str(payload["json"].as_str().ok_or("missing event")?)
-                    .map_err(|_| "invalid event")?
-            }
-            "native://subscription-ended" => Value::Null,
+            "native://stream" => serde_json::to_value(payload)
+                .ok()
+                .and_then(|payload| serde_json::from_str(payload["json"].as_str()?).ok())
+                .ok_or_else(|| retry("stream", "invalid_response")),
+            "native://subscription-ended" => Err(retry("stream", "ended")),
             _ => return Ok(()),
         };
         self.0.send(event).map_err(|_| "monitor stopped".to_owned())
     }
 }
 
-async fn request(lease: &Lease, method: &str, params: Value) -> ResultOrEnd<Value> {
+async fn request(lease: &Lease, method: &'static str, params: Value) -> ResultOrEnd<Value> {
     let input = json!({"kind":"request","method":method,"operationId":new_upload_session_id(),"params":params});
     let response = lease
         .core
         .request(lease.raw.clone(), input.to_string(), None)
         .await
-        .map_err(|_| End::Retry)?;
-    let mut data: Value = serde_json::from_str(&response).map_err(|_| End::Retry)?;
+        .map_err(|_| retry(method, "disconnected"))?;
+    let mut data: Value =
+        serde_json::from_str(&response).map_err(|_| retry(method, "invalid_response"))?;
     if data["error"]["code"] == "not_registered" {
         return Err(End::Revoked);
     }
-    if data["ok"] != true {
-        return Err(End::Retry);
+    if data["ok"] == false {
+        return Err(retry(method, "host_request"));
+    }
+    if data["ok"] != true || (method == "folders.history" && !data["result"]["folders"].is_array())
+    {
+        return Err(retry(method, "invalid_response"));
     }
     Ok(data["result"].take())
 }
@@ -252,6 +294,7 @@ async fn observe(
     plans: &mut watch::Receiver<Plan>,
     repeated: &mut Option<bool>,
     online: &mut bool,
+    failures: &mut Incident,
 ) -> ResultOrEnd<()> {
     let (tx, mut events) = mpsc::unbounded_channel();
     let input = json!({"kind":"subscribe","method":"events","operationId":stream,"params":{}});
@@ -264,15 +307,18 @@ async fn observe(
             Events(tx),
         )
         .await
-        .map_err(|_| End::Retry)?;
+        .map_err(|_| retry("subscribe", "disconnected"))?;
     // The snapshot acknowledges that the Host is already publishing events on
     // this stream. Until then a list request could race subscription setup.
-    let first = events.recv().await.ok_or(End::Retry)?;
+    let first = events
+        .recv()
+        .await
+        .ok_or_else(|| retry("subscribe", "channel_closed"))??;
     if first["error"]["code"] == "not_registered" {
         return Err(End::Revoked);
     }
     if first["type"] != "snapshot" {
-        return Err(End::Retry);
+        return Err(retry("subscribe", "invalid_response"));
     }
     let plan = plans.borrow_and_update().clone();
     let device = lease.core.public_key();
@@ -284,12 +330,16 @@ async fn observe(
         request(lease, "teams.children", json!({})),
     )?;
     let pending: Vec<_> = (0..events.len())
-        .filter_map(|_| events.try_recv().ok())
-        .collect();
+        .map(|_| {
+            events
+                .try_recv()
+                .map_err(|_| retry("stream", "channel_closed"))?
+        })
+        .collect::<ResultOrEnd<_>>()?;
     for event in &pending {
         check(event, &device)?;
     }
-    let mut state = State::new(
+    let (mut state, catch_up) = State::new(
         web.upgrade().ok_or(End::Stop)?.as_ref(),
         plan,
         &terminals,
@@ -299,8 +349,10 @@ async fn observe(
     )?;
     drop((terminals, children));
     *online = true;
+    failures.recovered();
     let mut pending = pending.into_iter();
     let mut senders = HashMap::new();
+    dispatch(web, &mut senders, catch_up)?;
     loop {
         let event = tokio::select! {
             biased;
@@ -312,7 +364,7 @@ async fn observe(
                         previous.id == *id && plan.subscribers.contains(previous)
                     })
                 });
-                state.update(web.upgrade().ok_or(End::Stop)?.as_ref(), &plan);
+                state.update(web.upgrade().ok_or(End::Stop)?.as_ref(), &plan)?;
                 if *repeated != Some(plan.repeated()) {
                     *repeated = Some(plan.repeated());
                     sync(lease, plan.repeated()).await?;
@@ -320,8 +372,8 @@ async fn observe(
                 continue;
             }
             event = async {
-                if let Some(event) = pending.next() { Some(event) } else { events.recv().await }
-            } => event.ok_or(End::Retry)?,
+                if let Some(event) = pending.next() { Some(Ok(event)) } else { events.recv().await }
+            } => event.ok_or_else(|| retry("stream", "channel_closed"))??,
         };
         check(&event, &device)?;
         if matches!(
@@ -331,22 +383,35 @@ async fn observe(
             state.folders = request(lease, "folders.history", json!({})).await?;
             continue;
         }
-        for (sub, notification) in state.apply(web.upgrade().ok_or(End::Stop)?.as_ref(), &event) {
-            let tx = senders
-                .entry(sub.id)
-                .or_insert_with(|| delivery::sender(web.clone(), sub));
-            let _ = tx.send(notification);
-        }
+        let outgoing = state.apply(web.upgrade().ok_or(End::Stop)?.as_ref(), &event);
+        dispatch(web, &mut senders, outgoing)?;
     }
 }
 
+type Outgoing = Vec<(Subscriber, Notification)>;
+
+fn dispatch(
+    web: &Weak<Web>,
+    senders: &mut HashMap<i64, mpsc::UnboundedSender<Notification>>,
+    outgoing: Outgoing,
+) -> ResultOrEnd<()> {
+    for (sub, notification) in outgoing {
+        let tx = senders
+            .entry(sub.id)
+            .or_insert_with(|| delivery::sender(web.clone(), sub));
+        tx.send(notification)
+            .map_err(|_| retry("delivery", "channel_closed"))?;
+    }
+    Ok(())
+}
+
 fn check(event: &Value, device: &str) -> ResultOrEnd<()> {
-    if event.is_null() {
-        Err(End::Retry)
-    } else if event["error"]["code"] == "not_registered"
+    if event["error"]["code"] == "not_registered"
         || (event["type"] == "device.revoked" && event["publicKey"] == device)
     {
         Err(End::Revoked)
+    } else if !event["type"].is_string() {
+        Err(retry("stream", "invalid_response"))
     } else {
         Ok(())
     }
@@ -416,11 +481,12 @@ struct State {
     host: String,
     folders: Value,
     recipients: Vec<(Subscriber, Seen)>,
+    writes: Incident,
 }
 
-fn save(web: &Web, host: &str, id: i64, seen: &Seen) -> bool {
-    serde_json::to_string(seen)
-        .is_ok_and(|s| web.auth.save_push_seen(id, host, &s).unwrap_or(false))
+fn save(web: &Web, host: &str, id: i64, seen: &Seen) -> Result<bool, Failure> {
+    let events = serde_json::to_string(seen).map_err(|_| Failure::new("save_seen", "serialize"))?;
+    web.auth.save_push_seen(id, host, &events)
 }
 
 impl State {
@@ -431,79 +497,120 @@ impl State {
         folders: Value,
         children: &Value,
         pending: &[Value],
-    ) -> ResultOrEnd<Self> {
+    ) -> ResultOrEnd<(Self, Outgoing)> {
         let host = plan.host.metadata.public_key;
-        // A live update may already be included in a list response. For those
-        // IDs compare against the last observed value, not the list.
+        // Pending live updates win over the list, which may already include
+        // them. On reconnect compare unresolved waits with the saved stamps
+        // too. Seed everything else silently, including old completions.
         let live: HashSet<_> = pending.iter().flat_map(updates).map(|u| u.key).collect();
-        let initial: Seen = terminals["terminals"]
+        let entries = terminals["terminals"]
             .as_array()
-            .ok_or(End::Retry)?
+            .ok_or_else(|| retry("terminal.list", "invalid_response"))?
             .iter()
             .filter_map(terminal)
             .chain(
                 children["children"]
                     .as_array()
-                    .ok_or(End::Retry)?
+                    .ok_or_else(|| retry("teams.children", "invalid_response"))?
                     .iter()
                     .filter_map(child),
             )
-            .filter(|u| !live.contains(&u.key))
-            .filter_map(|u| Some((u.key, u.stamp?)))
-            .collect();
+            .filter(|u| !live.contains(&u.key));
+        let mut initial = Seen::new();
+        let mut waiting = Vec::new();
+        for update in entries {
+            if let Some(stamp) = update.stamp {
+                initial.insert(update.key.clone(), stamp);
+                if stamp.needs_input() {
+                    waiting.push(update);
+                }
+            }
+        }
         let mut recipients = Vec::new();
         for sub in plan.subscribers {
             let mut seen = initial.clone();
-            if !live.is_empty()
-                && let Some(saved) = web.auth.push_seen(sub.id, &host).map_err(|_| End::Retry)?
+            if let Some(saved) = web.auth.push_seen(sub.id, &host)?
+                && let Ok(prior) = serde_json::from_str::<Seen>(&saved).inspect_err(|_| {
+                    Failure::new("load_seen", "invalid_record").log("push-seen-reset");
+                })
             {
-                let prior: Seen = serde_json::from_str(&saved).map_err(|_| End::Retry)?;
-                seen.extend(prior.into_iter().filter(|(key, _)| live.contains(key)));
+                for update in &waiting {
+                    seen.remove(&update.key);
+                }
+                seen.extend(prior.into_iter().filter(|(key, _)| {
+                    live.contains(key) || initial.get(key).is_some_and(|s| s.needs_input())
+                }));
             }
-            save(web, &host, sub.id, &seen);
+            save(web, &host, sub.id, &seen)?;
             recipients.push((sub, seen));
         }
-        Ok(Self {
+        let mut state = Self {
             host,
             folders,
             recipients,
-        })
+            writes: Incident::default(),
+        };
+        let outgoing = state.apply_updates(web, waiting);
+        Ok((state, outgoing))
     }
 
-    fn update(&mut self, web: &Web, plan: &Plan) {
-        // The Host is already being monitored. Seed a new browser from its
-        // current state without replaying anything to existing subscribers.
+    fn update(&mut self, web: &Web, plan: &Plan) -> ResultOrEnd<()> {
+        // Keep each browser's committed history. Only a new browser needs
+        // seeding, even if another browser just failed to save an update.
         let current = &self.recipients[0].1;
         self.recipients = plan
             .subscribers
             .iter()
             .map(|sub| {
-                if !self.recipients.iter().any(|(old, _)| old.id == sub.id) {
-                    save(web, &self.host, sub.id, current);
-                }
-                (sub.clone(), current.clone())
+                let seen = if let Some((_, seen)) =
+                    self.recipients.iter().find(|(old, _)| old.id == sub.id)
+                {
+                    seen
+                } else {
+                    save(web, &self.host, sub.id, current)?;
+                    current
+                };
+                Ok((sub.clone(), seen.clone()))
             })
-            .collect();
+            .collect::<ResultOrEnd<_>>()?;
+        Ok(())
     }
 
-    fn apply(&mut self, web: &Web, event: &Value) -> Vec<(Subscriber, Notification)> {
+    fn apply(&mut self, web: &Web, event: &Value) -> Outgoing {
+        self.apply_updates(web, updates(event))
+    }
+
+    fn apply_updates(&mut self, web: &Web, updates: Vec<Update<'_>>) -> Outgoing {
         let mut outgoing = vec![];
         let folders = self.folders["folders"]
             .as_array()
             .map(Vec::as_slice)
             .unwrap_or_default();
-        for update in updates(event) {
+        let mut saved = false;
+        let mut failure = None;
+        for update in updates {
             for (sub, seen) in &mut self.recipients {
                 if seen.get(&update.key).copied() == update.stamp {
                     continue;
                 }
+                let mut next = seen.clone();
                 if let Some(stamp) = update.stamp {
-                    seen.insert(update.key.clone(), stamp);
+                    next.insert(update.key.clone(), stamp);
                 } else {
-                    seen.remove(&update.key);
+                    next.remove(&update.key);
                 }
-                if save(web, &self.host, sub.id, seen)
-                    && let Some(stamp) = update.stamp
+                match save(web, &self.host, sub.id, &next) {
+                    Ok(true) => {
+                        *seen = next;
+                        saved = true;
+                    }
+                    Ok(false) => continue,
+                    Err(error) => {
+                        failure = Some(error);
+                        continue;
+                    }
+                }
+                if let Some(stamp) = update.stamp
                     && let Some(notification) =
                         stamp.notification(&self.host, update.item, folders, sub.settings)
                     && !web.push.displayed(&sub.browser, &notification.target)
@@ -511,6 +618,11 @@ impl State {
                     outgoing.push((sub.clone(), notification));
                 }
             }
+        }
+        if let Some(error) = failure {
+            self.writes.failed(error);
+        } else if saved {
+            self.writes.recovered();
         }
         outgoing
     }
@@ -525,6 +637,131 @@ mod tests {
         push::{Change, Settings},
     };
     use sad_web_push::SubscriptionInfo;
+
+    fn subscribe(web: &Web, name: &str, settings: Settings) -> String {
+        let invite = web
+            .auth
+            .invite(&web.site.origin, "cli:", auth::now())
+            .unwrap();
+        let token = web.auth.accept(&invite.code, name, auth::now()).unwrap();
+        let browser = web.auth.authenticate(&token).unwrap();
+        let sub = SubscriptionInfo::new(
+            format!("https://push.example/{name}").as_str(),
+            &web.push.delivery.public_key,
+            "AQEBAQEBAQEBAQEBAQEBAQ",
+        );
+        web.auth
+            .configure_push(&browser, Change::Subscribe(sub, settings))
+            .unwrap();
+        browser.id
+    }
+
+    async fn subscriber() -> (tempfile::TempDir, Arc<Web>, Plan) {
+        let dir = tempfile::tempdir().unwrap();
+        let web = Web::open(
+            dir.path(),
+            Site::parse("https://web.example").unwrap(),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        subscribe(&web, "phone", Settings::default());
+        let plan = Plan {
+            host: serde_json::from_value(
+                json!({"publicKey":"host","hostName":"test","addresses":[]}),
+            )
+            .unwrap(),
+            subscribers: web.auth.subscribers().unwrap(),
+        };
+        (dir, web, plan)
+    }
+
+    #[tokio::test]
+    async fn failed_forgotten_hosts_read_keeps_the_monitor_until_retry() {
+        let (dir, web, plan) = subscriber().await;
+        web.core
+            .save_host(plan.host.clone(), false, &web.store)
+            .await
+            .unwrap();
+        let mut tasks = HashMap::new();
+        let mut receiver = None;
+        update_monitors(&mut tasks, plans(&web).await, |rx| receiver = Some(rx));
+        let rx = receiver.unwrap();
+        let scope = format!(
+            "browser/{}/view:forgotten-hosts",
+            plan.subscribers[0].browser
+        );
+        let db =
+            rusqlite::Connection::open(dir.path().join(iori_client_core::DATABASE_FILE)).unwrap();
+        // A single view fails the SQLite blob read. The Host list remains readable.
+        db.execute("INSERT INTO client_views VALUES(?1, 1)", [&scope])
+            .unwrap();
+        let retry = update_monitors(&mut tasks, plans(&web).await, |_| unreachable!());
+        assert!(matches!(rx.has_changed(), Ok(false)));
+        assert!(retry.is_some());
+        web.core
+            .save_view(&scope, json!(["host"]), &web.store)
+            .await
+            .unwrap();
+        update_monitors(&mut tasks, plans(&web).await, |_| unreachable!());
+        assert!(rx.has_changed().is_err());
+    }
+
+    #[tokio::test]
+    async fn invalid_seen_record_only_seeds_the_affected_subscription() {
+        let (_dir, web, mut plan) = subscriber().await;
+        let pc = subscribe(&web, "pc", Settings::default());
+        plan.subscribers = web.auth.subscribers().unwrap();
+        for sub in &plan.subscribers {
+            let history = if sub.browser == pc { "{}" } else { "{" };
+            web.auth.save_push_seen(sub.id, "host", history).unwrap();
+        }
+        let wait = |since: i64| {
+            json!({"id":"t","cwd":"/dir","cli":{"name":"CLI"},
+                "cliStatus":{"state":"waiting","waitingSince":since,"since":since}})
+        };
+        let (mut state, notices) = State::new(
+            &web,
+            plan,
+            &json!({"terminals":[wait(1)]}),
+            json!({"folders":[]}),
+            &json!({"children":[]}),
+            &[],
+        )
+        .unwrap();
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0].0.browser, pc);
+        let next = json!({"type":"terminal.updated","terminal":wait(2)});
+        assert_eq!(state.apply(&web, &next).len(), 2);
+    }
+
+    #[tokio::test]
+    async fn failed_seen_write_does_not_silence_the_next_observation() {
+        let (dir, web, plan) = subscriber().await;
+        let (mut state, _) = State::new(
+            &web,
+            plan,
+            &json!({"terminals":[]}),
+            json!({"folders":[]}),
+            &json!({"children":[]}),
+            &[],
+        )
+        .unwrap();
+        let wait = json!({"type":"terminal.updated","terminal":{
+            "id":"t","cwd":"/dir","cli":{"name":"CLI"},
+            "cliStatus":{"state":"waiting","waitingSince":1,"since":1}
+        }});
+        let db = rusqlite::Connection::open(dir.path().join(crate::storage::AUTH_FILE)).unwrap();
+        db.execute_batch(
+            "CREATE TRIGGER fail_seen BEFORE INSERT ON push_seen
+            BEGIN SELECT RAISE(ABORT,'unavailable'); END;",
+        )
+        .unwrap();
+        assert!(state.apply(&web, &wait).is_empty());
+        db.execute_batch("DROP TRIGGER fail_seen").unwrap();
+        assert_eq!(state.apply(&web, &wait).len(), 1);
+        assert!(state.apply(&web, &wait).is_empty());
+    }
 
     #[test]
     fn failed_plan_refresh_keeps_existing_monitor_and_schedules_retry() {
@@ -547,7 +784,7 @@ mod tests {
         let mut tasks = HashMap::from([("host".to_owned(), tx)]);
         let mut refresh = |result| update_monitors(&mut tasks, result, |_| unreachable!());
 
-        let retry = refresh(Err(()));
+        let retry = refresh(Err(Failure::new("hosts", "database")));
         assert!(matches!(rx.has_changed(), Ok(false)));
         assert!(rx.borrow().repeated());
         assert_eq!(retry, Some(Duration::from_secs(5)));
@@ -579,28 +816,11 @@ mod tests {
         )
         .await
         .unwrap();
-        let subscribe = |name: &str| {
-            let invite = web
-                .auth
-                .invite(&web.site.origin, "cli:", auth::now())
-                .unwrap();
-            let token = web.auth.accept(&invite.code, name, auth::now()).unwrap();
-            let browser = web.auth.authenticate(&token).unwrap();
-            let sub = SubscriptionInfo::new(
-                "https://push.example/abc",
-                &web.push.delivery.public_key,
-                "AQEBAQEBAQEBAQEBAQEBAQ",
-            );
-            let settings = Settings {
-                repeated_output: true,
-                ..Default::default()
-            };
-            web.auth
-                .configure_push(&browser, Change::Subscribe(sub, settings))
-                .unwrap();
-            browser.id
+        let settings = Settings {
+            repeated_output: true,
+            ..Default::default()
         };
-        let first = subscribe("pc");
+        let first = subscribe(&web, "pc", settings);
         let plan = || Plan {
             host: serde_json::from_value(
                 json!({"publicKey":"host","hostName":"test","addresses":[]}),
@@ -627,6 +847,7 @@ mod tests {
                 pending,
             )
             .unwrap()
+            .0
         };
         let mut state = initial(std::slice::from_ref(&candidates));
         assert!(state.apply(&web, &wait(1, 2)).is_empty());
@@ -638,8 +859,8 @@ mod tests {
             json!({"hostKey":"host","terminalId":"child","teamId":"team"})
         );
         assert!(state.apply(&web, &candidates).is_empty());
-        let second = subscribe("phone");
-        state.update(&web, &plan());
+        let second = subscribe(&web, "phone", settings);
+        state.update(&web, &plan()).unwrap();
         assert!(state.apply(&web, &wait(1, 3)).is_empty());
         web.push.presence(
             1,

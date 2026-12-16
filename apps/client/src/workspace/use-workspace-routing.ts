@@ -65,6 +65,7 @@ export function useWorkspaceRouting({
   childrenByHost,
   childDisplay,
   notificationPreferences,
+  cancelWorkspaceRestore,
   terminalToOpen,
   selectedTarget,
   scope,
@@ -108,6 +109,7 @@ export function useWorkspaceRouting({
   childrenByHost: Record<string, ChildSummary[]>;
   childDisplay: Record<string, ChildDisplayEntry>;
   notificationPreferences?: NotificationPreferences;
+  cancelWorkspaceRestore?: () => void;
   terminalToOpen?: { hostKey: string; terminalId: string; nonce: number };
   selectedTarget?: WorkspaceTarget;
   scope: string;
@@ -179,7 +181,9 @@ export function useWorkspaceRouting({
   forwardWorkspaceSearch?: (tabId: string, folder?: string) => void;
   registerFilesFlush?: (panelId: string, flush: FilesFlush | undefined) => void;
 }) {
-  const [attentionToOpen, setAttentionToOpen] = useState<AttentionRequest>();
+  const [attentionToOpen, setAttentionToOpen] = useState<
+    AttentionRequest & { notificationCwd?: string }
+  >();
   startingAttentionRef.current = attentionToOpen;
 
   const [viewToOpen, setViewToOpen] = useState<{
@@ -235,9 +239,13 @@ export function useWorkspaceRouting({
         a.host.publicKey.localeCompare(b.host.publicKey),
     );
 
-  const openAttention = async (item?: AttentionRequest) => {
+  const { open: openNotification } = useContext(WebNotifications);
+  const openAttention = async (
+    item?: AttentionRequest,
+    notification?: { signal?: AbortSignal },
+  ) => {
     if (!item) return;
-    if (teamsHostRef.current) {
+    if (!notification && teamsHostRef.current) {
       leaveTeams(() => {
         void openAttention(item);
       });
@@ -261,6 +269,8 @@ export function useWorkspaceRouting({
         item.host.publicKey,
         "folders.open",
         { path: layoutCwd },
+        undefined,
+        notification?.signal,
       );
       if (!result?.ok) return;
       folder = result.result.folder;
@@ -268,8 +278,17 @@ export function useWorkspaceRouting({
     const worktree = worktreesOf(folder).find((wt) =>
       samePath(wt.path, layoutCwd),
     );
-    setAttentionToOpen(item);
-    openTarget(item.host, folder, worktree);
+    const signal = notification?.signal;
+    if (signal && (!worktree || worktree.removing || signal.aborted)) return;
+    const show = () => {
+      if (signal?.aborted) return;
+      setAttentionToOpen(
+        signal ? { ...item, notificationCwd: layoutCwd } : item,
+      );
+      openTarget(item.host, folder, worktree);
+    };
+    if (notification) openNotification(() => leaveTeams(show));
+    else show();
   };
   openAttentionRef.current = openAttention;
 
@@ -293,8 +312,7 @@ export function useWorkspaceRouting({
       .catch(() => {});
   }, [openAttentionRef, terminalToOpen]);
 
-  const { open: openNotification } = useContext(WebNotifications);
-  const repeatedOutput = useCliNotifications(
+  const { repeatedOutput, openingNotification } = useCliNotifications(
     hosts,
     terminalLists,
     childrenByHost,
@@ -302,45 +320,60 @@ export function useWorkspaceRouting({
     allFolders,
     notificationPreferences,
     t,
-    (target) => {
+    async (target, signal) => {
       const host = hosts.find((item) => item.publicKey === target.hostKey);
-      if (!host) return;
+      if (!host || connection.isRevoked(target.hostKey)) return;
+      if (signal) cancelWorkspaceRestore?.();
+      // requestHost joins the Host's current connection attempt. A failed
+      // attempt must release the launch screen even without a snapshot.
       if (target.teamId) {
-        void connection
-          .requestHost(target.hostKey, "teams.read", { teamId: target.teamId })
-          .then((result) => {
-            if (!result?.ok) return;
-            openNotification(() =>
-              leaveTeams(() => {
-                setTeamToOpen({
-                  hostKey: host.publicKey,
-                  teamId: target.teamId!,
-                  nonce: Date.now(),
-                });
-                openTeams(host, "teams");
-              }),
-            );
-          })
-          .catch(() => {});
+        const teamId = target.teamId;
+        const result = await connection.requestHost(
+          target.hostKey,
+          "teams.read",
+          { teamId },
+          undefined,
+          signal,
+        );
+        if (!result?.ok || signal?.aborted) return;
+        openNotification(() =>
+          leaveTeams(() => {
+            if (signal?.aborted) return;
+            setTeamToOpen({
+              hostKey: host.publicKey,
+              teamId,
+              nonce: Date.now(),
+            });
+            openTeams(host, "teams");
+          }),
+        );
         return;
       }
-      void connection
-        .requestHost(target.hostKey, "terminal.list", {})
-        .then((result) => {
-          const terminal = result?.ok
-            ? result.result.terminals.find(
-                (item) =>
-                  item.id === target.terminalId && !item.teamPreviousParent,
-              )
-            : undefined;
-          if (terminal)
-            openNotification(() => void openAttention({ host, terminal }));
-        })
-        .catch(() => {});
+      const result = await connection.requestHost(
+        target.hostKey,
+        "terminal.list",
+        {},
+        undefined,
+        signal,
+      );
+      if (!result?.ok || signal?.aborted) return;
+      const terminal = result.result.terminals.find(
+        (item) => item.id === target.terminalId && !item.teamPreviousParent,
+      );
+      if (terminal) await openAttention({ host, terminal }, { signal });
     },
   );
 
   useEffect(() => {
+    if (
+      attentionToOpen?.notificationCwd &&
+      (selectedTarget?.host.publicKey !== attentionToOpen.host.publicKey ||
+        !samePath(selectedTarget.cwd, attentionToOpen.notificationCwd) ||
+        connection.isRevoked(attentionToOpen.host.publicKey))
+    ) {
+      setAttentionToOpen(undefined);
+      return;
+    }
     if (
       !attentionToOpen ||
       layoutLoading ||
@@ -348,9 +381,10 @@ export function useWorkspaceRouting({
       selectedTarget?.host.publicKey !== attentionToOpen.host.publicKey ||
       !samePath(
         selectedTarget.cwd,
-        childrenByHost[attentionToOpen.host.publicKey]?.find(
-          (child) => child.terminalId === attentionToOpen.terminal.id,
-        )?.parentCwd ??
+        attentionToOpen.notificationCwd ??
+          childrenByHost[attentionToOpen.host.publicKey]?.find(
+            (child) => child.terminalId === attentionToOpen.terminal.id,
+          )?.parentCwd ??
           attentionToOpen.terminal.worktreePath ??
           attentionToOpen.terminal.cwd,
       )
@@ -875,6 +909,7 @@ export function useWorkspaceRouting({
 
   return {
     repeatedOutput,
+    openingNotification,
     attentionItems,
     attentionToOpen,
     setAttentionToOpen,

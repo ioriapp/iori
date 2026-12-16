@@ -10,6 +10,7 @@ import {
   type WebFilesTab,
 } from "../web-files-tab.ts";
 import { createViewSaves } from "../view-saves.ts";
+import { useIsMobile } from "../hooks/use-mobile.ts";
 import { useNarrowBack } from "../reading/useNarrowBack.ts";
 import { useFileUploads } from "./FileUploads.tsx";
 import { MiddleEllipsis } from "../MiddleEllipsis.tsx";
@@ -368,7 +369,9 @@ function FilesWorkspace({
   );
   const [mobileEditing, setMobileEditing] = useState(false);
   const [editorStatus, setEditorStatus] = useState<CodeEditorStatus>();
+  const isMobile = useIsMobile();
   const webTab = useContext(WebFilesTabContext);
+  const showNewTabAction = !!webTab && !isMobile;
   const independentTab = !!webTab && !webTab.register;
   const [folderMissing, setRootMissing] = useState(false);
   const rootMissing = folderMissing || (independentTab && webTab.missing);
@@ -411,20 +414,25 @@ function FilesWorkspace({
   const tree = useRef<FileTreeHandle>(null);
   const editorRef = useRef<CodeEditorHandle>(null);
   const listHeaderRef = useRef<HTMLDivElement>(null);
-  const [compactToolbar, setCompactToolbar] = useState(false);
-  useEffect(() => {
+  const [toolbarFits, setToolbarFits] = useState(false);
+  const compactToolbar = isMobile || !toolbarFits;
+  useLayoutEffect(() => {
     const header = listHeaderRef.current;
-    if (!header || typeof ResizeObserver === "undefined") return;
-    const threshold = coarsePointer ? 424 : 254;
+    if (isMobile || !header || typeof ResizeObserver === "undefined") return;
+    // Allow for all eight buttons, their gaps and the worktree picker at the
+    // current UI font size. An unmeasured or hidden header stays compact.
+    const requiredRem = coarsePointer ? 32 : 16.5;
     const update = () => {
-      const width = header.clientWidth;
-      setCompactToolbar(width > 0 && width < threshold);
+      const rem = parseFloat(
+        getComputedStyle(document.documentElement).fontSize,
+      );
+      setToolbarFits(header.clientWidth >= requiredRem * rem);
     };
     const observer = new ResizeObserver(update);
     observer.observe(header);
     update();
     return () => observer.disconnect();
-  }, [coarsePointer, standalone]);
+  }, [coarsePointer, isMobile, standalone]);
   useEffect(() => {
     if (typeof window === "undefined" || !window.matchMedia) return;
     const media = window.matchMedia("(pointer: coarse)");
@@ -758,7 +766,7 @@ function FilesWorkspace({
     webTab?.register?.((showError) => openInNewTab(undefined, showError)),
   );
   const openTabAction = (path: string): MenuAction[] =>
-    webTab
+    showNewTabAction
       ? [
           {
             label: t("Open in a new tab"),
@@ -1502,7 +1510,7 @@ function FilesWorkspace({
                 {item.label}
               </DropdownMenuItem>
             ))}
-            {webTab && (
+            {showNewTabAction && (
               <>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem

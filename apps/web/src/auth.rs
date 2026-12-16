@@ -1,5 +1,6 @@
 mod push;
 
+use crate::diagnostics::{Failure, Incident, io_stage};
 use crate::storage::{self, AUTH_FILE};
 use axum::http::StatusCode;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -10,7 +11,7 @@ use std::{
     collections::{HashMap, VecDeque},
     io,
     path::Path,
-    sync::Mutex,
+    sync::{Mutex, MutexGuard},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use subtle::ConstantTimeEq;
@@ -30,7 +31,7 @@ pub fn now() -> i64 {
 
 pub fn secret() -> Result<String> {
     let mut bytes = [0u8; 32];
-    getrandom::fill(&mut bytes).map_err(|_| INTERNAL)?;
+    getrandom::fill(&mut bytes).map_err(|_| Operation("random").internal("crypto"))?;
     Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
 
@@ -89,19 +90,34 @@ struct Store {
     // Check the verifier and register a listener under the same lock as revoke.
     active: HashMap<String, watch::Sender<()>>,
     attempts: VecDeque<Instant>,
+    invalid_subscriptions: Incident,
 }
 
 pub struct Auth(Mutex<Store>);
 
-fn db<T>(value: rusqlite::Result<T>) -> Result<T> {
-    value.map_err(|_| INTERNAL)
+struct Operation(&'static str);
+
+impl Operation {
+    fn internal(&self, reason: &'static str) -> StatusCode {
+        Failure::new(self.0, reason).log("auth-failed");
+        INTERNAL
+    }
+
+    fn store<'a>(&self, auth: &'a Auth) -> Result<MutexGuard<'a, Store>> {
+        auth.0.lock().map_err(|_| self.internal("lock"))
+    }
+
+    fn db<T>(&self, value: rusqlite::Result<T>) -> Result<T> {
+        value.map_err(|_| self.internal("database"))
+    }
 }
 
 impl Auth {
     pub fn open(dir: &Path) -> io::Result<Self> {
         let path = dir.join(AUTH_FILE);
-        storage::private_file(&path)?;
-        let db = Connection::open(path).map_err(io::Error::other)?;
+        storage::private_file(&path).map_err(io_stage("auth_open"))?;
+        let database = |_| Failure::new("auth_open", "database").advice("");
+        let db = Connection::open(path).map_err(database)?;
         db.execute_batch(
             "
             CREATE TABLE IF NOT EXISTS browsers(
@@ -115,17 +131,18 @@ impl Auth {
                 expires_at INTEGER NOT NULL, consumed_at INTEGER);
         ",
         )
-        .map_err(io::Error::other)?;
-        push::init(&db).map_err(io::Error::other)?;
+        .map_err(database)?;
+        push::init(&db).map_err(database)?;
         Ok(Self(Mutex::new(Store {
             db,
             active: HashMap::new(),
             attempts: VecDeque::new(),
+            invalid_subscriptions: Incident::default(),
         })))
     }
 
     pub fn attempt(&self) -> Result<()> {
-        let mut store = self.0.lock().map_err(|_| INTERNAL)?;
+        let mut store = Operation("attempt").store(self)?;
         let attempts = &mut store.attempts;
         let now = Instant::now();
         while attempts
@@ -145,9 +162,10 @@ impl Auth {
         let code = secret()?;
         let (id, hash) = verifier(&code);
         let expires_at = now + INVITE_MS;
-        let store = self.0.lock().map_err(|_| INTERNAL)?;
+        let op = Operation("invite");
+        let store = op.store(self)?;
         // Browser invitations must not race a completed revocation.
-        let count = db(store.db.execute(
+        let count = op.db(store.db.execute(
             "INSERT INTO invites(id, verifier_hash, issuer, expires_at)
              SELECT ?1, ?2, ?3, ?4 WHERE ?3 LIKE 'cli:%'
              OR EXISTS(SELECT 1 FROM browsers WHERE id=?3 AND revoked_at IS NULL)",
@@ -165,15 +183,18 @@ impl Auth {
 
     pub fn accept(&self, code: &str, device_name: &str, now: i64) -> Result<String> {
         let (id, hash) = verifier(code);
-        let mut store = self.0.lock().map_err(|_| INTERNAL)?;
-        let tx = db(store.db.transaction())?;
+        let op = Operation("accept");
+        let mut store = op.store(self)?;
+        let tx = op.db(store.db.transaction())?;
         let invitation = tx.query_row(
             "SELECT verifier_hash, issuer FROM invites
              WHERE id=?1 AND consumed_at IS NULL AND expires_at>?2",
             params![id, now],
             |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, String>(1)?)),
         );
-        let (expected, issuer) = db(invitation.optional())?.ok_or(StatusCode::UNAUTHORIZED)?;
+        let (expected, issuer) = op
+            .db(invitation.optional())?
+            .ok_or(StatusCode::UNAUTHORIZED)?;
         if !bool::from(expected.ct_eq(&hash)) {
             return Err(StatusCode::UNAUTHORIZED);
         }
@@ -184,29 +205,30 @@ impl Auth {
         if name.is_empty() || name.chars().any(char::is_control) {
             return Err(StatusCode::BAD_REQUEST);
         }
-        db(tx.execute(
+        op.db(tx.execute(
             "UPDATE invites SET consumed_at=?2 WHERE id=?1",
             params![id, now],
         ))?;
         let browser = iori_client_core::new_upload_session_id();
-        db(tx.execute(
+        op.db(tx.execute(
             "INSERT INTO browsers(id,name,created_at,last_seen_at) VALUES (?1,?2,?3,?3)",
             params![browser, name, now],
         ))?;
         let token = secret()?;
         let (id, hash) = verifier(&token);
-        db(tx.execute(
+        op.db(tx.execute(
             "INSERT INTO sessions(id,browser_id,verifier_hash,expires_at) VALUES (?1,?2,?3,?4)",
             params![id, browser, hash, now + SESSION_SECONDS * 1000],
         ))?;
-        db(tx.commit())?;
+        op.db(tx.commit())?;
         Ok(token)
     }
 
     pub fn authenticate(&self, token: &str) -> Result<Browser> {
         let now = now();
         let (id, hash) = verifier(token);
-        let mut store = self.0.lock().map_err(|_| INTERNAL)?;
+        let op = Operation("authenticate");
+        let mut store = op.store(self)?;
         let session = store.db.query_row(
             "SELECT b.id,b.name,s.verifier_hash,s.expires_at FROM sessions s
              JOIN browsers b ON b.id=s.browser_id
@@ -215,11 +237,11 @@ impl Auth {
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         );
         let (id, name, expected, expires_at): (String, String, Vec<u8>, i64) =
-            db(session.optional())?.ok_or(StatusCode::UNAUTHORIZED)?;
+            op.db(session.optional())?.ok_or(StatusCode::UNAUTHORIZED)?;
         if !bool::from(expected.ct_eq(&hash)) {
             return Err(StatusCode::UNAUTHORIZED);
         }
-        db(store.db.execute(
+        op.db(store.db.execute(
             "UPDATE browsers SET last_seen_at=?2 WHERE id=?1",
             params![id, now],
         ))?;
@@ -237,12 +259,13 @@ impl Auth {
     }
 
     pub fn list(&self, current: &str) -> Result<Vec<Registration>> {
-        let store = self.0.lock().map_err(|_| INTERNAL)?;
-        let mut statement = db(store.db.prepare(
+        let op = Operation("list");
+        let store = op.store(self)?;
+        let mut statement = op.db(store.db.prepare(
             "SELECT id,name,created_at,last_seen_at
              FROM browsers WHERE revoked_at IS NULL ORDER BY created_at",
         ))?;
-        let rows = db(statement.query_map([], |row| {
+        let rows = op.db(statement.query_map([], |row| {
             let id: String = row.get(0)?;
             Ok(Registration {
                 current: current == id,
@@ -252,27 +275,28 @@ impl Auth {
                 last_seen_at: row.get(3)?,
             })
         }))?;
-        db(rows.collect())
+        op.db(rows.collect())
     }
 
     pub fn revoke(&self, id: &str) -> Result<()> {
-        let mut store = self.0.lock().map_err(|_| INTERNAL)?;
-        let tx = db(store.db.transaction())?;
-        if db(tx.execute(
+        let op = Operation("revoke");
+        let mut store = op.store(self)?;
+        let tx = op.db(store.db.transaction())?;
+        if op.db(tx.execute(
             "UPDATE browsers SET revoked_at=?2 WHERE id=?1 AND revoked_at IS NULL",
             params![id, now()],
         ))? == 0
         {
             return Err(StatusCode::NOT_FOUND);
         }
-        db(tx.execute("DELETE FROM sessions WHERE browser_id=?1", [id]))?;
-        db(tx.execute("DELETE FROM push_subscriptions WHERE browser_id=?1", [id]))?;
-        db(tx.execute("DELETE FROM push_settings WHERE browser_id=?1", [id]))?;
-        db(tx.execute(
+        op.db(tx.execute("DELETE FROM sessions WHERE browser_id=?1", [id]))?;
+        op.db(tx.execute("DELETE FROM push_subscriptions WHERE browser_id=?1", [id]))?;
+        op.db(tx.execute("DELETE FROM push_settings WHERE browser_id=?1", [id]))?;
+        op.db(tx.execute(
             "DELETE FROM invites WHERE issuer=?1 AND consumed_at IS NULL",
             [id],
         ))?;
-        db(tx.commit())?;
+        op.db(tx.commit())?;
         store.active.remove(id);
         Ok(())
     }

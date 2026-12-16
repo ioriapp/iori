@@ -53,6 +53,7 @@ export type HostUninstallSettings = {
 export function HostVersionSettings({
   onOpenTerminal,
   host,
+  mobile,
   t,
   onClientUpdate,
   onNestedBack,
@@ -60,6 +61,7 @@ export function HostVersionSettings({
   uninstall,
 }: {
   host: HostInfo;
+  mobile: boolean;
   onOpenTerminal: (hostKey: string, terminalId: string) => void;
   t: (key: string) => string;
   onClientUpdate: () => void;
@@ -96,6 +98,7 @@ export function HostVersionSettings({
   const unavailable = !connected || host.maintenanceAvailable === false;
   const busy = Boolean(preparing) || sending;
   const flow = uninstall.flow;
+  const mobileConfirmation = mobile && flow?.phase.type === "confirming";
   const closeConfirmation = useCallback(() => {
     preparation.current++;
     setPreparing(undefined);
@@ -112,6 +115,10 @@ export function HostVersionSettings({
     uninstall.onClose();
   }, [uninstall, host.publicKey]);
   useEffect(() => {
+    if (mobileConfirmation) {
+      closeUninstall();
+      return;
+    }
     onNestedBack(
       flow && !flow.closed
         ? closeUninstall
@@ -120,7 +127,14 @@ export function HostVersionSettings({
           : undefined,
     );
     return () => onNestedBack(undefined);
-  }, [flow, confirmation, onNestedBack, closeUninstall, closeConfirmation]);
+  }, [
+    flow,
+    mobileConfirmation,
+    confirmation,
+    onNestedBack,
+    closeUninstall,
+    closeConfirmation,
+  ]);
   async function prepare(kind: "update" | "restart") {
     const request = ++preparation.current;
     setPreparing(kind);
@@ -261,14 +275,14 @@ export function HostVersionSettings({
       <FieldRow
         label={t("Uninstall iori Host")}
         description={t(
-          state.initial?.mobile
+          mobile
             ? "Uninstall iori Host from a PC using iori."
             : host.maintenanceAvailable === false
               ? "This iori Host is not running as a service. Uninstall it on the Host machine."
               : "Remove the iori Host program and automatic startup registration from {host}.",
         ).replace("{host}", () => host.hostName)}
       >
-        {!state.initial?.mobile && (
+        {!mobile && (
           <Button
             variant="destructive"
             size="sm"
@@ -299,7 +313,7 @@ export function HostVersionSettings({
           {t(failures[reason] ?? failures.request!)}
         </p>
       )}
-      {flow && !flow.closed && (
+      {flow && !flow.closed && !mobileConfirmation && (
         <HostUninstallDialog
           key={flow.hostKey}
           flow={flow}

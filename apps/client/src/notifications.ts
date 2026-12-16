@@ -7,6 +7,7 @@ import type {
   ChildSummary,
 } from "@iori/protocol";
 import { native } from "./native.ts";
+import { webNotifications } from "./web-push.ts";
 import { connection } from "./connection.ts";
 import { isClientWindowForeground } from "./window-presence.ts";
 import { terminalDisplayed, useRepeatedOutput } from "./RepeatedOutput.tsx";
@@ -96,7 +97,7 @@ export function useCliNotifications(
   folders: { host: HostInfo; folder: FolderHistoryItem }[],
   preferences: NotificationPreferences | undefined,
   t: (key: string) => string,
-  open: (target: CliNotificationTarget) => void,
+  open: (target: CliNotificationTarget, signal?: AbortSignal) => Promise<void>,
 ) {
   const handled = useRef(new Map<string, string>());
   const firstChildren = useRef(new Set<string>());
@@ -104,6 +105,10 @@ export function useCliNotifications(
   const firstLists = useRef(new Set<string>());
   const [loaded, setLoaded] = useState(false);
   const [targets, setTargets] = useState<CliNotificationTarget[]>([]);
+  // Only a cold launch has no screen to keep visible during the lookup.
+  const [openingNotification, setOpeningNotification] = useState(
+    webNotifications.pending,
+  );
   const saveQueue = useRef(Promise.resolve());
   useEffect(() => {
     let active = true;
@@ -128,16 +133,44 @@ export function useCliNotifications(
   useEffect(() => {
     let disposed = false;
     let stop: (() => void) | undefined;
+    const release = () => {
+      if (!webNotifications.pending()) setOpeningNotification(false);
+    };
     void native
       .onNotification((value) => {
+        if (native.isProductWeb) {
+          void webNotifications
+            .open(value, async (target, signal) => {
+              const actions = ["pointerdown", "keydown", "popstate"];
+              const cancel = () => webNotifications.cancel();
+              signal.addEventListener("abort", release, { once: true });
+              for (const action of actions)
+                window.addEventListener(action, cancel, {
+                  capture: true,
+                  signal,
+                });
+              try {
+                await openRef.current(target, signal);
+              } finally {
+                for (const action of actions)
+                  window.removeEventListener(action, cancel, true);
+              }
+            })
+            .then(release);
+          return;
+        }
         const target = parseCliNotificationTarget(value);
         if (target) setTargets((current) => [...current, target]);
       })
       .then((listener) => {
         if (disposed) listener();
         else stop = listener;
+        release();
       })
-      .catch(() => undefined);
+      .catch(() => {
+        webNotifications.cancel();
+        release();
+      });
     return () => {
       disposed = true;
       stop?.();
@@ -152,7 +185,7 @@ export function useCliNotifications(
         waiting.push(target);
         continue;
       }
-      openRef.current(target);
+      void openRef.current(target).catch(() => {});
     }
     if (waiting.length !== targets.length) setTargets(waiting);
   }, [targets, hosts, connectedHosts]);
@@ -353,13 +386,14 @@ export function useCliNotifications(
     t,
     loaded,
   ]);
-  return useRepeatedOutput(
+  const repeatedOutput = useRepeatedOutput(
     hosts,
     lists,
     connectedHosts,
     folders,
     preferences,
     t,
-    open,
+    (target) => void open(target).catch(() => {}),
   );
+  return { repeatedOutput, openingNotification };
 }

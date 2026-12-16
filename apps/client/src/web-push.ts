@@ -1,4 +1,7 @@
-import { parseCliNotificationTarget } from "@iori/protocol";
+import {
+  parseCliNotificationTarget,
+  type CliNotificationTarget,
+} from "@iori/protocol";
 import {
   webPushApi,
   type WebPushConfig,
@@ -32,11 +35,76 @@ export function readWebNotification() {
   }
 }
 
+let click:
+  | {
+      target: CliNotificationTarget;
+      delivered: boolean;
+      controller: AbortController;
+    }
+  | undefined;
+
+// A click may arrive before React mounts. Taking it from the platform queue
+// and resolving the destination are separate steps.
+export const webNotifications = {
+  pending: () => Boolean(click),
+  target: () => click?.target,
+  queue(value: unknown) {
+    const target = parseCliNotificationTarget(value);
+    if (!target) return;
+    const previous = click;
+    click = { target, delivered: false, controller: new AbortController() };
+    previous?.controller.abort();
+  },
+  take() {
+    if (!click || click.delivered) return [];
+    click.delivered = true;
+    return [click.target];
+  },
+  cancel() {
+    const previous = click;
+    click = undefined;
+    previous?.controller.abort();
+  },
+  async open(
+    target: CliNotificationTarget,
+    navigate: (
+      target: CliNotificationTarget,
+      signal: AbortSignal,
+    ) => Promise<void>,
+  ) {
+    const current = click;
+    if (!current || current.target !== target) return;
+    try {
+      await navigate(target, current.controller.signal);
+    } catch {
+      // A failed lookup leaves the existing screen in place.
+    } finally {
+      if (click === current) click = undefined;
+    }
+  },
+};
+
+type BrowserSubscription = Pick<PushSubscription, "endpoint"> & {
+  options?: Pick<PushSubscriptionOptions, "applicationServerKey">;
+};
+
+function matchesVapidKey(subscription: BrowserSubscription, key: Uint8Array) {
+  const previous = subscription.options?.applicationServerKey;
+  // Some browsers don't expose the key. subscribe() still checks it.
+  return (
+    !previous ||
+    (previous.byteLength === key.byteLength &&
+      new Uint8Array(previous).every((byte, i) => byte === key[i]))
+  );
+}
+
 export async function matchesWebPush(
   config: WebPushConfig,
-  subscription: Pick<PushSubscription, "endpoint"> | null,
+  subscription: BrowserSubscription | null,
 ) {
   if (!config.enabled || !config.endpointHash || !subscription) return false;
+  if (!matchesVapidKey(subscription, decodeVapidKey(config.vapidPublicKey)))
+    return false;
   const digest = await crypto.subtle.digest(
     "SHA-256",
     new TextEncoder().encode(subscription.endpoint),
@@ -141,15 +209,7 @@ export function createWebPush() {
     }
     const applicationServerKey = decodeVapidKey(config.vapidPublicKey);
     const existing = await manager.getSubscription();
-    const previous = existing?.options?.applicationServerKey;
-    if (
-      existing &&
-      previous &&
-      (previous.byteLength !== applicationServerKey.byteLength ||
-        new Uint8Array(previous).some(
-          (byte, i) => byte !== applicationServerKey[i],
-        ))
-    )
+    if (existing && !matchesVapidKey(existing, applicationServerKey))
       await existing.unsubscribe();
 
     const options = { userVisibleOnly: true, applicationServerKey };
@@ -240,6 +300,8 @@ export function createWebPush() {
 
   return {
     getSnapshot: () => state,
+    notifyRepeatedOutput: () =>
+      Boolean(state.config?.enabled && state.config.settings.repeatedOutput),
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => listeners.delete(listener);

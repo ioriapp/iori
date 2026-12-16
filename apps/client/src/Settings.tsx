@@ -550,6 +550,7 @@ export function SettingsDialog({
                   <HostVersionSettings
                     key={host.publicKey}
                     host={host}
+                    mobile={mobileInput}
                     onOpenTerminal={onOpenTerminal}
                     t={t}
                     uninstall={{

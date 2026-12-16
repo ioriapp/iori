@@ -23,6 +23,8 @@ pub(super) struct Notification {
     title: String,
     body: String,
     pub target: Target,
+    #[serde(skip)]
+    pub urgent: bool,
 }
 
 // Persist identifiers only. CLI text, paths and approval summaries are transient.
@@ -99,6 +101,10 @@ fn context(terminal: &Value, folders: &[Value]) -> Option<String> {
 }
 
 impl Stamp {
+    pub fn needs_input(self) -> bool {
+        matches!(self, Self::Waiting(_) | Self::Candidate)
+    }
+
     pub fn terminal(terminal: &Value) -> Option<Self> {
         terminal["cli"]["name"].as_str()?;
         let status = &terminal["cliStatus"];
@@ -200,6 +206,7 @@ impl Stamp {
             title,
             body,
             target,
+            urgent: self.needs_input(),
         })
     }
 }

@@ -1,4 +1,11 @@
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { AlertTriangle } from "lucide-react";
 import { cn } from "cn";
 import {
@@ -13,6 +20,7 @@ import { native } from "./native.ts";
 import { notices } from "./notices.ts";
 import { isClientWindowForeground } from "./window-presence.ts";
 import { connection } from "./connection.ts";
+import { webPush } from "./web-push.ts";
 import type { NotificationPreferences } from "./notifications.ts";
 
 type Repetition = {
@@ -122,9 +130,15 @@ export function useRepeatedOutput(
   const [repetitions, setRepetitions] = useState(current.current);
   const openRef = useRef(open);
   openRef.current = open;
-  const enabled = preferences?.notifyRepeatedOutput;
+  const webEnabled = useSyncExternalStore(
+    webPush.subscribe,
+    webPush.notifyRepeatedOutput,
+  );
+  const enabled = native.isProductWeb
+    ? webEnabled
+    : preferences?.notifyRepeatedOutput;
   useEffect(() => {
-    if (!preferences) return;
+    if (enabled === undefined) return;
     const next = new Map<string, Repetition>();
     for (const host of hosts) {
       const hostKey = host.publicKey;
@@ -187,7 +201,7 @@ export function useRepeatedOutput(
             },
             onClose: acknowledge,
           });
-        } else {
+        } else if (!native.isProductWeb) {
           void native
             .notificationPermission()
             .then((permission) => {
@@ -211,6 +225,6 @@ export function useRepeatedOutput(
       current.current = next;
       setRepetitions(next);
     }
-  }, [enabled, preferences, hosts, lists, connectedHosts, folders, t]);
+  }, [enabled, hosts, lists, connectedHosts, folders, t]);
   return enabled ? repetitions : empty;
 }

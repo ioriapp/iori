@@ -32,6 +32,13 @@ test("Web Push は公開鍵をバイト列に戻し、配信中でこのブラ�
     new Uint8Array(vapid),
   );
   assert.equal(await matchesWebPush(config, { endpoint }), true);
+  const otherKey = new Uint8Array(vapid);
+  otherKey[1] ^= 1;
+  const subscription = {
+    endpoint,
+    options: { applicationServerKey: otherKey.buffer },
+  };
+  assert.equal(await matchesWebPush(config, subscription), false);
   assert.equal(
     await matchesWebPush(config, { endpoint: endpoint + "2" }),
     false,
@@ -142,8 +149,24 @@ test("Service Worker は通知を表示し、Files 専用タブを除外して�
     postMessage: (message: unknown) => calls.push(structuredClone(message)),
   };
   const windows = [
-    { url: "https://different.example.test/" },
-    { url: origin + "/?files-tab=one" },
+    { ...main, url: "https://different.example.test/" },
+    { ...main, url: origin + "/?files-tab=one" },
+    { ...main, url: origin + "/#files-tab=one" },
+    { ...main, url: origin + "/api/downloads/file" },
+    {
+      ...main,
+      focus: async () => {
+        calls.push("closed");
+        throw new Error("Window closed");
+      },
+    },
+    {
+      ...main,
+      focus: () => calls.push("closing"),
+      postMessage: () => {
+        throw new Error("Window closed");
+      },
+    },
     main,
   ];
   let options: NotificationOptions = {};
@@ -171,6 +194,7 @@ test("Service Worker は通知を表示し、Files 専用タブを除外して�
     {
       self,
       URL,
+      URLSearchParams,
       btoa,
     },
   );
@@ -209,10 +233,21 @@ test("Service Worker は通知を表示し、Files 専用タブを除外して�
   assert.deepEqual(calls.splice(0), [
     "close",
     filter,
+    "closed",
+    "closing",
     "focus",
     { type: "iori:notification-click", target },
   ]);
   windows.pop();
+  await dispatch("notificationclick", { notification });
+  assert.deepEqual(calls.splice(0), [
+    "close",
+    filter,
+    "closed",
+    "closing",
+    "/#notify=" + Buffer.from(JSON.stringify(target)).toString("base64url"),
+  ]);
+  windows.length = 0;
   await dispatch("notificationclick", { notification });
   assert.deepEqual(calls.splice(0, 2), ["close", filter]);
   const path = String(calls.pop());
@@ -263,6 +298,7 @@ test("明示的な登録、許可の取り消し、設定変更と停止の失�
       calls.push("browser:subscribe");
       assert.equal(options.userVisibleOnly, true);
       assert.deepEqual(options.applicationServerKey, new Uint8Array(vapid));
+      subscription.options.applicationServerKey = new Uint8Array(vapid).buffer;
       subscribed = true;
       return subscription;
     },
@@ -357,6 +393,28 @@ test("明示的な登録、許可の取り消し、設定変更と停止の失�
   assert.deepEqual(state().config?.settings, choices);
   assert.deepEqual(server.settings, choices);
 
+  await t.test(
+    "出力の繰り返しの画面内表示に、起動時の設定・種別の変更・購読の停止と再開を反映する",
+    async () => {
+      const page = createWebPush();
+      let visible = false;
+      const stop = page.subscribe(() => {
+        visible = page.notifyRepeatedOutput();
+      });
+      await page.setLanguage("en");
+      assert.equal(visible, true);
+      await page.run({ kind: "repeatedOutput", checked: false });
+      assert.equal(visible, false);
+      await page.run({ kind: "repeatedOutput", checked: true });
+      assert.equal(visible, true);
+      await page.run({ kind: "unsubscribe" });
+      assert.equal(visible, false);
+      await page.run({ kind: "subscribe" });
+      assert.equal(visible, true);
+      stop();
+    },
+  );
+
   notification.permission = "denied";
   await push.run({ kind: "check" });
   assert.equal(state().blocked, "denied");
@@ -394,6 +452,20 @@ test("明示的な登録、許可の取り消し、設定変更と停止の失�
     await push.run({ kind: "check" });
     calls.length = 0;
   }
+
+  await t.test(
+    "起動時に購読先が一致しても VAPID 公開鍵が異なる場合はオフと表示し、再設定できる",
+    async () => {
+      const oldKey = new Uint8Array(vapid);
+      oldKey[1] ^= 1;
+      subscription.options.applicationServerKey = oldKey.buffer;
+      const restarted = createWebPush();
+      await restarted.setLanguage("ja");
+      assert.equal(restarted.getSnapshot().config?.enabled, false);
+      assert.equal(await restarted.run({ kind: "subscribe" }), true);
+      assert.equal(restarted.getSnapshot().config?.enabled, true);
+    },
+  );
 
   await t.test(
     "VAPID 公開鍵が変わったら古い購読を解除してから購読する",

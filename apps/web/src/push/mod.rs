@@ -4,6 +4,7 @@ mod notification;
 
 use crate::{
     auth::{Auth, Browser},
+    diagnostics::{Failure, Incident, lock},
     http::Web,
 };
 use axum::{
@@ -18,7 +19,7 @@ use sad_web_push::SubscriptionInfo;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io,
     sync::{Arc, Mutex},
 };
@@ -69,7 +70,15 @@ pub struct Presence {
     team_id: Option<String>,
 }
 
+#[derive(Default)]
+struct PendingRevocation {
+    revoked: bool,
+    failures: Incident,
+}
+
 pub struct Push {
+    revocations: Mutex<HashMap<String, PendingRevocation>>,
+    refresh_failures: Mutex<Incident>,
     delivery: Delivery,
     visible: Mutex<HashMap<u64, (String, Presence)>>,
     refresh: watch::Sender<()>,
@@ -86,6 +95,8 @@ impl Push {
         Ok((
             Self {
                 delivery: Delivery::new(auth)?,
+                revocations: Mutex::default(),
+                refresh_failures: Mutex::default(),
                 visible: Mutex::default(),
                 refresh,
             },
@@ -98,11 +109,65 @@ impl Push {
     }
 
     pub fn refresh(&self) {
-        let _ = self.refresh.send(());
+        if self.refresh.send(()).is_err() {
+            lock(&self.refresh_failures, "refresh")
+                .failed(Failure::new("refresh", "channel_closed"));
+        }
+    }
+
+    // Serialize retries with a new pairing so an old failed write can never
+    // undo the latest successful change.
+    pub fn revoked(&self, auth: &Auth, host: &str, revoked: bool) {
+        let mut changes = lock(&self.revocations, "revocations");
+        match auth.set_push_revoked(host, revoked) {
+            Ok(()) => {
+                if let Some(mut change) = changes.remove(host) {
+                    change.failures.recovered();
+                }
+            }
+            Err(error) => {
+                let change = changes.entry(host.to_owned()).or_default();
+                change.revoked = revoked;
+                change.failures.failed(error);
+            }
+        }
+        self.refresh();
+    }
+
+    fn retry_revocations(&self, auth: &Auth) -> bool {
+        let mut changes = lock(&self.revocations, "revocations");
+        changes.retain(
+            |host, change| match auth.set_push_revoked(host, change.revoked) {
+                Ok(()) => {
+                    change.failures.recovered();
+                    false
+                }
+                Err(error) => {
+                    change.failures.failed(error);
+                    true
+                }
+            },
+        );
+        !changes.is_empty()
+    }
+
+    // A failed write for one Host must neither undo a successful pairing
+    // nor prevent another Host's subscriptions from being refreshed.
+    fn revoked_hosts(&self, auth: &Auth) -> Result<HashSet<String>, Failure> {
+        let changes = lock(&self.revocations, "revocations");
+        let mut revoked = auth.revoked_push_hosts()?;
+        for (host, change) in changes.iter() {
+            if change.revoked {
+                revoked.insert(host.clone());
+            } else {
+                revoked.remove(host);
+            }
+        }
+        Ok(revoked)
     }
 
     pub fn presence(&self, tab: u64, browser: &str, presence: Option<Presence>) {
-        let mut tabs = self.visible.lock().unwrap();
+        let mut tabs = lock(&self.visible, "presence");
         if let Some(presence) = presence.filter(|p| p.visible) {
             tabs.insert(tab, (browser.to_owned(), presence));
         } else {
@@ -111,7 +176,7 @@ impl Push {
     }
 
     fn displayed(&self, browser: &str, target: &notification::Target) -> bool {
-        self.visible.lock().unwrap().values().any(|(owner, p)| {
+        lock(&self.visible, "presence").values().any(|(owner, p)| {
             owner == browser
                 && p.host_key.as_ref() == Some(&target.host_key)
                 && match &target.team_id {

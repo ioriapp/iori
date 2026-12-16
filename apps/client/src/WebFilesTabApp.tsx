@@ -414,7 +414,7 @@ function FilesTabHeader({ tab }: { tab: WebFilesTab }) {
         </PopoverTrigger>
         <PopoverContent
           align="start"
-          className="max-h-(--radix-popover-content-available-height) w-fit max-w-[min(36rem,calc(100vw-1rem))] gap-1 overflow-auto [overflow-wrap:anywhere]"
+          className="w-fit max-w-[min(36rem,calc(100vw-1rem))] gap-1 [overflow-wrap:anywhere]"
         >
           <span>{target}</span>
           {target !== worktree && <span>{worktree}</span>}

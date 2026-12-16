@@ -88,6 +88,7 @@ import {
 } from "./worktree-removal-flow.ts";
 import { SidebarResize } from "./workspace/SidebarResize.tsx";
 import { StatusBar } from "./workspace/StatusBar.tsx";
+import { TerminalWaiting } from "./workspace/TerminalWaiting.tsx";
 import type {
   AttentionRequest,
   CreationTarget,
@@ -540,6 +541,8 @@ function WorkspaceFrameInner({
 
   const {
     repeatedOutput,
+    openingNotification,
+    attentionToOpen,
     attentionItems,
     setAttentionToOpen,
     openAttention,
@@ -567,6 +570,9 @@ function WorkspaceFrameInner({
     childrenByHost,
     childDisplay,
     notificationPreferences,
+    cancelWorkspaceRestore: mobileSession.pending
+      ? mobileSession.clear
+      : undefined,
     terminalToOpen,
     selectedTarget,
     scope,
@@ -1016,10 +1022,12 @@ function WorkspaceFrameInner({
       );
     };
 
+  const deferMobileHome =
+    isMobile && !selectedTarget && (openingNotification || Boolean(teamsHost));
   const mobileBoards = useMobileBoards(
     state.connectedHosts,
     terminalLists,
-    isMobile && !selectedTarget,
+    isMobile && !selectedTarget && !deferMobileHome,
   );
   const openWorktrees: OpenWorktree[] = navigationHosts.flatMap((host) =>
     navigationFolders
@@ -1389,10 +1397,11 @@ function WorkspaceFrameInner({
     focusConsumed,
     canPopout,
     isTabPoppedOut: popout.isPoppedOutTab,
-    openFilesTab: native.isProductWeb
-      ? (panelId, showError) =>
-          filesTabOpeners.current.get(panelId)?.(showError)
-      : undefined,
+    openFilesTab:
+      native.isProductWeb && !isMobile
+        ? (panelId, showError) =>
+            filesTabOpeners.current.get(panelId)?.(showError)
+        : undefined,
     popoutTab: (tabId, panelId) => void popout.popoutTab(tabId, panelId),
     focusPopout: popout.focusPopout,
     returnPopout: popout.returnPopout,
@@ -1695,66 +1704,74 @@ function WorkspaceFrameInner({
             </WorkspaceInlineAlert>
           )}
           <WorkspaceViewServicesContext.Provider value={viewServices}>
-            <WorkspaceBody
-              target={target}
-              targetName={targetName}
-              scope={scope}
-              isMobile={isMobile}
-              sidebarHasFolders={sidebarFolders.length > 0}
-              layoutError={layoutError}
-              layoutLoading={layoutLoading}
-              layoutReady={layoutReady}
-              pendingOpen={Boolean(boardToOpen || viewToOpen)}
-              tabs={tabs}
-              activeMobileTab={activeMobileTab}
-              openWorktrees={openWorktrees}
-              connectedHosts={state.connectedHosts}
-              mobileBoards={mobileBoards}
-              terminalLists={terminalLists}
-              sessionsFor={sessionsForWorktree}
-              hosts={hosts}
-              attentionItems={attentionItems}
-              childrenByHost={childrenByHost}
-              currentHostKey={currentHostKey}
-              dockRoot={dockRoot}
-              dockContext={dockContext}
-              maximizedGroup={maximizedGroup}
-              maximizedDockGroup={maximizedDockGroup}
-              kindOfGroup={dock.kindOfGroup}
-              t={t}
-              startScreen={startScreen}
-              renderAll={renderAll}
-              onBoard={(item, conversation) => {
-                setBoardToOpen({
-                  hostKey: item.host.publicKey,
-                  cwd: item.worktree.path,
-                  conversation,
-                });
-                openTarget(item.host, item.folder, item.worktree);
-              }}
-              onAttention={(item) => void openAttention(item)}
-              onOpenWorktree={(item) =>
-                openTarget(item.host, item.folder, item.worktree)
-              }
-              onSettings={() => onSettings()}
-              onQuickOpen={() => handleQuickOpenAllChange(true)}
-              onRetryLoadLayout={() =>
-                void loadTargetLayout(scope, selectedTarget, isMobile)
-              }
-              onDiscardLayout={() => discardLayout(scope)}
-              onStopChild={(child) => void stopChild(currentHostKey, child)}
-              onNewMobileTab={() => {
-                dock.pendingPosition = undefined;
-                setShellPickerOpen(true);
-              }}
-              onSelectTab={(tabId) => activateTab(tabId)}
-              onOpenView={(kind) => addPanel(kind)}
-              onOpenTerminalSession={(terminal) => openTerminal(terminal)}
-              onCloseTab={(tabId) => handleCloseTab(tabId)}
-              onDockReady={onDockReady}
-              onCloseMaximize={closeMaximize}
-              onBeginMaximizedResize={beginMaximizedResize}
-            />
+            {deferMobileHome ? (
+              <TerminalWaiting t={t} />
+            ) : (
+              <WorkspaceBody
+                target={target}
+                targetName={targetName}
+                scope={scope}
+                isMobile={isMobile}
+                sidebarHasFolders={sidebarFolders.length > 0}
+                layoutError={layoutError}
+                layoutLoading={layoutLoading}
+                layoutReady={layoutReady}
+                pendingOpen={Boolean(
+                  boardToOpen ||
+                  viewToOpen ||
+                  (isMobile && attentionToOpen?.notificationCwd),
+                )}
+                tabs={tabs}
+                activeMobileTab={activeMobileTab}
+                openWorktrees={openWorktrees}
+                connectedHosts={state.connectedHosts}
+                mobileBoards={mobileBoards}
+                terminalLists={terminalLists}
+                sessionsFor={sessionsForWorktree}
+                hosts={hosts}
+                attentionItems={attentionItems}
+                childrenByHost={childrenByHost}
+                currentHostKey={currentHostKey}
+                dockRoot={dockRoot}
+                dockContext={dockContext}
+                maximizedGroup={maximizedGroup}
+                maximizedDockGroup={maximizedDockGroup}
+                kindOfGroup={dock.kindOfGroup}
+                t={t}
+                startScreen={startScreen}
+                renderAll={renderAll}
+                onBoard={(item, conversation) => {
+                  setBoardToOpen({
+                    hostKey: item.host.publicKey,
+                    cwd: item.worktree.path,
+                    conversation,
+                  });
+                  openTarget(item.host, item.folder, item.worktree);
+                }}
+                onAttention={(item) => void openAttention(item)}
+                onOpenWorktree={(item) =>
+                  openTarget(item.host, item.folder, item.worktree)
+                }
+                onSettings={() => onSettings()}
+                onQuickOpen={() => handleQuickOpenAllChange(true)}
+                onRetryLoadLayout={() =>
+                  void loadTargetLayout(scope, selectedTarget, isMobile)
+                }
+                onDiscardLayout={() => discardLayout(scope)}
+                onStopChild={(child) => void stopChild(currentHostKey, child)}
+                onNewMobileTab={() => {
+                  dock.pendingPosition = undefined;
+                  setShellPickerOpen(true);
+                }}
+                onSelectTab={(tabId) => activateTab(tabId)}
+                onOpenView={(kind) => addPanel(kind)}
+                onOpenTerminalSession={(terminal) => openTerminal(terminal)}
+                onCloseTab={(tabId) => handleCloseTab(tabId)}
+                onDockReady={onDockReady}
+                onCloseMaximize={closeMaximize}
+                onBeginMaximizedResize={beginMaximizedResize}
+              />
+            )}
           </WorkspaceViewServicesContext.Provider>
         </section>
       </main>

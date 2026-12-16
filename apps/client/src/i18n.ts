@@ -1650,6 +1650,17 @@ const japanese: Record<string, string> = {
   "Enlarge QR code": "QRコードを拡大",
   Continue: "次へ",
   "Scan QR code": "QRコードを読み取る",
+  "Scan the Host’s QR code with your camera.":
+    "カメラでHostのQRコードを読み取ってください。",
+  "Starting camera": "カメラを起動中",
+  "Allow camera access in your browser settings, or paste the invitation instead.":
+    "ブラウザの設定でカメラへのアクセスを許可するか、招待コードを貼り付けてください。",
+  "Could not start the camera. Paste the invitation instead.":
+    "カメラを起動できませんでした。招待コードを貼り付けてください。",
+  "Camera QR scanning requires HTTPS. Paste the invitation instead.":
+    "カメラでのQRコード読み取りにはHTTPSが必要です。招待コードを貼り付けてください。",
+  "This QR code is not an iori Host invitation. Paste the invitation instead.":
+    "このQRコードはiori Hostの招待コードではありません。招待コードを貼り付けてください。",
   "Confirm registration": "登録の確認",
   Host: "Host",
   Address: "接続先",

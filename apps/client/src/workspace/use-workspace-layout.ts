@@ -123,11 +123,13 @@ export function useWorkspaceLayout({
       templateApplied.current = false;
       templateAgentPanel.current = undefined;
       try {
-        const popoutSaved = parseSavedPopoutFilesState(
-          await native
-            .loadView<unknown>(POPOUT_FILES_STATE_VIEW_KEY)
-            .catch(() => null),
-        );
+        const popoutSaved = native.isWebRuntime
+          ? null
+          : parseSavedPopoutFilesState(
+              await native
+                .loadView<unknown>(POPOUT_FILES_STATE_VIEW_KEY)
+                .catch(() => null),
+            );
         if (layoutScope.current !== targetScope) return;
         const shouldClearPopout = Boolean(
           popoutSaved &&

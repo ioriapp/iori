@@ -253,13 +253,10 @@ function PrDetailView({
   };
 
   return (
-    <div
-      className="flex min-h-0 flex-1 flex-col overflow-hidden"
-      data-iori-part="pr-detail"
-    >
-      <header className="flex flex-col gap-2.5 border-b border-border px-4 py-3">
+    <div className="min-h-0 flex-1 overflow-y-auto" data-iori-part="pr-detail">
+      <header className="flex flex-col gap-2.5 border-b border-border px-4 py-3 [overflow-wrap:anywhere]">
         <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+          <div className="flex min-w-0 flex-1 basis-48 flex-col gap-1.5">
             <div className="flex flex-wrap items-center gap-2">
               <PrStateBadge state={pr.state} />
               <span className="font-mono text-xs text-muted-foreground">
@@ -273,7 +270,7 @@ function PrDetailView({
               {pr.title}
             </h2>
           </div>
-          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+          <div className="flex max-w-full flex-wrap items-center gap-1.5">
             <Button
               type="button"
               variant="ghost"
@@ -375,10 +372,10 @@ function PrDetailView({
             setSection(value);
           }
         }}
-        className="flex min-h-0 flex-1 flex-col gap-0"
+        className="gap-0"
       >
-        <div className="border-b border-border px-4">
-          <TabsList variant="line" className="border-b-0">
+        <div className="overflow-x-auto border-b border-border px-4">
+          <TabsList variant="line" className="w-max border-b-0">
             <TabsTrigger value="overview">
               {ja ? "概要" : "Overview"}
             </TabsTrigger>
@@ -401,7 +398,7 @@ function PrDetailView({
 
         <TabsContent
           value="overview"
-          className="min-h-0 flex-1 overflow-y-auto px-4 py-3"
+          className="px-4 py-3"
           data-iori-part="pr-body"
         >
           {ciSummary && (
@@ -437,7 +434,7 @@ function PrDetailView({
 
         <TabsContent
           value="files"
-          className="min-h-0 flex-1 overflow-y-auto px-4 py-3"
+          className="px-4 py-3"
           data-iori-part="pr-files"
         >
           {pr.files.length === 0 ? (
@@ -499,7 +496,7 @@ function PrDetailView({
 
         <TabsContent
           value="comments"
-          className="min-h-0 flex-1 overflow-y-auto px-4 py-3"
+          className="px-4 py-3"
           data-iori-part="pr-comments"
         >
           {pr.comments.length === 0 ? (

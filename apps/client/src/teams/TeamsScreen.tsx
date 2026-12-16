@@ -173,8 +173,8 @@ export function TeamsScreen({
           </TeamContext.Provider>
         </CliIconHost.Provider>
       ) : (
-        <div className="mx-auto flex w-full max-w-[960px] flex-col gap-5 px-6 py-5 max-md:px-4 max-md:py-3">
-          <div className="hidden max-md:flex">
+        <div className="mx-auto flex w-full max-w-[960px] flex-col gap-5 px-6 py-5 mobile:px-4 mobile:py-3">
+          <div className="hidden mobile:flex">
             <SidebarTrigger
               className="size-11"
               aria-label={t("Open sidebar")}

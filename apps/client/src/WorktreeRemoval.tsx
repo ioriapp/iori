@@ -28,7 +28,6 @@ import {
 } from "./worktree-removal-flow.ts";
 import { FieldRow, SettingsSection } from "./components/page-layout.tsx";
 import { worktreeLabel } from "./workspace-panel.tsx";
-import { MiddleEllipsis } from "./MiddleEllipsis.tsx";
 
 const workStates: Record<WorktreeRemovalWorking["state"], string> = {
   running: "Running",
@@ -82,20 +81,18 @@ function initialSelection(
 
 function Name({
   children,
-  middle = false,
   ...rest
 }: {
   children: string;
-  middle?: boolean;
   "data-iori-removal-name"?: string;
 }) {
   return (
-    <span className="block min-w-0 flex-1 truncate" title={children} {...rest}>
-      {middle ? (
-        <MiddleEllipsis text={children} className="block w-full" />
-      ) : (
-        children
-      )}
+    <span
+      className="block min-w-0 [overflow-wrap:anywhere]"
+      title={children}
+      {...rest}
+    >
+      {children}
     </span>
   );
 }
@@ -396,7 +393,7 @@ export function WorktreeRemoval({
         {body && (
           // Only the body scrolls when it overflows; the title and buttons
           // stay in place.
-          <DialogBody>
+          <DialogBody className="grid-cols-1 [overflow-wrap:anywhere]">
             {failures &&
               !multiple &&
               failures
@@ -468,7 +465,7 @@ export function WorktreeRemoval({
                           )
                         }
                       />
-                      <Name middle data-iori-removal-name={item.path}>
+                      <Name data-iori-removal-name={item.path}>
                         {name(item)}
                       </Name>
                       {candidateReasons(item)}
@@ -498,7 +495,7 @@ export function WorktreeRemoval({
                       key={failure.path}
                       className="grid min-w-0 grid-cols-1 gap-1 py-2 first:pt-0 last:pb-0"
                     >
-                      <Name middle>
+                      <Name>
                         {worktreeLabel(undefined, failure.path, path)}
                       </Name>
                       <PreviousFailure failure={failure} t={t} />
@@ -542,7 +539,7 @@ export function WorktreeRemoval({
                         return (
                           <FieldRow
                             key={item.path}
-                            label={<Name middle>{name(item)}</Name>}
+                            label={<Name>{name(item)}</Name>}
                             description={
                               paths && (
                                 <>
@@ -575,7 +572,7 @@ export function WorktreeRemoval({
                       {detached.map((item) => (
                         <FieldRow
                           key={item.path}
-                          label={<Name middle>{name(item)}</Name>}
+                          label={<Name>{name(item)}</Name>}
                         >
                           <span>{commitCount(item.detachedCommits!)}</span>
                         </FieldRow>
@@ -597,7 +594,7 @@ export function WorktreeRemoval({
                       {rebasing.map((item) => (
                         <FieldRow
                           key={item.path}
-                          label={<Name middle>{name(item)}</Name>}
+                          label={<Name>{name(item)}</Name>}
                           description={t(
                             "Original commits stay on {branch}",
                           ).replace("{branch}", () => item.rebasingBranch!)}
@@ -631,8 +628,8 @@ export function WorktreeRemoval({
                             className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3.5"
                             data-iori-removal-branch={branch}
                           >
-                            <div className="min-w-0 max-w-full flex-1 text-sm font-medium text-foreground">
-                              <Name middle>{branch}</Name>
+                            <div className="min-w-0 max-w-full flex-1 text-sm font-medium text-foreground mobile:basis-full">
+                              <Name>{branch}</Name>
                               {/* Marking the branch replaces the count with
                                   what disappears, in the body's own color. */}
                               <p
@@ -728,7 +725,7 @@ export function WorktreeRemoval({
                   );
                   return unique.length === 1 ? (
                     <code
-                      className="block max-w-full truncate rounded bg-muted/60 px-2 py-1 font-mono text-[0.7rem] text-muted-foreground"
+                      className="block max-w-full rounded bg-muted/60 px-2 py-1 font-mono text-[0.7rem] whitespace-pre-wrap text-muted-foreground"
                       title={unique[0]}
                     >
                       {unique[0]}
@@ -738,13 +735,11 @@ export function WorktreeRemoval({
                       {source.map((item) => (
                         <div
                           key={item.path}
-                          className="flex min-w-0 items-center gap-1.5 text-[0.7rem] text-muted-foreground"
+                          className="flex min-w-0 flex-wrap items-baseline gap-1.5 text-[0.7rem] text-muted-foreground"
                         >
-                          <span className="shrink-0 truncate">
-                            {name(item)}:
-                          </span>
+                          <span>{name(item)}:</span>
                           <code
-                            className="min-w-0 flex-1 truncate rounded bg-muted/60 px-1.5 py-0.5 font-mono"
+                            className="min-w-0 flex-auto rounded bg-muted/60 px-1.5 py-0.5 font-mono whitespace-pre-wrap"
                             title={item.removeCommand!.trim()}
                           >
                             {item.removeCommand!.trim()}

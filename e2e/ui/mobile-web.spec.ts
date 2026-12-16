@@ -1,9 +1,11 @@
 import type { Page } from "@playwright/test";
 import { launch } from "./fixtures/journeys.ts";
+import { git, repository } from "./support/reading.ts";
 import {
   type App,
   expect,
   openFolder,
+  registerWebHost,
   terminalId,
   test,
   visibleTerminal,
@@ -60,6 +62,46 @@ test.describe("モバイルブラウザ", { tag: ["@phone", "@web-only"] }, () =
     await expect(
       page.getByRole("button", { name: "Switch to live input" }),
     ).toBeInViewport({ ratio: 1 });
+  });
+
+  test("まとめて入力を広げても閉じても選択した位置から編集を続けられる", async ({
+    page,
+    registeredApp: app,
+  }) => {
+    await openTerminal(page, app);
+    await page.getByRole("button", { name: "Switch to batch input" }).tap();
+    const input = visibleTerminal(page).getByRole("textbox", {
+      name: "Type a command…",
+    });
+    const expand = page.getByRole("button", { name: "Expand input" });
+    const sheet = page.getByRole("dialog", { name: "Input" });
+    const expanded = sheet.getByRole("textbox");
+    const close = sheet.getByRole("button", { name: "Close" });
+    await input.fill("ace");
+    await input.press("ArrowLeft");
+    await input.press("Shift+ArrowLeft");
+    await expand.tap();
+    await expect(expanded).toBeFocused();
+    await expanded.press("b");
+    await expect(expanded).toHaveValue("abe");
+    await expanded.press("ArrowRight");
+    await expanded.press("Shift+ArrowLeft");
+    await close.tap();
+    await expect(sheet).toBeHidden();
+    await expect(input).toBeFocused();
+    await input.press("c");
+    await expect(input).toHaveValue("abc");
+
+    await input.press("Home");
+    await input.blur();
+    await expand.tap();
+    await expect(expanded).toBeFocused();
+    await expanded.press("d");
+    await expect(expanded).toHaveValue("abcd");
+    await expanded.blur();
+    await close.tap();
+    await expect(sheet).toBeHidden();
+    await expect(input).not.toBeFocused();
   });
 
   test("戻る操作でダイアログ、ファイルの詳細、Files タブから順に戻りホームに移る", async ({
@@ -119,5 +161,113 @@ test.describe("モバイルブラウザ", { tag: ["@phone", "@web-only"] }, () =
     ).toBeVisible();
     await page.goBack();
     await expect(home).toBeVisible();
+  });
+
+  test.describe("セルフホスト WebUI", () => {
+    test.use({ selfHostedWeb: true });
+    if (process.env.IORI_PORT) test.describe.configure({ mode: "default" });
+
+    test("Files に worktree の切替と 3 つの操作を表示し、メニューに「新しいタブで開く」を表示しない", async ({
+      page,
+      app,
+    }) => {
+      await repository(app.folder);
+      const feature = `${app.folder}-feature`;
+      git(app.folder, "worktree", "add", "-b", "feature", feature);
+      await registerWebHost(page, app);
+      await openFolder(page, app, true);
+      await page.getByRole("button", { name: "Open sidebar" }).tap();
+      await page.getByRole("button", { name: "feature", exact: true }).tap();
+      await page.getByRole("button", { name: "Files", exact: true }).tap();
+      const toolbar = page.locator('[data-iori-part="files-list-header"]');
+      const controls = [
+        "feature",
+        "Filter by file name",
+        "Search in workspace",
+        "More actions",
+      ];
+      for (const width of [390, 428]) {
+        await page.setViewportSize({ width, height: 844 });
+        await expect(toolbar.getByRole("button")).toHaveCount(controls.length);
+        for (const name of controls)
+          await expect(
+            toolbar.getByRole("button", { name, exact: true }),
+          ).toBeInViewport({ ratio: 1 });
+        await toolbar.getByRole("button", { name: "More actions" }).tap();
+        const menu = page.getByRole("menu");
+        await expect(
+          menu.getByRole("menuitem", { name: "New file…" }),
+        ).toBeVisible();
+        await expect(
+          menu.getByRole("menuitem", { name: "Open in a new tab" }),
+        ).toHaveCount(0);
+        await menu.press("Escape");
+        await expect(menu).toBeHidden();
+      }
+    });
+
+    test("横向きで起動しても Host のアンインストール操作を表示せず Git の変更ファイルから差分を開ける", async ({
+      page,
+      app,
+    }) => {
+      await repository(app.folder);
+      await app.files({ "notes.md": "# Changed notes\n" });
+      await page.setViewportSize({ width: 844, height: 390 });
+      await registerWebHost(page, app);
+      await openFolder(page, app, true);
+      await page.getByRole("button", { name: "Open sidebar" }).tap();
+      await page.getByRole("button", { name: "Settings", exact: true }).tap();
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      const version = settings.getByRole("button", {
+        name: "Version",
+        exact: true,
+      });
+      await version.scrollIntoViewIfNeeded();
+      await version.tap();
+      await expect(
+        settings.getByText("Uninstall iori Host", { exact: true }),
+      ).toBeVisible();
+      await expect(
+        settings.getByRole("button", { name: "Uninstall", exact: true }),
+      ).toHaveCount(0);
+      await settings.getByRole("button", { name: "Close", exact: true }).tap();
+      await page.getByRole("button", { name: "Git", exact: true }).tap();
+      await page.getByRole("button", { name: /notes\.md/ }).tap();
+      const diff = page.locator('[data-iori-scroll="git-diff"]');
+      await expect(diff).toBeVisible();
+      await expect(diff).toContainText("Changed notes");
+    });
+
+    test("通知リンクから開くと同じ worktree の保存済み Files より通知先の Terminal を優先し URL から通知情報を除去する", async ({
+      page,
+      app,
+    }) => {
+      await repository(app.folder);
+      await registerWebHost(page, app);
+      await openFolder(page, app, true);
+      await launch(page, app.cliId);
+      const id = await terminalId(visibleTerminal(page));
+      const target = Buffer.from(
+        JSON.stringify({ hostKey: app.hostKey, terminalId: id }),
+      ).toString("base64url");
+      await page.getByRole("button", { name: "Files", exact: true }).tap();
+      const files = page.getByRole("tree", { name: "Files" });
+      await expect(files).toBeVisible();
+      await page.reload();
+      await expect(files).toBeVisible();
+
+      // Keep this tab's sessionStorage and load a new document with the fragment.
+      await page.goto("about:blank");
+      const root = new URL("/", app.url).href;
+      await page.goto(root + "#notify=" + target);
+      await expect(page).toHaveURL(root);
+      await expect(
+        page
+          .getByRole("navigation", { name: "Open tabs" })
+          .getByRole("button", { name: app.cliId, exact: true }),
+      ).toHaveAttribute("aria-current", "page");
+      await expect(visibleTerminal(page)).toBeVisible();
+      await expect(files).toBeHidden();
+    });
   });
 });

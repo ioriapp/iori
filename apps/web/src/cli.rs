@@ -1,5 +1,6 @@
 use crate::{
     auth,
+    diagnostics::{Failure, io_stage},
     http::{self, Site, Web},
     storage,
 };
@@ -69,18 +70,19 @@ fn default_dir() -> io::Result<PathBuf> {
             })
         });
     root.map(|p| p.join("iori-web"))
-        .ok_or_else(|| io::Error::other("specify --data-dir DIR"))
+        .ok_or_else(|| Failure::new("config", "missing_directory").advice("specify --data-dir DIR"))
 }
 
 fn read_config(dir: &Path) -> io::Result<Config> {
     let bytes = storage::read(&dir.join("config.json")).map_err(|e| {
         if e.kind() == io::ErrorKind::NotFound {
-            io::Error::other(CONFIGURE)
+            Failure::new("config", "missing_config").advice(CONFIGURE)
         } else {
-            e
+            io_stage("read_config")(e)
         }
     })?;
-    serde_json::from_slice(&bytes).map_err(|_| io::Error::other(CONFIGURE))
+    serde_json::from_slice(&bytes)
+        .map_err(|_| Failure::new("config", "invalid_config").advice(CONFIGURE))
 }
 
 fn set_config(dir: &Path, url: &str, listen: &str) -> io::Result<()> {
@@ -88,10 +90,10 @@ fn set_config(dir: &Path, url: &str, listen: &str) -> io::Result<()> {
     if !listen.rsplit_once(':').is_some_and(|(host, port)| {
         !host.is_empty() && url::Host::parse(host).is_ok() && port.parse::<u16>().is_ok()
     }) {
-        return Err(io::Error::other("expected --listen HOST:PORT"));
+        return Err(Failure::new("config", "invalid_listen").advice("expected --listen HOST:PORT"));
     }
-    storage::prepare(dir)?;
-    let _lock = storage::lock(dir)?;
+    storage::prepare(dir).map_err(io_stage("data_directory"))?;
+    let _lock = storage::lock(dir).map_err(io_stage("lock"))?;
     let config = Config {
         public_url: site.origin,
         listen: listen.to_owned(),
@@ -100,18 +102,21 @@ fn set_config(dir: &Path, url: &str, listen: &str) -> io::Result<()> {
         &dir.join("config.json"),
         &serde_json::to_vec_pretty(&config)?,
     )
+    .map_err(io_stage("write_config"))
 }
 
 pub async fn run() -> io::Result<()> {
-    let mut args = env::args().skip(1);
+    let usage = || Failure::new("arguments", "invalid_arguments").advice(USAGE);
+    let mut args = env::args_os()
+        .skip(1)
+        .map(|arg| arg.into_string().map_err(|_| usage()));
     let mut positional = Vec::new();
     let mut data_dir = None;
     let mut url = None;
     let mut listen = None;
     let mut static_dir = None;
     let mut name = None;
-    let usage = || io::Error::other(USAGE);
-    while let Some(arg) = args.next() {
+    while let Some(arg) = args.next().transpose()? {
         let slot = match arg.as_str() {
             "--data-dir" => &mut data_dir,
             "--public-url" => &mut url,
@@ -124,7 +129,10 @@ pub async fn run() -> io::Result<()> {
                 continue;
             }
         };
-        if slot.replace(args.next().ok_or_else(usage)?).is_some() {
+        if slot
+            .replace(args.next().transpose()?.ok_or_else(usage)?)
+            .is_some()
+        {
             return Err(usage());
         }
     }
@@ -155,29 +163,42 @@ pub async fn run() -> io::Result<()> {
         _ => return Err(usage()),
     };
     read_config(&dir)?;
-    manage(&dir, command).await
+    manage(&dir, command).await.map_err(io_stage("management"))
 }
 
 async fn serve(dir: &Path, static_dir: Option<&Path>) -> io::Result<()> {
-    storage::prepare(dir)?;
-    let _lock = storage::lock(dir)?;
+    storage::prepare(dir).map_err(io_stage("data_directory"))?;
+    let _lock = storage::lock(dir).map_err(io_stage("lock"))?;
     let config = read_config(dir)?;
     let site = Site::parse(&config.public_url)?;
     let web = Web::open(dir, site, http::assets(static_dir)?).await?;
-    let public = TcpListener::bind(config.listen).await?;
-    let local = TcpListener::bind(("127.0.0.1", 0)).await?;
+    let public = TcpListener::bind(config.listen)
+        .await
+        .map_err(io_stage("listen"))?;
+    let local = TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .map_err(io_stage("control_listen"))?;
     let control = Control {
-        port: local.local_addr()?.port(),
-        token: auth::secret().map_err(|_| io::Error::other("cannot create control token"))?,
+        port: local
+            .local_addr()
+            .map_err(io_stage("control_listen"))?
+            .port(),
+        token: auth::secret().map_err(|_| {
+            Failure::new("control_token", "crypto").advice("cannot create control token")
+        })?,
     };
     let path = dir.join("control.json");
-    storage::write(&path, &serde_json::to_vec(&control)?)?;
+    storage::write(&path, &serde_json::to_vec(&control)?).map_err(io_stage("write_control"))?;
     let result = tokio::select! {
-        result = axum::serve(public, http::router(web.clone())) => result,
-        result = control_loop(local, web, control.token) => result,
-        result = shutdown_signal() => result,
+        result = axum::serve(public, http::router(web.clone())) => result.map_err(io_stage("serve")),
+        result = control_loop(local, web, control.token) => result.map_err(io_stage("control")),
+        result = shutdown_signal() => result.map_err(io_stage("shutdown")),
     };
-    let _ = fs::remove_file(path);
+    if let Err(error) = fs::remove_file(path)
+        && error.kind() != io::ErrorKind::NotFound
+    {
+        Failure::new("remove_control", "io_error").log("cli-failed");
+    }
     result
 }
 
@@ -195,6 +216,19 @@ async fn shutdown_signal() -> io::Result<()> {
     tokio::signal::ctrl_c().await
 }
 
+fn control_error(stage: &'static str, error: io::Error) {
+    use io::ErrorKind;
+    if !matches!(
+        error.kind(),
+        ErrorKind::BrokenPipe
+            | ErrorKind::ConnectionReset
+            | ErrorKind::ConnectionAborted
+            | ErrorKind::NotConnected
+    ) {
+        Failure::new(stage, "io_error").log("control-failed");
+    }
+}
+
 async fn control_loop(local: TcpListener, web: Arc<Web>, token: String) -> io::Result<()> {
     loop {
         let (mut socket, _) = local.accept().await?;
@@ -202,13 +236,11 @@ async fn control_loop(local: TcpListener, web: Arc<Web>, token: String) -> io::R
         let web = web.clone();
         tokio::spawn(async move {
             let mut bytes = Vec::new();
-            if (&mut socket)
-                .take(4097)
-                .read_to_end(&mut bytes)
-                .await
-                .is_err()
-                || bytes.len() > 4096
-            {
+            if let Err(error) = (&mut socket).take(4097).read_to_end(&mut bytes).await {
+                control_error("read", error);
+                return;
+            }
+            if bytes.len() > 4096 {
                 return;
             }
             let Ok(request) = serde_json::from_slice::<Request>(&bytes) else {
@@ -226,16 +258,22 @@ async fn control_loop(local: TcpListener, web: Arc<Web>, token: String) -> io::R
                 Command::Revoke { id } => web.revoke(&id).map(|_| json!(true)),
             };
             let reply = result.unwrap_or_else(|status| json!({"error":status.as_u16()}));
-            let _ = socket.write_all(reply.to_string().as_bytes()).await;
+            if let Err(error) = socket.write_all(reply.to_string().as_bytes()).await {
+                control_error("write", error);
+            }
         });
     }
 }
 
 async fn manage(dir: &Path, command: Command) -> io::Result<()> {
-    let unavailable = || io::Error::other(NOT_RUNNING);
+    let unavailable = || Failure::new("management", "unavailable").advice(NOT_RUNNING);
     let lock = storage::private_file(&dir.join("server.lock"))?;
-    if !matches!(lock.try_lock(), Err(fs::TryLockError::WouldBlock)) {
-        return Err(unavailable());
+    match lock.try_lock() {
+        Err(fs::TryLockError::WouldBlock) => (),
+        Err(fs::TryLockError::Error(_)) => {
+            return Err(Failure::new("management", "lock").advice(NOT_RUNNING));
+        }
+        Ok(()) => return Err(unavailable()),
     }
     let control: Control = serde_json::from_slice(
         &storage::read(&dir.join("control.json")).map_err(|_| unavailable())?,
@@ -255,21 +293,24 @@ async fn manage(dir: &Path, command: Command) -> io::Result<()> {
     socket.read_to_end(&mut bytes).await?;
     let reply: Value = serde_json::from_slice(&bytes).map_err(|_| unavailable())?;
     if let Some(code) = reply.get("error") {
-        return Err(io::Error::other(if code == 404 {
-            "browser not found"
+        return Err(if code == 404 {
+            Failure::new("management", "not_found").advice("browser not found")
         } else {
-            "management request failed"
-        }));
+            Failure::new("management", "request_failed").advice("management request failed")
+        });
     }
     if let (Some(code), Some(url)) = (reply["code"].as_str(), reply["inviteUrl"].as_str()) {
         write_invitation(io::stdout().lock(), code, url)?;
     } else if let Some(browsers) = reply.as_array() {
+        use std::io::Write;
+        let mut out = io::stdout().lock();
         for browser in browsers {
-            println!(
+            writeln!(
+                out,
                 "{}\t{}",
                 browser["id"].as_str().unwrap_or_default(),
                 browser["name"].as_str().unwrap_or_default()
-            );
+            )?;
         }
     }
     Ok(())
@@ -283,6 +324,8 @@ fn write_invitation(mut out: impl io::Write, code: &str, url: &str) -> io::Resul
         for row in qr.render::<Dense1x2>().build().lines() {
             writeln!(out, "\x1b[30;107m{row}\x1b[0m")?;
         }
+    } else {
+        Failure::new("invite", "qr_encoding").log("cli-failed");
     }
     Ok(())
 }

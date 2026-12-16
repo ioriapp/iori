@@ -1,6 +1,7 @@
 use crate::{
     assets,
     auth::{self, Auth, Browser, SESSION_SECONDS},
+    diagnostics::{Failure, io_stage},
     push::{self, Push},
     socket::{self, Hub},
     storage::{self, FileStore, KeyStore},
@@ -44,7 +45,7 @@ pub struct Site {
 impl Site {
     pub fn parse(input: &str) -> io::Result<Self> {
         let invalid = || {
-            io::Error::other(
+            Failure::new("config", "invalid_public_url").advice(
                 "expected --public-url http://HOST[:PORT] or https://HOST[:PORT] without credentials, path, query or fragment",
             )
         };
@@ -120,9 +121,24 @@ pub fn one(headers: &HeaderMap, name: impl AsHeaderName) -> Result<Option<&[u8]>
 pub type Assets = HashMap<String, Bytes>;
 pub fn assets(dir: Option<&FsPath>) -> io::Result<Assets> {
     if let Some(root) = dir {
-        return assets::files(root)?
+        return assets::files(root)
+            .map_err(|error| {
+                if let Some(hint) = error
+                    .get_ref()
+                    .and_then(|e| e.downcast_ref::<assets::InvalidAssets>())
+                {
+                    Failure::new("assets", "invalid_assets").advice(hint.0)
+                } else {
+                    io_stage("assets")(error)
+                }
+            })?
             .into_iter()
-            .map(|(name, path)| Ok((name, Bytes::from(fs::read(path)?))))
+            .map(|(name, path)| {
+                Ok((
+                    name,
+                    Bytes::from(fs::read(path).map_err(io_stage("assets"))?),
+                ))
+            })
             .collect();
     }
     #[cfg(feature = "embed-web")]
@@ -134,9 +150,8 @@ pub fn assets(dir: Option<&FsPath>) -> io::Result<Assets> {
             .collect())
     }
     #[cfg(not(feature = "embed-web"))]
-    Err(io::Error::other(
-        "specify --static-dir DIR or build iori-web with --features embed-web",
-    ))
+    Err(Failure::new("assets", "missing_assets")
+        .advice("specify --static-dir DIR or build iori-web with --features embed-web"))
 }
 
 pub struct Web {
@@ -154,24 +169,24 @@ pub struct Web {
 impl Web {
     pub async fn open(dir: &FsPath, site: Site, assets: Assets) -> io::Result<Arc<Self>> {
         let store = FileStore;
-        let key = store.device_key(dir)?;
+        let key = store.device_key(dir).map_err(io_stage("device_key"))?;
         let core = Arc::new(ClientCore::new(key, storage::registrations(dir)?, &store).await);
         // A damaged 32-byte Ed25519 seed is still a valid key, but identifies
         // a different device. Preserve the original identity on such failures.
         match core
             .load_view::<String>("device-public-key", &store)
             .await
-            .map_err(io::Error::other)?
+            .map_err(|_| Failure::new("device_identity", "database").advice(""))?
         {
             Some(public) if public != core.public_key() => {
-                return Err(io::Error::other(
+                return Err(Failure::new("device_identity", "key_mismatch").advice(
                     "device-key does not match this data directory; restore the original key",
                 ));
             }
             None => core
                 .save_view("device-public-key", json!(core.public_key()), &store)
                 .await
-                .map_err(io::Error::other)?,
+                .map_err(|_| Failure::new("device_identity", "database").advice(""))?,
             _ => (),
         }
         let auth = Auth::open(dir)?;
@@ -255,7 +270,10 @@ pub fn router(web: Arc<Web>) -> Router {
         .route("/api/invites", post(invite))
         .route("/api/browsers", get(browsers))
         .route("/api/browsers/{id}/revoke", post(revoke))
-        .route("/api/uploads/{id}", post(transfer::upload))
+        .route(
+            "/api/uploads/{id}",
+            post(transfer::upload).layer(DefaultBodyLimit::max(transfer::CHUNK_BYTES)),
+        )
         .route("/api/downloads", post(transfer::prepare))
         .route("/api/downloads/{id}", get(transfer::download))
         .route("/ws", get(socket::upgrade))
@@ -273,6 +291,16 @@ async fn protect(State(web): State<Arc<Web>>, mut request: Request, next: Next) 
     } else {
         "no-cache"
     };
+    let stage = match path {
+        "/ws" => "socket",
+        "/api/session" => "session",
+        path if path.starts_with("/api/invites") => "invite",
+        path if path.starts_with("/api/browsers") => "browser",
+        path if path.starts_with("/api/push/") => "push",
+        path if path.starts_with("/api/uploads/") => "upload",
+        path if path.starts_with("/api/downloads") => "download",
+        _ => "assets",
+    };
     let mut response = match one(request.headers(), HOST) {
         Ok(Some(host)) if host == web.site.authority.as_bytes() => {
             match web.authorize(&mut request) {
@@ -287,6 +315,14 @@ async fn protect(State(web): State<Arc<Web>>, mut request: Request, next: Next) 
             .into_response(),
         Err(status) => status.into_response(),
     };
+    if response.status().is_server_error() {
+        Failure {
+            stage,
+            reason: "server_error",
+            status: Some(response.status().as_u16()),
+        }
+        .log("http-failed");
+    }
     let headers = response.headers_mut();
     headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     headers.insert(REFERRER_POLICY, HeaderValue::from_static("same-origin"));

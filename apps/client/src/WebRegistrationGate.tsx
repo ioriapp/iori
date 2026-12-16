@@ -9,11 +9,12 @@ import { Button } from "./components/ui/button.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { translator } from "./i18n.ts";
 import { ErrorMessage } from "./settings/shared.tsx";
+import { webNotifications } from "./web-push.ts";
 import {
   acceptWebInvitation,
   getWebSession,
   onWebSessionProblem,
-  readWebInvitation,
+  watchWebInvitations,
   webInvitationCode,
   webSessionProblem,
   WebRequestError,
@@ -45,6 +46,7 @@ export function WebRegistrationGate({
     try {
       const current = await getWebSession();
       if (current.authenticated) setCode("");
+      else webNotifications.cancel();
       setSession(current);
     } catch {
       setError(
@@ -63,21 +65,17 @@ export function WebRegistrationGate({
     const applyTheme = () => {
       document.documentElement.classList.toggle("dark", scheme.matches);
     };
-    const readInvitation = () => {
-      const invitation = readWebInvitation();
-      if (invitation) {
-        setCode(invitation);
-        if (session) setError(undefined);
-      }
-    };
     applyTheme();
-    readInvitation();
     scheme.addEventListener("change", applyTheme);
-    window.addEventListener("hashchange", readInvitation);
-    return () => {
-      scheme.removeEventListener("change", applyTheme);
-      window.removeEventListener("hashchange", readInvitation);
-    };
+    return () => scheme.removeEventListener("change", applyTheme);
+  }, [showClient]);
+
+  useLayoutEffect(() => {
+    if (showClient) return watchWebInvitations();
+    return watchWebInvitations((invitation) => {
+      setCode(invitation);
+      if (session) setError(undefined);
+    });
   }, [showClient, session]);
 
   async function register() {

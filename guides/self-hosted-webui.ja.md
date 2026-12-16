@@ -115,7 +115,7 @@ docker build -f apps/web/Dockerfile -t iori-web:local .
 ### Host を追加する
 
 1. Host で `iori-host invite` を実行するか、登録済みの iori Client で「デバイス」→「新しいデバイスを招待する」を選びます。
-2. Host の招待コードを WebUI の「Hostに接続する」に貼り付け、「次へ」を選びます。
+2. Host の招待コードを WebUI の「Hostに接続する」に貼り付けて「次へ」を選びます。HTTPS 環境では「QRコードを読み取る」からカメラで読み取ることもできます。
 3. Host と接続先を確認します。「このデバイスの名前」に、Host のデバイス一覧に表示する WebUI サーバーの名前を入力し、「登録する」を選びます。この名前はすべての登録済みブラウザで共通です。
 
 別の Host を追加するには「設定」→「Host」→「iori Hostを追加する」を選びます。各 Host の登録は 1 回で済みます。
@@ -201,4 +201,4 @@ server {
 
 ## LAN 内で HTTP を使う場合
 
-HTTP で接続できるのは `--public-url http://...` を明示した場合だけです。通信が暗号化されず、盗聴されるおそれがあります。LAN 内のアドレスに HTTP で接続すると、ブラウザは[安全な接続環境（Secure Context）](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Secure_Contexts)とみなさず、PWA のインストール、プッシュ通知、クリップボードの読み取りを制限します。`localhost` や `127.0.0.1` などのローカルアドレスは例外です。
+HTTP で接続できるのは `--public-url http://...` を明示した場合だけです。通信が暗号化されず、盗聴されるおそれがあります。LAN 内のアドレスに HTTP で接続すると、ブラウザは[安全な接続環境（Secure Context）](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Secure_Contexts)とみなさず、PWA のインストール、プッシュ通知、カメラによる QR コード読み取り、クリップボードの読み取りを制限します。`localhost` や `127.0.0.1` などのローカルアドレスは例外です。

@@ -83,7 +83,7 @@ export function TeamDetailHeader({
     <div className="sticky top-0 z-(--z-sticky) shrink-0 bg-background">
       <header
         data-iori-team-id={team.id}
-        className="team-save-header flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-border bg-background px-6 py-2.5 max-md:px-2 max-md:py-1.5"
+        className="team-save-header flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-border bg-background px-6 py-2.5 mobile:px-2 mobile:py-1.5"
       >
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1">
           <Button
@@ -105,7 +105,7 @@ export function TeamDetailHeader({
             {!isMobile && <span className="truncate">{team.name}</span>}
           </Button>
 
-          <h1 className="m-0 min-w-0 font-heading text-base font-semibold text-foreground max-md:text-sm">
+          <h1 className="m-0 min-w-0 font-heading text-base font-semibold text-foreground mobile:text-sm">
             <strong
               data-iori-team-version={team.version}
               className="font-semibold"
@@ -114,16 +114,17 @@ export function TeamDetailHeader({
             </strong>
           </h1>
 
-          <span className="text-xs tabular-nums text-muted-foreground max-md:hidden">
-            {t("Version {version}").replace(
-              "{version}",
-              String(record.saved.version),
-            )}
-          </span>
-
-          <div className="max-md:hidden">
-            <TeamSaveStatus dirty={dirty} saveMessage={saveMessage} />
-          </div>
+          {!isMobile && (
+            <>
+              <span className="text-xs tabular-nums text-muted-foreground">
+                {t("Version {version}").replace(
+                  "{version}",
+                  String(record.saved.version),
+                )}
+              </span>
+              <TeamSaveStatus dirty={dirty} saveMessage={saveMessage} />
+            </>
+          )}
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
@@ -143,17 +144,18 @@ export function TeamDetailHeader({
             {!isMobile && <span>{t("History")}</span>}
           </Button>
 
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={!dirty || working}
-            onClick={onUndo}
-            className="max-md:hidden"
-          >
-            <RotateCcw className="size-3.5" aria-hidden="true" />
-            {t("Undo")}
-          </Button>
+          {!isMobile && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={!dirty || working}
+              onClick={onUndo}
+            >
+              <RotateCcw className="size-3.5" aria-hidden="true" />
+              {t("Undo")}
+            </Button>
+          )}
 
           <Button
             type="button"
@@ -161,7 +163,7 @@ export function TeamDetailHeader({
             size="sm"
             disabled={!dirty || working}
             pending={workingOn === "save"}
-            className="team-save-button max-md:h-10 max-md:px-4 max-md:text-sm"
+            className="team-save-button mobile:h-10 mobile:px-4 mobile:text-sm"
             data-iori-action="team-save"
             onClick={onSave}
           >

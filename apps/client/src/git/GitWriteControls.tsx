@@ -271,7 +271,7 @@ export function GitCommitBox({
         </div>
       )}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 mobile:min-w-0 mobile:flex-1">
           <Label
             htmlFor={amendId}
             className="cursor-pointer gap-1.5 text-xs font-normal text-foreground [@media(pointer:coarse)]:min-h-11"

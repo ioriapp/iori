@@ -835,7 +835,7 @@ export function CiLog({
         >
           {findOpen && (
             <div
-              className="flex min-w-0 flex-1 items-center gap-1"
+              className="flex min-w-0 flex-auto items-center gap-1"
               data-iori-part="ci-log-find"
             >
               <Search
@@ -871,7 +871,7 @@ export function CiLog({
                 autoComplete="off"
                 spellCheck={false}
                 data-iori-field="ci-log-find-input"
-                className="h-6 min-w-32 max-w-64 text-xs [@media(pointer:coarse)]:h-9"
+                className="h-6 max-w-64 text-xs [@media(pointer:coarse)]:h-9"
               />
               {query.trim().length > 0 && (
                 <span

@@ -26,19 +26,33 @@ pub fn content_type(name: &str) -> Option<&'static str> {
     })
 }
 
+// Shared by the build script and the server. Preserve only static guidance.
+#[derive(Debug)]
+pub struct InvalidAssets(pub &'static str);
+
+impl std::fmt::Display for InvalidAssets {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for InvalidAssets {}
+
+fn invalid(hint: &'static str) -> io::Error {
+    io::Error::other(InvalidAssets(hint))
+}
+
 // Enumerate the build output once. Request paths never reach the filesystem.
 pub fn files(root: &Path) -> io::Result<Vec<(String, PathBuf)>> {
     fn visit(dir: &Path, prefix: &str, files: &mut Vec<(String, PathBuf)>) -> io::Result<()> {
         if !dir.symlink_metadata()?.is_dir() {
-            return Err(io::Error::other(
-                "expected a static directory without symlinks",
-            ));
+            return Err(invalid("expected a static directory without symlinks"));
         }
         for entry in fs::read_dir(dir)? {
             let entry = entry?;
             let kind = entry.file_type()?;
             if kind.is_symlink() {
-                return Err(io::Error::other("symlinks in web assets are not allowed"));
+                return Err(invalid("symlinks in web assets are not allowed"));
             }
             let name = format!("{prefix}{}", entry.file_name().to_string_lossy());
             if kind.is_dir() && matches!(name.as_str(), "assets" | "icons") {
@@ -52,7 +66,7 @@ pub fn files(root: &Path) -> io::Result<Vec<(String, PathBuf)>> {
     let mut result = Vec::new();
     visit(root, "", &mut result)?;
     if !result.iter().any(|(name, _)| name == "index.html") {
-        return Err(io::Error::other("web assets are missing index.html"));
+        return Err(invalid("web assets are missing index.html"));
     }
     result.sort();
     Ok(result)

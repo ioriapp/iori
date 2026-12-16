@@ -1,0 +1,2 @@
+https://registry.npmjs.org/jsqr/1.4.0
+https://raw.githubusercontent.com/cozmo/jsQR/49a9633931fb8030ac2fc9cecc121d6e5a19f9a3/LICENSE

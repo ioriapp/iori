@@ -42,6 +42,8 @@ import { WindowChrome } from "./WindowChrome.tsx";
 import { native, hasWindowChrome } from "./native.ts";
 import { useWebPresence, WebNotifications } from "./notifications.ts";
 import { webPush } from "./web-push.ts";
+import { canUseWebQrScanner, webQrHttpsRequired } from "./web-qr-scanner.ts";
+import { WebQrScannerDialog } from "./WebQrScannerDialog.tsx";
 import { translator } from "./i18n.ts";
 import { WorkspaceFrame, type LastWorkspaceTarget } from "./WorkspaceFrame.tsx";
 import { pruneOrgKeysForHosts } from "./navigation/sidebar-organization.ts";
@@ -860,14 +862,32 @@ function AppContent({
     };
   }, [mobileWeb]);
 
+  const confirmInvite = (invitation: Invite) => {
+    setInvite(invitation);
+    setName(state.initial?.deviceName ?? "");
+    setInputError(undefined);
+    connection.clearError();
+  };
   const parse = (value: string) => {
     try {
-      setInvite(inviteFromText(value));
-      setName(state.initial?.deviceName ?? "");
-      setInputError(undefined);
-      connection.clearError();
+      confirmInvite(inviteFromText(value));
     } catch {
       setInputError(t("Check the invitation and paste it again."));
+    }
+  };
+
+  const scanNative = async () => {
+    setBusy(true);
+    try {
+      const value = await native.scan();
+      setInput(value);
+      parse(value);
+    } catch {
+      setInputError(
+        t("Could not read the QR code. Paste the invitation instead."),
+      );
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -1069,6 +1089,59 @@ function AppContent({
   );
   const firstRun = !state.host || (state.revoked && adding);
   const canSetupHost = state.initial?.canSetupHost === true;
+  const canScanQr = native.isWebRuntime
+    ? canUseWebQrScanner()
+    : state.initial?.canScanQr;
+  const scanButton = (
+    <Button
+      type="button"
+      variant="outline"
+      disabled={busy}
+      data-iori-action="scan-qr"
+      onClick={native.isWebRuntime ? undefined : scanNative}
+    >
+      {t("Scan QR code")}
+    </Button>
+  );
+  const qrScanner =
+    canScanQr &&
+    (native.isWebRuntime ? (
+      <WebQrScannerDialog
+        t={t}
+        onInvite={(value, invitation) => {
+          setInput(value);
+          confirmInvite(invitation);
+        }}
+      >
+        {scanButton}
+      </WebQrScannerDialog>
+    ) : (
+      scanButton
+    ));
+  const invitationField = (
+    <>
+      <label className="m-0 grid gap-2 text-sm font-medium text-foreground">
+        <span>{t("Invitation")}</span>
+        <Textarea
+          className="min-h-[5.125rem] resize-y font-mono text-xs [font-variant-ligatures:none]"
+          data-iori-field="invitation"
+          required
+          rows={4}
+          autoCapitalize="none"
+          spellCheck={false}
+          value={input}
+          onChange={(event) => setInput(event.target.value)}
+        />
+      </label>
+      {native.isWebRuntime && !window.isSecureContext && (
+        <p className="m-0 text-xs leading-relaxed text-muted-foreground">
+          {t(webQrHttpsRequired)}
+        </p>
+      )}
+      <ErrorMessage message={inputError} />
+      <ErrorMessage message={state.error ? t(state.error) : undefined} />
+    </>
+  );
   const registrationNameField = invite && (
     <div className="m-0 grid gap-2 text-sm font-medium text-foreground">
       <label htmlFor="registration-device-name">
@@ -1171,51 +1244,9 @@ function AppContent({
                     parse(input);
                   }}
                 >
-                  <label className="m-0 grid gap-2 text-sm font-medium text-foreground">
-                    <span>{t("Invitation")}</span>
-                    <Textarea
-                      className="min-h-[5.125rem] resize-y font-mono text-xs [font-variant-ligatures:none]"
-                      data-iori-field="invitation"
-                      required
-                      rows={4}
-                      autoCapitalize="none"
-                      spellCheck={false}
-                      value={input}
-                      onChange={(event) => setInput(event.target.value)}
-                    />
-                  </label>
-                  <ErrorMessage message={inputError} />
-                  <ErrorMessage
-                    message={state.error ? t(state.error) : undefined}
-                  />
+                  {invitationField}
                   <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                    {state.initial.canScanQr && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        disabled={busy}
-                        data-iori-action="scan-qr"
-                        onClick={() => {
-                          setBusy(true);
-                          void native
-                            .scan()
-                            .then((value) => {
-                              setInput(value);
-                              parse(value);
-                            })
-                            .catch(() =>
-                              setInputError(
-                                t(
-                                  "Could not read the QR code. Paste the invitation instead.",
-                                ),
-                              ),
-                            )
-                            .finally(() => setBusy(false));
-                        }}
-                      >
-                        {t("Scan QR code")}
-                      </Button>
-                    )}
+                    {qrScanner}
                     {canSetupHost && (
                       <Button
                         type="button"
@@ -1496,51 +1527,9 @@ function AppContent({
                   parse(input);
                 }}
               >
-                <label className="m-0 grid gap-2 text-sm font-medium text-foreground">
-                  <span>{t("Invitation")}</span>
-                  <Textarea
-                    className="min-h-[5.125rem] resize-y font-mono text-xs [font-variant-ligatures:none]"
-                    data-iori-field="invitation"
-                    required
-                    rows={4}
-                    autoCapitalize="none"
-                    spellCheck={false}
-                    value={input}
-                    onChange={(event) => setInput(event.target.value)}
-                  />
-                </label>
-                <ErrorMessage message={inputError} />
-                <ErrorMessage
-                  message={state.error ? t(state.error) : undefined}
-                />
+                {invitationField}
                 <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                  {state.initial?.canScanQr && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      disabled={busy}
-                      data-iori-action="scan-qr"
-                      onClick={() => {
-                        setBusy(true);
-                        void native
-                          .scan()
-                          .then((value) => {
-                            setInput(value);
-                            parse(value);
-                          })
-                          .catch(() =>
-                            setInputError(
-                              t(
-                                "Could not read the QR code. Paste the invitation instead.",
-                              ),
-                            ),
-                          )
-                          .finally(() => setBusy(false));
-                      }}
-                    >
-                      {t("Scan QR code")}
-                    </Button>
-                  )}
+                  {qrScanner}
                   {canSetupHost && (
                     <Button
                       type="button"

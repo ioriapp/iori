@@ -1,4 +1,5 @@
 use super::{Peer, Sender};
+use crate::diagnostics::{Failure, host_error, lock};
 use crate::http::Web;
 use iori_client_core::{
     ClientCore, EventSink, HostCleanup, HostInfo, RelaySettings, next_native_id,
@@ -63,11 +64,16 @@ fn event(tx: &Sender, name: &str, id: &str, mut payload: Value) {
 
 impl EventSink for Hub {
     fn emit<T: Serialize + Clone>(&self, name: &'static str, payload: T) -> Result<(), String> {
-        let payload = serde_json::to_value(payload).map_err(|_| "invalid event")?;
-        let id = payload["connectionId"]
-            .as_str()
-            .ok_or("missing connection")?;
-        let mut table = self.0.lock().unwrap();
+        let invalid = || Failure::new("connection", "invalid_event").log("socket-failed");
+        let payload = serde_json::to_value(payload).map_err(|_| {
+            invalid();
+            "invalid event"
+        })?;
+        let id = payload["connectionId"].as_str().ok_or_else(|| {
+            invalid();
+            "missing connection"
+        })?;
+        let mut table = lock(&self.0, "connections");
         let entry = table.connections.entry(id.to_owned()).or_default();
         for user in entry.users.values() {
             event(&user.tx, name, &user.id, payload.clone());
@@ -89,7 +95,7 @@ impl EventSink for Hub {
 impl Hub {
     // Serialize the last release with new connections to this Host only.
     fn gate(&self, host: &str) -> Arc<AsyncMutex<()>> {
-        let mut table = self.0.lock().unwrap();
+        let mut table = lock(&self.0, "connections");
         let gate = table.gates.entry(host.to_owned()).or_default();
         if let Some(lock) = gate.upgrade() {
             return lock;
@@ -119,7 +125,7 @@ impl Hub {
             )
             .await
             .map_err(|_| "could not connect to Host")?;
-        let mut table = self.0.lock().unwrap();
+        let mut table = lock(&self.0, "connections");
         let entry = table
             .connections
             .entry(response.connection_id.clone())
@@ -152,6 +158,7 @@ impl Hub {
             json!({"connectionId":user.id})
         })
         .await
+        .inspect_err(|error| host_error("connect", error))
     }
 
     pub async fn monitor(
@@ -174,9 +181,7 @@ impl Hub {
     }
 
     pub(super) fn link(&self, peer: u64, logical: &str) -> Result<Link, String> {
-        self.0
-            .lock()
-            .unwrap()
+        lock(&self.0, "connections")
             .connections
             .iter()
             .find_map(|(raw, entry)| {
@@ -190,7 +195,7 @@ impl Hub {
     }
 
     pub fn lease(&self, web: &Arc<Web>, browser: Option<&str>, host: &str) -> Option<Lease> {
-        let mut table = self.0.lock().unwrap();
+        let mut table = lock(&self.0, "connections");
         let (raw, entry) = table.connections.iter_mut().find(|(_, e)| {
             e.host == host
                 && browser.is_none_or(|browser| e.users.values().any(|u| u.browser == browser))
@@ -208,10 +213,7 @@ impl Hub {
     }
 
     pub(super) fn leave(&self, peer: &Peer, logical: Option<&str>) {
-        let links: Vec<_> = self
-            .0
-            .lock()
-            .unwrap()
+        let links: Vec<_> = lock(&self.0, "connections")
             .connections
             .iter()
             .filter_map(|(raw, entry)| {
@@ -226,7 +228,7 @@ impl Hub {
 
     fn release(&self, core: &Arc<ClientCore>, raw: &str, peer: Option<u64>) {
         let host = {
-            let mut table = self.0.lock().unwrap();
+            let mut table = lock(&self.0, "connections");
             let Some(entry) = table.connections.get_mut(raw) else {
                 return;
             };
@@ -247,7 +249,7 @@ impl Hub {
         tokio::spawn(async move {
             let _guard = gate.lock().await;
             {
-                let mut table = hub.0.lock().unwrap();
+                let mut table = lock(&hub.0, "connections");
                 if !table
                     .connections
                     .get(&raw)
@@ -257,7 +259,9 @@ impl Hub {
                 }
                 table.connections.remove(&raw);
             }
-            let _ = core.disconnect(raw, &hub).await;
+            if let Err(error) = core.disconnect(raw, &hub).await {
+                host_error("disconnect", &error);
+            }
         });
     }
 }

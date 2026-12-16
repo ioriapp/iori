@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowLeftRight,
   ChevronRight,
@@ -157,13 +157,24 @@ export function GrowingText({
 }) {
   const { t } = useI18n();
   const ref = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => {
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const observer = new ResizeObserver(([entry]) => {
+      setWidth(entry!.contentRect.width);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  useLayoutEffect(() => {
     const el = ref.current;
     if (el) {
       el.style.height = "auto";
-      el.style.height = `${Math.max(el.scrollHeight, rows * 22 + 16)}px`;
+      const border = el.offsetHeight - el.clientHeight;
+      el.style.height = `${Math.max(el.scrollHeight + border, rows * 22 + 16)}px`;
     }
-  }, [value, rows]);
+  }, [value, rows, width]);
   return (
     <Textarea
       ref={ref}

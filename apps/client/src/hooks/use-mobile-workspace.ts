@@ -2,6 +2,13 @@ import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { FolderHistoryItem, HostInfo } from "@iori/protocol";
 import { connection, type ConnectionState } from "../connection.ts";
 import { native } from "../native.ts";
+import { webNotifications } from "../web-push.ts";
+import {
+  clearMobileWorkspaceSession,
+  currentWebBrowserId,
+  mobileWorkspaceSessionKey,
+  webSessionProblem,
+} from "../web-session.ts";
 import type { WorkspaceTarget } from "../workspace-panel.tsx";
 import {
   selectWorkspaceTab,
@@ -10,15 +17,25 @@ import {
 import type { LastWorkspaceTarget } from "../workspace/types.ts";
 import type { useWorkspaceSelection } from "../workspace/use-workspace-navigation.ts";
 
-const key = "iori.mobileWorkspaceRestore.v1";
-type Saved = LastWorkspaceTarget & { v: 1; activeTabId: string };
+export { clearMobileWorkspaceSession };
+type Saved = LastWorkspaceTarget & {
+  v: 1;
+  activeTabId: string;
+  browserId?: string;
+};
 
-function readSession(): Saved | undefined {
+export function readMobileWorkspaceSession(): Saved | undefined {
+  if (webNotifications.pending()) return;
   try {
-    const raw = sessionStorage.getItem(key);
+    const raw = sessionStorage.getItem(mobileWorkspaceSessionKey);
     if (!raw) return;
     const item: Partial<Saved> | null = JSON.parse(raw);
     if (item?.v !== 1) return;
+    if (
+      item.browserId !== undefined &&
+      item.browserId !== currentWebBrowserId()
+    )
+      return;
     const { hostKey, workspacePath, folderPath, worktreePath, activeTabId } =
       item;
     if (
@@ -30,6 +47,7 @@ function readSession(): Saved | undefined {
     )
       return {
         v: 1,
+        browserId: item.browserId,
         hostKey,
         workspacePath,
         folderPath,
@@ -50,6 +68,23 @@ function matches(saved: Saved, target: WorkspaceTarget) {
   );
 }
 
+export function restoreMobileWorkspaceTab(
+  workspace: ReturnType<typeof createWorkspaceStore>,
+  selectedTarget: WorkspaceTarget,
+  pending?: Saved,
+) {
+  const { tabs, activeTabId } = workspace.getSnapshot();
+  const restored =
+    pending &&
+    matches(pending, selectedTarget) &&
+    tabs.find((tab) => tab.id === pending.activeTabId);
+  if (restored && restored.id !== activeTabId)
+    workspace.update((current) => selectWorkspaceTab(current, restored.id));
+  const shown =
+    restored || tabs.find((tab) => tab.id === activeTabId) || tabs[0];
+  return shown?.id ?? "";
+}
+
 // App outlives WorkspaceFrame when a Host is revoked or removed. Only the
 // entry read on startup can navigate, never one written while using the app.
 export function useMobileWorkspaceSession(
@@ -57,30 +92,34 @@ export function useMobileWorkspaceSession(
   state: ConnectionState,
 ) {
   const [pending, setPending] = useState(() =>
-    native.isWebRuntime && isMobile ? readSession() : undefined,
+    native.isWebRuntime && isMobile ? readMobileWorkspaceSession() : undefined,
   );
   const saved = useRef(pending);
+  useLayoutEffect(() => {
+    if (isMobile && !saved.current && webNotifications.pending())
+      clearMobileWorkspaceSession();
+  }, [isMobile]);
   const clear = useCallback(() => {
     if (!saved.current) return;
     saved.current = undefined;
     setPending(undefined);
-    try {
-      sessionStorage.removeItem(key);
-    } catch {
-      // Storage is optional.
-    }
+    clearMobileWorkspaceSession();
   }, []);
   const remember = useCallback(
     (target: WorkspaceTarget, activeTabId: string) => {
+      if (webSessionProblem() === "expired") return;
+      const browserId = currentWebBrowserId() ?? undefined;
       setPending(undefined);
       if (
         saved.current &&
+        saved.current.browserId === browserId &&
         matches(saved.current, target) &&
         saved.current.activeTabId === activeTabId
       )
         return;
       const entry: Saved = {
         v: 1,
+        browserId,
         hostKey: target.host.publicKey,
         workspacePath: target.folder.workspacePath,
         folderPath: target.folderPath,
@@ -89,7 +128,10 @@ export function useMobileWorkspaceSession(
       };
       saved.current = entry;
       try {
-        sessionStorage.setItem(key, JSON.stringify(entry));
+        sessionStorage.setItem(
+          mobileWorkspaceSessionKey,
+          JSON.stringify(entry),
+        );
       } catch {
         // Keep working even when storage is unavailable.
       }
@@ -98,14 +140,15 @@ export function useMobileWorkspaceSession(
   );
 
   useLayoutEffect(() => {
-    const hostKey = saved.current?.hostKey;
-    if (
-      hostKey &&
-      state.initial &&
-      (!state.initial.hosts.some((host) => host.publicKey === hostKey) ||
-        connection.isRevoked(hostKey))
-    )
-      clear();
+    const initial = state.initial;
+    if (!initial) return;
+    const unavailable = (key?: string) =>
+      key &&
+      (!initial.hosts.some((host) => host.publicKey === key) ||
+        connection.isRevoked(key));
+    if (unavailable(webNotifications.target()?.hostKey))
+      webNotifications.cancel();
+    if (unavailable(saved.current?.hostKey)) clear();
   }, [state, clear]);
 
   return { pending, saved, clear, remember };
@@ -146,7 +189,7 @@ export function useMobileWorkspaceRestore({
 }) {
   useLayoutEffect(() => {
     if (!native.isWebRuntime || !isMobile || openMobile) return;
-    if (teamsHost) {
+    if (teamsHost || webNotifications.pending()) {
       if (pending) clear();
       return;
     }
@@ -195,16 +238,12 @@ export function useMobileWorkspaceRestore({
       return;
     }
 
-    const { tabs } = workspace.getSnapshot();
-    const restored =
-      pending &&
-      matches(pending, selectedTarget) &&
-      tabs.find((tab) => tab.id === pending.activeTabId);
-    if (restored && restored.id !== activeTabId)
-      workspace.update((current) => selectWorkspaceTab(current, restored.id));
-    const shown =
-      restored || tabs.find((tab) => tab.id === activeTabId) || tabs[0];
-    remember(selectedTarget, shown?.id ?? "");
+    const shown = restoreMobileWorkspaceTab(
+      workspace,
+      selectedTarget,
+      saved.current === pending ? pending : undefined,
+    );
+    remember(selectedTarget, shown);
   }, [
     pending,
     saved,

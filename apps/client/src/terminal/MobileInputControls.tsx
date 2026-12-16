@@ -29,20 +29,16 @@ import {
   SheetTrigger,
 } from "@/components/ui/sheet";
 import { registerLowerBand } from "../components/flow/lower-band-inset.ts";
+import { batchInputHeight } from "./mobile-input.ts";
 
 import type {
   TerminalAccessoryKey,
   TerminalShortcutModifier,
 } from "./terminal-accessory-keys.ts";
 
-// Android measurement with the keyboard open: 1 input line leaves 20 Terminal
-// rows; 5 input lines leave 17, keeping output readable while writing.
-const BATCH_INPUT_MAX_LINES = 5;
-
 export type MobileInputHandle = {
   paste: (text: string) => void;
   isDraft: (target: EventTarget) => boolean;
-  contains: (element: HTMLElement) => boolean;
 };
 
 type Props = {
@@ -77,6 +73,78 @@ type Props = {
 
 const toolbarButtonClass = "h-10 min-w-10 shrink-0 gap-1.5 px-2 text-xs";
 
+type DraftSelection = Parameters<HTMLTextAreaElement["setSelectionRange"]>;
+
+function draftSelection(input: HTMLTextAreaElement): DraftSelection {
+  return [input.selectionStart, input.selectionEnd, input.selectionDirection];
+}
+
+function focusDraft(input: HTMLTextAreaElement, selection: DraftSelection) {
+  input.focus({ preventScroll: true });
+  input.setSelectionRange(...selection);
+  revealDraftCaret(input);
+}
+
+function revealDraftCaret(textarea: HTMLTextAreaElement) {
+  if (
+    document.activeElement !== textarea ||
+    textarea.scrollHeight <= textarea.clientHeight
+  )
+    return;
+  const position =
+    textarea.selectionDirection === "backward"
+      ? textarea.selectionStart
+      : textarea.selectionEnd;
+  if (position === textarea.value.length) {
+    textarea.scrollTop = textarea.scrollHeight;
+    return;
+  }
+
+  // Measure the wrapped line without changing the selection or interrupting
+  // composition. Keep the rest of the word so it wraps as in the textarea.
+  const mirror = document.createElement("div");
+  mirror.className = textarea.className;
+  Object.assign(mirror.style, {
+    position: "fixed",
+    visibility: "hidden",
+    display: "block",
+    width: `${textarea.clientWidth}px`,
+    overflow: "hidden",
+    border: "none",
+    whiteSpace: "pre-wrap",
+    overflowWrap: "break-word",
+  });
+  const caret = document.createElement("span");
+  caret.textContent = textarea.value.slice(position);
+  mirror.append(textarea.value.slice(0, position), caret);
+  textarea.after(mirror);
+  const top = caret.offsetTop;
+  const bottom = top + parseFloat(getComputedStyle(textarea).lineHeight);
+  mirror.remove();
+  if (top < textarea.scrollTop) textarea.scrollTop = top;
+  else if (bottom > textarea.scrollTop + textarea.clientHeight)
+    textarea.scrollTop = bottom - textarea.clientHeight;
+}
+
+function observeDraftSize(
+  textarea: HTMLTextAreaElement,
+  resizeField?: () => void,
+) {
+  let width = textarea.clientWidth;
+  let height = textarea.clientHeight;
+  const observer = new ResizeObserver(() => {
+    if (textarea.clientWidth !== width) {
+      width = textarea.clientWidth;
+      resizeField?.();
+    }
+    // The keyboard can shrink the field after the browser revealed the caret.
+    if (textarea.clientHeight < height) revealDraftCaret(textarea);
+    height = textarea.clientHeight;
+  });
+  observer.observe(textarea);
+  return () => observer.disconnect();
+}
+
 export function MobileInputControls({
   handle,
   visible,
@@ -107,7 +175,8 @@ export function MobileInputControls({
 }: Props) {
   const field = useRef<HTMLTextAreaElement>(null);
   const expandedField = useRef<HTMLTextAreaElement>(null);
-  const expandedContent = useRef<HTMLDivElement>(null);
+  const restoreFocus = useRef(false);
+  const selection = useRef<DraftSelection>([0, 0]);
   const bindField = useCallback(
     (input: HTMLTextAreaElement | null) => {
       field.current = input;
@@ -125,7 +194,11 @@ export function MobileInputControls({
       expandedField.current = input;
       if (!input) return;
       const detach = attachInput(input);
+      const stopObserving = observeDraftSize(input);
       return () => {
+        // Radix calls onCloseAutoFocus after the expanded field unmounts.
+        if (restoreFocus.current) selection.current = draftSelection(input);
+        stopObserving();
         detach();
         expandedField.current = null;
       };
@@ -135,10 +208,6 @@ export function MobileInputControls({
   useImperativeHandle(handle, () => ({
     isDraft(target) {
       return target === field.current || target === expandedField.current;
-    },
-    contains(element) {
-      // The expanded sheet is rendered in a portal outside the Terminal pane.
-      return expandedContent.current?.contains(element) ?? false;
     },
     paste(text) {
       const textarea = expandedField.current ?? field.current;
@@ -156,7 +225,14 @@ export function MobileInputControls({
     const textarea = field.current;
     if (!textarea) return;
     textarea.style.height = "auto";
-    textarea.style.height = `${textarea.scrollHeight + 2}px`;
+    const style = getComputedStyle(textarea);
+    const height = batchInputHeight(
+      textarea.scrollHeight,
+      parseFloat(style.lineHeight),
+      parseFloat(style.paddingTop) + parseFloat(style.paddingBottom),
+      parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth),
+    );
+    textarea.style.height = `${height}px`;
   }, []);
   useLayoutEffect(() => {
     if (visible) resizeField();
@@ -164,29 +240,12 @@ export function MobileInputControls({
   useLayoutEffect(() => {
     const textarea = field.current;
     if (!visible || !textarea) return;
-    let width = textarea.clientWidth;
-    let height = textarea.clientHeight;
-    const observer = new ResizeObserver(() => {
-      const nextWidth = textarea.clientWidth;
-      if (nextWidth !== width) {
-        width = nextWidth;
-        resizeField();
-      }
-      // The keyboard can reduce the available height after the browser
-      // has already scrolled the caret into view.
-      if (
-        textarea.clientHeight < height &&
-        document.activeElement === textarea &&
-        textarea.selectionStart === textarea.value.length
-      )
-        textarea.scrollTop = textarea.scrollHeight;
-      height = textarea.clientHeight;
-    });
-    observer.observe(textarea);
-    return () => observer.disconnect();
+    return observeDraftSize(textarea, resizeField);
   }, [live, visible, resizeField]);
   const send = () => {
-    if (onBatchSend()) setExpanded(false);
+    if (!onBatchSend()) return;
+    if (expanded) restoreFocus.current = true;
+    setExpanded(false);
   };
   const inputPlaceholder = isCli ? t("Type a message…") : t("Type a command…");
   const sendButton = (
@@ -290,15 +349,23 @@ export function MobileInputControls({
         </div>
       </div>
       {!live && (
-        <Sheet open={expanded} onOpenChange={setExpanded}>
+        <Sheet
+          open={expanded}
+          onOpenChange={(open) => {
+            const input = field.current;
+            if (open && input)
+              selection.current =
+                document.activeElement === input
+                  ? draftSelection(input)
+                  : [input.value.length, input.value.length];
+            setExpanded(open);
+          }}
+        >
           <div className="flex min-h-0 items-end gap-1.5 border-t border-border bg-background px-2 pt-1.5 pb-[max(0.3125rem,env(safe-area-inset-bottom))]">
             <Textarea
               ref={bindField}
               rows={1}
-              className="min-h-10 min-w-0 flex-1 field-sizing-fixed overflow-y-auto rounded-md border border-input bg-card px-2.5 py-2 text-[1rem] leading-5 text-foreground"
-              style={{
-                maxHeight: `min(100%, ${BATCH_INPUT_MAX_LINES}lh + 1rem)`,
-              }}
+              className="max-h-full min-h-10 min-w-0 flex-1 field-sizing-fixed overflow-y-auto rounded-md border border-input bg-card px-2.5 py-2 text-[1rem] leading-5 text-foreground"
               value={batchText}
               onChange={(event) => onBatchText(event.target.value)}
               onBlur={onBatchBlur}
@@ -322,19 +389,21 @@ export function MobileInputControls({
             {sendButton}
           </div>
           <SheetContent
-            ref={expandedContent}
             side="bottom"
             className="terminal-expanded-sheet gap-3 p-3"
             showCloseButton={false}
             aria-describedby={undefined}
             onOpenAutoFocus={(event) => {
               event.preventDefault();
-              expandedField.current?.focus();
+              if (expandedField.current)
+                focusDraft(expandedField.current, selection.current);
             }}
             onCloseAutoFocus={(event) => {
               onBatchBlur();
               event.preventDefault();
-              field.current?.focus();
+              if (restoreFocus.current && field.current)
+                focusDraft(field.current, selection.current);
+              restoreFocus.current = false;
             }}
           >
             <div className="flex shrink-0 items-center justify-between">
@@ -344,6 +413,7 @@ export function MobileInputControls({
                   variant="ghost"
                   size="icon-sm"
                   className="size-10 shrink-0"
+                  onPointerDown={(event) => event.preventDefault()}
                   aria-label={t("Close")}
                   data-iori-action="terminal-batch-collapse"
                 >
@@ -353,10 +423,16 @@ export function MobileInputControls({
             </div>
             <Textarea
               ref={bindExpandedField}
-              className="min-h-0 flex-1 field-sizing-fixed text-[1rem] leading-normal"
+              className="min-h-0 flex-1 field-sizing-fixed overflow-y-auto text-[1rem] leading-normal"
               value={batchText}
               onChange={(event) => onBatchText(event.target.value)}
-              onBlur={onBatchBlur}
+              onFocus={() => {
+                restoreFocus.current = true;
+              }}
+              onBlur={() => {
+                if (expanded) restoreFocus.current = false;
+                onBatchBlur();
+              }}
               placeholder={inputPlaceholder}
               aria-label={t("Type a command…")}
               data-iori-field="terminal-expanded-input"

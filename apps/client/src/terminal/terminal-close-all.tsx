@@ -248,7 +248,10 @@ export function useTerminalCloseAll({
                 />
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <span className="flex min-w-0 items-baseline justify-between gap-2">
-                    <span className="truncate font-medium" title={item.name}>
+                    <span
+                      className="min-w-0 font-medium [overflow-wrap:anywhere]"
+                      title={item.name}
+                    >
                       {item.name}
                     </span>
                     <span
@@ -290,7 +293,7 @@ export function useTerminalCloseAll({
                         className="size-3.5 shrink-0 text-muted-foreground"
                       />
                       <span
-                        className="min-w-0 flex-1 truncate"
+                        className="min-w-0 flex-1 [overflow-wrap:anywhere]"
                         title={child.name}
                       >
                         {child.name}

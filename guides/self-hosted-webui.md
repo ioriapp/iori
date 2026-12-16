@@ -115,7 +115,7 @@ The command displays an invitation code, a link and a QR code. All three represe
 ### Add a Host
 
 1. On the Host, run `iori-host invite` or select **Devices → Invite a new device** in a registered iori Client.
-2. Paste the Host invitation into **Connect to a Host** in the WebUI and select **Continue**.
+2. Paste the Host invitation into **Connect to a Host** in the WebUI and select **Continue**. Over HTTPS, you can also select **Scan QR code** to scan it with your camera.
 3. Check the Host and address. In **This device’s name**, enter a name for the WebUI server and select **Register**. The Host's device list shows this name for all registered browsers.
 
 To add another Host, select **Settings → Host → Add iori Host**. Each Host needs to be added only once.
@@ -201,4 +201,4 @@ server {
 
 ## HTTP on a LAN
 
-Plain HTTP requires an explicit `--public-url http://...`. Traffic is unencrypted and can be intercepted. Browsers restrict PWA installation, push notifications and clipboard reads on ordinary LAN addresses over HTTP because they are outside a [secure context](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Secure_Contexts). Local addresses such as `localhost` and `127.0.0.1` are exceptions.
+Plain HTTP requires an explicit `--public-url http://...`. Traffic is unencrypted and can be intercepted. Browsers restrict PWA installation, push notifications, camera QR code scanning and clipboard reads on ordinary LAN addresses over HTTP because they are outside a [secure context](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Secure_Contexts). Local addresses such as `localhost` and `127.0.0.1` are exceptions.

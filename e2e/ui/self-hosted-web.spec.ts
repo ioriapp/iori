@@ -13,44 +13,14 @@ import {
   visibleTerminal,
   terminalId,
   sendLine,
-  type App,
+  browserRegistration as registration,
+  registerWebBrowser as register,
+  registerWebHost as registerHost,
 } from "./fixtures/test.ts";
 
 test.use({ selfHostedWeb: true });
 // When a worktree has an assigned port, these servers share it.
 if (process.env.IORI_PORT) test.describe.configure({ mode: "default" });
-
-const registration = (page: Page) =>
-  page.getByRole("heading", { name: "Register this browser" });
-
-async function register(page: Page, url: string, name: string) {
-  await page.goto(url);
-  await expect(registration(page)).toBeVisible();
-  await expect(page).toHaveURL(new URL("/", url).href);
-  await expect(page.getByLabel("Invitation", { exact: true })).toHaveValue(
-    new URLSearchParams(new URL(url).hash.slice(1)).get("invite")!,
-  );
-  await page.getByLabel("Device name").fill(name);
-  await page.getByRole("button", { name: "Register", exact: true }).click();
-  await expect(registration(page)).toBeHidden();
-}
-
-async function registerHost(page: Page, app: App) {
-  await register(page, app.url, "Desk");
-  await page
-    .getByRole("textbox", { name: "Invitation", exact: true })
-    .fill(app.inviteText);
-  await page.getByRole("button", { name: "Continue", exact: true }).click();
-  await expect(page.locator('[data-iori-value="host-name"]')).toHaveText(
-    app.hostName,
-  );
-  await expect(
-    page.getByText(
-      /Name for this iori-web.*Shared across all registered browsers/,
-    ),
-  ).toBeVisible();
-  await page.getByRole("button", { name: "Register", exact: true }).click();
-}
 
 async function upload(page: Page, body: string) {
   const uploads = page.getByRole("treeitem", { name: "uploads", exact: true });
@@ -130,6 +100,31 @@ test(
     await page.getByLabel("Device name").fill("Laptop");
     await page.getByRole("button", { name: "Register", exact: true }).click();
     await expect(registration(page)).toBeHidden();
+  },
+);
+
+test(
+  "Host 登録で QR コードの読み取りを閉じて招待の貼り付けから続けられる",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ app, page }) => {
+    await register(page, app.url, "Desk");
+    const scan = page.getByRole("button", { name: "Scan QR code" });
+    await expect(scan).toBeVisible();
+    await scan.click();
+    const dialog = page.getByRole("dialog", { name: "Scan QR code" });
+    await expect(dialog).toBeVisible();
+    await dialog
+      .getByRole("button")
+      .filter({ hasText: /^(Cancel|Close)$/ })
+      .click();
+    await expect(dialog).toBeHidden();
+    await page
+      .getByRole("textbox", { name: "Invitation", exact: true })
+      .fill(app.inviteText);
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await expect(page.locator('[data-iori-value="host-name"]')).toHaveText(
+      app.hostName,
+    );
   },
 );
 

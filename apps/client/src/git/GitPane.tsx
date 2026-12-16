@@ -1113,7 +1113,7 @@ function GitWorkspace({
     </div>
   ) : null;
 
-  const changesList = (
+  const changesHeader = (
     <>
       {scopeTabs}
       {changesControls}
@@ -1134,6 +1134,11 @@ function GitWorkspace({
           />
         </div>
       )}
+    </>
+  );
+
+  const changesList = (
+    <>
       {!counts && !status.error && (
         <ReadingLoading compact label={t("Loading")} rows={5} />
       )}
@@ -1629,7 +1634,7 @@ function GitWorkspace({
         : status.error
       : history.error;
   const list = (
-    <>
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
       <div
         className="flex h-9 min-w-0 flex-none items-center gap-1 px-1.5 [@media(pointer:coarse)]:h-11"
         data-iori-part="git-list-header"
@@ -1720,8 +1725,13 @@ function GitWorkspace({
           {readErrorCopy(failure, locale)}
         </ReadingError>
       )}
-      {view.mode === "changes" ? changesList : historyList}
-    </>
+      {view.mode === "changes" && changesHeader}
+      {/* Give the virtual rows a viewport even when the controls alone fill
+          the pane. The controls can then scroll out of the way. */}
+      <div className="flex min-h-48 flex-1 flex-col">
+        {view.mode === "changes" ? changesList : historyList}
+      </div>
+    </div>
   );
 
   const change = view.change;

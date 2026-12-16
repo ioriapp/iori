@@ -1,3 +1,4 @@
+use crate::diagnostics::{Failure, io_stage};
 use iori_client_core::{ClientDatabase, DATABASE_FILE, ViewCipher};
 use iroh::SecretKey;
 #[cfg(unix)]
@@ -16,7 +17,8 @@ pub fn prepare(dir: &Path) -> io::Result<()> {
     builder.mode(0o700);
     builder.recursive(true).create(dir)?;
     if !dir.symlink_metadata()?.is_dir() {
-        return Err(io::Error::other("expected a private data directory"));
+        return Err(Failure::new("data_directory", "invalid_directory")
+            .advice("expected a private data directory"));
     }
     #[cfg(unix)]
     fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
@@ -30,7 +32,8 @@ fn existing(path: &Path) -> io::Result<bool> {
             fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
             Ok(true)
         }
-        Ok(_) => Err(io::Error::other("expected a private regular file")),
+        Ok(_) => Err(Failure::new("data_directory", "invalid_file")
+            .advice("expected a private regular file")),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error),
     }
@@ -62,7 +65,8 @@ pub fn read(path: &Path) -> io::Result<Vec<u8>> {
 pub fn lock(dir: &Path) -> io::Result<File> {
     let lock = private_file(&dir.join("server.lock"))?;
     lock.try_lock().map_err(|_| {
-        io::Error::other("cannot lock the data directory; another iori-web may be running")
+        Failure::new("data_directory", "lock")
+            .advice("cannot lock the data directory; another iori-web may be running")
     })?;
     Ok(lock)
 }
@@ -78,15 +82,15 @@ impl KeyStore for FileStore {
     fn device_key(&self, dir: &Path) -> io::Result<SecretKey> {
         let path = dir.join("device-key");
         if existing(&path)? {
-            let key: [u8; 32] = fs::read(path)?
-                .try_into()
-                .map_err(|_| io::Error::other("invalid device-key; restore the original key"))?;
+            let key: [u8; 32] = fs::read(path)?.try_into().map_err(|_| {
+                Failure::new("device_key", "invalid_key")
+                    .advice("invalid device-key; restore the original key")
+            })?;
             return Ok(SecretKey::from_bytes(&key));
         }
         if dir.join(DATABASE_FILE).try_exists()? || dir.join(AUTH_FILE).try_exists()? {
-            return Err(io::Error::other(
-                "missing device-key; restore the original key",
-            ));
+            return Err(Failure::new("device_key", "missing_key")
+                .advice("missing device-key; restore the original key"));
         }
         let key = SecretKey::generate();
         write(&path, &key.to_bytes())?;
@@ -104,6 +108,6 @@ impl ViewCipher for FileStore {
 }
 
 pub fn registrations(dir: &Path) -> io::Result<ClientDatabase> {
-    private_file(&dir.join(DATABASE_FILE))?;
-    ClientDatabase::open(dir).map_err(io::Error::other)
+    private_file(&dir.join(DATABASE_FILE)).map_err(io_stage("registrations"))?;
+    ClientDatabase::open(dir).map_err(|_| Failure::new("registrations", "database").advice(""))
 }

@@ -1314,7 +1314,36 @@ export function CodeEditorSurface({
     };
     view.scrollDOM.addEventListener("scroll", handleScroll, { passive: true });
 
+    // The keyboard may shrink the scroller after CodeMirror has placed the
+    // caret. Never move the selection or follow it on an ordinary scroll.
+    let height = view.scrollDOM.clientHeight;
+    const resize = new ResizeObserver(() => {
+      const previousHeight = height;
+      height = view.scrollDOM.clientHeight;
+      const { head, empty } = view.state.selection.main;
+      if (
+        !loadedRef.current ||
+        height <= 0 ||
+        height >= previousHeight ||
+        !editingRef.current ||
+        !view.hasFocus ||
+        !empty ||
+        findOpenRef.current
+      )
+        return;
+      const caret = view.coordsAtPos(head);
+      const top =
+        view.scrollDOM.getBoundingClientRect().top + view.scrollDOM.clientTop;
+      if (!caret || caret.top < top || caret.bottom > top + height) {
+        view.dispatch({
+          effects: EditorView.scrollIntoView(head, { y: "nearest" }),
+        });
+      }
+    });
+    resize.observe(view.scrollDOM);
+
     return () => {
+      resize.disconnect();
       clearAutosaveTimer();
       readAbortRef.current?.abort();
       if (scrollRafRef.current !== undefined) {

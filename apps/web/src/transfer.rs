@@ -1,13 +1,14 @@
 use crate::{
     auth::{self, Browser},
+    diagnostics::{Failure, host_error, lock},
     http::{Web, one},
     socket::{Lease, Link},
 };
 use axum::{
     Json,
-    body::{Body, Bytes, to_bytes},
-    extract::{Extension, Path, State, rejection::JsonRejection},
-    http::{HeaderMap, StatusCode, header::*},
+    body::{Body, Bytes},
+    extract::{Extension, FromRequest, Path, Request, State, rejection::JsonRejection},
+    http::{StatusCode, header::*},
     response::Response,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -23,7 +24,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const CHUNK_BYTES: usize = MAX_FRAME_BYTES / 2 / 3 * 3;
+pub const CHUNK_BYTES: usize = MAX_FRAME_BYTES / 2 / 3 * 3;
 const READ_BYTES: usize = 1_048_576;
 const LIFETIME: Duration = Duration::from_secs(600);
 const UPLOAD_GRACE: Duration = Duration::from_secs(15);
@@ -55,7 +56,7 @@ impl Transfers {
         let until = Instant::now() + UPLOAD_GRACE;
         // Keep the Host connection alive even when the last tab closes.
         let mut holds = Vec::new();
-        for job in self.jobs.lock().unwrap().values_mut() {
+        for job in lock(&self.jobs, "transfers").values_mut() {
             if !job.archive && job.peer == peer {
                 job.resume_by = Some(until);
                 holds.push(web.hub.lease(web, None, &job.host));
@@ -78,7 +79,7 @@ impl Transfers {
     fn cancel_expired(&self, web: &Arc<Web>, peer: Option<u64>) -> Option<Instant> {
         let now = Instant::now();
         let mut next = None;
-        self.jobs.lock().unwrap().retain(|_, job| {
+        lock(&self.jobs, "transfers").retain(|_, job| {
             if let Some(until) = job.resume_by
                 && peer.is_none_or(|id| id == job.peer)
             {
@@ -95,14 +96,8 @@ impl Transfers {
     }
 
     pub fn revoke(&self, web: &Arc<Web>, browser: &str) {
-        self.downloads
-            .lock()
-            .unwrap()
-            .retain(|_, d| d.browser != browser);
-        let jobs: Vec<_> = self
-            .jobs
-            .lock()
-            .unwrap()
+        lock(&self.downloads, "downloads").retain(|_, d| d.browser != browser);
+        let jobs: Vec<_> = lock(&self.jobs, "transfers")
             .extract_if(|_, job| job.browser == browser)
             .collect();
         for (_, job) in jobs {
@@ -113,7 +108,7 @@ impl Transfers {
     }
 
     fn job(&self, id: &str, browser: &str, archive: bool) -> HttpResult<Job> {
-        let mut jobs = self.jobs.lock().unwrap();
+        let mut jobs = lock(&self.jobs, "transfers");
         let job = jobs
             .get_mut(id)
             .filter(|j| j.browser == browser && j.archive == archive)
@@ -126,9 +121,7 @@ impl Transfers {
     }
 
     fn retire(&self, remote: &str) -> bool {
-        self.jobs
-            .lock()
-            .unwrap()
+        lock(&self.jobs, "transfers")
             .extract_if(|_, job| job.remote == remote)
             .next()
             .is_some()
@@ -157,12 +150,15 @@ pub async fn request(
     }
     let archive = method.starts_with("files.zip.");
     if !archive && !method.starts_with("files.put.") {
-        let response = web.core.request(link.raw, input.to_string(), key).await?;
+        let response = web
+            .core
+            .request(link.raw, input.to_string(), key)
+            .await
+            .inspect_err(|error| host_error("request", error))?;
         if method == "pair"
             && serde_json::from_str::<Value>(&response).is_ok_and(|r| r["ok"] == true)
         {
-            let _ = web.auth.set_push_revoked(&link.host, false);
-            web.push.refresh();
+            web.push.revoked(&web.auth, &link.host, false);
         }
         return Ok(response);
     }
@@ -175,7 +171,11 @@ pub async fn request(
         web.transfers.cancel_expired(web, None);
     }
     if matches!(method.as_str(), "files.put.session" | "files.put.inspect") {
-        return web.core.request(link.raw, input.to_string(), key).await;
+        return web
+            .core
+            .request(link.raw, input.to_string(), key)
+            .await
+            .inspect_err(|error| host_error("upload", error));
     }
     let field = if archive { "archiveId" } else { "uploadId" };
     let id = params
@@ -185,7 +185,7 @@ pub async fn request(
         .to_owned();
     let begin = method.ends_with(".begin");
     let remote = {
-        let mut jobs = web.transfers.jobs.lock().unwrap();
+        let mut jobs = lock(&web.transfers.jobs, "transfers");
         if begin {
             jobs.entry(id.clone()).or_insert_with(|| Job {
                 browser: browser.id.clone(),
@@ -206,10 +206,17 @@ pub async fn request(
         job.remote.clone()
     };
     params.insert(field.to_owned(), json!(remote));
-    let response = web.core.request(link.raw, input.to_string(), key).await?;
-    let mut result: Value =
-        serde_json::from_str(&response).map_err(|_| "invalid transfer response")?;
-    let mut jobs = web.transfers.jobs.lock().unwrap();
+    let stage = if archive { "archive" } else { "upload" };
+    let response = web
+        .core
+        .request(link.raw, input.to_string(), key)
+        .await
+        .inspect_err(|error| host_error(stage, error))?;
+    let mut result: Value = serde_json::from_str(&response).map_err(|_| {
+        Failure::new(stage, "invalid_response").log("transfer-failed");
+        "invalid transfer response"
+    })?;
+    let mut jobs = lock(&web.transfers.jobs, "transfers");
     let job = jobs
         .get_mut(&id)
         .filter(|j| j.remote == remote)
@@ -222,7 +229,10 @@ pub async fn request(
             );
             result["result"]
                 .as_object_mut()
-                .ok_or("invalid ZIP response")?
+                .ok_or_else(|| {
+                    Failure::new("archive", "invalid_response").log("transfer-failed");
+                    "invalid ZIP response"
+                })?
                 .insert("archiveId".to_owned(), json!(id));
             return Ok(result.to_string());
         }
@@ -235,7 +245,17 @@ pub async fn request(
     Ok(response)
 }
 
-async fn call(web: &Web, lease: &Lease, method: &str, mut params: Value) -> HttpResult<Value> {
+fn failed(stage: &'static str, reason: &'static str) -> StatusCode {
+    Failure::new(stage, reason).log("transfer-failed");
+    BAD_HOST
+}
+
+async fn call(
+    web: &Web,
+    lease: &Lease,
+    method: &str,
+    mut params: Value,
+) -> Result<Value, &'static str> {
     if method != "files.read" {
         params["sessionId"] = json!(web.session_id);
     }
@@ -244,10 +264,13 @@ async fn call(web: &Web, lease: &Lease, method: &str, mut params: Value) -> Http
         .core
         .request(lease.raw.clone(), input.to_string(), None)
         .await
-        .map_err(|_| BAD_HOST)?;
-    let mut result: Value = serde_json::from_str(&response).map_err(|_| BAD_HOST)?;
+        .map_err(|_| "disconnected")?;
+    let mut result: Value = serde_json::from_str(&response).map_err(|_| "invalid_response")?;
+    if result["ok"] == false {
+        return Err("host_request");
+    }
     if result["ok"] != true {
-        return Err(BAD_HOST);
+        return Err("invalid_response");
     }
     Ok(result["result"].take())
 }
@@ -266,7 +289,9 @@ fn finish(web: Arc<Web>, lease: Lease, id: String, archive: bool, success: bool)
         } else {
             ("files.put.cancel", json!({"uploadId":id}))
         };
-        let _ = call(&web, &lease, method, params).await;
+        if let Err(reason) = call(&web, &lease, method, params).await {
+            Failure::new(method, reason).log("transfer-failed");
+        }
     });
 }
 
@@ -274,10 +299,9 @@ pub async fn upload(
     State(web): State<Arc<Web>>,
     Extension(browser): Extension<Browser>,
     Path(id): Path<String>,
-    headers: HeaderMap,
-    body: Body,
+    request: Request,
 ) -> HttpResult<Json<Value>> {
-    let offset = one(&headers, "x-iori-offset")?
+    let offset = one(request.headers(), "x-iori-offset")?
         .and_then(|v| std::str::from_utf8(v).ok())
         .and_then(|s| s.parse::<u64>().ok())
         .ok_or(StatusCode::BAD_REQUEST)?;
@@ -287,15 +311,20 @@ pub async fn upload(
         .lease(&web, Some(&browser.id), &job.host)
         .ok_or(StatusCode::CONFLICT)?;
     let upload = async {
-        let bytes = to_bytes(body, CHUNK_BYTES)
+        // The route's body limit gives Bytes distinct 413 (size) and 400
+        // (interrupted request) rejections, without exposing the read error.
+        let bytes = Bytes::from_request(request, &())
             .await
-            .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
+            .map_err(|error| error.status())?;
         let params =
             json!({"uploadId": job.remote, "offset": offset, "data": STANDARD.encode(bytes)});
-        let result = call(&web, &lease, "files.put.chunk", params).await?;
-        Ok(Json(
-            json!({"written": result["written"].as_u64().ok_or(BAD_HOST)?}),
-        ))
+        let result = call(&web, &lease, "files.put.chunk", params)
+            .await
+            .map_err(|reason| failed("upload_chunk", reason))?;
+        let written = result["written"]
+            .as_u64()
+            .ok_or_else(|| failed("upload_chunk", "invalid_response"))?;
+        Ok(Json(json!({"written":written})))
     };
     tokio::select! {
         biased;
@@ -377,7 +406,7 @@ pub async fn prepare(
     let id = auth::secret()?;
     let result = json!({"id":id,"filename":filename});
     let expires = Instant::now() + LIFETIME;
-    web.transfers.downloads.lock().unwrap().insert(
+    lock(&web.transfers.downloads, "downloads").insert(
         id.clone(),
         Download {
             browser: browser.id,
@@ -393,7 +422,7 @@ pub async fn prepare(
         let Some(web) = weak.upgrade() else {
             return;
         };
-        let expired = web.transfers.downloads.lock().unwrap().remove(&id);
+        let expired = lock(&web.transfers.downloads, "downloads").remove(&id);
         if let Some(Download {
             host,
             source: Source::Zip { archive_id },
@@ -444,20 +473,30 @@ impl Reader {
                 "size",
             ),
         };
+        // Once headers are sent an interrupted download can no longer
+        // return a 5xx. Record Host and decoding failures at the read itself.
+        let stage = if self.offset == 0 {
+            "download_start"
+        } else {
+            "download_stream"
+        };
+        let invalid = || failed(stage, "invalid_response");
         let result = tokio::select! {
             biased;
             _ = self.browser.ended() => return Err(StatusCode::UNAUTHORIZED),
-            result = call(&self.web, self.lease.as_ref().unwrap(), method, params) => result?,
+            result = call(&self.web, self.lease.as_ref().unwrap(), method, params) =>
+                result.map_err(|reason| failed(stage, reason))?,
         };
         let bytes = STANDARD
-            .decode(result[data].as_str().ok_or(BAD_HOST)?)
-            .map_err(|_| BAD_HOST)?;
-        let size = result[size].as_u64().ok_or(BAD_HOST)?;
-        self.offset += bytes.len() as u64;
-        self.eof = result["eof"].as_bool().ok_or(BAD_HOST)?;
-        if bytes.len() > READ_BYTES || (bytes.is_empty() && !self.eof) {
-            return Err(BAD_HOST);
+            .decode(result[data].as_str().ok_or_else(invalid)?)
+            .map_err(|_| invalid())?;
+        let size = result[size].as_u64().ok_or_else(invalid)?;
+        let eof = result["eof"].as_bool().ok_or_else(invalid)?;
+        if bytes.len() > READ_BYTES || (bytes.is_empty() && !eof) {
+            return Err(invalid());
         }
+        self.offset += bytes.len() as u64;
+        self.eof = eof;
         Ok((bytes.into(), size))
     }
 }
@@ -468,7 +507,7 @@ pub async fn download(
     Path(id): Path<String>,
 ) -> HttpResult<Response> {
     let (download, lease) = {
-        let mut downloads = web.transfers.downloads.lock().unwrap();
+        let mut downloads = lock(&web.transfers.downloads, "downloads");
         let download = downloads.get(&id).ok_or(MISSING)?;
         if download.browser != browser.id || download.expires <= Instant::now() {
             return Err(MISSING);
@@ -510,5 +549,5 @@ pub async fn download(
         .header(CONTENT_LENGTH, size)
         .header(CONTENT_DISPOSITION, disposition(&download.filename))
         .body(Body::from_stream(stream))
-        .map_err(|_| BAD_HOST)
+        .map_err(|_| failed("download_headers", "invalid_response"))
 }

@@ -43,6 +43,26 @@ export function readWebInvitation() {
   return code;
 }
 
+export function watchWebInvitations(onInvitation?: (code: string) => void) {
+  const read = () => {
+    const invitation = readWebInvitation();
+    if (invitation) onInvitation?.(invitation);
+  };
+  read();
+  window.addEventListener("hashchange", read);
+  return () => window.removeEventListener("hashchange", read);
+}
+
+export const mobileWorkspaceSessionKey = "iori.mobileWorkspaceRestore.v1";
+
+export function clearMobileWorkspaceSession() {
+  try {
+    sessionStorage.removeItem(mobileWorkspaceSessionKey);
+  } catch {
+    // Storage is optional.
+  }
+}
+
 // A page owns one registration. Reusing its live controllers and drafts with
 // a replacement cookie could write the previous browser's state to a new one.
 let browserId: string | null = null;
@@ -58,6 +78,7 @@ export function onWebSessionProblem(listener: () => void) {
 export function blockWebSession(reason: "expired" | "outdated") {
   if (problem === reason || problem === "expired") return;
   problem = reason;
+  if (reason === "expired") clearMobileWorkspaceSession();
   for (const listener of listeners) listener();
 }
 
@@ -108,7 +129,10 @@ export async function getWebSession() {
   const session = await requestJson<WebSession>("/api/session");
   if (browserId && (!session.authenticated || session.browserId !== browserId))
     blockWebSession("expired");
-  else browserId = session.browserId;
+  else {
+    if (!session.authenticated) clearMobileWorkspaceSession();
+    browserId = session.browserId;
+  }
   return session;
 }
 

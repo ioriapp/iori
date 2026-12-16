@@ -101,6 +101,7 @@ type Fixtures = TestOptions & {
 
 async function withWebServer(
   app: Started,
+  mobile: boolean,
   use: (url: string) => Promise<void>,
 ) {
   const binary = resolve(
@@ -110,7 +111,8 @@ async function withWebServer(
   );
   const data = ["--data-dir", join(app.folder, "..", "web")];
   const port = createServer();
-  port.listen(Number(process.env.IORI_PORT) || 0, "127.0.0.1");
+  const basePort = Number(process.env.IORI_PORT);
+  port.listen(basePort ? basePort + Number(mobile) : 0, "127.0.0.1");
   await once(port, "listening");
   const address = port.address();
   if (!address || typeof address === "string") throw new Error("Missing port");
@@ -514,7 +516,9 @@ export const test = base.extend<Fixtures>({
       );
       bodyStarted = performance.now();
       if (selfHostedWeb)
-        await withWebServer(app, (url) => use(makeApp({ ...app, url })));
+        await withWebServer(app, info.project.name === "phone", (url) =>
+          use(makeApp({ ...app, url })),
+        );
       else await use(makeApp(app));
     } finally {
       if (bodyStarted !== undefined) {
@@ -551,6 +555,42 @@ export const test = base.extend<Fixtures>({
   },
 });
 export { expect };
+
+export const browserRegistration = (page: Page) =>
+  page.getByRole("heading", { name: "Register this browser" });
+
+export async function registerWebBrowser(
+  page: Page,
+  url: string,
+  name: string,
+) {
+  await page.goto(url);
+  await expect(browserRegistration(page)).toBeVisible();
+  await expect(page).toHaveURL(new URL("/", url).href);
+  await expect(page.getByLabel("Invitation", { exact: true })).toHaveValue(
+    new URLSearchParams(new URL(url).hash.slice(1)).get("invite")!,
+  );
+  await page.getByLabel("Device name").fill(name);
+  await page.getByRole("button", { name: "Register", exact: true }).click();
+  await expect(browserRegistration(page)).toBeHidden();
+}
+
+export async function registerWebHost(page: Page, app: App) {
+  await registerWebBrowser(page, app.url, "Desk");
+  await page
+    .getByRole("textbox", { name: "Invitation", exact: true })
+    .fill(app.inviteText);
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await expect(page.locator('[data-iori-value="host-name"]')).toHaveText(
+    app.hostName,
+  );
+  await expect(
+    page.getByText(
+      /Name for this iori-web.*Shared across all registered browsers/,
+    ),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Register", exact: true }).click();
+}
 
 export async function openFolder(page: Page, app: App, mobile = false) {
   if (mobile)

@@ -21,17 +21,19 @@ function notificationTarget(value) {
   return { hostKey, terminalId, ...(teamId !== undefined && { teamId }) };
 }
 
-function showPush(data) {
+async function showPush(data) {
   try {
     const { id, title, body, target } = data.json();
-    if (title && typeof title === "string")
-      return self.registration.showNotification(title, {
+    if (title && typeof title === "string") {
+      await self.registration.showNotification(title, {
         body,
         tag: id,
         data: { target: notificationTarget(target) },
         icon,
         badge: icon,
       });
+      return;
+    }
   } catch {
     // WebKit requires a visible notification even for unreadable pushes.
   }
@@ -39,23 +41,49 @@ function showPush(data) {
 }
 
 self.addEventListener("push", (event) => {
-  event.waitUntil(showPush(event.data));
+  event.waitUntil(showPush(event.data).catch(() => {}));
 });
 
-async function openNotification(target) {
+async function mainWindows() {
   const windows = await self.clients.matchAll({
     type: "window",
     includeUncontrolled: true,
   });
-  const client = windows.find(
-    ({ url }) =>
-      new URL(url).origin === self.location.origin &&
-      !url.includes("files-tab="),
+  return windows.filter(({ url }) => {
+    const page = new URL(url);
+    return (
+      page.origin === self.location.origin &&
+      (page.pathname === "/" || page.pathname === "/index.html") &&
+      !page.searchParams.has("files-tab") &&
+      !new URLSearchParams(page.hash.slice(1)).has("files-tab")
+    );
+  });
+}
+
+self.addEventListener("pushsubscriptionchange", (event) => {
+  // Recheck the browser and server together. Only an explicit opt-in can
+  // create a subscription. A closed page runs the same check on startup.
+  event.waitUntil(
+    mainWindows().then((windows) =>
+      Promise.allSettled(
+        windows.map(async (client) =>
+          client.postMessage({ type: "iori:push-subscription-change" }),
+        ),
+      ),
+    ),
   );
-  if (client) {
-    await client.focus();
-    if (target) client.postMessage({ type: "iori:notification-click", target });
-    return;
+});
+
+async function openNotification(target) {
+  for (const client of await mainWindows().catch(() => [])) {
+    try {
+      await client.focus();
+      if (target)
+        await client.postMessage({ type: "iori:notification-click", target });
+      return;
+    } catch {
+      // A tab can close between enumeration, focus and delivery.
+    }
   }
   // Public keys and UUIDs are ASCII.
   const fragment = target

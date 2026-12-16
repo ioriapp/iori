@@ -176,17 +176,16 @@ function Invitation({
             variant="outline"
             data-iori-action="copy-invitation"
             onClick={() => {
-              void navigator.clipboard
-                .writeText(value)
+              void native
+                .clipboardWrite(value)
                 .then(() => {
                   setCopy(true);
                   setError(undefined);
                 })
-                .catch(() =>
-                  setError(
-                    t("Could not copy. Select and copy the invitation below."),
-                  ),
-                );
+                .catch(() => {
+                  setCopy(false);
+                  setError(t("Could not copy. Select the text and copy it."));
+                });
             }}
           >
             {t(copy ? "Copied" : "Copy invitation")}

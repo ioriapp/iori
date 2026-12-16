@@ -87,6 +87,7 @@ import {
   MobileInputControls,
   type MobileInputHandle,
 } from "./MobileInputControls.tsx";
+import { resizeTerminalKeyboard, trackTerminalTouch } from "./mobile-input.ts";
 import { useTerminalModifiers } from "./use-terminal-modifiers.ts";
 import {
   getVisibleTerminalAccessoryKeys,
@@ -329,6 +330,8 @@ export function TerminalPane({
   const fitRef = useRef<FitAddon | undefined>(undefined);
   const paneResizingRef = useRef(false);
   const searchRef = useRef<SearchAddon | undefined>(undefined);
+  const searchFieldRef = useRef<HTMLInputElement>(null);
+  const composingInput = useRef<EventTarget | null>(null);
   const claimSizeOnOpenRef = useRef(claimSizeOnOpen);
   const onOpenClaimConsumedRef = useRef(onOpenClaimConsumed);
   // Callbacks are read through refs so a parent's re-render never reopens the
@@ -1202,6 +1205,10 @@ export function TerminalPane({
         return false;
       }
       if (modifier && key === "c" && terminal.hasSelection()) {
+        // On plain HTTP let the browser dispatch copy to onNativeCopy.
+        // Returning false keeps the shortcut out of the PTY.
+        if (native.isWebRuntime && !navigator.clipboard?.writeText)
+          return false;
         event.preventDefault();
         void copySelection(terminal, tRef.current, setActionError);
         return false;
@@ -1450,32 +1457,40 @@ export function TerminalPane({
   ]);
 
   useEffect(() => {
-    if (native.isWebRuntime || !mobile || !visible) return;
-    // Android's IME insets shrink the WebView itself. Back/Gboard dismisses
-    // the keyboard without blurring the DOM input, so release focus once the
-    // full height returns. Intermediate keyboard animation sizes keep focus.
-    let width = window.innerWidth;
-    let fullHeight = window.innerHeight;
-    let height = fullHeight;
+    if (!mobile || !visible) return;
+    // Back/Gboard can dismiss the keyboard without blurring the DOM input.
+    // The browser can resize just its visual viewport or the whole window.
+    const viewport = native.isWebRuntime ? window.visualViewport : null;
+    let keyboard: ReturnType<typeof resizeTerminalKeyboard>;
     const onResize = () => {
-      const nextHeight = window.innerHeight;
-      if (window.innerWidth !== width) {
-        width = window.innerWidth;
-        fullHeight = nextHeight;
-      } else if (nextHeight > height && nextHeight >= fullHeight) {
-        const active = document.activeElement;
-        if (
-          active instanceof HTMLElement &&
-          (paneRef.current?.contains(active) ||
-            mobileInputRef.current?.contains(active))
-        )
-          active.blur();
-      }
-      fullHeight = Math.max(fullHeight, nextHeight);
-      height = nextHeight;
+      const active = document.activeElement;
+      const input =
+        active instanceof HTMLElement &&
+        (active === terminalRef.current?.textarea ||
+          active === searchFieldRef.current ||
+          mobileInputRef.current?.isDraft(active))
+          ? active
+          : null;
+      keyboard = resizeTerminalKeyboard(keyboard, {
+        width: window.innerWidth,
+        height: Math.round(
+          Math.min(window.innerHeight, viewport?.height ?? window.innerHeight),
+        ),
+        orientation: window.screen.orientation?.angle,
+        scale: viewport?.scale ?? 1,
+        focused: !!input,
+        composing: composingInput.current === input,
+        web: native.isWebRuntime,
+      });
+      if (keyboard?.blur) input?.blur();
     };
+    onResize();
     window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    viewport?.addEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      viewport?.removeEventListener("resize", onResize);
+    };
   }, [mobile, visible]);
 
   // The user opened this Terminal: keys go to it, as in VS Code.
@@ -1618,6 +1633,7 @@ export function TerminalPane({
     const display = displayRef.current;
     if (!mobile || !display) return;
     let pinch: { distance: number; size: number; current: number } | undefined;
+    let finger: ReturnType<typeof trackTerminalTouch> | undefined;
     const distance = (touches: TouchList) =>
       Math.hypot(
         touches[0]!.clientX - touches[1]!.clientX,
@@ -1630,8 +1646,13 @@ export function TerminalPane({
       pinch = undefined;
     };
     const touch = (event: TouchEvent) => {
-      if (event.type === "touchstart" && event.touches.length === 1)
+      if (event.type === "touchstart" && event.touches.length === 1) {
         pinchGestureRef.current = false;
+        finger = undefined;
+      }
+      const point = event.touches[0] ?? event.changedTouches[0];
+      if (point && event.touches.length < 2 && !pinchGestureRef.current)
+        finger = trackTerminalTouch(finger, point);
       if (event.touches.length >= 2) {
         pinchGestureRef.current = true;
         setContextMenu(undefined);
@@ -1654,10 +1675,14 @@ export function TerminalPane({
       } else finish();
       if (pinchGestureRef.current) event.preventDefault();
     };
-    // Let xterm retire its touch records, but stop the gestures it derives from
-    // two fingers (including release taps and inertia) until the next touch.
+    // Let xterm finish handling touchend and scrolling. It dispatches a tap
+    // synchronously even for a swipe that ended near its start.
     const suppressGesture = (event: Event) => {
-      if (!pinchGestureRef.current) return;
+      if (
+        !pinchGestureRef.current &&
+        !(event.type === XTERM_TAP_EVENT && finger?.swiped)
+      )
+        return;
       event.preventDefault();
       event.stopImmediatePropagation();
     };
@@ -1884,6 +1909,15 @@ export function TerminalPane({
   return (
     <section
       ref={paneRef}
+      onCompositionStartCapture={(event) => {
+        composingInput.current = event.target;
+      }}
+      onCompositionEndCapture={() => {
+        composingInput.current = null;
+      }}
+      onBlurCapture={() => {
+        composingInput.current = null;
+      }}
       onPasteCapture={(event) => {
         const draft = mobileInputRef.current?.isDraft(event.target);
         if (
@@ -2051,10 +2085,11 @@ export function TerminalPane({
 
       {searchOpen && (
         <div
-          className="flex shrink-0 items-center gap-1.5 border-b border-border bg-popover px-2 py-1.5"
+          className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border bg-popover px-2 py-1.5"
           data-iori-panel="terminal-search"
         >
           <Input
+            ref={searchFieldRef}
             autoFocus
             autoComplete="off"
             spellCheck={false}
@@ -2074,44 +2109,46 @@ export function TerminalPane({
               }
             }}
           />
-          <label className="inline-flex shrink-0 items-center gap-1.5 text-2xs whitespace-nowrap text-muted-foreground">
-            <Switch
-              checked={searchCaseSensitive}
-              onCheckedChange={setSearchCaseSensitive}
-              aria-label={t("Case sensitive")}
-            />
-            {t("Case sensitive")}
-          </label>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            data-iori-action="terminal-search-previous"
-            onClick={() => search(false)}
-            aria-label={t("Previous match")}
-          >
-            ↑
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            data-iori-action="terminal-search-next"
-            onClick={() => search(true)}
-            aria-label={t("Next match")}
-          >
-            ↓
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            data-iori-action="terminal-search-close"
-            onClick={() => {
-              setSearchOpen(false);
-              terminalRef.current?.focus();
-            }}
-            aria-label={t("Close")}
-          >
-            ×
-          </Button>
+          <div className="ml-auto flex min-w-0 items-center gap-1.5">
+            <label className="inline-flex min-w-0 items-center gap-1.5 text-2xs text-muted-foreground [overflow-wrap:anywhere]">
+              <Switch
+                checked={searchCaseSensitive}
+                onCheckedChange={setSearchCaseSensitive}
+                aria-label={t("Case sensitive")}
+              />
+              {t("Case sensitive")}
+            </label>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              data-iori-action="terminal-search-previous"
+              onClick={() => search(false)}
+              aria-label={t("Previous match")}
+            >
+              ↑
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              data-iori-action="terminal-search-next"
+              onClick={() => search(true)}
+              aria-label={t("Next match")}
+            >
+              ↓
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              data-iori-action="terminal-search-close"
+              onClick={() => {
+                setSearchOpen(false);
+                terminalRef.current?.focus();
+              }}
+              aria-label={t("Close")}
+            >
+              ×
+            </Button>
+          </div>
         </div>
       )}
 

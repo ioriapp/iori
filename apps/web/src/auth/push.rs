@@ -1,4 +1,5 @@
-use super::{Auth, Browser, INTERNAL, Result, db, now};
+use super::{Auth, Browser, Operation, Result, now};
+use crate::diagnostics::Failure;
 use crate::push::{Change, Settings, Subscriber};
 use axum::http::StatusCode;
 use iori_client_core::encode_hex;
@@ -26,23 +27,33 @@ pub(super) fn init(conn: &Connection) -> rusqlite::Result<()> {
     )
 }
 
+type PushResult<T> = std::result::Result<T, Failure>;
+
 impl Auth {
-    pub fn vapid_key(&self) -> Result<Vec<u8>> {
-        let store = self.0.lock().map_err(|_| INTERNAL)?;
-        let saved = db(store
-            .db
-            .query_row("SELECT private_key FROM vapid_key WHERE id=1", [], |row| {
-                row.get(0)
-            })
-            .optional())?;
-        if let Some(key) = saved {
-            return Ok(key);
-        }
-        let key = SecretKey::generate().to_bytes().to_vec();
-        db(store
-            .db
-            .execute("INSERT INTO vapid_key VALUES(1,?1)", [&key]))?;
-        Ok(key)
+    // Push callers log at the delivery or retry boundary, once per failure.
+    fn push_db<T>(
+        &self,
+        stage: &'static str,
+        action: impl FnOnce(&Connection) -> rusqlite::Result<T>,
+    ) -> PushResult<T> {
+        let store = self.0.lock().map_err(|_| Failure::new(stage, "lock"))?;
+        action(&store.db).map_err(|_| Failure::new(stage, "database"))
+    }
+
+    pub fn vapid_key(&self) -> PushResult<Vec<u8>> {
+        self.push_db("vapid_key", |db| {
+            let saved = db
+                .query_row("SELECT private_key FROM vapid_key WHERE id=1", [], |row| {
+                    row.get(0)
+                })
+                .optional()?;
+            if let Some(key) = saved {
+                return Ok(key);
+            }
+            let key = SecretKey::generate().to_bytes().to_vec();
+            db.execute("INSERT INTO vapid_key VALUES(1,?1)", [&key])?;
+            Ok(key)
+        })
     }
 
     // Share a signature across simultaneous sends and server restarts. The
@@ -51,27 +62,34 @@ impl Auth {
         &self,
         origin: &str,
         seconds: i64,
-        sign: impl FnOnce(i64) -> Option<String>,
-    ) -> Result<String> {
-        let store = self.0.lock().map_err(|_| INTERNAL)?;
+        sign: impl FnOnce(i64) -> PushResult<String>,
+    ) -> PushResult<String> {
+        let store = self
+            .0
+            .lock()
+            .map_err(|_| Failure::new("vapid_token", "lock"))?;
         let conn = &store.db;
-        if let Some(jwt) = db(conn
+        let database = |_| Failure::new("vapid_token", "database");
+        if let Some(jwt) = conn
             .query_row(
                 "SELECT jwt FROM vapid_tokens WHERE origin=?1 AND expires>?2",
                 params![origin, seconds],
                 |row| row.get(0),
             )
-            .optional())?
+            .optional()
+            .map_err(database)?
         {
             return Ok(jwt);
         }
         let expires = seconds + 12 * 60 * 60;
-        let jwt = sign(expires).ok_or(INTERNAL)?;
-        db(conn.execute("DELETE FROM vapid_tokens WHERE expires<=?1", [seconds]))?;
-        db(conn.execute(
+        let jwt = sign(expires)?;
+        conn.execute("DELETE FROM vapid_tokens WHERE expires<=?1", [seconds])
+            .map_err(database)?;
+        conn.execute(
             "INSERT OR REPLACE INTO vapid_tokens VALUES(?1,?2,?3)",
             params![origin, expires, jwt],
-        ))?;
+        )
+        .map_err(database)?;
         Ok(jwt)
     }
 
@@ -82,15 +100,17 @@ impl Auth {
         browser: &Browser,
         change: Change,
     ) -> Result<(Settings, Option<String>)> {
-        let mut store = self.0.lock().map_err(|_| INTERNAL)?;
+        let op = Operation("configure_push");
+        let mut store = op.store(self)?;
         if browser.expired() {
             return Err(StatusCode::UNAUTHORIZED);
         }
-        let tx = db(store.db.transaction())?;
+        let tx = op.db(store.db.transaction())?;
         let id = &browser.id;
         if let Change::Settings(settings) | Change::Subscribe(_, settings) = &change {
-            let value = serde_json::to_string(settings).map_err(|_| INTERNAL)?;
-            db(tx.execute(
+            let value =
+                serde_json::to_string(settings).map_err(|_| op.internal("invalid_settings"))?;
+            op.db(tx.execute(
                 "INSERT OR REPLACE INTO push_settings VALUES(?1,?2)",
                 params![id, value],
             ))?;
@@ -98,18 +118,18 @@ impl Auth {
         match change {
             Change::Subscribe(sub, _) => {
                 // A fresh generation also clears the previous delivery history.
-                db(tx.execute(
+                op.db(tx.execute(
                     "INSERT OR REPLACE INTO push_subscriptions(browser_id,endpoint,p256dh,auth)
                      VALUES(?1,?2,?3,?4)",
                     params![id, sub.endpoint, sub.keys.p256dh, sub.keys.auth],
                 ))?;
             }
             Change::Unsubscribe => {
-                db(tx.execute("DELETE FROM push_subscriptions WHERE browser_id=?1", [id]))?;
+                op.db(tx.execute("DELETE FROM push_subscriptions WHERE browser_id=?1", [id]))?;
             }
             _ => {}
         }
-        let (settings, endpoint): (Option<String>, Option<String>) = db(tx.query_row(
+        let (settings, endpoint): (Option<String>, Option<String>) = op.db(tx.query_row(
             "SELECT (SELECT settings FROM push_settings WHERE browser_id=?1),
                     (SELECT endpoint FROM push_subscriptions WHERE browser_id=?1)",
             [id],
@@ -118,110 +138,134 @@ impl Auth {
         let settings = settings
             .map(|s| serde_json::from_str(&s))
             .transpose()
-            .map_err(|_| INTERNAL)?
+            .map_err(|_| op.internal("invalid_settings"))?
             .unwrap_or_default();
-        db(tx.commit())?;
+        op.db(tx.commit())?;
         Ok((
             settings,
             endpoint.map(|s| encode_hex(Sha256::digest(s.as_bytes()))),
         ))
     }
 
-    pub fn subscribers(&self) -> Result<Vec<Subscriber>> {
-        let store = self.0.lock().map_err(|_| INTERNAL)?;
-        db(store.db.execute(
-            "DELETE FROM push_subscriptions WHERE NOT EXISTS (
-                SELECT 1 FROM sessions s JOIN browsers b ON b.id=s.browser_id
-                WHERE b.id=push_subscriptions.browser_id AND b.revoked_at IS NULL AND s.expires_at>?1)",
-            [now()],
-        ))?;
-        let mut statement = db(store.db.prepare(
-            "SELECT p.id,p.browser_id,p.endpoint,p.p256dh,p.auth,c.settings,MAX(s.expires_at)
-             FROM push_subscriptions p JOIN push_settings c USING(browser_id)
-             JOIN sessions s USING(browser_id) GROUP BY p.id",
-        ))?;
-        let rows = db(statement.query_map([], |row| {
-            let settings: String = row.get(5)?;
-            Ok(Subscriber {
-                id: row.get(0)?,
-                browser: row.get(1)?,
-                subscription: SubscriptionInfo::new(
-                    row.get::<_, String>(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                ),
-                settings: serde_json::from_str(&settings).map_err(|e| {
-                    rusqlite::Error::FromSqlConversionFailure(
-                        5,
-                        rusqlite::types::Type::Text,
-                        Box::new(e),
-                    )
-                })?,
-                expires: row.get(6)?,
-            })
-        }))?;
-        db(rows.collect())
+    pub fn subscribers(&self) -> PushResult<Vec<Subscriber>> {
+        let mut store = self
+            .0
+            .lock()
+            .map_err(|_| Failure::new("subscribers", "lock"))?;
+        let (subscribers, invalid) =
+            read_subscribers(&store.db).map_err(|_| Failure::new("subscribers", "database"))?;
+        if invalid {
+            store
+                .invalid_subscriptions
+                .failed(Failure::new("subscribers", "invalid_record"));
+        } else {
+            store.invalid_subscriptions.recovered();
+        }
+        Ok(subscribers)
     }
 
     // A change to the selected Host or its addresses is not a new pairing.
     // Preserve revocations through server restarts until a pair request succeeds.
-    pub fn set_push_revoked(&self, host: &str, revoked: bool) -> Result<()> {
-        let store = self.0.lock().map_err(|_| INTERNAL)?;
-        let sql = if revoked {
-            "INSERT OR IGNORE INTO push_revoked_hosts VALUES(?1)"
+    pub fn set_push_revoked(&self, host: &str, revoked: bool) -> PushResult<()> {
+        let (stage, sql) = if revoked {
+            (
+                "save_revoked",
+                "INSERT OR IGNORE INTO push_revoked_hosts VALUES(?1)",
+            )
         } else {
-            "DELETE FROM push_revoked_hosts WHERE host=?1"
+            (
+                "clear_revoked",
+                "DELETE FROM push_revoked_hosts WHERE host=?1",
+            )
         };
-        db(store.db.execute(sql, [host]))?;
-        Ok(())
+        self.push_db(stage, |db| db.execute(sql, [host]).map(|_| ()))
     }
 
-    pub fn revoked_push_hosts(&self) -> Result<std::collections::HashSet<String>> {
-        let store = self.0.lock().map_err(|_| INTERNAL)?;
-        let mut statement = db(store.db.prepare("SELECT host FROM push_revoked_hosts"))?;
-        db(db(statement.query_map([], |row| row.get(0)))?.collect())
-    }
-
-    pub fn expire_push(&self, id: i64, endpoint: &str) -> Result<bool> {
-        let store = self.0.lock().map_err(|_| INTERNAL)?;
-        Ok(db(store.db.execute(
-            "DELETE FROM push_subscriptions WHERE id=?1 AND endpoint=?2",
-            params![id, endpoint],
-        ))? != 0)
-    }
-
-    pub fn push_active(&self, id: i64) -> bool {
-        self.0.lock().is_ok_and(|store| {
-            store
-                .db
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM push_subscriptions WHERE id=?1)",
-                    [id],
-                    |row| row.get(0),
-                )
-                .unwrap_or(false)
+    pub fn revoked_push_hosts(&self) -> PushResult<std::collections::HashSet<String>> {
+        self.push_db("load_revoked", |db| {
+            let mut statement = db.prepare("SELECT host FROM push_revoked_hosts")?;
+            statement.query_map([], |row| row.get(0))?.collect()
         })
     }
 
-    pub fn push_seen(&self, id: i64, host: &str) -> Result<Option<String>> {
-        let store = self.0.lock().map_err(|_| INTERNAL)?;
-        db(store
-            .db
-            .query_row(
+    pub fn expire_push(&self, id: i64, endpoint: &str) -> PushResult<bool> {
+        self.push_db("expire", |db| {
+            Ok(db.execute(
+                "DELETE FROM push_subscriptions WHERE id=?1 AND endpoint=?2",
+                params![id, endpoint],
+            )? != 0)
+        })
+    }
+
+    pub fn push_active(&self, id: i64) -> PushResult<bool> {
+        self.push_db("check_subscription", |db| {
+            db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM push_subscriptions WHERE id=?1)",
+                [id],
+                |row| row.get(0),
+            )
+        })
+    }
+
+    pub fn push_seen(&self, id: i64, host: &str) -> PushResult<Option<String>> {
+        self.push_db("load_seen", |db| {
+            db.query_row(
                 "SELECT events FROM push_seen WHERE subscription_id=?1 AND host=?2",
                 params![id, host],
                 |row| row.get(0),
             )
-            .optional())
+            .optional()
+        })
     }
 
-    pub fn save_push_seen(&self, id: i64, host: &str, events: &str) -> Result<bool> {
-        let store = self.0.lock().map_err(|_| INTERNAL)?;
+    pub fn save_push_seen(&self, id: i64, host: &str, events: &str) -> PushResult<bool> {
         // Deleting a subscription must also invalidate work queued for delivery.
-        Ok(db(store.db.execute(
-            "INSERT OR REPLACE INTO push_seen
+        self.push_db("save_seen", |db| {
+            Ok(db.execute(
+                "INSERT OR REPLACE INTO push_seen
              SELECT id,?2,?3 FROM push_subscriptions WHERE id=?1",
-            params![id, host, events],
-        ))? != 0)
+                params![id, host, events],
+            )? != 0)
+        })
     }
+}
+
+fn read_subscribers(db: &Connection) -> rusqlite::Result<(Vec<Subscriber>, bool)> {
+    db.execute(
+        "DELETE FROM push_subscriptions WHERE NOT EXISTS (
+            SELECT 1 FROM sessions s JOIN browsers b ON b.id=s.browser_id
+            WHERE b.id=push_subscriptions.browser_id AND b.revoked_at IS NULL AND s.expires_at>?1)",
+        [now()],
+    )?;
+    let mut statement = db.prepare(
+        "SELECT p.id,p.browser_id,p.endpoint,p.p256dh,p.auth,c.settings,MAX(s.expires_at)
+         FROM push_subscriptions p LEFT JOIN push_settings c USING(browser_id)
+         JOIN sessions s USING(browser_id) GROUP BY p.id",
+    )?;
+    let mut rows = statement.query([])?;
+    let mut subscribers = Vec::new();
+    let mut invalid = false;
+    // A SQLite step error invalidates the whole plan. A bad value in one row
+    // must not discard the other browsers' subscriptions.
+    while let Some(row) = rows.next()? {
+        let decode = || -> Option<Subscriber> {
+            Some(Subscriber {
+                id: row.get(0).ok()?,
+                browser: row.get(1).ok()?,
+                subscription: SubscriptionInfo::new(
+                    row.get::<_, String>(2).ok()?,
+                    row.get(3).ok()?,
+                    row.get(4).ok()?,
+                ),
+                settings: serde_json::from_str(&row.get::<_, String>(5).ok()?).ok()?,
+                expires: row.get(6).ok()?,
+            })
+        };
+        if let Some(subscriber) = decode() {
+            subscribers.push(subscriber);
+        } else {
+            invalid = true;
+        }
+    }
+    Ok((subscribers, invalid))
 }

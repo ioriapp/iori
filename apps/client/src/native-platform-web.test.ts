@@ -43,7 +43,7 @@ test("a bridge restart notifies once for the same browser and never replays Term
   Object.assign(globalThis, {
     __IORI_WEB_BUILD__: true,
     __IORI_WEB_BRIDGE_URL__: "/ws",
-    window: {},
+    window: new EventTarget(),
     document: Object.assign(new EventTarget(), {
       documentElement: { lang: "en" },
     }),
