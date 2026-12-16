@@ -28,6 +28,7 @@ base64 = "=0.22.1"
 sad-web-push = "=0.12.0"
 p256 = { version = "=0.14.0", features = ["getrandom"] }
 regex = "=1.13.1"
+qrcode = { version = "=0.15.0", default-features = false }
 
 [dev-dependencies]
 aes-gcm = "=0.11.1"

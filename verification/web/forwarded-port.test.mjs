@@ -9,7 +9,7 @@ import { startWeb } from "./dev.mjs";
 
 // Port forwarding relays a local port the browser opens to the dev server's
 // port, so the browser's Host and Origin name the forwarded port.
-describe("dev:webを別のポートへ転送したブラウザーから開く", () => {
+describe("dev:webを別のポートへ転送したブラウザから開く", () => {
   const sockets = new Set();
   let storageRoot, web, forwarder, pagePort, forwardPort, bridgePath;
 

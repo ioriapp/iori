@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import { FieldRow, SettingsSection } from "../components/page-layout.tsx";
 import { Badge } from "../components/ui/badge.tsx";
 import { Button } from "../components/ui/button.tsx";
@@ -12,6 +12,7 @@ import {
   DialogTitle,
 } from "../components/ui/dialog.tsx";
 import { Input } from "../components/ui/input.tsx";
+import { InviteQr } from "../InviteQr.tsx";
 import { native } from "../native.ts";
 import {
   blockWebSession,
@@ -104,6 +105,15 @@ export function WebBrowsersSettings({
     };
   }, [refresh]);
 
+  useEffect(() => {
+    if (!invitation) return;
+    const timer = window.setTimeout(
+      () => setInvitation(undefined),
+      invitation.expiresAt - Date.now(),
+    );
+    return () => window.clearTimeout(timer);
+  }, [invitation]);
+
   const closeDialog = useCallback(() => {
     if (!revoking) setSelected(undefined);
   }, [revoking]);
@@ -194,22 +204,30 @@ export function WebBrowsersSettings({
         }
       >
         {invitation && (
-          <>
+          <Fragment key={invitation.code}>
+            <FieldRow stacked className="empty:hidden">
+              <InviteQr
+                invite={invitation.inviteUrl}
+                caption={t(
+                  "Scan the QR code with your phone’s camera to open.",
+                )}
+                t={t}
+                onNestedBack={onNestedBack}
+              />
+            </FieldRow>
             <InvitationField
-              key={invitation.inviteUrl}
               label={t("Invitation link")}
               action={t("Copy link")}
               value={invitation.inviteUrl}
               t={t}
             />
             <InvitationField
-              key={invitation.code}
               label={t("Invitation")}
               action={t("Copy invitation")}
               value={invitation.code}
               t={t}
             />
-          </>
+          </Fragment>
         )}
       </SettingsSection>
       <Dialog
@@ -228,6 +246,13 @@ export function WebBrowsersSettings({
               "This browser will disconnect immediately. To use iori again, register it with a new invitation.",
             )}
           </p>
+          {selected?.current && browsers?.length === 1 && (
+            <p className="m-0 text-sm leading-relaxed text-muted-foreground">
+              {t(
+                "No registered browsers will remain. To use the WebUI again, run iori-web invite on the server to create a new invitation.",
+              )}
+            </p>
+          )}
           <DialogFooter>
             <DialogClose asChild>
               <Button variant="outline" disabled={revoking}>

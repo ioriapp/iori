@@ -137,7 +137,7 @@ export function AutomationHistorySection({
                         onClick={() => void native.openUrl(value.issue!.url)}
                       >
                         {language.startsWith("ja")
-                          ? "ブラウザーで開く"
+                          ? "ブラウザで開く"
                           : "Open in browser"}
                       </Button>
                     )}

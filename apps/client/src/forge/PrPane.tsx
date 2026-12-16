@@ -308,7 +308,7 @@ function PrDetailView({
               onClick={() => onOpenInBrowser(pr.url)}
             >
               <ExternalLink aria-hidden="true" />
-              <span>{ja ? "ブラウザーで開く" : "Open in browser"}</span>
+              <span>{ja ? "ブラウザで開く" : "Open in browser"}</span>
             </Button>
           </div>
         </div>
@@ -943,7 +943,7 @@ function PrCreateForm({
               onClick={() => onOpenInBrowser(createdResult.url)}
             >
               <ExternalLink aria-hidden="true" />
-              <span>{ja ? "ブラウザーで開く" : "Open in browser"}</span>
+              <span>{ja ? "ブラウザで開く" : "Open in browser"}</span>
             </Button>
           </div>
         )}

@@ -95,7 +95,7 @@
 
 - **Files と Markdown:** Git 変更状態バッジ付きファイルツリー、並べ替え、除外パターン、プロパティと下端の 1 行情報バーを備えています。外部変更の競合を保護する自動保存エディター、ファイル名移動（`Ctrl+P`）、全文検索（`Ctrl+Shift+F`）も使えます。Terminal の `docs/sign-in.md:13-19` や `src/app.ts:10-20` のようなリンクを押すと、Markdown は整形表示のまま該当ブロックを強調し、コードでは指定範囲を選択します。ファイルや画像のドラッグ＆ドロップ入力にも対応しています。
 - **保存済み実行コマンドと削除前フック:** ワークスペースごとに開発サーバーやテストの実行コマンドを登録し、ステータスバーから起動・再起動・停止できます。worktree 削除前の自動コマンド実行も設定できます。
-- **衝突しないポート枠とリモート `localhost` 転送:** worktree ごとに連続 10 ポート（`IORI_PORT`）を自動割り当てします。リモート Host の Terminal に出た `localhost` リンクをクリックすると、暗号化接続経由でポートを自動転送して手元のブラウザーで開けます。
+- **衝突しないポート枠とリモート `localhost` 転送:** worktree ごとに連続 10 ポート（`IORI_PORT`）を自動割り当てします。リモート Host の Terminal に出た `localhost` リンクをクリックすると、暗号化接続経由でポートを自動転送して手元のブラウザで開けます。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/files-markdown-dark.png">
@@ -171,7 +171,7 @@ iori Host（Windows / Linux）  ──► Terminal デーモン（実 PTY。Clie
 | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Windows**                               | [インストーラー（`iori-setup-windows-x64.exe`）](https://github.com/ioriapp/iori/releases/latest/download/iori-setup-windows-x64.exe)を実行します。現在のユーザーのみにインストールされます。コード署名をしていないため、Microsoft Defender SmartScreen の警告が出た場合は「詳細情報」→「実行」で進めてください。                                              |
 | **Linux**（Ubuntu 22.04・Debian 12 以降） | [`.deb` パッケージ](https://github.com/ioriapp/iori/releases/latest/download/iori-linux-x64.deb)を `sudo apt install ./iori-linux-x64.deb` でインストールするか、[AppImage](https://github.com/ioriapp/iori/releases/latest/download/iori-linux-x64.AppImage) に実行権限をつけて開きます。どちらも GNOME Keyring や KWallet などの OS のキーリングが必要です。 |
-| **Android**                               | [APK（`iori-android-arm64.apk`）](https://github.com/ioriapp/iori/releases/latest/download/iori-android-arm64.apk)を開き、求められたらブラウザーやファイルアプリに「この提供元を許可」を有効にしてください。[Obtainium](https://github.com/ImranR98/Obtainium) で Release を追うこともできます。                                                               |
+| **Android**                               | [APK（`iori-android-arm64.apk`）](https://github.com/ioriapp/iori/releases/latest/download/iori-android-arm64.apk)を開き、求められたらブラウザやファイルアプリに「この提供元を許可」を有効にしてください。[Obtainium](https://github.com/ImranR98/Obtainium) で Release を追うこともできます。                                                                 |
 
 ### 2. iori Host をインストールする
 
@@ -202,7 +202,7 @@ irm https://github.com/ioriapp/iori/releases/latest/download/install.ps1 | iex
 ## ガイド
 
 - [外出先から iori に接続する](guides/remote-access.ja.md) — Tailscale・VPN・自前 `iroh-relay`・UnifiedPush 通知の設定手順
-- [セルフホスト WebUI](guides/self-hosted-webui.ja.md) — `iori-web` を単体または Docker で起動し、ブラウザーや PWA から iori を使う手順
+- [セルフホスト WebUI](guides/self-hosted-webui.ja.md) — `iori-web` を単体または Docker で起動し、ブラウザや PWA から iori を使う手順
 - [WSL で iori Host を動かす](guides/wsl.ja.md) — Windows 上の WSL 内で Host を導入・接続する手順
 - [CLI 定義追加手順](guides/cli-definitions.ja.md) — ほかの CLI 向けの定義ファイル・hooks・モデル一覧・利用枠スクリプトの書き方
 - [OpenCode Go の利用枠](guides/opencode-usage.ja.md) — OpenCode Go の周期利用枠を iori に表示する設定

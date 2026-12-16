@@ -7,7 +7,7 @@ ioriは、作業先のiori Hostへ手元のiori Clientから接続し、Agentと
 
 同じマシンでも別のマシンでも、ユーザーが開発内容を理解して続けられる。一人がPCとMobileを行き来する使い方を対象とし、ユーザー同士の共同操作は提供しない。
 
-ClientはWindows、Linux、macOS、Android、iOS、iPadOSのnativeアプリ、HostはWindows、Linux、macOSを対象とする。加えて、ユーザー自身の閉じたネットワーク（LAN・VPN等）で別途導入して動かすセルフホストWebUI（ブラウザー・PWA。仕様は[セルフホスト WebUI](design/self-hosted-webui.md)）も同じ共通UIと共通処理で提供する。初期ClientはWindows・Linux・Android、初期HostはWindowsとLinux。macOSはApple Silicon（arm64）のClient・Hostの導入と更新の基盤も整える。初期の5種で問題なく使えるところまで進め、公開前に他のOSを足すかは、その時に決める。AgentはClaude Code・Codex・Pi・OpenCode・Cursor CLI・Antigravity CLI・Grok Buildの7つに正式対応し、他のCLIもHostに入っていれば起動でき、値で書いた定義ファイルで足せる。どのCLIもCLI自身の画面（PTY）で使え、チームを含むioriの主な機能を使える。出せないのは、CLIが外へ出さない値（トークン数の集計など）だけである。接続はLAN / VPN経由で、届かない時はユーザーが用意したRelayを通せる。複数Hostを同時に使える。
+ClientはWindows、Linux、macOS、Android、iOS、iPadOSのnativeアプリ、HostはWindows、Linux、macOSを対象とする。加えて、ユーザー自身の閉じたネットワーク（LAN・VPN等）で別途導入して動かすセルフホストWebUI（ブラウザ・PWA。仕様は[セルフホスト WebUI](design/self-hosted-webui.md)）も同じ共通UIと共通処理で提供する。初期ClientはWindows・Linux・Android、初期HostはWindowsとLinux。macOSはApple Silicon（arm64）のClient・Hostの導入と更新の基盤も整える。初期の5種で問題なく使えるところまで進め、公開前に他のOSを足すかは、その時に決める。AgentはClaude Code・Codex・Pi・OpenCode・Cursor CLI・Antigravity CLI・Grok Buildの7つに正式対応し、他のCLIもHostに入っていれば起動でき、値で書いた定義ファイルで足せる。どのCLIもCLI自身の画面（PTY）で使え、チームを含むioriの主な機能を使える。出せないのは、CLIが外へ出さない値（トークン数の集計など）だけである。接続はLAN / VPN経由で、届かない時はユーザーが用意したRelayを通せる。複数Hostを同時に使える。
 
 既存CLIの認証・契約・設定・Skill・hooks・MCP・sandboxを尊重する。iori専用のCLI環境への移行や、使わないCLIの導入を求めない。CLIが持つモデル・許可モード・ツール・コマンドは、その名前と意味で扱う。
 

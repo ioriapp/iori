@@ -129,7 +129,7 @@ if (
       "-m",
       "Create reading fixture",
     );
-    await writeFile(join(root, "sample.txt"), "ブラウザーからファイルを読む\n");
+    await writeFile(join(root, "sample.txt"), "ブラウザからファイルを読む\n");
     await prepareReadingTree(root);
     await readingLoad(client, root, async (summary) => {
       const json = JSON.stringify(summary, null, 2) + "\n";

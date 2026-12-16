@@ -1069,6 +1069,34 @@ function AppContent({
   );
   const firstRun = !state.host || (state.revoked && adding);
   const canSetupHost = state.initial?.canSetupHost === true;
+  const registrationNameField = invite && (
+    <div className="m-0 grid gap-2 text-sm font-medium text-foreground">
+      <label htmlFor="registration-device-name">
+        {t("This device’s name")}
+      </label>
+      <Input
+        id="registration-device-name"
+        className="h-9"
+        data-iori-field="device-name"
+        aria-describedby={
+          native.isProductWeb ? "web-device-name-help" : undefined
+        }
+        required
+        value={name}
+        onChange={(event) => setName(event.target.value)}
+      />
+      {native.isProductWeb && (
+        <p
+          id="web-device-name-help"
+          className="m-0 text-xs leading-relaxed font-normal text-muted-foreground"
+        >
+          {t(
+            "Name for this iori-web shown in the Host’s device list. Shared across all registered browsers.",
+          )}
+        </p>
+      )}
+    </div>
+  );
 
   const content = (
     <div
@@ -1259,16 +1287,7 @@ function AppContent({
                     </dd>
                   </div>
                 </dl>
-                <label className="m-0 grid gap-2 text-sm font-medium text-foreground">
-                  <span>{t("This device’s name")}</span>
-                  <Input
-                    className="h-9"
-                    data-iori-field="device-name"
-                    required
-                    value={name}
-                    onChange={(event) => setName(event.target.value)}
-                  />
-                </label>
+                {registrationNameField}
                 <ErrorMessage
                   message={state.error ? t(state.error) : undefined}
                 />
@@ -1586,16 +1605,7 @@ function AppContent({
                     </dd>
                   </div>
                 </dl>
-                <label className="m-0 grid gap-2 text-sm font-medium text-foreground">
-                  <span>{t("This device’s name")}</span>
-                  <Input
-                    className="h-9"
-                    data-iori-field="device-name"
-                    required
-                    value={name}
-                    onChange={(event) => setName(event.target.value)}
-                  />
-                </label>
+                {registrationNameField}
                 <ErrorMessage
                   message={state.error ? t(state.error) : undefined}
                 />

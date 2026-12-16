@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { webInvitationCode } from "./web-session.ts";
 
-test("ブラウザーの招待コードはそのまま入力でき、リンクからは # 内のコードだけを取り出す", () => {
+test("ブラウザの招待コードはそのまま入力でき、リンクからは # 内のコードだけを取り出す", () => {
   const code = "a-B_c";
   assert.equal(webInvitationCode(code), code);
   assert.equal(

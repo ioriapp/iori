@@ -14,7 +14,7 @@
 
 ## 追加の実機検証
 
-`verification/local.example.json` を `~/.config/iori/verification.json` にコピーし、検証環境に合わせて設定する。通信・端末登録、Clientの更新とHostの導入、Terminal・CLI・通知などの実機検証は `verification/` の各機能のrunnerを使う。Windows、Linux、Androidの対象設備とSSH・ADBなどが必要で、ブラウザーのE2Eとは別の確認である。runnerの一部は特定の検証環境のパスやユーザーを前提とする。日常用の保存先と端末を使わず、検証用の環境を分ける。
+`verification/local.example.json` を `~/.config/iori/verification.json` にコピーし、検証環境に合わせて設定する。通信・端末登録、Clientの更新とHostの導入、Terminal・CLI・通知などの実機検証は `verification/` の各機能のrunnerを使う。Windows、Linux、Androidの対象設備とSSH・ADBなどが必要で、ブラウザのE2Eとは別の確認である。runnerの一部は特定の検証環境のパスやユーザーを前提とする。日常用の保存先と端末を使わず、検証用の環境を分ける。
 
 ## Clientの鍵の紛失からの回復（Linux）
 
@@ -66,7 +66,7 @@ Windows の Host に関わる変更では、Windows 検証機で `node scripts/r
 - locator は role と名前を先に使い、無い時だけ既にある `data-iori-*` を使う。製品に role・ラベルが足りない時は、試験の側で回避せず製品へ足す。
 - 試験ごとに、新しい本物の Host（一時の保存先・HOME・port）と新しい browser context を使う（`e2e/ui/fixtures/`）。Client は製品の画面を Chromium で開き、Tauri の native の代わりに Node 側の bridge（`verification/web/bridge.mjs`）が本物の Host と通信する。CLI は台本の CLI（`verification/host/scripted-cli.mjs`）だけを使い、本物の他社の CLI・モデルの API・機械の設定は使わない。
 - `app` は未登録の Client、`registeredApp` は本物の経路で登録を済ませた Client。招待から登録する経路そのものを確かめる試験だけが `app` を使う。要求の失敗・保留は bridge の `client.faults` を通す `app.faults` で再現する。
-- fixture が持つ入口: 2つ目の Host（`app.addHost`・`app.registerHost`）、Host の停止・起動・再起動（`app.host.stop`・`start`・`restart`）、接続の切断（`app.setOffline`）、2台目のデバイス（`app.addDevice`）、偽の Forge（`app.host.forge()`）、更新の配信元、ファイルの準備（`app.files`）。ブラウザーの API が OS の境界に当たる所（通知の要求・保存先・クリップボードの画像・指のスワイプと長押し）は `e2e/ui/fixtures/browser.ts` にある。Git のリポジトリは `e2e/ui/support/reading.ts` の `repository()` で作る（本物の git を Host の隔離した PATH へ足す）。
+- fixture が持つ入口: 2つ目の Host（`app.addHost`・`app.registerHost`）、Host の停止・起動・再起動（`app.host.stop`・`start`・`restart`）、接続の切断（`app.setOffline`）、2台目のデバイス（`app.addDevice`）、偽の Forge（`app.host.forge()`）、更新の配信元、ファイルの準備（`app.files`）。ブラウザの API が OS の境界に当たる所（通知の要求・保存先・クリップボードの画像・指のスワイプと長押し）は `e2e/ui/fixtures/browser.ts` にある。Git のリポジトリは `e2e/ui/support/reading.ts` の `repository()` で作る（本物の git を Host の隔離した PATH へ足す）。
 - CLI・モデルなどの値は、使う人と同じ操作で選んでから進める。仕様が決めていない既定値と、一覧の到着の順序を当てにしない。
 - Release の受け入れは、環境変数 `IORI_UI_HOST_DISTRIBUTION` に展開した配布物を渡し、配布物の Host に対して `register-first-agent` と `terminal-input-resize` を実行する。
 - Windows / Android の本物の Client ビルドに対して `e2e/ui/*.spec.ts` を実行するときは、`node scripts/run-bounded-check.mjs node verification/client/run.mjs [--client Android|Windows]` を使う（`bash scripts/ci.sh` の対象外。Host と台本の CLI は Linux 側で起動する）。実 Client では `app.faults`・`app.addDevice`・`app.setOffline`・`app.updates.failDownload`・`app.register`・`app.registerHost` は利用できない。`app.updates.publish` と `app.updates.restart` は Windows の自己更新ビルド（`IORI_UI_WINDOWS_UPDATE_ROOT`）だけで使える。

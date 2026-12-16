@@ -6,8 +6,8 @@
     "apps/host/terminal-native/Cargo.toml": "9fb4b752358f088a7ce362fee2b1cb2035904e22b0657aa3bbfe30ccbda31873",
     "crates/iori-iroh-config/Cargo.toml": "8922013ae58173d5f63aef308ed7a800175bd9acbf5458a572343652effb2a52",
     "crates/iori-client-core/Cargo.toml": "952f56eafce92efda2d1ac1bb6221e73681167d696b3208529d668f819761ac2",
-    "apps/web/Cargo.toml": "5d60a6820abb96f1df83612f7b21d3a69ef79e043a97ebecf96de117964e58a4",
-    "apps/web/Cargo.lock": "fe215a8990279b573696b8d05649923835224feef15025f824069e62c118ca5f",
+    "apps/web/Cargo.toml": "c38c8c294eb45cd0a1411b01a0708a3d149c0796f8f3a1aa1e1d144f183d8f83",
+    "apps/web/Cargo.lock": "058ab5d15cc073268d22b8cc3257cc3ab38a69494fbff7d7916c50928ad24f66",
     "apps/client/src-tauri/Cargo.lock": "4b063f63f31049960319f80771b783bcf12a98e4b3a36735d0f7835afe9d4279",
     "apps/client/src-tauri/Cargo.toml": "78a154c83d5b2fc474ba08779e3b0a1d8149135bf83fd3a9b807e8a995fd2987",
     "apps/client/src-tauri/plugins/apk-installer/Cargo.toml": "d536a9b615c6e7e7fbfc88bae0dc5691ddbf4843bfd844e951102596798ced00",
@@ -2383,6 +2383,7 @@
       "prefix-trie@0.8.4",
       "primefield@0.14.0",
       "primeorder@0.14.0",
+      "qrcode@0.15.0",
       "quick-xml@0.42.0",
       "rand@0.10.3",
       "rand@0.9.5",
@@ -8701,6 +8702,22 @@
           "name": "LICENSE.md",
           "hash": "2aa92cada6431e75615e3fe6cb1a9082c98f777d48ae1c087c0da0e37f7b8bff",
           "source": "https://crates.io/api/v1/crates/pxfm/0.1.30/download"
+        }
+      ]
+    },
+    "qrcode@0.15.0": {
+      "license": "MIT OR Apache-2.0",
+      "authors": ["kennytm"],
+      "files": [
+        {
+          "name": "LICENSE-APACHE.txt",
+          "hash": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "source": "https://crates.io/api/v1/crates/qrcode/0.15.0/download"
+        },
+        {
+          "name": "LICENSE-MIT.txt",
+          "hash": "7f865e72ab3644ea5887aa1f352aa435b36d139c35a964f47091e7dc02722e9a",
+          "source": "https://crates.io/api/v1/crates/qrcode/0.15.0/download"
         }
       ]
     },

@@ -69,10 +69,12 @@ function QrImage({
 
 export function InviteQr({
   invite,
+  caption,
   t,
   onNestedBack,
 }: {
-  invite: Invite;
+  invite: Invite | string;
+  caption?: string;
   t: (key: string) => string;
   onNestedBack: (close?: () => void) => void;
 }) {
@@ -87,7 +89,8 @@ export function InviteQr({
     let active = true;
     void Promise.resolve()
       .then(async () => {
-        const segments = inviteQrSegments(invite);
+        const segments =
+          typeof invite === "string" ? invite : inviteQrSegments(invite);
         const modules =
           QRCode.create(segments, { errorCorrectionLevel: "M" }).modules.size +
           8;
@@ -108,6 +111,11 @@ export function InviteQr({
   if (!qr) return null;
   return (
     <>
+      {caption && (
+        <p className="m-0 text-xs leading-relaxed text-muted-foreground">
+          {caption}
+        </p>
+      )}
       <button
         type="button"
         className="block w-[min(22.5rem,100%)] min-w-0 cursor-pointer border-0 bg-transparent p-0"

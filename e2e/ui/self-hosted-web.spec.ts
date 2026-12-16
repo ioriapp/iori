@@ -44,6 +44,11 @@ async function registerHost(page: Page, app: App) {
   await expect(page.locator('[data-iori-value="host-name"]')).toHaveText(
     app.hostName,
   );
+  await expect(
+    page.getByText(
+      /Name for this iori-web.*Shared across all registered browsers/,
+    ),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Register", exact: true }).click();
 }
 
@@ -94,12 +99,13 @@ async function revokeCurrentBrowser(page: Page) {
   await current.click();
   const dialog = page.getByRole("dialog", revoke);
   await expect(dialog).toContainText("Desk");
+  await expect(dialog).toContainText("iori-web invite");
   await dialog.getByRole("button", revoke).click();
   await expect(registration(page)).toBeVisible();
 }
 
 test(
-  "ブラウザー登録中に配色と招待リンクの変更を反映し、リンクの貼り付けでも登録できる",
+  "ブラウザ登録中に配色と招待リンクの変更を反映し、リンクの貼り付けでも登録できる",
   { tag: ["@desktop", "@web-only"] },
   async ({ app, page }) => {
     const url = new URL(app.url);
@@ -128,7 +134,7 @@ test(
 );
 
 test(
-  "Host の登録解除は全ブラウザーへの影響を示し、使用中のブラウザーだけを設定から解除できる",
+  "Host の登録解除は全ブラウザへの影響を示し、使用中のブラウザだけを設定から解除できる",
   { tag: ["@desktop", "@web-only"] },
   async ({ app, page }) => {
     await registerHost(page, app);
@@ -437,7 +443,7 @@ test(
 );
 
 test(
-  "iori-webで登録したHostを操作し、別のブラウザーの設定と下書きを分けて登録を解除する",
+  "iori-webで登録したHostを操作し、別のブラウザの設定と下書きを分けて登録を解除する",
   { tag: ["@desktop", "@web-only"] },
   async ({ app, page, browser }) => {
     const expectOutput = observeWebTerminal(page);
@@ -495,6 +501,9 @@ test(
     await page.getByRole("option", { name: "Dark", exact: true }).click();
     await page.getByRole("button", { name: "Browsers", exact: true }).click();
     await page.getByRole("button", { name: "Invite a new browser" }).click();
+    await expect(
+      page.getByRole("button", { name: "Enlarge QR code" }).locator("img"),
+    ).toBeVisible();
     const url = await page
       .getByLabel("Invitation link", { exact: true })
       .inputValue();

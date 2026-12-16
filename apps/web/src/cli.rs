@@ -3,6 +3,7 @@ use crate::{
     http::{self, Site, Web},
     storage,
 };
+use qrcode::{QrCode, render::unicode::Dense1x2};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -261,7 +262,7 @@ async fn manage(dir: &Path, command: Command) -> io::Result<()> {
         }));
     }
     if let (Some(code), Some(url)) = (reply["code"].as_str(), reply["inviteUrl"].as_str()) {
-        println!("{code}\n{url}");
+        write_invitation(io::stdout().lock(), code, url)?;
     } else if let Some(browsers) = reply.as_array() {
         for browser in browsers {
             println!(
@@ -272,4 +273,37 @@ async fn manage(dir: &Path, command: Command) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+fn write_invitation(mut out: impl io::Write, code: &str, url: &str) -> io::Result<()> {
+    writeln!(out, "{code}\n{url}")?;
+    if let Ok(qr) = QrCode::new(url) {
+        writeln!(out)?;
+        // Keep the blocks black and the quiet zone white on either terminal theme.
+        for row in qr.render::<Dense1x2>().build().lines() {
+            writeln!(out, "\x1b[30;107m{row}\x1b[0m")?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn invitation_prints_code_and_url_then_a_qr_code_for_the_url() {
+    use qrcode::EcLevel;
+
+    let code = "browser-invitation";
+    let url = format!("https://web.example/#invite={code}");
+    let mut output = Vec::new();
+    write_invitation(&mut output, code, &url).unwrap();
+    let text = String::from_utf8(output).unwrap();
+    let mut lines = text.lines();
+    assert_eq!(lines.next(), Some(code));
+    assert_eq!(lines.next(), Some(url.as_str()));
+    assert_eq!(lines.next(), Some(""));
+
+    let qr = QrCode::with_error_correction_level(&url, EcLevel::M).unwrap();
+    for row in qr.render::<Dense1x2>().quiet_zone(true).build().lines() {
+        assert_eq!(lines.next().unwrap(), format!("\x1b[30;107m{row}\x1b[0m"));
+    }
+    assert_eq!(lines.next(), None);
 }

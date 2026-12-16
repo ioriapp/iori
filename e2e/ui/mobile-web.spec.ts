@@ -9,7 +9,7 @@ import {
   visibleTerminal,
 } from "./fixtures/test.ts";
 
-test.describe("モバイルブラウザー", { tag: ["@phone", "@web-only"] }, () => {
+test.describe("モバイルブラウザ", { tag: ["@phone", "@web-only"] }, () => {
   async function openTerminal(page: Page, app: App) {
     await app.open(page);
     await openFolder(page, app, true);

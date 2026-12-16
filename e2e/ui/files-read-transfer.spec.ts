@@ -741,7 +741,7 @@ test(
 );
 
 test(
-  "Filesからブラウザーの保存APIへ渡した内容を保存先で読む（OSダイアログは対象外）",
+  "Filesからブラウザの保存APIへ渡した内容を保存先で読む（OSダイアログは対象外）",
   { tag: "@desktop" },
   async ({ page, registeredApp: app }, info) => {
     await repository(app.folder);

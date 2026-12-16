@@ -26,7 +26,7 @@ const config: WebPushConfig = {
   },
 };
 
-test("Web Push は公開鍵をバイト列に戻し、配信中でこのブラウザーの購読先が一致するときだけオンになる", async () => {
+test("Web Push は公開鍵をバイト列に戻し、配信中でこのブラウザの購読先が一致するときだけオンになる", async () => {
   assert.deepEqual(
     decodeVapidKey(config.vapidPublicKey),
     new Uint8Array(vapid),
@@ -70,7 +70,7 @@ function setBrowser() {
   return { browser, page };
 }
 
-test("HTTPS、iOS・iPadOS のホーム画面、非対応、通知を拒否した端末とブラウザーの案内を区別する", () => {
+test("HTTPS、iOS・iPadOS のホーム画面、非対応、通知を拒否した端末とブラウザの案内を区別する", () => {
   const { browser, page } = setBrowser();
   page.isSecureContext = false;
   assert.equal(webPushUnavailable(), "insecure");
@@ -234,7 +234,7 @@ test("Service Worker は通知を表示し、Files 専用タブを除外して�
   assert.deepEqual(calls, ["iori"]);
 });
 
-test("明示的な登録、許可の取り消し、設定変更と停止の失敗後の再試行でブラウザーとサーバーの状態を保つ", async (t) => {
+test("明示的な登録、許可の取り消し、設定変更と停止の失敗後の再試行でブラウザとサーバーの状態を保つ", async (t) => {
   const { browser } = setBrowser();
   const keys = { p256dh: "p256dh", auth: "auth" };
   const calls: string[] = [];

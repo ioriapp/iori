@@ -14,13 +14,15 @@ You can register multiple Hosts and browsers with one `iori-web`. **Every regist
 
 ## Set up HTTPS
 
-`iori-web` serves HTTP only. Run a reverse proxy on the same machine to handle HTTPS and forward requests to `127.0.0.1:8787`. We recommend [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) for the simplest setup. If you have a private DNS name and a trusted certificate, you can also use [Caddy or nginx](#caddy-or-nginx).
+`iori-web` serves HTTP only. Use a reverse proxy to accept HTTPS connections from browsers and forward requests to `iori-web`.
 
-For Tailscale Serve, connect the server and your devices to the same tailnet (Tailscale network). Run this on the server and follow any prompts to enable HTTPS.
+- **[Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve)** is the simplest option. Connect the server and your devices to the same tailnet (Tailscale network). Run this on the server and follow any prompts to enable HTTPS.
 
-```sh
-tailscale serve --bg 8787
-```
+  ```sh
+  tailscale serve --bg 8787
+  ```
+
+- For **[Nginx Proxy Manager, Caddy or nginx](#nginx-proxy-manager-caddy-or-nginx)** or another reverse proxy, use a private DNS name and a certificate your browser trusts. **Forward the original `Host` header and enable WebSocket support.**
 
 Replace `https://iori.example.com` below with the HTTPS URL that Serve prints or the URL of your proxy. Set `--public-url` to the exact address you open in the browser, including any non-default port. Omit any path, query or fragment.
 
@@ -32,6 +34,8 @@ Choose one method. Run `config set` before starting the server. To change the se
 
 Download `iori-web-linux-x64.tar.gz` or `iori-web-windows-x64.zip` from [GitHub Releases](https://github.com/ioriapp/iori/releases) and extract it. Run the commands from the extracted directory. In Windows PowerShell, use `.\iori-web.exe` in place of `./iori-web`.
 
+If the proxy runs on another machine or in a container, replace `127.0.0.1` in `--listen` with the server's LAN IP address and allow connections only from the proxy.
+
 ```sh
 ./iori-web config set --public-url https://iori.example.com --listen 127.0.0.1:8787
 ./iori-web serve
@@ -41,26 +45,48 @@ Keep `serve` running. The default data directory is `~/.local/share/iori-web` on
 
 ### Docker Compose
 
-The official image supports `linux/amd64` and `linux/arm64`. Use `latest` for stable releases. For a pre-release, replace `latest` with its exact tag (`vX.Y.Z`). Save this as `compose.yaml`.
+The official image supports `linux/amd64` and `linux/arm64`. Use a pre-release until a stable release includes the WebUI. **For a pre-release, replace `latest` in the example below with the exact tag (`vX.Y.Z`) from [GitHub Releases](https://github.com/ioriapp/iori/releases).**
 
-```yaml
-services:
-  web:
-    image: ghcr.io/ioriapp/iori-web:latest
-    container_name: iori-webui
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:8787:8787"
-    volumes:
-      - web-data:/data
+The example makes `127.0.0.1:8787` accessible only on the Docker host (the machine running Docker). Adjust `ports:` if needed.
 
-volumes:
-  web-data: {}
-```
+- **If port 8787 is in use**, change **only the left port number** (the host port). For example, with `"127.0.0.1:8793:8787"`, point the proxy at `127.0.0.1:8793`. For Tailscale Serve, run `tailscale serve --bg 8793`. Keep the right port number and the container's `--listen 0.0.0.0:8787` unchanged.
+- **If your proxy runs on another machine or in a separate container**, you can use `"0.0.0.0:8793:8787"`. Since `0.0.0.0` accepts connections on all IPv4 interfaces of the Docker host, restrict access to the [published port](https://docs.docker.com/engine/network/port-publishing/) to the proxy alone.
+
+1. Save the following as `compose.yaml`.
+
+   ```yaml
+   services:
+     web:
+       image: ghcr.io/ioriapp/iori-web:latest
+       container_name: iori-webui
+       restart: unless-stopped
+       ports:
+         - "127.0.0.1:8787:8787"
+       volumes:
+         - web-data:/data
+
+   volumes:
+     web-data: {}
+   ```
+
+2. In the directory containing `compose.yaml`, save the configuration. Replace `https://iori.example.com` with the URL you open in your browser.
+
+   ```sh
+   docker compose run --rm web config set --public-url https://iori.example.com --listen 0.0.0.0:8787
+   ```
+
+3. Start `iori-web` from the same directory.
+
+   ```sh
+   docker compose up -d
+   ```
 
 Keep the `/data` volume across updates to retain your settings, keys and registrations. The container runs as a non-root user (`10001:10001`). If you mount a directory from the host, give it the same owner and group and set its permissions to `0700`.
 
-To build from source, run the following from the repository root with Node.js 24 and pnpm 11, then use `image: iori-web:local` in `compose.yaml`.
+<details>
+<summary>Building from source</summary>
+
+With Node.js 24 and pnpm 11 installed, run these commands from the repository root.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -68,27 +94,38 @@ pnpm --filter @iori/client build:web
 docker build -f apps/web/Dockerfile -t iori-web:local .
 ```
 
-From the directory containing `compose.yaml`, save the configuration and start the service. The server listens on all interfaces inside the container. Docker publishes the port only on the local machine.
+Use `image: iori-web:local` in step 1 above, then follow steps 2 and 3 to configure and start the service.
 
-```sh
-docker compose run --rm web config set --public-url https://iori.example.com --listen 0.0.0.0:8787
-docker compose up -d
-```
+</details>
 
 ## Register your browser and add a Host
 
-Create a browser invitation on the server.
+### Register your first browser
+
+**You can register your phone as your first device without using a PC browser.** Run one of these commands on the server.
 
 - **Standalone** — Run `./iori-web invite` in another terminal as the same user.
 - **Docker** — On the server, run `docker exec iori-webui iori-web invite` to issue the invitation from the **running container** (`iori-webui` above). A separate container cannot issue the invitation.
 
-1. Open the link on the second line of the output in the browser you want to register. The link works once and expires after 10 minutes. Keep it private. Enter a **Device name** and select **Register**.
-2. On the Host, run `iori-host invite` or open **Devices → Invite a new device** in a registered iori Client.
-3. Paste the Host invitation into **Connect to a Host** in the WebUI. Select **Continue**, check the Host and address, then select **Register**.
+The command displays an invitation code, a link and a QR code. All three represent the same invitation, which works once and expires after 10 minutes. Keep them private.
+
+1. Scan the QR code with your phone's camera and open the link. If you're registering a PC or don't see a QR code, open the invitation link in the browser you want to register.
+2. On **Register this browser**, enter a **Device name** to identify the browser, then select **Register**.
+
+### Add a Host
+
+1. On the Host, run `iori-host invite` or select **Devices → Invite a new device** in a registered iori Client.
+2. Paste the Host invitation into **Connect to a Host** in the WebUI and select **Continue**.
+3. Check the Host and address. In **This device’s name**, enter a name for the WebUI server and select **Register**. The Host's device list shows this name for all registered browsers.
 
 To add another Host, select **Settings → Host → Add iori Host**. Each Host needs to be added only once.
 
-To add another browser, open **Settings → This device → Browsers** in a registered browser and select **Invite a new browser**. Use **Revoke registration** there to disconnect an individual browser. Revoking `iori-web` on a Host disconnects all browsers from that Host.
+### Register another browser
+
+1. In a registered browser, open **Settings → This device → Browsers** and select **Invite a new browser**.
+2. Scan the QR code with the new phone's camera or open the invitation link in the new browser. Enter a **Device name** and select **Register**. You don't need to add your Hosts again.
+
+To disconnect an individual browser, select **Revoke registration** in **Browsers**. Revoking `iori-web` on a Host disconnects all browsers from that Host.
 
 ## Push notifications
 
@@ -104,11 +141,25 @@ Depending on your browser, notifications travel through servers operated by Appl
 - **Host installation over SSH** — Use iori Client on a PC. The WebUI does not handle SSH credentials.
 - **Updates** — The WebUI has no Client self-update. Replace the executable or container image and restart `iori-web` with the same data directory.
 
-## Caddy or nginx
+## Nginx Proxy Manager, Caddy or nginx
 
-Point your private DNS name at the server. Replace the example name and certificate paths below with your own. Restrict access to your LAN or VPN.
+Point your private DNS name at the reverse proxy and restrict access to your LAN or VPN. Replace the example domain, upstream address and certificate paths below with your own.
 
 `iori-web` ignores `X-Forwarded-*`. It requires a single `Host` header matching the hostname and any non-default port in `--public-url` exactly. Preserve that header and allow WebSocket upgrades on `/ws`.
+
+### Nginx Proxy Manager (NPM)
+
+Select **Hosts → Proxy Hosts → Add Proxy Host**.
+
+1. On the **Details** tab, set the following fields.
+   - **Domain Names** — Enter the domain you open in your browser, such as `iori.example.com`.
+   - **Scheme** — Select **`http`**.
+   - **Forward Hostname / IP** — Enter the hostname or IP address of the machine running `iori-web`. If NPM runs in a separate container, `127.0.0.1` points to NPM itself. Use a server address that NPM can reach.
+   - **Forward Port** — Enter the left port number under `ports:` in `compose.yaml`. Use `8787` for the example above or `8793` for `"0.0.0.0:8793:8787"`. For the standalone executable, use the port in `--listen`.
+   - **Websockets Support** — Turn this **on**.
+2. On the **SSL** tab, select your certificate and turn on **Force SSL**.
+3. On the **Advanced** tab, leave **Custom Nginx Configuration** blank. **Never paste the nginx `server { ... }` block below into this field.** Add the single line `client_max_body_size 2m;` only if large uploads fail with HTTP 413.
+4. Select **Save**.
 
 ### Caddy
 

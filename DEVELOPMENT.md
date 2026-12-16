@@ -12,7 +12,7 @@
 | `crates/iori-client-core/`             | Clientの通信、Terminalストリーム、登録情報と画面状態のSQLiteへの保存  |
 | `apps/host/src/main.ts`                | Hostの起動と終了。Node.js 24がTypeScriptを直接実行する                |
 | `apps/client/src/`                     | Reactの画面本体（Tailwind CSS v4・shadcn/uiのフラット・ヘアラインUI） |
-| `apps/web/`                            | セルフホストWebUIの配信・ブラウザーの登録・Hostへの接続               |
+| `apps/web/`                            | セルフホストWebUIの配信・ブラウザの登録・Hostへの接続                 |
 | `apps/client/src-tauri/`               | Tauriのnative入口とAndroidプロジェクト                                |
 | `scripts/eslint-plugin-iori/`          | 作りの原則を守るESLint規則と純粋な試験                                |
 | `scripts/`                             | 検査とCIの道具                                                        |
@@ -59,7 +59,7 @@ pnpm --filter @iori/host invite
 
 Hostは初めての起動で待受portに49171を試し、使用中ならOSが選んだ空きportを使って、そのportを保存先へ記録し以後も使う。開発・検証時は `IORI_HOST_PORT` で指定でき、指定したportは記録しない。Hostの保存先はLinuxでは `$XDG_DATA_HOME/iori-host`（既定 `~/.local/share/iori-host`）、Windowsでは `%LOCALAPPDATA%\iori-host` である。検証用の保存先は[検証手順](verification/README.md)に従って分ける。
 
-### ブラウザーで画面を開発する
+### ブラウザで画面を開発する
 
 依存とHost addonを上の手順で準備した後、`pnpm --filter @iori/client dev:web` で開発専用bridgeと画面serverを起動する。表示されたlocalhostのURLをChromiumで開き、検証用Hostの招待で登録する。Tauriの通常起動・製品buildはnativeを使い、開発用bridgeを含めない。
 
@@ -72,7 +72,7 @@ pnpm --filter @iori/host dev
 pnpm --filter @iori/host invite
 ```
 
-bridgeのWebSocketは画面serverと同じ127.0.0.1のportで受けるので、別machineで動かす時は、そのport 1つを転送すれば手元のブラウザーから開ける。irohのUDP endpointは製品Clientと同じ設定でbindし、別machineの検証Hostにも通常の招待で接続する。鍵と画面の保存を `.local/web-client/` に持つ（`IORI_WEB_CLIENT_DATA` で変更可）。製品のDPAPI/Keystoreによる保護とは異なり、開発用の鍵・SQLiteを本人限定のdirectory/fileに保存する。製品Clientの保存先や鍵を指定しない。clipboard・リンクを開く・前面状態はChromiumのAPIを使い、QR読取は使えない。開発ブラウザーではAlt+←でAndroidと同じ戻る処理を呼ぶ。`IORI_WEB_PORT` で画面serverのportを変更できる。
+bridgeのWebSocketは画面serverと同じ127.0.0.1のportで受けるので、別machineで動かす時は、そのport 1つを転送すれば手元のブラウザから開ける。irohのUDP endpointは製品Clientと同じ設定でbindし、別machineの検証Hostにも通常の招待で接続する。鍵と画面の保存を `.local/web-client/` に持つ（`IORI_WEB_CLIENT_DATA` で変更可）。製品のDPAPI/Keystoreによる保護とは異なり、開発用の鍵・SQLiteを本人限定のdirectory/fileに保存する。製品Clientの保存先や鍵を指定しない。clipboard・リンクを開く・前面状態はChromiumのAPIを使い、QR読取は使えない。開発ブラウザではAlt+←でAndroidと同じ戻る処理を呼ぶ。`IORI_WEB_PORT` で画面serverのportを変更できる。
 
 画面の操作確認は[画面の試験](verification/README.md#画面の試験)を使う。
 
