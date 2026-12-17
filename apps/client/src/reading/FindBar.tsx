@@ -1,3 +1,4 @@
+import { shortcutTitle } from "./format.ts";
 import { translator } from "../i18n.ts";
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { ArrowDown, ArrowUp, X } from "lucide-react";
@@ -123,7 +124,7 @@ export function FindBar({
         size="icon-sm"
         className="[@media(pointer:coarse)]:size-11"
         aria-label={t("Previous match")}
-        title={t("Previous match (Shift+Enter)")}
+        title={shortcutTitle(t, t("Previous match"), "Shift+Enter")}
         data-iori-action="find-previous"
         onClick={onPrevious}
       >
@@ -134,7 +135,7 @@ export function FindBar({
         size="icon-sm"
         className="[@media(pointer:coarse)]:size-11"
         aria-label={t("Next match")}
-        title={t("Next match (Enter)")}
+        title={shortcutTitle(t, t("Next match"), "Enter")}
         data-iori-action="find-next"
         onClick={onNext}
       >

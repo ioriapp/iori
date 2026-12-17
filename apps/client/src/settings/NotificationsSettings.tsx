@@ -5,6 +5,7 @@ import {
 } from "../components/page-layout.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Switch } from "../components/ui/switch.tsx";
+import { native } from "../native.ts";
 import { UnifiedPushSettings } from "../UnifiedPushSettings.tsx";
 import type { UnifiedPushSettingsState } from "../unified-push.ts";
 import { ErrorMessage, type Preferences, type Translate } from "./shared.tsx";
@@ -16,13 +17,20 @@ const choices = [
     "Attention notifications",
     "notifications-waiting",
   ],
-  ["done", "notifyDone", "Completion notifications", "notifications-done"],
+  [
+    "done",
+    "notifyDone",
+    "Completion and failure notifications",
+    "notifications-done",
+  ],
   [
     "repeatedOutput",
     "notifyRepeatedOutput",
     "Notify about repeated output (Experimental)",
     "notifications-repeated-output",
-    "Notify this device when a CLI keeps repeating the same output. Work won’t be interrupted automatically.",
+    native.isProductWeb
+      ? "Notify this browser when a CLI keeps repeating the same output. Work won’t be interrupted automatically."
+      : "Notify this device when a CLI keeps repeating the same output. Work won’t be interrupted automatically.",
   ],
 ] as const;
 type Choice = (typeof choices)[number];
@@ -113,9 +121,7 @@ export function NotificationsSettings({
       {notificationError && (
         <div className="mt-4">
           <ErrorMessage
-            message={t(
-              "Could not configure notifications. Retry in notification settings.",
-            )}
+            message={t("Could not set up notifications. Try again.")}
           />
         </div>
       )}

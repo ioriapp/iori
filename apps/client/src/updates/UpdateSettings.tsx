@@ -81,9 +81,11 @@ export function UpdateSettings({
       <FieldRow
         label={t("Current version")}
         description={
-          update.latest && !update.available && !update.error
-            ? t("You are up to date")
-            : undefined
+          update.checking
+            ? t("Checking for updates")
+            : update.latest && !update.available && !update.error
+              ? t("You are up to date")
+              : undefined
         }
       >
         <div className="flex flex-wrap items-center justify-end gap-2">
@@ -94,7 +96,9 @@ export function UpdateSettings({
             variant="outline"
             size="sm"
             data-iori-action="update-check"
-            disabled={update.phase === "installing"}
+            disabled={
+              update.phase === "installing" || update.phase === "permission"
+            }
             pending={update.checking}
             onClick={() => void checkUpdate(true)}
           >
@@ -175,7 +179,9 @@ export function UpdateSettings({
                   ? "Downloading update"
                   : update.phase === "installing"
                     ? "Installing update"
-                    : update.phase === "permission"
+                    : update.phase === "permission" ||
+                        (update.phase === "ready" &&
+                          !update.options.restartsAfterInstall)
                       ? "Continue installation"
                       : update.options.restartsAfterInstall
                         ? "Restart to update"
@@ -230,28 +236,36 @@ export function UpdateSettings({
           <Progress value={progress} aria-label={t("Downloading update")} />
         </div>
       )}
-      {update.error && (
+      {update.error === "cancelled" ? (
         <p
-          className="m-0 text-xs leading-relaxed text-status-failed-text"
-          role="alert"
-          data-iori-state="update-error"
+          className="m-0 text-xs leading-relaxed text-muted-foreground"
+          role="status"
+          data-iori-state="update-cancelled"
         >
-          {t(
-            update.error === "host-preparation"
-              ? "Could not prepare the iori Host update. Try again."
-              : update.error === "appimagelocation"
-                ? "Cannot update the AppImage in this location. Move it to a folder you can write to, then open it again."
-                : update.error === "verification"
-                  ? "The update could not be verified. Try checking for updates again."
-                  : update.error === "cancelled"
-                    ? "Installation cancelled. You can try again."
+          {t("Installation cancelled.")}
+        </p>
+      ) : (
+        update.error && (
+          <p
+            className="m-0 text-xs leading-relaxed text-status-failed-text"
+            role="alert"
+            data-iori-state="update-error"
+          >
+            {t(
+              update.error === "host-preparation"
+                ? "Could not prepare the iori Host update. Try again."
+                : update.error === "appimagelocation"
+                  ? "Cannot update the AppImage in this location. Move it to a folder you can write to, then open it again."
+                  : update.error === "verification"
+                    ? "The update could not be verified. Try checking for updates again."
                     : update.error === "source"
                       ? "Could not reach the update source. Check your connection and try again."
                       : update.error === "download"
                         ? "Could not download the update. Try again."
                         : "Could not install the update. Try again.",
-          )}
-        </p>
+            )}
+          </p>
+        )
       )}
     </SettingsSection>
   );

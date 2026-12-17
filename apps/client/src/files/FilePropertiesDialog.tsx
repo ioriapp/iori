@@ -12,6 +12,7 @@ import {
   DialogTitle,
 } from "../components/ui/dialog";
 import { translator } from "../i18n.ts";
+import { copyErrorKey } from "../reading/clipboard.ts";
 import { native } from "../native.ts";
 import { formatBytes, formatDetailedDate } from "../reading/format.ts";
 import type { ImageSize } from "../reading/ImageViewport.tsx";
@@ -30,10 +31,11 @@ function Property({ label, children }: { label: string; children: ReactNode }) {
 
 function CopyPath({ value, locale }: { value: string; locale: string }) {
   const t = translator(locale);
+  const [copyError, setCopyError] = useState<string>();
   const [state, setState] = useState<"Copy" | "Copied" | "Retry">("Copy");
   const Icon = state === "Copied" ? Check : state === "Retry" ? RotateCw : Copy;
   return (
-    <div className="flex min-w-0 items-start gap-1">
+    <div className="flex min-w-0 flex-wrap items-start gap-1">
       <code className="min-w-0 flex-1 self-center font-mono text-xs break-all">
         {value}
       </code>
@@ -46,13 +48,27 @@ function CopyPath({ value, locale }: { value: string; locale: string }) {
         aria-label={t(state)}
         onClick={() =>
           void native.clipboardWrite(value).then(
-            () => setState("Copied"),
-            () => setState("Retry"),
+            () => {
+              setState("Copied");
+              setCopyError(undefined);
+            },
+            async (cause: unknown) => {
+              setState("Retry");
+              setCopyError(await copyErrorKey(cause));
+            },
           )
         }
       >
         <Icon />
       </Button>
+      {copyError && (
+        <span
+          className="basis-full text-xs text-status-failed-text"
+          role="alert"
+        >
+          {t(copyError)}
+        </span>
+      )}
     </div>
   );
 }
@@ -106,7 +122,7 @@ function Properties({
           "{formatted}",
           formatBytes(sizeBytes, locale),
         )
-      : t("{bytes} bytes")
+      : t(sizeBytes === 1 ? "{bytes} byte" : "{bytes} bytes")
     ).replace("{bytes}", sizeBytes.toLocaleString(locale));
   return (
     <>
@@ -129,13 +145,36 @@ function Properties({
         {size && <Property label={t("Size")}>{size}</Property>}
         {directChildren && (
           <Property label={t("Items")}>
-            {t("{total} items ({directories} folders, {files} files)")
-              .replace("{total}", directChildren.total.toLocaleString(locale))
+            {t("{total} ({directories}, {files})")
+              .replace(
+                "{total}",
+                t(
+                  directChildren.total === 1 ? "{total} item" : "{total} items",
+                ).replace(
+                  "{total}",
+                  directChildren.total.toLocaleString(locale),
+                ),
+              )
               .replace(
                 "{directories}",
-                directChildren.directories.toLocaleString(locale),
+                t(
+                  directChildren.directories === 1
+                    ? "{directories} folder"
+                    : "{directories} folders",
+                ).replace(
+                  "{directories}",
+                  directChildren.directories.toLocaleString(locale),
+                ),
               )
-              .replace("{files}", directChildren.files.toLocaleString(locale))}
+              .replace(
+                "{files}",
+                t(
+                  directChildren.files === 1 ? "{files} file" : "{files} files",
+                ).replace(
+                  "{files}",
+                  directChildren.files.toLocaleString(locale),
+                ),
+              )}
           </Property>
         )}
         {fileKind === "image" && dimensions && (
@@ -148,7 +187,7 @@ function Properties({
         )}
         {text?.lineCount !== undefined && (
           <Property label={t("Lines")}>
-            {t("{count} lines").replace(
+            {t(text.lineCount === 1 ? "{count} line" : "{count} lines").replace(
               "{count}",
               text.lineCount.toLocaleString(locale),
             )}

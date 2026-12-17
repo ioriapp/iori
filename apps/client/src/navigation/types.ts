@@ -11,20 +11,39 @@ import type {
 import type { ChildRowProps } from "../teams/ChildRows.tsx";
 import { elapsedTime } from "../teams/board-i18n.ts";
 import { isStalledCliStatus } from "../CliStatus.tsx";
-import { worktreeLabel, type WorkspaceViewKind } from "../workspace-panel.tsx";
+import type { HostDataState } from "../workspace/HostDataNotices.tsx";
+import {
+  terminalTitle,
+  worktreeLabel,
+  type WorkspaceViewKind,
+} from "../workspace-panel.tsx";
 
 export type SidebarFolder = { host: HostInfo; folder: FolderHistoryItem };
 
 export type ActivityGroup = { cli?: CliSummary; count: number };
 
-export type NavigationProps = {
+export function mobileSessionTitle(terminal: TerminalSummary) {
+  const title = terminalTitle(terminal.title).trim();
+  const customTitle =
+    title !== terminal.cli?.name && title !== terminal.shell ? title : "";
+  return (
+    terminal.teamGoal?.trim() ||
+    terminal.runCommand?.name ||
+    customTitle ||
+    terminal.teamName ||
+    title ||
+    terminal.cli?.name ||
+    terminal.shell
+  );
+}
+
+export type NavigationProps = HostDataState & {
   showForgeStatus: boolean;
   clisRevision: number;
   childRows: (hostKey: string, path: string) => ChildRowProps;
   isChildWorktree: (hostKey: string, path: string) => boolean;
   sessionsFor: (hostKey: string, path: string) => TerminalSummary[];
   t: (key: string) => string;
-  hosts: HostInfo[];
   onReorderHosts: (keys: string[]) => void;
   collapsedKeys?: string[];
   onCollapsedChange: (keys: string[], automatic?: boolean) => void;
@@ -34,21 +53,17 @@ export type NavigationProps = {
   onArchivedChange?: (keys: string[], automatic?: boolean) => void;
   clientOs?: string;
   onOpenQuickOpen?: () => void;
-  loadedHistoryHosts: string[];
   onReorderFolders: (hostKey: string, paths: string[]) => void;
   observedHosts: Record<string, HostInfo>;
   homeActive: boolean;
   onHome: () => void;
   teamsHostKey?: string;
   onTeams: (host: HostInfo) => void;
-  connectedHosts: string[];
   issueRepositories: Record<string, ForgeIssueRepository | null>;
   folders: SidebarFolder[];
   selected?: { hostKey: string; workspacePath: string; worktreePath: string };
-  historyError: Record<string, string>;
   removeError: string;
   dragViews: boolean;
-  onRetryHistory: (hostKey: string) => void;
   onDeleteWorktree: (
     host: HostInfo,
     path: string,
@@ -78,9 +93,9 @@ export type NavigationProps = {
   attentionCount: number;
   onAttention: () => void;
   activeTerminalId?: string;
-  terminalErrors: Record<string, string>;
+  terminalErrors: Record<string, Record<string, string>>;
   onOpenTerminal: (terminalId: string, hostKey: string) => void;
-  onCloseTerminal: (terminalId: string) => void;
+  onCloseTerminal: (hostKey: string, terminalId: string) => void;
   onCloseAllTerminals?: (
     host: HostInfo,
     paths: string[],
@@ -90,6 +105,7 @@ export type NavigationProps = {
   onRestartCommand?: (hostKey: string, terminalId: string) => void;
   onStopCommand?: (hostKey: string, terminalId: string) => void;
   onAddFolder: (hostKey: string) => void;
+  onRegisterNewHost?: () => void;
   onRemoveFolder: (hostKey: string, folder: FolderHistoryItem) => void;
   onSettings: (
     hostKey?: string,
@@ -132,5 +148,5 @@ export function parentStateLabel(
   if (status.state === "active") return t("Running");
   if (status.state === "done")
     return t(status.outcome === "failure" ? "Failed" : "Done");
-  return t("Idle");
+  return t(status.state === "stopped" ? "Stopped" : "Idle");
 }

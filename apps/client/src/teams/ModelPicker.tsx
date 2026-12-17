@@ -39,7 +39,8 @@ export function ModelPicker({
   limits,
   onSelect,
 }: Props) {
-  const { t, clis, language } = useI18n();
+  const { t, clis, language, loadingClis, cliListError, reloadClis } =
+    useI18n();
   const cliName = useCliName();
   const modelLabel = useModelLabel();
   const [search, setSearch] = useState("");
@@ -257,7 +258,23 @@ export function ModelPicker({
           {t(
             catalogs.length
               ? "No matching models."
-              : "CLI not found on this Host. Install it and retry.",
+              : loadingClis
+                ? "Loading"
+                : cliListError
+                  ? "Could not load CLIs. Retry."
+                  : clis.length
+                    ? "All CLIs are hidden. Show a CLI in AI Agents."
+                    : "CLI not found on this Host. Install it and retry.",
+          )}
+          {!catalogs.length && !loadingClis && cliListError && reloadClis && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => reloadClis()}
+            >
+              {t("Retry")}
+            </Button>
           )}
         </CommandEmpty>
         {!searching && recent.length > 0 && (

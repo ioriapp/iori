@@ -8,6 +8,20 @@ import { git, openReading, repository } from "./support/reading.ts";
 
 type Args = { page: Page; registeredApp: App };
 
+async function gitRemoteActions(page: Page) {
+  const bar = page.locator('[data-iori-part="git-remote-bar"]');
+  const button = (name: string) =>
+    bar.getByRole("button", { name, exact: true });
+  const more = button("More actions");
+  // A closing menu still hides the toolbar buttons from assistive technology.
+  await expect(more.or(button("fetch"))).toBeVisible();
+  if (await more.count()) {
+    await more.click();
+    return (name: string) => page.getByRole("menuitem", { name });
+  }
+  return button;
+}
+
 function gitJourney(mobile: boolean) {
   return async ({ page, registeredApp: app }: Args) => {
     await repository(app.folder);
@@ -26,7 +40,10 @@ function gitJourney(mobile: boolean) {
     await expect(page.locator('[data-iori-scroll="git-diff"]')).toContainText(
       "Changed notes",
     );
-    if (mobile) await app.back(page);
+    if (mobile) {
+      await page.getByRole("button", { name: "Back to list" }).tap();
+      await expect(changed).toBeVisible();
+    }
     await page.getByRole("button", { name: /image\.png/ }).click();
     await expect(
       page.getByRole("img", { name: "Before image.png" }),
@@ -40,6 +57,20 @@ function gitJourney(mobile: boolean) {
     await expect(
       page.locator('[data-iori-part="commit-header"]'),
     ).toContainText("Initial notes");
+    if (mobile) {
+      await page.getByRole("button", { name: /notes\.md/ }).tap();
+      await expect(page.locator('[data-iori-scroll="git-diff"]')).toContainText(
+        "Initial notes",
+      );
+      await page.getByRole("button", { name: "Back to the commit" }).tap();
+      await expect(
+        page.locator('[data-iori-part="commit-header"]'),
+      ).toBeVisible();
+      await page.getByRole("button", { name: "Back to list" }).tap();
+      await expect(
+        page.getByRole("button", { name: /Initial notes/ }),
+      ).toBeVisible();
+    }
   };
 }
 
@@ -223,9 +254,10 @@ test(
       await openReading(page, app, false, "git");
 
       // Commit stays disabled with 0 staged changes even when message is entered.
-      const commitInput = page.locator(
-        '[data-iori-field="git-commit-message"]',
-      );
+      const commitInput = page.getByRole("textbox", {
+        name: "Commit message",
+        exact: true,
+      });
       const commitSubmit = page.locator(
         '[data-iori-action="git-commit-submit"]',
       );
@@ -323,27 +355,32 @@ test(
       await expect(commitInput).toHaveValue("");
 
       // Push to bare remote (sets upstream automatically); pull stays disabled until upstream exists.
-      await expect(
-        page.locator('[data-iori-action="git-pull"]'),
-      ).toBeDisabled();
-      await page.locator('[data-iori-action="git-push"]').click();
-      await expect(
-        page.locator('[data-iori-part="git-remote-bar"]'),
-      ).toHaveAttribute("data-has-upstream", "true");
-      await expect(page.locator('[data-iori-action="git-pull"]')).toBeEnabled();
+      const remote = page.locator('[data-iori-part="git-remote-bar"]');
+      let action = await gitRemoteActions(page);
+      await expect(action("pull")).toBeDisabled();
+      await action("push").click();
+      await expect(remote).toHaveAttribute("data-has-upstream", "true");
+      action = await gitRemoteActions(page);
+      await expect(action("pull")).toBeEnabled();
+      await action("pull").press("Escape");
       expect(git(remoteDir, "log", "-1", "--pretty=%s").trim()).toBe(
         "Step 2-B commit",
       );
 
       // Toggling amend with an empty message pre-fills HEAD's commit message.
-      const amendCheckbox = page.locator(
-        '[data-iori-action="git-commit-amend"]',
-      );
+      const amendMenu = page.getByRole("button", { name: "Amend last commit" });
+      const amendCheckbox = page.getByRole("menuitemcheckbox", {
+        name: "Amend last commit",
+      });
+      await amendMenu.click();
+      await expect(amendCheckbox).not.toBeChecked();
       await amendCheckbox.click();
       await expect(commitInput).toHaveValue("Step 2-B commit");
       await expect(commitSubmit).toBeEnabled();
+      await amendMenu.click();
+      await expect(amendCheckbox).toBeChecked();
       await amendCheckbox.click();
-      await commitInput.fill("");
+      await expect(commitInput).toHaveValue("");
 
       // Push a new commit from a peer clone, then fetch and pull --ff-only.
       git(tempBase, "clone", remoteDir, peerDir);
@@ -354,14 +391,21 @@ test(
       git(peerDir, "commit", "-m", "Remote commit");
       git(peerDir, "push");
 
-      await page.locator('[data-iori-action="git-fetch"]').click();
-      await expect(page.locator('[data-iori-action="git-pull"]')).toContainText(
-        "↓1",
-      );
-      await page.locator('[data-iori-action="git-pull"]').click();
-      await expect(
-        page.locator('[data-iori-action="git-pull"]'),
-      ).not.toContainText("↓1");
+      action = await gitRemoteActions(page);
+      await action("fetch").click();
+      const branch = remote.locator('[data-iori-part="git-branch-state"]');
+      await expect(branch).toContainText("↓1");
+      action = await gitRemoteActions(page);
+      await action("pull").click();
+      await expect(branch).not.toContainText("↓1");
+
+      await amendMenu.click();
+      await amendCheckbox.click();
+      await expect(commitInput).toHaveValue("Remote commit");
+      await commitInput.fill("Edited draft");
+      await amendMenu.click();
+      await amendCheckbox.click();
+      await expect(commitInput).toHaveValue("Edited draft");
 
       await page.locator('[data-iori-action="git-mode-history"]').click();
       const remoteCommit = page.locator(
@@ -382,5 +426,34 @@ test(
     } finally {
       await rm(tempBase, { recursive: true, force: true });
     }
+  },
+);
+
+test(
+  "横向きのGitで変更一覧と上部の操作を一緒にスクロールできる",
+  { tag: ["@phone", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    await app.files(
+      Object.fromEntries(
+        Array.from({ length: 30 }, (_, index) => [
+          `entry-${100 + index}.txt`,
+          "new\n",
+        ]),
+      ),
+    );
+    await page.setViewportSize({ width: 844, height: 390 });
+    await openReading(page, app, true, "git");
+    const list = page.locator('[data-iori-scroll="git-changes"]');
+    const commit = page.getByRole("textbox", { name: "Commit message" });
+    await expect(commit).toBeInViewport();
+    await expect(list.getByRole("button", { name: /entry-100/ })).toBeVisible();
+    await list.press("End");
+    await expect(
+      list.getByRole("button", { name: /entry-129/ }),
+    ).toBeInViewport();
+    await expect(commit).not.toBeInViewport();
+    await list.press("Home");
+    await expect(commit).toBeInViewport();
   },
 );

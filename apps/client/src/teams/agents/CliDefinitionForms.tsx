@@ -115,7 +115,9 @@ export function ReasonText({ reason }: { reason: CliDefinitionReason }) {
     case "path":
       return (
         <Sentence
-          text={t("{field} must start with ~ or be an absolute path")}
+          text={t(
+            "{field} must be an absolute path, ~, or a path starting with ~/ or ~\\.",
+          )}
           values={{ field }}
         />
       );
@@ -325,8 +327,8 @@ export function Foot({
 export function SupportTable({ cli }: { cli: CliSummary }) {
   const { t, language } = useI18n();
   const howTo = language.toLowerCase().startsWith("ja")
-    ? `${repositoryUrl}/blob/main/README.ja.md#${encodeURIComponent("ほかの-cli-を追加する")}`
-    : `${repositoryUrl}#add-other-clis`;
+    ? `${repositoryUrl}/blob/main/guides/cli-definitions.ja.md`
+    : `${repositoryUrl}/blob/main/guides/cli-definitions.md`;
   const support = cli.support;
   if (!support) return null;
   return (

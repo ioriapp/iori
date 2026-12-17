@@ -1,4 +1,242 @@
 const japanese: Record<string, string> = {
+  "files.Rename": "名前の変更",
+  "Open files": "開いているファイル一覧",
+  "Move…": "移動…",
+  Move: "移動",
+  "Move here": "ここに移動",
+  "New name": "新しい名前",
+  "File name": "ファイル名",
+  "Folder name": "フォルダー名",
+  "This deletes only this link. Its target is unaffected.":
+    "このリンクのみを削除します。リンク先には影響しません。",
+  "The file or folder was not found.":
+    "ファイルまたはフォルダーが見つかりません。",
+  "You do not have permission to complete this operation.":
+    "この操作を行う権限がありません。",
+  "This path cannot be used as an exclude pattern.":
+    "このパスは除外パターンとして使用できません。",
+  "Could not update the exclude patterns.":
+    "除外パターンを更新できませんでした。",
+  "You do not have permission to save this file.":
+    "ファイルを保存する権限がありません。",
+  "File not found.": "ファイルが見つかりません。",
+  "Could not save.": "保存できませんでした。",
+  "Reloading discards your unsaved changes. Overwriting discards the external changes.":
+    "再読み込みすると未保存の変更が失われます。上書きすると外部の変更が失われます。",
+  "This file is too large to edit.": "ファイルが大きすぎるため編集できません。",
+  "This file contains invalid UTF-8.":
+    "UTF-8として無効な文字が含まれています。",
+  "This file contains a line too long to edit.":
+    "長すぎる行があるため編集できません。",
+  "Files opened through symbolic links cannot be edited.":
+    "シンボリックリンクから開いたファイルは編集できません。",
+  "Could not copy.": "コピーできませんでした。",
+  "{count} line": "{count} 行",
+  "{bytes} byte": "{bytes} バイト",
+  "{total} item": "{total} 項目",
+  "{total} items": "{total} 項目",
+  "{directories} folder": "フォルダー {directories}",
+  "{directories} folders": "フォルダー {directories}",
+  "{files} file": "ファイル {files}",
+  "{files} files": "ファイル {files}",
+  "{total} ({directories}, {files})": "{total}（{directories}・{files}）",
+  "{value1} unchanged line": "変更のない{value1}行",
+  "{label} ({shortcut})": "{label}（{shortcut}）",
+  "Could not search.": "検索できませんでした。",
+  "Clear folder filter": "フォルダー指定を解除",
+  "Type to search files": "検索語を入力してください。",
+  "{count} result in {files} file": "{files}ファイルで{count}件一致",
+  "{count} results in {files} file": "{files}ファイルで{count}件一致",
+  "{count} results in {files} files": "{files}ファイルで{count}件一致",
+  "Some content was skipped. Refine your search.":
+    "検索されなかった内容があります。検索語を絞り込んでください。",
+  "No files to display": "表示するファイルはありません",
+  "No items to display": "表示する項目はありません",
+  "Destination on {host}": "保存先（{host}）",
+  "Canceling stops the entire upload, including files with different names.":
+    "キャンセルすると、同名でないファイルを含め、今回のアップロードはすべて中止されます。",
+  "Nothing was uploaded because the selection included a folder. Select files only.":
+    "フォルダーが含まれていたため、アップロードしませんでした。ファイルだけを選んでください。",
+  "Download started": "ダウンロードを開始しました",
+  "Could not start the ZIP file download.":
+    "ZIPファイルのダウンロードを開始できませんでした。",
+  "Could not download the file.": "ダウンロードできませんでした。",
+  "Saving the ZIP file": "ZIPファイルを保存中",
+  "Saving cannot be canceled. Wait for the ZIP file to finish saving, then close this window.":
+    "保存をキャンセルできません。ZIPファイルの保存が完了してから、このウィンドウを閉じてください。",
+  "Could not restore this tab. Open Files again in iori.":
+    "このタブを復元できませんでした。ioriでFilesを開き直してください。",
+  "This Host is no longer in the Host list. Open iori to check your Hosts.":
+    "このHostは一覧にありません。ioriでHostの一覧を確認してください。",
+  "This workspace is no longer available on the Host. Reopen the folder in iori.":
+    "このHostでワークスペースを利用できません。ioriでフォルダーを開き直してください。",
+  "No upstream branch": "上流ブランチなし",
+  "Push branch and set upstream": "リモートへpushして上流ブランチを設定",
+  "Commit message…": "commitメッセージを入力…",
+  "Commit message": "commitメッセージ",
+  "Amend last commit": "直前のcommitを修正",
+  "Amending a commit changes history.": "amendすると履歴が変わります。",
+  "The last commit may already have been pushed.":
+    "直前のcommitはpush済みの可能性があります。",
+  "No staged changes": "ステージ済みの変更がありません",
+  "Discard this hunk in {path}?": "{path}のこの変更箇所を破棄しますか？",
+  "Delete untracked file {path}?": "未追跡ファイル「{path}」を削除しますか？",
+  "Discard changes in {path}?": "{path}の変更を破棄しますか？",
+  "This permanently deletes the untracked file and cannot be undone.":
+    "未追跡ファイルは完全に削除され、元に戻せません。",
+  "Discarded changes cannot be undone. Staged changes will be kept.":
+    "破棄した変更は元に戻せません。ステージ済みの変更は残ります。",
+  "Stage all changes in the repository": "リポジトリ全体の変更をステージ",
+  "Unstage all changes in the repository":
+    "リポジトリ全体の変更のステージを解除",
+  "Staged {staged} · Unstaged {unstaged}":
+    "ステージ済み {staged} · 未ステージ {unstaged}",
+  "Commit details height": "commit詳細の高さ",
+  "Could not stage changes.": "変更をステージできませんでした。",
+  "Could not unstage changes.": "変更のステージを解除できませんでした。",
+  "Could not discard changes.": "変更を破棄できませんでした。",
+  "Could not delete the untracked file.":
+    "未追跡ファイルを削除できませんでした。",
+  "Could not commit.": "commitできませんでした。",
+  "Could not fetch.": "fetchできませんでした。",
+  "Could not pull.": "pullできませんでした。",
+  "Could not push.": "pushできませんでした。",
+  "Git operation failed.": "Gitの操作に失敗しました。",
+  "Expected an untracked file.": "未追跡ファイルを選択してください。",
+  "File is no longer untracked.":
+    "このファイルはすでに未追跡ファイルではありません。",
+  "Hunk is no longer available.": "この変更箇所はすでにありません。",
+  "Diff has changed. Reload and try again.":
+    "差分が変わりました。再読み込みして、もう一度お試しください。",
+  "Switch to a branch before pushing.":
+    "ブランチに切り替えてからpushしてください。",
+  "The Git push destination must be a branch.":
+    "Gitのpush先にはブランチを指定してください。",
+  "Configure a push remote for this branch.":
+    "このブランチのpush先のリモートを設定してください。",
+  "No staged changes to commit.": "commitするステージ済みの変更がありません。",
+  "Split diff width": "左右の差分の幅",
+  "Write a comment…": "コメントを入力…",
+  Comment: "コメント",
+  Clear: "クリア",
+  "{value1} comment": "{value1}件のコメント",
+  Modified: "変更",
+  Deleted: "削除",
+  Renamed: "名前の変更",
+  "git.Copied": "コピー",
+  "Type changed": "種類の変更",
+  Conflict: "競合",
+  "Cancel {name}?": "{name}をキャンセルしますか？",
+  "Cancel this workflow?": "このワークフローをキャンセルしますか？",
+  "This requests cancellation of the workflow. Some jobs may continue running.":
+    "ワークフローのキャンセルを要求します。一部のジョブは続行する場合があります。",
+  "Keep running": "実行を続ける",
+  "Could not read the CI.": "CIを読み込めませんでした。",
+  "Could not read the log.": "ログを読み込めませんでした。",
+  "Could not read the earlier log.": "前のログを読み込めませんでした。",
+  "Could not rerun the workflow.": "ワークフローを再実行できませんでした。",
+  "Could not rerun the failed jobs.":
+    "失敗したジョブを再実行できませんでした。",
+  "Could not request cancellation of the workflow.":
+    "ワークフローのキャンセルを要求できませんでした。",
+  "The token does not have write permission.":
+    "トークンに書き込み権限がありません。",
+  "{site} has reached its API rate limit. Try again after {time}.":
+    "{site}のAPIの利用回数が上限に達しました。{time}以降にもう一度お試しください。",
+  "Open PR": "PRを開く",
+  "CI failed ({count}/{total})": "CI失敗（{count}/{total}）",
+  "CI running ({count}/{total})": "CI実行中（{count}/{total}）",
+  "CI passed ({count}/{total})": "CI成功（{count}/{total}）",
+  "CI ({total})": "CI（{total}件）",
+  "Steps height": "Stepsの高さ",
+  "No matches in the loaded log": "読み込んだログに一致なし",
+  "No target CLI or Terminal is available.":
+    "送信先のCLIまたはTerminalがありません。",
+  "Select destination": "送信先を選択",
+  "Could not read the Issues.": "Issueを読み込めませんでした。",
+  "Could not read this Issue.": "このIssueを読み込めませんでした。",
+  "No open Issues match the selected labels.":
+    "選択したラベルに一致するOpenのIssueはありません。",
+  "No closed Issues match the selected labels.":
+    "選択したラベルに一致するClosedのIssueはありません。",
+  "Clear label filters": "ラベルの絞り込みを解除",
+  "This image cannot be displayed.": "この画像は表示できません。",
+  "Could not load the image.": "画像を読み込めませんでした。",
+  "List width": "一覧の幅",
+  "Create new PR": "新しいPRを作成",
+  Reviewers: "レビュアー",
+  Overview: "概要",
+  "pr.Files": "変更ファイル",
+  Comments: "コメント",
+  "View CI": "CIを表示",
+  "No description provided.": "説明はありません。",
+  "No changed files.": "変更ファイルはありません。",
+  "No comments yet.": "コメントはありません。",
+  "Send all comments to Agent": "すべてのコメントをAgentへ送信",
+  "Send to Agent": "Agentへ送信",
+  "{count} reply": "{count}件の返信",
+  "{count} replies": "{count}件の返信",
+  "Send thread to Agent": "スレッドをAgentへ送信",
+  "Enter a title.": "題名を入力してください。",
+  "Enter a positive integer for the Issue number.":
+    "閉じるIssue番号には正の整数を入力してください。",
+  "Could not create the PR.": "PRを作成できませんでした。",
+  "Create PR": "PRを作成",
+  Title: "題名",
+  "Enter PR title": "PRの題名を入力",
+  "Select base branch": "ベースブランチを選択",
+  "Describe your changes (optional)": "変更内容の説明を入力（任意）",
+  "Issue number to close (optional)": "閉じるIssue番号（任意）",
+  "Appends Closes #{number} to the description. Merging the PR may close the Issue.":
+    "本文の末尾に Closes #{number} を追加します。マージ時にIssueが閉じる場合があります。",
+  "Create as Draft": "Draftとして作成",
+  "This will push this branch, set its upstream branch, and create a PR.":
+    "このブランチをpushして上流ブランチを設定し、PRを作成します。",
+  "Push and create PR": "pushしてPRを作成",
+  "Branch pushed. An existing PR was found.":
+    "ブランチをpushしました。既存のPRが見つかりました。",
+  "PR created.": "PRを作成しました。",
+  "Back to PR": "PR詳細へ戻る",
+  "Cannot create a PR from the default branch.":
+    "既定のブランチからはPRを作成できません。",
+  "Switch to another branch to create a PR.":
+    "別のブランチへ切り替えてから作成してください。",
+  "This branch has no valid push destination.":
+    "このブランチに有効なpush先がありません。",
+  "Check the remote and branch configured for push.":
+    "push先のリモートとブランチの設定を確認してください。",
+  "Cannot create a PR from a detached HEAD.":
+    "detached HEADの状態ではPRを作成できません。",
+  "Check out a branch first.": "ブランチをチェックアウトしてください。",
+  "PR creation is not supported for this repository's Forge.":
+    "このリポジトリのForgeではPRを作成できません。",
+  "Cannot create a PR for this branch.": "このブランチではPRを作成できません。",
+  "Could not read the PR.": "PRを読み込めませんでした。",
+  "No PR information.": "PRの情報はありません。",
+  "This branch has no push remote. Configure its Git push remote, then try again.":
+    "このブランチのpush先のリモートを設定して、もう一度お試しください。",
+  "The Git push destination must be a valid branch. Check this branch's push mapping, then try again.":
+    "Gitのpush先には有効なブランチを指定してください。このブランチのpush先の設定を確認して、もう一度お試しください。",
+  "This worktree has a detached HEAD. Switch to a branch before creating a Pull request.":
+    "このworktreeはdetached HEADの状態です。ブランチに切り替えてからPRを作成してください。",
+  "The base branch must be a valid branch name.":
+    "有効なベースブランチ名を指定してください。",
+  "Choose a base branch different from the work branch.":
+    "作業中のブランチと異なるベースブランチを選択してください。",
+  "Cannot create a Pull request from the default branch ({branch}). Switch to a work branch, then try again.":
+    "既定のブランチ（{branch}）からはPRを作成できません。作業用のブランチに切り替えて、もう一度お試しください。",
+  "Git push failed.": "Gitのpushに失敗しました。",
+  "Git push failed. Check this Host's Git authentication and push remote, then try again.":
+    "Gitのpushに失敗しました。このHostのGit認証とpush先のリモートを確認して、もう一度お試しください。",
+  // eslint-disable-next-line iori/no-unknown-display -- The Host reports this exact error when a Forge operation fails.
+  "Forge unavailable": "Forgeを利用できません。",
+  "Could not create the Pull request. Check the push remote and Forge access.":
+    "PRを作成できませんでした。push先のリモートとForgeへのアクセス権限を確認してください。",
+  "No description or comments.": "本文とコメントはありません。",
+  "The GitHub account on this Host does not have write permission.":
+    "このHostのGitHubアカウントには書き込み権限がありません。",
+  "The token does not have read permission.":
+    "トークンに読み取り権限がありません。",
   Properties: "プロパティ",
   "Show properties": "プロパティを表示",
   "Symbolic link": "シンボリックリンク",
@@ -44,6 +282,7 @@ const japanese: Record<string, string> = {
   "There are no open Issues.": "OpenのIssueはありません。",
   "There are no closed Issues.": "ClosedのIssueはありません。",
   Staged: "ステージ済み",
+  Unstaged: "未ステージ",
   Untracked: "未追跡",
   Conflicts: "競合",
   "This file was deleted or moved.": "ファイルが削除または移動されました。",
@@ -445,8 +684,8 @@ const japanese: Record<string, string> = {
   "Enter a Relay URL to use an access token.":
     "アクセストークンを使うには、RelayのURLを入力してください。",
   "Commits made by a rebase in progress will be lost":
-    "rebaseの途中で作ったコミットは失われます",
-  "Original commits stay on {branch}": "元のコミットは{branch}に残ります",
+    "rebaseの途中で作ったcommitは失われます",
+  "Original commits stay on {branch}": "元のcommitは{branch}に残ります",
   "Relay URL": "RelayのURL",
   "Relay access token (only if required)":
     "Relayのアクセストークン（必要な場合のみ）",
@@ -578,7 +817,7 @@ const japanese: Record<string, string> = {
   "Pull request #{number} merged": "PR #{number} Merged",
   "Pull request #{number} closed": "PR #{number} Closed",
   "Fetch failed. Merged worktrees are checked against local references, which may be out of date.":
-    "fetchできませんでした。Mergedの表示が最新でない可能性があります。",
+    "ローカルの情報でMergedを判定したため、削除候補が最新でない可能性があります。",
   "A program has files open in this worktree. Close it and retry deleting the worktree.":
     "このworktreeのファイルを開いているプログラムがあります。プログラムを閉じてから、もう一度お試しください。",
   "Could not stop a Terminal.":
@@ -796,7 +1035,7 @@ const japanese: Record<string, string> = {
 
   "Startup arguments": "起動時の引数",
   "Used when opening or resuming this CLI. In a team, role settings override matching arguments.":
-    "このCLIを開くときと再開するときに使います。チームでは、同じ項目に役割の設定が優先されます。",
+    "このCLIを開くときと再開するときに使います。Teamでは、同じ項目に役割の設定が優先されます。",
   "Could not save arguments. Try again.":
     "引数を保存できませんでした。もう一度お試しください。",
 
@@ -891,6 +1130,130 @@ const japanese: Record<string, string> = {
   "CLI and model": "CLI › モデル",
   "Pi runs without confirmation.": "Piは確認なしで実行します。",
   "New role": "新しい役割",
+  "The orchestrator has already switched to a new session.":
+    "Orchestratorはすでに新しいセッションに切り替わりました。",
+  "The Plan and Task records will be kept. Running children will keep working and waiting children will keep waiting.":
+    "Planとタスクの記録は残ります。実行中の子は作業を、待機中の子は待機を続けます。",
+  "The Plan, a summary of the children’s work, the locations of report and question files, and your note will be sent to {cli}. The full conversation won’t be sent.":
+    "{cli}にPlan、子の作業の要約、報告と質問のファイルの場所、メモを送信します。会話の全文は送信しません。",
+  "The previous session’s final screen will be deleted.":
+    "前のセッションの最後の画面は削除されます。",
+  "The handoff will continue if you close this dialog.":
+    "閉じても引き継ぎは続きます。",
+  "This session’s final screen is no longer available.":
+    "このセッションの最後の画面はもうありません。",
+  "Could not load the model list. Check the connection to the Host and try again.":
+    "モデル一覧を読み込めませんでした。Hostへの接続を確認して、もう一度お試しください。",
+  "All CLIs are hidden. Show a CLI in AI Agents.":
+    "すべてのCLIが非表示です。AI AgentsでCLIを選択肢に表示してください。",
+  "Loading permission options": "許可の選択肢を読み込み中",
+  "Could not load permission options.": "許可の選択肢を読み込めませんでした。",
+  "1 automation": "Automation 1件",
+  "{count} automations": "Automation {count}件",
+  "Save replacements in the selected teams and automations, and copy the concurrency limit if selected.":
+    "選択したTeamとAutomationのモデルを置換して保存します。同時実行の上限も選択すると、置換先にコピーして保存します。",
+  "Apply replacements to this team’s draft. Save the team to keep the changes.":
+    "このTeamの下書きに置換を反映します。変更を確定するにはTeamを保存してください。",
+  "Could not load Automations. Retry or continue without Automations.":
+    "Automationsを読み込めませんでした。再試行するか、Automationsを除いて続けてください。",
+  "The source model limit stays unchanged. There is no version history. To undo the copy, change the limit in AI Agents.":
+    "置換元のモデルの上限は残ります。履歴がないため、元に戻すにはAI Agentsで変更します。",
+  "Could not replace models because some items changed or were deleted. Reload and try again.":
+    "変更または削除された項目があるため、置換できませんでした。再読み込みして、もう一度お試しください。",
+  "Copy limit and save": "上限をコピーして保存",
+  "Replace {count}, copy limit and save":
+    "{count}件を置換し、上限をコピーして保存",
+  "Limit copied and saved.": "上限をコピーして保存しました。",
+  "The target model already has a limit. The limit was not copied.":
+    "置換先のモデルに上限が設定されているため、上限はコピーされませんでした。",
+  "Could not copy the limit. Try again.":
+    "上限をコピーできませんでした。もう一度お試しください。",
+  "This team has changed.": "このTeamは変更されました。",
+  "This team was deleted.": "このTeamは削除されました。",
+  "Reloading discards unsaved changes on this device. Overwriting saves your changes as a new version and keeps the current version in History.":
+    "再読み込みすると、このデバイスでの未保存の変更は破棄されます。上書きすると、変更が新しいバージョンとして保存され、現在のバージョンは履歴に残ります。",
+  "Team history, memos and the draft on this device will also be deleted.":
+    "Teamの履歴、メモ、このデバイスの下書きも削除されます。",
+  "This team will no longer be the default.":
+    "既定のTeamの設定も解除されます。",
+  "This role will be removed from the draft. The change takes effect when you save the team.":
+    "下書きから役割を削除します。Teamを保存すると変更が反映されます。",
+  "Select a template.": "テンプレートを選択してください。",
+  "There are no destination Hosts.": "コピー先のHostがありません。",
+  "Only the saved team will be copied. Unsaved changes are not included.":
+    "保存済みのTeamだけをコピーします。未保存の変更は含まれません。",
+  "Hide from pickers and clear default": "選択肢に表示せず、既定も解除",
+  "Team saved": "Teamを保存しました",
+  "Candidates within the pace margin are preferred and selected from top to bottom.":
+    "許容幅を超えていない候補を優先し、その中で上から順に選びます。",
+  "While a child keeps working, iori prompts the orchestrator to check on it at this interval. Each reminder uses the orchestrator’s tokens.":
+    "子の作業が続いている間、この間隔でOrchestratorに確認を促します。確認を促すたびにOrchestratorのトークンを使用します。",
+  "Increase interval": "間隔を長くする",
+  "Decrease interval": "間隔を短くする",
+  "1 more change": "ほか1件",
+  "1 minute": "1分",
+  "{count} minutes": "{count}分",
+  "Overwrite the definition of “{oldName}” ({id}) with “{name}”?":
+    "「{oldName}」（{id}）の定義を「{name}」で上書きしますか？",
+  "Revert “{name}” to the bundled definition?":
+    "「{name}」を同梱の定義に戻しますか？",
+  "Could not read {file}.": "{file}を読み込めませんでした。",
+  "{field} must be an absolute path, ~, or a path starting with ~/ or ~\\.":
+    "{field}には絶対パス、~、または~/か~\\で始まるパスを指定してください。",
+  "Startup arguments were saved, but the concurrency limits could not be saved. Try again.":
+    "起動時の引数は保存しましたが、同時実行の上限を保存できませんでした。もう一度お試しください。",
+  "Concurrency limits were saved, but the startup arguments could not be saved. Try again.":
+    "同時実行の上限は保存しましたが、起動時の引数を保存できませんでした。もう一度お試しください。",
+  "Could not save the concurrency limits. Try again.":
+    "同時実行の上限を保存できませんでした。もう一度お試しください。",
+  'Overwrite the definition with ID "{id}" with "{name}"?':
+    "IDが「{id}」の定義を「{name}」で上書きしますか？",
+  "Save and run now": "保存して今すぐ実行",
+  "The automation was saved but could not run. Check History and try again.":
+    "Automationは保存しましたが、実行できませんでした。履歴を確認して、もう一度お試しください。",
+  "The automation was saved, but the run could not be confirmed. Check History.":
+    "Automationは保存しましたが、実行を確認できませんでした。履歴を確認してください。",
+  "Could not confirm the run. Check History.":
+    "実行を確認できませんでした。履歴を確認してください。",
+  "Changes to Enabled take effect immediately. You can run the automation manually even when it’s disabled.":
+    "「有効」の変更はすぐに反映されます。無効でも手動で実行できます。",
+  "Delete the automation “{name}”?": "Automation「{name}」を削除しますか？",
+  "The automation, its history and content received via webhook will be deleted. Started conversations will remain.":
+    "このAutomationと履歴、Webhookで受信した内容を削除します。開始済みの会話は残ります。",
+  "Copy curl command including token": "トークンを含むcurlコマンドをコピー",
+  "Could not copy. Check clipboard access and try again.":
+    "コピーできませんでした。クリップボードへのアクセスを確認して、もう一度お試しください。",
+  "This Host only": "このHostのみ",
+  "Runs one open issue at a time, only for labels added by this Host’s account after the automation is enabled. Creates a worktree for each issue or reuses one with the same name.":
+    "有効化後にこのHostのアカウントがラベルを付けたOpenのIssueだけを、1件ずつ実行します。Issueごとにworktreeを作成し、同名のworktreeがあれば再利用します。",
+  "No automations yet. Select New automation to create one.":
+    "Automationはまだありません。「新しいAutomation」から作成してください。",
+  "Last record": "前回の記録",
+  "Manual run": "手動実行",
+  "{count} Stopped": "停止 {count}件",
+  "Usage for {name}": "{name}の利用枠",
+  "CLI exited without a report.": "報告がないままCLIが終了しました。",
+  "CLI reported a failure.": "CLIから失敗の報告がありました。",
+  "Could not start child CLI. Check the CLI and team settings.":
+    "子のCLIを起動できませんでした。CLIとTeamの設定を確認してください。",
+  "Child startup failed.": "子を起動できませんでした。",
+  "Worktree is outside this repository.":
+    "worktreeはこのリポジトリの外にあります。",
+  "This repository has no commits yet, so a new worktree cannot be created. Use --worktree parent, or make the first commit and try again.":
+    "このリポジトリにはまだcommitがないため、新しいworktreeを作成できません。--worktree parentを使うか、最初のcommitをしてからもう一度お試しください。",
+  "Start date (optional)": "開始日（任意）",
+  "Dates use this device’s time zone ({zone}).":
+    "日付にはこのデバイスのタイムゾーン（{zone}）を使用します。",
+  "{value} (1 agent)": "{value}（1人分）",
+  "{value} ({count} agents)": "{value}（{count}人分）",
+  "{value} (1 measurement)": "{value}（1件）",
+  "{value} ({count} measurements)": "{value}（{count}件）",
+  'Worktree "{name}" was not found in this repository. Use one of these worktree folder names: {names} (or new / parent).':
+    "このリポジトリにworktree「{name}」が見つかりません。フォルダー名（{names}）のいずれか、またはnewかparentを指定してください。",
+  'Worktree "{name}" was not found in this repository. No existing worktrees are available. Use new or parent.':
+    "このリポジトリにworktree「{name}」が見つかりません。使えるworktreeがないため、newかparentを指定してください。",
+  'Worktree "{name}" is ambiguous in this repository. Matching worktree folder names: {names}.':
+    "このリポジトリには「{name}」に一致するworktreeが複数あります。該当するworktreeのフォルダー名は{names}です。",
   "AI Agents/Teams": "AI Agents/Teams",
   "Default team": "既定のTeam",
   None: "なし",
@@ -907,7 +1270,7 @@ const japanese: Record<string, string> = {
   Duplicate: "複製",
   "Copy to another Host": "別のHostへコピー",
   Delete: "削除",
-  Rename: "名前を変更",
+  Rename: "名前の変更",
   Description: "説明",
   "Start with a template or an existing team.":
     "テンプレートか既存のTeamを選択してください。",
@@ -920,7 +1283,7 @@ const japanese: Record<string, string> = {
   "The orchestrator reads this to choose where to delegate.":
     "Orchestratorはこの内容をもとに委譲先を選びます。",
   "Concurrency limit": "同時実行の上限",
-  Unlimited: "上限なし",
+  Unlimited: "無制限",
   "How many children in this role can run at once in a conversation using this team.":
     "このTeamを使う会話で、この役割の子を同時に実行できる数",
   "Reuse child sessions": "子のセッションを再利用する",
@@ -1177,14 +1540,14 @@ const japanese: Record<string, string> = {
   "record.time": "時間",
   Output: "出力",
   "Cache hit": "キャッシュヒット",
-  "Task {number}": "タスク {number}",
+  "Task {number}": "Task {number}",
   "Difficulty {difficulty}": "難易度 {difficulty}",
   "Revisions {count}": "差し戻し {count}回",
   "{completed} of {total} done": "{total}件中{completed}件完了",
   "{count} Cancelled": "キャンセル {count}件",
   "{count} Waiting": "待機中 {count}件",
   "{count} Finished": "完了 {count}件",
-  "{count} tokens": "{count}トークン",
+  "{count} tokens": "トークン {count}",
   "Tokens (input + output)": "トークン（入力＋出力）",
   "First acceptance": "初回受け入れ",
   Period: "期間",
@@ -1203,14 +1566,14 @@ const japanese: Record<string, string> = {
   "Show less": "折りたたむ",
   "Previous goal": "前の目標",
   "Goal updated after your request": "追加の指示で目標を更新",
-  "Orchestrator updated the plan": "Orchestratorが計画を更新",
-  "Plan updated after your request": "追加の指示で計画を更新",
+  "Orchestrator updated the plan": "OrchestratorがPlanを更新",
+  "Plan updated after your request": "追加の指示でPlanを更新",
   "Started when delegated": "委譲で作業中に変更",
   "Open final screen": "最後の画面を開く",
   "Open orchestrator conversation": "Orchestratorの会話を開く",
   "Edit team": "Teamを編集",
   "No matching records": "条件に合う記録はありません",
-  "No plan yet": "計画はまだありません",
+  "No plan yet": "Planはまだありません",
   "No agents yet": "子への委譲はまだありません",
   "No team conversation": "Teamを使った会話はありません",
   "Awaiting orchestrator decision": "Orchestratorの判定待ち",
@@ -1546,6 +1909,8 @@ const japanese: Record<string, string> = {
   "No open team conversations.": "開いているTeamの会話はありません。",
   "No agents running.": "実行中のAgentはありません。",
   Teams: "Teams",
+  Automations: "Automations",
+  Records: "Records",
   "No teams yet": "Teamはまだありません",
   "AI Agents": "AI Agents",
   "Add CLI": "CLIを追加",
@@ -1603,6 +1968,101 @@ const japanese: Record<string, string> = {
     "入力した招待コードは消去されます。",
   "Keep editing": "編集を続ける",
   Discard: "破棄する",
+  "This Host is already registered": "このHostはすでに登録済みです",
+  "This device is already registered with this Host. You don't need to register again unless its address or this device's name changed.":
+    "このデバイスはすでにこのHostに登録されています。接続先やデバイス名を変更する場合だけ更新してください。",
+  "This iori-web server is already registered with this Host and shared by all browsers. To use iori from another browser, invite it from Settings → Browsers. Continue only if you want to update the Host address or device name.":
+    "このiori-webサーバーはすでにこのHostに登録されており、すべてのブラウザで共有されています。別のブラウザから使う場合は「設定」→「ブラウザ」から招待してください。接続先やデバイス名を変更する場合だけ更新してください。",
+  "Open this Host": "このHostを開く",
+  "Update address or device name": "接続先やデバイス名を更新する",
+  "Update registration": "接続先と登録を更新する",
+  "Check the Host and address before registering.":
+    "Hostと接続先を確認してから登録してください。",
+  "Run iori-host invite on the Host or choose Settings → Devices → Invite a new device on a registered device.":
+    "Hostでiori-host inviteを実行するか、登録済みのデバイスの「設定」→「デバイス」→「新しいデバイスを招待する」で招待を発行してください。",
+  "Scan the QR code or paste the invitation code.":
+    "QRコードを読み取るか、招待コードを貼り付けてください。",
+  "Paste the invitation code below.": "招待コードを下に貼り付けてください。",
+  "Could not load the list of Hosts. Try again.":
+    "Hostの一覧を読み込めませんでした。もう一度お試しください。",
+  "iori-web device name": "iori-webのデバイス名",
+  "This iori-web server’s registration with {host} was revoked.":
+    "{host}でこのiori-webサーバーの登録が解除されました。",
+  "This device’s registration with {host} was revoked.":
+    "{host}でこのデバイスの登録が解除されました。",
+  "Showing content from {n} minute ago": "{n}分前の内容を表示しています",
+  "Showing content from {n} minutes ago": "{n}分前の内容を表示しています",
+  "Enter a device name to register this browser.":
+    "デバイス名を入力して、このブラウザを登録してください。",
+  "Access to iori-web was denied. Check the address you used to open iori-web.":
+    "iori-webへのアクセスが拒否されました。iori-webを開いたアドレスを確認してください。",
+  "The server could not complete the request. Try again later.":
+    "サーバーで処理を完了できませんでした。しばらくしてからもう一度お試しください。",
+  "The invitation code or device name is too long. Check both and try again.":
+    "招待コードまたはデバイス名が長すぎます。入力内容を確認して、もう一度お試しください。",
+  "This browser’s registration may have expired, been revoked, or changed in another tab. Reload the page. If needed, register again with a new invitation.":
+    "このブラウザの登録期限が切れたか、登録が解除されたか、別のタブで登録が変更された可能性があります。ページを再読み込みしてください。必要に応じて新しい招待コードで再登録してください。",
+  // eslint-disable-next-line iori/no-unknown-display -- The browser blocks these features outside a secure context.
+  "This connection is not encrypted. Camera QR scanning and push notifications are unavailable. Clipboard access may also be restricted. Use HTTPS to protect your data.":
+    "通信が暗号化されていません。カメラでのQRコードの読み取りとプッシュ通知は使用できません。クリップボードへのアクセスも制限される場合があります。データを保護するため、HTTPSで接続してください。",
+  "Scan an iori Host invitation QR code. Choose Cancel to paste the invitation code instead.":
+    "iori Hostの招待用QRコードを読み取ってください。招待コードを貼り付けるには「キャンセル」を選んでください。",
+  "Could not create the QR code. Copy the invitation code below.":
+    "QRコードを作成できませんでした。下の招待コードをコピーしてください。",
+  "Enlarge browser invitation QR code": "ブラウザの招待用QRコードを拡大",
+  "Enlarge Host invitation QR code": "Hostの招待用QRコードを拡大",
+  "Could not load data from iori-web. Check your connection and try again.":
+    "iori-webからデータを読み込めませんでした。接続を確認して、もう一度お試しください。",
+  "Could not check iori Host on this Mac.":
+    "この Macのiori Hostの状態を確認できませんでした。",
+  "Checking iori Host on this Mac": "この Macのiori Hostを確認中",
+  "Could not request an invitation from this Mac’s Host. Check that it is running and retry.":
+    "この MacのHostから招待を取得できませんでした。Hostが起動していることを確認して、もう一度お試しください。",
+  "Setup will continue after closing.": "閉じてもセットアップは続きます。",
+  "Setup cancelled.": "セットアップをキャンセルしました。",
+  "Setup over SSH does not support {platform}. Linux x64 and Windows x64 are supported.":
+    "SSHでのセットアップは{platform}に対応していません。対応しているのはLinux x64とWindows x64です。",
+  "Updated iori Host on {host} and registered this device.":
+    "{host}のiori Hostを更新し、このデバイスを登録しました。",
+  "The SSH user": "SSHユーザー",
+  "Sign in to {host} with the account used for SSH, then select “Register with this iori Host”.":
+    "SSH接続に使ったアカウントで{host}にサインインしてから、「このiori Hostに登録する」を押してください。",
+  "This device cannot connect to iori Host on {host}. Check that the firewall allows incoming connections, then retry.":
+    "このデバイスから{host}のiori Hostに接続できません。ファイアウォールで受信が許可されているか確認してから、もう一度お試しください。",
+  "The SSH connection to {host} was lost. Retry.":
+    "{host}とのSSH接続が切断されました。もう一度お試しください。",
+  Passphrase: "パスフレーズ",
+  "{host} password": "{host}のパスワード",
+  "Could not sign in to {host}. Check the password and enter it again.":
+    "{host}にログインできませんでした。パスワードを確認して、もう一度入力してください。",
+  "SSH authentication is required to check the result.":
+    "結果を確認するにはSSH認証が必要です。",
+  "Could not delete the tokens for these sites. Revoke each token on its site, then delete it from Keychain.":
+    "次のサイトのトークンを削除できませんでした。各サイトでトークンを無効にしてから、キーチェーンから削除してください。",
+  "Restart your Mac, then delete this folder.":
+    "Macを再起動してから、このフォルダーを削除してください。",
+  "All open CLIs and Terminals will stop. You can resume a conversation later if the CLI supports resuming and the conversation ID was saved.":
+    "開いているCLIとTerminalはすべて停止します。再開に対応したCLIで会話IDが保存されている場合は、後で会話を再開できます。",
+  "Download the Host update": "Hostの更新をダウンロード",
+  "Prepare the Host update": "Hostの更新を準備",
+  "Stop iori Host": "iori Hostを停止",
+  "Back up iori Host": "iori Hostをバックアップ",
+  "Replace iori Host": "iori Hostを入れ替え",
+  "Restore iori Host": "iori Hostを復元",
+  "{name} will be updated to {to}.": "{name}を{to}に更新します。",
+  "Checking for updates": "更新を確認中",
+  "Choose Add to Home Screen in the Share menu, turn on Open as Web App, then open iori from the Home Screen.":
+    "共有メニューで「ホーム画面に追加」を選び、「ウェブアプリとして開く」をオンにして、ホーム画面からioriを開いてください。",
+  "Could not check notification settings.": "通知設定を確認できませんでした。",
+  "Could not save notification settings.": "通知設定を保存できませんでした。",
+  "Depending on your browser, notifications go through servers operated by Apple, Google, or other providers. Notification content is encrypted. Notifications may show part of a conversation.":
+    "ブラウザに応じて、AppleやGoogleなどのサーバーを経由します。通知の内容は暗号化されます。通知に会話の一部が表示されることがあります。",
+  "Could not check UnifiedPush settings.":
+    "UnifiedPushの設定を確認できませんでした。",
+  "Receive notifications from connected Hosts. Shows one ongoing notification and uses battery.":
+    "接続中のHostから通知を受け取ります。通知が常に1件表示され、バッテリーを消費します。",
+  "Choose “Edit team” to set candidates.":
+    "「Teamを編集」で候補を設定してください。",
   "Connect to a Host": "Hostに接続する",
   "Use an invitation from iori-host invite on the Host or Devices → Invite a new device on a registered device.":
     "Hostでiori-host inviteを実行するか、登録済みのデバイスで「デバイス」→「新しいデバイスを招待する」を選んで招待を発行し、下に貼り付けてください。",
@@ -1676,6 +2136,97 @@ const japanese: Record<string, string> = {
   Connection: "接続",
   "This device": "このデバイス",
   New: "新規",
+  "If this device is an iori-web server, all browsers using it will lose access to this Host.":
+    "このデバイスがiori-webの場合は、それを使うすべてのブラウザがこのHostに接続できなくなります。",
+  "Invite a device to connect to this Host. To add a browser, open Browsers in Settings.":
+    "このHostに接続するデバイスを招待します。ブラウザを追加するには、設定の「ブラウザ」を開いてください。",
+  "An invitation can be used once within 10 minutes of creation. A new invitation invalidates the previous one for this Host.":
+    "招待は発行から10分以内に1回だけ使えます。新しく発行すると、このHostの前の招待は無効になります。",
+  "Reconnect to this Host to create an invitation.":
+    "招待を発行するには、このHostに再接続してください。",
+  "A registered browser can control all Hosts registered with this iori-web server. Invite only browsers you trust.":
+    "登録したブラウザから、このiori-webに登録されたすべてのHostを操作できます。信頼できるブラウザだけを招待してください。",
+  "Each invitation can be used once within 10 minutes of creation. Creating a new invitation does not invalidate previous invitations.":
+    "各招待は発行から10分以内に1回だけ使えます。新しく発行しても、前の招待は無効になりません。",
+  "Revoke this browser’s registration?": "このブラウザの登録を解除しますか？",
+  "Revoke the registration for “{name}”?": "「{name}」の登録を解除しますか？",
+  "The browser will disconnect immediately and stop receiving push notifications. Any unused invitations it issued will become invalid. To use iori in that browser again, register it with a new invitation.":
+    "ブラウザの接続をすぐに切断し、プッシュ通知を停止します。そのブラウザで発行した未使用の招待は無効になります。再びioriを使うには、新しい招待コードで再登録してください。",
+  "Devices registered with this Host share these settings. Changing them briefly disconnects the devices and other Hosts on this Client. They reconnect automatically.":
+    "このHostに登録したデバイスで設定を共有します。変更すると、接続中のデバイスとこのClientのほかのHostが一時的に切断され、自動で再接続します。",
+  "Only this PC can connect. Relay settings take effect when you allow connections from other devices.":
+    "現在はこの PCからのみ接続できます。ほかのデバイスからの接続を許可すると、Relayの設定が有効になります。",
+  "With HTTP, the Relay access token is sent without encryption. Use HTTPS to protect it.":
+    "HTTPではRelayのアクセストークンが暗号化されずに送信されます。トークンを保護するにはHTTPSを使ってください。",
+  "Could not save Relay settings. Reconnect to this Host and try again.":
+    "Relayの設定を保存できませんでした。このHostに再接続して、もう一度お試しください。",
+  "No available shells were found on this Host.":
+    "このHostで使用できるシェルが見つかりませんでした。",
+  "Used when you open a new Terminal on this Host.":
+    "このHostで新しいTerminalを開くときに使用します。",
+  "Only this browser will disconnect from the Host and remove it from its list. Saved connection information stays in iori-web. Device registrations, data and programs on the Host stay unchanged. To use this Host again, connect with an invitation.":
+    "このブラウザの一覧からHostを削除し、このブラウザからの接続を終了します。ほかのブラウザの一覧には影響しません。iori-webに保存した接続情報と、Host側のデバイス登録・データ・プログラムは残ります。このHostをまた使うときは、招待で接続してください。",
+  "This removes the Host from this device’s list and ends the connection. Saved connection information stays on this device. Device registrations, data and programs on the Host stay unchanged. To use this Host again, connect with an invitation.":
+    "このデバイスの一覧からHostを削除し、接続を終了します。このデバイスに保存した接続情報と、Host側のデバイス登録・データ・プログラムは残ります。このHostをまた使うときは、招待で接続してください。",
+  "Back to the settings list": "設定の一覧に戻る",
+  "Could not load workspaces. Try again.":
+    "ワークスペースを読み込めませんでした。もう一度お試しください。",
+  "Exit when the main window closes": "メインウィンドウを閉じたら終了する",
+  "When this is off, iori keeps running in the notification area.":
+    "オフの場合、ioriは通知領域で実行を続けます。",
+  "Completion and failure notifications": "完了と失敗の通知",
+  "Notify this browser when a CLI keeps repeating the same output. Work won’t be interrupted automatically.":
+    "CLIが同じ内容を繰り返し出力すると、このブラウザに通知します。処理は自動で中断されません。",
+  "Could not set up notifications. Try again.":
+    "通知を設定できませんでした。もう一度お試しください。",
+  "Right-click in Terminal and CLI screens":
+    "TerminalとCLIの画面での右クリック",
+  "Show PR and CI status in the sidebar": "サイドバーにPRとCIの状態を表示",
+  "Available for Files, Git, file, and folder tabs.":
+    "Files、Git、ファイル、フォルダーのタブで使用できます。",
+  "Enter a token with read:repository and read:issue permissions. Add read:user to show the account name and run automations from issues. Creating PRs in iori or through an Agent also requires write:repository.":
+    "read:repositoryとread:issueの権限を持つトークンを入力してください。アカウント名の表示とIssueからのAutomationの実行にはread:userを追加してください。画面やAgentからPRを作成するには、write:repositoryも必要です。",
+  "This Host can't use the macOS Keychain, so the token is saved in a file in the Host's data folder that only this user can read.":
+    "このHostではキーチェーンを使えないため、トークンはHostのデータフォルダー内の、このユーザーだけが読み取れるファイルに保存します。",
+  "Forgejo and Gitea": "Forgejo・Gitea",
+  "Remove token": "トークンを削除",
+  "The macOS Keychain did not accept the token, so it is kept in a file in the Host's data folder that only this user can read.":
+    "キーチェーンに保存できなかったため、トークンはHostのデータフォルダー内の、このユーザーだけが読み取れるファイルに保存しました。",
+  "This removes the token for {site} from this Host. You will no longer be able to read private repositories and Issues or create PRs on this site through iori. The token stays valid until you revoke it on the site.":
+    "このHostから{site}のトークンを削除します。ioriからこのサイトの非公開のリポジトリとIssueを表示したり、PRを作成したりできなくなります。トークン自体は、サイトで無効にするまで使用できます。",
+  "GitHub CLI (gh) was not found on this Host. Install it on the Host and run gh auth login in a Terminal.":
+    "このHostでGitHub CLI（gh）が見つかりません。このHostにインストールし、Terminalでgh auth loginを実行してください。",
+  "{name} ({detail})": "{name}（{detail}）",
+  "All workspaces using the remote host name {host} share this URL. Clear the field and save to remove the URL.":
+    "リモートのホスト名が{host}のすべてのワークスペースで、このURLを共有します。空欄にして保存するとURLを削除します。",
+  "Reset to defaults keeps the keys you added.":
+    "「既定に戻す」を選んでも、追加したキーは残ります。",
+  "Show “{key}”": "「{key}」を表示",
+  "Add either a key or text. For a key, enter one ASCII letter, digit, or symbol, or select a special key. Ctrl, Alt, and Shift apply only to keys. Send Enter applies only to text.":
+    "キーかテキストのどちらかを指定してください。キーには半角英数字か記号を1文字入力するか、特殊キーを選んでください。Ctrl、Alt、Shiftはキーにだけ、「最後にEnterを送信」はテキストにだけ適用されます。",
+  "Could not save. Select Save to try again.":
+    "保存できませんでした。「保存」を選んで、もう一度お試しください。",
+  "Configure glob patterns to exclude files and folders from the file tree, file search, workspace search, and ZIP downloads. Saving also updates open Files tabs. Files opened directly by path and files already open are not affected.":
+    "ファイルツリー、ファイル名の絞り込み、ワークスペース内検索、フォルダーのZIPダウンロードから除外するファイルとフォルダーの glob パターンを設定します。保存すると、開いているFilesにも反映されます。パスを直接指定したファイルや開いているファイルには影響しません。",
+  "Saving will remove all exclude patterns.":
+    "保存すると、除外パターンがなくなります。",
+  "All worktrees in this workspace share these command settings.":
+    "このワークスペースのすべてのworktreeでコマンドの設定を共有します。",
+  "Leave this field empty to skip the command. Otherwise it runs in the worktree after its CLIs and Terminals stop. If it fails, the worktree is not deleted. You can also skip it when confirming deletion.":
+    "空欄の場合は実行しません。設定すると、対象のworktreeのCLIとTerminalを停止した後、そのworktreeで実行します。失敗したときはworktreeを削除しません。削除の確認画面でも実行を省略できます。",
+  "Usage limit in status bar": "ステータスバーに表示する利用枠",
+  "1 more CLI": "ほかのCLI 1件",
+  "{count} more CLIs": "ほかのCLI {count}件",
+  "Saving will delete all run commands.":
+    "保存すると、すべての実行コマンドが削除されます。",
+  "Only the layout is saved. Open files and CLI content are not saved.":
+    "配置だけを保存します。開いているファイルやCLIの内容は保存しません。",
+  "Could not load the layout for new worktrees. Try again.":
+    "新しいworktreeの配置を読み込めませんでした。もう一度お試しください。",
+  "This site is already listed. You’re replacing the token for {site}.":
+    "このサイトはすでに一覧にあります。{site}のトークンを変更します。",
+  "This site is already listed. You’re registering a token for {site}.":
+    "このサイトはすでに一覧にあります。{site}のトークンを登録します。",
   "Invite a new device": "新しいデバイスを招待する",
   "Valid for 10 minutes. Can be used once.": "10分間・1回だけ使えます。",
   "Creating a new invitation invalidates the previous one.":
@@ -1729,6 +2280,7 @@ const japanese: Record<string, string> = {
   "Could not revoke this registration. Retry.":
     "登録を解除できませんでした。もう一度お試しください。",
   Revoke: "解除",
+  OK: "OK",
   Cancel: "キャンセル",
   "This device will no longer connect to this Host. Files and work on the Host, and data on this device, are not deleted.":
     "このデバイスからこのHostに接続できなくなります。Hostのファイルと作業、このデバイスに残っているデータは削除されません。",
@@ -1977,6 +2529,67 @@ const japanese: Record<string, string> = {
   "This Mac": "この Mac",
   "Use saved width": "保存した幅に戻す",
   "Working directory": "作業ディレクトリ",
+  "Worktree created": "worktreeを作成しました",
+  "Could not check the creation result.": "作成結果を確認できませんでした。",
+  "Checking the result starts the selected CLI or team if the worktree was created.":
+    "作成結果を確認すると、worktreeが作成済みの場合は選択したCLIまたはTeamを開始します。",
+  "This command is saved in workspace settings when you create the worktree.":
+    "worktreeを作成すると、このコマンドはワークスペースの設定に保存されます。",
+  "Could not start the shell.": "シェルを起動できませんでした。",
+  "No CLIs or teams are available to select.":
+    "選択できるCLI・Teamはありません。",
+  "Delete worktrees?": "worktreeを削除しますか？",
+  "1 worktree will be deleted.": "1件のworktreeを削除します。",
+  "Retry deleting the worktree that could not be deleted?":
+    "削除できなかったworktreeをもう一度削除しますか？",
+  "Retry deleting the worktrees that could not be deleted?":
+    "削除できなかったworktreeをもう一度削除しますか？",
+  "What will be deleted has changed. Review the changes again.":
+    "削除する内容が変わりました。変更をもう一度確認してください。",
+  "Could not delete {count} branches":
+    "{count}件のブランチを削除できませんでした",
+  "Could not complete {count} deletions": "{count}件の削除が完了しませんでした",
+  "You do not have permission to create a folder here.":
+    "この場所にフォルダーを作成する権限がありません。",
+  "The folder was created but could not be opened.":
+    "フォルダーを作成しましたが、開けませんでした。",
+  "Reconnect to the Host to close terminals.":
+    "Terminalを閉じるには、Hostに再接続してください。",
+  "Close 1 terminal and remove its saved screen. Any running processes will stop.":
+    "1件のTerminalを閉じ、保存した画面を削除します。実行中のプロセスは停止します。",
+  "Close {count} terminals and remove their saved screens. Any running processes will stop.":
+    "{count}件のTerminalを閉じ、保存した画面を削除します。実行中のプロセスは停止します。",
+  "Closing the orchestrator stops all unfinished child agents, including idle ones. You can't resume this team conversation. Work files and records are kept.":
+    "Orchestratorを閉じると、待機中を含むすべての子を停止します。同じTeamの会話は再開できません。作業ファイルと記録は残ります。",
+  "Could not open the terminal. Try again.":
+    "Terminalを開けませんでした。もう一度お試しください。",
+  "Could not rerun the setup command.":
+    "作成後のコマンドを再実行できませんでした。",
+  "Terminal input": "Terminalの入力",
+  "Loading terminal": "Terminalを読み込み中",
+  "Could not load forwarded ports.": "転送されたポートを読み込めませんでした。",
+  "Could not restart the command.": "コマンドを再起動できませんでした。",
+  "No CLIs are available to select.": "選択できるCLIはありません。",
+  "No teams are available to select.": "選択できるTeamはありません。",
+  "Open in a terminal": "Terminalで開いています",
+  "Could not load terminals.": "Terminalを読み込めませんでした。",
+  "Open the CLI screen to check the approval status.":
+    "CLIの画面を開いて承認の状態を確認してください。",
+  "Switch terminals": "Terminalを切り替え",
+  "Folders and worktrees": "フォルダーとworktree",
+  "Select a folder or worktree in the sidebar.":
+    "サイドバーからフォルダーまたはworktreeを選んでください。",
+  "No active folders or worktrees.":
+    "作業中のフォルダーやworktreeはありません。",
+  "“Active only” does not apply while searching.":
+    "検索中は「作業中のみ」が適用されません。",
+  "Jump to a folder, worktree, Agent, Terminal, or PR…":
+    "フォルダー、worktree、Agent、Terminal、PRへ移動…",
+  "No folders, worktrees, or Agents yet.":
+    "フォルダー、worktree、Agentはまだありません。",
+  Sidebar: "サイドバー",
+  "Displays the mobile sidebar.": "サイドバーを表示します。",
+  Suggestions: "候補",
   Worktree: "Worktree",
   invalid_request: "入力内容を確認してください。",
   not_registered:
@@ -2186,6 +2799,9 @@ const japanese: Record<string, string> = {
 };
 const english: Record<string, string> = {
   "web.Register": "Register",
+  "files.Rename": "Rename",
+  "git.Copied": "Copied",
+  "pr.Files": "Files",
   "files.End of line": "End of line",
   "files.Permissions": "Permissions",
   "replaceModel.From": "From",

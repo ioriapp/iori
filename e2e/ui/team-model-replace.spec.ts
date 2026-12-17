@@ -110,7 +110,9 @@ test(
     await expect(checkbox("Daily review")).toBeChecked();
     await expect(heading("Concurrency limit")).toBeVisible();
     await expect(checkbox("Set nova limit to 2")).toBeChecked();
-    await dialog.getByRole("button", { name: "Replace 3 and save" }).click();
+    await dialog
+      .getByRole("button", { name: "Replace 2, copy limit and save" })
+      .click();
 
     await page.getByRole("button", { name: /Development Version/ }).click();
     await page.getByRole("button", { name: "History", exact: true }).click();
@@ -252,7 +254,7 @@ test(
     const save = dialog.getByRole("button", { name: "Replace 1 and save" });
     await save.click();
     await expect(dialog.getByRole("alert")).toContainText(
-      "changed or were deleted on another device",
+      "changed or were deleted.",
     );
     expect(await app.request("teams.read", { teamId })).toEqual(updated);
     await dialog.getByRole("button", { name: "Reload" }).click();

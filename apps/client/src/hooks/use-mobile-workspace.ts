@@ -91,6 +91,7 @@ export function useMobileWorkspaceSession(
   isMobile: boolean,
   state: ConnectionState,
 ) {
+  const notificationHost = webNotifications.target()?.hostKey;
   const [pending, setPending] = useState(() =>
     native.isWebRuntime && isMobile ? readMobileWorkspaceSession() : undefined,
   );
@@ -146,10 +147,9 @@ export function useMobileWorkspaceSession(
       key &&
       (!initial.hosts.some((host) => host.publicKey === key) ||
         connection.isRevoked(key));
-    if (unavailable(webNotifications.target()?.hostKey))
-      webNotifications.cancel();
+    if (unavailable(notificationHost)) webNotifications.cancel();
     if (unavailable(saved.current?.hostKey)) clear();
-  }, [state, clear]);
+  }, [state, clear, notificationHost]);
 
   return { pending, saved, clear, remember };
 }
@@ -187,9 +187,11 @@ export function useMobileWorkspaceRestore({
   workspace: ReturnType<typeof createWorkspaceStore>;
   activeTabId: string;
 }) {
+  const openingNotification = webNotifications.pending();
   useLayoutEffect(() => {
-    if (!native.isWebRuntime || !isMobile || openMobile) return;
-    if (teamsHost || webNotifications.pending()) {
+    if (!native.isWebRuntime || !isMobile || openMobile || openingNotification)
+      return;
+    if (teamsHost) {
       if (pending) clear();
       return;
     }
@@ -202,13 +204,11 @@ export function useMobileWorkspaceRestore({
     const hostKey = selectedTarget?.host.publicKey ?? pending?.hostKey;
     if (!hostKey || !state.initial || connection.isRevoked(hostKey)) return;
     const host = state.initial.hosts.find((item) => item.publicKey === hostKey);
-    if (
-      !host ||
-      !state.connectedHosts.includes(hostKey) ||
-      !loadedHistoryHosts.includes(hostKey) ||
-      historyError[hostKey]
-    )
-      return;
+    if (!host || !state.connectedHosts.includes(hostKey)) return;
+    // A priority response can restore a matching worktree. Only the full
+    // history can establish that a saved target was removed.
+    const complete =
+      loadedHistoryHosts.includes(hostKey) && !historyError[hostKey];
 
     const workspacePath =
       selectedTarget?.folder.workspacePath ?? pending?.workspacePath;
@@ -216,7 +216,10 @@ export function useMobileWorkspaceRestore({
     const folder = histories[hostKey]?.find(
       (item) => item.workspacePath === workspacePath && item.inSidebar,
     );
-    if (!folder) return clear();
+    if (!folder) {
+      if (complete) clear();
+      return;
+    }
     // An unavailable Git listing is different from a successful empty list.
     if (folder.kind === "git" && !folder.worktrees) return;
     const worktree =
@@ -225,15 +228,20 @@ export function useMobileWorkspaceRestore({
         : folder.path === worktreePath
           ? { path: folder.path, detached: false, primary: true }
           : undefined;
-    if (!worktree) return clear();
+    if (!worktree) {
+      if (complete) clear();
+      return;
+    }
     if (worktree.removing || hasPendingTransition) return;
     if (!selectedTarget) {
       if (!pending || saved.current !== pending) return;
       if (
         folder.path !== pending.folderPath &&
         worktree.path !== pending.folderPath
-      )
-        return clear();
+      ) {
+        if (complete) clear();
+        return;
+      }
       openTarget(host, folder, worktree, false);
       return;
     }
@@ -251,6 +259,7 @@ export function useMobileWorkspaceRestore({
     remember,
     isMobile,
     openMobile,
+    openingNotification,
     teamsHost,
     state.initial,
     state.connectedHosts,

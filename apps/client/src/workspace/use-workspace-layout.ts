@@ -12,6 +12,7 @@ import { connection } from "../connection.ts";
 import { samePath } from "../host-path.ts";
 import { issueRepositoryKey } from "../issues/issue-repositories.ts";
 import { native } from "../native.ts";
+import { timeStartupRequest } from "../startup-timing.ts";
 import { createViewSaves } from "../view-saves.ts";
 import { randomUuid } from "../random-uuid.ts";
 import {
@@ -43,19 +44,38 @@ import {
 import { activeDockPanelId } from "./dock-adapter.ts";
 import {
   defaultTabsForTarget,
+  scopeKey,
   terminalTabId,
   type AttentionRequest,
+  type LastWorkspaceTarget,
 } from "./types.ts";
 
 const layoutSaves = createViewSaves<SavedLayout>(native.saveWorkspaceLayout);
 if (native.isProductWeb) void native.onWebReconnected(layoutSaves.retryFailed);
 const saveLayout = layoutSaves.save;
 
+function readLayout(scope: string, nativeMobile: boolean) {
+  const pending = layoutSaves.pending(scope);
+  const ready = timeStartupRequest(
+    "workspace.layout",
+    Promise.all([
+      pending ? null : native.loadWorkspaceLayout<unknown>(scope),
+      native.isWebRuntime || nativeMobile
+        ? null
+        : native
+            .loadView<unknown>(POPOUT_FILES_STATE_VIEW_KEY)
+            .catch(() => null),
+    ]),
+  ).catch(() => undefined);
+  return { scope, pending, ready };
+}
+
 export function useWorkspaceLayout({
   workspace,
   dock,
   scope,
   selectedTarget,
+  restoreTarget,
   displayTabsRef,
   tabs,
   activeTabId,
@@ -74,6 +94,7 @@ export function useWorkspaceLayout({
   dock: ReturnType<typeof createWorkspaceDockAdapter>;
   scope: string;
   selectedTarget?: WorkspaceTarget;
+  restoreTarget?: LastWorkspaceTarget;
   displayTabsRef: RefObject<WorkspaceTab[]>;
   tabs: WorkspaceTab[];
   activeTabId: string;
@@ -102,6 +123,7 @@ export function useWorkspaceLayout({
         : undefined;
 
   const layoutScope = useRef("");
+  const layoutGeneration = useRef(0);
   const layoutSaved = useRef(false);
   // Panels closed by the user; the save a closing View sends is not kept.
   const closedPanels = useRef(new Set<string>());
@@ -116,27 +138,52 @@ export function useWorkspaceLayout({
   const isPopoutOpenForRef = useRef(isPopoutOpenFor);
   isPopoutOpenForRef.current = isPopoutOpenFor;
 
+  // Start the saved layout while the Host resolves the folder. Prefetching
+  // never changes the visible workspace or writes to either saved view.
+  const prefetched = useRef<ReturnType<typeof readLayout>>(undefined);
+  const prefetchLayout = useCallback((key: string) => {
+    if (key !== layoutScope.current && prefetched.current?.scope !== key)
+      prefetched.current = readLayout(key, nativeMobileRef.current);
+  }, []);
+  const restoreScope =
+    restoreTarget && !scope
+      ? scopeKey(
+          restoreTarget.hostKey,
+          restoreTarget.workspacePath,
+          restoreTarget.worktreePath,
+        )
+      : undefined;
+  useEffect(() => {
+    if (restoreScope) prefetchLayout(restoreScope);
+  }, [restoreScope, prefetchLayout]);
+
   const loadTargetLayout = useCallback(
     async (targetScope: string, target?: WorkspaceTarget, mobile = false) => {
+      // A newer notification can bring us back to this same scope while an
+      // earlier read is still in flight.
+      const generation = ++layoutGeneration.current;
+      const current = () =>
+        layoutGeneration.current === generation &&
+        layoutScope.current === targetScope;
       setLayoutLoading(true);
       layoutSaved.current = false;
       templateApplied.current = false;
       templateAgentPanel.current = undefined;
       try {
-        const popoutSaved = native.isWebRuntime
-          ? null
-          : parseSavedPopoutFilesState(
-              await native
-                .loadView<unknown>(POPOUT_FILES_STATE_VIEW_KEY)
-                .catch(() => null),
-            );
-        if (layoutScope.current !== targetScope) return;
+        const read =
+          prefetched.current?.scope === targetScope
+            ? prefetched.current
+            : readLayout(targetScope, nativeMobileRef.current);
+        prefetched.current = undefined;
+        const values = await read.ready;
+        if (!current()) return;
+        const popoutSaved = parseSavedPopoutFilesState(values?.[1]);
         const shouldClearPopout = Boolean(
           popoutSaved &&
           popoutSaved.scopeKey === targetScope &&
           !isPopoutOpenForRef.current?.(popoutSaved),
         );
-        const pending = layoutSaves.pending(targetScope);
+        const pending = layoutSaves.pending(targetScope) ?? read.pending;
         if (pending) {
           layoutSaved.current = true;
           const mergedViews = mergePopoutViewStateIntoViews(
@@ -163,17 +210,19 @@ export function useWorkspaceLayout({
           setLayoutLoading(false);
           return;
         }
-        const saved = readWorkspaceState(
-          await native.loadWorkspaceLayout<unknown>(targetScope),
-        );
-        if (layoutScope.current !== targetScope) return;
+        if (!values) {
+          setLoadErrorScope(targetScope);
+          setLayoutLoading(false);
+          return;
+        }
+        const saved = readWorkspaceState(values[0]);
         let initialTabs: WorkspaceTab[] =
           !saved && target ? defaultTabsForTarget(target, mobile) : [];
         let templateLayout: SerializedDockview | undefined;
         let templateActive: string | undefined;
         if (!saved && target && !mobile && !nativeMobileRef.current) {
           const template = await worktreeLayoutDefault.load();
-          if (layoutScope.current !== targetScope) return;
+          if (!current()) return;
           if (template) {
             const attention = startingAttentionRef.current;
             const startedHere = Boolean(
@@ -208,13 +257,14 @@ export function useWorkspaceLayout({
               let tab: WorkspaceTab;
               if (kind === "terminal") {
                 if (!startedHere) continue;
-                if (layoutScope.current !== targetScope) break;
+                if (!current()) return;
                 try {
                   const result = await connection.requestHost(
                     target.host.publicKey,
                     "terminal.create",
                     { cwd: target.cwd },
                   );
+                  if (!current()) return;
                   if (!result?.ok) continue;
                   const terminal = result.result.terminal;
                   applyTerminalEventFor(target.host.publicKey, {
@@ -243,7 +293,7 @@ export function useWorkspaceLayout({
               mapped.set(slot.id, tab.id);
               restored.push(tab);
             }
-            if (layoutScope.current !== targetScope) return;
+            if (!current()) return;
             templateLayout = pruneLayout(template.layout, mapped);
             if (templateLayout) {
               initialTabs = restored;
@@ -331,7 +381,7 @@ export function useWorkspaceLayout({
         setLoadErrorScope(undefined);
         setLayoutLoading(false);
       } catch {
-        if (layoutScope.current !== targetScope) return;
+        if (!current()) return;
         setLoadErrorScope(targetScope);
         setLayoutLoading(false);
       }
@@ -383,7 +433,12 @@ export function useWorkspaceLayout({
       const existing = await readScopeLayout(targetScope);
       if (!existing) return;
       const next = updater(existing);
-      if (next !== existing) saveLayout(targetScope, writeSavedLayout(next));
+      if (next !== existing) {
+        const value = writeSavedLayout(next);
+        if (prefetched.current?.scope === targetScope)
+          prefetched.current.pending = value;
+        saveLayout(targetScope, value);
+      }
     },
     [readScopeLayout, workspace],
   );
@@ -565,6 +620,7 @@ export function useWorkspaceLayout({
     loadedLayoutScope,
     layoutError,
     closedPanels,
+    prefetchLayout,
     loadTargetLayout,
     retryLayoutSave: layoutSaves.flush,
     discardLayout,

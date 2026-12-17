@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { creationOrder } from "@iori/protocol";
 import { cn } from "cn";
 import { ArrowRight, LayoutDashboard, Settings, Zap } from "lucide-react";
@@ -21,6 +22,11 @@ import { CliIcon } from "./CliIcon.tsx";
 import { CliStateDot, CliElapsed } from "./CliStatus.tsx";
 import type { AttentionItem } from "./attention.ts";
 import { MobileAttentionRow } from "./MobileAttentionRow.tsx";
+import { mobileSessionTitle } from "./navigation/types.ts";
+import {
+  HostDataNotices,
+  type HostDataNotice,
+} from "./workspace/HostDataNotices.tsx";
 
 export type OpenWorktree = {
   host: HostInfo;
@@ -78,7 +84,10 @@ const STATE_ORDER = [
 ];
 
 export function MobileHome({
+  usage,
   t,
+  hosts = [],
+  dataNotices = [],
   worktrees,
   connectedHosts,
   summaries,
@@ -91,7 +100,10 @@ export function MobileHome({
   onSettings,
   onQuickOpen,
 }: {
+  usage?: ReactNode;
   t: (key: string) => string;
+  hosts?: HostInfo[];
+  dataNotices?: HostDataNotice[];
   worktrees: OpenWorktree[];
   connectedHosts: string[];
   summaries: MobileBoardsState | Record<string, BoardSummary[]>;
@@ -113,6 +125,12 @@ export function MobileHome({
         retry: undefined,
       };
   const boardsByHost = boardsState.boards;
+  const foldersReady = dataNotices.every(
+    ({ source }) => source === "terminals",
+  );
+  const terminalsReady = dataNotices.every(
+    ({ source }) => source === "folders",
+  );
 
   const boards = worktrees
     .flatMap((item) => {
@@ -156,21 +174,34 @@ export function MobileHome({
     (host) => boardsByHost[host] !== undefined,
   );
   const anyBoardsLoading = connectedHosts.some(
-    (host) => boardsState.loading[host],
+    (host) =>
+      boardsState.loading[host] ||
+      (boardsState.retry &&
+        boardsState.loading[host] === undefined &&
+        !boardsByHost[host] &&
+        !boardsState.errors[host]),
   );
-  const firstBoardsError = connectedHosts
-    .map((host) => boardsState.errors[host])
-    .find(Boolean);
+  const boardFailures = hosts.filter(
+    ({ publicKey }) =>
+      connectedHosts.includes(publicKey) &&
+      boardsState.errors[publicKey] &&
+      !boardsState.loading[publicKey],
+  );
+  const boardsReady =
+    foldersReady && !anyBoardsLoading && boardFailures.length === 0;
   const showBoardsSection =
-    hasLoadedBoardHost || anyBoardsLoading || Boolean(firstBoardsError);
+    boards.length > 0 ||
+    (hasLoadedBoardHost && boardsReady) ||
+    anyBoardsLoading ||
+    boardFailures.length > 0;
   const boardsMode: AsyncViewMode =
     boards.length > 0
       ? "ready"
       : anyBoardsLoading
         ? "loading"
-        : !hasLoadedBoardHost && firstBoardsError
-          ? "error"
-          : "empty";
+        : boardsReady
+          ? "empty"
+          : "ready";
 
   const groups = worktrees
     .map((item) => ({
@@ -187,6 +218,15 @@ export function MobileHome({
         .sort((a, b) => creationOrder(a.terminal, b.terminal)),
     }))
     .filter((group) => group.sessions.length);
+  const runningCount = groups.reduce(
+    (count, group) => count + group.sessions.length,
+    0,
+  );
+
+  const showFolders =
+    !groups.length &&
+    !attention.length &&
+    (foldersReady || worktrees.length > 0);
 
   return (
     <div
@@ -195,7 +235,7 @@ export function MobileHome({
     >
       <header className="-mx-4 grid h-[calc(var(--spacing)*12+1px)] grid-cols-[1fr_auto_1fr] items-center border-b border-border px-1.5">
         <SidebarTrigger
-          className="size-11 text-muted-foreground hover:text-foreground"
+          className="size-11 min-h-[44px] min-w-[44px] text-muted-foreground hover:text-foreground"
           title={t("Open sidebar")}
           data-iori-action="sidebar-toggle"
           aria-label={t("Open sidebar")}
@@ -204,11 +244,12 @@ export function MobileHome({
           iori
         </strong>
         <div className="flex items-center justify-end">
+          {usage}
           <Button
             type="button"
             variant="ghost"
             size="icon"
-            className="size-11 text-muted-foreground hover:text-foreground"
+            className="size-11 min-h-[44px] min-w-[44px] text-muted-foreground hover:text-foreground"
             aria-label={t("Quick Open")}
             title={t("Quick Open")}
             data-iori-action="quick-open-all"
@@ -219,7 +260,7 @@ export function MobileHome({
           <Button
             variant="ghost"
             size="icon"
-            className="relative size-11 text-muted-foreground hover:text-foreground"
+            className="relative size-11 min-h-[44px] min-w-[44px] text-muted-foreground hover:text-foreground"
             aria-label={t("Settings")}
             data-iori-action="settings-open"
             onClick={onSettings}
@@ -230,7 +271,9 @@ export function MobileHome({
         </div>
       </header>
 
-      <section className="mt-6">
+      <HostDataNotices notices={dataNotices} t={t} />
+
+      <section className="mt-6" hidden={!terminalsReady && !attention.length}>
         <h1 className="mb-3 flex items-center gap-2 font-heading text-base font-semibold text-foreground">
           {t("Attention")}
           <span className="text-xs font-normal tabular-nums text-muted-foreground">
@@ -284,10 +327,30 @@ export function MobileHome({
             className="mb-3 flex items-center gap-2 font-heading text-base font-semibold text-foreground"
           >
             Boards
-            <span className="text-xs font-normal tabular-nums text-muted-foreground">
-              {boards.length}
-            </span>
+            {(boardsReady || boards.length > 0) && (
+              <span className="text-xs font-normal tabular-nums text-muted-foreground">
+                {boards.length}
+              </span>
+            )}
           </h2>
+          {boardFailures.map(({ publicKey, hostName }) => (
+            <AsyncState
+              key={publicKey}
+              mode="error"
+              t={t}
+              compact
+              errorTitle={`${hostName} · ${t("Could not load Board")}`}
+              errorReason={t(boardsState.errors[publicKey]!)}
+              emptyTitle=""
+              onRetry={
+                boardsState.retry
+                  ? () => boardsState.retry?.(publicKey)
+                  : undefined
+              }
+            >
+              {null}
+            </AsyncState>
+          ))}
           <AsyncState
             mode={boardsMode}
             t={t}
@@ -298,12 +361,8 @@ export function MobileHome({
             }
             emptyTitle={t("No open team conversations.")}
             errorTitle={t("Could not load Board")}
-            errorReason={firstBoardsError ? t(firstBoardsError) : undefined}
-            onRetry={
-              boardsState.retry ? () => boardsState.retry?.() : undefined
-            }
           >
-            <div className="flex flex-col border-t border-border">
+            <div className="flex flex-col border-t border-border empty:hidden">
               {boards.map(({ item, summary, states }) => {
                 const location = [
                   item.host.hostName,
@@ -380,59 +439,75 @@ export function MobileHome({
         </section>
       )}
 
-      <section className="mt-6">
+      <section
+        className="mt-6"
+        hidden={!groups.length && (!terminalsReady || !foldersReady)}
+      >
         <h2 className="mb-3 flex items-center gap-2 font-heading text-base font-semibold text-foreground">
           {t("Running")}
           <span className="text-xs font-normal tabular-nums text-muted-foreground">
-            {groups.length}
+            {t(
+              runningCount === 1 ? "1 conversation" : "{count} conversations",
+            ).replace("{count}", String(runningCount))}
           </span>
         </h2>
         {groups.length > 0 ? (
           <div className="flex flex-col border-t border-border">
             {groups.map(({ item, sessions }) => (
-              <button
+              <section
                 key={`${item.host.publicKey}:${item.worktree.path}`}
-                type="button"
-                className={ROW_BUTTON_CLASS}
+                className="border-b border-border pt-3 pb-1"
                 data-iori-running-worktree={item.worktree.path}
-                onClick={() => onAttention(sessions[0])}
               >
-                <div className="flex min-w-0 items-center gap-2">
-                  <CliStateDot status={sessions[0].terminal.cliStatus} t={t} />
-                  <strong className="min-w-0 truncate text-sm font-semibold text-foreground">
-                    {basename(item.worktree.path)}
-                  </strong>
+                <h3 className="text-sm font-semibold text-foreground [overflow-wrap:anywhere]">
+                  {basename(item.worktree.path)}
                   {item.worktree.branch && (
-                    <span className="shrink-0 rounded-sm border border-border px-1.5 py-0.5 text-2xs text-muted-foreground">
+                    <span className="text-xs font-normal text-muted-foreground">
+                      {" · "}
                       {item.worktree.branch}
                     </span>
                   )}
-                  <CliElapsed status={sessions[0].terminal.cliStatus} />
-                </div>
-                {sessions.map(({ terminal }) => (
-                  <div
-                    className="mobile-session-activity mt-1.5 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground"
-                    key={terminal.id}
-                  >
-                    {terminal.cli && (
-                      <CliIcon
-                        hostKey={item.host.publicKey}
-                        cli={terminal.cli}
-                        size={14}
-                      />
-                    )}
-                    <span className="min-w-0 flex-1 truncate">
-                      {terminal.cli?.name}
-                      {terminal.title !== terminal.cli?.name
-                        ? ` · ${terminal.title}`
-                        : ""}
-                    </span>
-                  </div>
-                ))}
-                <p className="mt-2 truncate text-xs text-muted-foreground">
+                </h3>
+                <p className="mt-1 mb-1.5 text-xs text-muted-foreground [overflow-wrap:anywhere]">
                   {item.host.hostName} · {basename(item.folder.workspacePath)}
                 </p>
-              </button>
+                {sessions.map((session) => {
+                  const { terminal } = session;
+                  const title = mobileSessionTitle(terminal);
+                  return (
+                    <button
+                      key={terminal.id}
+                      type="button"
+                      className="mobile-session-activity flex min-h-[40px] w-full items-center gap-2 rounded-md py-1.5 text-left text-xs text-foreground focus-visible:outline-2 focus-visible:outline-ring [@media(hover:hover)]:hover:bg-accent"
+                      data-iori-running-terminal={terminal.id}
+                      onClick={() => onAttention(session)}
+                    >
+                      <CliStateDot status={terminal.cliStatus} t={t} />
+                      {terminal.cli && (
+                        <CliIcon
+                          hostKey={item.host.publicKey}
+                          cli={terminal.cli}
+                          size={14}
+                        />
+                      )}
+                      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                        {title}
+                        {terminal.cli && title !== terminal.cli.name && (
+                          <span className="text-muted-foreground">
+                            {" "}
+                            · {terminal.cli.name}
+                          </span>
+                        )}
+                      </span>
+                      <CliElapsed status={terminal.cliStatus} />
+                      <ArrowRight
+                        className="size-4 shrink-0 text-muted-foreground"
+                        aria-hidden="true"
+                      />
+                    </button>
+                  );
+                })}
+              </section>
             ))}
           </div>
         ) : (
@@ -442,10 +517,10 @@ export function MobileHome({
         )}
       </section>
 
-      {groups.length === 0 && attention.length === 0 && (
+      {showFolders && (
         <section className="mt-6">
           <h2 className="mb-3 flex items-center gap-2 font-heading text-base font-semibold text-foreground">
-            {t("Worktree")}
+            {t("Folders and worktrees")}
             <span className="text-xs font-normal tabular-nums text-muted-foreground">
               {worktrees.length}
             </span>
@@ -465,7 +540,7 @@ export function MobileHome({
                       {basename(item.worktree.path)}
                     </strong>
                     {item.worktree.branch && (
-                      <span className="shrink-0 rounded-sm border border-border px-1.5 py-0.5 text-2xs text-muted-foreground">
+                      <span className="max-w-1/2 shrink-0 truncate rounded-sm border border-border px-1.5 py-0.5 text-2xs text-muted-foreground">
                         {item.worktree.branch}
                       </span>
                     )}

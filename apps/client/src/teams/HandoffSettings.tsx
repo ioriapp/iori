@@ -53,6 +53,10 @@ export function HandoffSettings({
           language,
           clis: list.clis,
           catalogs,
+          loadingClis: loading,
+          cliListError: error,
+          reloadClis: reload,
+          retryModels: loadModels,
           loadingModels,
           cliNames: { [item.cli]: item.cliName ?? item.cli },
           hostName: host.hostName,
@@ -89,19 +93,22 @@ export function HandoffSettings({
                     )}
                   </p>
                 )}
+                {!columns.showPermissions && loadingModels[item.cli] && (
+                  <p className="pb-2" role="status">
+                    {t("Loading permission options")}
+                  </p>
+                )}
               </>
             )
           )}
-          {(error || (catalog?.error && catalog.error !== "unsupported")) && (
+          {(error ||
+            catalog?.requestFailed ||
+            (catalog?.error && catalog.error !== "unsupported")) && (
             <div
               className="flex items-center gap-2 py-2 text-xs text-status-failed-text"
               role="alert"
             >
-              {t(
-                error
-                  ? "Could not load CLIs. Retry."
-                  : modelError(catalog.error),
-              )}
+              {t(error ? "Could not load CLIs. Retry." : modelError(catalog))}
               <Button
                 type="button"
                 variant="outline"

@@ -39,6 +39,7 @@ export function CommitDetail({
   onOpenFile,
   locale,
   lead,
+  fileDiff,
   detailHeight,
   onDetailHeight,
 }: {
@@ -54,6 +55,7 @@ export function CommitDetail({
   onOpenFile: (file: GitCommitFile) => void;
   locale: string;
   lead?: ReactNode;
+  fileDiff?: (parent: string | null | undefined) => ReactNode;
   detailHeight?: number;
   onDetailHeight?: (height: number | undefined) => void;
 }) {
@@ -119,7 +121,7 @@ export function CommitDetail({
   const [subject, ...body] = (commit?.message ?? "").split("\n");
   const row = useRowHeight();
 
-  return (
+  const overview = (
     <>
       <div
         ref={row.probe}
@@ -127,10 +129,10 @@ export function CommitDetail({
         aria-hidden="true"
       />
       <div
-        className="flex h-9 min-w-0 flex-none items-center gap-1.5 border-b border-border px-1.5 [@media(pointer:coarse)]:h-11"
+        className="flex min-h-9 min-w-0 flex-none items-center gap-1.5 border-b border-border px-1.5"
         data-iori-part="commit-header"
       >
-        {lead}
+        {!fileDiff && lead}
         <code
           className="shrink-0 font-mono text-xs text-muted-foreground"
           title={hash}
@@ -223,7 +225,7 @@ export function CommitDetail({
           role="separator"
           aria-orientation="horizontal"
           tabIndex={0}
-          aria-label={ja ? "コミット詳細の高さ" : "Commit details height"}
+          aria-label={t("Commit details height")}
           aria-valuenow={
             activeHeight !== undefined ? Math.round(activeHeight) : undefined
           }
@@ -346,6 +348,21 @@ export function CommitDetail({
             }}
           />
         </div>
+      )}
+    </>
+  );
+
+  // Retain the message and file list at their scroll positions behind the diff.
+  return (
+    <>
+      <div
+        hidden={Boolean(fileDiff)}
+        className="flex min-h-0 flex-1 flex-col [&[hidden]]:hidden"
+      >
+        {overview}
+      </div>
+      {fileDiff?.(
+        compared ?? (commit ? (commit.parents[0] ?? null) : undefined),
       )}
     </>
   );

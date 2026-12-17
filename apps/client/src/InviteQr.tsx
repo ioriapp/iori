@@ -78,7 +78,10 @@ export function InviteQr({
   t: (key: string) => string;
   onNestedBack: (close?: () => void) => void;
 }) {
-  const [qr, setQr] = useState<{ url: string; modules: number }>();
+  const [qr, setQr] = useState<{
+    invite: Invite | string;
+    image?: { url: string; modules: number };
+  }>();
   const [open, setOpen] = useState(false);
   useEffect(() => {
     if (!open) return;
@@ -99,16 +102,33 @@ export function InviteQr({
           margin: 4,
           errorCorrectionLevel: "M",
         });
-        if (active) setQr({ url, modules });
+        if (active) setQr({ invite, image: { url, modules } });
       })
       .catch(() => {
-        if (active) setQr(undefined);
+        if (active) {
+          setOpen(false);
+          setQr({ invite });
+        }
       });
     return () => {
       active = false;
     };
   }, [invite]);
-  if (!qr) return null;
+  if (qr?.invite !== invite) return null;
+  if (!qr.image)
+    return (
+      <p
+        role="status"
+        className="m-0 text-sm leading-relaxed text-muted-foreground"
+      >
+        {t("Could not create the QR code. Copy the invitation code below.")}
+      </p>
+    );
+  const label = t(
+    typeof invite === "string"
+      ? "Enlarge browser invitation QR code"
+      : "Enlarge Host invitation QR code",
+  );
   return (
     <>
       {caption && (
@@ -119,11 +139,11 @@ export function InviteQr({
       <button
         type="button"
         className="block w-[min(22.5rem,100%)] min-w-0 cursor-pointer border-0 bg-transparent p-0"
-        aria-label={t("Enlarge QR code")}
-        title={t("Enlarge QR code")}
+        aria-label={label}
+        title={label}
         onClick={() => setOpen(true)}
       >
-        <QrImage {...qr} />
+        <QrImage {...qr.image} />
       </button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent
@@ -152,7 +172,7 @@ export function InviteQr({
               <XIcon aria-hidden="true" />
             </Button>
           </DialogClose>
-          <QrImage {...qr} fullscreen />
+          <QrImage {...qr.image} fullscreen />
         </DialogContent>
       </Dialog>
     </>

@@ -89,9 +89,21 @@ export function WorktreeCreator({
   const nameInput = useRef<HTMLInputElement>(null);
   const [loading, setLoading] = useState(true);
   const git = folder.kind === "git";
+  const launchableClis = pickerClis(clis?.clis ?? []);
+  const noChoices =
+    !loading &&
+    clis &&
+    teams &&
+    !launchableClis.length &&
+    !teams.teams.some(({ saved }) => saved.parent.cli);
   const noCommits = git && !loading && !!options?.noCommits;
   const canCreate =
-    !loading && !busy && !!choice && !!options && !options.noCommits;
+    !loading &&
+    !busy &&
+    !noChoices &&
+    !!choice &&
+    !!options &&
+    !options.noCommits;
   const alert =
     error ||
     (noCommits ? "Make the first commit, then you can create a worktree." : "");
@@ -181,30 +193,36 @@ export function WorktreeCreator({
   ) => {
     // An empty first instruction sends nothing (worktrees.md).
     const first = git && instruction.trim() ? { instruction } : {};
-    const result = selected.startsWith("team:")
-      ? await connection.requestHost(host.publicKey, "team.launch", {
-          cwd: path,
-          teamId: selected.slice(5),
-          setupWorktree,
-          ...first,
-        })
-      : selected.startsWith("shell:")
-        ? await connection.requestHost(host.publicKey, "terminal.create", {
+    const result = await (
+      selected.startsWith("team:")
+        ? connection.requestHost(host.publicKey, "team.launch", {
             cwd: path,
-            shell: selected.slice(6),
-          })
-        : await connection.requestHost(host.publicKey, "cli.launch", {
-            cwd: path,
-            cliId: selected.slice(4),
+            teamId: selected.slice(5),
             setupWorktree,
             ...first,
-          });
+          })
+        : selected.startsWith("shell:")
+          ? connection.requestHost(host.publicKey, "terminal.create", {
+              cwd: path,
+              shell: selected.slice(6),
+            })
+          : connection.requestHost(host.publicKey, "cli.launch", {
+              cwd: path,
+              cliId: selected.slice(4),
+              setupWorktree,
+              ...first,
+            })
+    ).catch(() => undefined);
     if (result?.ok) {
       onStarted(result.result.terminal, path, setupWorktree);
       onOpenChange(false);
-    } else if (result)
+    } else
       setError(
-        "Could not start the CLI or team. Check its settings and try again.",
+        !result
+          ? "Could not connect to the Host."
+          : selected.startsWith("shell:")
+            ? "Could not start the shell."
+            : "Could not start the CLI or team. Check its settings and try again.",
       );
   };
   const acceptCreation = async (result: WorktreeCreation) => {
@@ -267,19 +285,16 @@ export function WorktreeCreator({
   const check = async () => {
     if (!creationId) return;
     setPressed("check");
+    setError("");
     try {
-      const response = await connection.requestHost(
-        host.publicKey,
-        "worktrees.creation",
-        { creationId },
-      );
+      const response = await connection
+        .requestHost(host.publicKey, "worktrees.creation", { creationId })
+        .catch(() => undefined);
       if (response?.ok) {
         if (response.result.creation)
           await acceptCreation(response.result.creation);
         else setCreationId(undefined); // No receipt: allow an explicit retry with the same operation ID.
-      }
-    } catch {
-      // Keep the receipt; checking again only reads the result.
+      } else setError("Could not check the creation result.");
     } finally {
       setPressed(undefined);
     }
@@ -331,9 +346,17 @@ export function WorktreeCreator({
         >
           <DialogHeader>
             <DialogTitle>
-              {t(git ? "New worktree" : "Start CLI or team")}
+              {t(
+                createdPath
+                  ? "Worktree created"
+                  : git
+                    ? "New worktree"
+                    : "Start CLI or team",
+              )}
             </DialogTitle>
-            <DialogDescription>{folder.workspacePath}</DialogDescription>
+            <DialogDescription>
+              {createdPath ?? folder.workspacePath}
+            </DialogDescription>
           </DialogHeader>
           <Button
             className="absolute top-2 right-2 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
@@ -408,13 +431,20 @@ export function WorktreeCreator({
                   autoCorrect="off"
                   spellCheck={false}
                 />
+                {!createdPath && (
+                  <span className="text-xs font-normal text-muted-foreground">
+                    {t(
+                      "This command is saved in workspace settings when you create the worktree.",
+                    )}
+                  </span>
+                )}
               </label>
               <label className="grid gap-2 text-sm font-medium text-foreground [&_[data-slot=select-trigger]]:w-full">
                 {t("CLI or team")}
                 <Select
                   value={choice}
                   onValueChange={setChoice}
-                  disabled={busy || !!creationId}
+                  disabled={busy || !!creationId || noChoices}
                 >
                   <SelectTrigger data-iori-field="worktree-launcher">
                     <SelectValue />
@@ -422,7 +452,7 @@ export function WorktreeCreator({
                   <SelectContent>
                     <SelectGroup>
                       <SelectLabel>CLI</SelectLabel>
-                      {pickerClis(clis?.clis ?? []).map((cli) => (
+                      {launchableClis.map((cli) => (
                         <SelectItem
                           key={cli.id}
                           value={`cli:${cli.id}`}
@@ -455,6 +485,14 @@ export function WorktreeCreator({
                   </SelectContent>
                 </Select>
               </label>
+              {noChoices && (
+                <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                  <span>{t("No CLIs or teams are available to select.")}</span>
+                  <Button variant="outline" size="sm" onClick={onAddCli}>
+                    {t("AI Agents/Teams")}
+                  </Button>
+                </div>
+              )}
               <label className="grid gap-2 text-sm font-medium text-foreground [&_textarea]:min-h-[5.25rem]">
                 {t("First instruction (optional)")}
                 <Textarea
@@ -466,6 +504,10 @@ export function WorktreeCreator({
                 />
               </label>
             </>
+          ) : loading ? (
+            <p role="status" className="m-0 text-xs text-muted-foreground">
+              {t("Loading")}
+            </p>
           ) : (
             clis && (
               <CliLauncher
@@ -510,10 +552,17 @@ export function WorktreeCreator({
               )}
             </div>
           )}
+          {creationId && pressed !== "create" && (
+            <p className="m-0 text-xs text-muted-foreground">
+              {t(
+                "Checking the result starts the selected CLI or team if the worktree was created.",
+              )}
+            </p>
+          )}
           {git && (
             <DialogFooter>
               <Button variant="outline" disabled={busy} onClick={close}>
-                {t("Cancel")}
+                {t(createdPath ? "Close" : "Cancel")}
               </Button>
               {creationId && pressed !== "create" ? (
                 <Button
@@ -529,7 +578,9 @@ export function WorktreeCreator({
                     <Button
                       variant="outline"
                       data-iori-action="worktree-create-here"
-                      disabled={loading || busy || !choice || !options}
+                      disabled={
+                        loading || busy || noChoices || !choice || !options
+                      }
                       pending={pressed === "here"}
                       onClick={() => void start(true)}
                     >

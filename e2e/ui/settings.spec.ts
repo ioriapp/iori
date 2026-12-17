@@ -46,10 +46,12 @@ test(
     await expect(
       site.getByText("Registered as owner", { exact: true }),
     ).toBeVisible();
-    await site.getByRole("button", { name: "Remove", exact: true }).click();
+    await site
+      .getByRole("button", { name: "Remove token", exact: true })
+      .click();
     await page
       .getByRole("dialog", { name: `Remove the token for ${forge.origin}?` })
-      .getByRole("button", { name: "Remove", exact: true })
+      .getByRole("button", { name: "Remove token", exact: true })
       .click();
     await expect(site).toBeHidden();
   },
@@ -72,7 +74,7 @@ test(
       .getByRole("button", { name: "Notifications", exact: true })
       .click();
     const notifications = page.getByRole("switch", {
-      name: "Completion notifications",
+      name: "Completion and failure notifications",
       exact: true,
     });
     await notifications.uncheck();

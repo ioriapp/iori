@@ -21,6 +21,16 @@ import {
   type WebSession,
 } from "./web-session.ts";
 
+function webError(cause: unknown) {
+  if (cause instanceof WebRequestError) {
+    if (cause.status === 403)
+      return "Access to iori-web was denied. Check the address you used to open iori-web.";
+    if (cause.status >= 500)
+      return "The server could not complete the request. Try again later.";
+  }
+  return "Could not connect to iori-web. Check your connection and try again.";
+}
+
 export function WebRegistrationGate({
   children,
   initialCode,
@@ -48,10 +58,8 @@ export function WebRegistrationGate({
       if (current.authenticated) setCode("");
       else webNotifications.cancel();
       setSession(current);
-    } catch {
-      setError(
-        "Could not connect to iori-web. Check your connection and try again.",
-      );
+    } catch (cause) {
+      setError(webError(cause));
     }
   }
 
@@ -99,9 +107,11 @@ export function WebRegistrationGate({
           ? "This invitation cannot be used. Create a new invitation."
           : status === 429
             ? "Too many registration attempts. Try again later."
-            : status === 400 || status === 413
-              ? "Could not register this browser. Check the invitation and device name."
-              : "Could not connect to iori-web. Check your connection and try again.",
+            : status === 413
+              ? "The invitation code or device name is too long. Check both and try again."
+              : status === 400
+                ? "Could not register this browser. Check the invitation and device name."
+                : webError(cause),
       );
     } finally {
       setBusy(false);
@@ -154,15 +164,26 @@ export function WebRegistrationGate({
               {t("Register this browser")}
             </h1>
             {problem === "expired" && (
-              <p role="alert" className="m-0 text-sm text-status-failed-text">
-                {t(
-                  "Your browser registration has expired or been revoked. Register again with a new invitation.",
-                )}
-              </p>
+              <div className="grid justify-items-start gap-2">
+                <p role="alert" className="m-0 text-sm text-status-failed-text">
+                  {t(
+                    "This browser’s registration may have expired, been revoked, or changed in another tab. Reload the page. If needed, register again with a new invitation.",
+                  )}
+                </p>
+                <Button
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => location.reload()}
+                >
+                  {t("Reload page")}
+                </Button>
+              </div>
             )}
             <p className="m-0 text-sm leading-relaxed text-muted-foreground">
               {t(
-                "Use an invitation from iori-web invite or Settings → Browsers in a registered browser.",
+                code.trim()
+                  ? "Enter a device name to register this browser."
+                  : "Use an invitation from iori-web invite or Settings → Browsers in a registered browser.",
               )}
             </p>
             {session.httpWarning && (
@@ -170,7 +191,7 @@ export function WebRegistrationGate({
                 {t(
                   window.isSecureContext
                     ? "This connection is not encrypted. Use HTTPS to protect your data."
-                    : "This connection is not encrypted. Use HTTPS to protect your data. Your browser may restrict features such as clipboard access.",
+                    : "This connection is not encrypted. Camera QR scanning and push notifications are unavailable. Clipboard access may also be restricted. Use HTTPS to protect your data.",
                 )}
               </p>
             )}
@@ -190,9 +211,10 @@ export function WebRegistrationGate({
                   autoCapitalize="none"
                   spellCheck={false}
                   value={code}
-                  onChange={(event) =>
-                    setCode(webInvitationCode(event.target.value))
-                  }
+                  onChange={(event) => {
+                    setCode(webInvitationCode(event.target.value));
+                    setError(undefined);
+                  }}
                 />
               </label>
               <label className="grid gap-2 text-sm font-medium">
@@ -201,7 +223,10 @@ export function WebRegistrationGate({
                   required
                   autoComplete="off"
                   value={deviceName}
-                  onChange={(event) => setDeviceName(event.target.value)}
+                  onChange={(event) => {
+                    setDeviceName(event.target.value);
+                    setError(undefined);
+                  }}
                 />
               </label>
               <ErrorMessage message={error ? t(error) : undefined} />

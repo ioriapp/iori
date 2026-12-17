@@ -16,6 +16,7 @@ export interface UnsavedChangesDialogProps {
   saving?: boolean;
   t?: (key: string) => string;
   title?: string;
+  filePath?: string;
   description?: string;
   cancelLabel?: string;
   discardLabel?: string;
@@ -31,6 +32,7 @@ export function UnsavedChangesDialog({
   saving = false,
   t,
   title,
+  filePath,
   description,
   cancelLabel,
   discardLabel,
@@ -60,7 +62,14 @@ export function UnsavedChangesDialog({
       >
         <DialogHeader className="pr-0">
           <DialogTitle>{resolvedTitle}</DialogTitle>
-          <DialogDescription>{resolvedDescription}</DialogDescription>
+          <DialogDescription className="min-w-0">
+            {filePath && (
+              <span className="mb-2 block max-h-[25dvh] overflow-y-auto font-medium whitespace-pre-wrap text-foreground [overflow-wrap:anywhere]">
+                {filePath}
+              </span>
+            )}
+            {resolvedDescription}
+          </DialogDescription>
         </DialogHeader>
         {/* DOM order puts Cancel first (initial focus on open per dialogs.md).
             PC renders Cancel / Don't save / Save left-to-right; Mobile stacks

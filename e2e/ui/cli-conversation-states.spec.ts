@@ -68,7 +68,7 @@ test(
       }) + "\r",
     );
     await expect(
-      row.getByRole("img", { name: "Attention", exact: true }),
+      row.getByRole("img", { name: "Approval", exact: true }),
     ).toBeVisible();
     await expect(attention).toBeEnabled();
     await attention.click();

@@ -5,6 +5,7 @@ import { cn } from "cn";
 import {
   selectUsageWindow,
   statusBarUsageWindows,
+  type CliListResult,
   type CliSummary,
   type CliUsage,
   type UsageWindowSelection,
@@ -27,6 +28,7 @@ import {
   DropdownMenuSeparator,
 } from "../components/ui/dropdown-menu.tsx";
 import { useCliList } from "../cli-list.ts";
+import { translator } from "../i18n.ts";
 import {
   formatUsageBankedResetsCount,
   formatUsageBankedResetsExpiry,
@@ -257,6 +259,7 @@ function RefreshUsage({
 
 function WindowPicker({
   cli,
+  mobile,
   language,
   selected,
   open,
@@ -264,6 +267,7 @@ function WindowPicker({
   onSelectWindow,
 }: {
   cli: Cli;
+  mobile: boolean;
   language: Language;
   selected?: UsageWindowSelection;
   open: boolean;
@@ -271,10 +275,13 @@ function WindowPicker({
   onSelectWindow: (cliId: string, selected?: UsageWindowSelection) => void;
 }) {
   const ja = language.toLowerCase().startsWith("ja");
-  const triggerLabel = ja
-    ? "ステータスバーに表示する枠"
-    : "Window in status bar";
-  const menuHeading = ja ? "ステータスバーに表示" : "Show in status bar";
+  const t = translator(language);
+  const triggerLabel = mobile ? t("Pin") : t("Usage limit in status bar");
+  const menuHeading = mobile
+    ? t("Usage windows")
+    : ja
+      ? "ステータスバーに表示"
+      : "Show in status bar";
   const autoLabel = ja ? "自動（残量が最少）" : "Auto (lowest remaining)";
   const matched = findSelectedWindow(cli.windows, selected);
   const hasMatch = matched !== undefined;
@@ -343,6 +350,7 @@ function WindowPicker({
 
 function UsageDetail({
   cli,
+  mobile,
   display,
   language,
   updatedAt,
@@ -353,6 +361,7 @@ function UsageDetail({
   refresh,
 }: {
   cli: Cli;
+  mobile: boolean;
   display: Display;
   language: Language;
   updatedAt?: number;
@@ -411,6 +420,7 @@ function UsageDetail({
           <div className="inline-flex flex-none items-center gap-0.5 max-sm:-me-2 max-sm:gap-0 [@media(pointer:coarse)]:-me-2 [@media(pointer:coarse)]:gap-0">
             {selectable && (
               <WindowPicker
+                mobile={mobile}
                 cli={cli}
                 language={language}
                 selected={selected}
@@ -655,13 +665,13 @@ function UsagePopup({
 
   return (
     <PopoverContent
-      className="usage-status-popover relative w-[22.75rem] max-w-[calc(100vw-1.25rem)] gap-0 overflow-visible rounded-lg border border-border bg-popover p-0 text-xs shadow-md motion-reduce:animate-none before:absolute before:inset-x-0 before:top-full before:h-2.5 before:content-[''] data-[mobile]:w-[calc(100vw-1.25rem)]"
+      className="usage-status-popover relative w-[22.75rem] max-w-[calc(100vw-1.25rem)] gap-0 overflow-visible rounded-lg border border-border bg-popover p-0 text-xs shadow-md motion-reduce:animate-none before:absolute before:inset-x-0 before:top-full before:h-2.5 before:content-[''] data-[mobile]:max-w-[calc(var(--iori-safe-width)-1.25rem)]"
       data-mobile={mobile || undefined}
-      side="top"
+      side={mobile ? "bottom" : "top"}
       align="end"
       collisionPadding={10}
       sideOffset={10}
-      style={{ maxHeight }}
+      style={mobile ? undefined : { maxHeight }}
       onPointerEnter={onEnter}
       onPointerLeave={(event) => onLeave?.(event.relatedTarget)}
       onPointerDownOutside={keepOpenForMenu}
@@ -681,7 +691,7 @@ function UsagePopup({
       }
     >
       {isAll && (
-        <div className="flex h-12 items-center justify-between gap-2 border-b border-border-subtle px-4 pt-3 pb-2 max-sm:py-0.5 [@media(pointer:coarse)]:py-0.5">
+        <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-4 pt-3 pb-2 max-sm:py-0.5 [@media(pointer:coarse)]:py-0.5">
           <h2 className="m-0 font-heading text-base font-semibold text-foreground">
             {allUsage(language)}
           </h2>
@@ -696,7 +706,7 @@ function UsagePopup({
       <div
         className="flex min-h-0 flex-col gap-0 overflow-y-auto rounded-[inherit] bg-popover px-4 pt-4 pb-7 [scrollbar-color:var(--border)_transparent]"
         ref={setBody}
-        style={{ maxHeight: bodyLimit }}
+        style={mobile ? undefined : { maxHeight: bodyLimit }}
         data-more={more || undefined}
         onScroll={(event) => {
           const element = event.currentTarget;
@@ -707,6 +717,7 @@ function UsagePopup({
       >
         {clis.map((cli) => (
           <UsageDetail
+            mobile={mobile}
             key={cli.id}
             cli={cli}
             display={display}
@@ -731,23 +742,55 @@ function UsagePopup({
   );
 }
 
-export function UsageStatus({
-  hostKey,
-  connected,
-  revision,
-  language,
-}: {
+type UsageStatusProps = {
   hostKey: string;
   connected: boolean;
   revision?: unknown;
   language: string;
+  mobile?: boolean;
+};
+
+export function UsageStatus(props: UsageStatusProps) {
+  return useUsageStatus(props);
+}
+
+// Keep the Host snapshot and refresh clock across Home and workspace changes.
+export function useUsageStatus({
+  hostKey,
+  connected,
+  revision,
+  language,
+  mobile = false,
+}: UsageStatusProps) {
+  const { all } = useCliList(hostKey, revision);
+  useUsageRefresh(hostKey, connected);
+  return (
+    <UsageButtons
+      key={hostKey}
+      hostKey={hostKey}
+      all={all}
+      language={language}
+      mobile={mobile}
+    />
+  );
+}
+
+function UsageButtons({
+  hostKey,
+  all,
+  language,
+  mobile,
+}: {
+  hostKey: string;
+  all: CliListResult;
+  language: string;
+  mobile: boolean;
 }) {
   const {
     display,
     windows: selectedWindows,
     setWindow,
   } = useUsagePreferences();
-  const { all } = useCliList(hostKey, revision);
   const clis = all.clis
     .filter(
       (cli) =>
@@ -757,14 +800,6 @@ export function UsageStatus({
           (cli.usage?.bankedResets?.availableCount ?? 0) >= 1),
     )
     .map((cli) => ({ ...cli, hostKey, windows: cli.usage!.windows }));
-  useUsageRefresh(hostKey, connected);
-  const [mobile, setMobile] = useState(matchMedia("(max-width:639px)").matches);
-  useEffect(() => {
-    const media = matchMedia("(max-width:639px)");
-    const update = () => setMobile(media.matches);
-    media.addEventListener("change", update);
-    return () => media.removeEventListener("change", update);
-  }, []);
   const [opened, setOpened] = useState<string | null>(null);
   const [pinned, setPinned] = useState(false);
   const [openMenuCli, setOpenMenuCli] = useState<string | null>(null);
@@ -783,9 +818,10 @@ export function UsageStatus({
   useEffect(() => () => clearTimeout(hoverTimer.current), []);
   const [popupHeight, setPopupHeight] = useState(innerHeight - 100);
   useLayoutEffect(() => {
+    if (mobile) return;
     const update = () => {
       const header = document.querySelector(
-        ".workspace .dv-tabs-and-actions-container, .mobile-location",
+        ".workspace .dv-tabs-and-actions-container",
       );
       setPopupHeight(
         innerHeight - (header?.getBoundingClientRect().bottom ?? 0) - 42,
@@ -794,7 +830,7 @@ export function UsageStatus({
     update();
     addEventListener("resize", update);
     return () => removeEventListener("resize", update);
-  }, []);
+  }, [mobile]);
   const line = useRef<HTMLDivElement>(null);
   const buttons = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(clis.length);
@@ -882,10 +918,11 @@ export function UsageStatus({
       setOpenMenuCli((current) => (current === cliId ? null : current));
     }
   };
+  const t = translator(language);
   const moreLabel = (count: number) =>
-    language.toLowerCase().startsWith("ja")
-      ? `ほかの利用枠 ${count}件`
-      : `${count} more usage limits`;
+    count === 1
+      ? t("1 more CLI")
+      : t("{count} more CLIs").replace("{count}", String(count));
   const triggerBaseClass =
     "h-[1.125rem] gap-1.5 rounded-sm px-1.5 text-[length:inherit] font-normal text-muted-foreground aria-expanded:border-primary/55 aria-expanded:bg-primary/6";
   const usageItemClass = cn(
@@ -997,95 +1034,81 @@ export function UsageStatus({
     );
   };
   if (!clis.length) return null;
+  if (mobile) {
+    let cli = clis[0];
+    let active: UsageWindow | undefined;
+    for (const candidate of clis) {
+      const lowest = selectUsageWindow(candidate.windows);
+      if (!lowest) continue;
+      // A pin must never obscure a warning on another limit.
+      const selected =
+        lowest.remaining <= 20
+          ? lowest
+          : (findSelectedWindow(
+              candidate.windows,
+              selectedWindows[candidate.id],
+            ) ?? lowest);
+      if (!active || selected.remaining < active.remaining) {
+        cli = candidate;
+        active = selected;
+      }
+    }
+    return (
+      <Popover
+        open={opened === "all"}
+        onOpenChange={(value) => (value ? open("all") : close())}
+      >
+        <PopoverTrigger asChild>
+          <Button
+            variant="ghost"
+            size="icon-touch"
+            className="min-h-[44px] min-w-[44px] flex-col gap-0.5 text-2xs leading-none text-muted-foreground tabular-nums hover:text-foreground"
+            aria-label={usageLabel(cli, language, display, active)}
+          >
+            <CliIcon cli={cli} hostKey={hostKey} size={16} />
+            {active && (
+              <span style={{ color: numberTone(active) }}>
+                {percentage(active, display)}%
+              </span>
+            )}
+          </Button>
+        </PopoverTrigger>
+        {popup(clis, true)}
+      </Popover>
+    );
+  }
   return (
     <>
       <div
         className="flex min-w-0 flex-1 items-center justify-end gap-1.5"
         ref={line}
       >
-        {mobile ? (
+        {clis.slice(0, visible).map((cli) => item(cli))}
+        {visible < clis.length && (
           <Popover
-            open={opened !== null}
+            open={opened === "all"}
             onOpenChange={(value) => (value ? open("all") : close())}
           >
             <PopoverTrigger asChild>
               <Button
-                variant="ghost"
+                className={cn("usage-more", triggerBaseClass)}
+                variant="outline"
                 size="sm"
-                className={cn(
-                  triggerBaseClass,
-                  "min-w-0 max-sm:h-[1.375rem] max-sm:px-0",
-                )}
-                aria-label={clis
-                  .slice(0, visible)
-                  .map((cli) =>
-                    usageLabel(cli, language, display, selectedWindows[cli.id]),
-                  )
-                  .concat(
-                    visible < clis.length
-                      ? [moreLabel(clis.length - visible)]
-                      : [],
-                  )
-                  .join(" · ")}
+                aria-label={moreLabel(clis.length - visible)}
+                onPointerEnter={(event) => {
+                  if (event.pointerType === "mouse") hover("all");
+                }}
+                onPointerLeave={(event) => leave(event.relatedTarget, "all")}
                 onClick={(event) => {
                   event.preventDefault();
-                  activate("all", opened !== null);
+                  activate("all", opened === "all");
                 }}
               >
-                {clis.slice(0, visible).map((cli) => (
-                  <span
-                    className="inline-flex items-center gap-1.5 px-1.5"
-                    key={cli.id}
-                  >
-                    {content(cli)}
-                  </span>
-                ))}
-                {visible < clis.length && (
-                  <Button
-                    asChild
-                    variant="outline"
-                    size="sm"
-                    className={cn("usage-more", triggerBaseClass)}
-                  >
-                    <span aria-hidden="true">+{clis.length - visible}</span>
-                  </Button>
-                )}
+                +{clis.length - visible}
               </Button>
             </PopoverTrigger>
             {popup(clis, true)}
           </Popover>
-        ) : (
-          <>
-            {clis.slice(0, visible).map((cli) => item(cli))}
-            {visible < clis.length && (
-              <Popover
-                open={opened === "all"}
-                onOpenChange={(value) => (value ? open("all") : close())}
-              >
-                <PopoverTrigger asChild>
-                  <Button
-                    className={cn("usage-more", triggerBaseClass)}
-                    variant="outline"
-                    size="sm"
-                    aria-label={moreLabel(clis.length - visible)}
-                    onPointerEnter={(event) => {
-                      if (event.pointerType === "mouse") hover("all");
-                    }}
-                    onPointerLeave={(event) =>
-                      leave(event.relatedTarget, "all")
-                    }
-                    onClick={(event) => {
-                      event.preventDefault();
-                      activate("all", opened === "all");
-                    }}
-                  >
-                    +{clis.length - visible}
-                  </Button>
-                </PopoverTrigger>
-                {popup(clis, true)}
-              </Popover>
-            )}
-          </>
         )}
       </div>
       <div

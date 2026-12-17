@@ -98,6 +98,7 @@ import {
   computeSearchMatchSummary,
   type SearchMatchSummary,
 } from "./editor-find.ts";
+import { MAX_EDIT_BYTES } from "./surface-limits.ts";
 
 function createHiddenSearchPanel() {
   const dom = document.createElement("div");
@@ -106,7 +107,6 @@ function createHiddenSearchPanel() {
   return { dom };
 }
 
-export const MAX_EDIT_BYTES = 2 * 1024 * 1024;
 export const MAX_EDIT_LINE_LENGTH = 20_000;
 
 const READ_CHUNK_BYTES = 524_288;
@@ -178,10 +178,6 @@ type DecodedFile = {
   mixedEol?: boolean;
   eol: "\n" | "\r\n";
 };
-
-function isJapanese(locale: string): boolean {
-  return locale.toLowerCase().startsWith("ja");
-}
 
 function encodeBase64(bytes: Uint8Array): string {
   const chunkSize = 0x8000;
@@ -479,7 +475,6 @@ export function CodeEditorSurface({
   onFallbackReadOnly,
 }: CodeEditorSurfaceProps) {
   const t = translator(locale);
-  const ja = isJapanese(locale);
 
   const [loading, setLoading] = useState(
     () =>
@@ -740,19 +735,13 @@ export function CodeEditorSurface({
             setSaveError(undefined);
             return false;
           }
-          const jaNow = isJapanese(localeRef.current);
+          const translate = translator(localeRef.current);
           const message =
             error instanceof ReadError && error.code === "permission_denied"
-              ? jaNow
-                ? "ファイルを保存する権限がありません。"
-                : "Permission denied to save this file."
+              ? translate("You do not have permission to save this file.")
               : error instanceof ReadError && error.code === "path_not_found"
-                ? jaNow
-                  ? "ファイルが見つかりません。"
-                  : "File not found."
-                : jaNow
-                  ? "保存できませんでした。"
-                  : "Could not save.";
+                ? translate("File not found.")
+                : translate("Could not save.");
           saveErrorRef.current = message;
           setSaveError(message);
           return false;
@@ -1620,11 +1609,6 @@ export function CodeEditorSurface({
     ...extraActions,
   ];
 
-  const conflictMessage = ja
-    ? "このファイルは外部で変更されました。"
-    : "This file changed outside iori.";
-  const overwriteLabel = ja ? "上書き" : "Overwrite";
-
   return (
     <div
       className="@container relative flex min-h-0 flex-1 flex-col bg-background"
@@ -1644,7 +1628,10 @@ export function CodeEditorSurface({
             aria-hidden="true"
           />
           <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-            {conflictMessage}
+            {t("This file changed outside iori.")}{" "}
+            {t(
+              "Reloading discards your unsaved changes. Overwriting discards the external changes.",
+            )}
           </span>
           <div className="flex items-center gap-1.5">
             <Button
@@ -1666,7 +1653,7 @@ export function CodeEditorSurface({
               data-iori-action="file-conflict-overwrite"
               onClick={() => void performSave(true)}
             >
-              {overwriteLabel}
+              {t("Overwrite")}
             </Button>
           </div>
         </div>

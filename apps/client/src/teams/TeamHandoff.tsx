@@ -260,7 +260,11 @@ function HandoffDialog({
       >
         <DialogHeader className="shrink-0">
           <DialogTitle>
-            {t("Hand off the orchestrator’s work to a new session?")}
+            {t(
+              replaced
+                ? "The orchestrator has already switched to a new session."
+                : "Hand off the orchestrator’s work to a new session?",
+            )}
           </DialogTitle>
         </DialogHeader>
         <DialogBody className="grid-cols-[minmax(0,1fr)] gap-3 leading-relaxed [overflow-wrap:anywhere]">
@@ -303,14 +307,19 @@ function HandoffDialog({
                 )}
                 <p>
                   {t(
-                    "The Plan and Task records will be kept. Running and waiting children will continue as they are.",
+                    "The Plan and Task records will be kept. Running children will keep working and waiting children will keep waiting.",
                   )}
                 </p>
                 <p>
                   {t(
-                    "The Plan, a summary of the children’s work, report file locations and your note will be sent to {cli}. The full conversation won’t be sent.",
+                    "The Plan, a summary of the children’s work, the locations of report and question files, and your note will be sent to {cli}. The full conversation won’t be sent.",
                   ).replace("{cli}", () => cliName)}
                 </p>
+                {current.previousParentTerminalId && (
+                  <p>
+                    {t("The previous session’s final screen will be deleted.")}
+                  </p>
+                )}
               </div>
               <Collapsible
                 open={expanded}
@@ -362,9 +371,14 @@ function HandoffDialog({
             </>
           )}
         </DialogBody>
-        {(replaced || error) && (
+        {!replaced && error && (
           <p className="m-0 text-status-failed-text" role="alert">
-            {t(error ?? "Could not start the handoff.")}
+            {t(error)}
+          </p>
+        )}
+        {pending && !replaced && (
+          <p className="text-xs text-muted-foreground" role="status">
+            {t("The handoff will continue if you close this dialog.")}
           </p>
         )}
         <DialogFooter className="shrink-0 max-md:flex-col-reverse">

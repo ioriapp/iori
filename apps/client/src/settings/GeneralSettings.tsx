@@ -25,7 +25,10 @@ export function GeneralSettings({
       {canCloseToExit && (
         <Section>
           <FieldRow
-            label={t("Exit when the window closes")}
+            label={t("Exit when the main window closes")}
+            description={t(
+              "When this is off, iori keeps running in the notification area.",
+            )}
             error={preferenceError("closeToExit")}
           >
             <Switch
@@ -33,7 +36,7 @@ export function GeneralSettings({
               onCheckedChange={(closeToExit) =>
                 onPreferencesChange({ closeToExit })
               }
-              aria-label={t("Exit when the window closes")}
+              aria-label={t("Exit when the main window closes")}
               data-iori-action="general-close-to-exit"
             />
           </FieldRow>

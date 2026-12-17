@@ -2,6 +2,7 @@ import * as React from "react";
 import { AlertCircle, Inbox, RotateCcw } from "lucide-react";
 import { cn } from "cn";
 import { Button } from "./ui/button.tsx";
+import { useUiTranslation } from "./use-ui-translation.ts";
 
 export type AsyncViewMode = "loading" | "empty" | "error" | "ready";
 
@@ -64,8 +65,10 @@ export function AsyncState({
     return () => window.clearTimeout(timer);
   }, [mode, loadingDelayMs]);
 
-  const resolvedLoadingLabel = loadingLabel ?? (t ? t("Loading") : "Loading");
-  const resolvedRetryLabel = retryLabel ?? (t ? t("Retry") : "Retry");
+  const ui = useUiTranslation();
+  const translate = t ?? ui;
+  const resolvedLoadingLabel = loadingLabel ?? translate("Loading");
+  const resolvedRetryLabel = retryLabel ?? translate("Retry");
 
   if (mode === "loading") {
     if (!showLoading) return null;

@@ -35,6 +35,16 @@ function mergeAddresses(...groups: string[][]) {
   ];
 }
 
+function withRegisteredDevice(devices: Device[], device: Device) {
+  const index = devices.findIndex(
+    (item) => item.publicKey === device.publicKey,
+  );
+  if (index === -1) return [...devices, device];
+  const updated = [...devices];
+  updated[index] = device;
+  return updated;
+}
+
 export type ConnectionState = {
   initial?: InitialState;
   localHostKey?: string;
@@ -56,6 +66,24 @@ export type ConnectionState = {
   registrationReadHostKey?: string;
   error?: string;
   storageError: boolean;
+};
+
+type HostConnection = {
+  host: HostInfo;
+  connectionId?: string;
+  promise?: Promise<string>;
+  ready?: Promise<string>;
+  connected: boolean;
+  revoked: boolean;
+  devices: Device[];
+  disconnectedAt?: number;
+  retry?: ReturnType<typeof setTimeout>;
+  backoff: number;
+  events?: {
+    id: string;
+    snapshot?: { resolve(): void; reject(error: unknown): void };
+  };
+  disconnecting?: Promise<void>;
 };
 
 const errorCopy: Record<string, string> = {
@@ -99,23 +127,7 @@ export class ConnectionController {
   };
   private retry?: ReturnType<typeof setTimeout>;
   private connection?: { hostKey: string; promise: Promise<string> };
-  private connections = new Map<
-    string,
-    {
-      host: HostInfo;
-      connectionId?: string;
-      promise?: Promise<string>;
-      ready?: Promise<string>;
-      connected: boolean;
-      revoked: boolean;
-      devices: Device[];
-      disconnectedAt?: number;
-      retry?: ReturnType<typeof setTimeout>;
-      backoff: number;
-      eventSubscriptionId?: string;
-      disconnecting?: Promise<void>;
-    }
-  >();
+  private connections = new Map<string, HostConnection>();
   private connectionHosts = new Map<string, string>();
   private invitationOperationId?: string;
   private pendingInvitationOperationId?: string;
@@ -164,6 +176,7 @@ export class ConnectionController {
   }
   initialize = () => {
     if (this.initialized) return this.initialized;
+    if (this.state.error) this.clearError();
     this.initialized = this.start().then(() => {
       this.refreshLocalHostKey();
     });
@@ -173,13 +186,35 @@ export class ConnectionController {
     try {
       this.eventStops.push(
         await native.onStream(({ connectionId, subscriptionId, json }) => {
+          const hostKey = this.connectionHosts.get(connectionId);
+          if (!hostKey) return;
+          const record = this.connections.get(hostKey);
+          // Files and Git own their watch subscriptions on the same connection.
+          if (
+            record?.connectionId !== connectionId ||
+            record.events?.id !== subscriptionId
+          )
+            return;
+          const subscription = record.events;
           try {
-            const hostKey = this.connectionHosts.get(connectionId);
-            if (!hostKey) return;
-            const record = this.connections.get(hostKey);
-            // Files and Git own their watch subscriptions on the same connection.
-            if (subscriptionId !== record?.eventSubscriptionId) return;
-            const event = eventSchema.parse(JSON.parse(json));
+            const frame: unknown = JSON.parse(json);
+            // The Host can reject a subscription with a regular RPC response.
+            if (
+              subscription.snapshot &&
+              typeof frame === "object" &&
+              frame !== null &&
+              "ok" in frame &&
+              frame.ok === false
+            ) {
+              const response = responseSchema.parse(frame);
+              if (!response.ok && response.error.code === "not_registered")
+                this.revoked(record);
+              else this.endEvents(record);
+              return;
+            }
+            const event = eventSchema.parse(frame);
+            if (subscription.snapshot && event?.type !== "snapshot")
+              return this.endEvents(record, true);
             if (!event) return;
             for (const listener of this.hostEventListeners) {
               try {
@@ -190,7 +225,7 @@ export class ConnectionController {
             }
             if (event.type === "snapshot") {
               if (!this.state.localHostKey) this.refreshLocalHostKey();
-              const knownHost = record?.host;
+              const knownHost = record.host;
               const host: HostInfo = {
                 ...knownHost,
                 ...event.host,
@@ -200,22 +235,16 @@ export class ConnectionController {
                 addresses:
                   event.host.connectionScope === "loopback"
                     ? event.host.addresses
-                    : mergeAddresses(
-                        knownHost?.addresses ?? [],
-                        event.host.addresses,
-                      ),
+                    : mergeAddresses(knownHost.addresses, event.host.addresses),
               };
               this.update({
                 observedHosts: { ...this.state.observedHosts, [hostKey]: host },
               });
-              if (record) {
-                record.host = host;
-                record.devices = event.devices;
-                this.setConnected(record, true);
-                record.revoked = false;
-                record.disconnectedAt = undefined;
-                record.backoff = 1000;
-              }
+              record.host = host;
+              record.devices = event.devices;
+              this.setConnected(record, true);
+              record.revoked = false;
+              record.backoff = 1000;
               if (this.state.host?.publicKey === hostKey)
                 this.update({
                   host,
@@ -226,19 +255,19 @@ export class ConnectionController {
                   error: undefined,
                 });
               void this.saveHost(host);
-            } else if (event.type === "host.relay" && record) {
+              subscription.snapshot?.resolve();
+              subscription.snapshot = undefined;
+            } else if (event.type === "host.relay") {
               const host = { ...record.host, relay: event.relay };
               record.host = host;
               if (this.state.host?.publicKey === hostKey) this.update({ host });
               void this.saveHost(host);
             } else if (event.type === "device.registered") {
-              const devices = [
-                ...(record?.devices ?? []).filter(
-                  (d) => d.publicKey !== event.device.publicKey,
-                ),
+              const devices = withRegisteredDevice(
+                record.devices,
                 event.device,
-              ];
-              if (record) record.devices = devices;
+              );
+              record.devices = devices;
               if (this.state.host?.publicKey === hostKey)
                 this.update({
                   devices,
@@ -246,32 +275,24 @@ export class ConnectionController {
                     ? { invitedDevice: event.device }
                     : {}),
                 });
+              else if (event.device.publicKey === this.state.initial?.publicKey)
+                this.update({});
             } else if (event.type === "device.revoked") {
-              const devices = (record?.devices ?? []).filter(
+              const devices = record.devices.filter(
                 (d) => d.publicKey !== event.publicKey,
               );
-              if (record) record.devices = devices;
+              record.devices = devices;
               if (this.state.host?.publicKey === hostKey)
                 this.update({ devices });
-              if (event.publicKey === this.state.initial?.publicKey && record) {
-                record.revoked = true;
-                this.setConnected(record, false);
-                record.connectionId = undefined;
-                record.promise = undefined;
-                if (record.retry) clearTimeout(record.retry);
-                record.retry = undefined;
-                this.connectionHosts.delete(connectionId);
-                if (this.state.host?.publicKey === hostKey) this.revoked();
-                else
-                  void native.disconnect(connectionId).catch(() => undefined);
-              }
+              if (event.publicKey === this.state.initial?.publicKey)
+                this.revoked(record);
             } else if (event.type === "invite.status") {
               if (this.state.host?.publicKey !== hostKey) return;
               if (event.operationId === this.invitationOperationId)
                 this.update({ invitationStatus: event.status });
               else if (event.operationId === this.pendingInvitationOperationId)
                 this.pendingInvitationStatus = event.status;
-            } else if (event.type === "host.addresses" && record) {
+            } else if (event.type === "host.addresses") {
               const host = {
                 ...record.host,
                 publicKey: hostKey,
@@ -285,7 +306,9 @@ export class ConnectionController {
               void this.saveHost(host);
             }
           } catch {
-            // Discard only this event; later events and other streams stay usable.
+            // A broken first snapshot cannot establish readiness. After that
+            // discard only the malformed event and keep the stream usable.
+            if (subscription.snapshot) this.endEvents(record, true);
           }
         }),
       );
@@ -302,34 +325,9 @@ export class ConnectionController {
           const hostKey = this.connectionHosts.get(connectionId);
           if (!hostKey) return;
           const record = this.connections.get(hostKey);
-          this.connectionHosts.delete(connectionId);
-          if (record) {
-            record.connectionId = undefined;
-            record.promise = undefined;
-            this.setConnected(record, false);
-            record.disconnectedAt = record.disconnectedAt ?? Date.now();
-            if (reason === "not_registered") {
-              record.revoked = true;
-              if (record.retry) clearTimeout(record.retry);
-              record.retry = undefined;
-            }
-          }
-          if (this.state.host?.publicKey !== hostKey) {
-            if (record && reason !== "not_registered")
-              this.scheduleHostReconnect(hostKey);
-            return;
-          }
-          this.connection = undefined;
-          if (reason === "not_registered") {
-            this.revoked(false);
-            return;
-          }
-          this.update({
-            connectionId: undefined,
-            connected: false,
-            disconnectedAt: record?.disconnectedAt,
-          });
-          this.scheduleReconnect();
+          if (record?.connectionId !== connectionId) return;
+          if (reason === "not_registered") return this.revoked(record, false);
+          this.disconnected(record, false);
         }),
       );
       this.eventStops.push(
@@ -337,14 +335,19 @@ export class ConnectionController {
           const hostKey = this.connectionHosts.get(connectionId);
           if (!hostKey) return;
           const record = this.connections.get(hostKey);
-          if (subscriptionId !== record?.eventSubscriptionId) return;
-          if (record) this.setConnected(record, false);
+          if (
+            record?.connectionId !== connectionId ||
+            record.events?.id !== subscriptionId
+          )
+            return;
+          this.endEvents(record);
+          this.setConnected(record, false);
           if (this.state.host?.publicKey === hostKey && !this.state.revoked)
             this.update({
               connected: false,
-              disconnectedAt: record?.disconnectedAt,
+              disconnectedAt: record.disconnectedAt,
             });
-          if (record && !this.pairing && !record.revoked)
+          if (!this.pairing && !record.revoked)
             this.scheduleHostReconnect(hostKey);
         }),
       );
@@ -359,9 +362,7 @@ export class ConnectionController {
         native.initial(),
       ]);
       this.forgottenHosts = forgotten ?? [];
-      initial.hosts = initial.hosts.filter(
-        (host) => !this.forgottenHosts.includes(host.publicKey),
-      );
+      initial.hosts = this.visibleHosts(initial.hosts);
       this.update({ removals, initial, error: undefined });
       for (const host of initial.hosts) this.recordFor(host);
       const activeHostKey = initial.activeHostKey;
@@ -396,6 +397,36 @@ export class ConnectionController {
       this.eventStops = [];
       this.initialized = undefined;
     }
+  }
+  private visibleHosts(hosts: HostInfo[]) {
+    return hosts.filter(
+      (host) => !this.forgottenHosts.includes(host.publicKey),
+    );
+  }
+  async refreshHosts() {
+    const saved = await native.initial();
+    const { initial } = this.state;
+    if (!initial) return;
+    const hosts = this.visibleHosts(saved.hosts);
+    // Other browsers share the registrations, but not the active Host.
+    for (const host of hosts) {
+      if (this.connections.has(host.publicKey)) continue;
+      this.recordFor(host);
+      void this.reconnectHost(host.publicKey).catch(() => undefined);
+    }
+    this.update({ initial: { ...initial, hosts } });
+  }
+  registeredHost(invite: Invite) {
+    if (this.isRevoked(invite.hostKey)) return;
+    return this.state.initial?.hosts.find(
+      (host) => host.publicKey === invite.hostKey,
+    );
+  }
+  registeredDeviceName(hostKey: string) {
+    const publicKey = this.state.initial?.publicKey;
+    return this.connections
+      .get(hostKey)
+      ?.devices.find((device) => device.publicKey === publicKey)?.name;
   }
   clearError = () => this.update({ error: undefined });
   async setRemoval(key: string, value: HostRemoval) {
@@ -445,10 +476,7 @@ export class ConnectionController {
     const record = this.connections.get(key);
     if (record?.retry) clearTimeout(record.retry);
     this.connections.delete(key);
-    if (record?.connectionId) {
-      this.connectionHosts.delete(record.connectionId);
-      await native.disconnect(record.connectionId).catch(() => {});
-    }
+    if (record) await this.releaseConnection(record);
     const initial = this.state.initial!;
     const hosts = initial.hosts.filter((host) => host.publicKey !== key);
     const active = this.state.host?.publicKey === key;
@@ -529,7 +557,7 @@ export class ConnectionController {
         : {}),
     });
     this.refreshLocalHostKey();
-    await this.saveHost(host, true);
+    await this.saveHost(host, "select");
     if (!record.connected && !hostReconnectPaused(publicKey))
       void this.reconnectHost(publicKey).catch(() => undefined);
   };
@@ -586,34 +614,50 @@ export class ConnectionController {
       signal?.removeEventListener("abort", cancel);
     }
   };
-  private revoked(disconnect = true) {
-    const connectionId = this.state.connectionId;
-    const record = this.state.host
-      ? this.connections.get(this.state.host.publicKey)
-      : undefined;
-    if (record) {
-      record.revoked = true;
-      this.setConnected(record, false);
-      record.connectionId = undefined;
-      record.promise = undefined;
-      record.ready = undefined;
-      if (record.retry) clearTimeout(record.retry);
-      if (this.retry === record.retry) this.retry = undefined;
-      record.retry = undefined;
-    }
-    if (this.retry) clearTimeout(this.retry);
-    this.retry = undefined;
-    this.connection = undefined;
-    this.update({
-      connected: false,
-      revoked: true,
-      connectionId: undefined,
-      disconnectedAt: record?.disconnectedAt,
-      error: undefined,
-    });
+  private releaseConnection(record: HostConnection, disconnect = true) {
+    const connectionId = record.connectionId;
+    this.endEvents(record);
     if (connectionId) this.connectionHosts.delete(connectionId);
+    record.connectionId = undefined;
+    record.promise = undefined;
+    record.ready = undefined;
     if (disconnect && connectionId)
-      void native.disconnect(connectionId).catch(() => undefined);
+      record.disconnecting = native
+        .disconnect(connectionId)
+        .catch(() => undefined);
+    this.setConnected(record, false);
+    return record.disconnecting;
+  }
+  private disconnected(record: HostConnection, disconnect: boolean) {
+    this.releaseConnection(record, disconnect);
+    record.disconnectedAt ??= Date.now();
+    const hostKey = record.host.publicKey;
+    if (this.state.host?.publicKey === hostKey) {
+      this.connection = undefined;
+      this.update({
+        connectionId: undefined,
+        connected: false,
+        disconnectedAt: record.disconnectedAt,
+      });
+    }
+    this.scheduleHostReconnect(hostKey);
+  }
+  private revoked(record: HostConnection, disconnect = true) {
+    record.revoked = true;
+    this.releaseConnection(record, disconnect);
+    if (record.retry) clearTimeout(record.retry);
+    if (this.retry === record.retry) this.retry = undefined;
+    record.retry = undefined;
+    if (this.state.host?.publicKey === record.host.publicKey) {
+      this.connection = undefined;
+      this.update({
+        connected: false,
+        revoked: true,
+        connectionId: undefined,
+        disconnectedAt: record.disconnectedAt,
+        error: undefined,
+      });
+    } else this.update({});
   }
   private canReconnect() {
     if (native.isProductWeb && webSessionProblem()) return false;
@@ -632,14 +676,7 @@ export class ConnectionController {
       for (const record of this.connections.values()) {
         if (record.retry) clearTimeout(record.retry);
         record.retry = undefined;
-        const id = record.connectionId;
-        if (id) {
-          this.connectionHosts.delete(id);
-          record.connectionId = undefined;
-          record.promise = undefined;
-          this.setConnected(record, false);
-          record.disconnecting = native.disconnect(id).catch(() => undefined);
-        }
+        if (record.connectionId) this.releaseConnection(record);
       }
       this.retry = undefined;
       this.connection = undefined;
@@ -682,7 +719,8 @@ export class ConnectionController {
     if (this.state.host?.publicKey === hostKey) this.retry = retry;
   }
   private async connect(host: HostInfo) {
-    const record = this.recordFor(host);
+    // An invitation can supply a new address. Keep the saved one until pair succeeds.
+    const record = this.connections.get(host.publicKey) ?? this.recordFor(host);
     if (record.disconnecting) {
       await record.disconnecting;
       record.disconnecting = undefined;
@@ -691,7 +729,10 @@ export class ConnectionController {
     if (record.connectionId) return record.connectionId;
     if (record.promise) return record.promise;
     const promise = native.connect(host).then(({ connectionId }) => {
-      if (!this.canReconnect()) {
+      if (
+        !this.canReconnect() ||
+        this.connections.get(host.publicKey) !== record
+      ) {
         record.disconnecting = native
           .disconnect(connectionId)
           .catch(() => undefined);
@@ -731,34 +772,19 @@ export class ConnectionController {
     // A retry scheduled while connecting can fire after the connection is ready.
     // Keep its live event subscription instead of opening a gap in delivery.
     if (record.connected && record.connectionId) return record.connectionId;
-    record.ready = (async () => {
-      try {
-        const id = await this.connect(record.host);
-        const response = await this.send(
-          id,
-          {
-            kind: "request",
-            method: "host.info",
-            operationId: randomUuid(),
-            params: {},
-          },
-          false,
-        );
-        if (!response?.ok) throw new Error("Host info unavailable");
-        await this.subscribeEvents(record, id);
-        if (record.connectionId !== id) throw new Error("Host is unavailable");
-        this.setConnected(record, true);
-        if (!this.state.localHostKey) this.refreshLocalHostKey();
-        record.disconnectedAt = undefined;
-        if (this.state.host?.publicKey === hostKey)
-          this.update({
-            connectionId: id,
-            connected: true,
-            disconnectedAt: undefined,
-            error: undefined,
-          });
-        return id;
-      } catch (error) {
+    const ready = this.connect(record.host).then(async (id) => {
+      if (record.ready !== ready || record.connectionId !== id)
+        throw new Error("Host is unavailable");
+      await this.subscribeEvents(record, id);
+      if (record.connectionId !== id || !record.connected)
+        throw new Error("Host is unavailable");
+      return id;
+    });
+    record.ready = ready;
+    try {
+      return await ready;
+    } catch (error) {
+      if (record.ready === ready) {
         this.setConnected(record, false);
         record.disconnectedAt ??= Date.now();
         if (this.state.host?.publicKey === hostKey)
@@ -767,12 +793,11 @@ export class ConnectionController {
             disconnectedAt: record.disconnectedAt,
           });
         this.scheduleHostReconnect(hostKey);
-        throw error;
-      } finally {
-        record.ready = undefined;
       }
-    })();
-    return record.ready;
+      throw error;
+    } finally {
+      if (record.ready === ready) record.ready = undefined;
+    }
   };
   reconnect = () => {
     if (this.reconnecting) return this.reconnecting;
@@ -802,16 +827,7 @@ export class ConnectionController {
       const hostKey = this.connectionHosts.get(id);
       const record = hostKey ? this.connections.get(hostKey) : undefined;
       if (response.error.code === "not_registered") {
-        if (record) {
-          record.revoked = true;
-          this.setConnected(record, false);
-          record.connectionId = undefined;
-          record.promise = undefined;
-          if (record.retry) clearTimeout(record.retry);
-          record.retry = undefined;
-        }
-        if (this.state.host?.publicKey === hostKey) this.revoked();
-        else void native.disconnect(id).catch(() => undefined);
+        if (record?.connectionId === id) this.revoked(record);
       } else if (response.error.code === "device_not_found") {
         if (request.method === "devices.revoke" && record) {
           record.devices = record.devices.filter(
@@ -882,14 +898,20 @@ export class ConnectionController {
       });
       if (!response.ok) return false;
       const result = parseResult("pair", response.result);
+      const existing = this.registeredHost(invite);
       const host: HostInfo = {
         ...result.host,
-        sshDestination,
+        sshDestination: sshDestination ?? existing?.sshDestination,
         publicKey: invite.hostKey,
         addresses: mergeAddresses(invite.addresses, result.host.addresses),
       };
       const record = this.recordFor(host);
-      record.devices = [result.device];
+      this.endEvents(record, true);
+      record.ready = undefined;
+      record.devices = withRegisteredDevice(
+        existing ? record.devices : [],
+        result.device,
+      );
       record.revoked = false;
       this.setConnected(record, false);
       record.disconnectedAt = Date.now();
@@ -905,7 +927,7 @@ export class ConnectionController {
         revoked: false,
         connected: false,
         disconnectedAt: record.disconnectedAt,
-        devices: [result.device],
+        devices: record.devices,
         invitation: undefined,
         invitationStatus: undefined,
         invitedDevice: undefined,
@@ -919,37 +941,59 @@ export class ConnectionController {
       );
       await native.saveView("forgotten-hosts", this.forgottenHosts);
       await this.clearRemoval(host.publicKey);
-      await this.saveHost(host, true);
-      await this.subscribeEvents(record, id);
+      await this.saveHost(host, "select");
+      // Pairing is already committed. A lost snapshot needs a reconnect,
+      // never another use of the invitation.
       this.pairOperation = undefined;
-      return true;
+      await this.reconnectHost(host.publicKey).catch(() => undefined);
+      return !record.revoked;
     } catch {
       // The stream was lost: do not declare the operation failed or replay it.
       return false;
     }
   };
-  /** The id is chosen first so that no event is missed before the reply. */
-  private async subscribeEvents(
-    record: { eventSubscriptionId?: string },
-    id: string,
-  ) {
-    const subscriptionId = randomUuid();
-    record.eventSubscriptionId = subscriptionId;
-    await native.subscribe(
-      id,
-      JSON.stringify({
-        kind: "subscribe",
-        method: "events",
-        operationId: subscriptionId,
-        params: {},
-      }),
-      subscriptionId,
-    );
+  private endEvents(record: HostConnection, cancel = false) {
+    const subscription = record.events;
+    if (!subscription) return;
+    record.events = undefined;
+    subscription.snapshot?.reject(new Error("Host is unavailable"));
+    if (cancel)
+      void native.cancelStream(subscription.id).catch(() => undefined);
   }
-  private async saveHost(host: HostInfo, select = false) {
-    this.recordFor(host).host = host;
+  private subscribeEvents(record: HostConnection, id: string) {
+    const subscriptionId = randomUuid();
+    // The native reply only confirms that the request was sent. The first
+    // frame may arrive even before that reply on either platform.
+    return new Promise<void>((resolve, reject) => {
+      record.events = { id: subscriptionId, snapshot: { resolve, reject } };
+      void native
+        .subscribe(
+          id,
+          JSON.stringify({
+            kind: "subscribe",
+            method: "events",
+            operationId: subscriptionId,
+            params: {},
+          }),
+          subscriptionId,
+        )
+        .catch(() => {
+          if (record.events?.id !== subscriptionId || !record.events.snapshot)
+            return;
+          // The connection may have closed before native_connect returned its
+          // id. Acquire a live connection on retry instead of reusing a dead id.
+          this.disconnected(record, true);
+        });
+    });
+  }
+  private async saveHost(
+    host: HostInfo,
+    action: "sync" | "select" | "editAddresses" = "sync",
+  ) {
+    // Address edits are drafts until saved. Settings owns the error and retry.
+    if (action !== "editAddresses") this.recordFor(host);
     const selectHost =
-      select ||
+      action === "select" ||
       (this.pendingHost?.publicKey === host.publicKey &&
         this.pendingHostSelected);
     try {
@@ -979,15 +1023,15 @@ export class ConnectionController {
             })()
           : undefined,
       });
-    } catch {
+    } catch (error) {
+      if (action === "editAddresses") throw error;
       this.pendingHost = host;
       this.pendingHostSelected = selectHost;
       this.update({ storageError: true });
     }
   }
   retrySave = async () => {
-    if (this.pendingHost)
-      await this.saveHost(this.pendingHost, this.pendingHostSelected);
+    if (this.pendingHost) await this.saveHost(this.pendingHost);
   };
   markRegistrationDevicesRead = (hostKey: string) => {
     if (this.state.registrationReadHostKey === hostKey)
@@ -1055,21 +1099,9 @@ export class ConnectionController {
               (d) => d.publicKey !== publicKey,
             ),
           });
-          if (publicKey === this.state.initial?.publicKey) this.revoked();
-        } else if (publicKey === this.state.initial?.publicKey && record) {
-          record.revoked = true;
-          this.setConnected(record, false);
-          const id = record.connectionId;
-          record.connectionId = undefined;
-          record.promise = undefined;
-          record.ready = undefined;
-          if (record.retry) clearTimeout(record.retry);
-          record.retry = undefined;
-          if (id) {
-            this.connectionHosts.delete(id);
-            void native.disconnect(id).catch(() => undefined);
-          }
         }
+        if (publicKey === this.state.initial?.publicKey && record)
+          this.revoked(record);
         return true;
       }
       return false;
@@ -1097,22 +1129,20 @@ export class ConnectionController {
     if (!this.state.host) return;
     const host = { ...this.state.host, addresses };
     const hostKey = host.publicKey;
+    await this.saveHost(host, "editAddresses");
     const record = this.connections.get(hostKey);
-    const id = record?.connectionId ?? this.state.connectionId;
+    const active = this.state.host?.publicKey === hostKey;
     if (record) {
       record.host = host;
-      this.setConnected(record, false);
-      record.connectionId = undefined;
-      record.promise = undefined;
       if (record.retry) clearTimeout(record.retry);
       if (this.retry === record.retry) this.retry = undefined;
       record.retry = undefined;
+      this.releaseConnection(record);
     }
-    if (id) this.connectionHosts.delete(id);
-    this.update({ host, connectionId: undefined, connected: false });
-    this.connection = undefined;
-    await this.saveHost(host);
-    if (id) await native.disconnect(id).catch(() => undefined);
+    if (active) {
+      this.update({ host, connectionId: undefined, connected: false });
+      this.connection = undefined;
+    }
     try {
       await this.reconnectHost(hostKey);
     } catch {

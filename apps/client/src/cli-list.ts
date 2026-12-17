@@ -116,7 +116,7 @@ export function useCliList(hostKey: string, revision?: unknown) {
     refreshUsage?: boolean;
     pending?: Promise<void>;
   }>(() => ({ active: true }), [hostKey, revision]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(Boolean(hostKey));
   const versions = useRef(
     new Map<string, { version: string; launchEffort?: boolean }>(),
   );
@@ -253,7 +253,7 @@ export function useCliList(hostKey: string, revision?: unknown) {
     error: value.hostKey === hostKey && value.error,
     reload,
     reloadAfterChange,
-    loading,
+    loading: Boolean(hostKey) && (value.hostKey !== hostKey || loading),
     applyHidden,
   };
 }

@@ -15,8 +15,11 @@ export type WorkspaceCommandsPopoverProps = {
   commandTerminals: TerminalSummary[];
   assignedPort?: number;
   onRunCommand: (command: WorkspaceCommand) => void;
-  onRestartCommand: (terminalId: string) => void;
-  onStopCommand: (terminalId: string) => void;
+  onRestartCommand: (
+    terminalId: string,
+    report: (error: string) => void,
+  ) => void;
+  onStopCommand: (terminalId: string, report: (error: string) => void) => void;
   onShowTab: (terminal: TerminalSummary) => void;
   onEditCommands: () => void;
   t: (key: string) => string;
@@ -39,6 +42,7 @@ export function WorkspaceCommandsPopover({
 }: WorkspaceCommandsPopoverProps) {
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [commandError, setCommandError] = useState("");
   const [copyError, setCopyError] = useState<string>();
   const copiedTimer = useRef<number | null>(null);
 
@@ -86,6 +90,7 @@ export function WorkspaceCommandsPopover({
       open={open}
       onOpenChange={(next) => {
         setOpen(next);
+        setCommandError("");
         setCopyError(undefined);
         if (!next) setCopied(false);
       }}
@@ -194,7 +199,9 @@ export function WorkspaceCommandsPopover({
                       className="h-7 shrink-0 px-1.5 text-2xs font-normal text-muted-foreground hover:text-foreground"
                       data-iori-action="workspace-command-restart"
                       data-iori-command-id={command.id}
-                      onClick={() => onRestartCommand(running.id)}
+                      onClick={() =>
+                        onRestartCommand(running.id, setCommandError)
+                      }
                     >
                       {t("command.restart")}
                     </Button>
@@ -204,7 +211,7 @@ export function WorkspaceCommandsPopover({
                       className="h-7 shrink-0 px-1.5 text-2xs font-normal text-muted-foreground hover:text-foreground"
                       data-iori-action="workspace-command-stop"
                       data-iori-command-id={command.id}
-                      onClick={() => onStopCommand(running.id)}
+                      onClick={() => onStopCommand(running.id, setCommandError)}
                     >
                       {t("Stop")}
                     </Button>
@@ -280,7 +287,9 @@ export function WorkspaceCommandsPopover({
                         size="xs"
                         className="h-7 shrink-0 px-1.5 text-2xs font-normal text-muted-foreground hover:text-foreground"
                         data-iori-action="workspace-command-restart"
-                        onClick={() => onRestartCommand(terminal.id)}
+                        onClick={() =>
+                          onRestartCommand(terminal.id, setCommandError)
+                        }
                       >
                         {t("command.restart")}
                       </Button>
@@ -289,7 +298,9 @@ export function WorkspaceCommandsPopover({
                         size="xs"
                         className="h-7 shrink-0 px-1.5 text-2xs font-normal text-muted-foreground hover:text-foreground"
                         data-iori-action="workspace-command-stop"
-                        onClick={() => onStopCommand(terminal.id)}
+                        onClick={() =>
+                          onStopCommand(terminal.id, setCommandError)
+                        }
                       >
                         {t("Stop")}
                       </Button>
@@ -300,7 +311,9 @@ export function WorkspaceCommandsPopover({
                       size="xs"
                       className="h-7 shrink-0 px-1.5 text-2xs font-normal text-muted-foreground hover:text-foreground"
                       data-iori-action="workspace-command-rerun"
-                      onClick={() => onRestartCommand(terminal.id)}
+                      onClick={() =>
+                        onRestartCommand(terminal.id, setCommandError)
+                      }
                     >
                       {t("Rerun")}
                     </Button>
@@ -310,6 +323,14 @@ export function WorkspaceCommandsPopover({
             })}
           </ul>
         </div>
+        {commandError && (
+          <p
+            role="alert"
+            className="m-0 px-3 py-1.5 text-xs text-status-failed-text"
+          >
+            {t(commandError)}
+          </p>
+        )}
         <div className="border-t border-border-subtle p-1.5">
           <Button
             variant="ghost"

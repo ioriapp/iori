@@ -285,14 +285,21 @@ export function createDevicesRepository({
         return { response: failure("invite_rejected") };
       }
 
+      const existing = database
+        .prepare("SELECT registered_at FROM devices WHERE public_key = ?")
+        .get(context.clientPublicKey) as
+        Pick<DeviceRow, "registered_at"> | undefined;
+      const effectiveRegisteredAt = existing
+        ? existing.registered_at
+        : registeredAt;
       const device: Device = {
         publicKey: context.clientPublicKey,
         name: deviceName,
-        registeredAt,
+        registeredAt: effectiveRegisteredAt,
       };
       database
         .prepare(
-          "INSERT INTO devices (public_key, name, registered_at) VALUES (?, ?, ?) ON CONFLICT(public_key) DO UPDATE SET name = excluded.name, registered_at = excluded.registered_at",
+          "INSERT INTO devices (public_key, name, registered_at) VALUES (?, ?, ?) ON CONFLICT(public_key) DO UPDATE SET name = excluded.name",
         )
         .run(device.publicKey, device.name, device.registeredAt);
       database.prepare("DELETE FROM invite WHERE singleton = 1").run();

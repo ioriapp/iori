@@ -1,4 +1,21 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import type { ReadingTransport } from "./transport.ts";
+
+const alwaysConnected = () => true;
+const noopSubscribe = () => () => {};
+
+export function useReadingConnected(transport: ReadingTransport) {
+  return useSyncExternalStore(
+    transport.connection?.subscribe ?? noopSubscribe,
+    transport.connection?.isConnected ?? alwaysConnected,
+  );
+}
 
 /** Retry a read interrupted by a lost connection, including a late failure. */
 export function useConnectionRetry(refresh: number) {

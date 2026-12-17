@@ -49,6 +49,7 @@ type Props = {
   shells: TerminalShell[];
   clis: CliSummary[];
   cliError?: boolean;
+  cliLoading?: boolean;
   onCli: (cli: CliSummary) => void;
   onAddCli: () => void;
   onOpenTeams: (teamId?: string) => void;
@@ -90,6 +91,7 @@ export function CliLauncher({
   shells,
   clis,
   cliError,
+  cliLoading,
   onCli,
   onAddCli,
   onOpenTeams,
@@ -279,7 +281,22 @@ export function CliLauncher({
   );
 
   const hasCommandsSection = Boolean(onRunCommand || onEditCommands);
+  const teamsLoading = !teamError && teamList?.host !== hostKey;
   const showEmptyTeams = !needle && !teamError && teams.length === 0;
+  const waitingForResults =
+    cliLoading ||
+    teamsLoading ||
+    status === "loading" ||
+    (hasCommandsSection && commandsStatus === "loading") ||
+    (canListSessions && cwd && sessionsLoading);
+  const searchEmpty =
+    needle &&
+    !filteredClis.length &&
+    !filteredTeams.length &&
+    !visibleSessions.length &&
+    !matches.length &&
+    !filteredViews.length &&
+    !(hasCommandsSection && filteredCommands.length);
 
   const sectionClass = large ? "p-0 [&+section]:mt-5" : "py-1";
   const dividerSectionClass = large
@@ -296,7 +313,7 @@ export function CliLauncher({
     large ? "h-10 gap-2.5 px-2.5 text-sm" : "h-8 gap-2.5 px-2.5 text-xs",
   );
   const recoveryClass = cn(
-    "m-0 flex items-center justify-between gap-3 text-muted-foreground",
+    "m-0 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 text-muted-foreground",
     large ? "p-0 text-sm" : "px-2.5 py-1 text-xs",
   );
   const emptyClass = cn(
@@ -315,6 +332,11 @@ export function CliLauncher({
         terminal.runCommand.state === "running",
     );
 
+  const loading = (
+    <p className={emptyClass} role="status">
+      {t("Loading")}
+    </p>
+  );
   const cliSection = (!needle || filteredClis.length > 0) && (
     <section className={sectionClass}>
       <div className={headingRowClass}>
@@ -332,7 +354,15 @@ export function CliLauncher({
         </Button>
       </div>
       {filteredClis.length === 0 ? (
-        <p className={emptyClass}>{t("No CLIs registered")}</p>
+        cliLoading ? (
+          loading
+        ) : (
+          !cliError && (
+            <p className={emptyClass}>
+              {t("No CLIs are available to select.")}
+            </p>
+          )
+        )
       ) : (
         <div className={optionsClass}>
           {filteredClis.map((cli) => (
@@ -404,7 +434,7 @@ export function CliLauncher({
                 session.title ||
                 `${session.cliName} (${session.sessionId.slice(0, 8)})`;
               const statusLabel = session.openTerminalId
-                ? t(session.resumePending ? "Resume" : "Already open")
+                ? t(session.resumePending ? "Resume" : "Open in a terminal")
                 : undefined;
               return (
                 <Button
@@ -482,66 +512,65 @@ export function CliLauncher({
       </section>
     );
 
-  const teamsSection = teamList?.host === hostKey &&
-    ((large && showEmptyTeams) || filteredTeams.length > 0) && (
-      <section className={large ? sectionClass : dividerSectionClass}>
-        <div className={headingRowClass}>
-          <span>{t("Teams")}</span>
-        </div>
-        {showEmptyTeams && (
-          <div className={recoveryClass}>
-            <span>{t("No teams yet")}</span>
-            <Button
-              variant="outline"
-              size="sm"
-              className="[@media(pointer:coarse)]:min-h-10"
-              data-iori-action="launcher-open-teams"
-              onClick={() => onOpenTeams()}
-            >
-              {t("AI Agents/Teams")}
-            </Button>
-          </div>
-        )}
-        <div className={optionsClass}>
-          {filteredTeams.map((team) => (
-            <Button
-              key={team.id}
-              variant="ghost"
-              className={cn(
-                itemClass,
-                "min-w-0 [&>.inline-flex]:w-full [&>.inline-flex]:min-w-0",
-                !team.parent.cli && "h-10 py-1",
+  const teamsSection = (showEmptyTeams || filteredTeams.length > 0) && (
+    <section className={large ? sectionClass : dividerSectionClass}>
+      <div className={headingRowClass}>
+        <span>{t("Teams")}</span>
+      </div>
+      {teamsLoading
+        ? loading
+        : showEmptyTeams && (
+            <div className={recoveryClass}>
+              <span>{t("No teams are available to select.")}</span>
+              <Button
+                variant="outline"
+                size="sm"
+                className="[@media(pointer:coarse)]:min-h-10"
+                data-iori-action="launcher-open-teams"
+                onClick={() => onOpenTeams()}
+              >
+                {t("AI Agents/Teams")}
+              </Button>
+            </div>
+          )}
+      <div className={optionsClass}>
+        {filteredTeams.map((team) => (
+          <Button
+            key={team.id}
+            variant="ghost"
+            className={cn(
+              itemClass,
+              "min-w-0 [&>.inline-flex]:w-full [&>.inline-flex]:min-w-0",
+              !team.parent.cli && "h-10 py-1",
+            )}
+            title={
+              team.description ? `${team.name}\n${team.description}` : team.name
+            }
+            data-iori-launcher-result
+            data-iori-team-id={team.id}
+            disabled={Boolean(pending)}
+            pending={pending === `team:${team.id}`}
+            onClick={() =>
+              team.parent.cli ? onTeam(team) : onOpenTeams(team.id)
+            }
+          >
+            <Users size={large ? 20 : 16} aria-hidden="true" />
+            <span className="flex min-w-0 flex-1 flex-col items-start text-left leading-tight">
+              <span className="block max-w-full truncate">{team.name}</span>
+              {!team.parent.cli && (
+                <span className="max-w-full truncate text-xs text-muted-foreground">
+                  {t("Choose an orchestrator CLI")}
+                </span>
               )}
-              title={
-                team.description
-                  ? `${team.name}\n${team.description}`
-                  : team.name
-              }
-              data-iori-launcher-result
-              data-iori-team-id={team.id}
-              disabled={Boolean(pending)}
-              pending={pending === `team:${team.id}`}
-              onClick={() =>
-                team.parent.cli ? onTeam(team) : onOpenTeams(team.id)
-              }
-            >
-              <Users size={large ? 20 : 16} aria-hidden="true" />
-              <span className="flex min-w-0 flex-1 flex-col items-start text-left leading-tight">
-                <span className="block max-w-full truncate">{team.name}</span>
-                {!team.parent.cli && (
-                  <span className="max-w-full truncate text-xs text-muted-foreground">
-                    {t("Choose an orchestrator CLI")}
-                  </span>
-                )}
-              </span>
-            </Button>
-          ))}
-        </div>
-      </section>
-    );
+            </span>
+          </Button>
+        ))}
+      </div>
+    </section>
+  );
 
   const commandsSection = hasCommandsSection &&
-    (!needle || filteredCommands.length > 0) && (
+    (!needle || filteredCommands.length > 0 || commandsStatus === "error") && (
       <section
         className={
           large
@@ -566,7 +595,7 @@ export function CliLauncher({
             </Button>
           )}
         </div>
-        {commandsStatus === "error" && commands.length === 0 ? (
+        {commandsStatus === "error" && (
           <div className={recoveryClass} role="alert">
             <span className="text-status-failed-text">
               {t("Could not load commands. Retry.")}
@@ -580,7 +609,10 @@ export function CliLauncher({
               {t("Retry")}
             </Button>
           </div>
-        ) : commands.length === 0 && !needle ? (
+        )}
+        {commandsStatus === "loading" && !commands.length ? (
+          loading
+        ) : commandsStatus === "loaded" && commands.length === 0 && !needle ? (
           onEditCommands ? (
             <Button
               variant="ghost"
@@ -701,6 +733,8 @@ export function CliLauncher({
             {t("Retry")}
           </Button>
         </div>
+      ) : status === "loading" && !matches.length ? (
+        loading
       ) : status === "loaded" && matches.length === 0 ? (
         <p className={emptyClass}>
           {t(shells.length ? "No shells found" : "No shells on this Host")}
@@ -827,7 +861,7 @@ export function CliLauncher({
           </Button>
         </div>
       )}
-      {cliError && (
+      {cliError && !cliLoading && (
         <div className={recoveryClass} role="alert">
           <span className="text-status-failed-text">
             {t("Could not load CLIs. Retry.")}
@@ -842,6 +876,18 @@ export function CliLauncher({
           </Button>
         </div>
       )}
+      {searchEmpty &&
+        (waitingForResults
+          ? loading
+          : !teamError &&
+            !cliError &&
+            !sessionsFailed &&
+            status !== "error" &&
+            commandsStatus !== "error" && (
+              <p className={emptyClass} role="status">
+                {t("No matches")}
+              </p>
+            ))}
       <div
         className={cn(
           "grid grid-cols-1 gap-x-6",

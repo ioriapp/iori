@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { cn } from "cn";
+import { copyErrorKey } from "./clipboard.ts";
 import { native } from "../native.ts";
 import { VirtualRows, type ScrollRequest } from "./VirtualRows.tsx";
 import { LongLine, type LongLineRead } from "./LongLine.tsx";
@@ -256,6 +257,10 @@ export function TextRows({
   const [goToOpen, setGoToOpen] = useState(false);
   const [status, setStatus] = useState<string>();
   const [scroll, setScroll] = useState<ScrollRequest>();
+  const [copyFailure, setCopyFailure] = useState<{
+    key: string;
+    retry: () => Promise<void>;
+  }>();
   const [failure, setFailure] = useState<string>();
   const [startingRow, setStartingRow] = useState<number>();
   const captureSelection = useRef<() => void>(() => {});
@@ -280,6 +285,7 @@ export function TextRows({
   const viewport = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     setCharacterSelection(undefined);
+    setCopyFailure(undefined);
     setStartingRow(undefined);
     heldRows.current.clear();
     heldDocument.current = {
@@ -460,8 +466,18 @@ export function TextRows({
     return () => document.removeEventListener("selectionchange", changed);
   }, [source, onPosition]);
 
-  const copyCharacters = async () => {
-    const range = characterRef.current;
+  const copyWithFeedback = async (task: () => Promise<void>) => {
+    setCopyFailure(undefined);
+    try {
+      await task();
+    } catch (cause) {
+      const signal = copying.current?.signal;
+      if (isAbort(cause)) return;
+      const key = await copyErrorKey(cause);
+      if (!signal?.aborted) setCopyFailure({ key, retry: task });
+    }
+  };
+  const copyCharacters = async (range = characterRef.current) => {
     if (!range) return;
     copying.current?.abort();
     const controller = new AbortController();
@@ -623,7 +639,7 @@ export function TextRows({
       !window.getSelection()?.toString()
     ) {
       event.preventDefault();
-      void copySelection().catch(report);
+      void copyWithFeedback(copySelection);
     } else if (
       event.shiftKey &&
       (event.key === "ArrowDown" || event.key === "ArrowUp") &&
@@ -753,9 +769,11 @@ export function TextRows({
             onClick={() => onExpand?.(index)}
           >
             <ChevronsUpDown />
-            {t("{value1} unchanged lines").replace("{value1}", () =>
-              String(row.omitted),
-            )}
+            {t(
+              row.omitted === 1
+                ? "{value1} unchanged line"
+                : "{value1} unchanged lines",
+            ).replace("{value1}", () => String(row.omitted))}
           </Button>
         </div>
       );
@@ -956,6 +974,16 @@ export function TextRows({
           }}
         />
       )}
+      {copyFailure && (
+        <ReadingError
+          retryLabel={t("Retry")}
+          onRetry={() => void copyWithFeedback(copyFailure.retry)}
+          dismissLabel={t("Close")}
+          onDismiss={() => setCopyFailure(undefined)}
+        >
+          {t(copyFailure.key)}
+        </ReadingError>
+      )}
       {(failure || Boolean(source.error)) && (
         <ReadingError
           centered={Boolean(source.error) && !source.row(position.top)}
@@ -1013,7 +1041,8 @@ export function TextRows({
             captureSelection.current();
             if (!characterRef.current) return;
             event.preventDefault();
-            void copyCharacters().catch(report);
+            const range = characterRef.current;
+            void copyWithFeedback(() => copyCharacters(range));
           }}
           style={
             {

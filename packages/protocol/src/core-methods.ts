@@ -358,9 +358,10 @@ export const coreMethods = {
     }),
     { parse: parseFoldersCreateResult },
   ),
-  "folders.history": method(emptyParams, {
-    parse: (value) => parseFoldersHistoryResult(value),
-  }),
+  "folders.history": method(
+    v.object({ priorityPath: v.optional(pathSchema) }),
+    { parse: parseFoldersHistoryResult },
+  ),
   "folders.open": method(v.object({ path: pathSchema }), {
     parse: parseFoldersOpenResult,
   }),

@@ -91,6 +91,22 @@ export function withCode(text: string, codes: string[]) {
   );
 }
 
+function githubCliMissing(t: Props["t"]) {
+  return withCode(
+    t(
+      "GitHub CLI (gh) was not found on this Host. Install it on the Host and run gh auth login in a Terminal.",
+    ),
+    ["gh auth login", "gh"],
+  );
+}
+
+function withDetail(t: Props["t"], name: string, detail?: string) {
+  if (!detail) return name;
+  return t("{name} ({detail})")
+    .replace("{name}", () => name)
+    .replace("{detail}", () => detail);
+}
+
 export function GitHubSettings({ hostKey, t }: Props) {
   const { accounts, failed, load } = useGitHubAccounts(hostKey);
   const mode = failed && !accounts ? "error" : !accounts ? "loading" : "ready";
@@ -125,7 +141,7 @@ export function GitHubSettings({ hostKey, t }: Props) {
                   className="m-0 py-3.5 text-sm text-muted-foreground"
                   data-iori-state="github-missing"
                 >
-                  {withCode(t("gh was not found."), ["gh"])}
+                  {githubCliMissing(t)}
                 </p>
               ) : accounts.accounts.length === 0 ? (
                 <p
@@ -426,8 +442,11 @@ function GitHubAccountSetting({
                 value={account.login}
                 data-iori-github-account={account.login}
               >
-                {account.login}
-                {!account.verified ? `（${t("Could not verify")}）` : ""}
+                {withDetail(
+                  t,
+                  account.login,
+                  !account.verified ? t("Could not verify") : undefined,
+                )}
               </SelectItem>
             ))}
           </SelectContent>
@@ -435,7 +454,7 @@ function GitHubAccountSetting({
       </FieldRow>
       {accounts && !accounts.available && (
         <p className="m-0 text-xs leading-relaxed text-muted-foreground">
-          {t("gh was not found.")}
+          {githubCliMissing(t)}
         </p>
       )}
       {accounts?.available && accounts.accounts.length === 0 && (
@@ -540,10 +559,13 @@ export function RepositoryGitSettings({
                       className="m-0 text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]"
                       data-iori-value="remote-website"
                     >
-                      {remote.forge.label}
-                      {remote.forge.id !== "github"
-                        ? `（${remote.webUrl}）`
-                        : ""}
+                      {withDetail(
+                        t,
+                        remote.forge.label,
+                        remote.forge.id !== "github"
+                          ? remote.webUrl
+                          : undefined,
+                      )}
                     </p>
                   )}
                   {remote.detecting && (
@@ -564,15 +586,16 @@ export function RepositoryGitSettings({
                         label="Website URL"
                         url
                         description={t(
-                          "Other workspaces using {host}{workspaces} use the same URL.",
-                        )
-                          .replace("{host}", remote.remoteHost)
-                          .replace(
-                            "{workspaces}",
-                            remote.sharedRepositories.length
-                              ? `（${remote.sharedRepositories.map(basename).join("、")}）`
-                              : "",
-                          )}
+                          "All workspaces using the remote host name {host} share this URL. Clear the field and save to remove the URL.",
+                        ).replace("{host}", () =>
+                          withDetail(
+                            t,
+                            remote.remoteHost!,
+                            remote.sharedRepositories
+                              .map(basename)
+                              .join(t(", ")),
+                          ),
+                        )}
                         t={t}
                         onSave={async (value) => {
                           let webUrl = value.trim();

@@ -569,7 +569,7 @@ async function softKeyboard(os, client, shot) {
       true,
       `location row left the screen: ${JSON.stringify(open.row)}`,
     );
-    // Only the one-line connection strip sits between the key band and the keyboard.
+    // The key band is the bottom edge of the mobile workspace.
     assert.equal(
       open.band.bottom <= open.height && open.band.bottom >= open.height - 60,
       true,

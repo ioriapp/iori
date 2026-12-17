@@ -40,19 +40,22 @@ export const failures: Record<string, string> = {
 export const stages: Record<string, string> = {
   "prepare-removal": "Could not prepare the uninstall request",
   "save-removal": "Could not save uninstall progress",
-  download: "Downloading the Host update",
-  extract: "Extracting the Host update",
-  prepare: "Preparing the Host update",
   stop: "Stopping iori Host",
-  backup: "Backing up iori Host",
-  replace: "Replacing iori Host",
-  start: "Starting iori Host",
-  restore: "Restoring iori Host",
   terminals: "Stopping Terminals and agents",
   hooks: "Removing iori CLI hooks",
   registration: "Removing automatic startup",
   program: "Removing iori Host program files",
   data: "Removing iori Host saved data",
+};
+export const updateSteps: Record<string, string> = {
+  download: "Download the Host update",
+  extract: "Extract files",
+  prepare: "Prepare the Host update",
+  stop: "Stop iori Host",
+  backup: "Back up iori Host",
+  replace: "Replace iori Host",
+  start: "Start iori Host",
+  restore: "Restore iori Host",
 };
 export function HostMaintenanceProgress({
   status,
@@ -201,13 +204,13 @@ export function HostMaintenanceWork({
                     : target.title
                 }
                 state={target.state}
-                label={
+                label={t(
                   {
                     running: "Running",
                     approval: "Approval",
                     question: "Question",
-                  }[target.state]
-                }
+                  }[target.state],
+                )}
                 data-iori-maintenance-work={target.id}
                 data-iori-maintenance-work-state={target.state}
                 onClick={() => onOpenTerminal(hostKey, target.id)}
@@ -239,7 +242,7 @@ export function HostMaintenanceStopWarning({
           {t(
             kind === "uninstall"
               ? "All open CLIs and Terminals will stop."
-              : "All open CLIs and Terminals will stop. CLI conversations can be resumed later.",
+              : "All open CLIs and Terminals will stop. You can resume a conversation later if the CLI supports resuming and the conversation ID was saved.",
           )}
         </p>
       )}

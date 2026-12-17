@@ -1,4 +1,4 @@
-import type { SshFailure, SshStage } from "./ssh-events.ts";
+import type { SshFailure, SshPrompt, SshStage } from "./ssh-events.ts";
 
 export function message(
   t: (key: string) => string,
@@ -15,6 +15,48 @@ export function shellArgument(value: string): string {
   return /^[A-Za-z0-9_./@%+=:-]+$/.test(value)
     ? value
     : `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+export function sshPromptText(
+  prompt: SshPrompt,
+  t: (key: string) => string,
+  fallbackHost = "",
+) {
+  const host = prompt.host || fallbackHost;
+  const values = {
+    host,
+    address: prompt.address ?? "",
+    user: prompt.user ?? "",
+    key: prompt.key ?? "",
+  };
+  const label =
+    prompt.kind === "passphrase"
+      ? message(t, values.key ? "Passphrase for {key}" : "Passphrase", values)
+      : prompt.kind === "password"
+        ? message(
+            t,
+            values.user ? "{user}@{host} password" : "{host} password",
+            values,
+          )
+        : t("SSH response");
+  const passwordError =
+    prompt.kind === "password" && prompt.attempt > 1
+      ? message(
+          t,
+          values.user
+            ? "Could not sign in to {user}@{host}. Check the password and enter it again."
+            : "Could not sign in to {host}. Check the password and enter it again.",
+          values,
+        )
+      : undefined;
+  const firstConnection = message(
+    t,
+    values.address && values.address !== host
+      ? "This is the first connection to {host} ({address}). Check that the displayed key fingerprint matches the one for {host}."
+      : "This is the first connection to {host}. Check that the displayed key fingerprint matches the one for {host}.",
+    values,
+  );
+  return { label, passwordError, firstConnection, host };
 }
 
 /** OpenSSH の [user@]host / ssh://[user@]host[:port]。config の別名もそのまま渡す。 */
@@ -71,27 +113,28 @@ export function failureMessage(
   identity?: { user?: string; host?: string },
 ): string {
   const values = {
-    host: failure.kind === "authFailed" ? (identity?.host ?? host) : host,
+    host: failure.kind === "authFailed" ? identity?.host || host : host,
     address: failure.address ?? "",
     user: identity?.user ?? "",
   };
   const keys: Partial<Record<SshFailure["kind"], string>> = {
-    refused: failure.address
-      ? "Could not connect to {host} ({address}) over SSH. Check that an SSH server is running on {host}, then retry."
-      : "Could not connect to {host} over SSH. Check that an SSH server is running on {host}, then retry.",
+    refused:
+      failure.address && failure.address !== host
+        ? "Could not connect to {host} ({address}) over SSH. Check that an SSH server is running on {host}, then retry."
+        : "Could not connect to {host} over SSH. Check that an SSH server is running on {host}, then retry.",
     unresolved:
       "Could not find the address of {host}. Check the destination name, then retry.",
-    timeout: failure.address
-      ? "{host} ({address}) did not respond. Check the network, then retry."
-      : "{host} did not respond. Check the network, then retry.",
+    timeout:
+      failure.address && failure.address !== host
+        ? "{host} ({address}) did not respond. Check the network, then retry."
+        : "{host} did not respond. Check the network, then retry.",
     hostKeyChanged:
       "The host key for {host} has changed since the last connection, so the connection was refused. Check why it changed, then remove the old host key with this command and retry.",
     authFailed: identity?.user
       ? "Could not sign in to {user}@{host}. Retry."
       : "Could not sign in to {host}. Retry.",
     probe: "Invalid SSH destination information",
-    disconnected:
-      "The SSH connection to {host} was lost during installation. Retry.",
+    disconnected: "The SSH connection to {host} was lost. Retry.",
     downloadTools:
       "Neither curl nor wget is installed on {host}. Install one of them, then retry.",
   };

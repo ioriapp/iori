@@ -30,18 +30,21 @@ import { UpdateMark } from "./updates/UpdateSettings.tsx";
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
-import { Settings as SettingsIcon } from "lucide-react";
+import { createPortal } from "react-dom";
+import { ChevronRightIcon, Settings as SettingsIcon } from "lucide-react";
 import { inviteFromText, type Invite } from "@iori/protocol";
 import { connection } from "./connection.ts";
 import { WindowChrome } from "./WindowChrome.tsx";
 import { native, hasWindowChrome } from "./native.ts";
 import { useWebPresence, WebNotifications } from "./notifications.ts";
-import { webPush } from "./web-push.ts";
+import { webNotifications, webPush } from "./web-push.ts";
+import { TerminalWaiting } from "./workspace/TerminalWaiting.tsx";
 import { canUseWebQrScanner, webQrHttpsRequired } from "./web-qr-scanner.ts";
 import { WebQrScannerDialog } from "./WebQrScannerDialog.tsx";
 import { translator } from "./i18n.ts";
@@ -322,7 +325,8 @@ function AppContent({
   const [invitationEntry, setInvitationEntry] = useState(false);
   const [input, setInput] = useState("");
   const [invite, setInvite] = useState<Invite>();
-  const [name, setName] = useState("");
+  const [nameDraft, setNameDraft] = useState<string>();
+  const [updateRegistration, setUpdateRegistration] = useState(false);
   const [adding, setAdding] = useState(false);
   const [discardAddHost, setDiscardAddHost] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -331,9 +335,13 @@ function AppContent({
   useEffect(startUninstallFlows, []);
   const clientUpdate = useClientUpdate();
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const notification = useSyncExternalStore(
+    webNotifications.subscribe,
+    webNotifications.target,
+  );
   const setWebPresence = useWebPresence(
     native.isProductWeb && !!state.initial,
-    settingsOpen,
+    settingsOpen || !!notification,
   );
   const [settingsInitialDetail, setSettingsInitialDetail] = useState(false);
   const [settingsRepository, setSettingsRepository] = useState<string>();
@@ -390,14 +398,18 @@ function AppContent({
   const stateRef = useRef(state);
   stateRef.current = state;
   const backHandlerRef = useRef<() => boolean>(() => false);
+  const backToInvitation = () => {
+    setInvite(undefined);
+    setNameDraft(undefined);
+    setUpdateRegistration(false);
+    setInputError(undefined);
+    connection.clearError();
+  };
   const clearAddHost = () => {
     setAdding(false);
     setDiscardAddHost(false);
-    setInvite(undefined);
     setInput("");
-    setName("");
-    setInputError(undefined);
-    connection.clearError();
+    backToInvitation();
   };
   const requestCloseAddHost = () => {
     if (busy) return;
@@ -782,9 +794,11 @@ function AppContent({
   const disconnectedMinutes = Math.floor(disconnectedSeconds / 60);
   const staleNote =
     !state.connected && !state.revoked && disconnectedSeconds >= 60
-      ? language.toLowerCase().startsWith("ja")
-        ? `${disconnectedMinutes}分前の内容を表示しています`
-        : `Showing content from ${disconnectedMinutes} ${disconnectedMinutes === 1 ? "minute" : "minutes"} ago`
+      ? t(
+          disconnectedMinutes === 1
+            ? "Showing content from {n} minute ago"
+            : "Showing content from {n} minutes ago",
+        ).replace("{n}", String(disconnectedMinutes))
       : undefined;
 
   const setWorkspaceBack = useCallback((handler: () => boolean) => {
@@ -796,22 +810,44 @@ function AppContent({
   const setSettingsClose = useCallback((close?: CloseSettings) => {
     settingsCloseRef.current = close;
   }, []);
-  const webNotifications = useMemo(
+  const notificationActions = useMemo(
     () => ({
       setTarget: setWebPresence,
-      open(action: () => void) {
+      open(action: () => void, onCancel?: () => void) {
         if (
-          native.isProductWeb &&
+          native.isWebRuntime &&
           settingsOpenRef.current &&
           settingsCloseRef.current
         )
-          settingsCloseRef.current(action);
+          settingsCloseRef.current(action, onCancel);
         else action();
       },
     }),
     [setWebPresence],
   );
   const mobileWeb = native.isWebRuntime && isMobile;
+  useLayoutEffect(() => {
+    if (!notification) return;
+    if (state.revoked || (!state.initial && state.error)) {
+      webNotifications.cancel();
+      return;
+    }
+    const cancel = (event: Event) => {
+      // Radix renders the unsaved changes prompt above the loading surface.
+      if (!webNotifications.pending() || webNotifications.confirming()) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      webNotifications.cancel();
+    };
+    window.addEventListener("pointerdown", cancel, true);
+    window.addEventListener("keydown", cancel, true);
+    if (!mobileWeb) window.addEventListener("popstate", cancel, true);
+    return () => {
+      window.removeEventListener("pointerdown", cancel, true);
+      window.removeEventListener("keydown", cancel, true);
+      window.removeEventListener("popstate", cancel, true);
+    };
+  }, [notification, state.revoked, state.initial, state.error, mobileWeb]);
   const webDepth = useWebBack(
     isMobile,
     Boolean(mobileSession.pending),
@@ -819,6 +855,10 @@ function AppContent({
     backHandlerRef,
   );
   backHandlerRef.current = () => {
+    if (webNotifications.pending() && !webNotifications.confirming()) {
+      webNotifications.cancel();
+      return true;
+    }
     if (dismissOpenRadixLayer(mobileWeb)) return true;
     if (nestedBackRef.current) {
       nestedBackRef.current();
@@ -837,8 +877,7 @@ function AppContent({
       return true;
     }
     if (inviteRef.current) {
-      setInvite(undefined);
-      connection.clearError();
+      if (!busy) backToInvitation();
       return true;
     }
     if (mobileWeb && mobileSession.pending) mobileSession.clear();
@@ -862,30 +901,44 @@ function AppContent({
     };
   }, [mobileWeb]);
 
-  const confirmInvite = (invitation: Invite) => {
-    setInvite(invitation);
-    setName(state.initial?.deviceName ?? "");
+  const confirmInvite = async (invitation: Invite) => {
     setInputError(undefined);
     connection.clearError();
+    if (native.isProductWeb) {
+      setBusy(true);
+      try {
+        await connection.refreshHosts();
+      } catch {
+        setInputError("Could not load the list of Hosts. Try again.");
+        return;
+      } finally {
+        setBusy(false);
+      }
+    }
+    setInvite(invitation);
+    setNameDraft(undefined);
+    setUpdateRegistration(false);
   };
   const parse = (value: string) => {
     try {
-      confirmInvite(inviteFromText(value));
+      void confirmInvite(inviteFromText(value));
     } catch {
-      setInputError(t("Check the invitation and paste it again."));
+      setInputError("Check the invitation and paste it again.");
     }
   };
 
   const scanNative = async () => {
     setBusy(true);
+    setInputError(undefined);
     try {
       const value = await native.scan();
       setInput(value);
       parse(value);
-    } catch {
-      setInputError(
-        t("Could not read the QR code. Paste the invitation instead."),
-      );
+    } catch (error) {
+      if (!String(error).includes("QR scanning was cancelled"))
+        setInputError(
+          "Could not read the QR code. Paste the invitation instead.",
+        );
     } finally {
       setBusy(false);
     }
@@ -1089,6 +1142,13 @@ function AppContent({
   );
   const firstRun = !state.host || (state.revoked && adding);
   const canSetupHost = state.initial?.canSetupHost === true;
+  const registerNewHost = () => {
+    setSettingsOpen(false);
+    setInput("");
+    backToInvitation();
+    if (canSetupHost) setAddHostChoiceOpen(true);
+    else setAdding(true);
+  };
   const canScanQr = native.isWebRuntime
     ? canUseWebQrScanner()
     : state.initial?.canScanQr;
@@ -1110,7 +1170,7 @@ function AppContent({
         t={t}
         onInvite={(value, invitation) => {
           setInput(value);
-          confirmInvite(invitation);
+          void confirmInvite(invitation);
         }}
       >
         {scanButton}
@@ -1130,7 +1190,11 @@ function AppContent({
           autoCapitalize="none"
           spellCheck={false}
           value={input}
-          onChange={(event) => setInput(event.target.value)}
+          readOnly={busy}
+          onChange={(event) => {
+            setInput(event.target.value);
+            setInputError(undefined);
+          }}
         />
       </label>
       {native.isWebRuntime && !window.isSecureContext && (
@@ -1138,14 +1202,57 @@ function AppContent({
           {t(webQrHttpsRequired)}
         </p>
       )}
-      <ErrorMessage message={inputError} />
+      <ErrorMessage message={inputError ? t(inputError) : undefined} />
       <ErrorMessage message={state.error ? t(state.error) : undefined} />
     </>
   );
+  const existingHost = invite && connection.registeredHost(invite);
+  const selected =
+    existingHost && existingHost.publicKey === state.host?.publicKey;
+  const registrationView = existingHost
+    ? "already-registered-host"
+    : invite
+      ? "confirm-registration"
+      : "first-run";
+  const registrationTitle = t(
+    existingHost
+      ? "This Host is already registered"
+      : invite
+        ? "Confirm registration"
+        : "Connect to a Host",
+  );
+  const registrationDescription = existingHost ? (
+    t(
+      native.isProductWeb
+        ? "This iori-web server is already registered with this Host and shared by all browsers. To use iori from another browser, invite it from Settings → Browsers. Continue only if you want to update the Host address or device name."
+        : "This device is already registered with this Host. You don't need to register again unless its address or this device's name changed.",
+    )
+  ) : invite ? (
+    t("Check the Host and address before registering.")
+  ) : (
+    <>
+      {t(
+        "Run iori-host invite on the Host or choose Settings → Devices → Invite a new device on a registered device.",
+      )}{" "}
+      {t(
+        canScanQr
+          ? "Scan the QR code or paste the invitation code."
+          : "Paste the invitation code below.",
+      )}
+    </>
+  );
+  // A newly shared Host's device list can arrive after the invitation.
+  // Use its name until the user edits it, never a guessed replacement.
+  const name =
+    nameDraft ??
+    (existingHost
+      ? connection.registeredDeviceName(existingHost.publicKey)
+      : state.initial?.deviceName) ??
+    "";
   const registrationNameField = invite && (
     <div className="m-0 grid gap-2 text-sm font-medium text-foreground">
       <label htmlFor="registration-device-name">
-        {t("This device’s name")}
+        {t(native.isProductWeb ? "iori-web device name" : "This device’s name")}
       </label>
       <Input
         id="registration-device-name"
@@ -1156,7 +1263,11 @@ function AppContent({
         }
         required
         value={name}
-        onChange={(event) => setName(event.target.value)}
+        readOnly={busy}
+        onChange={(event) => {
+          setNameDraft(event.target.value);
+          if (state.error) connection.clearError();
+        }}
       />
       {native.isProductWeb && (
         <p
@@ -1171,13 +1282,189 @@ function AppContent({
     </div>
   );
 
+  const registrationForm = (
+    <form
+      className={cn(
+        "grid min-w-0 gap-3.5",
+        firstRun && !invite && "border-t border-border pt-4",
+      )}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (busy) return;
+        if (!invite) {
+          parse(input);
+          return;
+        }
+        if (existingHost && !updateRegistration) return;
+        setBusy(true);
+        void connection
+          .pair(invite, name)
+          .then((ok) => {
+            if (ok) {
+              clearAddHost();
+              if (firstRun) setSettingsOpen(false);
+            }
+          })
+          .finally(() => setBusy(false));
+      }}
+    >
+      {!invite ? (
+        <>
+          {invitationField}
+          <div className="mt-1.5 flex flex-wrap items-center gap-2">
+            {qrScanner}
+            {canSetupHost && (
+              <Button
+                type="button"
+                variant="outline"
+                data-iori-action="back"
+                disabled={busy}
+                onClick={() => {
+                  if (firstRun) setInvitationEntry(false);
+                  else {
+                    setAdding(false);
+                    setAddHostChoiceOpen(true);
+                  }
+                  backToInvitation();
+                }}
+              >
+                {t("Back")}
+              </Button>
+            )}
+            <Button
+              pending={busy && native.isProductWeb}
+              disabled={busy}
+              data-iori-action="continue"
+            >
+              {t("Continue")}
+            </Button>
+            {adding && state.host && (
+              <Button
+                type="button"
+                variant={firstRun ? "ghost" : "outline"}
+                disabled={busy}
+                data-iori-action="cancel-add-host"
+                onClick={firstRun ? clearAddHost : requestCloseAddHost}
+              >
+                {t("Cancel")}
+              </Button>
+            )}
+          </div>
+        </>
+      ) : (
+        <>
+          <dl className="m-0 grid gap-3 divide-y divide-border-subtle border-y border-border py-3 text-sm">
+            <div className="grid grid-cols-[6.25rem_minmax(0,1fr)] gap-3">
+              <dt className="text-muted-foreground">{t("Host")}</dt>
+              <dd
+                className="m-0 min-w-0 font-mono text-xs text-foreground [font-variant-ligatures:none] [overflow-wrap:anywhere]"
+                data-iori-value="host-name"
+              >
+                {invite.hostName}
+              </dd>
+            </div>
+            <div className="grid grid-cols-[6.25rem_minmax(0,1fr)] gap-3 pt-3">
+              <dt className="text-muted-foreground">{t("Address")}</dt>
+              <dd className="m-0 min-w-0 font-mono text-xs text-foreground [font-variant-ligatures:none] [overflow-wrap:anywhere]">
+                {invite.addresses.map((address) => (
+                  <span className="block" key={address}>
+                    {address}
+                  </span>
+                ))}
+              </dd>
+            </div>
+          </dl>
+          {existingHost && (
+            <Button
+              type="button"
+              variant="ghost"
+              className="h-auto min-h-8 max-w-full justify-self-start whitespace-normal"
+              disabled={busy}
+              aria-expanded={updateRegistration}
+              data-iori-action="toggle-update-registration"
+              onClick={() => {
+                connection.clearError();
+                setUpdateRegistration(!updateRegistration);
+              }}
+            >
+              <ChevronRightIcon
+                aria-hidden="true"
+                className={updateRegistration ? "rotate-90" : undefined}
+              />
+              {t("Update address or device name")}
+            </Button>
+          )}
+          {(!existingHost || updateRegistration) && (
+            <>
+              {registrationNameField}
+              <ErrorMessage
+                message={state.error ? t(state.error) : undefined}
+              />
+              {existingHost && (
+                <Button
+                  type="submit"
+                  variant="outline"
+                  className="justify-self-start"
+                  data-iori-action="update-registration"
+                  pending={busy}
+                >
+                  {t("Update registration")}
+                </Button>
+              )}
+            </>
+          )}
+          <div className="mt-1.5 flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              data-iori-action="back"
+              onClick={backToInvitation}
+            >
+              {t("Back")}
+            </Button>
+            {adding && state.host && !existingHost && (
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={busy}
+                data-iori-action="cancel-add-host"
+                onClick={firstRun ? clearAddHost : requestCloseAddHost}
+              >
+                {t("Cancel")}
+              </Button>
+            )}
+            {existingHost ? (
+              <Button
+                type="button"
+                disabled={busy}
+                data-iori-action="open-existing-host"
+                onClick={() => {
+                  if (!selected)
+                    void connection.selectHost(existingHost.publicKey);
+                  clearAddHost();
+                }}
+              >
+                {t(selected ? "Close" : "Open this Host")}
+              </Button>
+            ) : (
+              <Button pending={busy} data-iori-action="register">
+                {t("Register")}
+              </Button>
+            )}
+          </div>
+        </>
+      )}
+    </form>
+  );
+
   const content = (
     <div
+      inert={!!notification}
       className={cn(
         "w-full overflow-hidden bg-background text-foreground",
-        native.isWebRuntime
-          ? "fixed inset-x-0 top-[var(--iori-viewport-top,0px)] h-[var(--iori-viewport-height,100dvh)]"
-          : "relative h-dvh",
+        notification && "invisible",
+        native.isWebRuntime ? "iori-web-viewport fixed" : "relative h-dvh",
         hasWindowChrome && "has-window-chrome",
       )}
     >
@@ -1216,13 +1503,13 @@ function AppContent({
         <main className="onboarding-screen grid h-full w-full place-items-center overflow-auto p-6 max-[700px]:items-start max-[700px]:p-4.5 in-[.has-window-chrome]:pt-(--window-caption-height)">
           <section
             className="grid w-full max-w-[32.5rem] gap-4 py-6 max-[700px]:my-auto max-[700px]:py-4"
-            data-iori-view={invite ? "confirm-registration" : "first-run"}
+            data-iori-view={registrationView}
           >
             <span className="w-fit font-heading text-lg font-semibold tracking-tight text-foreground">
               iori
             </span>
             <h1 className="m-0 font-heading text-xl font-semibold text-foreground">
-              {t(invite ? "Confirm registration" : "Connect to a Host")}
+              {registrationTitle}
             </h1>
             {canSetupHost && !invitationEntry && !invite ? (
               <HostSetupChoices
@@ -1230,130 +1517,13 @@ function AppContent({
                 onLocal={openSetup}
                 onInvitation={() => setInvitationEntry(true)}
               />
-            ) : !invite ? (
+            ) : (
               <>
                 <p className="m-0 text-sm leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
-                  {t(
-                    "Use an invitation from iori-host invite on the Host or Devices → Invite a new device on a registered device.",
-                  )}
+                  {registrationDescription}
                 </p>
-                <form
-                  className="grid gap-3.5 border-t border-border pt-4"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    parse(input);
-                  }}
-                >
-                  {invitationField}
-                  <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                    {qrScanner}
-                    {canSetupHost && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        data-iori-action="back"
-                        disabled={busy}
-                        onClick={() => {
-                          setInvitationEntry(false);
-                          connection.clearError();
-                        }}
-                      >
-                        {t("Back")}
-                      </Button>
-                    )}
-                    <Button data-iori-action="continue">{t("Continue")}</Button>
-                    {adding && state.host && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        onClick={() => {
-                          setAdding(false);
-                          setInvite(undefined);
-                          connection.clearError();
-                        }}
-                      >
-                        {t("Cancel")}
-                      </Button>
-                    )}
-                  </div>
-                </form>
+                {registrationForm}
               </>
-            ) : (
-              <form
-                className="grid gap-3.5 border-t border-border pt-4"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  setBusy(true);
-                  void connection
-                    .pair(invite, name)
-                    .then((ok) => {
-                      if (ok) {
-                        setAdding(false);
-                        setInvite(undefined);
-                        setInput("");
-                        setSettingsOpen(false);
-                      }
-                    })
-                    .finally(() => setBusy(false));
-                }}
-              >
-                <dl className="m-0 grid gap-3 divide-y divide-border-subtle border-b border-border pb-3 text-sm">
-                  <div className="grid grid-cols-[6.25rem_minmax(0,1fr)] gap-3">
-                    <dt className="text-muted-foreground">{t("Host")}</dt>
-                    <dd
-                      className="m-0 min-w-0 font-mono text-xs text-foreground [font-variant-ligatures:none] [overflow-wrap:anywhere]"
-                      data-iori-value="host-name"
-                    >
-                      {invite.hostName}
-                    </dd>
-                  </div>
-                  <div className="grid grid-cols-[6.25rem_minmax(0,1fr)] gap-3 pt-3">
-                    <dt className="text-muted-foreground">{t("Address")}</dt>
-                    <dd className="m-0 min-w-0 font-mono text-xs text-foreground [font-variant-ligatures:none] [overflow-wrap:anywhere]">
-                      {invite.addresses.map((address) => (
-                        <span className="block" key={address}>
-                          {address}
-                        </span>
-                      ))}
-                    </dd>
-                  </div>
-                </dl>
-                {registrationNameField}
-                <ErrorMessage
-                  message={state.error ? t(state.error) : undefined}
-                />
-                <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={busy}
-                    data-iori-action="back"
-                    onClick={() => {
-                      setInvite(undefined);
-                      connection.clearError();
-                    }}
-                  >
-                    {t("Back")}
-                  </Button>
-                  {adding && state.host && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      disabled={busy}
-                      onClick={() => {
-                        setAdding(false);
-                        setInvite(undefined);
-                        connection.clearError();
-                      }}
-                    >
-                      {t("Cancel")}
-                    </Button>
-                  )}
-                  <Button pending={busy} data-iori-action="register">
-                    {t("Register")}
-                  </Button>
-                </div>
-              </form>
             )}
           </section>
         </main>
@@ -1366,8 +1536,12 @@ function AppContent({
             <span className="w-fit font-heading text-lg font-semibold tracking-tight text-foreground">
               iori
             </span>
-            <h1 className="m-0 font-heading text-xl font-semibold text-foreground">
-              {t("This device’s registration was revoked.")}
+            <h1 className="m-0 font-heading text-xl font-semibold text-foreground [overflow-wrap:anywhere]">
+              {t(
+                native.isProductWeb
+                  ? "This iori-web server’s registration with {host} was revoked."
+                  : "This device’s registration with {host} was revoked.",
+              ).replace("{host}", () => state.host!.hostName)}
             </h1>
             <p className="m-0 text-sm leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
               {t("Get a new invitation and register again.")}
@@ -1376,8 +1550,8 @@ function AppContent({
               <Button
                 data-iori-action="register-again"
                 onClick={() => {
+                  backToInvitation();
                   setAdding(true);
-                  setInvite(undefined);
                 }}
               >
                 {t("Register again")}
@@ -1388,6 +1562,7 @@ function AppContent({
       ) : (
         <WorkspaceFrame
           mobileSession={mobileSession}
+          onRegisterNewHost={registerNewHost}
           onMaintenanceClisReader={onMaintenanceClisReader}
           onOpenIntegrations={(hostKey) => {
             void connection.selectHost(hostKey);
@@ -1506,126 +1681,14 @@ function AppContent({
         >
           <DialogContent
             className="w-[min(32.5rem,calc(100vw-2rem))] max-w-[calc(100vw-2rem)] sm:max-w-[32.5rem]"
-            data-iori-view={invite ? "confirm-registration" : "first-run"}
+            data-iori-view={registrationView}
             showCloseButton={false}
           >
             <DialogHeader>
-              <DialogTitle>
-                {t(invite ? "Confirm registration" : "Connect to a Host")}
-              </DialogTitle>
-              <DialogDescription>
-                {t(
-                  "Use an invitation from iori-host invite on the Host or Devices → Invite a new device on a registered device.",
-                )}
-              </DialogDescription>
+              <DialogTitle>{registrationTitle}</DialogTitle>
+              <DialogDescription>{registrationDescription}</DialogDescription>
             </DialogHeader>
-            {!invite ? (
-              <form
-                className="grid gap-3.5"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  parse(input);
-                }}
-              >
-                {invitationField}
-                <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                  {qrScanner}
-                  {canSetupHost && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      data-iori-action="back"
-                      disabled={busy}
-                      onClick={() => {
-                        setAdding(false);
-                        setAddHostChoiceOpen(true);
-                        connection.clearError();
-                      }}
-                    >
-                      {t("Back")}
-                    </Button>
-                  )}
-                  <Button disabled={busy} data-iori-action="continue">
-                    {t("Continue")}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={busy}
-                    data-iori-action="cancel-add-host"
-                    onClick={requestCloseAddHost}
-                  >
-                    {t("Cancel")}
-                  </Button>
-                </div>
-              </form>
-            ) : (
-              <form
-                className="grid gap-3.5"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  setBusy(true);
-                  void connection
-                    .pair(invite, name)
-                    .then((ok) => {
-                      if (ok) clearAddHost();
-                    })
-                    .finally(() => setBusy(false));
-                }}
-              >
-                <dl className="m-0 grid gap-3 divide-y divide-border-subtle border-y border-border py-3 text-sm">
-                  <div className="grid grid-cols-[6.25rem_minmax(0,1fr)] gap-3">
-                    <dt className="text-muted-foreground">{t("Host")}</dt>
-                    <dd
-                      className="m-0 min-w-0 font-mono text-xs text-foreground [font-variant-ligatures:none] [overflow-wrap:anywhere]"
-                      data-iori-value="host-name"
-                    >
-                      {invite.hostName}
-                    </dd>
-                  </div>
-                  <div className="grid grid-cols-[6.25rem_minmax(0,1fr)] gap-3 pt-3">
-                    <dt className="text-muted-foreground">{t("Address")}</dt>
-                    <dd className="m-0 min-w-0 font-mono text-xs text-foreground [font-variant-ligatures:none] [overflow-wrap:anywhere]">
-                      {invite.addresses.map((address) => (
-                        <span className="block" key={address}>
-                          {address}
-                        </span>
-                      ))}
-                    </dd>
-                  </div>
-                </dl>
-                {registrationNameField}
-                <ErrorMessage
-                  message={state.error ? t(state.error) : undefined}
-                />
-                <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={busy}
-                    data-iori-action="back"
-                    onClick={() => {
-                      setInvite(undefined);
-                      connection.clearError();
-                    }}
-                  >
-                    {t("Back")}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    disabled={busy}
-                    data-iori-action="cancel-add-host"
-                    onClick={requestCloseAddHost}
-                  >
-                    {t("Cancel")}
-                  </Button>
-                  <Button pending={busy} data-iori-action="register">
-                    {t("Register")}
-                  </Button>
-                </div>
-              </form>
-            )}
+            {registrationForm}
           </DialogContent>
         </Dialog>
       )}
@@ -1661,7 +1724,7 @@ function AppContent({
       </Dialog>
       {(!state.host || state.revoked) && (
         <Button
-          className="app-settings-trigger fixed top-3 right-3 z-(--z-popover) border border-border bg-card in-[.has-window-chrome]:top-[calc(var(--window-caption-height)+0.75rem)]"
+          className="app-settings-trigger absolute top-3 right-3 z-(--z-popover) border border-border bg-card mobile:size-[44px] in-[.has-window-chrome]:top-[calc(var(--window-caption-height)+0.75rem)]"
           variant="ghost"
           size="icon"
           data-iori-action="settings-open"
@@ -1807,22 +1870,7 @@ function AppContent({
         t={t}
         disconnectedSeconds={disconnectedSeconds}
         onNestedBack={setNestedBack}
-        onRegisterNewHost={() => {
-          setSettingsOpen(false);
-          if (canSetupHost) {
-            setAddHostChoiceOpen(true);
-            setInvite(undefined);
-            setInput("");
-            setInputError(undefined);
-            connection.clearError();
-            return;
-          }
-          setAdding(true);
-          setInvite(undefined);
-          setInput("");
-          setInputError(undefined);
-          connection.clearError();
-        }}
+        onRegisterNewHost={registerNewHost}
       />
       {state.storageError && !setupOpen && (
         <div
@@ -1849,8 +1897,15 @@ function AppContent({
         onChange={changeReadingViewPreferences}
       >
         <WebBackDepth.Provider value={webDepth}>
-          <WebNotifications.Provider value={webNotifications}>
+          <WebNotifications.Provider value={notificationActions}>
             {content}
+            {notification &&
+              createPortal(
+                <div className="pointer-events-auto fixed inset-0 z-(--z-modal) flex bg-background">
+                  <TerminalWaiting t={t} immediate />
+                </div>,
+                document.body,
+              )}
           </WebNotifications.Provider>
         </WebBackDepth.Provider>
       </ReadingViewPreferencesProvider>

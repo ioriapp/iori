@@ -266,7 +266,7 @@ function HostRecords({
   });
 
   const measured = (value: string | undefined, count: number, total: number) =>
-    recordMeasurement(value, count, total, language);
+    recordMeasurement(value, count, total, language, "measurement");
   const selectCandidate = (key: string) => {
     setCandidateId(key);
     setExpanded(undefined);
@@ -374,7 +374,7 @@ function HostRecords({
               {custom && (
                 <div className="flex flex-wrap items-center gap-2 max-md:w-full max-md:items-start">
                   <label className="flex items-center justify-between gap-2 text-xs text-muted-foreground max-md:min-w-0 max-md:flex-1 max-md:flex-col max-md:items-start max-md:gap-1">
-                    <span>{t("Start date")}</span>
+                    <span>{t("Start date (optional)")}</span>
                     <Input
                       type="date"
                       className="h-8 w-auto min-w-0 text-xs [color-scheme:light] dark:[color-scheme:dark] max-md:w-full"
@@ -408,6 +408,12 @@ function HostRecords({
                       }
                     />
                   </label>
+                  <p className="basis-full text-2xs text-muted-foreground [overflow-wrap:anywhere]">
+                    {t("Dates use this device’s time zone ({zone}).").replace(
+                      "{zone}",
+                      Intl.DateTimeFormat().resolvedOptions().timeZone,
+                    )}
+                  </p>
                 </div>
               )}
             </div>

@@ -208,7 +208,9 @@ export async function cliStatusScenario({
     await mobile();
     await screen.wait('[data-iori-view="mobile-home"]');
     await screen.wait(`[data-iori-attention-terminal="${id}"]`);
-    await screen.wait("[data-iori-running-worktree]");
+    await screen.wait(
+      `[data-iori-running-worktree] [data-iori-running-terminal="${running}"]`,
+    );
     await screen.click(`[data-iori-attention-terminal="${id}"]`);
     await screen.wait(
       `[data-iori-terminal-id="${id}"][data-iori-stream-state="ready"]`,

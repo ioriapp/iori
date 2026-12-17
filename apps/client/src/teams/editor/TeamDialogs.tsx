@@ -5,7 +5,11 @@ import {
   type SensorDescriptor,
   type SensorOptions,
 } from "@dnd-kit/core";
-import type { TeamDefinition, TeamRecord as SavedRecord } from "@iori/protocol";
+import {
+  defaultBackgroundWakeMinutes,
+  type TeamDefinition,
+  type TeamRecord as SavedRecord,
+} from "@iori/protocol";
 import { UnsavedChangesDialog } from "../../components/UnsavedChangesDialog.tsx";
 import { Button } from "../../components/ui/button.tsx";
 import {
@@ -105,8 +109,8 @@ export function SaveConflictDialog({
           <DialogTitle>
             {t(
               saveConflict?.current
-                ? "This team was changed on another device"
-                : "This team was deleted on another device",
+                ? "This team has changed."
+                : "This team was deleted.",
             )}
           </DialogTitle>
           {saveConflict?.current && (
@@ -117,14 +121,18 @@ export function SaveConflictDialog({
                   String(saveConflict.current.saved.version),
                 ),
                 formatDate(saveConflict.current.saved.updated),
-                historySummary(saveConflict.current.history[0], t),
+                historySummary(
+                  saveConflict.current.history[0],
+                  t,
+                  saveConflict.current.history[1],
+                ),
               ].join(" · ")}
             </p>
           )}
           <DialogDescription>
             {t(
               saveConflict?.current
-                ? "Reloading discards your unsaved changes on this device. Overwriting saves your changes as a new version, and the other device’s changes stay in History."
+                ? "Reloading discards unsaved changes on this device. Overwriting saves your changes as a new version and keeps the current version in History."
                 : "To keep your changes, save them as a new team.",
             )}
           </DialogDescription>
@@ -293,7 +301,7 @@ export function DeleteConfirmDialog({
     <Dialog
       open={!!confirmation}
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (!open && !working) onClose();
       }}
     >
       <DialogContent
@@ -302,7 +310,9 @@ export function DeleteConfirmDialog({
       >
         <DialogHeader className="pr-0">
           <DialogTitle>{t(confirmation?.title ?? "")}</DialogTitle>
-          <DialogDescription>{confirmation?.text}</DialogDescription>
+          <DialogDescription className="[overflow-wrap:anywhere]">
+            {confirmation?.text}
+          </DialogDescription>
         </DialogHeader>
         {error && (
           <p className="text-xs text-status-failed-text" role="alert">
@@ -314,6 +324,7 @@ export function DeleteConfirmDialog({
             type="button"
             variant="outline"
             className="max-md:min-h-11 max-md:w-full"
+            disabled={working}
             onClick={onClose}
           >
             {t("Cancel")}
@@ -347,6 +358,7 @@ const TEMPLATE_LABELS: Record<string, string> = {
 
 export function NewTeamDialog({
   open,
+  error,
   onOpenChange,
   templates,
   teams,
@@ -363,6 +375,7 @@ export function NewTeamDialog({
   onCreate,
 }: {
   open: boolean;
+  error: string;
   onOpenChange: (open: boolean) => void;
   templates: Record<string, TeamDefinition>;
   teams: EditableTeamRecord[];
@@ -404,16 +417,31 @@ export function NewTeamDialog({
   const showServiceTier = hasServiceTierOption(newParent, catalogs);
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden sm:max-w-[680px]">
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!creating) onOpenChange(next);
+      }}
+    >
+      <DialogContent
+        showCloseButton={!creating}
+        className="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden sm:max-w-[680px]"
+      >
         <DialogHeader className="shrink-0">
           <DialogTitle>{t("New team")}</DialogTitle>
           <DialogDescription>
-            {t("Start with a template or an existing team.")}
+            {t(
+              teams.length
+                ? "Start with a template or an existing team."
+                : "Select a template.",
+            )}
           </DialogDescription>
         </DialogHeader>
 
-        <DialogBody className="flex min-h-0 flex-1 flex-col gap-4">
+        <DialogBody
+          inert={creating}
+          className="flex min-h-0 flex-1 flex-col gap-4"
+        >
           <Command className="flex min-h-44 flex-1 flex-col rounded-md border border-border bg-background p-0">
             <CommandInput placeholder={t("Search")} />
             <div className="relative min-h-0 flex-1">
@@ -515,10 +543,16 @@ export function NewTeamDialog({
           )}
         </DialogBody>
 
+        {error && (
+          <p role="alert" className="text-xs text-status-failed-text">
+            {t(error)}
+          </p>
+        )}
         <DialogFooter className="shrink-0">
           <Button
             type="button"
             variant="outline"
+            disabled={creating}
             onClick={() => onOpenChange(false)}
           >
             {t("Cancel")}
@@ -540,6 +574,7 @@ export function NewTeamDialog({
 
 export function CopyToHostDialog({
   host,
+  error,
   copyTeam,
   copyHost,
   working,
@@ -549,6 +584,7 @@ export function CopyToHostDialog({
   onCopy,
 }: {
   host: string;
+  error: string;
   copyTeam: Team | null;
   copyHost: string;
   working: boolean;
@@ -558,46 +594,79 @@ export function CopyToHostDialog({
   onCopy: () => Promise<void>;
 }) {
   const { t } = useI18n();
+  const destinations =
+    connection
+      .getSnapshot()
+      .initial?.hosts.filter((entry) => entry.publicKey !== host) ?? [];
   return (
     <Dialog
       open={!!copyTeam}
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (!open && !copying) onClose();
       }}
     >
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-md" showCloseButton={!copying}>
         <DialogHeader>
           <DialogTitle>{t("Copy to another Host")}</DialogTitle>
-          <DialogDescription>{copyTeam?.name}</DialogDescription>
+          <DialogDescription className="[overflow-wrap:anywhere]">
+            {copyTeam?.name}
+          </DialogDescription>
         </DialogHeader>
-        <Select value={copyHost} onValueChange={onCopyHostChange}>
-          <SelectTrigger aria-label={t("Host")} className="w-full">
-            <SelectValue placeholder={t("Select Host")} />
-          </SelectTrigger>
-          <SelectContent>
-            {connection
-              .getSnapshot()
-              .initial?.hosts.filter((entry) => entry.publicKey !== host)
-              .map((entry) => (
-                <SelectItem value={entry.publicKey} key={entry.publicKey}>
-                  {entry.hostName}
-                </SelectItem>
-              ))}
-          </SelectContent>
-        </Select>
+        {destinations.length ? (
+          <>
+            <p className="text-xs text-muted-foreground">
+              {t(
+                "Only the saved team will be copied. Unsaved changes are not included.",
+              )}
+            </p>
+            <Select
+              value={copyHost}
+              disabled={copying}
+              onValueChange={onCopyHostChange}
+            >
+              <SelectTrigger aria-label={t("Host")} className="w-full">
+                <SelectValue placeholder={t("Select Host")} />
+              </SelectTrigger>
+              <SelectContent>
+                {destinations.map((entry) => (
+                  <SelectItem value={entry.publicKey} key={entry.publicKey}>
+                    {entry.hostName}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </>
+        ) : (
+          <p className="text-sm">{t("There are no destination Hosts.")}</p>
+        )}
+        {error && (
+          <p role="alert" className="text-xs text-status-failed-text">
+            {t(error)}
+          </p>
+        )}
         <DialogFooter>
-          <Button type="button" variant="outline" onClick={onClose}>
-            {t("Cancel")}
-          </Button>
           <Button
             type="button"
-            disabled={!copyHost || working}
-            pending={copying}
-            onClick={() => void onCopy()}
+            variant="outline"
+            onClick={onClose}
+            disabled={copying}
           >
-            <Copy className="size-3.5" aria-hidden="true" />
-            {t("Copy to another Host")}
+            {t(destinations.length ? "Cancel" : "Close")}
           </Button>
+          {!!destinations.length && (
+            <Button
+              type="button"
+              disabled={
+                !destinations.some(({ publicKey }) => publicKey === copyHost) ||
+                working
+              }
+              pending={copying}
+              onClick={() => void onCopy()}
+            >
+              <Copy className="size-3.5" aria-hidden="true" />
+              {t("Copy to another Host")}
+            </Button>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -606,6 +675,7 @@ export function CopyToHostDialog({
 
 export function TeamHistorySheet({
   open,
+  error,
   onOpenChange,
   record,
   historyVersion,
@@ -617,6 +687,7 @@ export function TeamHistorySheet({
   onRestore,
 }: {
   open: boolean;
+  error: string;
   onOpenChange: (open: boolean) => void;
   record?: EditableTeamRecord;
   historyVersion: number | null;
@@ -630,25 +701,37 @@ export function TeamHistorySheet({
   const { t, catalogs } = useI18n();
   const cliName = useCliName();
   const modelLabel = useModelLabel();
-  const candidateSummary = (item: Candidate) =>
-    [
-      cliName(item.cli),
-      modelLabel(item.cli, item.model),
-      item.effort ?? t("Not specified"),
-      serviceTierLabel(item, catalogs),
-      item.permission ?? t("Not specified"),
-      item.sandbox,
-      item.tools.length ? item.tools.join(", ") : undefined,
-    ]
-      .filter((value) => value !== undefined)
-      .join(" · ");
+  const interval = (minutes?: number) =>
+    minutes
+      ? t(minutes === 1 ? "1 minute" : "{count} minutes").replace(
+          "{count}",
+          String(minutes),
+        )
+      : t("Disabled");
+  const candidateSummary = (item: Candidate) => {
+    const permissions = [item.permission, item.sandbox, ...item.tools]
+      .filter(Boolean)
+      .join(", ");
+    return [
+      `${cliName(item.cli) || item.cliName || item.cli} › ${item.model ? modelLabel(item.cli, item.model) : t("Default")}`,
+      `Effort: ${item.effort ?? t("Not specified")}`,
+      `${t("Speed")}: ${serviceTierLabel(item, catalogs) ?? t("Not specified")}`,
+      `${t("Permissions")}: ${permissions || t("Not specified")}`,
+    ].join(t(" · "));
+  };
   const currentHistory =
     record?.history.find((entry) => entry.team.version === historyVersion) ??
     record?.history[0];
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
+    <Sheet
+      open={open}
+      onOpenChange={(next) => {
+        if (!restoring) onOpenChange(next);
+      }}
+    >
       <SheetContent
+        showCloseButton={!restoring}
         className="w-full sm:w-[560px] sm:max-w-[560px]"
         onCloseAutoFocus={(event) => {
           event.preventDefault();
@@ -666,12 +749,16 @@ export function TeamHistorySheet({
           </SheetDescription>
         </SheetHeader>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4 max-md:px-4">
+        <div
+          className="min-h-0 flex-1 overflow-y-auto px-6 py-4 [overflow-wrap:anywhere] max-md:px-4"
+          inert={restoring}
+        >
           <div className="divide-y divide-border-subtle border-y border-border">
-            {record?.history.map((entry) => (
+            {record?.history.map((entry, index) => (
               <TeamHistoryEntry
                 key={entry.team.version}
                 entry={entry}
+                previous={record.history[index + 1]}
                 selected={currentHistory?.team.version === entry.team.version}
                 date={formatDate(entry.team.updated)}
                 onSelect={() => onSelectVersion(entry.team.version)}
@@ -709,6 +796,21 @@ export function TeamHistorySheet({
                     ? candidateSummary(currentHistory.team.parent)
                     : t("Not set")}
                 </p>
+                <p className="text-muted-foreground">
+                  {t("Allow orchestrator input to children")}:{" "}
+                  {t(currentHistory.team.parentInput ? "Enabled" : "Disabled")}
+                </p>
+                <p className="text-muted-foreground">
+                  {t("Check on working children")}:{" "}
+                  {interval(currentHistory.team.checkMinutes)}
+                </p>
+                <p className="text-muted-foreground">
+                  {t("Remind children waiting on background commands")}:{" "}
+                  {interval(
+                    currentHistory.team.backgroundWakeMinutes ??
+                      defaultBackgroundWakeMinutes,
+                  )}
+                </p>
                 {currentHistory.team.instruction && (
                   <p className="whitespace-pre-wrap text-muted-foreground">
                     {currentHistory.team.instruction}
@@ -732,7 +834,9 @@ export function TeamHistorySheet({
                   <p className="tabular-nums text-muted-foreground">
                     {t("Concurrency limit")}: {r.limit || t("Unlimited")} ·{" "}
                     {t("Reuse child sessions")}:{" "}
-                    {t(r.reuse ? "Reuse" : "Do not reuse")}
+                    {t(r.reuse ? "Reuse" : "Do not reuse")} ·{" "}
+                    {t("Separate by difficulty")}:{" "}
+                    {t(r.split ? "Enabled" : "Disabled")}
                   </p>
                   {DIFFICULTY_LEVELS.map(
                     (level) =>
@@ -789,6 +893,11 @@ export function TeamHistorySheet({
         </div>
 
         <div className="flex shrink-0 flex-col gap-3 border-t border-border px-6 py-4 max-md:px-4">
+          {error && (
+            <p role="alert" className="text-xs text-status-failed-text">
+              {t(error)}
+            </p>
+          )}
           <p className="m-0 text-xs text-muted-foreground">
             {t(
               "Restoring saves a new version. Started children keep their assigned version.",

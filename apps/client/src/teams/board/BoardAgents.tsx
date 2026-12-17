@@ -15,7 +15,13 @@ import {
 import { ChangeAmount } from "../ChangeAmount.tsx";
 import { TaskHistory, type OpenTeamTerminal } from "../TaskHistory.tsx";
 import { Usage } from "../Usage.tsx";
-import { compactNumber, difficultyKey, elapsedTime } from "../board-i18n.ts";
+import {
+  childFailure,
+  compactNumber,
+  difficultyKey,
+  elapsedTime,
+  endedSummary,
+} from "../board-i18n.ts";
 import { childStatus } from "../children.ts";
 import { useBoardActivity } from "../use-board-activity.ts";
 import {
@@ -84,7 +90,7 @@ function AgentFailureDetail({
   t: (key: string) => string;
 }) {
   const [open, setOpen] = useState(false);
-  const text = failure?.trim() ?? "";
+  const text = childFailure(failure, t)?.trim() ?? "";
   const lines = text ? text.split(/\r?\n/u) : [];
   const summary = lines[0] ?? "";
   const expandable = lines.length > 1 || summary.length > 120;
@@ -413,7 +419,7 @@ export function BoardAgents({
                 compact
                 cliId={entry.cli}
                 usage={entry.usage}
-                name={`Usage ${entry.name}`}
+                name={t("Usage for {name}").replace("{name}", () => entry.name)}
               />
             </div>
           ))}
@@ -463,7 +469,7 @@ export function BoardAgents({
               ) : (
                 <ChevronRight className="size-3.5" aria-hidden="true" />
               )}
-              {t("{count} Finished").replace("{count}", String(ended.length))}
+              {endedSummary(ended, t)}
             </button>
           </CollapsibleTrigger>
           <CollapsibleContent>

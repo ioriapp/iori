@@ -2,6 +2,7 @@ import { Kbd } from "./kbd"
 import * as React from "react"
 import { Command as CommandPrimitive } from "cmdk"
 import { cn } from "cn"
+import { useUiTranslation } from "../use-ui-translation.ts"
 
 import {
   Dialog,
@@ -115,9 +116,11 @@ function CommandList({
 }: React.ComponentProps<typeof CommandPrimitive.List> & {
   showScrollbar?: boolean
 }) {
+  const t = useUiTranslation()
   return (
     <CommandPrimitive.List
       data-slot="command-list"
+      label={props["aria-label"] ?? t("Suggestions")}
       className={cn(
         "max-h-72 scroll-py-1 overflow-x-hidden overflow-y-auto outline-none",
         !showScrollbar && "no-scrollbar",

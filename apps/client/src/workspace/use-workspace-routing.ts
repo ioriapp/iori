@@ -2,7 +2,9 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   type MutableRefObject,
   type RefObject,
@@ -18,6 +20,8 @@ import type {
 } from "@iori/protocol";
 import type { AttentionItem } from "../attention.ts";
 import { connection } from "../connection.ts";
+import { webNotifications } from "../web-push.ts";
+import type { LeaveGuard } from "../teams/TeamEditor.tsx";
 import type { DropDirection } from "../DockLayout.tsx";
 import { hostPathKey, samePath } from "../host-path.ts";
 import { worktreesOf } from "../Navigation.tsx";
@@ -49,6 +53,8 @@ import {
 } from "../workspace-state.ts";
 import { queueTerminalInput } from "../terminal/terminal-input.ts";
 import { resolveAgentTargets } from "./agent-targets.ts";
+import { terminalWorkspacePath } from "./use-host-data.ts";
+import { scopeKey } from "./types.ts";
 import type {
   AttentionRequest,
   ChildDisplayEntry,
@@ -62,6 +68,9 @@ export function useWorkspaceRouting({
   allFolders,
   sidebarFolders,
   terminalLists,
+  readTerminals,
+  resolveFolder,
+  prefetchLayout,
   childrenByHost,
   childDisplay,
   notificationPreferences,
@@ -71,6 +80,7 @@ export function useWorkspaceRouting({
   scope,
   layoutLoading,
   loadedLayoutScope,
+  layoutError,
   teamsHostRef,
   workspace,
   closedPanels,
@@ -106,6 +116,12 @@ export function useWorkspaceRouting({
   allFolders: { host: HostInfo; folder: FolderHistoryItem }[];
   sidebarFolders: { host: HostInfo; folder: FolderHistoryItem }[];
   terminalLists: Record<string, TerminalListResult>;
+  readTerminals: (hostKey: string) => Promise<TerminalListResult | undefined>;
+  resolveFolder: (
+    hostKey: string,
+    path: string,
+  ) => Promise<FolderHistoryItem | undefined>;
+  prefetchLayout: (scope: string) => void;
   childrenByHost: Record<string, ChildSummary[]>;
   childDisplay: Record<string, ChildDisplayEntry>;
   notificationPreferences?: NotificationPreferences;
@@ -115,12 +131,13 @@ export function useWorkspaceRouting({
   scope: string;
   layoutLoading: boolean;
   loadedLayoutScope: string;
+  layoutError?: "load" | "save";
   teamsHostRef: RefObject<HostInfo | undefined>;
   workspace: ReturnType<typeof createWorkspaceStore>;
   closedPanels: RefObject<Set<string>>;
   backHandlers: RefObject<Map<string, () => boolean>>;
   t: (key: string) => string;
-  leaveTeams: (action: () => void) => void;
+  leaveTeams: LeaveGuard;
   openTeams: (host: HostInfo, page?: "agents" | "teams") => void;
   openTarget: (
     host: HostInfo,
@@ -182,8 +199,18 @@ export function useWorkspaceRouting({
   registerFilesFlush?: (panelId: string, flush: FilesFlush | undefined) => void;
 }) {
   const [attentionToOpen, setAttentionToOpen] = useState<
-    AttentionRequest & { notificationCwd?: string }
+    AttentionRequest & {
+      notification?: {
+        scope: string;
+        signal: AbortSignal;
+        activated?: boolean;
+      };
+    }
   >();
+  const [openingTeam, setOpeningTeam] = useState<{
+    hostKey: string;
+    signal: AbortSignal;
+  }>();
   startingAttentionRef.current = attentionToOpen;
 
   const [viewToOpen, setViewToOpen] = useState<{
@@ -240,10 +267,29 @@ export function useWorkspaceRouting({
     );
 
   const { open: openNotification } = useContext(WebNotifications);
+  const navigateNotification = (
+    signal: AbortSignal | undefined,
+    show: () => void,
+  ) => {
+    if (signal?.aborted) return;
+    if (signal) webNotifications.advance(signal, "confirming");
+    const cancel = signal ? () => webNotifications.finish(signal) : undefined;
+    openNotification(() => {
+      if (signal?.aborted) return;
+      leaveTeams(() => {
+        if (signal?.aborted) return;
+        if (signal) webNotifications.advance(signal, "opening");
+        show();
+      }, cancel);
+    }, cancel);
+  };
+
+  const latest = useRef({ terminalLists, childrenByHost });
+  latest.current = { terminalLists, childrenByHost };
   const openAttention = async (
     item?: AttentionRequest,
-    notification?: { signal?: AbortSignal },
-  ) => {
+    notification?: { signal?: AbortSignal; list: TerminalListResult },
+  ): Promise<void> => {
     if (!item) return;
     if (!notification && teamsHostRef.current) {
       leaveTeams(() => {
@@ -251,19 +297,17 @@ export function useWorkspaceRouting({
       });
       return;
     }
-    const child = childrenByHost[item.host.publicKey]?.find(
-      (entry) => entry.terminalId === item.terminal.id,
-    );
-    const layoutCwd =
-      child?.parentCwd ?? item.terminal.worktreePath ?? item.terminal.cwd;
-    const entry = allFolders.find(
-      (folderEntry) =>
-        folderEntry.host.publicKey === item.host.publicKey &&
-        worktreesOf(folderEntry.folder).some((worktree) =>
-          samePath(worktree.path, layoutCwd),
-        ),
-    );
-    let folder = entry?.folder;
+    const hostKey = item.host.publicKey;
+    const path = () =>
+      terminalWorkspacePath(
+        item.terminal,
+        latest.current.childrenByHost[hostKey],
+        notification?.list ?? latest.current.terminalLists[hostKey],
+      );
+    const layoutCwd = path();
+    let folder = await resolveFolder(hostKey, layoutCwd);
+    if (notification?.signal?.aborted) return;
+    if (!samePath(layoutCwd, path())) return openAttention(item, notification);
     if (!folder) {
       const result = await connection.requestHost(
         item.host.publicKey,
@@ -272,7 +316,9 @@ export function useWorkspaceRouting({
         undefined,
         notification?.signal,
       );
-      if (!result?.ok) return;
+      if (!result?.ok || notification?.signal?.aborted) return;
+      if (!samePath(layoutCwd, path()))
+        return openAttention(item, notification);
       folder = result.result.folder;
     }
     const worktree = worktreesOf(folder).find((wt) =>
@@ -280,14 +326,22 @@ export function useWorkspaceRouting({
     );
     const signal = notification?.signal;
     if (signal && (!worktree || worktree.removing || signal.aborted)) return;
+    const destination =
+      signal && worktree
+        ? {
+            signal,
+            scope: scopeKey(hostKey, folder.workspacePath, worktree.path),
+          }
+        : undefined;
+    if (destination) prefetchLayout(destination.scope);
     const show = () => {
       if (signal?.aborted) return;
       setAttentionToOpen(
-        signal ? { ...item, notificationCwd: layoutCwd } : item,
+        destination ? { ...item, notification: destination } : item,
       );
       openTarget(item.host, folder, worktree);
     };
-    if (notification) openNotification(() => leaveTeams(show));
+    if (notification) navigateNotification(signal, show);
     else show();
   };
   openAttentionRef.current = openAttention;
@@ -299,18 +353,13 @@ export function useWorkspaceRouting({
       .getSnapshot()
       .initial?.hosts.find((item) => item.publicKey === hostKey);
     if (!host) return;
-    void connection
-      .requestHost(hostKey, "terminal.list", {})
-      .then((result) => {
-        const terminal = result?.ok
-          ? result.result.terminals.find(
-              (item) => item.id === terminalId && !item.teamPreviousParent,
-            )
-          : undefined;
+    void readTerminals(hostKey)
+      .then((list) => {
+        const terminal = list?.terminals.find((item) => item.id === terminalId);
         if (terminal) void openAttentionRef.current({ host, terminal });
       })
       .catch(() => {});
-  }, [openAttentionRef, terminalToOpen]);
+  }, [openAttentionRef, terminalToOpen, readTerminals]);
 
   const { repeatedOutput, openingNotification } = useCliNotifications(
     hosts,
@@ -336,57 +385,86 @@ export function useWorkspaceRouting({
           signal,
         );
         if (!result?.ok || signal?.aborted) return;
-        openNotification(() =>
-          leaveTeams(() => {
-            if (signal?.aborted) return;
-            setTeamToOpen({
-              hostKey: host.publicKey,
-              teamId,
-              nonce: Date.now(),
-            });
-            openTeams(host, "teams");
-          }),
-        );
+        navigateNotification(signal, () => {
+          if (signal) setOpeningTeam({ hostKey: host.publicKey, signal });
+          setTeamToOpen({
+            hostKey: host.publicKey,
+            teamId,
+            nonce: Date.now(),
+          });
+          openTeams(host, "teams");
+        });
         return;
       }
-      const result = await connection.requestHost(
-        target.hostKey,
-        "terminal.list",
-        {},
-        undefined,
-        signal,
+      const list = await readTerminals(target.hostKey);
+      if (!list || signal?.aborted) return;
+      const terminal = list.terminals.find(
+        (item) => item.id === target.terminalId,
       );
-      if (!result?.ok || signal?.aborted) return;
-      const terminal = result.result.terminals.find(
-        (item) => item.id === target.terminalId && !item.teamPreviousParent,
-      );
-      if (terminal) await openAttention({ host, terminal }, { signal });
+      if (terminal) await openAttention({ host, terminal }, { signal, list });
     },
   );
 
+  useLayoutEffect(() => {
+    if (!openingTeam) return;
+    webNotifications.finish(
+      openingTeam.signal,
+      teamsHostRef.current?.publicKey === openingTeam.hostKey,
+    );
+    setOpeningTeam(undefined);
+  }, [openingTeam, teamsHostRef]);
+
   useEffect(() => {
-    if (
-      attentionToOpen?.notificationCwd &&
-      (selectedTarget?.host.publicKey !== attentionToOpen.host.publicKey ||
-        !samePath(selectedTarget.cwd, attentionToOpen.notificationCwd) ||
-        connection.isRevoked(attentionToOpen.host.publicKey))
-    ) {
+    if (!attentionToOpen) return;
+    const { notification, host, terminal } = attentionToOpen;
+    if (notification) {
+      const { signal } = notification;
+      const current = terminalLists[host.publicKey]?.terminals.find(
+        (item) => item.id === terminal.id && !item.teamPreviousParent,
+      );
+      if (
+        signal.aborted ||
+        scope !== notification.scope ||
+        selectedTarget?.host.publicKey !== host.publicKey ||
+        connection.isRevoked(host.publicKey) ||
+        !connectedHosts.includes(host.publicKey) ||
+        !current ||
+        (layoutError === "load" && !layoutLoading)
+      ) {
+        webNotifications.finish(signal);
+        setAttentionToOpen(undefined);
+        return;
+      }
+      if (layoutLoading || loadedLayoutScope !== scope) return;
+      if (!notification.activated) {
+        openTerminal(current);
+        setAttentionToOpen({
+          ...attentionToOpen,
+          notification: { ...notification, activated: true },
+        });
+        return;
+      }
+      const { tabs, activeTabId } = workspace.getSnapshot();
+      const selected = tabs.find((tab) => tab.id === activeTabId);
+      webNotifications.finish(
+        signal,
+        selected?.target.host.publicKey === host.publicKey &&
+          selected.terminalId === terminal.id,
+      );
       setAttentionToOpen(undefined);
       return;
     }
     if (
-      !attentionToOpen ||
       layoutLoading ||
       loadedLayoutScope !== scope ||
       selectedTarget?.host.publicKey !== attentionToOpen.host.publicKey ||
       !samePath(
         selectedTarget.cwd,
-        attentionToOpen.notificationCwd ??
-          childrenByHost[attentionToOpen.host.publicKey]?.find(
-            (child) => child.terminalId === attentionToOpen.terminal.id,
-          )?.parentCwd ??
-          attentionToOpen.terminal.worktreePath ??
-          attentionToOpen.terminal.cwd,
+        terminalWorkspacePath(
+          terminal,
+          childrenByHost[host.publicKey],
+          terminalLists[host.publicKey],
+        ),
       )
     )
       return;
@@ -405,6 +483,10 @@ export function useWorkspaceRouting({
     setAttentionToOpen(undefined);
   }, [
     attentionToOpen,
+    openingNotification,
+    connectedHosts,
+    terminalLists,
+    layoutError,
     layoutLoading,
     loadedLayoutScope,
     scope,

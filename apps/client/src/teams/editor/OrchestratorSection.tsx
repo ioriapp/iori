@@ -76,7 +76,7 @@ export function OrchestratorSection({
             {
               field: "checkMinutes",
               label: "Check on working children",
-              hint: "While a child keeps working, the orchestrator reads its screen at this interval. Each check uses the orchestrator's tokens.",
+              hint: "While a child keeps working, iori prompts the orchestrator to check on it at this interval. Each reminder uses the orchestrator’s tokens.",
               minutes: team.checkMinutes,
             },
             {
@@ -97,6 +97,7 @@ export function OrchestratorSection({
                 <>
                   <LimitInput
                     key={`${team.id}-${field}`}
+                    interval
                     value={String(minutes)}
                     label={`${t(label)}: ${t("Interval in minutes")}`}
                     min={1}

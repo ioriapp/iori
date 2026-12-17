@@ -847,7 +847,13 @@ export const parseFoldersCreateResult: (value: unknown) => FoldersCreateResult =
 export function parseFoldersHistoryResult(value: unknown) {
   const input = record(value);
   if (!Array.isArray(input.folders)) return fail("folders must be an array");
-  return { folders: input.folders.map(parseFolderHistoryItem) };
+  return {
+    folders: input.folders.map(parseFolderHistoryItem),
+    // Hosts without priority reads return the complete history without this flag.
+    ...(input.partial === undefined
+      ? {}
+      : { partial: boolean(input.partial, "partial") }),
+  };
 }
 
 export function parseFoldersOpenResult(value: unknown) {

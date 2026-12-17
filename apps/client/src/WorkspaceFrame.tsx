@@ -6,7 +6,11 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import type { CSSProperties, DragEvent as ReactDragEvent } from "react";
+import type {
+  CSSProperties,
+  DragEvent as ReactDragEvent,
+  ReactNode,
+} from "react";
 import { cn } from "cn";
 import type {
   ForgeStatus,
@@ -29,7 +33,10 @@ import {
 } from "./DockLayout.tsx";
 import { forgeKey, forgeMark } from "./forge-status.ts";
 import { hostPathKey, samePath } from "./host-path.ts";
-import { useIssueRepositories } from "./issues/issue-repositories.ts";
+import {
+  issueRepositoryKey,
+  useIssueRepositories,
+} from "./issues/issue-repositories.ts";
 import type { OpenWorktree } from "./MobileHome.tsx";
 import { hasWindowChrome, native } from "./native.ts";
 import { useIsMobile } from "./hooks/use-mobile.ts";
@@ -37,6 +44,7 @@ import { useMobileWorkspaceRestore } from "./hooks/use-mobile-workspace.ts";
 import { Navigation, worktreesOf } from "./Navigation.tsx";
 import { RepeatedOutputContext } from "./RepeatedOutput.tsx";
 import { useWebPresenceTarget } from "./notifications.ts";
+import { webNotifications } from "./web-push.ts";
 import { QuickOpenAllDialog } from "./navigation/QuickOpenAllDialog.tsx";
 import {
   buildQuickOpenSnapshot,
@@ -74,6 +82,7 @@ import type {
 } from "./workspace-panel.tsx";
 import {
   basename,
+  readingTabTarget,
   WorkspaceViewServicesContext,
   worktreeLabel,
 } from "./workspace-panel.tsx";
@@ -87,7 +96,8 @@ import {
   worktreeRemovalFlow,
 } from "./worktree-removal-flow.ts";
 import { SidebarResize } from "./workspace/SidebarResize.tsx";
-import { StatusBar } from "./workspace/StatusBar.tsx";
+import { useUsageStatus } from "./usage/UsageStatus.tsx";
+import { ConnectionNotice, StatusBar } from "./workspace/StatusBar.tsx";
 import { TerminalWaiting } from "./workspace/TerminalWaiting.tsx";
 import type {
   AttentionRequest,
@@ -98,6 +108,7 @@ import type {
 } from "./workspace/types.ts";
 import { useHostData } from "./workspace/use-host-data.ts";
 import { useWorkspaceCommands } from "./workspace/use-workspace-commands.ts";
+import { hostDataNotices } from "./workspace/HostDataNotices.tsx";
 import { useWorkspaceLayout } from "./workspace/use-workspace-layout.ts";
 import { useWorkspaceMaximize } from "./workspace/use-workspace-maximize.ts";
 import {
@@ -132,10 +143,13 @@ export type { LastWorkspaceTarget };
 type WorkspaceStatusCommandsState = {
   commands: WorkspaceCommand[];
   commandTerminals: TerminalSummary[];
-  assignedPort?: { name: string; port: number };
+  assignedPort?: { name: string; port: number; hostKey: string };
   onRunCommand: (command: WorkspaceCommand) => void;
-  onRestartCommand: (terminalId: string) => void;
-  onStopCommand: (terminalId: string) => void;
+  onRestartCommand: (
+    terminalId: string,
+    report: (error: string) => void,
+  ) => void;
+  onStopCommand: (terminalId: string, report: (error: string) => void) => void;
   onShowTab: (terminal: TerminalSummary) => void;
   onEditCommands: () => void;
 };
@@ -147,6 +161,7 @@ function WorkspaceFrameInner({
   state,
   t,
   onSettings,
+  onRegisterNewHost,
   onOpenIntegrations,
   onOpenWorkspaceSettings,
   language,
@@ -188,10 +203,12 @@ function WorkspaceFrameInner({
   onInputPreferences,
   defaultShellChange,
   onMaintenanceClisReader,
+  mobileUsage,
   onUsageHostChange,
   onStatusCommandsChange,
 }: WorkspaceFrameProps &
   PopoutReadingViewProps & {
+    mobileUsage: ReactNode;
     onUsageHostChange: (hostKey: string) => void;
     onStatusCommandsChange: (state: WorkspaceStatusCommandsState) => void;
   }) {
@@ -312,6 +329,11 @@ function WorkspaceFrameInner({
   });
 
   const currentHostKey = selectedTarget?.host.publicKey ?? "";
+  const restoreTarget = webNotifications.pending()
+    ? undefined
+    : isMobile
+      ? mobileSession.pending
+      : lastWorkspaceTarget;
 
   const {
     terminalLists,
@@ -320,11 +342,13 @@ function WorkspaceFrameInner({
     applyHandoff,
     replacementParent,
     loadTerminals,
+    readTerminals,
     histories,
     loadedHistoryHosts,
     historyError,
     removeError,
     refreshHistory,
+    resolveFolder,
     openFolder,
     reorderFolders,
     removeFromSidebar,
@@ -339,7 +363,9 @@ function WorkspaceFrameInner({
   } = useHostData({
     hosts,
     connectedHosts: state.connectedHosts,
-    selectedHostKey: currentHostKey,
+    preferredTarget: selectedTarget
+      ? { hostKey: currentHostKey, worktreePath: selectedTarget.worktree.path }
+      : restoreTarget,
     defaultShellChange,
     inputPreferences,
     onInputPreferences,
@@ -406,6 +432,7 @@ function WorkspaceFrameInner({
     loadedLayoutScope,
     layoutError,
     closedPanels,
+    prefetchLayout,
     loadTargetLayout,
     retryLayoutSave,
     discardLayout,
@@ -417,6 +444,7 @@ function WorkspaceFrameInner({
     dock,
     scope,
     selectedTarget,
+    restoreTarget,
     displayTabsRef,
     tabs,
     activeTabId,
@@ -444,6 +472,7 @@ function WorkspaceFrameInner({
   const {
     pickers: cliList,
     error: cliError,
+    loading: cliLoading,
     reload: reloadClis,
   } = useCliList(
     currentHostKey,
@@ -472,6 +501,7 @@ function WorkspaceFrameInner({
     createTerminal,
     resumeExternalSession,
     runCommand,
+    changeCommandTerminalFor,
     restartCommand,
     stopCommand,
     chooseShell,
@@ -480,7 +510,6 @@ function WorkspaceFrameInner({
     terminalClose,
     terminalCloseAllDialog,
     closeAllTerminals,
-    closeTerminal,
     recentTerminal,
     splitGroup,
     dropSidebarView,
@@ -542,7 +571,6 @@ function WorkspaceFrameInner({
   const {
     repeatedOutput,
     openingNotification,
-    attentionToOpen,
     attentionItems,
     setAttentionToOpen,
     openAttention,
@@ -567,6 +595,9 @@ function WorkspaceFrameInner({
     allFolders,
     sidebarFolders,
     terminalLists,
+    readTerminals,
+    resolveFolder,
+    prefetchLayout,
     childrenByHost,
     childDisplay,
     notificationPreferences,
@@ -577,6 +608,7 @@ function WorkspaceFrameInner({
     selectedTarget,
     scope,
     layoutLoading,
+    layoutError,
     loadedLayoutScope,
     teamsHostRef,
     workspace,
@@ -661,6 +693,29 @@ function WorkspaceFrameInner({
   const navigationHosts = [...hosts].sort((a, b) =>
     sidebarOrder(hostOrder ?? [])(a.publicKey, b.publicKey),
   );
+  const hostData = {
+    hosts: navigationHosts,
+    connectedHosts: state.connectedHosts,
+    loadedHistoryHosts,
+    historyError,
+    onRetryHistory: refreshHistory,
+    terminalStatus,
+    onRetryTerminals: loadTerminals,
+  };
+  const dataNotices = hostDataNotices(hostData);
+  const [terminalErrors, setTerminalErrors] = useState<
+    Record<string, Record<string, string>>
+  >({});
+  const reportTerminalError =
+    (hostKey: string, terminalId: string) => (error: string) => {
+      setTerminalErrors((previous) => {
+        if (!error && !previous[hostKey]?.[terminalId]) return previous;
+        const errors = { ...previous[hostKey] };
+        if (error) errors[terminalId] = error;
+        else delete errors[terminalId];
+        return { ...previous, [hostKey]: errors };
+      });
+    };
   const navigationFolders = [...sidebarFolders].sort(
     (a, b) =>
       (a.folder.sidebarPosition ?? Infinity) -
@@ -1038,7 +1093,6 @@ function WorkspaceFrameInner({
   );
 
   const target = selectedTarget;
-  const targetName = target ? basename(target.worktree.path) : "";
   const startName = target
     ? target.folder.kind === "git"
       ? worktreeLabel(
@@ -1075,9 +1129,9 @@ function WorkspaceFrameInner({
   const assignedPort = useMemo(
     () =>
       assignedPortValue !== undefined && startName
-        ? { name: startName, port: assignedPortValue }
+        ? { name: startName, port: assignedPortValue, hostKey: currentHostKey }
         : undefined,
-    [assignedPortValue, startName],
+    [assignedPortValue, startName, currentHostKey],
   );
 
   const openWorkspaceCommands = useCallback(() => {
@@ -1085,43 +1139,17 @@ function WorkspaceFrameInner({
     onSettings(currentHostKey, workspacePath, "commands");
   }, [currentHostKey, onSettings, workspacePath]);
 
-  const changeCommandTerminalFor = useCallback(
-    async (
-      hostKey: string,
-      terminalId: string,
-      restart: boolean,
-    ): Promise<boolean> => {
-      try {
-        const result = await connection.requestHost(
-          hostKey,
-          restart ? "workspace.commands.restart" : "workspace.commands.stop",
-          { terminalId },
-        );
-        if (!result?.ok) return false;
-        applyTerminalEventFor(hostKey, {
-          type: "terminal.updated",
-          terminal: result.result.terminal,
-        });
-        return true;
-      } catch {
-        // Handled by host error/notification or next list refresh.
-        return false;
-      }
-    },
-    [applyTerminalEventFor],
-  );
-
   const statusCommandHandlersRef = useRef({
     runCommand: (command: WorkspaceCommand) => void runCommand(command),
-    restartCommand: (terminalId: string) => void restartCommand(terminalId),
-    stopCommand: (terminalId: string) => void stopCommand(terminalId),
+    restartCommand,
+    stopCommand,
     showTab: (terminal: TerminalSummary) => openTerminal(terminal),
     editCommands: openWorkspaceCommands,
   });
   statusCommandHandlersRef.current = {
     runCommand: (command: WorkspaceCommand) => void runCommand(command),
-    restartCommand: (terminalId: string) => void restartCommand(terminalId),
-    stopCommand: (terminalId: string) => void stopCommand(terminalId),
+    restartCommand,
+    stopCommand,
     showTab: (terminal: TerminalSummary) => openTerminal(terminal),
     editCommands: openWorkspaceCommands,
   };
@@ -1131,13 +1159,13 @@ function WorkspaceFrameInner({
     [],
   );
   const statusOnRestartCommand = useCallback(
-    (terminalId: string) =>
-      statusCommandHandlersRef.current.restartCommand(terminalId),
+    (terminalId: string, report: (error: string) => void) =>
+      void statusCommandHandlersRef.current.restartCommand(terminalId, report),
     [],
   );
   const statusOnStopCommand = useCallback(
-    (terminalId: string) =>
-      statusCommandHandlersRef.current.stopCommand(terminalId),
+    (terminalId: string, report: (error: string) => void) =>
+      void statusCommandHandlersRef.current.stopCommand(terminalId, report),
     [],
   );
   const statusOnShowTab = useCallback(
@@ -1206,6 +1234,7 @@ function WorkspaceFrameInner({
       shells={shells}
       clis={cliList.clis}
       cliError={cliError}
+      cliLoading={cliLoading}
       defaultShellId={terminalList?.defaultShell}
       shellStatus={shellStatus}
       commands={workspaceCommands}
@@ -1238,12 +1267,14 @@ function WorkspaceFrameInner({
       </WorkspaceStartScreen>
     );
 
+  const mobileTerminalSearch = useRef<() => void>(null);
   const renderAll = createWorkspacePanelRenderer({
     startScreen,
     teamsHost,
     t,
     language,
     terminalLists,
+    dataNotices,
     openAttention,
     openGit,
     openTeams,
@@ -1294,8 +1325,10 @@ function WorkspaceFrameInner({
     onRestartCommand: (hostKey, terminalId) =>
       changeCommandTerminalFor(hostKey, terminalId, true),
     connectedHosts: state.connectedHosts,
+    openingNotification,
     foreground: state.foreground,
     mobileInput,
+    mobileTerminalSearch: isMobile ? mobileTerminalSearch : undefined,
     focusRequest,
     focusConsumed,
     claimTerminals,
@@ -1336,6 +1369,7 @@ function WorkspaceFrameInner({
     addTeam: (team, groupId) =>
       void createTerminal(undefined, groupId, undefined, undefined, team),
     cliError,
+    cliLoading,
     addCli: (cli, groupId) =>
       void createTerminal(undefined, groupId, undefined, cli),
     launcherActive: !teamsHost,
@@ -1381,7 +1415,7 @@ function WorkspaceFrameInner({
     stopCommand: (terminalId) => void stopCommand(terminalId),
     openCommandTerminal: (terminal, groupId) => openTerminal(terminal, groupId),
     openWorkspaceCommands,
-    closeTerminal,
+    closeTerminal: terminalClose.request,
     stopChild: (childId) => {
       const child = childrenByHost[currentHostKey]?.find(
         (entry) => entry.id === childId,
@@ -1410,7 +1444,8 @@ function WorkspaceFrameInner({
   const layoutReady = Boolean(
     target && !layoutLoading && loadedLayoutScope === scope,
   );
-  const activeMobileTab = tabs.find((tab) => tab.id === activeTabId) ?? tabs[0];
+  const activeMobileTab =
+    displayTabs.find((tab) => tab.id === activeTabId) ?? displayTabs[0];
   const displayedTab = isMobile ? activeMobileTab : activeTab;
   useWebPresenceTarget({
     hostKey: currentHostKey,
@@ -1471,7 +1506,7 @@ function WorkspaceFrameInner({
           void openAttention(attentionItems[0]);
         }}
         t={t}
-        hosts={navigationHosts}
+        {...hostData}
         clisRevision={clisRevision}
         onReorderHosts={onReorderHosts}
         collapsedKeys={sidebarCollapsed}
@@ -1482,7 +1517,6 @@ function WorkspaceFrameInner({
         onArchivedChange={onSidebarArchivedChange}
         clientOs={state.initial?.clientOs}
         onOpenQuickOpen={() => handleQuickOpenAllChange(true)}
-        loadedHistoryHosts={loadedHistoryHosts}
         onReorderFolders={(hostKey, paths) =>
           void reorderFolders(hostKey, paths)
         }
@@ -1499,7 +1533,6 @@ function WorkspaceFrameInner({
           setTeamToOpen(undefined);
           openTeams(host);
         }}
-        connectedHosts={state.connectedHosts}
         folders={navigationFolders}
         selected={
           target && !teamsHost
@@ -1510,10 +1543,8 @@ function WorkspaceFrameInner({
               }
             : undefined
         }
-        historyError={historyError}
         removeError={removeError}
         dragViews={!isMobile}
-        onRetryHistory={(hostKey) => void refreshHistory(hostKey)}
         onSelectWorktree={(host, folder, worktree) =>
           leaveTeams(() => {
             setTeamsHost(undefined);
@@ -1616,7 +1647,6 @@ function WorkspaceFrameInner({
         isChildWorktree={isChildWorktreeFor}
         sessionsFor={sessionsForWorktree}
         activeTerminalId={activeTerminalId}
-        terminalErrors={terminalClose.errors}
         onOpenTerminal={(terminalId, hostKey) => {
           const host = hosts.find((item) => item.publicKey === hostKey);
           const summary = terminalLists[hostKey]?.terminals.find(
@@ -1628,13 +1658,30 @@ function WorkspaceFrameInner({
               if (host) void openAttention({ host, terminal: summary });
             });
         }}
-        onCloseTerminal={closeTerminal}
+        terminalErrors={terminalErrors}
+        onCloseTerminal={(hostKey, terminalId) =>
+          terminalClose.request(
+            hostKey,
+            terminalId,
+            reportTerminalError(hostKey, terminalId),
+          )
+        }
         onCloseAllTerminals={closeAllTerminals}
         onRestartCommand={(hostKey, terminalId) => {
-          void changeCommandTerminalFor(hostKey, terminalId, true);
+          void changeCommandTerminalFor(
+            hostKey,
+            terminalId,
+            true,
+            reportTerminalError(hostKey, terminalId),
+          );
         }}
         onStopCommand={(hostKey, terminalId) => {
-          void changeCommandTerminalFor(hostKey, terminalId, false);
+          void changeCommandTerminalFor(
+            hostKey,
+            terminalId,
+            false,
+            reportTerminalError(hostKey, terminalId),
+          );
         }}
         onAddFolder={(hostKey) => {
           void connection.selectHost(hostKey);
@@ -1644,6 +1691,7 @@ function WorkspaceFrameInner({
           void removeFromSidebar(hostKey, folder)
         }
         onSettings={onSettings}
+        onRegisterNewHost={onRegisterNewHost}
       />
       <main
         className={cn(
@@ -1708,22 +1756,34 @@ function WorkspaceFrameInner({
               <TerminalWaiting t={t} />
             ) : (
               <WorkspaceBody
+                mobileUsage={mobileUsage}
                 target={target}
-                targetName={targetName}
+                readingPath={
+                  isMobile && activeMobileTab
+                    ? readingTabTarget(activeMobileTab, viewServices.worktrees)
+                        .path
+                    : undefined
+                }
+                hasIssues={Boolean(
+                  target &&
+                  issueRepositories[
+                    issueRepositoryKey(
+                      currentHostKey,
+                      target.folder.workspacePath,
+                    )
+                  ],
+                )}
                 scope={scope}
                 isMobile={isMobile}
                 sidebarHasFolders={sidebarFolders.length > 0}
                 layoutError={layoutError}
                 layoutLoading={layoutLoading}
                 layoutReady={layoutReady}
-                pendingOpen={Boolean(
-                  boardToOpen ||
-                  viewToOpen ||
-                  (isMobile && attentionToOpen?.notificationCwd),
-                )}
+                pendingOpen={Boolean(boardToOpen || viewToOpen)}
                 tabs={tabs}
                 activeMobileTab={activeMobileTab}
                 openWorktrees={openWorktrees}
+                dataNotices={dataNotices}
                 connectedHosts={state.connectedHosts}
                 mobileBoards={mobileBoards}
                 terminalLists={terminalLists}
@@ -1766,6 +1826,7 @@ function WorkspaceFrameInner({
                 onSelectTab={(tabId) => activateTab(tabId)}
                 onOpenView={(kind) => addPanel(kind)}
                 onOpenTerminalSession={(terminal) => openTerminal(terminal)}
+                onSearchTerminal={() => mobileTerminalSearch.current?.()}
                 onCloseTab={(tabId) => handleCloseTab(tabId)}
                 onDockReady={onDockReady}
                 onCloseMaximize={closeMaximize}
@@ -1827,6 +1888,7 @@ function WorkspaceFrameInner({
         />
       )}
       <QuickOpenAllDialog
+        dataNotices={dataNotices}
         open={quickOpenAll}
         onOpenChange={handleQuickOpenAllChange}
         isMobile={isMobile}
@@ -1895,6 +1957,13 @@ export function WorkspaceFrame(
   const [usageHost, setUsageHost] = useState(props.state.host?.publicKey ?? "");
   const [statusCommands, setStatusCommands] =
     useState<WorkspaceStatusCommandsState>();
+  const usage = useUsageStatus({
+    hostKey: usageHost,
+    connected: props.state.connectedHosts.includes(usageHost),
+    revision: `${props.clisRevision}:${props.defaultShellChange?.revision ?? 0}:${props.state.connectedHosts.join(",")}`,
+    language: props.language,
+    mobile: isMobile,
+  });
   const statusHosts = (props.state.initial?.hosts ?? []).map(
     (host) => props.state.observedHosts[host.publicKey] ?? host,
   );
@@ -1906,7 +1975,16 @@ export function WorkspaceFrame(
           hasWindowChrome && "relative",
         )}
         data-iori-view="workspace"
+        data-iori-state={
+          isMobile &&
+          props.showConnection &&
+          props.state.host &&
+          props.state.connected
+            ? "connected"
+            : undefined
+        }
       >
+        {isMobile && <ConnectionNotice {...props} mobile />}
         <SidebarProvider
           className={cn(
             "workspace relative isolate h-0 min-h-0 flex-1 overflow-clip bg-sidebar",
@@ -1927,46 +2005,42 @@ export function WorkspaceFrame(
         >
           <WorkspaceFrameInner
             {...props}
+            mobileUsage={isMobile && usage}
             onUsageHostChange={setUsageHost}
             onStatusCommandsChange={setStatusCommands}
           />
         </SidebarProvider>
-        <StatusBar
-          state={props.state}
-          t={props.t}
-          showConnection={props.showConnection}
-          disconnectedSeconds={props.disconnectedSeconds}
-          staleNote={props.staleNote}
-          language={props.language}
-          clisRevision={props.clisRevision}
-          usageHost={usageHost}
-          defaultShellChange={props.defaultShellChange}
-          accessory={
-            <div className="ms-auto flex items-center gap-1">
-              {statusCommands && !isMobile && (
-                <WorkspaceCommandsPopover
-                  commands={statusCommands.commands}
-                  commandTerminals={statusCommands.commandTerminals}
-                  assignedPort={statusCommands.assignedPort?.port}
-                  onRunCommand={statusCommands.onRunCommand}
-                  onRestartCommand={statusCommands.onRestartCommand}
-                  onStopCommand={statusCommands.onStopCommand}
-                  onShowTab={statusCommands.onShowTab}
-                  onEditCommands={statusCommands.onEditCommands}
-                  t={props.t}
-                />
-              )}
-              {!isMobile && native.canPortForward() && (
-                <PortForwardPopover
-                  hosts={statusHosts}
-                  connectedHosts={props.state.connectedHosts}
-                  assignedPort={statusCommands?.assignedPort}
-                  t={props.t}
-                />
-              )}
-            </div>
-          }
-        />
+        {!isMobile && (
+          <StatusBar
+            {...props}
+            usage={usage}
+            accessory={
+              <div className="ms-auto flex min-w-0 shrink-0 items-center gap-0.5 empty:hidden lg:gap-1">
+                {statusCommands && (
+                  <WorkspaceCommandsPopover
+                    commands={statusCommands.commands}
+                    commandTerminals={statusCommands.commandTerminals}
+                    assignedPort={statusCommands.assignedPort?.port}
+                    onRunCommand={statusCommands.onRunCommand}
+                    onRestartCommand={statusCommands.onRestartCommand}
+                    onStopCommand={statusCommands.onStopCommand}
+                    onShowTab={statusCommands.onShowTab}
+                    onEditCommands={statusCommands.onEditCommands}
+                    t={props.t}
+                  />
+                )}
+                {native.canPortForward() && (
+                  <PortForwardPopover
+                    hosts={statusHosts}
+                    connectedHosts={props.state.connectedHosts}
+                    assignedPort={statusCommands?.assignedPort}
+                    t={props.t}
+                  />
+                )}
+              </div>
+            }
+          />
+        )}
       </div>
     </TooltipProvider>
   );

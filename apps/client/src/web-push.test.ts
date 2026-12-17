@@ -170,6 +170,7 @@ test("Service Worker は通知を表示し、Files 専用タブを除外して�
     main,
   ];
   let options: NotificationOptions = {};
+  let attempt = 0;
   const self = Object.assign(new EventTarget(), {
     location: { origin },
     registration: {
@@ -196,6 +197,7 @@ test("Service Worker は通知を表示し、Files 専用タブを除外して�
       URL,
       URLSearchParams,
       btoa,
+      crypto: { randomUUID: () => String(++attempt) },
     },
   );
   function dispatch(name: string, detail: object) {
@@ -230,21 +232,29 @@ test("Service Worker は通知を表示し、Files 専用タブを除外して�
   const notification = { data: options.data, close: () => calls.push("close") };
   await dispatch("notificationclick", { notification });
   const filter = { type: "window", includeUncontrolled: true };
+  const prepare = (id: string) => ({
+    type: "iori:notification-prepare",
+    id,
+    target,
+  });
   assert.deepEqual(calls.splice(0), [
     "close",
     filter,
+    prepare("1"),
     "closed",
-    "closing",
+    { type: "iori:notification-cancel", id: "1" },
+    prepare("1"),
     "focus",
-    { type: "iori:notification-click", target },
+    { type: "iori:notification-click", id: "1", target },
   ]);
   windows.pop();
   await dispatch("notificationclick", { notification });
   assert.deepEqual(calls.splice(0), [
     "close",
     filter,
+    prepare("2"),
     "closed",
-    "closing",
+    { type: "iori:notification-cancel", id: "2" },
     "/#notify=" + Buffer.from(JSON.stringify(target)).toString("base64url"),
   ]);
   windows.length = 0;

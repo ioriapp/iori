@@ -71,7 +71,8 @@ type Props = {
   t: (key: string) => string;
 };
 
-const toolbarButtonClass = "h-10 min-w-10 shrink-0 gap-1.5 px-2 text-xs";
+const toolbarButtonClass =
+  "h-10 min-h-[40px] min-w-[40px] shrink-0 gap-1 px-1 text-xs";
 
 type DraftSelection = Parameters<HTMLTextAreaElement["setSelectionRange"]>;
 
@@ -175,6 +176,7 @@ export function MobileInputControls({
 }: Props) {
   const field = useRef<HTMLTextAreaElement>(null);
   const expandedField = useRef<HTMLTextAreaElement>(null);
+  const keyStrip = useRef<HTMLDivElement>(null);
   const restoreFocus = useRef(false);
   const selection = useRef<DraftSelection>([0, 0]);
   const bindField = useCallback(
@@ -242,6 +244,24 @@ export function MobileInputControls({
     if (!visible || !textarea) return;
     return observeDraftSize(textarea, resizeField);
   }, [live, visible, resizeField]);
+  useLayoutEffect(() => {
+    const strip = keyStrip.current;
+    if (!visible || !strip) return;
+    const update = () => {
+      strip.dataset.right = String(
+        strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1,
+      );
+    };
+    const observer = new ResizeObserver(update);
+    observer.observe(strip);
+    for (const button of strip.children) observer.observe(button);
+    strip.addEventListener("scroll", update);
+    update();
+    return () => {
+      observer.disconnect();
+      strip.removeEventListener("scroll", update);
+    };
+  }, [visible, keys]);
   const send = () => {
     if (!onBatchSend()) return;
     if (expanded) restoreFocus.current = true;
@@ -253,7 +273,7 @@ export function MobileInputControls({
       type="button"
       variant="secondary"
       size="icon-sm"
-      className="size-10 shrink-0"
+      className="size-10 min-h-[40px] min-w-[40px] shrink-0"
       onPointerDown={(event) => event.preventDefault()}
       onClick={send}
       aria-label={t("Send")}
@@ -267,13 +287,17 @@ export function MobileInputControls({
     <div
       ref={registerLowerBand}
       className={cn(
-        "mobile-terminal-controls terminal-mobile-controls z-(--z-sticky) flex max-h-full w-full shrink-0 flex-col border-t border-border bg-background",
-        live && "pb-[max(0.3125rem,env(safe-area-inset-bottom))]",
+        "mobile-terminal-controls terminal-mobile-controls z-(--z-sticky) max-h-[calc(100%-2.5rem)] w-full shrink-0 flex-col border-t border-border bg-background",
+        visible ? "flex" : "hidden",
+        live && "pb-1",
       )}
       data-iori-panel="terminal-mobile-controls"
     >
-      <div className="flex min-h-11 min-w-0 items-center gap-0.5 px-1 py-0.5">
-        <div className="flex min-w-0 flex-1 touch-pan-x items-center gap-0.5 overflow-x-auto overflow-y-hidden whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div className="flex min-h-[44px] min-w-0 items-center pl-1 py-0.5">
+        <div
+          ref={keyStrip}
+          className="no-scrollbar flex min-w-0 flex-1 touch-pan-x items-center gap-0.5 overflow-x-auto overflow-y-hidden pr-1 whitespace-nowrap data-[right=true]:[mask-image:linear-gradient(to_right,var(--foreground)_calc(100%-1.5rem),transparent)]"
+        >
           <Button
             variant={live ? "secondary" : "ghost"}
             size={showButtonNames ? "sm" : "icon-sm"}
@@ -361,16 +385,16 @@ export function MobileInputControls({
             setExpanded(open);
           }}
         >
-          <div className="flex min-h-0 items-end gap-1.5 border-t border-border bg-background px-2 pt-1.5 pb-[max(0.3125rem,env(safe-area-inset-bottom))]">
+          <div className="flex min-h-0 items-end gap-1.5 border-t border-border bg-background px-2 py-1.5 [@media(max-height:499px)]:py-0.5">
             <Textarea
               ref={bindField}
               rows={1}
-              className="max-h-full min-h-10 min-w-0 flex-1 field-sizing-fixed overflow-y-auto rounded-md border border-input bg-card px-2.5 py-2 text-[1rem] leading-5 text-foreground"
+              className="max-h-full min-h-[40px] min-w-0 flex-1 field-sizing-fixed overflow-y-auto rounded-md border border-input bg-card px-2.5 py-2 text-[1rem] leading-5 text-foreground [@media(max-height:499px)]:max-h-[calc(2lh+1rem+2px)]"
               value={batchText}
               onChange={(event) => onBatchText(event.target.value)}
               onBlur={onBatchBlur}
               placeholder={inputPlaceholder}
-              aria-label={t("Type a command…")}
+              aria-label={inputPlaceholder}
               data-iori-field="terminal-batch-input"
             />
             <SheetTrigger asChild>
@@ -378,7 +402,7 @@ export function MobileInputControls({
                 type="button"
                 variant="ghost"
                 size="icon-sm"
-                className="size-10 shrink-0"
+                className="size-10 min-h-[40px] min-w-[40px] shrink-0"
                 onPointerDown={(event) => event.preventDefault()}
                 aria-label={t("Expand input")}
                 data-iori-action="terminal-batch-expand"
@@ -412,7 +436,7 @@ export function MobileInputControls({
                 <Button
                   variant="ghost"
                   size="icon-sm"
-                  className="size-10 shrink-0"
+                  className="size-10 min-h-[40px] min-w-[40px] shrink-0"
                   onPointerDown={(event) => event.preventDefault()}
                   aria-label={t("Close")}
                   data-iori-action="terminal-batch-collapse"
@@ -434,7 +458,7 @@ export function MobileInputControls({
                 onBatchBlur();
               }}
               placeholder={inputPlaceholder}
-              aria-label={t("Type a command…")}
+              aria-label={inputPlaceholder}
               data-iori-field="terminal-expanded-input"
             />
             {pasteNotice}
@@ -495,9 +519,14 @@ function AccessoryButton({
         swipeKey && "flex-col gap-0 py-0.5 leading-[1.1]",
       )}
       data-iori-key={accessory.id}
-      aria-label={t(accessory.accessibilityLabel ?? accessory.label)}
+      aria-label={
+        accessory.literalLabel ??
+        t(accessory.accessibilityLabel ?? accessory.label)
+      }
       aria-description={
-        swipeKey ? `${t("Swipe up")}: ${swipeKey.label}` : undefined
+        swipeKey
+          ? `${t("Swipe up")}: ${swipeKey.literalLabel ?? t(swipeKey.accessibilityLabel ?? swipeKey.label)}`
+          : undefined
       }
       aria-pressed={pressed}
       disabled={disabled}

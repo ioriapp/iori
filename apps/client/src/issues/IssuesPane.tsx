@@ -46,7 +46,10 @@ import { formatDate } from "../reading/format.ts";
 import { connection } from "../connection.ts";
 import { native } from "../native.ts";
 import { requestIssues } from "./issue-requests.ts";
-import { IssueMarkdown } from "./IssueMarkdown.tsx";
+import {
+  loadIssueMarkdown,
+  useLazySurface,
+} from "../files/use-lazy-surface.tsx";
 import { IssuesFailure } from "./IssuesFailure.tsx";
 import { ForgeAction, ForgeNotice } from "../forge/ForgeFailure.tsx";
 import { toggleVariants } from "../components/ui/toggle.tsx";
@@ -437,7 +440,7 @@ function IssuesView({
 
   const head = (
     <div
-      className="sticky top-0 z-(--z-sticky) flex flex-col gap-2 border-b border-border bg-background px-3 py-2.5"
+      className="sticky top-0 z-(--z-sticky) flex shrink-0 flex-col gap-2 border-b border-border bg-background px-3 py-2.5 [@media(max-height:500px)]:static"
       data-iori-part="issues-head"
     >
       <div className="flex min-h-7 min-w-0 items-center gap-2 font-semibold">
@@ -459,7 +462,7 @@ function IssuesView({
           <Button
             variant="ghost"
             size="icon-sm"
-            className="[@media(pointer:coarse)]:size-11"
+            className="mobile:size-11 [@media(pointer:coarse)]:size-11"
             aria-label={t("Reload")}
             title={t("Reload")}
             pending={listBusy === "reset" || listBusy === "refresh"}
@@ -471,7 +474,7 @@ function IssuesView({
           <Button
             variant="ghost"
             size="icon-sm"
-            className="[@media(pointer:coarse)]:size-11"
+            className="mobile:size-11 [@media(pointer:coarse)]:size-11"
             aria-label={t("Open in browser")}
             title={t("Open in browser")}
             disabled={!browserUrl}
@@ -496,14 +499,14 @@ function IssuesView({
           >
             <ToggleGroupItem
               value="open"
-              className="h-7 px-2.5 text-xs [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:px-3"
+              className="h-7 px-2.5 text-xs mobile:min-h-11 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:px-3"
               data-iori-action="issues-open"
             >
               Open
             </ToggleGroupItem>
             <ToggleGroupItem
               value="closed"
-              className="h-7 px-2.5 text-xs [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:px-3"
+              className="h-7 px-2.5 text-xs mobile:min-h-11 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:px-3"
               data-iori-action="issues-closed"
             >
               Closed
@@ -516,7 +519,7 @@ function IssuesView({
                 type="button"
                 className={cn(
                   toggleVariants({ variant: "outline", size: "sm" }),
-                  "h-7 min-w-0 max-w-full px-2.5 text-xs data-[filtered=true]:border-primary/55 data-[filtered=true]:bg-primary/18 data-[filtered=true]:text-foreground [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:px-3",
+                  "h-7 min-w-0 max-w-full px-2.5 text-xs data-[filtered=true]:border-primary/55 data-[filtered=true]:bg-primary/18 data-[filtered=true]:text-foreground mobile:min-h-11 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:px-3",
                 )}
                 data-filtered={chosen.length > 0}
                 data-iori-action="issues-labels"
@@ -565,7 +568,7 @@ function IssuesView({
                 <DropdownMenuCheckboxItem
                   key={label.name}
                   checked={view.labels.includes(label.name)}
-                  className="[@media(pointer:coarse)]:min-h-10"
+                  className="mobile:min-h-10 [@media(pointer:coarse)]:min-h-10"
                   data-iori-action="issues-label"
                   data-iori-label={label.name}
                   onSelect={(event) => event.preventDefault()}
@@ -628,17 +631,22 @@ function IssuesView({
         <ForgeNotice data-iori-state="issues-empty">
           <p>
             {t(
-              view.state === "open"
-                ? "There are no open Issues."
-                : "There are no closed Issues.",
+              view.labels.length > 0
+                ? view.state === "open"
+                  ? "No open Issues match the selected labels."
+                  : "No closed Issues match the selected labels."
+                : view.state === "open"
+                  ? "There are no open Issues."
+                  : "There are no closed Issues.",
             )}
           </p>
           {view.labels.length > 0 && (
             <ForgeAction
+              className="mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
               data-iori-action="issues-clear-labels"
               onClick={() => update({ labels: [] })}
             >
-              {t("Clear filters")}
+              {t("Clear label filters")}
             </ForgeAction>
           )}
         </ForgeNotice>
@@ -677,9 +685,11 @@ function IssuesView({
                   {issue.comments > 0 && (
                     <span
                       className="ml-1.5 inline-flex items-center gap-1"
-                      title={t("{value1} comments").replace("{value1}", () =>
-                        String(issue.comments),
-                      )}
+                      title={t(
+                        issue.comments === 1
+                          ? "{value1} comment"
+                          : "{value1} comments",
+                      ).replace("{value1}", () => String(issue.comments))}
                     >
                       <MessageSquare size={12} aria-hidden="true" />
                       {issue.comments}
@@ -710,6 +720,11 @@ function IssuesView({
   const currentDetail =
     selected !== undefined && detail?.number === selected ? detail : undefined;
   const issue = currentDetail?.issue;
+  const { Surface: IssueMarkdown, fallback: markdownFallback } = useLazySurface(
+    loadIssueMarkdown,
+    Boolean(issue?.body?.trim() || issue?.thread.length),
+    t,
+  );
   const detailFailure = currentDetail?.failure;
   const detailGone = Boolean(currentDetail?.gone);
   const summary =
@@ -727,11 +742,11 @@ function IssuesView({
       data-iori-issue-detail={selected}
     >
       {narrow && selected !== undefined && (
-        <div className="sticky top-0 z-(--z-sticky) flex h-9 shrink-0 items-center gap-1 border-b border-border bg-background px-1.5 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:px-1">
+        <div className="sticky top-0 z-(--z-sticky) flex h-9 shrink-0 items-center gap-1 border-b border-border bg-background px-1.5 mobile:min-h-11 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:px-1">
           <Button
             variant="ghost"
             size="icon-sm"
-            className="[@media(pointer:coarse)]:size-11"
+            className="mobile:size-11 [@media(pointer:coarse)]:size-11"
             aria-label={t("Back to list")}
             title={t("Back to list")}
             data-iori-action="issues-back"
@@ -809,9 +824,11 @@ function IssuesView({
                   )}
                   {" · "}
                   <span className="whitespace-nowrap">
-                    {t("{value1} comments").replace("{value1}", () =>
-                      String(summary.comments),
-                    )}
+                    {t(
+                      summary.comments === 1
+                        ? "{value1} comment"
+                        : "{value1} comments",
+                    ).replace("{value1}", () => String(summary.comments))}
                   </span>
                 </span>
               </div>
@@ -820,7 +837,8 @@ function IssuesView({
               {onStartIssue && (
                 <Button
                   size="default"
-                  disabled={!summary}
+                  disabled={!summary || detailGone}
+                  className="mobile:min-h-11"
                   data-iori-action="issue-start"
                   onClick={() =>
                     summary &&
@@ -837,6 +855,7 @@ function IssuesView({
                 variant="outline"
                 size="default"
                 disabled={!summary}
+                className="mobile:min-h-11"
                 data-iori-action="issue-open-browser"
                 onClick={() => summary && void native.openUrl(summary.url)}
               >
@@ -908,7 +927,13 @@ function IssuesView({
               className="flex flex-col divide-y divide-border"
               data-iori-part="issue-posts"
             >
-              {issue.body && (
+              {!issue.body?.trim() && issue.thread.length === 0 && (
+                <ForgeNotice>
+                  <p>{t("No description or comments.")}</p>
+                </ForgeNotice>
+              )}
+              {markdownFallback}
+              {IssueMarkdown && issue.body?.trim() && (
                 <article
                   className="min-w-0 py-4 first:pt-0"
                   data-iori-part="issue-body"
@@ -928,27 +953,28 @@ function IssuesView({
                   />
                 </article>
               )}
-              {issue.thread.map((comment) => (
-                <article
-                  key={comment.id}
-                  className="min-w-0 py-4 first:pt-0"
-                  data-iori-part="issue-comment"
-                >
-                  <header className="mb-2 flex flex-wrap items-center gap-2 text-xs">
-                    <b className="font-semibold text-foreground">
-                      {comment.author}
-                    </b>
-                    <span className="text-muted-foreground">
-                      {formatDate(comment.createdAt, locale)}
-                    </span>
-                  </header>
-                  <IssueMarkdown
-                    text={comment.body}
-                    base={issue.url}
-                    locale={locale}
-                  />
-                </article>
-              ))}
+              {IssueMarkdown &&
+                issue.thread.map((comment) => (
+                  <article
+                    key={comment.id}
+                    className="min-w-0 py-4 first:pt-0"
+                    data-iori-part="issue-comment"
+                  >
+                    <header className="mb-2 flex flex-wrap items-center gap-2 text-xs">
+                      <b className="font-semibold text-foreground">
+                        {comment.author}
+                      </b>
+                      <span className="text-muted-foreground">
+                        {formatDate(comment.createdAt, locale)}
+                      </span>
+                    </header>
+                    <IssueMarkdown
+                      text={comment.body}
+                      base={issue.url}
+                      locale={locale}
+                    />
+                  </article>
+                ))}
             </div>
           )}
         </div>

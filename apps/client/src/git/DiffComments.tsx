@@ -1,3 +1,5 @@
+import { translator } from "../i18n.ts";
+import { formatShortcut } from "../reading/format.ts";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
   ChevronDown,
@@ -21,11 +23,6 @@ function lineRangeLabel(startLine: number, endLine: number): string {
   return startLine === endLine ? `L${startLine}` : `L${startLine}–L${endLine}`;
 }
 
-function sideLabel(side: "old" | "new", ja: boolean): string {
-  if (ja) return side === "old" ? "変更前" : "変更後";
-  return side === "old" ? "Old" : "New";
-}
-
 export function DiffCommentComposer({
   path,
   side,
@@ -45,7 +42,7 @@ export function DiffCommentComposer({
   onSubmit: (body: string) => void;
   onCancel: () => void;
 }) {
-  const ja = locale.startsWith("ja");
+  const t = translator(locale);
   const isEditing = initialBody.length > 0;
   const [body, setBody] = useState(initialBody);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -83,7 +80,7 @@ export function DiffCommentComposer({
           {lineRangeLabel(startLine, endLine)}
         </span>
         <span className="rounded-xs bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">
-          {sideLabel(side, ja)}
+          {t(side === "old" ? "Before" : "After")}
         </span>
         <span className="min-w-0 truncate" title={path}>
           {path}
@@ -94,13 +91,15 @@ export function DiffCommentComposer({
         value={body}
         onChange={(event) => setBody(event.target.value)}
         onKeyDown={onKeyDown}
-        placeholder={ja ? "コメントを入力…" : "Write a comment…"}
-        aria-label={ja ? "コメント" : "Comment"}
+        placeholder={t("Write a comment…")}
+        aria-label={t("Comment")}
         data-iori-field="diff-comment-input"
         className="min-h-16 resize-y text-xs"
       />
       <div className="mt-2 flex items-center justify-between gap-2">
-        <span className="text-2xs text-muted-foreground">Ctrl+Enter / Esc</span>
+        <span className="text-2xs text-muted-foreground">
+          {formatShortcut("Ctrl+Enter / Esc")}
+        </span>
         <div className="flex items-center gap-1.5">
           <Button
             type="button"
@@ -109,7 +108,7 @@ export function DiffCommentComposer({
             data-iori-action="diff-comment-cancel"
             onClick={onCancel}
           >
-            {ja ? "キャンセル" : "Cancel"}
+            {t("Cancel")}
           </Button>
           <Button
             type="button"
@@ -119,13 +118,7 @@ export function DiffCommentComposer({
             disabled={body.trim().length === 0}
             onClick={submit}
           >
-            {isEditing
-              ? ja
-                ? "保存"
-                : "Save"
-              : ja
-                ? "コメントを追加"
-                : "Add comment"}
+            {t(isEditing ? "Save" : "Add comment")}
           </Button>
         </div>
       </div>
@@ -144,7 +137,7 @@ export function DiffCommentCard({
   onEdit: (id: string, body: string) => void;
   onDelete: (id: string) => void;
 }) {
-  const ja = locale.startsWith("ja");
+  const t = translator(locale);
   const [editing, setEditing] = useState(false);
 
   if (editing) {
@@ -176,7 +169,7 @@ export function DiffCommentCard({
           {lineRangeLabel(comment.startLine, comment.endLine)}
         </span>
         <span className="rounded-xs bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">
-          {sideLabel(comment.side, ja)}
+          {t(comment.side === "old" ? "Before" : "After")}
         </span>
         <span className="flex-1" />
         <Button
@@ -184,8 +177,8 @@ export function DiffCommentCard({
           variant="ghost"
           size="icon-xs"
           data-iori-action="diff-comment-edit"
-          aria-label={ja ? "編集" : "Edit"}
-          title={ja ? "編集" : "Edit"}
+          aria-label={t("Edit")}
+          title={t("Edit")}
           onClick={() => setEditing(true)}
         >
           <Pencil />
@@ -195,8 +188,8 @@ export function DiffCommentCard({
           variant="ghost"
           size="icon-xs"
           data-iori-action="diff-comment-delete"
-          aria-label={ja ? "削除" : "Delete"}
-          title={ja ? "削除" : "Delete"}
+          aria-label={t("Delete")}
+          title={t("Delete")}
           onClick={() => onDelete(comment.id)}
         >
           <Trash2 />
@@ -228,14 +221,14 @@ export function DiffCommentsBar({
   onClearAll: () => void;
   onSendToAgent: (terminalId?: string) => void;
 }) {
-  const ja = locale.startsWith("ja");
+  const t = translator(locale);
   const [expanded, setExpanded] = useState(false);
 
   if (comments.length === 0) return null;
 
-  const countLabel = ja
-    ? `コメント ${comments.length}件`
-    : `${comments.length} ${comments.length === 1 ? "comment" : "comments"}`;
+  const countLabel = t(
+    comments.length === 1 ? "{value1} comment" : "{value1} comments",
+  ).replace("{value1}", comments.length.toLocaleString(locale));
   const resolvedTargets: AgentTarget[] =
     targets ??
     (canSend
@@ -278,12 +271,12 @@ export function DiffCommentsBar({
           data-iori-action="diff-comments-clear"
           onClick={onClearAll}
         >
-          {ja ? "クリア" : "Clear"}
+          {t("Clear")}
         </Button>
         <AgentTargetPicker
           targets={canSend ? resolvedTargets : []}
           locale={locale}
-          label={ja ? "コメントをAgentへ送信" : "Send comments to Agent"}
+          label={t("Send comments to Agent")}
           actionId="diff-comments-send"
           size="xs"
           variant="default"
@@ -324,8 +317,8 @@ export function DiffCommentsBar({
                 size="icon-xs"
                 className="flex-none"
                 data-iori-action="diff-comment-delete"
-                aria-label={ja ? "削除" : "Delete"}
-                title={ja ? "削除" : "Delete"}
+                aria-label={t("Delete")}
+                title={t("Delete")}
                 onClick={() => onDeleteComment(comment.id)}
               >
                 <Trash2 />

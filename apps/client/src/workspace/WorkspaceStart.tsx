@@ -35,6 +35,7 @@ export function WorkspaceLauncher({
   shells,
   clis,
   cliError,
+  cliLoading,
   defaultShellId,
   shellStatus,
   commands,
@@ -73,6 +74,7 @@ export function WorkspaceLauncher({
   shells: TerminalShell[];
   clis: CliSummary[];
   cliError?: boolean;
+  cliLoading?: boolean;
   defaultShellId?: string;
   shellStatus: ShellStatus;
   commands: WorkspaceCommand[];
@@ -167,6 +169,7 @@ export function WorkspaceLauncher({
       shells={shells}
       clis={clis}
       cliError={cliError}
+      cliLoading={cliLoading}
       onCli={(cli) => {
         const pending = dock.pendingPosition;
         dock.pendingPosition = undefined;
@@ -276,7 +279,7 @@ export function WorkspaceEmptySurface({
   message,
   toggleLabel,
 }: {
-  message: string;
+  message: ReactNode;
   toggleLabel: string;
 }) {
   return (
@@ -287,9 +290,9 @@ export function WorkspaceEmptySurface({
         aria-label={toggleLabel}
       />
       <section className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-start gap-2 overflow-auto px-4 py-5 md:[justify-content:safe_center] md:p-8 [&>*]:shrink-0">
-        <p className="m-0 mb-4 text-sm text-muted-foreground md:mb-5">
+        <div className="m-0 mb-4 text-sm text-muted-foreground md:mb-5">
           {message}
-        </p>
+        </div>
       </section>
     </>
   );

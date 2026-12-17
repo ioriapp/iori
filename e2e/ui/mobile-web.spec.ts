@@ -25,11 +25,20 @@ test.describe("モバイルブラウザ", { tag: ["@phone", "@web-only"] }, () =
   }) => {
     const portrait = page.viewportSize()!;
     const id = await openTerminal(page, app);
-    for (const size of [{ width: 965, height: 450 }, portrait]) {
+    for (const { size, sameRow } of [
+      { size: { width: 965, height: 450 }, sameRow: true },
+      { size: portrait, sameRow: false },
+    ]) {
       await page.setViewportSize(size);
+      const tabs = page.getByRole("navigation", { name: "Workspace" });
+      const sidebar = page.getByRole("button", { name: "Open sidebar" });
+      await expect(tabs).toBeInViewport({ ratio: 1 });
+      const row = (await sidebar.boundingBox())!;
+      const tabBar = (await tabs.boundingBox())!;
+      expect(tabBar.y < row.y + row.height).toBe(sameRow);
       await expect(
-        page.locator('[data-iori-part="mobile-location"]'),
-      ).toBeVisible();
+        tabs.getByRole("button", { name: "Terminal", exact: true }),
+      ).toHaveAttribute("aria-current", "page");
       await expect(visibleTerminal(page)).toHaveAttribute(
         "data-iori-terminal-id",
         id,
@@ -56,7 +65,7 @@ test.describe("モバイルブラウザ", { tag: ["@phone", "@web-only"] }, () =
       height: 240,
     });
     await expect(
-      page.locator('[data-iori-part="mobile-location"]'),
+      page.getByRole("navigation", { name: "Workspace" }),
     ).toBeInViewport({ ratio: 1 });
     await expect(input).toBeInViewport({ ratio: 1 });
     await expect(
@@ -236,6 +245,7 @@ test.describe("モバイルブラウザ", { tag: ["@phone", "@web-only"] }, () =
       const diff = page.locator('[data-iori-scroll="git-diff"]');
       await expect(diff).toBeVisible();
       await expect(diff).toContainText("Changed notes");
+      await expect(page.getByRole("tab", { name: "History" })).toBeVisible();
     });
 
     test("通知リンクから開くと同じ worktree の保存済み Files より通知先の Terminal を優先し URL から通知情報を除去する", async ({
@@ -263,8 +273,8 @@ test.describe("モバイルブラウザ", { tag: ["@phone", "@web-only"] }, () =
       await expect(page).toHaveURL(root);
       await expect(
         page
-          .getByRole("navigation", { name: "Open tabs" })
-          .getByRole("button", { name: app.cliId, exact: true }),
+          .getByRole("navigation", { name: "Workspace" })
+          .getByRole("button", { name: "Conversation", exact: true }),
       ).toHaveAttribute("aria-current", "page");
       await expect(visibleTerminal(page)).toBeVisible();
       await expect(files).toBeHidden();

@@ -155,7 +155,11 @@ function RunCommandsSection({
           className="m-0 text-xs leading-relaxed text-muted-foreground"
           data-iori-state="workspace-commands-empty"
         >
-          {t("No run commands registered yet.")}
+          {t(
+            dirty
+              ? "Saving will delete all run commands."
+              : "No run commands registered yet.",
+          )}
         </p>
       ) : (
         <div className="section-rows" data-iori-list="workspace-commands">
@@ -329,6 +333,13 @@ export function WorkspaceCommandsSettings({
         )}
         {settings && (
           <>
+            {settings.isGit && (
+              <p className="m-0 text-xs leading-relaxed text-muted-foreground">
+                {t(
+                  "All worktrees in this workspace share these command settings.",
+                )}
+              </p>
+            )}
             <RunCommandsSection
               hostKey={hostKey}
               path={path}
@@ -360,7 +371,7 @@ export function WorkspaceCommandsSettings({
                   registerEditor={registerEditor}
                   label="Command to run before deleting a worktree"
                   description={t(
-                    "Runs in the worktree after stopping its CLI and Terminal and before deleting the worktree. If it fails, the worktree is not deleted.",
+                    "Leave this field empty to skip the command. Otherwise it runs in the worktree after its CLIs and Terminals stop. If it fails, the worktree is not deleted. You can also skip it when confirming deletion.",
                   )}
                   t={t}
                   onSave={async (removeCommand) => {

@@ -1,6 +1,56 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { cn } from "cn";
+import { MiddleEllipsis } from "../MiddleEllipsis.tsx";
 import { translator } from "../i18n.ts";
+
+/** Keep the full name's intrinsic width when an auto-sized tab or row grows again. */
+export function NameEllipsis({
+  text,
+  className,
+}: {
+  text: string;
+  className?: string;
+}) {
+  return (
+    <span
+      className={cn(
+        "grid min-w-0 grid-cols-[minmax(0,1fr)] overflow-hidden whitespace-nowrap",
+        className,
+      )}
+    >
+      <span aria-hidden="true" className="invisible col-start-1 row-start-1">
+        {text}
+      </span>
+      <MiddleEllipsis
+        text={text}
+        className="col-start-1 row-start-1 min-w-0 overflow-hidden"
+      />
+    </span>
+  );
+}
+
+/** Keep a short parent hint beside ambiguous names without crowding out the extension. */
+export function FileName({
+  name,
+  parent,
+  className,
+}: {
+  name: string;
+  parent?: string;
+  className?: string;
+}) {
+  return (
+    <span className="flex min-w-0 flex-1 items-center gap-1.5">
+      <NameEllipsis text={name} className={className} />
+      {parent && (
+        <NameEllipsis
+          className="max-w-[40%] shrink-0 text-muted-foreground"
+          text={parent}
+        />
+      )}
+    </span>
+  );
+}
 
 let measureContext: CanvasRenderingContext2D | null | undefined;
 
@@ -58,7 +108,7 @@ function fitLeadingPath(
 
 /**
  * Displays a file path, omitting leading directory segments (`…/dir/file`)
- * when space is limited and truncating the filename's end only as a last resort.
+ * when space is limited and keeping both ends of the filename visible.
  */
 export function PathEllipsis({
   path,
@@ -127,12 +177,13 @@ export function PathEllipsis({
       </span>
       <span
         ref={shownRef}
-        className={cn(
-          "col-start-1 row-start-1 min-w-0 overflow-hidden whitespace-nowrap",
-          fitted.clipFilename && "truncate",
-        )}
+        className="col-start-1 row-start-1 min-w-0 overflow-hidden whitespace-nowrap"
       >
-        {shown}
+        {fitted.clipFilename ? (
+          <MiddleEllipsis text={shown} className="block overflow-hidden" />
+        ) : (
+          shown
+        )}
       </span>
     </span>
   );
@@ -170,7 +221,7 @@ export function BreadcrumbPath({
     let cancelled = false;
     const update = () => {
       if (cancelled) return;
-      const available = probe.clientWidth;
+      const available = probe.getBoundingClientRect().width;
       if (available <= 0 || parts.length === 0) return;
       const first = partRefs.current[0];
       const last = partRefs.current[parts.length - 1];
@@ -249,11 +300,19 @@ export function BreadcrumbPath({
               partRefs.current[index] = el;
             }}
           >
-            {part}
+            <span
+              className={cn(
+                onSelectDirectory &&
+                  index !== parts.length - 1 &&
+                  "inline-block [@media(pointer:coarse)]:min-w-10",
+              )}
+            >
+              {part}
+            </span>
           </span>
         ))}
       </span>
-      <span className="col-start-1 row-start-1 flex min-w-0 overflow-hidden">
+      <span className="col-start-1 row-start-1 flex min-w-0 items-center overflow-hidden">
         {visible.map((part, index) => {
           const isLast = index === visible.length - 1;
           return (
@@ -262,13 +321,16 @@ export function BreadcrumbPath({
               data-last={isLast || undefined}
               className={cn(
                 segClass,
-                isLast && "min-w-0 flex-[0_1_auto] truncate text-foreground",
+                isLast &&
+                  "min-w-0 flex-[0_1_auto] overflow-hidden text-foreground",
               )}
             >
-              {onSelectDirectory && !isLast && !(fit.omitted && index === 0) ? (
+              {isLast ? (
+                <NameEllipsis text={part} />
+              ) : onSelectDirectory && !(fit.omitted && index === 0) ? (
                 <button
                   type="button"
-                  className="cursor-pointer hover:text-foreground hover:underline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-ring"
+                  className="cursor-pointer hover:text-foreground hover:underline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-ring [@media(pointer:coarse)]:min-h-10 [@media(pointer:coarse)]:min-w-10"
                   aria-label={t("Open folder in file tree: {name}").replace(
                     "{name}",
                     () => part,

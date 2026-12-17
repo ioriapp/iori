@@ -114,16 +114,16 @@ try {
     (node) => node["resource-id"] === "android:id/button2",
   );
   tapAndroidSystemControl(cancel);
-  await client.screen.wait('[data-iori-state="update-error"]');
+  await client.screen.wait('[data-iori-state="update-cancelled"]');
   assert.match(
-    await client.screen.text('[data-iori-state="update-error"]'),
+    await client.screen.text('[data-iori-state="update-cancelled"]'),
     /取り消し|キャンセル|cancelled/u,
   );
   result.steps.push("OS cancellation is shown and installation can be retried");
   const waitForCancellation = async () => {
-    await client.screen.wait('[data-iori-state="update-error"]');
+    await client.screen.wait('[data-iori-state="update-cancelled"]');
     assert.match(
-      await client.screen.text('[data-iori-state="update-error"]'),
+      await client.screen.text('[data-iori-state="update-cancelled"]'),
       /取り消し|キャンセル|cancelled/u,
     );
     await waitForAndroidForeground(androidPackage);

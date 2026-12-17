@@ -355,7 +355,7 @@ function ExcludeSection({
       }
       return true;
     } catch {
-      setError("Could not save. Press Save or Enter to retry.");
+      setError("Could not save. Select Save to try again.");
       return false;
     } finally {
       setBusy(false);
@@ -373,8 +373,9 @@ function ExcludeSection({
   return (
     <SettingsSection
       title={t("Exclude")}
+      className="max-md:[&>.section-heading]:flex-col"
       description={t(
-        "Configure glob patterns to exclude files and folders from the file tree, file search, workspace search, and ZIP downloads. Direct paths and open tabs are not affected.",
+        "Configure glob patterns to exclude files and folders from the file tree, file search, workspace search, and ZIP downloads. Saving also updates open Files tabs. Files opened directly by path and files already open are not affected.",
       )}
       actions={
         <Button
@@ -393,12 +394,18 @@ function ExcludeSection({
       }}
     >
       {patterns.length === 0 ? (
-        <p
-          className="m-0 text-xs leading-relaxed text-muted-foreground"
-          data-iori-state="workspace-files-exclude-empty"
-        >
-          {t("No exclude patterns configured.")}
-        </p>
+        !newPattern.trim() && (
+          <p
+            className="m-0 text-xs leading-relaxed text-muted-foreground"
+            data-iori-state="workspace-files-exclude-empty"
+          >
+            {t(
+              dirty
+                ? "Saving will remove all exclude patterns."
+                : "No exclude patterns configured.",
+            )}
+          </p>
+        )
       ) : (
         <div className="section-rows" data-iori-list="workspace-files-exclude">
           {patterns.map((pattern, index) =>

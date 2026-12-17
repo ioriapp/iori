@@ -17,15 +17,16 @@ export function MiddleEllipsis({
     if (!context) return;
     const update = () => {
       context.font = getComputedStyle(node).font;
-      const width = node.clientWidth;
+      // A shrink-to-fit label can be a fraction of a pixel wider than clientWidth.
+      const width = node.getBoundingClientRect().width;
+      if (width <= 0 || context.measureText(text).width <= width + 0.5) {
+        setFitted(text);
+        return;
+      }
       const parts = Array.from(
         new Intl.Segmenter().segment(text),
         (part) => part.segment,
       );
-      if (context.measureText(text).width <= width) {
-        setFitted(text);
-        return;
-      }
       let low = 0;
       let high = parts.length;
       const candidate = (count: number) =>

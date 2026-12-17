@@ -30,7 +30,7 @@ import { RepeatedOutputLabel } from "../RepeatedOutput.tsx";
 import { MiddleEllipsis } from "../MiddleEllipsis.tsx";
 import { childRank, childStatus } from "./children.ts";
 import { isStalledCliStatus, useTick } from "../CliStatus.tsx";
-import { elapsedTime } from "./board-i18n.ts";
+import { childFailure, elapsedTime, endedSummary } from "./board-i18n.ts";
 
 export type ChildRowProps = {
   hostKey: string;
@@ -117,7 +117,7 @@ export function ChildRows(props: ChildRowProps) {
         : undefined;
     const reason =
       child.state === "failed"
-        ? child.failure
+        ? childFailure(child.failure, t)
         : child.state === "stopped"
           ? undefined
           : child.reason;
@@ -361,9 +361,7 @@ export function ChildRows(props: ChildRowProps) {
                   aria-hidden="true"
                 />
               )}
-              <span>
-                {t("{count} Finished").replace("{count}", String(ended.length))}
-              </span>
+              <span>{endedSummary(ended, t)}</span>
             </Button>
           </CollapsibleTrigger>
           <CollapsibleContent>{grouped(ended)}</CollapsibleContent>

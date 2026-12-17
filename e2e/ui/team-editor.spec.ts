@@ -41,7 +41,7 @@ test(
     });
     await page.getByRole("button", { name: "Save", exact: true }).click();
     const dialog = page.getByRole("dialog", {
-      name: "This team was changed on another device",
+      name: "This team has changed.",
     });
     await expect(dialog).toBeVisible();
     await dialog.getByRole("button", { name: "Reload", exact: true }).click();
@@ -307,7 +307,10 @@ test(
       ),
     ).toBeVisible();
     await expect(
-      page.getByText("Candidates are tried in this order.", { exact: true }),
+      page.getByText(
+        "Candidates within the pace margin are preferred and selected from top to bottom.",
+        { exact: true },
+      ),
     ).toHaveCount(0);
     await page
       .getByRole("button", { name: basename(app.folder), exact: true })
@@ -418,13 +421,13 @@ test(
       .check();
     await expect(usageButton).toHaveAttribute(
       "aria-label",
-      "Usage: Min 50% (7d) · Pace +10% (5h · 7d)",
+      "Usage: Min 50% (7d) · Consumption pace +10% (5h · 7d)",
     );
 
     await page.keyboard.press("Escape");
     await expect(minimumInput).toHaveCount(0);
     await expect(usageButton).toContainText(
-      "Min 50% (7d) · Pace +10% (5h · 7d)",
+      "Min 50% (7d) · Consumption pace +10% (5h · 7d)",
     );
 
     const save = page.getByRole("button", { name: "Save", exact: true });
@@ -435,7 +438,7 @@ test(
     await openWorker();
     await expect(usageButton).toHaveAttribute(
       "aria-label",
-      "Usage: Min 50% (7d) · Pace +10% (5h · 7d)",
+      "Usage: Min 50% (7d) · Consumption pace +10% (5h · 7d)",
     );
 
     await usageButton.click();

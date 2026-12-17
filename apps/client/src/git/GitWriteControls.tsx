@@ -1,22 +1,14 @@
-import {
-  useEffect,
-  useId,
-  useState,
-  type Dispatch,
-  type KeyboardEvent,
-  type SetStateAction,
-} from "react";
+import { translator } from "../i18n.ts";
+import { useEffect, useState, type KeyboardEvent } from "react";
 import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
-  CircleAlert,
+  ChevronDown,
+  MoreHorizontal,
   RefreshCw,
-  X,
 } from "lucide-react";
-import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
-import { Checkbox } from "../components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -25,7 +17,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../components/ui/dialog";
-import { Label } from "../components/ui/label";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "../components/ui/dropdown-menu";
 import { Textarea } from "../components/ui/textarea";
 
 export type GitRemoteBarProps = {
@@ -33,9 +31,17 @@ export type GitRemoteBarProps = {
   ahead?: number;
   behind?: number;
   hasUpstream: boolean;
-  busy?: "fetch" | "pull" | "push" | "stage" | "commit" | "discard" | null;
-  error?: string;
-  onDismissError?: () => void;
+  upstream?: string;
+  busy?:
+    | "fetch"
+    | "pull"
+    | "push"
+    | "stage"
+    | "unstage"
+    | "commit"
+    | "discard"
+    | "delete"
+    | null;
   onFetch: () => void;
   onPull: () => void;
   onPush: () => void;
@@ -43,126 +49,107 @@ export type GitRemoteBarProps = {
 
 export function GitRemoteBar({
   locale,
-  ahead = 0,
-  behind = 0,
+  ahead,
+  behind,
   hasUpstream,
+  upstream,
   busy = null,
-  error,
-  onDismissError,
   onFetch,
   onPull,
   onPush,
 }: GitRemoteBarProps) {
-  const ja = locale.startsWith("ja");
+  const t = translator(locale);
   const isBusy = Boolean(busy);
-  const noUpstreamTitle = hasUpstream
-    ? undefined
-    : ja
-      ? "上流ブランチが設定されていません"
-      : "No upstream branch configured";
-  const pushTitle = hasUpstream
-    ? undefined
-    : ja
-      ? "リモートへpushして上流ブランチを設定"
-      : "Push branch and set upstream";
+  const state = hasUpstream
+    ? [
+        ahead === undefined ? "" : `↑${ahead}`,
+        behind === undefined ? "" : `↓${behind}`,
+      ]
+        .filter(Boolean)
+        .join(" ")
+    : t("No upstream branch");
+  const actions = [
+    { name: "fetch", icon: RefreshCw, run: onFetch },
+    {
+      name: "pull",
+      icon: ArrowDown,
+      run: onPull,
+      disabled: !hasUpstream,
+      title: hasUpstream ? undefined : t("No upstream branch"),
+      count: behind ? `↓${behind}` : undefined,
+    },
+    {
+      name: "push",
+      icon: ArrowUp,
+      run: onPush,
+      title: hasUpstream ? undefined : t("Push branch and set upstream"),
+      count: ahead ? `↑${ahead}` : undefined,
+    },
+  ];
 
   return (
     <div
-      className="@container flex flex-col gap-1.5"
+      className="flex shrink-0 items-center gap-1"
       data-iori-part="git-remote-bar"
       data-has-upstream={hasUpstream ? "true" : "false"}
     >
-      <div className="grid grid-cols-3 gap-0.5 @[195px]:gap-1">
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={isBusy}
-          pending={busy === "fetch"}
-          aria-label="fetch"
-          title="fetch"
-          data-iori-action="git-fetch"
-          className="min-w-0 gap-0.5 px-1 text-2xs @[195px]:gap-1 @[195px]:px-1.5 @[195px]:text-xs [&_svg]:size-3 @[195px]:[&_svg]:size-3.5 [@media(pointer:coarse)]:min-h-11"
-          onClick={onFetch}
-        >
-          <RefreshCw aria-hidden="true" />
-          <span className="hidden truncate @[145px]:inline">fetch</span>
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={isBusy || !hasUpstream}
-          pending={busy === "pull"}
-          aria-label="pull"
-          title={noUpstreamTitle ?? "pull"}
-          data-iori-action="git-pull"
-          className="min-w-0 gap-0.5 px-1 text-2xs @[195px]:gap-1 @[195px]:px-1.5 @[195px]:text-xs [&_svg]:size-3 @[195px]:[&_svg]:size-3.5 [@media(pointer:coarse)]:min-h-11"
-          onClick={onPull}
-        >
-          <ArrowDown aria-hidden="true" />
-          <span className="hidden truncate @[145px]:inline">pull</span>
-          {behind > 0 && (
-            <Badge
-              variant="secondary"
-              className="hidden h-4 shrink-0 px-1 font-mono text-2xs leading-none @[195px]:inline-flex"
-            >
-              ↓{behind}
-            </Badge>
-          )}
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={isBusy}
-          pending={busy === "push"}
-          aria-label="push"
-          title={pushTitle ?? "push"}
-          data-iori-action="git-push"
-          className="min-w-0 gap-0.5 px-1 text-2xs @[195px]:gap-1 @[195px]:px-1.5 @[195px]:text-xs [&_svg]:size-3 @[195px]:[&_svg]:size-3.5 [@media(pointer:coarse)]:min-h-11"
-          onClick={onPush}
-        >
-          <ArrowUp aria-hidden="true" />
-          <span className="hidden truncate @[145px]:inline">push</span>
-          {ahead > 0 && (
-            <Badge
-              variant="secondary"
-              className="hidden h-4 shrink-0 px-1 font-mono text-2xs leading-none @[195px]:inline-flex"
-            >
-              ↑{ahead}
-            </Badge>
-          )}
-        </Button>
+      <span
+        data-iori-part="git-branch-state"
+        title={hasUpstream ? upstream : t("No upstream branch")}
+        className="px-1 text-2xs whitespace-nowrap text-muted-foreground tabular-nums"
+      >
+        {state}
+      </span>
+      <div className="grid grid-cols-3 gap-1 @max-md/git-list:hidden">
+        {actions.map(({ name, icon: Icon, disabled, title, run, count }) => (
+          <Button
+            key={name}
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={isBusy || disabled}
+            pending={busy === name}
+            aria-label={name}
+            title={title ?? (count ? `${name} ${count}` : name)}
+            data-iori-action={`git-${name}`}
+            className="min-w-0 gap-1 px-1.5 text-xs @max-lg/git-list:size-8 mobile:min-h-11 mobile:min-w-11 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
+            onClick={run}
+          >
+            <Icon aria-hidden="true" />
+            <span className="hidden @lg/git-list:inline">{name}</span>
+          </Button>
+        ))}
       </div>
-      {error && (
-        <div
-          role="alert"
-          data-iori-part="git-write-error"
-          className="flex items-start gap-2 rounded-md border border-status-failed-border bg-status-failed-bg/35 px-2.5 py-1.5 text-xs text-foreground"
-        >
-          <CircleAlert
-            className="mt-0.5 size-3.5 shrink-0 text-status-failed-text"
-            aria-hidden="true"
-          />
-          <span className="min-w-0 flex-1 whitespace-pre-wrap [overflow-wrap:anywhere]">
-            {error}
-          </span>
-          {onDismissError && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              aria-label={ja ? "閉じる" : "Close"}
-              data-iori-action="git-write-error-dismiss"
-              className="-mr-1 shrink-0 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
-              onClick={onDismissError}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="@md/git-list:hidden mobile:size-11"
+            pending={busy === "fetch" || busy === "pull" || busy === "push"}
+            aria-label={t("More actions")}
+            title={t("More actions")}
+          >
+            <MoreHorizontal />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          {actions.map(({ name, icon: Icon, disabled, title, run, count }) => (
+            <DropdownMenuItem
+              key={name}
+              disabled={isBusy || disabled}
+              title={title}
+              className="mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
+              onSelect={run}
             >
-              <X aria-hidden="true" />
-            </Button>
-          )}
-        </div>
-      )}
+              <Icon aria-hidden="true" />
+              {name}
+              {count && <span className="ml-auto tabular-nums">{count}</span>}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   );
 }
@@ -172,11 +159,11 @@ export type GitCommitBoxProps = {
   stagedCount: number;
   hasUpstream: boolean;
   ahead?: number;
-  busy?: boolean;
+  busy?: GitRemoteBarProps["busy"];
   /** The draft is the owner's, so that it outlasts this box. */
   message: string;
   amend: boolean;
-  onMessageChange: Dispatch<SetStateAction<string>>;
+  onMessageChange: (message: string) => void;
   onAmendChange: (amend: boolean) => void;
   onCommit: (message: string, amend: boolean) => Promise<boolean>;
   onRequestLastCommitMessage?: () => Promise<string | undefined>;
@@ -187,34 +174,43 @@ export function GitCommitBox({
   stagedCount,
   hasUpstream,
   ahead,
-  busy = false,
-  message,
+  busy = null,
+  message: draft,
   amend,
   onMessageChange,
   onAmendChange,
   onCommit,
   onRequestLastCommitMessage,
 }: GitCommitBoxProps) {
-  const ja = locale.startsWith("ja");
-  const amendId = useId();
+  const t = translator(locale);
   const [localBusy, setLocalBusy] = useState(false);
+  // Only user input belongs in the saved draft. A fresh amend reads HEAD
+  // again, and editing (even clearing the field) cancels a pending read.
+  const [headMessage, setHeadMessage] = useState<string>();
+  const [edited, setEdited] = useState(false);
+  const prefillFromHead = amend && !edited && !draft.trim();
+  const message = prefillFromHead && headMessage ? headMessage : draft;
+  useEffect(() => {
+    if (!prefillFromHead || !onRequestLastCommitMessage) return;
+    let current = true;
+    void onRequestLastCommitMessage().then((lastMessage) => {
+      if (current) setHeadMessage(lastMessage);
+    });
+    return () => {
+      current = false;
+    };
+  }, [prefillFromHead, onRequestLastCommitMessage]);
 
-  const submitting = busy || localBusy;
+  const submitting = Boolean(busy) || localBusy;
   const canCommit =
     !submitting && message.trim().length > 0 && (stagedCount > 0 || amend);
   const showPushedWarning =
     amend && hasUpstream && (ahead === undefined || ahead === 0);
 
   const toggleAmend = (next: boolean) => {
+    setEdited(false);
+    setHeadMessage(undefined);
     onAmendChange(next);
-    if (next && message.trim().length === 0 && onRequestLastCommitMessage) {
-      void onRequestLastCommitMessage().then((lastMessage) => {
-        if (!lastMessage) return;
-        onMessageChange((current) =>
-          current.trim().length === 0 ? lastMessage : current,
-        );
-      });
-    }
   };
 
   const submit = async () => {
@@ -224,7 +220,7 @@ export function GitCommitBox({
       const ok = await onCommit(message.trim(), amend);
       if (ok) {
         onMessageChange("");
-        onAmendChange(false);
+        toggleAmend(false);
       }
     } finally {
       setLocalBusy(false);
@@ -244,17 +240,62 @@ export function GitCommitBox({
 
   return (
     <div className="flex flex-col gap-2" data-iori-part="git-commit-box">
-      <Textarea
-        value={message}
-        disabled={submitting}
-        onChange={(event) => onMessageChange(event.target.value)}
-        onKeyDown={onKeyDown}
-        placeholder={ja ? "コミットメッセージを入力…" : "Commit message…"}
-        aria-label={ja ? "コミットメッセージ" : "Commit message"}
-        data-iori-field="git-commit-message"
-        className="min-h-16 resize-y text-xs"
-      />
-      {showPushedWarning && (
+      <div className="flex min-w-0 items-start gap-1">
+        <Textarea
+          rows={message.split("\n").length}
+          value={message}
+          disabled={submitting}
+          onChange={(event) => {
+            setEdited(true);
+            onMessageChange(event.target.value);
+          }}
+          onKeyDown={onKeyDown}
+          placeholder={t("Commit message…")}
+          aria-label={t("Commit message")}
+          data-iori-field="git-commit-message"
+          className="min-h-8 min-w-0 flex-1 resize-none px-2 py-1.5 text-xs leading-[1.125rem] placeholder-shown:field-sizing-fixed placeholder:truncate mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
+        />
+        <div className="flex shrink-0">
+          <Button
+            type="button"
+            size="sm"
+            pending={busy === "commit" || localBusy}
+            disabled={!canCommit}
+            title={!stagedCount && !amend ? t("No staged changes") : undefined}
+            data-iori-action="git-commit-submit"
+            className="h-8 rounded-r-none px-2 mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
+            onClick={() => void submit()}
+          >
+            {amend ? "amend" : "commit"}
+          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                size="icon"
+                disabled={submitting}
+                aria-label={t("Amend last commit")}
+                title={t("Amend last commit")}
+                className="rounded-l-none border-l-primary-foreground/40 mobile:size-11"
+              >
+                <ChevronDown />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuCheckboxItem
+                checked={amend}
+                disabled={submitting}
+                data-iori-action="git-commit-amend"
+                className="mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
+                onCheckedChange={toggleAmend}
+              >
+                {t("Amend last commit")}
+              </DropdownMenuCheckboxItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </div>
+      {amend && (
         <div
           role="note"
           className="flex items-start gap-1.5 rounded-md border border-status-waiting-border bg-status-waiting-bg/50 px-2 py-1.5 text-xs text-foreground"
@@ -264,46 +305,13 @@ export function GitCommitBox({
             aria-hidden="true"
           />
           <span className="min-w-0 [overflow-wrap:anywhere]">
-            {ja
-              ? "直前のコミットはpush済みの可能性があります。"
-              : "The last commit may already be pushed."}
+            {t("Amending a commit changes history.")}
+            {showPushedWarning && (
+              <> {t("The last commit may already have been pushed.")}</>
+            )}
           </span>
         </div>
       )}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2 mobile:min-w-0 mobile:flex-1">
-          <Label
-            htmlFor={amendId}
-            className="cursor-pointer gap-1.5 text-xs font-normal text-foreground [@media(pointer:coarse)]:min-h-11"
-          >
-            <Checkbox
-              id={amendId}
-              checked={amend}
-              disabled={submitting}
-              data-iori-action="git-commit-amend"
-              onCheckedChange={(checked) => toggleAmend(checked === true)}
-            />
-            <span>amend</span>
-          </Label>
-          {stagedCount === 0 && !amend && (
-            <span className="text-2xs text-muted-foreground">
-              {ja ? "ステージ済みの変更がありません" : "No staged changes"}
-            </span>
-          )}
-        </div>
-        <Button
-          type="button"
-          variant="default"
-          size="sm"
-          pending={submitting}
-          disabled={!canCommit}
-          data-iori-action="git-commit-submit"
-          className="[@media(pointer:coarse)]:min-h-11"
-          onClick={() => void submit()}
-        >
-          commit
-        </Button>
-      </div>
     </div>
   );
 }
@@ -329,7 +337,7 @@ export function GitDiscardDialog({
   onOpenChange,
   onConfirm,
 }: GitDiscardDialogProps) {
-  const ja = locale.startsWith("ja");
+  const t = translator(locale);
   const [localBusy, setLocalBusy] = useState(false);
 
   useEffect(() => {
@@ -351,28 +359,20 @@ export function GitDiscardDialog({
   };
 
   const title = target
-    ? target.hunk
-      ? ja
-        ? "この変更箇所を破棄しますか？"
-        : "Discard this hunk?"
-      : target.untracked
-        ? ja
-          ? `${target.label} を削除しますか？`
-          : `Delete untracked file ${target.label}?`
-        : ja
-          ? `${target.label} の変更を破棄しますか？`
-          : `Discard changes in ${target.label}?`
+    ? t(
+        target.hunk
+          ? "Discard this hunk in {path}?"
+          : target.untracked
+            ? "Delete untracked file {path}?"
+            : "Discard changes in {path}?",
+      ).replace("{path}", () => target.label)
     : "";
 
-  const description = target
-    ? target.untracked
-      ? ja
-        ? "未追跡ファイルは完全に削除され、元に戻せません。"
-        : "This permanently deletes the untracked file and cannot be undone."
-      : ja
-        ? "破棄した変更は元に戻せません。"
-        : "Discarded changes cannot be undone."
-    : "";
+  const description = t(
+    target?.untracked
+      ? "This permanently deletes the untracked file and cannot be undone."
+      : "Discarded changes cannot be undone. Staged changes will be kept.",
+  );
 
   return (
     <Dialog
@@ -387,7 +387,9 @@ export function GitDiscardDialog({
         className="max-md:top-auto max-md:bottom-3 max-md:w-[calc(100%-1.5rem)] max-md:max-w-none max-md:translate-y-0 max-md:p-4 sm:max-w-md"
       >
         <DialogHeader className="pr-0">
-          <DialogTitle>{title}</DialogTitle>
+          <DialogTitle className="[overflow-wrap:anywhere]">
+            {title}
+          </DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
         <DialogFooter className="mt-1 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
@@ -399,7 +401,7 @@ export function GitDiscardDialog({
             className="max-md:min-h-11 max-md:w-full max-md:text-sm"
             onClick={() => onOpenChange(false)}
           >
-            {ja ? "キャンセル" : "Cancel"}
+            {t("Cancel")}
           </Button>
           <Button
             type="button"
@@ -409,13 +411,7 @@ export function GitDiscardDialog({
             className="max-md:min-h-11 max-md:w-full max-md:text-sm"
             onClick={() => void confirm()}
           >
-            {target?.untracked
-              ? ja
-                ? "削除"
-                : "Delete"
-              : ja
-                ? "変更を破棄"
-                : "Discard"}
+            {t(target?.untracked ? "Delete" : "Discard changes")}
           </Button>
         </DialogFooter>
       </DialogContent>

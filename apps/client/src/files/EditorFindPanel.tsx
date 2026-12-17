@@ -1,3 +1,4 @@
+import { shortcutTitle } from "../reading/format.ts";
 import { useEffect, useRef, type KeyboardEvent } from "react";
 import {
   ArrowDown,
@@ -325,7 +326,7 @@ export function EditorFindPanel({
                 type="button"
                 aria-pressed={caseSensitive}
                 aria-label={t("Case sensitive")}
-                title={`${t("Case sensitive")} (Alt+C)`}
+                title={shortcutTitle(t, t("Case sensitive"), "Alt+C")}
                 data-iori-action="editor-find-case"
                 className={optionButtonClass(caseSensitive)}
                 onClick={onToggleCaseSensitive}
@@ -336,7 +337,7 @@ export function EditorFindPanel({
                 type="button"
                 aria-pressed={wholeWord}
                 aria-label={t("Match whole word")}
-                title={`${t("Match whole word")} (Alt+W)`}
+                title={shortcutTitle(t, t("Match whole word"), "Alt+W")}
                 data-iori-action="editor-find-word"
                 className={optionButtonClass(wholeWord)}
                 onClick={onToggleWholeWord}
@@ -347,7 +348,7 @@ export function EditorFindPanel({
                 type="button"
                 aria-pressed={regexp}
                 aria-label={t("Use regular expression")}
-                title={`${t("Use regular expression")} (Alt+R)`}
+                title={shortcutTitle(t, t("Use regular expression"), "Alt+R")}
                 data-iori-action="editor-find-regex"
                 className={optionButtonClass(regexp)}
                 onClick={onToggleRegexp}
@@ -379,7 +380,7 @@ export function EditorFindPanel({
               size="icon-sm"
               className="[@media(pointer:coarse)]:size-10"
               aria-label={t("Previous match")}
-              title={t("Previous match (Shift+Enter)")}
+              title={shortcutTitle(t, t("Previous match"), "Shift+Enter")}
               data-iori-action="editor-find-previous"
               disabled={!query || isRegexError}
               onClick={runFindPrevious}
@@ -392,7 +393,7 @@ export function EditorFindPanel({
               size="icon-sm"
               className="[@media(pointer:coarse)]:size-10"
               aria-label={t("Next match")}
-              title={t("Next match (Enter)")}
+              title={shortcutTitle(t, t("Next match"), "Enter")}
               data-iori-action="editor-find-next"
               disabled={!query || isRegexError}
               onClick={runFindNext}

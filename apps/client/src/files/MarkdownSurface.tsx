@@ -36,8 +36,6 @@ import { readFileChunks } from "./read-file-chunks.ts";
 import { matchMarkdownLines } from "./markdown-line-match.ts";
 import { useConnectionRetry } from "../reading/useConnectionRetry.ts";
 
-/** Larger documents open as source; drawing them whole would stall scrolling. */
-export const MAX_RENDERED_MARKDOWN_BYTES = 2 * 1024 * 1024;
 const RefreshContext = createContext(0);
 
 /** Relative Markdown targets stay in the open folder and pass through the Host path boundary. */
@@ -250,6 +248,7 @@ export function MarkdownSurface({
   const t = translator(locale);
   const [text, setText] = useState<string>();
   const [error, setError] = useState<string>();
+  const [failedLink, setFailedLink] = useState<string>();
   const [retry, setRetry] = useState(0);
   const [findOpen, setFindOpen] = useState(Boolean(position.query));
   const [findFocus, setFindFocus] = useState(0);
@@ -369,6 +368,7 @@ export function MarkdownSurface({
   };
 
   const link = async (href: string) => {
+    setFailedLink(undefined);
     try {
       if (href.startsWith("#")) {
         const target = content.current?.querySelector(
@@ -391,12 +391,13 @@ export function MarkdownSurface({
           paths: [path],
         });
         if (target?.found) onOpenFile?.(target, true);
+        else setFailedLink(href);
       } else {
         const path = markdownPath(info.path, href);
         if (path !== undefined) onOpen(path);
       }
     } catch {
-      setError(t("Could not open the link."));
+      setFailedLink(href);
     }
   };
 
@@ -580,6 +581,16 @@ export function MarkdownSurface({
           locale={locale}
           focusKey={findFocus}
         />
+      )}
+      {failedLink && (
+        <ReadingError
+          retryLabel={t("Retry")}
+          onRetry={() => void link(failedLink)}
+          dismissLabel={t("Close")}
+          onDismiss={() => setFailedLink(undefined)}
+        >
+          {t("Could not open the link.")}
+        </ReadingError>
       )}
       {error && (
         <ReadingError

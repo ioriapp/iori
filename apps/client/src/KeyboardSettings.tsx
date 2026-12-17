@@ -176,7 +176,15 @@ export function KeyboardSettings({
     <>
       <SettingsSection
         title={t("Key band")}
-        description={t("Swipe up on a key to send its assigned key.")}
+        className="max-md:[&>.section-heading]:flex-col"
+        description={
+          <>
+            <span className="block">
+              {t("Swipe up on a key to send its assigned key.")}
+            </span>
+            {t("Reset to defaults keeps the keys you added.")}
+          </>
+        }
         actions={
           <>
             <Button
@@ -334,13 +342,18 @@ export function KeyboardSettings({
               <Switch
                 checked={visible}
                 onCheckedChange={(value) => setVisible(key.id, value)}
-                aria-label={`${key.label} ${t(visible ? "Show key" : "Hide key")}`}
+                aria-label={t("Show “{key}”").replace("{key}", () => key.label)}
               />
             </div>
           ))}
         </div>
       </SettingsSection>
-      <SettingsSection title={t("Add a key")}>
+      <SettingsSection
+        title={t("Add a key")}
+        description={t(
+          "Add either a key or text. For a key, enter one ASCII letter, digit, or symbol, or select a special key. Ctrl, Alt, and Shift apply only to keys. Send Enter applies only to text.",
+        )}
+      >
         <div className="grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-end">
           <div className="grid min-w-0 gap-1.5">
             <label
@@ -356,11 +369,20 @@ export function KeyboardSettings({
                 value={keyValue}
                 disabled={specialKey !== typedKey}
                 autoComplete="off"
-                onChange={(event) => setKeyValue(event.target.value)}
+                onChange={(event) => {
+                  setKeyValue(event.target.value);
+                  setKeyError("");
+                }}
                 placeholder="k"
                 data-iori-field="keyboard-key"
               />
-              <Select value={specialKey} onValueChange={setSpecialKey}>
+              <Select
+                value={specialKey}
+                onValueChange={(next) => {
+                  setSpecialKey(next);
+                  setKeyError("");
+                }}
+              >
                 <SelectTrigger
                   className="w-36 shrink-0 max-md:w-32"
                   aria-label={t("Special key")}
@@ -391,12 +413,13 @@ export function KeyboardSettings({
               >
                 <Checkbox
                   checked={modifier[name]}
-                  onCheckedChange={(checked) =>
+                  onCheckedChange={(checked) => {
                     setModifier((current) => ({
                       ...current,
                       [name]: checked === true,
-                    }))
-                  }
+                    }));
+                    setKeyError("");
+                  }}
                 />
                 {name === "ctrl" ? "Ctrl" : name === "alt" ? "Alt" : "Shift"}
               </label>
@@ -414,7 +437,10 @@ export function KeyboardSettings({
               id="keyboard-key-text"
               value={textValue}
               autoComplete="off"
-              onChange={(event) => setTextValue(event.target.value)}
+              onChange={(event) => {
+                setTextValue(event.target.value);
+                setKeyError("");
+              }}
               placeholder="/help"
               data-iori-field="keyboard-text"
             />
@@ -423,7 +449,10 @@ export function KeyboardSettings({
             <Checkbox
               checked={sendEnter}
               data-iori-field="keyboard-send-enter"
-              onCheckedChange={(checked) => setSendEnter(checked === true)}
+              onCheckedChange={(checked) => {
+                setSendEnter(checked === true);
+                setKeyError("");
+              }}
             />
             {t("Send Enter")}
           </label>

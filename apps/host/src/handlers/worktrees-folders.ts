@@ -206,7 +206,10 @@ export async function handleWorkspaces(
       }
       break;
     case "folders.history":
-      response = { ok: true, result: await workspaces.history() };
+      response = {
+        ok: true,
+        result: await workspaces.history(request.params.priorityPath),
+      };
       break;
     case "folders.open": {
       const mutation = await workspaces.open(operation, request.params.path);

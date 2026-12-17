@@ -12,7 +12,7 @@ test(
       .click();
     const dialog = page.locator('[data-iori-view="host-forget-confirmation"]');
     await expect(dialog).toContainText(
-      "This removes only this Client’s list entry and connection information.",
+      "This removes the Host from this device’s list and ends the connection. Saved connection information stays on this device.",
     );
     await expect(dialog).toContainText(
       "Device registrations, data and programs on the Host stay unchanged.",

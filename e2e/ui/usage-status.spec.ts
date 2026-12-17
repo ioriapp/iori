@@ -13,7 +13,7 @@ import {
 function screenAfterReload(page: Page, platform: ClientPlatform) {
   return platform === "android"
     ? page.getByRole("region", { name: /^Boards/ })
-    : page.locator('[data-iori-part="mobile-location"]');
+    : page.getByRole("navigation", { name: "Workspace" });
 }
 
 async function journey(page: Page, app: App, mobile: boolean) {
@@ -25,7 +25,9 @@ async function journey(page: Page, app: App, mobile: boolean) {
   await expect(
     page.getByRole("button", { name: new RegExp(`${app.cliId} usage`) }),
   ).toHaveCount(0);
-  const usage = page.getByRole("button", { name: /Usage test usage/ });
+  const usage = (
+    mobile ? page.locator("header") : page.locator(".status-bar")
+  ).getByRole("button", { name: /Usage test usage/ });
   await expect(usage).toHaveCount(0);
   const uploadId = randomUUID();
   const value = join(app.folder, "usage-value");
@@ -74,10 +76,41 @@ test(
 );
 
 test(
-  "スマホで利用枠の表示と詳細を開き再取得する",
+  "スマホの作業画面とホームの上部で利用枠の詳細を開き再取得する",
   { tag: "@phone" },
   async ({ page, registeredApp: app }) => {
-    await expect(await journey(page, app, true)).toBeVisible();
+    const usage = await journey(page, app, true);
+    await app.back(page);
+    await expect(page.locator(".status-bar")).toHaveCount(0);
+    await expect(page.getByRole("img", { name: "Connected" })).toHaveCount(0);
+    await page.getByRole("button", { name: "Open sidebar" }).tap();
+    await page.getByRole("button", { name: "Home", exact: true }).tap();
+    await expect(page.locator('[data-iori-view="mobile-home"]')).toBeVisible();
+    await expect(usage).toBeInViewport({ ratio: 1 });
+    await usage.tap();
+    await expect(
+      page.getByRole("dialog", { name: "Usage", exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText("50% used", { exact: true })).toBeVisible();
+  },
+);
+
+test(
+  "スマホで切断が続くと再接続の操作を表示し、接続後に閉じる",
+  { tag: ["@phone", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    await app.open(page);
+    await openFolder(page, app, true);
+    const banner = page.locator('[data-iori-state="disconnected"]');
+    await expect(banner).toHaveCount(0);
+    await app.host.stop();
+    await expect(banner).toBeInViewport({ ratio: 1, timeout: 10_000 });
+    await banner.getByRole("button", { name: "Reconnect", exact: true }).tap();
+    await app.host.start();
+    await expect(banner).toHaveCount(0);
+    await expect(
+      page.getByRole("navigation", { name: "Workspace" }),
+    ).toBeVisible();
   },
 );
 
@@ -191,7 +224,7 @@ test(
     await expect(heading).toBeVisible();
 
     const picker = page.getByRole("button", {
-      name: "Window in status bar",
+      name: "Usage limit in status bar",
       exact: true,
     });
     await picker.click();
@@ -377,5 +410,64 @@ test(
     await expect(
       page.getByText("Next expires in 7d 18h", { exact: true }),
     ).toBeVisible();
+  },
+);
+
+test(
+  "スマホの利用枠はピン留めを保ち、ほかの枠の残量が少ないときは警告を優先する",
+  { tag: ["@phone", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    await page.setViewportSize({ width: 360, height: 800 });
+    await app.open(page);
+    await openFolder(page, app, true);
+    const file = join(app.folder, "remaining");
+    await writeFile(file, "25");
+    await saveUsageDefinition(
+      app,
+      "usage-limits",
+      "Limits",
+      `import { readFileSync } from "node:fs";
+      const remaining = Number(readFileSync(${JSON.stringify(file)}, "utf8"));
+      console.log(JSON.stringify({windows: [{remaining, minutes: 300}, {remaining: 80, minutes: 10080}]}));`,
+    );
+    await saveUsageDefinition(
+      app,
+      "usage-credits",
+      "Balance",
+      `console.log(JSON.stringify({
+        windows: [],
+        credits: { unit: "credits", remaining: 500 },
+        bankedResets: { availableCount: 2 }
+      }));`,
+    );
+    await page.reload();
+    const header = page.locator('[data-iori-part="mobile-location"]');
+    const usage = header.getByRole("button", { name: /Limits usage/ });
+    await expect(usage).toHaveText("75%");
+    await expect(usage).toBeInViewport({ ratio: 1 });
+    await usage.tap();
+    const popup = page.getByRole("dialog", { name: "Usage", exact: true });
+    await expect(popup.getByText("500 credits available")).toBeVisible();
+    await expect(
+      popup.getByText("2 rate limit resets available"),
+    ).toBeVisible();
+    const pin = popup.getByRole("button", { name: "Pin", exact: true });
+    await pin.tap();
+    const week = page.getByRole("menuitemradio", { name: "7d", exact: true });
+    await week.tap();
+    await expect(week).toBeHidden();
+    await expect(usage).toHaveText("20%");
+    await app.back(page);
+    await expect(popup).toBeHidden();
+    await page.setViewportSize({ width: 844, height: 390 });
+    await expect(usage).toBeInViewport({ ratio: 1 });
+    await usage.tap();
+    await expect(popup).toBeInViewport({ ratio: 1 });
+    await writeFile(file, "0");
+    await popup.getByRole("button", { name: "Refresh usage" }).tap();
+    await expect(usage).toHaveText("100%");
+    await expect(usage).toHaveAccessibleName(/5h 100% used/);
+    await pin.tap();
+    await expect(week).toBeChecked();
   },
 );

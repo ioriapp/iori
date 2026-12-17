@@ -1,3 +1,4 @@
+import { shortcutTitle } from "../reading/format.ts";
 import { translator } from "../i18n.ts";
 import {
   useEffect,
@@ -62,6 +63,7 @@ export type DiffHeaderProps = {
   headerRef?: (element: HTMLDivElement | null) => void;
   lead?: ReactNode;
   title: ReactNode;
+  comparison?: ReactNode;
   compactHeader: boolean;
   narrow: boolean;
   isImage: boolean;
@@ -72,7 +74,7 @@ export type DiffHeaderProps = {
   wrap: boolean;
   locale: string;
   onJumpHunk: (direction: "prev" | "next") => void;
-  onOpenFind: () => void;
+  onOpenFind?: () => void;
   onSplitChange?: (split: boolean) => void;
   onToggleViewed?: () => void;
   onOpenInFiles?: () => void;
@@ -84,6 +86,7 @@ export function DiffHeader({
   headerRef,
   lead,
   title,
+  comparison,
   compactHeader,
   narrow,
   isImage,
@@ -110,20 +113,14 @@ export function DiffHeader({
     onFileHistory,
   );
 
-  return (
-    <div
-      ref={headerRef}
-      className="flex h-9 min-w-0 flex-none items-center gap-1 border-b border-border px-1.5 [@media(pointer:coarse)]:h-11"
-      data-iori-part="diff-header"
-    >
-      {lead}
-      <div className="min-w-0 flex-1 truncate">{title}</div>
+  const actions = (
+    <>
       {!isImage && hasHunks && (
         <>
           <Button
             variant="ghost"
             size="icon-sm"
-            className="[@media(pointer:coarse)]:size-11"
+            className="mobile:size-10 [@media(pointer:coarse)]:size-10"
             data-iori-action="git-diff-prev-hunk"
             aria-label={t("Previous change")}
             title={t("Previous change")}
@@ -134,7 +131,7 @@ export function DiffHeader({
           <Button
             variant="ghost"
             size="icon-sm"
-            className="[@media(pointer:coarse)]:size-11"
+            className="mobile:size-10 [@media(pointer:coarse)]:size-10"
             data-iori-action="git-diff-next-hunk"
             aria-label={t("Next change")}
             title={t("Next change")}
@@ -146,14 +143,14 @@ export function DiffHeader({
       )}
       {compactHeader ? (
         <>
-          {!isImage && !effectiveSplit && (
+          {!isImage && !effectiveSplit && onOpenFind && (
             <Button
               variant="ghost"
               size="icon-sm"
-              className="[@media(pointer:coarse)]:size-11"
+              className="mobile:size-10 [@media(pointer:coarse)]:size-10"
               data-iori-action="open-find"
               aria-label={t("Find in diff")}
-              title={t("Find in diff (Ctrl+F)")}
+              title={shortcutTitle(t, t("Find in diff"), "Ctrl+F")}
               onClick={onOpenFind}
             >
               <Search />
@@ -165,7 +162,7 @@ export function DiffHeader({
                 <Button
                   variant="ghost"
                   size="icon-sm"
-                  className="shrink-0 [@media(pointer:coarse)]:size-11"
+                  className="shrink-0 mobile:size-10 [@media(pointer:coarse)]:size-10"
                   data-iori-action="git-diff-more"
                   aria-label={t("More actions")}
                   title={t("More actions")}
@@ -237,7 +234,7 @@ export function DiffHeader({
             <Button
               variant="ghost"
               size="icon-sm"
-              className="aria-pressed:bg-accent aria-pressed:text-accent-foreground [@media(pointer:coarse)]:size-11"
+              className="aria-pressed:bg-accent aria-pressed:text-accent-foreground mobile:size-10 [@media(pointer:coarse)]:size-10"
               data-iori-action="git-diff-split"
               aria-pressed={effectiveSplit}
               aria-label={effectiveSplit ? t("Inline diff") : t("Side by side")}
@@ -264,7 +261,7 @@ export function DiffHeader({
             <Button
               variant="ghost"
               size="icon-sm"
-              className="[@media(pointer:coarse)]:size-11"
+              className="mobile:size-10 [@media(pointer:coarse)]:size-10"
               data-iori-action="git-open-in-files"
               aria-label={t("Open in Files")}
               title={t("Open in Files")}
@@ -277,7 +274,7 @@ export function DiffHeader({
             <Button
               variant="ghost"
               size="icon-sm"
-              className="aria-pressed:bg-accent aria-pressed:text-accent-foreground [@media(pointer:coarse)]:size-11"
+              className="aria-pressed:bg-accent aria-pressed:text-accent-foreground mobile:size-10 [@media(pointer:coarse)]:size-10"
               data-iori-action="git-diff-wrap"
               aria-pressed={wrap}
               aria-label={t("Wrap lines")}
@@ -291,7 +288,7 @@ export function DiffHeader({
             <Button
               variant="ghost"
               size="icon-sm"
-              className="[@media(pointer:coarse)]:size-11"
+              className="mobile:size-10 [@media(pointer:coarse)]:size-10"
               data-iori-action="git-file-history"
               aria-label={t("File history")}
               title={t("File history")}
@@ -300,14 +297,14 @@ export function DiffHeader({
               <History />
             </Button>
           )}
-          {!isImage && !effectiveSplit && (
+          {!isImage && !effectiveSplit && onOpenFind && (
             <Button
               variant="ghost"
               size="icon-sm"
-              className="[@media(pointer:coarse)]:size-11"
+              className="mobile:size-10 [@media(pointer:coarse)]:size-10"
               data-iori-action="open-find"
               aria-label={t("Find in diff")}
-              title={t("Find in diff (Ctrl+F)")}
+              title={shortcutTitle(t, t("Find in diff"), "Ctrl+F")}
               onClick={onOpenFind}
             >
               <Search />
@@ -315,6 +312,27 @@ export function DiffHeader({
           )}
         </>
       )}
+    </>
+  );
+
+  return (
+    <div
+      ref={headerRef}
+      className="@container/diff grid min-h-9 min-w-0 flex-none grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-1 border-b border-border px-1.5"
+      data-iori-part="diff-header"
+    >
+      <div className="col-start-1 row-start-1 row-end-3 flex items-center @max-lg/diff:row-end-2">
+        {lead}
+      </div>
+      <div className="min-w-0 flex-1 truncate col-start-2 row-start-1 self-end @max-lg/diff:col-end-4 @max-lg/diff:self-center">
+        {title}
+      </div>
+      <div className="col-start-2 row-start-2 min-w-0 self-start px-1 text-2xs text-muted-foreground @max-lg/diff:col-start-1 @max-lg/diff:col-end-3 @max-lg/diff:self-center">
+        {comparison}
+      </div>
+      <div className="col-start-3 row-start-1 row-end-3 flex items-center gap-1 @max-lg/diff:row-start-2 @max-lg/diff:gap-0">
+        {actions}
+      </div>
     </div>
   );
 }
@@ -332,6 +350,7 @@ export function DiffViewer({
   locale,
   lead,
   title,
+  comparison,
   onFileHistory,
   onOpenInFiles,
   notes = [],
@@ -367,6 +386,7 @@ export function DiffViewer({
   locale: string;
   lead?: ReactNode;
   title: ReactNode;
+  comparison?: ReactNode;
   onFileHistory?: () => void;
   onOpenInFiles?: (line?: number) => void;
   notes?: string[];
@@ -656,6 +676,7 @@ export function DiffViewer({
         headerRef={setHeaderEl}
         lead={lead}
         title={title}
+        comparison={comparison}
         compactHeader={compactHeader}
         narrow={narrow}
         isImage={isImage}
@@ -666,7 +687,11 @@ export function DiffViewer({
         wrap={wrap}
         locale={locale}
         onJumpHunk={jumpHunk}
-        onOpenFind={() => setFindRequest((value) => value + 1)}
+        onOpenFind={
+          document.totalRows > 0
+            ? () => setFindRequest((value) => value + 1)
+            : undefined
+        }
         onSplitChange={onSplitChange}
         onToggleViewed={onToggleViewed}
         onOpenInFiles={

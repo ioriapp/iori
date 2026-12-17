@@ -26,13 +26,13 @@ export function editableAutomation(
   return automation;
 }
 
-export const SAVE_ERRORS = new Set([
-  "Enter a name.",
-  "Enter instructions.",
-  "Choose a folder.",
-  "Choose a CLI.",
-  "Choose a team.",
-  "Could not save the automation. Check its fields and retry.",
+export const SAVE_ERRORS = new Map<string, keyof Automation | "any">([
+  ["Enter a name.", "name"],
+  ["Enter instructions.", "instruction"],
+  ["Choose a folder.", "cwd"],
+  ["Choose a CLI.", "target"],
+  ["Choose a team.", "target"],
+  ["Could not save the automation. Check its fields and retry.", "any"],
 ]);
 
 export function missingFieldError(draft: Automation): string | undefined {

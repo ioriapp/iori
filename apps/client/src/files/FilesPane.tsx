@@ -94,7 +94,7 @@ import {
   type RevealInFileManager,
 } from "../reading/local-file-manager.ts";
 import { PathMenu, type MenuAction } from "../reading/PathMenu.tsx";
-import { BreadcrumbPath } from "../reading/PathEllipsis.tsx";
+import { BreadcrumbPath, FileName } from "../reading/PathEllipsis.tsx";
 import {
   emptyPosition,
   nativeReadingPositions,
@@ -109,38 +109,47 @@ import {
   readErrorCopy,
   type ReadingTransport,
 } from "../reading/transport.ts";
-import { formatBytes } from "../reading/format.ts";
+import { formatBytes, shortcutTitle } from "../reading/format.ts";
 import { buildGitTreeStatus } from "./git-tree-status.ts";
 import { FilePropertiesDialog } from "./FilePropertiesDialog.tsx";
 import { FileInfoBar, type EditorFileInfo } from "./FileInfoBar.tsx";
 import type { ImageSize } from "../reading/ImageViewport.tsx";
+import { OpenFiles } from "./OpenFiles.tsx";
 import { FileTree, type FileTreeHandle } from "./FileTree.tsx";
+import { duplicateNames, fileName, isDirectory } from "./file-entry.ts";
+import { parentOf } from "./tree-anchor.ts";
 import {
   FileCreateDialog,
   FileDeleteDialog,
+  FileMoveDialog,
   FileRenameDialog,
   fileManageErrorCopy,
 } from "./FileManageDialogs.tsx";
 import { TextSurface } from "./TextSurface.tsx";
-import {
-  CodeEditorSurface,
-  MAX_EDIT_BYTES,
-  type CodeEditorHandle,
-  type CodeEditorStatus,
+import type {
+  CodeEditorHandle,
+  CodeEditorStatus,
 } from "./CodeEditorSurface.tsx";
 import { WorkspaceSearchPane } from "./WorkspaceSearchPane.tsx";
 import { UnsavedChangesDialog } from "../components/UnsavedChangesDialog.tsx";
 import {
-  MarkdownSurface,
+  MAX_EDIT_BYTES,
   MAX_RENDERED_MARKDOWN_BYTES,
-} from "./MarkdownSurface.tsx";
+} from "./surface-limits.ts";
+import { useLazySurface } from "./use-lazy-surface.tsx";
 import { ImageSurface } from "./ImageSurface.tsx";
+import { useReadingConnected } from "../reading/useConnectionRetry.ts";
 import { ReadingError } from "../reading/ReadingError.tsx";
 import { ReadingEmpty, ReadingLoading } from "../reading/ReadingStates.tsx";
 import {
   HorizontalTabScrollbar,
   useHorizontalWheelScroll,
 } from "../components/ui/horizontal-tab-scroll.tsx";
+
+const loadEditor = () =>
+  import("./CodeEditorSurface.tsx").then((module) => module.CodeEditorSurface);
+const loadMarkdown = () =>
+  import("./MarkdownSurface.tsx").then((module) => module.MarkdownSurface);
 
 /**
  * Saves the edits still pending in this View and flushes its latest state.
@@ -149,6 +158,8 @@ import {
  */
 export type FilesFlush = () => Promise<{ ok: boolean; viewState: unknown }>;
 
+export const missingWorkspaceMessage =
+  "This workspace is no longer available on the Host. Reopen the folder in iori.";
 export type OpenFilesTab = (showError: () => void) => void;
 export const WebFilesTabContext = createContext<
   | { source: WebFilesSource; register: (open: OpenFilesTab) => () => void }
@@ -164,6 +175,7 @@ export type FilesPaneProps = {
   onOpenFile?: (file: OpenFile, standalone?: boolean) => void;
   transport: ReadingTransport;
   hostKey: string;
+  hostLabel: string;
   /** The opened folder or worktree; paths in the View are relative to it. */
   root: string;
   /** The worktree's name or branch shown above the list. */
@@ -256,6 +268,7 @@ function FilesWorkspace({
   onOpenFile,
   transport,
   hostKey,
+  hostLabel,
   root,
   label,
   worktrees = [],
@@ -276,6 +289,7 @@ function FilesWorkspace({
   registerFlush,
 }: FilesPaneProps) {
   const t = translator(locale);
+  const connected = useReadingConnected(transport);
   const { preferences, update } = useReadingViewPreferences();
   const { filesWrap: wrap, filesSortOrder: sortOrder } = preferences;
   const [view, setView] = useState(() =>
@@ -319,6 +333,7 @@ function FilesWorkspace({
     name: string;
     isDirectory: boolean;
   }>();
+  const [moveTarget, setMoveTarget] = useState<FileEntry>();
   const [deleteTarget, setDeleteTarget] = useState<{
     path: string;
     name: string;
@@ -390,10 +405,15 @@ function FilesWorkspace({
     return () => window.removeEventListener("beforeunload", confirmLeave);
   }, [editorStatus?.dirty]);
   const [fallbackReadOnly, setFallbackReadOnly] = useState<{
+    reason: "too_large" | "invalid_utf8" | "long_line";
     path: string;
     revision?: string;
   }>();
-  const [pendingLeave, setPendingLeave] = useState<() => void>();
+  const [pendingLeave, setPendingLeave] = useState<{
+    path: string;
+    action: () => void;
+    onCancel?: () => void;
+  }>();
   const [leaveSaving, setLeaveSaving] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchFolder, setSearchFolder] = useState<string>();
@@ -414,25 +434,42 @@ function FilesWorkspace({
   const tree = useRef<FileTreeHandle>(null);
   const editorRef = useRef<CodeEditorHandle>(null);
   const listHeaderRef = useRef<HTMLDivElement>(null);
-  const [toolbarFits, setToolbarFits] = useState(false);
-  const compactToolbar = isMobile || !toolbarFits;
+  const moreRef = useRef<HTMLButtonElement>(null);
+  const openAfterMenu = useRef<() => void>(undefined);
+  const [toolbarSlots, setToolbarSlots] = useState(1);
+  const compactToolbar = toolbarSlots < 8;
   useLayoutEffect(() => {
     const header = listHeaderRef.current;
-    if (isMobile || !header || typeof ResizeObserver === "undefined") return;
-    // Allow for all eight buttons, their gaps and the worktree picker at the
-    // current UI font size. An unmeasured or hidden header stays compact.
-    const requiredRem = coarsePointer ? 32 : 16.5;
+    const more = moreRef.current;
+    if (!header || !more) return;
+    // The label gets 10rem before any optional actions. Measure the actual
+    // icons, padding and gap, including the chevron on multi-worktree views.
     const update = () => {
+      const picker = header.querySelector(".reading-worktree");
+      const name = header.querySelector(".reading-worktree-label");
+      if (!picker || !name || !more.offsetWidth) return;
+      const style = getComputedStyle(header);
       const rem = parseFloat(
         getComputedStyle(document.documentElement).fontSize,
       );
-      setToolbarFits(header.clientWidth >= requiredRem * rem);
+      const available =
+        header.getBoundingClientRect().width -
+        parseFloat(style.paddingLeft) -
+        parseFloat(style.paddingRight) -
+        (picker.getBoundingClientRect().width -
+          name.getBoundingClientRect().width) -
+        10 * rem;
+      const slot =
+        more.getBoundingClientRect().width + parseFloat(style.columnGap);
+      const count = Math.floor(available / slot);
+      setToolbarSlots(count >= 8 ? 8 : Math.max(1, Math.min(3, count)));
     };
     const observer = new ResizeObserver(update);
     observer.observe(header);
+    observer.observe(more);
     update();
     return () => observer.disconnect();
-  }, [coarsePointer, isMobile, standalone]);
+  }, [coarsePointer, isMobile, standalone, worktrees.length]);
   useEffect(() => {
     if (typeof window === "undefined" || !window.matchMedia) return;
     const media = window.matchMedia("(pointer: coarse)");
@@ -444,6 +481,7 @@ function FilesWorkspace({
   const uploads = useFileUploads(
     transport,
     hostKey,
+    hostLabel,
     root,
     locale,
     Boolean(standalone),
@@ -471,6 +509,10 @@ function FilesWorkspace({
   const tabRefs = useRef(new Map<string, HTMLButtonElement | null>());
   const pendingFocusTab = useRef<string | undefined>(undefined);
   const active = view.active;
+  const repeatedTabs = useMemo(
+    () => duplicateNames(view.tabs.map(fileName)),
+    [view.tabs],
+  );
   useEffect(() => {
     const target = pendingFocusTab.current;
     if (!target) return;
@@ -535,21 +577,33 @@ function FilesWorkspace({
     onSearchRequestShown?.(searchRequest.id);
   }, [searchRequest, onSearchRequestShown]);
 
-  const guardLeave = useCallback((action: () => void) => {
-    const editor = editorRef.current;
-    if (!editor || !editor.isDirty()) {
-      action();
-      return;
-    }
-    if (editor.hasConflict() || editor.hasSaveError()) {
-      setPendingLeave(() => action);
-      return;
-    }
-    void editor.save(false).then((ok) => {
-      if (ok) action();
-      else setPendingLeave(() => action);
-    });
-  }, []);
+  const guardLeave = useCallback(
+    (action: () => void, onCancel?: () => void) => {
+      const path = activeRef.current;
+      const editor = editorRef.current;
+      if (!path || !editor?.isDirty()) {
+        action();
+        return;
+      }
+      if (editor.hasConflict() || editor.hasSaveError()) {
+        setPendingLeave({ path, action, onCancel });
+        return;
+      }
+      void editor.save(false).then((ok) => {
+        if (activeRef.current !== path) onCancel?.();
+        else if (ok && !editor.isDirty()) action();
+        else setPendingLeave({ path, action, onCancel });
+      });
+    },
+    [],
+  );
+  const cancelLeave = () => {
+    pendingLeave?.onCancel?.();
+    setPendingLeave(undefined);
+    // The failed save and the draft may be hidden behind the tree.
+    if (active && narrow && !view.detailOpen)
+      setView((current) => ({ ...current, detailOpen: true }));
+  };
 
   const onFileOpenedRef = useRef(onFileOpened);
   onFileOpenedRef.current = onFileOpened;
@@ -597,7 +651,7 @@ function FilesWorkspace({
     [saveRatio],
   );
 
-  // On a narrow screen, going back closes the file and shows the list.
+  // Both back actions restore the list without closing the file or its editor.
   const showsDetail = !standalone && narrow && view.detailOpen;
   useNarrowBack(onBackHandler, showsDetail, () => {
     setView((value) => ({ ...value, detailOpen: false }));
@@ -682,17 +736,17 @@ function FilesWorkspace({
   const flush: FilesFlush = async () => {
     const editor = editorRef.current;
     const state = () => ({ ...latestView.current, ratio: latestRatio.current });
-    if (editor?.isDirty()) {
+    if (active && editor?.isDirty()) {
       const saved =
         !editor.hasConflict() && !editor.hasSaveError()
           ? await editor.save(false)
           : false;
-      if (!saved) {
+      if (!saved || editor.isDirty()) {
         // Choosing not to save drops the edit, so that the window can close.
         const discard = () => {
           if (editorRef.current?.isDirty()) void editorRef.current.reload();
         };
-        setPendingLeave(() => discard);
+        setPendingLeave({ path: active, action: discard });
         return { ok: false, viewState: state() };
       }
     }
@@ -816,7 +870,12 @@ function FilesWorkspace({
           (error.code === "path_not_found" || error.code === "not_a_directory")
         )
           setRootMissing(true);
-        else setWatchError(readErrorCopy(error, locale));
+        else
+          setWatchError(
+            error.code === "path_not_found" && !standalone
+              ? t("path_not_found")
+              : readErrorCopy(error, locale),
+          );
       },
     );
   }, [
@@ -904,18 +963,27 @@ function FilesWorkspace({
     setEditorInfo(undefined);
     setReadLanguage(undefined);
     setDimensions(undefined);
-    // Only the tab strip scrolls; scrollIntoView would also move the
-    // workspace's clipped containers.
-    const list = strip.current;
-    const tab = list?.querySelector<HTMLElement>('[aria-selected="true"]');
-    if (!list || !tab) return;
-    const bounds = list.getBoundingClientRect();
-    const tabBounds = tab.getBoundingClientRect();
-    if (tabBounds.right > bounds.right)
-      list.scrollLeft += tabBounds.right - bounds.right;
-    else if (tabBounds.left < bounds.left)
-      list.scrollLeft -= bounds.left - tabBounds.left;
   }, [active]);
+
+  useLayoutEffect(() => {
+    // Reveal the whole active tab after selecting it or rotating the device.
+    // scrollIntoView would also move the workspace's clipped containers.
+    const list = strip.current;
+    const tab = active && tabRefs.current.get(active)?.parentElement;
+    if (!list || !tab) return;
+    const reveal = () => {
+      const bounds = list.getBoundingClientRect();
+      const tabBounds = tab.getBoundingClientRect();
+      if (tabBounds.right > bounds.right)
+        list.scrollLeft += tabBounds.right - bounds.right;
+      else if (tabBounds.left < bounds.left)
+        list.scrollLeft -= bounds.left - tabBounds.left;
+    };
+    const observer = new ResizeObserver(reveal);
+    observer.observe(list);
+    reveal();
+    return () => observer.disconnect();
+  }, [active, view.detailOpen, standalone]);
 
   const openDirect = (path: string) => {
     setView((current) => ({
@@ -1009,6 +1077,11 @@ function FilesWorkspace({
   const markdown = isMarkdown(active) && current?.kind === "text";
   const tooLarge =
     markdown && (current?.sizeBytes ?? 0) > MAX_RENDERED_MARKDOWN_BYTES;
+  const markdownLabel = tooLarge
+    ? t("Large documents are shown as source")
+    : position?.source
+      ? t("Show rendered")
+      : t("Show source");
   const rendered = markdown && !tooLarge && position && !position.source;
   const jump = jumpRequest?.path === active ? jumpRequest : undefined;
   const appliedJump = useRef<number>(undefined);
@@ -1037,6 +1110,10 @@ function FilesWorkspace({
     (current.sizeBytes ?? 0) <= MAX_EDIT_BYTES &&
     !isFallbackReadOnly,
   );
+  const { Surface: MarkdownSurface, fallback: markdownFallback } =
+    useLazySurface(loadMarkdown, Boolean(rendered), t);
+  const { Surface: CodeEditorSurface, fallback: editorFallback } =
+    useLazySurface(loadEditor, Boolean(position) && canEditText, t);
   const readOnlyFallback = Boolean(
     current &&
     current.kind === "text" &&
@@ -1124,7 +1201,7 @@ function FilesWorkspace({
       return fileManageErrorCopy(error, locale);
     }
   };
-  const renameEntry = async (from: string, to: string) => {
+  const applyRename = async (from: string, to: string) => {
     try {
       const renamed = await transport.request("files.rename", {
         root,
@@ -1133,15 +1210,16 @@ function FilesWorkspace({
       });
       setManageError(undefined);
       persist();
+      const previous = active && matchesPath(active, from) ? active : from;
       const storedPosition =
-        latest.current?.key === positionKey(hostKey, root, from)
+        latest.current?.key === positionKey(hostKey, root, previous)
           ? latest.current.value
-          : await loadPosition(positionKey(hostKey, root, from)).catch(
+          : await loadPosition(positionKey(hostKey, root, previous)).catch(
               () => null,
             );
       if (storedPosition) {
         await saves.save(
-          positionKey(hostKey, root, renamed.path),
+          positionKey(hostKey, root, rewritePath(previous, from, renamed.path)),
           storedPosition,
         );
       }
@@ -1163,6 +1241,16 @@ function FilesWorkspace({
     } catch (error) {
       return fileManageErrorCopy(error, locale);
     }
+  };
+  const renameEntry = (from: string, to: string) => {
+    // Moving a parent remounts the editor just like moving the file itself.
+    if (!active || !matchesPath(active, from)) return applyRename(from, to);
+    return new Promise<string | undefined>((resolve) => {
+      guardLeave(
+        () => void applyRename(from, to).then(resolve),
+        () => resolve(undefined),
+      );
+    });
   };
   const duplicateEntry = async (entry: FileEntry) => {
     try {
@@ -1205,20 +1293,18 @@ function FilesWorkspace({
     }
   };
   const moveEntry = (from: string, targetFolder: string) => {
-    const name = from.slice(from.lastIndexOf("/") + 1);
+    const name = fileName(from);
     const to = targetFolder ? `${targetFolder}/${name}` : name;
-    void renameEntry(from, to).then((error) => {
-      if (error) setManageError(error);
-    });
+    return renameEntry(from, to);
   };
   const excludeErrorCopy = (error: unknown) =>
     error instanceof ReadConnectionLost
       ? t("Could not connect to the Host.")
-      : fileManageErrorCopy(error, locale);
+      : t("Could not update the exclude patterns.");
   const excludeEntry = async (entry: FileEntry) => {
     const normalized = normalizeFileExcludePattern(entry.path);
     if (!isValidFileExcludePattern(normalized)) {
-      setManageError(t("Enter a valid exclude pattern."));
+      setManageError(t("This path cannot be used as an exclude pattern."));
       return;
     }
     const requestId = ++excludeRequestId.current;
@@ -1286,12 +1372,46 @@ function FilesWorkspace({
       setExcludeUndoing(false);
     }
   };
-  const isEntryDirectory = (entry: FileEntry) =>
-    entry.kind === "directory" ||
-    (entry.kind === "symlink" &&
-      entry.targetKind === "directory" &&
-      entry.symlinkTarget === "inside_root");
-
+  const bulkTabActions = (path: string, index: number): MenuAction[] => [
+    {
+      label: t("Close Others"),
+      action: "file-tab-close-others",
+      disabled: view.tabs.length === 1,
+      run: () => closeTabs(path, "others"),
+    },
+    {
+      label: t("Close to the Right"),
+      action: "file-tab-close-right",
+      disabled: index === view.tabs.length - 1,
+      run: () => closeTabs(path, "right"),
+    },
+    {
+      label: t("Close to the Left"),
+      action: "file-tab-close-left",
+      disabled: index === 0,
+      run: () => closeTabs(path, "left"),
+    },
+    {
+      label: t("Close All"),
+      action: "file-tab-close-all",
+      run: () => closeTabs(path, "all"),
+    },
+  ];
+  const openFiles = (fromTree: boolean) => (
+    <OpenFiles
+      fromTree={fromTree}
+      root={root}
+      tabs={view.tabs}
+      active={active}
+      dirty={editorStatus?.dirty}
+      locale={locale}
+      onSelect={selectTab}
+      onClose={close}
+      bulkActions={
+        active ? bulkTabActions(active, view.tabs.indexOf(active)) : []
+      }
+    />
+  );
   const sortChoices = (
     <DropdownMenuRadioGroup
       value={sortOrder}
@@ -1307,25 +1427,34 @@ function FilesWorkspace({
       </DropdownMenuRadioItem>
     </DropdownMenuRadioGroup>
   );
+  const openFilter = () => {
+    setSearchOpen(false);
+    tree.current?.openFilter();
+  };
+  const toggleSearch = () => {
+    if (!searchOpen) setSearchFocus((value) => value + 1);
+    setSearchOpen(!searchOpen);
+  };
   const list = (
     <>
       <div
         ref={listHeaderRef}
-        className="flex h-9 min-w-0 flex-none items-center gap-0 px-1 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:gap-0.5 [@media(pointer:coarse)]:px-1.5"
+        className="flex h-9 min-w-0 flex-none items-center gap-0 px-1 mobile:h-11 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:gap-0.5 [@media(pointer:coarse)]:px-1.5"
         data-iori-part="files-list-header"
       >
-        <WorktreePicker
-          label={label}
-          root={root}
-          worktrees={worktrees}
-          onSelect={
-            onSelectWorktree
-              ? (path) => guardLeave(() => onSelectWorktree(path))
-              : undefined
-          }
-          field="files-worktree"
-        />
-        <span className="flex-1" />
+        <div className="flex min-w-0 flex-1">
+          <WorktreePicker
+            label={label}
+            root={root}
+            worktrees={worktrees}
+            onSelect={
+              onSelectWorktree
+                ? (path) => guardLeave(() => onSelectWorktree(path))
+                : undefined
+            }
+            field="files-worktree"
+          />
+        </div>
         {!compactToolbar && (
           <>
             <DropdownMenu>
@@ -1334,7 +1463,7 @@ function FilesWorkspace({
                   variant="ghost"
                   size="icon-sm"
                   className={cn(
-                    "size-6 [@media(pointer:coarse)]:size-11",
+                    "size-6 mobile:size-11 [@media(pointer:coarse)]:size-11",
                     sortOrder === "modified" && "text-primary",
                   )}
                   aria-label={t("Sort")}
@@ -1351,7 +1480,7 @@ function FilesWorkspace({
             <Button
               variant="ghost"
               size="icon-sm"
-              className="size-6 [@media(pointer:coarse)]:size-11"
+              className="size-6 mobile:size-11 [@media(pointer:coarse)]:size-11"
               aria-label={t("New file…")}
               title={t("New file…")}
               data-iori-action="files-toolbar-new-file"
@@ -1364,7 +1493,7 @@ function FilesWorkspace({
             <Button
               variant="ghost"
               size="icon-sm"
-              className="size-6 [@media(pointer:coarse)]:size-11"
+              className="size-6 mobile:size-11 [@media(pointer:coarse)]:size-11"
               aria-label={t("New folder…")}
               title={t("New folder…")}
               data-iori-action="files-toolbar-new-folder"
@@ -1377,7 +1506,7 @@ function FilesWorkspace({
             <Button
               variant="ghost"
               size="icon-sm"
-              className="size-6 [@media(pointer:coarse)]:size-11"
+              className="size-6 mobile:size-11 [@media(pointer:coarse)]:size-11"
               aria-label={t("Reload")}
               title={t("Reload")}
               data-iori-action="files-toolbar-reload"
@@ -1392,7 +1521,7 @@ function FilesWorkspace({
             <Button
               variant="ghost"
               size="icon-sm"
-              className="size-6 [@media(pointer:coarse)]:size-11"
+              className="size-6 mobile:size-11 [@media(pointer:coarse)]:size-11"
               aria-label={t("Collapse all")}
               title={t("Collapse all")}
               data-iori-action="files-toolbar-collapse-all"
@@ -1402,44 +1531,40 @@ function FilesWorkspace({
             </Button>
           </>
         )}
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className="size-6 [@media(pointer:coarse)]:size-11"
-          aria-label={t("Filter by file name")}
-          title={t("Filter by file name")}
-          data-iori-action="open-file-filter"
-          onClick={() => {
-            setSearchOpen(false);
-            tree.current?.openFilter();
-          }}
-        >
-          <ListFilter />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className="size-6 aria-pressed:bg-accent aria-pressed:text-accent-foreground [@media(pointer:coarse)]:size-11"
-          aria-label={t("Search in workspace")}
-          aria-pressed={searchOpen}
-          title={t("Search in workspace")}
-          data-iori-action="open-workspace-search"
-          onClick={() => {
-            setSearchOpen((currentOpen) => {
-              const next = !currentOpen;
-              if (next) setSearchFocus((value) => value + 1);
-              return next;
-            });
-          }}
-        >
-          <Search />
-        </Button>
+        {toolbarSlots >= 3 && (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="size-6 mobile:size-11 [@media(pointer:coarse)]:size-11"
+            aria-label={t("Filter by file name")}
+            title={t("Filter by file name")}
+            data-iori-action="open-file-filter"
+            onClick={openFilter}
+          >
+            <ListFilter />
+          </Button>
+        )}
+        {toolbarSlots >= 2 && (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="size-6 mobile:size-11 aria-pressed:bg-accent aria-pressed:text-accent-foreground [@media(pointer:coarse)]:size-11"
+            aria-label={t("Search in workspace")}
+            aria-pressed={searchOpen}
+            title={t("Search in workspace")}
+            data-iori-action="open-workspace-search"
+            onClick={toggleSearch}
+          >
+            <Search />
+          </Button>
+        )}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
+              ref={moreRef}
               variant="ghost"
               size="icon-sm"
-              className="size-6 [@media(pointer:coarse)]:size-11"
+              className="size-6 mobile:size-11 [@media(pointer:coarse)]:size-11"
               aria-label={t("More actions")}
               title={t("More actions")}
               data-iori-action="files-toolbar-more"
@@ -1447,7 +1572,42 @@ function FilesWorkspace({
               <MoreHorizontal />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
+          <DropdownMenuContent
+            align="end"
+            onCloseAutoFocus={(event) => {
+              const open = openAfterMenu.current;
+              if (!open) return;
+              openAfterMenu.current = undefined;
+              event.preventDefault();
+              open();
+            }}
+          >
+            {toolbarSlots < 3 && (
+              <>
+                <DropdownMenuItem
+                  data-iori-action="open-file-filter"
+                  onSelect={() => {
+                    openAfterMenu.current = openFilter;
+                  }}
+                >
+                  <ListFilter />
+                  {t("Filter by file name")}
+                </DropdownMenuItem>
+                {toolbarSlots < 2 && (
+                  <DropdownMenuItem
+                    data-iori-action="open-workspace-search"
+                    onSelect={() => {
+                      if (searchOpen) toggleSearch();
+                      else openAfterMenu.current = toggleSearch;
+                    }}
+                  >
+                    <Search />
+                    {t("Search in workspace")}
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuSeparator />
+              </>
+            )}
             {compactToolbar && (
               <>
                 <DropdownMenuItem
@@ -1540,6 +1700,7 @@ function FilesWorkspace({
           onClearFolder={() => setSearchFolder(undefined)}
           locale={locale}
           focusRequest={searchFocus}
+          connected={connected}
           refreshRevision={searchRefresh}
           searchWorkspace={(params, signal) =>
             transport.request(
@@ -1566,6 +1727,7 @@ function FilesWorkspace({
         }
       >
         <FileTree
+          connected={connected}
           onMissingRoot={
             independentTab ? () => setRootMissing(true) : undefined
           }
@@ -1595,7 +1757,7 @@ function FilesWorkspace({
             setRenameTarget({
               path: entry.path,
               name: entry.name,
-              isDirectory: isEntryDirectory(entry),
+              isDirectory: isDirectory(entry),
             })
           }
           onDuplicate={(entry) => void duplicateEntry(entry)}
@@ -1603,11 +1765,16 @@ function FilesWorkspace({
             setDeleteTarget({
               path: entry.path,
               name: entry.name,
-              isDirectory: isEntryDirectory(entry),
+              isDirectory: isDirectory(entry),
               isSymlink: entry.kind === "symlink",
             })
           }
-          onMove={moveEntry}
+          onRequestMove={setMoveTarget}
+          onMove={(from, targetFolder) => {
+            void moveEntry(from, targetFolder).then((error) => {
+              if (error) setManageError(error);
+            });
+          }}
           onOpenDiff={onOpenDiff}
           onFileHistory={onFileHistory}
           onSendPathToTerminal={onSendPathToTerminal}
@@ -1630,13 +1797,14 @@ function FilesWorkspace({
           }}
         />
       </div>
+      {narrow && openFiles(true)}
       {uploads.controls}
     </>
   );
 
   const header = active && (
     <div
-      className="flex h-9 min-w-0 flex-none items-center gap-1 border-b border-border px-1.5 [@media(pointer:coarse)]:h-11"
+      className="flex h-9 min-w-0 flex-none items-center gap-1 border-b border-border px-1.5 mobile:h-11 [@media(pointer:coarse)]:h-11"
       data-iori-part="file-header"
     >
       <PathMenu
@@ -1656,7 +1824,7 @@ function FilesWorkspace({
       >
         <nav
           className={cn(
-            "grid min-w-0 grid-cols-[minmax(0,1fr)] px-1 text-xs whitespace-nowrap text-muted-foreground",
+            "grid min-w-0 grid-cols-[minmax(0,1fr)] items-center px-1 text-xs whitespace-nowrap text-muted-foreground mobile:min-h-10 [@media(pointer:coarse)]:min-h-10",
             standalone ? "flex-1" : "flex-[0_1_auto]",
           )}
           tabIndex={-1}
@@ -1690,7 +1858,7 @@ function FilesWorkspace({
         <Button
           variant={mobileEditing ? "secondary" : "ghost"}
           size="sm"
-          className="h-7 gap-1 px-2 text-xs [@media(pointer:coarse)]:min-h-11"
+          className="h-7 min-w-11 gap-1 px-2 text-xs [@media(pointer:coarse)]:min-h-11"
           data-iori-action="file-toggle-edit"
           aria-pressed={mobileEditing}
           onClick={() => {
@@ -1719,18 +1887,12 @@ function FilesWorkspace({
         <Button
           variant="ghost"
           size="icon-sm"
-          className="aria-pressed:bg-accent aria-pressed:text-accent-foreground [@media(pointer:coarse)]:size-11"
+          className="aria-pressed:bg-accent aria-pressed:text-accent-foreground mobile:size-10 [@media(pointer:coarse)]:size-10"
           data-iori-action="markdown-source"
           aria-pressed={Boolean(position?.source) || tooLarge}
           disabled={tooLarge || !position}
-          title={
-            tooLarge
-              ? t("Large documents are shown as source")
-              : position?.source
-                ? t("Show rendered")
-                : t("Show source")
-          }
-          aria-label={position?.source ? t("Show rendered") : t("Show source")}
+          title={markdownLabel}
+          aria-label={markdownLabel}
           onClick={() => {
             const toggle = () => {
               if (position?.source) setJumpRequest(undefined);
@@ -1765,7 +1927,7 @@ function FilesWorkspace({
         <Button
           variant="ghost"
           size="icon-sm"
-          className="aria-pressed:bg-accent aria-pressed:text-accent-foreground [@media(pointer:coarse)]:size-11"
+          className="aria-pressed:bg-accent aria-pressed:text-accent-foreground mobile:size-10 [@media(pointer:coarse)]:size-10"
           data-iori-action="file-wrap"
           aria-pressed={wrap}
           aria-label={t("Wrap lines")}
@@ -1779,7 +1941,7 @@ function FilesWorkspace({
         <Button
           variant="ghost"
           size="icon-sm"
-          className="[@media(pointer:coarse)]:size-11"
+          className="mobile:size-10 [@media(pointer:coarse)]:size-10"
           data-iori-action="file-history"
           aria-label={t("File history")}
           title={t("File history")}
@@ -1792,10 +1954,10 @@ function FilesWorkspace({
         <Button
           variant="ghost"
           size="icon-sm"
-          className="[@media(pointer:coarse)]:size-11"
+          className="mobile:size-10 [@media(pointer:coarse)]:size-10"
           data-iori-action="open-find"
           aria-label={t("Find")}
-          title={t("Find (Ctrl+F)")}
+          title={shortcutTitle(t, t("Find"), "Ctrl+F")}
           onClick={() => request("find")}
         >
           <Search />
@@ -1817,12 +1979,14 @@ function FilesWorkspace({
     </ReadingError>
   );
   let body: React.ReactNode = null;
-  if (!active)
+  if (!connected && (!current || !position))
+    body = <ReadingEmpty title={t("Disconnected")} />;
+  else if (!active)
     body = <ReadingEmpty title={t("Choose a file from the file tree")} />;
   else if (infoError && !current) body = fileError;
   else if (!current || !position)
     body = <ReadingLoading label={t("Loading")} rows={6} />;
-  else if (rendered)
+  else if (rendered && MarkdownSurface)
     body = (
       <MarkdownSurface
         transport={transport}
@@ -1851,7 +2015,8 @@ function FilesWorkspace({
         extraActions={menuActions}
       />
     );
-  else if (canEditText)
+  else if (rendered) body = markdownFallback;
+  else if (canEditText && CodeEditorSurface)
     body = (
       <CodeEditorSurface
         key={active}
@@ -1898,14 +2063,16 @@ function FilesWorkspace({
           setGitStatusRequest((value) => value + 1);
         }}
         onStatusChange={setEditorStatus}
-        onFallbackReadOnly={() =>
+        onFallbackReadOnly={(reason) =>
           setFallbackReadOnly({
+            reason,
             path: current.path,
             revision: current.revision,
           })
         }
       />
     );
+  else if (canEditText) body = editorFallback;
   else if (current.kind === "text" && current.lineCount === 0)
     body = <ReadingEmpty title={t("This file is empty")} state="empty-file" />;
   else if (current.kind === "text")
@@ -1919,11 +2086,17 @@ function FilesWorkspace({
             <span className="font-medium text-foreground">
               {t("Read-only")}
             </span>
-            {!current.symlinkTarget && (
-              <span>
-                {t("Large or unsupported text files open read-only.")}
-              </span>
-            )}
+            <span>
+              {current.symlinkTarget
+                ? t("Files opened through symbolic links cannot be edited.")
+                : fallbackReadOnly?.reason === "invalid_utf8" &&
+                    isFallbackReadOnly
+                  ? t("This file contains invalid UTF-8.")
+                  : fallbackReadOnly?.reason === "long_line" &&
+                      isFallbackReadOnly
+                    ? t("This file contains a line too long to edit.")
+                    : t("This file is too large to edit.")}
+            </span>
           </div>
         )}
         <TextSurface
@@ -2057,7 +2230,7 @@ function FilesWorkspace({
       retryLabel={t("Reload")}
       onRetry={() => location.reload()}
     >
-      {t("Workspace not found.")}
+      {t(folderMissing ? "path_not_found" : missingWorkspaceMessage)}
     </ReadingError>
   );
   if (rootMissing && !editorStatus?.dirty)
@@ -2119,7 +2292,7 @@ function FilesWorkspace({
           list={list}
         >
           <div
-            className="flex h-9 flex-none items-center border-b border-border bg-sidebar [@media(pointer:coarse)]:h-11"
+            className="@container/file-tabs flex h-9 flex-none items-center border-b border-border bg-sidebar group-data-[narrow=true]/split:h-11 mobile:h-11 [@media(pointer:coarse)]:h-11"
             data-iori-part="file-tabs"
           >
             <Button
@@ -2127,7 +2300,7 @@ function FilesWorkspace({
               size="icon-sm"
               className={cn(
                 "mx-0.5 ml-1 aria-pressed:bg-accent aria-pressed:text-accent-foreground [@media(pointer:coarse)]:size-11",
-                narrow && "[.mobile-retained-view_&]:hidden",
+                (narrow || isMobile) && "mx-0 size-11",
               )}
               data-iori-action={narrow ? "reading-back" : "toggle-file-list"}
               aria-label={
@@ -2156,6 +2329,7 @@ function FilesWorkspace({
               >
                 {view.tabs.map((path, index) => {
                   const isSelected = path === active;
+                  const name = fileName(path);
                   return (
                     <PathMenu
                       key={path}
@@ -2174,29 +2348,7 @@ function FilesWorkspace({
                           action: "file-tab-close",
                           run: () => close(path),
                         },
-                        {
-                          label: t("Close Others"),
-                          action: "file-tab-close-others",
-                          disabled: view.tabs.length === 1,
-                          run: () => closeTabs(path, "others"),
-                        },
-                        {
-                          label: t("Close to the Right"),
-                          action: "file-tab-close-right",
-                          disabled: index === view.tabs.length - 1,
-                          run: () => closeTabs(path, "right"),
-                        },
-                        {
-                          label: t("Close to the Left"),
-                          action: "file-tab-close-left",
-                          disabled: index === 0,
-                          run: () => closeTabs(path, "left"),
-                        },
-                        {
-                          label: t("Close All"),
-                          action: "file-tab-close-all",
-                          run: () => closeTabs(path, "all"),
-                        },
+                        ...bulkTabActions(path, index),
                       ]}
                       actions={[
                         ...openTabAction(path),
@@ -2237,7 +2389,7 @@ function FilesWorkspace({
                     >
                       <div
                         className={cn(
-                          "group/tab flex h-full max-w-[15.5rem] flex-none items-center border-b-2 transition-colors select-none",
+                          "group/tab flex h-full max-w-[min(15.5rem,100%)] flex-none items-center border-b-2 transition-colors select-none",
                           isSelected
                             ? "border-primary bg-background text-foreground"
                             : "border-transparent text-muted-foreground hover:text-foreground",
@@ -2255,9 +2407,10 @@ function FilesWorkspace({
                           type="button"
                           role="tab"
                           aria-selected={isSelected}
+                          aria-label={path}
                           tabIndex={index === focusableTabIndex ? 0 : -1}
                           data-iori-tab={path}
-                          className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 pr-1 pl-2 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
+                          className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 pr-1 pl-2 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset mobile:pr-4 [@media(pointer:coarse)]:pr-4"
                           onClick={() => selectTab(path)}
                           onKeyDown={(event) => {
                             const count = view.tabs.length;
@@ -2287,31 +2440,44 @@ function FilesWorkspace({
                             className="size-3.5 shrink-0"
                             aria-hidden="true"
                           />
-                          <span className="truncate">
-                            {path.split("/").at(-1)}
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          tabIndex={-1}
-                          className={cn(
-                            "mr-1 inline-flex size-[1.125rem] flex-none cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent text-current transition-opacity outline-none hover:bg-accent focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/50",
-                            "[@media(pointer:coarse)]:mr-0 [@media(pointer:coarse)]:size-11",
-                            isSelected
-                              ? "opacity-100"
-                              : "opacity-0 group-hover/tab:opacity-100 [@media(pointer:coarse)]:pointer-events-none",
+                          <FileName
+                            name={name}
+                            parent={
+                              repeatedTabs.has(name)
+                                ? parentOf(path) || "."
+                                : undefined
+                            }
+                          />
+                          {isSelected && editorStatus?.dirty && (
+                            <span
+                              role="img"
+                              aria-label={t("Unsaved changes")}
+                              className="size-1.5 shrink-0 rounded-full bg-current"
+                            />
                           )}
-                          aria-label={t("Close {value1}").replace(
-                            "{value1}",
-                            () => String(path),
-                          )}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            close(path);
-                          }}
-                        >
-                          <X className="size-3" aria-hidden="true" />
                         </button>
+                        {!coarsePointer && !isMobile && (
+                          <button
+                            type="button"
+                            tabIndex={-1}
+                            className={cn(
+                              "mr-1 inline-flex size-[1.125rem] flex-none cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent text-current transition-opacity outline-none hover:bg-accent focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/50",
+                              isSelected
+                                ? "opacity-100"
+                                : "opacity-0 group-hover/tab:opacity-100",
+                            )}
+                            aria-label={t("Close {value1}").replace(
+                              "{value1}",
+                              () => String(path),
+                            )}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              close(path);
+                            }}
+                          >
+                            <X className="size-3" aria-hidden="true" />
+                          </button>
+                        )}
                       </div>
                     </PathMenu>
                   );
@@ -2319,6 +2485,7 @@ function FilesWorkspace({
               </div>
               <HorizontalTabScrollbar scrollRef={strip} />
             </div>
+            {openFiles(false)}
           </div>
           {detail}
         </SplitPane>
@@ -2345,6 +2512,17 @@ function FilesWorkspace({
             }}
             onSubmit={renameEntry}
           />
+          {moveTarget && (
+            <FileMoveDialog
+              target={moveTarget}
+              root={root}
+              transport={transport}
+              connected={connected}
+              locale={locale}
+              onClose={() => setMoveTarget(undefined)}
+              onSubmit={moveEntry}
+            />
+          )}
           <FileDeleteDialog
             target={deleteTarget}
             locale={locale}
@@ -2374,22 +2552,36 @@ function FilesWorkspace({
       )}
       <UnsavedChangesDialog
         open={Boolean(pendingLeave)}
+        filePath={
+          pendingLeave && (standalone?.absolutePath ?? pendingLeave.path)
+        }
         saving={leaveSaving}
         t={t}
+        title={
+          editorStatus?.conflict
+            ? t("This file changed outside iori.")
+            : undefined
+        }
+        description={
+          editorStatus?.conflict
+            ? t(
+                "Reloading discards your unsaved changes. Overwriting discards the external changes.",
+              )
+            : undefined
+        }
         saveLabel={editorStatus?.conflict ? t("Overwrite") : undefined}
         view="file-unsaved-changes"
-        onCancel={() => setPendingLeave(undefined)}
+        onCancel={cancelLeave}
         onDiscard={() => {
-          const action = pendingLeave;
           setPendingLeave(undefined);
-          action?.();
+          if (pendingLeave && pendingLeave.path === active)
+            pendingLeave.action();
+          else pendingLeave?.onCancel?.();
         }}
         onSave={() => {
-          const action = pendingLeave;
           const editor = editorRef.current;
-          if (!action || !editor) {
-            setPendingLeave(undefined);
-            action?.();
+          if (!pendingLeave || pendingLeave.path !== active || !editor) {
+            cancelLeave();
             return;
           }
           setLeaveSaving(true);
@@ -2397,16 +2589,20 @@ function FilesWorkspace({
             .save(editor.hasConflict())
             .then((ok) => {
               setLeaveSaving(false);
-              if (ok) {
+              if (
+                ok &&
+                !editor.isDirty() &&
+                activeRef.current === pendingLeave.path
+              ) {
                 setPendingLeave(undefined);
-                action();
+                pendingLeave.action();
               } else {
-                setPendingLeave(undefined);
+                cancelLeave();
               }
             })
             .catch(() => {
               setLeaveSaving(false);
-              setPendingLeave(undefined);
+              cancelLeave();
             });
         }}
       />
@@ -2435,6 +2631,7 @@ function FilesWorkspace({
             <Button
               variant="outline"
               size="sm"
+              className="mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
               disabled={excludeUndoing}
               data-iori-action="files-exclude-undo"
               onClick={() => void undoExclude()}
@@ -2445,6 +2642,7 @@ function FilesWorkspace({
               variant="ghost"
               size="icon-sm"
               aria-label={t("Close")}
+              className="mobile:size-11 [@media(pointer:coarse)]:size-11"
               data-iori-action="files-exclude-toast-close"
               onClick={dismissExcludeToast}
             >

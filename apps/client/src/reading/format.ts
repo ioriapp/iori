@@ -24,3 +24,26 @@ export function formatDetailedDate(time: number, locale: string): string {
     timeStyle: "medium",
   }).format(time);
 }
+
+export function formatShortcut(keys: string): string {
+  if (globalThis.window?.matchMedia?.("(pointer: coarse)").matches) return "";
+  if (!/Mac/i.test(globalThis.navigator?.platform ?? "")) return keys;
+  return keys
+    .replace("Ctrl+", "⌘")
+    .replace("Alt+", "⌥")
+    .replace("Shift+", "⇧")
+    .replace("Enter", "↩");
+}
+
+export function shortcutTitle(
+  t: (key: string) => string,
+  label: string,
+  keys: string,
+) {
+  const shortcut = formatShortcut(keys);
+  return shortcut
+    ? t("{label} ({shortcut})")
+        .replace("{label}", label)
+        .replace("{shortcut}", shortcut)
+    : label;
+}

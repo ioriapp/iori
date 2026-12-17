@@ -77,7 +77,8 @@ export function WebBrowsersSettings({
   onNestedBack: (close?: () => void) => void;
 }) {
   const [browsers, setBrowsers] = useState<WebBrowser[]>();
-  const [invitation, setInvitation] = useState<WebInvitation>();
+  const [invitation, setInvitation] = useState<WebInvitation | "expired">();
+  const [inviteFailed, setInviteFailed] = useState(false);
   const [selected, setSelected] = useState<WebBrowser>();
   const [busy, setBusy] = useState<"invite" | "revoke">();
   const revoking = busy === "revoke";
@@ -106,9 +107,12 @@ export function WebBrowsersSettings({
   }, [refresh]);
 
   useEffect(() => {
-    if (!invitation) return;
+    if (!invitation || invitation === "expired") return;
     const timer = window.setTimeout(
-      () => setInvitation(undefined),
+      () =>
+        setInvitation((current) =>
+          current === invitation ? "expired" : current,
+        ),
       invitation.expiresAt - Date.now(),
     );
     return () => window.clearTimeout(timer);
@@ -125,11 +129,11 @@ export function WebBrowsersSettings({
 
   async function invite() {
     setBusy("invite");
-    setError(undefined);
+    setInviteFailed(false);
     try {
       setInvitation(await inviteWebBrowser());
     } catch {
-      setError("Could not create the invitation. Retry.");
+      setInviteFailed(true);
     } finally {
       setBusy(undefined);
     }
@@ -192,7 +196,19 @@ export function WebBrowsersSettings({
         </div>
       </SettingsSection>
       <SettingsSection
-        description={t("Valid for 10 minutes. Can be used once.")}
+        className="max-md:[&>.section-heading]:flex-col"
+        description={
+          <>
+            <span className="block">
+              {t(
+                "A registered browser can control all Hosts registered with this iori-web server. Invite only browsers you trust.",
+              )}
+            </span>
+            {t(
+              "Each invitation can be used once within 10 minutes of creation. Creating a new invitation does not invalidate previous invitations.",
+            )}
+          </>
+        }
         actions={
           <Button
             pending={busy === "invite"}
@@ -203,31 +219,42 @@ export function WebBrowsersSettings({
           </Button>
         }
       >
-        {invitation && (
-          <Fragment key={invitation.code}>
-            <FieldRow stacked className="empty:hidden">
-              <InviteQr
-                invite={invitation.inviteUrl}
-                caption={t(
-                  "Scan the QR code with your phone’s camera to open.",
-                )}
+        {inviteFailed && (
+          <ErrorMessage
+            message={t("Could not create the invitation. Retry.")}
+          />
+        )}
+        {invitation === "expired" ? (
+          <p role="status" className="text-sm text-foreground">
+            {t("This invitation has expired.")}
+          </p>
+        ) : (
+          invitation && (
+            <Fragment key={invitation.code}>
+              <FieldRow stacked className="empty:hidden">
+                <InviteQr
+                  invite={invitation.inviteUrl}
+                  caption={t(
+                    "Scan the QR code with your phone’s camera to open.",
+                  )}
+                  t={t}
+                  onNestedBack={onNestedBack}
+                />
+              </FieldRow>
+              <InvitationField
+                label={t("Invitation link")}
+                action={t("Copy link")}
+                value={invitation.inviteUrl}
                 t={t}
-                onNestedBack={onNestedBack}
               />
-            </FieldRow>
-            <InvitationField
-              label={t("Invitation link")}
-              action={t("Copy link")}
-              value={invitation.inviteUrl}
-              t={t}
-            />
-            <InvitationField
-              label={t("Invitation")}
-              action={t("Copy invitation")}
-              value={invitation.code}
-              t={t}
-            />
-          </Fragment>
+              <InvitationField
+                label={t("Invitation")}
+                action={t("Copy invitation")}
+                value={invitation.code}
+                t={t}
+              />
+            </Fragment>
+          )
         )}
       </SettingsSection>
       <Dialog
@@ -236,16 +263,25 @@ export function WebBrowsersSettings({
       >
         <DialogContent showCloseButton={false}>
           <DialogHeader>
-            <DialogTitle>{t("Revoke registration")}</DialogTitle>
-            <DialogDescription className="[overflow-wrap:anywhere]">
-              {selected?.name}
+            <DialogTitle className="[overflow-wrap:anywhere]">
+              {selected?.current
+                ? t("Revoke this browser’s registration?")
+                : t("Revoke the registration for “{name}”?").replace(
+                    "{name}",
+                    () => selected?.name ?? "",
+                  )}
+            </DialogTitle>
+            <DialogDescription>
+              {selected?.current && (
+                <span className="block [overflow-wrap:anywhere]">
+                  {selected.name}
+                </span>
+              )}
+              {t(
+                "The browser will disconnect immediately and stop receiving push notifications. Any unused invitations it issued will become invalid. To use iori in that browser again, register it with a new invitation.",
+              )}
             </DialogDescription>
           </DialogHeader>
-          <p className="m-0 text-sm leading-relaxed text-muted-foreground">
-            {t(
-              "This browser will disconnect immediately. To use iori again, register it with a new invitation.",
-            )}
-          </p>
           {selected?.current && browsers?.length === 1 && (
             <p className="m-0 text-sm leading-relaxed text-muted-foreground">
               {t(

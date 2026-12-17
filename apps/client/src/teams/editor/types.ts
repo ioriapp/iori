@@ -7,6 +7,7 @@ import type {
   TeamRecord as SavedRecord,
 } from "@iori/protocol";
 import type { HostTeams, TeamRecord } from "../team-data.ts";
+import type { ModelCatalog } from "../use-cli-models.ts";
 
 export type Selection =
   | { page: "agents" | "teams" | "records" | "automations" }
@@ -20,7 +21,7 @@ export type EditableHostTeams = Omit<HostTeams, "teams"> & {
   teams: EditableTeamRecord[];
 };
 
-export type LeaveGuard = (action: () => void) => void;
+export type LeaveGuard = (action: () => void, onCancel?: () => void) => void;
 
 export type WorkingAction = "save" | "create" | "restore" | "copy";
 
@@ -49,7 +50,9 @@ export function isTeamDirty(record?: TeamRecord): boolean {
   );
 }
 
-export function modelError(error?: string): string {
+export function modelError({ error, requestFailed }: ModelCatalog): string {
+  if (requestFailed)
+    return "Could not load the model list. Check the connection to the Host and try again.";
   return error === "unsupported"
     ? "This CLI does not expose a model list. Team editing can continue."
     : error === "not_found"
@@ -57,6 +60,19 @@ export function modelError(error?: string): string {
       : error === "invalid_output"
         ? "Could not read the model list returned by this CLI. Retry."
         : "The model list command failed. Check this CLI on the Host and retry.";
+}
+
+export function permissionStatus(
+  catalog: ModelCatalog | undefined,
+  loading?: boolean,
+) {
+  if (catalog?.permissions.length) return;
+  if (loading || !catalog) return "Loading permission options";
+  if (
+    catalog.requestFailed ||
+    (catalog.error && catalog.error !== "unsupported")
+  )
+    return "Could not load permission options.";
 }
 
 const modelErrorKeys = new WeakMap<object, number>();

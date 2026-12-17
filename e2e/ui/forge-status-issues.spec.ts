@@ -1,4 +1,5 @@
 import { test, expect, visibleTerminal, terminalId } from "./fixtures/test.ts";
+import { git } from "./support/reading.ts";
 import { openPath } from "./fixtures/journeys.ts";
 
 test(
@@ -94,6 +95,10 @@ test(
     const ciLog = page.locator('[data-iori-view="ci-log"]');
     await expect(ciLog).toBeVisible();
     await expect(ciLog).toContainText("assertion failed in build");
+    const head = git(forge.repository, "rev-parse", "HEAD").trim();
+    await expect(page.locator('[data-iori-part="ci-commit"] code')).toHaveText(
+      head.slice(0, 7),
+    );
 
     // PC wrap toggle works on desktop.
     const wrapButton = page.locator('[data-iori-action="ci-log-wrap"]');
@@ -161,7 +166,7 @@ test(
 );
 
 test(
-  "サイドバーのPRアイコンからPR詳細を開き、変更ファイルからGitブランチ差分へ遷移し、レビューコメントをEnter無しでAgentへ送信できる",
+  "サイドバーのPRアイコンからPR詳細を開き、変更ファイルからGitブランチ差分へ遷移し、Enterを押さずにコメントをAgentへ送信できる",
   { tag: "@desktop" },
   async ({ page, registeredApp: app }) => {
     const forge = await app.host.forge({ pr: "detail" });

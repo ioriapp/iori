@@ -16,13 +16,103 @@
 @custom-variant dark (&:is(.dark *));
 @custom-variant mobile (&:is(html[data-iori-mobile="true"] *));
 @custom-variant desktop (&:is(html[data-iori-mobile="false"] *));
+@custom-variant short-landscape {
+  @media (min-width: 36rem) and (height < 500px) {
+    @slot;
+  }
+}
 
-/* The drawer and expanded input are portalled outside the app frame. */
+/* Intersect the visual viewport with the device's safe area. The keyboard
+   already occupies the bottom inset when it shrinks the visual viewport. */
+:root {
+  --iori-safe-top: max(
+    env(safe-area-inset-top, 0px),
+    var(--iori-viewport-top, 0px)
+  );
+  --iori-safe-bottom: max(
+    env(safe-area-inset-bottom, 0px),
+    100dvh - var(--iori-viewport-height, 100dvh) - var(--iori-viewport-top, 0px)
+  );
+  --iori-safe-left: env(safe-area-inset-left, 0px);
+  --iori-safe-right: env(safe-area-inset-right, 0px);
+  --iori-safe-width: calc(
+    100vw - var(--iori-safe-left) - var(--iori-safe-right)
+  );
+  --iori-safe-height: calc(
+    100dvh - var(--iori-safe-top) - var(--iori-safe-bottom)
+  );
+}
+
+/* Portals sit outside the app frame. Inset each surface once at its edge. */
+.iori-web-viewport,
+#root > .onboarding-screen,
+[data-iori-view="web-files-tab"],
+.terminal-expanded-sheet,
+html[data-iori-mobile="true"]
+  body:not(:has(.has-window-chrome))
+  .dialog-full-screen[data-slot="dialog-content"][role="dialog"] {
+  inset: var(--iori-safe-top) auto auto var(--iori-safe-left);
+  width: var(--iori-safe-width);
+  height: var(--iori-safe-height);
+  max-height: var(--iori-safe-height);
+}
+
+#root > .onboarding-screen {
+  position: fixed;
+}
+
 [data-slot="sidebar"][data-mobile="true"],
-.terminal-expanded-sheet {
-  top: var(--iori-viewport-top, 0px);
+[data-slot="sheet-content"][data-side="left"],
+[data-slot="sheet-content"][data-side="right"] {
+  top: var(--iori-safe-top);
   bottom: auto;
-  height: var(--iori-viewport-height, 100dvh);
+  height: var(--iori-safe-height);
+  max-width: var(--iori-safe-width);
+}
+
+[data-slot="sidebar"][data-mobile="true"],
+[data-slot="sheet-content"][data-side="left"] {
+  left: var(--iori-safe-left);
+}
+
+[data-slot="sheet-content"][data-side="right"] {
+  right: var(--iori-safe-right);
+}
+
+[data-slot="sheet-content"][data-side="bottom"]:not(.terminal-expanded-sheet) {
+  inset: auto var(--iori-safe-right) var(--iori-safe-bottom)
+    var(--iori-safe-left);
+  max-height: var(--iori-safe-height);
+}
+
+html[data-iori-mobile="true"] [data-slot="sheet-close"] {
+  min-height: 44px;
+  min-width: 44px;
+}
+
+html[data-iori-mobile="true"]
+  body:not(:has(.has-window-chrome))
+  [data-slot="dialog-content"]:not(.dialog-full-screen) {
+  left: calc(var(--iori-safe-left) + var(--iori-safe-width) / 2);
+  top: calc(var(--iori-safe-top) + var(--iori-safe-height) / 2);
+  max-height: calc(var(--iori-safe-height) - 1.5rem);
+  &.w-full {
+    width: calc(var(--iori-safe-width) - 1.5rem);
+  }
+
+  @media (width < 48rem) {
+    &[class~="max-md:bottom-3"] {
+      top: auto;
+      bottom: calc(var(--iori-safe-bottom) + 0.75rem);
+    }
+  }
+
+  &:has(> [data-slot="command"]) {
+    top: calc(var(--iori-safe-top) + 1.5rem);
+    left: calc(var(--iori-safe-left) + 0.75rem);
+    right: calc(var(--iori-safe-right) + 0.75rem);
+    max-height: calc(var(--iori-safe-height) - 3rem);
+  }
 }
 
 @theme inline {
@@ -347,8 +437,7 @@
 
   --elevation-xs: 0 1px 2px oklch(0.05 0.01 268 / 0.35);
   --elevation-sm:
-    0 2px 8px oklch(0.05 0.01 268 / 0.42),
-    0 1px 2px oklch(0.05 0.01 268 / 0.3);
+    0 2px 8px oklch(0.05 0.01 268 / 0.42), 0 1px 2px oklch(0.05 0.01 268 / 0.3);
   --elevation-md:
     0 10px 24px oklch(0.05 0.01 268 / 0.52),
     0 2px 8px oklch(0.05 0.01 268 / 0.35);
@@ -515,7 +604,19 @@ html[data-input-modality="pointer"]
   outline: none;
 }
 
+.iori-dock .dv-tabs-and-actions-container {
+  container: dock-header / inline-size;
+}
+
 @media (pointer: coarse) {
+  .workspace-dock-shell .iori-dock {
+    --dv-tabs-and-actions-container-height: max(41px, 2.1875rem);
+  }
+
+  .workspace-dock-shell .iori-dock .dv-tab {
+    height: calc(var(--dv-tabs-and-actions-container-height) - 1px);
+  }
+
   [data-slot="context-menu-item"],
   [data-slot="context-menu-checkbox-item"],
   [data-slot="context-menu-radio-item"],
@@ -524,7 +625,7 @@ html[data-input-modality="pointer"]
   [data-slot="dropdown-menu-checkbox-item"],
   [data-slot="dropdown-menu-radio-item"],
   [data-slot="dropdown-menu-sub-trigger"] {
-    min-height: 2.75rem;
+    min-height: max(40px, 2.75rem);
   }
 }
 

@@ -39,9 +39,7 @@ export function ImageFacts({
 export function ImageUnavailable({ locale }: { locale: string }) {
   return (
     <p className="my-1 text-xs text-muted-foreground">
-      {locale.startsWith("ja")
-        ? "この画像は表示できません。"
-        : "This image cannot be displayed."}
+      {translator(locale)("This image cannot be displayed.")}
     </p>
   );
 }

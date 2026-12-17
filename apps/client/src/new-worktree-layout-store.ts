@@ -7,8 +7,11 @@ import {
 } from "./new-worktree-layout.ts";
 
 const key = "new-worktree-default";
-let state: { saved: boolean; save?: () => WorktreeLayoutTemplate | undefined } =
-  { saved: false };
+let state: {
+  saved: boolean;
+  loadStatus: "loading" | "ready" | "error";
+  save?: () => WorktreeLayoutTemplate | undefined;
+} = { saved: false, loadStatus: "loading" };
 const listeners = new Set<() => void>();
 const publish = (next: typeof state) => {
   state = next;
@@ -16,13 +19,16 @@ const publish = (next: typeof state) => {
 };
 export const worktreeLayoutDefault = {
   async load() {
+    if (state.loadStatus === "error")
+      publish({ ...state, loadStatus: "loading" });
     try {
       const template = readWorktreeLayoutTemplate(
         await native.loadWorkspaceLayout<unknown>(key),
       );
-      publish({ ...state, saved: Boolean(template) });
+      publish({ ...state, saved: Boolean(template), loadStatus: "ready" });
       return template;
     } catch {
+      publish({ ...state, loadStatus: "error" });
       return undefined;
     }
   },
@@ -37,7 +43,7 @@ export const worktreeLayoutDefault = {
       const template = reset ? {} : state.save?.();
       if (!template) throw new Error("No layout");
       await native.saveWorkspaceLayout(key, template);
-      publish({ ...state, saved: !reset });
+      publish({ ...state, saved: !reset, loadStatus: "ready" });
       notices.show({
         key,
         text: t(

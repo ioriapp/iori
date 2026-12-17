@@ -2,6 +2,7 @@ import { parseGitWorktrees } from "./worktree-list.ts";
 import { homedir } from "node:os";
 import { batchChanges } from "./change-batch.ts";
 import { worktreeStateReader } from "./worktree-state.ts";
+import { mapWithConcurrency } from "./resource-limits.ts";
 import { spawn } from "node:child_process";
 import { watch, type FSWatcher } from "node:fs";
 import { mkdir, realpath, readdir, readFile, stat } from "node:fs/promises";
@@ -26,6 +27,8 @@ import type {
 import { isValidFolderName } from "@iori/protocol";
 import { HostStore, type Mutation, type StoreContext } from "./store.ts";
 import { folderRoots } from "./folders-native.ts";
+
+const WORKSPACE_READ_CONCURRENCY = 4;
 
 interface GitWorktree extends Worktree {
   gitDirectory: string;
@@ -141,10 +144,7 @@ async function pathIsDirectory(path: string): Promise<boolean> {
   }
 }
 
-async function listGitWorktrees(
-  commonDirectory: string,
-  store: HostStore,
-): Promise<GitWorktree[]> {
+async function readGitWorktrees(commonDirectory: string) {
   const result = await runGit([
     "--git-dir",
     commonDirectory,
@@ -157,54 +157,55 @@ async function listGitWorktrees(
   const records = parseGitWorktrees(result.stdout).filter(
     (worktree) => !worktree.bare,
   );
-  const existing: typeof records = [];
-  for (const worktree of records) {
-    const path = await realpath(normalize(worktree.path)).catch(
-      () => undefined,
-    );
-    if (path && (await pathIsDirectory(path))) {
-      existing.push({ ...worktree, path });
-    }
-  }
+  const paths = await mapWithConcurrency(
+    records,
+    WORKSPACE_READ_CONCURRENCY,
+    async ({ path, branch, detached }) => {
+      const canonical = await realpath(normalize(path)).catch(() => undefined);
+      if (canonical && (await pathIsDirectory(canonical)))
+        return { path: canonical, branch, detached };
+    },
+  );
+  const existing = paths
+    .filter((item) => item !== undefined)
+    .map((item, index): Worktree => ({ ...item, primary: index === 0 }));
+  return { records, existing };
+}
+
+async function listGitWorktrees(
+  commonDirectory: string,
+  store: HostStore,
+): Promise<GitWorktree[]> {
+  const { records, existing } = await readGitWorktrees(commonDirectory);
   const primaryPath = existing[0]?.path;
-  if (
-    primaryPath &&
-    records[0] &&
-    relative(normalize(records[0].path), primaryPath) === ""
-  ) {
+  if (!primaryPath) return [];
+  if (records[0] && relative(normalize(records[0].path), primaryPath) === "") {
     const registered = new Set(records.map((item) => normalize(item.path)));
     for (const path of store.allocatedWorktrees(primaryPath)) {
       if (!registered.has(path) && !(await pathIsDirectory(path)))
         store.releaseWorktreePort(path);
     }
   }
-  const resultWorktrees: GitWorktree[] = [];
-  const state = primaryPath
-    ? await worktreeStateReader(primaryPath, existing)
-    : undefined;
-  for (const worktree of existing) {
-    const gitDirectory = await worktreeGitDirectory(worktree.path);
-    resultWorktrees.push({
-      port: await store.ensureWorktreePort(worktree.path, primaryPath),
-      path: worktree.path,
-      ...(worktree.branch === undefined ? {} : { branch: worktree.branch }),
-      detached: worktree.detached,
-      primary: worktree.path === primaryPath,
-      gitDirectory: gitDirectory ?? commonDirectory,
-      merged:
-        worktree.path === primaryPath
-          ? false
-          : ((await state?.(worktree.path, worktree.branch, gitDirectory))
-              ?.merged ?? false),
-    });
-  }
-  return resultWorktrees;
+  const state = await worktreeStateReader(primaryPath, existing);
+  // Allocate in Git's order regardless of when the reads completed.
+  for (const worktree of existing)
+    worktree.port = await store.ensureWorktreePort(worktree.path, primaryPath);
+  return mapWithConcurrency(
+    existing,
+    WORKSPACE_READ_CONCURRENCY,
+    async (worktree): Promise<GitWorktree> => {
+      const { path, branch, primary } = worktree;
+      const gitDirectory = await worktreeGitDirectory(path);
+      return {
+        ...worktree,
+        gitDirectory: gitDirectory ?? commonDirectory,
+        merged: !primary && (await state(path, branch, gitDirectory)).merged,
+      };
+    },
+  );
 }
 
-async function inspectGitWorkspace(
-  path: string,
-  store: HostStore,
-): Promise<GitWorkspace | undefined> {
+async function locateGitWorkspace(path: string) {
   let topLevel: GitCommandResult;
   let common: GitCommandResult;
   try {
@@ -227,11 +228,20 @@ async function inspectGitWorkspace(
   const commonDirectory = await realpath(commonDirectoryOutput).catch(() => {
     throw new WorkspaceError("internal_error");
   });
+  return { commonDirectory, topLevel: outputLine(topLevel.stdout) };
+}
+
+async function inspectGitWorkspace(
+  path: string,
+  store: HostStore,
+): Promise<GitWorkspace | undefined> {
+  const repository = await locateGitWorkspace(path);
+  if (!repository) return undefined;
+  const { commonDirectory, topLevel } = repository;
   const worktrees = await listGitWorktrees(commonDirectory, store);
   const primary = worktrees.find((worktree) => worktree.primary);
   return {
-    workspacePath:
-      primary?.path ?? (await realpath(normalize(outputLine(topLevel.stdout)))),
+    workspacePath: primary?.path ?? (await realpath(normalize(topLevel))),
     commonDirectory,
     worktrees,
   };
@@ -576,10 +586,61 @@ export class WorkspaceService {
     };
   }
 
-  async history(): Promise<ResultByMethod["folders.history"]> {
+  // Only a full refresh may promote a folder, allocate ports, register watches
+  // or compare merges (which can write Git objects).
+  async #priorityFolder(folders: FolderHistoryItem[], path: string) {
+    const match = folders.find(
+      (item) => item.workspacePath === path || item.path === path,
+    );
+    const representative = (root: string) =>
+      folders.find((item) => item.inSidebar && item.workspacePath === root);
+    let folder = match && (representative(match.workspacePath) ?? match);
+    if (folder) {
+      folder.port = this.#store.assignedPort(folder.workspacePath);
+      if (!folder.inSidebar) return folder;
+    }
+    try {
+      const repository =
+        (await locateGitWorkspace(requireHostPath(path))) ??
+        (folder?.kind === "git" && folder.workspacePath !== path
+          ? await locateGitWorkspace(folder.workspacePath)
+          : undefined);
+      if (!repository) return folder;
+      const { existing } = await readGitWorktrees(repository.commonDirectory);
+      const workspacePath = existing[0]?.path;
+      if (!workspacePath) return folder;
+      // A linked worktree need never have been opened separately.
+      if (!folder && existing.some((item) => relative(item.path, path) === ""))
+        folder = representative(workspacePath);
+      if (!folder) return;
+      return {
+        ...folder,
+        workspacePath,
+        kind: "git" as const,
+        port: this.#store.assignedPort(workspacePath),
+        worktrees: existing.map((item) => ({
+          ...item,
+          port: this.#store.assignedPort(item.path),
+          ...(this.#removing.has(item.path) ? { removing: true } : {}),
+        })),
+      };
+    } catch {
+      return folder;
+    }
+  }
+
+  async history(
+    priorityPath?: string,
+  ): Promise<ResultByMethod["folders.history"]> {
     const folders = this.#store.folderHistory();
-    const resolved = await Promise.all(
-      folders.map(async (folder): Promise<FolderHistoryItem> => {
+    if (priorityPath !== undefined) {
+      const folder = await this.#priorityFolder(folders, priorityPath);
+      return { folders: folder ? [folder] : [], partial: true };
+    }
+    const resolved = await mapWithConcurrency(
+      folders,
+      WORKSPACE_READ_CONCURRENCY,
+      async (folder): Promise<FolderHistoryItem> => {
         const assigned = this.#store.assignedPort(folder.workspacePath);
         if (assigned !== undefined) folder.port = assigned;
         if (!folder.inSidebar) return folder;
@@ -616,7 +677,7 @@ export class WorkspaceService {
         } catch {
           return folder;
         }
-      }),
+      },
     );
     return { folders: resolved };
   }

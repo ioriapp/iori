@@ -1,15 +1,32 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { ChevronRight, CornerLeftUp, Folder } from "lucide-react";
+import type { FileEntry } from "@iori/protocol";
 import { translator } from "../i18n.ts";
-import { ReadError } from "../reading/transport.ts";
+import {
+  ReadError,
+  readErrorCopy,
+  type ReadingTransport,
+} from "../reading/transport.ts";
+import { joinHostPath } from "../reading/local-file-manager.ts";
+import { NameEllipsis } from "../reading/PathEllipsis.tsx";
+import { ReadingError } from "../reading/ReadingError.tsx";
+import { ReadingEmpty, ReadingLoading } from "../reading/ReadingStates.tsx";
+import { usePagedList } from "../reading/paged.ts";
+import { VirtualRows } from "../reading/VirtualRows.tsx";
+import { LIST_ROW_PROBE_CLASS, useRowHeight } from "../reading/rowHeight.ts";
+import { canMoveToFolder, isDirectory } from "./file-entry.ts";
+import { parentOf } from "./tree-anchor.ts";
 import { Button } from "../components/ui/button";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "../components/ui/dialog";
+import { Label } from "../components/ui/label";
 import { Input } from "../components/ui/input";
 
 export function fileManageErrorCopy(error: unknown, locale: string): string {
@@ -19,10 +36,11 @@ export function fileManageErrorCopy(error: unknown, locale: string): string {
   }
   const copy: Record<string, string> = {
     put_exists: "An item with this name already exists.",
+    not_registered: "not_registered",
     path_outside_root: "This path is outside the open folder.",
-    path_not_found: "This file was deleted or moved.",
+    path_not_found: "The file or folder was not found.",
     not_a_directory: "This path is not a folder.",
-    permission_denied: "You do not have permission to write to this folder.",
+    permission_denied: "You do not have permission to complete this operation.",
     invalid_request: "Enter a valid name.",
   };
   return t(copy[error.code] ?? "Could not complete this operation.");
@@ -46,6 +64,7 @@ export function FileCreateDialog({
   onSubmit,
 }: FileCreateDialogProps) {
   const t = translator(locale);
+  const nameId = useId();
   const [name, setName] = useState("");
   const [error, setError] = useState<string>();
   const [pending, setPending] = useState(false);
@@ -82,7 +101,7 @@ export function FileCreateDialog({
     >
       <DialogContent
         data-iori-dialog="file-create"
-        className="max-md:top-auto max-md:bottom-3 max-md:w-[calc(100%-1.5rem)] max-md:max-w-none max-md:translate-y-0 max-md:p-4 sm:max-w-md"
+        className="max-md:top-auto max-md:bottom-3 max-md:w-[calc(100%-1.5rem)] max-md:max-w-none max-md:translate-y-0 max-md:p-4 sm:max-w-md mobile:[&_[data-slot=dialog-close]]:size-11 [@media(pointer:coarse)]:[&_[data-slot=dialog-close]]:size-11"
       >
         <DialogHeader>
           <DialogTitle>
@@ -102,12 +121,15 @@ export function FileCreateDialog({
           }}
         >
           <div className="grid gap-1.5">
+            <Label htmlFor={nameId}>
+              {t(kind === "file" ? "File name" : "Folder name")}
+            </Label>
             <Input
+              id={nameId}
               autoFocus
               value={name}
               disabled={pending}
               data-iori-field="file-create-name"
-              aria-label={t(kind === "file" ? "New file" : "New folder")}
               aria-invalid={Boolean(error)}
               className="[@media(pointer:coarse)]:h-11"
               onChange={(event) => {
@@ -161,6 +183,7 @@ export function FileRenameDialog({
   onSubmit,
 }: FileRenameDialogProps) {
   const t = translator(locale);
+  const nameId = useId();
   const [name, setName] = useState("");
   const [error, setError] = useState<string>();
   const [pending, setPending] = useState(false);
@@ -205,7 +228,7 @@ export function FileRenameDialog({
     >
       <DialogContent
         data-iori-dialog="file-rename"
-        className="max-md:top-auto max-md:bottom-3 max-md:w-[calc(100%-1.5rem)] max-md:max-w-none max-md:translate-y-0 max-md:p-4 sm:max-w-md"
+        className="max-md:top-auto max-md:bottom-3 max-md:w-[calc(100%-1.5rem)] max-md:max-w-none max-md:translate-y-0 max-md:p-4 sm:max-w-md mobile:[&_[data-slot=dialog-close]]:size-11 [@media(pointer:coarse)]:[&_[data-slot=dialog-close]]:size-11"
         onOpenAutoFocus={(event) => {
           const input = inputRef.current;
           if (!input || !target) return;
@@ -217,7 +240,7 @@ export function FileRenameDialog({
         }}
       >
         <DialogHeader>
-          <DialogTitle>{t("Rename")}</DialogTitle>
+          <DialogTitle>{t("files.Rename")}</DialogTitle>
         </DialogHeader>
         <form
           className="grid gap-3"
@@ -227,12 +250,13 @@ export function FileRenameDialog({
           }}
         >
           <div className="grid gap-1.5">
+            <Label htmlFor={nameId}>{t("New name")}</Label>
             <Input
+              id={nameId}
               ref={inputRef}
               value={name}
               disabled={pending}
               data-iori-field="file-rename-name"
-              aria-label={t("Rename")}
               aria-invalid={Boolean(error)}
               className="[@media(pointer:coarse)]:h-11"
               onChange={(event) => {
@@ -263,10 +287,188 @@ export function FileRenameDialog({
               data-iori-action="file-rename-confirm"
               className="max-md:min-h-11 max-md:w-full max-md:text-sm"
             >
-              {t("Rename")}
+              {t("files.Rename")}
             </Button>
           </DialogFooter>
         </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function FileMoveDialog({
+  target,
+  root,
+  transport,
+  connected,
+  locale,
+  onClose,
+  onSubmit,
+}: {
+  target: FileEntry;
+  root: string;
+  transport: ReadingTransport;
+  connected: boolean;
+  locale: string;
+  onClose: () => void;
+  onSubmit: (from: string, folder: string) => Promise<string | undefined>;
+}) {
+  const t = translator(locale);
+  const [folder, setFolder] = useState("");
+  const [error, setError] = useState<string>();
+  const [pending, setPending] = useState(false);
+  const [collision, setCollision] = useState(false);
+  const row = useRowHeight();
+  const folders = usePagedList<FileEntry>(
+    JSON.stringify([folder, connected]),
+    async (start, count, signal) => {
+      const result = await transport.request(
+        "files.list",
+        {
+          root,
+          path: folder,
+          start,
+          count,
+          locate: target.name,
+        },
+        signal,
+      );
+      if (!signal.aborted) setCollision(result.located !== undefined);
+      // files.list orders directories before files, even across pages.
+      const items = result.entries.filter(isDirectory);
+      return {
+        items,
+        hasMore:
+          items.length === result.entries.length &&
+          start + items.length < result.total,
+      };
+    },
+  );
+  useEffect(() => {
+    if (connected) folders.ensure(0, 0);
+  }, [connected, folders]);
+
+  const browse = (path: string) => {
+    setError(undefined);
+    setCollision(false);
+    setFolder(path);
+  };
+  const allowed = canMoveToFolder(target.path, folder);
+  const conflict = allowed && collision;
+  const canSubmit =
+    connected && folders.loaded && !folders.error && allowed && !conflict;
+  const move = async () => {
+    if (pending || !canSubmit) return;
+    setPending(true);
+    setError(undefined);
+    try {
+      const message = await onSubmit(target.path, folder);
+      if (message) setError(message);
+      else onClose();
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(next) => {
+        if (!next && !pending) onClose();
+      }}
+    >
+      <DialogContent
+        showCloseButton={false}
+        className="gap-2 max-md:top-auto max-md:bottom-3 max-md:w-[calc(100%-1.5rem)] max-md:max-w-none max-md:translate-y-0 max-md:p-4 sm:max-w-md"
+      >
+        <DialogHeader className="pr-0">
+          <DialogTitle>{t("Move")}</DialogTitle>
+          <DialogDescription className="max-h-[15dvh] overflow-y-auto text-xs whitespace-pre-wrap [overflow-wrap:anywhere]">
+            {target.path}
+          </DialogDescription>
+        </DialogHeader>
+        <div className="flex min-w-0 items-center gap-2 border-b border-border pb-1">
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            className="mobile:size-11 [@media(pointer:coarse)]:size-11"
+            disabled={!folder || pending}
+            aria-label={t("Back")}
+            onClick={() => browse(parentOf(folder))}
+          >
+            <CornerLeftUp />
+          </Button>
+          <span className="max-h-[15dvh] overflow-y-auto text-xs font-medium whitespace-pre-wrap [overflow-wrap:anywhere]">
+            {folder ? joinHostPath(root, folder) : root}
+          </span>
+        </div>
+        <DialogBody className="mx-0 flex h-64 min-h-10 flex-col gap-1 px-0">
+          <div
+            ref={row.probe}
+            className={`${LIST_ROW_PROBE_CLASS} mobile:h-10`}
+            aria-hidden="true"
+          />
+          {!connected ? (
+            <ReadingEmpty compact title={t("Disconnected")} />
+          ) : folders.error ? (
+            <ReadingError
+              retryLabel={t("Retry")}
+              onRetry={() => folders.retry()}
+            >
+              {readErrorCopy(folders.error, locale) ??
+                t("Could not read this.")}
+            </ReadingError>
+          ) : !folders.loaded ? (
+            <ReadingLoading compact label={t("Loading")} />
+          ) : folders.count === 0 ? (
+            <ReadingEmpty compact title={t("No items to display")} />
+          ) : (
+            <VirtualRows
+              key={folder}
+              count={folders.count}
+              rowHeight={row.height}
+              label={t("Choose folder")}
+              className="overflow-x-hidden [&_.reading-virtual-row]:w-full"
+              onRange={(first, last) => folders.ensure(first, last)}
+              renderRow={(index) => {
+                const item = folders.get(index);
+                if (!item) return null;
+                return (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-full w-full justify-start"
+                    disabled={pending || item.path === target.path}
+                    title={item.name}
+                    aria-label={item.name}
+                    onClick={() => browse(item.path)}
+                  >
+                    <Folder />
+                    <NameEllipsis text={item.name} />
+                    <ChevronRight className="ml-auto text-muted-foreground" />
+                  </Button>
+                );
+              }}
+            />
+          )}
+        </DialogBody>
+        {connected && (error || conflict) && (
+          <p className="text-xs text-status-failed-text" role="alert">
+            {error ?? t("An item with this name already exists.")}
+          </p>
+        )}
+        <DialogFooter>
+          <Button variant="outline" disabled={pending} onClick={onClose}>
+            {t("Cancel")}
+          </Button>
+          <Button
+            pending={pending}
+            disabled={!canSubmit}
+            onClick={() => void move()}
+          >
+            {t("Move here")}
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );
@@ -316,7 +518,7 @@ export function FileDeleteDialog({
 
   const description = target
     ? target.isSymlink
-      ? t("This deletes the link only. Its target will remain.")
+      ? t("This deletes only this link. Its target is unaffected.")
       : target.isDirectory
         ? t(
             "This permanently deletes the folder and everything inside it, and cannot be undone.",

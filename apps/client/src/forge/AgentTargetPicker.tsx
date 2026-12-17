@@ -1,3 +1,4 @@
+import { translator } from "../i18n.ts";
 import { useRef, useState } from "react";
 import { ChevronDown, Send } from "lucide-react";
 import { Badge } from "../components/ui/badge";
@@ -48,14 +49,12 @@ export function AgentTargetPicker({
   className,
   onSend,
 }: AgentTargetPickerProps) {
-  const ja = locale.startsWith("ja");
+  const t = translator(locale);
   const [open, setOpen] = useState(false);
   const skipCloseAutoFocus = useRef(false);
 
   if (targets.length === 0) {
-    const noTargetText = ja
-      ? "送信先のCLIまたはTerminalがありません。"
-      : "No target CLI or Terminal is available.";
+    const noTargetText = t("No target CLI or Terminal is available.");
     return (
       <TooltipProvider>
         <Tooltip>
@@ -141,7 +140,7 @@ export function AgentTargetPicker({
         }}
       >
         <div className="px-2 py-1 text-2xs font-medium text-muted-foreground">
-          {ja ? "送信先を選択" : "Select destination"}
+          {t("Select destination")}
         </div>
         <div className="flex flex-col gap-0.5">
           {targets.map((target) => (

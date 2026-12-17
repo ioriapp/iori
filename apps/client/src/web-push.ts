@@ -2,6 +2,7 @@ import {
   parseCliNotificationTarget,
   type CliNotificationTarget,
 } from "@iori/protocol";
+import { startupTiming } from "./startup-timing.ts";
 import {
   webPushApi,
   type WebPushConfig,
@@ -35,35 +36,85 @@ export function readWebNotification() {
   }
 }
 
-let click:
-  | {
-      target: CliNotificationTarget;
-      delivered: boolean;
-      controller: AbortController;
-    }
-  | undefined;
+type NotificationClick = {
+  id?: string;
+  target: CliNotificationTarget;
+  phase: "prepared" | "queued" | "resolving" | "confirming" | "opening";
+  controller: AbortController;
+  focused?: (success: boolean) => void;
+  opened?: (success: boolean) => void;
+};
+let click: NotificationClick | undefined;
+const listeners = new Set<() => void>();
+
+function replaceClick(next?: NotificationClick, success = false) {
+  const previous = click;
+  click = next;
+  previous?.focused?.(false);
+  previous?.opened?.(success);
+  if (next && startupTiming) {
+    startupTiming.begin();
+    if (next.phase === "prepared")
+      next.focused = startupTiming.measure("notification.focus");
+    next.opened = startupTiming.measure("notification.open");
+  }
+  previous?.controller.abort();
+  for (const listener of listeners) listener();
+}
 
 // A click may arrive before React mounts. Taking it from the platform queue
 // and resolving the destination are separate steps.
 export const webNotifications = {
+  subscribe(listener: () => void) {
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
+  },
   pending: () => Boolean(click),
   target: () => click?.target,
-  queue(value: unknown) {
+  confirming: () => click?.phase === "confirming",
+  prepare(value: unknown, id: unknown) {
     const target = parseCliNotificationTarget(value);
-    if (!target) return;
-    const previous = click;
-    click = { target, delivered: false, controller: new AbortController() };
-    previous?.controller.abort();
+    if (!target || typeof id !== "string") return;
+    replaceClick({
+      target,
+      id,
+      phase: "prepared",
+      controller: new AbortController(),
+    });
+  },
+  queue(value: unknown, id?: unknown) {
+    if (id !== undefined) {
+      // A late focus result must not reopen a cancelled or superseded click.
+      if (click?.id !== id || click.phase !== "prepared") return;
+      click.focused?.(true);
+      click.focused = undefined;
+      click.phase = "queued";
+      return;
+    }
+    const target = parseCliNotificationTarget(value);
+    if (target)
+      replaceClick({
+        target,
+        phase: "queued",
+        controller: new AbortController(),
+      });
   },
   take() {
-    if (!click || click.delivered) return [];
-    click.delivered = true;
+    if (click?.phase !== "queued") return [];
+    click.phase = "resolving";
     return [click.target];
   },
-  cancel() {
-    const previous = click;
-    click = undefined;
-    previous?.controller.abort();
+  cancel(id?: string) {
+    if (click && (id === undefined || click.id === id)) replaceClick();
+  },
+  // A leave guard and layout activation can outlive the lookup itself.
+  advance(signal: AbortSignal, phase: "confirming" | "opening") {
+    if (click?.controller.signal === signal) click.phase = phase;
+  },
+  finish(signal: AbortSignal, success = false) {
+    if (click?.controller.signal === signal) replaceClick(undefined, success);
   },
   async open(
     target: CliNotificationTarget,
@@ -78,8 +129,9 @@ export const webNotifications = {
       await navigate(target, current.controller.signal);
     } catch {
       // A failed lookup leaves the existing screen in place.
+      if (click === current) replaceClick();
     } finally {
-      if (click === current) click = undefined;
+      if (click === current && current.phase === "resolving") replaceClick();
     }
   },
 };

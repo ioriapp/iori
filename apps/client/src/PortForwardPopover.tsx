@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Copy, EthernetPort, ExternalLink, Unplug } from "lucide-react";
 import { Button } from "./components/ui/button.tsx";
@@ -27,7 +27,7 @@ import {
 type Props = {
   hosts: HostInfo[];
   connectedHosts: string[];
-  assignedPort?: { name: string; port: number };
+  assignedPort?: { name: string; port: number; hostKey: string };
   t: (key: string) => string;
 };
 
@@ -55,6 +55,10 @@ export function PortForwardPopover({
   const [stopping, setStopping] = useState<string>();
   const [formError, setFormError] = useState<string>();
   const [actionError, setActionError] = useState<string>();
+  const [listStatus, setListStatus] = useState<"loading" | "loaded" | "error">(
+    "loading",
+  );
+  const refreshing = useRef(false);
   const selectedHost = availableHosts.some(
     (host) => host.publicKey === selectedHostKey,
   )
@@ -64,13 +68,24 @@ export function PortForwardPopover({
     hosts.some((host) => host.publicKey === item.hostKey),
   );
   const enabled = availableHosts.length > 0;
-  const showHostNames =
-    availableHosts.length > 1 ||
-    new Set(rows.map((item) => item.hostKey)).size > 1;
+  const showHostNames = hosts.length > 1;
 
+  const refresh = useCallback(async () => {
+    if (refreshing.current) return;
+    refreshing.current = true;
+    setListStatus("loading");
+    try {
+      await refreshForwardedPorts();
+      setListStatus("loaded");
+    } catch {
+      setListStatus("error");
+    } finally {
+      refreshing.current = false;
+    }
+  }, []);
   useEffect(() => {
-    if (enabled) void refreshForwardedPorts().catch(() => undefined);
-  }, [enabled]);
+    if (enabled) void refresh();
+  }, [enabled, refresh]);
 
   // A temporary disconnect keeps the tunnels and their stop buttons visible;
   // only the manual form needs a connected, capable Host.
@@ -78,6 +93,12 @@ export function PortForwardPopover({
 
   const hostName = (hostKey: string) =>
     hosts.find((host) => host.publicKey === hostKey)?.hostName ?? "";
+  const hostLabel = (hostKey: string) =>
+    connectedHosts.includes(hostKey)
+      ? showHostNames
+        ? hostName(hostKey)
+        : ""
+      : `${hostName(hostKey)} · ${t("Disconnected")}`;
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -149,7 +170,7 @@ export function PortForwardPopover({
         setOpen(next);
         setFormError(undefined);
         setActionError(undefined);
-        if (next) void refreshForwardedPorts().catch(() => undefined);
+        if (next) void refresh();
       }}
     >
       <PopoverTrigger asChild>
@@ -192,13 +213,18 @@ export function PortForwardPopover({
             }
             data-iori-port-allocation="true"
           >
-            <span className="min-w-0 flex-1 truncate text-xs text-foreground tabular-nums">
+            <span className="min-w-0 flex-1 text-xs text-foreground tabular-nums [overflow-wrap:anywhere]">
+              {hostLabel(assignedPort.hostKey) && (
+                <span className="block text-2xs text-muted-foreground">
+                  {hostLabel(assignedPort.hostKey)}
+                </span>
+              )}
               {t("{name} allocation: {range} (IORI_PORT)")
-                .replace("{name}", assignedPort.name)
                 .replace(
                   "{range}",
                   `${assignedPort.port}–${assignedPort.port + 9}`,
-                )}
+                )
+                .replace("{name}", () => assignedPort.name)}
             </span>
             <Button
               variant="ghost"
@@ -217,6 +243,11 @@ export function PortForwardPopover({
             <h2 className="m-0 font-heading text-sm font-semibold text-foreground">
               {t("Forward a port")}
             </h2>
+            {showHostNames && availableHosts.length === 1 && (
+              <p className="mt-1 mb-0 text-muted-foreground [overflow-wrap:anywhere]">
+                {hostName(selectedHost)}
+              </p>
+            )}
             <form className="mt-2 flex items-center gap-1.5" onSubmit={submit}>
               {availableHosts.length > 1 && (
                 <Select
@@ -274,26 +305,50 @@ export function PortForwardPopover({
             <h2 className="m-0 mb-2 font-heading text-sm font-semibold text-foreground">
               {t("Forwarded ports")}
             </h2>
+            {listStatus === "error" && (
+              <div
+                className="flex items-center justify-between gap-2 text-status-failed-text"
+                role="alert"
+              >
+                <span>{t("Could not load forwarded ports.")}</span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void refresh()}
+                >
+                  {t("Retry")}
+                </Button>
+              </div>
+            )}
             {rows.length === 0 ? (
-              <p className="m-0 text-muted-foreground">
-                {t("No forwarded ports")}
-              </p>
+              listStatus === "loading" ? (
+                <p role="status" className="m-0 text-muted-foreground">
+                  {t("Loading")}
+                </p>
+              ) : (
+                listStatus === "loaded" && (
+                  <p className="m-0 text-muted-foreground">
+                    {t("No forwarded ports")}
+                  </p>
+                )
+              )
             ) : (
               <ul className="m-0 flex list-none flex-col gap-1 p-0">
                 {rows.map((item) => {
                   const key = `${item.hostKey}:${item.remotePort}`;
+                  const label = hostLabel(item.hostKey);
                   return (
                     <li
                       className="flex min-w-0 items-center gap-2 rounded-md px-1 py-1 hover:bg-accent/40"
                       key={key}
                     >
                       <div className="min-w-0 flex-1">
-                        {showHostNames && (
+                        {label && (
                           <div
                             className="truncate text-2xs text-muted-foreground"
-                            title={hostName(item.hostKey)}
+                            title={label}
                           >
-                            {hostName(item.hostKey)}
+                            {label}
                           </div>
                         )}
                         <div className="flex min-w-0 items-baseline gap-1.5 tabular-nums">

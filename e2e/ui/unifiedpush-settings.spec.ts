@@ -58,7 +58,9 @@ test(
       .click();
     await page.getByRole("radio", { name: "UnifiedPush", exact: true }).check();
     await android.expectRegistered();
-    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Back to the settings list", exact: true })
+      .click();
     await page.locator('[data-iori-action="open-connection"]').click();
     await page
       .getByRole("button", { name: "Remove from list", exact: true })

@@ -160,7 +160,9 @@ test(
     );
     await activeFilter.click();
     await expect(activeFilter).toHaveAttribute("aria-pressed", "true");
-    await expect(page.getByText("No active worktrees.")).toBeVisible();
+    await expect(
+      page.getByText("No active folders or worktrees."),
+    ).toBeVisible();
     await page
       .locator('[data-iori-action="sidebar-clear-active-filter"]')
       .click();

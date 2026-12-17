@@ -21,7 +21,7 @@ export function useMobileBoards(
   const [boards, setBoards] = useState<Record<string, BoardSummary[]>>({});
   const [loading, setLoading] = useState<Record<string, boolean>>({});
   const [errors, setErrors] = useState<Record<string, string | undefined>>({});
-  const [retryTick, setRetryTick] = useState(0);
+  const reload = useRef<((host: string) => Promise<void>) | null>(null);
   const loadedHosts = useRef(new Set<string>());
   const sessions = useRef(new Map<string, { unsupported: boolean }>());
   const terminalStates = useRef(
@@ -83,7 +83,7 @@ export function useMobileBoards(
     let active = true;
     const fetching = new Set<string>();
     const changed = new Set<string>();
-    const load = async (host: string) => {
+    const load = async (host: string, retry = false) => {
       const session = sessions.current.get(host);
       if (!session || session.unsupported) return;
       if (fetching.has(host)) {
@@ -91,7 +91,7 @@ export function useMobileBoards(
         return;
       }
       fetching.add(host);
-      if (!loadedHosts.current.has(host)) {
+      if (retry || !loadedHosts.current.has(host)) {
         setLoading((current) =>
           current[host] ? current : { ...current, [host]: true },
         );
@@ -112,29 +112,26 @@ export function useMobileBoards(
                 : { ...current, [host]: undefined },
             );
           }
-        } else if (result?.error.code === "invalid_request") {
+        } else if (
+          result?.error.code === "invalid_request" &&
+          !loadedHosts.current.has(host)
+        ) {
           session.unsupported = true;
-          loadedHosts.current.delete(host);
           if (active) {
-            setBoards((current) =>
-              Object.fromEntries(
-                Object.entries(current).filter(([key]) => key !== host),
-              ),
-            );
             setErrors((current) =>
               current[host] === undefined
                 ? current
                 : { ...current, [host]: undefined },
             );
           }
-        } else if (active && !loadedHosts.current.has(host)) {
+        } else if (active) {
           setErrors((current) => ({
             ...current,
             [host]: result?.error.code ?? "internal_error",
           }));
         }
       } catch {
-        if (active && !loadedHosts.current.has(host)) {
+        if (active) {
           setErrors((current) => ({
             ...current,
             [host]: "Could not connect to the Host.",
@@ -174,12 +171,14 @@ export function useMobileBoards(
         return;
       void load(host);
     });
+    reload.current = (host) => load(host, true);
     for (const host of connectedHosts) void load(host);
     return () => {
       active = false;
+      reload.current = null;
       stop();
     };
-  }, [hostsKey, visible, retryTick]);
+  }, [hostsKey, visible]);
 
   const retry = useCallback((host?: string) => {
     setErrors((current) => {
@@ -187,7 +186,8 @@ export function useMobileBoards(
       if (current[host] === undefined) return current;
       return { ...current, [host]: undefined };
     });
-    setRetryTick((count) => count + 1);
+    for (const key of host ? [host] : sessions.current.keys())
+      void reload.current?.(key);
   }, []);
 
   return { boards, loading, errors, retry };

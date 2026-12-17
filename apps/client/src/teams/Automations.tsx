@@ -154,7 +154,9 @@ export function Automations({
   >();
   const working = workingOn !== undefined;
   const [saved, setSaved] = useState(false);
+  const [runError, setRunError] = useState("");
   const [deleting, setDeleting] = useState(false);
+  const [deleteFailed, setDeleteFailed] = useState(false);
   const [regenerating, setRegenerating] = useState(false);
   const [regenerateError, setRegenerateError] = useState("");
   const [received, setReceived] = useState<AutomationReceived>();
@@ -368,8 +370,15 @@ export function Automations({
       timeZone: zone,
     }).format(at);
 
-  const edit = (changes: Partial<AutomationDefinition>) => {
+  const clearEditedError = (changes: Partial<AutomationDefinition>) => {
     setSaved(false);
+    setRunError("");
+    const field = SAVE_ERRORS.get(error);
+    if (field && (field === "any" || field in changes)) setError("");
+  };
+
+  const edit = (changes: Partial<AutomationDefinition>) => {
+    clearEditedError(changes);
     setDraft((old) => (old ? { ...old, ...changes } : old));
   };
 
@@ -393,6 +402,7 @@ export function Automations({
     );
     setCopyState({});
     setError("");
+    setRunError("");
     setSaved(false);
     setOnceInput(
       pending?.onceInput ??
@@ -426,6 +436,7 @@ export function Automations({
   const save = async (action: "save" | "run" = "save") => {
     if (!draft || !zone) return;
     if (!draftChanged) return draft;
+    setRunError("");
     const missing = missingFieldError(draft);
     if (missing) {
       setError(missing);
@@ -451,6 +462,10 @@ export function Automations({
       });
       if (result?.ok) {
         delete drafts.current[draft.id];
+        savedDefinitions.current.set(
+          result.result.automation.id,
+          editableAutomation(result.result.automation),
+        );
         open(result.result.automation, false);
         await load();
         setSaved(true);
@@ -470,15 +485,28 @@ export function Automations({
     if (!current) return;
     setWorkingOn("run");
     setError("");
+    setRunError("");
+    const unconfirmed = draftChanged
+      ? "The automation was saved, but the run could not be confirmed. Check History."
+      : "Could not confirm the run. Check History.";
     try {
       const result = await connection.requestHost(host, "automation.run", {
         id: current.id,
       });
-      if (!result?.ok) setError("Could not run the automation. Retry.");
+      if (!result) setRunError(unconfirmed);
+      else if (!result.ok || result.result.run.launchError)
+        setRunError(
+          draftChanged
+            ? "The automation was saved but could not run. Check History and try again."
+            : result.ok
+              ? result.result.run.launchError!
+              : "Could not run the automation. Retry.",
+        );
+      else if (!result.result.run.terminalId) setRunError(unconfirmed);
       await loadHistory(draft.id);
       await load();
     } catch {
-      setError("Could not run the automation. Retry.");
+      setRunError(unconfirmed);
     } finally {
       setWorkingOn(undefined);
     }
@@ -487,6 +515,7 @@ export function Automations({
   const remove = async () => {
     if (!draft?.id) return;
     setWorkingOn("delete");
+    setDeleteFailed(false);
     try {
       const result = await connection.requestHost(host, "automation.delete", {
         id: draft.id,
@@ -496,9 +525,9 @@ export function Automations({
         delete drafts.current[draft.id];
         setDraft(undefined);
         await load();
-      } else setError("Could not delete the automation. Retry.");
+      } else setDeleteFailed(true);
     } catch {
-      setError("Could not delete the automation. Retry.");
+      setDeleteFailed(true);
     } finally {
       setWorkingOn(undefined);
     }
@@ -528,7 +557,9 @@ export function Automations({
         editableAutomation(response.result.automation),
       );
       setDraft((current) =>
-        current?.id === id ? { ...current, enabled } : current,
+        current?.id === id
+          ? { ...current, enabled, nextAt: response.result.automation.nextAt }
+          : current,
       );
       await load();
     } catch {
@@ -601,13 +632,25 @@ export function Automations({
         variant="outline"
         size="sm"
         data-iori-action={`automation-copy-webhook-${key}`}
+        className="h-auto min-h-7 max-w-full whitespace-normal"
         onClick={() => copy(key, value)}
       >
-        {t(copyState[key] === "copied" ? "Copied" : "Copy")}
+        {t(
+          key === "curl"
+            ? "Copy curl command including token"
+            : copyState[key] === "copied"
+              ? "Copied"
+              : "Copy",
+        )}
       </Button>
+      {key === "curl" && copyState[key] === "copied" && (
+        <span role="status" className="text-xs text-muted-foreground">
+          {t("Copied")}
+        </span>
+      )}
       {copyState[key] === "error" && (
         <ErrorMessage
-          message={t("Could not copy. Select the text and copy it.")}
+          message={t("Could not copy. Check clipboard access and try again.")}
         />
       )}
     </div>
@@ -682,12 +725,12 @@ export function Automations({
         description={
           draft ? (
             <span className="inline-flex flex-wrap items-center gap-2">
-              {saveError ? (
+              {saveError || runError ? (
                 <span
                   role="alert"
                   className="text-xs font-medium text-status-failed-text"
                 >
-                  {t(error)}
+                  {t(saveError ? error : runError)}
                 </span>
               ) : draftChanged ? (
                 <Badge variant="waiting" role="status">
@@ -704,6 +747,16 @@ export function Automations({
                   data-iori-automation-timezone
                 >
                   {t("Host time zone")}: {zone}
+                </span>
+              )}
+              {draft.id && (
+                <span
+                  id="automation-enabled-hint"
+                  className="basis-full text-xs text-muted-foreground"
+                >
+                  {t(
+                    "Changes to Enabled take effect immediately. You can run the automation manually even when it’s disabled.",
+                  )}
                 </span>
               )}
             </span>
@@ -747,6 +800,7 @@ export function Automations({
                     <span>{t("Enabled")}</span>
                     <Switch
                       aria-label={t("Enabled")}
+                      aria-describedby="automation-enabled-hint"
                       data-iori-action="automation-enabled"
                       checked={
                         savedDefinitions.current.get(draft.id)?.enabled ??
@@ -765,7 +819,7 @@ export function Automations({
                     pending={workingOn === "run"}
                     data-iori-action="automation-run"
                   >
-                    {t("Run now")}
+                    {t(draftChanged ? "Save and run now" : "Run now")}
                   </Button>
                 </>
               )}
@@ -797,7 +851,10 @@ export function Automations({
                     <DropdownMenuItem
                       variant="destructive"
                       data-iori-action="automation-delete"
-                      onSelect={() => setDeleting(true)}
+                      onSelect={() => {
+                        setDeleteFailed(false);
+                        setDeleting(true);
+                      }}
                     >
                       {t("Delete")}
                     </DropdownMenuItem>
@@ -1005,7 +1062,10 @@ export function Automations({
                   data-iori-field="automation-once"
                   className="w-52 max-w-full"
                   value={onceInput}
-                  onChange={(e) => setOnceInput(e.target.value)}
+                  onChange={(e) => {
+                    setOnceInput(e.target.value);
+                    clearEditedError({ schedule: draft.schedule });
+                  }}
                 />,
               )}
             {(draft.schedule.kind === "daily" ||
@@ -1125,12 +1185,12 @@ export function Automations({
                     selectedLabel={t(
                       draft.webhook.scope === "lan"
                         ? "LAN and VPN"
-                        : "This machine only",
+                        : "This Host only",
                     )}
                     options={
                       [
                         ["lan", t("LAN and VPN")],
-                        ["local", t("This machine only")],
+                        ["local", t("This Host only")],
                       ] satisfies [WebhookScope, string][]
                     }
                     change={(scope) =>
@@ -1209,7 +1269,7 @@ export function Automations({
                 }
               />,
               t(
-                "Runs each open issue labeled by this Host's account, one at a time, in a new worktree per issue.",
+                "Runs one open issue at a time, only for labels added by this Host’s account after the automation is enabled. Creates a worktree for each issue or reuses one with the same name.",
               ),
             )}
             {draft.issue &&
@@ -1294,7 +1354,10 @@ export function Automations({
       )}
 
       <AutomationDialogs
-        draftName={draft?.name}
+        savedName={
+          savedDefinition?.name ??
+          (draft && drafts.current[draft.id]?.saved?.name)
+        }
         working={working}
         regenerating={regenerating}
         regeneratingPending={workingOn === "regenerate"}
@@ -1307,6 +1370,7 @@ export function Automations({
         received={received}
         onCloseReceived={() => setReceived(undefined)}
         deleting={deleting}
+        deleteFailed={deleteFailed}
         deletingPending={workingOn === "delete"}
         onDeletingChange={setDeleting}
         onDelete={() => void remove()}

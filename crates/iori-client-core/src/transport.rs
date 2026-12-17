@@ -8,7 +8,7 @@ use std::{
     net::{SocketAddr, ToSocketAddrs},
     sync::Arc,
 };
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Semaphore};
 
 pub const MAX_FRAME_BYTES: usize = 4 * 1024 * 1024;
 
@@ -244,11 +244,7 @@ impl ClientCore {
         }
 
         let peer_id = parse_public_key(&public_key)?;
-        let allow_relay = relay.is_some();
-        let resolved_addresses =
-            tokio::task::spawn_blocking(move || resolve_addresses(&addresses, allow_relay))
-                .await
-                .map_err(|error| error.to_string())??;
+        let resolved_addresses = resolve_addresses(&addresses, relay.is_some()).await?;
         let mut peer = EndpointAddr::from(peer_id);
         for address in resolved_addresses {
             peer = peer.with_ip_addr(address);
@@ -559,15 +555,50 @@ pub async fn read_frame(
         .map_err(|error| FrameReadError::Other(error.to_string()))
 }
 
-pub fn resolve_addresses(
+pub async fn resolve_addresses(
     addresses: &[String],
     allow_relay: bool,
 ) -> Result<Vec<SocketAddr>, String> {
+    resolve_addresses_with(addresses, allow_relay, |address| {
+        address.to_socket_addrs().map(Iterator::collect)
+    })
+    .await
+}
+
+async fn resolve_addresses_with(
+    addresses: &[String],
+    allow_relay: bool,
+    lookup: impl Fn(&str) -> std::io::Result<Vec<SocketAddr>> + Clone + Send + 'static,
+) -> Result<Vec<SocketAddr>, String> {
     let mut resolved = Vec::new();
     let mut seen = HashSet::new();
-    let mut resolution_error = None;
+    let mut names = Vec::new();
+    let mut seen_names = HashSet::new();
     for address in addresses {
-        match address.to_socket_addrs() {
+        match address.parse::<SocketAddr>() {
+            Ok(ip) if seen.insert(ip) => resolved.push(ip),
+            Err(_) if seen_names.insert(address) => names.push(address),
+            _ => {}
+        }
+    }
+    // Slow names for this Host must not occupy another Host's DNS slots.
+    let dns_slots = Arc::new(Semaphore::new(4));
+    let mut lookups = Vec::new();
+    for address in names {
+        let permit = Arc::clone(&dns_slots)
+            .acquire_owned()
+            .await
+            .map_err(|error| error.to_string())?;
+        let lookup = lookup.clone();
+        let address = address.clone();
+        lookups.push(tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            lookup(&address)
+        }));
+    }
+    let mut resolution_error = None;
+    for task in lookups {
+        match task.await.map_err(|error| error.to_string())? {
             Ok(entries) => {
                 for entry in entries {
                     if seen.insert(entry) {
@@ -618,6 +649,63 @@ pub fn connection_close_reason(reason: iroh::endpoint::ConnectionError) -> Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Fail the test even if a regression serializes the blocking lookups"
+    )]
+    async fn numeric_candidates_bypass_dns_and_names_resolve_concurrently() {
+        let addresses = [
+            "first.example:1",
+            "127.0.0.1:1",
+            "[::1]:1",
+            "second.example:2",
+            "first.example:1",
+            "127.0.0.1:1",
+            "missing.example:3",
+        ]
+        .map(str::to_owned);
+        // Two Hosts with three names each must be able to resolve independently.
+        let started = Arc::new((std::sync::Mutex::new(0), std::sync::Condvar::new()));
+        let lookup = move |address: &str| {
+            let (count, changed) = &*started;
+            let mut count = count.lock().unwrap();
+            *count += 1;
+            changed.notify_all();
+            let (count, timeout) = changed
+                .wait_timeout_while(count, std::time::Duration::from_secs(2), |n| *n < 6)
+                .unwrap();
+            drop(count);
+            assert!(!timeout.timed_out(), "DNS lookups did not run concurrently");
+            match address {
+                "missing.example:3" => return Err(std::io::ErrorKind::NotFound.into()),
+                "first.example:1" | "second.example:2" => {}
+                _ => panic!("numeric addresses must not be resolved"),
+            }
+            Ok(vec![
+                "127.0.0.1:1".parse().unwrap(),
+                "[::1]:1".parse().unwrap(),
+                "127.0.0.1:2".parse().unwrap(),
+            ])
+        };
+        let (first, second) = tokio::join!(
+            resolve_addresses_with(&addresses, false, lookup.clone()),
+            resolve_addresses_with(&addresses, false, lookup)
+        );
+        let expected =
+            ["127.0.0.1:1", "[::1]:1", "127.0.0.1:2"].map(|s| s.parse::<SocketAddr>().unwrap());
+        assert_eq!(first.unwrap(), expected);
+        assert_eq!(second.unwrap(), expected);
+    }
+
+    #[tokio::test]
+    async fn a_relay_is_enough_without_any_resolved_candidates() {
+        assert!(resolve_addresses(&[], true).await.unwrap().is_empty());
+        let invalid = ["missing-port".to_owned()];
+        assert!(resolve_addresses(&invalid, true).await.unwrap().is_empty());
+        assert!(resolve_addresses(&invalid, false).await.is_err());
+    }
 
     #[test]
     fn relays_skip_loopback_and_use_the_latest_setting_for_each_url() {

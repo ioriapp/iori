@@ -593,49 +593,55 @@ export function useWorkspaceTabs({
     ],
   );
 
-  const changeCommandTerminal = useCallback(
-    async (terminalId: string, restart: boolean): Promise<boolean> => {
-      if (!currentHostKey) return false;
-      setTerminalError("");
-      try {
-        const result = await connection.requestHost(
-          currentHostKey,
+  const changeCommandTerminalFor = useCallback(
+    async (
+      hostKey: string,
+      terminalId: string,
+      restart: boolean,
+      report?: (error: string) => void,
+    ): Promise<boolean> => {
+      if (!hostKey) return false;
+      report?.("");
+      const running =
+        terminalLists[hostKey]?.terminals.find(
+          (terminal) => terminal.id === terminalId,
+        )?.runCommand?.state === "running";
+      const result = await connection
+        .requestHost(
+          hostKey,
           restart ? "workspace.commands.restart" : "workspace.commands.stop",
           { terminalId },
-        );
-        if (!result?.ok) {
-          setTerminalError(
-            restart
-              ? "Could not rerun the command. Retry."
-              : "Could not stop the command. Retry.",
-          );
-          return false;
-        }
-        applyTerminalEventFor(currentHostKey, {
-          type: "terminal.updated",
-          terminal: result.result.terminal,
-        });
-        return true;
-      } catch {
-        setTerminalError(
-          restart
-            ? "Could not rerun the command. Retry."
-            : "Could not stop the command. Retry.",
+        )
+        .catch(() => undefined);
+      if (!result?.ok) {
+        report?.(
+          !restart
+            ? "Could not stop the command. Retry."
+            : running
+              ? "Could not restart the command."
+              : "Could not rerun the command. Retry.",
         );
         return false;
       }
+      applyTerminalEventFor(hostKey, {
+        type: "terminal.updated",
+        terminal: result.result.terminal,
+      });
+      return true;
     },
-    [applyTerminalEventFor, currentHostKey],
+    [applyTerminalEventFor, terminalLists],
   );
 
   const restartCommand = useCallback(
-    (terminalId: string) => changeCommandTerminal(terminalId, true),
-    [changeCommandTerminal],
+    (terminalId: string, report: (error: string) => void = setTerminalError) =>
+      changeCommandTerminalFor(currentHostKey, terminalId, true, report),
+    [changeCommandTerminalFor, currentHostKey],
   );
 
   const stopCommand = useCallback(
-    (terminalId: string) => changeCommandTerminal(terminalId, false),
-    [changeCommandTerminal],
+    (terminalId: string, report: (error: string) => void = setTerminalError) =>
+      changeCommandTerminalFor(currentHostKey, terminalId, false, report),
+    [changeCommandTerminalFor, currentHostKey],
   );
 
   const chooseShell = useCallback(
@@ -750,15 +756,16 @@ export function useWorkspaceTabs({
   };
 
   const terminalClose = useTerminalClose({
-    onRefresh: () => {
-      if (currentHostKey) void loadTerminals(currentHostKey);
-    },
-    onClosed: (terminalId) => onTerminalsClosed(currentHostKey, [terminalId]),
+    onRefresh: (hostKey) => void loadTerminals(hostKey),
+    onClosed: (hostKey, terminalId) => onTerminalsClosed(hostKey, [terminalId]),
+    onError: setTerminalError,
     t,
   });
 
   const terminalCloseAll = useTerminalCloseAll({
-    connectionIdOf: connection.connectionIdOf,
+    connectionIdOf: (key) =>
+      connectedHosts.includes(key) ? connection.connectionIdOf(key) : undefined,
+    terminalLists,
     onClosed: onTerminalsClosed,
     onRefresh: (hostKey) => void loadTerminals(hostKey),
     t,
@@ -769,11 +776,6 @@ export function useWorkspaceTabs({
     label: string,
     worktreeLabels?: Record<string, string>,
   ) => terminalCloseAll.request(host.publicKey, paths, label, worktreeLabels);
-
-  const closeTerminal = (terminalId: string) => {
-    const connectionId = connection.connectionIdOf(currentHostKey);
-    if (connectionId) terminalClose.request(connectionId, terminalId);
-  };
 
   const recentTerminal = useCallback(
     () =>
@@ -1071,6 +1073,7 @@ export function useWorkspaceTabs({
     createTerminal,
     resumeExternalSession,
     runCommand,
+    changeCommandTerminalFor,
     restartCommand,
     stopCommand,
     chooseShell,
@@ -1079,7 +1082,6 @@ export function useWorkspaceTabs({
     terminalClose,
     terminalCloseAllDialog: terminalCloseAll.dialog,
     closeAllTerminals,
-    closeTerminal,
     recentTerminal,
     splitGroup,
     dropSidebarView,

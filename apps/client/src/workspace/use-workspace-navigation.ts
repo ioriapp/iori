@@ -9,6 +9,7 @@ import type { FolderHistoryItem, HostInfo, Worktree } from "@iori/protocol";
 import { connection } from "../connection.ts";
 import { useWebBackDepth } from "../hooks/use-web-back.ts";
 import { native } from "../native.ts";
+import { webNotifications } from "../web-push.ts";
 import type { LeaveGuard } from "../teams/TeamEditor.tsx";
 import type { createWorkspaceDockAdapter } from "../workspace-dock-adapter.ts";
 import type { WorkspaceTab, WorkspaceTarget } from "../workspace-panel.tsx";
@@ -69,7 +70,7 @@ export function useWorkspaceSelection({
     undefined,
   );
 
-  const leaveTeams = useCallback((action: () => void) => {
+  const leaveTeams = useCallback<LeaveGuard>((action, onCancel) => {
     const guard =
       teamsHostRef.current &&
       teamGuards.current.get(teamsHostRef.current.publicKey);
@@ -78,7 +79,7 @@ export function useWorkspaceSelection({
       setTeamsHost(undefined);
       action();
     };
-    if (guard) guard(leave);
+    if (guard) guard(leave, onCancel);
     else leave();
   }, []);
 
@@ -277,6 +278,7 @@ export function useWorkspaceRestoreAndRemoval({
   ) => void;
 }) {
   const restoredTargetKey = useRef("");
+  const openingNotification = webNotifications.pending();
 
   useEffect(() => {
     if (!selectedTarget) return;
@@ -300,7 +302,13 @@ export function useWorkspaceRestoreAndRemoval({
 
   // The desktop preference is independent of a mobile browser tab's session.
   useEffect(() => {
-    if (isMobile || selectedTarget || !lastWorkspaceTarget) return;
+    if (
+      openingNotification ||
+      isMobile ||
+      selectedTarget ||
+      !lastWorkspaceTarget
+    )
+      return;
     const { hostKey, workspacePath, folderPath, worktreePath } =
       lastWorkspaceTarget;
     if (
@@ -313,7 +321,6 @@ export function useWorkspaceRestoreAndRemoval({
       return;
     const restoreKey = scopeKey(hostKey, workspacePath, worktreePath);
     if (restoredTargetKey.current === restoreKey) return;
-    restoredTargetKey.current = restoreKey;
     const host = hosts.find((item) => item.publicKey === hostKey);
     const folder =
       (histories[hostKey] ?? []).find(
@@ -330,12 +337,16 @@ export function useWorkspaceRestoreAndRemoval({
         : folder.path === worktreePath
           ? { path: folder.path, detached: false, primary: true }
           : undefined;
-    if (worktree) openTarget(host, folder, worktree, false);
+    if (worktree) {
+      restoredTargetKey.current = restoreKey;
+      openTarget(host, folder, worktree, false);
+    }
   }, [
     histories,
     hosts,
     isMobile,
     lastWorkspaceTarget,
+    openingNotification,
     openTarget,
     selectedTarget,
   ]);

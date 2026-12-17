@@ -25,7 +25,13 @@ import {
   sendLine,
   terminalId,
 } from "./fixtures/test.ts";
-import { git, openReading, png, repository } from "./support/reading.ts";
+import {
+  clickFilesAction,
+  git,
+  openReading,
+  png,
+  repository,
+} from "./support/reading.ts";
 
 type Args = { page: Page; registeredApp: App };
 
@@ -50,7 +56,10 @@ function switchWorktree(mobile: boolean) {
       .locator(`[data-iori-worktree-path=${JSON.stringify(child)}]`)
       .click();
     if (mobile) {
-      await page.locator('[data-iori-mobile-view-tab="files"]').click();
+      await page
+        .getByRole("navigation", { name: "Workspace" })
+        .getByRole("button", { name: "Files", exact: true })
+        .tap();
     } else {
       await page.getByRole("button", { name: "New tab", exact: true }).click();
       await page.locator('[data-iori-action="workspace-open-files"]').click();
@@ -123,6 +132,31 @@ test(
   "Filesの一覧からMarkdownと画像を開く",
   { tag: "@desktop" },
   readFiles(false),
+);
+
+// Headless Chromium on Linux otherwise rounds glyph widths to whole pixels.
+const fractionalTextTest = test.extend({
+  launchOptions: { args: ["--font-render-hinting=none"] },
+});
+
+fractionalTextTest(
+  "Filesのツリーに収まる名前を省略せず、タブとパンくずでも全文を表示する",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    await mkdir(join(app.folder, "docs"));
+    await mkdir(join(app.folder, "utils"));
+    await app.files({ "README.md": "# Project", "index.ts": "export {}" });
+    await openReading(page, app, false, "files");
+    await page.getByRole("treeitem", { name: "index.ts" }).click();
+    for (const name of ["docs", "utils", "README.md", "index.ts"]) {
+      const row = page.getByRole("treeitem", { name, exact: true });
+      await expect(row.locator("[data-iori-full-name]")).toHaveText(name);
+    }
+    const tab = page.getByRole("tab", { name: "index.ts", exact: true });
+    const path = page.getByRole("navigation", { name: "Path" });
+    await expect(tab.locator("[data-iori-full-name]")).toHaveText("index.ts");
+    await expect(path.locator("[data-iori-full-name]")).toHaveText("index.ts");
+  },
 );
 
 async function useLoopbackHost(app: App) {
@@ -544,7 +578,7 @@ test.describe("Filesの転送エラー", () => {
 
         const alert = page.getByRole("alert").filter({
           hasText:
-            "フォルダーはアップロードできません。ファイルだけをアップロードしてください。",
+            "フォルダーが含まれていたため、アップロードしませんでした。ファイルだけを選んでください。",
         });
         await expect(alert).toBeVisible();
         await expect(alert.getByRole("button")).toHaveText(["閉じる"]);
@@ -618,10 +652,12 @@ test.describe("Filesの転送エラー", () => {
       await app.faults.fail("files.zip.status");
       await openFiles(page, app, isMobile);
       const start = async () => {
-        const more = page.getByRole("button", {
-          name: "その他の操作",
-          exact: true,
-        });
+        const more = page
+          .locator('[data-iori-part="files-list-header"]')
+          .getByRole("button", {
+            name: "その他の操作",
+            exact: true,
+          });
         await clickOrTap(more, isMobile);
         const download = page.getByRole("menuitem", {
           name: "ZIPとしてダウンロード…",
@@ -830,7 +866,7 @@ test(
     await writeFile(join(app.folder, "notes.md"), "# Changed notes\n");
     await openReading(page, app, false, "files");
 
-    await page.locator('[data-iori-action="files-toolbar-new-file"]').click();
+    await clickFilesAction(page, "New file…");
     await page
       .locator('[data-iori-field="file-create-name"]')
       .fill("sub/created.txt");
@@ -949,7 +985,7 @@ test(
     await repository(app.folder);
     await openReading(page, app, false, "files");
 
-    await page.locator('[data-iori-action="files-toolbar-new-file"]').click();
+    await clickFilesAction(page, "New file…");
     await page
       .locator('[data-iori-field="file-create-name"]')
       .fill("draft.txt");
@@ -1063,7 +1099,7 @@ test(
   async ({ page, registeredApp: app }) => {
     await repository(app.folder);
     await openReading(page, app, false, "files");
-    await page.locator('[data-iori-action="files-toolbar-new-file"]').click();
+    await clickFilesAction(page, "New file…");
     await page.locator('[data-iori-field="file-create-name"]').fill("d.txt");
     await page.locator('[data-iori-action="file-create-confirm"]').click();
     const editor = page.locator('[data-iori-view="file-editor"]');
@@ -1451,5 +1487,156 @@ test(
     await expect(findBar).toBeHidden();
     const closedRowBox = (await firstRow.boundingBox())!;
     expect(Math.abs(closedRowBox.y - initialRowBox.y)).toBeLessThanOrEqual(1);
+  },
+);
+
+test(
+  "PCの分割ペインでブランチ名を読み、幅に合わせてFilesの操作をメニューから開ける",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    const branch = "feature/login";
+    git(app.folder, "branch", "-m", branch);
+    await page.setViewportSize({ width: 2560, height: 1440 });
+    await openReading(page, app, false, "files");
+    const header = page.locator('[data-iori-part="files-list-header"]');
+    const button = (name: string) =>
+      header.getByRole("button", { name, exact: true });
+    const label = button(branch).locator("[data-iori-full-name]");
+    await expect(button("New file…")).toBeVisible();
+    await page
+      .getByRole("button", { name: "Split right", exact: true })
+      .click();
+    await expect(button("New file…")).toBeHidden();
+    await expect(label).toHaveText(branch);
+    await expect(button("Filter by file name")).toBeInViewport({ ratio: 1 });
+    await expect(button("Search in workspace")).toBeInViewport({ ratio: 1 });
+    await page.setViewportSize({ width: 880, height: 900 });
+    await expect(button("Filter by file name")).toBeHidden();
+    await expect(button("Search in workspace")).toBeInViewport({ ratio: 1 });
+    await expect(label).toHaveText(branch);
+    await page.setViewportSize({ width: 800, height: 900 });
+    await expect(button("Search in workspace")).toBeHidden();
+    await expect(label).toHaveText(branch);
+    await button("More actions").click();
+    await expect(
+      page.getByRole("menuitem", { name: "Search in workspace" }),
+    ).toBeVisible();
+    await page.getByRole("menuitem", { name: "Filter by file name" }).click();
+    await expect(
+      page.getByRole("textbox", { name: "Filter by file name" }),
+    ).toBeFocused();
+    await button("More actions").click();
+    await page.getByRole("menuitem", { name: "Search in workspace" }).click();
+    await expect(
+      page.getByRole("textbox", { name: "Search in workspace" }),
+    ).toBeFocused();
+  },
+);
+
+test(
+  "スマホでファイルツリーへ戻り、タブと開いているファイル一覧から本文を切り替える",
+  { tag: "@phone" },
+  async ({ page, registeredApp: app }) => {
+    await app.files({ "alpha.txt": "First note", "beta.txt": "Second note" });
+    await openReading(page, app, true, "files");
+    const back = page.getByRole("button", { name: "Back to file tree" });
+    const first = page.getByRole("tab", { name: "alpha.txt", exact: true });
+    const second = page.getByRole("tab", { name: "beta.txt", exact: true });
+    await page.getByRole("treeitem", { name: "alpha.txt" }).tap();
+    await expect(first).toHaveAttribute("aria-selected", "true");
+    await back.tap();
+    await page.getByRole("treeitem", { name: "beta.txt" }).tap();
+    await expect(second).toHaveAttribute("aria-selected", "true");
+    await first.tap();
+    await expect(page.getByText("First note", { exact: true })).toBeVisible();
+    const open = page.getByRole("button", { name: /^Open files/ });
+    const files = page.getByRole("dialog", { name: "Open files" });
+    await open.tap();
+    await files
+      .getByRole("button", { name: join(app.folder, "beta.txt"), exact: true })
+      .tap();
+    await expect(second).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByText("Second note", { exact: true })).toBeVisible();
+    await back.tap();
+    await open.tap();
+    await files.getByRole("button", { name: "Close beta.txt" }).tap();
+    await files
+      .getByRole("button", { name: join(app.folder, "alpha.txt"), exact: true })
+      .tap();
+    await expect(second).toHaveCount(0);
+    await expect(first).toHaveAttribute("aria-selected", "true");
+  },
+);
+
+test(
+  "スマホで保存できないままツリーから別のファイルを開くと確認に元のパスを示す",
+  { tag: ["@phone", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    await mkdir(join(app.folder, "drafts"));
+    await app.files({ "drafts/note.txt": "Original", "note.txt": "Other" });
+    await openReading(page, app, true, "files");
+    await page.getByRole("treeitem", { name: "drafts", exact: true }).tap();
+    await page
+      .getByRole("treeitem", { name: "drafts/note.txt", exact: true })
+      .tap();
+    await expect(
+      page.getByRole("tab", { name: "drafts/note.txt" }),
+    ).toBeVisible();
+    await app.faults.fail("files.write");
+    await page.getByRole("button", { name: "Edit", exact: true }).tap();
+    const content = page.locator('[data-iori-view="file-editor"] .cm-content');
+    await content.tap();
+    await page.keyboard.press("End");
+    await page.keyboard.type(" changed");
+    await page.getByRole("button", { name: "Back to file tree" }).tap();
+    await page.getByRole("treeitem", { name: "drafts", exact: true }).tap();
+    await page.getByRole("treeitem", { name: "note.txt", exact: true }).tap();
+    const dialog = page.getByRole("dialog", { name: "Save changes?" });
+    await expect(
+      dialog.getByText("drafts/note.txt", { exact: true }),
+    ).toBeVisible();
+    await dialog.getByRole("button", { name: "Cancel" }).tap();
+    await expect(content).toContainText("Original changed");
+  },
+);
+
+test(
+  "スマホでフォルダーを移動するときに自分自身と配下、同名の項目がある移動先を選べない",
+  { tag: ["@phone", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    await mkdir(join(app.folder, "source", "nested"), { recursive: true });
+    await mkdir(join(app.folder, "collision", "source"), { recursive: true });
+    await mkdir(join(app.folder, "destination"));
+    await app.files({ "source/nested/file.txt": "Keep this" });
+    await openReading(page, app, true, "files");
+    await longPress(
+      page.getByRole("treeitem", { name: "source", exact: true }),
+    );
+    await page.getByRole("menuitem", { name: "Move…", exact: true }).tap();
+    const dialog = page.getByRole("dialog", { name: "Move", exact: true });
+    const button = (name: string) =>
+      dialog.getByRole("button", { name, exact: true });
+    await expect(button("Move here")).toBeDisabled();
+    await expect(button("source")).toBeDisabled();
+    await expect(button("nested")).toHaveCount(0);
+    await button("collision").tap();
+    await expect(dialog.getByRole("alert")).toHaveText(
+      "An item with this name already exists.",
+    );
+    await expect(button("Move here")).toBeDisabled();
+    await button("Back").tap();
+    await button("destination").tap();
+    await button("Move here").tap();
+    await expect(dialog).toBeHidden();
+    await expect(
+      page.getByRole("treeitem", { name: "destination", exact: true }),
+    ).toHaveAttribute("aria-expanded", "true");
+    expect(
+      await readFile(
+        join(app.folder, "destination/source/nested/file.txt"),
+        "utf8",
+      ),
+    ).toBe("Keep this");
   },
 );

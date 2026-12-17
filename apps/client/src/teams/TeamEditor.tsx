@@ -328,11 +328,17 @@ export function TeamEditor({
     [mobileDetail, registerBack],
   );
 
-  const [pending, setPending] = useState<(() => void) | null>(null);
-  const savingLeave = useRef<(() => void) | null>(null);
-  const cancelLeave = () => {
-    savingLeave.current = null;
-    setPending(null);
+  const [confirmLeave, setConfirmLeave] = useState(false);
+  const pendingLeave = useRef<{
+    action: () => void;
+    onCancel?: () => void;
+  } | null>(null);
+  const finishLeave = (navigate: boolean) => {
+    const request = pendingLeave.current;
+    pendingLeave.current = null;
+    setConfirmLeave(false);
+    if (navigate) request?.action();
+    else request?.onCancel?.();
   };
   const [confirmation, setConfirmation] = useState<ConfirmationState | null>(
     null,
@@ -342,6 +348,12 @@ export function TeamEditor({
   useEffect(() => setConfirmationError(""), [confirmation]);
 
   const openNewTeam = () => {
+    setDialogError("");
+    if (
+      teamSource.startsWith("existing:") &&
+      !data.teams.some(({ saved }) => teamSource === `existing:${saved.id}`)
+    )
+      setTeamSource("template:development");
     const cli = pickerClis(clis)[0];
     setNewParent(candidate(cli?.id ?? "", "", cli?.name));
     setNewTeamOpen(true);
@@ -362,6 +374,7 @@ export function TeamEditor({
     null,
   );
   const [conflictError, setConflictError] = useState(false);
+  const [dialogError, setDialogError] = useState("");
   const [saveMessage, setSaveMessage] = useState("");
   const [message, setMessage] = useState("");
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -424,6 +437,7 @@ export function TeamEditor({
       : "en-US";
   const formatDate = (value: string) =>
     new Intl.DateTimeFormat(locale, {
+      year: "numeric",
       month: "numeric",
       day: "numeric",
       hour: "2-digit",
@@ -471,6 +485,7 @@ export function TeamEditor({
     if (record)
       updateTeamDraft(record.saved.id, (_draft, saved) => clone(saved));
     setSaveMessage("");
+    setMessage("");
   };
 
   const editors = useRef(new Set<SettingsEditor>());
@@ -481,9 +496,15 @@ export function TeamEditor({
     };
   }, []);
 
-  const guard: LeaveGuard = (action) => {
-    if (dirty || [...editors.current].some((checkDirty) => checkDirty())) {
-      setPending(() => action);
+  const guard: LeaveGuard = (action, onCancel) => {
+    if (
+      pendingLeave.current ||
+      dirty ||
+      [...editors.current].some((checkDirty) => checkDirty())
+    ) {
+      // During a save conflict, keep the conflict dialog and update only its destination.
+      if (!pendingLeave.current) setConfirmLeave(true);
+      pendingLeave.current = { action, onCancel };
     } else action();
   };
 
@@ -525,15 +546,13 @@ export function TeamEditor({
     if (working) return;
     setSaveConflict(null);
     setConflictError(false);
-    cancelLeave();
+    finishLeave(false);
   };
 
   const finishConflict = (navigate = true) => {
-    const action = navigate ? savingLeave.current : null;
     setSaveConflict(null);
     setConflictError(false);
-    cancelLeave();
-    action?.();
+    finishLeave(navigate && !confirmLeave);
   };
 
   const save = async (
@@ -603,7 +622,8 @@ export function TeamEditor({
             ),
           },
         }));
-        setSaveMessage(editedFrom === undefined ? "Saved" : "");
+        setSaveMessage("Team saved");
+        setMessage("");
         return true;
       } else if (editedFrom !== undefined) setConflictError(true);
       else setSaveMessage("Could not save team. Check the values and retry.");
@@ -630,21 +650,20 @@ export function TeamEditor({
     name?: string;
   }) => {
     setWorkingOn("create");
+    setDialogError("");
     try {
       const response = await connection.requestHost(
         host,
         "teams.create",
         source,
       );
-      if (!response?.ok) {
-        setMessage(t("Could not create team. Retry."));
-        return;
-      }
+      if (!response?.ok) throw new Error();
       putRecord(response.result);
       setNewTeamOpen(false);
       openTeam(response.result.saved.id);
     } catch {
-      setMessage(t("Could not create team. Retry."));
+      if (newTeamOpen) setDialogError("Could not create team. Retry.");
+      else setMessage(t("Could not create team. Retry."));
     } finally {
       setWorkingOn(undefined);
     }
@@ -675,14 +694,12 @@ export function TeamEditor({
     });
 
   const deleteTeam = async (id: string) => {
+    setConfirmationError("");
     try {
       const response = await connection.requestHost(host, "teams.delete", {
         teamId: id,
       });
-      if (!response?.ok) {
-        setMessage(t("Could not delete team. Retry."));
-        return;
-      }
+      if (!response?.ok) throw new Error();
       updateHost((d) => ({
         ...d,
         defaultTeam: d.defaultTeam === id ? "" : d.defaultTeam,
@@ -692,8 +709,10 @@ export function TeamEditor({
         setSelection({ page: "teams" });
         setMobileDetail(true);
       }
+      return true;
     } catch {
-      setMessage(t("Could not delete team. Retry."));
+      setConfirmationError("Could not delete team. Retry.");
+      return false;
     }
   };
 
@@ -716,6 +735,7 @@ export function TeamEditor({
   const teamMenu = (source: Team, context = false, includeOpen = true) => (
     <TeamMenuItems
       context={context}
+      isDefault={data.defaultTeam === source.id}
       hidden={!!data.teams.find((r) => r.saved.id === source.id)?.hidden}
       onHidden={() =>
         void setTeamHidden(
@@ -727,6 +747,7 @@ export function TeamEditor({
       onDuplicate={() => duplicate(source)}
       onReplaceModel={() => setReplacement({ contextTeamId: source.id })}
       onCopy={() => {
+        setDialogError("");
         setCopyHost(
           connection
             .getSnapshot()
@@ -737,10 +758,19 @@ export function TeamEditor({
       onDelete={() =>
         setConfirmation({
           title: "Delete team?",
-          text: `${source.name} — ${t("Started conversations and records will remain.")}`,
-          action: () => {
-            void deleteTeam(source.id);
-          },
+          text: [
+            source.name,
+            "—",
+            t(
+              "Team history, memos and the draft on this device will also be deleted.",
+            ),
+            data.defaultTeam === source.id &&
+              t("This team will no longer be the default."),
+            t("Started conversations and records will remain."),
+          ]
+            .filter(Boolean)
+            .join(" "),
+          action: () => deleteTeam(source.id),
         })
       }
     />
@@ -753,6 +783,7 @@ export function TeamEditor({
   const restore = async () => {
     if (!currentHistory || !team) return;
     setWorkingOn("restore");
+    setDialogError("");
     try {
       const response = await connection.requestHost(host, "teams.restore", {
         teamId: team.id,
@@ -762,10 +793,11 @@ export function TeamEditor({
         putRecord(response.result);
         setHistoryOpen(false);
         setSelection({ page: "team", teamId: team.id, detail: "overview" });
-        setSaveMessage("Saved");
-      } else setSaveMessage("Could not restore version. Retry.");
+        setSaveMessage("Team saved");
+        setMessage("");
+      } else setDialogError("Could not restore version. Retry.");
     } catch {
-      setSaveMessage("Could not restore version. Reconnect and retry.");
+      setDialogError("Could not restore version. Reconnect and retry.");
     } finally {
       setWorkingOn(undefined);
     }
@@ -774,6 +806,7 @@ export function TeamEditor({
   const copyToHost = async () => {
     if (!copyTeam || !copyHost) return;
     setWorkingOn("copy");
+    setDialogError("");
     try {
       const response = await connection.requestHost(copyHost, "teams.create", {
         definition: copyTeam,
@@ -789,9 +822,9 @@ export function TeamEditor({
           ),
         );
         setCopyTeam(null);
-      } else setMessage(t("Could not copy team. Retry."));
+      } else setDialogError("Could not copy team. Retry.");
     } catch {
-      setMessage(t("Could not copy team. Retry."));
+      setDialogError("Could not copy team. Retry.");
     } finally {
       setWorkingOn(undefined);
     }
@@ -874,7 +907,7 @@ export function TeamEditor({
             selectTeamDetail(teamId, r.id);
             setConfirmation({
               title: "Delete role?",
-              text: `${r.name} — ${t("Started conversations and records will remain.")}`,
+              text: `${r.name} — ${t("This role will be removed from the draft. The change takes effect when you save the team.")}`,
               action: () => {
                 updateTeamDraft(teamId, (draft) => ({
                   ...draft,
@@ -1193,6 +1226,7 @@ export function TeamEditor({
               else openTeam(team.id, "overview");
             }}
             onOpenHistory={() => {
+              setDialogError("");
               setHistoryVersion(null);
               setHistoryOpen(true);
             }}
@@ -1364,13 +1398,14 @@ export function TeamEditor({
               }
               registerEditor={registerEditor}
               renderModelError={(cli) =>
-                catalogs[cli.id]?.error && (
+                (catalogs[cli.id]?.error ||
+                  catalogs[cli.id]?.requestFailed) && (
                   <div
                     key={modelErrorKey(catalogs[cli.id])}
                     className="team-model-error"
                     role="alert"
                   >
-                    <p>{t(modelError(catalogs[cli.id].error))}</p>
+                    <p>{t(modelError(catalogs[cli.id]))}</p>
                     {catalogs[cli.id]?.errorDetail && (
                       <>
                         {catalogs[cli.id].errorDetail
@@ -1459,7 +1494,7 @@ export function TeamEditor({
             if (team?.id === draft.id) apply();
             else guard(apply);
           }}
-          onSaved={({ teams, settings }, count) => {
+          onSaved={({ teams, settings }, count, copyRequested) => {
             const saved = new Map(teams.map((r) => [r.saved.id, r]));
             updateHost((current) => ({
               ...current,
@@ -1477,13 +1512,22 @@ export function TeamEditor({
             }
             setMobileDetail(true);
             if (team && saved.has(team.id)) setSaveMessage("");
-            setMessage(
+            const replaced =
               count === 1
                 ? t("Replaced 1 place and saved.")
                 : t("Replaced {count} places and saved.").replace(
                     "{count}",
                     String(count),
-                  ),
+                  );
+            const copied = t(
+              settings
+                ? "Limit copied and saved."
+                : "The target model already has a limit. The limit was not copied.",
+            );
+            setMessage(
+              [count > 0 && replaced, copyRequested && copied]
+                .filter(Boolean)
+                .join(" "),
             );
             setReplacement(undefined);
           }}
@@ -1573,30 +1617,24 @@ export function TeamEditor({
       />
 
       <LeaveConfirmDialog
-        open={!!pending}
+        open={confirmLeave}
         dirty={dirty}
         working={working}
         saving={workingOn === "save"}
-        onCancel={cancelLeave}
+        onCancel={() => finishLeave(false)}
         onDiscard={() => {
-          const action = pending;
           undo();
           for (const editor of editors.current) editor.discard?.();
-          cancelLeave();
-          action?.();
+          finishLeave(true);
         }}
         onSave={() => {
           void (async () => {
-            const action = pending;
-            savingLeave.current = action;
             const saved = await save();
-            if (savingLeave.current !== action) return;
             if (saved === "conflict") {
-              setPending(null);
+              setConfirmLeave(false);
               return;
             }
-            cancelLeave();
-            if (saved) action?.();
+            finishLeave(!!saved);
           })();
         }}
       />
@@ -1622,11 +1660,15 @@ export function TeamEditor({
 
       <NewTeamDialog
         open={newTeamOpen}
+        error={dialogError}
         onOpenChange={setNewTeamOpen}
         templates={templates}
         teams={data.teams}
         teamSource={teamSource}
-        onTeamSourceChange={setTeamSource}
+        onTeamSourceChange={(source) => {
+          setDialogError("");
+          setTeamSource(source);
+        }}
         newParent={newParent}
         onNewParentChange={(changes) =>
           setNewParent((value) => ({ ...value, ...changes }))
@@ -1642,21 +1684,29 @@ export function TeamEditor({
 
       <CopyToHostDialog
         host={host}
+        error={dialogError}
         copyTeam={copyTeam}
         copyHost={copyHost}
         working={working}
         copying={workingOn === "copy"}
-        onCopyHostChange={setCopyHost}
+        onCopyHostChange={(nextHost) => {
+          setDialogError("");
+          setCopyHost(nextHost);
+        }}
         onClose={() => setCopyTeam(null)}
         onCopy={copyToHost}
       />
 
       <TeamHistorySheet
         open={historyOpen}
+        error={dialogError}
         onOpenChange={setHistoryOpen}
         record={selectedRecord}
         historyVersion={historyVersion}
-        onSelectVersion={setHistoryVersion}
+        onSelectVersion={(version) => {
+          setDialogError("");
+          setHistoryVersion(version);
+        }}
         formatDate={formatDate}
         working={working}
         restoring={workingOn === "restore"}

@@ -65,7 +65,7 @@ export function WebQrScannerDialog({
   const warning =
     error ??
     (status === "invalid"
-      ? "This QR code is not an iori Host invitation. Paste the invitation instead."
+      ? "Scan an iori Host invitation QR code. Choose Cancel to paste the invitation code instead."
       : undefined);
   return (
     <Dialog

@@ -74,6 +74,7 @@ export function LimitInput({
   label,
   id,
   onBlur,
+  interval,
   min = 0,
   max,
 }: {
@@ -82,6 +83,7 @@ export function LimitInput({
   label: string;
   id?: string;
   onBlur?: () => void;
+  interval?: boolean;
   min?: number;
   max?: number;
 }) {
@@ -160,7 +162,7 @@ export function LimitInput({
           variant="ghost"
           tabIndex={-1}
           data-iori-action="limit-increase"
-          aria-label={`${label}: ${t("Increase limit")}`}
+          aria-label={`${label}: ${t(interval ? "Increase interval" : "Increase limit")}`}
           className="h-full min-h-0 w-full rounded-none rounded-tr-md p-0 text-muted-foreground hover:bg-accent hover:text-foreground"
           onPointerDown={(event) => event.preventDefault()}
           onClick={() => {
@@ -175,7 +177,7 @@ export function LimitInput({
           variant="ghost"
           tabIndex={-1}
           data-iori-action="limit-decrease"
-          aria-label={`${label}: ${t("Decrease limit")}`}
+          aria-label={`${label}: ${t(interval ? "Decrease interval" : "Decrease limit")}`}
           disabled={Number(displayed || 0) <= min}
           className="h-full min-h-0 w-full rounded-none rounded-br-md border-t border-border-subtle p-0 text-muted-foreground hover:bg-accent hover:text-foreground"
           onPointerDown={(event) => event.preventDefault()}

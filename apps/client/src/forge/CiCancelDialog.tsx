@@ -1,3 +1,4 @@
+import { translator } from "../i18n.ts";
 import { useEffect, useState } from "react";
 import { Button } from "../components/ui/button";
 import {
@@ -24,7 +25,7 @@ export function CiCancelDialog({
   onOpenChange,
   onConfirm,
 }: CiCancelDialogProps) {
-  const ja = locale.startsWith("ja");
+  const t = translator(locale);
   const [localBusy, setLocalBusy] = useState(false);
 
   useEffect(() => {
@@ -46,16 +47,12 @@ export function CiCancelDialog({
   };
 
   const title = runName
-    ? ja
-      ? `${runName} をキャンセルしますか？`
-      : `Cancel ${runName}?`
-    : ja
-      ? "このワークフローをキャンセルしますか？"
-      : "Cancel this workflow?";
+    ? t("Cancel {name}?").replace("{name}", () => runName)
+    : t("Cancel this workflow?");
 
-  const description = ja
-    ? "実行中のジョブは途中で停止します。"
-    : "Running jobs in this workflow will be stopped.";
+  const description = t(
+    "This requests cancellation of the workflow. Some jobs may continue running.",
+  );
 
   return (
     <Dialog
@@ -70,7 +67,9 @@ export function CiCancelDialog({
         className="max-md:top-auto max-md:bottom-3 max-md:w-[calc(100%-1.5rem)] max-md:max-w-none max-md:translate-y-0 max-md:p-4 sm:max-w-md"
       >
         <DialogHeader className="pr-0">
-          <DialogTitle>{title}</DialogTitle>
+          <DialogTitle className="[overflow-wrap:anywhere]">
+            {title}
+          </DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
         <DialogFooter className="mt-1 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
@@ -82,7 +81,7 @@ export function CiCancelDialog({
             className="max-md:min-h-11 max-md:w-full max-md:text-sm"
             onClick={() => onOpenChange(false)}
           >
-            {ja ? "キャンセル" : "Cancel"}
+            {t("Keep running")}
           </Button>
           <Button
             type="button"
@@ -92,7 +91,7 @@ export function CiCancelDialog({
             className="max-md:min-h-11 max-md:w-full max-md:text-sm"
             onClick={() => void confirm()}
           >
-            {ja ? "ワークフローをキャンセル" : "Cancel workflow"}
+            {t("Cancel workflow")}
           </Button>
         </DialogFooter>
       </DialogContent>

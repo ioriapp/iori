@@ -15,10 +15,18 @@ import { SettingsSection } from "../components/page-layout.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Checkbox } from "../components/ui/checkbox.tsx";
 import { Input } from "../components/ui/input.tsx";
-import { HostMaintenanceWork, stages } from "./HostMaintenanceDetails.tsx";
+import {
+  HostMaintenanceStopWarning,
+  HostMaintenanceWork,
+  stages,
+} from "./HostMaintenanceDetails.tsx";
 import { notices } from "../notices.ts";
 import type { SshPrompt } from "../host-setup/ssh-events.ts";
-import { failureMessage, shellArgument } from "../host-setup/ssh-errors.ts";
+import {
+  failureMessage,
+  shellArgument,
+  sshPromptText,
+} from "../host-setup/ssh-errors.ts";
 import type {
   UninstallFailure,
   UninstallFlow,
@@ -72,7 +80,9 @@ export function showUninstallNotice(
       phase.outcome.type === "filesRemaining");
   const key =
     phase.type === "sshPrompt"
-      ? "SSH authentication is required to continue uninstalling iori Host on {host}."
+      ? flow.operationId
+        ? "SSH authentication is required to check the result."
+        : "SSH authentication is required to continue uninstalling iori Host on {host}."
       : phase.type === "sshLost"
         ? "The SSH connection to {host} was lost, so the uninstall result could not be checked."
         : failed
@@ -189,22 +199,21 @@ function UninstallPrompt({
   hostName,
   t,
   answer,
+  skipHelp,
 }: {
   prompt: SshPrompt;
   hostName: string;
   t: Translate;
   answer: (value: string) => void;
+  skipHelp?: string;
 }) {
   const [value, setValue] = useState("");
   const id = useId();
-  const label =
-    prompt.kind === "password"
-      ? t("{user}@{host} password")
-          .replace("{user}", () => prompt.user ?? "")
-          .replace("{host}", () => prompt.host ?? hostName)
-      : prompt.kind === "passphrase"
-        ? t("Passphrase for {key}").replace("{key}", () => prompt.key ?? "")
-        : t("SSH response");
+  const { label, firstConnection, passwordError, host } = sshPromptText(
+    prompt,
+    t,
+    hostName,
+  );
   return (
     <form
       className="grid gap-2.5 rounded-md border border-border bg-card p-3"
@@ -214,21 +223,18 @@ function UninstallPrompt({
         setValue("");
       }}
     >
+      {passwordError && (
+        <Failure>
+          <P>{passwordError}</P>
+        </Failure>
+      )}
+      {skipHelp && <Text muted>{skipHelp}</Text>}
       {prompt.kind === "notification" ? (
         <Status>{t("Touch your security key.")}</Status>
       ) : (
         <>
           {prompt.kind === "hostKeyNew" ? (
-            <Text names={[hostName]}>
-              {t(
-                "This is the first connection to {host} ({address}). Check that the displayed key fingerprint matches the one for {host}.",
-              )
-                .replaceAll("{host}", () => prompt.host ?? hostName)
-                .replace(
-                  "{address}",
-                  () => prompt.address ?? prompt.host ?? hostName,
-                )}
-            </Text>
+            <Text names={[host]}>{firstConnection}</Text>
           ) : (
             <label
               className="text-sm font-medium text-foreground [overflow-wrap:anywhere]"
@@ -284,7 +290,7 @@ export function HostUninstallDialog({
   }, [phase.type, flow.deleteData]);
   const names = [hostName];
   const beforeStart =
-    !(flow.operationId && phase.type === "sshPrompt") &&
+    !flow.operationId &&
     ["confirming", "sshConnecting", "sshPrompt", "sshFailed"].includes(
       phase.type,
     );
@@ -366,15 +372,22 @@ export function HostUninstallDialog({
             </Text>
           </div>
           {phase.plan?.targets.length ? (
-            <HostMaintenanceWork
-              plan={phase.plan}
-              hostKey={hostKey}
-              onOpenTerminal={(key, id) => {
-                close();
-                onOpenTerminal(key, id);
-              }}
-              t={t}
-            />
+            <>
+              <HostMaintenanceStopWarning
+                kind="uninstall"
+                plan={phase.plan}
+                t={t}
+              />
+              <HostMaintenanceWork
+                plan={phase.plan}
+                hostKey={hostKey}
+                onOpenTerminal={(key, id) => {
+                  close();
+                  onOpenTerminal(key, id);
+                }}
+                t={t}
+              />
+            </>
           ) : (
             <SettingsSection title={t("Work that will be interrupted")}>
               {phase.planError ? (
@@ -389,6 +402,12 @@ export function HostUninstallDialog({
                     {t("Retry")}
                   </Button>
                 </Failure>
+              ) : phase.plan?.hasOpenTerminals ? (
+                <HostMaintenanceStopWarning
+                  kind="uninstall"
+                  plan={phase.plan}
+                  t={t}
+                />
               ) : phase.plan ? (
                 <Text>{t("No work will be interrupted.")}</Text>
               ) : (
@@ -410,28 +429,30 @@ export function HostUninstallDialog({
     case "sshConnecting":
       description = connecting;
       panel = null;
+      if (flow.operationId) {
+        footer.cancel = t("Close");
+        footer.primary = null;
+      }
       footer.primaryDisabled = true;
       break;
     case "sshPrompt":
       panel = (
         <div className="grid content-start gap-3">
-          {phase.prompt.attempt > 1 && (
-            <Failure>
-              <P>
-                {t(
-                  "Could not sign in to {user}@{host}. Check the password and enter it again.",
-                )
-                  .replace("{user}", () => phase.prompt.user ?? "")
-                  .replace("{host}", () => phase.prompt.host ?? hostName)}
-              </P>
-              <Text muted>{skipHelp}</Text>
-            </Failure>
+          {flow.operationId && (
+            <Text>
+              {t("SSH authentication is required to check the result.")}
+            </Text>
           )}
           <UninstallPrompt
             key={phase.prompt.id}
             prompt={phase.prompt}
             hostName={hostName}
             t={t}
+            skipHelp={
+              !flow.operationId && phase.prompt.attempt > 1
+                ? skipHelp
+                : undefined
+            }
             answer={(value) => actions.answerPrompt(hostKey, value)}
           />
         </div>
@@ -582,9 +603,11 @@ export function HostUninstallDialog({
                 {t(
                   flow.os === "Windows"
                     ? "Could not delete the tokens for these sites. Revoke each token on its site, then delete it from Credential Manager."
-                    : flow.os
-                      ? "Could not delete the tokens for these sites. Revoke each token on its site, then delete it from the keyring."
-                      : "Could not delete the tokens for these sites. Revoke each token on its site, then delete it from Credential Manager or the keyring.",
+                    : flow.os === "macOS"
+                      ? "Could not delete the tokens for these sites. Revoke each token on its site, then delete it from Keychain."
+                      : flow.os
+                        ? "Could not delete the tokens for these sites. Revoke each token on its site, then delete it from the keyring."
+                        : "Could not delete the tokens for these sites. Revoke each token on its site, then delete it from Credential Manager or the keyring.",
                 )}
               </P>
               <div className="grid min-w-0 gap-0.5 text-sm [overflow-wrap:anywhere]">
@@ -617,7 +640,11 @@ export function HostUninstallDialog({
                   ))}
                   <P names={names}>
                     {flow.route === "local"
-                      ? t("Restart your PC, then delete this folder.")
+                      ? t(
+                          flow.os === "macOS"
+                            ? "Restart your Mac, then delete this folder."
+                            : "Restart your PC, then delete this folder.",
+                        )
                       : onHost(
                           t,
                           "Restart {host}, then delete this folder on {host}.",

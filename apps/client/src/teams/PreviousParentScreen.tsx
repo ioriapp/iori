@@ -44,28 +44,33 @@ export function PreviousParentScreen({
     terminal: TerminalSummary;
     windowsPty?: TerminalWindowsPty;
   }>();
-  const [failed, setFailed] = useState(false);
+  const [status, setStatus] = useState<"loading" | "error" | "empty">(
+    "loading",
+  );
   const [revision, setRevision] = useState(0);
   const connectionId = connection.connectionIdOf(hostKey);
 
   useEffect(() => {
     let active = true;
-    setFailed(false);
+    setScreen(undefined);
+    setStatus("loading");
     void connection
       .requestHost(hostKey, "terminal.list", {})
       .then((result) => {
         if (!active) return;
-        const terminal =
-          result?.ok &&
-          result.result.terminals.find(
-            (item) => item.id === terminalId && item.teamPreviousParent,
-          );
-        if (result?.ok && terminal)
+        if (!result?.ok) {
+          setStatus("error");
+          return;
+        }
+        const terminal = result.result.terminals.find(
+          (item) => item.id === terminalId && item.teamPreviousParent,
+        );
+        if (terminal)
           setScreen({ terminal, windowsPty: result.result.windowsPty });
-        else setFailed(true);
+        else setStatus("empty");
       })
       .catch(() => {
-        if (active) setFailed(true);
+        if (active) setStatus("error");
       });
     return () => {
       active = false;
@@ -90,9 +95,9 @@ export function PreviousParentScreen({
           </DialogTitle>
         </DialogHeader>
         <AsyncState
-          mode={screen ? "ready" : failed ? "error" : "loading"}
+          mode={screen ? "ready" : status}
           t={t}
-          emptyTitle={t("Previous session’s final screen")}
+          emptyTitle={t("This session’s final screen is no longer available.")}
           errorTitle={t("Could not load the previous session’s screen.")}
           onRetry={() => setRevision((value) => value + 1)}
         >

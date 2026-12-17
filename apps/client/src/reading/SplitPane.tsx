@@ -1,14 +1,17 @@
+import { translator } from "../i18n.ts";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { useIsMobile } from "../hooks/use-mobile.ts";
 import "./reading.css";
 
 export type Worktree = { path: string; label: string };
 
-// Below this width the list and the detail are shown one at a time.
-export const NARROW_WIDTH = 720;
+const MIN_LIST_WIDTH = 288;
+const MIN_DETAIL_WIDTH = 480;
+const DIVIDER_WIDTH = 1;
+// All four views switch together, including landscape phones.
+export const NARROW_WIDTH = MIN_LIST_WIDTH + DIVIDER_WIDTH + MIN_DETAIL_WIDTH;
 const MIN_RATIO = 15;
 const MAX_RATIO = 65;
-export const DEFAULT_RATIO = 25;
+export const DEFAULT_RATIO = 30;
 
 /**
  * A list beside its detail. The divider moves with the pointer or the arrow
@@ -22,7 +25,7 @@ export function SplitPane({
   onNarrow,
   locale = "en",
   ratio: savedRatio = DEFAULT_RATIO,
-  minListWidth,
+  minListWidth = MIN_LIST_WIDTH,
   onRatio,
 }: {
   list: ReactNode;
@@ -41,32 +44,49 @@ export function SplitPane({
   onRatio?: (ratio: number) => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
-  const isMobile = useIsMobile();
-  const [narrow, setNarrow] = useState(isMobile);
-  const [ratio, setRatio] = useState(() =>
-    Number.isFinite(savedRatio)
-      ? Math.min(MAX_RATIO, Math.max(MIN_RATIO, savedRatio))
-      : DEFAULT_RATIO,
+  const [width, setWidth] = useState(0);
+  const narrow = width < NARROW_WIDTH;
+  const [preferredRatio, setPreferredRatio] = useState(() =>
+    Number.isFinite(savedRatio) ? savedRatio : DEFAULT_RATIO,
   );
 
   useLayoutEffect(() => {
     const element = root.current;
     if (!element) return;
-    const measure = () => {
-      const value = isMobile || element.clientWidth < NARROW_WIDTH;
-      setNarrow(value);
-      onNarrow?.(value);
+    const measure = (value: number) => {
+      // A retained view can be hidden while another tab is open.
+      if (!value) return;
+      setWidth(value);
+      onNarrow?.(value < NARROW_WIDTH);
     };
-    measure();
-    if (isMobile) return;
-    const observer = new ResizeObserver(measure);
+    measure(element.getBoundingClientRect().width);
+    const observer = new ResizeObserver(([entry]) =>
+      measure(entry.contentRect.width),
+    );
     observer.observe(element);
     return () => observer.disconnect();
-  }, [isMobile, onNarrow]);
+  }, [onNarrow]);
 
+  // Constrain only the displayed width. At the breakpoint the wider minimum
+  // requested by CI and Issues takes precedence over the detail minimum.
+  const min = narrow
+    ? MIN_RATIO
+    : Math.max(MIN_RATIO, (minListWidth / width) * 100);
+  const max = narrow
+    ? MAX_RATIO
+    : Math.max(
+        min,
+        Math.min(
+          MAX_RATIO,
+          ((width - MIN_DETAIL_WIDTH - DIVIDER_WIDTH) / width) * 100,
+        ),
+      );
+  const clamp = (value: number) => Math.min(max, Math.max(min, value));
+  const ratio = clamp(preferredRatio);
   const change = (value: number) => {
-    const next = Math.min(MAX_RATIO, Math.max(MIN_RATIO, value));
-    setRatio(next);
+    const next = clamp(value);
+    if (next === ratio) return;
+    setPreferredRatio(next);
     onRatio?.(next);
   };
 
@@ -77,17 +97,10 @@ export function SplitPane({
       ref={root}
       className="reading-split group/split relative flex min-h-0 flex-1 overflow-hidden"
       data-narrow={narrow}
-      style={
-        {
-          "--reading-list-width": `${ratio}%`,
-          ...(minListWidth
-            ? { "--reading-list-min": `${minListWidth}px` }
-            : {}),
-        } as React.CSSProperties
-      }
     >
       <aside
-        className="reading-list relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background data-[wide=true]:w-(--reading-list-width) data-[wide=true]:min-w-[var(--reading-list-min,10rem)] data-[wide=true]:flex-none [&[hidden]]:hidden"
+        className="reading-list relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background data-[wide=true]:flex-none [&[hidden]]:hidden"
+        style={narrow ? undefined : { width: `${ratio}%` }}
         hidden={!showList}
         data-wide={!narrow}
       >
@@ -98,24 +111,24 @@ export function SplitPane({
           role="separator"
           aria-orientation="vertical"
           tabIndex={0}
-          aria-valuemin={MIN_RATIO}
-          aria-valuemax={MAX_RATIO}
+          aria-valuemin={Math.round(min)}
+          aria-valuemax={Math.round(max)}
           aria-valuenow={Math.round(ratio)}
-          aria-label={locale.startsWith("ja") ? "一覧の幅" : "List width"}
+          aria-label={translator(locale)("List width")}
           className="reading-divider relative w-px flex-none cursor-col-resize touch-none bg-border transition-colors before:absolute before:inset-y-0 before:-inset-x-[3px] before:z-[2] before:content-[''] hover:bg-primary/50 focus-visible:outline-2 focus-visible:outline-ring"
           onPointerDown={(event) => {
-            const element = root.current;
-            if (!element) return;
+            if (event.button !== 0 || !event.isPrimary) return;
             event.currentTarget.setPointerCapture(event.pointerId);
+          }}
+          onPointerMove={(event) => {
+            const element = root.current;
+            if (
+              !element ||
+              !event.currentTarget.hasPointerCapture(event.pointerId)
+            )
+              return;
             const bounds = element.getBoundingClientRect();
-            const move = (moved: PointerEvent) =>
-              change(((moved.clientX - bounds.left) / bounds.width) * 100);
-            const up = () => {
-              window.removeEventListener("pointermove", move);
-              window.removeEventListener("pointerup", up);
-            };
-            window.addEventListener("pointermove", move);
-            window.addEventListener("pointerup", up);
+            change(((event.clientX - bounds.left) / bounds.width) * 100);
           }}
           onKeyDown={(event) => {
             if (event.key === "ArrowLeft" || event.key === "ArrowRight") {

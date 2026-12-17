@@ -23,7 +23,7 @@ test(
     const id = await terminalId(terminal);
     await app.terminalText(id, "ACTOR_READY");
     const input = page.getByRole("textbox", {
-      name: "Type a command…",
+      name: "Type a message…",
       exact: true,
     });
     const message = JSON.stringify({ id: "batch", hook: "UserPromptSubmit" });
@@ -31,7 +31,7 @@ test(
     await page.getByRole("button", { name: "Expand input", exact: true }).tap();
     const expanded = page
       .getByRole("dialog")
-      .getByRole("textbox", { name: "Type a command…", exact: true });
+      .getByRole("textbox", { name: "Type a message…", exact: true });
     await expect(expanded).toHaveValue(message);
     await page
       .getByRole("dialog")

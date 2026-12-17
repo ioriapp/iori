@@ -15,10 +15,14 @@ import type {
   TeamHandoffResult,
   TerminalEvent,
   TerminalListResult,
+  TerminalSummary,
 } from "@iori/protocol";
 import type { ShellStatus } from "../CliLauncher.tsx";
 import { connection } from "../connection.ts";
 import { hostPathKey, samePath } from "../host-path.ts";
+import { worktreesOf } from "../navigation/types.ts";
+import { webNotifications } from "../web-push.ts";
+import { startupTiming } from "../startup-timing.ts";
 import { useTeamChildren } from "../teams/children.ts";
 import type {
   TerminalInputPreferences,
@@ -30,10 +34,45 @@ import {
   type WorkspaceFrameProps,
 } from "./types.ts";
 
+type TerminalRequest = {
+  connectionId?: string;
+  events: TerminalEvent[];
+  promise: Promise<TerminalListResult | undefined>;
+};
+
+type HistoryRequest = {
+  connectionId?: string;
+  full?: Promise<void>;
+  priority?: { path: string; ready: Promise<void> };
+};
+
+export function terminalWorkspacePath(
+  terminal: TerminalSummary,
+  children?: ChildSummary[],
+  list?: TerminalListResult,
+) {
+  const child = children?.find((entry) => entry.terminalId === terminal.id);
+  const parent =
+    terminal.teamChild && terminal.teamConversation
+      ? list?.terminals.find(
+          (item) =>
+            item.teamConversation === terminal.teamConversation &&
+            !item.teamChild,
+        )
+      : undefined;
+  return (
+    child?.parentCwd ??
+    parent?.worktreePath ??
+    parent?.cwd ??
+    terminal.worktreePath ??
+    terminal.cwd
+  );
+}
+
 export function useHostData({
   hosts,
   connectedHosts,
-  selectedHostKey,
+  preferredTarget,
   defaultShellChange,
   inputPreferences,
   onInputPreferences,
@@ -43,7 +82,7 @@ export function useHostData({
 }: {
   hosts: HostInfo[];
   connectedHosts: string[];
-  selectedHostKey: string;
+  preferredTarget?: { hostKey: string; worktreePath: string };
   defaultShellChange?: { hostKey: string; revision: number };
   inputPreferences?: TerminalInputPreferences;
   onInputPreferences: UpdateTerminalInputPreferences;
@@ -63,7 +102,7 @@ export function useHostData({
     Record<string, FolderHistoryItem[]>
   >({});
   const historiesRef = useRef(histories);
-  historiesRef.current = histories;
+  const historyRequests = useRef(new Map<string, HistoryRequest>());
   const [loadedHistoryHosts, setLoadedHistoryHosts] = useState<string[]>([]);
   const [historyError, setHistoryError] = useState<Record<string, string>>({});
   const [removeError, setRemoveError] = useState("");
@@ -80,8 +119,7 @@ export function useHostData({
       Record<string, { revision: number; folders: FolderHistoryItem[] }>
     >
   >({});
-  const terminalRequests = useRef(new Set<string>());
-  const terminalEventsDuringLoad = useRef(new Map<string, TerminalEvent[]>());
+  const terminalRequests = useRef(new Map<string, TerminalRequest>());
   const connectedHostsRef = useRef<string[]>([]);
   const handoffs = useRef(new Map<string, string>());
   const replacementParent = useCallback(
@@ -275,7 +313,7 @@ export function useHostData({
         { type: "terminal.closed", terminalId: previousTerminalId },
         { type: "terminal.created", terminal },
       ];
-      terminalEventsDuringLoad.current.get(hostKey)?.push(...events);
+      terminalRequests.current.get(hostKey)?.events.push(...events);
       setTerminalLists((current) => {
         const list = current[hostKey];
         if (
@@ -301,60 +339,116 @@ export function useHostData({
     [],
   );
 
-  const loadTerminals = useCallback(async (hostKey: string) => {
-    if (terminalRequests.current.has(hostKey)) return;
-    terminalRequests.current.add(hostKey);
-    terminalEventsDuringLoad.current.set(hostKey, []);
+  // The sidebar and notification routing consume the same event-adjusted
+  // snapshot. Cancelling navigation must leave the sidebar's request running.
+  const readTerminals = useCallback((hostKey: string) => {
+    const connectionId = connection.connectionIdOf(hostKey);
+    const pending = terminalRequests.current.get(hostKey);
+    if (pending && pending.connectionId === connectionId)
+      return pending.promise;
+    const request: TerminalRequest = {
+      connectionId,
+      events: [],
+      promise: read(),
+    };
+    terminalRequests.current.set(hostKey, request);
     setTerminalStatus((current) => ({
       ...current,
       [hostKey]: current[hostKey] === "loaded" ? "loaded" : "loading",
     }));
-    try {
-      const result = await connection.requestHost(hostKey, "terminal.list", {});
+    return request.promise;
+
+    async function read() {
+      const done = startupTiming?.measure("terminal.list");
+      const result = await connection
+        .requestHost(hostKey, "terminal.list", {})
+        .catch(() => undefined);
+      done?.(
+        !!result?.ok,
+        result?.ok ? result.result.terminals.length : undefined,
+      );
+      if (terminalRequests.current.get(hostKey) !== request) return;
+      terminalRequests.current.delete(hostKey);
+      if (request.connectionId !== connection.connectionIdOf(hostKey)) return;
       if (!result?.ok) {
         setTerminalStatus((current) => ({ ...current, [hostKey]: "error" }));
         return;
       }
-      const list = (terminalEventsDuringLoad.current.get(hostKey) ?? []).reduce(
-        applyTerminalEvent,
-        {
-          ...result.result,
-          terminals: result.result.terminals.filter(
-            (item) => !item.teamPreviousParent,
-          ),
-        },
-      );
+      const list = request.events.reduce(applyTerminalEvent, {
+        ...result.result,
+        terminals: result.result.terminals.filter(
+          (item) => !item.teamPreviousParent,
+        ),
+      });
       setTerminalLists((current) => ({ ...current, [hostKey]: list }));
       setTerminalStatus((current) => ({ ...current, [hostKey]: "loaded" }));
-    } catch {
-      setTerminalStatus((current) => ({ ...current, [hostKey]: "error" }));
-    } finally {
-      terminalRequests.current.delete(hostKey);
-      terminalEventsDuringLoad.current.delete(hostKey);
+      return list;
     }
   }, []);
 
-  const refreshHistory = useCallback(async (hostKey: string) => {
-    const requestedRevision = historyRevision.current[hostKey] ?? 0;
-    try {
-      const result = await connection.requestHost(
-        hostKey,
-        "folders.history",
-        {},
+  const loadTerminals = useCallback(
+    async (hostKey: string) => {
+      await readTerminals(hostKey);
+    },
+    [readTerminals],
+  );
+
+  const readHistory = useCallback(
+    async (hostKey: string, request: HistoryRequest, priorityPath?: string) => {
+      const requestedRevision = historyRevision.current[hostKey] ?? 0;
+      const done = startupTiming?.measure(
+        priorityPath ? "folders.priority" : "folders.history",
       );
+      const result = await connection
+        .requestHost(
+          hostKey,
+          "folders.history",
+          priorityPath ? { priorityPath } : {},
+        )
+        .catch(() => undefined);
+      done?.(
+        !!result?.ok,
+        result?.ok ? result.result.folders.length : undefined,
+      );
+      // A full response is authoritative, even when an older Host returned it
+      // for the priority request. Never apply a late partial result over it.
+      if (
+        historyRequests.current.get(hostKey) !== request ||
+        request.connectionId !== connection.connectionIdOf(hostKey)
+      )
+        return;
       if (!result?.ok) {
-        setHistoryError((current) => ({
-          ...current,
-          [hostKey]: result?.error.code ?? "Could not load folders. Retry.",
-        }));
+        if (!priorityPath)
+          setHistoryError((current) => ({
+            ...current,
+            [hostKey]: result?.error.code ?? "Could not load folders. Retry.",
+          }));
         return;
       }
-      setHistoryError((current) => {
-        const next = { ...current };
-        delete next[hostKey];
-        return next;
-      });
+      const { partial } = result.result;
       let folders = [...result.result.folders];
+      if (partial) {
+        if (!folders.length) return;
+        const prior = historiesRef.current[hostKey] ?? [];
+        folders.push(
+          ...prior.filter(
+            (folder) =>
+              !result.result.folders.some((item) =>
+                samePath(item.path, folder.path),
+              ),
+          ),
+        );
+      } else {
+        historyRequests.current.delete(hostKey);
+        setHistoryError((current) => {
+          const next = { ...current };
+          delete next[hostKey];
+          return next;
+        });
+        setLoadedHistoryHosts((current) =>
+          current.includes(hostKey) ? current : [...current, hostKey],
+        );
+      }
       for (const [workspacePath, override] of Object.entries(
         historyOverrides.current[hostKey] ?? {},
       )) {
@@ -374,19 +468,75 @@ export function useHostData({
         }));
       historiesRef.current = { ...historiesRef.current, [hostKey]: folders };
       setHistories((current) => ({ ...current, [hostKey]: folders }));
-      setLoadedHistoryHosts((current) =>
-        current.includes(hostKey) ? current : [...current, hostKey],
-      );
-    } catch {
-      setHistoryError((current) => ({
-        ...current,
-        [hostKey]: "Could not load folders. Retry.",
-      }));
-    }
-  }, []);
+    },
+    [],
+  );
+
+  const prioritizeFolder = useCallback(
+    (hostKey: string, path: string) => {
+      const request = historyRequests.current.get(hostKey);
+      if (!request) return;
+      if (!request.priority || !samePath(request.priority.path, path))
+        request.priority = { path, ready: readHistory(hostKey, request, path) };
+      return request.priority.ready;
+    },
+    [readHistory],
+  );
+
+  const refreshHistory = useCallback(
+    (hostKey: string, priorityPath?: string) => {
+      const request: HistoryRequest = {
+        connectionId: connection.connectionIdOf(hostKey),
+      };
+      historyRequests.current.set(hostKey, request);
+      if (priorityPath) void prioritizeFolder(hostKey, priorityPath);
+      request.full = readHistory(hostKey, request);
+      return request.full;
+    },
+    [prioritizeFolder, readHistory],
+  );
+
+  const findFolder = useCallback(
+    (hostKey: string, path: string) =>
+      historiesRef.current[hostKey]?.find((folder) =>
+        worktreesOf(folder).some((tree) => samePath(tree.path, path)),
+      ),
+    [],
+  );
+
+  const resolveFolder = useCallback(
+    async (hostKey: string, path: string) => {
+      const known = findFolder(hostKey, path);
+      if (known) return known;
+      // When the notification supplies the first known path, request only that
+      // entry. A large repository elsewhere must never delay activation.
+      const priority = prioritizeFolder(hostKey, path);
+      const full = historyRequests.current.get(hostKey)?.full;
+      if (priority) await (full ? Promise.race([priority, full]) : priority);
+      return findFolder(hostKey, path);
+    },
+    [findFolder, prioritizeFolder],
+  );
 
   const translateEvent = useCallback(
     (hostKey: string, event: HostEvent) => {
+      const request = terminalRequests.current.get(hostKey);
+      // A notification may have started the read before connection setup.
+      if (event.type === "snapshot" && request && !request.connectionId)
+        request.connectionId = connection.connectionIdOf(hostKey);
+      if (event.type === "terminal.closed" || event.type === "team.handedOff") {
+        const target = webNotifications.target();
+        const removed =
+          event.type === "terminal.closed"
+            ? event.terminalId
+            : event.previousTerminalId;
+        if (
+          target?.hostKey === hostKey &&
+          !target.teamId &&
+          target.terminalId === removed
+        )
+          webNotifications.cancel();
+      }
       if (event.type === "team.handedOff") {
         applyHandoff(hostKey, event);
         return;
@@ -403,18 +553,17 @@ export function useHostData({
         event.type === "terminal.updated" ||
         event.type === "terminal.closed"
       )
-        terminalEventsDuringLoad.current.get(hostKey)?.push(event);
+        request?.events.push(event);
       if (event.type === "folders.changed") {
         void refreshHistory(hostKey);
       } else if (event.type === "worktrees.changed") {
-        setHistories((current) => ({
-          ...current,
-          [hostKey]: (current[hostKey] ?? []).map((folder) =>
-            folder.workspacePath === event.repositoryPath
-              ? { ...folder, worktrees: event.worktrees }
-              : folder,
-          ),
-        }));
+        const folders = (historiesRef.current[hostKey] ?? []).map((folder) =>
+          folder.workspacePath === event.repositoryPath
+            ? { ...folder, worktrees: event.worktrees }
+            : folder,
+        );
+        historiesRef.current = { ...historiesRef.current, [hostKey]: folders };
+        setHistories((current) => ({ ...current, [hostKey]: folders }));
       } else if (event.type === "terminal.closed") {
         if (handoffs.current.has(JSON.stringify([hostKey, event.terminalId])))
           return;
@@ -442,23 +591,46 @@ export function useHostData({
 
   // The folder history is read when a Host connects, and again after a
   // reconnect so changes made while disconnected appear.
+  const notification = webNotifications.target();
+  const notifiedList = notification && terminalLists[notification.hostKey];
+  const notifiedTerminal = notifiedList?.terminals.find(
+    (item) => item.id === notification?.terminalId,
+  );
+  const priorityHost = notifiedTerminal
+    ? notification?.hostKey
+    : preferredTarget?.hostKey;
+  const priorityPath =
+    notifiedTerminal && notification
+      ? terminalWorkspacePath(
+          notifiedTerminal,
+          childrenByHost[notification.hostKey],
+          notifiedList,
+        )
+      : preferredTarget?.worktreePath;
   useEffect(() => {
     const before = new Set(connectedHostsRef.current);
     connectedHostsRef.current = connectedHosts;
+    if ([...before].some((host) => !connectedHosts.includes(host)))
+      setLoadedHistoryHosts((loaded) =>
+        loaded.filter((host) => connectedHosts.includes(host)),
+      );
     for (const hostKey of connectedHosts)
       if (!before.has(hostKey)) {
-        void refreshHistory(hostKey);
+        void refreshHistory(
+          hostKey,
+          hostKey === priorityHost ? priorityPath : undefined,
+        );
         void loadTerminals(hostKey);
-      }
-  }, [connectedHosts, refreshHistory, loadTerminals]);
-
-  // Terminals are read when the Host connects, and again after a reconnect so
-  // changes made while disconnected appear.
-  const terminalHostConnected = connectedHosts.includes(selectedHostKey);
-  useEffect(() => {
-    if (selectedHostKey && terminalHostConnected)
-      void loadTerminals(selectedHostKey);
-  }, [selectedHostKey, terminalHostConnected, loadTerminals]);
+      } else if (hostKey === priorityHost && priorityPath)
+        void prioritizeFolder(hostKey, priorityPath);
+  }, [
+    connectedHosts,
+    priorityHost,
+    priorityPath,
+    refreshHistory,
+    prioritizeFolder,
+    loadTerminals,
+  ]);
 
   // A new default shell changes the default mark and order of the shells.
   useEffect(() => {
@@ -592,11 +764,13 @@ export function useHostData({
     applyHandoff,
     replacementParent,
     loadTerminals,
+    readTerminals,
     histories,
     loadedHistoryHosts,
     historyError,
     removeError,
     refreshHistory,
+    resolveFolder,
     openFolder,
     reorderFolders,
     removeFromSidebar,

@@ -47,6 +47,7 @@ export type WorkspaceFrameProps = {
   showConnection: boolean;
   disconnectedSeconds: number;
   staleNote?: string;
+  onRegisterNewHost: () => void;
   onSettings: (
     hostKey?: string,
     repositoryPath?: string,

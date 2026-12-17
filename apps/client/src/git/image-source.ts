@@ -1,3 +1,4 @@
+import { translator } from "../i18n.ts";
 import { useEffect, useRef, useState } from "react";
 import type {
   GitDiffSource,
@@ -143,11 +144,7 @@ function useGitImage(
           : copy;
       setImage((value) => ({
         ...value,
-        error:
-          reason ??
-          (locale.startsWith("ja")
-            ? "画像を読み込めませんでした。"
-            : "Could not load the image."),
+        error: reason ?? translator(locale)("Could not load the image."),
       }));
     });
     return () => controller.abort();

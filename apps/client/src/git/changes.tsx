@@ -29,17 +29,17 @@ export function areaName(area: GitChangeArea, ja: boolean): string {
 }
 
 export function kindName(kind: GitChangeKind, ja: boolean): string {
-  const names: Record<GitChangeKind, [string, string]> = {
-    added: ["Added", "追加"],
-    modified: ["Modified", "変更"],
-    deleted: ["Deleted", "削除"],
-    renamed: ["Renamed", "名前の変更"],
-    copied: ["Copied", "コピー"],
-    typechange: ["Type changed", "種類の変更"],
-    conflict: ["Conflict", "競合"],
-    untracked: ["Untracked", "未追跡"],
+  const names: Record<GitChangeKind, string> = {
+    added: "Added",
+    modified: "Modified",
+    deleted: "Deleted",
+    renamed: "Renamed",
+    copied: "git.Copied",
+    typechange: "Type changed",
+    conflict: "Conflict",
+    untracked: "Untracked",
   };
-  return (names[kind] ?? names.modified)[ja ? 1 : 0];
+  return translator(ja ? "ja" : "en")(names[kind] ?? names.modified);
 }
 
 const KIND_COLOR: Record<GitChangeKind, string> = {

@@ -21,7 +21,7 @@ import {
 import { clientVersion, useHostMaintenance } from "./host-controller.ts";
 import {
   failures,
-  stages,
+  updateSteps,
   HostMaintenanceStopWarning,
   HostMaintenanceProgress,
   HostMaintenanceWork,
@@ -230,9 +230,9 @@ function HostUpdateRow({
             data-iori-state="host-maintenance-error"
           >
             {t(failures[reason] ?? failures.request!)}
-            {status?.stage && stages[status.stage] && (
+            {status?.stage && updateSteps[status.stage] && (
               <span className="block">
-                {t(stages[status.stage]!)}
+                {t(updateSteps[status.stage]!)} · {t("Failed")}
                 {status.osError && status.osError !== "unknown"
                   ? ` (${status.osError})`
                   : ""}

@@ -6,7 +6,7 @@ import type {
   SetStateAction,
 } from "react";
 import { createPortal } from "react-dom";
-import { SquareArrowOutDownLeft, SquareArrowOutUpRight, X } from "lucide-react";
+import { SquareArrowOutDownLeft, SquareArrowOutUpRight } from "lucide-react";
 import { cn } from "cn";
 import type { DockviewApi } from "dockview-react";
 import type {
@@ -25,7 +25,7 @@ import {
   type MobileSessionItem,
   type MobileViewTab,
 } from "../MobileWorkspace.tsx";
-import { hasWindowChrome } from "../native.ts";
+import { mobileSessionTitle } from "../navigation/types.ts";
 import { randomUuid } from "../random-uuid.ts";
 import { Board } from "../teams/Board.tsx";
 import type { useMobileBoards } from "../teams/mobile-boards.ts";
@@ -38,7 +38,6 @@ import type { TerminalLinkOpen } from "../terminal/link-click.ts";
 import type { TerminalAccessoryLayout } from "../terminal/terminal-accessory-layout.ts";
 import {
   PanelView,
-  terminalTitle,
   type WorkspacePanelProps,
   type WorkspacePanelRenderer,
   type WorkspaceTab,
@@ -47,6 +46,7 @@ import {
 } from "../workspace-panel.tsx";
 import { dockGroupElement, type DockGroup } from "./dock-adapter.ts";
 import { TerminalWaiting } from "./TerminalWaiting.tsx";
+import { HostDataNotices, type HostDataNotice } from "./HostDataNotices.tsx";
 import type {
   AttentionRequest,
   PendingFocusRequest,
@@ -104,6 +104,7 @@ export function createWorkspacePanelRenderer({
   t,
   language,
   terminalLists,
+  dataNotices,
   openAttention,
   openGit,
   openTeams,
@@ -115,8 +116,10 @@ export function createWorkspacePanelRenderer({
   onRequestCloseTerminal,
   onRestartCommand,
   connectedHosts,
+  openingNotification,
   foreground,
   mobileInput,
+  mobileTerminalSearch,
   focusRequest,
   focusConsumed,
   claimTerminals,
@@ -141,6 +144,7 @@ export function createWorkspacePanelRenderer({
   t: (key: string) => string;
   language: string;
   terminalLists: Record<string, TerminalListResult>;
+  dataNotices: HostDataNotice[];
   openAttention: (item?: AttentionRequest) => Promise<void>;
   openGit: (cwd: string) => void;
   openTeams: (host: HostInfo, page?: "agents" | "teams") => void;
@@ -149,11 +153,13 @@ export function createWorkspacePanelRenderer({
   terminalViewIds: RefObject<Map<string, string>>;
   childrenByHost: Record<string, ChildSummary[]>;
   stopChild: (hostKey: string, child: ChildSummary) => Promise<void>;
-  onRequestCloseTerminal: (connectionId: string, terminalId: string) => void;
+  onRequestCloseTerminal: (hostKey: string, terminalId: string) => void;
   onRestartCommand?: (hostKey: string, terminalId: string) => Promise<boolean>;
   connectedHosts: string[];
+  openingNotification: boolean;
   foreground: boolean;
   mobileInput: boolean;
+  mobileTerminalSearch?: RefObject<(() => void) | null>;
   focusRequest?: PendingFocusRequest;
   focusConsumed: (nonce: number) => boolean;
   claimTerminals: Set<string>;
@@ -223,7 +229,21 @@ export function createWorkspacePanelRenderer({
       (terminal) => terminal.id === props.terminalId,
     );
     const connectionId = connection.connectionIdOf(hostKey);
-    if (!list) return <TerminalWaiting t={t} />;
+    if (!list) {
+      const notices = dataNotices.filter(
+        ({ host, source, message }) =>
+          host.publicKey === hostKey &&
+          source !== "folders" &&
+          message !== "Loading",
+      );
+      return notices.length ? (
+        <div className="p-3">
+          <HostDataNotices notices={notices} t={t} />
+        </div>
+      ) : (
+        <TerminalWaiting t={t} />
+      );
+    }
     if (!summary) return null;
     const viewKey = `${hostKey}:${summary.id}`;
     let viewId = terminalViewIds.current.get(viewKey);
@@ -268,23 +288,25 @@ export function createWorkspacePanelRenderer({
             (child) => child.terminalId === summary.id,
           )
         }
-        onCloseTerminal={() => {
-          if (connectionId) onRequestCloseTerminal(connectionId, summary.id);
-        }}
+        onCloseTerminal={() => onRequestCloseTerminal(hostKey, summary.id)}
         onRestartCommand={
           summary.runCommand && onRestartCommand
             ? () => onRestartCommand(hostKey, summary.id)
             : undefined
         }
         connectionId={connectionId ?? ""}
-        connected={connectedHosts.includes(hostKey)}
-        foreground={foreground}
+        connected={
+          connectedHosts.includes(hostKey) &&
+          (mobileInput || !openingNotification)
+        }
+        foreground={foreground && !openingNotification}
         mobile={mobileInput}
+        searchHandle={props.visible ? mobileTerminalSearch : undefined}
         focusNonce={
           focusRequest?.tabId === props.tabId ? focusRequest.nonce : undefined
         }
         onFocusConsumed={focusConsumed}
-        claimSizeOnOpen={claimTerminals.has(summary.id)}
+        claimSizeOnOpen={!openingNotification && claimTerminals.has(summary.id)}
         visible={props.visible && !teamsHost}
         terminal={summary}
         windowsPty={list.windowsPty}
@@ -321,8 +343,10 @@ export function createWorkspacePanelRenderer({
 }
 
 export function WorkspaceBody({
+  mobileUsage,
   target,
-  targetName,
+  readingPath,
+  hasIssues,
   scope,
   isMobile,
   sidebarHasFolders,
@@ -333,6 +357,7 @@ export function WorkspaceBody({
   tabs,
   activeMobileTab,
   openWorktrees,
+  dataNotices,
   connectedHosts,
   mobileBoards,
   terminalLists,
@@ -361,13 +386,16 @@ export function WorkspaceBody({
   onSelectTab,
   onOpenView,
   onOpenTerminalSession,
+  onSearchTerminal,
   onCloseTab,
   onDockReady,
   onCloseMaximize,
   onBeginMaximizedResize,
 }: {
+  mobileUsage: ReactNode;
   target?: WorkspaceTarget;
-  targetName: string;
+  readingPath?: string;
+  hasIssues: boolean;
   scope: string;
   isMobile: boolean;
   sidebarHasFolders: boolean;
@@ -378,6 +406,7 @@ export function WorkspaceBody({
   tabs: WorkspaceTab[];
   activeMobileTab?: WorkspaceTab;
   openWorktrees: OpenWorktree[];
+  dataNotices: HostDataNotice[];
   connectedHosts: string[];
   mobileBoards: ReturnType<typeof useMobileBoards>;
   terminalLists: Record<string, TerminalListResult>;
@@ -406,6 +435,7 @@ export function WorkspaceBody({
   onSelectTab: (tabId: string) => void;
   onOpenView: (kind: Exclude<WorkspaceViewKind, "terminal">) => void;
   onOpenTerminalSession: (terminal: TerminalSummary) => void;
+  onSearchTerminal: () => void;
   onCloseTab: (tabId: string) => void;
   onDockReady: (api: DockviewApi) => () => void;
   onCloseMaximize: () => void;
@@ -415,9 +445,15 @@ export function WorkspaceBody({
   ) => (event: ReactPointerEvent<HTMLDivElement>) => void;
 }) {
   if (!target) {
+    const folderNotices = dataNotices.filter(
+      ({ source }) => source !== "terminals",
+    );
     return isMobile ? (
       <MobileHome
+        usage={mobileUsage}
         t={t}
+        hosts={hosts}
+        dataNotices={dataNotices}
         worktrees={openWorktrees}
         connectedHosts={connectedHosts}
         summaries={mobileBoards}
@@ -439,11 +475,15 @@ export function WorkspaceBody({
     ) : (
       <WorkspaceEmptySurface
         toggleLabel={t("Toggle sidebar")}
-        message={t(
-          sidebarHasFolders
-            ? "Select a worktree in the sidebar."
-            : "Open a folder with Add folder in the sidebar.",
-        )}
+        message={
+          sidebarHasFolders ? (
+            t("Select a folder or worktree in the sidebar.")
+          ) : folderNotices.length ? (
+            <HostDataNotices notices={folderNotices} t={t} />
+          ) : (
+            t("Open a folder with Add folder in the sidebar.")
+          )
+        }
       />
     );
   }
@@ -499,20 +539,17 @@ export function WorkspaceBody({
           (term) => term.id === activeOrLatestTerminalTab.terminalId,
         ))
       : worktreeTerminals[0];
-    const labelForTerminal = (terminal?: TerminalSummary) => {
-      if (!terminal) return t("Terminal");
-      const teamName =
-        terminal.teamConversation && !terminal.teamChild
-          ? terminal.teamName
-          : undefined;
-      return (
-        teamName ||
-        terminal.runCommand?.name ||
-        terminalTitle(terminal.title) ||
-        terminal.cli?.name ||
-        t("Terminal")
-      );
-    };
+    const currentTerminal =
+      activeMobileTab?.kind === "terminal" ? activeOrLatestTerminal : undefined;
+    const currentPath = currentTerminal?.worktreePath ?? readingPath;
+    const location =
+      currentPath && !samePath(currentPath, target.worktree.path)
+        ? (openWorktrees.find(
+            (item) =>
+              item.host.publicKey === currentHostKey &&
+              samePath(item.worktree.path, currentPath),
+          ) ?? target)
+        : target;
     const worktreeAttentionCount = attentionItems.filter(
       (item) =>
         item.host.publicKey === currentHostKey &&
@@ -533,7 +570,10 @@ export function WorkspaceBody({
       target.worktree.detached ||
       tabs.some((tab) => tab.kind === "git"),
     );
-    const terminalLabel = labelForTerminal(activeOrLatestTerminal);
+    const terminalLabel =
+      activeOrLatestTerminal?.teamName ||
+      activeOrLatestTerminal?.runCommand?.name ||
+      (activeOrLatestTerminal?.cli ? t("Conversation") : t("Terminal"));
     const viewTabs: MobileViewTab[] = [
       {
         id: "mobile-view-terminal",
@@ -580,7 +620,7 @@ export function WorkspaceBody({
             },
           ]
         : []),
-      ...(tabs.some((tab) => tab.kind === "issues")
+      ...(hasIssues || tabs.some((tab) => tab.kind === "issues")
         ? [
             {
               id: "mobile-view-issues",
@@ -605,7 +645,7 @@ export function WorkspaceBody({
     ];
     const sessions: MobileSessionItem[] = worktreeTerminals.map((terminal) => ({
       id: terminal.id,
-      label: labelForTerminal(terminal),
+      label: mobileSessionTitle(terminal),
       active:
         activeMobileTab?.kind === "terminal" &&
         activeMobileTab.terminalId === terminal.id,
@@ -618,15 +658,27 @@ export function WorkspaceBody({
     }));
     return (
       <MobileWorkspace
-        name={targetName}
-        branch={target.worktree.branch}
+        usage={mobileUsage}
+        location={location}
         t={t}
         viewTabs={viewTabs}
         sessions={sessions}
-        activeSessionLabel={
-          activeMobileTab?.kind === "terminal" ? terminalLabel : undefined
+        activeSession={
+          activeMobileTab?.kind === "terminal"
+            ? {
+                label:
+                  currentTerminal?.cli || activeMobileTab.childId
+                    ? t("Conversation")
+                    : t("Terminal"),
+                title:
+                  currentTerminal && !activeMobileTab.childId
+                    ? mobileSessionTitle(currentTerminal)
+                    : activeMobileTab.title,
+              }
+            : undefined
         }
         onStopChild={activeChild ? () => onStopChild(activeChild) : undefined}
+        onSearchTerminal={currentTerminal ? onSearchTerminal : undefined}
         onNew={onNewMobileTab}
         onCloseView={
           activeMobileTab ? () => onCloseTab(activeMobileTab.id) : undefined
@@ -692,23 +744,6 @@ export function WorkspaceBody({
           </>,
           dockGroupElement(maximizedDockGroup),
         )}
-      {maximizedGroup && (
-        <Button
-          className={cn(
-            "fixed right-2 z-[39] bg-background",
-            hasWindowChrome
-              ? "top-[calc(8px+var(--window-caption-height,35px))]"
-              : "top-2",
-          )}
-          variant="ghost"
-          size="icon-sm"
-          onClick={onCloseMaximize}
-          aria-label={t("Restore pane")}
-          data-iori-action="workspace-restore"
-        >
-          <X size={16} />
-        </Button>
-      )}
     </div>
   );
 }

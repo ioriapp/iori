@@ -83,6 +83,7 @@ export type Confirm = {
   /** The definition being edited; an added one is saved by its own `id`. */
   cliId?: string;
   summary: CliDefinitionSummary;
+  oldName?: string;
   files?: CliDefinitionAttachment[];
 };
 

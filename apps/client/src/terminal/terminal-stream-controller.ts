@@ -34,7 +34,8 @@ export class TerminalStreamController {
   readonly #size: () => { cols: number; rows: number };
   readonly #error: (reason: StreamError) => void;
   #sizeOwner?: string;
-  #opening = Promise.resolve();
+  #openingSize?: { cols: number; rows: number };
+  #opening = { done: Promise.resolve(), hasWrites: false };
   #writes = Promise.resolve();
   #frames = Promise.resolve();
   #state = closed;
@@ -54,6 +55,14 @@ export class TerminalStreamController {
   }
   get ownsSize() {
     return this.#sizeOwner === this.#viewId;
+  }
+  get canResize() {
+    if (this.ownsSize) return true;
+    // A restarted Host keeps the grid, but forgets who last changed it.
+    // Compare local measurements only, since the grid may be another device's.
+    if (this.#sizeOwner !== "" || !this.#openingSize) return false;
+    const { cols, rows } = this.dimensions;
+    return cols !== this.#openingSize.cols || rows !== this.#openingSize.rows;
   }
   get dimensions() {
     return this.#size();
@@ -91,9 +100,10 @@ export class TerminalStreamController {
     if (claimsSize) this.#sizeOwner = this.#viewId;
     // Capture the destination and its opening before any later view replaces it.
     const opening = this.#opening;
+    opening.hasWrites = true;
     this.#writes = this.#writes
       .then(async () => {
-        await opening;
+        await opening.done;
         const messages = value instanceof Promise ? await value : [value];
         for (const message of messages) {
           const frame =
@@ -129,7 +139,7 @@ export class TerminalStreamController {
     const { id } = this.#state;
     if (!id) return;
     // Native sends FIN only after this stream opened and its accepted writes drained.
-    void Promise.allSettled([this.#opening, this.#writes])
+    void Promise.allSettled([this.#opening.done, this.#writes])
       .then(() => native.terminalDetach(id))
       .catch(() => undefined);
     this.#publish(closed);
@@ -220,17 +230,24 @@ export class TerminalStreamController {
     this.#reopen = (reason) => {
       this.#detach();
       const id = randomUuid();
-      this.#publish({ id, opened: false, ready: false });
+      this.#sizeOwner = undefined;
+      // Consume the user's request on this attachment, even if measuring it
+      // is interrupted. A history reload or automatic reopen cannot inherit it.
+      const claim = reason === "initial" && view.claimOnOpen();
+      const opening = { done: this.#opening.done, hasWrites: false };
+      this.#opening = opening;
       let failure: "listen" | "open" | "reopen" = "listen";
-      this.#opening = this.#opening
+      opening.done = opening.done
         .catch(() => undefined)
         .then(async () => {
           await listen();
           failure = reason === "reopen" ? "reopen" : "open";
-          const current = this.#state.id === id;
-          if (current) this.#sizeOwner = undefined;
-          const claim = current && reason === "initial" && view.claimOnOpen();
           const { fitted, attributes } = await view.measure(id);
+          const current = this.#state.id === id;
+          // Superseded streams only need to open to drain accepted writes.
+          if (!current && !opening.hasWrites) return;
+          const dimensions = this.dimensions;
+          if (current) this.#openingSize = fitted ? dimensions : undefined;
           const compact = view.mobile && !view.fullHistory();
           await native.terminalOpen(
             view.connectionId,
@@ -240,11 +257,11 @@ export class TerminalStreamController {
               operationId: randomUuid(),
               action: "open",
               viewId: this.#viewId,
-              claimSize: claim && fitted && this.#state.id === id,
+              claimSize: current && fitted && claim,
               viewAttributes: attributes,
               deviceClass: view.mobile ? "mobile" : "desktop",
               terminalId: view.terminalId,
-              ...this.dimensions,
+              ...dimensions,
               snapshotMaxLines: compact
                 ? MOBILE_TERMINAL_SNAPSHOT_LINES
                 : MAX_TERMINAL_SNAPSHOT_LINES,
@@ -256,7 +273,8 @@ export class TerminalStreamController {
           if (this.#state.id === id)
             this.#publish({ ...this.#state, opened: true });
         });
-      void this.#opening.catch(() => {
+      this.#publish({ id, opened: false, ready: false });
+      void opening.done.catch(() => {
         if (this.#state.id !== id) return;
         this.#detach();
         this.#error(failure);

@@ -1,7 +1,11 @@
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { test, expect } from "./fixtures/test.ts";
-import { openReading, repository } from "./support/reading.ts";
+import {
+  clickFilesAction,
+  openReading,
+  repository,
+} from "./support/reading.ts";
 
 test(
   "Filesの一覧の手前でファイルが増減しても表示位置とキーボードフォーカスを保持する",
@@ -106,9 +110,7 @@ test(
     await expect(generated).toBeVisible();
     await expect(retained).toBeVisible();
 
-    await page
-      .getByRole("button", { name: "Filter by file name", exact: true })
-      .click();
+    await clickFilesAction(page, "Filter by file name");
     const filter = page.getByRole("textbox", { name: "Filter by file name" });
     await filter.fill("sample");
     const filtered = page.locator('[data-iori-scroll="file-find"]');

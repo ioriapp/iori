@@ -2,7 +2,12 @@ import { mkdir, symlink, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { expect, test, type App } from "./fixtures/test.ts";
-import { git, openReading, repository } from "./support/reading.ts";
+import {
+  clickFilesAction,
+  git,
+  openReading,
+  repository,
+} from "./support/reading.ts";
 
 function row(page: Page, name: string | RegExp) {
   return page.getByRole("treeitem", { name, exact: true });
@@ -22,7 +27,9 @@ test(
     const action = page.getByRole("menuitem", { name: "Properties" });
     await expect(action).toBeVisible();
     await app.files({ "earlier.txt": "added" });
-    await expect(page.getByText("earlier.txt", { exact: true })).toBeVisible();
+    await expect(
+      page.getByText("earlier.txt", { exact: true }).filter({ visible: true }),
+    ).toBeVisible();
     await action.click();
     await expect(properties(page)).toContainText("report.txt");
   },
@@ -173,17 +180,16 @@ test(
     const files = row(page, oldest).or(row(page, newest));
     await expect(files).toContainText([oldest, newest]);
 
-    const sort = page.getByRole("button", { name: "Sort", exact: true });
     const byDate = page.getByRole("menuitemradio", {
       name: "Sort by date modified",
     });
-    await sort.click();
+    await clickFilesAction(page, "Sort");
     await byDate.click();
     await expect(files).toContainText([newest, oldest]);
     await page.reload();
     await expect(files).toContainText([newest, oldest]);
 
-    await sort.click();
+    await clickFilesAction(page, "Sort");
     await expect(byDate).toBeChecked();
     await page.getByRole("menuitemradio", { name: "Sort by name" }).click();
     await expect(files).toContainText([oldest, newest]);
@@ -206,9 +212,7 @@ test(
   async ({ page, registeredApp: app }) => {
     await openNestedFile(page, app, false);
     const parent = row(page, "nested");
-    await page
-      .getByRole("button", { name: "Collapse all", exact: true })
-      .click();
+    await clickFilesAction(page, "Collapse all");
     await expect(parent).toBeHidden();
     await page
       .getByRole("button", { name: "Open folder in file tree: nested" })

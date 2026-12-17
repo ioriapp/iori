@@ -22,7 +22,9 @@ test(
     await input.fill(path);
     await input.press("Control+Enter");
     const confirm = page.getByRole("dialog", { name: "Create folder" });
-    const create = confirm.getByRole("button", { name: "Create folder" });
+    const create = confirm.getByRole("button", {
+      name: 'Create and add "brand-new-project"',
+    });
     await expect(create).toBeFocused();
     await create.press("Escape");
     await expect(input).toBeFocused();

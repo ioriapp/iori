@@ -43,6 +43,12 @@ export type LocalHost = {
   name?: string;
 };
 
+function localStatusError() {
+  return connection.getSnapshot().initial?.clientOs === "macos"
+    ? "Could not check iori Host on this Mac."
+    : "Could not check iori Host on this PC.";
+}
+
 export function HostSetupDialog({
   open,
   deviceName,
@@ -97,11 +103,7 @@ export function HostSetupDialog({
         setAllowed(await native.hostFirewallStatus().catch(() => null));
       else setAllowed(null);
     } catch {
-      setError(
-        t(
-          "Could not request an invitation from this PC’s Host. Check that it is running and retry.",
-        ),
-      );
+      setError(localStatusError());
     }
   }
   useEffect(() => {
@@ -219,9 +221,18 @@ export function HostSetupDialog({
         if (!local.installed && local.canAllowConnections)
           setAllowed(permitted);
         setStage("register");
-        invitation = inviteSchema.parse(
-          (await native.hostSetupInvite()).invite,
-        );
+        try {
+          invitation = inviteSchema.parse(
+            (await native.hostSetupInvite()).invite,
+          );
+        } catch {
+          setError(
+            localDestination === "This Mac"
+              ? "Could not request an invitation from this Mac’s Host. Check that it is running and retry."
+              : "Could not request an invitation from this PC’s Host. Check that it is running and retry.",
+          );
+          return;
+        }
         setInvite(invitation);
       }
       const ok = await connection.pair(invitation, name);
@@ -233,7 +244,7 @@ export function HostSetupDialog({
       )
         setRegistered(invitation.hostKey);
       else if (current.error) {
-        setError(t(current.error));
+        setError(current.error);
         if (current.error.includes("This invitation cannot be used"))
           setInvite(undefined);
       }
@@ -247,7 +258,7 @@ export function HostSetupDialog({
           : detail?.[1] === "verification"
             ? "Could not verify iori Host. Retry downloading."
             : "Could not install or start iori Host. Retry the installation.";
-      setError(t(key));
+      setError(key);
       if (detail) setLog((lines) => [...lines, detail[2]!]);
     } finally {
       setBusy(false);
@@ -257,7 +268,7 @@ export function HostSetupDialog({
   function close() {
     if (warning && registered)
       onCompleted?.({ type: "closedAfterWarning", hostKey: registered });
-    onClose(busy || Boolean(registered && !warning && !currentError));
+    onClose(continuesAfterClose);
   }
   if (remote)
     return (
@@ -276,17 +287,25 @@ export function HostSetupDialog({
   const host = t(localDestination);
   const version = local?.host?.version ?? local?.version;
   const currentError =
-    error ??
+    (error ? t(error) : undefined) ??
     (registered && state.storageError
       ? t("Could not save the registration. Retry saving.")
       : registered && state.error
         ? t(state.error)
         : undefined);
+  const continuesAfterClose =
+    busy || Boolean(registered && !warning && !currentError);
   const names = [name, host, local?.user ?? ""];
   const m = (key: string) =>
     message(t, key, { host, version: version ?? "", user: local?.user ?? "" });
   let panel = !local ? (
-    <Status>{t("Checking iori Host on this PC")}</Status>
+    <Status>
+      {t(
+        localDestination === "This Mac"
+          ? "Checking iori Host on this Mac"
+          : "Checking iori Host on this PC",
+      )}
+    </Status>
   ) : local.installed ? (
     <div className="grid content-start gap-3">
       <Text>
@@ -398,11 +417,15 @@ export function HostSetupDialog({
       open={open}
       kind="setup"
       title={t("Set up iori Host")}
-      description={t(
-        local?.installed
-          ? "Register this device with iori Host."
-          : "Install iori Host and register this device.",
-      )}
+      description={
+        local && !progress && !warning
+          ? t(
+              local.installed
+                ? "Register this device with iori Host."
+                : "Install iori Host and register this device.",
+            )
+          : undefined
+      }
       t={t}
       names={names}
       fields={
@@ -425,8 +448,7 @@ export function HostSetupDialog({
       }
       panel={panel}
       footer={{
-        cancel:
-          warning || (currentError && progress) ? t("Close") : t("Cancel"),
+        cancel: warning || progress ? t("Close") : t("Cancel"),
         primary: warning
           ? null
           : t(
@@ -442,8 +464,11 @@ export function HostSetupDialog({
           !name.trim() ||
           (!local && !error),
         primaryOutline: !!currentError,
-        note:
-          !name.trim() && !busy ? t("Enter a name for this device") : undefined,
+        note: continuesAfterClose
+          ? t("Setup will continue after closing.")
+          : !name.trim() && !busy
+            ? t("Enter a name for this device")
+            : undefined,
         onCancel: close,
         onPrimary: () => void submit(),
       }}
@@ -504,7 +529,7 @@ export function LocalHostConnections({
           role="alert"
         >
           <p className="m-0 text-xs leading-relaxed text-status-failed-text [overflow-wrap:anywhere]">
-            {t("Could not check iori Host on this PC.")}
+            {t(localStatusError())}
           </p>
           <Button
             variant="outline"

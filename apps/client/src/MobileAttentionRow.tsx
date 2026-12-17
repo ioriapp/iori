@@ -110,6 +110,11 @@ export function MobileAttentionRow({
             : ""}
         </span>
         {!inline && detail?.summary && <code>{detail.summary}</code>}
+        {unavailable && (
+          <p role="status">
+            {t("Open the CLI screen to check the approval status.")}
+          </p>
+        )}
       </button>
       {command !== undefined && (
         <div

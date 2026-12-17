@@ -17,6 +17,7 @@ import {
 } from "./components/ui/popover.tsx";
 import {
   FilesPane,
+  missingWorkspaceMessage,
   WebFilesTabContext,
   type FilesViewState,
 } from "./files/FilesPane.tsx";
@@ -35,6 +36,7 @@ import { MiddleEllipsis } from "./MiddleEllipsis.tsx";
 import { native } from "./native.ts";
 import {
   PopoutConnection,
+  missingHostMessage,
   useAppearance,
   useFilesShortcuts,
 } from "./PopoutFilesApp.tsx";
@@ -64,8 +66,6 @@ import {
   type WorkspaceSearchRequest,
 } from "./workspace-panel.tsx";
 
-const missing = "Workspace not found.";
-
 /** This component mounts only after WebRegistrationGate authenticated this tab. */
 export function WebFilesTabApp({ id }: { id: string | null }) {
   const [tab] = useState(() => {
@@ -94,7 +94,7 @@ export function WebFilesTabApp({ id }: { id: string | null }) {
           retryLabel={t("Reload")}
           onRetry={() => location.reload()}
         >
-          {t(missing)}
+          {t("Could not restore this tab. Open Files again in iori.")}
         </ReadingError>
       )}
     </main>
@@ -106,6 +106,7 @@ function useFilesConnection(tabRef: RefObject<WebFilesTab>) {
   const [connections] = useState(() => new PopoutConnection());
   const {
     connectedHosts: [hostKey],
+    error: connectionError,
   } = useSyncExternalStore(connections.subscribe, connections.getSnapshot);
   const connectionId = hostKey && connections.connectionIdOf(hostKey);
   const [ready, setReady] = useState(false);
@@ -122,7 +123,7 @@ function useFilesConnection(tabRef: RefObject<WebFilesTab>) {
         if (disposed) return;
         const host = initial.hosts.find((item) => item.publicKey === targetKey);
         if (!host || forgotten?.includes(targetKey)) {
-          setError(missing);
+          setError(missingHostMessage);
           return;
         }
         connections.attach(host);
@@ -155,12 +156,18 @@ function useFilesConnection(tabRef: RefObject<WebFilesTab>) {
         if (disposed) return;
         const response = responseSchema.parse(JSON.parse(json));
         if (!response.ok) {
-          setError("Could not read this.");
+          setError(
+            response.error.code === "not_registered"
+              ? "not_registered"
+              : response.error.code === "path_not_found"
+                ? "path_not_found"
+                : "Could not read this.",
+          );
           return;
         }
         const { folders } = parseResult("folders.history", response.result);
         if (!matchesFilesWorkspace(tabRef.current, hostKey, folders)) {
-          setError(missing);
+          setError(missingWorkspaceMessage);
           return;
         }
         setError(undefined);
@@ -175,7 +182,7 @@ function useFilesConnection(tabRef: RefObject<WebFilesTab>) {
     };
   }, [connectionId, connections, hostKey, tabRef]);
 
-  return { connections, ready, error };
+  return { connections, ready, error: connectionError ?? error };
 }
 
 function WebFilesView({
@@ -246,7 +253,7 @@ function WebFilesView({
     [id],
   );
   const { quickOpen, setQuickOpen } = useFilesShortcuts(
-    ready && !standalone && error !== missing,
+    ready && !standalone && error !== missingWorkspaceMessage,
     navigate,
   );
   const backToTree = useRef<() => boolean>(undefined);
@@ -298,11 +305,12 @@ function WebFilesView({
         }
       >
         <FilesTabHeader tab={tab} />
-        {error !== missing && failure}
+        {error !== missingWorkspaceMessage && failure}
         <WebFilesTabContext.Provider
-          value={{ source: tab, missing: error === missing }}
+          value={{ source: tab, missing: error === missingWorkspaceMessage }}
         >
           <FilesPane
+            hostLabel={tab.hostLabel}
             transport={transport}
             hostKey={hostKey}
             root={root}

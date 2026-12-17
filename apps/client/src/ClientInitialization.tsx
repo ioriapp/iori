@@ -27,9 +27,10 @@ export function ClientInitialization({
   const [resetting, setResetting] = useState(false);
   const resetButton = useRef<HTMLButtonElement>(null);
   const canReset =
-    error === "Cannot read iori's key from the system keyring." ||
-    error === "Cannot read iori's key on this device." ||
-    error === "Cannot read iori's key from the macOS Keychain.";
+    !native.isProductWeb &&
+    (error === "Cannot read iori's key from the system keyring." ||
+      error === "Cannot read iori's key on this device." ||
+      error === "Cannot read iori's key from the macOS Keychain.");
   async function reset() {
     setResetting(true);
     setResetError(false);
@@ -52,7 +53,19 @@ export function ClientInitialization({
         <span className="w-fit font-heading text-lg font-semibold tracking-tight text-foreground">
           iori
         </span>
-        <ErrorMessage message={error ? t(error) : undefined} />
+        {error ? (
+          <ErrorMessage
+            message={t(
+              native.isProductWeb
+                ? "Could not load data from iori-web. Check your connection and try again."
+                : error,
+            )}
+          />
+        ) : (
+          <p role="status" className="m-0 text-sm text-muted-foreground">
+            {t("Loading")}
+          </p>
+        )}
         {canReset && (
           <p className="m-0 text-sm leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
             {t(

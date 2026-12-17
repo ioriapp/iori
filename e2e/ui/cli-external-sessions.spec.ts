@@ -131,7 +131,7 @@ test(
     ).toBeVisible();
     await newTab.click();
     const openConversation = start.locator(conversation);
-    await expect(openConversation).toContainText("Already open");
+    await expect(openConversation).toContainText("Open in a terminal");
     await openConversation.click();
     await expect(terminal).toHaveAttribute("data-iori-terminal-id", id);
     await expect(terminal.getByRole("textbox")).toBeFocused();

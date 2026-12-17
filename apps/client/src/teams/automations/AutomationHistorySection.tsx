@@ -89,7 +89,7 @@ export function AutomationHistorySection({
                   <span className="font-medium text-foreground">
                     {t(
                       value.trigger === "manual"
-                        ? "Run now"
+                        ? "Manual run"
                         : value.trigger === "webhook"
                           ? "Webhook"
                           : value.trigger === "issue"

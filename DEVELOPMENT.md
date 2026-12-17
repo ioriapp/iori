@@ -91,6 +91,12 @@ pnpm e2e:ui --project=desktop self-hosted-web
 
 Docker イメージも同じ `dist-web` を使う。`docker buildx build --platform linux/amd64,linux/arm64 -f apps/web/Dockerfile -t iori-web --output type=oci,dest=iori-web.tar .` で両方の CPU 向けにビルドできる。コンテナーの保存先は `/data`（UID・GID ともに `10001`）。起動前に同じボリュームで `config set --public-url <公開URL> --listen 0.0.0.0:8787` を実行し、稼働中の招待発行は別コンテナーではなく稼働中コンテナーへ `docker exec <コンテナー> iori-web invite` を実行する（管理用ローカル TCP はコンテナー内の loopback に待ち受けるため）。保存先を読めるユーザーは登録済みの全 Host を操作できる。
 
+### 起動と通知からの復帰にかかる時間を測る
+
+検証時は `VITE_IORI_STARTUP_TIMING=1 pnpm --filter @iori/client dev:web` で起動する。セルフホスト WebUI では `VITE_IORI_STARTUP_TIMING=1 pnpm --filter @iori/client build:web` で画面をビルドする。
+対象ページの開発者ツールのコンソールで `window.ioriStartupTimings()` を実行すると、Host への接続や Terminal を開く処理など、区間ごとの所要時間を取得できる。
+計測結果はページのメモリ内だけに保持し、秘密情報・パス・永続 ID は含めない。
+
 ### Tauri の開発
 
 Clientのnative開発には[Tauriの前提条件](https://v2.tauri.app/start/prerequisites/)を揃える。AndroidはSDK 36・Build Tools 36.0.0・NDK 27.2.12479018・JDK 21を設定してから実行する。

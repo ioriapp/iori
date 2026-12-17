@@ -1,12 +1,17 @@
 import { createContext, useContext } from "react";
-import type { CliSummary, CliModels, RecordedCandidate } from "@iori/protocol";
+import type { CliSummary, RecordedCandidate } from "@iori/protocol";
+import type { ModelCatalog } from "./use-cli-models.ts";
 import { CliIcon as Icon } from "../CliIcon.tsx";
 import { serviceTierLabel } from "./editor/types.ts";
 export const TeamContext = createContext<{
   t: (key: string) => string;
   language: string;
   clis: CliSummary[];
-  catalogs: Record<string, CliModels>;
+  catalogs: Record<string, ModelCatalog>;
+  loadingClis?: boolean;
+  cliListError?: boolean;
+  reloadClis?: () => void;
+  retryModels?: (cli: string) => void;
   usageClis?: string[];
   loadingModels: Record<string, boolean>;
   hostName: string;

@@ -157,7 +157,6 @@ test("DiffViewer renders direct actions on wide screens and consolidates seconda
     "git-open-in-files",
     "git-diff-wrap",
     "git-file-history",
-    "open-find",
   ]) {
     assert.ok(
       wideHtml.includes(`data-iori-action="${action}"`),
@@ -165,13 +164,15 @@ test("DiffViewer renders direct actions on wide screens and consolidates seconda
     );
   }
   assert.ok(!wideHtml.includes('data-iori-action="git-diff-more"'));
+  // The initial DiffViewer has no text rows to search.
+  assert.ok(!wideHtml.includes('data-iori-action="open-find"'));
 
   const narrowHtml = renderToStaticMarkup(
     React.createElement(DiffViewer, { ...baseProps, narrow: true }),
   );
   assert.ok(narrowHtml.includes('data-iori-action="git-diff-more"'));
   assert.ok(narrowHtml.includes('aria-label="More actions"'));
-  assert.ok(narrowHtml.includes('data-iori-action="open-find"'));
+  assert.ok(!narrowHtml.includes('data-iori-action="open-find"'));
   assert.match(narrowHtml, /min-w-0 flex-1 truncate/);
   for (const action of [
     "git-diff-viewed",

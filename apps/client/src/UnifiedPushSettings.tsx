@@ -51,7 +51,7 @@ export function UnifiedPushSettings({
             [
               "background",
               "Keep connected in the background",
-              "Receive from Hosts on your LAN or VPN. Shows one ongoing notification and uses battery.",
+              "Receive notifications from connected Hosts. Shows one ongoing notification and uses battery.",
             ],
             [
               "push",
@@ -100,7 +100,28 @@ export function UnifiedPushSettings({
             </label>
             {mode === "push" && (
               <div className="ml-7">
-                {notice?.kind === "removed" && (
+                {push.check === "checking" && (
+                  <p
+                    role="status"
+                    className="mt-2 mb-0 text-xs leading-relaxed text-muted-foreground"
+                  >
+                    {t("Checking")}
+                  </p>
+                )}
+                {push.check === "failed" && (
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <p
+                      role="alert"
+                      className="m-0 text-xs leading-relaxed text-status-failed-text"
+                    >
+                      {t("Could not check UnifiedPush settings.")}
+                    </p>
+                    <Button size="sm" variant="outline" onClick={push.retry}>
+                      {t("Retry")}
+                    </Button>
+                  </div>
+                )}
+                {push.check === "ready" && notice?.kind === "removed" && (
                   <p
                     role="status"
                     className="mt-2 mb-0 text-xs leading-relaxed text-muted-foreground"
@@ -108,7 +129,7 @@ export function UnifiedPushSettings({
                     {noticeText}
                   </p>
                 )}
-                {unavailable && (
+                {push.check === "ready" && unavailable && (
                   <>
                     <p className="mt-2 mb-0 text-xs leading-relaxed text-muted-foreground">
                       {t(
@@ -128,7 +149,7 @@ export function UnifiedPushSettings({
                     </Button>
                   </>
                 )}
-                {push.mode === "push" && (
+                {push.mode === "push" && !unavailable && (
                   <div className="mt-3">
                     <FieldRow label={t("UnifiedPush app")}>
                       <Select

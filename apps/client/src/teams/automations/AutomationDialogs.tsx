@@ -13,7 +13,7 @@ import {
 import { useI18n } from "../context.tsx";
 
 export function AutomationDialogs({
-  draftName,
+  savedName,
   working,
   regenerating,
   regeneratingPending,
@@ -23,12 +23,13 @@ export function AutomationDialogs({
   received,
   onCloseReceived,
   deleting,
+  deleteFailed,
   deletingPending,
   onDeletingChange,
   onDelete,
   formatDate,
 }: {
-  draftName?: string;
+  savedName?: string;
   working: boolean;
   regenerating: boolean;
   regeneratingPending: boolean;
@@ -38,6 +39,7 @@ export function AutomationDialogs({
   received?: AutomationReceived;
   onCloseReceived: () => void;
   deleting: boolean;
+  deleteFailed: boolean;
   deletingPending: boolean;
   onDeletingChange: (open: boolean) => void;
   onDelete: () => void;
@@ -47,8 +49,16 @@ export function AutomationDialogs({
 
   return (
     <>
-      <Dialog open={regenerating} onOpenChange={onRegenerateOpenChange}>
-        <DialogContent className="max-md:top-auto max-md:bottom-3 max-md:w-[calc(100%-1.5rem)] max-md:max-w-none max-md:translate-y-0 sm:max-w-md">
+      <Dialog
+        open={regenerating}
+        onOpenChange={(open) => {
+          if (!regeneratingPending) onRegenerateOpenChange(open);
+        }}
+      >
+        <DialogContent
+          showCloseButton={!regeneratingPending}
+          className="max-md:top-auto max-md:bottom-3 max-md:w-[calc(100%-1.5rem)] max-md:max-w-none max-md:translate-y-0 sm:max-w-md"
+        >
           <DialogHeader>
             <DialogTitle>{t("Regenerate the token?")}</DialogTitle>
             <DialogDescription>
@@ -63,6 +73,7 @@ export function AutomationDialogs({
               type="button"
               variant="outline"
               className="max-md:min-h-11 max-md:w-full"
+              disabled={regeneratingPending}
               onClick={() => onRegenerateOpenChange(false)}
             >
               {t("Cancel")}
@@ -129,25 +140,43 @@ export function AutomationDialogs({
         </DialogContent>
       </Dialog>
 
-      <Dialog open={deleting} onOpenChange={onDeletingChange}>
+      <Dialog
+        open={deleting}
+        onOpenChange={(open) => {
+          if (!deletingPending) onDeletingChange(open);
+        }}
+      >
         <DialogContent
+          showCloseButton={!deletingPending}
           data-iori-view="automation-delete"
           className="max-md:top-auto max-md:bottom-3 max-md:w-[calc(100%-1.5rem)] max-md:max-w-none max-md:translate-y-0 sm:max-w-md"
         >
           <DialogHeader>
-            <DialogTitle>{t("Delete automation")}</DialogTitle>
+            <DialogTitle className="[overflow-wrap:anywhere]">
+              {savedName
+                ? t("Delete the automation “{name}”?").replace(
+                    "{name}",
+                    () => savedName,
+                  )
+                : t("Delete automation")}
+            </DialogTitle>
             <DialogDescription>
-              {draftName}{" "}
               {t(
-                "The automation and its history will be deleted. Started conversations will remain.",
+                "The automation, its history and content received via webhook will be deleted. Started conversations will remain.",
               )}
             </DialogDescription>
+            {deleteFailed && (
+              <ErrorMessage
+                message={t("Could not delete the automation. Retry.")}
+              />
+            )}
           </DialogHeader>
           <DialogFooter className="flex flex-col-reverse gap-2 md:flex-row md:justify-end">
             <Button
               type="button"
               variant="outline"
               className="max-md:min-h-11 max-md:w-full"
+              disabled={deletingPending}
               onClick={() => onDeletingChange(false)}
             >
               {t("Cancel")}

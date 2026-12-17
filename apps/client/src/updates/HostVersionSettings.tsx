@@ -34,6 +34,7 @@ import {
 } from "../components/ui/dialog.tsx";
 import { connection } from "../connection.ts";
 import { native } from "../native.ts";
+import { useClientUpdate } from "./controller.ts";
 import {
   clientVersion,
   hostNeedsUpdate,
@@ -74,6 +75,7 @@ export function HostVersionSettings({
     connection.getSnapshot,
   );
   const connected = state.connectedHosts.includes(host.publicKey);
+  const clientUpdate = useClientUpdate();
   const operation = useHostMaintenance(host.publicKey);
   const status =
     operation?.status?.kind !== "uninstall" ? operation?.status : undefined;
@@ -108,6 +110,7 @@ export function HostVersionSettings({
     if (!uninstall.flow) return;
     const phase = uninstall.flow.phase.type;
     if (
+      !uninstall.flow.operationId &&
       ["confirming", "sshConnecting", "sshPrompt", "sshFailed"].includes(phase)
     )
       void uninstall.actions.cancel(host.publicKey);
@@ -173,7 +176,7 @@ export function HostVersionSettings({
   const showReconnect = waitingForHost || reason === "restore";
   const needsUpdate = !host.version || hostNeedsUpdate(host);
   const showClientUpdate =
-    !native.isProductWeb &&
+    clientUpdate.options &&
     host.version &&
     compareVersions(host.version, clientVersion) > 0;
   return (
@@ -275,10 +278,10 @@ export function HostVersionSettings({
       <FieldRow
         label={t("Uninstall iori Host")}
         description={t(
-          mobile
-            ? "Uninstall iori Host from a PC using iori."
-            : host.maintenanceAvailable === false
-              ? "This iori Host is not running as a service. Uninstall it on the Host machine."
+          host.maintenanceAvailable === false
+            ? "This iori Host is not running as a service. Uninstall it on the Host machine."
+            : mobile
+              ? "Uninstall iori Host from a PC using iori."
               : "Remove the iori Host program and automatic startup registration from {host}.",
         ).replace("{host}", () => host.hostName)}
       >
@@ -350,12 +353,14 @@ export function HostVersionSettings({
             <DialogDescription className="text-popover-foreground">
               {t(
                 confirmation?.kind === "update"
-                  ? "{name} will be updated from {from} to {to}."
+                  ? host.version
+                    ? "{name} will be updated from {from} to {to}."
+                    : "{name} will be updated to {to}."
                   : "{name} will be restarted.",
               )
-                .replace("{name}", () => host.hostName)
                 .replace("{from}", () => host.version ?? "")
-                .replace("{to}", clientVersion)}
+                .replace("{to}", clientVersion)
+                .replace("{name}", () => host.hostName)}
             </DialogDescription>
           </DialogHeader>
           {confirmation &&

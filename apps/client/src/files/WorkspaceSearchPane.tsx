@@ -21,8 +21,9 @@ import { cn } from "cn";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { translator } from "../i18n.ts";
+import { FileName } from "../reading/PathEllipsis.tsx";
 import { ReadingEmpty, ReadingLoading } from "../reading/ReadingStates.tsx";
-import { isAbort, ReadError, readErrorCopy } from "../reading/transport.ts";
+import { isAbort, ReadError, searchErrorCopy } from "../reading/transport.ts";
 
 export type WorkspaceSearchMatchItem = {
   path: string;
@@ -35,6 +36,7 @@ export type WorkspaceSearchMatchItem = {
 };
 
 export type WorkspaceSearchPaneProps = {
+  connected: boolean;
   folder?: string;
   onClearFolder?: () => void;
   locale: string;
@@ -65,10 +67,6 @@ type SearchFileGroup = {
 };
 
 const SEARCH_DEBOUNCE_MS = 250;
-
-function isJapanese(locale: string): boolean {
-  return locale.toLowerCase().startsWith("ja");
-}
 
 function splitFilePath(path: string): { name: string; parent: string } {
   const slash = path.lastIndexOf("/");
@@ -103,6 +101,7 @@ function highlightMatchText(
  * (`Ctrl+Shift+F`). Results are grouped by file path with highlighted matches.
  */
 export function WorkspaceSearchPane({
+  connected,
   folder,
   onClearFolder,
   locale,
@@ -113,13 +112,15 @@ export function WorkspaceSearchPane({
   onClose,
 }: WorkspaceSearchPaneProps) {
   const t = translator(locale);
-  const ja = isJapanese(locale);
 
   const [query, setQuery] = useState("");
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [regex, setRegex] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<{
+    message: string;
+    invalidRegex: boolean;
+  }>();
   const [matches, setMatches] = useState<WorkspaceSearchMatchItem[]>([]);
   const [truncated, setTruncated] = useState(false);
   const [fileCount, setFileCount] = useState(0);
@@ -159,17 +160,7 @@ export function WorkspaceSearchPane({
       regex: boolean;
     }) => {
       cancelPending();
-      const trimmed = params.query;
-      if (!trimmed) {
-        setLoading(false);
-        setError(undefined);
-        setMatches([]);
-        setTruncated(false);
-        setFileCount(0);
-        setHasSearched(false);
-        return;
-      }
-
+      if (!connected || !params.query) return;
       const controller = new AbortController();
       abortRef.current = controller;
       setLoading(true);
@@ -178,7 +169,7 @@ export function WorkspaceSearchPane({
         const result = await searchWorkspaceRef.current(
           {
             ...(params.folder ? { folder: params.folder } : {}),
-            query: trimmed,
+            query: params.query,
             caseSensitive: params.caseSensitive,
             regex: params.regex,
           },
@@ -192,24 +183,17 @@ export function WorkspaceSearchPane({
         setCollapsed(new Set());
       } catch (cause) {
         if (controller.signal.aborted || isAbort(cause)) return;
-        const message =
+        const translate = translator(locale);
+        const invalidRegex =
           cause instanceof ReadError &&
           cause.code === "invalid_request" &&
-          params.regex
-            ? ja
-              ? "正規表現が正しくありません。"
-              : "Invalid regular expression."
-            : (readErrorCopy(cause, locale) ??
-              (cause instanceof Error && cause.message
-                ? cause.message
-                : ja
-                  ? "検索できませんでした。"
-                  : "Could not search."));
-        setError(message);
-        setMatches([]);
-        setTruncated(false);
-        setFileCount(0);
-        setHasSearched(true);
+          params.regex;
+        setError({
+          invalidRegex,
+          message: invalidRegex
+            ? translate("Invalid regular expression")
+            : searchErrorCopy(cause, locale),
+        });
       } finally {
         if (abortRef.current === controller) {
           abortRef.current = null;
@@ -219,24 +203,22 @@ export function WorkspaceSearchPane({
         }
       }
     },
-    [cancelPending, ja, locale],
+    [cancelPending, connected, locale],
   );
 
-  // Debounced search when query changes; immediate reset when cleared.
+  // Keep previous results during a refresh or reconnect for the same search.
   useEffect(() => {
-    if (!query) {
-      cancelPending();
-      setLoading(false);
-      setError(undefined);
-      setMatches([]);
-      setTruncated(false);
-      setFileCount(0);
-      setHasSearched(false);
-      return;
-    }
-    if (debounceTimerRef.current !== undefined) {
-      window.clearTimeout(debounceTimerRef.current);
-    }
+    setMatches([]);
+    setTruncated(false);
+    setFileCount(0);
+    setHasSearched(false);
+  }, [query, folder, caseSensitive, regex]);
+
+  useEffect(() => {
+    cancelPending();
+    setLoading(Boolean(query) && connected);
+    setError(undefined);
+    if (!query || !connected) return;
     debounceTimerRef.current = window.setTimeout(() => {
       debounceTimerRef.current = undefined;
       void executeSearch({ query, folder, caseSensitive, regex });
@@ -247,7 +229,15 @@ export function WorkspaceSearchPane({
         debounceTimerRef.current = undefined;
       }
     };
-  }, [query, folder, caseSensitive, regex, cancelPending, executeSearch]);
+  }, [
+    query,
+    folder,
+    caseSensitive,
+    regex,
+    connected,
+    cancelPending,
+    executeSearch,
+  ]);
 
   useEffect(() => {
     if (refreshRevision === lastRefreshRevisionRef.current) return;
@@ -281,23 +271,23 @@ export function WorkspaceSearchPane({
     });
   };
 
-  const searchPlaceholder = folder
-    ? ja
-      ? "フォルダー内を検索"
-      : "Search in folder"
-    : ja
-      ? "ワークスペース内を検索"
-      : "Search in workspace";
-  const caseLabel = ja ? "大文字と小文字を区別" : "Match case";
-  const regexLabel = ja ? "正規表現を使用" : "Use regular expression";
-  const clearFolderLabel = ja ? "フォルダー指定を解除" : "Clear folder filter";
-  const emptyPrompt = ja ? "検索語を入力してください" : "Type to search files";
-  const summaryText = ja
-    ? `${fileCount}ファイルで${matches.length}件一致`
-    : `${matches.length} ${matches.length === 1 ? "result" : "results"} in ${fileCount} ${fileCount === 1 ? "file" : "files"}`;
-  const truncatedText = ja
-    ? "件数の上限に達しました。検索語を絞り込んでください。"
-    : "Result limit reached. Refine your search.";
+  const searchPlaceholder = t(
+    folder ? "Find in folder" : "Search in workspace",
+  );
+  const caseLabel = t("Case sensitive");
+  const regexLabel = t("Use regular expression");
+  const clearFolderLabel = t("Clear folder filter");
+  const emptyPrompt = t("Type to search files");
+  const summaryText = t(
+    matches.length === 1
+      ? "{count} result in {files} file"
+      : fileCount === 1
+        ? "{count} results in {files} file"
+        : "{count} results in {files} files",
+  )
+    .replace("{count}", matches.length.toLocaleString(locale))
+    .replace("{files}", fileCount.toLocaleString(locale));
+  const truncatedText = t("Some content was skipped. Refine your search.");
 
   return (
     <div
@@ -344,7 +334,7 @@ export function WorkspaceSearchPane({
             title={caseLabel}
             data-iori-action="workspace-search-case"
             className={cn(
-              "size-6 [@media(pointer:coarse)]:size-11",
+              "size-6 mobile:size-11 [@media(pointer:coarse)]:size-11",
               caseSensitive &&
                 "border border-ring/50 bg-accent text-accent-foreground",
             )}
@@ -361,7 +351,7 @@ export function WorkspaceSearchPane({
             title={regexLabel}
             data-iori-action="workspace-search-regex"
             className={cn(
-              "size-6 [@media(pointer:coarse)]:size-11",
+              "size-6 mobile:size-11 [@media(pointer:coarse)]:size-11",
               regex && "border border-ring/50 bg-accent text-accent-foreground",
             )}
             onClick={() => setRegex((value) => !value)}
@@ -376,7 +366,7 @@ export function WorkspaceSearchPane({
               aria-label={t("Close")}
               title={t("Close")}
               data-iori-action="workspace-search-close"
-              className="size-6 [@media(pointer:coarse)]:size-11"
+              className="size-6 mobile:size-11 [@media(pointer:coarse)]:size-11"
               onClick={onClose}
             >
               <X />
@@ -398,7 +388,7 @@ export function WorkspaceSearchPane({
                   aria-label={clearFolderLabel}
                   title={clearFolderLabel}
                   data-iori-action="workspace-search-clear-folder"
-                  className="ml-0.5 inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-xs text-muted-foreground hover:bg-accent hover:text-foreground [@media(pointer:coarse)]:size-7"
+                  className="ml-0.5 inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-xs text-muted-foreground hover:bg-accent hover:text-foreground mobile:size-10 [@media(pointer:coarse)]:size-10"
                   onClick={onClearFolder}
                 >
                   <X className="size-3" />
@@ -408,18 +398,31 @@ export function WorkspaceSearchPane({
           </div>
         )}
 
-        {hasSearched && !loading && !error && matches.length > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-1 text-2xs text-muted-foreground">
-            <span>{summaryText}</span>
-            {truncated && (
-              <span className="text-status-waiting-text">{truncatedText}</span>
-            )}
-          </div>
-        )}
+        {connected &&
+          hasSearched &&
+          !loading &&
+          !error &&
+          matches.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-1 text-2xs text-muted-foreground">
+              <span>{summaryText}</span>
+              {truncated && (
+                <span className="text-status-waiting-text">
+                  {truncatedText}
+                </span>
+              )}
+            </div>
+          )}
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {!query ? (
+        {!connected ? (
+          <div
+            role="status"
+            className="px-3 py-4 text-center text-xs text-muted-foreground"
+          >
+            {t("Disconnected")}
+          </div>
+        ) : !query ? (
           <ReadingEmpty
             compact
             state="empty-query"
@@ -435,13 +438,30 @@ export function WorkspaceSearchPane({
               className="mt-0.5 size-3.5 shrink-0 text-status-failed-text"
               aria-hidden="true"
             />
-            <span className="min-w-0 [overflow-wrap:anywhere]">{error}</span>
+            <span className="min-w-0 [overflow-wrap:anywhere]">
+              {error.message}
+            </span>
+            {!error.invalidRegex && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
+                onClick={() => void executeSearch(searchParamsRef.current)}
+              >
+                {t("Retry")}
+              </Button>
+            )}
           </div>
         ) : loading && matches.length === 0 ? (
           <ReadingLoading compact label={t("Loading")} rows={5} />
         ) : hasSearched && matches.length === 0 ? (
-          <ReadingEmpty compact state="no-matches" title={t("No matches")} />
-        ) : (
+          <ReadingEmpty
+            compact
+            state="no-matches"
+            title={truncated ? truncatedText : t("No matches")}
+          />
+        ) : null}
+        {query && matches.length > 0 && (
           <div className="flex flex-col py-1" role="list">
             {groups.map((group) => {
               const isCollapsed = collapsed.has(group.path);
@@ -450,7 +470,7 @@ export function WorkspaceSearchPane({
                   <button
                     type="button"
                     aria-expanded={!isCollapsed}
-                    className="flex w-full cursor-pointer items-center gap-1.5 px-2 py-1 text-left text-xs hover:bg-accent/60 focus-visible:bg-accent focus-visible:outline-none [@media(pointer:coarse)]:min-h-11"
+                    className="flex w-full cursor-pointer items-center gap-1.5 px-2 py-1 text-left text-xs hover:bg-accent/60 focus-visible:bg-accent focus-visible:outline-none mobile:min-h-10 [@media(pointer:coarse)]:min-h-10"
                     onClick={() => toggleGroup(group.path)}
                     title={group.path}
                   >
@@ -469,14 +489,11 @@ export function WorkspaceSearchPane({
                       className="size-3.5 shrink-0 text-muted-foreground"
                       aria-hidden="true"
                     />
-                    <span className="shrink-0 font-medium text-foreground">
-                      {group.name}
-                    </span>
-                    {group.parent && (
-                      <span className="min-w-0 truncate text-muted-foreground">
-                        {group.parent}
-                      </span>
-                    )}
+                    <FileName
+                      className="font-medium text-foreground"
+                      name={group.name}
+                      parent={group.parent}
+                    />
                     <span className="ml-auto shrink-0 rounded-sm bg-muted/60 px-1.5 py-0.25 text-2xs tabular-nums text-muted-foreground">
                       {group.matches.length}
                     </span>
@@ -490,7 +507,7 @@ export function WorkspaceSearchPane({
                           data-iori-action="workspace-search-match"
                           data-iori-file={match.path}
                           data-iori-line={match.line}
-                          className="flex w-full cursor-pointer items-baseline gap-2 py-0.5 pr-2.5 pl-7 text-left font-mono text-xs text-foreground hover:bg-accent/60 focus-visible:bg-accent focus-visible:outline-none [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:items-center"
+                          className="flex w-full cursor-pointer items-baseline gap-2 py-0.5 pr-2.5 pl-7 text-left font-mono text-xs text-foreground hover:bg-accent/60 focus-visible:bg-accent focus-visible:outline-none mobile:min-h-10 [@media(pointer:coarse)]:min-h-10 [@media(pointer:coarse)]:items-center"
                           onClick={() => onSelectMatch(match.path, match.line)}
                         >
                           <span className="w-8 shrink-0 text-right text-2xs tabular-nums text-muted-foreground">

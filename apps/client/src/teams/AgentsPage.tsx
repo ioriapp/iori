@@ -144,7 +144,7 @@ export function AgentsPage({
   renderSettings: (cli: CliSummary) => ReactNode;
   renderModelError: (cli: CliSummary) => ReactNode;
 }) {
-  const { t } = useI18n();
+  const { t, cliNames } = useI18n();
   const [adding, setAdding] = useState<Adding | null>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
   const fileReads = useDefinitionFileReads(host);
@@ -245,7 +245,15 @@ export function AgentsPage({
         if (!cancelled)
           setAdding(
             (current) =>
-              current && { ...current, reason: { kind: "unreadable" } },
+              current && {
+                ...current,
+                file: undefined,
+                reason: undefined,
+                message: t("Could not read {file}.").replace(
+                  "{file}",
+                  () => file.name,
+                ),
+              },
           );
       }
     })();
@@ -359,6 +367,11 @@ export function AgentsPage({
     setDialogMessage("");
     const pending: Confirm = {
       kind: kind === "add" && summary.replaces ? "replace" : kind,
+      oldName:
+        clis.find((cli) => cli.id === summary.id)?.name ??
+        (failed.some(({ folder }) => folder === summary.id)
+          ? undefined
+          : cliNames[summary.id]),
       text,
       ...(cliId ? { cliId } : {}),
       summary,

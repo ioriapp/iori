@@ -4,6 +4,7 @@ import { watch } from "node:fs";
 import { mkdir, readdir, readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join } from "node:path";
+import { inviteToText } from "../../packages/protocol/src/index.ts";
 import { observeWebTerminal } from "./fixtures/browser.ts";
 import { hostSettings, launch, openPath } from "./fixtures/journeys.ts";
 import { png, repository } from "./support/reading.ts";
@@ -67,7 +68,9 @@ async function revokeCurrentBrowser(page: Page) {
     .getByRole("button", revoke);
   await expect(current).toBeVisible();
   await current.click();
-  const dialog = page.getByRole("dialog", revoke);
+  const dialog = page.getByRole("dialog", {
+    name: "Revoke this browser’s registration?",
+  });
   await expect(dialog).toContainText("Desk");
   await expect(dialog).toContainText("iori-web invite");
   await dialog.getByRole("button", revoke).click();
@@ -91,15 +94,112 @@ test(
       page.getByText("This connection is not encrypted.", { exact: false }),
     ).toBeVisible();
     await expect(page.getByText(/clipboard access/i)).toHaveCount(0);
+    const issue = page.getByText(/Use an invitation from iori-web invite/);
+    await expect(issue).toBeVisible();
     await page.goto(app.url);
     await expect(field).toHaveValue(code);
     await expect(page).toHaveURL(url.origin + "/");
+    await expect(
+      page.getByText("Enter a device name to register this browser."),
+    ).toBeVisible();
+    await expect(issue).toHaveCount(0);
     await field.clear();
     await field.fill(app.url);
     await expect(field).toHaveValue(code);
     await page.getByLabel("Device name").fill("Laptop");
     await page.getByRole("button", { name: "Register", exact: true }).click();
     await expect(registration(page)).toBeHidden();
+  },
+);
+
+test(
+  "別のブラウザで追加したHostは共有の案内から開け、更新するまで招待とサーバー名を保つ",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ app, page, browser }) => {
+    await registerHost(page, app);
+    await expect(
+      page.getByRole("button", { name: / Connected$/ }),
+    ).toBeVisible();
+    await settings(page);
+    await page.getByRole("button", { name: "Browsers", exact: true }).click();
+    await page.getByRole("button", { name: "Invite a new browser" }).click();
+    const link = await page
+      .getByLabel("Invitation link", { exact: true })
+      .inputValue();
+    await page.locator('[data-iori-action="settings-close"]').click();
+    const other = await app.addHost();
+    const context = await browser.newContext({ locale: "en-US" });
+    try {
+      const second = await context.newPage();
+      await register(second, link, "Tablet");
+      const add = async (target: Page) => {
+        await settings(target);
+        await target
+          .getByRole("dialog", { name: "Settings" })
+          .getByRole("button", { name: "Add iori Host", exact: true })
+          .click();
+      };
+      const enter = async (target: Page, code: string) => {
+        await target
+          .getByRole("textbox", { name: "Invitation", exact: true })
+          .fill(code);
+        await target
+          .getByRole("button", { name: "Continue", exact: true })
+          .click();
+      };
+      // The second browser already has the list that predates the new Host.
+      await add(second);
+      await expect(
+        second.getByRole("dialog", { name: "Connect to a Host" }),
+      ).toBeVisible();
+      await add(page);
+      await enter(page, other.inviteText);
+      const server = "Shared iori-web";
+      await page.getByLabel("iori-web device name").fill(server);
+      await page.getByRole("button", { name: "Register", exact: true }).click();
+      await expect(
+        page.getByRole("dialog", { name: "Confirm registration" }),
+      ).toBeHidden();
+      const before = (await other.request("devices.list", {})).devices;
+      expect(before.map((device) => device.name)).toContain(server);
+
+      const code = inviteToText(
+        (await other.request("invite.create", {})).invite,
+      );
+      await enter(second, code);
+      const dialog = second.getByRole("dialog", {
+        name: "This Host is already registered",
+      });
+      await expect(dialog).toContainText(
+        "This iori-web server is already registered with this Host and shared by all browsers.",
+      );
+      await expect(dialog).toContainText(
+        "To use iori from another browser, invite it from Settings → Browsers.",
+      );
+      await dialog.getByRole("button", { name: "Open this Host" }).click();
+      await expect(dialog).toBeHidden();
+      expect((await other.request("devices.list", {})).devices).toEqual(before);
+
+      await add(second);
+      await enter(second, code);
+      await dialog
+        .getByRole("button", { name: "Update address or device name" })
+        .click();
+      const name = dialog.getByLabel("iori-web device name");
+      await expect(name).toHaveValue(server);
+      await name.fill("Updated iori-web");
+      await dialog.getByRole("button", { name: "Update registration" }).click();
+      await expect(dialog).toBeHidden();
+      expect((await other.request("devices.list", {})).devices).toEqual(
+        before.map((device) =>
+          device.name === server
+            ? { ...device, name: "Updated iori-web" }
+            : device,
+        ),
+      );
+    } finally {
+      await context.close();
+    }
   },
 );
 
@@ -295,7 +395,7 @@ test(
     await expect(toggle).not.toBeChecked();
     await expect(
       page.getByText(
-        /Apple, Google.*content is encrypted.*preview of the conversation/,
+        /Apple, Google.*content is encrypted.*may show part of a conversation/,
       ),
     ).toBeVisible();
   },
@@ -497,7 +597,9 @@ test(
     await page.getByRole("button", { name: "Browsers", exact: true }).click();
     await page.getByRole("button", { name: "Invite a new browser" }).click();
     await expect(
-      page.getByRole("button", { name: "Enlarge QR code" }).locator("img"),
+      page
+        .getByRole("button", { name: "Enlarge browser invitation QR code" })
+        .locator("img"),
     ).toBeVisible();
     const url = await page
       .getByLabel("Invitation link", { exact: true })
@@ -543,7 +645,9 @@ test(
         .filter({ hasText: "Tablet" })
         .getByRole("button", { name: "Revoke registration" })
         .click();
-      const dialog = page.getByRole("dialog", { name: "Revoke registration" });
+      const dialog = page.getByRole("dialog", {
+        name: "Revoke the registration for “Tablet”?",
+      });
       let release!: () => void;
       const blocked = new Promise<void>((resolve) => {
         release = resolve;

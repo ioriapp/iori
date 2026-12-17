@@ -172,6 +172,12 @@ export function formatUsageCreditsCount(amount: number): string {
   }).format(rounded);
 }
 
+function creditsWithUnit(amount: number, ja: boolean) {
+  const count = formatUsageCreditsCount(amount);
+  if (ja) return `${count} クレジット`;
+  return count === "1" ? "1 credit" : `${count} credits`;
+}
+
 export function usageCreditsRemainingPercent(
   credits: Pick<CliUsageCredits, "used" | "limit" | "unlimited">,
 ): number | undefined {
@@ -203,7 +209,7 @@ export function formatUsageCreditsRange(
     return `${formatUsageCurrency(credits.used, currency)} / ${formatUsageCurrency(credits.limit, currency)}`;
   }
   const ja = language.toLowerCase().startsWith("ja");
-  return `${formatUsageCreditsCount(credits.used)} / ${formatUsageCreditsCount(credits.limit)}${ja ? " クレジット" : " credits"}`;
+  return `${formatUsageCreditsCount(credits.used)} / ${creditsWithUnit(credits.limit, ja)}`;
 }
 
 export function formatUsageCreditsText(
@@ -216,7 +222,7 @@ export function formatUsageCreditsText(
       if (credits.unit === "currency") {
         return `${formatUsageCurrency(credits.used, credits.currency ?? "USD")} · ${ja ? "無制限" : "Unlimited"}`;
       }
-      return `${formatUsageCreditsCount(credits.used)} ${ja ? "クレジット · 無制限" : "credits · Unlimited"}`;
+      return `${creditsWithUnit(credits.used, ja)} · ${ja ? "無制限" : "Unlimited"}`;
     }
     return ja ? "無制限" : "Unlimited";
   }
@@ -228,10 +234,8 @@ export function formatUsageCreditsText(
       );
       return ja ? `残り ${formatted}` : `${formatted} available`;
     }
-    const formatted = formatUsageCreditsCount(credits.remaining);
-    return ja
-      ? `残り ${formatted} クレジット`
-      : `${formatted} credits available`;
+    const formatted = creditsWithUnit(credits.remaining, ja);
+    return ja ? `残り ${formatted}` : `${formatted} available`;
   }
   if (credits.available) {
     return ja ? "利用可能" : "Available";

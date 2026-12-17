@@ -9,7 +9,7 @@ import { webPush, type WebPushOperation } from "./web-push.ts";
 const instructions = {
   insecure: "Connect over HTTPS to receive push notifications.",
   homeScreen:
-    "Choose Add to Home Screen in the Share menu, then open iori from the Home Screen.",
+    "Choose Add to Home Screen in the Share menu, turn on Open as Web App, then open iori from the Home Screen.",
   unsupported: "This browser doesn’t support push notifications.",
   denied: "Allow notifications for this site in your browser settings.",
   deviceDenied: "Allow notifications for iori in your device settings.",
@@ -73,9 +73,13 @@ export function WebPushSettings({
     <div className="flex w-full flex-wrap items-center gap-2">
       <ErrorMessage
         message={t(
-          failed.kind === "unsubscribe"
-            ? "Could not turn off notifications."
-            : "Could not set up notifications.",
+          failed.kind === "check"
+            ? "Could not check notification settings."
+            : failed.kind === "unsubscribe"
+              ? "Could not turn off notifications."
+              : failed.kind === "subscribe"
+                ? "Could not set up notifications."
+                : "Could not save notification settings.",
         )}
       />
       <Button size="sm" variant="outline" onClick={() => void save(failed)}>
@@ -91,7 +95,7 @@ export function WebPushSettings({
         description={
           <span id={descriptionId}>
             {t(
-              "Depending on your browser, notifications go through servers operated by Apple, Google, or other providers. Notification content is encrypted. Notifications include a preview of the conversation.",
+              "Depending on your browser, notifications go through servers operated by Apple, Google, or other providers. Notification content is encrypted. Notifications may show part of a conversation.",
             )}
           </span>
         }

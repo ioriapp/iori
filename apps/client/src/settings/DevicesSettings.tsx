@@ -31,20 +31,24 @@ import { ErrorMessage, type Translate } from "./shared.tsx";
 
 function RevokeDialog({
   device,
-  webDevice,
+  currentDevice,
+  busy,
   onClose,
   onRevoke,
   t,
 }: {
   device?: Device;
-  webDevice: boolean;
+  currentDevice: boolean;
+  busy: boolean;
   onClose: () => void;
-  onRevoke: () => Promise<boolean>;
+  onRevoke: () => void;
   t: Translate;
 }) {
-  const [busy, setBusy] = useState(false);
   return (
-    <Dialog open={Boolean(device)} onOpenChange={(open) => !open && onClose()}>
+    <Dialog
+      open={Boolean(device)}
+      onOpenChange={(open) => !open && !busy && onClose()}
+    >
       <DialogContent
         className="w-[min(27.5rem,calc(100vw-2rem))] max-w-[min(27.5rem,calc(100vw-2rem))]"
         data-iori-view="revoke-confirmation"
@@ -52,30 +56,35 @@ function RevokeDialog({
       >
         <DialogHeader>
           <DialogTitle>{t("Revoke registration")}</DialogTitle>
-          <DialogDescription>{device?.name}</DialogDescription>
+          <DialogDescription className="[overflow-wrap:anywhere]">
+            {device?.name}
+          </DialogDescription>
         </DialogHeader>
         <p className="m-0 text-sm leading-relaxed text-muted-foreground">
           {t(
-            webDevice
+            currentDevice && native.isProductWeb
               ? "All browsers using this iori-web server will lose access to this Host. Files and work on the Host, and data in iori-web, are not deleted."
               : "This device will no longer connect to this Host. Files and work on the Host, and data on this device, are not deleted.",
+          )}
+          {!currentDevice && (
+            <span className="block">
+              {t(
+                "If this device is an iori-web server, all browsers using it will lose access to this Host.",
+              )}
+            </span>
           )}
         </p>
         <DialogFooter>
           <DialogClose asChild>
-            <Button variant="outline">{t("Cancel")}</Button>
+            <Button variant="outline" disabled={busy}>
+              {t("Cancel")}
+            </Button>
           </DialogClose>
           <Button
             variant="destructive"
             data-iori-action="confirm-revoke"
             pending={busy}
-            onClick={() => {
-              setBusy(true);
-              void onRevoke().finally(() => {
-                setBusy(false);
-                onClose();
-              });
-            }}
+            onClick={onRevoke}
           >
             {t("Revoke registration")}
           </Button>
@@ -119,7 +128,7 @@ function Invitation({
       {device ? (
         <>
           <p
-            className="m-0 flex items-center gap-2 text-sm text-foreground"
+            className="m-0 flex items-center gap-2 text-sm text-foreground [overflow-wrap:anywhere]"
             data-iori-state="device-registered"
           >
             <Check
@@ -155,12 +164,6 @@ function Invitation({
         </>
       ) : (
         <>
-          <p className="m-0 text-sm text-foreground">
-            {t("Valid for 10 minutes. Can be used once.")}
-          </p>
-          <p className="m-0 text-xs leading-relaxed text-muted-foreground">
-            {t("Creating a new invitation invalidates the previous one.")}
-          </p>
           <InviteQr invite={invite} t={t} onNestedBack={onNestedBack} />
           <label className="grid w-full min-w-0 gap-1.5 text-sm font-medium text-foreground">
             <span>{t("Invitation")}</span>
@@ -237,17 +240,26 @@ export function DevicesSettings({
   );
   const hostKey = state.host?.publicKey ?? "";
   const [busy, setBusy] = useState<"invite" | "new-invitation">();
+  const [revoking, setRevoking] = useState(false);
   const [revoke, setRevoke] = useState<Device>();
   const [seen, setSeen] = useState(() => new Set(readSeen(hostKey)));
   const [revokeErrors, setRevokeErrors] = useState<Set<string>>(
     () => new Set(),
   );
   const displayStarted = useRef(false);
+  const canInvite = state.connected && !state.revoked;
+  // Once the registration is gone, neither the success message nor the used invitation applies.
+  const invited = state.invitedDevice;
+  const showInvitation =
+    !invited ||
+    state.devices.some(
+      (device) => seenDeviceKey(device) === seenDeviceKey(invited),
+    );
 
   useEffect(() => {
-    onNestedBack(revoke ? () => setRevoke(undefined) : undefined);
+    onNestedBack(revoke ? () => !revoking && setRevoke(undefined) : undefined);
     return () => onNestedBack(undefined);
-  }, [onNestedBack, revoke]);
+  }, [onNestedBack, revoke, revoking]);
 
   useLayoutEffect(() => {
     if (displayStarted.current || !hostKey) return;
@@ -281,10 +293,33 @@ export function DevicesSettings({
           )}
         </p>
       ) : (
-        <FieldRow label={t("Invite a new device")}>
+        <FieldRow
+          label={t("Invite a new device")}
+          description={
+            <>
+              {native.isProductWeb && (
+                <span className="block">
+                  {t(
+                    "Invite a device to connect to this Host. To add a browser, open Browsers in Settings.",
+                  )}
+                </span>
+              )}
+              {t(
+                "An invitation can be used once within 10 minutes of creation. A new invitation invalidates the previous one for this Host.",
+              )}
+              {!canInvite && (
+                <span className="block" role="status">
+                  {state.revoked
+                    ? t("Get a new invitation and register again.")
+                    : t("Reconnect to this Host to create an invitation.")}
+                </span>
+              )}
+            </>
+          }
+        >
           <Button
             data-iori-action="invite"
-            disabled={Boolean(busy)}
+            disabled={!canInvite || Boolean(busy)}
             pending={busy === "invite"}
             onClick={() => {
               setBusy("invite");
@@ -346,32 +381,35 @@ export function DevicesSettings({
           </FieldRow>
         ))}
       </div>
-      {state.host?.connectionScope !== "loopback" && state.invitation && (
-        <Invitation
-          invite={state.invitation}
-          status={state.invitationStatus}
-          device={state.invitedDevice}
-          busy={Boolean(busy)}
-          pending={busy === "new-invitation"}
-          onRevoke={setRevoke}
-          onNestedBack={onNestedBack}
-          onNewInvite={() => {
-            setBusy("new-invitation");
-            void connection.createInvite().finally(() => setBusy(undefined));
-          }}
-          t={t}
-          language={language}
-        />
-      )}
+      {state.host?.connectionScope !== "loopback" &&
+        showInvitation &&
+        state.invitation && (
+          <Invitation
+            key={state.invitation.secret}
+            invite={state.invitation}
+            status={state.invitationStatus}
+            device={invited}
+            busy={!canInvite || Boolean(busy)}
+            pending={busy === "new-invitation"}
+            onRevoke={setRevoke}
+            onNestedBack={onNestedBack}
+            onNewInvite={() => {
+              setBusy("new-invitation");
+              void connection.createInvite().finally(() => setBusy(undefined));
+            }}
+            t={t}
+            language={language}
+          />
+        )}
       <RevokeDialog
         device={revoke}
-        webDevice={
-          native.isProductWeb && revoke?.publicKey === state.initial?.publicKey
-        }
+        busy={revoking}
+        currentDevice={revoke?.publicKey === state.initial?.publicKey}
         t={t}
         onClose={() => setRevoke(undefined)}
         onRevoke={async () => {
-          if (!revoke) return false;
+          if (!revoke) return;
+          setRevoking(true);
           const ok = await connection.revoke(revoke.publicKey);
           setRevokeErrors((current) => {
             const next = new Set(current);
@@ -379,7 +417,8 @@ export function DevicesSettings({
             else next.add(revoke.publicKey);
             return next;
           });
-          return ok;
+          setRevoking(false);
+          setRevoke(undefined);
         }}
       />
     </Section>

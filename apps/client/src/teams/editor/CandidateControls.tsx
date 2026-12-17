@@ -60,6 +60,7 @@ import {
   DIFFICULTY_LABELS,
   DIFFICULTY_LEVELS,
   hasEffortOption,
+  permissionStatus,
   serviceTierOptions,
 } from "./types.ts";
 
@@ -193,7 +194,15 @@ export function PermissionsPopover({
   item: Candidate;
   onChange: (changes: Partial<Candidate>) => void;
 }) {
-  const { t, catalogs } = useI18n();
+  const {
+    t,
+    catalogs,
+    loadingModels,
+    retryModels,
+    clis,
+    loadingClis,
+    cliListError,
+  } = useI18n();
   const cliName = useCliName();
   const capability = catalogs[item.cli];
   const fields = capability?.permissions ?? [];
@@ -204,7 +213,16 @@ export function PermissionsPopover({
         ? [item[field.key]]
         : [],
   );
-  const summary = values.length ? values.join(" · ") : t("Not specified");
+  const available = clis.some(({ id }) => id === item.cli);
+  const status =
+    item.cli && (available || loadingClis)
+      ? permissionStatus(capability, loadingModels[item.cli] || loadingClis)
+      : item.cli && cliListError
+        ? "Could not load CLIs. Retry."
+        : undefined;
+  const summary = values.length
+    ? values.join(" · ")
+    : t(status ?? "Not specified");
 
   return (
     <Popover>
@@ -294,7 +312,19 @@ export function PermissionsPopover({
           </div>
         ))}
         {!fields.length && (
-          <p className="text-xs text-muted-foreground">{t("Not specified")}</p>
+          <p className="text-xs text-muted-foreground">
+            {t(status ?? "Not specified")}
+          </p>
+        )}
+        {status === "Could not load permission options." && retryModels && (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => retryModels(item.cli)}
+          >
+            {t("Retry")}
+          </Button>
         )}
       </PopoverContent>
     </Popover>
@@ -361,7 +391,7 @@ function UsagePopover({
         }`;
   const paceText = !item.paceMargin
     ? undefined
-    : `${t("Pace")} +${item.paceMargin}%${
+    : `${t("Consumption pace")} +${item.paceMargin}%${
         item.paceWindows?.length
           ? ` (${item.paceWindows
               .map((window) => optionLabel(paceOptions, window))
@@ -696,6 +726,8 @@ export function ExecutionRow({
     catalogs,
     clis: usageClis,
     usageClis: supportedUsageClis,
+    loadingClis,
+    cliListError,
   } = useI18n();
   const {
     attributes,
@@ -708,7 +740,11 @@ export function ExecutionRow({
   } = useSortable({ id: item.id, disabled: parent });
   const cliName = useCliName();
   const modelLabel = useModelLabel();
-  const missing = !!item.cli && !available.includes(item.cli);
+  const missing =
+    !loadingClis &&
+    !cliListError &&
+    !!item.cli &&
+    !available.includes(item.cli);
   const catalogModels = catalogs[item.cli]?.models ?? [];
   const missingModel =
     !missing &&

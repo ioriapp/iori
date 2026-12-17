@@ -20,10 +20,12 @@ import {
   FileDiff,
   FilePlus,
   Folder,
+  FolderInput,
   FolderOpen,
   FolderPlus,
   History,
   Link,
+  MoreHorizontal,
   Pencil,
   Search,
   Terminal,
@@ -54,11 +56,14 @@ import {
 } from "./tree-anchor.ts";
 import type { RevealInFileManager } from "../reading/local-file-manager.ts";
 import { PathMenu, type MenuAction } from "../reading/PathMenu.tsx";
+import { FileName } from "../reading/PathEllipsis.tsx";
+import { canMoveToFolder, duplicateNames, isDirectory } from "./file-entry.ts";
 import { carriesPath, readPathDrag, writePathDrag } from "../path-drag.ts";
 import { PagedList } from "../reading/paged.ts";
 import {
   ReadError,
   readErrorCopy,
+  searchErrorCopy,
   type ReadingTransport,
 } from "../reading/transport.ts";
 import { LIST_ROW_PROBE_CLASS, useRowHeight } from "../reading/rowHeight.ts";
@@ -79,12 +84,6 @@ export type FileTreeHandle = {
   renamed(from: string, to: string): void;
 };
 
-const isDirectory = (entry: FileEntry) =>
-  entry.kind === "directory" ||
-  (entry.kind === "symlink" &&
-    entry.targetKind === "directory" &&
-    entry.symlinkTarget === "inside_root");
-
 const appendMenuGroup = (target: MenuAction[], group: MenuAction[]) => {
   if (group.length === 0) return;
   if (target.length > 0) {
@@ -99,6 +98,7 @@ const appendMenuGroup = (target: MenuAction[], group: MenuAction[]) => {
  * it touched and keeps every open folder open.
  */
 export function FileTree({
+  connected,
   transport,
   onMissingRoot,
   root,
@@ -121,6 +121,7 @@ export function FileTree({
   onRename,
   onDuplicate,
   onDelete,
+  onRequestMove,
   onMove,
   onOpenDiff,
   onFileHistory,
@@ -130,6 +131,7 @@ export function FileTree({
   onFindInFolder,
   onExcludeFromList,
 }: {
+  connected: boolean;
   onMissingRoot?: () => void;
   onSave: (path: string) => void;
   onPut: (files: File[], folder: string) => void;
@@ -152,6 +154,7 @@ export function FileTree({
   onRename?: (entry: FileEntry) => void;
   onDuplicate?: (entry: FileEntry) => void;
   onDelete?: (entry: FileEntry) => void;
+  onRequestMove?: (entry: FileEntry) => void;
   onMove?: (from: string, targetFolder: string) => void;
   onOpenDiff?: (path: string) => void;
   onFileHistory?: (absolutePath: string) => void;
@@ -161,7 +164,6 @@ export function FileTree({
   onFindInFolder?: (folder: string) => void;
   onExcludeFromList?: (entry: FileEntry) => void;
 }) {
-  const ja = locale.startsWith("ja");
   const t = translator(locale);
   const [dropFolder, setDropFolder] = useState<string>();
   const dragSource = useRef<
@@ -178,18 +180,27 @@ export function FileTree({
   ) =>
     source.hostKey === hostKey &&
     source.root === root &&
-    targetFolder !== parentOf(source.path) &&
-    targetFolder !== source.path &&
-    !targetFolder.startsWith(`${source.path}/`);
+    canMoveToFolder(source.path, targetFolder);
   const editActionsFor = (entry: FileEntry): MenuAction[] => [
     ...(onRename
       ? [
           {
-            label: t("Rename"),
+            label: t("files.Rename"),
             icon: <Pencil aria-hidden="true" />,
             shortcut: "F2",
             action: "files-rename",
             run: () => onRename(entry),
+          },
+        ]
+      : []),
+    ...(onRequestMove
+      ? [
+          {
+            label: t("Move…"),
+            icon: <FolderInput aria-hidden="true" />,
+            action: "files-move",
+            transfersFocus: true,
+            run: () => onRequestMove(entry),
           },
         ]
       : []),
@@ -851,9 +862,16 @@ export function FileTree({
           lists.current.get(path)?.count,
         ]),
       );
+  const [range, setRange] = useState({ first: 0, last: -1 });
   const onRange = useCallback(
     (first: number, last: number) => {
       if (findList.current) return findList.current.ensure(first, last);
+      if (open.current.size)
+        setRange((current) =>
+          current.first === first && current.last === last
+            ? current
+            : { first, last },
+        );
       const wanted = new Map<string, { first: number; last: number }>();
       for (let row = first; row <= last; row += 1) {
         const at = locate(row);
@@ -881,14 +899,25 @@ export function FileTree({
     render();
   };
   const total = findList.current ? findList.current.count : size("");
-  const loading = searching ? !findList.current?.loaded : !listFor("").loaded;
-  const emptySearch =
-    searching && Boolean(findList.current?.loaded) && total === 0;
+  const activeList = findList.current ?? listFor("");
+  const loading =
+    !activeList.loaded || (total === 0 && !activeList.currentLoaded);
+  const empty = !loading && total === 0;
   const entryAt = (row: number) => {
     if (findList.current)
       return { entry: findList.current.get(row), depth: 0, index: row };
     return normalEntryAt(row);
   };
+  // Only compare names in the rendered range, including rows that were
+  // placeholders when the range was first requested.
+  const names: string[] = [];
+  if (!searching && open.current.size) {
+    for (let i = range.first; i <= range.last && i < total; i++) {
+      const { entry } = normalEntryAt(i);
+      if (entry && !isDirectory(entry)) names.push(entry.name);
+    }
+  }
+  const duplicates = duplicateNames(names);
   useLayoutEffect(() => {
     const restore = pendingFind.current;
     if (
@@ -918,9 +947,9 @@ export function FileTree({
       }
     }
   });
-  const failed =
-    findList.current?.error ??
-    [...lists.current.values()].find((list) => list.error)?.error;
+  const failed = searching
+    ? findList.current?.error
+    : [...lists.current.values()].find((list) => list.error)?.error;
   const rootError = lists.current.get("")?.error;
   useEffect(() => {
     if (
@@ -1005,7 +1034,7 @@ export function FileTree({
       >
         <div
           ref={row.probe}
-          className={LIST_ROW_PROBE_CLASS}
+          className={cn(LIST_ROW_PROBE_CLASS, "mobile:h-10")}
           aria-hidden="true"
         />
         {(filterOpen || query) && (
@@ -1034,7 +1063,7 @@ export function FileTree({
             <Button
               variant="ghost"
               size="icon-sm"
-              className="[@media(pointer:coarse)]:size-10"
+              className="mobile:size-11 [@media(pointer:coarse)]:size-11"
               aria-label={t("Clear filter")}
               data-iori-action="file-filter-clear"
               onClick={() => {
@@ -1047,7 +1076,15 @@ export function FileTree({
             </Button>
           </div>
         )}
-        {Boolean(failed) && (
+        {!connected && !loading && !empty && (
+          <span
+            role="status"
+            className="px-3 py-1.5 text-xs text-muted-foreground"
+          >
+            {t("Disconnected")}
+          </span>
+        )}
+        {connected && Boolean(failed) && (
           <ReadingError
             retryLabel={t("Retry")}
             onRetry={() => {
@@ -1056,11 +1093,15 @@ export function FileTree({
                 if (list.error) list.retry();
             }}
           >
-            {readErrorCopy(failed, locale)}
+            {searching
+              ? searchErrorCopy(failed, locale)
+              : failed instanceof ReadError && failed.code === "path_not_found"
+                ? t("path_not_found")
+                : (readErrorCopy(failed, locale) ?? t("Could not read this."))}
           </ReadingError>
         )}
         <div className="relative flex min-h-0 flex-1 flex-col">
-          {loading && !failed && (
+          {connected && loading && !failed && (
             <ReadingLoading
               compact
               label={t("Loading")}
@@ -1068,8 +1109,13 @@ export function FileTree({
               className="pointer-events-none absolute inset-x-0 top-0 z-[1]"
             />
           )}
-          {emptySearch && !failed ? (
-            <ReadingEmpty compact title={t("No matches")} />
+          {!connected && (loading || empty) ? (
+            <ReadingEmpty compact title={t("Disconnected")} />
+          ) : empty && !failed ? (
+            <ReadingEmpty
+              compact
+              title={t(searching ? "No matches" : "No items to display")}
+            />
           ) : (
             <VirtualRows
               count={total}
@@ -1077,8 +1123,8 @@ export function FileTree({
               rowKey={(index) => entryAt(index).entry?.absolutePath ?? index}
               dataId={searching ? "file-find" : "file-tree"}
               role="tree"
-              label={ja ? "ファイル" : "Files"}
-              className="py-1"
+              label={t("settings.files")}
+              className="overflow-x-hidden py-1 [&_.reading-virtual-row]:w-full"
               scrollRequest={scroll}
               scrollAnchorRef={anchorRef}
               onUserScroll={cancelCorrection}
@@ -1154,17 +1200,25 @@ export function FileTree({
                 if (!entry)
                   return <div className="h-full" data-loading="true" />;
                 const directory = isDirectory(entry);
+                const showParent =
+                  searching || (!directory && duplicates.has(entry.name));
                 const gitStatus = !directory
                   ? gitStatusByPath?.get(entry.path)
                   : undefined;
                 const opened = open.current.has(entry.path);
                 const outside =
                   entry.kind === "symlink" &&
-                  entry.symlinkTarget !== "inside_root";
+                  entry.symlinkTarget !== "inside_root"
+                    ? t(
+                        entry.symlinkTarget === "broken"
+                          ? "broken link"
+                          : "outside",
+                      )
+                    : undefined;
                 const dirtyFolder =
                   directory && gitModifiedDirs?.has(entry.path);
                 const gitLabel = gitStatus
-                  ? kindName(gitStatus, ja)
+                  ? kindName(gitStatus, locale.startsWith("ja"))
                   : dirtyFolder
                     ? t("Contains modified files")
                     : undefined;
@@ -1249,8 +1303,8 @@ export function FileTree({
                   >
                     <div
                       className={cn(
-                        "relative flex h-full cursor-pointer items-center gap-1.5 pr-2 pl-[calc(0.5rem+var(--level,0)*0.75rem)] text-xs whitespace-nowrap text-foreground select-none",
-                        "before:pointer-events-none before:absolute before:inset-y-0 before:left-2 before:w-[calc(var(--level,0)*0.75rem)] before:bg-[repeating-linear-gradient(to_right,transparent_0_calc(0.75rem-1px),var(--border-subtle)_calc(0.75rem-1px)_0.75rem)] before:content-['']",
+                        "relative flex h-full cursor-pointer items-center gap-1.5 pr-2 pl-[calc(0.5rem+var(--indent))] text-xs whitespace-nowrap text-foreground select-none [--indent:min(25%,calc(var(--level,0)*0.75rem))] [@media(pointer:coarse)]:pr-0",
+                        "before:pointer-events-none before:absolute before:inset-y-0 before:left-2 before:w-(--indent) before:bg-[repeating-linear-gradient(to_right,transparent_0_calc(0.75rem-1px),var(--border-subtle)_calc(0.75rem-1px)_0.75rem)] before:content-['']",
                         "[@media(hover:hover)]:hover:bg-muted/70",
                         "group-data-[narrow=false]/split:data-[active]:bg-accent group-data-[narrow=false]/split:data-[active]:text-accent-foreground group-data-[narrow=false]/split:data-[active]:shadow-[inset_2px_0_0_var(--primary)]",
                         "group-focus/virtual:data-[focused]:outline-1 group-focus/virtual:data-[focused]:-outline-offset-1 group-focus/virtual:data-[focused]:outline-ring",
@@ -1262,14 +1316,8 @@ export function FileTree({
                         if (event.pointerType !== "mouse")
                           event.stopPropagation();
                       }}
-                      aria-label={
-                        gitLabel
-                          ? searching
-                            ? entry.path
-                            : entry.name
-                          : undefined
-                      }
-                      aria-description={gitLabel}
+                      aria-label={showParent ? entry.path : entry.name}
+                      aria-description={gitLabel ?? outside}
                       aria-level={depth + 1}
                       aria-selected={selected === entry.path}
                       aria-expanded={
@@ -1289,7 +1337,7 @@ export function FileTree({
                         (directory && dropFolder === entry.path) || undefined
                       }
                       style={{ "--level": depth } as CSSProperties}
-                      title={searching ? entry.path : entry.name}
+                      title={entry.path}
                       draggable
                       onDragStart={(event) => {
                         dragSource.current = {
@@ -1333,24 +1381,16 @@ export function FileTree({
                       ) : (
                         <FileCode className="size-3.5 shrink-0 text-muted-foreground" />
                       )}
-                      <span
-                        className={cn(
-                          "min-w-0 truncate",
-                          gitStatus && gitStatusColorClass(gitStatus),
-                        )}
-                      >
-                        {entry.name}
-                      </span>
-                      {searching && parentOf(entry.path) && (
-                        <span className="min-w-0 truncate text-xs text-muted-foreground">
-                          {parentOf(entry.path)}
-                        </span>
-                      )}
+                      <FileName
+                        name={entry.name}
+                        parent={
+                          showParent ? parentOf(entry.path) || "." : undefined
+                        }
+                        className={gitStatus && gitStatusColorClass(gitStatus)}
+                      />
                       {outside && (
                         <span className="min-w-0 truncate text-xs text-muted-foreground">
-                          {entry.symlinkTarget === "broken"
-                            ? t("broken link")
-                            : t("outside")}
+                          {outside}
                         </span>
                       )}
                       {gitStatus && (
@@ -1376,6 +1416,31 @@ export function FileTree({
                           aria-label={gitLabel}
                         />
                       )}
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        className="hidden h-full w-11 text-muted-foreground mobile:inline-flex [@media(pointer:coarse)]:inline-flex"
+                        aria-label={t("More actions")}
+                        aria-haspopup="menu"
+                        onKeyDown={(event) => event.stopPropagation()}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          // Reuse the row's long-press menu and its focus handling.
+                          const button = event.currentTarget;
+                          const bounds = button.getBoundingClientRect();
+                          button.dispatchEvent(
+                            new MouseEvent("contextmenu", {
+                              bubbles: true,
+                              cancelable: true,
+                              clientX: bounds.left,
+                              clientY: bounds.bottom,
+                            }),
+                          );
+                        }}
+                      >
+                        <MoreHorizontal aria-hidden="true" />
+                      </Button>
                     </div>
                   </PathMenu>
                 );

@@ -73,3 +73,18 @@ test("空白は翻訳せず、Issue の作成者と日付は文全体を翻訳�
   assert.equal(japanese(key), "{author}が{date}に作成");
   assert.equal(translator("en")(key), key);
 });
+
+test("Files・Git・PRで同じ英語のラベルを用途に応じて訳し分ける", () => {
+  const ja = translator("ja");
+  const en = translator("en");
+  for (const [key, english, japanese] of [
+    ["files.Rename", "Rename", "名前の変更"],
+    ["git.Copied", "Copied", "コピー"],
+    ["pr.Files", "Files", "変更ファイル"],
+  ]) {
+    assert.equal(en(key), english);
+    assert.equal(ja(key), japanese);
+  }
+  assert.equal(ja("Copied"), "コピーしました");
+  assert.equal(ja("Files"), "Files");
+});

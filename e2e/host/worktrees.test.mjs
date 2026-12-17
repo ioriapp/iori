@@ -2473,6 +2473,93 @@ test("ワークスペースの実行コマンドを共有し、Git の設定変�
     ).output([opened.folder.port, folder, folder].join("|"));
   }));
 
+test("履歴の優先取得は別のリポジトリを待たず、履歴順とポートの割り当てを変更しない", (t) =>
+  runHostTest(t, async ({ client, dataRoot, restart, stage }) => {
+    const { path, add } = await repository(dataRoot);
+    const other = join(dataRoot, "other");
+    execFileSync("git", ["init", "-q", other]);
+    const { folder } = await client.request("folders.open", { path });
+    const { folder: recent } = await client.request("folders.open", {
+      path: other,
+    });
+    const linked = join(dataRoot, "linked");
+    client = await restart({ whileStopped: () => add("linked") });
+    const priority = (priorityPath) =>
+      client.request("folders.history", { priorityPath });
+    const partial = await priority(linked);
+    assert.equal(partial.partial, true);
+    assert.deepEqual(
+      partial.folders.map((item) => item.path),
+      [path],
+    );
+    assert.equal(partial.folders[0].port, folder.port);
+    const worktree = partial.folders[0].worktrees.find(
+      (item) => item.path === linked,
+    );
+    assert.equal(worktree.port, undefined);
+    assert.equal(worktree.merged, undefined);
+    assert.deepEqual(await priority(dataRoot), { folders: [], partial: true });
+
+    // Hold the unrelated Git process until the selected folder has arrived.
+    const server = createServer();
+    const sockets = [];
+    server.on("connection", (socket) => {
+      sockets.push(socket);
+      if (sockets.length > 1) socket.end();
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const release = () => {
+      server.close();
+      for (const socket of sockets) socket.end();
+    };
+    t.signal.addEventListener("abort", release, { once: true });
+    const gitPath = join(dataRoot, "bin", "git");
+    const git = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+    await rm(gitPath);
+    await writeFile(
+      gitPath,
+      `#!/bin/sh
+if [ "$2" = '${other}' ] && [ "$4" = "--show-toplevel" ]; then
+  '${process.execPath}' -e 'require("node:net").connect(${server.address().port}, "127.0.0.1")'
+fi
+exec '${git}' "$@"
+`,
+      { mode: 0o755 },
+    );
+    stage(
+      "全件取得で別のリポジトリを読んでいる間に、選択したフォルダーを取得する",
+    );
+    const blocked = once(server, "connection");
+    const all = client.request("folders.history");
+    try {
+      await blocked;
+      const selected = await priority(path);
+      assert.equal(selected.partial, true);
+      assert.deepEqual(
+        selected.folders.map((item) => item.path),
+        [path],
+      );
+      assert.equal(selected.folders[0].openedAt, folder.openedAt);
+      assert.equal(sockets.length, 1);
+    } finally {
+      t.signal.removeEventListener("abort", release);
+      release();
+    }
+    const full = await all;
+    assert.equal(full.partial, undefined);
+    assert.deepEqual(
+      full.folders.map(({ path, openedAt }) => [path, openedAt]),
+      [
+        [other, recent.openedAt],
+        [path, folder.openedAt],
+      ],
+    );
+    assert.ok(
+      full.folders[1].worktrees.find((item) => item.path === linked).port,
+    );
+  }));
+
 test("ポート割り当てを再起動後も保持し、実行コマンドを同じタブで停止・再実行する", (t) =>
   runHostTest(t, async ({ client, dataRoot, restart }) => {
     const { path, add, git } = await repository(dataRoot);

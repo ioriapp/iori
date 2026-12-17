@@ -102,9 +102,9 @@ function TerminalFontSettings({
       const ok = await onSave(submitted);
       if (ok === false) throw new Error();
       saved.current = submitted;
-      // Keep edits made while the save was in progress.
-      setValue((current) => (current === raw ? submitted : current));
-      if (draft.current === raw) draft.current = submitted;
+      if (draft.current !== raw) return false;
+      draft.current = submitted;
+      setValue(submitted);
       setMessage(t("Settings saved"));
       return true;
     } catch {
@@ -486,7 +486,7 @@ export function DisplaySettings({
         {!isNativeMobile && (
           <>
             {selectRow(
-              "Right-click",
+              "Right-click in Terminal and CLI screens",
               preferences.terminalRightClick,
               [
                 ["menu", "Menu", "right-click-menu"],
@@ -518,7 +518,7 @@ export function DisplaySettings({
           </>
         )}
         <FieldRow
-          label={t("Show PR and CI status")}
+          label={t("Show PR and CI status in the sidebar")}
           error={preferenceError("showForgeStatus")}
         >
           <Switch
@@ -526,7 +526,7 @@ export function DisplaySettings({
             onCheckedChange={(checked) =>
               onPreferencesChange({ showForgeStatus: checked })
             }
-            aria-label={t("Show PR and CI status")}
+            aria-label={t("Show PR and CI status in the sidebar")}
             data-iori-action="display-forge-status"
           />
         </FieldRow>
@@ -547,6 +547,9 @@ export function DisplaySettings({
           <>
             <FieldRow
               label={t("Middle-click a tab to move into a new window")}
+              description={t(
+                "Available for Files, Git, file, and folder tabs.",
+              )}
               error={preferenceError("middleClickPopout")}
             >
               <Switch

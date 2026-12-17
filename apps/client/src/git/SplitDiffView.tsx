@@ -10,6 +10,8 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { ChevronsUpDown, Plus } from "lucide-react";
 import { cn } from "cn";
 import type { SyntaxSpan } from "@iori/protocol";
+import { ReadingError } from "../reading/ReadingError.tsx";
+import { readErrorCopy } from "../reading/transport.ts";
 import { translator } from "../i18n.ts";
 import { Button } from "../components/ui/button";
 import { PathMenu, type MenuAction } from "../reading/PathMenu.tsx";
@@ -143,7 +145,6 @@ export function SplitDiffView({
   renderRowBefore?: (sourceIndex: number) => ReactNode;
   extraActions?: MenuAction[];
 }) {
-  const ja = locale.startsWith("ja");
   const t = translator(locale);
   const containerRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -305,8 +306,8 @@ export function SplitDiffView({
               data-iori-action="diff-add-comment"
               data-side={side}
               data-line={lineNum}
-              aria-label={ja ? "コメントを追加" : "Add comment"}
-              title={ja ? "コメントを追加" : "Add comment"}
+              aria-label={t("Add comment")}
+              title={t("Add comment")}
               onClick={() =>
                 setComposing({
                   side,
@@ -346,6 +347,15 @@ export function SplitDiffView({
         } as CSSProperties
       }
     >
+      {Boolean(source.error) && (
+        <ReadingError
+          retryLabel={t("Retry")}
+          action="reading-retry"
+          onRetry={() => source.retry()}
+        >
+          {readErrorCopy(source.error, locale) ?? t("Could not read this.")}
+        </ReadingError>
+      )}
       <div
         ref={codeRow.probe}
         className={CODE_ROW_PROBE_CLASS}
@@ -358,7 +368,7 @@ export function SplitDiffView({
         aria-valuemin={MIN_SPLIT_RATIO}
         aria-valuemax={MAX_SPLIT_RATIO}
         aria-valuenow={Math.round(activeSplitRatio)}
-        aria-label={ja ? "左右の差分の幅" : "Split diff width"}
+        aria-label={t("Split diff width")}
         data-iori-action="git-split-diff-resize"
         className="absolute inset-y-0 z-10 w-px -translate-x-1/2 cursor-col-resize touch-none bg-transparent transition-colors before:absolute before:inset-y-0 before:-inset-x-[4px] before:content-[''] hover:bg-primary/60 focus-visible:bg-primary focus-visible:outline-none [@media(pointer:coarse)]:before:-inset-x-2"
         style={{ left: `${activeSplitRatio}%` }}
@@ -460,9 +470,11 @@ export function SplitDiffView({
                       onClick={() => onExpand?.(item.sourceIndex)}
                     >
                       <ChevronsUpDown />
-                      {t("{value1} unchanged lines").replace("{value1}", () =>
-                        String(item.omitted),
-                      )}
+                      {t(
+                        item.omitted === 1
+                          ? "{value1} unchanged line"
+                          : "{value1} unchanged lines",
+                      ).replace("{value1}", () => String(item.omitted))}
                     </Button>
                   </div>
                 );

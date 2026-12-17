@@ -155,7 +155,7 @@ function FolderPickerContent({
   const [busy, setBusy] = useState(false);
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState("");
-  const [canRetry, setCanRetry] = useState(false);
+  const [retryLabel, setRetryLabel] = useState<"Retry" | "Reload">();
   const inputEdited = useRef(false);
   const homePath = useRef<string>(undefined);
   const [retry, setRetry] = useState(0);
@@ -231,7 +231,7 @@ function FolderPickerContent({
     let active = true;
     setReady(false);
     setConnecting(!connection.getSnapshot().connectedHosts.includes(hostKey));
-    setCanRetry(false);
+    setRetryLabel(undefined);
     setError("");
     void connection
       .requestHost(hostKey, "folders.browse", {})
@@ -239,7 +239,7 @@ function FolderPickerContent({
         if (!active) return;
         if (!result?.ok) {
           setError(browseFailure());
-          setCanRetry(true);
+          setRetryLabel("Retry");
           return;
         }
         const home = result.result.homePath;
@@ -253,7 +253,7 @@ function FolderPickerContent({
       .catch(() => {
         if (active) {
           setError(browseFailure());
-          setCanRetry(true);
+          setRetryLabel("Retry");
         }
       })
       .finally(() => {
@@ -272,7 +272,7 @@ function FolderPickerContent({
     let active = true;
     setLoadedPath(undefined);
     if (tab !== "browse" || !ready) return;
-    setCanRetry(false);
+    setRetryLabel(undefined);
     if (!directory) {
       setBusy(false);
       return;
@@ -292,19 +292,19 @@ function FolderPickerContent({
               ? connectionFailure
               : result?.error.code) ?? "Could not browse Host folders. Retry.";
           setError(failure);
-          setCanRetry(
-            ![
-              "path_not_found",
-              "not_a_directory",
-              "permission_denied",
-            ].includes(failure),
+          setRetryLabel(
+            ["path_not_found", "not_a_directory", "permission_denied"].includes(
+              failure,
+            )
+              ? undefined
+              : "Retry",
           );
         }
       })
       .catch(() => {
         if (active) {
           setError(browseFailure());
-          setCanRetry(true);
+          setRetryLabel("Retry");
         }
       })
       .finally(() => {
@@ -332,7 +332,7 @@ function FolderPickerContent({
     const showError = fromInput ? setError : setRecentError;
     setOpening(true);
     showError("");
-    setCanRetry(false);
+    setRetryLabel(undefined);
     try {
       // Automations stores the chosen path without opening a workspace.
       let failure: string | undefined;
@@ -369,7 +369,7 @@ function FolderPickerContent({
     if (opening) return;
     setOpening(true);
     setError("");
-    setCanRetry(false);
+    setRetryLabel(undefined);
     try {
       const created = await connection.requestHost(hostKey, "folders.create", {
         parentPath,
@@ -381,24 +381,35 @@ function FolderPickerContent({
           .connectedHosts.includes(hostKey)
           ? connectionFailure
           : (created?.error.code ?? "Could not create the folder. Retry.");
-        setError(failure);
-        setCanRetry(
-          ![
+        setError(
+          failure === "permission_denied"
+            ? "You do not have permission to create a folder here."
+            : failure,
+        );
+        setRetryLabel(
+          [
             "path_not_found",
             "not_a_directory",
             "permission_denied",
             "already_exists",
             "invalid_request",
-          ].includes(failure),
+          ].includes(failure)
+            ? undefined
+            : "Reload",
         );
         if (failure === "already_exists") setRetry((value) => value + 1);
         return;
       }
-      const failure = await onOpen(hostKey, created.result.path);
-      if (failure) setError(failure);
+      const openFailed = await onOpen(hostKey, created.result.path).catch(
+        () => true,
+      );
+      if (openFailed) {
+        setError("The folder was created but could not be opened.");
+        setRetryLabel("Reload");
+      }
     } catch {
       setError("Could not create the folder. Retry.");
-      setCanRetry(true);
+      setRetryLabel("Reload");
     } finally {
       setPendingCreate(undefined);
       setOpening(false);
@@ -723,7 +734,7 @@ function FolderPickerContent({
                       >
                         {t(error)}
                       </p>
-                      {canRetry && (
+                      {retryLabel && (
                         <Button
                           variant="outline"
                           size="sm"
@@ -734,7 +745,7 @@ function FolderPickerContent({
                             else setHomeRetry((value) => value + 1);
                           }}
                         >
-                          {t("Retry")}
+                          {t(retryLabel)}
                         </Button>
                       )}
                     </div>
@@ -896,12 +907,11 @@ function FolderPickerContent({
                 }
               >
                 <span className="truncate">
-                  {purpose === "select"
-                    ? t('Create and use "{name}"').replace(
-                        "{name}",
-                        () => pendingCreate.name,
-                      )
-                    : t("Create folder")}
+                  {t(
+                    purpose === "select"
+                      ? 'Create and use "{name}"'
+                      : 'Create and add "{name}"',
+                  ).replace("{name}", () => pendingCreate.name)}
                 </span>
               </Button>
             </DialogFooter>

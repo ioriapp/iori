@@ -22,7 +22,6 @@ export function IssuesFailure({
   form: "notice" | "line";
   className?: string;
 }) {
-  const ja = locale.startsWith("ja");
   const t = translator(locale);
   return (
     <ForgeFailure
@@ -33,12 +32,8 @@ export function IssuesFailure({
         subject === "labels"
           ? t("Could not load labels.")
           : subject === "list"
-            ? ja
-              ? "Issueを読み込めませんでした。"
-              : "Could not read the Issues."
-            : ja
-              ? "このIssueを読み込めませんでした。"
-              : "Could not read this Issue."
+            ? t("Could not read the Issues.")
+            : t("Could not read this Issue.")
       }
       failure={forgeFailureOf(error)}
       locale={locale}

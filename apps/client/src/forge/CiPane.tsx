@@ -1,3 +1,4 @@
+import { shortcutTitle } from "../reading/format.ts";
 import { translator } from "../i18n.ts";
 import { useNarrowBack } from "../reading/useNarrowBack.ts";
 import {
@@ -116,7 +117,7 @@ export function CiSectionTabs({
     <div
       role="tablist"
       aria-label="PR / CI"
-      className="flex shrink-0 items-stretch self-stretch"
+      className="flex min-h-9 shrink-0 items-stretch self-stretch mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
     >
       <button
         ref={prTabRef}
@@ -126,7 +127,7 @@ export function CiSectionTabs({
         tabIndex={activeSection === "pr" ? 0 : -1}
         data-iori-action="ci-section-pr"
         className={cn(
-          "inline-flex cursor-pointer items-center border-b-2 px-2.5 text-xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset [@media(pointer:coarse)]:px-3",
+          "inline-flex min-w-10 cursor-pointer items-center justify-center border-b-2 px-2 text-xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset @lg:px-3",
           activeSection === "pr"
             ? "border-primary text-foreground"
             : "border-transparent text-muted-foreground hover:text-foreground",
@@ -144,7 +145,7 @@ export function CiSectionTabs({
         tabIndex={activeSection === "ci" ? 0 : -1}
         data-iori-action="ci-section-ci"
         className={cn(
-          "inline-flex cursor-pointer items-center border-b-2 px-2.5 text-xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset [@media(pointer:coarse)]:px-3",
+          "inline-flex min-w-10 cursor-pointer items-center justify-center border-b-2 px-2 text-xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset @lg:px-3",
           activeSection === "ci"
             ? "border-primary text-foreground"
             : "border-transparent text-muted-foreground hover:text-foreground",
@@ -233,7 +234,7 @@ export function CiDetailHeader({
           compact={compact}
           size="xs"
           variant="outline"
-          className="shrink-0 [@media(pointer:coarse)]:min-h-11"
+          className="shrink-0 mobile:min-h-11 mobile:min-w-11 [@media(pointer:coarse)]:min-h-11"
           onSend={onSendFailure}
         />
       )}
@@ -241,9 +242,9 @@ export function CiDetailHeader({
         <Button
           variant="ghost"
           size="icon-sm"
-          className="shrink-0 [@media(pointer:coarse)]:size-11"
+          className="shrink-0 mobile:size-11 [@media(pointer:coarse)]:size-11"
           aria-label={t("Find in log")}
-          title={`${t("Find in log")} (Ctrl+F)`}
+          title={shortcutTitle(t, t("Find in log"), "Ctrl+F")}
           data-iori-action="ci-log-find"
           onClick={onOpenFind}
         >
@@ -257,7 +258,7 @@ export function CiDetailHeader({
               <Button
                 variant="ghost"
                 size="icon-sm"
-                className="shrink-0 [@media(pointer:coarse)]:size-11"
+                className="shrink-0 mobile:size-11 [@media(pointer:coarse)]:size-11"
                 aria-label={t("More actions")}
                 title={t("More actions")}
                 data-iori-action="ci-detail-more"
@@ -270,7 +271,7 @@ export function CiDetailHeader({
                 <DropdownMenuCheckboxItem
                   checked={wrap}
                   data-iori-action="ci-log-wrap"
-                  className="[@media(pointer:coarse)]:min-h-11"
+                  className="mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
                   onCheckedChange={() => onToggleWrap()}
                 >
                   <WrapText />
@@ -280,7 +281,7 @@ export function CiDetailHeader({
               {jobUrl && onOpenBrowser && (
                 <DropdownMenuItem
                   data-iori-action="ci-job-open-browser"
-                  className="[@media(pointer:coarse)]:min-h-11"
+                  className="mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
                   onSelect={onOpenBrowser}
                 >
                   <ExternalLink />
@@ -296,7 +297,7 @@ export function CiDetailHeader({
             <Button
               variant={wrap ? "secondary" : "ghost"}
               size="icon-sm"
-              className="[@media(pointer:coarse)]:size-11"
+              className="mobile:size-11 [@media(pointer:coarse)]:size-11"
               aria-pressed={wrap}
               aria-label={t("Wrap long lines")}
               title={t("Wrap long lines")}
@@ -310,7 +311,7 @@ export function CiDetailHeader({
             <Button
               variant="ghost"
               size="icon-sm"
-              className="[@media(pointer:coarse)]:size-11"
+              className="mobile:size-11 [@media(pointer:coarse)]:size-11"
               aria-label={t("Open this job in browser")}
               title={t("Open this job in browser")}
               data-iori-action="ci-job-open-browser"
@@ -487,6 +488,8 @@ function CiWorkspace({
   const [prReads, setPrReads] = useState(0);
   const [findRequest, setFindRequest] = useState(0);
   const [failureContext, setFailureContext] = useState<{
+    jobId: string;
+    hasLines: boolean;
     failedStepName?: string;
     errorExcerpt: string;
   }>();
@@ -495,6 +498,7 @@ function CiWorkspace({
     kind: "rerun-failed" | "rerun-all" | "cancel";
   }>();
   const [actionFailed, setActionFailed] = useState<{
+    kind: "rerun-failed" | "rerun-all" | "cancel";
     forge?: ForgeReadFailure;
   }>();
   const [cancelTarget, setCancelTarget] = useState<{
@@ -505,6 +509,7 @@ function CiWorkspace({
   const redetect = useRef(false);
   const prRedetect = useRef(false);
   const reread = () => {
+    setActionFailed(undefined);
     redetect.current = true;
     prRedetect.current = true;
     setReads((value) => value + 1);
@@ -693,11 +698,12 @@ function CiWorkspace({
         setReads((value) => value + 1);
       } else {
         setActionFailed({
+          kind: failedOnly ? "rerun-failed" : "rerun-all",
           forge: response?.ok === false ? response.error.forge : undefined,
         });
       }
     } catch {
-      setActionFailed({});
+      setActionFailed({ kind: failedOnly ? "rerun-failed" : "rerun-all" });
     } finally {
       setActionBusy(undefined);
     }
@@ -716,11 +722,12 @@ function CiWorkspace({
         setReads((value) => value + 1);
       } else {
         setActionFailed({
+          kind: "cancel",
           forge: response?.ok === false ? response.error.forge : undefined,
         });
       }
     } catch {
-      setActionFailed({});
+      setActionFailed({ kind: "cancel" });
     } finally {
       setActionBusy(undefined);
       setCancelTarget(undefined);
@@ -774,7 +781,6 @@ function CiWorkspace({
   const ciSummary = useMemo<
     { state: ForgeCiState; label: string } | undefined
   >(() => {
-    const ja = locale.startsWith("ja");
     if (ci && (ci.runs.length > 0 || ci.results.length > 0)) {
       const items: ForgeCiStatusOf[] = [
         ...ci.runs.flatMap((run) => (run.jobs.length > 0 ? run.jobs : [run])),
@@ -793,30 +799,30 @@ function CiWorkspace({
       if (failedCount > 0) {
         return {
           state: "failed",
-          label: ja
-            ? `CI失敗（${failedCount}/${total}）`
-            : `CI failed (${failedCount}/${total})`,
+          label: t("CI failed ({count}/{total})")
+            .replace("{count}", String(failedCount))
+            .replace("{total}", String(total)),
         };
       }
       if (runningCount > 0) {
         return {
           state: "running",
-          label: ja
-            ? `CI実行中（${runningCount}/${total}）`
-            : `CI running (${runningCount}/${total})`,
+          label: t("CI running ({count}/{total})")
+            .replace("{count}", String(runningCount))
+            .replace("{total}", String(total)),
         };
       }
       if (passedCount > 0) {
         return {
           state: "passed",
-          label: ja
-            ? `CI通過（${passedCount}/${total}）`
-            : `CI passed (${passedCount}/${total})`,
+          label: t("CI passed ({count}/{total})")
+            .replace("{count}", String(passedCount))
+            .replace("{total}", String(total)),
         };
       }
       return {
         state: "other",
-        label: ja ? `CI（${total}件）` : `CI (${total})`,
+        label: t("CI ({total})").replace("{total}", String(total)),
       };
     }
     const checks = forgeMark(hostKey, root)?.checks;
@@ -833,10 +839,10 @@ function CiWorkspace({
     prView?.pr?.number ?? forgeMark(hostKey, root)?.pullRequest?.number;
   const head = (
     <div
-      className="flex h-9 shrink-0 min-w-0 items-center gap-2 border-b border-border bg-background px-1.5 [@media(pointer:coarse)]:min-h-11"
+      className="flex min-w-0 shrink-0 flex-wrap items-center gap-x-1 border-b border-border bg-background px-1.5 @lg:flex-nowrap @2xl:gap-x-2"
       data-iori-part="ci-head"
     >
-      <div className="flex min-w-0 max-w-[38%] shrink items-center [&>*]:min-w-0 [&>*]:max-w-full [&>*]:font-normal [&>*]:[@media(pointer:coarse)]:min-h-11 [&>*]:[@media(pointer:coarse)]:min-w-11">
+      <div className="flex min-w-0 flex-1 items-center @lg:max-w-[36%] @lg:flex-initial [&>*]:min-w-0 [&>*]:max-w-full [&>*]:font-normal mobile:[&>*]:min-h-11">
         <WorktreePicker
           label={label}
           root={root}
@@ -852,11 +858,11 @@ function CiWorkspace({
       />
       {activeSection === "ci" && hasCi && ci?.commit && (
         <span
-          className="flex min-w-0 flex-1 items-baseline gap-2 overflow-hidden whitespace-nowrap"
+          className="grid flex-1 grid-cols-[max-content_minmax(0,1fr)] items-baseline gap-2 whitespace-nowrap @max-lg:order-last @max-lg:basis-full @max-lg:px-2 @max-lg:pb-2"
           title={`${ci.commit.sha} ${ci.commit.subject ?? ""}`.trim()}
           data-iori-part="ci-commit"
         >
-          <code className="shrink-0 font-mono text-xs text-muted-foreground">
+          <code className="font-mono text-xs text-muted-foreground">
             {ci.commit.sha.slice(0, 7)}
           </code>
           {ci.commit.subject && (
@@ -870,7 +876,7 @@ function CiWorkspace({
         <Button
           variant="ghost"
           size="icon-sm"
-          className="[@media(pointer:coarse)]:size-11"
+          className="mobile:size-11 [@media(pointer:coarse)]:size-11"
           aria-label={t("Reload")}
           title={t("Reload")}
           pending={activeSection === "pr" ? prLoading : loading}
@@ -883,16 +889,14 @@ function CiWorkspace({
           <Button
             variant="ghost"
             size="sm"
-            className="font-normal text-muted-foreground hover:text-foreground @max-[32.5rem]:size-7 @max-[32.5rem]:px-0 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
+            className="font-normal text-muted-foreground hover:text-foreground @max-2xl:size-8 @max-2xl:px-0 mobile:min-h-11 mobile:min-w-11 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
             aria-label={t("Open in browser")}
             title={t("Open in browser")}
             data-iori-action="ci-open-browser"
             onClick={() => openUrl(ci.url)}
           >
             <ExternalLink />
-            <span className="@max-[32.5rem]:hidden">
-              {t("Open in browser")}
-            </span>
+            <span className="@max-2xl:hidden">{t("Open in browser")}</span>
           </Button>
         )}
       </span>
@@ -900,16 +904,13 @@ function CiWorkspace({
   );
   const failure = (failed || actionFailed) && (
     <CiFailure
-      subject="ci"
+      subject={actionFailed?.kind ?? "ci"}
       form={ci ? "line" : "notice"}
       className={ci ? "mx-3 my-2" : undefined}
       failure={(actionFailed ?? failed)?.forge}
       locale={locale}
       recovery={{
-        onRetry: () => {
-          setActionFailed(undefined);
-          reread();
-        },
+        onRetry: reread,
         onOpenIntegrations,
         onOpenWorkspaceSettings,
       }}
@@ -993,7 +994,7 @@ function CiWorkspace({
               title={run.name}
             >
               <CiStateIcon state={runState} />
-              <span className="min-w-0 flex-1 truncate">{run.name}</span>
+              <span className="min-w-0 flex-auto truncate">{run.name}</span>
               {run.event && (
                 <span className="min-w-0 shrink-[1000] truncate text-xs font-normal text-muted-foreground">
                   {run.event}
@@ -1001,7 +1002,7 @@ function CiWorkspace({
                 </span>
               )}
               {runMeta && (
-                <span className="ml-auto max-w-[55%] shrink-0 truncate text-xs font-normal text-muted-foreground">
+                <span className="ml-auto max-w-[35%] shrink-0 truncate text-xs font-normal text-muted-foreground">
                   {runMeta}
                 </span>
               )}
@@ -1019,7 +1020,7 @@ function CiWorkspace({
                   title={t("Rerun failed jobs")}
                   data-iori-action="ci-rerun-failed"
                   data-run-id={run.id}
-                  className="shrink-0 [@media(pointer:coarse)]:size-9"
+                  className="shrink-0 mobile:size-10 [@media(pointer:coarse)]:size-10"
                   onClick={() => void rerunWorkflow(run.id, true)}
                 >
                   <RotateCcw />
@@ -1039,7 +1040,7 @@ function CiWorkspace({
                   title={t("Rerun all")}
                   data-iori-action="ci-rerun-all"
                   data-run-id={run.id}
-                  className="shrink-0 [@media(pointer:coarse)]:size-9"
+                  className="shrink-0 mobile:size-10 [@media(pointer:coarse)]:size-10"
                   onClick={() => void rerunWorkflow(run.id, false)}
                 >
                   <RotateCw />
@@ -1058,7 +1059,7 @@ function CiWorkspace({
                   title={t("Cancel workflow")}
                   data-iori-action="ci-cancel-run"
                   data-run-id={run.id}
-                  className="shrink-0 text-destructive hover:text-destructive [@media(pointer:coarse)]:size-9"
+                  className="shrink-0 text-destructive hover:text-destructive mobile:size-10 [@media(pointer:coarse)]:size-10"
                   onClick={() =>
                     setCancelTarget({ runId: run.id, runName: run.name })
                   }
@@ -1106,7 +1107,7 @@ function CiWorkspace({
     <Button
       variant="ghost"
       size="icon-sm"
-      className="[@media(pointer:coarse)]:size-11"
+      className="mobile:size-11 [@media(pointer:coarse)]:size-11"
       data-iori-action={narrow ? "ci-back" : "toggle-ci-list"}
       aria-label={
         narrow
@@ -1159,7 +1160,12 @@ function CiWorkspace({
           forgeCiState(selected.job.status) === "failed"
         }
         agentTargets={onSendTextToTerminal ? agentTargets : []}
-        hasLogs={selected.kind === "job" && Boolean(ci.logs)}
+        hasLogs={
+          selected.kind === "job" &&
+          Boolean(ci.logs) &&
+          failureContext?.jobId === selected.job.id &&
+          failureContext.hasLines
+        }
         wrap={preferences.ciLogWrap}
         jobUrl={selected.kind === "job" ? selected.job.url : undefined}
         locale={locale}
@@ -1217,7 +1223,7 @@ function CiWorkspace({
           <Button
             variant="outline"
             size="sm"
-            className="[@media(pointer:coarse)]:min-h-11"
+            className="mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
             data-iori-action="ci-detail-open-browser"
             onClick={() =>
               openUrl(
@@ -1248,10 +1254,11 @@ function CiWorkspace({
           type="button"
           variant="outline"
           size="sm"
+          className="mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
           data-iori-action="ci-empty-open-pr"
           onClick={() => update({ section: "pr" })}
         >
-          {locale.startsWith("ja") ? "PRを開く" : "Open PR"}
+          {t("Open PR")}
         </Button>
       </ForgeNotice>
     ) : ci && ci.runs.length === 0 && ci.results.length === 0 ? (

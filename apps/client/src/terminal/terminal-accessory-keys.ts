@@ -9,6 +9,8 @@ export type TerminalAccessoryKey = {
   label: string;
   bytes: string;
   accessibilityLabel?: string;
+  /** The full text the user entered, kept separate from translation keys. */
+  literalLabel?: string;
   repeatable?: boolean;
   modifier?: "ctrl" | "alt";
   shortcut?: TerminalShortcutBinding;

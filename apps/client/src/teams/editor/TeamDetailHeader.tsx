@@ -36,7 +36,7 @@ export function TeamSaveStatus({
   }
   return (
     <Badge variant="neutral" role="status">
-      {t(saveMessage ? "Settings saved" : "Saved")}
+      {t(saveMessage || "Saved")}
     </Badge>
   );
 }
@@ -180,13 +180,15 @@ export function TeamDetailHeader({
       </header>
 
       {/* Mobile status / unsaved amber bar (flat hairline exception a) */}
-      {isMobile && (dirty || saveMessage.startsWith("Could")) && (
+      {isMobile && (dirty || saveMessage) && (
         <div
           className={cn(
             "flex flex-wrap items-center justify-between gap-2 border-b px-3.5 py-2 text-xs",
             saveMessage.startsWith("Could")
               ? "border-status-failed-border bg-status-failed-bg/45"
-              : "border-status-waiting-border bg-status-waiting-bg/55",
+              : dirty
+                ? "border-status-waiting-border bg-status-waiting-bg/55"
+                : "border-border",
           )}
         >
           <div className="flex min-w-0 items-center gap-2">

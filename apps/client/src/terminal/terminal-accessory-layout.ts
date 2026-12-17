@@ -75,7 +75,7 @@ export function customAccessoryKey(
     id: key.id,
     label: key.enter ? `${label} ↵` : label,
     bytes: key.enter ? `${key.text}\r` : key.text,
-    accessibilityLabel: key.text,
+    literalLabel: key.text,
   };
 }
 

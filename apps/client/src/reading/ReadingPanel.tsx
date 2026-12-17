@@ -76,6 +76,7 @@ export function ReadingPanel({
   if (props.kind === "files" || props.kind === "file")
     return (
       <FilesPane
+        hostLabel={host.hostName}
         transport={transport}
         hostKey={hostKey}
         root={root}

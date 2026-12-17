@@ -144,7 +144,9 @@ export function RoleEditorSection({
             </h2>
             <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
               {candidateRows.length > 0
-                ? t("Candidates are tried in this order.")
+                ? t(
+                    "Candidates within the pace margin are preferred and selected from top to bottom.",
+                  )
                 : team.parent.cli
                   ? t(
                       "No candidates. Runs with the orchestrator's settings ({model}).",

@@ -22,7 +22,6 @@ import {
 import { cn } from "cn";
 import { connection } from "../connection.ts";
 import { native } from "../native.ts";
-import { basename } from "../workspace-panel.tsx";
 import {
   Select,
   SelectContent,
@@ -74,6 +73,13 @@ export const hostSections: {
 // Selects on the sidebar surface: no card fill, a quiet sidebar hairline.
 const navSelectClass =
   "w-full min-w-0 justify-between border-sidebar-border bg-transparent text-xs hover:bg-sidebar-accent/70 dark:bg-transparent dark:hover:bg-sidebar-accent/70";
+
+export type WorkspaceOption = Pick<
+  FolderHistoryItem,
+  "workspacePath" | "kind"
+> & {
+  label: string;
+};
 
 function NavItemButton({
   active,
@@ -145,8 +151,8 @@ export function SettingsNav({
   host?: HostInfo;
   state: ReturnType<typeof connection.getSnapshot>;
   preferences: Preferences;
-  repository?: FolderHistoryItem;
-  repositoryItems: FolderHistoryItem[];
+  repository?: WorkspaceOption;
+  repositoryItems: WorkspaceOption[];
   hasUnsavedChanges: boolean;
   onSectionChange: (section: SettingsSection) => void;
   onRegisterNewHost: () => void;
@@ -346,16 +352,17 @@ export function SettingsNav({
                 data-iori-action="settings-repository-select"
                 title={repository.workspacePath}
               >
-                <SelectValue>{basename(repository.workspacePath)}</SelectValue>
+                <SelectValue>{repository.label}</SelectValue>
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent className="max-w-(--radix-select-content-available-width)">
                 {repositoryItems.map((item) => (
                   <SelectItem
                     key={item.workspacePath}
                     value={item.workspacePath}
                     data-iori-repository-path={item.workspacePath}
+                    className="whitespace-normal [overflow-wrap:anywhere]"
                   >
-                    {basename(item.workspacePath)}
+                    {item.label}
                   </SelectItem>
                 ))}
               </SelectContent>

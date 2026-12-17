@@ -23,6 +23,10 @@ import {
 } from "../components/ui/command.tsx";
 import { Kbd } from "../components/ui/kbd.tsx";
 import { elapsedTime } from "../teams/board-i18n.ts";
+import {
+  HostDataNotices,
+  type HostDataNotice,
+} from "../workspace/HostDataNotices.tsx";
 
 export type QuickOpenItemKind =
   "worktree" | "agent" | "terminal" | "child" | "pr";
@@ -62,6 +66,7 @@ export type QuickOpenAllDialogProps<
   query: string;
   onQueryChange: (query: string) => void;
   hasAnyEntries: boolean;
+  dataNotices: HostDataNotice[];
   toCheck: readonly T[];
   recent: readonly T[];
   filtered: readonly T[];
@@ -195,6 +200,7 @@ function QuickOpenRow<T extends QuickOpenDisplayEntry>({
       {isMobile && dotState && (
         <StatusDot
           state={dotState}
+          label={t(statusWord ?? "Idle")}
           animated={entry.status === "running"}
           t={t}
         />
@@ -245,6 +251,7 @@ function QuickOpenRow<T extends QuickOpenDisplayEntry>({
           {!isMobile && dotState && (
             <StatusDot
               state={dotState}
+              label={t(statusWord ?? "Idle")}
               animated={entry.status === "running"}
               t={t}
             />
@@ -294,6 +301,7 @@ export function QuickOpenAllDialog<T extends QuickOpenDisplayEntry>({
   query,
   onQueryChange,
   hasAnyEntries,
+  dataNotices,
   toCheck,
   recent,
   filtered,
@@ -320,6 +328,7 @@ export function QuickOpenAllDialog<T extends QuickOpenDisplayEntry>({
   wasOpenRef.current = open;
 
   const hasQuery = query.trim().length > 0;
+  const searchLabel = t("Jump to a folder, worktree, Agent, Terminal, or PR…");
   const hasResults =
     hasAnyEntries &&
     (hasQuery ? filtered.length > 0 : toCheck.length > 0 || recent.length > 0);
@@ -335,7 +344,7 @@ export function QuickOpenAllDialog<T extends QuickOpenDisplayEntry>({
       open={open}
       onOpenChange={onOpenChange}
       title={t("Quick Open")}
-      description={t("Jump to worktree, Agent, Terminal, or PR…")}
+      description={searchLabel}
       showCloseButton={false}
       onOpenAutoFocus={(event) => {
         if (isMobile) {
@@ -370,15 +379,17 @@ export function QuickOpenAllDialog<T extends QuickOpenDisplayEntry>({
       )}
     >
       <Command
+        label={searchLabel}
         shouldFilter={false}
         loop
         data-iori-view="quick-open-all"
-        className="flex min-h-0 flex-1 flex-col"
+        className="flex min-h-0 flex-1 flex-col mobile:[&_[data-slot=input-group]]:min-h-[46px] mobile:[&_[data-slot=input-group-addon]]:py-0"
       >
         <CommandInput
           value={query}
           onValueChange={onQueryChange}
-          placeholder={t("Jump to worktree, Agent, Terminal, or PR…")}
+          aria-label={searchLabel}
+          placeholder={searchLabel}
           data-iori-field="quick-open-all-input"
           autoFocus={!isMobile}
           onCompositionStart={() => {
@@ -393,7 +404,7 @@ export function QuickOpenAllDialog<T extends QuickOpenDisplayEntry>({
                 type="button"
                 variant="ghost"
                 size="icon-sm"
-                className="size-7 text-muted-foreground hover:text-foreground"
+                className="size-[44px] text-muted-foreground hover:text-foreground"
                 aria-label={t("Close")}
                 onClick={() => onOpenChange(false)}
               >
@@ -404,21 +415,29 @@ export function QuickOpenAllDialog<T extends QuickOpenDisplayEntry>({
         />
 
         <CommandList
+          label={t("Suggestions")}
           showScrollbar
           className={
             isMobile ? "min-h-0 max-h-none flex-1" : "max-h-[19.75rem]"
           }
         >
+          {!hasResults && dataNotices.length > 0 && (
+            <div className="p-3">
+              <HostDataNotices notices={dataNotices} t={t} />
+            </div>
+          )}
           {!hasAnyEntries ? (
             <div className="flex flex-col items-center gap-3 px-4 py-8 text-center">
-              <p className="text-xs text-muted-foreground">
-                {t("No worktrees or Agents yet.")}
-              </p>
+              {dataNotices.length === 0 && (
+                <p className="text-xs text-muted-foreground">
+                  {t("No folders, worktrees, or Agents yet.")}
+                </p>
+              )}
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
-                className="h-7 gap-1.5 px-2.5 text-xs [@media(pointer:coarse)]:min-h-10"
+                className="h-7 gap-1.5 px-2.5 text-xs mobile:min-h-[40px] pointer-coarse:min-h-[40px]"
                 onClick={() => {
                   suppressRestoreFocusRef.current = true;
                   onAddFolder();
@@ -431,9 +450,11 @@ export function QuickOpenAllDialog<T extends QuickOpenDisplayEntry>({
             </div>
           ) : hasQuery ? (
             filtered.length === 0 ? (
-              <div className="px-4 py-8 text-center text-xs text-muted-foreground">
-                {t("No matches")}
-              </div>
+              dataNotices.length === 0 && (
+                <div className="px-4 py-8 text-center text-xs text-muted-foreground">
+                  {t("No matches")}
+                </div>
+              )
             ) : (
               <CommandGroup>
                 {filtered.map((entry) => (

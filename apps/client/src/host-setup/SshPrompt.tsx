@@ -10,7 +10,7 @@ import {
   Text,
 } from "../components/flow/Notice.tsx";
 import type { SshPrompt as Prompt } from "./ssh-events.ts";
-import { message } from "./ssh-errors.ts";
+import { sshPromptText } from "./ssh-errors.ts";
 
 export function SshPrompt({
   prompt,
@@ -27,29 +27,15 @@ export function SshPrompt({
   const [answer, setAnswer] = useState("");
   const hostKey = value.kind === "hostKeyNew";
   const notification = value.kind === "notification";
-  const values = {
-    host: value.host ?? "",
-    address: value.address ?? value.host ?? "",
-    user: value.user ?? "",
-    key: value.key ?? "",
-  };
-  const secretLabel =
-    value.kind === "passphrase"
-      ? message(t, "Passphrase for {key}", values)
-      : value.kind === "password"
-        ? message(t, "{user}@{host} password", values)
-        : t("SSH response");
+  const { label, passwordError, firstConnection, host } = sshPromptText(
+    prompt,
+    t,
+  );
   return (
     <div className="grid content-start gap-3" data-iori-state="ssh-prompt">
-      {value.kind === "password" && value.attempt > 1 && (
+      {passwordError && (
         <Failure>
-          <P>
-            {message(
-              t,
-              "Could not sign in to {user}@{host}. Check the password and enter it again.",
-              values,
-            )}
-          </P>
+          <P>{passwordError}</P>
         </Failure>
       )}
       <form
@@ -63,15 +49,7 @@ export function SshPrompt({
       >
         {hostKey ? (
           <>
-            <Text names={[values.host]}>
-              {message(
-                t,
-                value.address
-                  ? "This is the first connection to {host} ({address}). Check that the displayed key fingerprint matches the one for {host}."
-                  : "This is the first connection to {host}. Check that the displayed key fingerprint matches the one for {host}.",
-                values,
-              )}
-            </Text>
+            <Text names={[host]}>{firstConnection}</Text>
             {value.fingerprint && (
               <code className="font-mono text-xs [font-variant-ligatures:none] [overflow-wrap:anywhere]">
                 {value.fingerprint}
@@ -91,7 +69,7 @@ export function SshPrompt({
             ) : null}
             <label className="grid min-w-0 gap-2 text-sm">
               <span className="font-medium text-foreground [overflow-wrap:anywhere]">
-                {secretLabel}
+                {label}
               </span>
               <Input
                 type="password"

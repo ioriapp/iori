@@ -1,6 +1,10 @@
 import { useState } from "react";
 import { CornerDownRight } from "lucide-react";
-import type { TerminalCloseItem } from "@iori/protocol";
+import type {
+  TerminalCloseItem,
+  TerminalListResult,
+  TerminalSummary,
+} from "@iori/protocol";
 import { Warning } from "../components/flow/Notice.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Checkbox } from "../components/ui/checkbox.tsx";
@@ -38,6 +42,36 @@ const workStates = {
   question: "Question",
 };
 
+// The close preview only reports work that needs confirmation.
+function inactiveState(terminal: TerminalSummary) {
+  const { cliStatus, runCommand } = terminal;
+  if (runCommand?.state === "exited")
+    return runCommand.exitCode === undefined
+      ? "Stopped"
+      : runCommand.exitCode === 0
+        ? "Done"
+        : "Failed";
+  if (
+    terminal.state === "error" ||
+    terminal.setup?.state === "failed" ||
+    cliStatus?.outcome === "failure"
+  )
+    return "Failed";
+  if (terminal.state === "exited") return "Exited";
+  if (
+    terminal.cliResumePending ||
+    terminal.restartPending ||
+    cliStatus?.state === "stopped"
+  )
+    return "Stopped";
+  if (cliStatus?.state === "done") return "Done";
+  if (
+    cliStatus?.state === "idle" ||
+    (!terminal.cli && !runCommand && terminal.state === "running")
+  )
+    return "Idle";
+}
+
 const clock = new Intl.DateTimeFormat("en-US", {
   hour: "2-digit",
   minute: "2-digit",
@@ -68,11 +102,13 @@ function closeParams({ paths, items, selectedIds }: Confirmation) {
 
 export function useTerminalCloseAll({
   connectionIdOf,
+  terminalLists,
   onClosed,
   onRefresh,
   t,
 }: {
   connectionIdOf: (hostKey: string) => string | undefined;
+  terminalLists: Record<string, TerminalListResult>;
   onClosed: (hostKey: string, terminalIds: string[]) => void;
   onRefresh: (hostKey: string) => void;
   t: (key: string) => string;
@@ -83,14 +119,6 @@ export function useTerminalCloseAll({
   const close = async (target: CloseTarget | Confirmation) => {
     const { hostKey, paths, label, worktreeLabels } = target;
     const previous = "operationId" in target ? target : undefined;
-    const connectionId = connectionIdOf(hostKey);
-    if (!connectionId) {
-      if (previous) {
-        setConfirmation(undefined);
-        onRefresh(hostKey);
-      }
-      return;
-    }
     const notify = (text: string) =>
       notices.show({
         key: `terminal-close-all:${hostKey}`,
@@ -98,6 +126,12 @@ export function useTerminalCloseAll({
         text,
         dismissible: true,
       });
+    const connectionId = connectionIdOf(hostKey);
+    if (!connectionId) {
+      if (previous) setConfirmation(undefined);
+      notify(t("Reconnect to the Host to close terminals."));
+      return;
+    }
     setBusy(true);
     try {
       const result = await terminalRequest(
@@ -171,8 +205,20 @@ export function useTerminalCloseAll({
     (item) => item.isTeamParent && confirmation.selectedIds.has(item.id),
   );
 
-  const workLabel = ({ state, command }: TerminalCloseItem) => {
-    if (!state) return t("Idle");
+  const summaries = new Map(
+    confirmation
+      ? terminalLists[confirmation.hostKey]?.terminals.map((item) => [
+          item.id,
+          item,
+        ])
+      : [],
+  );
+  const workLabel = ({ state, command, id }: TerminalCloseItem) => {
+    if (!state) {
+      const summary = summaries.get(id);
+      const key = summary && inactiveState(summary);
+      return key && t(key);
+    }
     return command
       ? t("Running {command}").replace("{command}", () => command)
       : t(workStates[state]);
@@ -202,10 +248,10 @@ export function useTerminalCloseAll({
               ? t("Select at least one terminal to close.")
               : selectedCount === 1
                 ? t(
-                    "Close 1 terminal. Its process will be stopped and its saved screen will be removed.",
+                    "Close 1 terminal and remove its saved screen. Any running processes will stop.",
                   )
                 : t(
-                    "Close {count} terminals. Their processes will be stopped and their saved screens will be removed.",
+                    "Close {count} terminals and remove their saved screens. Any running processes will stop.",
                   ).replace("{count}", String(selectedCount))}
           </DialogDescription>
         </DialogHeader>
@@ -224,7 +270,7 @@ export function useTerminalCloseAll({
           {includesTeam && (
             <Warning>
               {t(
-                "Closing a team's orchestrator cannot be resumed as the same team conversation. Work files and records remain.",
+                "Closing the orchestrator stops all unfinished child agents, including idle ones. You can't resume this team conversation. Work files and records are kept.",
               )}
             </Warning>
           )}

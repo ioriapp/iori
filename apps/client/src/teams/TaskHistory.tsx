@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import type { TaskHistoryData } from "@iori/protocol";
 import { connection } from "../connection.ts";
+import { AsyncState } from "../components/AsyncState.tsx";
 import { Button } from "../components/ui/button.tsx";
 import {
   Collapsible,
@@ -35,7 +36,7 @@ function HistoryBody({
             ) : (
               <ChevronRight className="size-3" aria-hidden="true" />
             )}
-            {t("Show all")}
+            {t(open ? "Show less" : "Show all")}
           </CollapsibleTrigger>
           <CollapsibleContent>
             <p className="mt-1 whitespace-pre-wrap [overflow-wrap:anywhere]">
@@ -97,25 +98,24 @@ export function TaskHistory({
 
   return (
     <div data-iori-view="task-history" className="min-w-0">
-      {failed && (
-        <div
-          role="alert"
-          className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-status-failed-border bg-status-failed-bg/35 px-3 py-2 text-xs text-foreground"
-        >
-          <span>{t("Could not load history")}</span>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => setRetry((value) => value + 1)}
-          >
-            {t("Retry")}
-          </Button>
-        </div>
-      )}
-      {data && data.events.length > 0 && (
+      <AsyncState
+        mode={
+          failed
+            ? "error"
+            : !data
+              ? "loading"
+              : data.events.length
+                ? "ready"
+                : "empty"
+        }
+        t={t}
+        compact
+        errorTitle={t("Could not load history")}
+        emptyTitle={t("There is no history.")}
+        onRetry={() => setRetry((value) => value + 1)}
+      >
         <ol className="my-3 list-none border-l border-border pl-3.5">
-          {data.events.map((event, index) => (
+          {data?.events.map((event, index) => (
             <li
               key={`${event.at}-${index}`}
               className="relative mb-3.5 text-xs leading-relaxed last:mb-0"
@@ -144,7 +144,7 @@ export function TaskHistory({
             </li>
           ))}
         </ol>
-      )}
+      </AsyncState>
       {(data?.childTerminalId || data?.parentTerminalId) && (
         <div className="mt-3 flex flex-wrap gap-2">
           {data.childTerminalId && (

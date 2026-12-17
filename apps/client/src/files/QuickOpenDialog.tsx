@@ -2,10 +2,16 @@ import { useEffect, useState } from "react";
 import { FileCode } from "lucide-react";
 import type { FileEntry } from "@iori/protocol";
 import { translator } from "../i18n.ts";
+import { useReadingConnected } from "../reading/useConnectionRetry.ts";
+import { ReadingLoading } from "../reading/ReadingStates.tsx";
+import { ReadingError } from "../reading/ReadingError.tsx";
+import { FileName } from "../reading/PathEllipsis.tsx";
+import { parentOf } from "./tree-anchor.ts";
 import { connection } from "../connection.ts";
 import {
   isAbort,
-  readErrorCopy,
+  ReadConnectionLost,
+  searchErrorCopy,
   type ReadingTransport,
 } from "../reading/transport.ts";
 import {
@@ -16,11 +22,6 @@ import {
   CommandItem,
   CommandList,
 } from "../components/ui/command";
-
-const parentOf = (path: string) => {
-  const slash = path.lastIndexOf("/");
-  return slash < 0 ? "" : path.slice(0, slash);
-};
 
 const isOpenableFile = (entry: FileEntry) =>
   entry.kind === "file" ||
@@ -48,9 +49,10 @@ export function QuickOpenDialog({
   onSelect,
 }: QuickOpenDialogProps) {
   const t = translator(locale);
+  const connected = useReadingConnected(transport);
   const [query, setQuery] = useState("");
   const [entries, setEntries] = useState<FileEntry[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
   const [refreshRevision, setRefreshRevision] = useState(0);
 
@@ -70,9 +72,12 @@ export function QuickOpenDialog({
   useEffect(() => {
     if (!open) {
       setQuery("");
+      setEntries([]);
+      setLoading(true);
       setError(undefined);
       return;
     }
+    if (!connected) return;
     const controller = new AbortController();
     setLoading(true);
     setError(undefined);
@@ -86,31 +91,32 @@ export function QuickOpenDialog({
         if (!controller.signal.aborted) setEntries(result.entries);
       } catch (cause) {
         if (controller.signal.aborted || isAbort(cause)) return;
-        if (query === "") {
+        if (query === "" && !(cause instanceof ReadConnectionLost)) {
           try {
             const list = await transport.request(
               "files.list",
               { root, path: "", start: 0, count: 50 },
               controller.signal,
             );
-            if (!controller.signal.aborted)
-              setEntries(list.entries.filter(isOpenableFile));
-            return;
+            if (controller.signal.aborted) return;
+            const files = list.entries.filter(isOpenableFile);
+            if (files.length) {
+              setEntries(files);
+              return;
+            }
           } catch (fallbackCause) {
             if (controller.signal.aborted || isAbort(fallbackCause)) return;
-            setEntries([]);
-            setError(readErrorCopy(fallbackCause, locale));
+            setError(searchErrorCopy(fallbackCause, locale));
             return;
           }
         }
-        setEntries([]);
-        setError(readErrorCopy(cause, locale));
+        setError(searchErrorCopy(cause, locale));
       } finally {
         if (!controller.signal.aborted) setLoading(false);
       }
     })();
     return () => controller.abort();
-  }, [open, transport, root, query, locale, refreshRevision]);
+  }, [open, connected, transport, root, query, locale, refreshRevision]);
 
   return (
     <CommandDialog
@@ -127,47 +133,62 @@ export function QuickOpenDialog({
       >
         <CommandInput
           value={query}
-          onValueChange={setQuery}
+          onValueChange={(value) => {
+            if (value === query) return;
+            setQuery(value);
+            setLoading(true);
+            setEntries([]);
+            setError(undefined);
+          }}
           placeholder={t("Type a file name to open…")}
           data-iori-field="quick-open-input"
         />
         <CommandList className="mobile:min-h-0 mobile:max-h-none mobile:flex-1">
-          {error ? (
+          {!connected ? (
             <p
-              className="px-3 py-4 text-center text-xs text-status-failed-text"
-              role="alert"
+              role="status"
+              className="px-3 py-4 text-center text-xs text-muted-foreground"
+            >
+              {t("Disconnected")}
+            </p>
+          ) : error ? (
+            <ReadingError
+              retryLabel={t("Retry")}
+              onRetry={() => setRefreshRevision((value) => value + 1)}
             >
               {error}
-            </p>
-          ) : !loading && entries.length === 0 ? (
-            <CommandEmpty>{t("No matches")}</CommandEmpty>
-          ) : (
-            entries.map((entry) => {
-              const parent = parentOf(entry.path);
-              return (
-                <CommandItem
-                  key={entry.path}
-                  value={entry.path}
-                  data-iori-file={entry.path}
-                  className="[@media(pointer:coarse)]:min-h-10"
-                  onSelect={() => {
-                    onSelect(entry.path);
-                    onOpenChange(false);
-                  }}
-                >
-                  <FileCode className="size-3.5 shrink-0 text-muted-foreground" />
-                  <span className="min-w-0 truncate font-medium text-foreground">
-                    {entry.name}
-                  </span>
-                  {parent && (
-                    <span className="min-w-0 shrink-[2] truncate text-muted-foreground">
-                      {parent}
-                    </span>
-                  )}
-                </CommandItem>
-              );
-            })
-          )}
+            </ReadingError>
+          ) : loading && entries.length === 0 ? (
+            <ReadingLoading compact label={t("Loading")} />
+          ) : entries.length === 0 ? (
+            <CommandEmpty>
+              {t(query ? "No matches" : "No files to display")}
+            </CommandEmpty>
+          ) : null}
+          {entries.map((entry) => {
+            const parent = parentOf(entry.path);
+            return (
+              <CommandItem
+                key={entry.path}
+                disabled={!connected}
+                value={entry.path}
+                title={entry.path}
+                data-iori-file={entry.path}
+                className="[@media(pointer:coarse)]:min-h-10"
+                onSelect={() => {
+                  onSelect(entry.path);
+                  onOpenChange(false);
+                }}
+              >
+                <FileCode className="size-3.5 shrink-0 text-muted-foreground" />
+                <FileName
+                  className="font-medium text-foreground"
+                  name={entry.name}
+                  parent={parent}
+                />
+              </CommandItem>
+            );
+          })}
         </CommandList>
       </Command>
     </CommandDialog>

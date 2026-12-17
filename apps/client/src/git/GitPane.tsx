@@ -1,20 +1,13 @@
 import { translator } from "../i18n.ts";
 import { randomUuid } from "../random-uuid.ts";
 import { useNarrowBack } from "../reading/useNarrowBack.ts";
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type SetStateAction,
-} from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { cn } from "cn";
 import {
   ArrowLeft,
   ChevronDown,
   ChevronRight,
   CircleAlert,
-  FileCode2,
   FolderTree,
   GitCompareArrows,
   History,
@@ -23,7 +16,6 @@ import {
   PanelLeft,
   Plus,
   Search,
-  Undo2,
   X,
 } from "lucide-react";
 import type {
@@ -39,7 +31,6 @@ import type {
 import type { OpenFile } from "../workspace-panel.tsx";
 import type { AgentTarget } from "../forge/AgentTargetPicker.tsx";
 import { Button } from "../components/ui/button";
-import { Checkbox } from "../components/ui/checkbox";
 import { Input } from "../components/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "../components/ui/tabs";
 import { SplitPane } from "../reading/SplitPane.tsx";
@@ -50,26 +41,24 @@ import {
   WorktreePicker,
   type WorktreeChoice,
 } from "../reading/WorktreePicker.tsx";
-import { VirtualRows } from "../reading/VirtualRows.tsx";
+import { GitListRows, useGitListScroll } from "./GitListRows.tsx";
 import { PathMenu } from "../reading/PathMenu.tsx";
-import { PathEllipsis } from "../reading/PathEllipsis.tsx";
-import { writePathDrag } from "../path-drag.ts";
+import { MiddleEllipsis } from "../MiddleEllipsis.tsx";
 import { usePagedList } from "../reading/paged.ts";
-import { readErrorCopy, type ReadingTransport } from "../reading/transport.ts";
+import {
+  ReadError,
+  ReadConnectionLost,
+  readErrorCopy,
+  type ReadingTransport,
+} from "../reading/transport.ts";
 import { formatDate } from "../reading/format.ts";
 import { LIST_ROW_PROBE_CLASS, useRowHeight } from "../reading/rowHeight.ts";
 import { DiffViewer } from "./DiffViewer.tsx";
 import { CommitDetail } from "./CommitDetail.tsx";
-import {
-  ChangeIcon,
-  areaName,
-  areaOrder,
-  kindName,
-  parentDirectory,
-} from "./changes.tsx";
+import { ChangeIcon, areaName, areaOrder, kindName } from "./changes.tsx";
 import { ReadingError } from "../reading/ReadingError.tsx";
 import { ReadingEmpty, ReadingLoading } from "../reading/ReadingStates.tsx";
-import { ChangesTreeList } from "./ChangesTree.tsx";
+import { ChangesTreeList, ChangeRow } from "./ChangesTree.tsx";
 import {
   DiffCommentsBar,
   formatDiffCommentsForAgent,
@@ -82,6 +71,19 @@ import {
   type GitDiscardTarget,
   type GitRemoteBarProps,
 } from "./GitWriteControls.tsx";
+
+// Only translate messages defined by the Host. Git's own output is already redacted.
+const gitWriteMessages = new Set([
+  "Git operation failed.",
+  "Expected an untracked file.",
+  "File is no longer untracked.",
+  "Hunk is no longer available.",
+  "Diff has changed. Reload and try again.",
+  "Switch to a branch before pushing.",
+  "The Git push destination must be a branch.",
+  "Configure a push remote for this branch.",
+  "No staged changes to commit.",
+]);
 
 export type GitPaneProps = {
   transport: ReadingTransport;
@@ -148,6 +150,39 @@ type Counts = ReadResultByMethod["git.status"]["counts"];
 type Row =
   | { section: GitChangeArea; count: number }
   | { area: GitChangeArea; index: number };
+
+function DiffPath({ path, oldPath }: { path: string; oldPath?: string }) {
+  const name = (value: string) => {
+    const slash = value.lastIndexOf("/") + 1;
+    return (
+      <span className="flex min-w-0">
+        {slash > 0 && (
+          <span className="min-w-0 shrink-[1000] truncate text-muted-foreground">
+            {value.slice(0, slash)}
+          </span>
+        )}
+        <span className="grid min-w-0 grid-cols-[minmax(0,1fr)]">
+          <span
+            aria-hidden="true"
+            className="invisible col-start-1 row-start-1 overflow-hidden"
+          >
+            {value.slice(slash)}
+          </span>
+          <MiddleEllipsis
+            text={value.slice(slash)}
+            className="col-start-1 row-start-1 min-w-0 overflow-hidden whitespace-nowrap"
+          />
+        </span>
+      </span>
+    );
+  };
+  return (
+    <>
+      {oldPath && <>{name(oldPath)} → </>}
+      {name(path)}
+    </>
+  );
+}
 
 function readDiffPosition(saved?: Partial<TextPosition>): TextPosition {
   const { top = 0, query = "", selection, match } = saved ?? {};
@@ -280,15 +315,8 @@ function GitWorkspace({
         ? current
         : { ...current, viewedFingerprints: next };
     });
-  const setCommitMessage = (change: SetStateAction<string>) =>
-    setView((current) => ({
-      ...current,
-      commitMessage:
-        typeof change === "function"
-          ? change(current.commitMessage ?? "")
-          : change,
-    }));
   const row = useRowHeight();
+  const { viewport, header, scroll } = useGitListScroll(row.height);
 
   // A file's history asked for by Files is shown once.
   const shown = useRef(onFileHistoryShown);
@@ -515,6 +543,11 @@ function GitWorkspace({
   useEffect(() => {
     if (!visible || isRepository === false) return;
     const controller = new AbortController();
+    setBranchesState((prev) => ({
+      ...prev,
+      loaded: Boolean(prev.defaultBase),
+      error: undefined,
+    }));
     void transport
       .request("git.branches", { root }, controller.signal)
       .then((result) => {
@@ -764,10 +797,25 @@ function GitWorkspace({
     writeBusyRef.current = kind;
     setWriteBusy(kind);
     setWriteError(undefined);
+    const failed = t(
+      {
+        stage: "Could not stage changes.",
+        unstage: "Could not unstage changes.",
+        discard: "Could not discard changes.",
+        delete: "Could not delete the untracked file.",
+        commit: "Could not commit.",
+        fetch: "Could not fetch.",
+        pull: "Could not pull.",
+        push: "Could not push.",
+      }[kind],
+    );
     try {
       const result = await operation();
       if (!result.ok) {
-        setWriteError(result.message);
+        const reason = gitWriteMessages.has(result.message)
+          ? t(result.message)
+          : result.message;
+        setWriteError(reason ? `${failed}\n${reason}` : failed);
         return false;
       }
       lists.current.status.refresh();
@@ -787,9 +835,21 @@ function GitWorkspace({
       }
       return true;
     } catch (error) {
-      setWriteError(
-        readErrorCopy(error, locale) ?? t("Could not complete this operation."),
-      );
+      const reason =
+        error instanceof ReadConnectionLost
+          ? t("Disconnected")
+          : error instanceof ReadError && error.code === "permission_denied"
+            ? t("You do not have permission to complete this operation.")
+            : error instanceof ReadError &&
+                [
+                  "not_registered",
+                  "not_git_repository",
+                  "path_not_found",
+                  "path_outside_root",
+                ].includes(error.code)
+              ? readErrorCopy(error, locale)
+              : undefined;
+      setWriteError(reason ? `${failed}\n${reason}` : failed);
       return false;
     } finally {
       writeBusyRef.current = null;
@@ -819,7 +879,7 @@ function GitWorkspace({
   const handleUnstageEntry = (entry: GitChangeEntry) => {
     const paths = entry.oldPath ? [entry.path, entry.oldPath] : [entry.path];
     void runWrite(
-      "stage",
+      "unstage",
       () => transport.request("git.unstage", { root, paths }),
       {
         clearSelectedAreas: ["staged"],
@@ -829,7 +889,7 @@ function GitWorkspace({
   };
   const handleUnstageAll = () => {
     void runWrite(
-      "stage",
+      "unstage",
       () => transport.request("git.unstage", { root, all: true }),
       { clearSelectedAreas: ["staged"] },
     );
@@ -840,7 +900,7 @@ function GitWorkspace({
       target: { label: entry.path, untracked },
       run: async () => {
         await runWrite(
-          "discard",
+          untracked ? "delete" : "discard",
           () =>
             transport.request("git.discard", {
               root,
@@ -893,7 +953,7 @@ function GitWorkspace({
       return;
     }
     void runWrite(
-      "stage",
+      action,
       () =>
         transport.request("git.applyHunk", {
           root,
@@ -959,11 +1019,8 @@ function GitWorkspace({
   const listToggle = (
     <Button
       variant="ghost"
-      size="icon-sm"
-      className={cn(
-        "aria-pressed:bg-accent aria-pressed:text-accent-foreground [@media(pointer:coarse)]:size-11",
-        narrow && "[.mobile-retained-view_&]:hidden",
-      )}
+      size={narrow ? "icon-touch" : "icon"}
+      className="aria-pressed:bg-accent aria-pressed:text-accent-foreground"
       data-iori-action={narrow ? "reading-back" : "toggle-git-list"}
       aria-label={
         narrow
@@ -984,91 +1041,116 @@ function GitWorkspace({
     </Button>
   );
 
-  const scopeTabs = isRepository ? (
-    <div className="flex h-7 flex-none items-stretch border-b border-border-subtle px-1.5 [@media(pointer:coarse)]:h-11">
-      <div
-        className="flex min-w-0 items-stretch gap-0.5"
-        role="group"
-        aria-label={t("Changes")}
-      >
-        <button
-          type="button"
-          data-iori-action="git-scope-working"
-          aria-pressed={scope === "working"}
-          className={cn(
-            "inline-flex min-w-0 cursor-pointer items-center border-b-2 px-2 text-2xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset",
-            scope === "working"
-              ? "border-primary text-foreground"
-              : "border-transparent text-muted-foreground hover:text-foreground",
-          )}
-          onClick={() => update({ scope: "working", change: undefined })}
-        >
-          <span className="truncate">{t("Working tree")}</span>
-        </button>
-        <button
-          type="button"
-          data-iori-action="git-scope-branch"
-          aria-pressed={scope === "branch"}
-          className={cn(
-            "inline-flex min-w-0 cursor-pointer items-center gap-1 border-b-2 px-2 text-2xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset",
-            scope === "branch"
-              ? "border-primary text-foreground"
-              : "border-transparent text-muted-foreground hover:text-foreground",
-          )}
-          onClick={() => update({ scope: "branch", change: undefined })}
-        >
-          <GitCompareArrows className="size-3 shrink-0" aria-hidden="true" />
-          <span className="truncate">{t("Branch diff")}</span>
-        </button>
-      </div>
-      {viewedPaths.size > 0 && (
-        <span
-          className="ml-auto self-center text-2xs text-muted-foreground tabular-nums"
-          data-iori-part="git-viewed-count"
-        >
-          {viewedPaths.size}/{activeEntries.length}
-        </span>
-      )}
-    </div>
-  ) : null;
+  const showChanges = isRepository && view.mode === "changes";
+  const layoutToggle = showChanges && (
+    <Button
+      variant="ghost"
+      size="icon"
+      className="aria-pressed:bg-accent aria-pressed:text-accent-foreground mobile:size-10"
+      data-iori-action="git-changes-layout"
+      aria-pressed={listLayout === "tree"}
+      aria-label={listLayout === "tree" ? t("View as list") : t("View as tree")}
+      title={listLayout === "tree" ? t("View as list") : t("View as tree")}
+      onClick={() =>
+        updatePreferences({
+          gitListLayout: listLayout === "tree" ? "flat" : "tree",
+        })
+      }
+    >
+      {listLayout === "tree" ? <List /> : <FolderTree />}
+    </Button>
+  );
 
-  const changesControls = isRepository ? (
-    <div className="flex flex-none flex-col gap-1.5 border-b border-border-subtle px-1.5 py-1.5">
-      {scope === "branch" && (
-        <div className="flex items-center gap-1.5">
-          <label
-            htmlFor={`git-base-${root}`}
-            className="shrink-0 text-2xs text-muted-foreground"
+  const tabs = (
+    <div className="flex flex-wrap items-center gap-x-1 border-b border-border px-1">
+      <div className="flex min-w-0 flex-1 items-stretch @lg/git-list:flex-none">
+        <Tabs
+          value={view.mode}
+          onValueChange={(mode) => update({ mode: mode as ViewState["mode"] })}
+          className="shrink-0"
+        >
+          <TabsList
+            variant="line"
+            className="border-b-0 mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
           >
-            {t("Base branch")}
-          </label>
-          {branchesState.branches.length > 0 ? (
-            <select
-              id={`git-base-${root}`}
-              data-iori-field="git-base-branch"
-              value={effectiveBase ?? ""}
-              onChange={(event) =>
-                update({ baseBranch: event.target.value, change: undefined })
-              }
-              className="h-6 min-w-0 flex-1 rounded-sm border border-input bg-background px-1.5 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/40 [@media(pointer:coarse)]:h-9"
+            <TabsTrigger
+              value="changes"
+              className="min-h-8 min-w-10 px-1 text-2xs @sm/git-list:px-2 @sm/git-list:text-xs mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
+              data-iori-action="git-mode-changes"
             >
-              {branchesState.branches.map((branch) => (
-                <option key={branch} value={branch}>
-                  {branch}
-                </option>
-              ))}
-            </select>
-          ) : (
-            <span className="truncate text-2xs text-muted-foreground">
-              {t("No other branches to compare.")}
-            </span>
+              {t("Changes")}
+            </TabsTrigger>
+            <TabsTrigger
+              value="history"
+              className="min-h-8 min-w-10 px-1 text-2xs @sm/git-list:px-2 @sm/git-list:text-xs mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
+              data-iori-action="git-mode-history"
+              title={t("History")}
+            >
+              <History
+                className="hidden @max-[17rem]/git-list:block"
+                aria-hidden="true"
+              />
+              <span className="@max-[17rem]/git-list:sr-only">
+                {t("History")}
+              </span>
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
+        {showChanges && (
+          <div
+            className="ml-1 flex min-w-0 items-stretch before:mr-1 before:h-4 before:w-px before:shrink-0 before:self-center before:bg-border"
+            role="group"
+            aria-label={t("Changes")}
+          >
+            {(["working", "branch"] as const).map((value) => {
+              const label =
+                value === "working" ? t("Working tree") : t("Branch diff");
+              return (
+                <button
+                  key={value}
+                  type="button"
+                  data-iori-action={`git-scope-${value}`}
+                  aria-pressed={scope === value}
+                  title={label}
+                  className={cn(
+                    "inline-flex min-w-0 cursor-pointer items-center justify-center border-b-2 px-1 text-2xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset @sm/git-list:px-2 @sm/git-list:text-xs",
+                    scope === value
+                      ? "border-primary text-foreground"
+                      : "border-transparent text-muted-foreground hover:text-foreground",
+                  )}
+                  onClick={() => update({ scope: value, change: undefined })}
+                >
+                  {value === "branch" && (
+                    <GitCompareArrows
+                      className="hidden size-3.5 shrink-0 @max-[15rem]/git-list:block"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span
+                    className={cn(
+                      "truncate",
+                      value === "branch" && "@max-[15rem]/git-list:sr-only",
+                    )}
+                  >
+                    {label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+      {showChanges && (
+        <div
+          className={cn(
+            "relative flex min-w-0 items-center @lg/git-list:flex-1",
+            changesFilter
+              ? "@max-lg/git-list:basis-full @max-lg/git-list:pb-1"
+              : "w-8 @max-lg/git-list:focus-within:basis-full @max-lg/git-list:focus-within:pb-1 mobile:w-10 [@media(pointer:coarse)]:w-10",
           )}
-        </div>
-      )}
-      <div className="flex items-center gap-1">
-        <div className="relative flex min-w-0 flex-1 items-center">
+        >
           <Search
-            className="pointer-events-none absolute left-2 size-3 text-muted-foreground"
+            className="pointer-events-none absolute left-2 size-3.5 text-muted-foreground mobile:left-3 [@media(pointer:coarse)]:left-3"
             aria-hidden="true"
           />
           <Input
@@ -1076,47 +1158,62 @@ function GitWorkspace({
             onChange={(event) => setChangesFilter(event.target.value)}
             placeholder={t("Filter files…")}
             aria-label={t("Filter files…")}
+            title={t("Filter files…")}
             autoComplete="off"
             data-iori-field="git-changes-filter"
-            className="h-6 pr-6 pl-6 text-xs [@media(pointer:coarse)]:h-9"
+            className={cn(
+              "h-7 pl-7 text-xs mobile:h-10 mobile:pl-9 [@media(pointer:coarse)]:h-10 [@media(pointer:coarse)]:pl-9",
+              changesFilter
+                ? "pr-10"
+                : "@max-lg/git-list:not-focus:cursor-pointer @max-lg/git-list:not-focus:border-transparent @max-lg/git-list:not-focus:bg-transparent @max-lg/git-list:not-focus:px-0 @max-lg/git-list:not-focus:placeholder:text-transparent",
+            )}
           />
           {changesFilter && (
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="icon-sm"
               aria-label={t("Clear the file filter")}
-              className="absolute right-1 inline-flex size-4 cursor-pointer items-center justify-center rounded-xs text-muted-foreground hover:text-foreground"
+              className="absolute right-0 text-muted-foreground mobile:size-10 [@media(pointer:coarse)]:size-10"
               onClick={() => setChangesFilter("")}
             >
-              <X className="size-3" />
-            </button>
+              <X />
+            </Button>
           )}
         </div>
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          className="aria-pressed:bg-accent aria-pressed:text-accent-foreground [@media(pointer:coarse)]:size-9"
-          data-iori-action="git-changes-layout"
-          aria-pressed={listLayout === "tree"}
-          aria-label={
-            listLayout === "tree" ? t("View as list") : t("View as tree")
-          }
-          title={listLayout === "tree" ? t("View as list") : t("View as tree")}
-          onClick={() =>
-            updatePreferences({
-              gitListLayout: listLayout === "tree" ? "flat" : "tree",
-            })
-          }
-        >
-          {listLayout === "tree" ? <List /> : <FolderTree />}
-        </Button>
-      </div>
+      )}
     </div>
-  ) : null;
+  );
 
   const changesHeader = (
     <>
-      {scopeTabs}
-      {changesControls}
+      {scope === "branch" &&
+        branchesState.branches.length > 0 &&
+        effectiveBase && (
+          <div className="flex items-center gap-1.5 border-b border-border-subtle px-1.5 py-1">
+            <label
+              htmlFor={`git-base-${root}`}
+              className="shrink-0 text-2xs text-muted-foreground"
+            >
+              {t("Base branch")}
+            </label>
+            <select
+              id={`git-base-${root}`}
+              data-iori-field="git-base-branch"
+              value={effectiveBase ?? ""}
+              onChange={(event) =>
+                update({ baseBranch: event.target.value, change: undefined })
+              }
+              className="h-6 min-w-0 flex-1 rounded-sm border border-input bg-background px-1.5 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/40 mobile:h-10 [@media(pointer:coarse)]:h-10"
+            >
+              {branchesState.branches.map((branch) => (
+                <option key={branch} value={branch}>
+                  {branch}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
       {isRepository && scope === "working" && (
         <div className="flex-none border-b border-border-subtle px-1.5 py-1.5">
           <GitCommitBox
@@ -1124,10 +1221,10 @@ function GitWorkspace({
             stagedCount={counts?.staged ?? 0}
             hasUpstream={Boolean(repository?.upstream)}
             ahead={repository?.ahead}
-            busy={Boolean(writeBusy)}
+            busy={writeBusy}
             message={view.commitMessage ?? ""}
             amend={view.commitAmend === true}
-            onMessageChange={setCommitMessage}
+            onMessageChange={(commitMessage) => update({ commitMessage })}
             onAmendChange={(commitAmend) => update({ commitAmend })}
             onCommit={handleCommit}
             onRequestLastCommitMessage={loadLastCommitMessage}
@@ -1137,6 +1234,33 @@ function GitWorkspace({
     </>
   );
 
+  const commonRow = {
+    mode: listLayout,
+    viewedPaths,
+    locale,
+    hostKey,
+    repositoryRoot: repository?.root ?? root,
+    onToggleViewed: toggleViewed,
+    onOpenInFiles: onOpenFile
+      ? (entry: GitChangeEntry) => openInFiles(entry.path, entry.absolutePath)
+      : undefined,
+    onFileHistory: (entry: GitChangeEntry) => openHistory(entry.path),
+  };
+  const workingRow = {
+    ...commonRow,
+    selectedKey:
+      view.change && !view.change.branchScope
+        ? `${view.change.area}:${view.change.path}`
+        : undefined,
+    onSelect: (entry: GitChangeEntry) => selectEntry(entry, false),
+    onStageEntry: handleStageEntry,
+    onUnstageEntry: handleUnstageEntry,
+    onDiscardEntry: handleDiscardEntry,
+    writeBusy: Boolean(writeBusy),
+  };
+
+  const branchFailure =
+    branchesState.error ?? (effectiveBase ? branchError : undefined);
   const changesList = (
     <>
       {!counts && !status.error && (
@@ -1150,38 +1274,29 @@ function GitWorkspace({
       )}
       {isRepository && scope === "branch" && (
         <>
-          {!branchesState.loaded ? (
+          {branchFailure &&
+          (!effectiveBase ||
+            !branchEntries.length) ? null : !branchesState.loaded ? (
             <ReadingLoading compact label={t("Loading")} rows={5} />
-          ) : !effectiveBase && !branchesState.error ? (
+          ) : !effectiveBase ? (
             <ReadingEmpty compact title={t("No other branches to compare.")} />
           ) : branchLoading && branchEntries.length === 0 ? (
             <ReadingLoading compact label={t("Loading")} rows={5} />
-          ) : branchEntries.length === 0 &&
-            !branchError &&
-            !branchesState.error ? (
+          ) : branchEntries.length === 0 ? (
             <ReadingEmpty compact title={t("There are no changes.")} />
           ) : (
             <ChangesTreeList
+              {...commonRow}
+              scroll={scroll}
+              rowHeight={row.height}
               entries={branchEntries}
-              mode={listLayout}
               filter={changesFilter}
               selectedKey={
                 view.change?.branchScope
                   ? `${view.change.area}:${view.change.path}`
                   : undefined
               }
-              viewedPaths={viewedPaths}
-              locale={locale}
-              hostKey={hostKey}
-              repositoryRoot={repository?.root ?? root}
               onSelect={(entry) => selectEntry(entry, true)}
-              onToggleViewed={toggleViewed}
-              onOpenInFiles={
-                onOpenFile
-                  ? (entry) => openInFiles(entry.path, entry.absolutePath)
-                  : undefined
-              }
-              onFileHistory={(entry) => openHistory(entry.path)}
             />
           )}
         </>
@@ -1193,79 +1308,23 @@ function GitWorkspace({
         scope === "working" &&
         changeRows > 0 &&
         needsAllWorking && (
-          <>
-            <div className="flex flex-none items-center justify-between gap-1 border-b border-border-subtle px-2 py-1 text-2xs text-muted-foreground">
-              <span className="truncate tabular-nums">
-                {ja
-                  ? `ステージ済み ${counts?.staged ?? 0} · 未ステージ ${(counts?.unstaged ?? 0) + (counts?.untracked ?? 0)}`
-                  : `Staged ${counts?.staged ?? 0} · Unstaged ${(counts?.unstaged ?? 0) + (counts?.untracked ?? 0)}`}
-              </span>
-              <div className="flex shrink-0 items-center gap-0.5">
-                {(counts?.unstaged ?? 0) + (counts?.untracked ?? 0) > 0 && (
-                  <button
-                    type="button"
-                    disabled={Boolean(writeBusy)}
-                    aria-label={t("Stage all changes")}
-                    title={t("Stage all changes")}
-                    data-iori-action="git-stage-all"
-                    className="inline-flex size-5 cursor-pointer items-center justify-center rounded-xs border-0 bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40 [@media(pointer:coarse)]:size-8"
-                    onClick={handleStageAll}
-                  >
-                    <Plus className="size-3" aria-hidden="true" />
-                  </button>
-                )}
-                {(counts?.staged ?? 0) > 0 && (
-                  <button
-                    type="button"
-                    disabled={Boolean(writeBusy)}
-                    aria-label={t("Unstage all changes")}
-                    title={t("Unstage all changes")}
-                    data-iori-action="git-unstage-all"
-                    className="inline-flex size-5 cursor-pointer items-center justify-center rounded-xs border-0 bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40 [@media(pointer:coarse)]:size-8"
-                    onClick={handleUnstageAll}
-                  >
-                    <Minus className="size-3" aria-hidden="true" />
-                  </button>
-                )}
-              </div>
-            </div>
-            <ChangesTreeList
-              entries={workingLoadedEntries}
-              mode={listLayout}
-              filter={changesFilter}
-              selectedKey={
-                view.change && !view.change.branchScope
-                  ? `${view.change.area}:${view.change.path}`
-                  : undefined
-              }
-              viewedPaths={viewedPaths}
-              locale={locale}
-              hostKey={hostKey}
-              repositoryRoot={repository?.root ?? root}
-              onSelect={(entry) => selectEntry(entry, false)}
-              onToggleViewed={toggleViewed}
-              onOpenInFiles={
-                onOpenFile
-                  ? (entry) => openInFiles(entry.path, entry.absolutePath)
-                  : undefined
-              }
-              onFileHistory={(entry) => openHistory(entry.path)}
-              onStageEntry={handleStageEntry}
-              onUnstageEntry={handleUnstageEntry}
-              onDiscardEntry={handleDiscardEntry}
-              writeBusy={Boolean(writeBusy)}
-            />
-          </>
+          <ChangesTreeList
+            {...workingRow}
+            scroll={scroll}
+            rowHeight={row.height}
+            entries={workingLoadedEntries}
+            filter={changesFilter}
+          />
         )}
       {isRepository &&
         scope === "working" &&
         changeRows > 0 &&
         !needsAllWorking && (
-          <VirtualRows
+          <GitListRows
+            scroll={scroll}
             count={changeRows}
             rowHeight={row.height}
             dataId="git-changes"
-            className="py-0.5 [&_.reading-virtual-row]:w-full"
             label={t("Changes")}
             onRange={(first, last) => {
               const a = rowAt(first);
@@ -1311,10 +1370,10 @@ function GitWorkspace({
                       <button
                         type="button"
                         disabled={Boolean(writeBusy)}
-                        aria-label={t("Unstage all changes")}
-                        title={t("Unstage all changes")}
+                        aria-label={t("Unstage all changes in the repository")}
+                        title={t("Unstage all changes in the repository")}
                         data-iori-action="git-unstage-all"
-                        className="inline-flex size-5 flex-none cursor-pointer items-center justify-center rounded-xs border-0 bg-transparent text-muted-foreground opacity-0 transition-opacity group-hover/section:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100 disabled:opacity-40 [@media(pointer:coarse)]:size-8 [@media(pointer:coarse)]:opacity-100"
+                        className="inline-flex size-6 flex-none cursor-pointer items-center justify-center rounded-xs border-0 bg-transparent text-muted-foreground opacity-0 transition-opacity group-hover/section:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100 disabled:opacity-40 mobile:size-10 [@media(pointer:coarse)]:size-10 mobile:opacity-100 [@media(pointer:coarse)]:opacity-100"
                         onClick={handleUnstageAll}
                       >
                         <Minus className="size-3" aria-hidden="true" />
@@ -1325,11 +1384,11 @@ function GitWorkspace({
                       <button
                         type="button"
                         disabled={Boolean(writeBusy)}
-                        aria-label={t("Stage all changes")}
-                        title={t("Stage all changes")}
+                        aria-label={t("Stage all changes in the repository")}
+                        title={t("Stage all changes in the repository")}
                         data-iori-action="git-stage-all"
                         data-area={shown.section}
-                        className="inline-flex size-5 flex-none cursor-pointer items-center justify-center rounded-xs border-0 bg-transparent text-muted-foreground opacity-0 transition-opacity group-hover/section:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100 disabled:opacity-40 [@media(pointer:coarse)]:size-8 [@media(pointer:coarse)]:opacity-100"
+                        className="inline-flex size-6 flex-none cursor-pointer items-center justify-center rounded-xs border-0 bg-transparent text-muted-foreground opacity-0 transition-opacity group-hover/section:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100 disabled:opacity-40 mobile:size-10 [@media(pointer:coarse)]:size-10 mobile:opacity-100 [@media(pointer:coarse)]:opacity-100"
                         onClick={handleStageAll}
                       >
                         <Plus className="size-3" aria-hidden="true" />
@@ -1340,199 +1399,7 @@ function GitWorkspace({
               }
               const entry = status.get(shown.index);
               if (!entry) return <div className="h-full" data-loading="true" />;
-              const name = entry.path.slice(entry.path.lastIndexOf("/") + 1);
-              const active =
-                view.mode === "changes" &&
-                !view.change?.branchScope &&
-                view.change?.area === entry.area &&
-                view.change.path === entry.path;
-              const isViewed = viewedPaths.has(entry.path);
-              const issue = entry.error ? t("Unreadable") : undefined;
-              const canStage = entry.area !== "staged";
-              const canUnstage = entry.area === "staged";
-              const canDiscard =
-                entry.area === "unstaged" || entry.area === "untracked";
-              return (
-                <PathMenu
-                  path={entry.absolutePath}
-                  relativePath={entry.path}
-                  locale={locale}
-                  leadingActions={[
-                    ...(canStage
-                      ? [
-                          {
-                            label: t("Stage changes"),
-                            icon: <Plus aria-hidden="true" />,
-                            action: "git-stage-file",
-                            disabled: Boolean(writeBusy),
-                            run: () => handleStageEntry(entry),
-                          },
-                        ]
-                      : []),
-                    ...(canUnstage
-                      ? [
-                          {
-                            label: t("Unstage changes"),
-                            icon: <Minus aria-hidden="true" />,
-                            action: "git-unstage-file",
-                            disabled: Boolean(writeBusy),
-                            run: () => handleUnstageEntry(entry),
-                          },
-                        ]
-                      : []),
-                    ...(canDiscard
-                      ? [
-                          {
-                            label: t("Discard changes"),
-                            icon: <Undo2 aria-hidden="true" />,
-                            action: "git-discard-file",
-                            disabled: Boolean(writeBusy),
-                            destructive: true,
-                            run: () => handleDiscardEntry(entry),
-                          },
-                        ]
-                      : []),
-                    ...(onOpenFile
-                      ? [
-                          {
-                            label: t("Open in Files"),
-                            icon: <FileCode2 aria-hidden="true" />,
-                            action: "git-open-in-files",
-                            run: () =>
-                              openInFiles(entry.path, entry.absolutePath),
-                          },
-                        ]
-                      : []),
-                    {
-                      label: t("File history"),
-                      icon: <History aria-hidden="true" />,
-                      action: "git-file-history",
-                      run: () => openHistory(entry.path),
-                    },
-                  ]}
-                >
-                  <div
-                    className={cn(
-                      "group/row flex h-full w-full items-center pr-1.5 pl-2 text-xs whitespace-nowrap text-foreground",
-                      active &&
-                        "group-data-[narrow=false]/split:bg-accent group-data-[narrow=false]/split:text-accent-foreground group-data-[narrow=false]/split:shadow-[inset_2px_0_0_var(--primary)]",
-                      !active && "[@media(hover:hover)]:hover:bg-muted/70",
-                      isViewed && "opacity-60",
-                    )}
-                    data-viewed={isViewed ? "true" : undefined}
-                  >
-                    <Checkbox
-                      checked={isViewed}
-                      onCheckedChange={() => toggleViewed(entry.path)}
-                      aria-label={t("Viewed")}
-                      data-iori-action="git-toggle-viewed"
-                      data-path={entry.path}
-                      className="mr-1.5 size-3.5 shrink-0"
-                    />
-                    <button
-                      type="button"
-                      className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 border-0 bg-transparent text-left text-xs whitespace-nowrap text-inherit outline-none focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:ring-inset"
-                      aria-current={active || undefined}
-                      data-iori-action="git-change-select"
-                      data-area={entry.area}
-                      data-kind={entry.kind}
-                      data-path={entry.path}
-                      title={`${entry.oldPath ? `${entry.oldPath} → ` : ""}${entry.path} · ${kindName(entry.kind, ja)}${issue ? ` · ${issue}` : ""}`}
-                      draggable
-                      onDragStart={(event) =>
-                        writePathDrag(event.dataTransfer, {
-                          hostKey,
-                          root: repository?.root ?? root,
-                          path: entry.path,
-                          absolutePath: entry.absolutePath,
-                        })
-                      }
-                      onClick={() => selectEntry(entry, false)}
-                    >
-                      <ChangeIcon kind={entry.kind} ja={ja} />
-                      <span className="min-w-0 flex-[0_1_auto] truncate">
-                        {name}
-                      </span>
-                      <span className="min-w-0 flex-[0_1000_auto] truncate text-xs text-muted-foreground">
-                        {parentDirectory(entry.path)}
-                      </span>
-                      {issue && (
-                        <span className="flex-none text-xs text-status-failed-text">
-                          {issue}
-                        </span>
-                      )}
-                      {(entry.addedLines !== undefined ||
-                        entry.removedLines !== undefined) && (
-                        <span className="ml-auto flex flex-none gap-1 pl-1.5 text-xs tabular-nums">
-                          {entry.addedLines ? (
-                            <span className="text-diff-add-text">
-                              +{entry.addedLines}
-                            </span>
-                          ) : null}
-                          {entry.removedLines ? (
-                            <span className="text-diff-del-text">
-                              −{entry.removedLines}
-                            </span>
-                          ) : null}
-                        </span>
-                      )}
-                    </button>
-                    <span className="ml-1 flex flex-none items-center gap-0.5 opacity-0 transition-opacity group-hover/row:opacity-100 focus-within:opacity-100 [@media(pointer:coarse)]:opacity-100">
-                      {canDiscard && (
-                        <button
-                          type="button"
-                          disabled={Boolean(writeBusy)}
-                          aria-label={t("Discard changes")}
-                          title={t("Discard changes")}
-                          data-iori-action="git-discard-file"
-                          data-path={entry.path}
-                          className="inline-flex size-5 cursor-pointer items-center justify-center rounded-xs border-0 bg-transparent text-muted-foreground hover:bg-destructive/15 hover:text-destructive disabled:opacity-40 [@media(pointer:coarse)]:size-8"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            handleDiscardEntry(entry);
-                          }}
-                        >
-                          <Undo2 className="size-3" aria-hidden="true" />
-                        </button>
-                      )}
-                      {canStage && (
-                        <button
-                          type="button"
-                          disabled={Boolean(writeBusy)}
-                          aria-label={t("Stage changes")}
-                          title={t("Stage changes")}
-                          data-iori-action="git-stage-file"
-                          data-path={entry.path}
-                          className="inline-flex size-5 cursor-pointer items-center justify-center rounded-xs border-0 bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40 [@media(pointer:coarse)]:size-8"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            handleStageEntry(entry);
-                          }}
-                        >
-                          <Plus className="size-3" aria-hidden="true" />
-                        </button>
-                      )}
-                      {canUnstage && (
-                        <button
-                          type="button"
-                          disabled={Boolean(writeBusy)}
-                          aria-label={t("Unstage changes")}
-                          title={t("Unstage changes")}
-                          data-iori-action="git-unstage-file"
-                          data-path={entry.path}
-                          className="inline-flex size-5 cursor-pointer items-center justify-center rounded-xs border-0 bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40 [@media(pointer:coarse)]:size-8"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            handleUnstageEntry(entry);
-                          }}
-                        >
-                          <Minus className="size-3" aria-hidden="true" />
-                        </button>
-                      )}
-                    </span>
-                  </div>
-                </PathMenu>
-              );
+              return <ChangeRow {...workingRow} entry={entry} />;
             }}
           />
         )}
@@ -1541,36 +1408,12 @@ function GitWorkspace({
 
   const historyList = (
     <>
-      {view.filter && (
-        <div
-          className="git-filter mx-1.5 my-1 flex flex-none items-center gap-1 rounded-sm border border-border-subtle bg-muted/60 py-0.5 pr-1 pl-2 text-xs [@media(pointer:coarse)]:min-h-10"
-          title={view.filter}
-        >
-          <span className="min-w-0 flex-1 truncate text-foreground">
-            {view.filter}
-          </span>
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            className="[@media(pointer:coarse)]:size-10"
-            aria-label={t("Clear the file filter")}
-            data-iori-action="git-history-clear-filter"
-            onClick={() =>
-              update({
-                filter: undefined,
-                commit: undefined,
-                commitFile: undefined,
-              })
-            }
-          >
-            <X />
-          </Button>
-        </div>
-      )}
       {history.loaded && history.count === 0 ? (
         <ReadingEmpty compact title={t("There is no history.")} />
       ) : (
-        <div className="relative flex min-h-0 flex-1 flex-col">
+        <div
+          className={cn("relative flex flex-col", !scroll && "min-h-0 flex-1")}
+        >
           {!history.loaded && !history.error && (
             <ReadingLoading
               compact
@@ -1579,11 +1422,11 @@ function GitWorkspace({
               className="pointer-events-none absolute inset-x-0 top-0 z-[1]"
             />
           )}
-          <VirtualRows
+          <GitListRows
+            scroll={scroll}
             count={history.count}
             rowHeight={row.height * 2 - 4}
             dataId="git-history"
-            className="py-0.5 [&_.reading-virtual-row]:w-full"
             label={t("Commit history")}
             onRange={(first, last) => history.ensure(first, last)}
             renderRow={(index) => {
@@ -1630,107 +1473,183 @@ function GitWorkspace({
   const failure =
     view.mode === "changes"
       ? scope === "branch"
-        ? (branchesState.error ?? branchError)
+        ? branchFailure
         : status.error
       : history.error;
-  const list = (
-    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-      <div
-        className="flex h-9 min-w-0 flex-none items-center gap-1 px-1.5 [@media(pointer:coarse)]:h-11"
-        data-iori-part="git-list-header"
+  const writeFailure = writeError && (
+    <div
+      role="alert"
+      data-iori-part="git-write-error"
+      className="mx-2 my-1.5 flex flex-none items-start gap-2 rounded-md border border-status-failed-border bg-status-failed-bg/35 px-2.5 py-1.5 text-xs text-foreground"
+    >
+      <CircleAlert
+        className="mt-0.5 size-3.5 shrink-0 text-status-failed-text"
+        aria-hidden="true"
+      />
+      <span className="min-w-0 flex-1 whitespace-pre-wrap [overflow-wrap:anywhere]">
+        {writeError}
+      </span>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-xs"
+        aria-label={t("Close")}
+        className="mobile:size-10 [@media(pointer:coarse)]:size-10"
+        data-iori-action="git-write-error-dismiss"
+        onClick={() => setWriteError(undefined)}
       >
-        <div className="flex min-w-0 flex-1 items-center">
-          <WorktreePicker
-            label={repository?.branch ?? label}
-            root={root}
-            worktrees={worktrees}
-            onSelect={onSelectWorktree}
-            field="git-worktree"
-          />
+        <X aria-hidden="true" />
+      </Button>
+    </div>
+  );
+  const list = (
+    <div
+      ref={viewport}
+      className={cn(
+        "@container/git-list flex min-h-0 flex-1 flex-col",
+        scroll && "overflow-y-auto [overflow-anchor:none]",
+      )}
+      data-iori-scroll={
+        scroll
+          ? view.mode === "history"
+            ? "git-history"
+            : needsAllWorking || scope === "branch"
+              ? "git-changes-tree"
+              : "git-changes"
+          : undefined
+      }
+      tabIndex={scroll ? 0 : undefined}
+    >
+      <div ref={header} className="flex flex-none flex-col">
+        <div
+          className="flex min-h-9 min-w-0 items-center gap-1 px-1"
+          data-iori-part="git-list-header"
+        >
+          <div className="flex min-w-0 flex-1 items-center mobile:[&>button]:min-h-11">
+            <WorktreePicker
+              label={repository?.branch ?? label}
+              root={root}
+              worktrees={worktrees}
+              onSelect={onSelectWorktree}
+              field="git-worktree"
+            />
+          </div>
+          {showChanges && viewedPaths.size > 0 && (
+            <span
+              className="shrink-0 text-2xs text-muted-foreground tabular-nums"
+              data-iori-part="git-viewed-count"
+              title={t("Viewed")}
+            >
+              {viewedPaths.size}/{activeEntries.length}
+            </span>
+          )}
+          {layoutToggle}
+          {isRepository && (
+            <GitRemoteBar
+              locale={locale}
+              ahead={repository?.ahead}
+              behind={repository?.behind}
+              hasUpstream={Boolean(repository?.upstream)}
+              upstream={repository?.upstream}
+              busy={writeBusy}
+              onFetch={handleFetch}
+              onPull={handlePull}
+              onPush={handlePush}
+            />
+          )}
         </div>
-        {repository && (
-          <span
-            className="shrink-0 px-1 text-xs whitespace-nowrap text-muted-foreground tabular-nums"
-            title={repository.upstream ?? t("No upstream")}
-            data-iori-part="git-branch-state"
+        {!showsDetail && writeFailure}
+        {tabs}
+        {Boolean(failure) && (
+          <ReadingError
+            retryLabel={t("Retry")}
+            action="git-list-retry"
+            onRetry={() =>
+              view.mode === "changes"
+                ? scope === "branch"
+                  ? setBranchRefresh((value) => value + 1)
+                  : status.retry()
+                : history.retry()
+            }
           >
-            {repository.upstream === undefined
-              ? t("no upstream")
-              : [
-                  repository.ahead === undefined
-                    ? undefined
-                    : `↑${repository.ahead}`,
-                  repository.behind === undefined
-                    ? undefined
-                    : `↓${repository.behind}`,
-                ]
-                  .filter(Boolean)
-                  .join(" ")}
-          </span>
+            {failure instanceof ReadConnectionLost
+              ? t("Disconnected")
+              : readErrorCopy(failure, locale)}
+          </ReadingError>
+        )}
+        {showChanges && changesHeader}
+        {showChanges && needsAllWorking && changeRows > 0 && (
+          <div className="flex flex-none items-center justify-between gap-1 border-b border-border-subtle px-2 py-1 text-2xs text-muted-foreground">
+            <span className="truncate tabular-nums">
+              {t("Staged {staged} · Unstaged {unstaged}")
+                .replace("{staged}", String(counts?.staged ?? 0))
+                .replace(
+                  "{unstaged}",
+                  String((counts?.unstaged ?? 0) + (counts?.untracked ?? 0)),
+                )}
+            </span>
+            <div className="flex shrink-0 items-center gap-0.5">
+              {(counts?.unstaged ?? 0) + (counts?.untracked ?? 0) > 0 && (
+                <button
+                  type="button"
+                  disabled={Boolean(writeBusy)}
+                  aria-label={t("Stage all changes in the repository")}
+                  title={t("Stage all changes in the repository")}
+                  data-iori-action="git-stage-all"
+                  className="inline-flex size-6 cursor-pointer items-center justify-center rounded-xs border-0 bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40 mobile:size-10 [@media(pointer:coarse)]:size-10"
+                  onClick={handleStageAll}
+                >
+                  <Plus className="size-3" aria-hidden="true" />
+                </button>
+              )}
+              {(counts?.staged ?? 0) > 0 && (
+                <button
+                  type="button"
+                  disabled={Boolean(writeBusy)}
+                  aria-label={t("Unstage all changes in the repository")}
+                  title={t("Unstage all changes in the repository")}
+                  data-iori-action="git-unstage-all"
+                  className="inline-flex size-6 cursor-pointer items-center justify-center rounded-xs border-0 bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40 mobile:size-10 [@media(pointer:coarse)]:size-10"
+                  onClick={handleUnstageAll}
+                >
+                  <Minus className="size-3" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+        {view.mode === "history" && (
+          <>
+            {view.filter && (
+              <div
+                className="git-filter mx-1.5 my-1 flex flex-none items-center gap-1 rounded-sm border border-border-subtle bg-muted/60 py-0.5 pr-1 pl-2 text-xs [@media(pointer:coarse)]:min-h-10"
+                title={view.filter}
+              >
+                <span className="min-w-0 flex-1 truncate text-foreground">
+                  {view.filter}
+                </span>
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  className="mobile:size-10 [@media(pointer:coarse)]:size-10"
+                  aria-label={t("Clear the file filter")}
+                  data-iori-action="git-history-clear-filter"
+                  onClick={() =>
+                    update({
+                      filter: undefined,
+                      commit: undefined,
+                      commitFile: undefined,
+                    })
+                  }
+                >
+                  <X />
+                </Button>
+              </div>
+            )}
+          </>
         )}
       </div>
-      {isRepository && (
-        <div className="flex-none border-b border-border-subtle px-1.5 py-1.5">
-          <GitRemoteBar
-            locale={locale}
-            ahead={repository?.ahead}
-            behind={repository?.behind}
-            hasUpstream={Boolean(repository?.upstream)}
-            busy={writeBusy}
-            error={showsDetail ? undefined : writeError}
-            onDismissError={() => setWriteError(undefined)}
-            onFetch={handleFetch}
-            onPull={handlePull}
-            onPush={handlePush}
-          />
-        </div>
-      )}
-      <Tabs
-        value={view.mode}
-        onValueChange={(mode) => update({ mode: mode as ViewState["mode"] })}
-        className="mt-1 flex-none border-b border-border px-1.5"
-      >
-        <TabsList
-          variant="line"
-          className="h-8 border-b-0 [@media(pointer:coarse)]:h-11"
-        >
-          <TabsTrigger
-            value="changes"
-            className="px-3 text-xs [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:px-4"
-            data-iori-action="git-mode-changes"
-          >
-            {t("Changes")}
-          </TabsTrigger>
-          <TabsTrigger
-            value="history"
-            className="px-3 text-xs [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:px-4"
-            data-iori-action="git-mode-history"
-          >
-            {t("History")}
-          </TabsTrigger>
-        </TabsList>
-      </Tabs>
-      {Boolean(failure) && (
-        <ReadingError
-          retryLabel={t("Retry")}
-          action="git-list-retry"
-          onRetry={() =>
-            view.mode === "changes"
-              ? scope === "branch"
-                ? setBranchRefresh((value) => value + 1)
-                : status.retry()
-              : history.retry()
-          }
-        >
-          {readErrorCopy(failure, locale)}
-        </ReadingError>
-      )}
-      {view.mode === "changes" && changesHeader}
-      {/* Give the virtual rows a viewport even when the controls alone fill
-          the pane. The controls can then scroll out of the way. */}
-      <div className="flex min-h-48 flex-1 flex-col">
-        {view.mode === "changes" ? changesList : historyList}
-      </div>
+      {view.mode === "changes" ? changesList : historyList}
     </div>
   );
 
@@ -1768,6 +1687,71 @@ function GitWorkspace({
     position: view.diff,
     onPosition: (diff: TextPosition) => update({ diff }),
   };
+  const { commit, commitFile } = view;
+  const commitDiff =
+    commit && commitFile
+      ? (parent: string | null | undefined) => (
+          <DiffViewer
+            key={`${commit}:${view.parent ?? ""}:${commitFile.path}`}
+            transport={transport}
+            onBackHandler={setImageBack}
+            active={visible && (!narrow || view.detailOpen)}
+            narrow={narrow}
+            {...diffDisplay}
+            onOpenInFiles={
+              onOpenFile && commitFile.kind !== "deleted"
+                ? (line) =>
+                    openInFiles(commitFile.path, commitFile.absolutePath, line)
+                : undefined
+            }
+            root={root}
+            source={{
+              kind: "commit",
+              hash: commit,
+              ...(view.parent ? { parent: view.parent } : {}),
+              path: commitFile.path,
+              ...(commitFile.oldPath ? { oldPath: commitFile.oldPath } : {}),
+            }}
+            absolutePath={commitFile.absolutePath}
+            relativePath={commitFile.path}
+            refreshKey={0}
+            locale={locale}
+            lead={
+              <>
+                {!narrow && listToggle}
+                <Button
+                  variant="ghost"
+                  size={narrow ? "icon-touch" : "icon"}
+                  data-iori-action={narrow ? "reading-back" : "git-commit-back"}
+                  aria-label={t("Back to the commit")}
+                  onClick={() => update({ commitFile: undefined })}
+                >
+                  <ArrowLeft />
+                </Button>
+              </>
+            }
+            title={
+              <span
+                className="flex min-w-0 items-center gap-1.5 px-1 text-xs text-foreground"
+                data-iori-action="git-commit-diff-path"
+                title={commitFile.path}
+              >
+                <ChangeIcon kind={commitFile.kind} ja={ja} />
+                <DiffPath path={commitFile.path} oldPath={commitFile.oldPath} />
+              </span>
+            }
+            comparison={
+              <code className="font-mono">
+                {parent === undefined
+                  ? ""
+                  : `${parent === null ? "∅" : parent.slice(0, 7)} → `}
+                {commit.slice(0, 7)}
+              </code>
+            }
+            onFileHistory={() => openHistory(commitFile.path)}
+          />
+        )
+      : undefined;
   const detail =
     view.mode === "changes" ? (
       change && changeSource ? (
@@ -1846,60 +1830,83 @@ function GitWorkspace({
               <span
                 className="flex min-w-0 items-center gap-1.5 px-1 text-xs text-foreground"
                 data-iori-action="git-detail-path"
-                title={change.path}
+                title={
+                  change.oldPath
+                    ? `${change.oldPath} → ${change.path}`
+                    : change.path
+                }
               >
                 <ChangeIcon kind={change.kind} ja={ja} />
-                <PathEllipsis
-                  path={
-                    change.oldPath
-                      ? `${change.oldPath} → ${change.path}`
-                      : change.path
-                  }
-                />
-                <span
-                  className="flex-none text-xs text-muted-foreground"
-                  data-iori-part="git-detail-area"
-                >
-                  {change.branchScope && effectiveBase
-                    ? `${t("Branch diff")} (${effectiveBase})`
-                    : areaName(change.area, ja)}
-                  {change.kind !== "modified" &&
-                  change.kind !== "conflict" &&
-                  change.kind !== "untracked"
-                    ? ` · ${kindName(change.kind, ja)}`
-                    : ""}
-                </span>
-                {change.area === "conflict" && (
-                  <span
-                    className="flex flex-none gap-0.5"
-                    role="group"
-                    aria-label={t("Conflict stage")}
-                  >
-                    {(change.stages ?? []).map((stage) => (
-                      <Button
-                        key={stage}
-                        variant={
-                          conflictStage === stage ? "secondary" : "ghost"
-                        }
-                        size="sm"
-                        className="[@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:px-3"
-                        data-iori-action="git-conflict-stage"
-                        data-stage={stage}
-                        onClick={() =>
-                          update({ stage, diff: readDiffPosition() })
-                        }
-                      >
-                        {stage === 1
-                          ? t("Base")
-                          : stage === 2
-                            ? t("Ours")
-                            : t("Theirs")}
-                      </Button>
-                    ))}
-                  </span>
-                )}
+                <DiffPath path={change.path} oldPath={change.oldPath} />
               </span>
             </PathMenu>
+          }
+          comparison={
+            <span
+              className="flex min-w-0 items-center gap-1"
+              data-iori-part="git-detail-area"
+            >
+              {change.area === "untracked" ? (
+                <>
+                  {t("Untracked")} · ∅ → {t("Working tree")}
+                </>
+              ) : changeSource.kind === "branch" ? (
+                <>
+                  <span className="shrink-0">merge-base</span>
+                  <span className="min-w-0 truncate" title={changeSource.base}>
+                    {changeSource.base}
+                  </span>
+                  <span className="shrink-0">→ {t("Working tree")}</span>
+                </>
+              ) : change.area === "staged" ? (
+                <>
+                  {t("Staged")} ·{" "}
+                  {repository && !repository.head ? "∅" : "HEAD"} → index
+                </>
+              ) : change.area === "unstaged" ? (
+                <>
+                  {t("Unstaged")} · index → {t("Working tree")}
+                </>
+              ) : (
+                <span className="min-w-0 truncate">
+                  {areaName(change.area, ja)}
+                </span>
+              )}
+              {change.kind !== "modified" &&
+                change.kind !== "conflict" &&
+                change.kind !== "untracked" && (
+                  <span className="min-w-0 truncate">
+                    · {kindName(change.kind, ja)}
+                  </span>
+                )}
+              {change.area === "conflict" && (
+                <span
+                  className="flex flex-none gap-0.5"
+                  role="group"
+                  aria-label={t("Conflict stage")}
+                >
+                  {(change.stages ?? []).map((stage) => (
+                    <Button
+                      key={stage}
+                      variant={conflictStage === stage ? "secondary" : "ghost"}
+                      size="sm"
+                      className="px-1.5 text-2xs mobile:min-h-10 [@media(pointer:coarse)]:min-h-10"
+                      data-iori-action="git-conflict-stage"
+                      data-stage={stage}
+                      onClick={() =>
+                        update({ stage, diff: readDiffPosition() })
+                      }
+                    >
+                      {stage === 1
+                        ? t("Base")
+                        : stage === 2
+                          ? t("Ours")
+                          : t("Theirs")}
+                    </Button>
+                  ))}
+                </span>
+              )}
+            </span>
           }
           notes={
             change.area === "untracked"
@@ -1914,86 +1921,16 @@ function GitWorkspace({
         />
       ) : (
         <>
-          <div className="flex h-9 min-w-0 flex-none items-center gap-1 border-b border-border px-1.5 [@media(pointer:coarse)]:h-11">
+          <div className="flex min-h-9 min-w-0 flex-none items-center gap-1 border-b border-border px-1.5">
             {listToggle}
           </div>
           <ReadingEmpty title={t("Select a change to see its diff")} />
         </>
       )
-    ) : view.commit && view.commitFile ? (
-      <DiffViewer
-        key={`${view.commit}:${view.parent ?? ""}:${view.commitFile.path}`}
-        transport={transport}
-        onBackHandler={setImageBack}
-        active={visible && (!narrow || view.detailOpen)}
-        narrow={narrow}
-        {...diffDisplay}
-        onOpenInFiles={
-          onOpenFile && view.commitFile.kind !== "deleted"
-            ? (line) =>
-                openInFiles(
-                  view.commitFile!.path,
-                  view.commitFile!.absolutePath,
-                  line,
-                )
-            : undefined
-        }
-        root={root}
-        source={{
-          kind: "commit",
-          hash: view.commit,
-          ...(view.parent ? { parent: view.parent } : {}),
-          path: view.commitFile.path,
-          ...(view.commitFile.oldPath
-            ? { oldPath: view.commitFile.oldPath }
-            : {}),
-        }}
-        absolutePath={view.commitFile.absolutePath}
-        relativePath={view.commitFile.path}
-        refreshKey={0}
-        locale={locale}
-        lead={
-          <>
-            {!narrow && listToggle}
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className={cn(
-                "[@media(pointer:coarse)]:size-11",
-                narrow && "[.mobile-retained-view_&]:hidden",
-              )}
-              data-iori-action={narrow ? "reading-back" : "git-commit-back"}
-              aria-label={t("Back to the commit")}
-              onClick={() => update({ commitFile: undefined })}
-            >
-              <ArrowLeft />
-            </Button>
-          </>
-        }
-        title={
-          <span
-            className="flex min-w-0 items-center gap-1.5 px-1 text-xs text-foreground"
-            data-iori-action="git-commit-diff-path"
-            title={view.commitFile.path}
-          >
-            <ChangeIcon kind={view.commitFile.kind} ja={ja} />
-            <PathEllipsis
-              path={
-                view.commitFile.oldPath
-                  ? `${view.commitFile.oldPath} → ${view.commitFile.path}`
-                  : view.commitFile.path
-              }
-            />
-            <code className="shrink-0 font-mono text-xs text-muted-foreground">
-              {view.commit.slice(0, 7)}
-            </code>
-          </span>
-        }
-        onFileHistory={() => openHistory(view.commitFile!.path)}
-      />
     ) : view.commit ? (
       <CommitDetail
         key={view.commit}
+        fileDiff={commitDiff}
         transport={transport}
         root={root}
         repositoryRoot={repository?.root ?? root}
@@ -2012,7 +1949,7 @@ function GitWorkspace({
       />
     ) : (
       <>
-        <div className="flex h-9 min-w-0 flex-none items-center gap-1 border-b border-border px-1.5 [@media(pointer:coarse)]:h-11">
+        <div className="flex min-h-9 min-w-0 flex-none items-center gap-1 border-b border-border px-1.5">
           {listToggle}
         </div>
         <ReadingEmpty title={t("Select a commit to see its details")} />
@@ -2028,7 +1965,7 @@ function GitWorkspace({
     >
       <div
         ref={row.probe}
-        className={LIST_ROW_PROBE_CLASS}
+        className={cn(LIST_ROW_PROBE_CLASS, "mobile:h-10")}
         aria-hidden="true"
       />
       {watchError && (
@@ -2040,31 +1977,7 @@ function GitWorkspace({
           {watchError}
         </ReadingError>
       )}
-      {showsDetail && writeError && (
-        <div
-          role="alert"
-          data-iori-part="git-write-error"
-          className="mx-2 my-1.5 flex flex-none items-start gap-2 rounded-md border border-status-failed-border bg-status-failed-bg/35 px-2.5 py-1.5 text-xs text-foreground"
-        >
-          <CircleAlert
-            className="mt-0.5 size-3.5 shrink-0 text-status-failed-text"
-            aria-hidden="true"
-          />
-          <span className="min-w-0 flex-1 whitespace-pre-wrap [overflow-wrap:anywhere]">
-            {writeError}
-          </span>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            aria-label={ja ? "閉じる" : "Close"}
-            data-iori-action="git-write-error-dismiss"
-            onClick={() => setWriteError(undefined)}
-          >
-            <X aria-hidden="true" />
-          </Button>
-        </div>
-      )}
+      {showsDetail && writeFailure}
       {comments.length > 0 && (
         <DiffCommentsBar
           comments={comments}
@@ -2102,6 +2015,7 @@ function GitWorkspace({
       )}
       <SplitPane
         list={list}
+        minListWidth={320}
         detailOpen={view.detailOpen}
         listOpen={view.listOpen}
         onNarrow={onNarrow}

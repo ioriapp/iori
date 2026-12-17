@@ -58,7 +58,7 @@ export async function saveFile(
     signal.throwIfAborted();
     await save.finish();
   } catch (cause) {
-    await save.cancel();
+    await save.cancel().catch(() => undefined);
     throw cause;
   }
 }

@@ -1,3 +1,4 @@
+import { native } from "../native.ts";
 import { translator } from "../i18n.ts";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { Download, Upload } from "lucide-react";
@@ -23,7 +24,7 @@ const zipStatus = {
   downloading: "Downloading",
   reconnecting: "Reconnecting…",
   saving: "Saving",
-  saved: "Saved",
+  saved: native.isProductWeb ? "Download started" : "Saved",
 };
 
 /** The app owns this dialog; closing a Files View cannot answer it or cancel IO. */
@@ -41,11 +42,28 @@ export function FileTransferDialogs() {
         if (!open) confirmation?.answer(false);
       }}
     >
-      <DialogContent data-iori-dialog="files-replace">
+      <DialogContent
+        data-iori-dialog="files-replace"
+        className="mobile:[&_[data-slot=dialog-close]]:size-11 [@media(pointer:coarse)]:[&_[data-slot=dialog-close]]:size-11"
+      >
         <DialogHeader>
           <DialogTitle>{t("Replace files")}</DialogTitle>
           <DialogDescription>
             {t("Files with the same names already exist.")}
+            {confirmation && (
+              <span className="my-2 block [overflow-wrap:anywhere]">
+                {t("Destination on {host}").replace(
+                  "{host}",
+                  () => confirmation.hostLabel,
+                )}
+                <code className="block text-xs">
+                  {confirmation.destination}
+                </code>
+              </span>
+            )}
+            {t(
+              "Canceling stops the entire upload, including files with different names.",
+            )}
           </DialogDescription>
         </DialogHeader>
         <ul className="max-h-[45dvh] space-y-1 overflow-auto text-xs text-foreground [overflow-wrap:anywhere]">
@@ -71,6 +89,7 @@ export function FileTransferDialogs() {
 export function useFileUploads(
   transport: ReadingTransport,
   host: string,
+  hostLabel: string,
   root: string,
   locale: string,
   standalone: boolean,
@@ -90,7 +109,7 @@ export function useFileUploads(
   const directory = useRef("");
   const put = (files: File[], folder: string) => {
     directory.current = folder;
-    fileTransfers.put(transport, host, root, locale, files, folder);
+    fileTransfers.put(transport, host, hostLabel, root, locale, files, folder);
   };
   const choose = (folder: string) => {
     directory.current = folder;
@@ -148,11 +167,7 @@ export function useFileUploads(
           );
         return (
           <ReadingError
-            key={JSON.stringify([
-              failure.kind,
-              failure.kind === "put" ? failureFolder(failure) : failure.path,
-              failure.message,
-            ])}
+            key={JSON.stringify([failure.kind, failure.path, failure.message])}
             retryLabel={t("Retry")}
             action="files-transfer-error-retry"
             onRetry={() => {
@@ -166,11 +181,9 @@ export function useFileUploads(
             onDismiss={dismiss}
           >
             {failure.message}
-            {failure.kind === "zip" && (
-              <span className="block text-muted-foreground">
-                {failure.errorPath || failure.path || zipName(root, "")}
-              </span>
-            )}
+            <span className="block text-muted-foreground [overflow-wrap:anywhere]">
+              {failure.errorPath || failure.path || zipName(root, "")}
+            </span>
           </ReadingError>
         );
       })}
@@ -282,7 +295,9 @@ export function useFileUploads(
         folder: "",
         kind: "put",
         retryable: false,
-        message: t("Folders cannot be uploaded. Upload files only."),
+        message: t(
+          "Nothing was uploaded because the selection included a folder. Select files only.",
+        ),
       }),
   };
 }

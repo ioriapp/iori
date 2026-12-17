@@ -10,6 +10,7 @@ import {
   ListFilter,
   Plus,
   Search,
+  Server,
   Settings,
   Zap,
 } from "lucide-react";
@@ -49,6 +50,10 @@ import {
   useSidebar,
 } from "./components/ui/sidebar.tsx";
 import { basename, worktreeLabel } from "./workspace-panel.tsx";
+import {
+  hostDataNotices,
+  HostDataNotices,
+} from "./workspace/HostDataNotices.tsx";
 import { isStalledCliStatus, useTick } from "./CliStatus.tsx";
 import { StatusDot } from "./components/StatusDot.tsx";
 import {
@@ -82,7 +87,6 @@ export function Navigation({
   isChildWorktree,
   sessionsFor,
   t,
-  hosts,
   onReorderHosts,
   collapsedKeys,
   onCollapsedChange,
@@ -92,21 +96,17 @@ export function Navigation({
   onArchivedChange,
   clientOs,
   onOpenQuickOpen,
-  loadedHistoryHosts,
   onReorderFolders,
   observedHosts,
   homeActive,
   onHome,
   teamsHostKey,
   onTeams,
-  connectedHosts,
   issueRepositories,
   folders,
   selected,
-  historyError,
   removeError,
   dragViews,
-  onRetryHistory,
   onSelectWorktree,
   onCreate,
   onOpenIssues,
@@ -115,6 +115,7 @@ export function Navigation({
   onOpenCi,
   onDragView,
   onAddFolder,
+  onRegisterNewHost,
   onRemoveFolder,
   onSettings,
   attentionCount,
@@ -126,7 +127,10 @@ export function Navigation({
   onCloseAllTerminals,
   onRestartCommand,
   onStopCommand,
+  ...hostData
 }: NavigationProps) {
+  const { hosts, connectedHosts, loadedHistoryHosts } = hostData;
+  const dataNotices = hostDataNotices(hostData);
   const removalState = useWorktreeRemovalFlow();
   const isRemoving = (hostKey: string, path: string) =>
     locallyRemoving(removalState, hostKey, path) ||
@@ -369,7 +373,7 @@ export function Navigation({
         childRows={getChildRows(host.publicKey, item.path)}
         sessions={sessionsFor(host.publicKey, item.path)}
         activeTerminalId={activeTerminalId}
-        terminalErrors={terminalErrors}
+        terminalErrors={terminalErrors[host.publicKey] ?? {}}
         dragViews={dragViews}
         now={now}
         t={t}
@@ -478,7 +482,7 @@ export function Navigation({
                 <CollapsibleTrigger asChild>
                   <SortableRowButton
                     sortable={!needle && !activeOnly}
-                    className="nav-repository-button h-auto min-h-6.5 min-w-0 flex-1 touch-manipulation gap-1.5 px-1.5 py-0.5 text-sm font-semibold tracking-[-0.01em] text-foreground [@media(pointer:coarse)]:min-h-9"
+                    className="nav-repository-button h-auto min-h-6.5 min-w-0 flex-1 touch-manipulation gap-1.5 px-1.5 py-0.5 text-sm font-semibold tracking-[-0.01em] text-foreground mobile:min-h-[36px] pointer-coarse:min-h-[36px]"
                     data-iori-repository-path={folder.workspacePath}
                     data-iori-workspace-path={folder.workspacePath}
                     title={folder.workspacePath}
@@ -528,8 +532,8 @@ export function Navigation({
                 variant="ghost"
                 size="icon-sm"
                 className={cn(
-                  "nav-repository-action size-6.5 shrink-0 text-muted-foreground hover:text-foreground [@media(pointer:coarse)]:size-10",
-                  REPO_HOVER_ACTION_CLASS,
+                  "nav-repository-action size-6.5 shrink-0 text-muted-foreground hover:text-foreground mobile:size-[40px] pointer-coarse:size-[40px]",
+                  !isMobile && REPO_HOVER_ACTION_CLASS,
                 )}
                 aria-label="Issues"
                 title="Issues"
@@ -544,8 +548,8 @@ export function Navigation({
               variant="ghost"
               size="icon-sm"
               className={cn(
-                "nav-repository-action size-6.5 shrink-0 text-muted-foreground hover:text-foreground [@media(pointer:coarse)]:size-10",
-                REPO_HOVER_ACTION_CLASS,
+                "nav-repository-action size-6.5 shrink-0 text-muted-foreground hover:text-foreground mobile:size-[40px] pointer-coarse:size-[40px]",
+                !isMobile && REPO_HOVER_ACTION_CLASS,
               )}
               aria-label={t("New worktree")}
               title={t("New worktree")}
@@ -560,8 +564,8 @@ export function Navigation({
                 variant="ghost"
                 size="icon-sm"
                 className={cn(
-                  "nav-worktree-toggle size-6.5 shrink-0 text-muted-foreground hover:text-foreground aria-expanded:bg-transparent aria-expanded:hover:bg-accent [@media(pointer:coarse)]:size-10",
-                  open && REPO_HOVER_ACTION_CLASS,
+                  "nav-worktree-toggle size-6.5 shrink-0 text-muted-foreground hover:text-foreground aria-expanded:bg-transparent aria-expanded:hover:bg-accent mobile:size-[40px] pointer-coarse:size-[40px]",
+                  open && !isMobile && REPO_HOVER_ACTION_CLASS,
                 )}
                 aria-label={t(
                   open ? "Collapse {name}" : "Expand {name}",
@@ -589,7 +593,7 @@ export function Navigation({
                       <button
                         type="button"
                         data-iori-action="archived-toggle"
-                        className="flex h-auto min-h-6 w-full cursor-pointer items-center gap-1.5 rounded-md py-0.5 pr-1.5 pl-3.5 text-left text-xs font-normal text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground [@media(pointer:coarse)]:min-h-9"
+                        className="flex h-auto min-h-6 w-full cursor-pointer items-center gap-1.5 rounded-md py-0.5 pr-1.5 pl-3.5 text-left text-xs font-normal text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground mobile:min-h-[36px] pointer-coarse:min-h-[36px]"
                       >
                         <Archive
                           className="size-3.5 shrink-0 text-muted-foreground"
@@ -637,6 +641,9 @@ export function Navigation({
   };
 
   const hostSection = (host: HostInfo) => {
+    const notices = dataNotices.filter(
+      (notice) => notice.host.publicKey === host.publicKey,
+    );
     const own = folders.filter(
       (item) => item.host.publicKey === host.publicKey,
     );
@@ -647,6 +654,7 @@ export function Navigation({
     );
     if (
       needle &&
+      notices.length === 0 &&
       !rows.flat().some(Boolean) &&
       !matching(`${host.hostName} ${t("AI Agents/Teams")}`)
     )
@@ -654,8 +662,7 @@ export function Navigation({
     const id = `host:${host.publicKey}`;
     const open = !collapsed.has(id) || Boolean(needle) || activeOnly;
     const connected = connectedHosts.includes(host.publicKey);
-    // A Host that is not connected has not answered yet; that is not a failure.
-    const historyFailure = connected ? historyError[host.publicKey] : undefined;
+    const foldersReady = notices.every(({ source }) => source === "terminals");
 
     return (
       <SortableSidebarItem
@@ -669,7 +676,7 @@ export function Navigation({
             <CollapsibleTrigger asChild>
               <SortableRowButton
                 sortable={!needle && !activeOnly}
-                className="nav-host-title flex h-auto min-h-6 min-w-0 flex-1 touch-manipulation items-center gap-1.5 px-3 py-1 text-xs font-medium tracking-[0.005em] text-muted-foreground [@media(pointer:coarse)]:min-h-10"
+                className="nav-host-title flex h-auto min-h-6 min-w-0 flex-1 touch-manipulation items-center gap-1.5 px-3 py-1 text-xs font-medium tracking-[0.005em] text-muted-foreground mobile:min-h-[40px] pointer-coarse:min-h-[40px]"
                 data-iori-host-key={host.publicKey}
               >
                 <span className="nav-host-name min-w-0 truncate">
@@ -695,7 +702,7 @@ export function Navigation({
             <Button
               variant="ghost"
               size="icon-sm"
-              className="nav-host-settings relative size-6.5 shrink-0 text-muted-foreground hover:text-foreground [&_[data-iori-state=update-available]]:absolute [&_[data-iori-state=update-available]]:top-0.5 [&_[data-iori-state=update-available]]:right-0.5 [@media(pointer:coarse)]:size-10"
+              className="nav-host-settings relative size-6.5 shrink-0 text-muted-foreground hover:text-foreground [&_[data-iori-state=update-available]]:absolute [&_[data-iori-state=update-available]]:top-0.5 [&_[data-iori-state=update-available]]:right-0.5 mobile:size-[40px] pointer-coarse:size-[40px]"
               aria-label={t("Host settings")}
               title={t("Host settings")}
               data-iori-action="host-settings-open"
@@ -714,7 +721,7 @@ export function Navigation({
             <Button
               variant="ghost"
               size="icon-sm"
-              className="nav-host-add size-6.5 shrink-0 text-muted-foreground hover:text-foreground [@media(pointer:coarse)]:size-10"
+              className="nav-host-add size-6.5 shrink-0 text-muted-foreground hover:text-foreground mobile:size-[40px] pointer-coarse:size-[40px]"
               aria-label={t("Add folder")}
               title={t("Add folder")}
               data-iori-action="sidebar-add-folder"
@@ -725,19 +732,9 @@ export function Navigation({
             </Button>
           </div>
           <CollapsibleContent>
-            {historyFailure && (
-              <div
-                className="nav-inline-error mx-3 my-1 flex items-center justify-between gap-2 text-xs text-status-failed-text"
-                role="alert"
-              >
-                <span>{t(historyFailure)}</span>
-                <Button
-                  variant="outline"
-                  size="xs"
-                  onClick={() => onRetryHistory(host.publicKey)}
-                >
-                  {t("Retry")}
-                </Button>
+            {notices.length > 0 && (
+              <div className="mx-3">
+                <HostDataNotices notices={notices} showName={false} t={t} />
               </div>
             )}
             <SidebarMenu className="gap-0">
@@ -747,7 +744,7 @@ export function Navigation({
                   aria-current={
                     teamsHostKey === host.publicKey ? "page" : undefined
                   }
-                  className="h-auto min-h-7 gap-2 px-2 py-1 text-[0.8125rem] text-sidebar-foreground/85 data-[active=true]:bg-primary/15 data-[active=true]:font-semibold data-[active=true]:[&>svg]:text-primary [@media(pointer:coarse)]:min-h-10"
+                  className="h-auto min-h-7 gap-2 px-2 py-1 text-[0.8125rem] text-sidebar-foreground/85 data-[active=true]:bg-primary/15 data-[active=true]:font-semibold data-[active=true]:[&>svg]:text-primary mobile:min-h-[40px] pointer-coarse:min-h-[40px]"
                   data-iori-action="open-agents-teams"
                   data-iori-host-key={host.publicKey}
                   onClick={() => {
@@ -767,10 +764,10 @@ export function Navigation({
               >
                 {rows}
               </SidebarSort>
-              {own.length === 0 && !historyFailure && !needle && (
+              {own.length === 0 && foldersReady && !needle && (
                 <SidebarMenuItem className="nav-worktree mx-1.5">
                   <SidebarMenuButton
-                    className="nav-add-folder h-auto min-h-8 gap-2 px-2 py-1 text-sm text-muted-foreground [@media(pointer:coarse)]:min-h-10"
+                    className="nav-add-folder h-auto min-h-8 gap-2 px-2 py-1 text-sm text-muted-foreground mobile:min-h-[40px] pointer-coarse:min-h-[40px]"
                     onClick={() => onAddFolder(host.publicKey)}
                   >
                     <Plus className="size-3.5 shrink-0" aria-hidden="true" />
@@ -792,6 +789,11 @@ export function Navigation({
     ? t("Quick Open")
     : `${t("Quick Open")} (${isMac ? "Cmd+Shift+K" : "Ctrl+Shift+K"})`;
   const renderedHosts = hosts.map(hostSection);
+  const filterEmpty =
+    !dataNotices.length && !visibleWorktreeCount && (activeOnly || needle);
+  const attentionReady = dataNotices.every(
+    ({ source }) => source === "folders",
+  );
 
   return (
     <Sidebar
@@ -837,14 +839,14 @@ export function Navigation({
         )}
         <div className="flex items-center gap-1">
           <div
-            className="nav-search flex min-h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md border border-sidebar-border bg-sidebar-accent/60 px-2.5 text-muted-foreground focus-within:border-ring focus-within:ring-1 focus-within:ring-ring/40 [@media(pointer:coarse)]:min-h-10"
+            className="nav-search flex min-h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md border border-sidebar-border bg-sidebar-accent/60 px-2.5 text-muted-foreground focus-within:border-ring focus-within:ring-1 focus-within:ring-ring/40 mobile:min-h-[40px] pointer-coarse:min-h-[40px]"
             data-tauri-drag-region={hasWindowChrome ? "" : undefined}
           >
             <Search className="size-3.5 shrink-0" aria-hidden="true" />
             <Input
               placeholder={t("Search")}
               aria-label={t("Search")}
-              className="h-auto min-h-7 border-0 bg-transparent p-0 text-sm shadow-none focus-visible:border-transparent focus-visible:ring-0"
+              className="h-auto min-h-7 border-0 bg-transparent p-0 text-sm shadow-none mobile:min-h-[40px] mobile:text-[1rem] pointer-coarse:min-h-[40px] focus-visible:border-transparent focus-visible:ring-0"
               autoComplete="off"
               spellCheck={false}
               value={query}
@@ -860,7 +862,7 @@ export function Navigation({
             title={t("Active only")}
             data-iori-action="sidebar-active-filter"
             className={cn(
-              "size-7 shrink-0 rounded-md transition-colors [@media(pointer:coarse)]:size-10",
+              "size-7 shrink-0 rounded-md transition-colors mobile:size-[40px] pointer-coarse:size-[40px]",
               activeOnly
                 ? "bg-sidebar-primary text-sidebar-primary-foreground hover:bg-sidebar-primary/90 hover:text-sidebar-primary-foreground"
                 : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground",
@@ -876,7 +878,7 @@ export function Navigation({
             aria-label={quickOpenLabel}
             title={quickOpenLabel}
             data-iori-action="quick-open-all"
-            className="size-7 shrink-0 rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-foreground [@media(pointer:coarse)]:size-10"
+            className="size-7 shrink-0 rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-foreground mobile:size-[40px] pointer-coarse:size-[40px]"
             onClick={() => {
               if (isMobile) closeMobile();
               onOpenQuickOpen?.();
@@ -885,11 +887,16 @@ export function Navigation({
             <Zap className="size-3.5" aria-hidden="true" />
           </Button>
         </div>
+        {needle && (
+          <p role="status" className="mx-2 my-1 text-xs text-muted-foreground">
+            {t("“Active only” does not apply while searching.")}
+          </p>
+        )}
         <SidebarMenu className="gap-0">
           <SidebarMenuItem>
             <SidebarMenuButton
               className={cn(
-                "nav-pending flex h-auto min-h-8 items-center gap-2 rounded-md border border-transparent px-2 py-1 text-sm font-medium [@media(pointer:coarse)]:min-h-10",
+                "nav-pending flex h-auto min-h-8 items-center gap-2 rounded-md border border-transparent px-2 py-1 text-sm font-medium mobile:min-h-[40px] pointer-coarse:min-h-[40px]",
                 attentionCount > 0 &&
                   "border-status-waiting-border bg-status-waiting-bg/50 text-foreground",
               )}
@@ -903,9 +910,11 @@ export function Navigation({
             >
               <StatusDot state="waiting" t={t} label={t("Attention")} />
               <span>{t("Attention")}</span>
-              <span className="nav-count ml-auto text-xs tabular-nums text-muted-foreground">
-                {attentionCount}
-              </span>
+              {(attentionReady || attentionCount > 0) && (
+                <span className="nav-count ml-auto text-xs tabular-nums text-muted-foreground">
+                  {attentionCount}
+                </span>
+              )}
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>
@@ -927,12 +936,27 @@ export function Navigation({
                 <SidebarMenuButton
                   isActive={homeActive}
                   aria-current={homeActive ? "page" : undefined}
-                  className="h-auto min-h-9 gap-2 px-2 py-1 text-sm data-[active=true]:bg-primary/15 data-[active=true]:font-semibold data-[active=true]:[&>svg]:text-primary [@media(pointer:coarse)]:min-h-10"
+                  className="h-auto min-h-9 gap-2 px-2 py-1 text-sm data-[active=true]:bg-primary/15 data-[active=true]:font-semibold data-[active=true]:[&>svg]:text-primary mobile:min-h-[40px] pointer-coarse:min-h-[40px]"
                   data-iori-action="mobile-home"
                   onClick={onHome}
                 >
                   <Home className="size-3.5 shrink-0" aria-hidden="true" />
                   <span>{t("Home")}</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            )}
+            {onRegisterNewHost && (
+              <SidebarMenuItem className="mx-1.5 mb-1">
+                <SidebarMenuButton
+                  className="h-auto min-h-8 gap-2 px-2 py-1 text-xs text-sidebar-muted-foreground mobile:min-h-[40px] pointer-coarse:min-h-[40px]"
+                  data-iori-action="sidebar-add-host"
+                  onClick={() => {
+                    closeMobile();
+                    onRegisterNewHost();
+                  }}
+                >
+                  <Server className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span>{t("Add iori Host")}</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
             )}
@@ -944,20 +968,22 @@ export function Navigation({
             >
               {renderedHosts}
             </SidebarSort>
-            {visibleWorktreeCount === 0 && (activeOnly || needle) && (
+            {filterEmpty && (
               <li
                 className="mt-4 flex flex-col items-start gap-2.5 px-3 py-2"
                 data-iori-part="sidebar-filter-empty"
               >
                 <p className="text-xs leading-relaxed text-muted-foreground">
-                  {needle ? t("No matches") : t("No active worktrees.")}
+                  {needle
+                    ? t("No matches")
+                    : t("No active folders or worktrees.")}
                 </p>
                 {activeOnly && !needle && (
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
-                    className="h-7 px-2.5 text-xs [@media(pointer:coarse)]:min-h-10"
+                    className="h-7 px-2.5 text-xs mobile:min-h-[40px] pointer-coarse:min-h-[40px]"
                     data-iori-action="sidebar-clear-active-filter"
                     onClick={() => setActiveOnly(false)}
                   >
@@ -975,7 +1001,7 @@ export function Navigation({
           <Button
             variant="ghost"
             size="icon-sm"
-            className="relative size-7 text-muted-foreground hover:text-foreground [@media(pointer:coarse)]:size-11"
+            className="relative size-7 text-muted-foreground hover:text-foreground mobile:size-[44px] pointer-coarse:size-[44px]"
             aria-label={t("Settings")}
             title={t("Settings")}
             data-iori-action="settings-open"

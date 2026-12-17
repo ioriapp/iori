@@ -32,7 +32,7 @@ import { worktreeLabel } from "./workspace-panel.tsx";
 const workStates: Record<WorktreeRemovalWorking["state"], string> = {
   running: "Running",
   approval: "Approval",
-  question: "Waiting for answer",
+  question: "Question",
 };
 
 function countText(t: (key: string) => string, key: string, count: number) {
@@ -155,7 +155,9 @@ export function WorktreeRemoval({
   const [runRemoveCommand, setRunRemoveCommand] = useState(true);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [failedPreviews, setFailedPreviews] = useState<RemovalFailure[]>([]);
+  const [failedPreviews, setFailedPreviews] = useState<
+    { failure: RemovalFailure; message: string }[]
+  >([]);
 
   const [reload, setReload] = useState(0);
   useEffect(() => {
@@ -200,11 +202,19 @@ export function WorktreeRemoval({
           ? [response.value.result]
           : [],
       );
+      const readError = (response: (typeof responses)[number]) =>
+        response.status === "rejected" ||
+        !response.value ||
+        !connection.getSnapshot().connectedHosts.includes(host.publicKey)
+          ? "Could not connect to the Host. Check the connection, then try again."
+          : "Could not load worktrees. Check Git and retry.";
       setFailedPreviews(
         failures && multiple
-          ? failures.filter((_, index) => {
+          ? failures.flatMap((failure, index) => {
               const response = responses[index];
-              return response.status !== "fulfilled" || !response.value?.ok;
+              return response.status === "fulfilled" && response.value?.ok
+                ? []
+                : [{ failure, message: readError(response) }];
             })
           : [],
       );
@@ -212,9 +222,7 @@ export function WorktreeRemoval({
       setSelected(initialSelection(loaded, multiple));
       setBranches([]);
       setError(
-        loaded.length || (failures && multiple)
-          ? ""
-          : "Could not load worktrees. Check Git and retry.",
+        loaded.length || (failures && multiple) ? "" : readError(responses[0]),
       );
       setLoading(false);
     });
@@ -328,6 +336,7 @@ export function WorktreeRemoval({
   ).filter((item) => Boolean(item.removeCommand?.trim()));
   const body =
     loading ||
+    Boolean(initialPreviews) ||
     Boolean(error) ||
     Boolean(failures?.some((failure) => !failure.removeCommandFailed)) ||
     previews.some((item) => item.fetchFailed) ||
@@ -368,7 +377,17 @@ export function WorktreeRemoval({
       >
         <DialogHeader>
           <DialogTitle>
-            {t(cleanup ? "Delete merged worktrees?" : "Delete worktree?")}
+            {t(
+              cleanup
+                ? failures
+                  ? failures.length === 1
+                    ? "Retry deleting the worktree that could not be deleted?"
+                    : "Retry deleting the worktrees that could not be deleted?"
+                  : "Delete merged worktrees?"
+                : multiple
+                  ? "Delete worktrees?"
+                  : "Delete worktree?",
+            )}
           </DialogTitle>
           {multiple ? (
             !loading &&
@@ -376,7 +395,13 @@ export function WorktreeRemoval({
               <DialogDescription className="text-popover-foreground">
                 {count === 0
                   ? t("Select worktrees to delete.")
-                  : countText(t, "{count} worktrees will be deleted.", count)}
+                  : countText(
+                      t,
+                      count === 1
+                        ? "1 worktree will be deleted."
+                        : "{count} worktrees will be deleted.",
+                      count,
+                    )}
               </DialogDescription>
             )
           ) : (
@@ -394,6 +419,13 @@ export function WorktreeRemoval({
           // Only the body scrolls when it overflows; the title and buttons
           // stay in place.
           <DialogBody className="grid-cols-1 [overflow-wrap:anywhere]">
+            {initialPreviews && (
+              <p className="m-0 text-sm text-foreground" role="alert">
+                {t(
+                  "What will be deleted has changed. Review the changes again.",
+                )}
+              </p>
+            )}
             {failures &&
               !multiple &&
               failures
@@ -417,7 +449,7 @@ export function WorktreeRemoval({
                 {t(
                   cleanup && !failures
                     ? "Fetching and checking worktrees…"
-                    : "Loading…",
+                    : "Loading",
                 )}
               </p>
             ) : items.length === 0 && !error && failedPreviews.length === 0 ? (
@@ -490,7 +522,7 @@ export function WorktreeRemoval({
             {!loading && failedPreviews.length > 0 && (
               <div className="flex min-w-0 flex-col gap-3 border-y border-border py-3">
                 <div className="flex min-w-0 flex-col divide-y divide-border-subtle">
-                  {failedPreviews.map((failure) => (
+                  {failedPreviews.map(({ failure, message }) => (
                     <div
                       key={failure.path}
                       className="grid min-w-0 grid-cols-1 gap-1 py-2 first:pt-0 last:pb-0"
@@ -499,15 +531,15 @@ export function WorktreeRemoval({
                         {worktreeLabel(undefined, failure.path, path)}
                       </Name>
                       <PreviousFailure failure={failure} t={t} />
+                      <p
+                        className="m-0 text-xs leading-relaxed text-status-failed-text"
+                        role="alert"
+                      >
+                        {t(message)}
+                      </p>
                     </div>
                   ))}
                 </div>
-                <p
-                  className="m-0 text-xs leading-relaxed text-status-failed-text"
-                  role="alert"
-                >
-                  {t("Could not load worktrees. Check Git and retry.")}
-                </p>
                 <div>
                   <Button
                     variant="outline"

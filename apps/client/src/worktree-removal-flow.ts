@@ -73,14 +73,18 @@ function failedNotice(
   if (!failures.length) return;
   const key = `worktree-removal:${randomUuid()}`;
   const retry = failures.filter((item) => !item.removed);
-  const branchOnly = failures.length === 1 && failures[0].removed;
+  const branchOnly = retry.length === 0;
   const removeCommandOnly =
     failures.length === 1 &&
     !failures[0].removed &&
     Boolean(failures[0].removeCommandFailed);
   const title = t(
     failures.length > 1
-      ? "Could not delete {count} worktrees"
+      ? branchOnly
+        ? "Could not delete {count} branches"
+        : retry.length < failures.length
+          ? "Could not complete {count} deletions"
+          : "Could not delete {count} worktrees"
       : branchOnly
         ? "Could not delete the branch of {name}"
         : removeCommandOnly

@@ -198,7 +198,7 @@ test(
     ).toBeVisible();
     await expect(
       dialog.getByText(
-        "Closing a team's orchestrator cannot be resumed as the same team conversation. Work files and records remain.",
+        "Closing the orchestrator stops all unfinished child agents, including idle ones. You can't resume this team conversation. Work files and records are kept.",
       ),
     ).toBeVisible();
   },

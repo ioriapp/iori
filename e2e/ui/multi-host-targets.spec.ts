@@ -110,7 +110,7 @@ function journey(mobile: boolean) {
     await page.reload();
     if (clientPlatform === "android")
       await expect(
-        page.getByRole("heading", { name: /^Worktree/ }),
+        page.getByRole("heading", { name: /^Folders and worktrees/ }),
       ).toBeVisible();
     else
       await expect(visibleTerminal(page)).toHaveAttribute(

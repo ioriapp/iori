@@ -10,6 +10,8 @@ import {
 } from "../components/ui/context-menu";
 import { flushSync } from "react-dom";
 import { Copy, Info, ListTree } from "lucide-react";
+import { formatShortcut } from "./format.ts";
+import { copyErrorKey } from "./clipboard.ts";
 import { native } from "../native.ts";
 
 export type MenuAction = {
@@ -58,52 +60,62 @@ export function PathMenu({
   onProperties?: (returnFocus: HTMLElement) => void;
 }) {
   const triggerRef = useRef<HTMLSpanElement>(null);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<string>();
   const [open, setOpen] = useState(false);
   const [touch, setTouch] = useState(false);
   const skipCloseAutoFocus = useRef(false);
   const t = translator(locale);
   const run = async (
     task: () => void | Promise<void>,
-    transfersFocus = false,
+    { transfersFocus, copy }: { transfersFocus?: boolean; copy?: boolean },
   ) => {
     try {
       if (transfersFocus) skipCloseAutoFocus.current = true;
       await task();
-      setError(false);
+      setError(undefined);
       setOpen(false);
-    } catch {
+    } catch (cause) {
       skipCloseAutoFocus.current = false;
-      setError(true);
+      setError(
+        copy
+          ? await copyErrorKey(cause)
+          : "That did not work. Select it again.",
+      );
     }
   };
-  const renderAction = (item: MenuAction, index: number) => (
-    <Fragment key={item.action}>
-      {item.separatorBefore && index > 0 && <ContextMenuSeparator />}
-      <ContextMenuItem
-        data-iori-action={item.action}
-        disabled={item.disabled}
-        variant={item.destructive ? "destructive" : "default"}
-        onSelect={(event) => {
-          event.preventDefault();
-          void run(item.run, item.transfersFocus);
-        }}
-      >
-        {showIcons && item.icon}
-        {item.label}
-        {item.shortcut && (
-          <ContextMenuShortcut>{item.shortcut}</ContextMenuShortcut>
-        )}
-      </ContextMenuItem>
-    </Fragment>
-  );
+  const copyPath = (value: string) =>
+    run(() => native.clipboardWrite(value), { copy: true });
+  const renderAction = (item: MenuAction, index: number) => {
+    const shortcut = item.shortcut && formatShortcut(item.shortcut);
+    return (
+      <Fragment key={item.action}>
+        {item.separatorBefore && index > 0 && <ContextMenuSeparator />}
+        <ContextMenuItem
+          data-iori-action={item.action}
+          disabled={item.disabled}
+          variant={item.destructive ? "destructive" : "default"}
+          onSelect={(event) => {
+            event.preventDefault();
+            void run(item.run, {
+              transfersFocus: item.transfersFocus,
+              copy: item.action.startsWith("copy-"),
+            });
+          }}
+        >
+          {showIcons && item.icon}
+          {item.label}
+          {shortcut && <ContextMenuShortcut>{shortcut}</ContextMenuShortcut>}
+        </ContextMenuItem>
+      </Fragment>
+    );
+  };
   return (
     <ContextMenu
       open={open}
       onOpenChange={(value) => {
         setOpen(value);
         if (value) skipCloseAutoFocus.current = false;
-        else setError(false);
+        else setError(undefined);
       }}
     >
       <ContextMenuTrigger
@@ -143,7 +155,7 @@ export function PathMenu({
         <ContextMenuItem
           onSelect={(event) => {
             event.preventDefault();
-            void run(() => native.clipboardWrite(path));
+            void copyPath(path);
           }}
           data-iori-action="copy-path"
         >
@@ -154,7 +166,7 @@ export function PathMenu({
           <ContextMenuItem
             onSelect={(event) => {
               event.preventDefault();
-              void run(() => native.clipboardWrite(relativePath));
+              void copyPath(relativePath);
             }}
             data-iori-action="copy-relative-path"
           >
@@ -166,10 +178,8 @@ export function PathMenu({
           <ContextMenuItem
             onSelect={(event) => {
               event.preventDefault();
-              void run(() =>
-                native.clipboardWrite(
-                  `${path}:${lines.start}${lines.end !== lines.start ? `-${lines.end}` : ""}`,
-                ),
+              void copyPath(
+                `${path}:${lines.start}${lines.end !== lines.start ? `-${lines.end}` : ""}`,
               );
             }}
             data-iori-action="copy-line-path"
@@ -207,7 +217,7 @@ export function PathMenu({
         )}
         {error && (
           <p className="mx-2 my-1 text-xs text-status-failed-text" role="alert">
-            {t("That did not work. Select it again.")}
+            {t(error)}
           </p>
         )}
       </ContextMenuContent>

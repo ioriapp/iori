@@ -9,6 +9,7 @@ import {
   webSessionProblem,
 } from "./web-session.ts";
 import { randomUuid } from "./random-uuid.ts";
+import { timeStartupRequest } from "./startup-timing.ts";
 import {
   readWebNotification,
   registerWebWorker,
@@ -44,27 +45,38 @@ if (isProductWeb)
     bridge?.disconnect();
   });
 
-const notificationClicks: unknown[] = [];
-function queueNotification(target: unknown) {
-  if (isProductWeb) webNotifications.queue(target);
-  else notificationClicks.push(target);
-  deliver("native://notification-pending", undefined);
+function deliverNotification() {
+  if (document.visibilityState !== "hidden" && webNotifications.pending())
+    deliver("native://notification-pending", undefined);
 }
+function queueNotification(target: unknown, id?: unknown) {
+  webNotifications.queue(target, id);
+  deliverNotification();
+}
+document.addEventListener("visibilitychange", deliverNotification);
+if (window.isSecureContext && navigator.serviceWorker)
+  navigator.serviceWorker.addEventListener("message", ({ data }) => {
+    if (data?.type === "iori:notification-prepare")
+      webNotifications.prepare(data.target, data.id);
+    if (
+      data?.type === "iori:notification-cancel" &&
+      typeof data.id === "string"
+    )
+      webNotifications.cancel(data.id);
+    if (data?.type === "iori:notification-click")
+      queueNotification(data.target, data.id);
+    if (
+      isProductWeb &&
+      data?.type === "iori:push-subscription-change" &&
+      currentWebBrowserId()
+    )
+      void webPush.run({ kind: "check" });
+  });
 if (isProductWeb) {
   const target = readWebNotification();
   if (target) queueNotification(target);
-  if (window.isSecureContext && navigator.serviceWorker) {
-    navigator.serviceWorker.addEventListener("message", ({ data }) => {
-      if (data?.type === "iori:notification-click")
-        queueNotification(data.target);
-      if (
-        data?.type === "iori:push-subscription-change" &&
-        currentWebBrowserId()
-      )
-        void webPush.run({ kind: "check" });
-    });
+  if (window.isSecureContext && navigator.serviceWorker)
     void registerWebWorker().catch(() => undefined);
-  }
 } else {
   window.addEventListener("iori:notification-click", (event) => {
     queueNotification((event as CustomEvent<unknown>).detail);
@@ -221,7 +233,13 @@ function openBridge() {
       }
     });
   });
-  return { ws, ready, disconnect, pending, connections };
+  return {
+    ws,
+    ready: timeStartupRequest("web.hello", ready),
+    disconnect,
+    pending,
+    connections,
+  };
 }
 
 export async function invoke<T>(
@@ -325,7 +343,7 @@ export async function invoke<T>(
     return undefined as T;
   if (command === "native_take_notifications")
     return (
-      isProductWeb ? webNotifications.take() : notificationClicks.splice(0)
+      document.visibilityState === "hidden" ? [] : webNotifications.take()
     ) as T;
   // Presence is refreshed on reconnect. Hiding a tab must not open a socket.
   if (

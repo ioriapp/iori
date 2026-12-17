@@ -11,6 +11,7 @@ import {
 export { hasWindowChrome } from "#native-platform";
 import type { HostInfo as ProtocolHostInfo } from "@iori/protocol";
 import type { ClipboardContent } from "./terminal/terminal-clipboard.ts";
+import { timeStartupRequest } from "./startup-timing.ts";
 
 export type HostInfo = ProtocolHostInfo & { sshDestination?: string };
 export type ClientOs = "windows" | "macos" | "linux";
@@ -284,7 +285,10 @@ export const native = {
     }
   },
   terminalOpen: (connectionId: string, streamId: string, json: string) =>
-    invoke<void>("native_terminal_open", { connectionId, streamId, json }),
+    timeStartupRequest(
+      "terminal.open",
+      invoke<void>("native_terminal_open", { connectionId, streamId, json }),
+    ),
   terminalWrite: (streamId: string, json: string) =>
     invoke<void>("native_terminal_write", { streamId, json }),
   terminalAcknowledge: (streamId: string, sequence?: number) =>
@@ -375,7 +379,10 @@ export const native = {
   saveClientPreferences: (preferences: unknown) =>
     invoke<void>("native_save_client_preferences", { preferences }),
   initial: async () => {
-    const state = await invoke<InitialState>("native_initial_state");
+    const state = await timeStartupRequest(
+      "client.initial",
+      invoke<InitialState>("native_initial_state"),
+    );
     mobile = state.mobile;
     canPortForward = state.canPortForward;
     return state;
@@ -383,11 +390,15 @@ export const native = {
   saveHost: (host: HostInfo, select = false) =>
     invoke<void>("native_save_host", { host, select }),
   connect: (host: HostInfo) =>
-    invoke<{ connectionId: string }>("native_connect", {
-      publicKey: host.publicKey,
-      addresses: host.addresses,
-      relay: host.connectionScope === "loopback" ? null : (host.relay ?? null),
-    }),
+    timeStartupRequest(
+      "host.connect",
+      invoke<{ connectionId: string }>("native_connect", {
+        publicKey: host.publicKey,
+        addresses: host.addresses,
+        relay:
+          host.connectionScope === "loopback" ? null : (host.relay ?? null),
+      }),
+    ),
   request: (connectionId: string, json: string, cancelKey?: string) =>
     invoke<string>("native_request", { connectionId, json, cancelKey }),
   cancelStream: (streamId: string) =>

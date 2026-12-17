@@ -178,7 +178,7 @@ export function AgentSettings({
   const draft = useRef(limits);
   draft.current = limits;
   const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState<"saved" | "error">();
+  const [status, setStatus] = useState<string>();
   const saveRowRef = useRef<HTMLDivElement>(null);
 
   const cliLimits = (values: Record<string, string>) =>
@@ -240,7 +240,7 @@ export function AgentSettings({
         argumentsSaved = false;
       }
     }
-    const saved = await persist(next);
+    const saved = await persist(next).catch(() => false);
     if (saved) {
       baseline.current = submitted;
       if (
@@ -249,8 +249,18 @@ export function AgentSettings({
         cliLimits(draft.current) === cliLimits(submitted)
       )
         setStatus("saved");
-      else if (!argumentsSaved) setStatus("error");
-    } else setStatus("error");
+      else if (!argumentsSaved)
+        setStatus(
+          "Concurrency limits were saved, but the startup arguments could not be saved. Try again.",
+        );
+    } else
+      setStatus(
+        !argumentsSaved
+          ? "Could not save CLI settings. Retry."
+          : initialArguments === undefined
+            ? "Could not save the concurrency limits. Try again."
+            : "Startup arguments were saved, but the concurrency limits could not be saved. Try again.",
+      );
     setBusy(false);
   };
 
@@ -351,12 +361,7 @@ export function AgentSettings({
     );
   };
 
-  const statusMessage =
-    status === "saved"
-      ? t("Settings saved")
-      : status === "error"
-        ? t("Could not save CLI settings. Retry.")
-        : undefined;
+  const failed = status && status !== "saved";
 
   return (
     <div
@@ -467,16 +472,14 @@ export function AgentSettings({
         className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 md:pl-11"
       >
         <div
-          role={status === "error" ? "alert" : "status"}
+          role={failed ? "alert" : "status"}
           data-iori-state={status === "saved" ? "saved" : undefined}
           className={cn(
             "min-w-0 text-xs [overflow-wrap:anywhere]",
-            status === "error"
-              ? "text-status-failed-text"
-              : "text-status-running-text",
+            failed ? "text-status-failed-text" : "text-status-running-text",
           )}
         >
-          {statusMessage}
+          {status && t(status === "saved" ? "Settings saved" : status)}
         </div>
         <Button
           type="button"

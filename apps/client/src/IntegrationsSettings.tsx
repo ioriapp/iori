@@ -45,7 +45,21 @@ type Rejection = Extract<
   { rejected: string }
 >["rejected"];
 
-const scopes = ["read:repository", "read:issue", "read:user"];
+const scopes = [
+  "read:repository",
+  "read:issue",
+  "read:user",
+  "write:repository",
+];
+
+function siteOrigin(url: string) {
+  if (!url.trim()) return;
+  try {
+    return forgeSiteOrigin(url);
+  } catch {
+    return undefined;
+  }
+}
 
 /** The Host's Integrations: gh for GitHub, a token per Forgejo/Gitea site. */
 export function IntegrationsSettings({
@@ -164,7 +178,7 @@ function TokenField({
       label={<label htmlFor={id}>{t("Token")}</label>}
       description={withCode(
         t(
-          "Enter a token with the read:repository and read:issue permissions. Add read:user to show the account name and to run automations from issues, and write:repository to let agents create pull requests.",
+          "Enter a token with read:repository and read:issue permissions. Add read:user to show the account name and run automations from issues. Creating PRs in iori or through an Agent also requires write:repository.",
         ),
         scopes,
       )}
@@ -191,9 +205,11 @@ function TokenField({
             t(
               os === "Windows"
                 ? "This Host can't use Credential Manager, so the token is saved in a file in the Host's data folder that only this user can read."
-                : os
-                  ? "This Host has no keyring, so the token is saved in a file in the Host's data folder that only this user can read."
-                  : "This Host can't use Credential Manager or a keyring, so the token is saved in a file in the Host's data folder that only this user can read.",
+                : os === "macOS"
+                  ? "This Host can't use the macOS Keychain, so the token is saved in a file in the Host's data folder that only this user can read."
+                  : os
+                    ? "This Host has no keyring, so the token is saved in a file in the Host's data folder that only this user can read."
+                    : "This Host can't use Credential Manager or a keyring, so the token is saved in a file in the Host's data folder that only this user can read.",
             )}
           {storage === "file" && http && <br />}
           {http &&
@@ -352,10 +368,8 @@ function ForgeSiteSettings({
   const save = async (): Promise<boolean> => {
     const current = formRef.current;
     if (busy || !current.form) return false;
-    let origin: string;
-    try {
-      origin = current.form.origin ?? forgeSiteOrigin(current.url);
-    } catch {
+    const origin = current.form.origin ?? siteOrigin(current.url);
+    if (!origin) {
       setFormError(t("Enter an http or https URL."));
       return false;
     }
@@ -387,6 +401,7 @@ function ForgeSiteSettings({
         setFormError(rejectionMessage(response.result.rejected, t));
         return false;
       }
+      rowError(origin);
       closeForm();
       void load();
       return true;
@@ -417,9 +432,11 @@ function ForgeSiteSettings({
   );
 
   useEffect(() => {
-    onNestedBack(removing ? () => setRemoving(undefined) : undefined);
+    onNestedBack(
+      removing ? () => !removeBusy && setRemoving(undefined) : undefined,
+    );
     return () => onNestedBack(undefined);
-  }, [onNestedBack, removing]);
+  }, [onNestedBack, removing, removeBusy]);
 
   const rowError = (origin: string, message?: string) =>
     setRowErrors((current) => {
@@ -470,6 +487,8 @@ function ForgeSiteSettings({
   };
 
   const storage = list?.storage ?? "os";
+  const origin = siteOrigin(url);
+  const existingSite = list?.sites.find((site) => site.origin === origin);
   const asyncMode =
     failed && !list
       ? "error"
@@ -481,7 +500,7 @@ function ForgeSiteSettings({
 
   return (
     <SettingsSection
-      title="Forgejo・Gitea"
+      title={t("Forgejo and Gitea")}
       description={t(
         "Register a token for each site to also read private repositories and Issues.",
       )}
@@ -573,7 +592,7 @@ function ForgeSiteSettings({
                         data-iori-action="site-remove"
                         onClick={() => setRemoving(site.origin)}
                       >
-                        {t("Remove")}
+                        {t("Remove token")}
                       </Button>
                     )}
                   </FieldRow>
@@ -585,9 +604,11 @@ function ForgeSiteSettings({
                       {t(
                         os === "Windows"
                           ? "Credential Manager did not accept the token, so it is kept in a file in the Host's data folder that only this user can read."
-                          : os
-                            ? "The keyring did not accept the token, so it is kept in a file in the Host's data folder that only this user can read."
-                            : "Credential Manager or the keyring did not accept the token, so it is kept in a file in the Host's data folder that only this user can read.",
+                          : os === "macOS"
+                            ? "The macOS Keychain did not accept the token, so it is kept in a file in the Host's data folder that only this user can read."
+                            : os
+                              ? "The keyring did not accept the token, so it is kept in a file in the Host's data folder that only this user can read."
+                              : "Credential Manager or the keyring did not accept the token, so it is kept in a file in the Host's data folder that only this user can read.",
                       )}
                     </p>
                   )}
@@ -621,7 +642,7 @@ function ForgeSiteSettings({
                         dirty={formDirty}
                         error={formError}
                         action="site-token-save"
-                        label="Save token"
+                        label={site.token ? "Replace token" : "Register token"}
                         onCancel={closeForm}
                         onSave={() => void save()}
                       />
@@ -644,9 +665,23 @@ function ForgeSiteSettings({
                       setFormError(undefined);
                     }}
                   />
+                  {existingSite && (
+                    <p
+                      role="status"
+                      className="m-0 text-xs leading-relaxed text-foreground [overflow-wrap:anywhere]"
+                    >
+                      {t(
+                        existingSite.token
+                          ? "This site is already listed. You’re replacing the token for {site}."
+                          : "This site is already listed. You’re registering a token for {site}.",
+                      ).replace("{site}", () => existingSite.origin)}
+                    </p>
+                  )}
                   <TokenField
                     t={t}
-                    label={t("Token for the site to add")}
+                    label={
+                      existingSite ? undefined : t("Token for the site to add")
+                    }
                     value={token}
                     onChange={(value) => {
                       setToken(value);
@@ -654,7 +689,7 @@ function ForgeSiteSettings({
                     }}
                     storage={storage}
                     os={os}
-                    http={url.trim().toLowerCase().startsWith("http:")}
+                    http={origin?.startsWith("http:") ?? false}
                   />
                   <FormActions
                     t={t}
@@ -662,7 +697,13 @@ function ForgeSiteSettings({
                     dirty={formDirty}
                     error={formError}
                     action="site-add-save"
-                    label="Add"
+                    label={
+                      existingSite
+                        ? existingSite.token
+                          ? "Replace token"
+                          : "Register token"
+                        : "Add"
+                    }
                     onCancel={closeForm}
                     onSave={() => void save()}
                   />
@@ -685,28 +726,30 @@ function ForgeSiteSettings({
       </div>
       <Dialog
         open={Boolean(removing)}
-        onOpenChange={(next) => !next && setRemoving(undefined)}
+        onOpenChange={(next) => !next && !removeBusy && setRemoving(undefined)}
       >
         <DialogContent
           data-iori-view="site-remove-confirmation"
           showCloseButton={false}
         >
           <DialogHeader>
-            <DialogTitle>
+            <DialogTitle className="[overflow-wrap:anywhere]">
               {t("Remove the token for {site}?").replace(
                 "{site}",
                 removing ?? "",
               )}
             </DialogTitle>
-            <DialogDescription>
+            <DialogDescription className="[overflow-wrap:anywhere]">
               {t(
-                "This removes the token for {site} from this Host. Private repositories and Issues can no longer be read. The token itself stays usable until you revoke it on the site.",
+                "This removes the token for {site} from this Host. You will no longer be able to read private repositories and Issues or create PRs on this site through iori. The token stays valid until you revoke it on the site.",
               ).replace("{site}", removing ?? "")}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <DialogClose asChild>
-              <Button variant="outline">{t("Cancel")}</Button>
+              <Button variant="outline" disabled={removeBusy}>
+                {t("Cancel")}
+              </Button>
             </DialogClose>
             <Button
               variant="destructive"
@@ -714,7 +757,7 @@ function ForgeSiteSettings({
               data-iori-action="site-remove-confirm"
               onClick={() => void remove()}
             >
-              {t("Remove")}
+              {t("Remove token")}
             </Button>
           </DialogFooter>
         </DialogContent>

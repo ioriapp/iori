@@ -29,6 +29,7 @@ function explain(
   failure: ForgeReadFailure,
   t: (key: string) => string,
   locale: string,
+  write: boolean,
 ): Explained {
   // iori reads GitHub at github.com with the Host's gh sign-in.
   const github = failure.site === "https://github.com";
@@ -58,18 +59,28 @@ function explain(
         action: "integrations",
       };
     case "insufficient-scope":
-      return {
-        text: github
-          ? t("No GitHub account on this Host can read this repository.")
-          : failure.scope
-            ? withCode(
-                t("The token does not have the {scope} permission.").replace(
-                  "{scope}",
-                  failure.scope,
-                ),
-                [failure.scope],
+      if (write && !failure.scope)
+        return {
+          text: github
+            ? t(
+                "The GitHub account on this Host does not have write permission.",
               )
-            : t("The token does not have enough permissions."),
+            : t("The token does not have write permission."),
+          action: "integrations",
+        };
+      return {
+        text:
+          github && !failure.scope
+            ? t("No GitHub account on this Host can read this repository.")
+            : failure.scope
+              ? withCode(
+                  t("The token does not have the {scope} permission.").replace(
+                    "{scope}",
+                    failure.scope,
+                  ),
+                  [failure.scope],
+                )
+              : t("The token does not have read permission."),
         action: "integrations",
       };
     case "not-found":
@@ -90,7 +101,7 @@ function explain(
           failure.resetAt === undefined
             ? site("{site} has reached its API rate limit.")
             : site(
-                "{site} has reached its API rate limit. You can read again at {time}.",
+                "{site} has reached its API rate limit. Try again after {time}.",
               ).replace(
                 "{time}",
                 new Date(failure.resetAt).toLocaleTimeString(locale, {
@@ -113,6 +124,7 @@ export function ForgeAction({
 }) {
   return (
     <Button
+      type="button"
       variant="outline"
       size={compact ? "xs" : "sm"}
       className={cn(!compact && "[@media(pointer:coarse)]:min-h-10", className)}
@@ -153,6 +165,7 @@ export function ForgeNotice({
  */
 export function ForgeFailure({
   subject,
+  write = false,
   failure,
   locale,
   recovery,
@@ -163,6 +176,8 @@ export function ForgeFailure({
 }: {
   /** What could not be read, as a sentence. */
   subject: string;
+  /** Refresh the list after a write, without repeating the operation. */
+  write?: boolean;
   failure?: ForgeReadFailure;
   locale: string;
   recovery: ForgeRecovery;
@@ -178,7 +193,7 @@ export function ForgeFailure({
   className?: string;
 }) {
   const t = translator(locale);
-  const explained = failure && explain(failure, t, locale);
+  const explained = failure && explain(failure, t, locale, write);
   const action = explained?.action ?? "retry";
   const open =
     action === "integrations"
@@ -187,30 +202,35 @@ export function ForgeFailure({
         ? recovery.onOpenWorkspaceSettings
         : undefined;
   const compact = form === "inline";
-  const button = open ? (
-    <ForgeAction
-      compact={compact}
-      data-iori-action={
-        action === "integrations"
-          ? "forge-open-integrations"
-          : "forge-open-workspace-settings"
-      }
-      onClick={open}
-    >
-      {t(
-        action === "integrations"
-          ? "Open Integrations"
-          : "Open workspace settings",
+  const button = (
+    <>
+      {open && (
+        <ForgeAction
+          compact={compact}
+          data-iori-action={
+            action === "integrations"
+              ? "forge-open-integrations"
+              : "forge-open-workspace-settings"
+          }
+          onClick={open}
+        >
+          {t(
+            action === "integrations"
+              ? "Open Integrations"
+              : "Open workspace settings",
+          )}
+        </ForgeAction>
       )}
-    </ForgeAction>
-  ) : (
-    <ForgeAction
-      compact={compact}
-      data-iori-action={retryAction}
-      onClick={recovery.onRetry}
-    >
-      {t("Retry")}
-    </ForgeAction>
+      {(!open || write) && (
+        <ForgeAction
+          compact={compact}
+          data-iori-action={retryAction}
+          onClick={recovery.onRetry}
+        >
+          {t(write ? "Reload" : "Retry")}
+        </ForgeAction>
+      )}
+    </>
   );
   const marks = {
     "data-iori-state": state,

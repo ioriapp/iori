@@ -74,17 +74,33 @@ self.addEventListener("pushsubscriptionchange", (event) => {
   );
 });
 
+let latestClick;
 async function openNotification(target) {
+  const id = (latestClick = crypto.randomUUID());
   for (const client of await mainWindows().catch(() => [])) {
+    if (latestClick !== id) return;
     try {
-      await client.focus();
+      // Do not wait for a suspended page to acknowledge preparation.
       if (target)
-        await client.postMessage({ type: "iori:notification-click", target });
+        client.postMessage({ type: "iori:notification-prepare", id, target });
+      await client.focus();
+      if (target) {
+        if (latestClick === id)
+          client.postMessage({ type: "iori:notification-click", id, target });
+        else client.postMessage({ type: "iori:notification-cancel", id });
+      }
       return;
     } catch {
       // A tab can close between enumeration, focus and delivery.
+      if (target)
+        try {
+          client.postMessage({ type: "iori:notification-cancel", id });
+        } catch {
+          // The client is gone.
+        }
     }
   }
+  if (latestClick !== id) return;
   // Public keys and UUIDs are ASCII.
   const fragment = target
     ? "#notify=" +

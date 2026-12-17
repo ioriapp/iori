@@ -2,12 +2,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { CliModels, CliSummary } from "@iori/protocol";
 import { connection } from "../connection.ts";
 
+export type ModelCatalog = CliModels & { requestFailed?: boolean };
+
 export function useCliModels(
   hostKey: string,
   clis: CliSummary[],
   active: boolean,
 ) {
-  const [catalogs, setCatalogs] = useState<Record<string, CliModels>>({});
+  const [catalogs, setCatalogs] = useState<Record<string, ModelCatalog>>({});
   const [loadingModels, setLoadingModels] = useState<Record<string, boolean>>(
     {},
   );
@@ -23,15 +25,10 @@ export function useCliModels(
           const result = await connection.requestHost(hostKey, "cli.models", {
             cliId: id,
           });
+          if (!result?.ok) throw new Error();
           setCatalogs((current) => ({
             ...current,
-            [id]: result?.ok
-              ? result.result
-              : {
-                  models: current[id]?.models ?? [],
-                  permissions: current[id]?.permissions ?? [],
-                  error: "command_failed",
-                },
+            [id]: result.result,
           }));
         } catch {
           setCatalogs((current) => ({
@@ -39,7 +36,7 @@ export function useCliModels(
             [id]: {
               models: current[id]?.models ?? [],
               permissions: current[id]?.permissions ?? [],
-              error: "command_failed",
+              requestFailed: true,
             },
           }));
         } finally {

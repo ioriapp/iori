@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { responseSchema } from "@iori/protocol";
 import { flushSync } from "react-dom";
 import { SquareArrowOutDownLeft } from "lucide-react";
 import { cn } from "cn";
@@ -59,6 +67,9 @@ import { WindowChrome } from "./WindowChrome.tsx";
 
 const noop = () => undefined;
 
+export const missingHostMessage =
+  "This Host is no longer in the Host list. Open iori to check your Hosts.";
+
 const destroyWindow = () =>
   native
     .destroyCurrentWindow()
@@ -83,7 +94,9 @@ const send = (message: PopoutToMainMessage) =>
 export class PopoutConnection implements HostConnections {
   #host?: HostInfo;
   #connectionId?: string;
-  #snapshot: { connectedHosts: string[] } = { connectedHosts: [] };
+  #snapshot: { connectedHosts: string[]; error?: string } = {
+    connectedHosts: [],
+  };
   readonly #listeners = new Set<() => void>();
   #retry?: ReturnType<typeof setTimeout>;
   #backoff = 1000;
@@ -141,6 +154,16 @@ export class PopoutConnection implements HostConnections {
           params: {},
         }),
       )
+      .then((json) => {
+        if (
+          attachment !== this.#attachment ||
+          this.#connectionId !== connectionId
+        )
+          return;
+        const response = responseSchema.parse(JSON.parse(json));
+        if (!response.ok && response.error.code === "not_registered")
+          this.#lost(response.error.code);
+      })
       .catch(() => {
         if (
           attachment === this.#attachment &&
@@ -165,8 +188,9 @@ export class PopoutConnection implements HostConnections {
     this.#publish();
   }
 
-  #publish() {
+  #publish(error?: string) {
     this.#snapshot = {
+      error,
       connectedHosts:
         this.#host && this.#connectionId ? [this.#host.publicKey] : [],
     };
@@ -175,7 +199,7 @@ export class PopoutConnection implements HostConnections {
 
   #lost(reason: string) {
     this.#connectionId = undefined;
-    this.#publish();
+    this.#publish(reason === "not_registered" ? reason : undefined);
     // A Host that no longer registers this device is not retried.
     if (reason !== "not_registered") void this.#reconnect(this.#attachment);
   }
@@ -188,8 +212,18 @@ export class PopoutConnection implements HostConnections {
       if (attachment !== this.#attachment) return;
       this.#backoff = 1000;
       this.#set(connectionId);
-    } catch {
+    } catch (error) {
       if (attachment !== this.#attachment) return;
+      if (
+        error === "not_registered" ||
+        (error instanceof Error && error.message === "not_registered")
+      ) {
+        this.#lost("not_registered");
+        return;
+      }
+      this.#publish(
+        "Could not connect to the Host. Check that the Host is running, then try again.",
+      );
       const delay = Math.min(
         10000,
         this.#backoff * (0.8 + Math.random() * 0.4),
@@ -221,7 +255,7 @@ type Session = {
 type RequestName =
   "openRequest" | "searchRequest" | "fileHistoryRequest" | "diffOpenRequest";
 /** undefined while loading; "unavailable" when there is nothing usable to show. */
-type Shown = Session | "unavailable" | undefined;
+type Shown = Session | "unavailable" | "missingHost" | undefined;
 
 export function useAppearance({ theme, uiFontSize, locale }: Appearance) {
   const [systemDark, setSystemDark] = useState(
@@ -280,6 +314,23 @@ export function PopoutFilesApp() {
     answer: (stop: boolean) => void;
   }>();
   const [connections] = useState(() => new PopoutConnection());
+  const { error: connectionError } = useSyncExternalStore(
+    connections.subscribe,
+    connections.getSnapshot,
+  );
+  const transferState = useSyncExternalStore(fileTransfers.subscribe, () =>
+    fileTransfers.isSavingZip()
+      ? "saving"
+      : fileTransfers.hasActive()
+        ? "active"
+        : "idle",
+  );
+  const savingZip = transferState === "saving";
+  useEffect(() => {
+    if (transferState !== "idle" || !stopPrompt) return;
+    stopPrompt.answer(false);
+    setStopPrompt(undefined);
+  }, [stopPrompt, transferState]);
   useAppearance(appearance);
   const t = translator(appearance.locale);
   const shownRef = useRef(shown);
@@ -298,25 +349,28 @@ export function PopoutFilesApp() {
   const show = async (payload: PopoutFilesPayload) => {
     const id = ++sessions.current;
     setReadingView(payload.readingView ?? DEFAULT_READING_VIEW_PREFERENCES);
-    const initial = await native.initial().catch(() => undefined);
+    setAppearance({
+      theme: payload.theme,
+      uiFontSize: payload.uiFontSize,
+      locale: payload.locale,
+    });
+    const [initial, forgotten] = await Promise.all([
+      native.initial(),
+      native.loadView<string[]>("forgotten-hosts"),
+    ]).catch(() => [undefined, undefined] as const);
     if (id !== sessions.current) return;
     const host = initial?.hosts.find(
       (item) => item.publicKey === payload.hostKey,
     );
-    if (!initial || !host) {
+    if (!initial || !host || forgotten?.includes(payload.hostKey)) {
       connections.detach();
-      setShown("unavailable");
+      setShown(initial ? "missingHost" : "unavailable");
       return;
     }
     live.current = id;
     viewStateRef.current = payload.initialViewState;
     closeBehaviorRef.current = payload.closeBehavior ?? "return";
     connections.attach(host, payload.connectionId);
-    setAppearance({
-      theme: payload.theme,
-      uiFontSize: payload.uiFontSize,
-      locale: payload.locale,
-    });
     setShown({
       id,
       payload,
@@ -369,7 +423,7 @@ export function PopoutFilesApp() {
         const stop = await new Promise<boolean>((answer) =>
           setStopPrompt({ answer }),
         );
-        if (!stop) return false;
+        if (!stop || fileTransfers.isSavingZip()) return false;
         fileTransfers.cancelAll();
       }
       live.current = 0;
@@ -569,6 +623,14 @@ export function PopoutFilesApp() {
               {t("Move to Main Window")}
             </Button>
           </header>
+          {connectionError && (
+            <p
+              className="border-b border-status-failed-border bg-status-failed-bg/35 px-3 py-1.5 text-xs"
+              role="alert"
+            >
+              {t(connectionError)}
+            </p>
+          )}
           <div className="flex min-h-0 flex-1 flex-col">
             <PopoutFilesView
               key={shown.id}
@@ -585,11 +647,15 @@ export function PopoutFilesApp() {
           <FileTransferDialogs />
         </ReadingViewPreferencesProvider>
       )}
-      {shown === "unavailable" && (
+      {(shown === "unavailable" || shown === "missingHost") && (
         <main className="grid min-h-0 flex-1 place-items-center p-6">
           <div className="grid justify-items-center gap-3 text-center">
             <p className="m-0 text-sm text-muted-foreground">
-              {t("Could not load what this window should show.")}
+              {t(
+                shown === "missingHost"
+                  ? missingHostMessage
+                  : "Could not load what this window should show.",
+              )}
             </p>
             <Button variant="outline" onClick={() => void destroyWindow()}>
               {t("Close")}
@@ -607,10 +673,14 @@ export function PopoutFilesApp() {
       >
         <DialogContent data-iori-dialog="popout-transfers">
           <DialogHeader>
-            <DialogTitle>{t("Cancel file transfers?")}</DialogTitle>
+            <DialogTitle>
+              {t(savingZip ? "Saving the ZIP file" : "Cancel file transfers?")}
+            </DialogTitle>
             <DialogDescription>
               {t(
-                "Files are still being transferred. Leaving this window cancels the transfers.",
+                savingZip
+                  ? "Saving cannot be canceled. Wait for the ZIP file to finish saving, then close this window."
+                  : "Files are still being transferred. Leaving this window cancels the transfers.",
               )}
             </DialogDescription>
           </DialogHeader>
@@ -623,18 +693,20 @@ export function PopoutFilesApp() {
                 setStopPrompt(undefined);
               }}
             >
-              {t("Keep Transferring")}
+              {t(savingZip ? "Close" : "Keep Transferring")}
             </Button>
-            <Button
-              variant="destructive"
-              data-iori-action="popout-transfers-cancel"
-              onClick={() => {
-                stopPrompt?.answer(true);
-                setStopPrompt(undefined);
-              }}
-            >
-              {t("Cancel Transfers")}
-            </Button>
+            {!savingZip && (
+              <Button
+                variant="destructive"
+                data-iori-action="popout-transfers-cancel"
+                onClick={() => {
+                  stopPrompt?.answer(true);
+                  setStopPrompt(undefined);
+                }}
+              >
+                {t("Cancel Transfers")}
+              </Button>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -755,6 +827,7 @@ function PopoutFilesView({
   return (
     <>
       <FilesPane
+        hostLabel={payload.hostLabel}
         transport={transport}
         hostKey={hostKey}
         root={payload.file?.root ?? payload.cwd}

@@ -29,6 +29,9 @@ export default defineConfig(({ command, mode }) => {
   const productWeb = web && command === "build";
   return {
     base: "./",
+    // Parallel layout tests use the Tauri alias. Their dependency optimizer
+    // must not remove the WebUI's chunks before a pane first imports them.
+    cacheDir: web ? "node_modules/.vite-web" : undefined,
     plugins: [
       react(),
       tailwindcss(),

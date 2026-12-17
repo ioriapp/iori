@@ -1,8 +1,13 @@
 import { Fragment } from "react";
 import { worktreeOrder } from "@iori/protocol";
 import { ChevronDown, GitBranch } from "lucide-react";
-import { MiddleEllipsis } from "../MiddleEllipsis";
+import { NameEllipsis } from "./PathEllipsis.tsx";
 import { Button } from "../components/ui/button";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "../components/ui/popover";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -31,32 +36,40 @@ export function WorktreePicker({
   const sorted = [...worktrees].sort(worktreeOrder);
   const separated = sorted.length > 1 && sorted.some((w) => w.primary);
   const name = (
-    <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] overflow-hidden whitespace-nowrap">
-      <span
-        className="invisible col-start-1 row-start-1 whitespace-nowrap"
+    <>
+      <GitBranch
+        className="size-3.5 shrink-0 text-muted-foreground"
         aria-hidden="true"
-      >
-        {label}
-      </span>
-      <MiddleEllipsis
-        text={label}
-        className="col-start-1 row-start-1 min-w-0 overflow-hidden whitespace-nowrap"
       />
-    </span>
+      <NameEllipsis text={label} className="reading-worktree-label flex-1" />
+    </>
   );
+  const title = label === root ? root : `${label}\n${root}`;
   if (sorted.length < 2) {
     return (
-      <span
-        className="reading-worktree inline-flex h-7 max-w-full min-w-0 shrink items-center gap-1.5 overflow-hidden rounded-sm px-2 text-xs font-medium whitespace-nowrap text-foreground select-none [@media(pointer:coarse)]:min-h-11"
-        title={root}
-        data-iori-field={field}
-      >
-        <GitBranch
-          className="size-3.5 shrink-0 text-muted-foreground"
-          aria-hidden="true"
-        />
-        {name}
-      </span>
+      <Popover>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            className="reading-worktree inline-flex h-7 max-w-full min-w-0 shrink cursor-default items-center gap-1.5 overflow-hidden border-0 bg-transparent px-2 text-left text-xs font-medium text-foreground select-none focus-visible:outline-1 focus-visible:outline-ring [@media(pointer:coarse)]:min-h-11"
+            aria-label={label}
+            title={title}
+            data-iori-field={field}
+          >
+            {name}
+          </button>
+        </PopoverTrigger>
+        <PopoverContent
+          align="start"
+          aria-label={label}
+          className="max-w-[calc(100vw-1rem)] gap-1 [overflow-wrap:anywhere]"
+        >
+          <span className="font-medium">{label}</span>
+          {root !== label && (
+            <span className="text-muted-foreground">{root}</span>
+          )}
+        </PopoverContent>
+      </Popover>
     );
   }
   return (
@@ -66,13 +79,10 @@ export function WorktreePicker({
           variant="ghost"
           size="sm"
           className="reading-worktree h-7 max-w-full min-w-0 shrink gap-1.5 overflow-hidden px-2 text-xs font-medium text-foreground [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
-          title={root}
+          title={title}
+          aria-label={label}
           data-iori-field={field}
         >
-          <GitBranch
-            className="size-3.5 shrink-0 text-muted-foreground"
-            aria-hidden="true"
-          />
           {name}
           <ChevronDown
             className="size-3 shrink-0 text-muted-foreground"
@@ -90,18 +100,7 @@ export function WorktreePicker({
                 data-iori-worktree-choice={worktree.path}
                 className="data-[state=checked]:bg-accent data-[state=checked]:font-medium [@media(pointer:coarse)]:min-h-11"
               >
-                <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)]">
-                  <span
-                    className="invisible col-start-1 row-start-1 whitespace-nowrap"
-                    aria-hidden="true"
-                  >
-                    {worktree.label}
-                  </span>
-                  <MiddleEllipsis
-                    text={worktree.label}
-                    className="col-start-1 row-start-1 min-w-0 overflow-hidden whitespace-nowrap"
-                  />
-                </span>
+                <NameEllipsis text={worktree.label} className="flex-1" />
               </DropdownMenuRadioItem>
               {separated && worktree.primary ? <DropdownMenuSeparator /> : null}
             </Fragment>

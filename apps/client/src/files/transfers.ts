@@ -1,6 +1,7 @@
 import { translator } from "../i18n.ts";
 import { MAX_FRAME_BYTES, MAX_READ_BYTES } from "@iori/protocol";
 import { connection } from "../connection.ts";
+import { joinHostPath } from "../reading/local-file-manager.ts";
 import { native } from "../native.ts";
 import { randomUuid } from "../random-uuid.ts";
 import {
@@ -62,6 +63,8 @@ type Failure = {
 export const failureFolder = (failure: Failure) =>
   failure.folder ?? failure.path.split("/").slice(0, -1).join("/");
 type Confirmation = {
+  hostLabel: string;
+  destination: string;
   names: string[];
   locale: string;
   answer: (replace: boolean) => void;
@@ -88,10 +91,17 @@ export function putErrorCopy(error: unknown, locale: string) {
   const code = error instanceof ReadError ? error.code : "";
   if (code === "path_outside_root")
     return t("This path is outside the open folder.");
+  if (code === "put_exists" || code === "already_exists")
+    return t("An item with this name already exists.");
+  if (code === "no_space") return t("Not enough free space on the Host.");
+  if (code === "path_not_found") return t("path_not_found");
+  if (code === "not_registered") return t("not_registered");
   if (code === "put_not_a_file")
     return t("A folder or link with the same name already exists.");
   if (code === "permission_denied")
     return t("You do not have permission to write to this folder.");
+  if (error instanceof DOMException && error.name === "NotAllowedError")
+    return t("Permission to read this was denied.");
   return t("Could not upload the file.");
 }
 
@@ -120,6 +130,8 @@ function zipErrorCopy(
         return innerPath
           ? t("Could not create the ZIP file.")
           : t("path_not_found");
+      case "not_registered":
+        return t("not_registered");
       case "zip_not_found":
         return t("The ZIP file is no longer available on the Host.");
       case "not_a_directory":
@@ -128,8 +140,35 @@ function zipErrorCopy(
         return t("This path is outside the open folder.");
     }
     return phase === "downloading"
-      ? t("Could not download the ZIP file.")
+      ? t(
+          native.isProductWeb
+            ? "Could not start the ZIP file download."
+            : "Could not download the ZIP file.",
+        )
       : t("Could not create the ZIP file.");
+  }
+  if (native.isProductWeb) return t("Could not start the ZIP file download.");
+  return saveErrorCopy(error, locale) ?? t("Could not save the ZIP file.");
+}
+
+function saveErrorCopy(error: unknown, locale: string) {
+  const t = translator(locale);
+  if (error instanceof ReadError) {
+    switch (error.code) {
+      case "no_space":
+        return t("Not enough free space on the Host.");
+      case "put_exists":
+      case "already_exists":
+        return t("An item with this name already exists.");
+      case "permission_denied":
+        return t("Permission to read this was denied.");
+      case "path_not_found":
+        return t("File not found.");
+      case "path_outside_root":
+        return t("This path is outside the open folder.");
+      case "not_registered":
+        return t("not_registered");
+    }
   }
   const message = error instanceof Error ? error.message : String(error);
   if (message.startsWith("save_no_space:"))
@@ -138,7 +177,6 @@ function zipErrorCopy(
     return t("Not enough free space for temporary files on this device.");
   if (message.startsWith("save_permission_denied:"))
     return t("You do not have permission to save to this location.");
-  return t("Could not save the ZIP file.");
 }
 async function base64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -204,6 +242,10 @@ class FileTransfers {
       (item) => item.kind !== "zip" || item.phase !== "saved",
     );
   }
+  isSavingZip = () =>
+    this.#snapshot.transfers.some(
+      (item) => item.kind === "zip" && item.phase === "saving",
+    );
   cancelAll() {
     for (const transfer of this.#snapshot.transfers) this.cancel(transfer);
   }
@@ -321,10 +363,7 @@ class FileTransfers {
         return false;
       if (item.retryable === false || failure.retryable === false)
         return item.retryable === failure.retryable;
-      return failure.kind === "put"
-        ? failureFolder(item) === failureFolder(failure) &&
-            item.message === failure.message
-        : item.path === failure.path;
+      return item.path === failure.path;
     };
     this.#update({
       failures: [
@@ -334,8 +373,7 @@ class FileTransfers {
     });
   }
   #confirm(
-    names: string[],
-    locale: string,
+    details: Omit<Confirmation, "answer">,
     signal: AbortSignal,
   ): Promise<boolean> {
     const queued = this.#confirmationQueue.then(async () => {
@@ -351,7 +389,7 @@ class FileTransfers {
         };
         const aborted = () => answer(false);
         signal.addEventListener("abort", aborted, { once: true });
-        this.#update({ confirmation: { names, locale, answer } });
+        this.#update({ confirmation: { ...details, answer } });
       });
     });
     this.#confirmationQueue = queued.then(() => undefined);
@@ -360,6 +398,7 @@ class FileTransfers {
   put(
     transport: ReadingTransport,
     host: string,
+    hostLabel: string,
     root: string,
     locale: string,
     files: File[],
@@ -421,7 +460,15 @@ class FileTransfers {
           .map((item) => item.path);
         if (
           existing.length &&
-          !(await this.#confirm(existing, locale, confirmation.signal))
+          !(await this.#confirm(
+            {
+              names: existing.map((path) => path.split("/").at(-1)!),
+              hostLabel,
+              destination: folder ? joinHostPath(root, folder) : root,
+              locale,
+            },
+            confirmation.signal,
+          ))
         ) {
           for (const { transfer } of batch) this.#remove(transfer);
           return;
@@ -663,14 +710,14 @@ class FileTransfers {
           { hostKey: host, archiveId: transfer.id },
           signal,
         );
-        // iori-web finishes or cancels the archive when the HTTP stream ends.
+        // iori-web owns the download and its final status once the browser starts it.
         signal.removeEventListener("abort", cancel);
-        return;
+      } else {
+        phase("saving");
+        await save.finish();
+        signal.removeEventListener("abort", cancel);
+        release("files.zip.finish");
       }
-      phase("saving");
-      await save.finish();
-      signal.removeEventListener("abort", cancel);
-      release("files.zip.finish");
       phase("saved");
       setTimeout(() => this.#remove(transfer), 8000);
     } catch (error) {
@@ -730,16 +777,16 @@ class FileTransfers {
           (task) => this.#recover(host, task, transfer.controller.signal),
         );
     void started
-      .catch(() => {
+      .catch((error: unknown) => {
         if (!transfer.controller.signal.aborted)
           this.fail({
             host,
             root,
             path,
             kind: "save",
-            message: locale.startsWith("ja")
-              ? "ダウンロードできませんでした。"
-              : "Could not download the file.",
+            message:
+              saveErrorCopy(error, locale) ??
+              translator(locale)("Could not download the file."),
           });
       })
       .finally(() => this.#remove(transfer));

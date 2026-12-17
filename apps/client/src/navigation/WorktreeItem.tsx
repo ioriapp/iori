@@ -101,7 +101,7 @@ export function matchesWorktreeNeedle({
 
 const FORGE_MARKS_CLASS = cn(
   "[&_.nav-forge-marks]:flex [&_.nav-forge-marks]:shrink-0 [&_.nav-forge-marks]:items-center [&_.nav-forge-marks]:gap-0.5",
-  "[&_.nav-forge-mark]:h-6.5 [&_.nav-forge-mark]:w-auto [&_.nav-forge-mark]:min-w-6.5 [&_.nav-forge-mark]:gap-0.5 [&_.nav-forge-mark]:px-1 [&_.nav-forge-mark]:text-xs",
+  "[&_.nav-forge-mark]:h-6.5 [&_.nav-forge-mark]:w-auto [&_.nav-forge-mark]:min-w-6.5 pointer-coarse:[&_.nav-forge-mark]:min-w-[40px] pointer-coarse:[&_.nav-forge-mark]:h-[40px] [&_.nav-forge-mark]:gap-0.5 [&_.nav-forge-mark]:px-1 [&_.nav-forge-mark]:text-xs",
   "[&_.nav-forge-passed]:text-status-running-text [&_.nav-forge-open]:text-status-running-text",
   "[&_.nav-forge-failed]:text-status-failed-text [&_.nav-forge-closed]:text-status-failed-text",
   "[&_.nav-forge-running]:text-muted-foreground [&_.nav-forge-running_svg]:stroke-[2.6]",
@@ -110,7 +110,7 @@ const FORGE_MARKS_CLASS = cn(
 
 const MOBILE_ENTRANCES_CLASS = cn(
   "[&_.nav-view-links]:flex [&_.nav-view-links]:flex-wrap [&_.nav-view-links]:items-center [&_.nav-view-links]:gap-1 [&_.nav-view-links]:py-1 [&_.nav-view-links]:pr-1 [&_.nav-view-links]:pl-2",
-  "[&_.nav-view-link]:h-auto [&_.nav-view-link]:min-h-8 [&_.nav-view-link]:gap-1 [&_.nav-view-link]:px-2 [&_.nav-view-link]:text-xs [&_.nav-view-link]:font-normal [&_.nav-view-link]:text-muted-foreground [&_.nav-view-link]:hover:bg-sidebar-accent [&_.nav-view-link]:hover:text-foreground",
+  "[&_.nav-view-link]:h-auto [&_.nav-view-link]:min-h-[40px] [&_.nav-view-link]:gap-1 [&_.nav-view-link]:px-2 [&_.nav-view-link]:text-xs [&_.nav-view-link]:font-normal [&_.nav-view-link]:text-muted-foreground [&_.nav-view-link]:hover:bg-sidebar-accent [&_.nav-view-link]:hover:text-foreground",
 );
 
 export const SORTABLE_ITEM_CLASS = cn(
@@ -490,7 +490,7 @@ export function WorktreeItem({
     <SortableRowButton
       sortable={plain && !needle && !removing}
       className={cn(
-        "nav-worktree-button flex h-auto min-h-6.5 w-full touch-manipulation flex-col items-stretch justify-center gap-0.5 rounded-md border border-transparent py-0.5 text-left transition-colors [@media(pointer:coarse)]:min-h-10",
+        "nav-worktree-button flex h-auto min-h-6.5 w-full touch-manipulation flex-col items-stretch justify-center gap-0.5 rounded-md border border-transparent py-0.5 text-left transition-colors mobile:min-h-[40px] pointer-coarse:min-h-[40px]",
         plain
           ? "min-h-6.5 pl-1.5 pr-[calc(1rem+var(--nav-worktree-controls-width,0px))] text-sm font-semibold tracking-[-0.01em] text-foreground"
           : cn(
@@ -593,9 +593,9 @@ export function WorktreeItem({
           variant="ghost"
           size="icon-sm"
           className={cn(
-            "size-6.5 shrink-0 text-muted-foreground hover:text-foreground [@media(pointer:coarse)]:-my-0.5 [@media(pointer:coarse)]:size-11",
+            "size-6.5 shrink-0 text-muted-foreground hover:text-foreground mobile:size-[40px] pointer-coarse:size-[40px]",
             !isMobile &&
-              "opacity-0 transition-opacity focus-visible:opacity-100 group-focus-within/worktree:opacity-100 group-hover/worktree:opacity-100 data-[state=open]:opacity-100",
+              "opacity-0 transition-opacity pointer-coarse:opacity-100 focus-visible:opacity-100 group-focus-within/worktree:opacity-100 group-hover/worktree:opacity-100 data-[state=open]:opacity-100",
           )}
           aria-label={`${label} ${t("Menu")}`}
           data-iori-action="worktree-menu"
@@ -795,7 +795,7 @@ export function WorktreeItem({
                     size="icon-sm"
                     aria-label={t("Start CLI or team")}
                     title={t("Start CLI or team")}
-                    className="nav-folder-start size-6.5 text-muted-foreground hover:text-foreground [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:transition-opacity [@media(hover:hover)]:group-hover/worktree:opacity-100 [@media(hover:hover)]:group-focus-within/worktree:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100"
+                    className="nav-folder-start size-6.5 pointer-coarse:size-[40px] text-muted-foreground hover:text-foreground [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:transition-opacity [@media(hover:hover)]:group-hover/worktree:opacity-100 [@media(hover:hover)]:group-focus-within/worktree:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100"
                     data-iori-action="folder-start-cli"
                     data-iori-folder-path={folder.path}
                     onClick={() => onCreate(host, folder)}
@@ -808,7 +808,7 @@ export function WorktreeItem({
                     <Button
                       variant="ghost"
                       size="icon-sm"
-                      className="nav-worktree-toggle size-6.5 text-muted-foreground hover:text-foreground aria-expanded:bg-transparent aria-expanded:hover:bg-accent"
+                      className="nav-worktree-toggle size-6.5 pointer-coarse:size-[40px] text-muted-foreground hover:text-foreground aria-expanded:bg-transparent aria-expanded:hover:bg-accent"
                       disabled={removing}
                       aria-label={t(
                         open ? "Collapse {name}" : "Expand {name}",

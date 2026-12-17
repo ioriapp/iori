@@ -9,9 +9,15 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { randomUuid } from "../random-uuid.ts";
+import { connection } from "../connection.ts";
 import { terminalRequest, TerminalRequestError } from "./terminal-api.ts";
 
-type Pending = { connectionId: string; terminalId: string; command?: string };
+type Pending = {
+  hostKey: string;
+  terminalId: string;
+  command?: string;
+  error?: string;
+};
 
 /**
  * "Close" for a Terminal: ends its process and removes its screen, history and
@@ -22,23 +28,43 @@ type Pending = { connectionId: string; terminalId: string; command?: string };
 export function useTerminalClose({
   onClosed,
   onRefresh,
+  onError,
   t,
 }: {
-  onClosed: (terminalId: string) => void;
-  onRefresh: () => void;
+  onClosed: (hostKey: string, terminalId: string) => void;
+  onRefresh: (hostKey: string) => void;
+  onError: (error: string) => void;
   t: (key: string) => string;
 }) {
   const [confirmation, setConfirmation] = useState<Pending>();
   const [busy, setBusy] = useState(false);
-  const [errors, setErrors] = useState<Record<string, string>>({});
   const operationIds = useRef(new Map<string, string>());
 
   const close = useCallback(
-    async (connectionId: string, terminalId: string, confirm: boolean) => {
-      const operationId = operationIds.current.get(terminalId) ?? randomUuid();
-      operationIds.current.set(terminalId, operationId);
+    async (
+      hostKey: string,
+      terminalId: string,
+      confirm: boolean,
+      report = onError,
+    ) => {
+      const showError = (error: string) => {
+        if (confirm)
+          setConfirmation((current) => current && { ...current, error });
+        else report(error);
+      };
+      const connectionId = connection.connectionIdOf(hostKey);
+      if (
+        !connectionId ||
+        !connection.getSnapshot().connectedHosts.includes(hostKey)
+      ) {
+        showError("Reconnect to the Host to close terminals.");
+        return;
+      }
+      const key = `${hostKey}:${terminalId}`;
+      const operationId = operationIds.current.get(key) ?? randomUuid();
+      operationIds.current.set(key, operationId);
       setBusy(true);
-      setErrors(({ [terminalId]: _removed, ...rest }) => rest);
+      showError("");
       try {
         const result = await terminalRequest(
           connectionId,
@@ -48,42 +74,42 @@ export function useTerminalClose({
         );
         if (result.confirmationRequired === true && !confirm) {
           setConfirmation({
-            connectionId,
+            hostKey,
             terminalId,
             command: result.command,
           });
           return;
         }
-        operationIds.current.delete(terminalId);
+        operationIds.current.delete(key);
         setConfirmation(undefined);
-        onClosed(terminalId);
+        onClosed(hostKey, terminalId);
       } catch (error) {
         if (!(error instanceof TerminalRequestError)) {
           setConfirmation(undefined);
-          onRefresh();
+          onRefresh(hostKey);
           return;
         }
-        setErrors((current) => ({
-          ...current,
-          [terminalId]: t(
-            "Could not close this terminal. Choose Close terminal again.",
-          ),
-        }));
+        showError(
+          "Could not close this terminal. Choose Close terminal again.",
+        );
       } finally {
         setBusy(false);
       }
     },
-    [onClosed, onRefresh, t],
+    [onClosed, onRefresh, onError],
   );
 
   const request = useCallback(
-    (connectionId: string, terminalId: string) =>
-      void close(connectionId, terminalId, false),
+    (hostKey: string, terminalId: string, report?: (error: string) => void) =>
+      void close(hostKey, terminalId, false, report),
     [close],
   );
 
   const cancel = () => {
-    if (confirmation) operationIds.current.delete(confirmation.terminalId);
+    if (confirmation)
+      operationIds.current.delete(
+        `${confirmation.hostKey}:${confirmation.terminalId}`,
+      );
     setConfirmation(undefined);
   };
 
@@ -114,6 +140,11 @@ export function useTerminalClose({
             )}
           </DialogDescription>
         </DialogHeader>
+        {confirmation?.error && (
+          <p role="alert" className="m-0 text-xs text-status-failed-text">
+            {t(confirmation.error)}
+          </p>
+        )}
         <DialogFooter className="mt-1 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
           <Button
             variant="outline"
@@ -131,11 +162,7 @@ export function useTerminalClose({
             pending={busy}
             onClick={() =>
               confirmation &&
-              void close(
-                confirmation.connectionId,
-                confirmation.terminalId,
-                true,
-              )
+              void close(confirmation.hostKey, confirmation.terminalId, true)
             }
           >
             {t("Close terminal")}
@@ -145,5 +172,5 @@ export function useTerminalClose({
     </Dialog>
   );
 
-  return { request, busy, errors, dialog };
+  return { request, busy, dialog };
 }

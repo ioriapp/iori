@@ -56,6 +56,7 @@ import { Field, InlineAlertBanner } from "./EditorPrimitives.tsx";
 import {
   DIFFICULTY_LABELS,
   isTeamDirty,
+  permissionStatus,
   serviceTierLabel,
   type EditableHostTeams,
 } from "./types.ts";
@@ -89,7 +90,9 @@ function usageCounts(entry: UsedModelEntry, all: boolean, t: Translate) {
     entry.hiddenTeamCount > 0 &&
       `${t("Hidden teams")} ${teamCounts(entry.hiddenTeamCount, entry.hiddenTeamMatchCount)}`,
     entry.automationCount > 0 &&
-      t("Automation {count}").replace("{count}", String(entry.automationCount)),
+      t(
+        entry.automationCount === 1 ? "1 automation" : "{count} automations",
+      ).replace("{count}", String(entry.automationCount)),
     entry.limitValue && t("Limit {limit}").replace("{limit}", entry.limitValue),
   ]
     .filter(Boolean)
@@ -247,13 +250,24 @@ function PermissionMapping({
   values: PermissionMap;
   onChange: (values: PermissionMap) => void;
 }) {
-  const { t, catalogs } = useI18n();
+  const { t, catalogs, loadingModels, retryModels } = useI18n();
   if (plan.sameCli || !plan.distinctPermissions.length) return null;
-  if (!catalogs[plan.target.cli]?.permissions.length)
+  const cli = plan.target.cli;
+  const status = permissionStatus(catalogs[cli], loadingModels[cli]);
+  if (status === "Could not load permission options." && retryModels)
     return (
-      <p className="text-xs text-muted-foreground">
+      <InlineAlertBanner
+        message={t(status)}
+        actionLabel={t("Retry")}
+        onAction={() => retryModels(cli)}
+      />
+    );
+  if (!catalogs[cli]?.permissions.length)
+    return (
+      <p className="text-xs text-muted-foreground" role="status">
         {t(
-          "The target CLI has no permission options. Permissions will be cleared.",
+          status ??
+            "The target CLI has no permission options. Permissions will be cleared.",
         )}
       </p>
     );
@@ -460,6 +474,7 @@ export function ModelReplaceDialog({
   onSaved: (
     result: Extract<TeamModelReplaceResult, { teams: unknown }>,
     count: number,
+    copyRequested: boolean,
   ) => void;
   onClose: () => void;
 }) {
@@ -630,9 +645,8 @@ export function ModelReplaceDialog({
       } else {
         const count =
           request.teams.reduce((sum, team) => sum + team.replacedCount, 0) +
-          result.automations.length +
-          Number(!!result.settings);
-        onSaved(result, count);
+          result.automations.length;
+        onSaved(result, count, !!request.limitCopy);
       }
     } catch {
       setFailed(true);
@@ -656,6 +670,9 @@ export function ModelReplaceDialog({
         />
       ));
   const copy = plan?.limitCopy;
+  const copySelected = !!copy && selectedIds.has(copy.id);
+  const replaceCount = selectedIds.size - Number(copySelected);
+  const copyOnly = copySelected && !replaceCount;
   return (
     <Dialog
       open
@@ -696,7 +713,11 @@ export function ModelReplaceDialog({
         </DialogClose>
         <DialogBody className="min-h-0 flex-1 grid-cols-1 content-start overflow-y-auto [overflow-wrap:anywhere]">
           <DialogDescription>
-            {t("Replace model across teams or within this team.")}
+            {t(
+              all
+                ? "Save replacements in the selected teams and automations, and copy the concurrency limit if selected."
+                : "Apply replacements to this team’s draft. Save the team to keep the changes.",
+            )}
           </DialogDescription>
           <fieldset
             disabled={submitting || reloading}
@@ -810,7 +831,7 @@ export function ModelReplaceDialog({
                 {automations === "error" && (
                   <InlineAlertBanner
                     message={t(
-                      "Could not load Automations. Retry or continue with teams only.",
+                      "Could not load Automations. Retry or continue without Automations.",
                     )}
                     actionLabel={t("Retry")}
                     onAction={retryAutomations}
@@ -832,7 +853,7 @@ export function ModelReplaceDialog({
               <FlatSection
                 title={t("Concurrency limit")}
                 description={t(
-                  "The source model limit stays unchanged. No version history.",
+                  "The source model limit stays unchanged. There is no version history. To undo the copy, change the limit in AI Agents.",
                 )}
               >
                 <SelectionRow
@@ -854,11 +875,15 @@ export function ModelReplaceDialog({
                 conflicts && !failed
                   ? [
                       t(
-                        "Could not replace models because some items changed or were deleted on another device. Reload and try again.",
+                        "Could not replace models because some items changed or were deleted. Reload and try again.",
                       ),
                       conflicts.join(t(" · ")),
                     ].join(" ")
-                  : t("Could not replace models. Try again.")
+                  : t(
+                      copyOnly
+                        ? "Could not copy the limit. Try again."
+                        : "Could not replace models. Try again.",
+                    )
               }
               actionLabel={conflicts && t("Reload")}
               actionPending={reloading}
@@ -890,14 +915,18 @@ export function ModelReplaceDialog({
             {submitting ? (
               <>
                 <Spinner aria-hidden="true" />
-                {t("Replacing")}
+                {t(copyOnly ? "Saving" : "Replacing")}
               </>
             ) : (
               t(
-                all
-                  ? "Replace {count} and save"
-                  : "Replace {count} (apply to draft)",
-              ).replace("{count}", String(selectedIds.size))
+                copyOnly
+                  ? "Copy limit and save"
+                  : copySelected
+                    ? "Replace {count}, copy limit and save"
+                    : all
+                      ? "Replace {count} and save"
+                      : "Replace {count} (apply to draft)",
+              ).replace("{count}", String(replaceCount))
             )}
           </Button>
         </DialogFooter>

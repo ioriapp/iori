@@ -8,6 +8,7 @@ import {
 import { Check, Terminal } from "lucide-react";
 import { relayUrl, type HostInfo, type TerminalShell } from "@iori/protocol";
 import { connection } from "../connection.ts";
+import { native } from "../native.ts";
 import { AsyncState } from "../components/AsyncState.tsx";
 import {
   FieldRow,
@@ -87,9 +88,13 @@ function AddressSettings({
     setMessage(undefined);
     setError(false);
     try {
-      if (JSON.stringify(addresses) !== JSON.stringify(state.host?.addresses))
+      if (
+        error ||
+        JSON.stringify(addresses) !== JSON.stringify(state.host?.addresses)
+      )
         await connection.updateAddresses(addresses);
       saved.current = submitted;
+      if (draft.current !== submitted) return false;
       setMessage(t("Settings saved"));
       return true;
     } catch {
@@ -127,6 +132,7 @@ function AddressSettings({
       >
         <Textarea
           data-iori-field="address"
+          aria-label={t("Address")}
           rows={3}
           className="font-mono [font-variant-ligatures:none]"
           value={address}
@@ -166,13 +172,16 @@ function RelaySettings({
   );
   const [url, setUrl] = useState(state.host?.relay?.url ?? "");
   const [token, setToken] = useState(state.host?.relay?.token ?? "");
-  const [status, setStatus] = useState<"saved" | "error" | "url-required">();
+  const [status, setStatus] = useState<
+    "saved" | "error" | "url-required" | "disconnected"
+  >();
   const [busy, setBusy] = useState(false);
   const saved = useRef({ url, token });
   const draft = useRef({ url, token });
   draft.current = { url, token };
 
   const dirty = url !== saved.current.url || token !== saved.current.token;
+  const error = status !== undefined && status !== "saved";
 
   useEffect(() => {
     const next = {
@@ -183,12 +192,12 @@ function RelaySettings({
       draft.current.url === saved.current.url &&
       draft.current.token === saved.current.token;
     saved.current = next;
-    if (clean) {
+    if (clean && !busy) {
       draft.current = next;
       setUrl(next.url);
       setToken(next.token);
     }
-  }, [state.host?.relay?.url, state.host?.relay?.token]);
+  }, [state.host?.relay?.url, state.host?.relay?.token, busy]);
 
   const discard = () => {
     draft.current = saved.current;
@@ -228,17 +237,17 @@ function RelaySettings({
         throw new Error("save failed");
       saved.current = next;
       if (
-        draft.current.url === submitted.url &&
-        draft.current.token === submitted.token
-      ) {
-        draft.current = saved.current;
-        setUrl(saved.current.url);
-        setToken(saved.current.token);
-      }
+        draft.current.url !== submitted.url ||
+        draft.current.token !== submitted.token
+      )
+        return false;
+      draft.current = next;
+      setUrl(next.url);
+      setToken(next.token);
       setStatus("saved");
       return true;
     } catch {
-      setStatus("error");
+      setStatus(connection.getSnapshot().connected ? "error" : "disconnected");
       return false;
     } finally {
       setBusy(false);
@@ -258,17 +267,36 @@ function RelaySettings({
   return (
     <Section
       title="Relay"
-      description={t(
-        "Use a Relay you provide to connect outside your LAN or VPN. Clear the URL to use direct connections only.",
-      )}
+      description={
+        <>
+          <span className="block">
+            {t(
+              "Use a Relay you provide to connect outside your LAN or VPN. Clear the URL to use direct connections only.",
+            )}
+          </span>
+          {t(
+            "Devices registered with this Host share these settings. Changing them briefly disconnects the devices and other Hosts on this Client. They reconnect automatically.",
+          )}
+          {state.host?.connectionScope === "loopback" && (
+            <span className="block">
+              {t(
+                "Only this PC can connect. Relay settings take effect when you allow connections from other devices.",
+              )}
+            </span>
+          )}
+        </>
+      }
       data-iori-view="relay"
       onSave={() => {
-        if (dirty || status === "error" || status === "url-required")
-          void save();
+        if (dirty || error) void save();
       }}
     >
-      <FieldRow stacked label={t("Relay URL")}>
+      <FieldRow
+        stacked
+        label={<label htmlFor="relay-url">{t("Relay URL")}</label>}
+      >
         <Input
+          id="relay-url"
           data-iori-field="relay-url"
           className="font-mono [font-variant-ligatures:none]"
           value={url}
@@ -283,8 +311,16 @@ function RelaySettings({
           spellCheck={false}
         />
       </FieldRow>
-      <FieldRow stacked label={t("Relay access token (only if required)")}>
+      <FieldRow
+        stacked
+        label={
+          <label htmlFor="relay-token">
+            {t("Relay access token (only if required)")}
+          </label>
+        }
+      >
         <Input
+          id="relay-token"
           data-iori-field="relay-token"
           type="password"
           className="font-mono [font-variant-ligatures:none]"
@@ -296,6 +332,16 @@ function RelaySettings({
           }}
           autoComplete="off"
         />
+        {token && url.trim().toLowerCase().startsWith("http:") && (
+          <p
+            className="m-0 text-xs leading-relaxed text-status-waiting-text"
+            role="alert"
+          >
+            {t(
+              "With HTTP, the Relay access token is sent without encryption. Use HTTPS to protect it.",
+            )}
+          </p>
+        )}
       </FieldRow>
       {state.host?.relay &&
         state.connected &&
@@ -319,18 +365,22 @@ function RelaySettings({
         action="save-relay"
         onDiscard={discard}
         onSave={() => void save()}
-        error={status === "error" || status === "url-required"}
+        error={error}
         state={status === "saved" ? "relay-saved" : undefined}
         message={
           status === "saved"
             ? t("Settings saved")
             : status === "url-required"
               ? t("Enter a Relay URL to use an access token.")
-              : status === "error"
+              : status === "disconnected"
                 ? t(
-                    "Could not save Relay settings. Check the URL and token, then save again.",
+                    "Could not save Relay settings. Reconnect to this Host and try again.",
                   )
-                : undefined
+                : status === "error"
+                  ? t(
+                      "Could not save Relay settings. Check the URL and token, then save again.",
+                    )
+                  : undefined
         }
       />
     </Section>
@@ -419,7 +469,7 @@ function DefaultShellSettings({
         skeletonRows={1}
         loadingLabel={t("Loading available shells")}
         emptyIcon={<Terminal className="size-4" aria-hidden="true" />}
-        emptyTitle={t("No shells were returned by this Host")}
+        emptyTitle={t("No available shells were found on this Host.")}
         errorTitle={t("Could not load shells. Retry.")}
         retryLabel={t("Retry")}
         onRetry={() => void load()}
@@ -430,6 +480,7 @@ function DefaultShellSettings({
           label={
             <label htmlFor="default-shell-select">{t("Default shell")}</label>
           }
+          description={t("Used when you open a new Terminal on this Host.")}
           error={
             error ? (
               <ErrorMessage
@@ -476,8 +527,7 @@ export function ConnectionSettings({
   disconnectedSeconds,
   onDefaultShellChange,
   registerEditor,
-  forgettingHost,
-  setForgettingHost,
+  onNestedBack,
   t,
 }: {
   host: HostInfo;
@@ -485,12 +535,20 @@ export function ConnectionSettings({
   disconnectedSeconds: number;
   onDefaultShellChange: (hostKey: string) => void;
   registerEditor: RegisterSettingsEditor;
-  forgettingHost?: { publicKey: string; hostName: string };
-  setForgettingHost: (next?: { publicKey: string; hostName: string }) => void;
+  onNestedBack: (close?: () => void) => void;
   t: Translate;
 }) {
+  const [forgettingHost, setForgettingHost] = useState<HostInfo>();
   const [forgetBusy, setForgetBusy] = useState(false);
   const [forgetError, setForgetError] = useState(false);
+  const closeDialog = useCallback(() => {
+    if (!forgetBusy) setForgettingHost(undefined);
+  }, [forgetBusy]);
+
+  useEffect(() => {
+    onNestedBack(forgettingHost ? closeDialog : undefined);
+    return () => onNestedBack(undefined);
+  }, [onNestedBack, forgettingHost, closeDialog]);
 
   return (
     <>
@@ -566,21 +624,24 @@ export function ConnectionSettings({
       </div>
       <Dialog
         open={Boolean(forgettingHost)}
-        onOpenChange={(open) => {
-          if (!open) setForgettingHost(undefined);
-        }}
+        onOpenChange={(open) => !open && closeDialog()}
       >
-        <DialogContent data-iori-view="host-forget-confirmation">
+        <DialogContent
+          data-iori-view="host-forget-confirmation"
+          showCloseButton={!forgetBusy}
+        >
           <DialogHeader>
-            <DialogTitle>
+            <DialogTitle className="[overflow-wrap:anywhere]">
               {t("Remove “{name}” from the list?").replace(
                 "{name}",
-                forgettingHost?.hostName ?? "",
+                () => forgettingHost?.hostName ?? "",
               )}
             </DialogTitle>
             <DialogDescription>
               {t(
-                "This removes only this Client’s list entry and connection information. Device registrations, data and programs on the Host stay unchanged. To use this Host again, connect with an invitation.",
+                native.isProductWeb
+                  ? "Only this browser will disconnect from the Host and remove it from its list. Saved connection information stays in iori-web. Device registrations, data and programs on the Host stay unchanged. To use this Host again, connect with an invitation."
+                  : "This removes the Host from this device’s list and ends the connection. Saved connection information stays on this device. Device registrations, data and programs on the Host stay unchanged. To use this Host again, connect with an invitation.",
               )}
             </DialogDescription>
           </DialogHeader>
@@ -591,7 +652,9 @@ export function ConnectionSettings({
           )}
           <DialogFooter>
             <DialogClose asChild>
-              <Button variant="outline">{t("Cancel")}</Button>
+              <Button variant="outline" disabled={forgetBusy}>
+                {t("Cancel")}
+              </Button>
             </DialogClose>
             <Button
               variant="destructive"

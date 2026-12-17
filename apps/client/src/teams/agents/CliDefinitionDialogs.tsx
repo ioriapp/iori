@@ -43,7 +43,7 @@ export function CliDefinitionConfirmDialog({
     <Dialog
       open={!!confirm}
       onOpenChange={(yes) => {
-        if (!yes) onClose();
+        if (!yes && !busy) onClose();
       }}
     >
       <DialogContent
@@ -55,14 +55,22 @@ export function CliDefinitionConfirmDialog({
         {confirm && summary && (
           <>
             <DialogHeader className="pr-0">
-              <DialogTitle>
+              <DialogTitle className="[overflow-wrap:anywhere]">
                 {t(
                   confirm.kind === "add"
                     ? "Add the definition of {name}?"
                     : confirm.kind === "replace"
-                      ? "Overwrite the definition of {name}?"
+                      ? confirm.oldName
+                        ? "Overwrite the definition of “{oldName}” ({id}) with “{name}”?"
+                        : 'Overwrite the definition with ID "{id}" with "{name}"?'
                       : "Save the definition of {name}?",
-                ).replace("{name}", summary.name)}
+                ).replace(/\{name\}|\{oldName\}|\{id\}/gu, (key) =>
+                  key === "{id}"
+                    ? summary.id
+                    : key === "{oldName}"
+                      ? confirm.oldName!
+                      : summary.name,
+                )}
               </DialogTitle>
               {hasEffects && (
                 <DialogDescription>
@@ -148,6 +156,7 @@ export function CliDefinitionConfirmDialog({
                 type="button"
                 variant="outline"
                 className="max-md:min-h-11 max-md:w-full"
+                disabled={busy}
                 onClick={onClose}
               >
                 {t("Cancel")}
@@ -193,7 +202,7 @@ export function CliDefinitionRemovalDialog({
     <Dialog
       open={!!removal}
       onOpenChange={(yes) => {
-        if (!yes) onClose();
+        if (!yes && !busy) onClose();
       }}
     >
       <DialogContent
@@ -204,13 +213,12 @@ export function CliDefinitionRemovalDialog({
         {removal && (
           <>
             <DialogHeader className="pr-0">
-              <DialogTitle>
-                {removal.kind === "delete"
-                  ? t("Delete the definition of {name}?").replace(
-                      "{name}",
-                      removal.name,
-                    )
-                  : t("Revert to the bundled definition?")}
+              <DialogTitle className="[overflow-wrap:anywhere]">
+                {t(
+                  removal.kind === "delete"
+                    ? "Delete the definition of {name}?"
+                    : "Revert “{name}” to the bundled definition?",
+                ).replace("{name}", () => removal.name)}
               </DialogTitle>
               <DialogDescription>
                 {t(
@@ -233,6 +241,7 @@ export function CliDefinitionRemovalDialog({
                 type="button"
                 variant="outline"
                 className="max-md:min-h-11 max-md:w-full"
+                disabled={busy}
                 onClick={onClose}
               >
                 {t("Cancel")}

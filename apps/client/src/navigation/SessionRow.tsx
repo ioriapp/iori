@@ -87,6 +87,7 @@ export function SessionRow({
   onStopCommand?: NavigationProps["onStopCommand"];
   onCloseMobile: () => void;
 }) {
+  const close = () => onCloseTerminal(host.publicKey, terminal.id);
   const isTeamParent =
     terminal.teamConversation &&
     !terminal.teamChild &&
@@ -119,7 +120,7 @@ export function SessionRow({
           <ContextMenuTrigger asChild disabled={removing}>
             <SidebarMenuButton
               className={cn(
-                "nav-session flex h-auto min-h-6 min-w-0 flex-1 items-center gap-1.5 rounded-md py-0.5 pr-1.5 pl-2 text-[0.8125rem] text-sidebar-muted-foreground transition-colors [@media(pointer:coarse)]:min-h-10",
+                "nav-session flex h-auto min-h-6 min-w-0 flex-1 items-center gap-1.5 rounded-md py-0.5 pr-1.5 pl-2 text-[0.8125rem] text-sidebar-muted-foreground transition-colors mobile:min-h-[40px] pointer-coarse:min-h-[40px]",
                 "[&>.cli-icon]:size-4 [&>.cli-icon]:shrink-0 [&>.cli-icon>img]:size-4 [&>.cli-icon>img]:shrink-0 [&_.cli-icon]:opacity-80",
                 isTeamParent &&
                   "is-team-parent flex-col items-stretch gap-0 [&:not(:has(.state-dot))_.nav-session-detail]:pl-0",
@@ -301,10 +302,7 @@ export function SessionRow({
                   </ContextMenuItem>
                 )
               ))}
-            <ContextMenuItem
-              data-iori-action="terminal-close"
-              onSelect={() => onCloseTerminal(terminal.id)}
-            >
+            <ContextMenuItem data-iori-action="terminal-close" onSelect={close}>
               <X className="size-3.5" aria-hidden="true" />
               {t("Close terminal")}
             </ContextMenuItem>
@@ -316,7 +314,7 @@ export function SessionRow({
               <Button
                 variant="ghost"
                 size="icon-sm"
-                className="size-7 shrink-0 text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-focus-within/session:opacity-100 group-hover/session:opacity-100 data-[state=open]:opacity-100 [@media(pointer:coarse)]:-my-0.5 [@media(pointer:coarse)]:size-11 [@media(pointer:coarse)]:opacity-100"
+                className="size-7 shrink-0 text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-focus-within/session:opacity-100 group-hover/session:opacity-100 data-[state=open]:opacity-100 mobile:size-[40px] mobile:opacity-100 pointer-coarse:size-[40px] pointer-coarse:opacity-100"
                 aria-label={`${t("Terminal actions")} ${conversationTitle || titleText}`}
                 data-iori-action="terminal-menu"
               >
@@ -374,7 +372,7 @@ export function SessionRow({
                 ))}
               <DropdownMenuItem
                 data-iori-action="terminal-close"
-                onSelect={() => onCloseTerminal(terminal.id)}
+                onSelect={close}
               >
                 <X className="size-3.5" aria-hidden="true" />
                 {t("Close terminal")}
@@ -383,19 +381,19 @@ export function SessionRow({
           </DropdownMenu>
         )}
       </div>
-      <ChildRows
-        {...childRows}
-        isRemoving={(path) => removing || isRemoving(host.publicKey, path)}
-        children={childrenOfParent}
-      />
       {terminalError && (
         <p
           className="nav-inline-error mx-3 my-1 text-xs text-status-failed-text"
           role="alert"
         >
-          {terminalError}
+          {t(terminalError)}
         </p>
       )}
+      <ChildRows
+        {...childRows}
+        isRemoving={(path) => removing || isRemoving(host.publicKey, path)}
+        children={childrenOfParent}
+      />
     </SidebarMenuItem>
   );
 }

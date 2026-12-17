@@ -43,7 +43,7 @@ export function FileInfoBar({
         .replace("{line}", cursor.line.toLocaleString(locale))
         .replace("{column}", cursor.column.toLocaleString(locale))
     : info.lineCount !== undefined
-      ? t("{count} lines").replace(
+      ? t(info.lineCount === 1 ? "{count} line" : "{count} lines").replace(
           "{count}",
           info.lineCount.toLocaleString(locale),
         )
@@ -56,7 +56,7 @@ export function FileInfoBar({
         data-iori-part="file-info-bar"
         aria-label={t("Show properties")}
         title={t("Show properties")}
-        className="flex h-6 w-full min-w-0 items-center overflow-hidden border-t border-border/60 bg-background/80 px-2.5 text-left text-[11px] whitespace-nowrap text-muted-foreground tabular-nums focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring [@media(hover:hover)]:hover:bg-accent/50 [@media(pointer:coarse)]:min-h-8"
+        className="flex h-6 w-full min-w-0 items-center overflow-hidden border-t border-border/60 bg-background/80 px-2.5 text-left text-[11px] whitespace-nowrap text-muted-foreground tabular-nums focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring [@media(hover:hover)]:hover:bg-accent/50 mobile:min-h-10 [@media(pointer:coarse)]:min-h-10"
         aria-describedby={factsId}
         onClick={(event) => onProperties(event.currentTarget)}
       >

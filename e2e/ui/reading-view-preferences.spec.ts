@@ -3,7 +3,12 @@ import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { openPath } from "./fixtures/journeys.ts";
 import { expect, test, type App } from "./fixtures/test.ts";
-import { git, openReading, repository } from "./support/reading.ts";
+import {
+  clickFilesAction,
+  git,
+  openReading,
+  repository,
+} from "./support/reading.ts";
 
 async function prepareWorktrees(app: App) {
   await repository(app.folder);
@@ -41,7 +46,7 @@ test(
     await openReading(page, app, false, "files");
     await page.getByRole("treeitem", { name: "one.txt" }).click();
     const wrap = await enableWrap(page);
-    await page.getByRole("button", { name: "Sort", exact: true }).click();
+    await clickFilesAction(page, "Sort");
     await page
       .getByRole("menuitemradio", { name: "Sort by date modified" })
       .click();

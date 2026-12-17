@@ -1,16 +1,42 @@
+import { translator } from "../i18n.ts";
 import type { ForgeReadFailure } from "@iori/protocol";
 import { ForgeFailure, type ForgeRecovery } from "./ForgeFailure.tsx";
 
-/** What could not be read: the CI, a job's log, or an earlier part of the log. */
-export type CiFailureSubject = "ci" | "log" | "earlier";
-
 const names = {
-  ci: { state: "ci-failed", action: "ci-retry" },
-  log: { state: "ci-log-failed", action: "ci-log-retry" },
-  earlier: { state: "ci-log-earlier-failed", action: "ci-log-earlier-retry" },
-} satisfies Record<CiFailureSubject, { state: string; action: string }>;
+  ci: {
+    state: "ci-failed",
+    action: "ci-retry",
+    message: "Could not read the CI.",
+  },
+  log: {
+    state: "ci-log-failed",
+    action: "ci-log-retry",
+    message: "Could not read the log.",
+  },
+  earlier: {
+    state: "ci-log-earlier-failed",
+    action: "ci-log-earlier-retry",
+    message: "Could not read the earlier log.",
+  },
+  "rerun-all": {
+    state: "ci-failed",
+    action: "ci-retry",
+    message: "Could not rerun the workflow.",
+  },
+  "rerun-failed": {
+    state: "ci-failed",
+    action: "ci-retry",
+    message: "Could not rerun the failed jobs.",
+  },
+  cancel: {
+    state: "ci-failed",
+    action: "ci-retry",
+    message: "Could not request cancellation of the workflow.",
+  },
+};
 
-/** The CI View's failures to read the Forge, worded as every Forge read. */
+export type CiFailureSubject = keyof typeof names;
+
 export function CiFailure({
   subject,
   failure,
@@ -27,25 +53,18 @@ export function CiFailure({
   form: "notice" | "line" | "inline";
   className?: string;
 }) {
-  const ja = locale.startsWith("ja");
-  const text =
-    subject === "ci"
-      ? ja
-        ? "CIを読み込めませんでした。"
-        : "Could not read the CI."
-      : subject === "log"
-        ? ja
-          ? "ログを読み込めませんでした。"
-          : "Could not read the log."
-        : ja
-          ? "前のログを読み込めませんでした。"
-          : "Could not read the earlier log.";
+  const t = translator(locale);
   return (
     <ForgeFailure
       form={form}
       state={names[subject].state}
       retryAction={names[subject].action}
-      subject={text}
+      subject={t(names[subject].message)}
+      write={
+        subject === "cancel" ||
+        subject === "rerun-failed" ||
+        subject === "rerun-all"
+      }
       failure={failure}
       locale={locale}
       recovery={recovery}

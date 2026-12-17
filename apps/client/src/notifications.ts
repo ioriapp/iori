@@ -1,4 +1,11 @@
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type {
   HostInfo,
   TerminalListResult,
@@ -26,7 +33,7 @@ type DisplayedTarget = {
 };
 export const WebNotifications = createContext<{
   setTarget?: (target?: DisplayedTarget) => void;
-  open: (action: () => void) => void;
+  open: (action: () => void, onCancel?: () => void) => void;
 }>({ open: (action) => action() });
 
 export function useWebPresenceTarget({
@@ -105,8 +112,8 @@ export function useCliNotifications(
   const firstLists = useRef(new Set<string>());
   const [loaded, setLoaded] = useState(false);
   const [targets, setTargets] = useState<CliNotificationTarget[]>([]);
-  // Only a cold launch has no screen to keep visible during the lookup.
-  const [openingNotification, setOpeningNotification] = useState(
+  const openingNotification = useSyncExternalStore(
+    webNotifications.subscribe,
     webNotifications.pending,
   );
   const saveQueue = useRef(Promise.resolve());
@@ -133,30 +140,10 @@ export function useCliNotifications(
   useEffect(() => {
     let disposed = false;
     let stop: (() => void) | undefined;
-    const release = () => {
-      if (!webNotifications.pending()) setOpeningNotification(false);
-    };
     void native
       .onNotification((value) => {
-        if (native.isProductWeb) {
-          void webNotifications
-            .open(value, async (target, signal) => {
-              const actions = ["pointerdown", "keydown", "popstate"];
-              const cancel = () => webNotifications.cancel();
-              signal.addEventListener("abort", release, { once: true });
-              for (const action of actions)
-                window.addEventListener(action, cancel, {
-                  capture: true,
-                  signal,
-                });
-              try {
-                await openRef.current(target, signal);
-              } finally {
-                for (const action of actions)
-                  window.removeEventListener(action, cancel, true);
-              }
-            })
-            .then(release);
+        if (native.isWebRuntime) {
+          void webNotifications.open(value, openRef.current);
           return;
         }
         const target = parseCliNotificationTarget(value);
@@ -165,11 +152,9 @@ export function useCliNotifications(
       .then((listener) => {
         if (disposed) listener();
         else stop = listener;
-        release();
       })
       .catch(() => {
         webNotifications.cancel();
-        release();
       });
     return () => {
       disposed = true;
@@ -295,7 +280,7 @@ export function useCliNotifications(
               title: notificationPreview(
                 `${child.role} · ${child.title} - ${t("No available candidate")}`,
               ),
-              body: t("Set candidates in the team editor."),
+              body: t("Choose “Edit team” to set candidates."),
               target,
             });
           })

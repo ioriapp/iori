@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { emit } from "@tauri-apps/api/event";
 import { mockIPC, mockWindows, clearMocks } from "@tauri-apps/api/mocks";
@@ -21,6 +21,197 @@ const { native } = await import("./native.ts");
 const { PagedList } = await import("./reading/paged.ts");
 const { createReadingTransport } = await import("./reading/transport.ts");
 const { ConnectionController } = await import("./connection.ts");
+
+const host = {
+  publicKey: "a".repeat(64),
+  hostName: "Host",
+  addresses: ["127.0.0.1:1234"],
+};
+const snapshot = {
+  type: "snapshot",
+  host: { ...host, hostName: "Updated" },
+  devices: [],
+  currentDevicePublicKey: "b".repeat(64),
+};
+type Subscription = { connectionId: string; subscriptionId: string };
+const deliver = (subscription: Subscription, value: unknown) =>
+  emit("native://stream", { ...subscription, json: JSON.stringify(value) });
+
+async function connectHost(
+  t: TestContext,
+  onSubscribe?: (stream: Subscription) => void,
+) {
+  const controller = new ConnectionController();
+  const requests: string[] = [];
+  const streams: Subscription[] = [];
+  const disconnected: string[] = [];
+  const cancelled: string[] = [];
+  mockWindows("main");
+  mockIPC(
+    (command, args) => {
+      if (command === "native_initial_state")
+        return {
+          publicKey: snapshot.currentDevicePublicKey,
+          hosts: [host],
+          mobile: true,
+        };
+      if (command === "native_connect")
+        return { connectionId: crypto.randomUUID() };
+      if (command === "native_disconnect" && args && "connectionId" in args)
+        disconnected.push(String(args.connectionId));
+      if (command === "native_cancel_stream" && args && "streamId" in args)
+        cancelled.push(String(args.streamId));
+      if (!args || !("json" in args)) return;
+      const { method } = JSON.parse(String(args.json));
+      if (command === "native_request") {
+        requests.push(method);
+        if (method === "pair") {
+          const device = {
+            publicKey: snapshot.currentDevicePublicKey,
+            name: "Mobile",
+            registeredAt: 1,
+          };
+          return JSON.stringify({ ok: true, result: { host, device } });
+        }
+        return JSON.stringify({
+          ok: true,
+          result: method === "host.info" ? host : { folders: [] },
+        });
+      }
+      if (command === "native_subscribe" && method === "events") {
+        const subscription = {
+          connectionId: String(args.connectionId),
+          subscriptionId: String(args.cancelKey),
+        };
+        streams.push(subscription);
+        onSubscribe?.(subscription);
+        return { subscriptionId: subscription.subscriptionId };
+      }
+    },
+    { shouldMockEvents: true },
+  );
+  t.after(() => {
+    controller.setForeground(false);
+    clearMocks();
+  });
+  await controller.initialize();
+  await setImmediate();
+  assert.equal(streams.length, 1);
+  const history = () =>
+    controller.requestHost(host.publicKey, "folders.history", {});
+  return { controller, history, streams, requests, cancelled, disconnected };
+}
+
+test("Host requests wait for the event snapshot without a separate host.info request", async (t) => {
+  const { controller, history, streams, requests } = await connectHost(t);
+  const reading = history();
+  const stream = streams[0]!;
+  await deliver({ ...stream, subscriptionId: "another-watch" }, snapshot);
+  await setImmediate();
+  assert.deepEqual(requests, []);
+  assert.equal(controller.getSnapshot().connected, false);
+  assert.deepEqual(controller.getSnapshot().connectedHosts, []);
+  await deliver(stream, snapshot);
+  assert.ok((await reading)?.ok);
+  assert.deepEqual(requests, ["folders.history"]);
+  assert.equal(controller.getSnapshot().host?.hostName, "Updated");
+  assert.deepEqual(controller.getSnapshot().connectedHosts, [host.publicKey]);
+  assert.ok(
+    (await controller.requestHost(host.publicKey, "host.info", {}))?.ok,
+  );
+  assert.deepEqual(requests, ["folders.history", "host.info"]);
+});
+
+test("a failed subscription send retries on a fresh connection and accepts an early snapshot", async (t) => {
+  let first = true;
+  const { controller, history, streams, disconnected } = await connectHost(
+    t,
+    (stream) => {
+      if (first) {
+        first = false;
+        throw new Error("connection closed");
+      }
+      void deliver(stream, snapshot);
+    },
+  );
+  assert.equal(controller.getSnapshot().connected, false);
+  assert.deepEqual(disconnected, [streams[0]!.connectionId]);
+  assert.ok((await history())?.ok);
+  assert.notEqual(streams[1]!.connectionId, streams[0]!.connectionId);
+  assert.equal(controller.getSnapshot().connected, true);
+});
+
+test("a subscription rejection before the native reply revokes the device", async (t) => {
+  const { controller, history, streams, disconnected } = await connectHost(
+    t,
+    (stream) => {
+      void deliver(stream, { ok: false, error: { code: "not_registered" } });
+    },
+  );
+  assert.equal(controller.getSnapshot().revoked, true);
+  assert.equal(await history(), undefined);
+  assert.deepEqual(disconnected, [streams[0]!.connectionId]);
+  await deliver(streams[0]!, snapshot);
+  assert.equal(controller.getSnapshot().connected, false);
+  assert.equal(streams.length, 1);
+});
+
+test("a lost first snapshot after registration retries without reusing the invitation", async (t) => {
+  const { controller, history, streams, requests } = await connectHost(t);
+  await deliver(streams[0]!, { ok: false, error: { code: "not_registered" } });
+  const registered = controller.pair(
+    {
+      version: 1,
+      hostKey: host.publicKey,
+      hostName: host.hostName,
+      addresses: host.addresses,
+      secret: "A".repeat(43),
+      expiresAt: Number.MAX_SAFE_INTEGER,
+    },
+    "Mobile",
+  );
+  await setImmediate();
+  await emit("native://subscription-ended", streams[1]);
+  assert.equal(await registered, true);
+  assert.equal(controller.getSnapshot().revoked, false);
+  assert.equal(controller.getSnapshot().connected, false);
+  const reading = history();
+  await setImmediate();
+  await deliver(streams[2]!, snapshot);
+  assert.ok((await reading)?.ok);
+  assert.deepEqual(requests, ["pair", "folders.history"]);
+});
+
+test("failed or cancelled subscriptions release pending requests and ignore late snapshots", async (t) => {
+  const { controller, history, streams, cancelled, disconnected } =
+    await connectHost(t);
+  const first = history();
+  await deliver(streams[0]!, { ...snapshot, host: {} });
+  assert.equal(await first, undefined);
+  assert.deepEqual(cancelled, [streams[0]!.subscriptionId]);
+  const second = history();
+  await setImmediate();
+  await emit("native://subscription-ended", streams[1]);
+  assert.equal(await second, undefined);
+  const third = history();
+  await setImmediate();
+  await emit("native://disconnected", {
+    connectionId: streams[2]!.connectionId,
+    reason: "closed",
+  });
+  assert.equal(await third, undefined);
+  const fourth = history();
+  await setImmediate();
+  controller.setForeground(false);
+  assert.equal(await fourth, undefined);
+  assert.deepEqual(disconnected, [streams[3]!.connectionId]);
+  controller.setForeground(true);
+  await setImmediate();
+  for (const stream of streams.slice(0, 4)) await deliver(stream, snapshot);
+  assert.equal(controller.getSnapshot().connected, false);
+  await deliver(streams[4]!, snapshot);
+  assert.ok((await history())?.ok);
+});
 
 test("a failed notification fetch releases its pending-event listener", async (t) => {
   t.after(clearMocks);

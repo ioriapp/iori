@@ -36,7 +36,7 @@ export function AutomationListView({
       mode={mode}
       t={t}
       emptyIcon={<CalendarClock className="size-4" aria-hidden="true" />}
-      emptyTitle={t("No automations yet. Create one to schedule an agent.")}
+      emptyTitle={t("No automations yet. Select New automation to create one.")}
       errorTitle={t("Could not load Automations. Retry.")}
       onRetry={onRetry}
     >
@@ -78,7 +78,7 @@ export function AutomationListView({
                 )}
                 {automation.lastRun && (
                   <span>
-                    {t("Last run")}:{" "}
+                    {t("Last record")}:{" "}
                     {formatDate(automation.lastRun.scheduledAt)}{" "}
                     {formatRunReason(automation.lastRun, t)}
                   </span>

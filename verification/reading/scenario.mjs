@@ -651,16 +651,19 @@ export async function readingScenario({
   );
 
   if (mobile) {
-    // Back closes the file and shows the list, then goes to the previous View.
+    // In two columns the list stays open and Back goes straight to the previous View.
     await show("files");
     await openFile("large.txt");
-    const listShown = () =>
-      screen.evaluate(
-        `(()=>{const v=document.querySelector('[data-iori-view="files"]');return Boolean(v)&&!v.querySelector('.reading-list').hidden&&v.querySelector('.reading-detail').hidden&&!document.querySelector(${JSON.stringify(mobileView("files"))}).hidden})()`,
-      );
     await client().browser.dismissKeyboard();
-    await back();
-    await waitFor(listShown, Boolean);
+    const narrow = await detailShown("files");
+    if (narrow) {
+      await back();
+      await waitFor(() =>
+        screen.evaluate(
+          `(()=>{const v=document.querySelector('[data-iori-view="files"]');return Boolean(v)&&!v.querySelector('.reading-list').hidden&&v.querySelector('.reading-detail').hidden&&!document.querySelector(${JSON.stringify(mobileView("files"))}).hidden})()`,
+        ),
+      );
+    }
     await back();
     await waitFor(() =>
       screen.evaluate(
@@ -668,7 +671,11 @@ export async function readingScenario({
       ),
     );
     view = "git";
-    await record("android-back-closes-the-file-then-shows-the-previous-view");
+    await record(
+      narrow
+        ? "android-back-closes-the-file-then-shows-the-previous-view"
+        : "android-back-shows-the-previous-view",
+    );
   } else {
     await dragFileToTerminal();
   }

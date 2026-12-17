@@ -129,12 +129,23 @@ export function SshSetup({
     : "";
   const values = {
     host: destination,
-    user: machine?.user ?? "",
+    user: machine?.user || t("The SSH user"),
     version: failure?.hostVersion ?? machine?.host?.version ?? "",
     clientVersion,
   };
   const m = (key: string) => message(t, key, values);
   const names = [destination, name, machine?.user ?? ""];
+  const completionMessage = () =>
+    m(
+      mode === "update"
+        ? "Updated iori Host on {host} and registered this device."
+        : existing.current
+          ? "Registered this device with iori Host on {host}."
+          : "Installed iori Host on {host} and registered this device.",
+    );
+  const cancelledMessage = t(
+    mode === "register" ? "Setup cancelled." : "Installation cancelled.",
+  );
 
   function failed(value: SshFailure) {
     setPrompt(undefined);
@@ -291,22 +302,14 @@ export function SshSetup({
       if (hidden.current)
         notices.show({
           key: registered,
-          text: m(
-            existing.current
-              ? "Registered this device with iori Host on {host}."
-              : "Installed iori Host on {host} and registered this device.",
-          ),
+          text: completionMessage(),
           dismissible: false,
           detail: { open: () => setDetailOpen(true) },
         });
     } else {
       notices.show({
         key: registered,
-        text: m(
-          existing.current
-            ? "Registered this device with iori Host on {host}."
-            : "Installed iori Host on {host} and registered this device.",
-        ),
+        text: completionMessage(),
       });
       setDetailOpen(false);
       callbacks.current.onCompleted?.(completion);
@@ -321,6 +324,7 @@ export function SshSetup({
     cancelling,
     linger,
     destination,
+    mode,
     t,
   ]);
 
@@ -445,7 +449,9 @@ export function SshSetup({
         if (session.current !== id || stopping.current) return;
         setMachine({ ...target, installed: true });
         if (result.type === "signInRequired") {
-          setSignIn(signIn ? "notStarted" : "required");
+          setSignIn(
+            signIn || nextMode !== "install" ? "notStarted" : "required",
+          );
           setProgress(false);
           return;
         }
@@ -467,7 +473,9 @@ export function SshSetup({
         if (current.error.startsWith("Could not reach the Host"))
           setRegistrationError(
             m(
-              "Installed iori Host on {host}, but this device cannot connect. Check that incoming connections are allowed by the firewall between this device and {host}, then retry. To retry later, check the firewall, then select {host} in “Set up iori Host”.",
+              nextMode === "install"
+                ? "Installed iori Host on {host}, but this device cannot connect. Check that incoming connections are allowed by the firewall between this device and {host}, then retry. To retry later, check the firewall, then select {host} in “Set up iori Host”."
+                : "This device cannot connect to iori Host on {host}. Check that the firewall allows incoming connections, then retry.",
             ),
           );
         else {
@@ -503,7 +511,7 @@ export function SshSetup({
         setFailure(undefined);
         setRegistrationError(undefined);
         setCancelled(true);
-        setLog((lines) => [...lines, t("Installation cancelled.")]);
+        setLog((lines) => [...lines, cancelledMessage]);
         return;
       }
       await stop();
@@ -552,14 +560,16 @@ export function SshSetup({
         : "Choose a destination",
     );
   if (available === false || failure?.kind === "clientMissing") {
-    const isWindows = navigator.userAgent.includes("Windows");
+    const isWindows = state.initial?.clientOs === "windows";
     panel = (
       <Failure>
         <P>
           {t(
             isWindows
               ? "OpenSSH Client was not found. Add “OpenSSH Client” in Windows Settings → Optional features, then retry."
-              : "OpenSSH client was not found. Install the OpenSSH client (openssh-client), then retry.",
+              : state.initial?.clientOs === "linux"
+                ? "OpenSSH client was not found. Install the OpenSSH client (openssh-client), then retry."
+                : "OpenSSH Client was not found. Install OpenSSH Client and try again.",
           )}
         </P>
         {isWindows && onOpenWindowsSettings && (
@@ -765,7 +775,7 @@ export function SshSetup({
       panel = (
         <SshPrompt
           key={prompt.id}
-          prompt={prompt}
+          prompt={prompt.host ? prompt : { ...prompt, host: destination }}
           t={t}
           onAnswer={(value) => void answer(value)}
           onCancel={(value) => void answer(value)}
@@ -782,7 +792,7 @@ export function SshSetup({
           </P>
           <P>
             {t(
-              "All open CLIs and Terminals will stop. CLI conversations can be resumed later.",
+              "All open CLIs and Terminals will stop. You can resume a conversation later if the CLI supports resuming and the conversation ID was saved.",
             )}
           </P>
         </Warning>
@@ -836,13 +846,7 @@ export function SshSetup({
     } else if (warning) {
       panel = (
         <div className="grid content-start gap-3">
-          <Text names={names}>
-            {m(
-              existing.current
-                ? "Registered this device with iori Host on {host}."
-                : "Installed iori Host on {host} and registered this device.",
-            )}
-          </Text>
+          <Text names={names}>{completionMessage()}</Text>
           <Warning>
             <P names={names}>
               {m(
@@ -861,22 +865,27 @@ export function SshSetup({
       );
       footer = { ...footer, cancel: t("Close"), primary: null };
     } else if (signIn) {
-      panel =
-        signIn === "notStarted" ? (
-          <Warning>
-            <P names={names}>
-              {m(
-                "iori Host has not started on {host} yet. Sign in to {host} as {user}, then select “Register with this iori Host” again.",
-              )}
-            </P>
-          </Warning>
-        ) : (
-          <Text names={names}>
+      panel = !machine?.user ? (
+        <Text names={names}>
+          {m(
+            "Sign in to {host} with the account used for SSH, then select “Register with this iori Host”.",
+          )}
+        </Text>
+      ) : signIn === "notStarted" ? (
+        <Warning>
+          <P names={names}>
             {m(
-              "Installed iori Host on {host}. Sign in to {host} as {user}, then select “Register with this iori Host”. To register later, sign in to {host}, then select {host} in “Set up iori Host”.",
+              "iori Host has not started on {host} yet. Sign in to {host} as {user}, then select “Register with this iori Host” again.",
             )}
-          </Text>
-        );
+          </P>
+        </Warning>
+      ) : (
+        <Text names={names}>
+          {m(
+            "Installed iori Host on {host}. Sign in to {host} as {user}, then select “Register with this iori Host”. To register later, sign in to {host}, then select {host} in “Set up iori Host”.",
+          )}
+        </Text>
+      );
       footer = {
         ...footer,
         cancel: t("Close"),
@@ -889,7 +898,7 @@ export function SshSetup({
           <P>
             {message(
               t,
-              "iori Host does not support {platform}. Linux x64 and Windows x64 are supported.",
+              "Setup over SSH does not support {platform}. Linux x64 and Windows x64 are supported.",
               { platform },
             )}
           </P>
@@ -945,7 +954,7 @@ export function SshSetup({
           )}
         </Text>
       );
-    if (cancelled) panel = <Text>{t("Installation cancelled.")}</Text>;
+    if (cancelled) panel = <Text>{cancelledMessage}</Text>;
     if (progress && !outdated && !warning && !signIn)
       panel = (
         <Progress
@@ -989,7 +998,13 @@ export function SshSetup({
     !warning &&
     !signIn
   ) {
-    footer.primary = t("Install");
+    footer.primary = t(
+      mode === "register"
+        ? "Register with this iori Host"
+        : mode === "update"
+          ? "Update iori Host and register"
+          : "Install",
+    );
     footer.primaryDisabled = true;
   }
   if (busy || prompt || invalid) footer.note = undefined;
@@ -1016,11 +1031,20 @@ export function SshSetup({
       kind="setup"
       open={open || detailOpen}
       title={t("Set up iori Host")}
-      description={t(
-        machine?.installed && !signIn
-          ? "Register this device with iori Host."
-          : "Install iori Host and register this device.",
-      )}
+      description={
+        supported &&
+        !notAdmin &&
+        !summary &&
+        !failure &&
+        !currentError &&
+        !cancelled
+          ? t(
+              machine.installed
+                ? "Register this device with iori Host."
+                : "Install iori Host and register this device.",
+            )
+          : undefined
+      }
       fields={
         summary ? (
           <Summary names={names}>{summaryText}</Summary>

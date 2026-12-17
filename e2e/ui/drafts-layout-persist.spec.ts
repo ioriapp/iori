@@ -37,7 +37,9 @@ function readingJourney(restart: boolean) {
     await expect(
       page.getByRole("button", { name: "New tab", exact: true }),
     ).toHaveCount(2);
-    await page.getByText("reading.txt", { exact: true }).click();
+    await page
+      .getByRole("treeitem", { name: "reading.txt", exact: true })
+      .click();
     await page.getByText("Reading line 1", { exact: true }).click();
     await page.keyboard.press("Control+g");
     await page
@@ -98,14 +100,13 @@ function draftJourney(restart: boolean) {
     if (clientPlatform === "android")
       await page.getByRole("button", { name: /project/ }).tap();
     await expect(input).toHaveValue("printf 'DRAFT:%s\\n' retained");
+    const send = page.getByRole("button", { name: "Send", exact: true });
     if (restart) {
       await app.host.restart();
-      await expect(
-        page.getByRole("img", { name: "Connected", exact: true }),
-      ).toBeVisible();
+      await expect(send).toBeEnabled();
       await expect(input).toHaveValue("printf 'DRAFT:%s\\n' retained");
     }
-    await page.getByRole("button", { name: "Send", exact: true }).tap();
+    await send.tap();
     await app.terminalText(id, "DRAFT:retained");
   };
 }

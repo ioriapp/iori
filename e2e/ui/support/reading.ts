@@ -25,6 +25,15 @@ export async function repository(folder: string) {
   git(folder, "commit", "-m", "Initial notes");
 }
 
+export async function clickFilesAction(page: Page, name: string) {
+  const header = page.locator('[data-iori-part="files-list-header"]');
+  await expect(header).toBeVisible();
+  const button = header.getByRole("button", { name, exact: true });
+  if (await button.count()) return button.click();
+  await header.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name, exact: true }).click();
+}
+
 export async function openReading(
   page: Page,
   app: App,

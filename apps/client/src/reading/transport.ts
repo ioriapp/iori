@@ -52,6 +52,11 @@ type ReadingResults = ReadResultByMethod &
   Pick<ResultByMethod, WorkspaceFilesMethod>;
 
 export interface ReadingTransport {
+  /** The same Host connection that serves this view, including separate windows. */
+  readonly connection?: {
+    subscribe: HostConnections["subscribe"];
+    isConnected: () => boolean;
+  };
   request<M extends ReadingMethod>(
     method: M,
     params: ReadingParams[M],
@@ -103,6 +108,10 @@ export function createReadingTransport(
       ? controller.connectionIdOf(hostKey)
       : undefined;
   return {
+    connection: {
+      subscribe: controller.subscribe,
+      isConnected: () => Boolean(currentConnection()),
+    },
     async request<M extends ReadingMethod>(
       method: M,
       params: ReadingParams[M],
@@ -274,7 +283,8 @@ export function readErrorCopy(
   const t = translator(locale);
   const copy: Record<string, string> = {
     path_outside_root: "This path is outside the open folder.",
-    path_not_found: "This file was deleted or moved.",
+    path_not_found: "The file or folder was not found.",
+    not_registered: "not_registered",
     not_a_directory: "This path is not a folder.",
     not_a_file: "Choose a file to read.",
     not_git_repository: "This folder is not in a Git repository.",
@@ -282,4 +292,14 @@ export function readErrorCopy(
     permission_denied: "Permission to read this was denied.",
   };
   return t(copy[error.code] ?? "Could not read this.");
+}
+
+export function searchErrorCopy(error: unknown, locale: string) {
+  const t = translator(locale);
+  if (error instanceof ReadConnectionLost) return t("Disconnected");
+  if (error instanceof ReadError && error.code === "path_not_found")
+    return t("path_not_found");
+  return error instanceof ReadError && error.code !== "read_failed"
+    ? (readErrorCopy(error, locale) ?? t("Could not search."))
+    : t("Could not search.");
 }

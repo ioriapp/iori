@@ -54,7 +54,7 @@ export function CliStateDot({
       : status.state === "active"
         ? t("Running")
         : status.state === "waiting"
-          ? t("Attention")
+          ? t(status.attention?.kind === "question" ? "Question" : "Approval")
           : status.state === "done"
             ? status.outcome === "failure"
               ? t("Failed")
@@ -63,7 +63,7 @@ export function CliStateDot({
   return (
     <StatusDot
       state={
-        status.outcome === "failure"
+        status.state === "done" && status.outcome === "failure"
           ? "failed"
           : stalled
             ? "waiting"

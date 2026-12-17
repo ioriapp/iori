@@ -143,8 +143,15 @@ test(
       .click();
     await page.getByRole("button", { name: "Bash", exact: true }).click();
     await expect(page.locator('[data-iori-tab-kind="files"]')).toBeVisible();
-    await page
-      .getByRole("region", { name: "Bash" })
+    await page.setViewportSize({ width: 800, height: 900 });
+    const pane = page.getByRole("region", { name: "Bash" });
+    await expect(pane.getByRole("button", { name: "Maximize" })).toBeHidden();
+    await pane.getByRole("button", { name: "Open tabs" }).click();
+    const actions = page.getByRole("dialog");
+    await expect(
+      actions.getByRole("button", { name: "Split right" }),
+    ).toBeVisible();
+    await actions
       .getByRole("button", { name: "Maximize", exact: true })
       .click();
     await expect(

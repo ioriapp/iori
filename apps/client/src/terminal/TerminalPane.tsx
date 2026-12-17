@@ -42,7 +42,10 @@ import {
 } from "@iori/protocol";
 import { ClipboardAddon } from "@xterm/addon-clipboard";
 import { FitAddon } from "@xterm/addon-fit";
-import { SearchAddon } from "@xterm/addon-search";
+import {
+  SearchAddon,
+  type ISearchResultChangeEvent,
+} from "@xterm/addon-search";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
@@ -56,11 +59,13 @@ import {
 import {
   useCallback,
   useEffect,
+  useImperativeHandle,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
   type CSSProperties,
+  type Ref,
 } from "react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
@@ -72,7 +77,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
-import { Switch } from "@/components/ui/switch";
+import { ArrowDown, ArrowUp, CaseSensitive, X } from "lucide-react";
 import { connection } from "../connection.ts";
 import { native } from "../native.ts";
 import { randomUuid } from "../random-uuid.ts";
@@ -122,6 +127,8 @@ type Props = {
   connected: boolean;
   foreground: boolean;
   mobile: boolean;
+  /** The mobile header targets only the visible Terminal. */
+  searchHandle?: Ref<() => void>;
   claimSizeOnOpen: boolean;
   /** Changes when the user opens this Terminal; it then takes focus. */
   focusNonce?: number;
@@ -146,6 +153,8 @@ type Props = {
   onInputPreferences: UpdateTerminalInputPreferences;
   t: (key: string) => string;
 };
+
+type SearchAction = "next" | "previous" | "incremental";
 
 export type TerminalInputPreferences = {
   desktopWidth: boolean;
@@ -272,6 +281,7 @@ export function TerminalPane({
   connected,
   foreground,
   mobile,
+  searchHandle,
   claimSizeOnOpen,
   focusNonce,
   onFocusConsumed,
@@ -331,6 +341,8 @@ export function TerminalPane({
   const paneResizingRef = useRef(false);
   const searchRef = useRef<SearchAddon | undefined>(undefined);
   const searchFieldRef = useRef<HTMLInputElement>(null);
+  const focusSearchOnClose = useRef(false);
+  const trackingSearch = useRef(false);
   const composingInput = useRef<EventTarget | null>(null);
   const claimSizeOnOpenRef = useRef(claimSizeOnOpen);
   const onOpenClaimConsumedRef = useRef(onOpenClaimConsumed);
@@ -366,7 +378,7 @@ export function TerminalPane({
   const fullHistoryRef = useRef(!mobile);
   const fullHistoryLoadedRef = useRef(!mobile);
   const hasSnapshotRef = useRef(false);
-  const pendingHistorySearchRef = useRef<boolean | undefined>(undefined);
+  const pendingHistorySearchRef = useRef<SearchAction>(undefined);
   const terminalEndedRef = useRef(false);
   const searchTextRef = useRef("");
   const searchCaseSensitiveRef = useRef(false);
@@ -388,6 +400,24 @@ export function TerminalPane({
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchText, setSearchText] = useState("");
   const [searchCaseSensitive, setSearchCaseSensitive] = useState(false);
+  const [searchResult, setSearchResult] = useState<ISearchResultChangeEvent>();
+  const openSearch = useCallback(() => {
+    setSearchOpen(true);
+    searchFieldRef.current?.focus({ preventScroll: true });
+    fullHistoryReloadRef.current();
+  }, []);
+  useImperativeHandle(searchHandle, () => openSearch, [openSearch]);
+  const resetSearchResults = useCallback(() => {
+    pendingHistorySearchRef.current = undefined;
+    trackingSearch.current = false;
+    searchRef.current?.clearDecorations();
+    setSearchResult(undefined);
+  }, []);
+  const closeSearch = useCallback(() => {
+    resetSearchResults();
+    setSearchOpen(false);
+    if (!mobileRef.current) terminalRef.current?.focus();
+  }, [resetSearchResults]);
   const [contextMenu, setContextMenu] = useState<ContextPosition>();
   const [selectedText, setSelectedText] = useState<TerminalText>();
   const savedInput = inputPreferences?.terminals?.[hostKey]?.[summary.id];
@@ -410,9 +440,14 @@ export function TerminalPane({
               setInputExpanded(false);
               return true;
             }
-          : undefined,
+          : searchOpen
+            ? () => {
+                closeSearch();
+                return true;
+              }
+            : undefined,
     );
-  }, [selectedText, inputExpanded]);
+  }, [selectedText, inputExpanded, searchOpen, closeSearch]);
   useEffect(() => () => back.current(undefined), []);
   const [desktopWidth, setDesktopWidth] = useState(false);
   // The shown size, including sizes applied from the Host, for the view's marks.
@@ -497,8 +532,6 @@ export function TerminalPane({
   mobileRef.current = mobile;
   desktopWidthRef.current = desktopWidth;
   tRef.current = t;
-  searchTextRef.current = searchText;
-  searchCaseSensitiveRef.current = searchCaseSensitive;
 
   useEffect(() => {
     const dimensions = desktopDimensions(summary);
@@ -529,11 +562,10 @@ export function TerminalPane({
               "Input could not be sent. Check the connection before continuing.",
             display: "Could not display this terminal. Reopen it to continue.",
             listen: "Could not listen for terminal updates.",
-            open: "Could not open this terminal. Refresh the list to check its state.",
-            reopen:
-              "Could not reopen this terminal. Refresh the list to check its state.",
+            open: "Could not open the terminal. Try again.",
+            reopen: "Could not open the terminal. Try again.",
           };
-          setTransportError(tRef.current(copy[reason]));
+          setTransportError(copy[reason]);
         },
       ),
     [viewId],
@@ -586,26 +618,29 @@ export function TerminalPane({
       display.clientHeight === 0
     )
       return false;
-    const proposed = fit.proposeDimensions();
-    if (!proposed) return false;
-    localDimensionsRef.current = { cols: proposed.cols, rows: proposed.rows };
-    // A passive layout measurement must not take the shared PTY's size away
-    // from another pane. The current owner still follows its measured size;
-    // opening, focusing, and user input claim size through their explicit paths.
-    if (stream.snapshot().opened && !stream.ownsSize) {
-      return true;
-    }
-    if (mobileRef.current && desktopWidthRef.current && terminal) {
-      const size = desktopDimensionsRef.current;
-      if (terminal.cols !== size.cols || terminal.rows !== size.rows) {
+    const { opened, ready } = stream.snapshot();
+    const desktopWidth = mobileRef.current && desktopWidthRef.current;
+    try {
+      // xterm remeasures its cells on resize. Settle the first fit locally
+      // before using the resulting cell metrics for the Host's opening grid.
+      if (!opened && !hasSnapshotRef.current && !desktopWidth) fit.fit();
+      const proposed = fit.proposeDimensions();
+      if (!proposed) return false;
+      localDimensionsRef.current = proposed;
+      // A passive fit must leave the current owner's grid intact.
+      if (opened && (!ready || !stream.canResize)) return true;
+      if (desktopWidth) {
+        const size = desktopDimensionsRef.current;
         applyingHostSizeRef.current = true;
         terminal.resize(size.cols, size.rows);
         applyingHostSizeRef.current = false;
+      } else {
+        terminal.resize(proposed.cols, proposed.rows);
+        // A local change can match the restored grid. Claim it here even
+        // when xterm has no resize event to emit.
+        if (opened && !stream.ownsSize && !applyingHostSizeRef.current)
+          stream.send({ kind: "terminal.resize", ...proposed });
       }
-      return true;
-    }
-    try {
-      fit.fit();
       return true;
     } catch {
       // The next measurable layout notification will retry this fit.
@@ -747,14 +782,25 @@ export function TerminalPane({
     }
   }, [visible, connected, streamOpened, streamReady, sendInput]);
 
-  const runSearch = useCallback((forward: boolean) => {
+  const runSearch = useCallback((action: SearchAction) => {
     const query = searchTextRef.current;
     if (!query) return;
     const addon = searchRef.current;
     if (!addon) return;
-    const options = { caseSensitive: searchCaseSensitiveRef.current };
-    if (forward) addon.findNext(query, options);
-    else addon.findPrevious(query, options);
+    // xterm only reports the result count and active match with decorations.
+    const options = {
+      caseSensitive: searchCaseSensitiveRef.current,
+      incremental: action === "incremental",
+      decorations: {
+        matchBorder: "var(--muted-foreground)",
+        activeMatchBorder: "var(--primary)",
+        matchOverviewRuler: "var(--muted-foreground)",
+        activeMatchColorOverviewRuler: "var(--primary)",
+      },
+    };
+    trackingSearch.current = true;
+    if (action === "previous") addon.findPrevious(query, options);
+    else addon.findNext(query, options);
   }, []);
 
   const applyServerMessage = useCallback(
@@ -839,9 +885,9 @@ export function TerminalPane({
         setTransportError(undefined);
         setActionError(undefined);
         if (pendingHistorySearchRef.current !== undefined) {
-          const direction = pendingHistorySearchRef.current;
+          const action = pendingHistorySearchRef.current;
           pendingHistorySearchRef.current = undefined;
-          runSearch(direction);
+          runSearch(action);
         }
         return;
       }
@@ -858,9 +904,7 @@ export function TerminalPane({
         } else {
           restorePendingBatches();
           setTransportError(
-            tRef.current(
-              "Input could not be sent. Check the connection before continuing.",
-            ),
+            "Input could not be sent. Check the connection before continuing.",
           );
         }
         return;
@@ -890,7 +934,7 @@ export function TerminalPane({
       terminalEndedRef.current = true;
       setTerminalEnded(true);
       setTransportError(
-        tRef.current("Could not display this terminal. Reopen it to continue."),
+        "Could not display this terminal. Reopen it to continue.",
       );
     },
     [
@@ -949,13 +993,25 @@ export function TerminalPane({
   }, [stream]);
   fullHistoryReloadRef.current = reloadFullHistory;
 
-  // Width is a device preference; each open view keeps its own width choice.
+  // xterm measures W in open(). Load that face as soon as the device
+  // settings arrive, leaving Japanese and symbol fallback glyphs off this path.
+  const preferredDesktopWidth = inputPreferences?.desktopWidth;
   useEffect(() => {
-    if (!inputPreferences || settingsReady) return;
-    desktopWidthRef.current = inputPreferences.desktopWidth;
-    setDesktopWidth(inputPreferences.desktopWidth);
-    setSettingsReady(true);
-  }, [inputPreferences, settingsReady]);
+    if (preferredDesktopWidth === undefined || settingsReady) return;
+    let active = true;
+    const ready = () => {
+      if (!active) return;
+      desktopWidthRef.current = preferredDesktopWidth;
+      setDesktopWidth(preferredDesktopWidth);
+      setSettingsReady(true);
+    };
+    const font = `${fontSize}px ${terminalFontFamily(fontFamily)}`;
+    // A missing face uses the next available font in the configured stack.
+    void document.fonts.load(font, "W").then(ready, ready);
+    return () => {
+      active = false;
+    };
+  }, [preferredDesktopWidth, settingsReady, fontSize, fontFamily]);
 
   // A handoff can mount the replacement before the old pane's final save.
   // Never overwrite new edits or restore text after it has been submitted.
@@ -967,7 +1023,7 @@ export function TerminalPane({
 
   useEffect(() => {
     const mount = mountRef.current;
-    if (!mount) return;
+    if (!mount || !settingsReady) return;
     const transport = createReadingTransport(hostKey);
     const cwd = () => pasteTargetRef.current.summary.cwd;
     const openFile = (file: OpenFile) => openFileRef.current(file);
@@ -1080,6 +1136,9 @@ export function TerminalPane({
     });
     terminal.loadAddon(fit);
     terminal.loadAddon(search);
+    const searchResults = search.onDidChangeResults((result) => {
+      if (trackingSearch.current) setSearchResult(result);
+    });
     terminal.loadAddon(unicode);
     terminal.loadAddon(links);
     const pathLinks = terminalPathLinks(terminal, transport, cwd, openFile, {
@@ -1195,8 +1254,7 @@ export function TerminalPane({
       }
       if (modifier && event.shiftKey && key === "f") {
         event.preventDefault();
-        setSearchOpen(true);
-        if (mobileRef.current) fullHistoryReloadRef.current();
+        openSearch();
         return false;
       }
       if (modifier && event.shiftKey && key === "c") {
@@ -1384,6 +1442,7 @@ export function TerminalPane({
       pane?.removeEventListener("focusin", onLinkFocus);
       pane?.removeEventListener("focusout", onLinkFocus);
       onLinkSelection.dispose();
+      searchResults.dispose();
       themeObserver.disconnect();
       onScroll.dispose();
       clipboardPolicy.dispose();
@@ -1412,7 +1471,14 @@ export function TerminalPane({
     // Host PTY compatibility must be present when xterm is constructed. The
     // workspace keys this pane by backend/build, so a Host metadata change
     // unmounts it and the stream opens again from the Host snapshot.
-  }, []);
+  }, [settingsReady]);
+
+  useEffect(() => {
+    terminalRef.current?.textarea?.setAttribute(
+      "aria-label",
+      t("Terminal input"),
+    );
+  }, [t, settingsReady]);
 
   useEffect(() => {
     const terminal = terminalRef.current;
@@ -1434,7 +1500,7 @@ export function TerminalPane({
     return () => {
       active = false;
     };
-  }, [fontSize, fontFamily, fitTerminal]);
+  }, [fontSize, fontFamily, fitTerminal, settingsReady]);
 
   useEffect(() => {
     const terminal = terminalRef.current;
@@ -1506,22 +1572,53 @@ export function TerminalPane({
     });
   }, [focusNonce, mounted, visible, onFocusConsumed]);
 
-  // Selecting an already shown Terminal is an operation now, not an instruction
-  // for a later foreground/reconnect. The first open consumes its own claim.
+  const claimOnOpen = useCallback(() => {
+    const claim = claimSizeOnOpenRef.current || claimOnShowRef.current;
+    claimOnShowRef.current = false;
+    if (claimSizeOnOpenRef.current) {
+      claimSizeOnOpenRef.current = false;
+      onOpenClaimConsumedRef.current(summary.id);
+    }
+    return claim;
+  }, [summary.id]);
+
+  // A new stream consumes its claim on attachment. Selecting the same visible
+  // Terminal again needs only a focus on its current stream after fit.
   useEffect(() => {
-    if (!claimSizeOnOpenRef.current || !visible) return;
-    if (connected && receiving && !streamOpened) return;
-    claimSizeOnOpenRef.current = false;
-    onOpenClaimConsumedRef.current(summary.id);
-    if (connected && receiving && streamOpened) focusTerminal(true);
+    if (
+      !claimSizeOnOpen ||
+      !visible ||
+      !connected ||
+      !receiving ||
+      !streamOpened ||
+      !streamReady
+    )
+      return;
+    let active = true;
+    void fitTerminal().then((fitted) => {
+      if (
+        active &&
+        fitted &&
+        stream.snapshot().id === streamId &&
+        claimOnOpen()
+      )
+        focusTerminal(true);
+    });
+    return () => {
+      active = false;
+    };
   }, [
     claimSizeOnOpen,
+    claimOnOpen,
     connected,
     receiving,
+    stream,
+    streamId,
     streamOpened,
+    streamReady,
     visible,
+    fitTerminal,
     focusTerminal,
-    summary.id,
   ]);
 
   useEffect(() => {
@@ -1561,15 +1658,7 @@ export function TerminalPane({
         };
       },
       apply: applyServerMessage,
-      claimOnOpen: () => {
-        const claim = claimSizeOnOpenRef.current || claimOnShowRef.current;
-        claimOnShowRef.current = false;
-        if (claimSizeOnOpenRef.current) {
-          claimSizeOnOpenRef.current = false;
-          onOpenClaimConsumedRef.current(summary.id);
-        }
-        return claim;
-      },
+      claimOnOpen,
       ended: () => {
         restore();
         return connectedRef.current && !terminalEndedRef.current;
@@ -1582,6 +1671,7 @@ export function TerminalPane({
   }, [
     stream,
     applyServerMessage,
+    claimOnOpen,
     connectionId,
     connected,
     mounted,
@@ -1769,17 +1859,36 @@ export function TerminalPane({
       );
   }, [mobile, openContextMenu]);
 
-  const search = (forward: boolean) => {
+  const search = (action: SearchAction) => {
+    if (
+      !searchTextRef.current ||
+      composingInput.current === searchFieldRef.current
+    )
+      return;
     if (
       mobile &&
+      connected &&
       !fullHistoryLoadedRef.current &&
       historyTruncatedRef.current
     ) {
-      pendingHistorySearchRef.current = forward;
+      pendingHistorySearchRef.current = action;
       reloadFullHistory();
       return;
     }
-    runSearch(forward);
+    runSearch(action);
+  };
+  const updateSearchText = (input: HTMLInputElement) => {
+    const text = input.value;
+    setSearchText(text);
+    // Only confirmed input can start a search, including after history loads.
+    if (composingInput.current === input || text === searchTextRef.current)
+      return;
+    searchTextRef.current = text;
+    if (text) search("incremental");
+    else {
+      resetSearchResults();
+      terminalRef.current?.clearSelection();
+    }
   };
 
   const setInputMode = (live: boolean) => {
@@ -1821,14 +1930,18 @@ export function TerminalPane({
         action,
       })
       .then((result) => {
-        if (result && !result.ok)
+        if (!result?.ok)
           setActionError(
             t(
-              "Could not start the CLI or team. Check its settings and try again.",
+              !result
+                ? "Could not connect to the Host."
+                : action === "retry"
+                  ? "Could not rerun the setup command."
+                  : "Could not start the CLI or team. Check its settings and try again.",
             ),
           );
       })
-      .catch(() => {})
+      .catch(() => setActionError(t("Could not connect to the Host.")))
       .finally(() => setResumingOn(undefined));
   };
   const disabledInput = !connected || readOnly;
@@ -1845,7 +1958,7 @@ export function TerminalPane({
         <div className="ml-auto flex items-center gap-1">
           <Button
             variant="outline"
-            size={mobile ? "default" : "xs"}
+            size={mobile ? "touch" : "xs"}
             onPointerDown={(event) => event.preventDefault()}
             onClick={chooseImages}
             disabled={imagesDisabled}
@@ -1854,7 +1967,7 @@ export function TerminalPane({
           </Button>
           <Button
             variant="ghost"
-            size={mobile ? "default" : "xs"}
+            size={mobile ? "touch" : "xs"}
             onPointerDown={(event) => event.preventDefault()}
             onClick={() => setPasteState({})}
           >
@@ -1947,7 +2060,7 @@ export function TerminalPane({
         }
         paste.start(clipboardEventContent(text, files));
       }}
-      className="terminal-workspace flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground"
+      className="terminal-workspace @container/terminal flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground"
       data-iori-view="terminal"
       data-iori-terminal-id={summary.id}
       data-iori-host-key={hostKey}
@@ -2001,6 +2114,7 @@ export function TerminalPane({
                 size="sm"
                 disabled={!connected || resuming}
                 pending={resumingOn === "retry"}
+                className="mobile:min-h-[40px] pointer-coarse:min-h-[40px]"
                 data-iori-action="setup-retry"
                 onClick={() => resolveSetup("retry")}
               >
@@ -2011,6 +2125,7 @@ export function TerminalPane({
                 size="sm"
                 disabled={!connected || resuming}
                 pending={resumingOn === "skip"}
+                className="mobile:min-h-[40px] pointer-coarse:min-h-[40px]"
                 data-iori-action="setup-skip"
                 onClick={() => resolveSetup("skip")}
               >
@@ -2033,7 +2148,7 @@ export function TerminalPane({
           </span>
           <Button
             variant="ghost"
-            size={mobile ? "default" : "xs"}
+            size={mobile ? "touch" : "xs"}
             onPointerDown={(event) => event.preventDefault()}
             onClick={() => setShowLocalPortNotice(false)}
           >
@@ -2056,10 +2171,11 @@ export function TerminalPane({
         >
           {summary.teamPreviousParent
             ? t("Could not load the previous session’s screen.")
-            : transportError}
+            : t(transportError)}
           <Button
             variant="outline"
             size="xs"
+            className="mobile:min-h-[40px] pointer-coarse:min-h-[40px]"
             data-iori-action="terminal-reopen"
             onClick={() => {
               setTransportError(undefined);
@@ -2068,7 +2184,7 @@ export function TerminalPane({
               stream.reopen();
             }}
           >
-            {t(summary.teamPreviousParent ? "Retry" : "Reopen")}
+            {t("Retry")}
           </Button>
         </p>
       )}
@@ -2085,68 +2201,109 @@ export function TerminalPane({
 
       {searchOpen && (
         <div
-          className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border bg-popover px-2 py-1.5"
+          className={cn(
+            "flex shrink-0 flex-col gap-1 border-b border-border bg-popover px-2 py-1 [&_button]:size-[44px] [&_input]:h-[44px]",
+            !mobile &&
+              "@[480px]/terminal:flex-row [@media(pointer:fine)]:@[480px]/terminal:[&_button]:size-7 [@media(pointer:fine)]:@[480px]/terminal:[&_input]:h-7.5",
+          )}
           data-iori-panel="terminal-search"
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+            if (event.key === "Escape") {
+              event.preventDefault();
+              event.stopPropagation();
+              closeSearch();
+            }
+          }}
         >
-          <Input
-            ref={searchFieldRef}
-            autoFocus
-            autoComplete="off"
-            spellCheck={false}
-            className="h-7.5 min-w-24 flex-1"
-            aria-label={t("Search terminal output")}
-            data-iori-field="terminal-search"
-            value={searchText}
-            onChange={(event) => setSearchText(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                event.preventDefault();
-                search(!event.shiftKey);
+          <div className="flex min-w-0 flex-1 items-center gap-1">
+            <Input
+              ref={searchFieldRef}
+              autoFocus
+              autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="off"
+              spellCheck={false}
+              className="min-w-0 flex-1 mobile:text-[1rem]"
+              aria-label={t("Search terminal output")}
+              placeholder={t("Search")}
+              data-iori-field="terminal-search"
+              value={searchText}
+              onChange={(event) => updateSearchText(event.currentTarget)}
+              onCompositionEnd={(event) =>
+                updateSearchText(event.currentTarget)
               }
-              if (event.key === "Escape") {
-                setSearchOpen(false);
-                terminalRef.current?.focus();
-              }
-            }}
-          />
-          <div className="ml-auto flex min-w-0 items-center gap-1.5">
-            <label className="inline-flex min-w-0 items-center gap-1.5 text-2xs text-muted-foreground [overflow-wrap:anywhere]">
-              <Switch
-                checked={searchCaseSensitive}
-                onCheckedChange={setSearchCaseSensitive}
-                aria-label={t("Case sensitive")}
-              />
-              {t("Case sensitive")}
-            </label>
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || event.keyCode === 229)
+                  return;
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  search(event.shiftKey ? "previous" : "next");
+                }
+              }}
+            />
+            <Button
+              variant={searchCaseSensitive ? "secondary" : "ghost"}
+              size="icon-sm"
+              data-iori-action="terminal-search-case"
+              aria-label={t("Case sensitive")}
+              title={t("Case sensitive")}
+              aria-pressed={searchCaseSensitive}
+              onPointerDown={(event) => event.preventDefault()}
+              onClick={() => {
+                resetSearchResults();
+                searchCaseSensitiveRef.current = !searchCaseSensitive;
+                setSearchCaseSensitive(!searchCaseSensitive);
+                search("incremental");
+              }}
+            >
+              <CaseSensitive className="size-4" aria-hidden="true" />
+            </Button>
+          </div>
+          <div className="flex min-w-0 items-center gap-1">
+            <span
+              role="status"
+              data-iori-part="terminal-search-count"
+              className="mr-auto h-5 min-w-0 truncate text-xs leading-5 tabular-nums text-muted-foreground @[480px]/terminal:w-20"
+            >
+              {searchResult &&
+                (searchResult.resultCount === 0
+                  ? t("No matches")
+                  : searchResult.resultIndex < 0
+                    ? searchResult.resultCount
+                    : `${searchResult.resultIndex + 1}/${searchResult.resultCount}`)}
+            </span>
             <Button
               variant="ghost"
               size="icon-sm"
               data-iori-action="terminal-search-previous"
-              onClick={() => search(false)}
+              onPointerDown={(event) => event.preventDefault()}
+              onClick={() => search("previous")}
               aria-label={t("Previous match")}
+              title={t("Previous match")}
             >
-              ↑
+              <ArrowUp className="size-4" aria-hidden="true" />
             </Button>
             <Button
               variant="ghost"
               size="icon-sm"
               data-iori-action="terminal-search-next"
-              onClick={() => search(true)}
+              onPointerDown={(event) => event.preventDefault()}
+              onClick={() => search("next")}
               aria-label={t("Next match")}
+              title={t("Next match")}
             >
-              ↓
+              <ArrowDown className="size-4" aria-hidden="true" />
             </Button>
             <Button
               variant="ghost"
               size="icon-sm"
               data-iori-action="terminal-search-close"
-              onClick={() => {
-                setSearchOpen(false);
-                terminalRef.current?.focus();
-              }}
+              onClick={closeSearch}
               aria-label={t("Close")}
+              title={t("Close")}
             >
-              ×
+              <X className="size-4" aria-hidden="true" />
             </Button>
           </div>
         </div>
@@ -2214,7 +2371,7 @@ export function TerminalPane({
         />
         {mobile && readingHistory && (
           <Button
-            className="absolute right-3 bottom-3 z-(--z-sticky) min-h-10 px-3 shadow-md"
+            className="absolute right-3 bottom-3 z-(--z-sticky) min-h-[40px] px-3 shadow-md"
             variant="secondary"
             size="sm"
             data-iori-action="terminal-jump-latest"
@@ -2225,7 +2382,7 @@ export function TerminalPane({
         )}
         {!mounted && !transportError && (
           <div className="pointer-events-none absolute inset-0 grid place-items-center text-xs text-muted-foreground">
-            {t("Opening terminal…")}
+            {t("Loading terminal")}
           </div>
         )}
         <DropdownMenu
@@ -2239,6 +2396,7 @@ export function TerminalPane({
               variant="ghost"
               size="icon-sm"
               className="pointer-events-none absolute top-0 left-0 z-(--z-sticky) size-px min-h-px min-w-px p-0 opacity-0"
+              tabIndex={-1}
               style={
                 contextMenu
                   ? { left: contextMenu.left, top: contextMenu.top }
@@ -2248,7 +2406,17 @@ export function TerminalPane({
               data-iori-action="terminal-context-menu"
             />
           </DropdownMenuTrigger>
-          <DropdownMenuContent className="min-w-36" side="bottom" align="start">
+          <DropdownMenuContent
+            className="min-w-36"
+            side="bottom"
+            align="start"
+            onCloseAutoFocus={(event) => {
+              if (!focusSearchOnClose.current) return;
+              focusSearchOnClose.current = false;
+              event.preventDefault();
+              searchFieldRef.current?.focus({ preventScroll: true });
+            }}
+          >
             <DropdownMenuItem
               disabled={!terminalRef.current?.hasSelection()}
               onSelect={() => {
@@ -2311,9 +2479,9 @@ export function TerminalPane({
             )}
             <DropdownMenuItem
               onSelect={() => {
+                focusSearchOnClose.current = true;
                 setContextMenu(undefined);
-                setSearchOpen(true);
-                if (mobile) reloadFullHistory();
+                openSearch();
               }}
               data-iori-action="terminal-search-open"
             >
@@ -2355,7 +2523,7 @@ export function TerminalPane({
             <Button
               variant="ghost"
               size="sm"
-              className="[@media(pointer:coarse)]:min-h-10"
+              className="mobile:min-h-[40px] pointer-coarse:min-h-[40px]"
               disabled={!connected || resuming}
               pending={resumingOn === "command"}
               data-iori-action="command-rerun"
@@ -2382,7 +2550,7 @@ export function TerminalPane({
           <Button
             variant="ghost"
             size="sm"
-            className="[@media(pointer:coarse)]:min-h-10"
+            className="mobile:min-h-[40px] pointer-coarse:min-h-[40px]"
             data-iori-action="command-close"
             disabled={!connected}
             onClick={onCloseTerminal}
@@ -2412,6 +2580,7 @@ export function TerminalPane({
               resuming
             }
             pending={resumingOn === "resume"}
+            className="mobile:min-h-[40px] pointer-coarse:min-h-[40px]"
             data-iori-action="cli-resume"
             onClick={() => {
               setResumingOn("resume");
@@ -2432,6 +2601,7 @@ export function TerminalPane({
           <Button
             variant="ghost"
             size="sm"
+            className="mobile:min-h-[40px] pointer-coarse:min-h-[40px]"
             data-iori-action="cli-resume-close"
             disabled={!connected}
             onClick={onCloseTerminal}
@@ -2467,7 +2637,7 @@ export function TerminalPane({
       {mobile && !summary.teamPreviousParent && (
         <MobileInputControls
           handle={mobileInputRef}
-          visible={visible}
+          visible={visible && !searchOpen}
           expanded={inputExpanded}
           setExpanded={setInputExpanded}
           keys={visibleKeys}

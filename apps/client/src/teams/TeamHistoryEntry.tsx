@@ -7,12 +7,14 @@ import { historySummary, type TeamHistory } from "./team-history.ts";
 
 export function TeamHistoryEntry({
   entry,
+  previous,
   selected,
   date,
   onSelect,
   onSaveMemo,
 }: {
   entry: TeamHistory;
+  previous?: TeamHistory;
   selected: boolean;
   date: string;
   onSelect: () => void;
@@ -50,7 +52,7 @@ export function TeamHistoryEntry({
           </time>
         </div>
         <span className="text-xs leading-relaxed text-muted-foreground">
-          {historySummary(entry, t)}
+          {historySummary(entry, t, previous)}
         </span>
       </button>
 

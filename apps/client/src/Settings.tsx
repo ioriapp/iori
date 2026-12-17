@@ -45,7 +45,11 @@ import { DisplaySettings } from "./settings/DisplaySettings.tsx";
 import { GeneralSettings } from "./settings/GeneralSettings.tsx";
 import { NotificationsSettings } from "./settings/NotificationsSettings.tsx";
 import { WebPushSettings } from "./WebPushSettings.tsx";
-import { SettingsNav, hostSections } from "./settings/SettingsNav.tsx";
+import {
+  SettingsNav,
+  hostSections,
+  type WorkspaceOption,
+} from "./settings/SettingsNav.tsx";
 import {
   DEFAULT_SIDEBAR_WIDTH,
   ErrorMessage,
@@ -57,7 +61,25 @@ import {
 
 export { DEFAULT_SIDEBAR_WIDTH, ErrorMessage };
 export type { Preferences, SettingsSection };
-export type CloseSettings = (afterClose?: () => void) => void;
+export type CloseSettings = (
+  afterClose?: () => void,
+  onCancel?: () => void,
+) => void;
+
+function workspaceOptions(items: FolderHistoryItem[]): WorkspaceOption[] {
+  const counts = new Map<string, number>();
+  for (const { workspacePath } of items) {
+    const name = basename(workspacePath);
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  return items.map(({ workspacePath, kind }) => {
+    const name = basename(workspacePath);
+    const parent = workspacePath.slice(0, workspacePath.lastIndexOf(name));
+    const label =
+      counts.get(name) === 1 || !parent ? name : `${name} · ${parent}`;
+    return { workspacePath, kind, label };
+  });
+}
 
 export function SettingsDialog({
   uninstallActions,
@@ -178,12 +200,16 @@ export function SettingsDialog({
   }, []);
   const hasUnsavedChanges = dirtyEditors.size > 0;
 
-  const [pendingLeave, setPendingLeave] = useState<() => void>();
+  const [confirmLeave, setConfirmLeave] = useState(false);
+  // A second notification can replace the destination while saving.
+  const pendingLeave = useRef<
+    | {
+        action: () => void;
+        onCancel?: () => void;
+      }
+    | undefined
+  >(undefined);
   const [leaveSaving, setLeaveSaving] = useState(false);
-  const [forgettingHost, setForgettingHost] = useState<{
-    publicKey: string;
-    hostName: string;
-  }>();
 
   const registerEditor = useCallback((editor: SettingsEditor) => {
     editors.current.add(editor);
@@ -192,45 +218,56 @@ export function SettingsDialog({
     };
   }, []);
 
-  const leave = useCallback((action: () => void) => {
-    if ([...editors.current].some((isDirty) => isDirty()))
-      setPendingLeave(() => action);
-    else action();
+  const leave = useCallback((action: () => void, onCancel?: () => void) => {
+    if (
+      pendingLeave.current ||
+      [...editors.current].some((isDirty) => isDirty())
+    ) {
+      pendingLeave.current = { action, onCancel };
+      setConfirmLeave(true);
+    } else action();
+  }, []);
+
+  const finishLeave = useCallback((navigate: boolean) => {
+    const request = pendingLeave.current;
+    pendingLeave.current = undefined;
+    setConfirmLeave(false);
+    if (navigate) request?.action();
+    else request?.onCancel?.();
   }, []);
 
   const handleSaveAndLeave = async () => {
-    if (!pendingLeave || leaveSaving) return;
+    if (!pendingLeave.current || leaveSaving) return;
     setLeaveSaving(true);
     try {
       const dirty = [...editors.current].filter((editor) => editor());
       for (const editor of dirty) {
         const ok = editor.save ? await editor.save() : true;
         if (!ok) {
-          setPendingLeave(undefined);
+          finishLeave(false);
           return;
         }
       }
-      const next = pendingLeave;
-      setPendingLeave(undefined);
-      next();
+      finishLeave(true);
+    } catch (error) {
+      finishLeave(false);
+      throw error;
     } finally {
       setLeaveSaving(false);
     }
   };
 
   const handleDiscardAndLeave = () => {
-    const next = pendingLeave;
     for (const editor of editors.current) editor.discard?.();
-    setPendingLeave(undefined);
-    next?.();
+    finishLeave(true);
   };
 
   useLayoutEffect(() => {
-    onCloseHandler((afterClose) => {
+    onCloseHandler((afterClose, onCancel) => {
       leave(() => {
         onOpenChange(false);
         afterClose?.();
-      });
+      }, onCancel);
     });
     return () => onCloseHandler();
   }, [leave, onCloseHandler, onOpenChange]);
@@ -253,8 +290,7 @@ export function SettingsDialog({
   useEffect(() => {
     if (!open) return;
     onNestedBack(() => {
-      if (pendingLeave) setPendingLeave(undefined);
-      else if (forgettingHost) setForgettingHost(undefined);
+      if (pendingLeave.current) finishLeave(false);
       else if (childBack.current) childBack.current();
       else if (isMobile && mobileDetail) leave(() => setMobileDetail(false));
       else leave(() => onOpenChange(false));
@@ -263,8 +299,7 @@ export function SettingsDialog({
   }, [
     open,
     onNestedBack,
-    pendingLeave,
-    forgettingHost,
+    finishLeave,
     isMobile,
     mobileDetail,
     leave,
@@ -278,7 +313,7 @@ export function SettingsDialog({
 
   const [repositories, setRepositories] = useState<{
     hostKey: string;
-    items: FolderHistoryItem[];
+    items: WorkspaceOption[];
   }>();
   const [repositoriesError, setRepositoriesError] = useState<string>();
   const repositoryReads = useRef(0);
@@ -302,9 +337,11 @@ export function SettingsDialog({
       );
       setRepositories({
         hostKey,
-        items: [...unique.values()].sort(
-          (a, b) =>
-            (a.sidebarPosition ?? Infinity) - (b.sidebarPosition ?? Infinity),
+        items: workspaceOptions(
+          [...unique.values()].sort(
+            (a, b) =>
+              (a.sidebarPosition ?? Infinity) - (b.sidebarPosition ?? Infinity),
+          ),
         ),
       });
       setRepositoriesError((previous) =>
@@ -363,13 +400,14 @@ export function SettingsDialog({
     if (contentRef.current) contentRef.current.scrollTop = 0;
   }, [current, host?.publicKey]);
 
+  const workspaceLabel = repository?.label ?? t("Workspace");
   const title =
     current === "commands"
-      ? `${repository ? basename(repository.workspacePath) : t("Workspace")} › ${t("Commands")}`
+      ? `${workspaceLabel} › ${t("Commands")}`
       : current === "files"
-        ? `${repository ? basename(repository.workspacePath) : t("Workspace")} › ${t("settings.files")}`
+        ? `${workspaceLabel} › ${t("settings.files")}`
         : current === "git"
-          ? `${repository ? basename(repository.workspacePath) : t("Workspace")} › Git`
+          ? `${workspaceLabel} › Git`
           : current === "general"
             ? t("General")
             : current === "notifications"
@@ -445,8 +483,8 @@ export function SettingsDialog({
                 variant="ghost"
                 size="icon"
                 className="hidden shrink-0 mobile:inline-flex mobile:size-11"
-                aria-label={t("Settings")}
-                title={t("Settings")}
+                aria-label={t("Back to the settings list")}
+                title={t("Back to the settings list")}
                 data-iori-action="settings-back"
                 onClick={() => leave(() => setMobileDetail(false))}
               >
@@ -649,8 +687,7 @@ export function SettingsDialog({
                     disconnectedSeconds={disconnectedSeconds}
                     onDefaultShellChange={onDefaultShellChange}
                     registerEditor={registerEditor}
-                    forgettingHost={forgettingHost}
-                    setForgettingHost={setForgettingHost}
+                    onNestedBack={setChildBack}
                     t={t}
                   />
                 )}
@@ -685,7 +722,10 @@ export function SettingsDialog({
                           <FolderGit2 className="size-4" aria-hidden="true" />
                         }
                         emptyTitle={t("No workspaces are open on this Host.")}
-                        errorTitle={t("Could not load folders. Retry.")}
+                        emptyDescription={t(
+                          "Open a folder with Add folder in the sidebar.",
+                        )}
+                        errorTitle={t("Could not load workspaces. Try again.")}
                         retryLabel={t("Retry")}
                         onRetry={() => void loadRepositories()}
                       >
@@ -752,11 +792,11 @@ export function SettingsDialog({
         </SettingsDirtyContext.Provider>
 
         <UnsavedChangesDialog
-          open={Boolean(pendingLeave)}
+          open={confirmLeave}
           saving={leaveSaving}
           view="settings-discard-confirmation"
           t={t}
-          onCancel={() => setPendingLeave(undefined)}
+          onCancel={() => finishLeave(false)}
           onDiscard={handleDiscardAndLeave}
           onSave={() => void handleSaveAndLeave()}
         />

@@ -7,13 +7,20 @@ const WAITING_DELAY_MS = 150;
  * Subtle delayed loading indicator shown while a terminal tab waits for its
  * Host terminal summary to arrive, preventing blank surfaces without flicker.
  */
-export function TerminalWaiting({ t }: { t: (key: string) => string }) {
-  const [shown, setShown] = useState(false);
+export function TerminalWaiting({
+  t,
+  immediate = false,
+}: {
+  t: (key: string) => string;
+  immediate?: boolean;
+}) {
+  const [shown, setShown] = useState(immediate);
 
   useEffect(() => {
+    if (immediate) return;
     const timer = window.setTimeout(() => setShown(true), WAITING_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, []);
+  }, [immediate]);
 
   if (!shown) {
     return (

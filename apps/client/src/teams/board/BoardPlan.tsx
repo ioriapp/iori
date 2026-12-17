@@ -56,9 +56,7 @@ export function BoardPlan({
     plan?.tasks.filter((task) => task.state === "cancelled") ?? [];
   const completed = tasks.filter((task) => task.state === "done").length;
   const activity = [...(plan?.activity ?? [])].reverse();
-  const goalUpdate = activity.find(
-    (entry) => entry.kind === "goal" && entry.request,
-  );
+  const goalUpdate = activity.find((entry) => entry.kind === "goal");
 
   const taskNumber = (number: number) =>
     t("Task {number}").replace("{number}", String(number));
@@ -119,7 +117,7 @@ export function BoardPlan({
               {formatUpdatedAgo(now - plan.updatedAt, language)}
             </p>
           )}
-          {goalUpdate && (
+          {goalUpdate?.request && goalUpdate.previousGoal?.trim() && (
             <Collapsible open={showGoal} onOpenChange={setShowGoal}>
               <CollapsibleTrigger asChild>
                 <button
@@ -131,13 +129,11 @@ export function BoardPlan({
                   {timeOf(goalUpdate.at, language)}
                 </button>
               </CollapsibleTrigger>
-              {goalUpdate.previousGoal && (
-                <CollapsibleContent>
-                  <p className="mt-1.5 text-2xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
-                    {t("Previous goal")} · {goalUpdate.previousGoal}
-                  </p>
-                </CollapsibleContent>
-              )}
+              <CollapsibleContent>
+                <p className="mt-1.5 text-2xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+                  {t("Previous goal")} · {goalUpdate.previousGoal}
+                </p>
+              </CollapsibleContent>
             </Collapsible>
           )}
         </div>

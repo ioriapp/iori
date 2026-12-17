@@ -187,6 +187,7 @@ export type DockContextValue = {
   ) => void;
   addTeam: (team: Team, groupId?: string) => void;
   cliError?: boolean;
+  cliLoading?: boolean;
   addCli: (cli: CliSummary, groupId?: string) => void;
   openCliSettings: () => void;
   openTeams: (teamId?: string) => void;
@@ -214,7 +215,7 @@ export type DockContextValue = {
   closeTab: (id: string, panelId?: string) => void;
   addTerminal: (shell: TerminalShell, groupId?: string) => void;
   /** Ends the Terminal's process and removes it; the tab × only hides it. */
-  closeTerminal: (terminalId: string) => void;
+  closeTerminal: (hostKey: string, terminalId: string) => void;
   stopChild: (childId: string) => void;
   dropSidebarView: (
     payload: SidebarViewPayload,
@@ -344,6 +345,7 @@ function DockTabHeader(panel: IDockviewPanelHeaderProps<{ tabId: string }>) {
     middleClickPopout,
     saveNewWorktreeLayout,
     maximize,
+    maximizedGroup,
     closeTab,
     requestTabFocus,
     closeTerminal,
@@ -372,6 +374,7 @@ function DockTabHeader(panel: IDockviewPanelHeaderProps<{ tabId: string }>) {
   // The state is read again after subscribing, so a change Dockview makes while
   // it builds a restored layout is not missed.
   const group = panel.api.group;
+  const maximized = maximizedGroup === group.id;
   const subscribe = useCallback(
     (notify: () => void) => {
       const listeners = [
@@ -433,7 +436,7 @@ function DockTabHeader(panel: IDockviewPanelHeaderProps<{ tabId: string }>) {
         <div
           ref={header}
           className={cn(
-            "dock-tab-header group/tab relative flex h-[2.125rem] min-w-0 max-w-full items-center gap-1 border-r border-border bg-sidebar pr-1",
+            "dock-tab-header group/tab relative flex h-[calc(var(--dv-tabs-and-actions-container-height)-1px)] min-w-0 max-w-full items-center gap-1 border-r border-border bg-sidebar pr-1",
             "data-[active=true]:bg-background",
             "data-[active=true]:before:absolute data-[active=true]:before:inset-x-0 data-[active=true]:before:bottom-0 data-[active=true]:before:z-[1] data-[active=true]:before:h-0.5 data-[active=true]:before:bg-primary data-[active=true]:before:content-['']",
             "has-[[role=tab]:focus-visible]:after:pointer-events-none has-[[role=tab]:focus-visible]:after:absolute has-[[role=tab]:focus-visible]:after:inset-0.5 has-[[role=tab]:focus-visible]:after:border has-[[role=tab]:focus-visible]:after:border-ring has-[[role=tab]:focus-visible]:after:content-['']",
@@ -533,7 +536,7 @@ function DockTabHeader(panel: IDockviewPanelHeaderProps<{ tabId: string }>) {
           <Button
             variant="ghost"
             size="icon-sm"
-            className="size-5 shrink-0 p-0 text-muted-foreground opacity-0 hover:text-foreground focus-visible:opacity-100 group-hover/tab:opacity-100 group-data-[active=true]/tab:opacity-100"
+            className="size-5 shrink-0 p-0 text-muted-foreground opacity-0 hover:text-foreground focus-visible:opacity-100 group-hover/tab:opacity-100 group-data-[active=true]/tab:opacity-100 [@media(pointer:coarse)]:size-[40px] [@media(pointer:coarse)]:opacity-100"
             aria-label={`${title} ${t("Close")}`}
             title={t("Close")}
             data-iori-action="workspace-close-tab"
@@ -564,8 +567,12 @@ function DockTabHeader(panel: IDockviewPanelHeaderProps<{ tabId: string }>) {
           disabled={poppedOut}
           onSelect={() => maximize(panel.api.group)}
         >
-          <Maximize2 aria-hidden="true" />
-          {t("Maximize")}
+          {maximized ? (
+            <Minimize2 aria-hidden="true" />
+          ) : (
+            <Maximize2 aria-hidden="true" />
+          )}
+          {t(maximized ? "Restore pane" : "Maximize")}
         </ContextMenuItem>
         {canPopoutTab && !poppedOut && (
           <ContextMenuItem
@@ -670,7 +677,9 @@ function DockTabHeader(panel: IDockviewPanelHeaderProps<{ tabId: string }>) {
           <ContextMenuItem
             variant="destructive"
             data-iori-action="terminal-close"
-            onSelect={() => closeTerminal(tab.terminalId!)}
+            onSelect={() =>
+              closeTerminal(tab.target.host.publicKey, tab.terminalId!)
+            }
           >
             <X aria-hidden="true" />
             {t("Close terminal")}
@@ -712,7 +721,7 @@ function DockActions(group: IDockviewHeaderActionsProps) {
   );
   return (
     <div
-      className="flex h-[2.125rem] items-center gap-px px-1 [&_[data-slot=button]]:size-[1.6875rem] [&_[data-slot=button]]:shrink-0 [&_[data-slot=button]]:p-0"
+      className="flex h-[calc(var(--dv-tabs-and-actions-container-height)-1px)] items-center gap-px px-1 [&_[data-slot=button]]:size-[1.6875rem] [&_[data-slot=button]]:shrink-0 [&_[data-slot=button]]:p-0 [@media(pointer:coarse)]:[&_[data-slot=button]]:size-[40px]"
       data-iori-group-id={group.group.id}
       onDragOver={allowSidebarViewDrop}
       onDrop={(event) => {
@@ -737,6 +746,7 @@ function DockActions(group: IDockviewHeaderActionsProps) {
         size="icon-sm"
         aria-label={t("Split right")}
         title={t("Split right")}
+        className="@max-[27rem]/dock-header:hidden"
         data-iori-action="workspace-split-right"
         onClick={() => split("right")}
       >
@@ -747,6 +757,7 @@ function DockActions(group: IDockviewHeaderActionsProps) {
         size="icon-sm"
         aria-label={t("Split below")}
         title={t("Split below")}
+        className="@max-[27rem]/dock-header:hidden"
         data-iori-action="workspace-split-below"
         onClick={() => split("below")}
       >
@@ -761,6 +772,7 @@ function DockActions(group: IDockviewHeaderActionsProps) {
             dock.maximizedFullWidth ? "Use saved width" : "Full width",
           )}
           title={t(dock.maximizedFullWidth ? "Use saved width" : "Full width")}
+          className="@max-[20rem]/dock-header:hidden"
           data-iori-action="workspace-toggle-full-width"
           onClick={() => dock.toggleMaximizedFullWidth(group.group)}
         >
@@ -777,6 +789,7 @@ function DockActions(group: IDockviewHeaderActionsProps) {
           disabled={activePoppedOut}
           aria-label={t("Maximize")}
           title={t("Maximize")}
+          className="@max-[20rem]/dock-header:hidden"
           data-iori-action="workspace-maximize"
           onClick={maximize}
         >
@@ -796,7 +809,7 @@ function DockActions(group: IDockviewHeaderActionsProps) {
           </Button>
         </PopoverTrigger>
         <PopoverContent
-          className="grid w-[16.25rem] gap-0.5 p-1.5"
+          className="grid w-[16.25rem] gap-0.5 p-1.5 pointer-coarse:[&_button]:min-h-[40px]"
           side="bottom"
           align="end"
           onCloseAutoFocus={(event) => {
@@ -862,7 +875,24 @@ function DockActions(group: IDockviewHeaderActionsProps) {
               <Rows2 size={14} />
               {t("Split below")}
             </Button>
-            {!maximized && (
+            {maximized ? (
+              <Button
+                variant="ghost"
+                className="h-[1.875rem] w-full justify-start gap-2 px-2 text-xs font-normal"
+                aria-pressed={dock.maximizedFullWidth}
+                onClick={() => {
+                  setListOpen(false);
+                  dock.toggleMaximizedFullWidth(group.group);
+                }}
+              >
+                {dock.maximizedFullWidth ? (
+                  <Minimize2 size={14} />
+                ) : (
+                  <Expand size={14} />
+                )}
+                {t(dock.maximizedFullWidth ? "Use saved width" : "Full width")}
+              </Button>
+            ) : (
               <Button
                 variant="ghost"
                 disabled={activePoppedOut}
@@ -877,6 +907,19 @@ function DockActions(group: IDockviewHeaderActionsProps) {
           </div>
         </PopoverContent>
       </Popover>
+      {maximized && (
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className="mr-1"
+          aria-label={t("Restore pane")}
+          title={t("Restore pane")}
+          data-iori-action="workspace-restore"
+          onClick={maximize}
+        >
+          <X size={15} />
+        </Button>
+      )}
     </div>
   );
 }
@@ -929,6 +972,7 @@ function EmptyPane(panel: IDockviewPanelProps) {
         shells={dock.shells}
         clis={dock.clis}
         cliError={dock.cliError}
+        cliLoading={dock.cliLoading}
         defaultShellId={dock.defaultShellId}
         status={dock.shellStatus}
         onRetry={dock.retryShells}
@@ -1067,8 +1111,9 @@ export function DockLayout({
           />
           {toggleTarget &&
             createPortal(
-              <div className="order-[-1] flex h-[2.125rem] shrink-0 items-center gap-1 pr-1">
+              <div className="order-[-1] flex h-[calc(var(--dv-tabs-and-actions-container-height)-1px)] shrink-0 items-center gap-1 pr-1">
                 <SidebarTrigger
+                  className="[@media(pointer:coarse)]:size-[40px]"
                   data-iori-action="sidebar-toggle"
                   aria-label={context.t("Toggle sidebar")}
                 />

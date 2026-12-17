@@ -1,3 +1,4 @@
+import { translator } from "../i18n.ts";
 import { useEffect, useState, type FormEvent } from "react";
 import {
   AlertCircle,
@@ -10,7 +11,6 @@ import {
   GitPullRequestClosed,
   GitPullRequestDraft,
   MessageSquare,
-  RotateCw,
 } from "lucide-react";
 import type {
   ForgeCiState,
@@ -43,7 +43,10 @@ import {
 } from "../components/ui/tabs.tsx";
 import { Textarea } from "../components/ui/textarea.tsx";
 import { ChangeIcon, kindName } from "../git/changes.tsx";
-import { IssueMarkdown } from "../issues/IssueMarkdown.tsx";
+import {
+  loadIssueMarkdown,
+  useLazySurface,
+} from "../files/use-lazy-surface.tsx";
 import { cn } from "../lib/utils.ts";
 import { formatDate } from "../reading/format.ts";
 import { AgentTargetPicker, type AgentTarget } from "./AgentTargetPicker.tsx";
@@ -221,8 +224,6 @@ function PrDetailView({
   canCreateNew,
   onStartCreateNew,
   locale,
-  loading,
-  onReload,
   onOpenInBrowser,
   onOpenChangedFile,
   agentTargets,
@@ -234,16 +235,21 @@ function PrDetailView({
   canCreateNew?: boolean;
   onStartCreateNew?: () => void;
   locale: string;
-  loading: boolean;
-  onReload: () => void;
   onOpenInBrowser: (url: string) => void;
   onOpenChangedFile?: (path: string, baseBranch: string) => void;
   agentTargets: AgentTarget[];
   onSendTextToTerminal?: (text: string, terminalId?: string) => boolean;
 }) {
+  const t = translator(locale);
   const ja = locale.startsWith("ja");
   const [section, setSection] = useState<"overview" | "files" | "comments">(
     "overview",
+  );
+  const { Surface: IssueMarkdown, fallback: markdownFallback } = useLazySurface(
+    loadIssueMarkdown,
+    (section === "overview" && Boolean(pr.body.trim())) ||
+      (section === "comments" && pr.comments.length > 0),
+    t,
   );
 
   const sendComments = (comments: PrComment[], terminalId?: string) => {
@@ -253,7 +259,7 @@ function PrDetailView({
   };
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto" data-iori-part="pr-detail">
+    <div className="@container/pr min-w-0">
       <header className="flex flex-col gap-2.5 border-b border-border px-4 py-3 [overflow-wrap:anywhere]">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="flex min-w-0 flex-1 basis-48 flex-col gap-1.5">
@@ -271,41 +277,29 @@ function PrDetailView({
             </h2>
           </div>
           <div className="flex max-w-full flex-wrap items-center gap-1.5">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              disabled={loading}
-              aria-label={ja ? "再読み込み" : "Reload"}
-              title={ja ? "再読み込み" : "Reload"}
-              onClick={onReload}
-            >
-              <RotateCw
-                className={cn("size-3.5", loading && "animate-spin")}
-                aria-hidden="true"
-              />
-            </Button>
             {canCreateNew && onStartCreateNew && (
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
+                className="mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
                 data-iori-action="pr-open-create"
                 onClick={onStartCreateNew}
               >
                 <GitPullRequest aria-hidden="true" />
-                <span>{ja ? "新しいPRを作成" : "Create new PR"}</span>
+                <span>{t("Create new PR")}</span>
               </Button>
             )}
             <Button
               type="button"
               variant="outline"
               size="sm"
+              className="mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
               data-iori-action="pr-open-browser"
               onClick={() => onOpenInBrowser(pr.url)}
             >
               <ExternalLink aria-hidden="true" />
-              <span>{ja ? "ブラウザで開く" : "Open in browser"}</span>
+              <span>{t("Open in browser")}</span>
             </Button>
           </div>
         </div>
@@ -326,7 +320,7 @@ function PrDetailView({
             {pr.labels.length > 0 && (
               <div className="flex min-w-0 items-baseline gap-3">
                 <dt className="w-[6em] shrink-0 text-muted-foreground">
-                  {ja ? "ラベル" : "Labels"}
+                  {t("Labels")}
                 </dt>
                 <dd className="m-0 flex min-w-0 flex-wrap gap-1.5">
                   {pr.labels.map((label) => (
@@ -338,7 +332,7 @@ function PrDetailView({
             {pr.reviewers.length > 0 && (
               <div className="flex min-w-0 items-baseline gap-3">
                 <dt className="w-[6em] shrink-0 text-muted-foreground">
-                  {ja ? "レビュアー" : "Reviewers"}
+                  {t("Reviewers")}
                 </dt>
                 <dd className="m-0 flex min-w-0 flex-wrap items-center gap-2">
                   {pr.reviewers.map((reviewer) => (
@@ -374,21 +368,22 @@ function PrDetailView({
         }}
         className="gap-0"
       >
-        <div className="overflow-x-auto border-b border-border px-4">
-          <TabsList variant="line" className="w-max border-b-0">
-            <TabsTrigger value="overview">
-              {ja ? "概要" : "Overview"}
-            </TabsTrigger>
+        <div className="overflow-x-auto border-b border-border px-2 @sm/pr:px-4">
+          <TabsList
+            variant="line"
+            className="w-max border-b-0 mobile:min-h-11 [@media(pointer:coarse)]:min-h-11 [&_button]:px-1.5 mobile:[&_button]:min-h-11 [@media(pointer:coarse)]:[&_button]:min-h-11 @sm/pr:[&_button]:px-2.5 [&_svg]:hidden @sm/pr:[&_svg]:block"
+          >
+            <TabsTrigger value="overview">{t("Overview")}</TabsTrigger>
             <TabsTrigger value="files">
               <FileDiff aria-hidden="true" />
-              <span>{ja ? "変更ファイル" : "Files"}</span>
+              <span>{t("pr.Files")}</span>
               <Badge variant="secondary" className="h-4 px-1 text-2xs">
                 {pr.files.length}
               </Badge>
             </TabsTrigger>
             <TabsTrigger value="comments">
               <MessageSquare aria-hidden="true" />
-              <span>{ja ? "レビューコメント" : "Comments"}</span>
+              <span>{t("Comments")}</span>
               <Badge variant="secondary" className="h-4 px-1 text-2xs">
                 {pr.comments.length}
               </Badge>
@@ -415,20 +410,23 @@ function PrDetailView({
                   type="button"
                   variant="ghost"
                   size="xs"
+                  className="mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
                   data-iori-action="pr-open-ci"
                   onClick={onOpenCi}
                 >
-                  {ja ? "CIを表示" : "View CI"}
+                  {t("View CI")}
                 </Button>
               )}
             </div>
           )}
-          {pr.body.trim() ? (
+          {!pr.body.trim() ? (
+            <p className="m-0 text-xs text-muted-foreground">
+              {t("No description provided.")}
+            </p>
+          ) : IssueMarkdown ? (
             <IssueMarkdown text={pr.body} base={pr.url} locale={locale} />
           ) : (
-            <p className="m-0 text-xs text-muted-foreground">
-              {ja ? "説明はありません。" : "No description provided."}
-            </p>
+            markdownFallback
           )}
         </TabsContent>
 
@@ -439,7 +437,7 @@ function PrDetailView({
         >
           {pr.files.length === 0 ? (
             <p className="m-0 text-xs text-muted-foreground">
-              {ja ? "変更ファイルはありません。" : "No changed files."}
+              {t("No changed files.")}
             </p>
           ) : (
             <ul className="m-0 flex list-none flex-col divide-y divide-border-subtle p-0">
@@ -458,7 +456,7 @@ function PrDetailView({
                       className={cn(
                         "flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-xs transition-colors outline-none",
                         interactive
-                          ? "cursor-pointer hover:bg-accent/50 focus-visible:bg-accent/50 [@media(pointer:coarse)]:min-h-11"
+                          ? "cursor-pointer hover:bg-accent/50 focus-visible:bg-accent/50 mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
                           : "cursor-default",
                       )}
                     >
@@ -466,7 +464,7 @@ function PrDetailView({
                       <span className="sr-only">
                         {kindName(file.status, ja)}
                       </span>
-                      <span className="min-w-0 flex-1 truncate font-mono text-foreground">
+                      <span className="min-w-0 flex-1 font-mono text-foreground [overflow-wrap:anywhere]">
                         {file.status === "renamed" && file.oldPath
                           ? `${file.oldPath} → ${file.path}`
                           : file.path}
@@ -501,24 +499,28 @@ function PrDetailView({
         >
           {pr.comments.length === 0 ? (
             <p className="m-0 text-xs text-muted-foreground">
-              {ja ? "コメントはありません。" : "No comments yet."}
+              {t("No comments yet.")}
             </p>
+          ) : !IssueMarkdown ? (
+            markdownFallback
           ) : (
             <div className="flex flex-col gap-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs text-muted-foreground">
-                  {ja
-                    ? `${pr.comments.length}件のコメント`
-                    : `${pr.comments.length} ${pr.comments.length === 1 ? "comment" : "comments"}`}
+                  {t(
+                    pr.comments.length === 1
+                      ? "{value1} comment"
+                      : "{value1} comments",
+                  ).replace(
+                    "{value1}",
+                    pr.comments.length.toLocaleString(locale),
+                  )}
                 </span>
                 <AgentTargetPicker
+                  className="mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
                   targets={agentTargets}
                   locale={locale}
-                  label={
-                    ja
-                      ? "すべてのコメントをAgentへ送信"
-                      : "Send all comments to Agent"
-                  }
+                  label={t("Send all comments to Agent")}
                   actionId="pr-comments-send-all"
                   disabled={!onSendTextToTerminal}
                   onSend={(terminalId) => sendComments(pr.comments, terminalId)}
@@ -555,10 +557,11 @@ function PrDetailView({
                             </span>
                           </div>
                           <AgentTargetPicker
+                            className="mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
                             targets={agentTargets}
                             locale={locale}
                             size="xs"
-                            label={ja ? "Agentへ送信" : "Send to Agent"}
+                            label={t("Send to Agent")}
                             actionId="pr-comment-send"
                             disabled={!onSendTextToTerminal}
                             onSend={(terminalId) =>
@@ -575,7 +578,7 @@ function PrDetailView({
                                 : comment.path}
                             </code>
                             {hunk && (
-                              <pre className="m-0 max-h-48 overflow-auto rounded-sm border border-border-subtle bg-muted/50 px-2.5 py-2 font-mono text-2xs leading-relaxed text-foreground">
+                              <pre className="m-0 overflow-x-auto rounded-sm border border-border-subtle bg-muted/50 px-2.5 py-2 font-mono text-2xs leading-relaxed text-foreground">
                                 <code>{hunk}</code>
                               </pre>
                             )}
@@ -601,19 +604,21 @@ function PrDetailView({
                         <div className="flex flex-col gap-2">
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-2xs text-muted-foreground">
-                              {ja
-                                ? `${thread.replies.length}件の返信`
-                                : `${thread.replies.length} ${thread.replies.length === 1 ? "reply" : "replies"}`}
+                              {t(
+                                thread.replies.length === 1
+                                  ? "{count} reply"
+                                  : "{count} replies",
+                              ).replace(
+                                "{count}",
+                                thread.replies.length.toLocaleString(locale),
+                              )}
                             </span>
                             <AgentTargetPicker
+                              className="mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
                               targets={agentTargets}
                               locale={locale}
                               size="xs"
-                              label={
-                                ja
-                                  ? "スレッドをAgentへ送信"
-                                  : "Send thread to Agent"
-                              }
+                              label={t("Send thread to Agent")}
                               actionId="pr-thread-send"
                               disabled={!onSendTextToTerminal}
                               onSend={(terminalId) =>
@@ -638,26 +643,59 @@ function PrDetailView({
   );
 }
 
+// Translate only messages emitted by the Host. Preserve Git's redacted details.
+function createFailureMessage(
+  message: string | undefined,
+  t: (key: string) => string,
+) {
+  if (!message) return t("Could not create the PR.");
+  switch (message) {
+    case "This branch has no push remote. Configure its Git push remote, then try again.":
+    case "The Git push destination must be a valid branch. Check this branch's push mapping, then try again.":
+    case "This worktree has a detached HEAD. Switch to a branch before creating a Pull request.":
+    case "The base branch must be a valid branch name.":
+    case "Choose a base branch different from the work branch.":
+    case "Git push failed. Check this Host's Git authentication and push remote, then try again.":
+    case "Could not create the Pull request. Check the push remote and Forge access.":
+    case "Forge unavailable":
+      return t(message);
+  }
+  if (
+    message.startsWith("Git push failed.\n") ||
+    message === "Git push failed."
+  )
+    return t("Git push failed.") + message.slice("Git push failed.".length);
+  const branch =
+    /^Cannot create a Pull request from the default branch \((.+)\)\. Switch to a work branch, then try again\.$/u.exec(
+      message,
+    )?.[1];
+  if (branch)
+    return t(
+      "Cannot create a Pull request from the default branch ({branch}). Switch to a work branch, then try again.",
+    ).replace("{branch}", () => branch);
+  return message;
+}
+
 function PrCreateForm({
   prView,
   locale,
   onReload,
+  onCreated,
   onBackToDetail,
   onOpenIntegrations,
   onOpenWorkspaceSettings,
-  onOpenInBrowser,
   onCreatePr,
 }: {
   prView: PrView;
   locale: string;
   onReload: () => void;
+  onCreated: (result: { url: string; created?: boolean }) => void;
   onBackToDetail?: () => void;
   onOpenIntegrations?: () => void;
   onOpenWorkspaceSettings?: () => void;
-  onOpenInBrowser: (url: string) => void;
   onCreatePr: PrPaneProps["onCreatePr"];
 }) {
-  const ja = locale.startsWith("ja");
+  const t = translator(locale);
   const branchOptions = Array.from(
     new Set(
       [
@@ -678,10 +716,7 @@ function PrCreateForm({
     message?: string;
     forge?: ForgeReadFailure;
   }>();
-  const [createdResult, setCreatedResult] = useState<{
-    url: string;
-    created?: boolean;
-  }>();
+  const [inputError, setInputError] = useState<"title" | "issue">();
 
   useEffect(() => {
     if (!base && initialBase) {
@@ -695,36 +730,27 @@ function PrCreateForm({
 
     const trimmedTitle = title.trim();
     if (!trimmedTitle) {
-      setSubmitError({
-        message: ja ? "題名を入力してください。" : "Please enter a title.",
-      });
+      setInputError("title");
       return;
     }
 
     const trimmedIssue = issueText.trim();
     let issueNumber: number | undefined;
     if (trimmedIssue) {
-      if (!/^\d+$/u.test(trimmedIssue)) {
-        setSubmitError({
-          message: ja
-            ? "関連Issue番号は正の整数で入力してください。"
-            : "Related issue number must be a positive integer.",
-        });
-        return;
-      }
       const parsed = Number.parseInt(trimmedIssue, 10);
-      if (!Number.isSafeInteger(parsed) || parsed <= 0) {
-        setSubmitError({
-          message: ja
-            ? "関連Issue番号は正の整数で入力してください。"
-            : "Related issue number must be a positive integer.",
-        });
+      if (
+        !/^\d+$/u.test(trimmedIssue) ||
+        !Number.isSafeInteger(parsed) ||
+        parsed <= 0
+      ) {
+        setInputError("issue");
         return;
       }
       issueNumber = parsed;
     }
 
     setPending(true);
+    setInputError(undefined);
     setSubmitError(undefined);
     try {
       const result = await onCreatePr({
@@ -735,38 +761,31 @@ function PrCreateForm({
         ...(issueNumber !== undefined ? { issue: issueNumber } : {}),
       });
       if (result.ok) {
-        setCreatedResult({ url: result.url, created: result.created });
-        onReload();
+        onCreated({ url: result.url, created: result.created });
       } else {
         setSubmitError({
           message: result.message,
           forge: result.forge,
         });
       }
-    } catch (err) {
-      setSubmitError({
-        message:
-          err instanceof Error
-            ? err.message
-            : ja
-              ? "PRを作成できませんでした。"
-              : "Could not create the PR.",
-      });
+    } catch {
+      setSubmitError({});
     } finally {
       setPending(false);
     }
   };
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
+    <div className="min-w-0 px-4 py-4 [overflow-wrap:anywhere]">
       <form
         className="mx-auto flex max-w-2xl flex-col gap-4"
         data-iori-part="pr-create-form"
+        onChange={() => setSubmitError(undefined)}
         onSubmit={(event) => void handleSubmit(event)}
       >
         <div className="flex flex-col gap-1">
           <h2 className="m-0 text-base font-semibold text-foreground">
-            {ja ? "PRを作成" : "Create PR"}
+            {t("Create PR")}
           </h2>
           {prView.currentBranch && (
             <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
@@ -784,7 +803,7 @@ function PrCreateForm({
 
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="pr-create-title">
-            {ja ? "題名" : "Title"}
+            {t("Title")}
             <span className="text-status-failed-text" aria-hidden="true">
               *
             </span>
@@ -793,29 +812,34 @@ function PrCreateForm({
             id="pr-create-title"
             data-iori-field="pr-create-title"
             value={title}
-            onChange={(event) => setTitle(event.target.value)}
-            placeholder={ja ? "PRの題名を入力" : "Enter PR title"}
+            aria-invalid={inputError === "title"}
+            onChange={(event) => {
+              setTitle(event.target.value);
+              if (inputError === "title") setInputError(undefined);
+            }}
+            placeholder={t("Enter PR title")}
             required
             disabled={pending}
           />
         </div>
 
         <div className="flex flex-col gap-1.5">
-          <Label htmlFor="pr-create-base">
-            {ja ? "ベースブランチ" : "Base branch"}
-          </Label>
+          <Label htmlFor="pr-create-base">{t("Base branch")}</Label>
           {branchOptions.length > 0 ? (
-            <Select value={base} onValueChange={setBase} disabled={pending}>
+            <Select
+              value={base}
+              onValueChange={(next) => {
+                setBase(next);
+                setSubmitError(undefined);
+              }}
+              disabled={pending}
+            >
               <SelectTrigger
                 id="pr-create-base"
                 data-iori-field="pr-create-base"
                 className="w-full"
               >
-                <SelectValue
-                  placeholder={
-                    ja ? "ベースブランチを選択" : "Select base branch"
-                  }
-                />
+                <SelectValue placeholder={t("Select base branch")} />
               </SelectTrigger>
               <SelectContent>
                 {branchOptions.map((branch) => (
@@ -838,15 +862,13 @@ function PrCreateForm({
         </div>
 
         <div className="flex flex-col gap-1.5">
-          <Label htmlFor="pr-create-body">{ja ? "本文" : "Description"}</Label>
+          <Label htmlFor="pr-create-body">{t("Body")}</Label>
           <Textarea
             id="pr-create-body"
             data-iori-field="pr-create-body"
             value={body}
             onChange={(event) => setBody(event.target.value)}
-            placeholder={
-              ja ? "変更内容の説明を入力（任意）" : "Describe your changes"
-            }
+            placeholder={t("Describe your changes (optional)")}
             rows={6}
             disabled={pending}
           />
@@ -854,21 +876,34 @@ function PrCreateForm({
 
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="pr-create-issue">
-            {ja ? "関連Issue番号（任意）" : "Related Issue number (optional)"}
+            {t("Issue number to close (optional)")}
           </Label>
           <Input
             id="pr-create-issue"
             data-iori-field="pr-create-issue"
             inputMode="numeric"
             value={issueText}
-            onChange={(event) => setIssueText(event.target.value)}
+            aria-invalid={inputError === "issue"}
+            aria-describedby="pr-create-issue-help"
+            onChange={(event) => {
+              setIssueText(event.target.value);
+              if (inputError === "issue") setInputError(undefined);
+            }}
             placeholder="123"
             disabled={pending}
           />
-          <p className="m-0 text-xs text-muted-foreground">
-            {ja
-              ? "入力すると本文の末尾に Closes #123 を追加します。"
-              : "Appends Closes #123 to the description when provided."}
+          <p
+            id="pr-create-issue-help"
+            className="m-0 text-xs text-muted-foreground [overflow-wrap:anywhere]"
+          >
+            {t(
+              "Appends Closes #{number} to the description. Merging the PR may close the Issue.",
+            ).replace(
+              "{number}",
+              /^\d+$/u.test(issueText.trim())
+                ? issueText.trim().replace(/^0+(?=\d)/u, "")
+                : "123",
+            )}
           </p>
         </div>
 
@@ -880,84 +915,61 @@ function PrCreateForm({
             onCheckedChange={(checked) => setDraft(checked === true)}
             disabled={pending}
           />
-          <Label htmlFor="pr-create-draft" className="cursor-pointer">
-            {ja ? "Draftとして作成" : "Create as Draft"}
+          <Label
+            htmlFor="pr-create-draft"
+            className="cursor-pointer mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
+          >
+            {t("Create as Draft")}
           </Label>
         </div>
 
-        {submitError &&
-          (submitError.forge ? (
-            <ForgeFailure
-              form="line"
-              state="pr-create-failed"
-              retryAction="pr-create-retry"
-              subject={
-                submitError.message ||
-                (ja ? "PRを作成できませんでした。" : "Could not create the PR.")
-              }
-              failure={submitError.forge}
-              locale={locale}
-              recovery={{
-                onRetry: onReload,
-                onOpenIntegrations,
-                onOpenWorkspaceSettings,
-              }}
-            />
-          ) : (
-            <div
-              role="alert"
-              data-iori-state="pr-create-failed"
-              className="flex items-start gap-2 rounded-md border border-status-failed-border bg-status-failed-bg/35 px-3 py-2 text-xs text-foreground"
-            >
-              <AlertCircle
-                className="mt-0.5 size-3.5 shrink-0 text-status-failed-text"
-                aria-hidden="true"
-              />
-              <span className="[overflow-wrap:anywhere]">
-                {submitError.message ||
-                  (ja
-                    ? "PRを作成できませんでした。"
-                    : "Could not create the PR.")}
-              </span>
-            </div>
-          ))}
-
-        {createdResult && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-status-running-border bg-status-running-bg/35 px-3 py-2 text-xs text-foreground">
-            <span>
-              {createdResult.created === false
-                ? ja
-                  ? "既存のPRが見つかりました。"
-                  : "Existing PR found."
-                : ja
-                  ? "PRを作成しました。"
-                  : "PR created."}
-            </span>
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              onClick={() => onOpenInBrowser(createdResult.url)}
-            >
-              <ExternalLink aria-hidden="true" />
-              <span>{ja ? "ブラウザで開く" : "Open in browser"}</span>
-            </Button>
+        {inputError && (
+          <div
+            role="alert"
+            data-iori-state="pr-create-failed"
+            className="flex items-start gap-2 text-xs text-status-failed-text"
+          >
+            <AlertCircle className="size-3.5 shrink-0" aria-hidden="true" />
+            {t(
+              inputError === "title"
+                ? "Enter a title."
+                : "Enter a positive integer for the Issue number.",
+            )}
           </div>
         )}
-
-        <div className="flex items-center gap-2 pt-1">
+        {submitError && (
+          <ForgeFailure
+            write
+            form="line"
+            state="pr-create-failed"
+            retryAction="pr-create-retry"
+            subject={createFailureMessage(submitError.message, t)}
+            failure={submitError.forge}
+            locale={locale}
+            recovery={{
+              onRetry: () => {
+                setSubmitError(undefined);
+                onReload();
+              },
+              onOpenIntegrations,
+              onOpenWorkspaceSettings,
+            }}
+          />
+        )}
+        <p className="m-0 text-xs text-muted-foreground">
+          {t(
+            "This will push this branch, set its upstream branch, and create a PR.",
+          )}
+        </p>
+        <div className="flex flex-wrap items-center gap-2 pt-1">
           <Button
             type="submit"
+            className="mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
             data-iori-action="pr-create-submit"
-            disabled={pending || !title.trim()}
+            pending={pending}
+            disabled={!title.trim()}
           >
-            {pending
-              ? ja
-                ? "作成中"
-                : "Creating"
-              : ja
-                ? "PRを作成"
-                : "Create PR"}
+            {t("Push and create PR")}
           </Button>
           {onBackToDetail && (
             <Button
@@ -965,9 +977,10 @@ function PrCreateForm({
               variant="ghost"
               size="sm"
               disabled={pending}
+              className="mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
               onClick={onBackToDetail}
             >
-              {ja ? "PR詳細へ戻る" : "Back to PR"}
+              {t("Back to PR")}
             </Button>
           )}
         </div>
@@ -980,46 +993,30 @@ function cannotCreateMessage(
   reason: PrView["reason"],
   locale: string,
 ): { title: string; detail?: string } {
-  const ja = locale.startsWith("ja");
+  const t = translator(locale);
   switch (reason) {
     case "default_branch":
       return {
-        title: ja
-          ? "既定ブランチからはPRを作成できません。"
-          : "Cannot create a PR from the default branch.",
-        detail: ja
-          ? "別のブランチへ切り替えてから作成してください。"
-          : "Switch to another branch to create a PR.",
+        title: t("Cannot create a PR from the default branch."),
+        detail: t("Switch to another branch to create a PR."),
       };
     case "no_push_target":
       return {
-        title: ja
-          ? "このブランチにはpush先がありません。"
-          : "This branch has no push target.",
-        detail: ja
-          ? "PRを作成するには、ブランチをpushしてください。"
-          : "Push the branch to create a PR.",
+        title: t("This branch has no valid push destination."),
+        detail: t("Check the remote and branch configured for push."),
       };
     case "detached_head":
       return {
-        title: ja
-          ? "detached HEAD の状態ではPRを作成できません。"
-          : "Cannot create a PR from a detached HEAD.",
-        detail: ja
-          ? "ブランチをチェックアウトしてください。"
-          : "Check out a branch first.",
+        title: t("Cannot create a PR from a detached HEAD."),
+        detail: t("Check out a branch first."),
       };
     case "unsupported":
       return {
-        title: ja
-          ? "このリポジトリのForgeではPRを作成できません。"
-          : "PR creation is not supported for this repository's Forge.",
+        title: t("PR creation is not supported for this repository's Forge."),
       };
     default:
       return {
-        title: ja
-          ? "このブランチではPRを作成できません。"
-          : "Cannot create a PR for this branch.",
+        title: t("Cannot create a PR for this branch."),
       };
   }
 }
@@ -1040,8 +1037,15 @@ export function PrPane({
   onSendTextToTerminal,
   onCreatePr,
 }: PrPaneProps) {
-  const ja = locale.startsWith("ja");
+  const t = translator(locale);
+  const [createdResult, setCreatedResult] = useState<{
+    url: string;
+    created?: boolean;
+  }>();
   const [creatingNew, setCreatingNew] = useState(false);
+  useEffect(() => {
+    setCreatedResult(undefined);
+  }, [prView?.currentBranch]);
   const prKey = prView?.pr ? `${prView.pr.number}:${prView.pr.state}` : "";
   useEffect(() => {
     setCreatingNew(false);
@@ -1051,9 +1055,7 @@ export function PrPane({
     onOpenIntegrations,
     onOpenWorkspaceSettings,
   };
-  const readErrorSubject =
-    error?.message ||
-    (ja ? "PRを読み込めませんでした。" : "Could not read the PR.");
+  const readErrorSubject = error?.message || t("Could not read the PR.");
 
   if (error && !prView) {
     return (
@@ -1076,7 +1078,7 @@ export function PrPane({
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-background">
         <AsyncState
           mode="loading"
-          loadingLabel={ja ? "読み込み中" : "Loading"}
+          loadingLabel={t("Loading")}
           emptyTitle=""
           errorTitle=""
           className="border-t-0"
@@ -1091,7 +1093,7 @@ export function PrPane({
     return (
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-background">
         <ForgeNotice>
-          <p>{ja ? "PRの情報はありません。" : "No PR information."}</p>
+          <p>{t("No PR information.")}</p>
         </ForgeNotice>
       </div>
     );
@@ -1102,8 +1104,13 @@ export function PrPane({
       ? cannotCreateMessage(prView.reason, locale)
       : undefined;
 
+  const shownPr = creatingNew && prView.canCreate ? undefined : prView.pr;
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background text-sm">
+    <div
+      key={shownPr?.number ?? "create"}
+      className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-background text-sm"
+      data-iori-part={shownPr ? "pr-detail" : undefined}
+    >
       {error && (
         <div className="border-b border-border px-4 py-2.5">
           <ForgeFailure
@@ -1118,19 +1125,46 @@ export function PrPane({
         </div>
       )}
 
-      {prView.pr && !(creatingNew && prView.canCreate) ? (
+      {createdResult && (!prView.pr || prView.pr.url === createdResult.url) && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-status-running-border bg-status-running-bg/35 px-3 py-2 text-xs text-foreground"
+        >
+          <span>
+            {t(
+              createdResult.created === false
+                ? "Branch pushed. An existing PR was found."
+                : "PR created.",
+            )}
+          </span>
+          {!prView.pr && (
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              className="mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
+              onClick={() => onOpenInBrowser(createdResult.url)}
+            >
+              <ExternalLink aria-hidden="true" />
+              <span>{t("Open in browser")}</span>
+            </Button>
+          )}
+        </div>
+      )}
+      {shownPr ? (
         <PrDetailView
-          pr={prView.pr}
+          pr={shownPr}
           ciSummary={ciSummary}
           onOpenCi={onOpenCi}
           canCreateNew={
             prView.canCreate &&
-            (prView.pr.state === "closed" || prView.pr.state === "merged")
+            (shownPr.state === "closed" || shownPr.state === "merged")
           }
-          onStartCreateNew={() => setCreatingNew(true)}
+          onStartCreateNew={() => {
+            setCreatedResult(undefined);
+            setCreatingNew(true);
+          }}
           locale={locale}
-          loading={loading}
-          onReload={onReload}
           onOpenInBrowser={onOpenInBrowser}
           onOpenChangedFile={onOpenChangedFile}
           agentTargets={agentTargets}
@@ -1141,20 +1175,16 @@ export function PrPane({
           prView={prView}
           locale={locale}
           onReload={onReload}
+          onCreated={setCreatedResult}
           onBackToDetail={prView.pr ? () => setCreatingNew(false) : undefined}
           onOpenIntegrations={onOpenIntegrations}
           onOpenWorkspaceSettings={onOpenWorkspaceSettings}
-          onOpenInBrowser={onOpenInBrowser}
           onCreatePr={onCreatePr}
         />
       ) : (
         <ForgeNotice data-iori-state="pr-cannot-create">
           <p className="font-medium text-foreground">{notice?.title}</p>
           {notice?.detail && <p className="text-xs">{notice.detail}</p>}
-          <Button type="button" variant="outline" size="sm" onClick={onReload}>
-            <RotateCw aria-hidden="true" />
-            <span>{ja ? "再読み込み" : "Reload"}</span>
-          </Button>
         </ForgeNotice>
       )}
     </div>

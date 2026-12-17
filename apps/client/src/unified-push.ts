@@ -26,6 +26,8 @@ export type PushNotice = {
 };
 export type UnifiedPushSettingsState = {
   distributors: PushDistributor[];
+  check: "checking" | "failed" | "ready";
+  retry(): void;
   mode: ClosedAppMode;
   distributor?: string;
   notice?: PushNotice;
@@ -44,6 +46,9 @@ export function useUnifiedPush(
 ): UnifiedPushSettingsState {
   const enabled = preferencesLoaded && state.initial?.mobile;
   const [distributors, setDistributors] = useState<PushDistributor[]>([]);
+  const [check, setCheck] =
+    useState<UnifiedPushSettingsState["check"]>("checking");
+  const [attempt, setAttempt] = useState(0);
   const [subscription, setSubscription] = useState<PushSubscription>();
   const [ready, setReady] = useState(false);
   const [notice, setNotice] = useState<PushNotice>();
@@ -108,7 +113,11 @@ export function useUnifiedPush(
     let active = true;
     const stops: (() => void)[] = [];
     selection.current = current.current.preferences.unifiedPushDistributor;
+    const checkFailed = () => {
+      if (active) setCheck("failed");
+    };
     const refresh = async () => {
+      setCheck("checking");
       const revision = operation.current;
       const [apps, saved] = await Promise.all([
         native.unifiedPush.distributors(),
@@ -119,6 +128,7 @@ export function useUnifiedPush(
       current.current.distributors = apps;
       const selected = selection.current;
       setReady(true);
+      setCheck("ready");
       if (!selected || revision !== operation.current) return;
       if (!apps.some((app) => app.id === selected)) turnOff("removed");
       else if (previous.current) return;
@@ -163,7 +173,7 @@ export function useUnifiedPush(
       }
       stops.push(stop);
       const foregroundStop = await native.onForeground((foreground) => {
-        if (foreground) void refresh().catch(() => {});
+        if (foreground) void refresh().catch(checkFailed);
       });
       if (!active) {
         foregroundStop();
@@ -171,12 +181,12 @@ export function useUnifiedPush(
       }
       stops.push(foregroundStop);
       await refresh();
-    })().catch(() => {});
+    })().catch(checkFailed);
     return () => {
       active = false;
       for (const stop of stops) stop();
     };
-  }, [enabled]);
+  }, [enabled, attempt]);
 
   const sent = useRef(new Map<string, string>());
   const hostQueues = useRef(new Map<string, Promise<void>>());
@@ -306,6 +316,11 @@ export function useUnifiedPush(
   };
   return {
     distributors,
+    check,
+    retry() {
+      setCheck("checking");
+      setAttempt((previous) => previous + 1);
+    },
     mode: pending ? "push" : closedAppMode(preferences),
     distributor: pending ?? preferences.unifiedPushDistributor,
     notice,

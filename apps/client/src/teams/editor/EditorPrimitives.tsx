@@ -233,6 +233,7 @@ export function ActionsMenu({
 
 export function TeamMenuItems({
   context = false,
+  isDefault,
   onOpen,
   onDuplicate,
   onReplaceModel,
@@ -242,6 +243,7 @@ export function TeamMenuItems({
   onHidden,
 }: {
   context?: boolean;
+  isDefault: boolean;
   onOpen?: () => void;
   onDuplicate: () => void;
   onReplaceModel: () => void;
@@ -278,7 +280,13 @@ export function TeamMenuItems({
         ) : (
           <EyeOff className="size-3.5" aria-hidden="true" />
         )}
-        {t(hidden ? "Show in pickers" : "Hide from pickers")}
+        {t(
+          hidden
+            ? "Show in pickers"
+            : isDefault
+              ? "Hide from pickers and clear default"
+              : "Hide from pickers",
+        )}
       </Item>
       <Separator />
       <Item
