@@ -58,12 +58,17 @@ test(
 );
 
 test(
-  "文字と通知の設定を保存して再読込後も反映する",
+  "文字とタブの最大化、通知の設定を保存して再読み込み後も反映する",
   { tag: "@desktop" },
   async ({ page, registeredApp: app }) => {
     await app.open(page);
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page.getByRole("button", { name: "Display", exact: true }).click();
+    const maximize = page.getByRole("switch", {
+      name: "Double-click a tab to maximize",
+    });
+    await expect(maximize).toBeVisible();
+    await maximize.uncheck();
     const font = page.locator('[data-iori-field="terminal-font-family"]');
     await font.fill("monospace");
     await page.locator('[data-iori-action="save-terminal-font"]').click();
@@ -87,6 +92,58 @@ test(
     await expect(notifications).not.toBeChecked();
     await page.getByRole("button", { name: "Display", exact: true }).click();
     await expect(font).toHaveValue("monospace");
+    await expect(maximize).not.toBeChecked();
+  },
+);
+
+test(
+  "スマホの表示設定では縦向きでも横向きでもタブのダブルクリック設定を表示しない",
+  { tag: ["@phone", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    await app.open(page);
+    await page.getByRole("button", { name: "Open sidebar" }).tap();
+    await page.getByRole("button", { name: "Settings", exact: true }).tap();
+    await page.getByRole("button", { name: "Display", exact: true }).tap();
+    for (const size of [
+      { width: 390, height: 844 },
+      { width: 844, height: 390 },
+    ]) {
+      await page.setViewportSize(size);
+      await expect(
+        page.getByRole("switch", {
+          name: "Show PR and CI status in the sidebar",
+        }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("switch", { name: "Double-click a tab to maximize" }),
+      ).toBeHidden();
+    }
+  },
+);
+
+test(
+  "狭い画面で文字を拡大してもキーバーのキー名と表示スイッチを一緒に確認できる",
+  { tag: ["@phone", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    await app.open(page);
+    await page.getByRole("button", { name: "Open sidebar" }).tap();
+    await page.getByRole("button", { name: "Settings", exact: true }).tap();
+    await page.getByRole("button", { name: "Display", exact: true }).tap();
+    const increase = page.getByRole("button", { name: "Increase text size" });
+    for (let i = 0; i < 8; i++) await increase.tap();
+    await expect(increase).toBeDisabled();
+    await page.getByRole("button", { name: "Back to the settings list" }).tap();
+    await page.setViewportSize({ width: 320, height: 650 });
+    await page.getByRole("button", { name: "Keyboard", exact: true }).tap();
+    const band = page.getByRole("list", { name: "Key band" });
+    for (const key of ["Shift+Tab", "Ctrl+C"]) {
+      const toggle = band.getByRole("switch", { name: `Show “${key}”` });
+      await toggle.scrollIntoViewIfNeeded();
+      const label = band.getByRole("code").filter({ hasText: key });
+      await expect(label).toBeVisible();
+      await expect(label).toBeInViewport({ ratio: 1 });
+      await expect(toggle).toBeInViewport({ ratio: 1 });
+    }
   },
 );
 

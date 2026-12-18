@@ -504,7 +504,7 @@ export function QuickOpenAllDialog<T extends QuickOpenDisplayEntry>({
         </CommandList>
 
         {!isMobile && (
-          <div className="flex items-center justify-end gap-4 border-t border-border-subtle px-[18px] py-1.5 text-2xs text-muted-foreground">
+          <div className="flex items-center justify-end gap-4 border-t border-border-subtle px-[18px] py-1.5 text-2xs text-muted-foreground pointer-coarse:hidden">
             {hasResults && (
               <>
                 <span className="inline-flex items-center gap-1">

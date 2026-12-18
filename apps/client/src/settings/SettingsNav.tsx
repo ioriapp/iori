@@ -106,7 +106,7 @@ function NavItemButton({
       onClick={onClick}
       className={cn(
         "relative flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 text-left text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
-        "min-h-11 desktop:min-h-0 desktop:h-7",
+        "min-h-11 desktop:min-h-0 desktop:h-7 desktop:pointer-coarse:min-h-[40px]",
         active
           ? "text-foreground desktop:rounded-l-none desktop:bg-sidebar-accent desktop:before:pointer-events-none desktop:before:absolute desktop:before:inset-y-0 desktop:before:left-0 desktop:before:w-0.5 desktop:before:bg-primary"
           : "text-sidebar-foreground/85 [@media(hover:hover)]:hover:bg-sidebar-accent/70 [@media(hover:hover)]:hover:text-foreground",

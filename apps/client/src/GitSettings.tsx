@@ -22,7 +22,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from "./components/ui/select.tsx";
-import { useSaveableSettingsEditor } from "./settings/shared.tsx";
+import {
+  saveFailureMessage,
+  useSaveableSettingsEditor,
+} from "./settings/shared.tsx";
 
 type Props = {
   hostKey: string;
@@ -259,7 +262,7 @@ export function SavedText({
       setError(
         err instanceof Error && err.message === "url"
           ? "Enter an http or https URL."
-          : "Could not save. Press Save or Enter to retry.",
+          : saveFailureMessage(),
       );
       return false;
     } finally {

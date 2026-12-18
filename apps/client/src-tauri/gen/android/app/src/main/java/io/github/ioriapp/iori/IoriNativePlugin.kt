@@ -7,6 +7,7 @@ import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
+import app.tauri.notification.NOTIFICATION_INTENT_KEY
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
@@ -39,7 +40,25 @@ class IoriNativePlugin(private val activity: Activity) : Plugin(activity) {
   }
 
   @Command
-  fun notificationReady(invoke: Invoke) = ui.notificationReady(invoke)
+  fun notificationReady(invoke: Invoke) {
+    // The notification plugin dismisses the tapped child before reporting
+    // the action. This also runs when a tap launches a stopped app.
+    val tappedId = activity.intent?.getIntExtra(NOTIFICATION_INTENT_KEY, -1)?.takeIf { it >= 2 }
+    IoriNotifications.refresh(activity, tappedId)
+    ui.notificationReady(invoke)
+  }
+
+  @Command
+  fun showNotification(invoke: Invoke) {
+    IoriNotifications.show(activity, invoke.getArgs())
+    invoke.resolve()
+  }
+
+  @Command
+  fun clearNotification(invoke: Invoke) {
+    IoriNotifications.clear(activity, invoke.getArgs().getInt("id"))
+    invoke.resolve()
+  }
 
   @Command
   fun backgroundConnection(invoke: Invoke) = ui.backgroundConnection(invoke)

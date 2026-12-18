@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
   AlertTriangle,
   ArrowDown,
@@ -38,7 +38,9 @@ import {
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuPortal,
   DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubContent,
@@ -46,6 +48,7 @@ import {
   DropdownMenuTrigger,
 } from "../../components/ui/dropdown-menu.tsx";
 import { Separator } from "../../components/ui/separator.tsx";
+import { useIsMobile } from "../../hooks/use-mobile.ts";
 import { formatUsageLength } from "../../usage-format.ts";
 import { CliIcon, useCliName, useI18n, useModelLabel } from "../context.tsx";
 import { ModelPicker } from "../ModelPicker.tsx";
@@ -90,7 +93,7 @@ export function CliModelSearch({
           type="button"
           variant="outline"
           size="sm"
-          className="h-7 w-full min-w-0 justify-between gap-1.5 border-input bg-card px-2 text-left text-xs font-normal text-foreground hover:bg-accent/60 max-md:h-9 dark:bg-input/25"
+          className="h-7 w-full min-w-0 justify-between gap-1.5 border-input bg-card px-2 text-left text-xs font-normal text-foreground hover:bg-accent/60 mobile:h-10 dark:bg-input/25"
           data-iori-action="candidate-model"
           data-iori-cli={item.cli}
           data-iori-model={item.model}
@@ -234,7 +237,7 @@ export function PermissionsPopover({
           disabled={!item.cli}
           aria-label={`${t("Permissions")}: ${summary}`}
           title={summary}
-          className="h-7 w-full min-w-0 justify-between gap-1.5 border-input bg-card px-2 text-left text-2xs font-normal text-foreground hover:bg-accent/60 max-md:h-8 max-md:w-auto max-md:max-w-full dark:bg-input/25"
+          className="h-7 w-full min-w-0 justify-between gap-1.5 border-input bg-card px-2 text-left text-2xs font-normal text-foreground hover:bg-accent/60 mobile:h-10 mobile:w-auto mobile:max-w-full dark:bg-input/25"
         >
           <span className="flex min-w-0 flex-1 items-center gap-1">
             <span className={compactLabelClass}>{t("Permissions")}:</span>
@@ -422,7 +425,7 @@ function UsagePopover({
           title={summary}
           data-iori-action="candidate-usage"
           className={cn(
-            "h-7 w-full min-w-0 justify-between gap-1.5 border-input bg-card px-2 text-left text-2xs font-normal text-foreground hover:bg-accent/60 max-md:h-8 max-md:w-auto max-md:max-w-full dark:bg-input/25",
+            "h-7 w-full min-w-0 justify-between gap-1.5 border-input bg-card px-2 text-left text-2xs font-normal text-foreground hover:bg-accent/60 mobile:h-10 mobile:w-auto mobile:max-w-full dark:bg-input/25",
             lowUsage && "border-status-waiting-border text-status-waiting-text",
           )}
         >
@@ -618,12 +621,12 @@ function UsagePopover({
 }
 
 const compactLabelClass =
-  "shrink-0 text-muted-foreground md:@2xl/candidates:hidden md:@md/orchestrator:hidden";
+  "shrink-0 text-muted-foreground desktop:pointer-fine:@2xl/candidates:hidden desktop:pointer-fine:@md/orchestrator:hidden";
 
 function candidateGridClass(showServiceTier: boolean) {
   return showServiceTier
-    ? "md:@2xl/candidates:grid-cols-[88px_minmax(0,2fr)_84px_104px_minmax(0,1fr)_140px_32px]"
-    : "md:@2xl/candidates:grid-cols-[88px_minmax(0,2.2fr)_84px_minmax(0,1fr)_140px_32px]";
+    ? "desktop:pointer-fine:@2xl/candidates:grid-cols-[88px_minmax(0,2fr)_84px_104px_minmax(0,1fr)_140px_32px]"
+    : "desktop:pointer-fine:@2xl/candidates:grid-cols-[88px_minmax(0,2.2fr)_84px_minmax(0,1fr)_140px_32px]";
 }
 
 function parentGridClass(
@@ -633,16 +636,16 @@ function parentGridClass(
 ) {
   if (showActions) {
     if (showEffort && showServiceTier)
-      return "md:@md/orchestrator:grid-cols-[minmax(0,1.5fr)_104px_104px_minmax(0,1.25fr)_32px]";
+      return "desktop:pointer-fine:@md/orchestrator:grid-cols-[minmax(0,1.5fr)_104px_104px_minmax(0,1.25fr)_32px]";
     return showEffort || showServiceTier
-      ? "md:@md/orchestrator:grid-cols-[minmax(0,1.5fr)_104px_minmax(0,1.25fr)_32px]"
-      : "md:@md/orchestrator:grid-cols-[minmax(0,1.5fr)_minmax(0,1.25fr)_32px]";
+      ? "desktop:pointer-fine:@md/orchestrator:grid-cols-[minmax(0,1.5fr)_104px_minmax(0,1.25fr)_32px]"
+      : "desktop:pointer-fine:@md/orchestrator:grid-cols-[minmax(0,1.5fr)_minmax(0,1.25fr)_32px]";
   }
   if (showEffort && showServiceTier)
-    return "md:@md/orchestrator:grid-cols-[minmax(0,1.5fr)_104px_104px_minmax(0,1.25fr)]";
+    return "desktop:pointer-fine:@md/orchestrator:grid-cols-[minmax(0,1.5fr)_104px_104px_minmax(0,1.25fr)]";
   return showEffort || showServiceTier
-    ? "md:@md/orchestrator:grid-cols-[minmax(0,1.5fr)_104px_minmax(0,1.25fr)]"
-    : "md:@md/orchestrator:grid-cols-[minmax(0,1.5fr)_minmax(0,1.25fr)]";
+    ? "desktop:pointer-fine:@md/orchestrator:grid-cols-[minmax(0,1.5fr)_104px_minmax(0,1.25fr)]"
+    : "desktop:pointer-fine:@md/orchestrator:grid-cols-[minmax(0,1.5fr)_minmax(0,1.25fr)]";
 }
 
 export function ExecutionHeading({
@@ -662,7 +665,7 @@ export function ExecutionHeading({
   return (
     <div
       className={cn(
-        "hidden items-center gap-2 border-b border-border py-1.5 text-2xs font-medium text-muted-foreground md:@2xl/candidates:grid md:@md/orchestrator:grid",
+        "hidden items-center gap-2 border-b border-border py-1.5 text-2xs font-medium text-muted-foreground desktop:pointer-fine:@2xl/candidates:grid desktop:pointer-fine:@md/orchestrator:grid",
         !parent && "px-2",
         parent
           ? parentGridClass(showEffort, showServiceTier, showActions)
@@ -677,6 +680,67 @@ export function ExecutionHeading({
       {!parent && <span>{t("Usage")}</span>}
       {(!parent || showActions) && <span aria-hidden="true" />}
     </div>
+  );
+}
+
+function CandidateCopyMenu({
+  label,
+  children,
+  disabled,
+}: {
+  label: string;
+  children: ReactNode;
+  disabled?: boolean;
+}) {
+  const mobile = useIsMobile();
+  const [expanded, setExpanded] = useState(false);
+  const title = (
+    <>
+      <Copy className="size-3.5" aria-hidden="true" />
+      {label}
+    </>
+  );
+
+  // On touch screens the targets share the parent menu's scroll area.
+  if (mobile || window.matchMedia("(pointer: coarse)").matches)
+    return (
+      <>
+        <DropdownMenuItem
+          disabled={disabled}
+          aria-expanded={expanded}
+          onSelect={(event) => {
+            event.preventDefault();
+            setExpanded(!expanded);
+          }}
+        >
+          {title}
+          <ChevronDown
+            className={cn("ml-auto", expanded && "rotate-180")}
+            aria-hidden="true"
+          />
+        </DropdownMenuItem>
+        {expanded && (
+          <DropdownMenuGroup
+            aria-label={label}
+            className="pl-4 [overflow-wrap:anywhere]"
+          >
+            {children}
+          </DropdownMenuGroup>
+        )}
+      </>
+    );
+
+  return (
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger disabled={disabled}>
+        {title}
+      </DropdownMenuSubTrigger>
+      <DropdownMenuPortal>
+        <DropdownMenuSubContent className="max-h-(--radix-dropdown-menu-content-available-height) max-w-(--radix-dropdown-menu-content-available-width) overflow-y-auto [overflow-wrap:anywhere]">
+          {children}
+        </DropdownMenuSubContent>
+      </DropdownMenuPortal>
+    </DropdownMenuSub>
   );
 }
 
@@ -877,7 +941,7 @@ export function ExecutionRow({
       ref={setNodeRef}
       className={cn(
         "relative flex min-w-0 flex-col transition-colors",
-        !parent && "px-2 py-2 hover:bg-accent/25 max-md:px-1 max-md:py-2.5",
+        !parent && "px-2 py-2 hover:bg-accent/25 mobile:px-1 mobile:py-2.5",
         parent && "py-2",
         lowUsage && "bg-status-waiting-bg/35",
         isDragging && "z-(--z-popover) bg-background shadow-md",
@@ -891,7 +955,7 @@ export function ExecutionRow({
     >
       <div
         className={cn(
-          "grid min-w-0 items-center gap-x-1.5 gap-y-2 md:gap-2",
+          "grid min-w-0 items-center gap-x-1.5 gap-y-2 desktop:gap-2",
           parent
             ? cn(
                 replaceModel ? "grid-cols-[minmax(0,1fr)_auto]" : "grid-cols-1",
@@ -916,7 +980,7 @@ export function ExecutionRow({
               variant="ghost"
               size="icon-xs"
               ref={setActivatorNodeRef}
-              className="relative size-6 cursor-grab touch-none text-muted-foreground hover:text-foreground max-md:size-9 [@media(pointer:coarse)]:before:absolute [@media(pointer:coarse)]:before:inset-1/2 [@media(pointer:coarse)]:before:size-11 [@media(pointer:coarse)]:before:-translate-x-1/2 [@media(pointer:coarse)]:before:-translate-y-1/2"
+              className="size-6 cursor-grab touch-none text-muted-foreground hover:text-foreground mobile:size-10 pointer-coarse:size-[44px]"
               data-iori-action="candidate-reorder"
               data-iori-candidate-priority={index! + 1}
               {...attributes}
@@ -941,7 +1005,7 @@ export function ExecutionRow({
               {index! + 1}
             </span>
             {onStep && (
-              <div className="hidden items-center md:inline-flex">
+              <div className="hidden items-center desktop:pointer-fine:inline-flex">
                 <button
                   type="button"
                   disabled={isFirst}
@@ -984,7 +1048,7 @@ export function ExecutionRow({
         {/* Tier 2 on Mobile / Inline Grid Cells on Desktop */}
         <div
           className={cn(
-            "col-span-full row-start-2 flex flex-wrap items-center gap-1.5 md:@2xl/candidates:contents md:@md/orchestrator:contents",
+            "col-span-full row-start-2 flex flex-wrap items-center gap-1.5 desktop:pointer-fine:@2xl/candidates:contents desktop:pointer-fine:@md/orchestrator:contents",
             !parent && "pl-7",
           )}
         >
@@ -998,13 +1062,13 @@ export function ExecutionRow({
                 value={item.effort}
                 options={effortOptions}
                 onChange={(effort) => onChange({ effort })}
-                className="gap-1 px-1.5 text-2xs max-md:h-8"
+                className="gap-1 px-1.5 text-2xs mobile:h-10"
               />
             </div>
           ) : (
             !parent && (
               <span
-                className="hidden md:@2xl/candidates:block"
+                className="hidden desktop:pointer-fine:@2xl/candidates:block"
                 aria-hidden="true"
               />
             )
@@ -1021,12 +1085,12 @@ export function ExecutionRow({
                   disabled={!item.cli}
                   options={tierOptions}
                   onChange={(serviceTier) => onChange({ serviceTier })}
-                  className="gap-1 px-1.5 text-2xs max-md:h-8"
+                  className="gap-1 px-1.5 text-2xs mobile:h-10"
                 />
               </div>
             ) : (
               <span
-                className="hidden md:@2xl/candidates:block"
+                className="hidden desktop:pointer-fine:@2xl/candidates:block"
                 aria-hidden="true"
               />
             ))}
@@ -1056,7 +1120,7 @@ export function ExecutionRow({
               </div>
             ) : (
               <span
-                className="hidden md:@2xl/candidates:block"
+                className="hidden desktop:pointer-fine:@2xl/candidates:block"
                 aria-hidden="true"
               />
             ))}
@@ -1066,13 +1130,13 @@ export function ExecutionRow({
         {parent && replaceModel && (
           <ActionsMenu
             label="Orchestrator action"
-            triggerClassName="col-start-[-2] row-start-1 justify-self-end max-md:size-11"
+            triggerClassName="col-start-[-2] row-start-1 justify-self-end mobile:size-11"
           >
             {replaceModel}
           </ActionsMenu>
         )}
         {!parent && (
-          <div className="col-start-3 row-start-1 flex items-center justify-end md:@2xl/candidates:col-start-[-2]">
+          <div className="col-start-3 row-start-1 flex items-center justify-end desktop:pointer-fine:@2xl/candidates:col-start-[-2]">
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
@@ -1080,9 +1144,9 @@ export function ExecutionRow({
                   variant="ghost"
                   size="icon-sm"
                   aria-label={t("Candidate actions")}
-                  className="shrink-0 text-muted-foreground max-md:size-11"
+                  className="shrink-0 text-muted-foreground mobile:size-11"
                 >
-                  <MoreHorizontal className="size-4 max-md:size-5" />
+                  <MoreHorizontal className="size-4 mobile:size-5" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent
@@ -1094,7 +1158,7 @@ export function ExecutionRow({
                     <DropdownMenuItem
                       disabled={isFirst}
                       onSelect={() => onStep(-1)}
-                      className="md:hidden"
+                      className="desktop:pointer-fine:hidden"
                     >
                       <ArrowUp className="size-3.5" aria-hidden="true" />
                       {t("Move up")}
@@ -1102,46 +1166,37 @@ export function ExecutionRow({
                     <DropdownMenuItem
                       disabled={isLast}
                       onSelect={() => onStep(1)}
-                      className="md:hidden"
+                      className="desktop:pointer-fine:hidden"
                     >
                       <ArrowDown className="size-3.5" aria-hidden="true" />
                       {t("Move down")}
                     </DropdownMenuItem>
-                    <DropdownMenuSeparator className="md:hidden" />
+                    <DropdownMenuSeparator className="desktop:pointer-fine:hidden" />
                   </>
                 )}
-                <DropdownMenuSub>
-                  <DropdownMenuSubTrigger>
-                    <Copy className="size-3.5" aria-hidden="true" />
-                    {t("Copy to difficulty")}
-                  </DropdownMenuSubTrigger>
-                  <DropdownMenuSubContent>
-                    {DIFFICULTY_LEVELS.map((level) => (
-                      <DropdownMenuItem
-                        key={level}
-                        onSelect={() => onCopyLevel?.(level)}
-                      >
-                        {t(DIFFICULTY_LABELS[level])}
-                      </DropdownMenuItem>
-                    ))}
-                  </DropdownMenuSubContent>
-                </DropdownMenuSub>
-                <DropdownMenuSub>
-                  <DropdownMenuSubTrigger>
-                    <Copy className="size-3.5" aria-hidden="true" />
-                    {t("Copy to role")}
-                  </DropdownMenuSubTrigger>
-                  <DropdownMenuSubContent>
-                    {roles?.map((targetRole) => (
-                      <DropdownMenuItem
-                        key={targetRole.id}
-                        onSelect={() => onCopyRole?.(targetRole.id)}
-                      >
-                        {targetRole.name}
-                      </DropdownMenuItem>
-                    ))}
-                  </DropdownMenuSubContent>
-                </DropdownMenuSub>
+                <CandidateCopyMenu label={t("Copy to difficulty")}>
+                  {DIFFICULTY_LEVELS.map((level) => (
+                    <DropdownMenuItem
+                      key={level}
+                      onSelect={() => onCopyLevel?.(level)}
+                    >
+                      {t(DIFFICULTY_LABELS[level])}
+                    </DropdownMenuItem>
+                  ))}
+                </CandidateCopyMenu>
+                <CandidateCopyMenu
+                  label={t("Copy to role")}
+                  disabled={!roles?.length}
+                >
+                  {roles?.map((targetRole) => (
+                    <DropdownMenuItem
+                      key={targetRole.id}
+                      onSelect={() => onCopyRole?.(targetRole.id)}
+                    >
+                      {targetRole.name}
+                    </DropdownMenuItem>
+                  ))}
+                </CandidateCopyMenu>
                 {replaceModel}
                 <DropdownMenuSeparator />
                 <DropdownMenuItem variant="destructive" onSelect={onRemove}>
@@ -1159,7 +1214,7 @@ export function ExecutionRow({
         <div
           className={cn(
             "mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-2xs",
-            !parent && "pl-7 md:@2xl/candidates:pl-[100px]",
+            !parent && "pl-7 desktop:pointer-fine:@2xl/candidates:pl-[100px]",
           )}
         >
           {!parent && (

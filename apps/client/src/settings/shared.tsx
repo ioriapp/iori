@@ -69,6 +69,16 @@ export type SettingsSection =
 
 export type Translate = (key: string) => string;
 
+export function saveFailureMessage(action: "save" | "button" = "save") {
+  if (window.matchMedia("(pointer: coarse)").matches)
+    return action === "save"
+      ? "Could not save. Select Save to try again."
+      : "Could not save settings. Retry saving.";
+  return action === "save"
+    ? "Could not save. Press Save or Enter to retry."
+    : "Could not save. Press the button or Enter to retry.";
+}
+
 export const SettingsDirtyContext = createContext<
   ((editorId: string, dirty: boolean) => void) | undefined
 >(undefined);

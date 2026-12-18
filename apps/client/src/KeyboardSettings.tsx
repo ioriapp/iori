@@ -176,7 +176,7 @@ export function KeyboardSettings({
     <>
       <SettingsSection
         title={t("Key band")}
-        className="max-md:[&>.section-heading]:flex-col"
+        className="mobile:[&>.section-heading]:flex-col [&_.page-actions]:max-w-full"
         description={
           <>
             <span className="block">
@@ -230,13 +230,13 @@ export function KeyboardSettings({
           />
         </FieldRow>
         <div
-          className="section-rows overflow-x-clip"
+          className="section-rows @container/keys"
           role="list"
           aria-label={t("Key band")}
         >
           {entries.map(({ key, visible, custom }, index) => (
             <div
-              className="flex min-h-10 items-center gap-2 py-2.5"
+              className="flex min-h-10 flex-wrap items-center gap-2 py-2.5 @md/keys:flex-nowrap"
               key={key.id}
               role="listitem"
               data-key-id={key.id}
@@ -244,7 +244,7 @@ export function KeyboardSettings({
             >
               <button
                 type="button"
-                className="grid size-7 shrink-0 cursor-grab touch-none place-items-center rounded-md border-0 bg-transparent text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 active:cursor-grabbing"
+                className="grid size-7 shrink-0 cursor-grab touch-none place-items-center rounded-md border-0 bg-transparent text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 active:cursor-grabbing pointer-coarse:min-h-[40px] pointer-coarse:min-w-[40px]"
                 aria-label={`${key.label} ${t("Drag to reorder")}`}
                 title={t("Drag to reorder")}
                 onPointerDown={(event) => dragStart(key.id, event)}
@@ -266,10 +266,10 @@ export function KeyboardSettings({
               >
                 <GripVertical className="size-3.5" aria-hidden="true" />
               </button>
-              <code className="min-w-0 flex-1 truncate font-mono text-sm text-foreground">
+              <code className="min-w-0 flex-1 font-mono text-sm text-foreground [overflow-wrap:anywhere]">
                 {key.label}
               </code>
-              <div className="flex shrink-0 items-center gap-0.5">
+              <div className="order-last flex min-w-0 basis-full items-center gap-0.5 @md/keys:order-none @md/keys:basis-auto">
                 <Button
                   type="button"
                   variant="ghost"
@@ -294,51 +294,52 @@ export function KeyboardSettings({
                 >
                   <ArrowDown className="size-3.5" aria-hidden="true" />
                 </Button>
-              </div>
-              {!custom && (
-                <Select
-                  value={layout.swipeUp[key.id] ?? "none"}
-                  onValueChange={(value) =>
-                    onChange({
-                      ...layout,
-                      swipeUp: {
-                        ...layout.swipeUp,
-                        [key.id]: value === "none" ? null : value,
-                      },
-                    })
-                  }
-                >
-                  <SelectTrigger
-                    size="sm"
-                    className="w-24 shrink-0"
-                    aria-label={`${key.label} ${t("Swipe up")}`}
-                    data-iori-swipe-key={key.id}
+                {!custom && (
+                  <Select
+                    value={layout.swipeUp[key.id] ?? "none"}
+                    onValueChange={(value) =>
+                      onChange({
+                        ...layout,
+                        swipeUp: {
+                          ...layout.swipeUp,
+                          [key.id]: value === "none" ? null : value,
+                        },
+                      })
+                    }
                   >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="none">{t("None")}</SelectItem>
-                    {entries.map(({ key: target }) => (
-                      <SelectItem key={target.id} value={target.id}>
-                        {target.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              )}
-              {custom && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={`${key.label} ${t("Remove")}`}
-                  title={t("Remove")}
-                  data-iori-action="keyboard-key-remove"
-                  onClick={() => removeKey(key.id)}
-                >
-                  <Trash2 className="size-3.5" aria-hidden="true" />
-                </Button>
-              )}
+                    <SelectTrigger
+                      size="sm"
+                      className="ml-1.5 min-w-0 flex-1 @md/keys:w-24 @md/keys:flex-none"
+                      aria-label={`${key.label} ${t("Swipe up")}`}
+                      data-iori-swipe-key={key.id}
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="none">{t("None")}</SelectItem>
+                      {entries.map(({ key: target }) => (
+                        <SelectItem key={target.id} value={target.id}>
+                          {target.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+                {custom && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    className="ml-auto @md/keys:ml-1.5"
+                    aria-label={`${key.label} ${t("Remove")}`}
+                    title={t("Remove")}
+                    data-iori-action="keyboard-key-remove"
+                    onClick={() => removeKey(key.id)}
+                  >
+                    <Trash2 className="size-3.5" aria-hidden="true" />
+                  </Button>
+                )}
+              </div>
               <Switch
                 checked={visible}
                 onCheckedChange={(value) => setVisible(key.id, value)}

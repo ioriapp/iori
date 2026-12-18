@@ -1140,6 +1140,8 @@ export function AgentsPage({
   );
 
   const addForm = (state: Adding) => {
+    const methodClass =
+      "h-auto min-h-8 max-w-full grow px-3 py-1 text-xs whitespace-normal pointer-coarse:min-h-[40px]";
     const update = (changes: Partial<Adding>) =>
       setAdding({
         ...state,
@@ -1149,36 +1151,39 @@ export function AgentsPage({
       });
     return (
       <div
-        className="flex min-w-0 flex-col divide-y divide-border-subtle"
+        className="@container/cli flex min-w-0 flex-col divide-y divide-border-subtle"
         data-iori-view="cli-definition-add"
         onKeyDown={(event) => saveOnEnter(event, () => void add())}
       >
-        <FlatSettingRow label={t("Add method")} className="py-3">
+        <FlatSettingRow
+          label={t("Add method")}
+          className="py-3 @max-xl/cli:flex-col @max-xl/cli:items-stretch"
+        >
           <ToggleGroup
             type="single"
             variant="outline"
-            className="flex-wrap max-md:w-full"
+            className="max-w-full flex-wrap @max-xl/cli:w-full"
             value={state.mode}
             aria-label={t("Add method")}
             onValueChange={(mode) => mode && update({ mode: mode as AddMode })}
           >
             <ToggleGroupItem
               value="simple"
-              className="h-8 px-3 text-xs max-md:flex-1"
+              className={methodClass}
               data-iori-action="cli-add-simple"
             >
               {t("Name and command")}
             </ToggleGroupItem>
             <ToggleGroupItem
               value="json"
-              className="h-8 px-3 text-xs max-md:flex-1"
+              className={methodClass}
               data-iori-action="cli-add-json"
             >
               {t("JSON")}
             </ToggleGroupItem>
             <ToggleGroupItem
               value="file"
-              className="h-8 px-3 text-xs max-md:flex-1"
+              className={methodClass}
               data-iori-action="cli-add-file"
             >
               {t("Upload file")}

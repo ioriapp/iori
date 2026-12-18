@@ -71,6 +71,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
@@ -231,6 +232,56 @@ function readViewState(value: unknown): FilesViewState {
 }
 
 const isMarkdown = (path?: string) => /\.(md|markdown)$/iu.test(path ?? "");
+
+const toolbarButtonClass =
+  "size-6 mobile:size-11 [@media(pointer:coarse)]:size-11";
+
+// Search stays closest to More when the list narrows. The visual order of
+// the other buttons is independent of the order in which they move to More.
+const toolbarPriority = [
+  "search",
+  "filter",
+  "newFile",
+  "newFolder",
+  "sort",
+  "reload",
+  "collapse",
+] as const;
+type ToolbarAction = (typeof toolbarPriority)[number];
+
+function useFilesToolbar(mobile: boolean) {
+  const [count, setCount] = useState(0);
+  const measure = useCallback((row: HTMLDivElement | null) => {
+    if (!row) return;
+    // Flex gives this row the space left by the intrinsic worktree picker
+    // and More. Overflowed buttons stay measurable outside the flex flow.
+    const buttons = toolbarPriority.map((name) =>
+      row.querySelector<HTMLButtonElement>(`[data-toolbar-action="${name}"]`)!,
+    );
+    const fit = () => {
+      let space = row.getBoundingClientRect().width;
+      const gap = parseFloat(getComputedStyle(row).columnGap);
+      let visible = 0;
+      for (const button of buttons) {
+        const width = button.getBoundingClientRect().width;
+        if (!width) break;
+        space -= width + (visible ? gap : 0);
+        if (space < 0) break;
+        visible++;
+      }
+      setCount(visible);
+    };
+    const observer = new ResizeObserver(fit);
+    observer.observe(row);
+    for (const button of buttons) observer.observe(button);
+    fit();
+    return () => observer.disconnect();
+  }, []);
+  const direct = new Set(
+    toolbarPriority.slice(0, mobile ? Math.min(2, count) : count),
+  );
+  return { measure, direct };
+}
 
 function sourceJumpPosition(
   { line, endLine = line }: LineJump,
@@ -433,43 +484,8 @@ function FilesWorkspace({
   );
   const tree = useRef<FileTreeHandle>(null);
   const editorRef = useRef<CodeEditorHandle>(null);
-  const listHeaderRef = useRef<HTMLDivElement>(null);
-  const moreRef = useRef<HTMLButtonElement>(null);
+  const { measure, direct } = useFilesToolbar(isMobile);
   const openAfterMenu = useRef<() => void>(undefined);
-  const [toolbarSlots, setToolbarSlots] = useState(1);
-  const compactToolbar = toolbarSlots < 8;
-  useLayoutEffect(() => {
-    const header = listHeaderRef.current;
-    const more = moreRef.current;
-    if (!header || !more) return;
-    // The label gets 10rem before any optional actions. Measure the actual
-    // icons, padding and gap, including the chevron on multi-worktree views.
-    const update = () => {
-      const picker = header.querySelector(".reading-worktree");
-      const name = header.querySelector(".reading-worktree-label");
-      if (!picker || !name || !more.offsetWidth) return;
-      const style = getComputedStyle(header);
-      const rem = parseFloat(
-        getComputedStyle(document.documentElement).fontSize,
-      );
-      const available =
-        header.getBoundingClientRect().width -
-        parseFloat(style.paddingLeft) -
-        parseFloat(style.paddingRight) -
-        (picker.getBoundingClientRect().width -
-          name.getBoundingClientRect().width) -
-        10 * rem;
-      const slot =
-        more.getBoundingClientRect().width + parseFloat(style.columnGap);
-      const count = Math.floor(available / slot);
-      setToolbarSlots(count >= 8 ? 8 : Math.max(1, Math.min(3, count)));
-    };
-    const observer = new ResizeObserver(update);
-    observer.observe(header);
-    observer.observe(more);
-    update();
-    return () => observer.disconnect();
-  }, [coarsePointer, isMobile, standalone, worktrees.length]);
   useEffect(() => {
     if (typeof window === "undefined" || !window.matchMedia) return;
     const media = window.matchMedia("(pointer: coarse)");
@@ -1435,136 +1451,141 @@ function FilesWorkspace({
     if (!searchOpen) setSearchFocus((value) => value + 1);
     setSearchOpen(!searchOpen);
   };
+  const actions: Record<Exclude<ToolbarAction, "sort">, MenuAction> = {
+    search: {
+      action: "open-workspace-search",
+      label: t("Search in workspace"),
+      icon: <Search />,
+      run: toggleSearch,
+      transfersFocus: !searchOpen,
+    },
+    filter: {
+      action: "open-file-filter",
+      label: t("Filter by file name"),
+      icon: <ListFilter />,
+      run: openFilter,
+      transfersFocus: true,
+    },
+    newFile: {
+      action: "files-toolbar-new-file",
+      label: t("New file…"),
+      icon: <FilePlus />,
+      run: () => setCreateTarget({ parentFolder: "", kind: "file" }),
+    },
+    newFolder: {
+      action: "files-toolbar-new-folder",
+      label: t("New folder…"),
+      icon: <FolderPlus />,
+      run: () => setCreateTarget({ parentFolder: "", kind: "directory" }),
+    },
+    reload: {
+      action: "files-toolbar-reload",
+      label: t("Reload"),
+      icon: <RotateCw />,
+      run: () => {
+        tree.current?.refresh();
+        setInfoRequest((value) => value + 1);
+        setGitStatusRequest((value) => value + 1);
+      },
+    },
+    collapse: {
+      action: "files-toolbar-collapse-all",
+      label: t("Collapse all"),
+      icon: <ChevronsDownUp />,
+      run: () => tree.current?.collapseAll(),
+    },
+  };
+  const toolbarButton = (name: ToolbarAction) => {
+    const item =
+      name === "sort"
+        ? {
+            action: "sort-files",
+            label: t("Sort"),
+            icon: <ArrowUpDown />,
+            run: undefined,
+          }
+        : actions[name];
+    const visible = direct.has(name);
+    return (
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        className={cn(
+          toolbarButtonClass,
+          !visible && "invisible absolute",
+          name === "sort" && sortOrder === "modified" && "text-primary",
+          name === "search" &&
+            "aria-pressed:bg-accent aria-pressed:text-accent-foreground",
+        )}
+        inert={!visible}
+        aria-label={item.label}
+        aria-pressed={name === "search" ? searchOpen : undefined}
+        title={item.label}
+        data-iori-action={visible ? item.action : undefined}
+        data-toolbar-action={name}
+        onClick={item.run}
+      >
+        {item.icon}
+      </Button>
+    );
+  };
+  const menuItem = (name: keyof typeof actions) => {
+    if (direct.has(name)) return null;
+    const item = actions[name];
+    return (
+      <DropdownMenuItem
+        data-iori-action={item.action}
+        onSelect={() => {
+          if (item.transfersFocus) openAfterMenu.current = item.run;
+          else void item.run();
+        }}
+      >
+        {item.icon}
+        {item.label}
+      </DropdownMenuItem>
+    );
+  };
   const list = (
     <>
       <div
-        ref={listHeaderRef}
         className="flex h-9 min-w-0 flex-none items-center gap-0 px-1 mobile:h-11 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:gap-0.5 [@media(pointer:coarse)]:px-1.5"
         data-iori-part="files-list-header"
       >
-        <div className="flex min-w-0 flex-1">
-          <WorktreePicker
-            label={label}
-            root={root}
-            worktrees={worktrees}
-            onSelect={
-              onSelectWorktree
-                ? (path) => guardLeave(() => onSelectWorktree(path))
-                : undefined
-            }
-            field="files-worktree"
-          />
+        <WorktreePicker
+          label={label}
+          labelClassName="max-w-[10rem]"
+          root={root}
+          worktrees={worktrees}
+          onSelect={
+            onSelectWorktree
+              ? (path) => guardLeave(() => onSelectWorktree(path))
+              : undefined
+          }
+          field="files-worktree"
+        />
+        <div
+          ref={measure}
+          className="relative flex min-w-0 flex-1 items-center justify-end gap-[inherit]"
+        >
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              {toolbarButton("sort")}
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">{sortChoices}</DropdownMenuContent>
+          </DropdownMenu>
+          {toolbarButton("newFile")}
+          {toolbarButton("newFolder")}
+          {toolbarButton("reload")}
+          {toolbarButton("collapse")}
+          {toolbarButton("filter")}
+          {toolbarButton("search")}
         </div>
-        {!compactToolbar && (
-          <>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  className={cn(
-                    "size-6 mobile:size-11 [@media(pointer:coarse)]:size-11",
-                    sortOrder === "modified" && "text-primary",
-                  )}
-                  aria-label={t("Sort")}
-                  title={t("Sort")}
-                  data-iori-action="sort-files"
-                >
-                  <ArrowUpDown />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                {sortChoices}
-              </DropdownMenuContent>
-            </DropdownMenu>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="size-6 mobile:size-11 [@media(pointer:coarse)]:size-11"
-              aria-label={t("New file…")}
-              title={t("New file…")}
-              data-iori-action="files-toolbar-new-file"
-              onClick={() =>
-                setCreateTarget({ parentFolder: "", kind: "file" })
-              }
-            >
-              <FilePlus />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="size-6 mobile:size-11 [@media(pointer:coarse)]:size-11"
-              aria-label={t("New folder…")}
-              title={t("New folder…")}
-              data-iori-action="files-toolbar-new-folder"
-              onClick={() =>
-                setCreateTarget({ parentFolder: "", kind: "directory" })
-              }
-            >
-              <FolderPlus />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="size-6 mobile:size-11 [@media(pointer:coarse)]:size-11"
-              aria-label={t("Reload")}
-              title={t("Reload")}
-              data-iori-action="files-toolbar-reload"
-              onClick={() => {
-                tree.current?.refresh();
-                setInfoRequest((value) => value + 1);
-                setGitStatusRequest((value) => value + 1);
-              }}
-            >
-              <RotateCw />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="size-6 mobile:size-11 [@media(pointer:coarse)]:size-11"
-              aria-label={t("Collapse all")}
-              title={t("Collapse all")}
-              data-iori-action="files-toolbar-collapse-all"
-              onClick={() => tree.current?.collapseAll()}
-            >
-              <ChevronsDownUp />
-            </Button>
-          </>
-        )}
-        {toolbarSlots >= 3 && (
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="size-6 mobile:size-11 [@media(pointer:coarse)]:size-11"
-            aria-label={t("Filter by file name")}
-            title={t("Filter by file name")}
-            data-iori-action="open-file-filter"
-            onClick={openFilter}
-          >
-            <ListFilter />
-          </Button>
-        )}
-        {toolbarSlots >= 2 && (
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="size-6 mobile:size-11 aria-pressed:bg-accent aria-pressed:text-accent-foreground [@media(pointer:coarse)]:size-11"
-            aria-label={t("Search in workspace")}
-            aria-pressed={searchOpen}
-            title={t("Search in workspace")}
-            data-iori-action="open-workspace-search"
-            onClick={toggleSearch}
-          >
-            <Search />
-          </Button>
-        )}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
-              ref={moreRef}
               variant="ghost"
               size="icon-sm"
-              className="size-6 mobile:size-11 [@media(pointer:coarse)]:size-11"
+              className={toolbarButtonClass}
               aria-label={t("More actions")}
               title={t("More actions")}
               data-iori-action="files-toolbar-more"
@@ -1582,63 +1603,21 @@ function FilesWorkspace({
               open();
             }}
           >
-            {toolbarSlots < 3 && (
-              <>
-                <DropdownMenuItem
-                  data-iori-action="open-file-filter"
-                  onSelect={() => {
-                    openAfterMenu.current = openFilter;
-                  }}
-                >
-                  <ListFilter />
-                  {t("Filter by file name")}
-                </DropdownMenuItem>
-                {toolbarSlots < 2 && (
-                  <DropdownMenuItem
-                    data-iori-action="open-workspace-search"
-                    onSelect={() => {
-                      if (searchOpen) toggleSearch();
-                      else openAfterMenu.current = toggleSearch;
-                    }}
-                  >
-                    <Search />
-                    {t("Search in workspace")}
-                  </DropdownMenuItem>
-                )}
-                <DropdownMenuSeparator />
-              </>
-            )}
-            {compactToolbar && (
-              <>
-                <DropdownMenuItem
-                  data-iori-action="files-toolbar-new-file"
-                  onSelect={() =>
-                    setCreateTarget({ parentFolder: "", kind: "file" })
-                  }
-                >
-                  <FilePlus />
-                  {t("New file…")}
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  data-iori-action="files-toolbar-new-folder"
-                  onSelect={() =>
-                    setCreateTarget({ parentFolder: "", kind: "directory" })
-                  }
-                >
-                  <FolderPlus />
-                  {t("New folder…")}
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  data-iori-action="files-toolbar-reload"
-                  onSelect={() => {
-                    tree.current?.refresh();
-                    setInfoRequest((value) => value + 1);
-                    setGitStatusRequest((value) => value + 1);
-                  }}
-                >
-                  <RotateCw />
-                  {t("Reload")}
-                </DropdownMenuItem>
+            {menuItem("filter")}
+            {menuItem("search")}
+            {!direct.has("filter") && <DropdownMenuSeparator />}
+            {menuItem("newFile")}
+            {menuItem("newFolder")}
+            {menuItem("reload")}
+            {!direct.has("sort") &&
+              (coarsePointer || isMobile || narrow ? (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuLabel>{t("Sort")}</DropdownMenuLabel>
+                  {sortChoices}
+                  <DropdownMenuSeparator />
+                </>
+              ) : (
                 <DropdownMenuSub>
                   <DropdownMenuSubTrigger
                     data-iori-action="sort-files"
@@ -1649,16 +1628,9 @@ function FilesWorkspace({
                   </DropdownMenuSubTrigger>
                   <DropdownMenuSubContent>{sortChoices}</DropdownMenuSubContent>
                 </DropdownMenuSub>
-                <DropdownMenuItem
-                  data-iori-action="files-toolbar-collapse-all"
-                  onSelect={() => tree.current?.collapseAll()}
-                >
-                  <ChevronsDownUp />
-                  {t("Collapse all")}
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-              </>
-            )}
+              ))}
+            {menuItem("collapse")}
+            {!direct.has("collapse") && <DropdownMenuSeparator />}
             {uploads.folderActions("", true).map((item) => (
               <DropdownMenuItem
                 key={item.action}

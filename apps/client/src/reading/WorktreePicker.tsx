@@ -1,5 +1,6 @@
 import { Fragment } from "react";
 import { worktreeOrder } from "@iori/protocol";
+import { cn } from "cn";
 import { ChevronDown, GitBranch } from "lucide-react";
 import { NameEllipsis } from "./PathEllipsis.tsx";
 import { Button } from "../components/ui/button";
@@ -26,12 +27,14 @@ export function WorktreePicker({
   worktrees,
   onSelect,
   field,
+  labelClassName,
 }: {
   label: string;
   root: string;
   worktrees: WorktreeChoice[];
   onSelect?: (path: string) => void;
   field: string;
+  labelClassName?: string;
 }) {
   const sorted = [...worktrees].sort(worktreeOrder);
   const separated = sorted.length > 1 && sorted.some((w) => w.primary);
@@ -41,7 +44,10 @@ export function WorktreePicker({
         className="size-3.5 shrink-0 text-muted-foreground"
         aria-hidden="true"
       />
-      <NameEllipsis text={label} className="reading-worktree-label flex-1" />
+      <NameEllipsis
+        text={label}
+        className={cn("reading-worktree-label flex-1", labelClassName)}
+      />
     </>
   );
   const title = label === root ? root : `${label}\n${root}`;

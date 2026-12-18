@@ -206,22 +206,7 @@ export const native = {
     notification: import("@iori/protocol").CliNotification & {
       repeatedOutput?: boolean;
     },
-  ) => {
-    if (!mobile) return invoke<void>("native_notify", { notification });
-    const options = {
-      id: notification.id,
-      title: notification.title,
-      body: notification.body,
-      icon: "ic_stat_iori",
-      extra: { target: notification.target },
-    };
-    // Android's official plugin uses sourceJson for notification click intents.
-    // Its Rust builder currently omits that field; use the plugin's show command.
-    return invoke<void>("plugin:notification|show", {
-      ...options,
-      sourceJson: JSON.stringify(options),
-    });
-  },
+  ) => invoke<void>("native_notify", { notification }),
   unifiedPush: {
     distributors: () =>
       mobile

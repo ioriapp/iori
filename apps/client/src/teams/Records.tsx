@@ -46,12 +46,12 @@ function Filter({
   onChange: (value: string) => void;
 }) {
   return (
-    <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground max-md:flex-col max-md:items-start max-md:gap-1">
+    <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground mobile:flex-col mobile:items-start mobile:gap-1">
       <span className="shrink-0">{label}</span>
       <Select value={value} onValueChange={onChange}>
         <SelectTrigger
           aria-label={label}
-          className="h-8 w-auto min-w-22 text-xs max-md:min-w-25"
+          className="h-8 w-auto min-w-22 text-xs mobile:min-w-25"
         >
           <SelectValue />
         </SelectTrigger>
@@ -325,14 +325,14 @@ function HostRecords({
 
   return (
     <section
-      className="flex min-h-full w-full flex-col bg-background text-foreground md:h-full md:min-h-0 md:flex-row"
+      className="flex min-h-full w-full flex-col bg-background text-foreground desktop:h-full desktop:min-h-0 desktop:flex-row"
       data-iori-view="records"
     >
       <div
         data-iori-records-main
         className={cn(
-          "min-w-0 flex-1 px-4 py-5 pb-8 md:overflow-auto md:px-6",
-          selected && "max-md:hidden",
+          "min-w-0 flex-1 px-4 py-5 pb-8 desktop:overflow-auto desktop:px-6",
+          selected && "mobile:hidden",
         )}
       >
         <div className="flex w-full min-w-0 flex-col gap-5">
@@ -341,7 +341,7 @@ function HostRecords({
             <div
               className={cn(
                 "flex flex-wrap items-center gap-2",
-                custom && "max-md:w-full",
+                custom && "mobile:w-full",
               )}
             >
               <Filter
@@ -372,12 +372,12 @@ function HostRecords({
                 }}
               />
               {custom && (
-                <div className="flex flex-wrap items-center gap-2 max-md:w-full max-md:items-start">
-                  <label className="flex items-center justify-between gap-2 text-xs text-muted-foreground max-md:min-w-0 max-md:flex-1 max-md:flex-col max-md:items-start max-md:gap-1">
+                <div className="flex flex-wrap items-center gap-2 mobile:w-full mobile:items-start">
+                  <label className="flex items-center justify-between gap-2 text-xs text-muted-foreground mobile:min-w-0 mobile:flex-1 mobile:flex-col mobile:items-start mobile:gap-1">
                     <span>{t("Start date (optional)")}</span>
                     <Input
                       type="date"
-                      className="h-8 w-auto min-w-0 text-xs [color-scheme:light] dark:[color-scheme:dark] max-md:w-full"
+                      className="h-8 w-auto min-w-0 text-xs [color-scheme:light] dark:[color-scheme:dark] mobile:w-full"
                       value={startDate}
                       onChange={(event) =>
                         setPreferences((value) => ({
@@ -391,11 +391,11 @@ function HostRecords({
                       }
                     />
                   </label>
-                  <label className="flex items-center justify-between gap-2 text-xs text-muted-foreground max-md:min-w-0 max-md:flex-1 max-md:flex-col max-md:items-start max-md:gap-1">
+                  <label className="flex items-center justify-between gap-2 text-xs text-muted-foreground mobile:min-w-0 mobile:flex-1 mobile:flex-col mobile:items-start mobile:gap-1">
                     <span>{t("End date (optional)")}</span>
                     <Input
                       type="date"
-                      className="h-8 w-auto min-w-0 text-xs [color-scheme:light] dark:[color-scheme:dark] max-md:w-full"
+                      className="h-8 w-auto min-w-0 text-xs [color-scheme:light] dark:[color-scheme:dark] mobile:w-full"
                       value={endDate}
                       min={startDate || undefined}
                       onChange={(event) =>
@@ -536,14 +536,14 @@ function HostRecords({
                     onSelect={selectCandidate}
                     t={t}
                   />
-                  <div className="min-w-0 md:overflow-x-auto">
+                  <div className="min-w-0 desktop:overflow-x-auto">
                     <div
-                      className="flex flex-col divide-y divide-border-subtle border-y border-border md:grid md:grid-cols-[minmax(12.5rem,2fr)_repeat(9,minmax(max-content,1fr))] md:gap-x-2 md:divide-y-0 md:border-t-0 md:border-b-0"
+                      className="flex flex-col divide-y divide-border-subtle border-y border-border desktop:grid desktop:grid-cols-[minmax(12.5rem,2fr)_repeat(9,minmax(max-content,1fr))] desktop:gap-x-2 desktop:divide-y-0 desktop:border-t-0 desktop:border-b-0"
                       role="table"
                       aria-label={role ?? "Records"}
                     >
                       <div
-                        className="hidden items-center border-b border-border pb-2.5 text-2xs font-medium text-muted-foreground md:col-span-full md:grid md:grid-cols-subgrid"
+                        className="hidden items-center border-b border-border pb-2.5 text-2xs font-medium text-muted-foreground desktop:col-span-full desktop:grid desktop:grid-cols-subgrid"
                         role="row"
                       >
                         {["Candidate", ...columns].map((column, index) => (
@@ -642,7 +642,7 @@ function HostRecords({
                             <div
                               role="row"
                               className={cn(
-                                "grid w-full cursor-pointer grid-cols-1 gap-1.5 px-1 py-3 text-left text-xs tabular-nums transition-colors md:col-span-full md:grid-cols-subgrid md:items-center md:gap-y-0 md:border-b md:border-border-subtle md:px-0 md:py-3",
+                                "grid w-full cursor-pointer grid-cols-1 gap-1.5 px-1 py-3 text-left text-xs tabular-nums transition-colors desktop:col-span-full desktop:grid-cols-subgrid desktop:items-center desktop:gap-y-0 desktop:border-b desktop:border-border-subtle desktop:px-0 desktop:py-3",
                                 isSelected
                                   ? "bg-primary/14"
                                   : "bg-transparent [@media(hover:hover)]:hover:bg-accent/40",
@@ -681,24 +681,24 @@ function HostRecords({
                               </span>
                               {values.map((value, index) => (
                                 <span
-                                  className="flex min-w-0 justify-between gap-3 text-xs tabular-nums md:block md:text-right md:text-2xs md:whitespace-nowrap"
+                                  className="flex min-w-0 justify-between gap-3 text-xs tabular-nums desktop:block desktop:text-right desktop:text-2xs desktop:whitespace-nowrap"
                                   role="cell"
                                   key={columns[index]}
                                 >
-                                  <span className="text-muted-foreground md:hidden">
+                                  <span className="text-muted-foreground desktop:hidden">
                                     {t(columns[index]!)}
                                   </span>
                                   {value !== undefined && (
                                     <span
                                       className={cn(
                                         index === 2 &&
-                                          "relative inline-block md:items-end",
+                                          "relative inline-block desktop:items-end",
                                       )}
                                     >
                                       {value}
                                       {index === 2 && (
                                         <span
-                                          className="absolute top-[calc(100%+0.25rem)] right-0 hidden h-1 w-full max-w-18 overflow-hidden rounded-sm bg-muted md:block"
+                                          className="absolute top-[calc(100%+0.25rem)] right-0 hidden h-1 w-full max-w-18 overflow-hidden rounded-sm bg-muted desktop:block"
                                           aria-hidden="true"
                                         >
                                           <span

@@ -493,7 +493,7 @@ pub(crate) async fn native_unifiedpush_state(
     .await
 }
 
-async fn android_native_call(
+pub(crate) async fn android_native_call(
     context: &NativeContext,
     command: &str,
     args: serde_json::Value,

@@ -545,6 +545,7 @@ export function SettingsDialog({
               ref={contentRef}
               className={cn(
                 "min-w-0 flex-1 overflow-y-auto bg-background px-8 pt-6 pb-14 mobile:px-4 mobile:pt-5 mobile:pb-12",
+                "[&_.field-control]:flex-wrap mobile:[&_.field-copy]:min-w-[min(8rem,100%)] [&_.section-save>div]:max-w-full",
                 !mobileDetail && "mobile:hidden",
               )}
             >

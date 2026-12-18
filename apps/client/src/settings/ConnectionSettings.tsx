@@ -280,7 +280,9 @@ function RelaySettings({
           {state.host?.connectionScope === "loopback" && (
             <span className="block">
               {t(
-                "Only this PC can connect. Relay settings take effect when you allow connections from other devices.",
+                state.initial?.canSetupHost
+                  ? "Only this PC can connect. Relay settings take effect when you allow connections from other devices."
+                  : "Relay settings take effect when you allow connections from other devices in iori on the PC running the Host.",
               )}
             </span>
           )}
@@ -570,7 +572,7 @@ export function ConnectionSettings({
               {t("Connected")}
             </span>
           ) : !state.revoked && disconnectedSeconds >= 5 ? (
-            <span className="inline-flex items-center gap-2 text-xs text-muted-foreground">
+            <span className="inline-flex flex-wrap items-center justify-end gap-2 text-xs text-muted-foreground">
               {t("Reconnecting…")}
               <Button
                 variant="outline"

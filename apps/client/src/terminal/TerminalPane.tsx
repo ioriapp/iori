@@ -1028,9 +1028,10 @@ export function TerminalPane({
     const cwd = () => pasteTargetRef.current.summary.cwd;
     const openFile = (file: OpenFile) => openFileRef.current(file);
     const openUri = (uri: string) => openFileUri(uri, transport, cwd, openFile);
+    const canPortForward = native.canPortForward();
     const showLocalPort = () => setShowLocalPortNotice(true);
     const openLink = (uri: string) => {
-      const kind = terminalUrlKind(uri, native.isProductWeb);
+      const kind = terminalUrlKind(uri, !canPortForward);
       if (!kind) return;
       if (kind === "local") return showLocalPort();
       const state = connection.getSnapshot();
@@ -1039,7 +1040,7 @@ export function TerminalPane({
         state.initial?.hosts.find((item) => item.publicKey === hostKey) ??
         (state.host?.publicKey === hostKey ? state.host : undefined);
       const parsed =
-        native.canPortForward() && host && hostSupportsPortForwarding(host)
+        canPortForward && host && hostSupportsPortForwarding(host)
           ? parseLocalhostUrl(uri)
           : null;
       if (host && parsed) {
@@ -1100,7 +1101,7 @@ export function TerminalPane({
     const hoverOscLink = (event: MouseEvent, uri: string) => {
       // xterm exposes all OSC protocols when file links are enabled.
       const allowed =
-        terminalUrlKind(uri, native.isProductWeb) || parseFileUri(uri);
+        terminalUrlKind(uri, !canPortForward) || parseFileUri(uri);
       queueMicrotask(() => {
         ignoredOscLinkRef.current = allowed ? undefined : hoveredLink(terminal);
         showLinkClickable(event.ctrlKey);
@@ -1144,7 +1145,7 @@ export function TerminalPane({
     const pathLinks = terminalPathLinks(terminal, transport, cwd, openFile, {
       opens: opensLink,
       hover: hoverLink,
-      onLocalPort: native.isProductWeb ? showLocalPort : undefined,
+      onLocalPort: canPortForward ? undefined : showLocalPort,
     });
     terminal.registerLinkProvider({
       provideLinks: (y, callback) => {
@@ -1324,7 +1325,7 @@ export function TerminalPane({
         pathLinks,
         openLink,
         openUri,
-        native.isProductWeb,
+        !canPortForward,
       );
       if (typeof opened === "boolean") {
         if (!opened) focusFromTap();
@@ -2142,9 +2143,11 @@ export function TerminalPane({
           role="status"
         >
           <span className="min-w-0 flex-1">
-            {t(
-              "The browser can't forward ports from the Host. Open this link in iori Client on your PC.",
-            )}
+            {native.isProductWeb
+              ? t(
+                  "The browser can't forward ports from the Host. Open this link in iori Client on your PC.",
+                )
+              : t("Open this link in iori Client on your PC.")}
           </span>
           <Button
             variant="ghost"

@@ -785,9 +785,10 @@ export function Navigation({
   const isMac =
     clientOs === "macos" ||
     (typeof navigator !== "undefined" && /Mac/i.test(navigator.platform));
-  const quickOpenLabel = isMobile
-    ? t("Quick Open")
-    : `${t("Quick Open")} (${isMac ? "Cmd+Shift+K" : "Ctrl+Shift+K"})`;
+  const quickOpenLabel =
+    isMobile || window.matchMedia("(pointer: coarse)").matches
+      ? t("Quick Open")
+      : `${t("Quick Open")} (${isMac ? "Cmd+Shift+K" : "Ctrl+Shift+K"})`;
   const renderedHosts = hosts.map(hostSection);
   const filterEmpty =
     !dataNotices.length && !visibleWorktreeCount && (activeOnly || needle);

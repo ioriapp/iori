@@ -12,6 +12,66 @@ import {
 } from "./fixtures/test.ts";
 
 test(
+  "横向きのスマホで新しいTeamの候補を末尾までスクロールして既存のTeamを選べる",
+  { tag: ["@phone", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    await createTeam(app, { name: "Existing development", makeDefault: false });
+    await page.setViewportSize({ width: 844, height: 390 });
+    await app.open(page);
+    await page.getByRole("button", { name: "Open sidebar" }).tap();
+    await page
+      .getByRole("button", { name: "AI Agents/Teams", exact: true })
+      .tap();
+    await page.getByRole("button", { name: "New team", exact: true }).tap();
+    const dialog = page.getByRole("dialog", { name: "New team" });
+    const parent = dialog.getByRole("group", { name: "Orchestrator" });
+    await expect(parent).toBeVisible();
+    await dialog
+      .getByRole("option", { name: "Development", exact: true })
+      .hover();
+    await page.mouse.wheel(0, 390);
+    const existing = dialog.getByRole("option", {
+      name: "Existing development",
+    });
+    await expect(existing).toBeInViewport({ ratio: 1 });
+    await existing.tap();
+    await expect(parent).toBeHidden();
+  },
+);
+
+test(
+  "狭い画面で文字を拡大してもCLIの追加方法がすべて収まりファイルのアップロードを選べる",
+  { tag: ["@phone", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    await page.setViewportSize({ width: 320, height: 550 });
+    await app.open(page);
+    await page.getByRole("button", { name: "Open sidebar" }).tap();
+    await page.getByRole("button", { name: "Settings", exact: true }).tap();
+    await page.getByRole("button", { name: "Display", exact: true }).tap();
+    const increase = page.getByRole("button", { name: "Increase text size" });
+    for (let i = 0; i < 8; i++) await increase.tap();
+    await expect(increase).toBeDisabled();
+    await page.getByRole("button", { name: "Close", exact: true }).tap();
+    await page.getByRole("button", { name: "Open sidebar" }).tap();
+    await page
+      .getByRole("button", { name: "AI Agents/Teams", exact: true })
+      .tap();
+    await page.getByRole("button", { name: "AI Agents", exact: true }).tap();
+    await page.getByRole("button", { name: "Add CLI", exact: true }).tap();
+    const methods = page.getByRole("radiogroup", { name: "Add method" });
+    await methods.scrollIntoViewIfNeeded();
+    for (const name of ["Name and command", "JSON", "Upload file"]) {
+      await expect(methods.getByRole("radio", { name })).toBeInViewport({
+        ratio: 1,
+      });
+    }
+    const upload = methods.getByRole("radio", { name: "Upload file" });
+    await upload.tap();
+    await expect(upload).toBeChecked();
+  },
+);
+
+test(
   "チームを編集して保存し保存の競合を解決する",
   { tag: "@desktop" },
   async ({ page, registeredApp: app }) => {

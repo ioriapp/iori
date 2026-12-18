@@ -373,7 +373,7 @@ function ExcludeSection({
   return (
     <SettingsSection
       title={t("Exclude")}
-      className="max-md:[&>.section-heading]:flex-col"
+      className="mobile:[&>.section-heading]:flex-col"
       description={t(
         "Configure glob patterns to exclude files and folders from the file tree, file search, workspace search, and ZIP downloads. Saving also updates open Files tabs. Files opened directly by path and files already open are not affected.",
       )}
@@ -450,7 +450,7 @@ function ExcludeSection({
                       type="button"
                       variant="ghost"
                       size="icon-sm"
-                      className="text-foreground hover:text-primary max-sm:size-10"
+                      className="text-foreground hover:text-primary mobile:size-10"
                       aria-label={t("OK")}
                       title={t("OK")}
                       data-iori-action="workspace-files-exclude-edit-confirm"
@@ -462,7 +462,7 @@ function ExcludeSection({
                       type="button"
                       variant="ghost"
                       size="icon-sm"
-                      className="text-muted-foreground hover:text-foreground max-sm:size-10"
+                      className="text-muted-foreground hover:text-foreground mobile:size-10"
                       aria-label={t("Cancel")}
                       title={t("Cancel")}
                       data-iori-action="workspace-files-exclude-edit-cancel"
@@ -491,7 +491,7 @@ function ExcludeSection({
                     type="button"
                     variant="ghost"
                     size="icon-sm"
-                    className="text-muted-foreground hover:text-foreground max-sm:size-10"
+                    className="text-muted-foreground hover:text-foreground mobile:size-10"
                     aria-label={t("Edit Exclude Item")}
                     title={t("Edit Exclude Item")}
                     data-iori-action="workspace-files-exclude-edit"
@@ -503,7 +503,7 @@ function ExcludeSection({
                     type="button"
                     variant="ghost"
                     size="icon-sm"
-                    className="text-muted-foreground hover:text-destructive max-sm:size-10"
+                    className="text-muted-foreground hover:text-destructive mobile:size-10"
                     aria-label={t("Remove Exclude Item")}
                     title={t("Remove Exclude Item")}
                     data-iori-action="workspace-files-exclude-remove"
@@ -518,13 +518,13 @@ function ExcludeSection({
         </div>
       )}
       <div className="flex min-w-0 flex-col gap-1.5">
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
           <Input
             value={newPattern}
             placeholder={t("Exclude Pattern...")}
             aria-label={t("Exclude Pattern...")}
             aria-invalid={Boolean(addError)}
-            className="min-w-0 flex-1 font-mono text-xs [font-variant-ligatures:none]"
+            className="min-w-0 flex-[1_1_8rem] font-mono text-xs [font-variant-ligatures:none]"
             data-iori-field="workspace-files-exclude-add"
             autoCapitalize="none"
             autoCorrect="off"

@@ -117,7 +117,12 @@ export function FlatSettingRow({
     >
       {label !== undefined || description !== undefined ? (
         <>
-          <div className={cn("min-w-0", !stacked && "flex-1")}>
+          <div
+            className={cn(
+              "min-w-0",
+              !stacked && "flex-1 mobile:min-w-[min(8rem,100%)]",
+            )}
+          >
             {labelElement && (
               <div className="[word-break:auto-phrase]">{labelElement}</div>
             )}
@@ -129,8 +134,8 @@ export function FlatSettingRow({
           </div>
           <div
             className={cn(
-              "min-w-0",
-              stacked ? "w-full" : "flex shrink-0 items-center gap-2",
+              "min-w-0 max-w-full",
+              stacked ? "w-full" : "flex shrink-0 flex-wrap items-center gap-2",
             )}
           >
             {children}

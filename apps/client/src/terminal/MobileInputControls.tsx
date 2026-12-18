@@ -389,7 +389,7 @@ export function MobileInputControls({
             <Textarea
               ref={bindField}
               rows={1}
-              className="max-h-full min-h-[40px] min-w-0 flex-1 field-sizing-fixed overflow-y-auto rounded-md border border-input bg-card px-2.5 py-2 text-[1rem] leading-5 text-foreground [@media(max-height:499px)]:max-h-[calc(2lh+1rem+2px)]"
+              className="max-h-[min(100%,calc(5lh+1rem+2px),calc(var(--iori-safe-height)*0.28))] min-h-[40px] min-w-0 flex-1 field-sizing-fixed resize-none overflow-y-auto rounded-md border border-input bg-card px-2.5 py-2 text-[1rem] leading-5 text-foreground [@media(max-height:499px)]:max-h-[min(100%,calc(2lh+1rem+2px))]"
               value={batchText}
               onChange={(event) => onBatchText(event.target.value)}
               onBlur={onBatchBlur}
@@ -447,7 +447,7 @@ export function MobileInputControls({
             </div>
             <Textarea
               ref={bindExpandedField}
-              className="min-h-0 flex-1 field-sizing-fixed overflow-y-auto text-[1rem] leading-normal"
+              className="min-h-0 flex-1 field-sizing-fixed resize-none overflow-y-auto text-[1rem] leading-normal"
               value={batchText}
               onChange={(event) => onBatchText(event.target.value)}
               onFocus={() => {

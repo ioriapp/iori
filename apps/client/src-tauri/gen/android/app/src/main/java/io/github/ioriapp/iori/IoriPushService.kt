@@ -1,10 +1,8 @@
 package io.github.ioriapp.iori
 
 import android.content.Context
-import app.tauri.notification.Notification
 import app.tauri.notification.NotificationStorage
 import app.tauri.notification.TauriNotificationManager
-import app.tauri.plugin.JSObject
 import com.fasterxml.jackson.databind.ObjectMapper
 import org.json.JSONObject
 import org.unifiedpush.android.connector.FailedReason
@@ -46,21 +44,10 @@ class IoriPushService : PushService() {
             payload.opt("title") !is String || payload.opt("body") !is String) return
         val target = payload.optJSONObject("target") ?: return
         if (target.opt("hostKey") !is String || target.opt("terminalId") !is String) return
-        val notification = Notification().apply {
-            id = payload.getInt("id")
-            title = payload.getString("title")
-            body = payload.getString("body")
-            icon = "ic_stat_iori"
-            extra = JSObject().put("target", JSONObject()
-                .put("hostKey", target.getString("hostKey"))
-                .put("terminalId", target.getString("terminalId")))
-            sourceJson = JSONObject().put("id", id).put("title", title).put("body", body)
-                .put("icon", icon).put("extra", extra).toString()
-        }
+        // The service can run before the activity loads the notification plugin.
         val manager = TauriNotificationManager(NotificationStorage(this, ObjectMapper()), null, this, null)
-        if (!manager.areNotificationsEnabled()) return
         manager.createNotificationChannel()
-        manager.schedule(notification)
+        IoriNotifications.show(this, payload)
     }
 
     override fun onRegistrationFailed(reason: FailedReason, instance: String) {

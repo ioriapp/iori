@@ -21,6 +21,7 @@ import { pathToFileURL } from "node:url";
 import {
   test,
   expect,
+  openFolder,
   visibleTerminal,
   sendLine,
   terminalId,
@@ -1491,11 +1492,47 @@ test(
 );
 
 test(
+  "PCのFilesで短いブランチ名の横に作成・並べ替え・検索を直接表示する",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    const feature = "feature/search-by-file-name";
+    git(app.folder, "worktree", "add", "-b", feature, app.folder + "-feature");
+    await page.setViewportSize({ width: 1640, height: 900 });
+    await app.open(page);
+    await openFolder(page, app, false);
+    await page.getByRole("button", { name: feature, exact: true }).click();
+    await page.getByRole("button", { name: "New tab", exact: true }).click();
+    await page.locator('[data-iori-action="workspace-open-files"]').click();
+    const header = page.locator('[data-iori-part="files-list-header"]');
+    await expect(header.getByRole("button", { name: "Sort" })).toBeVisible();
+    await expect(
+      header.getByRole("button", { name: "Collapse all" }),
+    ).toBeHidden();
+    await header.getByRole("button", { name: feature }).click();
+    await page.getByRole("menuitemradio", { name: "main" }).click();
+    for (const name of [
+      "main",
+      "New file…",
+      "New folder…",
+      "Sort",
+      "Reload",
+      "Collapse all",
+      "Filter by file name",
+      "Search in workspace",
+    ])
+      await expect(
+        header.getByRole("button", { name, exact: true }),
+      ).toBeInViewport({ ratio: 1 });
+  },
+);
+
+test(
   "PCの分割ペインでブランチ名を読み、幅に合わせてFilesの操作をメニューから開ける",
   { tag: ["@desktop", "@web-only"] },
   async ({ page, registeredApp: app }) => {
     await repository(app.folder);
-    const branch = "feature/login";
+    const branch = "feature/workspace-status";
     git(app.folder, "branch", "-m", branch);
     await page.setViewportSize({ width: 2560, height: 1440 });
     await openReading(page, app, false, "files");
@@ -1507,11 +1544,14 @@ test(
     await page
       .getByRole("button", { name: "Split right", exact: true })
       .click();
-    await expect(button("New file…")).toBeHidden();
+    await expect(button("Collapse all")).toBeHidden();
+    await expect(button("New file…")).toBeInViewport({ ratio: 1 });
+    await expect(button("New folder…")).toBeInViewport({ ratio: 1 });
     await expect(label).toHaveText(branch);
     await expect(button("Filter by file name")).toBeInViewport({ ratio: 1 });
     await expect(button("Search in workspace")).toBeInViewport({ ratio: 1 });
     await page.setViewportSize({ width: 880, height: 900 });
+    await expect(button("New file…")).toBeHidden();
     await expect(button("Filter by file name")).toBeHidden();
     await expect(button("Search in workspace")).toBeInViewport({ ratio: 1 });
     await expect(label).toHaveText(branch);

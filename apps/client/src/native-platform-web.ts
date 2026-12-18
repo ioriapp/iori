@@ -39,11 +39,22 @@ let bridge: ReturnType<typeof openBridge> | undefined;
 let checkingSession: Promise<boolean> | undefined;
 let receivedHello = false;
 
-if (isProductWeb)
+if (isProductWeb) {
   onWebSessionProblem(() => {
     webNotifications.cancel();
     bridge?.disconnect();
   });
+  // Run before App's focus/visibility listeners can start a Host connection.
+  // Either event can arrive first, and each return needs only one check.
+  const resume = () => {
+    if (document.visibilityState === "visible") bridge?.resume();
+  };
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") bridge?.suspend();
+    else resume();
+  });
+  window.addEventListener("focus", resume);
+}
 
 function deliverNotification() {
   if (document.visibilityState !== "hidden" && webNotifications.pending())
@@ -56,6 +67,7 @@ function queueNotification(target: unknown, id?: unknown) {
 document.addEventListener("visibilitychange", deliverNotification);
 if (window.isSecureContext && navigator.serviceWorker)
   navigator.serviceWorker.addEventListener("message", ({ data }) => {
+    if (isProductWeb && webSessionProblem()) return;
     if (data?.type === "iori:notification-prepare")
       webNotifications.prepare(data.target, data.id);
     if (
@@ -135,31 +147,52 @@ function openBridge() {
     { resolve: (value: unknown) => void; reject: (error: Error) => void }
   >();
   let opened = false;
-  let probe: { id: number; timer: number } | undefined;
+  let suspended = document.visibilityState === "hidden";
+  let released = false;
+  let probe:
+    | {
+        id: number;
+        timer: number;
+        response: Promise<void>;
+        resolve: () => void;
+      }
+    | undefined;
   let rejectOpening: (error: Error) => void;
 
   function clearProbe() {
-    if (probe) clearTimeout(probe.timer);
+    if (probe) {
+      clearTimeout(probe.timer);
+      probe.resolve();
+    }
     probe = undefined;
   }
 
-  function foreground() {
+  function resume() {
+    if (!suspended) return;
+    suspended = false;
+    if ((released && !connections.size) || ws.readyState >= WebSocket.CLOSING)
+      return disconnect();
+    released = false;
     clearProbe();
-    if (
-      document.visibilityState !== "visible" ||
-      ws.readyState !== WebSocket.OPEN
-    )
-      return;
+    if (!opened || ws.readyState !== WebSocket.OPEN) return;
     const id = ++nextId;
+    let resolve!: () => void;
+    const response = new Promise<void>((done) => {
+      resolve = done;
+    });
+    probe = {
+      id,
+      response,
+      resolve,
+      timer: window.setTimeout(disconnect, 5000),
+    };
     ws.send(JSON.stringify({ type: "ping", id }));
-    probe = { id, timer: window.setTimeout(disconnect, 5000) };
   }
 
   function disconnect() {
     if (bridge?.ws !== ws) return;
     bridge = undefined;
     clearProbe();
-    document.removeEventListener("visibilitychange", foreground);
     ws.close();
     const error = bridgeError(opened);
     rejectOpening(error);
@@ -167,7 +200,10 @@ function openBridge() {
     pending.clear();
     // A WebSocket close carries no HTTP status. Check the cookie even when
     // there are no Hosts to reconnect, and before opening another socket.
-    if (isProductWeb && !webSessionProblem()) void checkSession();
+    if (isProductWeb && !webSessionProblem()) {
+      if (opened) webNotifications.deferLookup();
+      void checkSession();
+    }
     for (const connectionId of connections)
       deliver("native://disconnected", {
         connectionId,
@@ -178,8 +214,7 @@ function openBridge() {
 
   const ready = new Promise<void>((resolve, reject) => {
     rejectOpening = reject;
-    if (isProductWeb) document.addEventListener("visibilitychange", foreground);
-    else
+    if (!isProductWeb)
       ws.addEventListener("open", () => {
         opened = true;
         resolve();
@@ -211,10 +246,14 @@ function openBridge() {
         resolve();
         if (receivedHello) deliver("native://web-reconnected", undefined);
         receivedHello = true;
+        deliverNotification();
         return;
       }
       if (isProductWeb && message.type === "pong") {
-        if (probe && message.id === probe.id) clearProbe();
+        if (probe && message.id === probe.id) {
+          clearProbe();
+          deliverNotification();
+        }
         return;
       }
       if (!opened) return;
@@ -235,6 +274,22 @@ function openBridge() {
   });
   return {
     ws,
+    resume,
+    release(connectionId: string) {
+      connections.delete(connectionId);
+      if (suspended && document.documentElement.dataset.ioriMobile === "true")
+        released = true;
+    },
+    suspend() {
+      suspended = true;
+      clearProbe();
+    },
+    get probing() {
+      return probe?.response;
+    },
+    get available() {
+      return opened && !probe && !suspended;
+    },
     ready: timeStartupRequest("web.hello", ready),
     disconnect,
     pending,
@@ -343,7 +398,10 @@ export async function invoke<T>(
     return undefined as T;
   if (command === "native_take_notifications")
     return (
-      document.visibilityState === "hidden" ? [] : webNotifications.take()
+      document.visibilityState === "hidden" ||
+      (isProductWeb && bridge && !bridge.available)
+        ? []
+        : webNotifications.take()
     ) as T;
   // Presence is refreshed on reconnect. Hiding a tab must not open a socket.
   if (
@@ -356,6 +414,18 @@ export async function invoke<T>(
       language: navigator.language,
       mobile: window.innerWidth < 768 || window.innerHeight < 500,
     };
+  if (
+    isProductWeb &&
+    (command === "native_disconnect" || command === "native_cancel_stream")
+  ) {
+    // Cleanup only applies to the old socket and must not reopen it.
+    if (bridge?.ws.readyState !== WebSocket.OPEN) return undefined as T;
+    // A reply may never arrive even if the socket still appears open.
+    if (command === "native_disconnect")
+      bridge.release(String(args.connectionId));
+  }
+  if (command === "native_connect")
+    while (bridge?.probing) await bridge.probing;
   if (bridge && bridge.ws.readyState >= WebSocket.CLOSING) bridge.disconnect();
   if (isProductWeb) {
     if (webSessionProblem()) throw bridgeError(true);
@@ -377,8 +447,6 @@ export async function invoke<T>(
           current.connections.add(
             (value as { connectionId: string }).connectionId,
           );
-        if (isProductWeb && command === "native_disconnect")
-          current.connections.delete(String(args.connectionId));
         resolve(value as T);
       },
       reject,

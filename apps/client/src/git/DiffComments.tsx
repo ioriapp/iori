@@ -96,11 +96,11 @@ export function DiffCommentComposer({
         data-iori-field="diff-comment-input"
         className="min-h-16 resize-y text-xs"
       />
-      <div className="mt-2 flex items-center justify-between gap-2">
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
         <span className="text-2xs text-muted-foreground">
           {formatShortcut("Ctrl+Enter / Esc")}
         </span>
-        <div className="flex items-center gap-1.5">
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
           <Button
             type="button"
             variant="ghost"
@@ -164,7 +164,7 @@ export function DiffCommentCard({
       data-iori-part="diff-comment-card"
       data-comment-id={comment.id}
     >
-      <div className="mb-1 flex items-center gap-1.5 text-xs">
+      <div className="mb-1 flex flex-wrap items-center gap-1.5 text-xs">
         <span className="font-mono font-medium text-foreground">
           {lineRangeLabel(comment.startLine, comment.endLine)}
         </span>
@@ -250,7 +250,7 @@ export function DiffCommentsBar({
       <div className="flex min-h-9 flex-wrap items-center gap-1.5 px-2 py-1">
         <button
           type="button"
-          className="inline-flex cursor-pointer items-center gap-1 rounded-sm border-0 bg-transparent px-1.5 py-1 text-xs font-medium text-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/40"
+          className="inline-flex cursor-pointer items-center gap-1 rounded-sm border-0 bg-transparent px-1.5 py-1 text-xs font-medium text-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/40 pointer-coarse:min-h-[40px]"
           aria-expanded={expanded}
           data-iori-action="diff-comments-toggle"
           onClick={() => setExpanded((value) => !value)}
@@ -296,7 +296,7 @@ export function DiffCommentsBar({
               <button
                 type="button"
                 className={cn(
-                  "flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 border-0 bg-transparent px-2 py-1 text-left text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+                  "flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 border-0 bg-transparent px-2 py-1 text-left text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/40 pointer-coarse:min-h-[40px]",
                 )}
                 data-iori-action="diff-comments-select"
                 onClick={() => onSelectComment(comment)}
@@ -304,7 +304,7 @@ export function DiffCommentsBar({
                 <span className="flex-none font-mono text-2xs text-primary">
                   {lineRangeLabel(comment.startLine, comment.endLine)}
                 </span>
-                <span className="flex-none truncate text-muted-foreground">
+                <span className="flex-none truncate text-muted-foreground pointer-coarse:flex-1">
                   {comment.path}
                 </span>
                 <span className="min-w-0 flex-1 truncate text-foreground">

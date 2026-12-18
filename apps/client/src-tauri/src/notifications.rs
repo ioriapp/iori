@@ -39,7 +39,7 @@ pub(crate) struct NotificationTarget {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team_id: Option<String>,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 pub(crate) struct CliNotification {
     pub id: i32,
     #[cfg(windows)]
@@ -166,8 +166,19 @@ pub(crate) async fn native_notification_request_permission(
     .map_err(|error| error.to_string())?
 }
 
+#[cfg(target_os = "android")]
+async fn android_notification(
+    app: &AppHandle,
+    command: &str,
+    args: serde_json::Value,
+) -> Result<(), String> {
+    let context = app.state::<std::sync::Arc<crate::native::NativeContext>>();
+    crate::native::android_native_call(&context, command, args).await?;
+    Ok(())
+}
+
 #[tauri::command]
-pub(crate) fn native_clear_repeated_output(
+pub(crate) async fn native_clear_repeated_output(
     app: AppHandle,
     host_key: String,
     id: i32,
@@ -178,6 +189,10 @@ pub(crate) fn native_clear_repeated_output(
     #[cfg(not(windows))]
     {
         let _ = host_key;
+        #[cfg(target_os = "android")]
+        return android_notification(&app, "clearNotification", serde_json::json!({ "id": id }))
+            .await;
+        #[cfg(not(target_os = "android"))]
         app.notification()
             .remove_active(vec![id])
             .map_err(|error| error.to_string())
@@ -185,11 +200,16 @@ pub(crate) fn native_clear_repeated_output(
 }
 
 #[tauri::command]
-pub(crate) fn native_notify(app: AppHandle, notification: CliNotification) -> Result<(), String> {
+pub(crate) async fn native_notify(
+    app: AppHandle,
+    notification: CliNotification,
+) -> Result<(), String> {
     #[cfg(windows)]
     return crate::windows_notifications::show(&app, notification)
         .map_err(|error| error.to_string());
-    #[cfg(not(windows))]
+    #[cfg(target_os = "android")]
+    return android_notification(&app, "showNotification", serde_json::json!(notification)).await;
+    #[cfg(not(any(windows, target_os = "android")))]
     {
         if app
             .notification()
@@ -199,10 +219,8 @@ pub(crate) fn native_notify(app: AppHandle, notification: CliNotification) -> Re
         {
             return Ok(());
         }
-        let builder = app.notification().builder();
-        #[cfg(target_os = "android")]
-        let builder = builder.icon("ic_stat_iori");
-        builder
+        app.notification()
+            .builder()
             .id(notification.id)
             .title(notification.title)
             .body(notification.body)

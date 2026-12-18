@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
-import { Pin, RefreshCw } from "lucide-react";
+import { ChevronDown, Pin, RefreshCw } from "lucide-react";
 import { cn } from "cn";
 import {
   selectUsageWindow,
@@ -11,6 +11,7 @@ import {
   type UsageWindowSelection,
 } from "@iori/protocol";
 import { CliIcon } from "../CliIcon.tsx";
+import { StatusDot } from "../components/StatusDot.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Progress } from "../components/ui/progress.tsx";
 import {
@@ -42,13 +43,15 @@ import {
   usageCreditsRemainingPercent,
   usagePaceInfo,
 } from "../usage-format.ts";
-import { useUsagePreferences } from "./preferences.tsx";
+import { useMobileUsageCli, useUsagePreferences } from "./preferences.tsx";
 import { refreshUsage, useUsageRefresh } from "./refresh.ts";
 
 type Display = "remaining" | "used";
 type Language = string;
 type UsageWindow = CliUsage["windows"][number];
 type Cli = CliSummary & { windows: UsageWindow[]; hostKey: string };
+const headerMenu = Symbol("header");
+type UsageMenu = string | typeof headerMenu;
 
 const hoverDelay = /Mac/.test(navigator.platform) ? 1500 : 500;
 
@@ -257,6 +260,47 @@ function RefreshUsage({
   );
 }
 
+function UsageMenuContent({
+  language,
+  heading,
+  value,
+  onValueChange,
+  choices,
+}: {
+  language: Language;
+  heading: string;
+  value: string;
+  onValueChange: (value: string) => void;
+  choices: { value: string; label: string }[];
+}) {
+  const itemClass =
+    "whitespace-normal leading-snug [overflow-wrap:anywhere] max-sm:min-h-11 [@media(pointer:coarse)]:min-h-11 data-[highlighted]:bg-accent data-[state=checked]:bg-accent/80 data-[state=checked]:font-medium";
+  return (
+    <DropdownMenuContent
+      className="max-w-[min(18.75rem,calc(100vw-1.5rem))] motion-reduce:animate-none"
+      align="end"
+      sideOffset={4}
+    >
+      <DropdownMenuLabel>{heading}</DropdownMenuLabel>
+      <DropdownMenuRadioGroup value={value} onValueChange={onValueChange}>
+        <DropdownMenuRadioItem className={itemClass} value="">
+          {translator(language)("Auto (lowest remaining)")}
+        </DropdownMenuRadioItem>
+        <DropdownMenuSeparator />
+        {choices.map((choice, index) => (
+          <DropdownMenuRadioItem
+            className={itemClass}
+            key={`${choice.value}-${index}`}
+            value={choice.value}
+          >
+            {choice.label}
+          </DropdownMenuRadioItem>
+        ))}
+      </DropdownMenuRadioGroup>
+    </DropdownMenuContent>
+  );
+}
+
 function WindowPicker({
   cli,
   mobile,
@@ -282,12 +326,9 @@ function WindowPicker({
     : ja
       ? "ステータスバーに表示"
       : "Show in status bar";
-  const autoLabel = ja ? "自動（残量が最少）" : "Auto (lowest remaining)";
   const matched = findSelectedWindow(cli.windows, selected);
   const hasMatch = matched !== undefined;
   const value = matched ? windowKey(matched) : "";
-  const radioItemClass =
-    "whitespace-normal leading-snug [overflow-wrap:anywhere] max-sm:min-h-11 [@media(pointer:coarse)]:min-h-11 data-[highlighted]:bg-accent data-[state=checked]:bg-accent/80 data-[state=checked]:font-medium";
 
   return (
     <DropdownMenu modal={false} open={open} onOpenChange={onOpenChange}>
@@ -303,47 +344,29 @@ function WindowPicker({
           <Pin size={14} />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent
-        className="max-w-[min(18.75rem,calc(100vw-1.5rem))] motion-reduce:animate-none"
-        align="end"
-        sideOffset={4}
-      >
-        <DropdownMenuLabel>{menuHeading}</DropdownMenuLabel>
-        <DropdownMenuRadioGroup
-          value={value}
-          onValueChange={(next) => {
-            if (next === "") {
-              onSelectWindow(cli.id, undefined);
-              return;
-            }
-            const picked = cli.windows.find(
-              (window) => windowKey(window) === next,
-            );
-            if (!picked) return;
-            onSelectWindow(cli.id, {
-              minutes: picked.minutes,
-              ...(picked.name ? { name: picked.name } : {}),
-            });
-          }}
-        >
-          <DropdownMenuRadioItem className={radioItemClass} value="">
-            {autoLabel}
-          </DropdownMenuRadioItem>
-          <DropdownMenuSeparator />
-          {cli.windows.map((window, index) => {
-            const key = windowKey(window);
-            return (
-              <DropdownMenuRadioItem
-                className={radioItemClass}
-                key={`${key}-${index}`}
-                value={key}
-              >
-                {windowLabel(window)}
-              </DropdownMenuRadioItem>
-            );
-          })}
-        </DropdownMenuRadioGroup>
-      </DropdownMenuContent>
+      <UsageMenuContent
+        language={language}
+        heading={menuHeading}
+        value={value}
+        choices={cli.windows.map((window) => ({
+          value: windowKey(window),
+          label: windowLabel(window),
+        }))}
+        onValueChange={(next) => {
+          if (next === "") {
+            onSelectWindow(cli.id, undefined);
+            return;
+          }
+          const picked = cli.windows.find(
+            (window) => windowKey(window) === next,
+          );
+          if (!picked) return;
+          onSelectWindow(cli.id, {
+            minutes: picked.minutes,
+            ...(picked.name ? { name: picked.name } : {}),
+          });
+        }}
+      />
     </DropdownMenu>
   );
 }
@@ -587,7 +610,9 @@ function UsagePopup({
   takeFocus = false,
   updatedAt,
   selectedWindows,
-  openMenuCli,
+  selectedCli,
+  onSelectCli,
+  openMenu,
   onMenuOpenChange,
   onSelectWindow,
   refreshing,
@@ -604,8 +629,10 @@ function UsagePopup({
   takeFocus?: boolean;
   updatedAt: Record<string, number | undefined>;
   selectedWindows: Record<string, UsageWindowSelection>;
-  openMenuCli: string | null;
-  onMenuOpenChange: (cliId: string, open: boolean) => void;
+  selectedCli?: Cli;
+  onSelectCli: (id: string) => void;
+  openMenu: UsageMenu | null;
+  onMenuOpenChange: (menu: UsageMenu, open: boolean) => void;
   onSelectWindow: (cliId: string, selected?: UsageWindowSelection) => void;
   refreshing: string[];
   onRefresh: (names: string[]) => Promise<void>;
@@ -615,6 +642,7 @@ function UsagePopup({
   const isAll = all || mobile || clis.length > 1;
   const bodyLimit = maxHeight - (isAll ? 48 : 0);
   const [body, setBody] = useState<HTMLDivElement | null>(null);
+  const t = translator(language);
   const restoreFocus = useRef(false);
   const [, redrawTime] = useState(0);
 
@@ -655,7 +683,7 @@ function UsagePopup({
     preventDefault: () => void;
   }) => {
     if (
-      openMenuCli !== null ||
+      openMenu !== null ||
       (event.target instanceof Element &&
         event.target.closest('[data-slot="dropdown-menu-content"]'))
     ) {
@@ -715,6 +743,37 @@ function UsagePopup({
           );
         }}
       >
+        {mobile && (
+          <DropdownMenu
+            modal={false}
+            open={openMenu === headerMenu}
+            onOpenChange={(open) => onMenuOpenChange(headerMenu, open)}
+          >
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="outline"
+                className="mb-3.5 h-auto min-h-11 w-full justify-between py-2 text-left text-xs whitespace-normal"
+              >
+                <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-2 gap-y-1 [overflow-wrap:anywhere]">
+                  <span className="text-muted-foreground">
+                    {t("Show in header")}
+                  </span>
+                  <span>
+                    {selectedCli?.name ?? t("Auto (lowest remaining)")}
+                  </span>
+                </span>
+                <ChevronDown aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+            <UsageMenuContent
+              language={language}
+              heading={t("Show in header")}
+              value={selectedCli?.id ?? ""}
+              onValueChange={onSelectCli}
+              choices={clis.map((cli) => ({ value: cli.id, label: cli.name }))}
+            />
+          </DropdownMenu>
+        )}
         {clis.map((cli) => (
           <UsageDetail
             mobile={mobile}
@@ -724,7 +783,7 @@ function UsagePopup({
             language={language}
             updatedAt={updatedAt[cli.id]}
             selected={selectedWindows[cli.id]}
-            menuOpen={openMenuCli === cli.id}
+            menuOpen={openMenu === cli.id}
             onMenuOpenChange={(next) => onMenuOpenChange(cli.id, next)}
             onSelectWindow={onSelectWindow}
             refresh={
@@ -800,9 +859,11 @@ function UsageButtons({
           (cli.usage?.bankedResets?.availableCount ?? 0) >= 1),
     )
     .map((cli) => ({ ...cli, hostKey, windows: cli.usage!.windows }));
+  const { cliId, selectCli } = useMobileUsageCli(hostKey);
+  const selectedCli = mobile ? clis.find((cli) => cli.id === cliId) : undefined;
   const [opened, setOpened] = useState<string | null>(null);
   const [pinned, setPinned] = useState(false);
-  const [openMenuCli, setOpenMenuCli] = useState<string | null>(null);
+  const [openMenu, setOpenMenu] = useState<UsageMenu | null>(null);
   const [takeFocus, setTakeFocus] = useState(false);
   const [refreshing, setRefreshing] = useState<string[]>([]);
   const refresh = async (ids: string[], all = false) => {
@@ -872,7 +933,7 @@ function UsageButtons({
   const close = () => {
     cancelHover();
     if (pinned && opened) suppressedHover.current = opened;
-    setOpenMenuCli(null);
+    setOpenMenu(null);
     setOpened(null);
     setPinned(false);
     setTakeFocus(false);
@@ -899,7 +960,7 @@ function UsageButtons({
     cancelHover();
     if (
       !pinned &&
-      openMenuCli === null &&
+      openMenu === null &&
       !(
         related instanceof Element &&
         related.closest(
@@ -909,13 +970,13 @@ function UsageButtons({
     )
       setOpened(null);
   };
-  const handleMenuOpenChange = (cliId: string, nextOpen: boolean) => {
+  const handleMenuOpenChange = (menu: UsageMenu, nextOpen: boolean) => {
     if (nextOpen) {
       cancelHover();
       setPinned(true);
-      setOpenMenuCli(cliId);
+      setOpenMenu(menu);
     } else {
-      setOpenMenuCli((current) => (current === cliId ? null : current));
+      setOpenMenu((current) => (current === menu ? null : current));
     }
   };
   const t = translator(language);
@@ -965,7 +1026,9 @@ function UsageButtons({
       takeFocus={takeFocus}
       updatedAt={updatedAt}
       selectedWindows={selectedWindows}
-      openMenuCli={openMenuCli}
+      selectedCli={selectedCli}
+      onSelectCli={selectCli}
+      openMenu={openMenu}
       onMenuOpenChange={handleMenuOpenChange}
       onSelectWindow={setWindow}
       refreshing={refreshing}
@@ -975,7 +1038,7 @@ function UsageButtons({
       onLeave={(related) => {
         if (
           !pinned &&
-          openMenuCli === null &&
+          openMenu === null &&
           !(
             related instanceof Element &&
             related.closest(
@@ -1035,12 +1098,21 @@ function UsageButtons({
   };
   if (!clis.length) return null;
   if (mobile) {
-    let cli = clis[0];
+    let cli = selectedCli ?? clis[0];
     let active: UsageWindow | undefined;
+    let warning: { cli: Cli; window: UsageWindow } | undefined;
     for (const candidate of clis) {
       const lowest = selectUsageWindow(candidate.windows);
       if (!lowest) continue;
-      // A pin must never obscure a warning on another limit.
+      if (selectedCli && candidate !== selectedCli) {
+        if (
+          lowest.remaining <= 20 &&
+          (!warning || lowest.remaining < warning.window.remaining)
+        )
+          warning = { cli: candidate, window: lowest };
+        continue;
+      }
+      // A warning takes precedence over a period pin within the same CLI.
       const selected =
         lowest.remaining <= 20
           ? lowest
@@ -1062,9 +1134,20 @@ function UsageButtons({
           <Button
             variant="ghost"
             size="icon-touch"
-            className="min-h-[44px] min-w-[44px] flex-col gap-0.5 text-2xs leading-none text-muted-foreground tabular-nums hover:text-foreground"
+            className="relative min-h-[44px] min-w-[44px] flex-col gap-0.5 text-2xs leading-none text-muted-foreground tabular-nums hover:text-foreground"
             aria-label={usageLabel(cli, language, display, active)}
+            aria-description={
+              warning &&
+              usageLabel(warning.cli, language, display, warning.window)
+            }
           >
+            {warning && (
+              <StatusDot
+                state={warning.window.remaining === 0 ? "failed" : "waiting"}
+                aria-hidden="true"
+                className="absolute top-1 right-1"
+              />
+            )}
             <CliIcon cli={cli} hostKey={hostKey} size={16} />
             {active && (
               <span style={{ color: numberTone(active) }}>

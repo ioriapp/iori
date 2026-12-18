@@ -2156,6 +2156,10 @@ const japanese: Record<string, string> = {
     "このHostに登録したデバイスで設定を共有します。変更すると、接続中のデバイスとこのClientのほかのHostが一時的に切断され、自動で再接続します。",
   "Only this PC can connect. Relay settings take effect when you allow connections from other devices.":
     "現在はこの PCからのみ接続できます。ほかのデバイスからの接続を許可すると、Relayの設定が有効になります。",
+  "Relay settings take effect when you allow connections from other devices in iori on the PC running the Host.":
+    "Hostが動いているPCのioriでほかのデバイスからの接続を許可すると、Relayの設定が有効になります。",
+  "On the PC running the Host, open Connection settings in iori and select “Allow connections from other devices”.":
+    "Hostが動いているPCのioriで、設定の「接続」から「ほかのデバイスからの接続を許可する」を選んでください。",
   "With HTTP, the Relay access token is sent without encryption. Use HTTPS to protect it.":
     "HTTPではRelayのアクセストークンが暗号化されずに送信されます。トークンを保護するにはHTTPSを使ってください。",
   "Could not save Relay settings. Reconnect to this Host and try again.":
@@ -2372,6 +2376,9 @@ const japanese: Record<string, string> = {
   "No text or images to paste.": "貼り付けられるテキストや画像がありません。",
   "The browser can't forward ports from the Host. Open this link in iori Client on your PC.":
     "ブラウザではHostのポートを転送できません。PCのiori Clientでこのリンクを開いてください。",
+  "Open this link in iori Client on your PC.":
+    "PCのiori Clientでこのリンクを開いてください。",
+  "Show in header": "上部に表示",
   "Could not read the clipboard.": "クリップボードを読み取れませんでした。",
   "Could not open this link.": "リンクを開けませんでした。",
   "Exited with code": "終了コード",

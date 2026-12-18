@@ -317,7 +317,7 @@ export function Foot({
       >
         {message}
       </div>
-      <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 sm:ml-auto">
+      <div className="flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2 sm:ml-auto">
         {children}
       </div>
     </div>
@@ -574,11 +574,11 @@ export function IconField({
       className="px-4 py-3 md:pl-11"
       error={message || undefined}
     >
-      <div className="flex flex-wrap items-center gap-2.5">
+      <div className="flex min-w-0 flex-wrap items-center gap-2.5 pointer-coarse:[&_button]:h-auto pointer-coarse:[&_button]:max-w-full pointer-coarse:[&_button]:whitespace-normal">
         <span className="inline-flex size-6 shrink-0 items-center justify-center">
           <CliIcon hostKey={host} cli={cli} size={24} />
         </span>
-        <div className="inline-flex items-center">
+        <div className="inline-flex max-w-full items-center">
           <Button
             type="button"
             variant="outline"

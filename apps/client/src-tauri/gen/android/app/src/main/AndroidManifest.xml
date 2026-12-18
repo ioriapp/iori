@@ -24,6 +24,7 @@
         <service android:name="io.github.ioriapp.iori.IoriPushService" android:exported="false">
             <intent-filter><action android:name="org.unifiedpush.android.connector.PUSH_EVENT" /></intent-filter>
         </service>
+        <receiver android:name="io.github.ioriapp.iori.IoriNotificationDismissReceiver" android:exported="false" />
         <service android:name="io.github.ioriapp.iori.IoriConnectionService" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Keep the user-enabled LAN/VPN Host connection active to receive CLI decision and response notifications" />
         </service>

@@ -23,12 +23,18 @@ function notificationTarget(value) {
 
 async function showPush(data) {
   try {
-    const { id, title, body, target } = data.json();
+    const { id, kind, title, body, target } = data.json();
     if (title && typeof title === "string") {
+      const destination = notificationTarget(target);
+      // Pushes queued before the update can still carry a per-child ID.
+      const tag =
+        kind === "teamCandidates" && destination?.teamId
+          ? `team:${destination.hostKey}:${destination.teamId}`
+          : id;
       await self.registration.showNotification(title, {
         body,
-        tag: id,
-        data: { target: notificationTarget(target) },
+        tag,
+        data: { target: destination },
         icon,
         badge: icon,
       });

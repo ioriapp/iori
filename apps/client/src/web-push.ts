@@ -41,6 +41,7 @@ type NotificationClick = {
   target: CliNotificationTarget;
   phase: "prepared" | "queued" | "resolving" | "confirming" | "opening";
   controller: AbortController;
+  changing?: boolean;
   focused?: (success: boolean) => void;
   opened?: (success: boolean) => void;
 };
@@ -105,6 +106,19 @@ export const webNotifications = {
     if (click?.phase !== "queued") return [];
     click.phase = "resolving";
     return [click.target];
+  },
+  // Only restart a read. A folder open may already have changed Host state.
+  markChange(signal: AbortSignal) {
+    if (click?.controller.signal === signal) click.changing = true;
+  },
+  deferLookup() {
+    if (click?.phase !== "resolving" || click.changing) return;
+    replaceClick({
+      id: click.id,
+      target: { ...click.target },
+      phase: "queued",
+      controller: new AbortController(),
+    });
   },
   cancel(id?: string) {
     if (click && (id === undefined || click.id === id)) replaceClick();

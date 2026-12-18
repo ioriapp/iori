@@ -171,7 +171,7 @@ impl Stamp {
                 target.team_id = Some(item["teamId"].as_str()?.to_owned());
                 (
                     "teamCandidates",
-                    "child",
+                    "team",
                     lang.text("No available candidate", "使える候補がありません"),
                     Some(lang.text(
                         "Set candidates in the team editor.",
@@ -199,9 +199,10 @@ impl Stamp {
                 .unwrap_or(""),
             180,
         );
+        let destination = target.team_id.as_deref().unwrap_or(terminal);
         Some(Notification {
             v: 1,
-            id: format!("{tag}:{host}:{terminal}"),
+            id: format!("{tag}:{host}:{destination}"),
             kind,
             title,
             body,

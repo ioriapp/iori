@@ -5,6 +5,7 @@ import {
   test,
   expect,
   openFolder,
+  registerWebHost,
   visibleTerminal,
   terminalId,
   sendLine,
@@ -13,7 +14,7 @@ import {
 // Exercise the same browser events as an already open PWA. The Host and
 // Terminal are real. Only the OS changing visibility and delivering a push
 // are simulated.
-async function mobileConversation(page: Page, app: App) {
+async function mobileConversation(page: Page, app: App, selfHosted = false) {
   await page.addInitScript(() => {
     let visible = true;
     Object.defineProperty(document, "visibilityState", {
@@ -44,6 +45,10 @@ async function mobileConversation(page: Page, app: App) {
       show(true);
       window.dispatchEvent(new Event("focus"));
     });
+    document.addEventListener("test-early-focus", () => {
+      window.dispatchEvent(new Event("focus"));
+      show(true);
+    });
     document.addEventListener("test-deliver", () =>
       notify("iori:notification-click"),
     );
@@ -51,13 +56,16 @@ async function mobileConversation(page: Page, app: App) {
       notify("iori:notification-cancel"),
     );
   });
-  await app.open(page);
+  if (selfHosted) await registerWebHost(page, app);
+  else await app.open(page);
   await openFolder(page, app, true);
   await launch(page, app.cliId);
   const conversation = visibleTerminal(page);
   const id = await terminalId(conversation);
   await app.terminalText(id, "ACTOR_READY");
   const workspace = page.locator('[data-iori-view="workspace"]');
+  const prepare = () =>
+    page.locator('[data-iori-view="terminal"]').dispatchEvent("test-prepare");
   return {
     id,
     loading: page.getByRole("status").filter({ hasText: "Loading" }),
@@ -68,19 +76,88 @@ async function mobileConversation(page: Page, app: App) {
         "connected",
       );
     },
-    async prepare() {
-      await page
-        .locator('[data-iori-view="terminal"]')
-        .dispatchEvent("test-prepare");
-    },
+    prepare,
     async focus() {
       await workspace.dispatchEvent("test-focus");
       await expect(workspace).toHaveAttribute("data-iori-state", "connected");
+    },
+    async resumeNotification(focusFirst: boolean) {
+      if (!focusFirst) await prepare();
+      await workspace.dispatchEvent(
+        focusFirst ? "test-early-focus" : "test-focus",
+      );
+      if (focusFirst) await prepare();
+      await workspace.dispatchEvent("test-deliver");
     },
     deliver: () => workspace.dispatchEvent("test-deliver"),
     cancel: () => workspace.dispatchEvent("test-cancel"),
   };
 }
+
+async function blockSocketAtDisconnect(page: Page, reply: boolean) {
+  let onBlocked!: () => void;
+  const blocked = new Promise<void>((resolve) => {
+    onBlocked = resolve;
+  });
+  let offline = false;
+  await page.routeWebSocket("**/ws", (socket) => {
+    const server = socket.connectToServer();
+    if (offline) return;
+    // Keep the old socket OPEN, dropping traffic in both directions.
+    let disconnect: number | undefined;
+    socket.onMessage((data) => {
+      if (offline) return;
+      const { command, id } = JSON.parse(String(data));
+      if (command === "native_disconnect") disconnect = id;
+      server.send(data);
+    });
+    server.onMessage((data) => {
+      if (offline) return;
+      if (
+        disconnect !== undefined &&
+        JSON.parse(String(data)).id === disconnect
+      ) {
+        offline = true;
+        if (reply) socket.send(data);
+        onBlocked();
+        return;
+      }
+      socket.send(data);
+    });
+  });
+  return { blocked };
+}
+
+test.describe("セルフホスト WebUI の通知からの復帰", () => {
+  test.use({ selfHostedWeb: true });
+  if (process.env.IORI_PORT) test.describe.configure({ mode: "default" });
+
+  for (const reply of [false, true]) {
+    test(
+      `背面で Host の切断応答が${reply ? "届いた後に" : "届く前に"}通信が途絶えても、通知先の会話をすぐに開く`,
+      { tag: ["@phone", "@web-only"] },
+      async ({ page, app, selfHostedWeb }) => {
+        const { blocked } = await blockSocketAtDisconnect(page, reply);
+        const mobile = await mobileConversation(page, app, selfHostedWeb);
+        await page.getByRole("button", { name: "Files", exact: true }).tap();
+        const files = page.getByRole("tree", { name: "Files" });
+        await expect(files).toBeVisible();
+        await mobile.background();
+        await blocked;
+        await mobile.resumeNotification(reply);
+        await expect(
+          visibleTerminal(page).and(
+            page.locator('[data-iori-stream-state="ready"]'),
+          ),
+        ).toHaveAttribute("data-iori-terminal-id", mobile.id, {
+          timeout: 2500,
+        });
+        await expect(mobile.loading).toBeHidden();
+        await expect(files).toBeHidden();
+      },
+    );
+  }
+});
 
 async function prepareFromFiles(page: Page, app: App) {
   await app.files({ "notes.txt": "Meeting notes" });

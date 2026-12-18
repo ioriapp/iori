@@ -414,6 +414,53 @@ test(
 );
 
 test(
+  "スマホで上部に表示するCLIを選ぶとほかのCLIの残量が0%でも選択を保ち、自動に戻すと警告を優先する",
+  { tag: "@phone" },
+  async ({ page, registeredApp: app }) => {
+    await app.open(page);
+    await openFolder(page, app, true);
+    await saveUsageDefinition(
+      app,
+      "usage-codex",
+      "Codex",
+      `console.log(JSON.stringify({ windows: [{ remaining: 0, minutes: 300 }] }));`,
+    );
+    await saveUsageDefinition(
+      app,
+      "usage-antigravity",
+      "Antigravity",
+      `console.log(JSON.stringify({ windows: [{ remaining: 65, minutes: 300 }] }));`,
+    );
+    await page.reload();
+    const header = page.locator("header");
+    const codex = header.getByRole("button", { name: /Codex usage/ });
+    const antigravity = header.getByRole("button", {
+      name: /Antigravity usage/,
+    });
+    await expect(codex).toHaveText("100%");
+    await codex.tap();
+    const popup = page.getByRole("dialog", { name: "Usage", exact: true });
+    const picker = popup.getByRole("button", { name: /Show in header/ });
+    await expect(picker).toBeVisible();
+    await picker.tap();
+    await page.getByRole("menuitemradio", { name: "Antigravity" }).tap();
+    await expect(antigravity).toHaveText("35%");
+    await expect(antigravity).toHaveAccessibleDescription(
+      /Codex usage.*100% used/,
+    );
+    await expect(popup.getByText("100% used", { exact: true })).toBeVisible();
+    await page.reload();
+    await expect(antigravity).toHaveText("35%");
+    await antigravity.tap();
+    await picker.tap();
+    await page
+      .getByRole("menuitemradio", { name: "Auto (lowest remaining)" })
+      .tap();
+    await expect(codex).toHaveText("100%");
+  },
+);
+
+test(
   "スマホの利用枠はピン留めを保ち、ほかの枠の残量が少ないときは警告を優先する",
   { tag: ["@phone", "@web-only"] },
   async ({ page, registeredApp: app }) => {

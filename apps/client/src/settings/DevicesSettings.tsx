@@ -289,7 +289,9 @@ export function DevicesSettings({
       {state.host?.connectionScope === "loopback" ? (
         <p className="m-0 text-xs leading-relaxed text-muted-foreground">
           {t(
-            "This PC can connect. To connect from other devices, select “Allow connections from other devices” in Connection settings.",
+            state.initial?.canSetupHost
+              ? "This PC can connect. To connect from other devices, select “Allow connections from other devices” in Connection settings."
+              : "On the PC running the Host, open Connection settings in iori and select “Allow connections from other devices”.",
           )}
         </p>
       ) : (

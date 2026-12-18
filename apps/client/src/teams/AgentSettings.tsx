@@ -69,7 +69,7 @@ function AgentLimitInput({
   };
 
   return (
-    <div className="relative inline-flex items-center">
+    <div className="relative inline-flex min-w-0 items-center">
       <Input
         ref={input}
         id={id}
@@ -85,7 +85,7 @@ function AgentLimitInput({
         aria-valuetext={displayed || (max === undefined ? t("Unlimited") : "")}
         value={displayed}
         placeholder={max === undefined ? t("Unlimited") : String(min)}
-        className="h-8 w-24 pr-6 text-right font-mono text-xs tabular-nums"
+        className="h-8 w-24 pr-6 text-right font-mono text-xs tabular-nums pointer-coarse:min-h-[40px] pointer-coarse:pr-2"
         onChange={(event) =>
           change(
             max === undefined
@@ -107,10 +107,11 @@ function AgentLimitInput({
           step(event.key === "ArrowUp" ? 1 : -1);
         }}
       />
-      <div className="absolute inset-y-0.5 right-0.5 flex flex-col justify-center">
+      <div className="absolute inset-y-0.5 right-0.5 flex flex-col justify-center pointer-coarse:static pointer-coarse:flex-row">
         <Button
           type="button"
           variant="ghost"
+          size="icon-xs"
           tabIndex={-1}
           data-iori-action="limit-increase"
           aria-label={`${label}: ${t("Increase limit")}`}
@@ -126,6 +127,7 @@ function AgentLimitInput({
         <Button
           type="button"
           variant="ghost"
+          size="icon-xs"
           tabIndex={-1}
           data-iori-action="limit-decrease"
           aria-label={`${label}: ${t("Decrease limit")}`}
@@ -326,7 +328,7 @@ export function AgentSettings({
       >
         <span
           className={cn(
-            "min-w-0 flex-1 text-xs [overflow-wrap:anywhere]",
+            "min-w-0 flex-1 text-xs [overflow-wrap:anywhere] pointer-coarse:basis-32",
             indent === "provider"
               ? "font-medium text-foreground"
               : "text-foreground",
@@ -334,7 +336,7 @@ export function AgentSettings({
         >
           {displayLabel}
         </span>
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="ml-auto flex max-w-full shrink-0 items-center gap-1.5">
           <AgentLimitInput
             id={inputId(key)}
             value={limits[key] ?? ""}
@@ -428,6 +430,7 @@ export function AgentSettings({
                 type="button"
                 variant="outline"
                 size="sm"
+                className="max-w-full whitespace-normal pointer-coarse:h-auto pointer-coarse:py-1"
                 aria-label={`${cliName(cli)} ${t("Add provider or model limit")}`}
               >
                 <Plus className="size-3.5" aria-hidden="true" />

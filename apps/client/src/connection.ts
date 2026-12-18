@@ -23,6 +23,7 @@ import { native, type InitialState, type HostInfo } from "./native.ts";
 import { randomUuid } from "./random-uuid.ts";
 import { stopPortForwards } from "./port-forward.ts";
 import { webSessionProblem } from "./web-session.ts";
+import { webNotifications } from "./web-push.ts";
 
 function mergeAddresses(...groups: string[][]) {
   return [
@@ -593,6 +594,8 @@ export class ConnectionController {
       params,
     } as RequestByMethod;
     signal?.throwIfAborted();
+    if (signal && method === "folders.open")
+      webNotifications.markChange(signal);
     const cancel = () => {
       void native.cancelStream(operationId).catch(() => undefined);
     };
@@ -668,11 +671,19 @@ export class ConnectionController {
     return !mobile || this.foreground || this.backgroundConnection;
   }
   setForeground = (foreground: boolean) => {
+    // A notification may focus a still-hidden page before visibilitychange.
+    if (
+      native.isProductWeb &&
+      foreground &&
+      document.visibilityState === "hidden"
+    )
+      return;
     if (this.foreground !== foreground) {
       this.foreground = foreground;
       this.update({ foreground });
     }
     if (!this.canReconnect()) {
+      if (native.isProductWeb) webNotifications.deferLookup();
       for (const record of this.connections.values()) {
         if (record.retry) clearTimeout(record.retry);
         record.retry = undefined;

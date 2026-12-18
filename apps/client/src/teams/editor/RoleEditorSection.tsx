@@ -96,7 +96,7 @@ export function RoleEditorSection({
   ].join(" · ");
 
   return (
-    <div className="team-role-content mx-auto flex w-full max-w-[960px] flex-col gap-5 px-6 py-5 max-md:px-4 max-md:py-4">
+    <div className="team-role-content mx-auto flex w-full max-w-[960px] flex-col gap-5 px-6 py-5 mobile:px-4 mobile:py-4">
       {/* 1. Basics (flat hairline section, zero card nesting) */}
       <section
         id="team-section-0"
@@ -175,7 +175,7 @@ export function RoleEditorSection({
                   variant="outline"
                   size="sm"
                   data-iori-action="candidate-add"
-                  className="max-md:h-10 max-md:px-3"
+                  className="mobile:h-10 mobile:px-3"
                 >
                   <Plus className="size-3.5" aria-hidden="true" />
                   {t("Add candidate")}
@@ -207,7 +207,7 @@ export function RoleEditorSection({
           <div
             role="tablist"
             aria-label={t("Separate by difficulty")}
-            className="flex items-center gap-1 border-b border-border"
+            className="flex flex-wrap items-center gap-1 border-b border-border"
           >
             {DIFFICULTY_LEVELS.map((level) => {
               const active = difficulty === level;
@@ -220,7 +220,7 @@ export function RoleEditorSection({
                   aria-selected={active}
                   onClick={() => onDifficultyChange(level)}
                   className={cn(
-                    "relative cursor-pointer px-3 py-2 text-xs font-medium tabular-nums transition-colors max-md:min-h-10",
+                    "relative cursor-pointer px-3 py-2 text-xs font-medium tabular-nums transition-colors mobile:min-h-10 pointer-coarse:min-h-[40px]",
                     active
                       ? "text-foreground"
                       : "text-muted-foreground hover:text-foreground",
@@ -311,24 +311,24 @@ export function RoleEditorSection({
           <button
             type="button"
             data-iori-action="role-advanced-toggle"
-            className="flex min-h-12 w-full cursor-pointer items-center justify-between gap-4 py-3 text-left transition-colors hover:bg-accent/35 max-md:min-h-14"
+            className="flex min-h-12 w-full cursor-pointer items-center justify-between gap-4 py-3 text-left transition-colors hover:bg-accent/35 mobile:min-h-14"
           >
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span className="font-heading text-sm font-semibold text-foreground">
                 {t("Advanced settings")}
               </span>
-              <p className="m-0 truncate text-2xs tabular-nums text-muted-foreground max-md:whitespace-normal">
+              <p className="m-0 truncate text-2xs tabular-nums text-muted-foreground mobile:whitespace-normal">
                 {advancedSummary}
               </p>
             </div>
             {advancedOpen ? (
               <ChevronDown
-                className="size-4 shrink-0 text-muted-foreground max-md:size-5"
+                className="size-4 shrink-0 text-muted-foreground mobile:size-5"
                 aria-hidden="true"
               />
             ) : (
               <ChevronRight
-                className="size-4 shrink-0 text-muted-foreground max-md:size-5"
+                className="size-4 shrink-0 text-muted-foreground mobile:size-5"
                 aria-hidden="true"
               />
             )}

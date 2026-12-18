@@ -215,7 +215,7 @@ test("Service Worker は通知を表示し、Files 専用タブを除外して�
   const payload = {
     v: 1,
     kind: "teamCandidates",
-    id: "notification",
+    id: `child:${target.hostKey}:${target.terminalId}`,
     title: "Team",
     body: "会話の一部",
     target: { ...target, body: "preview" },
@@ -224,7 +224,7 @@ test("Service Worker は通知を表示し、Files 専用タブを除外して�
   assert.deepEqual(calls.splice(0), [payload.title]);
   assert.deepEqual(options, {
     body: payload.body,
-    tag: payload.id,
+    tag: `team:${target.hostKey}:${target.teamId}`,
     data: { target },
     icon: "/icons/icon-192.png",
     badge: "/icons/icon-192.png",

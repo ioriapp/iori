@@ -444,11 +444,11 @@ export function NewTeamDialog({
         >
           <Command className="flex min-h-44 flex-1 flex-col rounded-md border border-border bg-background p-0">
             <CommandInput placeholder={t("Search")} />
-            <div className="relative min-h-0 flex-1">
+            <div className="relative flex min-h-0 flex-1 flex-col">
               <CommandList
                 ref={mountSourceList}
                 onScroll={updateSourceShadow}
-                className="max-h-60"
+                className="max-h-60 min-h-0"
               >
                 <CommandGroup heading={t("Templates")}>
                   {Object.keys(templates).map((id) => {
@@ -482,7 +482,9 @@ export function NewTeamDialog({
                         onSelect={() => onTeamSourceChange(value)}
                         className="justify-between"
                       >
-                        <span>{record.saved.name}</span>
+                        <span className="min-w-0 [overflow-wrap:anywhere]">
+                          {record.saved.name}
+                        </span>
                         {teamSource === value && (
                           <Check className="size-3.5 text-primary" />
                         )}

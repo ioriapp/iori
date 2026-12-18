@@ -16,6 +16,7 @@ import type {
 import { native } from "./native.ts";
 import { webNotifications } from "./web-push.ts";
 import { connection } from "./connection.ts";
+import { fileTransfers } from "./files/transfers.ts";
 import { isClientWindowForeground } from "./window-presence.ts";
 import { terminalDisplayed, useRepeatedOutput } from "./RepeatedOutput.tsx";
 import {
@@ -52,6 +53,22 @@ export function useWebPresenceTarget({
 export function useWebPresence(ready: boolean, settingsOpen: boolean) {
   const [target, setTarget] = useState<DisplayedTarget>();
   const displayed = settingsOpen ? undefined : target;
+  useEffect(() => {
+    if (!ready) return;
+    // Uploads and ZIP preparation still need this tab's Host connections.
+    let previous: boolean | undefined;
+    const sync = () => {
+      const active = fileTransfers.hasActive();
+      if (active === previous) return;
+      previous = active;
+      connection.setBackgroundConnection(active);
+    };
+    sync();
+    const stop = fileTransfers.subscribe(sync);
+    return () => {
+      stop();
+    };
+  }, [ready]);
   useEffect(() => {
     if (!ready) return;
     let lastVisible: boolean | undefined;

@@ -17,7 +17,10 @@ import {
 import { Button } from "./components/ui/button.tsx";
 import { Input } from "./components/ui/input.tsx";
 import type { RegisterSettingsEditor } from "./settings-save.ts";
-import { useSaveableSettingsEditor } from "./settings/shared.tsx";
+import {
+  saveFailureMessage,
+  useSaveableSettingsEditor,
+} from "./settings/shared.tsx";
 
 type Props = {
   hostKey: string;
@@ -119,7 +122,7 @@ function RunCommandsSection({
       }
       return true;
     } catch {
-      setError("Could not save. Press Save or Enter to retry.");
+      setError(saveFailureMessage());
       return false;
     } finally {
       setBusy(false);
@@ -167,7 +170,7 @@ function RunCommandsSection({
             <div
               key={item.id}
               data-iori-command-row={item.id}
-              className="grid min-w-0 grid-cols-1 items-center gap-2 sm:grid-cols-[minmax(8rem,12rem)_minmax(0,1fr)_auto]"
+              className="grid min-w-0 grid-cols-1 items-center gap-2 desktop:grid-cols-[minmax(8rem,12rem)_minmax(0,1fr)_auto]"
             >
               <Input
                 value={item.name}
@@ -207,7 +210,7 @@ function RunCommandsSection({
                 type="button"
                 variant="ghost"
                 size="icon-sm"
-                className="justify-self-end text-muted-foreground hover:text-destructive max-sm:size-10"
+                className="justify-self-end text-muted-foreground hover:text-destructive mobile:size-10"
                 aria-label={t("Delete command")}
                 title={t("Delete command")}
                 data-iori-action="workspace-command-remove"

@@ -37,7 +37,10 @@ import {
   DialogTitle,
 } from "./components/ui/dialog.tsx";
 import type { RegisterSettingsEditor } from "./settings-save.ts";
-import { useSaveableSettingsEditor } from "./settings/shared.tsx";
+import {
+  saveFailureMessage,
+  useSaveableSettingsEditor,
+} from "./settings/shared.tsx";
 
 type T = (key: string) => string;
 type Rejection = Extract<
@@ -149,7 +152,7 @@ function rejectionMessage(rejected: Rejection | "error" | "token", t: T) {
     case "token":
       return t("The token contains characters that cannot be used.");
     default:
-      return t("Could not save. Press the button or Enter to retry.");
+      return t(saveFailureMessage("button"));
   }
 }
 
@@ -250,7 +253,7 @@ function FormActions({
           <Badge variant="waiting">{t("Unsaved changes")}</Badge>
         ) : null}
       </div>
-      <div className="flex shrink-0 items-center justify-end gap-2">
+      <div className="flex max-w-full flex-wrap items-center justify-end gap-2">
         <Button
           type="button"
           variant="outline"

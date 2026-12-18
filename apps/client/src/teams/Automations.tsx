@@ -6,6 +6,7 @@ import {
   type ReactNode,
 } from "react";
 import { ArrowLeft, MoreHorizontal, Plus } from "lucide-react";
+import { cn } from "cn";
 import {
   automationDateTime,
   automationDateTimeAt,
@@ -721,7 +722,10 @@ export function Automations({
       <FlatPageHeader
         title={draft ? draft.name || t("New automation") : "Automations"}
         bordered={!draft ? false : true}
-        className={!draft ? "pb-0" : undefined}
+        className={cn(
+          !draft && "pb-0",
+          "[&>div>div:first-child]:min-w-16 [&>div>div:last-child]:max-w-full",
+        )}
         description={
           draft ? (
             <span className="inline-flex flex-wrap items-center gap-2">
@@ -774,7 +778,7 @@ export function Automations({
               size="sm"
               onClick={() => setDraft(undefined)}
               data-iori-action="automation-back"
-              className="h-7 px-1.5 text-muted-foreground hover:text-foreground max-md:h-10"
+              className="h-7 px-1.5 text-muted-foreground hover:text-foreground mobile:h-10"
             >
               <ArrowLeft className="size-3.5" aria-hidden="true" />
               {t("Automations")}
@@ -842,7 +846,7 @@ export function Automations({
                       size="icon-sm"
                       aria-label={t("Automation actions")}
                       data-iori-action="automation-actions"
-                      className="max-md:size-11"
+                      className="mobile:size-11"
                     >
                       <MoreHorizontal className="size-4" />
                     </Button>
@@ -933,11 +937,11 @@ export function Automations({
             )}
             {field(
               "Folder",
-              <div className="flex min-w-0 items-center gap-2">
+              <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
                 <Input
                   aria-label={t("Folder")}
                   data-iori-field="automation-folder"
-                  className="min-w-0 flex-1 font-mono text-xs"
+                  className="min-w-0 flex-[1_1_8rem] font-mono text-xs"
                   value={draft.cwd}
                   onChange={(e) => edit({ cwd: e.target.value })}
                 />

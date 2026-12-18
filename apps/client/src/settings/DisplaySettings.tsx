@@ -36,6 +36,7 @@ import {
   UI_FONT_DEFAULT,
   UI_FONT_MAX,
   UI_FONT_MIN,
+  saveFailureMessage,
   useSaveableSettingsEditor,
   type Preferences,
   type Translate,
@@ -109,7 +110,7 @@ function TerminalFontSettings({
       return true;
     } catch {
       setError(true);
-      setMessage(t("Could not save. Press Save or Enter to retry."));
+      setMessage(t(saveFailureMessage()));
       return false;
     } finally {
       setBusy(false);
@@ -321,6 +322,8 @@ export function DisplaySettings({
   registerEditor: RegisterSettingsEditor;
   t: Translate;
 }) {
+  const showMouseSettings =
+    !isNativeMobile && !window.matchMedia("(pointer: coarse)").matches;
   const selectRow = (
     label: string,
     value: string,
@@ -409,7 +412,7 @@ export function DisplaySettings({
             role="group"
             aria-label={t("Text size")}
             data-iori-field="display-text-size"
-            className="inline-flex h-8 items-center overflow-hidden rounded-md border border-input"
+            className="inline-flex h-8 max-w-full items-center overflow-hidden rounded-md border border-input pointer-coarse:h-11"
           >
             <Button
               type="button"
@@ -483,7 +486,7 @@ export function DisplaySettings({
           "terminalFontSize",
         )}
         {/* A touch screen has no right-click and opens links by tap. */}
-        {!isNativeMobile && (
+        {showMouseSettings && (
           <>
             {selectRow(
               "Right-click in Terminal and CLI screens",
@@ -530,54 +533,54 @@ export function DisplaySettings({
             data-iori-action="display-forge-status"
           />
         </FieldRow>
-        <FieldRow
-          label={t("Double-click a tab to maximize")}
-          error={preferenceError("doubleClickMaximize")}
-        >
-          <Switch
-            checked={preferences.doubleClickMaximize}
-            onCheckedChange={(checked) =>
-              onPreferencesChange({ doubleClickMaximize: checked })
-            }
-            aria-label={t("Double-click a tab to maximize")}
-            data-iori-action="display-double-click-maximize"
-          />
-        </FieldRow>
-        {!isNativeMobile && canPopout && (
-          <>
-            <FieldRow
-              label={t("Middle-click a tab to move into a new window")}
-              description={t(
-                "Available for Files, Git, file, and folder tabs.",
-              )}
-              error={preferenceError("middleClickPopout")}
-            >
-              <Switch
-                checked={preferences.middleClickPopout}
-                onCheckedChange={(checked) =>
-                  onPreferencesChange({ middleClickPopout: checked })
-                }
-                aria-label={t("Middle-click a tab to move into a new window")}
-                data-iori-action="display-middle-click-popout"
-              />
-            </FieldRow>
-            {selectRow(
-              "When closing a popped-out window",
-              preferences.popoutCloseBehavior,
-              [
-                ["return", "Return to main window", "popout-close-return"],
-                ["close", "Close tab", "popout-close-tab"],
-              ],
-              (value) =>
-                onPreferencesChange({
-                  popoutCloseBehavior:
-                    value as Preferences["popoutCloseBehavior"],
-                }),
-              "display-popout-close-behavior",
-              "popoutCloseBehavior",
-            )}
-          </>
+        {!isNarrowViewport && (
+          <FieldRow
+            label={t("Double-click a tab to maximize")}
+            error={preferenceError("doubleClickMaximize")}
+          >
+            <Switch
+              checked={preferences.doubleClickMaximize}
+              onCheckedChange={(checked) =>
+                onPreferencesChange({ doubleClickMaximize: checked })
+              }
+              aria-label={t("Double-click a tab to maximize")}
+              data-iori-action="display-double-click-maximize"
+            />
+          </FieldRow>
         )}
+        {showMouseSettings && canPopout && (
+          <FieldRow
+            label={t("Middle-click a tab to move into a new window")}
+            description={t("Available for Files, Git, file, and folder tabs.")}
+            error={preferenceError("middleClickPopout")}
+          >
+            <Switch
+              checked={preferences.middleClickPopout}
+              onCheckedChange={(checked) =>
+                onPreferencesChange({ middleClickPopout: checked })
+              }
+              aria-label={t("Middle-click a tab to move into a new window")}
+              data-iori-action="display-middle-click-popout"
+            />
+          </FieldRow>
+        )}
+        {!isNativeMobile &&
+          canPopout &&
+          selectRow(
+            "When closing a popped-out window",
+            preferences.popoutCloseBehavior,
+            [
+              ["return", "Return to main window", "popout-close-return"],
+              ["close", "Close tab", "popout-close-tab"],
+            ],
+            (value) =>
+              onPreferencesChange({
+                popoutCloseBehavior:
+                  value as Preferences["popoutCloseBehavior"],
+              }),
+            "display-popout-close-behavior",
+            "popoutCloseBehavior",
+          )}
       </Section>
       {!isNativeMobile && !isNarrowViewport && (
         <NewWorktreeLayoutSettings t={t} />
