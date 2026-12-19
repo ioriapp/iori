@@ -74,7 +74,7 @@ function TeamRoleRow({
       ref={setNodeRef}
       className={cn(
         "group relative flex min-w-0 items-center",
-        sortable && "-ml-5 mobile:-ml-7 [@media(pointer:coarse)]:min-h-11",
+        sortable && "-ml-5 mobile:-ml-9 pointer-coarse:min-h-[44px]",
         isDragging && "z-(--z-popover) rounded-md bg-sidebar shadow-md",
       )}
       style={{
@@ -89,7 +89,7 @@ function TeamRoleRow({
           type="button"
           variant="ghost"
           size="icon-xs"
-          className="relative z-1 w-5 shrink-0 cursor-grab touch-none text-muted-foreground hover:text-foreground mobile:w-7 [@media(pointer:coarse)]:before:absolute [@media(pointer:coarse)]:before:top-1/2 [@media(pointer:coarse)]:before:-right-2 [@media(pointer:coarse)]:before:size-11 [@media(pointer:coarse)]:before:-translate-y-1/2"
+          className="w-5 shrink-0 cursor-grab touch-none text-muted-foreground hover:text-foreground mobile:size-[44px] pointer-coarse:size-[44px]"
           ref={setActivatorNodeRef}
           {...attributes}
           {...listeners}
@@ -121,7 +121,7 @@ function TeamRoleRow({
             : "text-sidebar-foreground/85 hover:bg-sidebar-accent/70 hover:text-foreground",
         )}
       >
-        <span className="min-w-0 truncate">{role.name}</span>
+        <span className="min-w-0 [overflow-wrap:anywhere]">{role.name}</span>
         {role.limit && (
           <small className="shrink-0 rounded-sm border border-border bg-background/70 px-1.5 py-0.25 text-2xs tabular-nums text-muted-foreground">
             {role.limit}
@@ -289,7 +289,7 @@ export function AdminSidebar({
                       <CollapsibleTrigger asChild>
                         <button
                           type="button"
-                          className="team-tree-team flex min-h-7 min-w-0 flex-1 cursor-pointer items-start gap-1.5 rounded-md px-2 py-1 text-left text-xs font-medium text-sidebar-foreground transition-colors hover:bg-sidebar-accent/70 mobile:min-h-11 mobile:text-sm"
+                          className="team-tree-team flex min-h-7 min-w-0 flex-1 cursor-pointer items-start gap-1.5 rounded-md px-2 py-1 text-left text-xs font-medium text-sidebar-foreground transition-colors hover:bg-sidebar-accent/70 mobile:min-h-11 mobile:py-3 mobile:text-sm"
                           data-iori-team-id={record.draft.id}
                         >
                           <span className="mt-0.5 flex shrink-0 items-center text-muted-foreground">
@@ -394,7 +394,7 @@ export function AdminSidebar({
                   </Button>
 
                   {isMobile && !mobileDetail && dirty && (
-                    <div className="mb-2 flex flex-wrap items-center gap-2 rounded-md border border-status-waiting-border bg-status-waiting-bg/50 p-2.5">
+                    <div className="sticky bottom-0 z-(--z-sticky) mb-2 flex flex-wrap items-center gap-2 border-t border-border bg-sidebar py-2">
                       {renderMobileSaveBar(record)}
                     </div>
                   )}

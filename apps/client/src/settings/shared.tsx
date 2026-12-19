@@ -1,6 +1,13 @@
-import { createContext, useContext, useEffect, useId } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useId,
+  type ReactNode,
+} from "react";
 import { Check } from "lucide-react";
 import type { UsageWindowSelection } from "@iori/protocol";
+import { FieldRow } from "../components/page-layout.tsx";
 import {
   useSettingsEditor,
   type RegisterSettingsEditor,
@@ -115,6 +122,32 @@ export function ErrorMessage({ message }: { message?: string }) {
       {message}
     </p>
   ) : null;
+}
+
+export function SwitchRow({
+  label,
+  description,
+  error,
+  children,
+}: {
+  label: ReactNode;
+  description?: ReactNode;
+  error?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <FieldRow label={label} className="flex-nowrap pointer-coarse:min-h-8">
+        {children}
+      </FieldRow>
+      {description && (
+        <p className="page-description m-0 text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere] [word-break:auto-phrase]">
+          {description}
+        </p>
+      )}
+      {error}
+    </div>
+  );
 }
 
 export function InstantSavedStatus({

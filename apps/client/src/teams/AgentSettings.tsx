@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { ChevronDown, ChevronUp, Plus, X } from "lucide-react";
+import { Plus, X } from "lucide-react";
 import { limitKey, limitTarget } from "@iori/protocol";
 import { cn } from "cn";
 import {
@@ -19,132 +19,7 @@ import {
 import { ModelPicker } from "./ModelPicker.tsx";
 import { modelProvider } from "./model-catalog.ts";
 import { useCliName, useI18n, useModelLabel } from "./context.tsx";
-
-function AgentLimitInput({
-  value,
-  onChange,
-  label,
-  id,
-  onBlur,
-  min = 0,
-  max,
-}: {
-  value: string;
-  onChange: (value: string) => void;
-  label: string;
-  id?: string;
-  onBlur?: () => void;
-  min?: number;
-  max?: number;
-}) {
-  const { t } = useI18n();
-  const input = useRef<HTMLInputElement>(null);
-  const [draft, setDraft] = useState<string>();
-  const displayed = draft ?? value;
-
-  const change = (raw: string) => {
-    if (
-      max !== undefined &&
-      (!/^[0-9]+$/.test(raw) || Number(raw) < min || Number(raw) > max)
-    ) {
-      setDraft(raw);
-      return;
-    }
-    setDraft(undefined);
-    onChange(raw);
-  };
-
-  const step = (direction: 1 | -1) => {
-    if (max !== undefined) {
-      change(
-        String(
-          Math.max(min, Math.min(max, Number(displayed || min) + direction)),
-        ),
-      );
-      return;
-    }
-    if (direction === -1 && BigInt(value || "0") === 0n) return;
-    const next = BigInt(value || "0") + BigInt(direction);
-    onChange(next > 0n ? next.toString() : "");
-  };
-
-  return (
-    <div className="relative inline-flex min-w-0 items-center">
-      <Input
-        ref={input}
-        id={id}
-        type="text"
-        inputMode="numeric"
-        pattern="[0-9]*"
-        autoComplete="off"
-        role="spinbutton"
-        aria-label={label}
-        aria-valuemin={min}
-        aria-valuemax={max}
-        aria-valuenow={Number(value || 0)}
-        aria-valuetext={displayed || (max === undefined ? t("Unlimited") : "")}
-        value={displayed}
-        placeholder={max === undefined ? t("Unlimited") : String(min)}
-        className="h-8 w-24 pr-6 text-right font-mono text-xs tabular-nums pointer-coarse:min-h-[40px] pointer-coarse:pr-2"
-        onChange={(event) =>
-          change(
-            max === undefined
-              ? event.target.value.replace(/[^0-9]/g, "").replace(/^0+/u, "")
-              : event.target.value,
-          )
-        }
-        onBlur={() => {
-          setDraft(undefined);
-          onBlur?.();
-        }}
-        onKeyDown={(event) => {
-          if (
-            event.nativeEvent.isComposing ||
-            !["ArrowUp", "ArrowDown"].includes(event.key)
-          )
-            return;
-          event.preventDefault();
-          step(event.key === "ArrowUp" ? 1 : -1);
-        }}
-      />
-      <div className="absolute inset-y-0.5 right-0.5 flex flex-col justify-center pointer-coarse:static pointer-coarse:flex-row">
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          tabIndex={-1}
-          data-iori-action="limit-increase"
-          aria-label={`${label}: ${t("Increase limit")}`}
-          className="h-3.5 w-5 rounded-xs p-0 text-muted-foreground hover:text-foreground"
-          onPointerDown={(event) => event.preventDefault()}
-          onClick={() => {
-            input.current?.focus();
-            step(1);
-          }}
-        >
-          <ChevronUp className="size-2.5" aria-hidden="true" />
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          tabIndex={-1}
-          data-iori-action="limit-decrease"
-          aria-label={`${label}: ${t("Decrease limit")}`}
-          disabled={Number(displayed || 0) <= min}
-          className="h-3.5 w-5 rounded-xs p-0 text-muted-foreground hover:text-foreground"
-          onPointerDown={(event) => event.preventDefault()}
-          onClick={() => {
-            input.current?.focus();
-            step(-1);
-          }}
-        >
-          <ChevronDown className="size-2.5" aria-hidden="true" />
-        </Button>
-      </div>
-    </div>
-  );
-}
+import { LimitInput } from "./SettingsRow.tsx";
 
 export function AgentSettings({
   host,
@@ -337,7 +212,7 @@ export function AgentSettings({
           {displayLabel}
         </span>
         <div className="ml-auto flex max-w-full shrink-0 items-center gap-1.5">
-          <AgentLimitInput
+          <LimitInput
             id={inputId(key)}
             value={limits[key] ?? ""}
             label={`${cliName(cli)} ${displayLabel}`}

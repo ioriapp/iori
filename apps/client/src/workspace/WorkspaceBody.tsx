@@ -6,7 +6,11 @@ import type {
   SetStateAction,
 } from "react";
 import { createPortal } from "react-dom";
-import { SquareArrowOutDownLeft, SquareArrowOutUpRight } from "lucide-react";
+import {
+  Plus,
+  SquareArrowOutDownLeft,
+  SquareArrowOutUpRight,
+} from "lucide-react";
 import { cn } from "cn";
 import type { DockviewApi } from "dockview-react";
 import type {
@@ -350,6 +354,7 @@ export function WorkspaceBody({
   scope,
   isMobile,
   sidebarHasFolders,
+  onAddFolder,
   layoutError,
   layoutLoading,
   layoutReady,
@@ -399,6 +404,7 @@ export function WorkspaceBody({
   scope: string;
   isMobile: boolean;
   sidebarHasFolders: boolean;
+  onAddFolder: () => void;
   layoutError?: "load" | "save";
   layoutLoading: boolean;
   layoutReady: boolean;
@@ -448,9 +454,24 @@ export function WorkspaceBody({
     const folderNotices = dataNotices.filter(
       ({ source }) => source !== "terminals",
     );
+    const emptyFolders = !sidebarHasFolders &&
+      !folderNotices.length &&
+      hosts.length > 0 && (
+        <div className="flex flex-col items-center gap-2 py-4 text-center text-sm text-muted-foreground">
+          {t("Open a folder with Add folder in the sidebar.")}
+          <Button
+            className="mobile:min-h-11 pointer-coarse:min-h-10"
+            onClick={() => onAddFolder()}
+          >
+            <Plus aria-hidden="true" />
+            {t("Add folder")}…
+          </Button>
+        </div>
+      );
     return isMobile ? (
       <MobileHome
         usage={mobileUsage}
+        emptyFolders={emptyFolders}
         t={t}
         hosts={hosts}
         dataNotices={dataNotices}
@@ -481,7 +502,7 @@ export function WorkspaceBody({
           ) : folderNotices.length ? (
             <HostDataNotices notices={folderNotices} t={t} />
           ) : (
-            t("Open a folder with Add folder in the sidebar.")
+            emptyFolders || t("Open a folder with Add folder in the sidebar.")
           )
         }
       />

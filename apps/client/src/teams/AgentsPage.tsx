@@ -809,7 +809,7 @@ export function AgentsPage({
       >
         <div
           className={cn(
-            "flex items-center gap-1 px-1.5 py-2 transition-colors [@media(hover:hover)]:hover:bg-accent/40",
+            "@container/agent flex items-center gap-1 px-1 py-2 transition-colors [@media(hover:hover)]:hover:bg-accent/40",
             open && "bg-accent/25",
           )}
         >
@@ -818,7 +818,7 @@ export function AgentsPage({
             <Button
               type="button"
               variant="ghost"
-              className="h-auto min-h-9 min-w-0 flex-1 items-center justify-start gap-2.5 rounded-sm px-2 py-1.5 text-left font-normal hover:bg-transparent"
+              className="h-auto min-h-9 min-w-0 flex-1 items-center justify-start gap-2 rounded-sm px-2 py-1.5 text-left font-normal hover:bg-transparent @max-xs/agent:grid @max-xs/agent:grid-cols-[auto_auto_minmax(0,1fr)] @max-xs/agent:gap-1 @max-xs/agent:px-1"
             >
               {open ? (
                 <ChevronDown
@@ -837,7 +837,7 @@ export function AgentsPage({
               >
                 <CliIcon hostKey={host} cli={cli} size={18} />
               </span>
-              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5 @max-xs/agent:contents">
                 <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                   <span
                     className="truncate font-heading text-sm font-semibold text-foreground"
@@ -848,7 +848,7 @@ export function AgentsPage({
                   {user && (
                     <Badge
                       variant="outline"
-                      className="font-normal text-muted-foreground"
+                      className="h-auto max-w-full text-left font-normal whitespace-normal text-muted-foreground"
                       data-iori-state="cli-user-definition"
                     >
                       {t("User definition")}
@@ -857,23 +857,23 @@ export function AgentsPage({
                 </div>
                 {cli.missing ? (
                   <div
-                    className="text-xs text-muted-foreground"
+                    className="text-xs whitespace-normal text-muted-foreground @max-xs/agent:col-span-full"
                     data-iori-state="cli-missing"
                   >
                     {t("Not found on this Host")}
                   </div>
                 ) : cli.usage?.windows.length ? (
-                  <div className="min-w-0 text-xs text-muted-foreground">
-                    <Usage cliId={cli.id} usage={cli.usage} />
+                  <div className="min-w-0 @max-xs/agent:col-span-full">
+                    <Usage cliId={cli.id} usage={cli.usage} expanded={open} />
                   </div>
                 ) : null}
               </div>
             </Button>
           </CollapsibleTrigger>
-          <div className="flex shrink-0 items-center gap-2 pr-1">
+          <div className="flex shrink-0 items-center gap-2 pr-1 @max-xs/agent:flex-col-reverse @max-xs/agent:gap-1">
             {cli.version && (
               <small
-                className="max-w-28 truncate text-2xs tabular-nums text-muted-foreground"
+                className="max-w-28 truncate text-2xs tabular-nums text-muted-foreground @max-sm/agent:max-w-16 @max-xs/agent:max-w-11"
                 data-iori-cli-version={cli.id}
                 title={cli.version}
               >
@@ -1271,8 +1271,7 @@ export function AgentsPage({
       <FlatPageHeader
         title={t("AI Agents")}
         bordered={false}
-        className="pb-0"
-        description={t("CLIs available on this Host")}
+        className="pb-0 mobile:hidden"
       />
       {listError && hasItems && (
         <div
@@ -1299,7 +1298,7 @@ export function AgentsPage({
         </p>
       )}
       <FlatSection
-        title="CLI"
+        title={t("CLIs available on this Host")}
         bodyClassName={
           listMode === "ready" ? "border-b border-border" : "border-t-0"
         }
@@ -1325,7 +1324,7 @@ export function AgentsPage({
             "CLI not found on this Host. Install it and retry.",
           )}
           emptyActionLabel={t("Add CLI")}
-          onEmptyAction={openAddForm}
+          onEmptyAction={adding ? undefined : openAddForm}
           errorTitle={t("Could not load CLIs. Retry.")}
           onRetry={onRetryList}
         >
@@ -1356,15 +1355,17 @@ export function AgentsPage({
         </AsyncState>
       </FlatSection>
 
-      <FlatSection
-        title={t("Add CLI")}
-        id="team-cli-form"
-        bodyClassName="border-b border-border"
-      >
-        {adding ? (
-          addForm(adding)
-        ) : (
-          <div className="flex justify-end py-3">
+      {adding ? (
+        <FlatSection
+          title={t("Add CLI")}
+          id="team-cli-form"
+          bodyClassName="border-b border-border"
+        >
+          {addForm(adding)}
+        </FlatSection>
+      ) : (
+        listMode !== "empty" && (
+          <div className="flex justify-end">
             <Button
               type="button"
               variant="outline"
@@ -1376,8 +1377,8 @@ export function AgentsPage({
               {t("Add CLI")}
             </Button>
           </div>
-        )}
-      </FlatSection>
+        )
+      )}
 
       <CliDefinitionConfirmDialog
         confirm={confirm}

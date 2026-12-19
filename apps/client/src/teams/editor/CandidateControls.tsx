@@ -6,7 +6,6 @@ import {
   ArrowUp,
   ChevronDown,
   ChevronRight,
-  ChevronsUpDown,
   Copy,
   GripVertical,
   MoreHorizontal,
@@ -49,7 +48,8 @@ import {
 } from "../../components/ui/dropdown-menu.tsx";
 import { Separator } from "../../components/ui/separator.tsx";
 import { useIsMobile } from "../../hooks/use-mobile.ts";
-import { formatUsageLength } from "../../usage-format.ts";
+import { formatUsage, formatUsageLength } from "../../usage-format.ts";
+import { useUsagePreferences } from "../../usage/preferences.tsx";
 import { CliIcon, useCliName, useI18n, useModelLabel } from "../context.tsx";
 import { ModelPicker } from "../ModelPicker.tsx";
 import { Usage } from "../Usage.tsx";
@@ -64,16 +64,33 @@ import {
   DIFFICULTY_LEVELS,
   hasEffortOption,
   permissionStatus,
+  serviceTierLabel,
   serviceTierOptions,
 } from "./types.ts";
 
+const fieldButton =
+  "h-auto min-h-7 w-full min-w-0 justify-between gap-1.5 border-input bg-card px-2 py-1 text-left text-xs font-normal whitespace-normal text-foreground [overflow-wrap:anywhere] hover:bg-accent/60 mobile:min-h-10 dark:bg-input/25";
+const fieldLabel = "shrink-0 whitespace-nowrap text-muted-foreground";
+const fieldValue = "min-w-0 flex-1 text-right @xl/execution:text-left";
+
+function useCandidateLabel(item: Candidate) {
+  const cliName = useCliName();
+  const modelLabel = useModelLabel();
+  const { t } = useI18n();
+  return item.cli
+    ? `${cliName(item.cli) || item.cliName || item.cli} › ${item.model ? modelLabel(item.cli, item.model) : t("Default")}`
+    : t("Not set");
+}
+
 export function CliModelSearch({
   item,
+  autoFocus,
   availableModels,
   recent,
   onChange,
 }: {
   item: Candidate;
+  autoFocus?: boolean;
   availableModels: Record<string, string[]>;
   recent: { cli: string; model: string }[];
   onChange: (changes: Partial<Candidate>) => void;
@@ -81,19 +98,17 @@ export function CliModelSearch({
   const { t, catalogs, clis } = useI18n();
   const [open, setOpen] = useState(false);
   const cliName = useCliName();
-  const modelLabel = useModelLabel();
-  const selectedLabel = item.cli
-    ? `${cliName(item.cli)} › ${item.model ? modelLabel(item.cli, item.model) : t("Default")}`
-    : t("Not set");
+  const selectedLabel = useCandidateLabel(item);
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button
           type="button"
+          autoFocus={autoFocus}
           variant="outline"
           size="sm"
-          className="h-7 w-full min-w-0 justify-between gap-1.5 border-input bg-card px-2 text-left text-xs font-normal text-foreground hover:bg-accent/60 mobile:h-10 dark:bg-input/25"
+          className={cn(fieldButton, "flex-1 font-medium")}
           data-iori-action="candidate-model"
           data-iori-cli={item.cli}
           data-iori-model={item.model}
@@ -104,9 +119,9 @@ export function CliModelSearch({
         >
           <span className="flex min-w-0 flex-1 items-center gap-1.5">
             {item.cli && <CliIcon name={item.cli} size={14} />}
-            <span className="truncate">{selectedLabel}</span>
+            <span className="min-w-0">{selectedLabel}</span>
           </span>
-          <ChevronsUpDown
+          <ChevronDown
             className="size-3 shrink-0 text-muted-foreground"
             aria-hidden="true"
           />
@@ -190,23 +205,9 @@ export function CliModelSearch({
   );
 }
 
-export function PermissionsPopover({
-  item,
-  onChange,
-}: {
-  item: Candidate;
-  onChange: (changes: Partial<Candidate>) => void;
-}) {
-  const {
-    t,
-    catalogs,
-    loadingModels,
-    retryModels,
-    clis,
-    loadingClis,
-    cliListError,
-  } = useI18n();
-  const cliName = useCliName();
+function usePermissionInfo(item: Candidate) {
+  const { catalogs, loadingModels, clis, loadingClis, cliListError } =
+    useI18n();
   const capability = catalogs[item.cli];
   const fields = capability?.permissions ?? [];
   const values = fields.flatMap((field) =>
@@ -223,9 +224,25 @@ export function PermissionsPopover({
       : item.cli && cliListError
         ? "Could not load CLIs. Retry."
         : undefined;
-  const summary = values.length
-    ? values.join(" · ")
-    : t(status ?? "Not specified");
+  return { capability, fields, status, summary: values.join(" · ") };
+}
+
+export function PermissionsPopover({
+  item,
+  onChange,
+}: {
+  item: Candidate;
+  onChange: (changes: Partial<Candidate>) => void;
+}) {
+  const { t, retryModels } = useI18n();
+  const cliName = useCliName();
+  const {
+    capability,
+    fields,
+    status,
+    summary: permissions,
+  } = usePermissionInfo(item);
+  const summary = permissions || t(status ?? "Not specified");
 
   return (
     <Popover>
@@ -237,11 +254,14 @@ export function PermissionsPopover({
           disabled={!item.cli}
           aria-label={`${t("Permissions")}: ${summary}`}
           title={summary}
-          className="h-7 w-full min-w-0 justify-between gap-1.5 border-input bg-card px-2 text-left text-2xs font-normal text-foreground hover:bg-accent/60 mobile:h-10 mobile:w-auto mobile:max-w-full dark:bg-input/25"
+          className={fieldButton}
         >
-          <span className="flex min-w-0 flex-1 items-center gap-1">
-            <span className={compactLabelClass}>{t("Permissions")}:</span>
-            <span className="truncate font-mono">{summary}</span>
+          <span className={fieldLabel}>
+            {t("Permissions")}
+            <span className="hidden @xl/execution:inline">:</span>
+          </span>
+          <span className={cn(fieldValue, "font-mono @xl/execution:text-2xs")}>
+            {summary}
           </span>
           <ChevronDown
             className="size-3 shrink-0 text-muted-foreground"
@@ -250,7 +270,7 @@ export function PermissionsPopover({
         </Button>
       </PopoverTrigger>
       <PopoverContent
-        className="w-[min(300px,calc(100vw-2rem))] gap-3 p-3.5"
+        className="w-[min(300px,calc(100vw-2rem))] gap-3 p-3.5 [overflow-wrap:anywhere]"
         align="start"
       >
         <PopoverHeader>
@@ -356,6 +376,39 @@ function savedWindowOption(saved: UsageWindowSelection): UsageWindowOption {
   };
 }
 
+function usageSummary(
+  item: Candidate,
+  minimumOptions: UsageWindowOption[],
+  paceOptions: UsageWindowOption[],
+  t: (key: string) => string,
+  compact = false,
+) {
+  const optionLabel = (
+    options: UsageWindowOption[],
+    selection: UsageWindowSelection,
+  ) =>
+    options.find((option) => option.key === usageWindowKey(selection))?.label ??
+    `${selection.name ? `${selection.name} ` : ""}${formatUsageLength(selection.minutes)}`;
+  const minimumText =
+    item.minimum === ""
+      ? undefined
+      : `${t("Min")} ${item.minimum}%${
+          item.minimumWindow
+            ? ` (${optionLabel(minimumOptions, item.minimumWindow)})`
+            : ""
+        }`;
+  const paceText = !item.paceMargin
+    ? undefined
+    : `${t(compact ? "Pace" : "Consumption pace")} +${item.paceMargin}%${
+        item.paceWindows?.length
+          ? ` (${item.paceWindows
+              .map((window) => optionLabel(paceOptions, window))
+              .join(t(" · "))})`
+          : ""
+      }`;
+  return [minimumText, paceText].filter(Boolean).join(compact ? "/" : t(" · "));
+}
+
 function UsagePopover({
   item,
   position,
@@ -378,31 +431,9 @@ function UsagePopover({
   onChange: (changes: Partial<Candidate>) => void;
 }) {
   const { t } = useI18n();
-  const optionLabel = (
-    options: UsageWindowOption[],
-    selection: UsageWindowSelection,
-  ) =>
-    options.find((option) => option.key === usageWindowKey(selection))?.label ??
-    `${selection.name ? `${selection.name} ` : ""}${formatUsageLength(selection.minutes)}`;
-  const minimumText =
-    item.minimum === ""
-      ? undefined
-      : `${t("Min")} ${item.minimum}%${
-          item.minimumWindow
-            ? ` (${optionLabel(minimumOptions, item.minimumWindow)})`
-            : ""
-        }`;
-  const paceText = !item.paceMargin
-    ? undefined
-    : `${t("Consumption pace")} +${item.paceMargin}%${
-        item.paceWindows?.length
-          ? ` (${item.paceWindows
-              .map((window) => optionLabel(paceOptions, window))
-              .join(t(" · "))})`
-          : ""
-      }`;
+  const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
   const summary =
-    [minimumText, paceText].filter(Boolean).join(t(" · ")) || t("None");
+    usageSummary(item, minimumOptions, paceOptions, t) || t("None");
   const paceWindowKeys = new Set(
     (item.paceWindows ?? []).map((window) => usageWindowKey(window)),
   );
@@ -415,24 +446,23 @@ function UsagePopover({
   };
 
   return (
-    <Popover>
+    <Popover modal>
       <PopoverTrigger asChild>
         <Button
           type="button"
           variant="outline"
           size="sm"
+          ref={setTrigger}
           aria-label={`${t("Usage")}: ${summary}`}
           title={summary}
           data-iori-action="candidate-usage"
-          className={cn(
-            "h-7 w-full min-w-0 justify-between gap-1.5 border-input bg-card px-2 text-left text-2xs font-normal text-foreground hover:bg-accent/60 mobile:h-10 mobile:w-auto mobile:max-w-full dark:bg-input/25",
-            lowUsage && "border-status-waiting-border text-status-waiting-text",
-          )}
+          className={fieldButton}
         >
-          <span className="flex min-w-0 flex-1 items-center gap-1">
-            <span className={compactLabelClass}>{t("Usage")}:</span>
-            <span className="truncate tabular-nums">{summary}</span>
+          <span className={fieldLabel}>
+            {t("Usage")}
+            <span className="hidden @xl/execution:inline">:</span>
           </span>
+          <span className={cn(fieldValue, "tabular-nums")}>{summary}</span>
           <ChevronDown
             className="size-3 shrink-0 text-muted-foreground"
             aria-hidden="true"
@@ -440,7 +470,12 @@ function UsagePopover({
         </Button>
       </PopoverTrigger>
       <PopoverContent
-        className="w-80 max-w-[calc(100vw-2rem)] gap-3 p-3.5"
+        aria-label={t("Usage")}
+        className="max-h-[min(var(--radix-popover-content-available-height),calc(var(--iori-safe-height)-1.5rem))] w-80 max-w-[calc(100vw-2rem)] gap-3 overflow-y-auto overscroll-contain p-3.5 [overflow-wrap:anywhere] *:shrink-0 mobile:[&_label]:min-h-10"
+        collisionBoundary={
+          trigger?.closest(".team-role-content")?.parentElement
+        }
+        collisionPadding={12}
         align="start"
       >
         <PopoverHeader>
@@ -620,67 +655,35 @@ function UsagePopover({
   );
 }
 
-const compactLabelClass =
-  "shrink-0 text-muted-foreground desktop:pointer-fine:@2xl/candidates:hidden desktop:pointer-fine:@md/orchestrator:hidden";
-
-function candidateGridClass(showServiceTier: boolean) {
-  return showServiceTier
-    ? "desktop:pointer-fine:@2xl/candidates:grid-cols-[88px_minmax(0,2fr)_84px_104px_minmax(0,1fr)_140px_32px]"
-    : "desktop:pointer-fine:@2xl/candidates:grid-cols-[88px_minmax(0,2.2fr)_84px_minmax(0,1fr)_140px_32px]";
-}
-
-function parentGridClass(
-  showEffort: boolean,
-  showServiceTier: boolean,
-  showActions: boolean,
-) {
-  if (showActions) {
-    if (showEffort && showServiceTier)
-      return "desktop:pointer-fine:@md/orchestrator:grid-cols-[minmax(0,1.5fr)_104px_104px_minmax(0,1.25fr)_32px]";
-    return showEffort || showServiceTier
-      ? "desktop:pointer-fine:@md/orchestrator:grid-cols-[minmax(0,1.5fr)_104px_minmax(0,1.25fr)_32px]"
-      : "desktop:pointer-fine:@md/orchestrator:grid-cols-[minmax(0,1.5fr)_minmax(0,1.25fr)_32px]";
-  }
-  if (showEffort && showServiceTier)
-    return "desktop:pointer-fine:@md/orchestrator:grid-cols-[minmax(0,1.5fr)_104px_104px_minmax(0,1.25fr)]";
-  return showEffort || showServiceTier
-    ? "desktop:pointer-fine:@md/orchestrator:grid-cols-[minmax(0,1.5fr)_104px_minmax(0,1.25fr)]"
-    : "desktop:pointer-fine:@md/orchestrator:grid-cols-[minmax(0,1.5fr)_minmax(0,1.25fr)]";
-}
-
-export function ExecutionHeading({
-  parent = false,
-  showEffort = true,
-  showServiceTier = false,
-  showPermissions = true,
-  showActions = false,
-}: {
-  parent?: boolean;
-  showEffort?: boolean;
-  showServiceTier?: boolean;
-  showPermissions?: boolean;
-  showActions?: boolean;
-}) {
-  const { t } = useI18n();
-  return (
-    <div
-      className={cn(
-        "hidden items-center gap-2 border-b border-border py-1.5 text-2xs font-medium text-muted-foreground desktop:pointer-fine:@2xl/candidates:grid desktop:pointer-fine:@md/orchestrator:grid",
-        !parent && "px-2",
-        parent
-          ? parentGridClass(showEffort, showServiceTier, showActions)
-          : candidateGridClass(showServiceTier),
-      )}
-    >
-      {!parent && <span>#</span>}
-      <span>{t("CLI and model")}</span>
-      {(!parent || showEffort) && <span>Effort</span>}
-      {showServiceTier && <span>{t("Speed")}</span>}
-      {showPermissions && <span>{t("Permissions")}</span>}
-      {!parent && <span>{t("Usage")}</span>}
-      {(!parent || showActions) && <span aria-hidden="true" />}
-    </div>
+function usageWarnings(item: Candidate, windows: CliUsage["windows"]) {
+  const minimum =
+    item.minimumWindow &&
+    windows.find(
+      (window) =>
+        usageWindowKey(window) === usageWindowKey(item.minimumWindow!),
+    );
+  const below = (minimum ? [minimum] : windows).filter((window) =>
+    belowUsageMinimum(item.minimum, { windows: [window] }, item.model),
   );
+  // A missing selection falls back to automatic, just as it does for assignment.
+  const selected = windows.filter((window) =>
+    item.paceWindows?.some(
+      (target) => usageWindowKey(window) === usageWindowKey(target),
+    ),
+  );
+  const long = windows.filter((window) => window.minutes >= 1440);
+  const paced = selected.length ? selected : long.length ? long : windows;
+  const now = Date.now();
+  const over = paced.filter((window) =>
+    overUsagePace(
+      item.paceMargin,
+      { windows: [window] },
+      item.model,
+      undefined,
+      now,
+    ),
+  );
+  return { below, over };
 }
 
 function CandidateCopyMenu({
@@ -749,6 +752,7 @@ export function ExecutionRow({
   index,
   total,
   parent = false,
+  initiallyExpanded = false,
   showServiceTier = false,
   showPermissions = true,
   showEffort: effortVisible,
@@ -769,6 +773,7 @@ export function ExecutionRow({
   index?: number;
   total?: number;
   parent?: boolean;
+  initiallyExpanded?: boolean;
   showServiceTier?: boolean;
   showPermissions?: boolean;
   showEffort?: boolean;
@@ -802,6 +807,13 @@ export function ExecutionRow({
     transition,
     isDragging,
   } = useSortable({ id: item.id, disabled: parent });
+  const mobile = useIsMobile();
+  const [expanded, setExpanded] = useState(initiallyExpanded);
+  const collapsible = mobile && !parent;
+  const collapsed = collapsible && !expanded;
+  const selectedLabel = useCandidateLabel(item);
+  const { summary: permissions } = usePermissionInfo(item);
+  const { display } = useUsagePreferences();
   const cliName = useCliName();
   const modelLabel = useModelLabel();
   const missing =
@@ -819,31 +831,18 @@ export function ExecutionRow({
   const usageCli = usageClis.find((cli) => cli.id === item.cli);
   const supportsUsage =
     usageCli?.supportsUsage ?? supportedUsageClis?.includes(item.cli);
-  const lowUsage = !!(
-    !parent &&
-    usageCli?.supportsUsage &&
-    belowUsageMinimum(
-      item.minimum,
-      usageCli?.usage,
-      item.model,
-      item.minimumWindow,
-    )
-  );
-  const overPace = !!(
-    !parent &&
-    supportsUsage &&
-    overUsagePace(
-      item.paceMargin,
-      usageCli?.usage,
-      item.model,
-      item.paceWindows,
-    )
-  );
   const applicableWindows = orderUsageWindows(
     (usageCli?.usage?.windows ?? []).filter((window) =>
       usageAppliesToModel(window, item.model),
     ),
   );
+  const { below, over } = usageWarnings(
+    item,
+    !parent && supportsUsage ? applicableWindows : [],
+  );
+  const lowUsage = below.length > 0;
+  const overPace = over.length > 0;
+  const warningWindows = lowUsage ? below : over;
   const showWindowSelector = !!(
     !parent &&
     supportsUsage &&
@@ -924,11 +923,40 @@ export function ExecutionRow({
   const isFirst = index === 0;
   const isLast =
     index !== undefined && total !== undefined && index >= total - 1;
-  const hasHelper =
-    (!parent &&
-      (usageCli?.usage || lowUsage || overPace || relevantLimits.length > 0)) ||
-    missing ||
-    missingModel;
+  const showSpeed = showServiceTier && tierOptions.length > 0;
+  const summary = [
+    showEffort && item.effort && `Effort: ${item.effort}`,
+    showSpeed && serviceTierLabel(item, catalogs),
+    showPermissions && permissions,
+    supportsUsage &&
+      usageSummary(item, windowOptions, paceWindowOptions, t, true),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const status = (lowUsage || overPace || missing || missingModel) && (
+    <span className="flex min-w-0 flex-col gap-1 text-2xs text-muted-foreground [overflow-wrap:anywhere]">
+      {lowUsage ? (
+        <span className="flex items-start gap-1.5 font-medium text-status-waiting-text">
+          <AlertTriangle className="mt-px size-3 shrink-0" aria-hidden="true" />
+          {t(
+            "This candidate is currently below the minimum remaining usage and will not be assigned.",
+          )}
+        </span>
+      ) : (
+        overPace && (
+          <span>
+            {t(
+              "This candidate is currently over the usage pace and will be used after other candidates.",
+            )}
+          </span>
+        )
+      )}
+      {missing && <span>{t("Not found on this Host")}</span>}
+      {missingModel && <span>{t("Not found in this CLI's model list")}</span>}
+    </span>
+  );
+  const detailColumns =
+    "col-span-full min-w-0 @xl/execution:col-start-2 @xl/execution:col-end-[-2]";
   const replaceModel = onReplaceModel && (
     <DropdownMenuItem disabled={!item.cli} onSelect={onReplaceModel}>
       <ArrowLeftRight className="size-3.5" aria-hidden="true" />
@@ -940,172 +968,172 @@ export function ExecutionRow({
     <div
       ref={setNodeRef}
       className={cn(
-        "relative flex min-w-0 flex-col transition-colors",
-        !parent && "px-2 py-2 hover:bg-accent/25 mobile:px-1 mobile:py-2.5",
-        parent && "py-2",
-        lowUsage && "bg-status-waiting-bg/35",
-        isDragging && "z-(--z-popover) bg-background shadow-md",
+        "@container/execution relative min-w-0",
+        parent ? "py-2" : "py-3.5",
+        isDragging && "z-(--z-popover) bg-background",
       )}
       style={{
         transform: transform
-          ? `translate3d(${transform.x}px,${transform.y}px,0) scaleX(${transform.scaleX}) scaleY(${transform.scaleY})`
+          ? `translate3d(${transform.x}px,${transform.y}px,0)`
           : undefined,
         transition,
       }}
     >
       <div
         className={cn(
-          "grid min-w-0 items-center gap-x-1.5 gap-y-2 desktop:gap-2",
-          parent
-            ? cn(
-                replaceModel ? "grid-cols-[minmax(0,1fr)_auto]" : "grid-cols-1",
-                parentGridClass(
-                  showEffort,
-                  showServiceTier,
-                  Boolean(replaceModel),
-                ),
-              )
-            : cn(
-                "grid-cols-[auto_minmax(0,1fr)_auto]",
-                candidateGridClass(showServiceTier),
-              ),
-          missing && "opacity-55",
+          "grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-y-1 mobile:gap-y-1.5",
+          showServiceTier
+            ? "@xl/execution:grid-cols-[auto_minmax(0,1fr)_10.5rem_10.5rem_auto]"
+            : "@xl/execution:grid-cols-[auto_minmax(0,1fr)_10.5rem_0_auto]",
         )}
       >
-        {/* 1. Grip + Priority + Up/Down */}
         {!parent && (
-          <div className="col-start-1 row-start-1 flex items-center gap-0.5">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              ref={setActivatorNodeRef}
-              className="size-6 cursor-grab touch-none text-muted-foreground hover:text-foreground mobile:size-10 pointer-coarse:size-[44px]"
-              data-iori-action="candidate-reorder"
-              data-iori-candidate-priority={index! + 1}
-              {...attributes}
-              {...listeners}
-              aria-label={`${t("Drag to reorder")} ${index! + 1}`}
-              onKeyDown={(event) => {
-                if (
-                  !isDragging &&
-                  onStep &&
-                  (event.key === "ArrowUp" || event.key === "ArrowDown")
-                ) {
-                  event.preventDefault();
-                  onStep(event.key === "ArrowUp" ? -1 : 1);
-                } else {
-                  listeners?.onKeyDown?.(event);
-                }
-              }}
-            >
-              <GripVertical className="size-3.5" aria-hidden="true" />
-            </Button>
-            <span className="w-4 shrink-0 text-center font-mono text-2xs tabular-nums text-muted-foreground">
-              {index! + 1}
-            </span>
-            {onStep && (
-              <div className="hidden items-center desktop:pointer-fine:inline-flex">
-                <button
-                  type="button"
-                  disabled={isFirst}
-                  onClick={() => onStep(-1)}
-                  aria-label={`${t("Move up")} ${index! + 1}`}
-                  className="inline-flex size-5 cursor-pointer items-center justify-center rounded-xs text-muted-foreground hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-30"
-                >
-                  <ArrowUp className="size-3" aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  disabled={isLast}
-                  onClick={() => onStep(1)}
-                  aria-label={`${t("Move down")} ${index! + 1}`}
-                  className="inline-flex size-5 cursor-pointer items-center justify-center rounded-xs text-muted-foreground hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-30"
-                >
-                  <ArrowDown className="size-3" aria-hidden="true" />
-                </button>
-              </div>
-            )}
-          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            ref={setActivatorNodeRef}
+            className="col-start-1 row-start-1 mr-1 h-7 w-11 cursor-grab touch-none gap-0.5 text-muted-foreground hover:text-foreground mobile:size-[44px] @xl/execution:mr-2 pointer-coarse:size-[44px]"
+            data-iori-action="candidate-reorder"
+            data-iori-candidate-priority={index! + 1}
+            {...attributes}
+            {...listeners}
+            aria-label={`${t("Drag to reorder")} ${index! + 1}`}
+            onKeyDown={(event) => {
+              if (
+                !isDragging &&
+                onStep &&
+                (event.key === "ArrowUp" || event.key === "ArrowDown")
+              ) {
+                event.preventDefault();
+                onStep(event.key === "ArrowUp" ? -1 : 1);
+              } else {
+                listeners?.onKeyDown?.(event);
+              }
+            }}
+          >
+            <GripVertical className="size-3.5" aria-hidden="true" />
+            <span className="text-xs tabular-nums">{index! + 1}</span>
+          </Button>
         )}
 
-        {/* 2. CLI › Model Picker */}
-        <div
-          className={cn(
-            "min-w-0",
-            !parent && "col-start-2 row-start-1",
-            parent && "col-start-1 row-start-1",
-          )}
-        >
-          <CliModelSearch
-            item={item}
-            availableModels={availableModels}
-            recent={recent}
-            onChange={onChange}
-          />
-        </div>
-
-        {/* Tier 2 on Mobile / Inline Grid Cells on Desktop */}
-        <div
-          className={cn(
-            "col-span-full row-start-2 flex flex-wrap items-center gap-1.5 desktop:pointer-fine:@2xl/candidates:contents desktop:pointer-fine:@md/orchestrator:contents",
-            !parent && "pl-7",
-          )}
-        >
-          {/* 3. Effort */}
-          {showEffort ? (
-            <div className="min-w-0 max-w-full">
-              <ShortSelect
-                label="Effort"
-                labelClassName={compactLabelClass}
-                disabled={!item.cli}
-                value={item.effort}
-                options={effortOptions}
-                onChange={(effort) => onChange({ effort })}
-                className="gap-1 px-1.5 text-2xs mobile:h-10"
-              />
-            </div>
-          ) : (
-            !parent && (
-              <span
-                className="hidden desktop:pointer-fine:@2xl/candidates:block"
-                aria-hidden="true"
-              />
-            )
-          )}
-
-          {showServiceTier &&
-            (tierOptions.length > 0 ? (
-              <div className="min-w-0 max-w-full">
-                <ShortSelect
-                  label="Speed"
-                  labelClassName={compactLabelClass}
-                  data-iori-field="candidate-service-tier"
-                  value={item.serviceTier}
-                  disabled={!item.cli}
-                  options={tierOptions}
-                  onChange={(serviceTier) => onChange({ serviceTier })}
-                  className="gap-1 px-1.5 text-2xs mobile:h-10"
-                />
-              </div>
+        {collapsible && (
+          <button
+            type="button"
+            aria-expanded={expanded}
+            aria-label={
+              expanded
+                ? t("Collapse {name}").replace("{name}", () => selectedLabel)
+                : undefined
+            }
+            className={cn(
+              "row-start-1 min-h-[44px] min-w-0 cursor-pointer rounded-sm text-left text-xs [overflow-wrap:anywhere] focus-visible:outline-2 focus-visible:outline-ring @xl/execution:hidden",
+              expanded
+                ? "col-start-3 flex w-[44px] items-center justify-center text-muted-foreground"
+                : "col-start-2 col-end-4 flex items-center gap-1.5",
+            )}
+            onClick={() => setExpanded(!expanded)}
+          >
+            {expanded ? (
+              <ChevronDown className="size-4" aria-hidden="true" />
             ) : (
-              <span
-                className="hidden desktop:pointer-fine:@2xl/candidates:block"
-                aria-hidden="true"
-              />
-            ))}
+              <>
+                <span className="flex min-w-0 flex-1 flex-col gap-1">
+                  <span className="flex items-center gap-1.5 font-semibold text-foreground">
+                    {item.cli && <CliIcon name={item.cli} size={14} />}
+                    <span className="min-w-0 flex-1">{selectedLabel}</span>
+                  </span>
+                  {status}
+                  {warningWindows.length > 0 && (
+                    <span
+                      className={cn(
+                        "text-2xs font-semibold tabular-nums",
+                        lowUsage && "text-status-waiting-text",
+                      )}
+                    >
+                      {warningWindows
+                        .map(
+                          (window) =>
+                            `${window.name ? `${window.name} ` : ""}${formatUsage(window.minutes, window.remaining, undefined, display)}`,
+                        )
+                        .join("　")}
+                    </span>
+                  )}
+                  {summary && (
+                    <span className="text-2xs text-muted-foreground">
+                      {summary}
+                    </span>
+                  )}
+                </span>
+                <ChevronRight
+                  className="size-4 shrink-0 text-muted-foreground"
+                  aria-hidden="true"
+                />
+              </>
+            )}
+          </button>
+        )}
 
-          {/* 4. Permissions Popover */}
-          {showPermissions && (
-            <div className="min-w-0 max-w-full">
-              <PermissionsPopover item={item} onChange={onChange} />
+        <div
+          className={collapsed ? "hidden @xl/execution:contents" : "contents"}
+        >
+          <div className="col-start-2 row-start-1 flex min-w-0">
+            <CliModelSearch
+              item={item}
+              autoFocus={initiallyExpanded}
+              availableModels={availableModels}
+              recent={recent}
+              onChange={onChange}
+            />
+          </div>
+          {status && <div className={detailColumns}>{status}</div>}
+          {(showEffort || showSpeed) && (
+            <div
+              className={cn(
+                "col-span-full grid min-w-0 gap-1.5 @xl/execution:contents",
+                showEffort && showSpeed && "grid-cols-2",
+              )}
+            >
+              {showEffort && (
+                <div className="min-w-0 @xl/execution:col-start-3 @xl/execution:row-start-1 @xl/execution:ml-2">
+                  <ShortSelect
+                    label="Effort"
+                    className="@xl/execution:[&>span]:flex-nowrap"
+                    labelClassName={fieldLabel}
+                    disabled={!item.cli}
+                    value={item.effort}
+                    options={effortOptions}
+                    onChange={(effort) => onChange({ effort })}
+                  />
+                </div>
+              )}
+              {showSpeed && (
+                <div className="min-w-0 @xl/execution:col-start-4 @xl/execution:row-start-1 @xl/execution:ml-2">
+                  <ShortSelect
+                    label="Speed"
+                    className="@xl/execution:[&>span]:flex-nowrap"
+                    labelClassName={fieldLabel}
+                    data-iori-field="candidate-service-tier"
+                    value={item.serviceTier}
+                    disabled={!item.cli}
+                    options={tierOptions}
+                    onChange={(serviceTier) => onChange({ serviceTier })}
+                  />
+                </div>
+              )}
             </div>
           )}
-
-          {/* 5. Usage Popover */}
-          {!parent &&
-            (supportsUsage ? (
-              <div className="min-w-0 max-w-full">
+          {(showPermissions || (!parent && supportsUsage)) && (
+            <div
+              className={cn(
+                detailColumns,
+                "grid grid-cols-1 gap-1.5 @xl/execution:grid-cols-2 @xl/execution:gap-2",
+              )}
+            >
+              {showPermissions && (
+                <PermissionsPopover item={item} onChange={onChange} />
+              )}
+              {!parent && supportsUsage && (
                 <UsagePopover
                   item={item}
                   position={index! + 1}
@@ -1117,26 +1145,66 @@ export function ExecutionRow({
                   showPaceWindows={showPaceWindowSelector}
                   onChange={onChange}
                 />
+              )}
+            </div>
+          )}
+          {!parent &&
+            (applicableWindows.length > 0 || relevantLimits.length > 0) && (
+              <div
+                className={cn(
+                  detailColumns,
+                  "flex items-center justify-between gap-x-3 text-2xs mobile:[&_.team-usage]:min-h-10 mobile:[&_.team-usage]:content-center",
+                )}
+              >
+                <Usage
+                  cliId={item.cli}
+                  usage={usageCli?.usage}
+                  model={item.model}
+                  name={t("Usage")}
+                  compact
+                  highlight={
+                    lowUsage || overPace
+                      ? { windows: warningWindows, warning: lowUsage }
+                      : undefined
+                  }
+                />
+                {relevantLimits.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onLimits(item.cli)}
+                    aria-label={t("View Host limits")}
+                    className="ml-auto inline-flex min-w-0 max-w-1/2 shrink-0 cursor-pointer items-center gap-0.5 text-right text-muted-foreground underline decoration-border underline-offset-2 transition-colors hover:text-link hover:decoration-link [overflow-wrap:anywhere] mobile:min-h-10"
+                  >
+                    <span>
+                      {t("Host limits")}{" "}
+                      {relevantLimits
+                        .map((target) =>
+                          relevantLimits.length === 1
+                            ? limits[target.key]
+                            : `${target.label} ${limits[target.key]}`,
+                        )
+                        .join(" · ")}
+                    </span>
+                    <ChevronRight
+                      className="size-3 shrink-0"
+                      aria-hidden="true"
+                    />
+                  </button>
+                )}
               </div>
-            ) : (
-              <span
-                className="hidden desktop:pointer-fine:@2xl/candidates:block"
-                aria-hidden="true"
-              />
-            ))}
+            )}
         </div>
 
-        {/* 6. Row … Menu (single 44px touch target on Mobile) */}
         {parent && replaceModel && (
           <ActionsMenu
             label="Orchestrator action"
-            triggerClassName="col-start-[-2] row-start-1 justify-self-end mobile:size-11"
+            triggerClassName="col-start-[-2] row-start-1 ml-1 @xl/execution:ml-2 mobile:size-[44px] pointer-coarse:size-[44px]"
           >
             {replaceModel}
           </ActionsMenu>
         )}
         {!parent && (
-          <div className="col-start-3 row-start-1 flex items-center justify-end desktop:pointer-fine:@2xl/candidates:col-start-[-2]">
+          <div className="col-start-[-2] row-start-1 ml-1 flex items-center justify-end @xl/execution:ml-2">
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
@@ -1144,7 +1212,7 @@ export function ExecutionRow({
                   variant="ghost"
                   size="icon-sm"
                   aria-label={t("Candidate actions")}
-                  className="shrink-0 text-muted-foreground mobile:size-11"
+                  className="text-muted-foreground mobile:size-[44px] pointer-coarse:size-[44px]"
                 >
                   <MoreHorizontal className="size-4 mobile:size-5" />
                 </Button>
@@ -1158,7 +1226,6 @@ export function ExecutionRow({
                     <DropdownMenuItem
                       disabled={isFirst}
                       onSelect={() => onStep(-1)}
-                      className="desktop:pointer-fine:hidden"
                     >
                       <ArrowUp className="size-3.5" aria-hidden="true" />
                       {t("Move up")}
@@ -1166,12 +1233,11 @@ export function ExecutionRow({
                     <DropdownMenuItem
                       disabled={isLast}
                       onSelect={() => onStep(1)}
-                      className="desktop:pointer-fine:hidden"
                     >
                       <ArrowDown className="size-3.5" aria-hidden="true" />
                       {t("Move down")}
                     </DropdownMenuItem>
-                    <DropdownMenuSeparator className="desktop:pointer-fine:hidden" />
+                    <DropdownMenuSeparator />
                   </>
                 )}
                 <CandidateCopyMenu label={t("Copy to difficulty")}>
@@ -1208,67 +1274,6 @@ export function ExecutionRow({
           </div>
         )}
       </div>
-
-      {/* Helper line: Usage, Low quota warning, Pace, Host limit link, Missing CLI */}
-      {hasHelper && (
-        <div
-          className={cn(
-            "mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-2xs",
-            !parent && "pl-7 desktop:pointer-fine:@2xl/candidates:pl-[100px]",
-          )}
-        >
-          {!parent && (
-            <Usage
-              cliId={item.cli}
-              usage={usageCli?.usage}
-              model={item.model}
-              name={t("Usage")}
-              compact
-            />
-          )}
-          {lowUsage && (
-            <p className="m-0 inline-flex items-center gap-1 font-medium text-status-waiting-text">
-              <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
-              {t(
-                "This candidate is currently below the minimum remaining usage and will not be assigned.",
-              )}
-            </p>
-          )}
-          {overPace && !lowUsage && (
-            <p className="m-0 text-2xs text-muted-foreground">
-              {t(
-                "This candidate is currently over the usage pace and will be used after other candidates.",
-              )}
-            </p>
-          )}
-          {!parent && relevantLimits.length > 0 && (
-            <button
-              type="button"
-              onClick={() => onLimits(item.cli)}
-              aria-label={t("View Host limits")}
-              className="inline-flex cursor-pointer items-center gap-0.5 text-left text-2xs text-muted-foreground underline decoration-border underline-offset-2 transition-colors hover:text-link hover:decoration-link"
-            >
-              <span>
-                {t("Host limits")}:{" "}
-                {relevantLimits
-                  .map((target) => `${target.label} ${limits[target.key]}`)
-                  .join(" · ")}
-              </span>
-              <ChevronRight className="size-3 shrink-0" aria-hidden="true" />
-            </button>
-          )}
-          {missing && (
-            <p className="m-0 text-2xs text-muted-foreground">
-              {t("Not found on this Host")}
-            </p>
-          )}
-          {missingModel && (
-            <p className="m-0 text-2xs text-muted-foreground">
-              {t("Not found in this CLI's model list")}
-            </p>
-          )}
-        </div>
-      )}
     </div>
   );
 }

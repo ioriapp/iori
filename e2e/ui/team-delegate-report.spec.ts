@@ -85,7 +85,7 @@ test(
     await app.terminalText(parentId, "UI_REPORT_COMPLETE");
     await page.locator('[data-iori-tab-kind="board"]').click();
     await expect(result).toContainText("Reported");
-    await expect(result).toContainText("Orchestrator: Pending");
+    await expect(result).toContainText("Awaiting orchestrator decision");
     await page
       .getByRole("button", { name: "Worker · UI result Close", exact: true })
       .click();
@@ -94,7 +94,7 @@ test(
     await expect(
       page.getByRole("tab", { name: "Worker · UI result", exact: true }),
     ).toHaveCount(0);
-    await expect(result).toContainText("Orchestrator: Pending");
+    await expect(result).toContainText("Awaiting orchestrator decision");
     await childRow.click();
     await expect(visibleTerminal(page)).toHaveAttribute(
       "data-iori-terminal-id",

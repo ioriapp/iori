@@ -262,6 +262,24 @@ test(
 );
 
 test(
+  "横向きのスマホで未コミットの変更がある取り込み済みのworktreeを選ぶと警告と削除ボタンが同時に見える",
+  { tag: ["@phone", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    await mergedWithDrafts(app.folder);
+    await page.setViewportSize({ width: 844, height: 390 });
+    const dialog = await openCleanup(page, app, true);
+    await dialog.getByRole("checkbox", { name: "drafts" }).tap();
+    const warning = dialog.getByRole("alert");
+    await expect(warning).toContainText("Uncommitted changes will be lost");
+    await expect(warning).toBeInViewport({ ratio: 1 });
+    await expect(
+      dialog.getByRole("button", { name: "Delete", exact: true }),
+    ).toBeInViewport({ ratio: 1 });
+  },
+);
+
+test(
   "取り込み済みのworktreeが未追跡フォルダー付きの1件だけなら初めは未選択で、選択すると削除ボタンが有効になる",
   { tag: "@desktop" },
   async ({ page, registeredApp: app }) => {

@@ -14,7 +14,7 @@ import {
 import { useI18n } from "../context.tsx";
 import { HiddenItems } from "../HiddenItems.tsx";
 import { pickerTeams, type Team } from "../team-data.ts";
-import { ActionsMenu } from "./EditorPrimitives.tsx";
+import { ActionsMenu, wrappingSelectClass } from "./EditorPrimitives.tsx";
 import { isTeamDirty, type EditableTeamRecord } from "./types.ts";
 
 export function TeamsListView({
@@ -65,7 +65,7 @@ export function TeamsListView({
       >
         <button
           type="button"
-          className="team-list-open flex min-w-0 flex-1 cursor-pointer flex-col gap-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+          className="team-list-open flex min-w-0 flex-1 cursor-pointer flex-col gap-1 text-left [overflow-wrap:anywhere] outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
           data-iori-team-id={record.saved.id}
           onClick={() => onOpenTeam(record.saved.id)}
         >
@@ -156,13 +156,11 @@ export function TeamsListView({
       {/* Default Team (immediate save, flat 1px hairline row) */}
       <section
         aria-label={t("Default team")}
-        className="flex flex-col border-t border-border pt-3"
+        className="@container/default-team flex min-w-0 flex-col border-t border-border pt-3"
       >
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-          <span className="text-sm font-medium text-foreground">
+        <div className="grid min-w-0 items-center gap-x-4 gap-y-2 @md/default-team:grid-cols-[auto_minmax(0,1fr)]">
+          <div className="flex flex-wrap items-center gap-2 text-sm font-medium text-foreground">
             {t("Default team")}
-          </span>
-          <div className="flex min-w-0 flex-wrap items-center gap-2.5">
             {defaultSaved && (
               <span
                 role="status"
@@ -172,49 +170,49 @@ export function TeamsListView({
                 {t("Saved")}
               </span>
             )}
-            <Select
-              value={defaultTeam || "none"}
-              onValueChange={(value) => {
-                void onDefaultTeamChange(value === "none" ? "" : value).then(
-                  (ok) => {
-                    if (!ok) return;
-                    setDefaultSaved(true);
-                    if (savedTimer.current !== null)
-                      window.clearTimeout(savedTimer.current);
-                    savedTimer.current = window.setTimeout(
-                      () => setDefaultSaved(false),
-                      2500,
-                    );
-                  },
-                );
-              }}
-            >
-              <SelectTrigger
-                aria-label={t("Default team")}
-                data-iori-action="default-team"
-                className="h-auto min-h-8 w-56 max-w-full whitespace-normal *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:break-words *:data-[slot=select-value]:whitespace-normal max-md:w-48"
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent className="w-[var(--radix-select-trigger-width)]">
-                {["none", ...visibleTeams.map((record) => record.saved.id)].map(
-                  (id) => (
-                    <SelectItem
-                      value={id}
-                      key={id}
-                      data-iori-default-team={id}
-                      className="h-auto min-h-7 items-start break-words whitespace-normal"
-                    >
-                      {id === "none"
-                        ? t("None")
-                        : teams.find((record) => record.saved.id === id)?.saved
-                            .name}
-                    </SelectItem>
-                  ),
-                )}
-              </SelectContent>
-            </Select>
           </div>
+          <Select
+            value={defaultTeam || "none"}
+            onValueChange={(value) => {
+              void onDefaultTeamChange(value === "none" ? "" : value).then(
+                (ok) => {
+                  if (!ok) return;
+                  setDefaultSaved(true);
+                  if (savedTimer.current !== null)
+                    window.clearTimeout(savedTimer.current);
+                  savedTimer.current = window.setTimeout(
+                    () => setDefaultSaved(false),
+                    2500,
+                  );
+                },
+              );
+            }}
+          >
+            <SelectTrigger
+              aria-label={t("Default team")}
+              data-iori-action="default-team"
+              className={`${wrappingSelectClass} max-w-lg justify-self-end`}
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent className="w-[var(--radix-select-trigger-width)]">
+              {["none", ...visibleTeams.map((record) => record.saved.id)].map(
+                (id) => (
+                  <SelectItem
+                    value={id}
+                    key={id}
+                    data-iori-default-team={id}
+                    className="min-h-7 whitespace-normal [overflow-wrap:anywhere] mobile:min-h-10"
+                  >
+                    {id === "none"
+                      ? t("None")
+                      : teams.find((record) => record.saved.id === id)?.saved
+                          .name}
+                  </SelectItem>
+                ),
+              )}
+            </SelectContent>
+          </Select>
         </div>
         {settingsError === "defaultTeam" && (
           <p role="alert" className="mt-2 text-xs text-status-failed-text">

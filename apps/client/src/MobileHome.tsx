@@ -85,6 +85,7 @@ const STATE_ORDER = [
 
 export function MobileHome({
   usage,
+  emptyFolders,
   t,
   hosts = [],
   dataNotices = [],
@@ -101,6 +102,7 @@ export function MobileHome({
   onQuickOpen,
 }: {
   usage?: ReactNode;
+  emptyFolders?: ReactNode;
   t: (key: string) => string;
   hosts?: HostInfo[];
   dataNotices?: HostDataNotice[];
@@ -271,6 +273,7 @@ export function MobileHome({
         </div>
       </header>
 
+      {emptyFolders}
       <HostDataNotices notices={dataNotices} t={t} />
 
       <section className="mt-6" hidden={!terminalsReady && !attention.length}>
@@ -517,7 +520,7 @@ export function MobileHome({
         )}
       </section>
 
-      {showFolders && (
+      {showFolders && !emptyFolders && (
         <section className="mt-6">
           <h2 className="mb-3 flex items-center gap-2 font-heading text-base font-semibold text-foreground">
             {t("Folders and worktrees")}

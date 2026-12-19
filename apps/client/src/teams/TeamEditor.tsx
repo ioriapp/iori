@@ -20,6 +20,7 @@ import {
 } from "@iori/protocol";
 import { pickerClis } from "../cli-list.ts";
 import { connection } from "../connection.ts";
+import { MiddleEllipsis } from "../MiddleEllipsis.tsx";
 import { useIsMobile } from "../hooks/use-mobile.ts";
 import { useWebBackDepth } from "../hooks/use-web-back.ts";
 import { native } from "../native.ts";
@@ -45,7 +46,7 @@ import {
   type Team,
 } from "./team-data.ts";
 import { AdminSidebar } from "./editor/AdminSidebar.tsx";
-import { ExecutionHeading, ExecutionRow } from "./editor/CandidateControls.tsx";
+import { ExecutionRow } from "./editor/CandidateControls.tsx";
 import {
   ActionsMenu,
   InlineAlertBanner,
@@ -70,7 +71,6 @@ import {
 import { TeamOverviewSection } from "./editor/TeamOverviewSection.tsx";
 import { TeamsListView } from "./editor/TeamsListView.tsx";
 import {
-  hasEffortOption,
   hasServiceTierOption,
   isTeamDirty,
   modelError,
@@ -305,6 +305,7 @@ export function TeamEditor({
   const [mobileDetail, setMobileDetail] = useState(false);
   useWebBackDepth(Number(active && mobileDetail));
   const [candidateSearchOpen, setCandidateSearchOpen] = useState(false);
+  const [addedCandidateId, setAddedCandidateId] = useState<string>();
   const [difficulty, setDifficulty] = useState<Difficulty>("medium");
   const [newTeamOpen, setNewTeamOpen] = useState(false);
   const [teamSource, setTeamSource] = useState("template:development");
@@ -529,6 +530,7 @@ export function TeamEditor({
   const go = (next: Selection, detail = true) => {
     const change = () => {
       setSelection(next);
+      setAddedCandidateId(undefined);
       setMobileDetail(detail);
       setSaveMessage("");
       setMessage("");
@@ -626,7 +628,12 @@ export function TeamEditor({
         setMessage("");
         return true;
       } else if (editedFrom !== undefined) setConflictError(true);
-      else setSaveMessage("Could not save team. Check the values and retry.");
+      else
+        setSaveMessage(
+          response && connection.getSnapshot().connectedHosts.includes(host)
+            ? "Could not save team. Check the values and retry."
+            : "Could not connect to the Host. Check the connection, then try again.",
+        );
     } catch {
       if (editedFrom !== undefined) setConflictError(true);
       else setSaveMessage("Could not save team. Reconnect and retry.");
@@ -962,16 +969,16 @@ export function TeamEditor({
     });
   };
 
-  const addCandidate = (cli: string, model: string) =>
+  const addCandidate = (cli: string, model: string) => {
+    const added = candidate(cli, model, cliName(cli));
+    setAddedCandidateId(added.id);
     editRole({
       candidates: {
         ...selectedRole!.candidates,
-        [actualDifficulty]: [
-          ...candidateRows,
-          candidate(cli, model, cliName(cli)),
-        ],
+        [actualDifficulty]: [...candidateRows, added],
       },
     });
+  };
 
   const renderExecution = (
     item: Candidate,
@@ -985,6 +992,7 @@ export function TeamEditor({
       index={index}
       total={total}
       parent={index === undefined}
+      initiallyExpanded={item.id === addedCandidateId}
       showServiceTier={showServiceTier}
       onReplaceModel={() => {
         if (team)
@@ -1104,25 +1112,22 @@ export function TeamEditor({
     });
   };
 
-  const mobileLocationTitle = team
-    ? `${team.name} › ${
-        selection.page === "team"
-          ? selection.detail === "parent"
-            ? t("Orchestrator")
-            : selection.detail === "overview"
-              ? t("Team overview")
-              : selectedRole?.name
-          : ""
-      }`
-    : t(
-        selection.page === "agents"
-          ? "AI Agents"
-          : selection.page === "automations"
-            ? "Automations"
-            : selection.page === "records"
-              ? "Records"
-              : "Teams",
-      );
+  const detailTitle =
+    selection.page === "team"
+      ? selection.detail === "parent"
+        ? t("Orchestrator")
+        : selection.detail === "overview"
+          ? t("Team overview")
+          : (selectedRole?.name ?? team?.name ?? "")
+      : t(
+          selection.page === "agents"
+            ? "AI Agents"
+            : selection.page === "automations"
+              ? "Automations"
+              : selection.page === "records"
+                ? "Records"
+                : "Teams",
+        );
 
   return (
     <section
@@ -1155,7 +1160,7 @@ export function TeamEditor({
         renderRoleMenu={roleMenu}
         renderMobileSaveBar={(record) => (
           <>
-            <div className="mr-auto">
+            <div className="mr-auto min-w-0">
               <TeamSaveStatus
                 dirty={true}
                 saveMessage={record === selectedRecord ? saveMessage : ""}
@@ -1165,6 +1170,7 @@ export function TeamEditor({
               type="button"
               variant="outline"
               size="sm"
+              className="min-h-10"
               disabled={working}
               onClick={() => undo(record)}
             >
@@ -1175,7 +1181,7 @@ export function TeamEditor({
               size="sm"
               disabled={working}
               pending={workingOn === "save" && record === selectedRecord}
-              className="team-save-button"
+              className="team-save-button min-h-10"
               data-iori-action="team-save"
               onClick={() =>
                 withTreeTeam(record, "overview", () => void save(record))
@@ -1195,27 +1201,35 @@ export function TeamEditor({
         )}
       >
         {/* Mobile top navigation strip (non-team sections, or sidebar opener) */}
-        <div className="hidden min-h-12 shrink-0 items-center gap-1.5 border-b border-border bg-background px-1.5 mobile:flex">
+        <div className="hidden min-h-12 shrink-0 items-center gap-1.5 border-b border-border bg-background px-1.5 mobile:flex short-landscape:min-h-[44px]">
           <SidebarTrigger
-            className="size-11"
+            className="size-[44px]"
             aria-label={t("Open sidebar")}
             title={t("Open sidebar")}
             data-iori-action="sidebar-toggle"
           />
-          <span
-            title={team?.name}
-            className="min-w-0 flex-1 truncate font-heading text-sm font-medium text-foreground"
-          >
-            {mobileLocationTitle}
-          </span>
+          <h1 className="flex min-w-0 flex-1 items-center gap-1 font-heading text-sm font-medium whitespace-nowrap text-foreground">
+            {team && (
+              <>
+                <MiddleEllipsis
+                  text={team.name}
+                  className="min-w-0 max-w-1/2 overflow-hidden"
+                />
+                <span className="text-muted-foreground">›</span>
+              </>
+            )}
+            <MiddleEllipsis
+              text={detailTitle}
+              className="min-w-0 flex-1 overflow-hidden"
+            />
+          </h1>
         </div>
 
         {/* Sticky Team Editor Header */}
         {team && selection.page === "team" && selectedRecord && (
           <TeamDetailHeader
             record={selectedRecord}
-            selection={selection}
-            selectedRoleName={selectedRole?.name}
+            detailTitle={detailTitle}
             dirty={dirty}
             working={working}
             workingOn={workingOn}
@@ -1304,7 +1318,10 @@ export function TeamEditor({
               team={team}
               role={selectedRole}
               difficulty={difficulty}
-              onDifficultyChange={setDifficulty}
+              onDifficultyChange={(next) => {
+                setAddedCandidateId(undefined);
+                setDifficulty(next);
+              }}
               candidateSearchOpen={candidateSearchOpen}
               onCandidateSearchOpenChange={setCandidateSearchOpen}
               selectableModels={selectableModels}
@@ -1337,12 +1354,7 @@ export function TeamEditor({
             renderCandidate={(item, onChange) => {
               const showServiceTier = hasServiceTierOption(item, catalogs);
               return (
-                <div className="@container/orchestrator border-y border-border">
-                  <ExecutionHeading
-                    parent
-                    showEffort={hasEffortOption(item, catalogs, clis)}
-                    showServiceTier={showServiceTier}
-                  />
+                <div className="min-w-0 border-y border-border">
                   <DndContext sensors={sensors}>
                     <ExecutionRow
                       item={item}
@@ -1698,6 +1710,7 @@ export function TeamEditor({
       />
 
       <TeamHistorySheet
+        key={selectedRecord?.saved.id}
         open={historyOpen}
         error={dialogError}
         onOpenChange={setHistoryOpen}

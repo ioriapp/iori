@@ -1,5 +1,6 @@
 import { translator } from "../i18n.ts";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Maximize, Minus, Plus } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { formatBytes } from "./format.ts";
@@ -67,6 +68,7 @@ export function ImageViewport({
   image,
   locale,
   canvasSize,
+  toolsContainer,
   hideFooter,
   onDimensionsChange,
   alt,
@@ -74,6 +76,7 @@ export function ImageViewport({
   image: ImageContent;
   locale: string;
   canvasSize?: ImageSize;
+  toolsContainer?: HTMLElement | null;
   hideFooter?: boolean;
   onDimensionsChange?: (size?: ImageSize) => void;
   alt?: string;
@@ -195,59 +198,62 @@ export function ImageViewport({
       box.removeEventListener("touchcancel", finish);
     };
   }, []);
+  const tools = (
+    <div
+      className="ml-auto flex max-w-full shrink-0 items-center gap-1 overflow-x-auto"
+      data-iori-part="image-tools"
+    >
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        className="[@media(pointer:coarse)]:size-11"
+        data-iori-action="image-zoom-out"
+        aria-label={t("Zoom out")}
+        onClick={() => zoom(1 / ZOOM_STEP)}
+      >
+        <Minus />
+      </Button>
+      <span
+        className="px-1.5 text-xs whitespace-nowrap text-muted-foreground tabular-nums"
+        data-iori-part="image-scale"
+      >
+        {Math.round(shownScale * 100)}%
+      </span>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        className="[@media(pointer:coarse)]:size-11"
+        data-iori-action="image-zoom-in"
+        aria-label={t("Zoom in")}
+        onClick={() => zoom(ZOOM_STEP)}
+      >
+        <Plus />
+      </Button>
+      <Button
+        variant="ghost"
+        size="sm"
+        className="[@media(pointer:coarse)]:min-h-11"
+        data-iori-action="image-actual-size"
+        onClick={() => zoomTo(1)}
+      >
+        {t("100%")}
+      </Button>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        className="aria-pressed:bg-accent aria-pressed:text-accent-foreground [@media(pointer:coarse)]:size-11"
+        data-iori-action="image-fit"
+        aria-label={t("Fit image")}
+        aria-pressed={fit}
+        onClick={() => setFit(true)}
+      >
+        <Maximize />
+      </Button>
+    </div>
+  );
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
-      <div
-        className="absolute top-2 right-4 z-(--z-popover) flex items-center gap-0.5 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-md"
-        data-iori-part="image-tools"
-      >
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className="[@media(pointer:coarse)]:size-11"
-          data-iori-action="image-zoom-out"
-          aria-label={t("Zoom out")}
-          onClick={() => zoom(1 / ZOOM_STEP)}
-        >
-          <Minus />
-        </Button>
-        <span
-          className="px-1.5 text-xs whitespace-nowrap text-muted-foreground tabular-nums"
-          data-iori-part="image-scale"
-        >
-          {Math.round(shownScale * 100)}%
-        </span>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className="[@media(pointer:coarse)]:size-11"
-          data-iori-action="image-zoom-in"
-          aria-label={t("Zoom in")}
-          onClick={() => zoom(ZOOM_STEP)}
-        >
-          <Plus />
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="[@media(pointer:coarse)]:min-h-11"
-          data-iori-action="image-actual-size"
-          onClick={() => zoomTo(1)}
-        >
-          {t("100%")}
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className="aria-pressed:bg-accent aria-pressed:text-accent-foreground [@media(pointer:coarse)]:size-11"
-          data-iori-action="image-fit"
-          aria-label={t("Fit image")}
-          aria-pressed={fit}
-          onClick={() => setFit(true)}
-        >
-          <Maximize />
-        </Button>
-      </div>
+      {toolsContainer ? createPortal(tools, toolsContainer) : tools}
       <div
         ref={frame}
         className="reading-image-frame flex min-h-0 flex-1 touch-pan-x touch-pan-y overflow-auto p-3"

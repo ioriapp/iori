@@ -1,5 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { usageAppliesToModel, type CliUsage } from "@iori/protocol";
+import { cn } from "cn";
+import {
+  selectUsageWindow,
+  usageAppliesToModel,
+  type CliUsage,
+} from "@iori/protocol";
 import {
   Tooltip,
   TooltipContent,
@@ -14,12 +19,16 @@ export function Usage({
   name,
   model,
   compact = false,
+  expanded = false,
+  highlight,
 }: {
   cliId: string;
   usage?: CliUsage;
   name?: string;
   model?: string;
   compact?: boolean;
+  expanded?: boolean;
+  highlight?: { windows: CliUsage["windows"]; warning: boolean };
 }) {
   const { display } = useUsagePreferences();
   const [now, setNow] = useState(Date.now);
@@ -31,8 +40,14 @@ export function Usage({
     return () => clearInterval(timer);
   }, [usage]);
 
+  const applicable =
+    usage?.windows.filter(
+      (window) => model === undefined || usageAppliesToModel(window, model),
+    ) ?? [];
+  const lowest = compact ? undefined : selectUsageWindow(applicable);
+  const keep = lowest ? applicable.indexOf(lowest) : -1;
   const line = useRef<HTMLDivElement>(null);
-  // A single narrow line drops whole windows from the end, never digits.
+  // Keep the most constrained window in AI Agents without moving it ahead of others.
   useLayoutEffect(() => {
     const element = line.current;
     if (!element || !usage?.windows.length) return;
@@ -44,46 +59,48 @@ export function Usage({
         "[data-iori-usage-more]",
       )!;
       element.removeAttribute("data-short");
+      element.toggleAttribute("data-wrap", expanded);
       items.forEach((item) => (item.hidden = false));
       more.hidden = true;
-      if (element.scrollWidth <= element.clientWidth) return;
+      if (expanded || element.scrollWidth <= element.clientWidth) return;
       element.setAttribute("data-short", "");
       if (element.scrollWidth <= element.clientWidth) return;
-      for (let visible = items.length - 1; visible >= 0; visible--) {
-        items.forEach((item, index) => (item.hidden = index >= visible));
+      let hidden = 0;
+      for (let index = items.length - 1; index >= 0; index--) {
+        if (index === keep || items[index]!.hasAttribute("data-highlight"))
+          continue;
+        items[index]!.hidden = true;
         more.hidden = false;
-        more.textContent = `+${items.length - visible}`;
-        if (element.scrollWidth <= element.clientWidth) break;
+        more.textContent = `+${++hidden}`;
+        if (element.scrollWidth <= element.clientWidth) return;
       }
+      if (keep !== -1 || highlight?.windows.length)
+        element.setAttribute("data-wrap", "");
     };
     fit();
     const observer = new ResizeObserver(fit);
     observer.observe(element);
     void document.fonts.ready.then(fit);
     return () => observer.disconnect();
-  }, [compact, usage, now, model, name, display]);
+  }, [expanded, keep, compact, usage, now, model, name, display, highlight]);
 
-  if (!usage?.windows.length) return null;
-  const windows = usage.windows
-    .filter(
-      (window) => model === undefined || usageAppliesToModel(window, model),
-    )
-    .map((window) => {
-      const minutes =
-        window.resetsAt === undefined
-          ? undefined
-          : Math.max(0, Math.ceil((window.resetsAt - now) / 60000));
-      const prefix = `${window.name ? `${window.name} ` : ""}`;
-      return {
-        full:
-          prefix +
-          formatUsage(window.minutes, window.remaining, minutes, display),
-        short:
-          prefix +
-          formatUsage(window.minutes, window.remaining, undefined, display),
-      };
-    });
-  if (!windows.length) return null;
+  if (!applicable.length) return null;
+  const windows = applicable.map((window) => {
+    const minutes =
+      window.resetsAt === undefined
+        ? undefined
+        : Math.max(0, Math.ceil((window.resetsAt - now) / 60000));
+    const prefix = `${window.name ? `${window.name} ` : ""}`;
+    return {
+      highlighted: highlight?.windows.includes(window),
+      full:
+        prefix +
+        formatUsage(window.minutes, window.remaining, minutes, display),
+      short:
+        prefix +
+        formatUsage(window.minutes, window.remaining, undefined, display),
+    };
+  });
 
   const fullText =
     (name ? `${name} ` : "") + windows.map((window) => window.full).join("　");
@@ -91,9 +108,16 @@ export function Usage({
     <span
       key={index}
       data-iori-usage-window
-      className="ms-0 [&[hidden]]:hidden"
+      data-highlight={window.highlighted || undefined}
+      className={cn(
+        "ms-0 [&[hidden]]:hidden",
+        window.highlighted &&
+          (highlight?.warning
+            ? "font-semibold text-status-waiting-text"
+            : "font-semibold text-foreground"),
+      )}
     >
-      {index > 0 && "　"}
+      {compact && index > 0 && "　"}
       <span className="group-data-[short]/usage-line:hidden">
         {window.full}
       </span>
@@ -106,14 +130,18 @@ export function Usage({
   if (!compact)
     return (
       <div
-        className="group/usage-line team-usage block min-w-0 overflow-hidden whitespace-nowrap text-2xs leading-[1.125rem] tabular-nums text-muted-foreground"
+        className="group/usage-line team-usage flex min-w-0 gap-x-2 overflow-hidden text-2xs leading-[1.125rem] whitespace-nowrap tabular-nums text-muted-foreground data-[wrap]:flex-wrap data-[wrap]:whitespace-normal [overflow-wrap:anywhere]"
         data-iori-usage={cliId}
         ref={line}
         title={fullText}
       >
         {name && <span>{name} </span>}
         {content}
-        <span data-iori-usage-more hidden className="ms-3 [&[hidden]]:hidden" />
+        <span
+          data-iori-usage-more
+          hidden
+          className="shrink-0 [&[hidden]]:hidden"
+        />
       </div>
     );
 
@@ -121,7 +149,7 @@ export function Usage({
     <Tooltip open={open} onOpenChange={setOpen}>
       <TooltipTrigger asChild>
         <div
-          className="group/usage-line team-usage block min-w-0 cursor-pointer overflow-hidden whitespace-nowrap text-2xs leading-[1.125rem] tabular-nums text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+          className="group/usage-line team-usage block min-w-0 cursor-pointer overflow-hidden whitespace-nowrap text-2xs leading-[1.125rem] tabular-nums text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-[wrap]:whitespace-normal [overflow-wrap:anywhere]"
           ref={line}
           data-iori-usage={cliId}
           role="button"

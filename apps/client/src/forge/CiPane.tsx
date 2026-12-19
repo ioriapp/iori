@@ -206,7 +206,7 @@ export function CiDetailHeader({
       ref={headerRef}
       data-iori-part="ci-detail-header"
       className={cn(
-        "flex min-h-11 shrink-0 items-center gap-2 border-b border-border bg-background px-2 py-1.5",
+        "flex min-h-11 min-w-0 shrink-0 items-center gap-2 border-b border-border bg-background px-2 py-1.5 short-landscape:gap-1 short-landscape:py-0",
         narrow && "[@media(pointer:coarse)]:px-1",
       )}
     >
@@ -1129,79 +1129,85 @@ function CiWorkspace({
   const shownStatus =
     selected?.kind === "job" ? selected.job : selected?.result;
   const status = shownStatus?.status;
+  const logNotice =
+    status && forgeCiState(status) === "skipped"
+      ? t("This job did not run.")
+      : status && NOT_STARTED.has(status)
+        ? t("This job has not started yet.")
+        : undefined;
+  const detailHeader = ci && selected && status && (
+    <CiDetailHeader
+      headerRef={setDetailHeaderEl}
+      narrow={narrow}
+      compact={compactDetailHeader}
+      listToggle={listToggle}
+      statusState={forgeCiState(status)}
+      title={selected.kind === "job" ? selected.job.name : selected.result.name}
+      meta={[
+        shownStatus && ciStatusLabel(shownStatus),
+        selected.kind === "job"
+          ? ciDuration(selected.job, now)
+          : selected.result.description,
+        selected.kind === "job" ? selected.run.name : undefined,
+      ]
+        .filter(Boolean)
+        .join(" · ")}
+      showSendFailure={
+        selected.kind === "job" &&
+        forgeCiState(selected.job.status) === "failed"
+      }
+      agentTargets={onSendTextToTerminal ? agentTargets : []}
+      hasLogs={
+        selected.kind === "job" &&
+        Boolean(ci.logs) &&
+        failureContext?.jobId === selected.job.id &&
+        failureContext.hasLines
+      }
+      wrap={preferences.ciLogWrap}
+      jobUrl={selected.kind === "job" ? selected.job.url : undefined}
+      locale={locale}
+      onSendFailure={(terminalId) => {
+        if (!onSendTextToTerminal || selected.kind !== "job") return;
+        const message = formatCiFailureForAgent({
+          jobName: selected.job.name,
+          runName: selected.run.name,
+          jobId: selected.job.id,
+          failedStepName: failureContext?.failedStepName,
+          errorExcerpt: failureContext?.errorExcerpt ?? "",
+        });
+        onSendTextToTerminal(message, terminalId);
+      }}
+      onOpenFind={() => setFindRequest((value) => value + 1)}
+      onToggleWrap={() =>
+        updatePreferences({ ciLogWrap: !preferences.ciLogWrap })
+      }
+      onOpenBrowser={
+        selected.kind === "job" && selected.job.url
+          ? () => openUrl(selected.job.url)
+          : undefined
+      }
+    />
+  );
   const detail = ci && selected && status && (
     <div
-      className="flex min-h-0 min-w-0 flex-1 flex-col bg-background"
+      className="@container/ci flex min-h-0 min-w-0 flex-1 flex-col bg-background"
       data-iori-part="ci-detail"
       data-iori-ci-selected={
         selected.kind === "job" ? selected.job.id : selected.result.id
       }
     >
-      <CiDetailHeader
-        headerRef={setDetailHeaderEl}
-        narrow={narrow}
-        compact={compactDetailHeader}
-        listToggle={listToggle}
-        statusState={forgeCiState(status)}
-        title={
-          selected.kind === "job" ? selected.job.name : selected.result.name
-        }
-        meta={[
-          shownStatus && ciStatusLabel(shownStatus),
-          selected.kind === "job"
-            ? ciDuration(selected.job, now)
-            : selected.result.description,
-          selected.kind === "job" ? selected.run.name : undefined,
-        ]
-          .filter(Boolean)
-          .join(" · ")}
-        showSendFailure={
-          selected.kind === "job" &&
-          forgeCiState(selected.job.status) === "failed"
-        }
-        agentTargets={onSendTextToTerminal ? agentTargets : []}
-        hasLogs={
-          selected.kind === "job" &&
-          Boolean(ci.logs) &&
-          failureContext?.jobId === selected.job.id &&
-          failureContext.hasLines
-        }
-        wrap={preferences.ciLogWrap}
-        jobUrl={selected.kind === "job" ? selected.job.url : undefined}
-        locale={locale}
-        onSendFailure={(terminalId) => {
-          if (!onSendTextToTerminal || selected.kind !== "job") return;
-          const message = formatCiFailureForAgent({
-            jobName: selected.job.name,
-            runName: selected.run.name,
-            jobId: selected.job.id,
-            failedStepName: failureContext?.failedStepName,
-            errorExcerpt: failureContext?.errorExcerpt ?? "",
-          });
-          onSendTextToTerminal(message, terminalId);
-        }}
-        onOpenFind={() => setFindRequest((value) => value + 1)}
-        onToggleWrap={() =>
-          updatePreferences({ ciLogWrap: !preferences.ciLogWrap })
-        }
-        onOpenBrowser={
-          selected.kind === "job" && selected.job.url
-            ? () => openUrl(selected.job.url)
-            : undefined
-        }
-      />
       {selected.kind === "job" && ci.logs ? (
-        forgeCiState(selected.job.status) === "skipped" ? (
-          <ForgeNotice>
-            <p>{t("This job did not run.")}</p>
-          </ForgeNotice>
-        ) : NOT_STARTED.has(selected.job.status) ? (
-          <ForgeNotice>
-            <p>{t("This job has not started yet.")}</p>
-          </ForgeNotice>
+        logNotice ? (
+          <>
+            {detailHeader}
+            <ForgeNotice>
+              <p>{logNotice}</p>
+            </ForgeNotice>
+          </>
         ) : (
           <CiLog
             key={selected.job.id}
+            header={detailHeader}
             hostKey={hostKey}
             root={root}
             job={selected.job}
@@ -1219,24 +1225,27 @@ function CiWorkspace({
           />
         )
       ) : (
-        <ForgeNotice data-iori-state="ci-browser-only">
-          <Button
-            variant="outline"
-            size="sm"
-            className="mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
-            data-iori-action="ci-detail-open-browser"
-            onClick={() =>
-              openUrl(
-                (selected.kind === "job"
-                  ? selected.job.url
-                  : selected.result.url) ?? ci.commit?.url,
-              )
-            }
-          >
-            <ExternalLink />
-            {t("Open in browser")}
-          </Button>
-        </ForgeNotice>
+        <>
+          {detailHeader}
+          <ForgeNotice data-iori-state="ci-browser-only">
+            <Button
+              variant="outline"
+              size="sm"
+              className="mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
+              data-iori-action="ci-detail-open-browser"
+              onClick={() =>
+                openUrl(
+                  (selected.kind === "job"
+                    ? selected.job.url
+                    : selected.result.url) ?? ci.commit?.url,
+                )
+              }
+            >
+              <ExternalLink />
+              {t("Open in browser")}
+            </Button>
+          </ForgeNotice>
+        </>
       )}
     </div>
   );

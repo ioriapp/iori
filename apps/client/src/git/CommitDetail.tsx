@@ -21,6 +21,7 @@ import {
 import { formatDate } from "../reading/format.ts";
 import { LIST_ROW_PROBE_CLASS, useRowHeight } from "../reading/rowHeight.ts";
 import { ChangeIcon, kindName, parentDirectory } from "./changes.tsx";
+import { FileName } from "../reading/PathEllipsis.tsx";
 import { ReadingError } from "../reading/ReadingError.tsx";
 import { ReadingEmpty, ReadingLoading } from "../reading/ReadingStates.tsx";
 
@@ -336,12 +337,7 @@ export function CommitDetail({
                     onClick={() => onOpenFile(file)}
                   >
                     <ChangeIcon kind={file.kind} ja={ja} />
-                    <span className="min-w-0 flex-[0_1_auto] truncate">
-                      {name}
-                    </span>
-                    <span className="min-w-0 flex-[0_1000_auto] truncate text-xs text-muted-foreground">
-                      {parentDirectory(file.path)}
-                    </span>
+                    <FileName name={name} parent={parentDirectory(file.path)} />
                   </button>
                 </PathMenu>
               );

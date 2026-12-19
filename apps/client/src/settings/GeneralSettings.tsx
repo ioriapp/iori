@@ -1,11 +1,8 @@
 import type { ReactNode } from "react";
-import {
-  FieldRow,
-  SettingsSection as Section,
-} from "../components/page-layout.tsx";
+import { SettingsSection as Section } from "../components/page-layout.tsx";
 import { Switch } from "../components/ui/switch.tsx";
 import { UpdateSettings } from "../updates/UpdateSettings.tsx";
-import type { Preferences, Translate } from "./shared.tsx";
+import { SwitchRow, type Preferences, type Translate } from "./shared.tsx";
 
 export function GeneralSettings({
   canCloseToExit,
@@ -24,7 +21,7 @@ export function GeneralSettings({
     <>
       {canCloseToExit && (
         <Section>
-          <FieldRow
+          <SwitchRow
             label={t("Exit when the main window closes")}
             description={t(
               "When this is off, iori keeps running in the notification area.",
@@ -39,7 +36,7 @@ export function GeneralSettings({
               aria-label={t("Exit when the main window closes")}
               data-iori-action="general-close-to-exit"
             />
-          </FieldRow>
+          </SwitchRow>
         </Section>
       )}
       <UpdateSettings

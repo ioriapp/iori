@@ -29,7 +29,6 @@ import { useCliName, useI18n, useModelLabel } from "../context.tsx";
 import { ModelPicker } from "../ModelPicker.tsx";
 import { LimitInput, SettingsRow } from "../SettingsRow.tsx";
 import type { Candidate, Difficulty, Role, Team } from "../team-data.ts";
-import { ExecutionHeading } from "./CandidateControls.tsx";
 import { ChildText, Field, GrowingText } from "./EditorPrimitives.tsx";
 import {
   DIFFICULTY_LABELS,
@@ -131,76 +130,65 @@ export function RoleEditorSection({
         </div>
       </section>
 
-      {/* 2. Model Candidates (always visible, 100% granularity, PC flat table / Mobile 2-tier) */}
       <section
         id="team-section-1"
         aria-label={t("Candidates")}
-        className="@container/candidates flex flex-col border-t border-border pt-5"
+        className="flex min-w-0 flex-col border-t border-border pt-3"
       >
-        <div className="mb-2.5 flex flex-wrap items-start justify-between gap-3 last:mb-0">
-          <div className="min-w-0 flex-[1_1_12rem]">
-            <h2 className="font-heading text-sm font-semibold text-foreground">
-              {t("Candidates")}
-            </h2>
-            <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-              {candidateRows.length > 0
-                ? t(
-                    "Candidates within the pace margin are preferred and selected from top to bottom.",
-                  )
-                : team.parent.cli
-                  ? t(
-                      "No candidates. Runs with the orchestrator's settings ({model}).",
-                    ).replace("{model}", parentLabel)
-                  : t("No candidates configured.")}
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3.5">
-            <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-foreground">
-              <span>{t("Separate by difficulty")}</span>
-              <Switch
-                checked={role.split}
-                aria-label={t("Separate by difficulty")}
-                onCheckedChange={(split) => onEditRole({ split })}
-              />
-            </label>
-
-            <Popover
-              open={candidateSearchOpen}
-              onOpenChange={onCandidateSearchOpenChange}
-            >
-              <PopoverTrigger asChild>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  data-iori-action="candidate-add"
-                  className="mobile:h-10 mobile:px-3"
-                >
-                  <Plus className="size-3.5" aria-hidden="true" />
-                  {t("Add candidate")}
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent
-                className="team-search-popover w-[min(500px,calc(100vw-2rem))] gap-0 overflow-hidden p-0"
-                align="end"
-                collisionPadding={16}
-                onEscapeKeyDown={(event) => {
-                  if (event.isComposing) event.preventDefault();
-                }}
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="font-heading text-sm font-semibold text-foreground">
+            {t("Candidates")}
+          </h2>
+          <Popover
+            open={candidateSearchOpen}
+            onOpenChange={onCandidateSearchOpenChange}
+          >
+            <PopoverTrigger asChild>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-iori-action="candidate-add"
+                className="mobile:h-10 mobile:px-3"
               >
-                <ModelPicker
-                  availableModels={selectableModels}
-                  recent={recentModels}
-                  onSelect={({ cli, name: model }) => {
-                    onAddCandidate(cli, model);
-                    onCandidateSearchOpenChange(false);
-                  }}
-                />
-              </PopoverContent>
-            </Popover>
-          </div>
+                <Plus className="size-3.5" aria-hidden="true" />
+                {t("Add candidate")}
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent
+              className="team-search-popover w-[min(500px,calc(100vw-2rem))] gap-0 overflow-hidden p-0"
+              align="end"
+              collisionPadding={16}
+              onEscapeKeyDown={(event) => {
+                if (event.isComposing) event.preventDefault();
+              }}
+            >
+              <ModelPicker
+                availableModels={selectableModels}
+                recent={recentModels}
+                onSelect={({ cli, name: model }) => {
+                  onAddCandidate(cli, model);
+                  onCandidateSearchOpenChange(false);
+                }}
+              />
+            </PopoverContent>
+          </Popover>
         </div>
+        {candidateRows.length > 0 && (
+          <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere] mobile:mt-1.5">
+            {t(
+              "Candidates within the pace margin are preferred and selected from top to bottom.",
+            )}
+          </p>
+        )}
+        <label className="mt-1 flex min-h-7 cursor-pointer items-center justify-between gap-2 text-xs font-medium text-foreground mobile:min-h-10 pointer-coarse:min-h-[40px]">
+          <span>{t("Separate by difficulty")}</span>
+          <Switch
+            checked={role.split}
+            aria-label={t("Separate by difficulty")}
+            onCheckedChange={(split) => onEditRole({ split })}
+          />
+        </label>
 
         {/* Difficulty switcher when enabled: underlined tab bar */}
         {role.split && (
@@ -239,49 +227,54 @@ export function RoleEditorSection({
         )}
 
         {/* Candidate table / rows (the tabs supply the top rule when split) */}
-        {candidateRows.length > 0 && (
-          <div
-            className={cn(
-              "flex flex-col",
-              !role.split && "border-t border-border",
-            )}
-          >
-            <ExecutionHeading showServiceTier={showServiceTier} />
-            <div className="divide-y divide-border-subtle">
-              <DndContext
-                sensors={sensors}
-                collisionDetection={closestCenter}
-                onDragEnd={({ active: dragged, over }) => {
-                  if (over && dragged.id !== over.id) {
-                    onEditRole({
-                      candidates: {
-                        ...role.candidates,
-                        [actualDifficulty]: arrayMove(
-                          candidateRows,
-                          candidateRows.findIndex((c) => c.id === dragged.id),
-                          candidateRows.findIndex((c) => c.id === over.id),
-                        ),
-                      },
-                    });
-                  }
-                }}
-              >
-                <SortableContext
-                  items={candidateRows.map((c) => c.id)}
-                  strategy={verticalListSortingStrategy}
-                >
-                  {candidateRows.map((c, index) =>
-                    renderCandidateRow(
-                      c,
-                      showServiceTier,
-                      index,
-                      candidateRows.length,
+        {candidateRows.length > 0 ? (
+          <DndContext
+            sensors={sensors}
+            collisionDetection={closestCenter}
+            onDragEnd={({ active: dragged, over }) => {
+              if (over && dragged.id !== over.id) {
+                onEditRole({
+                  candidates: {
+                    ...role.candidates,
+                    [actualDifficulty]: arrayMove(
+                      candidateRows,
+                      candidateRows.findIndex((c) => c.id === dragged.id),
+                      candidateRows.findIndex((c) => c.id === over.id),
                     ),
-                  )}
-                </SortableContext>
-              </DndContext>
-            </div>
-          </div>
+                  },
+                });
+              }
+            }}
+          >
+            <SortableContext
+              items={candidateRows.map((c) => c.id)}
+              strategy={verticalListSortingStrategy}
+            >
+              <div
+                className={cn(
+                  "divide-y divide-border",
+                  !role.split && "border-t border-border",
+                )}
+              >
+                {candidateRows.map((c, index) =>
+                  renderCandidateRow(
+                    c,
+                    showServiceTier,
+                    index,
+                    candidateRows.length,
+                  ),
+                )}
+              </div>
+            </SortableContext>
+          </DndContext>
+        ) : (
+          <p className="mt-3 text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+            {team.parent.cli
+              ? t(
+                  "No candidates. Runs with the orchestrator's settings ({model}).",
+                ).replace("{model}", () => parentLabel)
+              : t("No candidates configured.")}
+          </p>
         )}
       </section>
 

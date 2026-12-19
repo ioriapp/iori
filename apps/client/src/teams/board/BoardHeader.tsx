@@ -213,7 +213,7 @@ export function BoardHeader({
               </span>
             </span>
           )}
-          <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+          <span className="hidden items-center gap-1.5 text-muted-foreground desktop:@xl:inline-flex">
             <span className="font-medium text-foreground">Agents</span>
             <span>{agents.length}</span>
           </span>

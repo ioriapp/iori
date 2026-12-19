@@ -92,7 +92,7 @@ export function BoardPlan({
         className,
       )}
     >
-      <header className="mb-3 flex items-center justify-between gap-2">
+      <header className="mb-3 hidden items-center justify-between gap-2 @xl:flex">
         <div className="flex items-center gap-2">
           <ListTodo
             className="size-4 shrink-0 text-muted-foreground"

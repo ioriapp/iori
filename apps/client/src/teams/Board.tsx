@@ -346,6 +346,7 @@ export function Board({
                 </TabsTrigger>
                 <TabsTrigger value="agents" className="min-h-11">
                   Agents
+                  <span className="tabular-nums">{agents.length}</span>
                 </TabsTrigger>
               </TabsList>
             </Tabs>

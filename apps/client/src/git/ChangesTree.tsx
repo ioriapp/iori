@@ -15,6 +15,7 @@ import type { GitChangeEntry } from "@iori/protocol";
 import { translator } from "../i18n.ts";
 import { Checkbox } from "../components/ui/checkbox";
 import { PathMenu, type MenuAction } from "../reading/PathMenu.tsx";
+import { NameEllipsis } from "../reading/PathEllipsis.tsx";
 import { GitListRows, type ListScroll } from "./GitListRows.tsx";
 import { writePathDrag } from "../path-drag.ts";
 import { ChangeIcon, kindName, parentDirectory } from "./changes.tsx";
@@ -134,9 +135,7 @@ export function ChangesTreeList({
               ) : (
                 <FolderOpen className="size-3.5 flex-none text-muted-foreground" />
               )}
-              <span className="min-w-0 flex-1 truncate font-medium">
-                {node.label}
-              </span>
+              <NameEllipsis text={node.label} className="flex-1 font-medium" />
               <span className="flex-none text-2xs text-muted-foreground tabular-nums">
                 {node.count}
               </span>
@@ -184,6 +183,7 @@ export function ChangeRow({
   const ja = locale.startsWith("ja");
   const t = translator(locale);
   const name = entry.path.slice(entry.path.lastIndexOf("/") + 1);
+  const parent = mode === "flat" ? parentDirectory(entry.path) : undefined;
   const entryKey = getEntryKey(entry);
   const active = selectedKey === entryKey;
   const viewed = viewedPaths.has(entry.path);
@@ -306,7 +306,15 @@ export function ChangeRow({
           onClick={() => onSelect(entry)}
         >
           <ChangeIcon kind={entry.kind} ja={ja} />
-          <span className="min-w-0 flex-[0_1_auto] truncate">{name}</span>
+          <span className="flex min-w-0 flex-1 items-center gap-1.5">
+            <NameEllipsis
+              text={name}
+              className={parent ? "max-w-[80%] shrink-0" : undefined}
+            />
+            {parent && (
+              <NameEllipsis text={parent} className="text-muted-foreground" />
+            )}
+          </span>
           {showArea &&
             (onStageEntry || onUnstageEntry) &&
             entry.area === "staged" && (
@@ -321,11 +329,6 @@ export function ChangeRow({
                 {t("Conflict")}
               </span>
             )}
-          {mode === "flat" && (
-            <span className="min-w-0 flex-[0_1000_auto] truncate text-xs text-muted-foreground">
-              {parentDirectory(entry.path)}
-            </span>
-          )}
           {issue && (
             <span className="flex-none text-xs text-status-failed-text">
               {issue}

@@ -174,9 +174,7 @@ function BoardAgentRow({
     ? agent.decision === "accept"
       ? "Accepted"
       : "Rejected"
-    : agent.state === "reported"
-      ? "Pending"
-      : undefined;
+    : undefined;
   const metaParts = [
     agent.model,
     agent.effort,
@@ -290,6 +288,11 @@ function BoardAgentRow({
                   <ChangeAmount
                     changes={agent.changes}
                     language={language}
+                    className={
+                      agent.cwd && !agent.worktreeRemoved
+                        ? "mobile:min-h-10 mobile:min-w-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10"
+                        : undefined
+                    }
                     onClick={
                       agent.cwd && !agent.worktreeRemoved
                         ? () => onOpenGit(agent.cwd!)
@@ -381,7 +384,7 @@ export function BoardAgents({
 
   return (
     <section className={cn("min-w-0 px-4 py-3 @3xl:px-6", className)}>
-      <header className="mb-3 flex items-center justify-between gap-2">
+      <header className="mb-3 hidden items-center justify-between gap-2 @xl:flex">
         <div className="flex items-center gap-2">
           <Users
             className="size-4 shrink-0 text-muted-foreground"

@@ -374,6 +374,7 @@ function FilesWorkspace({
   const [editorInfo, setEditorInfo] = useState<EditorFileInfo>();
   const [readLanguage, setReadLanguage] = useState<string>();
   const [dimensions, setDimensions] = useState<ImageSize>();
+  const [imageTools, setImageTools] = useState<HTMLDivElement | null>(null);
   const [gitStatusRequest, setGitStatusRequest] = useState(0);
   const [createTarget, setCreateTarget] = useState<{
     parentFolder: string;
@@ -1776,7 +1777,12 @@ function FilesWorkspace({
 
   const header = active && (
     <div
-      className="flex h-9 min-w-0 flex-none items-center gap-1 border-b border-border px-1.5 mobile:h-11 [@media(pointer:coarse)]:h-11"
+      className={cn(
+        "flex min-w-0 flex-none items-center gap-x-1 border-b border-border px-1.5",
+        current?.kind === "image"
+          ? "min-h-9 flex-wrap mobile:min-h-11 pointer-coarse:min-h-11"
+          : "h-9 mobile:h-11 pointer-coarse:h-11",
+      )}
       data-iori-part="file-header"
     >
       <PathMenu
@@ -1798,6 +1804,7 @@ function FilesWorkspace({
           className={cn(
             "grid min-w-0 grid-cols-[minmax(0,1fr)] items-center px-1 text-xs whitespace-nowrap text-muted-foreground mobile:min-h-10 [@media(pointer:coarse)]:min-h-10",
             standalone ? "flex-1" : "flex-[0_1_auto]",
+            current?.kind === "image" && "min-w-[min(10rem,50%)] flex-1",
           )}
           tabIndex={-1}
           title={standalone?.absolutePath ?? active}
@@ -1817,7 +1824,7 @@ function FilesWorkspace({
           )}
         </nav>
       </PathMenu>
-      <span className="flex-1" />
+      {current?.kind !== "image" && <span className="flex-1" />}
       {canEditText && editorStatus?.saving && (
         <span
           className="px-1.5 text-2xs text-muted-foreground"
@@ -1921,6 +1928,9 @@ function FilesWorkspace({
         >
           <History />
         </Button>
+      )}
+      {current?.kind === "image" && (
+        <div ref={setImageTools} className="ml-auto max-w-full" />
       )}
       {textual && (
         <Button
@@ -2095,6 +2105,7 @@ function FilesWorkspace({
     body = (
       <ImageSurface
         key={active}
+        toolsContainer={imageTools}
         onDimensionsChange={setDimensions}
         transport={transport}
         root={root}

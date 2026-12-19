@@ -481,6 +481,12 @@ html[data-iori-mobile="true"]
     @apply border-border outline-ring/50;
   }
 
+  /* Chrome before 140 used body for the viewport's overscroll behavior. */
+  html,
+  body {
+    overscroll-behavior-y: contain;
+  }
+
   html {
     @apply font-sans antialiased;
     text-rendering: optimizeLegibility;

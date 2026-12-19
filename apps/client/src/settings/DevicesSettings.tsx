@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -119,10 +120,11 @@ function Invitation({
 }) {
   const [copy, setCopy] = useState(false);
   const [error, setError] = useState<string>();
+  const codeId = useId();
   const value = inviteToText(invite);
   return (
     <section
-      className="grid justify-items-start gap-2.5"
+      className="grid justify-items-start gap-2"
       data-iori-view="invitation"
     >
       {device ? (
@@ -163,38 +165,49 @@ function Invitation({
           </Button>
         </>
       ) : (
-        <>
+        <div className="flex w-full min-w-0 flex-wrap items-start gap-x-4 gap-y-2">
           <InviteQr invite={invite} t={t} onNestedBack={onNestedBack} />
-          <label className="grid w-full min-w-0 gap-1.5 text-sm font-medium text-foreground">
-            <span>{t("Invitation")}</span>
+          <div className="grid min-w-0 flex-1 basis-60 gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label
+                htmlFor={codeId}
+                className="text-sm font-medium text-foreground"
+              >
+                {t("Invitation")}
+              </label>
+              <Button
+                variant="outline"
+                size="sm"
+                data-iori-action="copy-invitation"
+                onClick={() => {
+                  void native
+                    .clipboardWrite(value)
+                    .then(() => {
+                      setCopy(true);
+                      setError(undefined);
+                    })
+                    .catch(() => {
+                      setCopy(false);
+                      setError(
+                        t("Could not copy. Select the text and copy it."),
+                      );
+                    });
+                }}
+              >
+                {t(copy ? "Copied" : "Copy invitation")}
+              </Button>
+            </div>
+            <ErrorMessage message={error} />
             <Textarea
+              id={codeId}
               readOnly
               value={value}
               rows={3}
-              className="font-mono [font-variant-ligatures:none]"
+              className="min-w-0 field-sizing-fixed font-mono [font-variant-ligatures:none]"
               data-iori-field="issued-invitation"
             />
-          </label>
-          <Button
-            variant="outline"
-            data-iori-action="copy-invitation"
-            onClick={() => {
-              void native
-                .clipboardWrite(value)
-                .then(() => {
-                  setCopy(true);
-                  setError(undefined);
-                })
-                .catch(() => {
-                  setCopy(false);
-                  setError(t("Could not copy. Select the text and copy it."));
-                });
-            }}
-          >
-            {t(copy ? "Copied" : "Copy invitation")}
-          </Button>
-          <ErrorMessage message={error} />
-        </>
+          </div>
+        </div>
       )}
     </section>
   );

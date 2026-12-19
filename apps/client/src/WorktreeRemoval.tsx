@@ -302,6 +302,10 @@ export function WorktreeRemoval({
     );
   };
   const changed = tree.filter((item) => item.changes.files > 0);
+  const changedFiles = changed.reduce(
+    (total, item) => total + item.changes.files,
+    0,
+  );
   const detached = tree.filter(
     (item) => (item.detachedCommits ?? 0) > 0 && !item.rebasingBranch,
   );
@@ -357,7 +361,7 @@ export function WorktreeRemoval({
       }}
     >
       <DialogContent
-        className="max-h-[calc(100dvh-1.5rem)] w-[min(35rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-lg border border-border bg-popover shadow-md sm:max-w-[35rem] [&>*]:min-w-0 [&_[data-slot=dialog-body]]:flex-[0_1_auto] [&_[data-slot=dialog-description]]:[overflow-wrap:anywhere] [&_[data-slot=dialog-footer]]:flex-none [&_[data-slot=dialog-footer]]:flex-wrap [&_[data-slot=dialog-header]]:min-w-0 [&_[data-slot=dialog-header]]:flex-none [&_[data-slot=dialog-header]]:pr-7"
+        className="max-h-[calc(100dvh-1.5rem)] w-[min(35rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-lg border border-border bg-popover shadow-md sm:max-w-[35rem] [&>*]:min-w-0 [&_[data-slot=dialog-body]]:flex-[0_1_auto] [&_[data-slot=dialog-description]]:[overflow-wrap:anywhere] [&_[data-slot=dialog-footer]]:flex-none [&_[data-slot=dialog-header]]:min-w-0 [&_[data-slot=dialog-header]]:flex-none [&_[data-slot=dialog-header]]:pr-7"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           cancel.current?.focus();
@@ -793,33 +797,47 @@ export function WorktreeRemoval({
             )}
           </DialogBody>
         )}
-        <DialogFooter>
-          <Button ref={cancel} variant="outline" onClick={onClose}>
-            {t("Cancel")}
-          </Button>
-          {error ? (
-            <Button
-              // A retry after a failed deletion is the action to take; a failed
-              // read is a recovery step beside the reason, not the main button.
-              variant={preview ? "default" : "outline"}
-              data-iori-action="worktree-removal-retry"
-              pending={loading}
-              onClick={() => {
-                setReload((value) => value + 1);
-              }}
+        <DialogFooter className="flex-col sm:flex-col">
+          {multiple && !loading && changed.length > 0 && (
+            <p
+              role="alert"
+              aria-atomic="true"
+              className="m-0 text-xs font-medium text-status-failed-text [overflow-wrap:anywhere]"
             >
-              {t("Retry")}
-            </Button>
-          ) : (
-            <Button
-              variant="destructive"
-              disabled={loading || !selected.length}
-              onClick={remove}
-              data-iori-action="worktree-removal-confirm"
-            >
-              {t("Delete")}
-            </Button>
+              {heading(
+                `${t("Uncommitted changes will be lost")} · ${t("Worktree")} × ${changed.length} · ${fileCount(changedFiles)}`,
+                true,
+              )}
+            </p>
           )}
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:flex-wrap sm:justify-end">
+            <Button ref={cancel} variant="outline" onClick={onClose}>
+              {t("Cancel")}
+            </Button>
+            {error ? (
+              <Button
+                // A retry after a failed deletion is the action to take; a failed
+                // read is a recovery step beside the reason, not the main button.
+                variant={preview ? "default" : "outline"}
+                data-iori-action="worktree-removal-retry"
+                pending={loading}
+                onClick={() => {
+                  setReload((value) => value + 1);
+                }}
+              >
+                {t("Retry")}
+              </Button>
+            ) : (
+              <Button
+                variant="destructive"
+                disabled={loading || !selected.length}
+                onClick={remove}
+                data-iori-action="worktree-removal-confirm"
+              >
+                {t("Delete")}
+              </Button>
+            )}
+          </div>
         </DialogFooter>
       </DialogContent>
     </Dialog>

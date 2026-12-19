@@ -1,9 +1,9 @@
 import { useEffect, useId, useSyncExternalStore } from "react";
-import { FieldRow, SettingsSection } from "./components/page-layout.tsx";
+import { SettingsSection } from "./components/page-layout.tsx";
 import { Button } from "./components/ui/button.tsx";
 import { Switch } from "./components/ui/switch.tsx";
 import { NotificationChoices } from "./settings/NotificationsSettings.tsx";
-import { ErrorMessage, type Translate } from "./settings/shared.tsx";
+import { ErrorMessage, SwitchRow, type Translate } from "./settings/shared.tsx";
 import { webPush, type WebPushOperation } from "./web-push.ts";
 
 const instructions = {
@@ -90,7 +90,7 @@ export function WebPushSettings({
 
   return (
     <SettingsSection>
-      <FieldRow
+      <SwitchRow
         label={label}
         description={
           <span id={descriptionId}>
@@ -125,7 +125,7 @@ export function WebPushSettings({
             void save({ kind: checked ? "subscribe" : "unsubscribe" })
           }
         />
-      </FieldRow>
+      </SwitchRow>
       {choices && (
         <>
           <NotificationChoices

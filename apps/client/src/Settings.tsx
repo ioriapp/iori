@@ -400,14 +400,14 @@ export function SettingsDialog({
     if (contentRef.current) contentRef.current.scrollTop = 0;
   }, [current, host?.publicKey]);
 
-  const workspaceLabel = repository?.label ?? t("Workspace");
+  const hostSection = hostSections.find((item) => item.id === current);
   const title =
     current === "commands"
-      ? `${workspaceLabel} › ${t("Commands")}`
+      ? t("Commands")
       : current === "files"
-        ? `${workspaceLabel} › ${t("settings.files")}`
+        ? t("settings.files")
         : current === "git"
-          ? `${workspaceLabel} › Git`
+          ? "Git"
           : current === "general"
             ? t("General")
             : current === "notifications"
@@ -418,24 +418,31 @@ export function SettingsDialog({
                   ? t("Keyboard")
                   : current === "browsers"
                     ? t("Browsers")
-                    : `${host?.hostName} › ${t(hostSections.find((item) => item.id === current)?.title ?? "")}`;
-
-  const mobileTitle = [
-    "general",
-    "notifications",
-    "display",
-    "keyboard",
-    "browsers",
-  ].includes(current)
-    ? `${t("This device")} › ${title}`
-    : title;
-
+                    : t(hostSection?.title ?? "");
   const isDeviceSection = [
     "display",
     "general",
     "notifications",
     "keyboard",
   ].includes(current);
+  const targetName = hostSection
+    ? host?.hostName
+    : isDeviceSection || current === "browsers"
+      ? undefined
+      : (repository?.label ?? t("Workspace"));
+  const target = targetName && (
+    <span className="[overflow-wrap:anywhere]">
+      {targetName}
+      {current === "version" &&
+        host &&
+        !state.connectedHosts.includes(host.publicKey) && (
+          <>
+            {" "}
+            · <Connecting t={t} />
+          </>
+        )}
+    </span>
+  );
 
   const repositoriesMode =
     host && repositoriesError === host.publicKey
@@ -473,11 +480,11 @@ export function SettingsDialog({
         <div
           className={cn(
             "flex min-w-0 shrink-0 items-center justify-between gap-2 border-b border-border bg-popover px-4 py-2.5",
-            "mobile:min-h-14 mobile:bg-background mobile:px-2 mobile:py-2",
+            "mobile:min-h-14 mobile:gap-1 mobile:bg-background mobile:px-2 mobile:py-2",
             !mobileDetail && "mobile:pl-5",
           )}
         >
-          <div className="flex min-w-0 flex-1 items-center gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-2 mobile:gap-1">
             {mobileDetail && (
               <Button
                 variant="ghost"
@@ -491,22 +498,27 @@ export function SettingsDialog({
                 <ArrowLeft className="size-4" aria-hidden="true" />
               </Button>
             )}
-            <span className="truncate font-heading text-sm font-semibold text-foreground mobile:hidden">
-              {t("Settings")}
-            </span>
-            <span className="hidden min-w-0 flex-1 truncate font-heading text-sm font-medium text-foreground mobile:block">
-              {mobileDetail ? mobileTitle : t("Settings")}
-            </span>
-            {hasUnsavedChanges && (
-              <Badge variant="waiting" className="shrink-0">
-                {t("Unsaved changes")}
-              </Badge>
-            )}
-            {mobileDetail && isDeviceSection && (
-              <span className="hidden mobile:inline-flex">
-                <InstantSavedStatus visible={instantSaved} t={t} />
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="font-heading text-sm font-semibold text-foreground mobile:hidden">
+                {t("Settings")}
               </span>
-            )}
+              <span className="mr-auto hidden min-w-0 font-heading text-sm font-medium text-foreground [overflow-wrap:anywhere] mobile:block">
+                {mobileDetail ? title : t("Settings")}
+              </span>
+              {hasUnsavedChanges && (
+                <Badge
+                  variant="waiting"
+                  className="h-auto max-w-full whitespace-normal"
+                >
+                  {t("Unsaved changes")}
+                </Badge>
+              )}
+              {mobileDetail && isDeviceSection && instantSaved && (
+                <span className="hidden mobile:inline-flex">
+                  <InstantSavedStatus visible={instantSaved} t={t} />
+                </span>
+              )}
+            </div>
           </div>
           <DialogClose asChild>
             <Button
@@ -544,36 +556,25 @@ export function SettingsDialog({
             <section
               ref={contentRef}
               className={cn(
-                "min-w-0 flex-1 overflow-y-auto bg-background px-8 pt-6 pb-14 mobile:px-4 mobile:pt-5 mobile:pb-12",
+                "min-w-0 flex-1 overflow-y-auto bg-background px-8 pt-6 pb-14 mobile:px-4 mobile:pt-2 mobile:pb-12",
                 "[&_.field-control]:flex-wrap mobile:[&_.field-copy]:min-w-[min(8rem,100%)] [&_.section-save>div]:max-w-full",
                 !mobileDetail && "mobile:hidden",
               )}
             >
               <PageBody>
                 <PageHeader
-                  title={current === "version" ? t("Version") : title}
+                  title={title}
                   className="mobile:hidden"
                   actions={
                     isDeviceSection ? (
                       <InstantSavedStatus visible={instantSaved} t={t} />
                     ) : undefined
                   }
-                  description={
-                    current === "version" && host ? (
-                      <span className="inline-flex items-center gap-1">
-                        <span className="whitespace-nowrap">
-                          {host.hostName}
-                        </span>
-                        {!state.connectedHosts.includes(host.publicKey) && (
-                          <>
-                            {" "}
-                            · <Connecting t={t} />
-                          </>
-                        )}
-                      </span>
-                    ) : undefined
-                  }
+                  description={target}
                 />
+                <div className="hidden pb-2 text-xs text-muted-foreground mobile:block">
+                  {target ?? t("This device")}
+                </div>
 
                 {current === "general" && (
                   <GeneralSettings

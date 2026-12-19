@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { cn } from "cn";
 import { CliIcon } from "../CliIcon.tsx";
+import { NameEllipsis } from "../reading/PathEllipsis.tsx";
 import { StatusDot, type AgentStatus } from "../components/StatusDot.tsx";
 import { Button } from "../components/ui/button.tsx";
 import {
@@ -256,29 +257,34 @@ function QuickOpenRow<T extends QuickOpenDisplayEntry>({
               t={t}
             />
           )}
-          <span
+          <NameEllipsis
+            text={entry.title}
             className={cn(
-              "min-w-0 flex-1 truncate text-xs font-medium",
+              "flex-1 text-xs font-medium",
               entry.archived ? "text-muted-foreground" : "text-foreground",
             )}
-          >
-            {entry.title}
-          </span>
+          />
           {!isMobile && trailingMeta}
         </span>
         <span className="flex min-w-0 items-center gap-1.5">
           <span className="flex min-w-0 flex-1 items-center gap-1 text-2xs text-muted-foreground">
-            <span className="min-w-0 shrink truncate">
-              {entry.subtitlePrefix}
+            <NameEllipsis
+              text={entry.hostName}
+              className="max-w-[35%] shrink-0"
+            />
+            <span className="shrink-0" aria-hidden="true">
+              ·
             </span>
+            <NameEllipsis text={entry.repoName} />
             {entry.subtitleBranch && (
               <>
                 <span className="shrink-0" aria-hidden="true">
                   ·
                 </span>
-                <span className="min-w-[4.5rem] max-w-[65%] shrink-[0.25] truncate">
-                  {entry.subtitleBranch}
-                </span>
+                <NameEllipsis
+                  text={entry.subtitleBranch}
+                  className="min-w-[min(4ch,35%)] max-w-[50%] shrink-[0.25]"
+                />
               </>
             )}
           </span>

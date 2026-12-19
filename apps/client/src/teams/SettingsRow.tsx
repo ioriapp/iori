@@ -26,11 +26,11 @@ export function SettingsRow({
   return (
     <div
       className={cn(
-        "team-setting-row grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6 gap-y-2 py-3 max-md:gap-x-4",
+        "team-setting-row flex min-w-0 flex-wrap items-center gap-x-6 gap-y-2 py-3 max-md:gap-x-4",
         className,
       )}
     >
-      <div className="team-setting-copy min-w-0">
+      <div className="team-setting-copy min-w-0 flex-1 basis-32">
         <span className="team-setting-label block text-sm font-medium text-foreground">
           {t(label)}
         </span>
@@ -40,17 +40,17 @@ export function SettingsRow({
           </p>
         )}
       </div>
-      <div className="team-setting-control flex shrink-0 items-center justify-end gap-2">
+      <div className="team-setting-control ml-auto flex min-w-0 max-w-full items-center justify-end gap-2">
         {children}
       </div>
       {detail && (
-        <div className="col-span-full flex items-center justify-end gap-2">
+        <div className="flex min-w-0 basis-full items-center justify-end gap-2">
           {detail}
         </div>
       )}
       {note && (
         <p
-          className="col-span-full m-0 text-2xs text-muted-foreground [overflow-wrap:anywhere]"
+          className="m-0 basis-full text-2xs text-muted-foreground [overflow-wrap:anywhere]"
           role="status"
         >
           {t(note)}
@@ -58,7 +58,7 @@ export function SettingsRow({
       )}
       {error && (
         <p
-          className="col-span-full m-0 text-xs text-status-failed-text [overflow-wrap:anywhere]"
+          className="m-0 basis-full text-xs text-status-failed-text [overflow-wrap:anywhere]"
           role="alert"
         >
           {t(error)}
@@ -119,13 +119,14 @@ export function LimitInput({
   };
 
   return (
-    <div className="relative inline-flex h-8 w-28 shrink-0 items-center max-md:h-10 max-md:w-32">
+    <div className="relative inline-flex min-w-0 items-center">
       <Input
         ref={input}
         id={id}
         type="text"
         inputMode="numeric"
         pattern="[0-9]*"
+        autoComplete="off"
         role="spinbutton"
         aria-label={label}
         aria-valuemin={min}
@@ -134,7 +135,7 @@ export function LimitInput({
         aria-valuetext={displayed || (max === undefined ? t("Unlimited") : "")}
         value={displayed}
         placeholder={max === undefined ? t("Unlimited") : String(min)}
-        className="h-full w-full pr-7 text-xs tabular-nums max-md:pr-9 max-md:text-sm"
+        className="h-8 w-24 pr-6 text-right font-mono text-xs tabular-nums pointer-coarse:min-h-[40px] pointer-coarse:pr-2"
         onChange={(event) =>
           change(
             max === undefined
@@ -156,14 +157,15 @@ export function LimitInput({
           step(event.key === "ArrowUp" ? 1 : -1);
         }}
       />
-      <div className="absolute inset-y-px right-px grid w-6 grid-rows-2 border-l border-border-subtle max-md:w-8">
+      <div className="absolute inset-y-0.5 right-0.5 flex shrink-0 flex-col justify-center pointer-coarse:static pointer-coarse:ml-1 pointer-coarse:flex-row pointer-coarse:gap-1">
         <Button
           type="button"
           variant="ghost"
+          size="icon-xs"
           tabIndex={-1}
           data-iori-action="limit-increase"
           aria-label={`${label}: ${t(interval ? "Increase interval" : "Increase limit")}`}
-          className="h-full min-h-0 w-full rounded-none rounded-tr-md p-0 text-muted-foreground hover:bg-accent hover:text-foreground"
+          className="h-3.5 w-5 rounded-xs p-0 text-muted-foreground hover:text-foreground pointer-coarse:border-input"
           onPointerDown={(event) => event.preventDefault()}
           onClick={() => {
             input.current?.focus();
@@ -175,11 +177,12 @@ export function LimitInput({
         <Button
           type="button"
           variant="ghost"
+          size="icon-xs"
           tabIndex={-1}
           data-iori-action="limit-decrease"
           aria-label={`${label}: ${t(interval ? "Decrease interval" : "Decrease limit")}`}
           disabled={Number(displayed || 0) <= min}
-          className="h-full min-h-0 w-full rounded-none rounded-br-md border-t border-border-subtle p-0 text-muted-foreground hover:bg-accent hover:text-foreground"
+          className="h-3.5 w-5 rounded-xs p-0 text-muted-foreground hover:text-foreground pointer-coarse:border-input"
           onPointerDown={(event) => event.preventDefault()}
           onClick={() => {
             input.current?.focus();

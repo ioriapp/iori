@@ -114,6 +114,7 @@ export function ImageSurface({
   locale,
   refresh,
   onDimensionsChange,
+  toolsContainer,
 }: {
   transport: ReadingTransport;
   root: string;
@@ -121,6 +122,7 @@ export function ImageSurface({
   locale: string;
   refresh: number;
   onDimensionsChange?: (size?: ImageSize) => void;
+  toolsContainer?: HTMLElement | null;
 }) {
   const t = translator(locale);
   const { url, error, retry } = useImageUrl(
@@ -140,6 +142,7 @@ export function ImageSurface({
       {(!error || url) && (
         <ImageViewport
           hideFooter
+          toolsContainer={toolsContainer}
           onDimensionsChange={onDimensionsChange}
           image={{
             url,

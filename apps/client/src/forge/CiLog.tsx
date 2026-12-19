@@ -25,6 +25,7 @@ import {
   type ForgeCiStep,
   type ForgeReadFailure,
 } from "@iori/protocol";
+import { useIsMobile } from "../hooks/use-mobile.ts";
 import { AsyncState } from "../components/AsyncState.tsx";
 import { connection } from "../connection.ts";
 import { native } from "../native.ts";
@@ -239,7 +240,7 @@ function renderLogLineContent(
           data-path={link.path}
           data-line={link.line}
           title={`${link.path}:${link.line}`}
-          className="inline cursor-pointer border-0 bg-transparent p-0 font-mono text-inherit underline decoration-current/50 underline-offset-2 hover:text-primary focus-visible:outline-1 focus-visible:outline-ring"
+          className="inline-block cursor-pointer border-0 bg-transparent p-0 text-left font-mono text-inherit underline decoration-current/50 underline-offset-2 hover:text-primary focus-visible:outline-1 focus-visible:outline-ring mobile:min-h-10 mobile:min-w-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10"
           onClick={() => onOpenFile(link.path, link.line, link.column)}
         >
           {linkPieces}
@@ -294,7 +295,7 @@ function Steps({
       <div
         ref={root}
         className={cn(
-          "shrink-0 bg-background",
+          "col-span-full shrink-0 bg-background",
           !open && "border-b border-border",
         )}
         data-iori-part="ci-steps"
@@ -462,6 +463,7 @@ function Steps({
  * parts are read as the reader scrolls up.
  */
 export function CiLog({
+  header,
   hostKey,
   root,
   job,
@@ -477,6 +479,7 @@ export function CiLog({
   onOpenFile,
   onFailureContext,
 }: {
+  header?: ReactNode;
   hostKey: string;
   root: string;
   job: ForgeCiJob;
@@ -508,6 +511,10 @@ export function CiLog({
 }) {
   const t = translator(locale);
   const palette = usePalette();
+  const mobile = useIsMobile();
+  const touchLinks = Boolean(
+    onOpenFile && (mobile || window.matchMedia?.("(pointer: coarse)").matches),
+  );
   const [loaded, setLoaded] = useState<Loaded>();
   const [findOpen, setFindOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -815,19 +822,22 @@ export function CiLog({
   );
   if (!loaded)
     return (
-      failure || (
-        <AsyncState
-          mode="loading"
-          compact
-          t={t}
-          skeletonRows={4}
-          emptyTitle=""
-          errorTitle=""
-          className="border-t-0"
-        >
-          {null}
-        </AsyncState>
-      )
+      <>
+        {header}
+        {failure || (
+          <AsyncState
+            mode="loading"
+            compact
+            t={t}
+            skeletonRows={4}
+            emptyTitle=""
+            errorTitle=""
+            className="border-t-0"
+          >
+            {null}
+          </AsyncState>
+        )}
+      </>
     );
   const showLogTools =
     !loaded.notRun &&
@@ -836,150 +846,164 @@ export function CiLog({
     (findOpen || errorLines.length > 0);
   return (
     <>
-      {steps}
-      {showLogTools && (
-        <div
-          className="flex flex-none flex-wrap items-center gap-1.5 border-b border-border bg-muted/40 px-2 py-1 text-xs"
-          data-iori-part="ci-log-tools"
-        >
-          {findOpen && (
-            <div
-              className="flex min-w-0 flex-[1_1_20rem] items-center gap-1"
-              data-iori-part="ci-log-find"
-            >
-              <Search
-                className="size-3.5 shrink-0 text-muted-foreground"
-                aria-hidden="true"
-              />
-              <Input
-                ref={findInputRef}
-                value={query}
-                onChange={(event) => {
-                  const nextQuery = event.target.value;
-                  setQuery(nextQuery);
-                  setMatchIndex(0);
-                  const trimmed = nextQuery.trim().toLowerCase();
-                  if (trimmed && loaded) {
-                    const firstIdx = loaded.lines.findIndex((line) =>
-                      lineText(line).toLowerCase().includes(trimmed),
-                    );
-                    if (firstIdx >= 0) scrollTo(top + firstIdx, "center");
-                  }
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
-                    event.preventDefault();
-                    jumpMatch(event.shiftKey ? -1 : 1);
-                  } else if (event.key === "Escape") {
-                    event.preventDefault();
-                    setFindOpen(false);
-                  }
-                }}
-                placeholder={t("Find in log")}
-                aria-label={t("Find in log")}
-                autoComplete="off"
-                spellCheck={false}
-                data-iori-field="ci-log-find-input"
-                className="h-6 max-w-64 flex-1 text-xs mobile:h-10 [@media(pointer:coarse)]:h-10"
-              />
-              {query.trim().length > 0 && (
-                <span
-                  className="max-w-[35%] shrink-0 text-2xs text-muted-foreground tabular-nums [overflow-wrap:anywhere]"
-                  data-iori-part="ci-log-find-count"
+      <div
+        className={cn(
+          "grid min-h-0 grid-cols-[minmax(0,1fr)] auto-rows-max overflow-y-auto",
+          !findOpen &&
+            showLogTools &&
+            "short-landscape:@md/ci:grid-cols-[minmax(0,1fr)_auto]",
+        )}
+      >
+        {header}
+        {steps}
+        {showLogTools && (
+          <div
+            className={cn(
+              "flex flex-none flex-wrap items-center gap-1.5 border-b border-border bg-muted/40 px-2 py-1 text-xs short-landscape:@md/ci:flex-nowrap",
+              !findOpen &&
+                "short-landscape:@md/ci:col-start-2 short-landscape:@md/ci:row-start-1 short-landscape:@md/ci:bg-background short-landscape:@md/ci:py-0",
+            )}
+            data-iori-part="ci-log-tools"
+          >
+            {findOpen && (
+              <div
+                className="flex min-w-0 flex-[1_1_20rem] items-center gap-1"
+                data-iori-part="ci-log-find"
+              >
+                <Search
+                  className="size-3.5 shrink-0 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <Input
+                  ref={findInputRef}
+                  value={query}
+                  onChange={(event) => {
+                    const nextQuery = event.target.value;
+                    setQuery(nextQuery);
+                    setMatchIndex(0);
+                    const trimmed = nextQuery.trim().toLowerCase();
+                    if (trimmed && loaded) {
+                      const firstIdx = loaded.lines.findIndex((line) =>
+                        lineText(line).toLowerCase().includes(trimmed),
+                      );
+                      if (firstIdx >= 0) scrollTo(top + firstIdx, "center");
+                    }
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      jumpMatch(event.shiftKey ? -1 : 1);
+                    } else if (event.key === "Escape") {
+                      event.preventDefault();
+                      setFindOpen(false);
+                    }
+                  }}
+                  placeholder={t("Find in log")}
+                  aria-label={t("Find in log")}
+                  autoComplete="off"
+                  spellCheck={false}
+                  data-iori-field="ci-log-find-input"
+                  className="h-6 max-w-64 flex-1 text-xs mobile:h-10 [@media(pointer:coarse)]:h-10"
+                />
+                {query.trim().length > 0 && (
+                  <span
+                    className="max-w-[35%] shrink-0 text-2xs text-muted-foreground tabular-nums [overflow-wrap:anywhere]"
+                    data-iori-part="ci-log-find-count"
+                  >
+                    {searchMatches.length > 0
+                      ? `${clampedMatchIndex + 1}/${searchMatches.length}`
+                      : t(
+                          loaded.start > 0
+                            ? "No matches in the loaded log"
+                            : "No matches",
+                        )}
+                  </span>
+                )}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  className="mobile:size-10 [@media(pointer:coarse)]:size-10"
+                  disabled={searchMatches.length === 0}
+                  aria-label={t("Previous match")}
+                  title={t("Previous match")}
+                  data-iori-action="ci-log-find-prev"
+                  onClick={() => jumpMatch(-1)}
                 >
-                  {searchMatches.length > 0
-                    ? `${clampedMatchIndex + 1}/${searchMatches.length}`
-                    : t(
-                        loaded.start > 0
-                          ? "No matches in the loaded log"
-                          : "No matches",
-                      )}
+                  <ChevronUp />
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  className="mobile:size-10 [@media(pointer:coarse)]:size-10"
+                  disabled={searchMatches.length === 0}
+                  aria-label={t("Next match")}
+                  title={t("Next match")}
+                  data-iori-action="ci-log-find-next"
+                  onClick={() => jumpMatch(1)}
+                >
+                  <ChevronDown />
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  className="mobile:size-10 [@media(pointer:coarse)]:size-10"
+                  aria-label={t("Close")}
+                  data-iori-action="ci-log-find-close"
+                  onClick={() => {
+                    setFindOpen(false);
+                    setQuery("");
+                  }}
+                >
+                  <X />
+                </Button>
+              </div>
+            )}
+            {errorLines.length > 0 && (
+              <div className="ml-auto flex shrink-0 items-center gap-1">
+                <AlertCircle
+                  className="size-3.5 text-status-failed-text"
+                  aria-hidden="true"
+                />
+                <span
+                  className="text-2xs text-status-failed-text tabular-nums"
+                  data-iori-part="ci-log-error-count"
+                >
+                  {errorIndex !== undefined
+                    ? `${errorIndex + 1}/${errorLines.length}`
+                    : `${errorLines.length}`}
                 </span>
-              )}
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                className="mobile:size-10 [@media(pointer:coarse)]:size-10"
-                disabled={searchMatches.length === 0}
-                aria-label={t("Previous match")}
-                title={t("Previous match")}
-                data-iori-action="ci-log-find-prev"
-                onClick={() => jumpMatch(-1)}
-              >
-                <ChevronUp />
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                className="mobile:size-10 [@media(pointer:coarse)]:size-10"
-                disabled={searchMatches.length === 0}
-                aria-label={t("Next match")}
-                title={t("Next match")}
-                data-iori-action="ci-log-find-next"
-                onClick={() => jumpMatch(1)}
-              >
-                <ChevronDown />
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                className="mobile:size-10 [@media(pointer:coarse)]:size-10"
-                aria-label={t("Close")}
-                data-iori-action="ci-log-find-close"
-                onClick={() => {
-                  setFindOpen(false);
-                  setQuery("");
-                }}
-              >
-                <X />
-              </Button>
-            </div>
-          )}
-          {errorLines.length > 0 && (
-            <div className="ml-auto flex shrink-0 items-center gap-1">
-              <AlertCircle
-                className="size-3.5 text-status-failed-text"
-                aria-hidden="true"
-              />
-              <span
-                className="text-2xs text-status-failed-text tabular-nums"
-                data-iori-part="ci-log-error-count"
-              >
-                {errorIndex !== undefined
-                  ? `${errorIndex + 1}/${errorLines.length}`
-                  : `${errorLines.length}`}
-              </span>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                className="mobile:size-10 [@media(pointer:coarse)]:size-10"
-                aria-label={t("Previous error")}
-                title={t("Previous error")}
-                data-iori-action="ci-log-prev-error"
-                onClick={() => jumpError(-1)}
-              >
-                <ChevronUp />
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                className="mobile:size-10 [@media(pointer:coarse)]:size-10"
-                aria-label={t("Next error")}
-                title={t("Next error")}
-                data-iori-action="ci-log-next-error"
-                onClick={() => jumpError(1)}
-              >
-                <ChevronDown />
-              </Button>
-            </div>
-          )}
-        </div>
-      )}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  className="mobile:size-10 [@media(pointer:coarse)]:size-10"
+                  aria-label={t("Previous error")}
+                  title={t("Previous error")}
+                  data-iori-action="ci-log-prev-error"
+                  onClick={() => jumpError(-1)}
+                >
+                  <ChevronUp />
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  className="mobile:size-10 [@media(pointer:coarse)]:size-10"
+                  aria-label={t("Next error")}
+                  title={t("Next error")}
+                  data-iori-action="ci-log-next-error"
+                  onClick={() => jumpError(1)}
+                >
+                  <ChevronDown />
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
       {failure}
       {loaded.notRun ? (
         <ForgeNotice data-iori-state="ci-log-not-run">
@@ -1008,7 +1032,7 @@ export function CiLog({
       ) : (
         <div
           ref={area}
-          className="flex min-h-0 flex-1 bg-terminal font-mono text-xs leading-[22px] text-terminal-foreground"
+          className="flex min-h-0 flex-1 bg-terminal font-mono short-landscape:basis-1/2 text-xs leading-[22px] text-terminal-foreground"
           data-wrap={wrap}
           data-iori-view="ci-log"
           data-iori-log-start={loaded.start}
@@ -1019,7 +1043,9 @@ export function CiLog({
           <VirtualRows
             count={top + loaded.lines.length}
             rowHeight={LINE_HEIGHT}
-            wrap={wrap}
+            // A file link can make a touch row taller even with wrapping off.
+            key={String(wrap)}
+            wrap={wrap || touchLinks}
             dataId="ci-log"
             label={t("Job log")}
             // Turning wrapping on or off keeps the first row in view.

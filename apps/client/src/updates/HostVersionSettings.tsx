@@ -94,7 +94,10 @@ export function HostVersionSettings({
     plan: MaintenancePlan;
   }>();
   const [preparing, setPreparing] = useState<"update" | "restart">();
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<{
+    kind: "update" | "restart";
+    reason: string;
+  }>();
   const preparation = useRef(0);
   const cancelConfirmation = useRef<HTMLButtonElement>(null);
   const unavailable = !connected || host.maintenanceAvailable === false;
@@ -145,10 +148,11 @@ export function HostVersionSettings({
     try {
       const plan = await prepareHostMaintenance(host.publicKey, kind);
       if (request !== preparation.current) return;
-      if (plan.error) setError(plan.error);
+      if (plan.error) setError({ kind, reason: plan.error });
       else setConfirmation({ kind, plan });
     } catch {
-      if (request === preparation.current) setError("request");
+      if (request === preparation.current)
+        setError({ kind, reason: "request" });
     } finally {
       if (request === preparation.current) setPreparing(undefined);
     }
@@ -168,10 +172,11 @@ export function HostVersionSettings({
       if (plan && request === preparation.current)
         setConfirmation({ kind: selected.kind, plan });
     } catch {
-      setError("request");
+      setError({ kind: selected.kind, reason: "request" });
     }
   }
-  const reason = error ?? status?.reason;
+  const serviceUnavailable = host.maintenanceAvailable === false;
+  const reason = error?.reason ?? status?.reason;
   const waitingForHost = pending && disconnectedSeconds > 10;
   const showReconnect = waitingForHost || reason === "restore";
   const needsUpdate = !host.version || hostNeedsUpdate(host);
@@ -179,6 +184,33 @@ export function HostVersionSettings({
     clientUpdate.options &&
     host.version &&
     compareVersions(host.version, clientVersion) > 0;
+  const feedback = preparing ? (
+    <p className="m-0 text-xs text-muted-foreground" role="status">
+      {t("Preparing confirmation")}
+    </p>
+  ) : (
+    <>
+      {!error && status && (
+        <HostMaintenanceProgress
+          status={status}
+          pending={pending}
+          waitingForHost={waitingForHost}
+          showReconnect={showReconnect}
+          t={t}
+        />
+      )}
+      {reason && !(serviceUnavailable && reason === "service") && (
+        <p
+          role="alert"
+          className="m-0 text-xs leading-relaxed text-status-failed-text"
+          data-iori-state="host-maintenance-error"
+        >
+          {t(failures[reason] ?? failures.request!)}
+        </p>
+      )}
+    </>
+  );
+  const feedbackKind = preparing ?? error?.kind ?? status?.kind;
   return (
     <SettingsSection data-iori-view="host-version" title="iori Host">
       <FieldRow label={t("Current version")}>
@@ -189,51 +221,48 @@ export function HostVersionSettings({
           {host.version}
         </span>
       </FieldRow>
-      {status && (
-        <HostMaintenanceProgress
-          status={status}
-          pending={pending}
-          waitingForHost={waitingForHost}
-          showReconnect={showReconnect}
-          t={t}
-        />
+      {serviceUnavailable && (
+        <p className="m-0 text-xs leading-relaxed text-muted-foreground">
+          {t(failures.service!)}
+        </p>
       )}
-      <FieldRow
-        label={t("Update iori Host")}
-        description={
-          host.maintenanceAvailable === false
-            ? t(failures.service!)
-            : needsUpdate
+      <div className="flex flex-col gap-2">
+        <FieldRow
+          label={t("Update iori Host")}
+          description={
+            needsUpdate
               ? `${t("Update to")} ${clientVersion}`
               : host.version &&
                   compareVersions(host.version, clientVersion) === 0
                 ? t("You are up to date")
                 : undefined
-        }
-      >
-        {needsUpdate && (
-          <Button
-            variant="link"
-            size="sm"
-            disabled={!connected}
-            onClick={() => void native.openUrl(hostReleaseNotes)}
-          >
-            {t("Release notes")}
-          </Button>
-        )}
-        <Button
-          variant="outline"
-          size="sm"
-          data-iori-action="host-update"
-          disabled={!needsUpdate || busy || unavailable}
-          pending={
-            preparing === "update" || (sending && status?.kind === "update")
           }
-          onClick={() => void prepare("update")}
         >
-          {t("Update iori Host")}
-        </Button>
-      </FieldRow>
+          {needsUpdate && (
+            <Button
+              variant="link"
+              size="sm"
+              disabled={!connected}
+              onClick={() => void native.openUrl(hostReleaseNotes)}
+            >
+              {t("Release notes")}
+            </Button>
+          )}
+          <Button
+            variant="outline"
+            size="sm"
+            data-iori-action="host-update"
+            disabled={!needsUpdate || busy || unavailable}
+            pending={
+              preparing === "update" || (sending && status?.kind === "update")
+            }
+            onClick={() => void prepare("update")}
+          >
+            {t("Update iori Host")}
+          </Button>
+        </FieldRow>
+        {feedbackKind === "update" && feedback}
+      </div>
       {showClientUpdate && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="m-0 text-xs leading-relaxed text-muted-foreground">
@@ -251,30 +280,32 @@ export function HostVersionSettings({
           </Button>
         </div>
       )}
-      <FieldRow
-        label={t("Restart iori Host")}
-        description={
-          host.maintenanceAvailable === false
-            ? t(failures.service!)
-            : t("Restart iori Host on {host}.").replace(
-                "{host}",
-                () => host.hostName,
-              )
-        }
-      >
-        <Button
-          variant="outline"
-          size="sm"
-          data-iori-action="host-restart"
-          disabled={busy || unavailable}
-          pending={
-            preparing === "restart" || (sending && status?.kind === "restart")
+      <div className="flex flex-col gap-2">
+        <FieldRow
+          label={t("Restart iori Host")}
+          description={
+            !serviceUnavailable &&
+            t("Restart iori Host on {host}.").replace(
+              "{host}",
+              () => host.hostName,
+            )
           }
-          onClick={() => void prepare("restart")}
         >
-          {t("Restart")}
-        </Button>
-      </FieldRow>
+          <Button
+            variant="outline"
+            size="sm"
+            data-iori-action="host-restart"
+            disabled={busy || unavailable}
+            pending={
+              preparing === "restart" || (sending && status?.kind === "restart")
+            }
+            onClick={() => void prepare("restart")}
+          >
+            {t("Restart")}
+          </Button>
+        </FieldRow>
+        {feedbackKind === "restart" && feedback}
+      </div>
       <FieldRow
         label={t("Uninstall iori Host")}
         description={t(
@@ -300,20 +331,6 @@ export function HostVersionSettings({
       {host.terminalDaemonCanContinue === false && (
         <p className="m-0 text-xs text-status-failed-text">
           {t("Running Terminals will stop, and work in progress will be lost.")}
-        </p>
-      )}
-      {preparing && (
-        <p className="m-0 text-xs text-muted-foreground" role="status">
-          {t("Preparing confirmation")}
-        </p>
-      )}
-      {reason && (
-        <p
-          role="alert"
-          className="m-0 text-xs leading-relaxed text-status-failed-text"
-          data-iori-state="host-maintenance-error"
-        >
-          {t(failures[reason] ?? failures.request!)}
         </p>
       )}
       {flow && !flow.closed && !mobileConfirmation && (

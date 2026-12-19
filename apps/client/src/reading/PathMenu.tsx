@@ -65,6 +65,11 @@ export function PathMenu({
   const [touch, setTouch] = useState(false);
   const skipCloseAutoFocus = useRef(false);
   const t = translator(locale);
+  const leading = leadingActions.filter((item) => !item.destructive);
+  const trailing = actions.filter((item) => !item.destructive);
+  const destructive = [...leadingActions, ...actions].filter(
+    (item) => item.destructive,
+  );
   const run = async (
     task: () => void | Promise<void>,
     { transfersFocus, copy }: { transfersFocus?: boolean; copy?: boolean },
@@ -150,8 +155,8 @@ export function PathMenu({
           event.preventDefault();
         }}
       >
-        {leadingActions.map((item, index) => renderAction(item, index))}
-        {leadingActions.length > 0 && <ContextMenuSeparator />}
+        {leading.map(renderAction)}
+        {leading.length > 0 && <ContextMenuSeparator />}
         <ContextMenuItem
           onSelect={(event) => {
             event.preventDefault();
@@ -188,8 +193,8 @@ export function PathMenu({
             {t("Copy path with line")}
           </ContextMenuItem>
         )}
-        {actions.length > 0 && separateActions && <ContextMenuSeparator />}
-        {actions.map((item, index) => renderAction(item, index))}
+        {trailing.length > 0 && separateActions && <ContextMenuSeparator />}
+        {trailing.map(renderAction)}
         {onProperties && (
           <>
             <ContextMenuSeparator />
@@ -215,6 +220,8 @@ export function PathMenu({
             )}
           </>
         )}
+        {destructive.length > 0 && <ContextMenuSeparator />}
+        {destructive.map(renderAction)}
         {error && (
           <p className="mx-2 my-1 text-xs text-status-failed-text" role="alert">
             {t(error)}

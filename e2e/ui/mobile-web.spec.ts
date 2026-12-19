@@ -141,6 +141,18 @@ test.describe("モバイルブラウザ", { tag: ["@phone", "@web-only"] }, () =
     await expect(page.locator('[data-iori-view="mobile-home"]')).toBeVisible();
   });
 
+  test("htmlとbodyに下スワイプ再読み込み抑止のoverscroll-behavior-y: containが適用され横軸はautoを保つ", async ({
+    page,
+    registeredApp: app,
+  }) => {
+    await app.open(page);
+    await expect(page.locator('[data-iori-view="mobile-home"]')).toBeVisible();
+    for (const element of [page.locator("html"), page.locator("body")]) {
+      await expect(element).toHaveCSS("overscroll-behavior-y", "contain");
+      await expect(element).toHaveCSS("overscroll-behavior-x", "auto");
+    }
+  });
+
   test("再読み込みで直前の Terminal と Files に復帰し、ホームへ移った後はホームを保つ", async ({
     page,
     registeredApp: app,

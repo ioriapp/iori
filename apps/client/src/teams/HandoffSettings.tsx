@@ -3,7 +3,7 @@ import { CliIconHost } from "../CliIcon.tsx";
 import { useCliList } from "../cli-list.ts";
 import { Button } from "../components/ui/button.tsx";
 import { TeamContext } from "./context.tsx";
-import { ExecutionHeading, ExecutionRow } from "./editor/CandidateControls.tsx";
+import { ExecutionRow } from "./editor/CandidateControls.tsx";
 import {
   hasEffortOption,
   hasServiceTierOption,
@@ -70,7 +70,6 @@ export function HandoffSettings({
           ) : (
             !error && (
               <>
-                <ExecutionHeading {...columns} />
                 <ExecutionRow
                   {...columns}
                   item={item}

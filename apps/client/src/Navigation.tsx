@@ -35,10 +35,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "./components/ui/collapsible.tsx";
-import {
-  ContextMenu,
-  ContextMenuTrigger,
-} from "./components/ui/context-menu.tsx";
+import { ContextMenuTrigger } from "./components/ui/context-menu.tsx";
 import {
   Sidebar,
   SidebarContent,
@@ -73,6 +70,7 @@ import {
   SortableRowButton,
   WorktreeContextMenuContent,
   WorktreeItem,
+  WorktreeMenu,
 } from "./navigation/WorktreeItem.tsx";
 
 export { worktreesOf, type SidebarFolder };
@@ -477,7 +475,7 @@ export function Navigation({
       >
         <Collapsible open={open} onOpenChange={(value) => toggle(id, value)}>
           <div className="nav-repository-heading group/repo flex items-center pr-1.5">
-            <ContextMenu>
+            <WorktreeMenu>
               <ContextMenuTrigger asChild>
                 <CollapsibleTrigger asChild>
                   <SortableRowButton
@@ -524,7 +522,7 @@ export function Navigation({
                 onRemoveFolder={onRemoveFolder}
                 onCloseMobile={closeMobile}
               />
-            </ContextMenu>
+            </WorktreeMenu>
             {issueRepositories[
               issueRepositoryKey(host.publicKey, folder.workspacePath)
             ] && (
@@ -847,7 +845,7 @@ export function Navigation({
             <Input
               placeholder={t("Search")}
               aria-label={t("Search")}
-              className="h-auto min-h-7 border-0 bg-transparent p-0 text-sm shadow-none mobile:min-h-[40px] mobile:text-[1rem] pointer-coarse:min-h-[40px] focus-visible:border-transparent focus-visible:ring-0"
+              className="h-auto min-h-7 border-0 bg-transparent dark:bg-transparent p-0 text-sm shadow-none mobile:min-h-[40px] mobile:text-[1rem] pointer-coarse:min-h-[40px] focus-visible:border-transparent focus-visible:ring-0"
               autoComplete="off"
               spellCheck={false}
               value={query}

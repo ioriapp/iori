@@ -13,9 +13,8 @@ import { Switch } from "../../components/ui/switch.tsx";
 import { useI18n } from "../context.tsx";
 import { LimitInput, SettingsRow } from "../SettingsRow.tsx";
 import type { Team } from "../team-data.ts";
-import { ExecutionHeading } from "./CandidateControls.tsx";
 import { Field, GrowingText, TextPreview } from "./EditorPrimitives.tsx";
-import { hasEffortOption, hasServiceTierOption } from "./types.ts";
+import { hasServiceTierOption } from "./types.ts";
 
 export function OrchestratorSection({
   team,
@@ -28,7 +27,7 @@ export function OrchestratorSection({
   onEditTeam: (fn: (value: Team) => Team) => void;
   renderParentExecution: (showServiceTier: boolean) => ReactNode;
 }) {
-  const { t, catalogs, clis } = useI18n();
+  const { t, catalogs } = useI18n();
   const showServiceTier = hasServiceTierOption(team.parent, catalogs);
 
   return (
@@ -38,13 +37,7 @@ export function OrchestratorSection({
         <h2 className="font-heading text-sm font-semibold text-foreground">
           {t("Execution settings")}
         </h2>
-        <div className="@container/orchestrator border-y border-border">
-          <ExecutionHeading
-            parent
-            showEffort={hasEffortOption(team.parent, catalogs, clis)}
-            showServiceTier={showServiceTier}
-            showActions
-          />
+        <div className="min-w-0 border-t border-border">
           <DndContext sensors={sensors}>
             {renderParentExecution(showServiceTier)}
           </DndContext>

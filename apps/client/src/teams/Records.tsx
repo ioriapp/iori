@@ -46,12 +46,12 @@ function Filter({
   onChange: (value: string) => void;
 }) {
   return (
-    <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground mobile:flex-col mobile:items-start mobile:gap-1">
+    <div className="flex min-w-0 items-center justify-between gap-2 text-xs text-muted-foreground mobile:grow mobile:flex-col mobile:items-start mobile:gap-1">
       <span className="shrink-0">{label}</span>
       <Select value={value} onValueChange={onChange}>
         <SelectTrigger
           aria-label={label}
-          className="h-8 w-auto min-w-22 text-xs mobile:min-w-25"
+          className="h-8 w-auto min-w-22 max-w-full text-xs mobile:min-h-10 mobile:w-full mobile:min-w-0"
         >
           <SelectValue />
         </SelectTrigger>
@@ -331,17 +331,18 @@ function HostRecords({
       <div
         data-iori-records-main
         className={cn(
-          "min-w-0 flex-1 px-4 py-5 pb-8 desktop:overflow-auto desktop:px-6",
-          selected && "mobile:hidden",
+          "min-w-0 flex-1 px-4 py-5 pb-8 desktop:overflow-auto desktop:px-6 short-landscape:pt-2",
+          selected && "mobile:hidden desktop:px-4",
         )}
       >
-        <div className="flex w-full min-w-0 flex-col gap-5">
-          <FlatPageHeader title="Records" />
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-3 border-b border-border pb-4">
+        <div className="flex w-full min-w-0 flex-col gap-5 short-landscape:gap-2">
+          <FlatPageHeader title="Records" className="mobile:sr-only" />
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-3 border-b border-border pb-4 mobile:grid mobile:grid-cols-2 mobile:gap-2 mobile:short-landscape:grid-cols-4 short-landscape:pb-2">
             <div
               className={cn(
-                "flex flex-wrap items-center gap-2",
-                custom && "mobile:w-full",
+                "flex min-w-0 flex-wrap items-center gap-2",
+                custom &&
+                  "mobile:col-span-full mobile:short-landscape:flex-nowrap mobile:short-landscape:items-start",
               )}
             >
               <Filter
@@ -372,12 +373,12 @@ function HostRecords({
                 }}
               />
               {custom && (
-                <div className="flex flex-wrap items-center gap-2 mobile:w-full mobile:items-start">
+                <div className="flex min-w-0 flex-wrap items-center gap-2 mobile:w-full mobile:items-start mobile:short-landscape:flex-1">
                   <label className="flex items-center justify-between gap-2 text-xs text-muted-foreground mobile:min-w-0 mobile:flex-1 mobile:flex-col mobile:items-start mobile:gap-1">
                     <span>{t("Start date (optional)")}</span>
                     <Input
                       type="date"
-                      className="h-8 w-auto min-w-0 text-xs [color-scheme:light] dark:[color-scheme:dark] mobile:w-full"
+                      className="h-8 w-auto min-w-0 text-xs [color-scheme:light] dark:[color-scheme:dark] mobile:min-h-10 mobile:w-full"
                       value={startDate}
                       onChange={(event) =>
                         setPreferences((value) => ({
@@ -395,7 +396,7 @@ function HostRecords({
                     <span>{t("End date (optional)")}</span>
                     <Input
                       type="date"
-                      className="h-8 w-auto min-w-0 text-xs [color-scheme:light] dark:[color-scheme:dark] mobile:w-full"
+                      className="h-8 w-auto min-w-0 text-xs [color-scheme:light] dark:[color-scheme:dark] mobile:min-h-10 mobile:w-full"
                       value={endDate}
                       min={startDate || undefined}
                       onChange={(event) =>
@@ -509,6 +510,11 @@ function HostRecords({
 
           <AsyncState
             mode={viewMode}
+            className={
+              viewMode === "empty"
+                ? "short-landscape:flex-row short-landscape:flex-wrap short-landscape:gap-2 short-landscape:py-2"
+                : undefined
+            }
             t={t}
             emptyIcon={<History className="size-4" aria-hidden="true" />}
             emptyTitle={
@@ -538,7 +544,7 @@ function HostRecords({
                   />
                   <div className="min-w-0 desktop:overflow-x-auto">
                     <div
-                      className="flex flex-col divide-y divide-border-subtle border-y border-border desktop:grid desktop:grid-cols-[minmax(12.5rem,2fr)_repeat(9,minmax(max-content,1fr))] desktop:gap-x-2 desktop:divide-y-0 desktop:border-t-0 desktop:border-b-0"
+                      className="flex flex-col divide-y divide-border-subtle border-y border-border desktop:grid desktop:grid-cols-[minmax(9rem,2fr)_repeat(9,minmax(max-content,1fr))] desktop:gap-x-2 desktop:divide-y-0 desktop:border-t-0 desktop:border-b-0"
                       role="table"
                       aria-label={role ?? "Records"}
                     >
@@ -552,6 +558,8 @@ function HostRecords({
                             role="columnheader"
                             className={cn(
                               "min-w-0 [overflow-wrap:anywhere]",
+                              index === 0 &&
+                                "desktop:sticky desktop:left-0 desktop:z-[1] desktop:bg-background",
                               index > 0 && "text-right whitespace-nowrap",
                             )}
                             aria-sort={
@@ -652,7 +660,7 @@ function HostRecords({
                               onClick={() => selectCandidate(row.key)}
                             >
                               <span
-                                className="flex min-w-0 flex-col gap-1"
+                                className="flex min-w-0 flex-col gap-1 desktop:sticky desktop:left-0 desktop:z-[1] desktop:self-stretch desktop:justify-center desktop:bg-background"
                                 role="cell"
                               >
                                 <button

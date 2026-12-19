@@ -52,7 +52,7 @@ export function RecordDetail({
   return (
     <aside
       data-iori-view="record-task-list"
-      className="w-full shrink-0 border-border bg-background p-4 desktop:min-h-0 desktop:w-92 desktop:overflow-y-auto desktop:border-l [scrollbar-gutter:stable]"
+      className="w-full shrink-0 border-border bg-background p-4 desktop:min-h-0 desktop:w-[clamp(16rem,32%,23rem)] desktop:overflow-y-auto desktop:border-l [scrollbar-gutter:stable]"
     >
       <FlatPageHeader
         className="pb-3.5"

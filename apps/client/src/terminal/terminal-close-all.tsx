@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { CornerDownRight } from "lucide-react";
+import { MiddleEllipsis } from "../MiddleEllipsis.tsx";
 import type {
   TerminalCloseItem,
   TerminalListResult,
@@ -234,15 +235,24 @@ export function useTerminalCloseAll({
       <DialogContent
         data-iori-dialog="terminal-close-all-confirmation"
         showCloseButton={false}
-        className="overflow-hidden max-md:top-auto max-md:bottom-3 max-md:w-[calc(100%-1.5rem)] max-md:max-w-none max-md:translate-y-0 max-md:p-4 sm:max-w-md"
+        className="overflow-hidden max-md:top-auto max-md:bottom-3 max-md:w-[calc(100%-1.5rem)] max-md:max-w-none max-md:translate-y-0 max-md:p-4 sm:max-w-md short-landscape:gap-2 short-landscape:pb-2 short-landscape:max-w-2xl"
       >
         <DialogHeader className="min-w-0 shrink-0 pr-0">
-          <DialogTitle className="[overflow-wrap:anywhere]">
-            {t("Close terminals in {name}?").replace(
-              "{name}",
-              () => confirmation.label,
-            )}
+          <DialogTitle className="min-w-0" title={confirmation.label}>
+            <MiddleEllipsis
+              className="block min-w-0 flex-1 overflow-hidden whitespace-nowrap"
+              text={t("Close terminals in {name}?").replace(
+                "{name}",
+                () => confirmation.label,
+              )}
+            />
           </DialogTitle>
+        </DialogHeader>
+        {/* Start at the new warning even after scrolling through a long list. */}
+        <DialogBody
+          key={confirmation.revision}
+          className="max-h-[min(50dvh,22.5rem)] min-w-0 grid-cols-1 auto-rows-max gap-3 max-md:-mx-4 max-md:px-4 short-landscape:max-h-none short-landscape:gap-2"
+        >
           <DialogDescription>
             {selectedCount === 0
               ? t("Select at least one terminal to close.")
@@ -254,12 +264,6 @@ export function useTerminalCloseAll({
                     "Close {count} terminals and remove their saved screens. Any running processes will stop.",
                   ).replace("{count}", String(selectedCount))}
           </DialogDescription>
-        </DialogHeader>
-        {/* Start at the new warning even after scrolling through a long list. */}
-        <DialogBody
-          key={confirmation.revision}
-          className="max-h-[min(50dvh,22.5rem)] min-w-0 gap-3 max-md:-mx-4 max-md:px-4"
-        >
           {confirmation.revision > 0 && (
             <Warning>
               {t(
@@ -354,11 +358,11 @@ export function useTerminalCloseAll({
             ))}
           </div>
         </DialogBody>
-        <DialogFooter className="shrink-0 max-md:flex-col-reverse">
+        <DialogFooter className="shrink-0 max-md:flex-col-reverse short-landscape:flex-row short-landscape:justify-end">
           <Button
             variant="outline"
             data-iori-action="terminal-close-all-cancel"
-            className="max-md:min-h-11 max-md:w-full max-md:text-sm"
+            className="max-md:min-h-11 max-md:w-full max-md:text-sm short-landscape:w-auto"
             disabled={busy}
             onClick={() => setConfirmation(undefined)}
           >
@@ -367,7 +371,7 @@ export function useTerminalCloseAll({
           <Button
             variant="destructive"
             data-iori-action="terminal-close-all-confirm"
-            className="max-md:min-h-11 max-md:w-full max-md:text-sm"
+            className="max-md:min-h-11 max-md:w-full max-md:text-sm short-landscape:w-auto"
             pending={busy}
             disabled={busy || selectedCount === 0}
             onClick={() => void close(confirmation)}

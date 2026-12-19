@@ -1,5 +1,6 @@
-import { useCallback, useRef, useState } from "react";
-import { Check, Copy } from "lucide-react";
+import { cn } from "cn";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { ArrowLeft, Check, Copy, X } from "lucide-react";
 import {
   DndContext,
   type SensorDescriptor,
@@ -38,6 +39,7 @@ import {
 } from "../../components/ui/select.tsx";
 import {
   Sheet,
+  SheetClose,
   SheetContent,
   SheetDescription,
   SheetHeader,
@@ -45,14 +47,20 @@ import {
 } from "../../components/ui/sheet.tsx";
 import { connection } from "../../connection.ts";
 import { useCliName, useI18n, useModelLabel } from "../context.tsx";
-import { TeamHistoryEntry } from "../TeamHistoryEntry.tsx";
+import { MiddleEllipsis } from "../../MiddleEllipsis.tsx";
+import { useIsMobile } from "../../hooks/use-mobile.ts";
+import { useWebBackDepth } from "../../hooks/use-web-back.ts";
+import {
+  TeamHistoryEntry,
+  TeamHistoryMemo,
+  type TeamMemoDraft,
+} from "../TeamHistoryEntry.tsx";
 import { historySummary } from "../team-history.ts";
 import type { Candidate, Team } from "../team-data.ts";
-import { ExecutionHeading, ExecutionRow } from "./CandidateControls.tsx";
+import { ExecutionRow } from "./CandidateControls.tsx";
 import {
   DIFFICULTY_LABELS,
   DIFFICULTY_LEVELS,
-  hasEffortOption,
   hasServiceTierOption,
   serviceTierLabel,
   type ConfirmationState,
@@ -391,7 +399,7 @@ export function NewTeamDialog({
   onLimits: (cli: string) => void;
   onCreate: () => void;
 }) {
-  const { t, catalogs, clis } = useI18n();
+  const { t, catalogs } = useI18n();
   const sourceListRef = useRef<HTMLDivElement>(null);
   const [sourceHasMore, setSourceHasMore] = useState(false);
 
@@ -521,12 +529,7 @@ export function NewTeamDialog({
               >
                 {t("Roles without candidates also run with these settings.")}
               </p>
-              <div className="@container/orchestrator border-y border-border">
-                <ExecutionHeading
-                  parent
-                  showEffort={hasEffortOption(newParent, catalogs, clis)}
-                  showServiceTier={showServiceTier}
-                />
+              <div className="min-w-0 border-y border-border">
                 <DndContext sensors={sensors}>
                   <ExecutionRow
                     item={newParent}
@@ -725,202 +728,339 @@ export function TeamHistorySheet({
     record?.history.find((entry) => entry.team.version === historyVersion) ??
     record?.history[0];
 
+  const mobile = useIsMobile();
+  const [showList, setShowList] = useState(false);
+  const [memoDrafts, setMemoDrafts] = useState<
+    Record<number, TeamMemoDraft | undefined>
+  >({});
+  const saveMemo = async (version: number, text: string) => {
+    const pending = { text, saving: true };
+    setMemoDrafts((current) => ({ ...current, [version]: pending }));
+    const saved = await onSaveMemo(version, text);
+    setMemoDrafts((current) =>
+      current[version] === pending
+        ? { ...current, [version]: saved ? undefined : { text, error: true } }
+        : current,
+    );
+  };
+  const list = useRef<HTMLDivElement>(null);
+  const back = useRef<HTMLButtonElement>(null);
+  const detailOnly =
+    mobile && historyVersion !== null && !showList && !!currentHistory;
+  useWebBackDepth(Number(open && detailOnly));
+  useLayoutEffect(() => {
+    if (!open || !mobile || historyVersion === null) return;
+    if (detailOnly) back.current?.focus({ preventScroll: true });
+    else
+      list.current
+        ?.querySelector<HTMLButtonElement>('[aria-current="true"]')
+        ?.focus();
+  }, [open, mobile, historyVersion, detailOnly]);
+
+  const version = currentHistory?.team.version;
+  const versionTitle = currentHistory && (
+    <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 tabular-nums">
+      <span>
+        {t("Version {version}").replace("{version}", String(version))}
+      </span>
+      <time className="text-xs font-normal text-muted-foreground">
+        ({formatDate(currentHistory.team.updated)})
+      </time>
+    </span>
+  );
+
   return (
     <Sheet
       open={open}
       onOpenChange={(next) => {
-        if (!restoring) onOpenChange(next);
+        if (restoring) return;
+        if (!next) setMemoDrafts({});
+        onOpenChange(next);
       }}
     >
       <SheetContent
-        showCloseButton={!restoring}
-        className="w-full sm:w-[560px] sm:max-w-[560px]"
+        showCloseButton={false}
+        className="min-w-0 data-[side=right]:w-full data-[side=right]:sm:max-w-none desktop:data-[side=right]:w-[min(60rem,100%)]"
+        onEscapeKeyDown={(event) => {
+          if (event.isComposing || restoring) event.preventDefault();
+          else if (detailOnly) {
+            event.preventDefault();
+            setShowList(true);
+          }
+        }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           document
-            .querySelector<HTMLButtonElement>(".team-history-button")
+            .querySelector<HTMLButtonElement>(
+              ".team-surface:not([hidden]) .team-history-button",
+            )
             ?.focus();
         }}
       >
-        <SheetHeader className="border-b border-border pb-4">
-          <SheetTitle>
-            {t("Team history")} · {record?.draft.name}
-          </SheetTitle>
-          <SheetDescription>
-            {t("Select a version to view its contents.")}
-          </SheetDescription>
+        <SheetHeader className="shrink-0 flex-row items-center gap-2 border-b border-border px-4 py-3 mobile:px-2 mobile:py-1.5 mobile:short-landscape:py-0.5">
+          {detailOnly && (
+            <Button
+              type="button"
+              ref={back}
+              variant="ghost"
+              size="icon-touch"
+              className="size-[44px]"
+              disabled={restoring}
+              aria-label={t("Back")}
+              onClick={() => setShowList(true)}
+            >
+              <ArrowLeft className="size-5" aria-hidden="true" />
+            </Button>
+          )}
+          <div className={cn("min-w-0 flex-1", !detailOnly && "mobile:pl-2")}>
+            <SheetTitle className="font-semibold">
+              {detailOnly ? (
+                versionTitle
+              ) : (
+                <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
+                  {t("Team history")} ·{" "}
+                  <MiddleEllipsis
+                    text={record?.draft.name ?? ""}
+                    className="min-w-0 flex-1 overflow-hidden"
+                  />
+                </span>
+              )}
+            </SheetTitle>
+            <SheetDescription className={detailOnly ? "sr-only" : undefined}>
+              {detailOnly
+                ? record?.draft.name
+                : t("Select a version to view its contents.")}
+            </SheetDescription>
+          </div>
+          <SheetClose asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size={mobile ? "icon-touch" : "icon-sm"}
+              className="mobile:size-[44px]"
+              disabled={restoring}
+              aria-label={t("Close")}
+            >
+              <X className="size-4" aria-hidden="true" />
+            </Button>
+          </SheetClose>
         </SheetHeader>
 
-        <div
-          className="min-h-0 flex-1 overflow-y-auto px-6 py-4 [overflow-wrap:anywhere] max-md:px-4"
-          inert={restoring}
-        >
-          <div className="divide-y divide-border-subtle border-y border-border">
+        <div className="flex min-h-0 flex-1 [overflow-wrap:anywhere]">
+          <div
+            ref={list}
+            className={cn(
+              "min-w-0 flex-1 divide-y divide-border-subtle overflow-y-auto desktop:border-r desktop:border-border",
+              detailOnly && "hidden",
+            )}
+            inert={restoring}
+          >
             {record?.history.map((entry, index) => (
               <TeamHistoryEntry
                 key={entry.team.version}
                 entry={entry}
                 previous={record.history[index + 1]}
-                selected={currentHistory?.team.version === entry.team.version}
+                selected={
+                  version === entry.team.version &&
+                  (!mobile || historyVersion !== null)
+                }
                 date={formatDate(entry.team.updated)}
-                onSelect={() => onSelectVersion(entry.team.version)}
-                onSaveMemo={(memo) => onSaveMemo(entry.team.version, memo)}
+                onSelect={() => {
+                  setShowList(false);
+                  onSelectVersion(entry.team.version);
+                }}
               />
             ))}
           </div>
 
-          {currentHistory && (
-            <div className="mt-5 flex flex-col gap-3 border-t border-border pt-4 text-xs">
-              <h2 className="font-heading text-sm font-semibold tabular-nums text-foreground">
-                {t("Version {version}").replace(
-                  "{version}",
-                  String(currentHistory.team.version),
-                )}{" "}
-                · {formatDate(currentHistory.team.updated)}
-              </h2>
-              <div className="flex flex-col gap-1">
-                <h3 className="font-heading text-xs font-semibold text-foreground">
-                  {currentHistory.team.name}
-                </h3>
-                {currentHistory.team.description && (
-                  <p className="whitespace-pre-wrap text-muted-foreground">
-                    {currentHistory.team.description}
-                  </p>
+          {(!mobile || detailOnly) &&
+            currentHistory &&
+            version !== undefined && (
+              <div className="flex min-h-0 min-w-0 flex-[2] flex-col">
+                {!mobile && (
+                  <h2 className="shrink-0 border-b border-border px-5 py-3 font-heading text-sm font-semibold text-foreground">
+                    {versionTitle}
+                  </h2>
                 )}
-              </div>
-
-              <div className="flex flex-col gap-1 border-t border-border-subtle pt-3">
-                <h3 className="font-heading text-xs font-semibold text-foreground">
-                  {t("Orchestrator")}
-                </h3>
-                <p className="text-muted-foreground">
-                  {currentHistory.team.parent.cli
-                    ? candidateSummary(currentHistory.team.parent)
-                    : t("Not set")}
-                </p>
-                <p className="text-muted-foreground">
-                  {t("Allow orchestrator input to children")}:{" "}
-                  {t(currentHistory.team.parentInput ? "Enabled" : "Disabled")}
-                </p>
-                <p className="text-muted-foreground">
-                  {t("Check on working children")}:{" "}
-                  {interval(currentHistory.team.checkMinutes)}
-                </p>
-                <p className="text-muted-foreground">
-                  {t("Remind children waiting on background commands")}:{" "}
-                  {interval(
-                    currentHistory.team.backgroundWakeMinutes ??
-                      defaultBackgroundWakeMinutes,
-                  )}
-                </p>
-                {currentHistory.team.instruction && (
-                  <p className="whitespace-pre-wrap text-muted-foreground">
-                    {currentHistory.team.instruction}
-                  </p>
-                )}
-              </div>
-
-              {currentHistory.team.roles.map((r) => (
                 <div
-                  key={r.id}
-                  className="flex flex-col gap-1.5 border-t border-border-subtle pt-3"
+                  key={version}
+                  className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 py-4 text-xs leading-relaxed mobile:px-4 mobile:py-3"
+                  inert={restoring}
                 >
-                  <h3 className="font-heading text-xs font-semibold text-foreground">
-                    {r.name}
-                  </h3>
-                  {r.when && (
-                    <p className="whitespace-pre-wrap text-muted-foreground">
-                      {r.when}
+                  {mobile && (
+                    <p className="text-muted-foreground">
+                      {historySummary(
+                        currentHistory,
+                        t,
+                        record &&
+                          record.history[
+                            record.history.indexOf(currentHistory) + 1
+                          ],
+                      )}
                     </p>
                   )}
-                  <p className="tabular-nums text-muted-foreground">
-                    {t("Concurrency limit")}: {r.limit || t("Unlimited")} ·{" "}
-                    {t("Reuse child sessions")}:{" "}
-                    {t(r.reuse ? "Reuse" : "Do not reuse")} ·{" "}
-                    {t("Separate by difficulty")}:{" "}
-                    {t(r.split ? "Enabled" : "Disabled")}
-                  </p>
-                  {DIFFICULTY_LEVELS.map(
-                    (level) =>
-                      r.candidates[level].length > 0 && (
-                        <div key={level} className="flex flex-col gap-0.5">
-                          <h4 className="font-medium text-foreground">
-                            {t(DIFFICULTY_LABELS[level])}
-                          </h4>
-                          {r.candidates[level].map((c, idx) => (
-                            <p
-                              key={c.id}
-                              className="tabular-nums text-muted-foreground"
-                            >
-                              {idx + 1}. {candidateSummary(c)}
-                            </p>
-                          ))}
-                        </div>
-                      ),
-                  )}
-                  {r.instruction && (
-                    <>
-                      <h4 className="font-medium text-foreground">
-                        {t("Child instructions")}
-                      </h4>
+                  <TeamHistoryMemo
+                    entry={currentHistory}
+                    draft={memoDrafts[version]}
+                    onChange={(text) =>
+                      setMemoDrafts((current) => ({
+                        ...current,
+                        [version]: text === undefined ? undefined : { text },
+                      }))
+                    }
+                    onSaveMemo={(memo) => void saveMemo(version, memo)}
+                  />
+                  <div className="flex flex-col gap-1">
+                    <h3 className="font-heading text-xs font-semibold text-foreground">
+                      {currentHistory.team.name}
+                    </h3>
+                    {currentHistory.team.description && (
                       <p className="whitespace-pre-wrap text-muted-foreground">
-                        {r.instruction}
+                        {currentHistory.team.description}
                       </p>
-                    </>
-                  )}
-                  {r.request && (
-                    <>
-                      <h4 className="font-medium text-foreground">
-                        {t("Request fields")}
-                      </h4>
-                      <p className="whitespace-pre-wrap text-muted-foreground">
-                        {r.request}
-                      </p>
-                    </>
-                  )}
-                  {r.report && (
-                    <>
-                      <h4 className="font-medium text-foreground">
-                        {t("Report fields")}
-                      </h4>
-                      <p className="whitespace-pre-wrap text-muted-foreground">
-                        {r.report}
-                      </p>
-                    </>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+                    )}
+                  </div>
 
-        <div className="flex shrink-0 flex-col gap-3 border-t border-border px-6 py-4 max-md:px-4">
-          {error && (
-            <p role="alert" className="text-xs text-status-failed-text">
-              {t(error)}
-            </p>
-          )}
-          <p className="m-0 text-xs text-muted-foreground">
-            {t(
-              "Restoring saves a new version. Started children keep their assigned version.",
+                  <div className="flex flex-col gap-1 border-t border-border-subtle pt-3">
+                    <h3 className="font-heading text-xs font-semibold text-foreground">
+                      {t("Orchestrator")}
+                    </h3>
+                    <p className="text-muted-foreground">
+                      {currentHistory.team.parent.cli
+                        ? candidateSummary(currentHistory.team.parent)
+                        : t("Not set")}
+                    </p>
+                    <p className="text-muted-foreground">
+                      {t("Allow orchestrator input to children")}:{" "}
+                      {t(
+                        currentHistory.team.parentInput
+                          ? "Enabled"
+                          : "Disabled",
+                      )}
+                    </p>
+                    <p className="text-muted-foreground">
+                      {t("Check on working children")}:{" "}
+                      {interval(currentHistory.team.checkMinutes)}
+                    </p>
+                    <p className="text-muted-foreground">
+                      {t("Remind children waiting on background commands")}:{" "}
+                      {interval(
+                        currentHistory.team.backgroundWakeMinutes ??
+                          defaultBackgroundWakeMinutes,
+                      )}
+                    </p>
+                    {currentHistory.team.instruction && (
+                      <p className="whitespace-pre-wrap text-muted-foreground">
+                        {currentHistory.team.instruction}
+                      </p>
+                    )}
+                  </div>
+
+                  {currentHistory.team.roles.map((r) => (
+                    <div
+                      key={r.id}
+                      className="flex flex-col gap-1.5 border-t border-border-subtle pt-3"
+                    >
+                      <h3 className="font-heading text-xs font-semibold text-foreground">
+                        {r.name}
+                      </h3>
+                      {r.when && (
+                        <p className="whitespace-pre-wrap text-muted-foreground">
+                          {r.when}
+                        </p>
+                      )}
+                      <p className="tabular-nums text-muted-foreground">
+                        {t("Concurrency limit")}: {r.limit || t("Unlimited")} ·{" "}
+                        {t("Reuse child sessions")}:{" "}
+                        {t(r.reuse ? "Reuse" : "Do not reuse")} ·{" "}
+                        {t("Separate by difficulty")}:{" "}
+                        {t(r.split ? "Enabled" : "Disabled")}
+                      </p>
+                      {DIFFICULTY_LEVELS.map(
+                        (level) =>
+                          r.candidates[level].length > 0 && (
+                            <div key={level} className="flex flex-col gap-0.5">
+                              <h4 className="font-medium text-foreground">
+                                {t(DIFFICULTY_LABELS[level])}
+                              </h4>
+                              {r.candidates[level].map((c, idx) => (
+                                <p
+                                  key={c.id}
+                                  className="pl-4 -indent-4 tabular-nums text-muted-foreground"
+                                >
+                                  {idx + 1}. {candidateSummary(c)}
+                                </p>
+                              ))}
+                            </div>
+                          ),
+                      )}
+                      {r.instruction && (
+                        <>
+                          <h4 className="font-medium text-foreground">
+                            {t("Child instructions")}
+                          </h4>
+                          <p className="whitespace-pre-wrap text-muted-foreground">
+                            {r.instruction}
+                          </p>
+                        </>
+                      )}
+                      {r.request && (
+                        <>
+                          <h4 className="font-medium text-foreground">
+                            {t("Request fields")}
+                          </h4>
+                          <p className="whitespace-pre-wrap text-muted-foreground">
+                            {r.request}
+                          </p>
+                        </>
+                      )}
+                      {r.report && (
+                        <>
+                          <h4 className="font-medium text-foreground">
+                            {t("Report fields")}
+                          </h4>
+                          <p className="whitespace-pre-wrap text-muted-foreground">
+                            {r.report}
+                          </p>
+                        </>
+                      )}
+                    </div>
+                  ))}
+                </div>
+                <div className="flex shrink-0 flex-col gap-2 border-t border-border px-5 py-3 mobile:px-4 short-landscape:flex-row short-landscape:items-center short-landscape:py-1.5">
+                  <div className="min-w-0 flex-1">
+                    {error && (
+                      <p
+                        role="alert"
+                        className="text-xs text-status-failed-text"
+                      >
+                        {t(error)}
+                      </p>
+                    )}
+                    <p className="m-0 text-xs leading-relaxed text-muted-foreground">
+                      {t(
+                        "Restoring saves a new version. Started children keep their assigned version.",
+                      )}
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="h-auto min-h-8 self-end py-1 whitespace-normal mobile:min-h-11 mobile:w-full short-landscape:self-center mobile:short-landscape:w-auto"
+                    disabled={
+                      version === record?.saved.version ||
+                      memoDrafts[version] !== undefined ||
+                      working
+                    }
+                    pending={restoring}
+                    data-iori-action="team-restore"
+                    onClick={onRestore}
+                  >
+                    {t("Restore this version")}
+                  </Button>
+                </div>
+              </div>
             )}
-          </p>
-          <div>
-            <Button
-              type="button"
-              size="sm"
-              disabled={
-                !currentHistory ||
-                currentHistory.team.version === record?.saved.version ||
-                working
-              }
-              pending={restoring}
-              data-iori-action="team-restore"
-              onClick={onRestore}
-            >
-              {t("Restore this version")}
-            </Button>
-          </div>
         </div>
       </SheetContent>
     </Sheet>

@@ -41,6 +41,9 @@ import { useI18n } from "../context.tsx";
 import type { Role } from "../team-data.ts";
 import type { ShortSelectOption } from "./types.ts";
 
+export const wrappingSelectClass =
+  "w-full min-w-0 min-h-8 whitespace-normal [overflow-wrap:anywhere] data-[size=default]:h-auto data-[size=sm]:h-auto *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:line-clamp-none mobile:min-h-10";
+
 export function ShortSelect({
   label,
   labelClassName,
@@ -77,12 +80,25 @@ export function ShortSelect({
         aria-label={t(label)}
         data-iori-field={field}
         disabled={disabled}
-        className={cn("w-full min-w-0 text-xs", className)}
+        className={cn(
+          wrappingSelectClass,
+          "min-h-7 gap-1.5 px-2 text-xs",
+          className,
+        )}
       >
-        {labelClassName && <span className={labelClassName}>{t(label)}:</span>}
-        <SelectValue className="min-w-0 truncate" />
+        <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-1 @xl/execution:justify-start">
+          {labelClassName && (
+            <span className={labelClassName}>
+              <span>{t(label)}</span>:
+            </span>
+          )}
+          <SelectValue />
+        </span>
       </SelectTrigger>
-      <SelectContent position="popper">
+      <SelectContent
+        position="popper"
+        className="max-w-(--radix-select-content-available-width) [overflow-wrap:anywhere]"
+      >
         <SelectItem value="unspecified">{t("Not specified")}</SelectItem>
         {options.map((option) => {
           const { value, label, description }: ShortSelectOption =

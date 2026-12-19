@@ -7,6 +7,7 @@ import {
   useState,
   type CSSProperties,
   type KeyboardEvent,
+  type PointerEvent,
   type ReactNode,
 } from "react";
 import {
@@ -189,6 +190,29 @@ function highlights(
   return parts;
 }
 
+// On touch, only a long press on a line number offers a comment. Long
+// presses on the code itself stay available for native text selection.
+export function useRowCommentMenu(label: string) {
+  const [action, setAction] = useState<MenuAction>();
+  return {
+    actions: action ? [action] : [],
+    clear: () => setAction(undefined),
+    gutter(line: number | undefined, run: (() => void) | undefined) {
+      if (line === undefined || !run) return;
+      return (event: PointerEvent) => {
+        if (event.pointerType === "mouse") return;
+        setAction({
+          label: `${label} · ${line}`,
+          icon: <Plus />,
+          action: "diff-add-comment",
+          transfersFocus: true,
+          run,
+        });
+      };
+    },
+  };
+}
+
 /**
  * Rows of text with line numbers: Files' text and Git's diffs. Lines are
  * selected with the numbers (Shift+click extends), found with Ctrl+F and
@@ -255,6 +279,7 @@ export function TextRows({
   const [findFocus, setFindFocus] = useState(0);
   const [findClearance, setFindClearance] = useState(0);
   const [goToOpen, setGoToOpen] = useState(false);
+  const commentMenu = useRowCommentMenu(t("Add comment"));
   const [status, setStatus] = useState<string>();
   const [scroll, setScroll] = useState<ScrollRequest>();
   const [copyFailure, setCopyFailure] = useState<{
@@ -796,6 +821,16 @@ export function TextRows({
             ? "old"
             : undefined;
     const commentLine = commentSide === "old" ? row.oldLine : row.newLine;
+    const addComment =
+      onAddRowComment && commentSide && commentLine !== undefined
+        ? () =>
+            onAddRowComment({
+              rowIndex: index,
+              side: commentSide,
+              line: commentLine,
+              text: row.text,
+            })
+        : undefined;
     const beforeSlot = renderRowBefore?.({ rowIndex: index, row });
     const afterSlot = renderRowAfter?.({ rowIndex: index, row });
     const rowContent = (
@@ -817,6 +852,7 @@ export function TextRows({
       >
         <span
           className="reading-gutter sticky left-0 z-[1] flex flex-none cursor-pointer bg-inherit text-xs text-muted-foreground select-none"
+          onPointerDown={commentMenu.gutter(commentLine, addComment)}
           onMouseDown={(event) => {
             if (event.button !== 0) return;
             if ((event.target as Element).closest("button")) return;
@@ -827,10 +863,10 @@ export function TextRows({
             select(index, event.shiftKey);
           }}
         >
-          {onAddRowComment && commentSide && commentLine !== undefined && (
+          {addComment && (
             <button
               type="button"
-              className="inline-flex size-4 flex-none cursor-pointer items-center justify-center self-center rounded-xs border-0 bg-primary/90 text-primary-foreground opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100 [@media(pointer:coarse)]:size-6 [@media(pointer:coarse)]:opacity-80"
+              className="inline-flex size-4 flex-none cursor-pointer items-center justify-center self-center rounded-xs border-0 bg-primary/90 text-primary-foreground opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100 pointer-coarse:hidden"
               aria-label={t("Add comment")}
               title={t("Add comment")}
               data-iori-action="diff-add-comment"
@@ -838,12 +874,7 @@ export function TextRows({
               data-line={commentLine}
               onClick={(event) => {
                 event.stopPropagation();
-                onAddRowComment({
-                  rowIndex: index,
-                  side: commentSide,
-                  line: commentLine,
-                  text: row.text,
-                });
+                addComment();
               }}
             >
               <Plus className="size-3" aria-hidden="true" />
@@ -1003,6 +1034,7 @@ export function TextRows({
         selectable
         path={path}
         lines={menuLines}
+        leadingActions={commentMenu.actions}
         actions={actions}
         locale={locale}
       >
@@ -1011,6 +1043,7 @@ export function TextRows({
           data-wrap={effectiveWrap}
           onContextMenuCapture={() => captureSelection.current()}
           onPointerDownCapture={(event) => {
+            commentMenu.clear();
             const target = event.target as Element;
             if (
               event.pointerType !== "mouse" ||

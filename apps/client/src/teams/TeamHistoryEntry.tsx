@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { ChevronRight } from "lucide-react";
 import { cn } from "cn";
 import { Button } from "../components/ui/button.tsx";
 import { Textarea } from "../components/ui/textarea.tsx";
@@ -11,123 +11,133 @@ export function TeamHistoryEntry({
   selected,
   date,
   onSelect,
-  onSaveMemo,
 }: {
   entry: TeamHistory;
   previous?: TeamHistory;
   selected: boolean;
   date: string;
   onSelect: () => void;
-  onSaveMemo: (memo: string) => Promise<boolean>;
 }) {
   const { t } = useI18n();
-  const [editing, setEditing] = useState(false);
-  const [memo, setMemo] = useState("");
-  const [error, setError] = useState(false);
-  const [saving, setSaving] = useState(false);
 
   return (
-    <div
+    <button
+      type="button"
       data-iori-history-version={entry.team.version}
+      aria-current={selected || undefined}
+      onClick={onSelect}
       className={cn(
-        "relative flex flex-col gap-1 px-2.5 py-2.5 transition-colors",
+        "relative flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-3 text-left text-xs transition-colors hover:bg-accent/35 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring mobile:py-4",
         selected &&
           "bg-accent/55 before:pointer-events-none before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-primary",
       )}
     >
-      <button
-        type="button"
-        onClick={onSelect}
-        className="flex w-full cursor-pointer flex-col gap-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-      >
-        <div className="flex items-center justify-between gap-3">
-          <strong className="text-xs font-semibold tabular-nums text-foreground">
+      <span className="flex min-w-0 flex-col gap-1">
+        <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1 tabular-nums">
+          <strong className="font-semibold text-foreground mobile:text-sm">
             {t("Version {version}").replace(
               "{version}",
               String(entry.team.version),
             )}
           </strong>
-          <time className="text-2xs tabular-nums text-muted-foreground">
+          <time className="text-2xs text-muted-foreground mobile:text-xs">
             {date}
           </time>
-        </div>
-        <span className="text-xs leading-relaxed text-muted-foreground">
+        </span>
+        <span className="leading-relaxed text-muted-foreground">
           {historySummary(entry, t, previous)}
         </span>
-      </button>
+        {entry.memo && (
+          <span className="leading-relaxed whitespace-pre-wrap text-foreground">
+            {entry.memo}
+          </span>
+        )}
+      </span>
+      <ChevronRight
+        className="hidden size-4 shrink-0 text-muted-foreground mobile:block"
+        aria-hidden="true"
+      />
+    </button>
+  );
+}
 
-      {entry.memo && (
-        <p className="m-0 text-xs leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] text-foreground">
-          {entry.memo}
+export type TeamMemoDraft = {
+  text: string;
+  saving?: boolean;
+  error?: boolean;
+};
+
+export function TeamHistoryMemo({
+  entry,
+  draft,
+  onChange,
+  onSaveMemo,
+}: {
+  entry: TeamHistory;
+  draft?: TeamMemoDraft;
+  onChange: (draft?: string) => void;
+  onSaveMemo: (memo: string) => void;
+}) {
+  const { t } = useI18n();
+
+  if (draft === undefined) {
+    return (
+      <div className="flex flex-wrap items-center gap-2">
+        {entry.memo && (
+          <p className="min-w-0 whitespace-pre-wrap">{entry.memo}</p>
+        )}
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="mobile:min-h-10"
+          data-iori-action="team-memo-add"
+          onClick={() => onChange(entry.memo ?? "")}
+        >
+          {t(entry.memo ? "Edit memo" : "Add memo")}
+        </Button>
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-2">
+      <Textarea
+        autoFocus
+        rows={3}
+        data-iori-field="team-memo"
+        aria-label={`${t("Version {version}").replace("{version}", String(entry.team.version))} ${t("Memo")}`}
+        value={draft.text}
+        disabled={draft.saving}
+        className="min-h-20 text-xs"
+        onChange={(event) => onChange(event.target.value)}
+      />
+      {draft.error && (
+        <p className="m-0 text-xs text-status-failed-text" role="alert">
+          {t("Could not save memo. Reconnect and retry.")}
         </p>
       )}
-
-      {editing ? (
-        <div className="mt-1 flex flex-col gap-2">
-          <Textarea
-            autoFocus
-            rows={3}
-            data-iori-field="team-memo"
-            aria-label={`${t("Version {version}").replace("{version}", String(entry.team.version))} ${t("Memo")}`}
-            value={memo}
-            className="min-h-20 text-xs"
-            onChange={(event) => {
-              setMemo(event.target.value);
-              setError(false);
-            }}
-          />
-          {error && (
-            <p className="m-0 text-xs text-status-failed-text" role="alert">
-              {t("Could not save memo. Reconnect and retry.")}
-            </p>
-          )}
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              onClick={() => {
-                setEditing(false);
-                setError(false);
-              }}
-            >
-              {t("Cancel")}
-            </Button>
-            <Button
-              type="button"
-              size="xs"
-              data-iori-action="team-memo-save"
-              pending={saving}
-              onClick={async () => {
-                setSaving(true);
-                const saved = await onSaveMemo(memo);
-                setSaving(false);
-                if (saved) setEditing(false);
-                else setError(true);
-              }}
-            >
-              {t("Save memo")}
-            </Button>
-          </div>
-        </div>
-      ) : (
-        <div>
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            className="h-6 px-1.5 text-2xs font-normal text-muted-foreground hover:text-foreground"
-            data-iori-action="team-memo-add"
-            onClick={() => {
-              setMemo(entry.memo ?? "");
-              setEditing(true);
-              onSelect();
-            }}
-          >
-            {t(entry.memo ? "Edit memo" : "Add memo")}
-          </Button>
-        </div>
-      )}
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="mobile:min-h-10"
+          disabled={draft.saving}
+          onClick={() => onChange()}
+        >
+          {t("Cancel")}
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          className="mobile:min-h-10"
+          data-iori-action="team-memo-save"
+          pending={draft.saving}
+          onClick={() => onSaveMemo(draft.text)}
+        >
+          {t("Save memo")}
+        </Button>
+      </div>
     </div>
   );
 }

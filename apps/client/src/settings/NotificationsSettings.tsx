@@ -1,14 +1,16 @@
 import type { ReactNode } from "react";
-import {
-  FieldRow,
-  SettingsSection as Section,
-} from "../components/page-layout.tsx";
+import { SettingsSection as Section } from "../components/page-layout.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Switch } from "../components/ui/switch.tsx";
 import { native } from "../native.ts";
 import { UnifiedPushSettings } from "../UnifiedPushSettings.tsx";
 import type { UnifiedPushSettingsState } from "../unified-push.ts";
-import { ErrorMessage, type Preferences, type Translate } from "./shared.tsx";
+import {
+  ErrorMessage,
+  SwitchRow,
+  type Preferences,
+  type Translate,
+} from "./shared.tsx";
 
 const choices = [
   [
@@ -52,7 +54,7 @@ export function NotificationChoices({
   preferenceError?: (field: string) => ReactNode;
 }) {
   return choices.map(([key, preference, label, action, description]) => (
-    <FieldRow
+    <SwitchRow
       key={key}
       label={t(label)}
       description={description && t(description)}
@@ -63,7 +65,7 @@ export function NotificationChoices({
         data-iori-action={action}
         {...control(key, preference)}
       />
-    </FieldRow>
+    </SwitchRow>
   ));
 }
 

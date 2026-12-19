@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { ChevronsUpDown, X } from "lucide-react";
+import { ChevronsUpDown, SquareCheck, X } from "lucide-react";
 import {
   applyModelReplacementToTeam,
   buildModelReplacementPlan,
   buildReplaceModelRequest,
   evaluateTeamSelection,
   extractUsedModels,
+  permissionValueKey,
   type Automation,
   type CandidateReplacementNote,
   type ModelRef,
@@ -18,6 +19,7 @@ import {
   type UsedModelEntry,
 } from "@iori/protocol";
 import { connection } from "../../connection.ts";
+import { MiddleEllipsis } from "../../MiddleEllipsis.tsx";
 import { FlatSection } from "../../components/SectionLayout.tsx";
 import { Badge } from "../../components/ui/badge.tsx";
 import { Button } from "../../components/ui/button.tsx";
@@ -52,7 +54,11 @@ import {
 import { useCliName, useI18n, useModelLabel } from "../context.tsx";
 import { ModelPicker } from "../ModelPicker.tsx";
 import { PermissionsPopover } from "./CandidateControls.tsx";
-import { Field, InlineAlertBanner } from "./EditorPrimitives.tsx";
+import {
+  Field,
+  InlineAlertBanner,
+  wrappingSelectClass,
+} from "./EditorPrimitives.tsx";
 import {
   DIFFICULTY_LABELS,
   isTeamDirty,
@@ -103,6 +109,59 @@ function modelKey({ cli, model }: ModelRef) {
   return JSON.stringify([cli, model]);
 }
 
+function useModelRefLabel() {
+  const { t } = useI18n();
+  const cliName = useCliName();
+  const modelLabel = useModelLabel();
+  return (ref: ModelRef) =>
+    `${cliName(ref.cli) || ref.cliName || ref.cli} › ${ref.model ? modelLabel(ref.cli, ref.model) : t("Default")}`;
+}
+
+function selectedReplacements(
+  plan: ModelReplacementPlan,
+  selectedIds: ReadonlySet<string>,
+) {
+  const entry: UsedModelEntry = {
+    ...plan.source,
+    teamCount: 0,
+    teamMatchCount: 0,
+    hiddenTeamCount: 0,
+    hiddenTeamMatchCount: 0,
+    automationCount: 0,
+  };
+  const permissions = new Map<string, number>();
+  const countSelected = (
+    items: Pick<TeamReplacementItem, "id" | "before">[],
+  ) => {
+    let count = 0;
+    for (const { id, before } of items) {
+      if (!selectedIds.has(id)) continue;
+      const key = permissionValueKey(before);
+      permissions.set(key, (permissions.get(key) ?? 0) + 1);
+      count++;
+    }
+    return count;
+  };
+  for (const group of plan.teams) {
+    const matches = countSelected(group.items);
+    if (!matches) continue;
+    entry.teamCount++;
+    entry.teamMatchCount += matches;
+    if (group.hidden) {
+      entry.hiddenTeamCount++;
+      entry.hiddenTeamMatchCount += matches;
+    }
+  }
+  entry.automationCount = countSelected(plan.automations);
+  if (plan.limitCopy && selectedIds.has(plan.limitCopy.id))
+    entry.limitValue = plan.limitCopy.limit;
+  return {
+    entry,
+    permissions,
+    total: plan.distinctPermissions.reduce((sum, { count }) => sum + count, 0),
+  };
+}
+
 function replacementTrigger(contextTeamId?: string) {
   const active = document.activeElement;
   const menu = active?.closest('[role="menu"]');
@@ -136,12 +195,12 @@ function ModelChoices({
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const cliName = useCliName();
-  const modelLabel = useModelLabel();
-  const label = (ref: ModelRef) =>
-    `${cliName(ref.cli) || ref.cliName || ref.cli} › ${ref.model ? modelLabel(ref.cli, ref.model) : t("Default")}`;
+  const label = useModelRefLabel();
+  const fieldClass =
+    "short-landscape:grid short-landscape:grid-cols-[auto_minmax(0,1fr)] short-landscape:items-center";
   return (
-    <div className="grid min-w-0 gap-3 md:grid-cols-2">
-      <Field label="replaceModel.From">
+    <div className="grid min-w-0 gap-3 md:grid-cols-2 short-landscape:grid-cols-2">
+      <Field label="replaceModel.From" className={fieldClass}>
         <Select
           value={source ? modelKey(source) : ""}
           disabled={!models.length}
@@ -158,10 +217,10 @@ function ModelChoices({
           <SelectTrigger
             aria-label={t("replaceModel.From")}
             data-iori-action="replace-model-source"
-            className="w-full min-w-0 *:data-[slot=select-value]:min-w-0 max-md:min-h-11"
+            className={wrappingSelectClass}
           >
             <SelectValue placeholder={t("Select a model in use")}>
-              {source && <span className="truncate">{label(source)}</span>}
+              {source && <span className="min-w-0">{label(source)}</span>}
             </SelectValue>
           </SelectTrigger>
           <SelectContent className="w-(--radix-select-trigger-width)">
@@ -183,20 +242,20 @@ function ModelChoices({
           </SelectContent>
         </Select>
       </Field>
-      <Field label="To">
+      <Field label="To" className={fieldClass}>
         <Popover open={open} onOpenChange={setOpen}>
           <PopoverTrigger asChild>
             <Button
               type="button"
               variant="outline"
-              className="w-full min-w-0 justify-between border-input px-2.5 font-normal max-md:min-h-11"
+              className="h-auto min-h-8 w-full min-w-0 justify-between border-input px-2.5 py-1 text-left font-normal whitespace-normal [overflow-wrap:anywhere] mobile:min-h-10"
               role="combobox"
               aria-expanded={open}
               aria-label={t("To")}
               title={target && label(target)}
               data-iori-action="replace-model-target"
             >
-              <span className="truncate">
+              <span className="min-w-0">
                 {target ? label(target) : t("Select replacement model")}
               </span>
               <ChevronsUpDown
@@ -243,10 +302,12 @@ function formatPermissionSummary(
 
 function PermissionMapping({
   plan,
+  selected,
   values,
   onChange,
 }: {
   plan: ModelReplacementPlan;
+  selected: ReadonlyMap<string, number>;
   values: PermissionMap;
   onChange: (values: PermissionMap) => void;
 }) {
@@ -289,8 +350,9 @@ function PermissionMapping({
               <span className="font-mono">
                 {formatPermissionSummary(value, t)}
               </span>
-              <span className="text-muted-foreground tabular-nums">
-                {places(count, t)}
+              <span className="inline-flex items-center gap-1 text-muted-foreground tabular-nums">
+                <SquareCheck className="size-3.5" aria-label={t("Select")} />
+                {selected.get(key) ?? 0} / {places(count, t)}
               </span>
             </div>
             <PermissionsPopover
@@ -479,6 +541,7 @@ export function ModelReplaceDialog({
   onClose: () => void;
 }) {
   const { t, clis, catalogs, usageClis } = useI18n();
+  const label = useModelRefLabel();
   const [returnFocus] = useState(() => replacementTrigger(contextTeamId));
   const [scope, setScope] = useState(contextTeamId ? "team" : "all");
   const [source, setSource] = useState(initialSource);
@@ -671,7 +734,10 @@ export function ModelReplaceDialog({
       ));
   const copy = plan?.limitCopy;
   const copySelected = !!copy && selectedIds.has(copy.id);
-  const replaceCount = selectedIds.size - Number(copySelected);
+  const selected = plan && selectedReplacements(plan, selectedIds);
+  const replaceCount = selected
+    ? selected.entry.teamMatchCount + selected.entry.automationCount
+    : 0;
   const copyOnly = copySelected && !replaceCount;
   return (
     <Dialog
@@ -681,7 +747,7 @@ export function ModelReplaceDialog({
       }}
     >
       <DialogContent
-        className="dialog-full-screen flex max-h-[min(85dvh,720px)] flex-col overflow-hidden sm:max-w-2xl"
+        className="dialog-full-screen flex max-h-[min(85dvh,720px)] flex-col overflow-hidden sm:max-w-2xl short-landscape:gap-2 short-landscape:py-3"
         showCloseButton={false}
         onCloseAutoFocus={(event) => {
           if (returnFocus && returnFocus.isConnected) {
@@ -711,8 +777,8 @@ export function ModelReplaceDialog({
             <X aria-hidden="true" />
           </Button>
         </DialogClose>
-        <DialogBody className="min-h-0 flex-1 grid-cols-1 content-start overflow-y-auto [overflow-wrap:anywhere]">
-          <DialogDescription>
+        <DialogBody className="min-h-0 flex-1 grid-cols-1 content-start overflow-y-auto [overflow-wrap:anywhere] short-landscape:gap-2">
+          <DialogDescription className="short-landscape:text-xs">
             {t(
               all
                 ? "Save replacements in the selected teams and automations, and copy the concurrency limit if selected."
@@ -721,7 +787,7 @@ export function ModelReplaceDialog({
           </DialogDescription>
           <fieldset
             disabled={submitting || reloading}
-            className="flex min-w-0 flex-col gap-4"
+            className="flex min-w-0 flex-col gap-4 short-landscape:gap-2"
           >
             {contextTeamId && (
               <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -791,14 +857,18 @@ export function ModelReplaceDialog({
                 {t("Choose a different model from the source.")}
               </p>
             )}
-            {plan && (
+            {plan && selected && (
               <>
                 <PermissionMapping
                   plan={plan}
+                  selected={selected.permissions}
                   values={permissionMap}
                   onChange={setPermissionMap}
                 />
-                <FlatSection title={t("Preview")}>
+                <FlatSection
+                  title={t("Preview")}
+                  className="short-landscape:[&>div:first-child]:pb-1"
+                >
                   {teamPreview(false)}
                   {plan.teams.some((group) => group.hidden) && (
                     <div className="divide-y divide-border-subtle">
@@ -891,45 +961,81 @@ export function ModelReplaceDialog({
             />
           </div>
         )}
-        <DialogFooter className="shrink-0 sm:flex-col-reverse md:flex-row md:justify-end">
-          <Button
-            type="button"
-            variant="outline"
-            onClick={onClose}
-            disabled={submitting}
-          >
-            {t("Cancel")}
-          </Button>
-          <Button
-            type="button"
-            className="h-auto min-h-8 whitespace-normal max-md:min-h-11"
-            disabled={
-              !selectedIds.size ||
-              submitting ||
-              reloading ||
-              (all && automations === undefined)
-            }
-            aria-busy={submitting}
-            onClick={() => void submit()}
-          >
-            {submitting ? (
-              <>
-                <Spinner aria-hidden="true" />
-                {t(copyOnly ? "Saving" : "Replacing")}
-              </>
-            ) : (
-              t(
-                copyOnly
-                  ? "Copy limit and save"
-                  : copySelected
-                    ? "Replace {count}, copy limit and save"
-                    : all
-                      ? "Replace {count} and save"
-                      : "Replace {count} (apply to draft)",
-              ).replace("{count}", String(replaceCount))
-            )}
-          </Button>
-        </DialogFooter>
+        <div className="flex min-w-0 shrink-0 flex-col gap-2 short-landscape:flex-row short-landscape:items-center short-landscape:justify-end short-landscape:border-t short-landscape:border-border short-landscape:pt-2">
+          {plan && selected && (
+            <div
+              role="status"
+              className="flex min-w-0 flex-col gap-1 border-t border-border pt-2 text-xs short-landscape:flex-1 short-landscape:border-t-0 short-landscape:pt-0 short-landscape:[overflow-wrap:anywhere]"
+            >
+              <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 font-medium">
+                <MiddleEllipsis
+                  text={label(plan.source)}
+                  className="overflow-hidden text-right whitespace-nowrap"
+                />
+                <span>→</span>
+                <MiddleEllipsis
+                  text={label(plan.target)}
+                  className="overflow-hidden whitespace-nowrap"
+                />
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-x-1.5 text-center tabular-nums text-muted-foreground">
+                <SquareCheck
+                  className="size-3.5 shrink-0"
+                  aria-label={t("Select")}
+                />
+                {selected.total > 0 && (
+                  <span className="font-medium text-foreground">
+                    {replaceCount} / {places(selected.total, t)}
+                  </span>
+                )}
+                <span>
+                  {all
+                    ? usageCounts(selected.entry, true, t)
+                    : t("This team only")}
+                </span>
+              </div>
+            </div>
+          )}
+          <DialogFooter className="shrink-0 sm:flex-col-reverse md:flex-row md:justify-end short-landscape:max-w-[55%] short-landscape:flex-row">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={onClose}
+              disabled={submitting}
+            >
+              {t("Cancel")}
+            </Button>
+            <Button
+              type="button"
+              className="h-auto min-h-8 whitespace-normal max-md:min-h-11 short-landscape:min-w-0 short-landscape:shrink short-landscape:[overflow-wrap:anywhere]"
+              disabled={
+                !selectedIds.size ||
+                submitting ||
+                reloading ||
+                (all && automations === undefined)
+              }
+              aria-busy={submitting}
+              onClick={() => void submit()}
+            >
+              {submitting ? (
+                <>
+                  <Spinner aria-hidden="true" />
+                  {t(copyOnly ? "Saving" : "Replacing")}
+                </>
+              ) : (
+                t(
+                  copyOnly
+                    ? "Copy limit and save"
+                    : copySelected
+                      ? "Replace {count}, copy limit and save"
+                      : all
+                        ? "Replace {count} and save"
+                        : "Replace {count} (apply to draft)",
+                ).replace("{count}", String(replaceCount))
+              )}
+            </Button>
+          </DialogFooter>
+        </div>
       </DialogContent>
     </Dialog>
   );

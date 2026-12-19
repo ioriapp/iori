@@ -1,3 +1,4 @@
+import type { Ref } from "react";
 import { History } from "lucide-react";
 import type { AutomationRun } from "@iori/protocol";
 import {
@@ -11,6 +12,7 @@ import { useI18n } from "../context.tsx";
 import { formatRunReason, type HistoryState } from "./types.ts";
 
 export function AutomationHistorySection({
+  ref,
   historyState,
   receivedError,
   formatDate,
@@ -18,6 +20,7 @@ export function AutomationHistorySection({
   onShowReceived,
   onOpenTerminal,
 }: {
+  ref: Ref<HTMLElement>;
   historyState: HistoryState;
   receivedError?: string;
   formatDate: (at: number) => string;
@@ -42,7 +45,11 @@ export function AutomationHistorySection({
 
   return (
     <FlatSection
+      ref={ref}
+      tabIndex={-1}
+      aria-label={t("History")}
       title={t("History")}
+      className="scroll-mt-4 [overflow-wrap:anywhere]"
       bodyClassName="border-t-0 divide-y-0"
       data-iori-view="automation-history"
     >

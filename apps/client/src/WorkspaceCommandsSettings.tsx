@@ -165,12 +165,15 @@ function RunCommandsSection({
           )}
         </p>
       ) : (
-        <div className="section-rows" data-iori-list="workspace-commands">
+        <div
+          className="section-rows @container/commands"
+          data-iori-list="workspace-commands"
+        >
           {commands.map((item) => (
             <div
               key={item.id}
               data-iori-command-row={item.id}
-              className="grid min-w-0 grid-cols-1 items-center gap-2 desktop:grid-cols-[minmax(8rem,12rem)_minmax(0,1fr)_auto]"
+              className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 @lg/commands:grid-cols-[minmax(8rem,12rem)_minmax(0,1fr)_auto]"
             >
               <Input
                 value={item.name}
@@ -192,7 +195,7 @@ function RunCommandsSection({
                 placeholder={t("Command")}
                 aria-label={t("Command")}
                 aria-invalid={showRowInvalid && !item.command.trim()}
-                className="font-mono [font-variant-ligatures:none]"
+                className="font-mono [font-variant-ligatures:none] @max-lg/commands:col-span-full"
                 data-iori-field="workspace-command-value"
                 autoCapitalize="none"
                 autoCorrect="off"
@@ -210,7 +213,7 @@ function RunCommandsSection({
                 type="button"
                 variant="ghost"
                 size="icon-sm"
-                className="justify-self-end text-muted-foreground hover:text-destructive mobile:size-10"
+                className="justify-self-end text-muted-foreground hover:text-destructive mobile:size-10 @max-lg/commands:col-start-2 @max-lg/commands:row-start-1"
                 aria-label={t("Delete command")}
                 title={t("Delete command")}
                 data-iori-action="workspace-command-remove"
@@ -312,7 +315,7 @@ export function WorkspaceCommandsSettings({
 
   return (
     <div
-      className="flex min-w-0 flex-col gap-7"
+      className="flex min-w-0 flex-col gap-4 [&>.layout-section+.layout-section]:mt-0 [&>.layout-section]:border-b [&>.layout-section]:border-border [&_.section-save>div:first-child:not(:empty)]:basis-36 [&_.section-save>div:last-child]:ml-auto"
       data-iori-view="workspace-commands-settings"
       data-iori-workspace-path={path}
     >

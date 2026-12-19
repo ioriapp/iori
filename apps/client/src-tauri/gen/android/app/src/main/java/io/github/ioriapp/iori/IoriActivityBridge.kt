@@ -13,6 +13,7 @@ import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.webkit.WebView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import app.tauri.annotation.InvokeArg
@@ -48,13 +49,16 @@ internal class IoriActivityBridge(private val activity: Activity) {
     // contains the navigation bar), so the page does not slide up behind it
     // and the layout above the keyboard keeps its place.
     val content = activity.findViewById<View>(android.R.id.content)
+    val barTypes = WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
     ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
-      val bars = insets.getInsets(
-        WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
-      )
+      val bars = insets.getInsets(barTypes)
       val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
       view.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
-      insets
+      // Keep IME updates, but don't let CSS safe areas apply the same padding again.
+      WindowInsetsCompat.Builder(insets)
+        .setInsets(barTypes, Insets.NONE)
+        .setDisplayCutout(null)
+        .build()
     }
     ViewCompat.requestApplyInsets(content)
   }

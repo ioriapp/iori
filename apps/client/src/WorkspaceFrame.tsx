@@ -693,6 +693,13 @@ function WorkspaceFrameInner({
   const navigationHosts = [...hosts].sort((a, b) =>
     sidebarOrder(hostOrder ?? [])(a.publicKey, b.publicKey),
   );
+  const addFolder = (
+    hostKey = navigationHosts[0]?.publicKey ?? state.host?.publicKey,
+  ) => {
+    if (!hostKey) return;
+    void connection.selectHost(hostKey);
+    setFolderHostKey(hostKey);
+  };
   const hostData = {
     hosts: navigationHosts,
     connectedHosts: state.connectedHosts,
@@ -1683,10 +1690,7 @@ function WorkspaceFrameInner({
             reportTerminalError(hostKey, terminalId),
           );
         }}
-        onAddFolder={(hostKey) => {
-          void connection.selectHost(hostKey);
-          setFolderHostKey(hostKey);
-        }}
+        onAddFolder={addFolder}
         onRemoveFolder={(hostKey, folder) =>
           void removeFromSidebar(hostKey, folder)
         }
@@ -1776,6 +1780,7 @@ function WorkspaceFrameInner({
                 scope={scope}
                 isMobile={isMobile}
                 sidebarHasFolders={sidebarFolders.length > 0}
+                onAddFolder={addFolder}
                 layoutError={layoutError}
                 layoutLoading={layoutLoading}
                 layoutReady={layoutReady}
@@ -1909,14 +1914,7 @@ function WorkspaceFrameInner({
             : []
         }
         onSelect={handleSelectQuickOpenEntry}
-        onAddFolder={() => {
-          const firstHost =
-            navigationHosts[0]?.publicKey ?? state.host?.publicKey;
-          if (firstHost) {
-            void connection.selectHost(firstHost);
-            setFolderHostKey(firstHost);
-          }
-        }}
+        onAddFolder={() => addFolder()}
       />
     </RepeatedOutputContext.Provider>
   );

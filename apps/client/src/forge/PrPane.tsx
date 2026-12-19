@@ -260,19 +260,25 @@ function PrDetailView({
 
   return (
     <div className="@container/pr min-w-0">
-      <header className="flex flex-col gap-2.5 border-b border-border px-4 py-3 [overflow-wrap:anywhere]">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="flex min-w-0 flex-1 basis-48 flex-col gap-1.5">
-            <div className="flex flex-wrap items-center gap-2">
+      <header className="flex flex-col gap-2.5 border-b border-border px-4 py-3 [overflow-wrap:anywhere] short-landscape:py-1">
+        <div className="flex flex-wrap items-start justify-between gap-2 short-landscape:flex-nowrap short-landscape:items-center">
+          <div className="flex min-w-0 flex-1 basis-48 flex-col gap-1.5 short-landscape:flex-row short-landscape:items-center">
+            <div className="flex flex-wrap items-center gap-2 short-landscape:shrink-0">
               <PrStateBadge state={pr.state} />
               <span className="font-mono text-xs text-muted-foreground">
                 #{pr.number}
               </span>
-              <span className="text-xs text-muted-foreground">
+              <span className="text-xs text-muted-foreground short-landscape:hidden">
                 {pr.author} · {formatDate(pr.createdAt, locale)}
               </span>
             </div>
-            <h2 className="m-0 text-base font-semibold leading-snug text-foreground [overflow-wrap:anywhere]">
+            <h2
+              title={pr.title}
+              className={cn(
+                "m-0 text-base font-semibold leading-snug text-foreground [overflow-wrap:anywhere]",
+                section !== "overview" && "short-landscape:truncate",
+              )}
+            >
               {pr.title}
             </h2>
           </div>
@@ -282,77 +288,33 @@ function PrDetailView({
                 type="button"
                 variant="outline"
                 size="sm"
-                className="mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
+                className="mobile:min-h-11 short-landscape:min-w-11 [@media(pointer:coarse)]:min-h-11"
                 data-iori-action="pr-open-create"
+                title={t("Create new PR")}
                 onClick={onStartCreateNew}
               >
                 <GitPullRequest aria-hidden="true" />
-                <span>{t("Create new PR")}</span>
+                <span className="short-landscape:sr-only">
+                  {t("Create new PR")}
+                </span>
               </Button>
             )}
             <Button
               type="button"
               variant="outline"
               size="sm"
-              className="mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
+              className="mobile:min-h-11 short-landscape:min-w-11 [@media(pointer:coarse)]:min-h-11"
               data-iori-action="pr-open-browser"
+              title={t("Open in browser")}
               onClick={() => onOpenInBrowser(pr.url)}
             >
               <ExternalLink aria-hidden="true" />
-              <span>{t("Open in browser")}</span>
+              <span className="short-landscape:sr-only">
+                {t("Open in browser")}
+              </span>
             </Button>
           </div>
         </div>
-
-        <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-          <GitBranch className="size-3.5 shrink-0" aria-hidden="true" />
-          <code className="rounded-sm border border-border-subtle bg-muted px-1.5 py-0.5 font-mono text-2xs text-foreground">
-            {pr.baseBranch}
-          </code>
-          <span aria-hidden="true">←</span>
-          <code className="rounded-sm border border-border-subtle bg-muted px-1.5 py-0.5 font-mono text-2xs text-foreground">
-            {pr.headBranch}
-          </code>
-        </div>
-
-        {(pr.labels.length > 0 || pr.reviewers.length > 0) && (
-          <dl className="m-0 flex flex-col gap-1.5 pt-1 text-xs">
-            {pr.labels.length > 0 && (
-              <div className="flex min-w-0 items-baseline gap-3">
-                <dt className="w-[6em] shrink-0 text-muted-foreground">
-                  {t("Labels")}
-                </dt>
-                <dd className="m-0 flex min-w-0 flex-wrap gap-1.5">
-                  {pr.labels.map((label) => (
-                    <LabelChip key={label.name} label={label} />
-                  ))}
-                </dd>
-              </div>
-            )}
-            {pr.reviewers.length > 0 && (
-              <div className="flex min-w-0 items-baseline gap-3">
-                <dt className="w-[6em] shrink-0 text-muted-foreground">
-                  {t("Reviewers")}
-                </dt>
-                <dd className="m-0 flex min-w-0 flex-wrap items-center gap-2">
-                  {pr.reviewers.map((reviewer) => (
-                    <span
-                      key={reviewer.login}
-                      className="inline-flex items-center gap-1.5 text-foreground"
-                    >
-                      <span className="[overflow-wrap:anywhere]">
-                        {reviewer.login}
-                      </span>
-                      {reviewer.state && (
-                        <ReviewStateBadge state={reviewer.state} />
-                      )}
-                    </span>
-                  ))}
-                </dd>
-              </div>
-            )}
-          </dl>
-        )}
       </header>
 
       <Tabs
@@ -396,6 +358,60 @@ function PrDetailView({
           className="px-4 py-3"
           data-iori-part="pr-body"
         >
+          <div className="mb-3 flex flex-col gap-2 border-b border-border-subtle pb-3 [overflow-wrap:anywhere]">
+            <span className="hidden text-xs text-muted-foreground short-landscape:block">
+              {pr.author} · {formatDate(pr.createdAt, locale)}
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+              <GitBranch className="size-3.5 shrink-0" aria-hidden="true" />
+              <code className="rounded-sm border border-border-subtle bg-muted px-1.5 py-0.5 font-mono text-2xs text-foreground">
+                {pr.baseBranch}
+              </code>
+              <span aria-hidden="true">←</span>
+              <code className="rounded-sm border border-border-subtle bg-muted px-1.5 py-0.5 font-mono text-2xs text-foreground">
+                {pr.headBranch}
+              </code>
+            </div>
+
+            {(pr.labels.length > 0 || pr.reviewers.length > 0) && (
+              <dl className="m-0 flex flex-col gap-1.5 pt-1 text-xs">
+                {pr.labels.length > 0 && (
+                  <div className="flex min-w-0 items-baseline gap-3">
+                    <dt className="w-[6em] shrink-0 text-muted-foreground">
+                      {t("Labels")}
+                    </dt>
+                    <dd className="m-0 flex min-w-0 flex-wrap gap-1.5">
+                      {pr.labels.map((label) => (
+                        <LabelChip key={label.name} label={label} />
+                      ))}
+                    </dd>
+                  </div>
+                )}
+                {pr.reviewers.length > 0 && (
+                  <div className="flex min-w-0 items-baseline gap-3">
+                    <dt className="w-[6em] shrink-0 text-muted-foreground">
+                      {t("Reviewers")}
+                    </dt>
+                    <dd className="m-0 flex min-w-0 flex-wrap items-center gap-2">
+                      {pr.reviewers.map((reviewer) => (
+                        <span
+                          key={reviewer.login}
+                          className="inline-flex items-center gap-1.5 text-foreground"
+                        >
+                          <span className="[overflow-wrap:anywhere]">
+                            {reviewer.login}
+                          </span>
+                          {reviewer.state && (
+                            <ReviewStateBadge state={reviewer.state} />
+                          )}
+                        </span>
+                      ))}
+                    </dd>
+                  </div>
+                )}
+              </dl>
+            )}
+          </div>
           {ciSummary && (
             <div
               data-iori-part="pr-ci-summary"
@@ -494,7 +510,7 @@ function PrDetailView({
 
         <TabsContent
           value="comments"
-          className="px-4 py-3"
+          className="max-w-3xl px-4 py-3"
           data-iori-part="pr-comments"
         >
           {pr.comments.length === 0 ? (

@@ -140,6 +140,7 @@ export function GitImageDiff({
   const t = translator(locale);
   const [sizes, setSizes] = useState<Record<string, ImageSize>>({});
   const [opened, setOpened] = useState<GitImageSide>();
+  const [imageTools, setImageTools] = useState<HTMLDivElement | null>(null);
   const [scale, setScale] = useState(1);
   const columnsRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -285,33 +286,35 @@ export function GitImageDiff({
           className="flex min-h-0 flex-1 flex-col"
           data-iori-part="git-image-expanded"
         >
-          <div className="flex h-9 min-w-0 flex-none items-center gap-1 border-b border-border px-1.5 [@media(pointer:coarse)]:h-11">
-            {sides.length > 1 && (
-              <ToggleGroup
-                type="single"
-                value={opened}
-                size="sm"
-                onValueChange={(value) => {
-                  if (value) setOpened(value as GitImageSide);
-                }}
-              >
-                <ToggleGroupItem
-                  value="old"
-                  className="[@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:px-3"
-                  data-iori-action="git-image-before"
+          <div className="flex min-h-9 min-w-0 flex-none items-center gap-1 border-b border-border px-1.5 pointer-coarse:min-h-11">
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1">
+              {sides.length > 1 && (
+                <ToggleGroup
+                  type="single"
+                  value={opened}
+                  size="sm"
+                  onValueChange={(value) => {
+                    if (value) setOpened(value as GitImageSide);
+                  }}
                 >
-                  {t("Before")}
-                </ToggleGroupItem>
-                <ToggleGroupItem
-                  value="new"
-                  className="[@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:px-3"
-                  data-iori-action="git-image-after"
-                >
-                  {t("After")}
-                </ToggleGroupItem>
-              </ToggleGroup>
-            )}
-            <span className="flex-1" />
+                  <ToggleGroupItem
+                    value="old"
+                    className="[@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:px-3"
+                    data-iori-action="git-image-before"
+                  >
+                    {t("Before")}
+                  </ToggleGroupItem>
+                  <ToggleGroupItem
+                    value="new"
+                    className="[@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:px-3"
+                    data-iori-action="git-image-after"
+                  >
+                    {t("After")}
+                  </ToggleGroupItem>
+                </ToggleGroup>
+              )}
+              <div ref={setImageTools} className="ml-auto max-w-full" />
+            </div>
             <Button
               ref={closeRef}
               variant="ghost"
@@ -327,6 +330,7 @@ export function GitImageDiff({
           </div>
           <ImageViewport
             image={content(opened)}
+            toolsContainer={imageTools}
             locale={locale}
             canvasSize={{ width: largestWidth, height: largestHeight }}
             alt={

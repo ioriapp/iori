@@ -15,11 +15,13 @@ import type {
 import { connection } from "./connection.ts";
 import { randomUuid } from "./random-uuid.ts";
 import { CliLauncher } from "./CliLauncher.tsx";
+import { MiddleEllipsis } from "./MiddleEllipsis.tsx";
 import { Button } from "./components/ui/button.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { Textarea } from "./components/ui/textarea.tsx";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogHeader,
   DialogTitle,
@@ -320,7 +322,7 @@ export function WorktreeCreator({
         }}
       >
         <DialogContent
-          className="dialog-full-screen max-h-[calc(100dvh-1.5rem)] w-[min(35rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-lg border border-border bg-popover shadow-md sm:max-w-[35rem] [&_[data-slot=dialog-description]]:[overflow-wrap:anywhere] [&_[data-slot=dialog-footer]]:flex-wrap [&_[data-slot=dialog-header]]:pr-7"
+          className="dialog-full-screen max-h-[calc(100dvh-1.5rem)] w-[min(35rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-lg border border-border bg-popover shadow-md short-landscape:gap-2 short-landscape:py-2 sm:max-w-[35rem]"
           onKeyDown={(event) => {
             if (
               git &&
@@ -344,8 +346,8 @@ export function WorktreeCreator({
           showCloseButton={false}
           data-iori-view="worktree-create"
         >
-          <DialogHeader>
-            <DialogTitle>
+          <DialogHeader className="min-w-0 shrink-0 short-landscape:flex-row short-landscape:items-center short-landscape:gap-4">
+            <DialogTitle className="shrink-0">
               {t(
                 createdPath
                   ? "Worktree created"
@@ -354,8 +356,31 @@ export function WorktreeCreator({
                     : "Start CLI or team",
               )}
             </DialogTitle>
-            <DialogDescription>
-              {createdPath ?? folder.workspacePath}
+            <DialogDescription
+              className="flex min-w-0 items-center gap-2 short-landscape:mr-11 short-landscape:flex-1 short-landscape:text-xs"
+              title={createdPath ?? folder.workspacePath}
+            >
+              <MiddleEllipsis
+                text={createdPath ?? folder.workspacePath}
+                className="min-w-0 flex-1 overflow-hidden whitespace-nowrap"
+              />
+              {git && !createdPath && base && (
+                <span className="hidden min-w-0 flex-1 items-center gap-2 short-landscape:flex">
+                  <MiddleEllipsis
+                    text={base}
+                    className="min-w-0 flex-1 overflow-hidden whitespace-nowrap"
+                  />
+                  {name && (
+                    <>
+                      →
+                      <MiddleEllipsis
+                        text={name}
+                        className="min-w-0 flex-1 overflow-hidden font-medium whitespace-nowrap text-foreground"
+                      />
+                    </>
+                  )}
+                </span>
+              )}
             </DialogDescription>
           </DialogHeader>
           <Button
@@ -370,171 +395,175 @@ export function WorktreeCreator({
           >
             <X size={16} />
           </Button>
-          {git ? (
-            <>
-              <label className="grid gap-2 text-sm font-medium text-foreground">
-                {t("Name (optional)")}
-                <Input
-                  ref={nameInput}
-                  onKeyDown={(event) => {
-                    if (
-                      event.key === "Enter" &&
-                      !event.ctrlKey &&
-                      !event.metaKey &&
-                      !event.defaultPrevented &&
-                      !event.nativeEvent.isComposing &&
-                      canCreate &&
-                      !creationId &&
-                      !createdPath
-                    ) {
-                      event.preventDefault();
-                      void start(false);
-                    }
-                  }}
-                  data-iori-field="worktree-name"
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                  disabled={busy || !!creationId || !!createdPath}
-                />
-              </label>
-              <label className="grid gap-2 text-sm font-medium text-foreground [&_[data-slot=select-trigger]]:w-full">
-                {t("Base branch")}
-                <Select
-                  value={base}
-                  onValueChange={setBase}
-                  disabled={busy || !!creationId || !!createdPath}
-                >
-                  <SelectTrigger data-iori-field="worktree-base">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {options?.branches.map((branch) => (
-                      <SelectItem
-                        key={branch}
-                        value={branch}
-                        data-iori-base-branch={branch}
-                      >
-                        {branch}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </label>
-              <label className="grid gap-2 text-sm font-medium text-foreground">
-                {t("Command to run after creating a worktree")}
-                <Input
-                  data-iori-field="worktree-setup-command"
-                  value={setupCommand}
-                  onChange={(event) => setSetupCommand(event.target.value)}
-                  disabled={loading || busy || !!creationId || !!createdPath}
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                  spellCheck={false}
-                />
-                {!createdPath && (
-                  <span className="text-xs font-normal text-muted-foreground">
-                    {t(
-                      "This command is saved in workspace settings when you create the worktree.",
-                    )}
-                  </span>
-                )}
-              </label>
-              <label className="grid gap-2 text-sm font-medium text-foreground [&_[data-slot=select-trigger]]:w-full">
-                {t("CLI or team")}
-                <Select
-                  value={choice}
-                  onValueChange={setChoice}
-                  disabled={busy || !!creationId || noChoices}
-                >
-                  <SelectTrigger data-iori-field="worktree-launcher">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup>
-                      <SelectLabel>CLI</SelectLabel>
-                      {launchableClis.map((cli) => (
+          <DialogBody className="grid-cols-1 auto-rows-max content-start py-1 mobile:flex-1 mobile:[&_input]:min-h-10">
+            {git ? (
+              <>
+                <label className="grid gap-2 text-sm font-medium text-foreground">
+                  {t("Name (optional)")}
+                  <Input
+                    ref={nameInput}
+                    onKeyDown={(event) => {
+                      if (
+                        event.key === "Enter" &&
+                        !event.ctrlKey &&
+                        !event.metaKey &&
+                        !event.defaultPrevented &&
+                        !event.nativeEvent.isComposing &&
+                        canCreate &&
+                        !creationId &&
+                        !createdPath
+                      ) {
+                        event.preventDefault();
+                        void start(false);
+                      }
+                    }}
+                    data-iori-field="worktree-name"
+                    value={name}
+                    onChange={(event) => setName(event.target.value)}
+                    disabled={busy || !!creationId || !!createdPath}
+                  />
+                </label>
+                <label className="grid gap-2 text-sm font-medium text-foreground [&_[data-slot=select-trigger]]:w-full">
+                  {t("Base branch")}
+                  <Select
+                    value={base}
+                    onValueChange={setBase}
+                    disabled={busy || !!creationId || !!createdPath}
+                  >
+                    <SelectTrigger data-iori-field="worktree-base">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {options?.branches.map((branch) => (
                         <SelectItem
-                          key={cli.id}
-                          value={`cli:${cli.id}`}
-                          data-iori-launch-choice={`cli:${cli.id}`}
+                          key={branch}
+                          value={branch}
+                          data-iori-base-branch={branch}
                         >
-                          {cli.name}
+                          {branch}
                         </SelectItem>
                       ))}
-                    </SelectGroup>
-                    {teams && teams.teams.length > 0 && (
+                    </SelectContent>
+                  </Select>
+                </label>
+                <label className="grid gap-2 text-sm font-medium text-foreground">
+                  {t("Command to run after creating a worktree")}
+                  <Input
+                    data-iori-field="worktree-setup-command"
+                    value={setupCommand}
+                    onChange={(event) => setSetupCommand(event.target.value)}
+                    disabled={loading || busy || !!creationId || !!createdPath}
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                  />
+                  {!createdPath && (
+                    <span className="text-xs font-normal text-muted-foreground">
+                      {t(
+                        "This command is saved in workspace settings when you create the worktree.",
+                      )}
+                    </span>
+                  )}
+                </label>
+                <label className="grid gap-2 text-sm font-medium text-foreground [&_[data-slot=select-trigger]]:w-full">
+                  {t("CLI or team")}
+                  <Select
+                    value={choice}
+                    onValueChange={setChoice}
+                    disabled={busy || !!creationId || noChoices}
+                  >
+                    <SelectTrigger data-iori-field="worktree-launcher">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
                       <SelectGroup>
-                        <SelectLabel>{t("Teams")}</SelectLabel>
-                        {teams.teams.map(({ saved: team }) => (
+                        <SelectLabel>CLI</SelectLabel>
+                        {launchableClis.map((cli) => (
                           <SelectItem
-                            key={team.id}
-                            value={`team:${team.id}`}
-                            data-iori-launch-choice={`team:${team.id}`}
-                            disabled={!team.parent.cli}
+                            key={cli.id}
+                            value={`cli:${cli.id}`}
+                            data-iori-launch-choice={`cli:${cli.id}`}
                           >
-                            {team.name} ·{" "}
-                            {team.parent.cli
-                              ? (clis?.clis.find(
-                                  (cli) => cli.id === team.parent.cli,
-                                )?.name ?? team.parent.cli)
-                              : t("Choose an orchestrator CLI")}
+                            {cli.name}
                           </SelectItem>
                         ))}
                       </SelectGroup>
-                    )}
-                  </SelectContent>
-                </Select>
-              </label>
-              {noChoices && (
-                <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                  <span>{t("No CLIs or teams are available to select.")}</span>
-                  <Button variant="outline" size="sm" onClick={onAddCli}>
-                    {t("AI Agents/Teams")}
-                  </Button>
-                </div>
-              )}
-              <label className="grid gap-2 text-sm font-medium text-foreground [&_textarea]:min-h-[5.25rem]">
-                {t("First instruction (optional)")}
-                <Textarea
-                  rows={3}
-                  data-iori-field="worktree-instruction"
-                  value={instruction}
-                  onChange={(event) => setInstruction(event.target.value)}
-                  disabled={busy || !!creationId}
+                      {teams && teams.teams.length > 0 && (
+                        <SelectGroup>
+                          <SelectLabel>{t("Teams")}</SelectLabel>
+                          {teams.teams.map(({ saved: team }) => (
+                            <SelectItem
+                              key={team.id}
+                              value={`team:${team.id}`}
+                              data-iori-launch-choice={`team:${team.id}`}
+                              disabled={!team.parent.cli}
+                            >
+                              {team.name} ·{" "}
+                              {team.parent.cli
+                                ? (clis?.clis.find(
+                                    (cli) => cli.id === team.parent.cli,
+                                  )?.name ?? team.parent.cli)
+                                : t("Choose an orchestrator CLI")}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      )}
+                    </SelectContent>
+                  </Select>
+                </label>
+                {noChoices && (
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                    <span>
+                      {t("No CLIs or teams are available to select.")}
+                    </span>
+                    <Button variant="outline" size="sm" onClick={onAddCli}>
+                      {t("AI Agents/Teams")}
+                    </Button>
+                  </div>
+                )}
+                <label className="grid gap-2 text-sm font-medium text-foreground [&_textarea]:min-h-[5.25rem]">
+                  {t("First instruction (optional)")}
+                  <Textarea
+                    rows={3}
+                    data-iori-field="worktree-instruction"
+                    value={instruction}
+                    onChange={(event) => setInstruction(event.target.value)}
+                    disabled={busy || !!creationId}
+                  />
+                </label>
+              </>
+            ) : loading ? (
+              <p role="status" className="m-0 text-xs text-muted-foreground">
+                {t("Loading")}
+              </p>
+            ) : (
+              clis && (
+                <CliLauncher
+                  className="w-full"
+                  hostKey={host.publicKey}
+                  preloadedTeams={rawTeams}
+                  t={t}
+                  clis={pickerClis(clis.clis)}
+                  shells={terminals?.shells ?? []}
+                  defaultShellId={terminals?.defaultShell}
+                  status={terminalStatus}
+                  onRetry={() => setReload((v) => v + 1)}
+                  pending={pressed}
+                  onCli={(cli) =>
+                    void start(true, `cli:${cli.id}`, `cli:${cli.id}`)
+                  }
+                  onTeam={(team) =>
+                    void start(true, `team:${team.id}`, `team:${team.id}`)
+                  }
+                  onShell={(shell) =>
+                    void start(true, `shell:${shell.id}`, `shell:${shell.id}`)
+                  }
+                  onAddCli={onAddCli}
+                  onOpenTeams={onOpenTeams}
                 />
-              </label>
-            </>
-          ) : loading ? (
-            <p role="status" className="m-0 text-xs text-muted-foreground">
-              {t("Loading")}
-            </p>
-          ) : (
-            clis && (
-              <CliLauncher
-                className="w-full"
-                hostKey={host.publicKey}
-                preloadedTeams={rawTeams}
-                t={t}
-                clis={pickerClis(clis.clis)}
-                shells={terminals?.shells ?? []}
-                defaultShellId={terminals?.defaultShell}
-                status={terminalStatus}
-                onRetry={() => setReload((v) => v + 1)}
-                pending={pressed}
-                onCli={(cli) =>
-                  void start(true, `cli:${cli.id}`, `cli:${cli.id}`)
-                }
-                onTeam={(team) =>
-                  void start(true, `team:${team.id}`, `team:${team.id}`)
-                }
-                onShell={(shell) =>
-                  void start(true, `shell:${shell.id}`, `shell:${shell.id}`)
-                }
-                onAddCli={onAddCli}
-                onOpenTeams={onOpenTeams}
-              />
-            )
-          )}
+              )
+            )}
+          </DialogBody>
           {alert && (
             <div
               role="alert"
@@ -560,7 +589,7 @@ export function WorktreeCreator({
             </p>
           )}
           {git && (
-            <DialogFooter>
+            <DialogFooter className="shrink-0 flex-wrap short-landscape:flex-row short-landscape:justify-end">
               <Button variant="outline" disabled={busy} onClick={close}>
                 {t(createdPath ? "Close" : "Cancel")}
               </Button>

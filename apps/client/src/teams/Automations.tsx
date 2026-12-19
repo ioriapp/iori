@@ -5,7 +5,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { ArrowLeft, MoreHorizontal, Plus } from "lucide-react";
+import { ArrowLeft, History, MoreHorizontal, Plus } from "lucide-react";
 import { cn } from "cn";
 import {
   automationDateTime,
@@ -19,6 +19,7 @@ import {
 } from "@iori/protocol";
 import { pickerClis } from "../cli-list.ts";
 import { FolderPicker } from "../FolderPicker.tsx";
+import { MiddleEllipsis } from "../MiddleEllipsis.tsx";
 import { ErrorMessage } from "../Settings.tsx";
 import {
   FlatPageHeader,
@@ -45,6 +46,7 @@ import { Switch } from "../components/ui/switch.tsx";
 import { Textarea } from "../components/ui/textarea.tsx";
 import { connection } from "../connection.ts";
 import { ForgeFailure } from "../forge/ForgeFailure.tsx";
+import { useIsMobile } from "../hooks/use-mobile.ts";
 import { native } from "../native.ts";
 import type { OpenTeamTerminal } from "./TaskHistory.tsx";
 import { useI18n } from "./context.tsx";
@@ -81,16 +83,17 @@ function Choice({
       <SelectTrigger
         aria-label={label}
         data-iori-field={field}
-        className="w-52 max-w-full"
+        className="min-h-9 w-full min-w-0 whitespace-normal [overflow-wrap:anywhere] data-[size=default]:h-auto *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:min-w-0"
       >
         <SelectValue>{selectedLabel}</SelectValue>
       </SelectTrigger>
-      <SelectContent>
+      <SelectContent className="w-(--radix-select-trigger-width) min-w-0 max-w-(--radix-select-content-available-width) [&_[data-radix-select-viewport]]:min-w-0">
         {options.map(([id, name]) => (
           <SelectItem
             key={id}
             value={id}
             data-iori-automation-option={field ? id : undefined}
+            className="whitespace-normal [overflow-wrap:anywhere] [&>span:last-child]:min-w-0"
           >
             {name}
           </SelectItem>
@@ -139,6 +142,8 @@ export function Automations({
   const selectableTeams = pickerTeams(teams);
   const selectableClis = pickerClis(clis);
 
+  const pageRef = useRef<HTMLDivElement>(null);
+  const mobile = useIsMobile();
   const [data, setData] = useState<AutomationList>();
   const [listError, setListError] = useState(false);
   const savedDefinitions = useRef(new Map<string, Automation>());
@@ -148,6 +153,7 @@ export function Automations({
     runs: [],
   });
   const historyRequestRef = useRef(0);
+  const historySection = useRef<HTMLElement>(null);
   const [error, setError] = useState("");
   const [retryEnabled, setRetryEnabled] = useState<() => void>();
   const [workingOn, setWorkingOn] = useState<
@@ -396,11 +402,12 @@ export function Automations({
         ? cached
         : undefined;
     setDraft(structuredClone(pending?.draft ?? editableAutomation(automation)));
-    setHistoryState(
-      automation.id
-        ? { status: "loading", runs: [] }
-        : { status: "idle", runs: [] },
-    );
+    if (automation.id !== draft?.id)
+      setHistoryState(
+        automation.id
+          ? { status: "loading", runs: [] }
+          : { status: "idle", runs: [] },
+      );
     setCopyState({});
     setError("");
     setRunError("");
@@ -699,94 +706,79 @@ export function Automations({
     label: string,
     children: ReactNode,
     description?: ReactNode,
-  ) => (
-    <FlatSettingRow
-      stacked={STACKED_FIELDS.has(label)}
-      label={t(label)}
-      description={description}
-    >
-      {children}
-    </FlatSettingRow>
-  );
+  ) => {
+    const stacked = STACKED_FIELDS.has(label);
+    return (
+      <FlatSettingRow
+        stacked={stacked}
+        label={t(label)}
+        description={description}
+        className={cn(
+          !stacked &&
+            !description &&
+            "grid grid-cols-1 @md/automation:grid-cols-2",
+        )}
+      >
+        {children}
+      </FlatSettingRow>
+    );
+  };
+
+  const jumpToHistory = () => {
+    const section = historySection.current;
+    if (!section) return;
+    section.scrollIntoView({
+      block: "start",
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? "instant"
+        : "smooth",
+    });
+    section.focus({ preventScroll: true });
+  };
 
   const showTopError =
     error &&
     !saveError &&
     !(!draft && !data && error === "Could not load Automations. Retry.");
+  const timeZone = zone && (
+    <span data-iori-automation-timezone>
+      {t("Host time zone")}: {zone}
+    </span>
+  );
+  const status =
+    saveError || runError ? (
+      <span
+        role="alert"
+        className="text-xs font-medium text-status-failed-text [overflow-wrap:anywhere] mobile:order-last mobile:basis-full"
+      >
+        {t(saveError ? error : runError)}
+      </span>
+    ) : draftChanged || saved ? (
+      <Badge
+        variant={draftChanged ? "waiting" : "neutral"}
+        role="status"
+        className="mobile:h-auto mobile:shrink mobile:whitespace-normal"
+      >
+        {t(draftChanged ? "Unsaved changes" : "Settings saved")}
+      </Badge>
+    ) : null;
 
   return (
     <div
-      className="mx-auto flex w-full max-w-[960px] flex-col gap-6 px-6 py-5 max-md:px-4 max-md:py-4"
+      ref={pageRef}
+      className={cn(
+        "@container/automation mx-auto flex w-full max-w-[960px] flex-col gap-6 px-6 py-5 max-md:px-4",
+        draft ? "mobile:px-4 mobile:pt-0" : "max-md:py-4",
+      )}
       data-iori-view="automations"
     >
-      <FlatPageHeader
-        title={draft ? draft.name || t("New automation") : "Automations"}
-        bordered={!draft ? false : true}
-        className={cn(
-          !draft && "pb-0",
-          "[&>div>div:first-child]:min-w-16 [&>div>div:last-child]:max-w-full",
-        )}
-        description={
-          draft ? (
-            <span className="inline-flex flex-wrap items-center gap-2">
-              {saveError || runError ? (
-                <span
-                  role="alert"
-                  className="text-xs font-medium text-status-failed-text"
-                >
-                  {t(saveError ? error : runError)}
-                </span>
-              ) : draftChanged ? (
-                <Badge variant="waiting" role="status">
-                  {t("Unsaved changes")}
-                </Badge>
-              ) : saved ? (
-                <Badge variant="neutral" role="status">
-                  {t("Settings saved")}
-                </Badge>
-              ) : null}
-              {zone && (
-                <span
-                  className="text-2xs text-muted-foreground"
-                  data-iori-automation-timezone
-                >
-                  {t("Host time zone")}: {zone}
-                </span>
-              )}
-              {draft.id && (
-                <span
-                  id="automation-enabled-hint"
-                  className="basis-full text-xs text-muted-foreground"
-                >
-                  {t(
-                    "Changes to Enabled take effect immediately. You can run the automation manually even when it’s disabled.",
-                  )}
-                </span>
-              )}
-            </span>
-          ) : zone ? (
-            <span data-iori-automation-timezone>
-              {t("Host time zone")}: {zone}
-            </span>
-          ) : undefined
-        }
-        back={
-          draft ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => setDraft(undefined)}
-              data-iori-action="automation-back"
-              className="h-7 px-1.5 text-muted-foreground hover:text-foreground mobile:h-10"
-            >
-              <ArrowLeft className="size-3.5" aria-hidden="true" />
-              {t("Automations")}
-            </Button>
-          ) : undefined
-        }
-        actions={
-          !draft ? (
+      {!draft ? (
+        <FlatPageHeader
+          title={t("Automations")}
+          bordered={false}
+          className="pb-0 [&>div>div:first-child]:min-w-16 [&>div>div:last-child]:max-w-full"
+          description={timeZone}
+          actions={
             <Button
               type="button"
               size="sm"
@@ -796,40 +788,46 @@ export function Automations({
               <Plus className="size-3.5" aria-hidden="true" />
               {t("New automation")}
             </Button>
-          ) : (
-            <>
+          }
+        />
+      ) : (
+        <>
+          <header className="-mx-2 -mb-3 flex flex-wrap items-center gap-1.5 mobile:sticky mobile:top-0 mobile:z-(--z-sticky) mobile:-mx-4 mobile:border-b mobile:border-border mobile:bg-background mobile:px-2 mobile:py-1">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setDraft(undefined)}
+              data-iori-action="automation-back"
+              className="px-2 text-muted-foreground hover:text-foreground mobile:h-11 mobile:@max-md/automation:w-11"
+            >
+              <ArrowLeft className="size-4" aria-hidden="true" />
+              <span className="mobile:@max-md/automation:sr-only">
+                {t("Automations")}
+              </span>
+            </Button>
+            {mobile && status}
+            <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5">
               {draft.id && (
-                <>
-                  <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-foreground">
-                    <span>{t("Enabled")}</span>
-                    <Switch
-                      aria-label={t("Enabled")}
-                      aria-describedby="automation-enabled-hint"
-                      data-iori-action="automation-enabled"
-                      checked={
-                        savedDefinitions.current.get(draft.id)?.enabled ??
-                        draft.enabled
-                      }
-                      disabled={working}
-                      onCheckedChange={(enabled) => void toggleEnabled(enabled)}
-                    />
-                  </label>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => void run()}
-                    disabled={working}
-                    pending={workingOn === "run"}
-                    data-iori-action="automation-run"
-                  >
-                    {t(draftChanged ? "Save and run now" : "Run now")}
-                  </Button>
-                </>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="@max-md/automation:size-11 @max-md/automation:p-0"
+                  aria-label={t("History")}
+                  title={t("History")}
+                  onClick={jumpToHistory}
+                >
+                  <History className="size-4" aria-hidden="true" />
+                  <span className="hidden @md/automation:inline">
+                    {t("History")}
+                  </span>
+                </Button>
               )}
               <Button
                 type="button"
                 size="sm"
+                className="mobile:h-10 mobile:px-4 mobile:text-sm"
                 disabled={!data || working || !draftChanged}
                 pending={workingOn === "save"}
                 data-iori-action="automation-save"
@@ -865,10 +863,58 @@ export function Automations({
                   </DropdownMenuContent>
                 </DropdownMenu>
               )}
-            </>
-          )
-        }
-      />
+            </div>
+          </header>
+          <div className="flex min-w-0 flex-col gap-3 border-b border-border pb-4">
+            <div className="flex min-w-0 flex-col gap-1 [overflow-wrap:anywhere]">
+              <h1 className="font-heading text-lg font-semibold text-balance text-foreground">
+                {draft.name || t("New automation")}
+              </h1>
+              <div className="flex flex-wrap items-center gap-2 text-2xs text-muted-foreground empty:hidden">
+                {timeZone}
+                {!mobile && status}
+              </div>
+            </div>
+            {draft.id && (
+              <div className="flex flex-col gap-1.5">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                  <label className="inline-flex cursor-pointer items-center gap-2.5 text-sm font-medium text-foreground mobile:min-h-10">
+                    <span>{t("Enabled")}</span>
+                    <Switch
+                      aria-label={t("Enabled")}
+                      aria-describedby="automation-enabled-hint"
+                      data-iori-action="automation-enabled"
+                      checked={savedDefinition?.enabled ?? draft.enabled}
+                      disabled={working}
+                      onCheckedChange={(enabled) => void toggleEnabled(enabled)}
+                    />
+                  </label>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="ml-auto h-auto min-h-7 max-w-full px-3 py-1 whitespace-normal mobile:min-h-10"
+                    onClick={() => void run()}
+                    disabled={working}
+                    pending={workingOn === "run"}
+                    data-iori-action="automation-run"
+                  >
+                    {t(draftChanged ? "Save and run now" : "Run now")}
+                  </Button>
+                </div>
+                <p
+                  id="automation-enabled-hint"
+                  className="text-xs text-muted-foreground"
+                >
+                  {t(
+                    "Changes to Enabled take effect immediately. You can run the automation manually even when it’s disabled.",
+                  )}
+                </p>
+              </div>
+            )}
+          </div>
+        </>
+      )}
 
       {showTopError && (
         <div
@@ -908,13 +954,14 @@ export function Automations({
           listError={listError}
           formatDate={formatDate}
           onOpen={(automation) => {
+            pageRef.current?.scrollIntoView({ block: "start" });
             open(automation);
             void load();
           }}
           onRetry={() => void load()}
         />
       ) : (
-        <div className="flex flex-col gap-6">
+        <div className="flex flex-col gap-6 mobile:[&_[data-iori-view=automation-history]]:scroll-mt-16">
           <FlatSection title={t("Content")} onSave={() => void save()}>
             {field(
               "Name",
@@ -938,13 +985,25 @@ export function Automations({
             {field(
               "Folder",
               <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
-                <Input
-                  aria-label={t("Folder")}
-                  data-iori-field="automation-folder"
-                  className="min-w-0 flex-[1_1_8rem] font-mono text-xs"
-                  value={draft.cwd}
-                  onChange={(e) => edit({ cwd: e.target.value })}
-                />
+                <div className="relative min-w-0 flex-[1_1_8rem] font-mono text-xs">
+                  <Input
+                    aria-label={t("Folder")}
+                    data-iori-field="automation-folder"
+                    className="peer text-xs transition-none not-focus:text-transparent"
+                    title={draft.cwd}
+                    value={draft.cwd}
+                    onChange={(e) => edit({ cwd: e.target.value })}
+                  />
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-x-3 top-1/2 -translate-y-1/2 peer-focus:invisible"
+                  >
+                    <MiddleEllipsis
+                      text={draft.cwd}
+                      className="block overflow-hidden whitespace-pre"
+                    />
+                  </span>
+                </div>
                 <Button
                   type="button"
                   variant="outline"
@@ -1016,7 +1075,7 @@ export function Automations({
                 />,
               )
             ) : (
-              <div className="py-3">
+              <div className="w-full min-w-0 py-2">
                 {renderCandidate(draft.target.candidate, (changes) => {
                   if (draft.target.kind === "cli")
                     edit({
@@ -1064,7 +1123,6 @@ export function Automations({
                   type="datetime-local"
                   aria-label={t("Date and time")}
                   data-iori-field="automation-once"
-                  className="w-52 max-w-full"
                   value={onceInput}
                   onChange={(e) => {
                     setOnceInput(e.target.value);
@@ -1079,7 +1137,6 @@ export function Automations({
                 <Input
                   type="time"
                   aria-label={t("Time")}
-                  className="w-52 max-w-full"
                   value={draft.schedule.time}
                   onChange={(e) => {
                     if (
@@ -1095,7 +1152,15 @@ export function Automations({
             {draft.schedule.kind === "weekly" &&
               field(
                 "Days",
-                <div className="flex flex-wrap gap-1.5">
+                <div
+                  lang={language}
+                  className={cn(
+                    "grid auto-rows-fr grid-cols-4 gap-1.5",
+                    language.startsWith("ja")
+                      ? "@sm/automation:grid-cols-7"
+                      : "@2xl/automation:grid-cols-7",
+                  )}
+                >
                   {[
                     "Sunday",
                     "Monday",
@@ -1109,6 +1174,7 @@ export function Automations({
                       key={day}
                       type="button"
                       size="sm"
+                      className="h-auto min-h-8 min-w-0 px-1 py-1 hyphens-auto whitespace-normal [overflow-wrap:anywhere] mobile:min-h-10"
                       variant={
                         draft.schedule.kind === "weekly" &&
                         draft.schedule.days.includes(index)
@@ -1328,6 +1394,7 @@ export function Automations({
 
           {draft.id && (
             <AutomationHistorySection
+              ref={historySection}
               historyState={historyState}
               receivedError={receivedError}
               formatDate={formatDate}

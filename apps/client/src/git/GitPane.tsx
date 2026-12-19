@@ -1062,7 +1062,7 @@ function GitWorkspace({
   );
 
   const tabs = (
-    <div className="flex flex-wrap items-center gap-x-1 border-b border-border px-1">
+    <div className="flex flex-wrap items-center gap-x-1 border-b border-border px-1 mobile:gap-y-1.5 mobile:px-1.5">
       <div className="flex min-w-0 flex-1 items-stretch @lg/git-list:flex-none">
         <Tabs
           value={view.mode}
@@ -1098,7 +1098,7 @@ function GitWorkspace({
         </Tabs>
         {showChanges && (
           <div
-            className="ml-1 flex min-w-0 items-stretch before:mr-1 before:h-4 before:w-px before:shrink-0 before:self-center before:bg-border"
+            className="ml-1 flex min-w-0 items-stretch self-center rounded-md border border-border-subtle bg-muted"
             role="group"
             aria-label={t("Changes")}
           >
@@ -1113,9 +1113,9 @@ function GitWorkspace({
                   aria-pressed={scope === value}
                   title={label}
                   className={cn(
-                    "inline-flex min-w-0 cursor-pointer items-center justify-center border-b-2 px-1 text-2xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset @sm/git-list:px-2 @sm/git-list:text-xs",
+                    "inline-flex min-h-7 min-w-0 cursor-pointer items-center justify-center rounded-sm border px-1 text-2xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset @sm/git-list:px-2 @sm/git-list:text-xs mobile:min-h-10 pointer-coarse:min-h-10",
                     scope === value
-                      ? "border-primary text-foreground"
+                      ? "border-border bg-background text-foreground"
                       : "border-transparent text-muted-foreground hover:text-foreground",
                   )}
                   onClick={() => update({ scope: value, change: undefined })}
@@ -1165,7 +1165,7 @@ function GitWorkspace({
               "h-7 pl-7 text-xs mobile:h-10 mobile:pl-9 [@media(pointer:coarse)]:h-10 [@media(pointer:coarse)]:pl-9",
               changesFilter
                 ? "pr-10"
-                : "@max-lg/git-list:not-focus:cursor-pointer @max-lg/git-list:not-focus:border-transparent @max-lg/git-list:not-focus:bg-transparent @max-lg/git-list:not-focus:px-0 @max-lg/git-list:not-focus:placeholder:text-transparent",
+                : "@max-lg/git-list:not-focus:cursor-pointer @max-lg/git-list:not-focus:border-transparent @max-lg/git-list:not-focus:bg-transparent dark:@max-lg/git-list:not-focus:bg-transparent @max-lg/git-list:not-focus:px-0 @max-lg/git-list:not-focus:placeholder:text-transparent",
             )}
           />
           {changesFilter && (

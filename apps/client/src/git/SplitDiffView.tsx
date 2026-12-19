@@ -15,7 +15,11 @@ import { readErrorCopy } from "../reading/transport.ts";
 import { translator } from "../i18n.ts";
 import { Button } from "../components/ui/button";
 import { PathMenu, type MenuAction } from "../reading/PathMenu.tsx";
-import type { TextRow, TextSource } from "../reading/TextRows.tsx";
+import {
+  useRowCommentMenu,
+  type TextRow,
+  type TextSource,
+} from "../reading/TextRows.tsx";
 import { CODE_ROW_PROBE_CLASS, useRowHeight } from "../reading/rowHeight.ts";
 import {
   DiffCommentCard,
@@ -150,6 +154,7 @@ export function SplitDiffView({
   const scrollerRef = useRef<HTMLDivElement>(null);
   const codeRow = useRowHeight(22);
   const [composing, setComposing] = useState<ComposingTarget>();
+  const commentMenu = useRowCommentMenu(t("Add comment"));
   const [activeLine, setActiveLine] = useState<number>();
   const [dragRatio, setDragRatio] = useState<number>();
   const clampRatio = (value: number) =>
@@ -258,6 +263,10 @@ export function SplitDiffView({
     }
     const { row, sourceIndex } = entry;
     const lineNum = cellLineNumber(side, row);
+    const addComment =
+      onAddComment && lineNum !== undefined
+        ? () => setComposing({ side, line: lineNum, codeExcerpt: row.text })
+        : undefined;
     const tone =
       row.kind === "added"
         ? "bg-diff-add-bg"
@@ -298,23 +307,20 @@ export function SplitDiffView({
           if (lineNum !== undefined) setActiveLine(lineNum);
         }}
       >
-        <span className="relative flex flex-none items-start text-xs text-muted-foreground select-none">
-          {onAddComment && lineNum !== undefined && (
+        <span
+          className="relative flex flex-none items-start text-xs text-muted-foreground select-none pointer-coarse:min-w-10 pointer-coarse:justify-end"
+          onPointerDown={commentMenu.gutter(lineNum, addComment)}
+        >
+          {addComment && (
             <button
               type="button"
-              className="flex size-[1.375rem] flex-none cursor-pointer items-center justify-center border-0 bg-transparent p-0 text-primary opacity-0 transition-opacity outline-none group-hover/cell:opacity-100 hover:bg-primary/15 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/40 [@media(pointer:coarse)]:opacity-100"
+              className="flex size-[1.375rem] flex-none cursor-pointer items-center justify-center border-0 bg-transparent p-0 text-primary opacity-0 transition-opacity outline-none group-hover/cell:opacity-100 hover:bg-primary/15 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/40 pointer-coarse:hidden"
               data-iori-action="diff-add-comment"
               data-side={side}
               data-line={lineNum}
               aria-label={t("Add comment")}
               title={t("Add comment")}
-              onClick={() =>
-                setComposing({
-                  side,
-                  line: lineNum,
-                  codeExcerpt: row.text,
-                })
-              }
+              onClick={addComment}
             >
               <Plus className="size-3.5" />
             </button>
@@ -415,11 +421,13 @@ export function SplitDiffView({
         path={path}
         relativePath={relativePath}
         lines={menuLines}
+        leadingActions={commentMenu.actions}
         actions={extraActions}
         locale={locale}
       >
         <div
           ref={scrollerRef}
+          onPointerDownCapture={commentMenu.clear}
           className="reading-virtual min-h-0 min-w-0 flex-1 overflow-auto bg-background font-mono text-[0.8125rem] leading-[1.375rem] [overflow-anchor:none] outline-none"
           data-iori-scroll="git-diff-split"
           data-iori-row-count={displayItems.length}

@@ -12,6 +12,51 @@ import {
 } from "./fixtures/test.ts";
 
 test(
+  "スマホで役割の候補を展開してモデルを変更し、増加ボタンで同時実行の上限を1増やせる",
+  { tag: "@phone" },
+  async ({ page, registeredApp: app }) => {
+    await app.request("cli.definition.simple", {
+      simple: {
+        name: "worker-cli",
+        command: "node --version",
+        modelArgument: "--model",
+        models: ["standard", "fast"],
+      },
+    });
+    await createTeam(app, {
+      name: "Mobile team",
+      roles: [
+        { name: "Worker", candidate: { cli: "worker-cli", model: "standard" } },
+      ],
+    });
+    await app.open(page);
+    await page.getByRole("button", { name: "Open sidebar" }).tap();
+    await page
+      .getByRole("button", { name: "AI Agents/Teams", exact: true })
+      .tap();
+    await page.getByRole("button", { name: "Mobile team", exact: true }).tap();
+    await page.getByRole("button", { name: "Worker", exact: true }).tap();
+
+    const candidates = page.getByRole("region", { name: "Candidates" });
+    await candidates
+      .getByRole("button", { name: "worker-cli › standard", exact: true })
+      .tap();
+    const model = candidates.getByRole("combobox", { name: /^CLI and model:/ });
+    await model.tap();
+    await page.getByRole("option", { name: "worker-cli › fast" }).tap();
+    await expect(model).toContainText("worker-cli › fast");
+
+    await page.getByRole("button", { name: "Advanced settings" }).tap();
+    const limit = page.getByRole("spinbutton", { name: "Concurrency limit" });
+    await limit.fill("2");
+    await page
+      .getByRole("button", { name: "Concurrency limit: Increase limit" })
+      .tap();
+    await expect(limit).toHaveValue("3");
+  },
+);
+
+test(
   "横向きのスマホで新しいTeamの候補を末尾までスクロールして既存のTeamを選べる",
   { tag: ["@phone", "@web-only"] },
   async ({ page, registeredApp: app }) => {

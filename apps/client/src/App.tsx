@@ -1142,6 +1142,7 @@ function AppContent({
   );
   const firstRun = !state.host || (state.revoked && adding);
   const canSetupHost = state.initial?.canSetupHost === true;
+  const showingInvitationInput = !invite && (!canSetupHost || invitationEntry);
   const registerNewHost = () => {
     setSettingsOpen(false);
     setInput("");
@@ -1180,10 +1181,10 @@ function AppContent({
     ));
   const invitationField = (
     <>
-      <label className="m-0 grid gap-2 text-sm font-medium text-foreground">
+      <label className="m-0 grid gap-2 text-sm font-medium text-foreground mobile:short-landscape:gap-1">
         <span>{t("Invitation")}</span>
         <Textarea
-          className="min-h-[5.125rem] resize-y font-mono text-xs [font-variant-ligatures:none]"
+          className="min-h-[5.125rem] resize-y font-mono text-xs [font-variant-ligatures:none] mobile:short-landscape:field-sizing-fixed"
           data-iori-field="invitation"
           required
           rows={4}
@@ -1286,7 +1287,10 @@ function AppContent({
     <form
       className={cn(
         "grid min-w-0 gap-3.5",
-        firstRun && !invite && "border-t border-border pt-4",
+        !invite && "mobile:short-landscape:gap-2",
+        firstRun &&
+          !invite &&
+          "border-t border-border pt-4 mobile:short-landscape:pt-2",
       )}
       onSubmit={(event) => {
         event.preventDefault();
@@ -1311,7 +1315,7 @@ function AppContent({
       {!invite ? (
         <>
           {invitationField}
-          <div className="mt-1.5 flex flex-wrap items-center gap-2">
+          <div className="mt-1.5 flex flex-wrap items-center gap-2 mobile:short-landscape:mt-0">
             {qrScanner}
             {canSetupHost && (
               <Button
@@ -1500,9 +1504,18 @@ function AppContent({
           }}
         />
       ) : firstRun ? (
-        <main className="onboarding-screen grid h-full w-full place-items-center overflow-auto p-6 max-[700px]:items-start max-[700px]:p-4.5 in-[.has-window-chrome]:pt-(--window-caption-height)">
+        <main
+          className={cn(
+            "onboarding-screen grid h-full w-full place-items-center overflow-auto p-6 max-[700px]:items-start max-[700px]:p-4.5 in-[.has-window-chrome]:pt-(--window-caption-height)",
+            showingInvitationInput && "mobile:short-landscape:py-2",
+          )}
+        >
           <section
-            className="grid w-full max-w-[32.5rem] gap-4 py-6 max-[700px]:my-auto max-[700px]:py-4"
+            className={cn(
+              "grid w-full max-w-[32.5rem] gap-4 py-6 max-[700px]:my-auto max-[700px]:py-4",
+              showingInvitationInput &&
+                "mobile:short-landscape:gap-2 mobile:short-landscape:py-0",
+            )}
             data-iori-view={registrationView}
           >
             <span className="w-fit font-heading text-lg font-semibold tracking-tight text-foreground">
@@ -1680,7 +1693,11 @@ function AppContent({
           }}
         >
           <DialogContent
-            className="w-[min(32.5rem,calc(100vw-2rem))] max-w-[calc(100vw-2rem)] sm:max-w-[32.5rem]"
+            className={cn(
+              "w-[min(32.5rem,calc(100vw-2rem))] max-w-[calc(100vw-2rem)] sm:max-w-[32.5rem]",
+              !invite &&
+                "mobile:short-landscape:gap-2 mobile:short-landscape:pb-2",
+            )}
             data-iori-view={registrationView}
             showCloseButton={false}
           >

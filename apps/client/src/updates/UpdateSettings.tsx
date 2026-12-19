@@ -76,196 +76,215 @@ export function UpdateSettings({
   const progress = update.progress
     ? Math.floor((update.progress.received / update.progress.total) * 100)
     : undefined;
+  const hasUpdate = Boolean(update.available) || update.phase === "installing";
+  const feedback =
+    update.error === "cancelled" ? (
+      <p
+        className="m-0 text-xs leading-relaxed text-muted-foreground"
+        role="status"
+        data-iori-state="update-cancelled"
+      >
+        {t("Installation cancelled.")}
+      </p>
+    ) : (
+      update.error && (
+        <p
+          className="m-0 text-xs leading-relaxed text-status-failed-text"
+          role="alert"
+          data-iori-state="update-error"
+        >
+          {t(
+            update.error === "host-preparation"
+              ? "Could not prepare the iori Host update. Try again."
+              : update.error === "appimagelocation"
+                ? "Cannot update the AppImage in this location. Move it to a folder you can write to, then open it again."
+                : update.error === "verification"
+                  ? "The update could not be verified. Try checking for updates again."
+                  : update.error === "source"
+                    ? "Could not reach the update source. Check your connection and try again."
+                    : update.error === "download"
+                      ? "Could not download the update. Try again."
+                      : "Could not install the update. Try again.",
+          )}
+        </p>
+      )
+    );
   return (
     <SettingsSection title={t("Updates")} data-iori-view="client-update">
-      <FieldRow
-        label={t("Current version")}
-        description={
-          update.checking
-            ? t("Checking for updates")
-            : update.latest && !update.available && !update.error
-              ? t("You are up to date")
-              : undefined
-        }
-      >
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          <span className="font-mono text-xs text-muted-foreground tabular-nums">
-            {update.options.version}
-          </span>
-          <Button
-            variant="outline"
-            size="sm"
-            data-iori-action="update-check"
-            disabled={
-              update.phase === "installing" || update.phase === "permission"
-            }
-            pending={update.checking}
-            onClick={() => void checkUpdate(true)}
-          >
-            {t("Check for updates")}
-          </Button>
-        </div>
-      </FieldRow>
-      <FieldRow
-        label={
-          <label htmlFor="receive-development-versions">
-            {t("Receive development versions")}
-          </label>
-        }
-        description={t("Also update to versions that are still being tested.")}
-        error={preferenceError}
-      >
-        <Switch
-          id="receive-development-versions"
-          data-iori-action="receive-development-versions"
-          checked={receiveDevelopmentVersions}
-          disabled={update.phase === "installing"}
-          onCheckedChange={onDevelopmentVersionsChange}
-        />
-      </FieldRow>
-      {(update.available || update.phase === "installing") && (
+      <div className="flex min-w-0 flex-col gap-2">
         <FieldRow
-          label={
-            update.available ? (
-              <>
-                {t("New version")}{" "}
-                <span
-                  className="font-mono tabular-nums"
-                  data-iori-state="update-version"
-                >
-                  {update.available.version}
-                </span>
-              </>
-            ) : (
-              t("Installing update")
-            )
+          label={t("Current version")}
+          description={
+            update.checking
+              ? t("Checking for updates")
+              : update.latest && !update.available && !update.error
+                ? t("You are up to date")
+                : undefined
           }
         >
-          {update.available && (
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <span className="font-mono text-xs text-muted-foreground tabular-nums">
+              {update.options.version}
+            </span>
             <Button
-              variant="link"
+              variant="outline"
               size="sm"
-              onClick={() => {
-                void native.openUrl(update.available!.notesUrl);
-              }}
+              data-iori-action="update-check"
+              disabled={
+                update.phase === "installing" || update.phase === "permission"
+              }
+              pending={update.checking}
+              onClick={() => void checkUpdate(true)}
             >
-              {t("Release notes")}
+              {t("Check for updates")}
             </Button>
-          )}
-          {canResumeInstallation ? (
-            <Button
-              size="sm"
-              data-iori-action="update-resume-installation"
-              onClick={() => void resumeInstallation()}
-            >
-              {t("Continue installation")}
-            </Button>
-          ) : (
-            <Button
-              size="sm"
-              data-iori-action="update-install"
-              disabled={busy}
-              onClick={() => void installUpdate()}
-            >
-              {busy && (
-                <Spinner
-                  aria-hidden="true"
-                  data-icon="inline-start"
-                  className="size-3 motion-reduce:animate-none"
-                />
-              )}
-              {t(
-                update.phase === "downloading"
-                  ? "Downloading update"
-                  : update.phase === "installing"
-                    ? "Installing update"
-                    : update.phase === "permission" ||
-                        (update.phase === "ready" &&
-                          !update.options.restartsAfterInstall)
-                      ? "Continue installation"
-                      : update.options.restartsAfterInstall
-                        ? "Restart to update"
-                        : "Download and install",
-              )}
-            </Button>
-          )}
+          </div>
         </FieldRow>
-      )}
-      {update.available && update.options.administratorApproval && (
-        <p className="m-0 text-xs leading-relaxed text-muted-foreground">
-          {t("Updating asks for administrator approval.")}
-        </p>
-      )}
-      {update.available && hostCount > 0 && (
+        {!hasUpdate && feedback}
+      </div>
+      <div className="flex min-w-0 flex-col gap-1">
         <FieldRow
           label={
-            <label htmlFor="update-connected-hosts">
-              {t("Also update connected iori Hosts ({count})").replace(
-                "{count}",
-                String(hostCount),
-              )}
+            <label htmlFor="receive-development-versions">
+              {t("Receive development versions")}
             </label>
           }
+          className="flex-nowrap"
         >
-          <Checkbox
-            id="update-connected-hosts"
-            data-iori-field="update-connected-hosts"
-            checked={update.updateConnectedHosts}
-            disabled={busy}
-            onCheckedChange={(checked) =>
-              selectConnectedHostUpdate(checked === true)
-            }
+          <Switch
+            id="receive-development-versions"
+            aria-describedby="receive-development-versions-description"
+            data-iori-action="receive-development-versions"
+            checked={receiveDevelopmentVersions}
+            disabled={update.phase === "installing"}
+            onCheckedChange={onDevelopmentVersionsChange}
           />
         </FieldRow>
-      )}
-      {update.phase === "permission" && (
-        <p className="m-0 text-xs leading-relaxed text-muted-foreground">
-          {t(
-            "Allow apps from this source in Android settings, then return to continue. If a list of apps appears, select iori.",
-          )}
-        </p>
-      )}
-      {update.phase === "downloading" && update.progress && (
-        <div className="space-y-2">
-          <p
-            className="m-0 text-xs leading-relaxed text-muted-foreground"
-            role="status"
-          >
-            {t("Downloading update")} {progress}%
-          </p>
-          <Progress value={progress} aria-label={t("Downloading update")} />
-        </div>
-      )}
-      {update.error === "cancelled" ? (
         <p
+          id="receive-development-versions-description"
           className="m-0 text-xs leading-relaxed text-muted-foreground"
-          role="status"
-          data-iori-state="update-cancelled"
         >
-          {t("Installation cancelled.")}
+          {t("Also update to versions that are still being tested.")}
         </p>
-      ) : (
-        update.error && (
-          <p
-            className="m-0 text-xs leading-relaxed text-status-failed-text"
-            role="alert"
-            data-iori-state="update-error"
+        {preferenceError}
+      </div>
+      {hasUpdate && (
+        <div className="flex min-w-0 flex-col gap-2">
+          <FieldRow
+            label={
+              update.available ? (
+                <>
+                  {t("New version")}{" "}
+                  <span
+                    className="font-mono tabular-nums"
+                    data-iori-state="update-version"
+                  >
+                    {update.available.version}
+                  </span>
+                </>
+              ) : (
+                t("Installing update")
+              )
+            }
           >
-            {t(
-              update.error === "host-preparation"
-                ? "Could not prepare the iori Host update. Try again."
-                : update.error === "appimagelocation"
-                  ? "Cannot update the AppImage in this location. Move it to a folder you can write to, then open it again."
-                  : update.error === "verification"
-                    ? "The update could not be verified. Try checking for updates again."
-                    : update.error === "source"
-                      ? "Could not reach the update source. Check your connection and try again."
-                      : update.error === "download"
-                        ? "Could not download the update. Try again."
-                        : "Could not install the update. Try again.",
+            {update.available && (
+              <Button
+                variant="link"
+                size="sm"
+                onClick={() => {
+                  void native.openUrl(update.available!.notesUrl);
+                }}
+              >
+                {t("Release notes")}
+              </Button>
             )}
-          </p>
-        )
+          </FieldRow>
+          {update.available && update.options.administratorApproval && (
+            <p className="m-0 text-xs leading-relaxed text-muted-foreground">
+              {t("Updating asks for administrator approval.")}
+            </p>
+          )}
+          {update.available && hostCount > 0 && (
+            <FieldRow
+              label={
+                <label htmlFor="update-connected-hosts">
+                  {t("Also update connected iori Hosts ({count})").replace(
+                    "{count}",
+                    String(hostCount),
+                  )}
+                </label>
+              }
+            >
+              <Checkbox
+                id="update-connected-hosts"
+                data-iori-field="update-connected-hosts"
+                checked={update.updateConnectedHosts}
+                disabled={busy}
+                onCheckedChange={(checked) =>
+                  selectConnectedHostUpdate(checked === true)
+                }
+              />
+            </FieldRow>
+          )}
+          <div className="flex justify-end">
+            {canResumeInstallation ? (
+              <Button
+                size="sm"
+                data-iori-action="update-resume-installation"
+                onClick={() => void resumeInstallation()}
+              >
+                {t("Continue installation")}
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                data-iori-action="update-install"
+                disabled={busy}
+                onClick={() => void installUpdate()}
+              >
+                {busy && (
+                  <Spinner
+                    aria-hidden="true"
+                    data-icon="inline-start"
+                    className="size-3 motion-reduce:animate-none"
+                  />
+                )}
+                {t(
+                  update.phase === "downloading"
+                    ? "Downloading update"
+                    : update.phase === "installing"
+                      ? "Installing update"
+                      : update.phase === "permission" ||
+                          (update.phase === "ready" &&
+                            !update.options.restartsAfterInstall)
+                        ? "Continue installation"
+                        : update.options.restartsAfterInstall
+                          ? "Restart to update"
+                          : "Download and install",
+                )}
+              </Button>
+            )}
+          </div>
+          {update.phase === "permission" && (
+            <p className="m-0 text-xs leading-relaxed text-muted-foreground">
+              {t(
+                "Allow apps from this source in Android settings, then return to continue. If a list of apps appears, select iori.",
+              )}
+            </p>
+          )}
+          {update.phase === "downloading" && update.progress && (
+            <div className="space-y-2">
+              <p
+                className="m-0 text-xs leading-relaxed text-muted-foreground"
+                role="status"
+              >
+                {t("Downloading update")} {progress}%
+              </p>
+              <Progress value={progress} aria-label={t("Downloading update")} />
+            </div>
+          )}
+          {feedback}
+        </div>
       )}
     </SettingsSection>
   );

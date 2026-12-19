@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ComponentProps, ReactNode } from "react";
 import { creationOrder, definitionOrder } from "@iori/protocol";
 import type {
@@ -201,6 +201,40 @@ function WorktreeRow({
         {controls}
       </div>
     </div>
+  );
+}
+
+// Rotation can leave the menu outside the drawer. Dismissing the search
+// keyboard only changes the height and should leave the menu open.
+export function WorktreeMenu({
+  dropdown,
+  children,
+}: {
+  dropdown?: boolean;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const width = window.innerWidth;
+    const orientation = window.screen.orientation;
+    const close = () => setOpen(false);
+    const onResize = () => {
+      if (window.innerWidth !== width) close();
+    };
+    window.addEventListener("resize", onResize);
+    orientation?.addEventListener("change", close);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      orientation?.removeEventListener("change", close);
+    };
+  }, [open]);
+
+  const Menu = dropdown ? DropdownMenu : ContextMenu;
+  return (
+    <Menu open={open} onOpenChange={setOpen}>
+      {children}
+    </Menu>
   );
 }
 
@@ -587,7 +621,7 @@ export function WorktreeItem({
   );
 
   const overflowMenu = !removing && (
-    <DropdownMenu>
+    <WorktreeMenu dropdown>
       <DropdownMenuTrigger asChild>
         <Button
           variant="ghost"
@@ -743,7 +777,7 @@ export function WorktreeItem({
           </DropdownMenuItem>
         )}
       </DropdownMenuContent>
-    </DropdownMenu>
+    </WorktreeMenu>
   );
 
   return (
@@ -831,7 +865,7 @@ export function WorktreeItem({
           {removing ? (
             button
           ) : (
-            <ContextMenu>
+            <WorktreeMenu>
               <ContextMenuTrigger asChild>{button}</ContextMenuTrigger>
               <WorktreeContextMenuContent
                 host={host}
@@ -848,7 +882,7 @@ export function WorktreeItem({
                 onRemoveFolder={onRemoveFolder}
                 onCloseMobile={onCloseMobile}
               />
-            </ContextMenu>
+            </WorktreeMenu>
           )}
         </WorktreeRow>
         <CollapsibleContent>
