@@ -218,6 +218,51 @@ test("別のCLIでは許可を組み合わせごとに変え、対応する場�
   assert.ok(cleared.notes.some((note) => note.kind === "usage-cleared"));
 });
 
+test("別のCLIへの置換で保存済みの候補と下書きで異なる許可をそれぞれ選べる", () => {
+  const saved = candidate("shared", { permission: "ask", tools: ["read"] });
+  const edited = { ...saved, permission: "allow" };
+  const draft = definition([edited]);
+  const input = {
+    ...options,
+    target: { cli: "other", model: "current" },
+    teams: [
+      {
+        id: "dev",
+        definition: draft,
+        savedDefinition: definition([saved]),
+        version: 3,
+      },
+    ],
+  };
+  const { distinctPermissions } = buildModelReplacementPlan(input);
+  assert.deepEqual(
+    new Map(distinctPermissions.map(({ key, count }) => [key, count])),
+    new Map([
+      [permissionValueKey(draft.parent), 1],
+      [permissionValueKey(edited), 1],
+      [permissionValueKey(saved), 1],
+    ]),
+  );
+  const plan = buildModelReplacementPlan({
+    ...input,
+    permissionMap: {
+      [permissionValueKey(saved)]: { permission: "plan", tools: [] },
+      [permissionValueKey(edited)]: { permission: "edit", tools: [] },
+    },
+  });
+  const selected = new Set(plan.defaultSelectedIds);
+  const request = buildReplaceModelRequest(plan, selected);
+  assert.equal(
+    request?.teams[0].definition.roles[0].candidates.medium[0].permission,
+    "plan",
+  );
+  const applied = applyModelReplacementToTeam(draft, plan.teams[0], selected);
+  assert.equal(
+    applied.definition.roles[0].candidates.medium[0].permission,
+    "edit",
+  );
+});
+
 test("置換で重複した候補だけを優先順に従って削除し、選択を変えてもプレビューと適用結果が一致する", () => {
   const original = definition([
     configured,
@@ -265,13 +310,13 @@ test("置換で重複した候補だけを優先順に従って削除し、選�
   assert.deepEqual(configured.tools, ["write", "read"]);
 });
 
-test("難易度で分けない役割の高・低を含め、未保存と非表示のチームを既定の選択から除いて選択分だけ要求を作る", () => {
+test("編集中のチームと難易度で分けない役割の高・低を含め、非表示だけを既定の選択から除いて選択分だけ要求を作る", () => {
   const team = definition([]);
   team.roles[0].candidates.high.push(candidate("first"));
   team.roles[0].candidates.low.push(candidate("last"));
   const plan = buildModelReplacementPlan({
     ...options,
-    automations: [automation],
+    automations: [{ ...automation, version: 4 }],
     limits,
     dirtyTeamIds: new Set(["editing"]),
     teams: [
@@ -280,27 +325,26 @@ test("難易度で分けない役割の高・低を含め、未保存と非表�
       { id: "editing", definition: team, version: 5 },
     ],
   });
-  const [dev, editing, hidden] = plan.teams;
+  const [dev, , hidden] = plan.teams;
   assert.deepEqual(
     dev.items.filter((item) => item.splitOff).map((item) => item.difficulty),
     ["high", "low"],
   );
-  assert.equal(editing.dirty, true);
   assert.equal(hidden.hidden, true);
+  assert.equal(plan.automations[0].baseVersion, 4);
   assert.deepEqual(plan.defaultSelectedIds, [
     "dev:parent",
     "dev:worker:high:first",
     "dev:worker:low:last",
+    "editing:parent",
+    "editing:worker:high:first",
+    "editing:worker:low:last",
     "automation:nightly",
     "limit-copy",
   ]);
   assert.deepEqual(plan.distinctPermissions, [
     { key: permissionValueKey(team.parent), value: { tools: [] }, count: 10 },
   ]);
-  assert.equal(
-    buildReplaceModelRequest(plan, new Set(["editing:parent"])),
-    undefined,
-  );
   const payload = buildReplaceModelRequest(
     plan,
     new Set([
@@ -319,6 +363,12 @@ test("難易度で分けない役割の高・低を含め、未保存と非表�
     teams: [
       { teamId: "dev", baseVersion: 3, definition: changed, replacedCount: 1 },
       {
+        teamId: "editing",
+        baseVersion: 5,
+        definition: { ...team, parent: { ...team.parent, ...target } },
+        replacedCount: 1,
+      },
+      {
         teamId: "hidden",
         baseVersion: 1,
         definition: { ...team, parent: { ...team.parent, ...target } },
@@ -330,6 +380,7 @@ test("難易度で分けない役割の高・低を含め、未保存と非表�
         id: automation.id,
         expectedCli: source.cli,
         expectedModel: source.model,
+        expectedVersion: 4,
         candidate: candidate("run", target),
       },
     ],
@@ -339,5 +390,102 @@ test("難易度で分けない役割の高・低を含め、未保存と非表�
   assert.deepEqual(
     buildReplaceModelRequest(plan, new Set(["dev:worker:low:last"])),
     { from: source, to: target, teams: [payload.teams[0]] },
+  );
+});
+
+test("保存済みと下書きの設定を別々に引き継ぎ、重複をそれぞれの優先順で削除する", () => {
+  const original = candidate("shared", {
+    permission: "ask",
+    tools: ["read"],
+    effort: "high",
+    minimum: "20",
+  });
+  const duplicate = { ...original, id: "current", ...target };
+  const deleted = candidate("deleted");
+  const saved = definition([original, duplicate, deleted]);
+  const edited = {
+    ...original,
+    permission: "plan",
+    tools: ["write"],
+    effort: "low",
+    minimum: "10",
+  };
+  const added = candidate("added");
+  const draft = {
+    ...definition([edited, duplicate, added]),
+    name: "Edited",
+    instruction: "Draft only",
+  };
+  const plan = buildModelReplacementPlan({
+    ...options,
+    teams: [
+      { id: "dev", definition: draft, savedDefinition: saved, version: 7 },
+    ],
+  });
+  const [group] = plan.teams;
+  assert.equal(group.teamName, draft.name);
+  assert.deepEqual(plan.defaultSelectedIds, [
+    "dev:parent",
+    "dev:worker:medium:shared",
+    "dev:worker:medium:added",
+  ]);
+  const selected = new Set(plan.defaultSelectedIds);
+  const expectedSaved = definition([{ ...original, ...target }, deleted]);
+  expectedSaved.parent.model = target.model;
+  assert.deepEqual(buildReplaceModelRequest(plan, selected)?.teams, [
+    {
+      teamId: "dev",
+      baseVersion: 7,
+      definition: expectedSaved,
+      replacedCount: 2,
+    },
+  ]);
+  const expectedDraft = structuredClone(draft);
+  expectedDraft.parent.model = target.model;
+  expectedDraft.roles[0].candidates.medium = [
+    { ...edited, ...target },
+    duplicate,
+    { ...added, ...target },
+  ];
+  assert.deepEqual(applyModelReplacementToTeam(draft, group, selected), {
+    definition: expectedDraft,
+    replacedCount: 3,
+    removedDuplicateCount: 0,
+  });
+  const addedOnly = new Set(["dev:worker:medium:added"]);
+  assert.equal(buildReplaceModelRequest(plan, addedOnly), undefined);
+  assert.deepEqual(
+    applyModelReplacementToTeam(draft, group, addedOnly).definition.roles[0]
+      .candidates.medium,
+    [edited, duplicate, { ...added, ...target }],
+  );
+});
+
+test("保存済みのCLI・モデルや候補の難易度が下書きと異なる場合は下書きだけを置換する", () => {
+  const saved = definition([
+    candidate("changed", { model: "other" }),
+    candidate("moved"),
+  ]);
+  saved.parent.cli = "another";
+  const draft = definition([candidate("changed")]);
+  draft.roles[0].candidates.high.push(candidate("moved"));
+  const plan = buildModelReplacementPlan({
+    ...options,
+    teams: [
+      { id: "dev", definition: draft, savedDefinition: saved, version: 2 },
+    ],
+  });
+  const selected = new Set(plan.defaultSelectedIds);
+  assert.equal(buildReplaceModelRequest(plan, selected), undefined);
+  const result = applyModelReplacementToTeam(draft, plan.teams[0], selected);
+  assert.equal(result.replacedCount, 3);
+  assert.equal(result.definition.parent.model, target.model);
+  assert.equal(
+    result.definition.roles[0].candidates.medium[0].model,
+    target.model,
+  );
+  assert.equal(
+    result.definition.roles[0].candidates.high[0].model,
+    target.model,
   );
 });

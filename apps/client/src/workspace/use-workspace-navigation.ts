@@ -187,10 +187,13 @@ export function useWorkspaceSelection({
 
   const goHome = useCallback(() => {
     onGoHome();
-    if (!selectedTarget) return false;
+    // A new trip from Home must not inherit visits from any worktree.
+    shownMobileTarget.current = undefined;
+    shownMobileTab.current = undefined;
     setVisitedTargets([]);
+    setTabVisitHistories({});
     setSelectedTarget(undefined);
-    return true;
+    return Boolean(selectedTarget);
   }, [onGoHome, selectedTarget]);
 
   const scope = selectedTarget

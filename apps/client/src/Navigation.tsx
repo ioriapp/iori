@@ -883,7 +883,11 @@ export function Navigation({
               onOpenQuickOpen?.();
             }}
           >
-            <Zap className="size-3.5" aria-hidden="true" />
+            {isMobile ? (
+              <Search className="size-4" aria-hidden="true" />
+            ) : (
+              <Zap className="size-3.5" aria-hidden="true" />
+            )}
           </Button>
         </div>
         {needle && (

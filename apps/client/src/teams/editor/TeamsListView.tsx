@@ -49,6 +49,7 @@ export function TeamsListView({
   }, []);
 
   const visibleTeams = pickerTeams(teams);
+  const defaultChoices = visibleTeams.filter((record) => !record.deleted);
   const hiddenTeams = teams.filter((record) => record.hidden);
 
   const renderTeamRow = (record: EditableTeamRecord) => {
@@ -196,7 +197,7 @@ export function TeamsListView({
               <SelectValue />
             </SelectTrigger>
             <SelectContent className="w-[var(--radix-select-trigger-width)]">
-              {["none", ...visibleTeams.map((record) => record.saved.id)].map(
+              {["none", ...defaultChoices.map((record) => record.saved.id)].map(
                 (id) => (
                   <SelectItem
                     value={id}

@@ -2,6 +2,7 @@ import {
   childWorkState,
   worktreeOrder,
   type ChildSummary,
+  type CliStatus,
   type FolderHistoryItem,
   type ForgeStatus,
   type HostInfo,
@@ -16,7 +17,7 @@ export type QuickOpenItemKind =
   "worktree" | "agent" | "terminal" | "child" | "pr";
 
 export type QuickOpenAttentionLevel =
-  "approval" | "question" | "failed" | "done";
+  "approval" | "question" | "failed" | "stalled" | "done";
 
 export type QuickOpenStatusKind = QuickOpenAttentionLevel | "running" | "idle";
 
@@ -137,11 +138,19 @@ const attentionOrder: Record<QuickOpenAttentionLevel, number> = {
   approval: 0,
   question: 1,
   failed: 2,
-  done: 3,
+  stalled: 3,
+  done: 4,
 };
+
+export function isStalledCliStatus(
+  status?: CliStatus,
+): status is CliStatus & { state: "active"; stalledSince: number } {
+  return status?.state === "active" && status.stalledSince !== undefined;
+}
 
 function attentionLevel(
   token: string | undefined,
+  status?: CliStatus,
 ): QuickOpenAttentionLevel | undefined {
   switch (token) {
     case "waiting:approval":
@@ -152,11 +161,11 @@ function attentionLevel(
     case "done":
       return token;
     default:
-      return undefined;
+      return isStalledCliStatus(status) ? "stalled" : undefined;
   }
 }
 
-function basename(path: string) {
+export function basename(path: string) {
   return (
     path
       .replace(/[\\/]+$/u, "")
@@ -165,7 +174,7 @@ function basename(path: string) {
   );
 }
 
-function worktreeName(
+export function worktreeName(
   branch: string | undefined,
   path: string,
   repoPath: string,
@@ -173,6 +182,28 @@ function worktreeName(
   const name = basename(path);
   const prefix = `${basename(repoPath)}-`;
   return branch ?? (name.startsWith(prefix) ? name.slice(prefix.length) : name);
+}
+
+function terminalTitle(title: string) {
+  return title.replace(/^\s*\|\s*/u, "");
+}
+
+export function navigationSessionTitle(
+  terminal: TerminalSummary,
+  shellLabel = "Terminal",
+): string {
+  if (terminal.teamChild) return terminal.cli?.name ?? shellLabel;
+  if (terminal.runCommand) return terminal.runCommand.name;
+  const title = terminalTitle(terminal.title).trim();
+  const custom =
+    title !== terminal.cli?.name && title !== terminal.shell ? title : "";
+  const fallback = terminal.cli?.name ?? shellLabel;
+  return terminal.teamConversation
+    ? terminal.teamGoal?.trim() ||
+        custom ||
+        terminal.teamName?.trim() ||
+        fallback
+    : custom || fallback;
 }
 
 function searchText(...values: (string | undefined)[]) {
@@ -260,7 +291,9 @@ export function buildQuickOpenSnapshot(
           .sessionsFor(hostKey, worktreePath)
           .filter(
             (session) =>
-              !session.teamChild && !childTerminalIds.has(session.id),
+              !session.teamPreviousParent &&
+              !session.teamChild &&
+              !childTerminalIds.has(session.id),
           );
         const attention = buildWorktreeAttentionSignature(sessions, children);
         add({
@@ -271,7 +304,11 @@ export function buildQuickOpenSnapshot(
           target: { ...target, kind: "worktree" },
         });
         for (const session of sessions) {
-          const level = attentionLevel(attention[session.id]);
+          const level = attentionLevel(
+            attention[session.id],
+            session.cliStatus,
+          );
+          const title = terminalTitle(session.title);
           add(
             {
               ...base,
@@ -282,7 +319,9 @@ export function buildQuickOpenSnapshot(
                 session.id,
               ),
               kind: session.cli ? "agent" : "terminal",
-              title: session.title.replace(/^\s*\|\s*/u, ""),
+              title: session.teamConversation
+                ? navigationSessionTitle(session)
+                : title,
               subtitleBranch: item.label,
               cliId: session.cli?.id,
               isTeamParent: Boolean(session.teamConversation),
@@ -293,11 +332,17 @@ export function buildQuickOpenSnapshot(
                   ? "running"
                   : "idle"),
               attentionLevel: level,
-              elapsedSinceMs: session.cliStatus?.since,
+              elapsedSinceMs:
+                level === "stalled"
+                  ? session.cliStatus?.stalledSince
+                  : session.cliStatus?.since,
               target: { ...target, kind: "terminal", terminalId: session.id },
             },
             session.cli?.name,
             session.teamName,
+            ...(session.teamConversation
+              ? [title, basename(worktreePath)]
+              : []),
           );
         }
         for (const child of children) {
@@ -307,7 +352,7 @@ export function buildQuickOpenSnapshot(
             child.state === "stopped"
           )
             continue;
-          const level = attentionLevel(attention[child.id]);
+          const level = attentionLevel(attention[child.id], child.cliStatus);
           const childRepo = child.repositoryName ?? repoName;
           const childBranch = child.worktreeRemoved
             ? item.label
@@ -335,7 +380,10 @@ export function buildQuickOpenSnapshot(
                   ? "running"
                   : "idle"),
               attentionLevel: level,
-              elapsedSinceMs: child.cliStatus?.since ?? child.startedAt,
+              elapsedSinceMs:
+                level === "stalled"
+                  ? child.cliStatus?.stalledSince
+                  : (child.cliStatus?.since ?? child.startedAt),
               target: {
                 ...target,
                 kind: "child",

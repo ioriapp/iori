@@ -6,7 +6,7 @@ import {
   buildReplaceModelRequest,
   evaluateTeamSelection,
   extractUsedModels,
-  permissionValueKey,
+  modelReplacementPermissions,
   type Automation,
   type CandidateReplacementNote,
   type ModelRef,
@@ -61,7 +61,6 @@ import {
 } from "./EditorPrimitives.tsx";
 import {
   DIFFICULTY_LABELS,
-  isTeamDirty,
   permissionStatus,
   serviceTierLabel,
   type EditableHostTeams,
@@ -129,20 +128,11 @@ function selectedReplacements(
     hiddenTeamMatchCount: 0,
     automationCount: 0,
   };
-  const permissions = new Map<string, number>();
-  const countSelected = (
-    items: Pick<TeamReplacementItem, "id" | "before">[],
-  ) => {
-    let count = 0;
-    for (const { id, before } of items) {
-      if (!selectedIds.has(id)) continue;
-      const key = permissionValueKey(before);
-      permissions.set(key, (permissions.get(key) ?? 0) + 1);
-      count++;
-    }
-    return count;
-  };
+  const countSelected = (items: { id: string }[]) =>
+    items.filter(({ id }) => selectedIds.has(id)).length;
+  let total = plan.automations.length;
   for (const group of plan.teams) {
+    total += group.items.length;
     const matches = countSelected(group.items);
     if (!matches) continue;
     entry.teamCount++;
@@ -157,8 +147,13 @@ function selectedReplacements(
     entry.limitValue = plan.limitCopy.limit;
   return {
     entry,
-    permissions,
-    total: plan.distinctPermissions.reduce((sum, { count }) => sum + count, 0),
+    permissions: new Map(
+      modelReplacementPermissions(plan, selectedIds).map(({ key, count }) => [
+        key,
+        count,
+      ]),
+    ),
+    total,
   };
 }
 
@@ -409,12 +404,10 @@ function ChangeNotes({
 
 function SelectionRow({
   checked,
-  disabled,
   onChange,
   children,
 }: {
   checked: boolean | "indeterminate";
-  disabled?: boolean;
   onChange: (checked: boolean) => void;
   children: ReactNode;
 }) {
@@ -422,7 +415,6 @@ function SelectionRow({
     <label className="flex min-h-8 min-w-0 cursor-pointer items-center gap-2 py-1 text-xs has-disabled:cursor-default max-md:min-h-10">
       <Checkbox
         checked={checked}
-        disabled={disabled}
         onCheckedChange={(value) => onChange(value === true)}
         className="data-[state=indeterminate]:border-primary data-[state=indeterminate]:text-primary data-[state=indeterminate]:[&_svg]:hidden data-[state=indeterminate]:before:h-0.5 data-[state=indeterminate]:before:w-2 data-[state=indeterminate]:before:bg-current"
       />
@@ -474,7 +466,6 @@ function TeamPreview({
               ? true
               : "indeterminate"
         }
-        disabled={group.dirty}
         onChange={(checked) =>
           onChange(
             items.map((item) => item.id),
@@ -483,18 +474,12 @@ function TeamPreview({
         }
       >
         <strong className="font-semibold">{group.teamName}</strong>
-        {group.dirty && (
-          <span className="text-muted-foreground">
-            {t("Has unsaved changes. Save or undo first to include it.")}
-          </span>
-        )}
       </SelectionRow>
       <div className="pl-6">
         {items.map((item) => (
           <SelectionRow
             key={item.id}
             checked={selectedIds.has(item.id)}
-            disabled={group.dirty}
             onChange={(checked) => onChange([item.id], checked)}
           >
             {row(item)}
@@ -534,9 +519,10 @@ export function ModelReplaceDialog({
   onReloadTeams: () => Promise<boolean>;
   onApplyDraft: (draft: Team, count: number) => void;
   onSaved: (
-    result: Extract<TeamModelReplaceResult, { teams: unknown }>,
-    count: number,
-    copyRequested: boolean,
+    result: Extract<TeamModelReplaceResult, { teams: unknown }> | undefined,
+    plan: ModelReplacementPlan,
+    selectedIds: ReadonlySet<string>,
+    savedCount: number,
   ) => void;
   onClose: () => void;
 }) {
@@ -550,7 +536,8 @@ export function ModelReplaceDialog({
   const [selection, setSelection] = useState(new Map<string, boolean>());
   const [automations, setAutomations] = useState<Automation[] | "error">();
   const [refresh, setRefresh] = useState(0);
-  const [submitting, setSubmitting] = useState(false);
+  const [submitted, setSubmitted] = useState<ModelReplacementPlan>();
+  const submitting = !!submitted;
   const [reloading, setReloading] = useState(false);
   const [conflicts, setConflicts] = useState<string[]>();
   const [failed, setFailed] = useState(false);
@@ -574,12 +561,13 @@ export function ModelReplaceDialog({
   }, [host, all, refresh]);
 
   const record = data.teams.find((r) => r.saved.id === contextTeamId);
-  const { models, same, used, plan } = useMemo(() => {
-    const teams = all
-      ? data.teams
-      : record
-        ? [{ saved: record.draft, hidden: false }]
-        : [];
+  const {
+    models,
+    same,
+    used,
+    plan: preview,
+  } = useMemo(() => {
+    const teams = all ? data.teams : record ? [record] : [];
     const extras = all
       ? {
           automations: Array.isArray(automations) ? automations : [],
@@ -587,7 +575,10 @@ export function ModelReplaceDialog({
         }
       : {};
     const models = extractUsedModels({
-      teams,
+      teams: teams.map(({ draft, hidden }) => ({
+        saved: draft,
+        hidden: all && hidden,
+      })),
       ...extras,
       cliOrder: clis.map((cli) => cli.id),
     });
@@ -597,19 +588,13 @@ export function ModelReplaceDialog({
     const plan =
       source && used && target && !same
         ? buildModelReplacementPlan({
-            teams: teams.map(({ saved, hidden }) => ({
+            teams: teams.map(({ saved, draft, hidden, deleted }) => ({
               id: saved.id,
-              definition: saved,
+              definition: draft,
+              savedDefinition: all && !deleted ? saved : undefined,
               version: saved.version,
-              hidden,
+              hidden: all && hidden,
             })),
-            ...(all
-              ? {
-                  dirtyTeamIds: new Set(
-                    data.teams.filter(isTeamDirty).map((r) => r.saved.id),
-                  ),
-                }
-              : {}),
             ...extras,
             includeAutomations: all,
             includeLimitCopy: all,
@@ -638,13 +623,27 @@ export function ModelReplaceDialog({
   ]);
 
   // Apply explicit choices over the defaults so late Automations can join the preview.
+  const plan = submitted ?? preview;
   const selectedIds = new Set(plan?.defaultSelectedIds);
   for (const [id, checked] of selection) if (!checked) selectedIds.delete(id);
   for (const group of plan?.teams ?? []) {
-    if (group.hidden && !group.dirty)
+    if (group.hidden)
       for (const item of group.items)
         if (selection.get(item.id)) selectedIds.add(item.id);
   }
+  const deleted = new Set(
+    data.teams.filter((team) => team.deleted).map((team) => team.saved.id),
+  );
+  const request =
+    all && plan
+      ? buildReplaceModelRequest(
+          {
+            ...plan,
+            teams: plan.teams.filter((group) => !deleted.has(group.teamId)),
+          },
+          selectedIds,
+        )
+      : undefined;
   const changeSelection: ChangeSelection = (ids, checked) => {
     const next = new Map(selection);
     for (const id of ids) next.set(id, checked);
@@ -681,9 +680,11 @@ export function ModelReplaceDialog({
       onApplyDraft({ ...record.draft, ...definition }, replacedCount);
       return;
     }
-    const request = buildReplaceModelRequest(plan, selectedIds);
-    if (!request) return;
-    setSubmitting(true);
+    if (!request) {
+      onSaved(undefined, plan, selectedIds, 0);
+      return;
+    }
+    setSubmitted(plan);
     setFailed(false);
     setConflicts(undefined);
     try {
@@ -709,12 +710,12 @@ export function ModelReplaceDialog({
         const count =
           request.teams.reduce((sum, team) => sum + team.replacedCount, 0) +
           result.automations.length;
-        onSaved(result, count, !!request.limitCopy);
+        onSaved(result, plan, selectedIds, count);
       }
     } catch {
       setFailed(true);
     } finally {
-      setSubmitting(false);
+      setSubmitted(undefined);
     }
   };
 
@@ -939,7 +940,7 @@ export function ModelReplaceDialog({
           </fieldset>
         </DialogBody>
         {(conflicts || failed) && (
-          <div className="max-h-[25dvh] overflow-y-auto max-md:[&_button]:min-h-11">
+          <div className="max-h-[25dvh] shrink-0 overflow-y-auto max-md:[&_button]:min-h-11">
             <InlineAlertBanner
               message={
                 conflicts && !failed
@@ -1008,12 +1009,7 @@ export function ModelReplaceDialog({
             <Button
               type="button"
               className="h-auto min-h-8 whitespace-normal max-md:min-h-11 short-landscape:min-w-0 short-landscape:shrink short-landscape:[overflow-wrap:anywhere]"
-              disabled={
-                !selectedIds.size ||
-                submitting ||
-                reloading ||
-                (all && automations === undefined)
-              }
+              disabled={!selectedIds.size || submitting || reloading}
               aria-busy={submitting}
               onClick={() => void submit()}
             >
@@ -1028,7 +1024,7 @@ export function ModelReplaceDialog({
                     ? "Copy limit and save"
                     : copySelected
                       ? "Replace {count}, copy limit and save"
-                      : all
+                      : all && (!replaceCount || request)
                         ? "Replace {count} and save"
                         : "Replace {count} (apply to draft)",
                 ).replace("{count}", String(replaceCount))

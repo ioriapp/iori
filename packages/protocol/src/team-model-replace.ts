@@ -127,12 +127,15 @@ export type ModelReplacementPlanInput = CandidateReplacementOptions & {
   teams: {
     id: string;
     definition: TeamDefinition;
+    /** Supply the saved definition when previewing an unsaved draft. */
+    savedDefinition?: TeamDefinition;
     version: number;
     hidden?: boolean;
   }[];
   automations?: Automation[];
   limits?: Record<string, string>;
   source: ModelRef;
+  /** @deprecated Drafts are selectable. Pass savedDefinition on each edited team. */
   dirtyTeamIds?: ReadonlySet<string>;
   includeAutomations?: boolean;
   includeLimitCopy?: boolean;
@@ -163,14 +166,17 @@ export type TeamReplacementGroup = {
   teamName: string;
   baseVersion: number;
   definition: TeamDefinition;
+  saved?: { definition: TeamDefinition; items: TeamReplacementItem[] };
   hidden: boolean;
-  dirty: boolean;
+  /** @deprecated Unsaved changes no longer disable selection. */
+  dirty?: boolean;
   items: TeamReplacementItem[];
 };
 
 export type AutomationReplacementItem = ReplacementItem & {
   automationId: string;
   automationName: string;
+  baseVersion?: number;
 };
 
 export type ModelReplacementPlan = {
@@ -427,6 +433,38 @@ function sameModel(a: ModelRef, b: ModelRef) {
   return a.cli === b.cli && a.model === b.model;
 }
 
+export function modelReplacementPermissions(
+  plan: ModelReplacementPlan,
+  selectedIds?: ReadonlySet<string>,
+): DistinctPermissionGroup[] {
+  const permissions = new Map<
+    string,
+    { value: PermissionValue; ids: Set<string> }
+  >();
+  function countPermission({ id, before }: ReplacementItem) {
+    if (selectedIds && !selectedIds.has(id)) return;
+    const key = permissionValueKey(before);
+    const group = permissions.get(key);
+    if (group) group.ids.add(id);
+    else
+      permissions.set(key, {
+        value: permissionValue(before),
+        ids: new Set([id]),
+      });
+  }
+  for (const group of plan.teams) {
+    // A shared row counts once for each distinct permission it uses.
+    group.items.forEach(countPermission);
+    group.saved?.items.forEach(countPermission);
+  }
+  plan.automations.forEach(countPermission);
+  return Array.from(permissions, ([key, { value, ids }]) => ({
+    key,
+    value,
+    count: ids.size,
+  }));
+}
+
 export function buildModelReplacementPlan(
   input: ModelReplacementPlanInput,
 ): ModelReplacementPlan {
@@ -441,22 +479,11 @@ export function buildModelReplacementPlan(
     defaultSelectedIds: [],
   };
   if (sameModel(source, target)) return plan;
-  const permissions = new Map<string, DistinctPermissionGroup>();
   function replacement(before: Candidate) {
-    const key = permissionValueKey(before);
-    const group = permissions.get(key);
-    if (group) group.count++;
-    else
-      permissions.set(key, { key, value: permissionValue(before), count: 1 });
     const { next, notes } = replaceCandidateModel(before, input);
     return { before, after: next, notes };
   }
-  for (const {
-    id: teamId,
-    definition,
-    version,
-    hidden = false,
-  } of input.teams) {
+  function teamItems(teamId: string, definition: TeamDefinition) {
     const items: TeamReplacementItem[] = [];
     for (const { candidate, role, difficulty, index } of teamCandidates(
       definition,
@@ -471,21 +498,38 @@ export function buildModelReplacementPlan(
         ...replacement(candidate),
       });
     }
+    return items;
+  }
+  for (const {
+    id: teamId,
+    definition,
+    savedDefinition,
+    version,
+    hidden = false,
+  } of input.teams) {
+    const items = teamItems(teamId, definition);
     if (!items.length) continue;
-    const dirty = input.dirtyTeamIds?.has(teamId) ?? false;
-    const group = {
+    const ids = new Set(items.map((item) => item.id));
+    const group: TeamReplacementGroup = {
       teamId,
       teamName: definition.name,
       baseVersion: version,
       definition,
       hidden,
-      dirty,
       items,
     };
-    if (!hidden && !dirty) {
-      const selected = new Set(items.map((item) => item.id));
-      group.items = evaluateTeamSelection(group, selected).items;
-      plan.defaultSelectedIds.push(...selected);
+    if (savedDefinition && savedDefinition !== definition) {
+      // Match only previewed rows, but derive their settings from the saved team.
+      group.saved = {
+        definition: savedDefinition,
+        items: teamItems(teamId, savedDefinition).filter((item) =>
+          ids.has(item.id),
+        ),
+      };
+    }
+    if (!hidden) {
+      group.items = evaluateTeamSelection(group, ids).items;
+      plan.defaultSelectedIds.push(...ids);
     }
     plan.teams.push(group);
   }
@@ -502,12 +546,15 @@ export function buildModelReplacementPlan(
         id,
         automationId: automation.id,
         automationName: automation.name,
+        ...(automation.version !== undefined
+          ? { baseVersion: automation.version }
+          : {}),
         ...replacement(automation.target.candidate),
       });
       plan.defaultSelectedIds.push(id);
     }
   }
-  plan.distinctPermissions = [...permissions.values()];
+  plan.distinctPermissions = modelReplacementPermissions(plan);
   const limit = limits[limitKey(source.cli, "model", source.model)];
   if (
     input.includeLimitCopy !== false &&
@@ -535,11 +582,11 @@ export function buildReplaceModelRequest(
 ): ReplaceModelRequest | undefined {
   const teams: ReplaceModelRequest["teams"] = [];
   for (const group of plan.teams) {
-    if (group.dirty || !group.items.some((item) => selectedIds.has(item.id)))
-      continue;
+    const saved = group.saved ? { ...group, ...group.saved } : group;
+    if (!saved.items.some((item) => selectedIds.has(item.id))) continue;
     const { definition, replacedCount } = applyModelReplacementToTeam(
-      group.definition,
-      group,
+      saved.definition,
+      saved,
       selectedIds,
     );
     teams.push({
@@ -551,10 +598,11 @@ export function buildReplaceModelRequest(
   }
   const automations = plan.automations
     .filter((item) => selectedIds.has(item.id))
-    .map(({ automationId, before, after }) => ({
+    .map(({ automationId, baseVersion, before, after }) => ({
       id: automationId,
       expectedCli: before.cli,
       expectedModel: before.model,
+      ...(baseVersion !== undefined ? { expectedVersion: baseVersion } : {}),
       candidate: after,
     }));
   const copy = plan.limitCopy;

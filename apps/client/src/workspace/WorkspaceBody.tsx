@@ -1,4 +1,5 @@
 import type {
+  ComponentProps,
   Dispatch,
   PointerEvent as ReactPointerEvent,
   ReactNode,
@@ -23,16 +24,21 @@ import { Button } from "../components/ui/button.tsx";
 import { connection } from "../connection.ts";
 import { DockLayout, type DockContextValue } from "../DockLayout.tsx";
 import { samePath } from "../host-path.ts";
-import { MobileHome, type OpenWorktree } from "../MobileHome.tsx";
+import {
+  MobileHome,
+  conversationStartLabel,
+  type OpenWorktree,
+} from "../MobileHome.tsx";
+import { duplicateGoalStarts } from "../mobile-home-model.ts";
 import {
   MobileWorkspace,
-  type MobileSessionItem,
+  type MobileConversationSwitchItem,
   type MobileViewTab,
 } from "../MobileWorkspace.tsx";
-import { mobileSessionTitle } from "../navigation/types.ts";
+import { navigationSessionTitle } from "../navigation/quick-open-model.ts";
 import { randomUuid } from "../random-uuid.ts";
 import { Board } from "../teams/Board.tsx";
-import type { useMobileBoards } from "../teams/mobile-boards.ts";
+import { childStatus } from "../teams/children.ts";
 import {
   TerminalPane,
   type TerminalInputPreferences,
@@ -364,7 +370,8 @@ export function WorkspaceBody({
   openWorktrees,
   dataNotices,
   connectedHosts,
-  mobileBoards,
+  mobileHome,
+  mobileContext,
   terminalLists,
   sessionsFor,
   hosts,
@@ -382,13 +389,11 @@ export function WorkspaceBody({
   onBoard,
   onAttention,
   onOpenWorktree,
-  onSettings,
   onQuickOpen,
   onRetryLoadLayout,
   onDiscardLayout,
   onStopChild,
   onNewMobileTab,
-  onSelectTab,
   onOpenView,
   onOpenTerminalSession,
   onSearchTerminal,
@@ -414,7 +419,20 @@ export function WorkspaceBody({
   openWorktrees: OpenWorktree[];
   dataNotices: HostDataNotice[];
   connectedHosts: string[];
-  mobileBoards: ReturnType<typeof useMobileBoards>;
+  mobileHome: Pick<
+    ComponentProps<typeof MobileHome>,
+    | "onStart"
+    | "onChild"
+    | "onView"
+    | "pinnedKeys"
+    | "archivedKeys"
+    | "recentWorktreeKeys"
+  >;
+  mobileContext: {
+    lastTerminalId?: string;
+    boardConversation?: unknown;
+    tabHistory: string[];
+  };
   terminalLists: Record<string, TerminalListResult>;
   sessionsFor: (hostKey: string, path: string) => TerminalSummary[];
   hosts: HostInfo[];
@@ -432,14 +450,15 @@ export function WorkspaceBody({
   onBoard: (item: OpenWorktree, conversation: string) => void;
   onAttention: (item: AttentionRequest) => void;
   onOpenWorktree: (item: OpenWorktree) => void;
-  onSettings: () => void;
   onQuickOpen: () => void;
   onRetryLoadLayout: () => void;
   onDiscardLayout: () => void;
   onStopChild: (child: ChildSummary) => void;
   onNewMobileTab: () => void;
-  onSelectTab: (tabId: string) => void;
-  onOpenView: (kind: Exclude<WorkspaceViewKind, "terminal">) => void;
+  onOpenView: (
+    kind: Exclude<WorkspaceViewKind, "terminal">,
+    conversation?: string,
+  ) => void;
   onOpenTerminalSession: (terminal: TerminalSummary) => void;
   onSearchTerminal: () => void;
   onCloseTab: (tabId: string) => void;
@@ -456,15 +475,16 @@ export function WorkspaceBody({
     );
     const emptyFolders = !sidebarHasFolders &&
       !folderNotices.length &&
-      hosts.length > 0 && (
+      (isMobile || hosts.length > 0) && (
         <div className="flex flex-col items-center gap-2 py-4 text-center text-sm text-muted-foreground">
-          {t("Open a folder with Add folder in the sidebar.")}
+          {hosts.length > 0 &&
+            t("Open a folder with Add folder in the sidebar.")}
           <Button
             className="mobile:min-h-11 pointer-coarse:min-h-10"
             onClick={() => onAddFolder()}
           >
             <Plus aria-hidden="true" />
-            {t("Add folder")}…
+            {t(hosts.length ? "Add folder" : "Add iori Host")}…
           </Button>
         </div>
       );
@@ -477,20 +497,14 @@ export function WorkspaceBody({
         dataNotices={dataNotices}
         worktrees={openWorktrees}
         connectedHosts={connectedHosts}
-        summaries={mobileBoards}
+        {...mobileHome}
         terminalLists={terminalLists}
+        childrenByHost={childrenByHost}
+        onAddFolder={onAddFolder}
         onBoard={onBoard}
         attention={attentionItems}
-        running={hosts.flatMap((host) =>
-          connectedHosts.includes(host.publicKey)
-            ? (terminalLists[host.publicKey]?.terminals ?? [])
-                .filter((terminal) => terminal.cliStatus?.state === "active")
-                .map((terminal) => ({ host, terminal }))
-            : [],
-        )}
         onAttention={onAttention}
         onOpen={onOpenWorktree}
-        onSettings={onSettings}
         onQuickOpen={onQuickOpen}
       />
     ) : (
@@ -536,32 +550,122 @@ export function WorkspaceBody({
   if (!layoutReady || pendingOpen) return null;
 
   if (isMobile) {
-    const activeChild = childrenByHost[currentHostKey]?.find(
-      (entry) =>
-        entry.terminalId === activeMobileTab?.terminalId &&
-        !["finished", "stopped", "failed"].includes(entry.state),
-    );
     const worktreeTerminals = sessionsFor(currentHostKey, target.worktree.path);
-    const sessionIds = new Set(worktreeTerminals.map((term) => term.id));
-    const terminalTabs = tabs.filter(
-      (tab) =>
-        tab.kind === "terminal" &&
-        (!tab.terminalId || sessionIds.has(tab.terminalId)),
+    const allTerminals = terminalLists[currentHostKey]?.terminals ?? [];
+    const byId = new Map(
+      allTerminals.map((terminal) => [terminal.id, terminal]),
     );
-    const activeOrLatestTerminalTab =
-      activeMobileTab?.kind === "terminal"
-        ? activeMobileTab
-        : terminalTabs[terminalTabs.length - 1];
-    const activeOrLatestTerminal = activeOrLatestTerminalTab
-      ? (worktreeTerminals.find(
-          (term) => term.id === activeOrLatestTerminalTab.terminalId,
-        ) ??
-        terminalLists[currentHostKey]?.terminals.find(
-          (term) => term.id === activeOrLatestTerminalTab.terminalId,
-        ))
-      : worktreeTerminals[0];
+    const parents = new Map(
+      worktreeTerminals.flatMap((terminal) =>
+        terminal.teamConversation
+          ? [[terminal.teamConversation, terminal] as const]
+          : [],
+      ),
+    );
+    const children = childrenByHost[currentHostKey] ?? [];
+    const starts = duplicateGoalStarts(parents.values(), t("Terminal"));
+    const byChildId = new Map(children.map((child) => [child.id, child]));
+    const byTerminalId = new Map(
+      children.map((child) => [child.terminalId, child]),
+    );
+    const childOf = (terminal: TerminalSummary) =>
+      byTerminalId.get(terminal.id) ??
+      (terminal.teamChild ? byChildId.get(terminal.teamChild) : undefined);
+    const conversationOf = (terminal: TerminalSummary) =>
+      childOf(terminal)?.conversation ?? terminal.teamConversation;
     const currentTerminal =
-      activeMobileTab?.kind === "terminal" ? activeOrLatestTerminal : undefined;
+      activeMobileTab?.kind === "terminal" && activeMobileTab.terminalId
+        ? byId.get(activeMobileTab.terminalId)
+        : undefined;
+    const currentChild = currentTerminal && childOf(currentTerminal);
+    const activeChild =
+      currentChild &&
+      !["finished", "stopped", "failed"].includes(currentChild.state)
+        ? currentChild
+        : undefined;
+    // Board has its own goal. It never replaces the conversation the user
+    // last visited, including when returning via Files or Git.
+    const sessionTabs = new Map(
+      tabs
+        .filter((tab) => tab.kind === "terminal" || tab.kind === "board")
+        .map((tab) => [tab.id, tab]),
+    );
+    const visited = [...mobileContext.tabHistory].reverse();
+    const previous = visited.find((id) => sessionTabs.has(id));
+    const context =
+      sessionTabs.get(activeMobileTab?.id ?? "") ??
+      (previous ? sessionTabs.get(previous) : undefined);
+    const boardParent =
+      context?.kind === "board" &&
+      typeof mobileContext.boardConversation === "string"
+        ? parents.get(mobileContext.boardConversation)
+        : undefined;
+    const previousTerminal = visited.find(
+      (id) => sessionTabs.get(id)?.kind === "terminal",
+    );
+    const session =
+      currentTerminal ??
+      byId.get(sessionTabs.get(previousTerminal ?? "")?.terminalId ?? "") ??
+      byId.get(mobileContext.lastTerminalId ?? "") ??
+      boardParent ??
+      worktreeTerminals[0];
+    const conversation =
+      boardParent?.teamConversation ?? (session && conversationOf(session));
+    const parent = conversation ? parents.get(conversation) : undefined;
+    const sessionTitle = (terminal: TerminalSummary) =>
+      childOf(terminal)?.title ??
+      navigationSessionTitle(terminal, t("Terminal"));
+    const currentGoal = parent && sessionTitle(parent);
+    const currentChildren = parent
+      ? allTerminals.filter(
+          (terminal) =>
+            terminal.id !== parent.id &&
+            conversationOf(terminal) === conversation,
+        )
+      : [];
+    const ordered = parent
+      ? [
+          parent,
+          ...currentChildren,
+          ...worktreeTerminals.filter((terminal) => terminal.id !== parent.id),
+        ]
+      : worktreeTerminals;
+    const conversationItems: MobileConversationSwitchItem[] = ordered.map(
+      (terminal) => {
+        const child = childOf(terminal);
+        const cliStatus = terminal.cliStatus ?? child?.cliStatus;
+        return {
+          group: (
+            parent
+              ? conversationOf(terminal) === conversation
+              : terminal.id === session?.id
+          )
+            ? "current"
+            : "other",
+          id: terminal.id,
+          terminalId: terminal.id,
+          title: sessionTitle(terminal),
+          subtitle:
+            conversationStartLabel(starts.get(terminal.id), t) ??
+            (terminal.cli ? "" : terminal.shell),
+          role: child?.role,
+          cli: terminal.cli ?? child?.cli,
+          childStatus:
+            child && cliStatus?.outcome !== "failure"
+              ? childStatus({ ...child, cliStatus })
+              : undefined,
+          cliStatus,
+          isChild: Boolean(child || terminal.teamChild),
+          isParent: Boolean(
+            terminal.teamConversation && !terminal.teamChild && !child,
+          ),
+          active: session?.id === terminal.id,
+          elapsedSinceMs:
+            cliStatus?.since ?? child?.startedAt ?? terminal.createdAt,
+          onSelect: () => onOpenTerminalSession(terminal),
+        };
+      },
+    );
     const currentPath = currentTerminal?.worktreePath ?? readingPath;
     const location =
       currentPath && !samePath(currentPath, target.worktree.path)
@@ -574,17 +678,14 @@ export function WorkspaceBody({
     const worktreeAttentionCount = attentionItems.filter(
       (item) =>
         item.host.publicKey === currentHostKey &&
-        samePath(
+        (samePath(
           item.terminal.worktreePath ?? item.terminal.cwd,
           target.worktree.path,
-        ),
+        ) ||
+          parents.has(conversationOf(item.terminal) ?? "")),
     ).length;
     const hasBoard =
-      tabs.some((tab) => tab.kind === "board") ||
-      (mobileBoards.boards[currentHostKey] ?? []).some((board) =>
-        samePath(board.cwd, target.worktree.path),
-      ) ||
-      worktreeTerminals.some((term) => Boolean(term.teamConversation));
+      tabs.some((tab) => tab.kind === "board") || parents.size > 0;
     const isGitRepo = Boolean(
       target.folder.worktrees?.length ||
       target.worktree.branch ||
@@ -592,9 +693,10 @@ export function WorkspaceBody({
       tabs.some((tab) => tab.kind === "git"),
     );
     const terminalLabel =
-      activeOrLatestTerminal?.teamName ||
-      activeOrLatestTerminal?.runCommand?.name ||
-      (activeOrLatestTerminal?.cli ? t("Conversation") : t("Terminal"));
+      session?.runCommand?.name ||
+      (session?.cli || session?.teamChild || session?.teamConversation
+        ? t("Conversation")
+        : t("Terminal"));
     const viewTabs: MobileViewTab[] = [
       {
         id: "mobile-view-terminal",
@@ -603,13 +705,8 @@ export function WorkspaceBody({
         active: activeMobileTab?.kind === "terminal",
         badge: worktreeAttentionCount > 0 ? worktreeAttentionCount : undefined,
         onSelect: () => {
-          if (activeOrLatestTerminalTab) {
-            onSelectTab(activeOrLatestTerminalTab.id);
-          } else if (activeOrLatestTerminal) {
-            onOpenTerminalSession(activeOrLatestTerminal);
-          } else {
-            onNewMobileTab();
-          }
+          if (session) onOpenTerminalSession(session);
+          else onNewMobileTab();
         },
       },
       ...(hasBoard
@@ -619,7 +716,7 @@ export function WorkspaceBody({
               label: "Board",
               kind: "board" as const,
               active: activeMobileTab?.kind === "board",
-              onSelect: () => onOpenView("board"),
+              onSelect: () => onOpenView("board", parent?.teamConversation),
             },
           ]
         : []),
@@ -664,26 +761,14 @@ export function WorkspaceBody({
           ]
         : []),
     ];
-    const sessions: MobileSessionItem[] = worktreeTerminals.map((terminal) => ({
-      id: terminal.id,
-      label: mobileSessionTitle(terminal),
-      active:
-        activeMobileTab?.kind === "terminal" &&
-        activeMobileTab.terminalId === terminal.id,
-      attention: attentionItems.some(
-        (item) =>
-          item.host.publicKey === currentHostKey &&
-          item.terminal.id === terminal.id,
-      ),
-      onSelect: () => onOpenTerminalSession(terminal),
-    }));
     return (
       <MobileWorkspace
         usage={mobileUsage}
         location={location}
         t={t}
         viewTabs={viewTabs}
-        sessions={sessions}
+        conversationItems={conversationItems}
+        currentGoal={currentGoal}
         activeSession={
           activeMobileTab?.kind === "terminal"
             ? {
@@ -691,12 +776,13 @@ export function WorkspaceBody({
                   currentTerminal?.cli || activeMobileTab.childId
                     ? t("Conversation")
                     : t("Terminal"),
-                title:
-                  currentTerminal && !activeMobileTab.childId
-                    ? mobileSessionTitle(currentTerminal)
-                    : activeMobileTab.title,
+                title: currentTerminal
+                  ? sessionTitle(currentTerminal)
+                  : activeMobileTab.title,
               }
-            : undefined
+            : currentGoal
+              ? { label: t("Goal"), title: currentGoal }
+              : undefined
         }
         onStopChild={activeChild ? () => onStopChild(activeChild) : undefined}
         onSearchTerminal={currentTerminal ? onSearchTerminal : undefined}

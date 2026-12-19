@@ -174,7 +174,9 @@ test.describe("モバイルブラウザ", { tag: ["@phone", "@web-only"] }, () =
     await expect(home).toBeVisible();
     await page.reload();
     await expect(
-      home.locator(`[data-iori-home-worktree-path="${app.folder}"]`),
+      home
+        .getByRole("region", { name: "Recent" })
+        .getByRole("button", { name: /Terminal|Bash/ }),
     ).toBeVisible();
     await page.getByRole("button", { name: "Open sidebar" }).tap();
     await expect(

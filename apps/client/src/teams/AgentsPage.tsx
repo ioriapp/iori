@@ -124,6 +124,7 @@ export function AgentsPage({
   onHiddenChanged,
   onExpandedChange,
   registerEditor,
+  onConfirmOpenChange,
   renderSettings,
   renderModelError,
 }: {
@@ -141,19 +142,30 @@ export function AgentsPage({
   expanded: Record<string, boolean>;
   onExpandedChange: (id: string, open: boolean) => void;
   registerEditor?: RegisterSettingsEditor;
+  onConfirmOpenChange?: (open: boolean) => void;
   renderSettings: (cli: CliSummary) => ReactNode;
   renderModelError: (cli: CliSummary) => ReactNode;
 }) {
   const { t, cliNames } = useI18n();
   const [adding, setAdding] = useState<Adding | null>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
+  const addFormRef = useRef<HTMLDivElement>(null);
+  const editFormRef = useRef<HTMLDivElement>(null);
   const fileReads = useDefinitionFileReads(host);
   const editFileReads = useDefinitionFileReads(host);
   const [disclosures, setDisclosures] = useState(
     () => new Map<string, FileDisclosures>(),
   );
   const disclosureKey = (id: string) => JSON.stringify([host, id]);
-  const [confirm, setConfirm] = useState<Confirm | null>(null);
+  const [confirm, setConfirm] = useState<
+    (Confirm & { finish: (saved: boolean) => void }) | null
+  >(null);
+  const closeConfirm = (saved: boolean) => {
+    if (!confirm) return;
+    setConfirm(null);
+    onConfirmOpenChange?.(false);
+    confirm.finish(saved);
+  };
   const [removal, setRemoval] = useState<Removal | null>(null);
   const [listMessage, setListMessage] = useState("");
   const [dialogMessage, setDialogMessage] = useState("");
@@ -278,24 +290,49 @@ export function AgentsPage({
     editing?.id,
   ).filter((name) => !editing?.drafts?.has(name));
 
+  const addingDirty =
+    !!adding &&
+    (adding.mode === "simple"
+      ? JSON.stringify(adding.simple) !== JSON.stringify(emptySimple)
+      : (adding.mode === "json" && !!adding.json.trim()) ||
+        !!adding.files?.length);
+  const editingDirty =
+    !!editing &&
+    (!!editing.files?.length ||
+      !!editing.drafts?.size ||
+      (editing.simple
+        ? JSON.stringify(editing.simple) !== editing.initial
+        : editing.json !== editing.initial));
+
+  const revealForm = (cliId?: string) => {
+    if (cliId) onExpandedChange(cliId, true);
+    requestAnimationFrame(() => {
+      const form = cliId ? editFormRef.current : addFormRef.current;
+      (
+        form?.querySelector('[role="alert"]:not(:empty)') ?? form
+      )?.scrollIntoView({
+        block: "nearest",
+      });
+    });
+  };
+
   useSettingsEditor(
-    () =>
-      (!!adding &&
-        (adding.mode === "simple"
-          ? JSON.stringify(adding.simple) !== JSON.stringify(emptySimple)
-          : adding.mode === "json"
-            ? !!adding.json.trim()
-            : !!adding.files?.length)) ||
-      (!!editing &&
-        (!!editing.files?.length ||
-          !!editing.drafts?.size ||
-          (editing.simple
-            ? JSON.stringify(editing.simple) !== editing.initial
-            : editing.json !== editing.initial))),
+    () => addingDirty || editingDirty,
     registerEditor,
     () => {
       setAdding(null);
       setEditing(null);
+    },
+    async () => {
+      if (editingDirty && !(await saveEdit())) {
+        revealForm(editing.id);
+        return false;
+      }
+      if (addingDirty && !(await add())) {
+        revealForm();
+        return false;
+      }
+      return true;
     },
   );
 
@@ -377,12 +414,17 @@ export function AgentsPage({
       summary,
       ...(files ? { files } : {}),
     };
-    if (summary.requiresConfirmation) setConfirm(pending);
-    else await saveConfirmed(pending, show);
+    if (!summary.requiresConfirmation) return saveConfirmed(pending, show);
+    // Leaving must wait for the same command and file confirmation as Save.
+    setBusy(undefined);
+    return new Promise<boolean>((finish) => {
+      setConfirm({ ...pending, finish });
+      onConfirmOpenChange?.(true);
+    });
   };
 
   const saveConfirmed = async (
-    pending = confirm,
+    pending: Confirm | null = confirm,
     show?: (changes: {
       reason?: CliDefinitionReason;
       message?: string;
@@ -405,7 +447,7 @@ export function AgentsPage({
     if ("reason" in saved.result) {
       // The definition changed on the Host after it was checked.
       const reason = saved.result.reason;
-      setConfirm(null);
+      closeConfirm(false);
       if (pending.cliId)
         setEditing((current) => current && { ...current, reason });
       else setAdding((current) => current && { ...current, reason });
@@ -418,11 +460,12 @@ export function AgentsPage({
       );
       return show ? show({ message }) : setDialogMessage(message);
     }
-    setConfirm(null);
-    setAdding(null);
-    setEditing(null);
+    if (pending.cliId) setEditing(null);
+    else setAdding(null);
     resetDefinitionFiles(saved.result.cliId, true);
+    closeConfirm(true);
     await opened(saved.result.cliId);
+    return true;
   };
 
   const add = async () => {
@@ -443,7 +486,7 @@ export function AgentsPage({
         return setAdding({ ...adding, message: saved.error });
       if ("replacement" in saved.result) {
         setBusy("add");
-        await check(
+        const savedReplacement = await check(
           saved.result.replacement,
           undefined,
           "replace",
@@ -451,11 +494,11 @@ export function AgentsPage({
           [],
         );
         setBusy(undefined);
-        return;
+        return savedReplacement;
       }
       setAdding(null);
       await opened(saved.result.cliId);
-      return;
+      return true;
     }
     const text =
       adding.mode === "json" ? adding.json : (adding.file?.text ?? "");
@@ -473,7 +516,6 @@ export function AgentsPage({
       const reason = await definitionImageReason(text, adding.files);
       if (reason) {
         setAdding({ ...adding, reason });
-        setBusy(undefined);
         return;
       }
       const files = await uploadDefinitionFiles(
@@ -483,7 +525,7 @@ export function AgentsPage({
         ) ?? [],
         (id) => uploads.current.push(id),
       );
-      await check(
+      return await check(
         text,
         undefined,
         "add",
@@ -492,8 +534,9 @@ export function AgentsPage({
       );
     } catch {
       setAdding({ ...adding, message: failure() });
+    } finally {
+      setBusy(undefined);
     }
-    setBusy(undefined);
   };
 
   const readForEdit = (id: string, file: DefinitionFile) => {
@@ -529,7 +572,7 @@ export function AgentsPage({
     );
   };
 
-  const saveEdit = async (kind: Confirm["kind"]) => {
+  const saveEdit = async () => {
     if (!editing || busy) return;
     if (editing.simple) {
       const simple = simpleOf(editing.simple);
@@ -551,7 +594,7 @@ export function AgentsPage({
       if ("replacement" in saved.result) return;
       setEditing(null);
       await onChanged();
-      return;
+      return true;
     }
     const text = editing.json ?? "";
     // Saving the definition as it was changes nothing.
@@ -577,23 +620,26 @@ export function AgentsPage({
       const reason = await definitionImageReason(text, selectedFiles);
       if (reason) {
         setEditing({ ...editing, reason });
-        setBusy(undefined);
         return;
       }
       const files = await uploadDefinitionFiles(host, selectedFiles, (id) =>
         uploads.current.push(id),
       );
-      await check(
+      const cli = clis.find((item) => item.id === editing.id);
+      return await check(
         text,
         editing.id,
-        kind,
+        !cli || cli.source === "user" || cli.source === "override"
+          ? "save"
+          : "replace",
         (changes) => setEditing({ ...editing, ...changes }),
         files,
       );
     } catch {
       setEditing({ ...editing, message: failure() });
+    } finally {
+      setBusy(undefined);
     }
-    setBusy(undefined);
   };
 
   const remove = async () => {
@@ -612,11 +658,7 @@ export function AgentsPage({
     await onChanged();
   };
 
-  const jsonEditor = (
-    edit: Editing,
-    kind: Confirm["kind"],
-    files: DefinitionFile[] = [],
-  ) => {
+  const jsonEditor = (edit: Editing, files: DefinitionFile[] = []) => {
     const selected =
       edit.selectedFile &&
       files.some((file) => definitionFileKey(file) === edit.selectedFile)
@@ -701,9 +743,10 @@ export function AgentsPage({
     };
     return (
       <div
+        ref={editFormRef}
         className="flex min-w-0 flex-col divide-y divide-border-subtle"
         data-iori-view="cli-definition-editor"
-        onKeyDown={(event) => saveOnEnter(event, () => void saveEdit(kind))}
+        onKeyDown={(event) => saveOnEnter(event, () => void saveEdit())}
       >
         <div className="flex min-w-0 flex-col gap-3 px-4 py-3 md:pl-11">
           {files.length ? (
@@ -751,7 +794,7 @@ export function AgentsPage({
             size="sm"
             pending={busy === "save"}
             data-iori-action="cli-definition-save"
-            onClick={() => void saveEdit(kind)}
+            onClick={() => void saveEdit()}
           >
             {t("Save")}
           </Button>
@@ -1028,11 +1071,10 @@ export function AgentsPage({
             )}
             {edit?.simple ? (
               <div
+                ref={editFormRef}
                 className="flex min-w-0 flex-col divide-y divide-border-subtle"
                 data-iori-view="cli-definition-editor"
-                onKeyDown={(event) =>
-                  saveOnEnter(event, () => void saveEdit("save"))
-                }
+                onKeyDown={(event) => saveOnEnter(event, () => void saveEdit())}
               >
                 <SimpleFields
                   value={edit.simple}
@@ -1056,14 +1098,14 @@ export function AgentsPage({
                     size="sm"
                     pending={busy === "save"}
                     data-iori-action="cli-definition-save"
-                    onClick={() => void saveEdit("save")}
+                    onClick={() => void saveEdit()}
                   >
                     {t("Save")}
                   </Button>
                 </Foot>
               </div>
             ) : (
-              edit && jsonEditor(edit, user ? "save" : "replace", files)
+              edit && jsonEditor(edit, files)
             )}
           </div>
         </CollapsibleContent>
@@ -1133,7 +1175,7 @@ export function AgentsPage({
       </div>
       {editing?.id === item.folder && (
         <div className="border-t border-border-subtle bg-background">
-          {jsonEditor(editing, "save")}
+          {jsonEditor(editing)}
         </div>
       )}
     </div>
@@ -1151,6 +1193,7 @@ export function AgentsPage({
       });
     return (
       <div
+        ref={addFormRef}
         className="@container/cli flex min-w-0 flex-col divide-y divide-border-subtle"
         data-iori-view="cli-definition-add"
         onKeyDown={(event) => saveOnEnter(event, () => void add())}
@@ -1384,7 +1427,7 @@ export function AgentsPage({
         confirm={confirm}
         busy={busy === "confirm"}
         dialogMessage={dialogMessage}
-        onClose={() => setConfirm(null)}
+        onClose={() => closeConfirm(false)}
         onConfirm={() => void saveConfirmed()}
       />
 

@@ -83,6 +83,7 @@ export function useWorkspaceTabs({
   reloadClis,
   activateTab,
   setTabVisitHistory,
+  homePicker,
   setShellPickerOpen,
   setClosedParents,
   removeTerminalRef,
@@ -119,6 +120,7 @@ export function useWorkspaceTabs({
   setTabVisitHistory: (
     update: string[] | ((current: string[]) => string[]),
   ) => void;
+  homePicker: boolean;
   setShellPickerOpen: (open: boolean) => void;
   setClosedParents: Dispatch<SetStateAction<Record<string, Set<string>>>>;
   removeTerminalRef: MutableRefObject<
@@ -438,8 +440,18 @@ export function useWorkspaceTabs({
       const cwd = cwdOverride ?? target.cwd;
       const hostKey = target.host.publicKey;
       const startedIn = layoutScope.current;
-      setShellPickerOpen(false);
+      if (!homePicker) setShellPickerOpen(false);
       setTerminalError("");
+      const reportFailure = () => {
+        if (layoutScope.current === startedIn)
+          setTerminalError(
+            team
+              ? "Could not start the team. Check its orchestrator CLI settings and try again."
+              : cli
+                ? "Could not start the CLI. Check its settings and try again."
+                : "Could not create a terminal. Check the folder and try again.",
+          );
+      };
       const item = team
         ? `team:${team.id}`
         : cli?.sessionId
@@ -464,14 +476,7 @@ export function useWorkspaceTabs({
                 cwd,
                 ...(shellId ? { shell: shellId } : {}),
               });
-        if (!result?.ok) {
-          setTerminalError(
-            team
-              ? "Could not start the team. Check its orchestrator CLI settings and try again."
-              : "Could not create a terminal. Check the folder and try again.",
-          );
-          return;
-        }
+        if (!result?.ok) return reportFailure();
         const terminal = result.result.terminal;
         applyTerminalEventFor(hostKey, { type: "terminal.created", terminal });
         if (layoutScope.current === startedIn) {
@@ -481,13 +486,10 @@ export function useWorkspaceTabs({
             direction,
             cli?.sessionId && !startTabId ? undefined : { startTabId },
           );
+          if (homePicker) setShellPickerOpen(false);
         }
       } catch {
-        setTerminalError(
-          team
-            ? "Could not start the team. Check its orchestrator CLI settings and try again."
-            : "Could not create a terminal. Check the folder and try again.",
-        );
+        reportFailure();
       } finally {
         setLaunching((current) =>
           current?.item === item && current.scope === startedIn
@@ -498,6 +500,7 @@ export function useWorkspaceTabs({
     },
     [
       applyTerminalEventFor,
+      homePicker,
       layoutScope,
       openTerminal,
       selectedTarget,
@@ -551,8 +554,14 @@ export function useWorkspaceTabs({
       const cwd = target.cwd;
       const hostKey = target.host.publicKey;
       const startedIn = layoutScope.current;
-      setShellPickerOpen(false);
+      if (!homePicker) setShellPickerOpen(false);
       setTerminalError("");
+      const reportFailure = () => {
+        if (layoutScope.current === startedIn)
+          setTerminalError(
+            "Could not run the command. Check the command and try again.",
+          );
+      };
       const item = `command:${command.id}`;
       setLaunching({ scope: startedIn, item });
       try {
@@ -561,21 +570,15 @@ export function useWorkspaceTabs({
           "workspace.commands.run",
           { cwd, commandId: command.id },
         );
-        if (!result?.ok) {
-          setTerminalError(
-            "Could not run the command. Check the command and try again.",
-          );
-          return;
-        }
+        if (!result?.ok) return reportFailure();
         const terminal = result.result.terminal;
         applyTerminalEventFor(hostKey, { type: "terminal.created", terminal });
         if (layoutScope.current === startedIn) {
           openTerminal(terminal, groupId, direction, { startTabId });
+          if (homePicker) setShellPickerOpen(false);
         }
       } catch {
-        setTerminalError(
-          "Could not run the command. Check the command and try again.",
-        );
+        reportFailure();
       } finally {
         setLaunching((current) =>
           current?.item === item && current.scope === startedIn
@@ -586,6 +589,7 @@ export function useWorkspaceTabs({
     },
     [
       applyTerminalEventFor,
+      homePicker,
       layoutScope,
       openTerminal,
       selectedTarget,
@@ -1056,6 +1060,7 @@ export function useWorkspaceTabs({
     shells,
     targetTerminals,
     terminalError,
+    setTerminalError,
     launchingItem,
     claimTerminals,
     setClaimTerminals,

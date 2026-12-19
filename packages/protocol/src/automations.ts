@@ -14,10 +14,15 @@ import type { ForgeReadFailure } from "./forge-integration.ts";
 import { candidate } from "./teams.ts";
 export type Automation = AutomationDefinition & {
   id: string;
+  version?: number;
   nextAt?: number;
   // Created by the Host when the webhook is first saved; never part of a save.
   webhookToken?: string;
 };
+export type AutomationSaveResult =
+  | { automation: Automation }
+  | { conflict: "changed"; current: Automation }
+  | { conflict: "deleted" };
 export type AutomationRun = {
   id: string;
   automationId: string;
@@ -108,8 +113,12 @@ export type AutomationDefinition = v.InferOutput<typeof definition>;
 export const automationMethods = {
   "automation.list": method(emptyParams, hostResult<AutomationList>()),
   "automation.save": method(
-    v.object({ id: v.optional(name), definition }),
-    hostResult<{ automation: Automation }>(),
+    v.object({
+      id: v.optional(name),
+      baseVersion: v.optional(integer(1)),
+      definition,
+    }),
+    hostResult<AutomationSaveResult>(),
   ),
   "automation.delete": method(
     v.object({ id: name }),

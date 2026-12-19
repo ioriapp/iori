@@ -8,12 +8,14 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import type {
   Automation,
   AutomationDefinition,
   AutomationList,
   AutomationReceived,
   AutomationRun,
+  AutomationSaveResult,
   Event,
   ForgeReadFailure,
   Response,
@@ -151,13 +153,29 @@ export class AutomationManager {
     context: StoreContext,
     id: string | undefined,
     definition: AutomationDefinition,
-  ): Promise<Response<{ automation: Automation }>> {
+    baseVersion?: number,
+  ): Promise<Response<AutomationSaveResult>> {
     return this.#serial(async () => {
       const previous = this.store.replayAutomationOperation(context);
       if (previous) return previous;
       await this.#drain(false);
       const old = this.store.automations().find((a) => a.id === id);
-      if (id && !old) return { ok: false, error: { code: "invalid_request" } };
+      if (id && !old)
+        return baseVersion === undefined
+          ? { ok: false, error: { code: "invalid_request" } }
+          : { ok: true, result: { conflict: "deleted" } };
+      if (old && baseVersion !== undefined && old.version !== baseVersion) {
+        const {
+          id: _id,
+          version: _version,
+          nextAt: _nextAt,
+          webhookToken: _token,
+          ...current
+        } = old;
+        return isDeepStrictEqual(current, definition)
+          ? { ok: true, result: { automation: old } }
+          : { ok: true, result: { conflict: "changed", current: old } };
+      }
       const nextAt =
         old &&
         JSON.stringify(old.schedule) === JSON.stringify(definition.schedule)
@@ -168,6 +186,7 @@ export class AutomationManager {
       let automation: Automation = {
         ...definition,
         id: id ?? randomUUID(),
+        version: old ? old.version + 1 : 1,
         ...(nextAt === undefined ? {} : { nextAt }),
       };
       this.store.putAutomation(automation, context);
@@ -362,7 +381,10 @@ export class AutomationManager {
           occurrence.at,
           this.timeZone,
         );
-        if (automation.schedule.kind === "once") automation.enabled = false;
+        if (automation.schedule.kind === "once" && automation.enabled) {
+          automation.enabled = false;
+          automation.version += 1;
+        }
         this.store.putAutomation(automation);
         if (claimed && !run.reason) await this.#launch(automation, run);
         this.publish({ type: "automation.changed" });

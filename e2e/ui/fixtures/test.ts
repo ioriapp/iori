@@ -599,6 +599,15 @@ export async function openFolder(page: Page, app: App, mobile = false) {
       .click();
   await page.getByRole("button", { name: "Add folder", exact: true }).click();
   const picker = page.locator('[data-iori-view="folder-picker"]');
+  // The search box can turn into Browse when suggestions arrive. In Browse,
+  // Add becomes enabled when the initial home path has been filled in.
+  const add = picker.locator('[data-iori-action="folder-open"]');
+  const recent = picker.getByRole("tab", {
+    name: "Recent folders",
+    exact: true,
+    selected: true,
+  });
+  await expect(add.or(recent)).toBeEnabled();
   await picker
     .getByRole("combobox", { name: "Folder path", exact: true })
     .or(
@@ -608,7 +617,7 @@ export async function openFolder(page: Page, app: App, mobile = false) {
       }),
     )
     .fill(app.folder);
-  await picker.locator('[data-iori-action="folder-open"]').click();
+  await add.click();
   await expect(
     page.locator("[data-iori-current-worktree-path]"),
   ).toHaveAttribute("data-iori-current-worktree-path", app.folder);

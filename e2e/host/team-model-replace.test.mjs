@@ -154,6 +154,74 @@ test("非表示を含むチームと自動化のモデルを一括置換し、�
     assert.deepEqual(restored.saved.roles, first.roles);
   }));
 
+test("一括置換前の自動化の下書きを保存してもモデルが元に戻らない", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const { automation, params } = await prepare(client, dataRoot);
+    const { id } = automation;
+    const baseVersion = automation.version ?? 1;
+    params.automations[0].expectedVersion = baseVersion;
+    const replaced = await client.request("teams.model.replace", params);
+    const result = await client.request("automation.save", {
+      id,
+      baseVersion,
+      definition: { ...automation, instruction: "Run tests" },
+    });
+    const [saved] = (await client.request("automation.list")).automations;
+    assert.equal(saved.target.candidate.model, to.model);
+    assert.equal(saved.instruction, automation.instruction);
+    assert.equal(automation.version, 1);
+    assert.equal(replaced.automations[0].version, 2);
+    assert.equal(saved.version, 2);
+    assert.equal(result.conflict, "changed");
+    assert.deepEqual(result.current, saved);
+
+    const retry = await client.request("automation.save", {
+      id,
+      baseVersion,
+      definition: saved,
+    });
+    assert.deepEqual(retry.automation, saved);
+  }));
+
+test("プレビュー後に自動化の許可ツールを変更したら一括置換でチーム・自動化・上限を上書きしない", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const { first, second, automation, params } = await prepare(
+      client,
+      dataRoot,
+    );
+    const { id, target } = automation;
+    params.automations[0].expectedVersion = automation.version ?? 1;
+    const { automation: edited } = await client.request("automation.save", {
+      id,
+      baseVersion: automation.version,
+      definition: {
+        ...automation,
+        target: {
+          ...target,
+          candidate: { ...target.candidate, tools: ["Read"] },
+        },
+      },
+    });
+    const result = await client.request("teams.model.replace", params);
+    const [saved] = (await client.request("automation.list")).automations;
+    assert.deepEqual(saved.target.candidate.tools, ["Read"]);
+    assert.equal(edited.version, 2);
+    assert.deepEqual(saved, edited);
+    assert.deepEqual(result, {
+      conflicts: [
+        { kind: "automation", automationId: id, conflict: "changed" },
+      ],
+    });
+    for (const team of [first, second])
+      assert.deepEqual(
+        (await client.request("teams.read", { teamId: team.id })).saved,
+        team,
+      );
+    assert.deepEqual((await client.request("teams.list")).limits, {
+      [sourceKey]: "2",
+    });
+  }));
+
 test("プレビューの後で設定された置換先の上限を上書きしない", (t) =>
   runHostTest(t, async ({ client }) => {
     const limits = { [sourceKey]: "2", [targetKey]: "7" };

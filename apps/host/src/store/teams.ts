@@ -24,6 +24,7 @@ import type {
 } from "../teams/records.ts";
 import { teamChanges } from "../team-changes.ts";
 import { englishTemplates, templates } from "../team-templates.ts";
+import { parseStoredAutomation } from "./automations.ts";
 import {
   type Connection,
   type StoreContext,
@@ -304,6 +305,7 @@ export function createTeamsRepository({
       id,
       expectedCli,
       expectedModel,
+      expectedVersion,
       candidate,
     } of params.automations ?? []) {
       const row = database
@@ -317,12 +319,13 @@ export function createTeamsRepository({
         });
         continue;
       }
-      const current = JSON.parse(row.value_json) as Automation;
+      const current = parseStoredAutomation(row.value_json);
       const { target } = current;
       if (
         target.kind !== "cli" ||
         target.candidate.cli !== expectedCli ||
-        target.candidate.model !== expectedModel
+        target.candidate.model !== expectedModel ||
+        (expectedVersion !== undefined && current.version !== expectedVersion)
       ) {
         conflicts.push({
           kind: "automation",
@@ -333,6 +336,7 @@ export function createTeamsRepository({
       }
       automations.push({
         ...current,
+        version: current.version + 1,
         target: { ...target, candidate: withName(candidate) },
       });
     }

@@ -1152,12 +1152,11 @@ export async function selectFolder(client, cwd) {
       )),
   );
   if ((await current()) === cwd) return;
-  const home = `[data-iori-home-worktree-path=${JSON.stringify(cwd)}]`;
-  if (await client.screen.visible(home)) await client.screen.click(home);
-  else
-    await client.screen.click(
-      `button[data-iori-worktree-path=${JSON.stringify(cwd)}]`,
-    );
+  if (await client.screen.visible('[data-iori-view="mobile-home"]'))
+    await openSidebar(client);
+  await client.screen.click(
+    `button[data-iori-worktree-path=${JSON.stringify(cwd)}]`,
+  );
   await waitFor(async () => (await current()) === cwd);
 }
 

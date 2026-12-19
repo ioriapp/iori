@@ -1,7 +1,9 @@
-import { createTeam, openPath } from "./fixtures/journeys.ts";
-import { join } from "node:path";
+import { createTeam, launch, openPath } from "./fixtures/journeys.ts";
+import type { Page } from "@playwright/test";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  type App,
   test,
   expect,
   openFolder,
@@ -162,22 +164,195 @@ test(
   },
 );
 
+async function registerApprovalCli(app: App) {
+  const script = fileURLToPath(
+    new URL("../host/fixtures/approval-cli.mjs", import.meta.url),
+  );
+  await app.request("cli.definition.save", {
+    definition: JSON.stringify({
+      schema: 1,
+      id: "claude",
+      name: "claude",
+      command: { shell: `'${process.execPath}' '${script}' claude` },
+    }),
+  });
+}
+
+async function showApprovals(page: Page, app: App, names: string[]) {
+  await registerApprovalCli(app);
+  await app.open(page);
+  await openFolder(page, app, true);
+  const requests: { id: string; name: string }[] = [];
+  for (const name of names) {
+    await launch(page, "claude");
+    const previous = requests.at(-1);
+    if (previous)
+      await expect(visibleTerminal(page)).not.toHaveAttribute(
+        "data-iori-terminal-id",
+        previous.id,
+      );
+    const id = await terminalId(visibleTerminal(page));
+    await app.terminalText(id, "APPROVAL_READY");
+    requests.push({ id, name });
+  }
+  await page.getByRole("button", { name: "Open sidebar" }).tap();
+  await page.getByRole("button", { name: "Home", exact: true }).tap();
+  const cards = page
+    .getByRole("region", { name: "Attention" })
+    .getByRole("article");
+  const card = (name: string) => cards.filter({ hasText: `echo ${name}` });
+  const allow = (name: string) =>
+    card(name).getByRole("button", { name: "Allow", exact: true });
+  for (const { id, name } of requests) {
+    await app.input(
+      id,
+      JSON.stringify({ id: name, command: `echo ${name}` }) + "\r",
+    );
+    await expect(allow(name)).toBeEnabled();
+  }
+  return { cards, card, allow };
+}
+
+test(
+  "スマホで許可を同じ位置で連続タップしても次の承認待ちが残る",
+  { tag: ["@phone", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const { cards, card, allow } = await showApprovals(page, app, [
+      "first",
+      "second",
+    ]);
+    const button = allow("first");
+    const bounds = (await button.boundingBox())!;
+    await button.tap();
+    // The second tap lands at the first button's coordinates after the Host replies.
+    await expect(button).toBeHidden();
+    await page.touchscreen.tap(
+      bounds.x + bounds.width / 2,
+      bounds.y + bounds.height / 2,
+    );
+    await expect(card("first").getByRole("status")).toHaveText("Allowed");
+    await expect(allow("second")).toBeEnabled();
+    await cards.getByRole("button", { name: "Deny", exact: true }).tap();
+    await expect(card("second").getByRole("status")).toHaveText("Denied");
+    await expect(cards).toHaveCount(0);
+  },
+);
+
+test(
+  "スマホで3件の承認待ちを順に許可してもカードが重複せず、次の許可ボタンが移動しない",
+  { tag: ["@phone", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    await page.clock.install();
+    const { cards, card, allow } = await showApprovals(page, app, [
+      "first",
+      "second",
+      "third",
+    ]);
+    const second = (await allow("second").boundingBox())!;
+    const third = (await allow("third").boundingBox())!;
+    await allow("first").tap();
+    await expect(card("first").getByRole("status")).toHaveText("Allowed");
+    expect(await allow("second").boundingBox()).toEqual(second);
+    await expect(cards).toHaveCount(3);
+
+    // Advance past the old dismissal timer before tapping the original position.
+    await page.clock.fastForward(2000);
+    expect(await allow("second").boundingBox()).toEqual(second);
+    expect(await allow("third").boundingBox()).toEqual(third);
+    await page.touchscreen.tap(
+      second.x + second.width / 2,
+      second.y + second.height / 2,
+    );
+    await expect(card("second").getByRole("status")).toHaveText("Allowed");
+    await expect(allow("third")).toBeEnabled();
+    expect(await allow("third").boundingBox()).toEqual(third);
+    await expect(cards).toHaveCount(3);
+  },
+);
+
+test(
+  "スマホで最後のフォルダーを一覧から削除してもホームから承認できる",
+  { tag: "@phone" },
+  async ({ page, registeredApp: app }) => {
+    await registerApprovalCli(app);
+    await app.open(page);
+    await openFolder(page, app, true);
+    await launch(page, "claude");
+    const id = await terminalId(visibleTerminal(page));
+    await app.terminalText(id, "APPROVAL_READY");
+    await page.getByRole("button", { name: "Open sidebar" }).tap();
+    await page.getByRole("button", { name: "Home", exact: true }).tap();
+    await app.request("folders.sidebar.remove", { path: app.folder });
+    await expect(
+      page.getByRole("button", { name: "Add folder…" }),
+    ).toBeVisible();
+    await app.input(
+      id,
+      JSON.stringify({ id: "approval", command: "echo approval" }) + "\r",
+    );
+    const card = page.getByRole("article").filter({ hasText: "echo approval" });
+    await expect(
+      card.getByRole("button", { name: "Allow", exact: true }),
+    ).toBeEnabled();
+    await card.getByRole("button", { name: "Allow", exact: true }).tap();
+    await expect(card.getByRole("status")).toHaveText("Allowed");
+  },
+);
+
+test(
+  "スマホで切断中も直前の承認待ちと会話を表示し、再接続後に回答できる",
+  { tag: ["@phone", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    await registerApprovalCli(app);
+    await app.open(page);
+    await openFolder(page, app, true);
+    await launch(page, app.cliId);
+    await app.terminalText(
+      await terminalId(visibleTerminal(page)),
+      "ACTOR_READY",
+    );
+    await launch(page, "claude");
+    const id = await terminalId(visibleTerminal(page));
+    await app.terminalText(id, "APPROVAL_READY");
+    await app.input(
+      id,
+      JSON.stringify({ id: "offline", command: "echo offline" }) + "\r",
+    );
+    await page.getByRole("button", { name: "Open sidebar" }).tap();
+    await page.getByRole("button", { name: "Home", exact: true }).tap();
+    const recent = page
+      .getByRole("region", { name: "Recent" })
+      .getByRole("article")
+      .filter({ hasText: app.cliId });
+    const card = page.getByRole("article").filter({ hasText: "echo offline" });
+    const allow = card.getByRole("button", { name: "Allow", exact: true });
+    const deny = card.getByRole("button", { name: "Deny", exact: true });
+    await expect(allow).toBeEnabled();
+    await expect(recent).toBeVisible();
+    await app.setOffline(true);
+    await expect(card).toContainText("Disconnected");
+    await expect(allow).toBeDisabled();
+    await expect(deny).toBeDisabled();
+    await expect(recent).toContainText("Disconnected");
+    await page.getByRole("button", { name: "Start", exact: true }).tap();
+    const picker = page.getByRole("dialog", { name: "Select a location" });
+    await expect(picker).toContainText("Disconnected");
+    await expect(picker).not.toContainText("No folders or worktrees yet.");
+    await picker.getByRole("button", { name: "Cancel" }).tap();
+    await app.setOffline(false);
+    await expect(deny).toBeEnabled();
+    await deny.tap();
+    await expect(card.getByRole("status")).toHaveText("Denied");
+  },
+);
+
 test(
   "スマホの承認行から送信の失敗を再試行して回答する",
   { tag: "@phone" },
   async ({ page, registeredApp: app }) => {
     // AC-06: the mobile approval action reaches the Host without opening the CLI.
-    const script = fileURLToPath(
-      new URL("../host/fixtures/approval-cli.mjs", import.meta.url),
-    );
-    await app.request("cli.definition.save", {
-      definition: JSON.stringify({
-        schema: 1,
-        id: "claude",
-        name: "claude",
-        command: { shell: `'${process.execPath}' '${script}' claude` },
-      }),
-    });
+    await registerApprovalCli(app);
     await app.open(page);
     await openFolder(page, app, true);
     await page.getByRole("button", { name: "New tab", exact: true }).tap();
@@ -198,11 +373,14 @@ test(
     const allow = row.getByRole("button", { name: "Allow", exact: true });
     const deny = row.getByRole("button", { name: "Deny", exact: true });
     await expect(allow).toBeVisible();
+    await expect(row).toContainText(app.hostName);
+    await expect(row).toContainText(basename(app.folder));
     await app.faults.fail("terminal.approval.respond");
     await allow.tap();
     await expect(row.getByRole("alert")).toHaveText(
       "Could not send. Check the connection and try again.",
     );
+    await row.getByRole("alert").tap();
     await expect(allow).toBeEnabled();
     await expect(deny).toBeEnabled();
     await app.faults.hold("terminal.approval.respond");

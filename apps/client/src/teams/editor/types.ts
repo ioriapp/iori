@@ -15,6 +15,7 @@ export type Selection =
 
 export type EditableTeamRecord = TeamRecord & {
   conversationCount?: number;
+  deleted?: boolean;
 };
 
 export type EditableHostTeams = Omit<HostTeams, "teams"> & {
@@ -44,9 +45,11 @@ export const DIFFICULTY_LABELS: Record<Difficulty, string> = {
   low: "Low",
 };
 
-export function isTeamDirty(record?: TeamRecord): boolean {
+export function isTeamDirty(record?: EditableTeamRecord): boolean {
   return (
-    !!record && JSON.stringify(record.saved) !== JSON.stringify(record.draft)
+    !!record &&
+    (record.deleted ||
+      JSON.stringify(record.saved) !== JSON.stringify(record.draft))
   );
 }
 

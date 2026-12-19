@@ -24,6 +24,7 @@ import {
 } from "../components/ui/command.tsx";
 import { Kbd } from "../components/ui/kbd.tsx";
 import { elapsedTime } from "../teams/board-i18n.ts";
+import type { QuickOpenStatusKind } from "./quick-open-model.ts";
 import {
   HostDataNotices,
   type HostDataNotice,
@@ -32,8 +33,7 @@ import {
 export type QuickOpenItemKind =
   "worktree" | "agent" | "terminal" | "child" | "pr";
 
-export type QuickOpenStatusKind =
-  "approval" | "question" | "failed" | "done" | "running" | "idle";
+export type { QuickOpenStatusKind };
 
 export type QuickOpenDisplayEntry = {
   id: string;
@@ -93,6 +93,11 @@ const STATUS_PRESENTATION: Record<
     dot: "failed",
     wordKey: "Failed",
     toneClass: "text-status-failed-text",
+  },
+  stalled: {
+    dot: "waiting",
+    wordKey: "Not responding",
+    toneClass: "text-status-waiting-text",
   },
   done: {
     dot: "done",

@@ -125,6 +125,67 @@ const termId = (id: string) =>
 const wtId = quickOpenWorktreeId(desktop.publicKey, workspacePath, authPath);
 const prId = quickOpenPrId(desktop.publicKey, workspacePath, authPath);
 
+test("Quick Open finds a parent by its goal, team, CLI, Host, repository, branch and worktree", () => {
+  const parent = terminal("parent", {
+    title: "Update API",
+    teamGoal: "  Recover lost sessions  ",
+    teamConversation: "conversation",
+    teamName: "Backend team",
+    cli: { id: "claude", name: "Claude Code" },
+  });
+  const { all } = buildQuickOpenSnapshot({
+    ...input,
+    folders: [
+      {
+        host: desktop,
+        folder: {
+          ...folder,
+          worktrees: [
+            {
+              path: authPath,
+              branch: "fix/recovery",
+              detached: false,
+              primary: false,
+            },
+          ],
+        },
+      },
+    ],
+    sessionsFor: (_host, path) =>
+      path === authPath
+        ? [
+            parent,
+            terminal("other", {
+              teamConversation: "other",
+              teamGoal: "   ",
+              teamName: "Frontend team",
+              title: "Codex",
+            }),
+          ]
+        : [],
+  });
+  assert.equal(
+    all.find((entry) => entry.id === termId("parent"))?.title,
+    "Recover lost sessions",
+  );
+  assert.equal(
+    all.find((entry) => entry.id === termId("other"))?.title,
+    "Frontend team",
+  );
+  assert.deepEqual(
+    filterQuickOpenEntries(all, "LOST sessions", []).map((entry) => entry.id),
+    [termId("parent")],
+  );
+  assert.deepEqual(
+    filterQuickOpenEntries(
+      all,
+      "recover Backend Code Desktop api fix/recovery api-auth",
+      [],
+    ).map((entry) => entry.id),
+    [termId("parent")],
+  );
+});
+
 test("Quick Open collects openable targets across Hosts while suppressing stale offline state", () => {
   const snapshot = buildQuickOpenSnapshot(input);
   assert.equal(
@@ -183,6 +244,41 @@ test("Quick Open collects openable targets across Hosts while suppressing stale 
   assert.equal(
     snapshot.all.find((entry) => entry.id === prId)?.title,
     "PR #412",
+  );
+});
+
+test("Quick Open shows stalled parents and children as not responding from the time they stalled", () => {
+  const snapshot = buildQuickOpenSnapshot({
+    ...input,
+    sessionsFor: (_host, path) =>
+      path === authPath
+        ? [
+            terminal("parent", {
+              teamConversation: "conversation",
+              cliStatus: { state: "active", since: 1, stalledSince: 4 },
+            }),
+          ]
+        : [],
+    childRowsFor: (_host, path) =>
+      path === authPath
+        ? [
+            child({
+              state: "running",
+              cliStatus: { state: "active", since: 2, stalledSince: 6 },
+            }),
+          ]
+        : [],
+  });
+  assert.deepEqual(
+    snapshot.toCheck.map(({ kind, status, elapsedSinceMs }) => [
+      kind,
+      status,
+      elapsedSinceMs,
+    ]),
+    [
+      ["child", "stalled", 6],
+      ["agent", "stalled", 4],
+    ],
   );
 });
 

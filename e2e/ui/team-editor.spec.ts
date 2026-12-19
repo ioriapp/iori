@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { limitKey } from "../../packages/protocol/src/index.ts";
 import { createTeam } from "./fixtures/journeys.ts";
 import {
   test,
@@ -151,6 +152,157 @@ test(
     await expect(dialog).toBeVisible();
     await dialog.getByRole("button", { name: "Reload", exact: true }).click();
     await expect(name).toHaveValue("Other changes");
+  },
+);
+
+test(
+  "削除されたTeamの下書きが再読み込み後も残り、元に戻す前の確認から新しいTeamとして保存できる",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    const { id } = await createTeam(app, {
+      name: "Draft team",
+      makeDefault: false,
+    });
+    const openTeam = async () => {
+      await page
+        .getByRole("button", { name: "AI Agents/Teams", exact: true })
+        .click();
+      await page.getByRole("button", { name: "Teams", exact: true }).click();
+      await page.getByRole("button", { name: /Draft team.*Version/ }).click();
+    };
+    await app.open(page);
+    await openTeam();
+    const description = page.getByRole("textbox", { name: "Description" });
+    await description.fill("Keep my draft.");
+    await app.request("teams.delete", { teamId: id });
+    await page.reload();
+    await openTeam();
+    await expect(description).toHaveValue("Keep my draft.");
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    const conflict = page.getByRole("dialog", {
+      name: "This team was deleted.",
+    });
+    await conflict.getByRole("button", { name: "Save as New Team" }).click();
+    await expect(conflict).toBeHidden();
+    await expect(description).toHaveValue("Keep my draft.");
+    await expect(
+      page.getByRole("button", { name: "Save", exact: true }),
+    ).toBeDisabled();
+    const { teams } = await app.request("teams.list", {});
+    expect(teams).toMatchObject([
+      { saved: { name: "Draft team", description: "Keep my draft." } },
+    ]);
+  },
+);
+
+test(
+  "別のTeamやAutomationsに移動してもTeamごとに履歴メモの下書きを保持する",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    for (const name of ["Design", "Review"])
+      await createTeam(app, { name, makeDefault: false });
+    await app.open(page);
+    await page
+      .getByRole("button", { name: "AI Agents/Teams", exact: true })
+      .click();
+    const history = page.getByRole("dialog", { name: "Team history" });
+    const openHistory = async (team: string) => {
+      await page.getByRole("button", { name: "Teams", exact: true }).click();
+      await page.getByRole("button", { name: `${team} Version` }).click();
+      await page.getByRole("button", { name: "History", exact: true }).click();
+    };
+    const memo = history.getByRole("textbox", { name: "Version 1 Memo" });
+    const close = history.getByRole("button", { name: "Close", exact: true });
+    for (const team of ["Design", "Review"]) {
+      await openHistory(team);
+      await history.getByRole("button", { name: "Add memo" }).click();
+      await memo.fill(`${team} notes`);
+      await close.click();
+    }
+    await page
+      .getByRole("button", { name: "Automations", exact: true })
+      .click();
+    await openHistory("Design");
+    await expect(memo).toHaveValue("Design notes");
+    await history.getByRole("button", { name: "Cancel", exact: true }).click();
+    await close.click();
+    await openHistory("Review");
+    await expect(memo).toHaveValue("Review notes");
+  },
+);
+
+test(
+  "履歴を閉じてもメモの下書きが残り、メモの編集中にチームを復元できる",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    const { id } = await createTeam(app, {
+      name: "Review team",
+      makeDefault: false,
+    });
+    const { saved } = await app.request("teams.read", { teamId: id });
+    await app.request("teams.save", {
+      teamId: id,
+      baseVersion: saved.version,
+      definition: { ...saved, name: "Updated review team" },
+    });
+    await app.open(page);
+    await page
+      .getByRole("button", { name: "AI Agents/Teams", exact: true })
+      .click();
+    await page.getByRole("button", { name: "Teams", exact: true }).click();
+    await page
+      .getByRole("button", { name: /Updated review team Version/ })
+      .click();
+    const history = page.getByRole("dialog", { name: "Team history" });
+    const openOriginal = async () => {
+      await page.getByRole("button", { name: "History", exact: true }).click();
+      await history.getByRole("button", { name: /^Version 1\b/ }).click();
+    };
+    await openOriginal();
+    await history.getByRole("button", { name: "Add memo" }).click();
+    const restore = history.getByRole("button", {
+      name: "Restore this version",
+    });
+    await expect(restore).toBeEnabled();
+    const memo = history.getByRole("textbox", { name: "Version 1 Memo" });
+    await memo.fill("Original review workflow");
+    await history.getByRole("button", { name: "Close", exact: true }).click();
+    await openOriginal();
+    await expect(memo).toHaveValue("Original review workflow");
+    await restore.click();
+    await expect(history).toBeHidden();
+    await expect(
+      page.getByRole("textbox", { name: "Name", exact: true }),
+    ).toHaveValue("Review team");
+  },
+);
+
+test(
+  "AI Agentsの設定を編集してTeamsに移動するときに確認画面から保存できる",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await app.open(page);
+    await page
+      .getByRole("button", { name: "AI Agents/Teams", exact: true })
+      .click();
+    await page
+      .getByRole("button", {
+        name: `${app.cliId} User definition`,
+        exact: true,
+      })
+      .click();
+    await page
+      .getByRole("spinbutton", { name: `${app.cliId} All models`, exact: true })
+      .fill("3");
+    await page.getByRole("button", { name: "Teams", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Save changes?" });
+    await dialog.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(
+      page.getByRole("button", { name: "Replace model", exact: true }),
+    ).toBeVisible();
+    expect(
+      (await app.request("teams.list", {})).limits[limitKey(app.cliId, "cli")],
+    ).toBe("3");
   },
 );
 

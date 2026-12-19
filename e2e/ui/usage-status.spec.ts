@@ -12,7 +12,7 @@ import {
 
 function screenAfterReload(page: Page, platform: ClientPlatform) {
   return platform === "android"
-    ? page.getByRole("region", { name: /^Boards/ })
+    ? page.getByRole("region", { name: "Folders and worktrees" })
     : page.getByRole("navigation", { name: "Workspace" });
 }
 

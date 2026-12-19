@@ -1,4 +1,6 @@
 import type { Dispatch, ReactNode, RefObject, SetStateAction } from "react";
+import { ArrowLeft } from "lucide-react";
+import { Button } from "../components/ui/button.tsx";
 import type {
   CliSummary,
   FolderHistoryItem,
@@ -110,6 +112,7 @@ export function WorkspaceDialogs({
   setFolderHostKey,
   shellPickerOpen,
   setShellPickerOpen,
+  backToLocations,
   hosts,
   selectedTarget,
   teamsHostRef,
@@ -140,6 +143,7 @@ export function WorkspaceDialogs({
   setFolderHostKey: (hostKey?: string) => void;
   shellPickerOpen: boolean;
   setShellPickerOpen: (open: boolean) => void;
+  backToLocations?: () => void;
   hosts: HostInfo[];
   selectedTarget?: WorkspaceTarget;
   teamsHostRef: RefObject<HostInfo | undefined>;
@@ -287,7 +291,25 @@ export function WorkspaceDialogs({
           }}
           aria-describedby={undefined}
         >
-          <DialogHeader>
+          <DialogHeader
+            className={
+              backToLocations ? "flex-row items-center gap-2" : undefined
+            }
+          >
+            {backToLocations && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-touch"
+                aria-label={t("Back")}
+                onClick={() => {
+                  setShellPickerOpen(false);
+                  backToLocations();
+                }}
+              >
+                <ArrowLeft className="size-5" aria-hidden="true" />
+              </Button>
+            )}
             <DialogTitle>{t("New tab")}</DialogTitle>
           </DialogHeader>
           {shellPickerContent}

@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import path from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import type { ComponentProps } from "react";
 import ts from "typescript";
+import type { SettingsEditor } from "../settings-save.ts";
 
 const srcRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -307,7 +309,10 @@ const { limitKey } = await import("@iori/protocol");
 const { AgentSettings } = await import("./AgentSettings.tsx");
 const { TeamContext } = await import("./context.tsx");
 
-test("AgentSettingsは上限削除ボタンをTab移動から外し自動補完を抑止し空欄blurで削除する", (t) => {
+function renderSettings(
+  t: TestContext,
+  options?: Partial<ComponentProps<typeof AgentSettings>>,
+) {
   const container = new TestElement("div");
   testDocument.body.appendChild(container);
   const root = createRoot(container as unknown as HTMLElement);
@@ -341,11 +346,16 @@ test("AgentSettingsは上限削除ボタンをTab移動から外し自動補完�
           },
           onSaved: () => {},
           onChange: async () => true,
+          ...options,
         }),
       ),
     );
   });
+  return container;
+}
 
+test("AgentSettingsは上限削除ボタンをTab移動から外し自動補完を抑止し空欄blurで削除する", (t) => {
+  const container = renderSettings(t);
   const spinbuttons = collectElements(
     container,
     (el) => el.tagName === "INPUT" && el.getAttribute("role") === "spinbutton",
@@ -387,4 +397,43 @@ test("AgentSettingsは上限削除ボタンをTab移動から外し自動補完�
     (el) => el.tagName === "INPUT" && el.getAttribute("role") === "spinbutton",
   );
   assert.equal(remainingInputs.length, 1);
+});
+
+test("離脱時の保存に失敗した上限を再試行し、先に保存した別のCLIの上限も保つ", async (t) => {
+  const claude = limitKey("claude", "cli");
+  const codex = limitKey("codex", "cli");
+  let stored = { [claude]: "2", [codex]: "1" };
+  let editor: SettingsEditor | undefined;
+  let fail = true;
+  const container = renderSettings(t, {
+    limits: stored,
+    getLimits: () => stored,
+    registerEditor: (current) => {
+      editor = current;
+      return () => {
+        editor = undefined;
+      };
+    },
+    onChange: async (next) => {
+      if (fail) return false;
+      stored = next;
+      return true;
+    },
+  });
+  assert.ok(editor);
+  assert.equal(editor(), false);
+  const [increase] = collectElements(
+    container,
+    (el) => el.getAttribute("data-iori-action") === "limit-increase",
+  );
+  flushSync(() => dispatchDomEvent(increase, "click"));
+  assert.equal(editor(), true);
+  assert.ok(editor.save);
+  assert.equal(await editor.save(), false);
+  assert.equal(editor(), true);
+  stored = { ...stored, [codex]: "4" };
+  fail = false;
+  assert.equal(await editor.save(), true);
+  assert.deepEqual(stored, { [claude]: "3", [codex]: "4" });
+  assert.equal(editor(), false);
 });

@@ -1,21 +1,58 @@
 import { useLayoutEffect, useRef, useState } from "react";
 
+function shorten(text: string, fits: (candidate: string) => boolean) {
+  const parts = Array.from(
+    new Intl.Segmenter().segment(text),
+    (part) => part.segment,
+  );
+  let low = 0;
+  let high = parts.length;
+  const candidate = (count: number) =>
+    `${parts.slice(0, Math.ceil(count / 2)).join("")}…${count ? parts.slice(-Math.floor(count / 2) || parts.length).join("") : ""}`;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (fits(candidate(mid))) low = mid;
+    else high = mid - 1;
+  }
+  return candidate(low);
+}
+
 /** Fit the name to its actual available width, preserving both ends. */
 export function MiddleEllipsis({
   text,
   className = "nav-worktree-name",
+  twoLines = false,
 }: {
   text: string;
   className?: string;
+  twoLines?: boolean;
 }) {
   const element = useRef<HTMLSpanElement>(null);
   const [fitted, setFitted] = useState(text);
   useLayoutEffect(() => {
     const node = element.current;
     if (!node) return;
-    const context = document.createElement("canvas").getContext("2d");
-    if (!context) return;
+    const context = twoLines
+      ? null
+      : document.createElement("canvas").getContext("2d");
     const update = () => {
+      if (twoLines) {
+        // Word boundaries and punctuation affect wrapping. Measure the actual
+        // lines in this span, whose contents are managed here in this mode.
+        const height = Math.round(
+          parseFloat(getComputedStyle(node).lineHeight) * 2,
+        );
+        const fits = (value: string) => {
+          node.textContent = value;
+          return (
+            node.scrollHeight <= height && node.scrollWidth <= node.clientWidth
+          );
+        };
+        if (!fits(text) && node.clientWidth)
+          node.textContent = shorten(text, fits);
+        return;
+      }
+      if (!context) return;
       context.font = getComputedStyle(node).font;
       // A shrink-to-fit label can be a fraction of a pixel wider than clientWidth.
       const width = node.getBoundingClientRect().width;
@@ -23,20 +60,9 @@ export function MiddleEllipsis({
         setFitted(text);
         return;
       }
-      const parts = Array.from(
-        new Intl.Segmenter().segment(text),
-        (part) => part.segment,
+      setFitted(
+        shorten(text, (value) => context.measureText(value).width <= width),
       );
-      let low = 0;
-      let high = parts.length;
-      const candidate = (count: number) =>
-        `${parts.slice(0, Math.ceil(count / 2)).join("")}…${count ? parts.slice(-Math.floor(count / 2) || parts.length).join("") : ""}`;
-      while (low < high) {
-        const mid = Math.ceil((low + high) / 2);
-        if (context.measureText(candidate(mid)).width <= width) low = mid;
-        else high = mid - 1;
-      }
-      setFitted(candidate(low));
     };
     const observer = new ResizeObserver(update);
     observer.observe(node);
@@ -49,15 +75,20 @@ export function MiddleEllipsis({
       active = false;
       observer.disconnect();
     };
-  }, [text]);
+  }, [text, twoLines]);
   return (
     <span
       ref={element}
-      className={className}
+      className={
+        twoLines
+          ? `line-clamp-2 text-balance whitespace-normal [overflow-wrap:anywhere] ${className}`
+          : className
+      }
       aria-label={text}
+      title={twoLines ? text : undefined}
       data-iori-full-name={text}
     >
-      {fitted}
+      {twoLines ? null : fitted}
     </span>
   );
 }

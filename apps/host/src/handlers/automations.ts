@@ -25,6 +25,7 @@ export async function handleAutomations(
         operation,
         request.params.id,
         request.params.definition,
+        request.params.baseVersion,
       );
       break;
     case "automation.delete":

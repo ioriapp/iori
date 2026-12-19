@@ -9,6 +9,7 @@ import {
 import { arrayMove, sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { cn } from "cn";
 import {
+  applyModelReplacementToTeam,
   nameOrder,
   type CliDefinitionFailure,
   type CliSummary,
@@ -86,6 +87,22 @@ import {
 
 export { modelError, type LeaveGuard } from "./editor/types.ts";
 
+function teamsWithDrafts(
+  records: TeamList["teams"],
+  pending: EditableTeamRecord[],
+): EditableTeamRecord[] {
+  const drafts = new Map(pending.map((record) => [record.saved.id, record]));
+  const teams: EditableTeamRecord[] = records.map((record) => {
+    const draft = drafts.get(record.saved.id)?.draft ?? clone(record.saved);
+    drafts.delete(record.saved.id);
+    return { ...record, draft };
+  });
+  // A deleted team's local draft stays editable until it is saved as new or discarded.
+  for (const record of drafts.values())
+    teams.push({ ...record, deleted: true });
+  return teams;
+}
+
 export function TeamEditor({
   host,
   active,
@@ -142,15 +159,19 @@ export function TeamEditor({
   const cliName = useCliName();
   const templates = initial.templates;
 
-  const [hosts, setHosts] = useState<Record<string, EditableHostTeams>>({
+  const [hosts, setHosts] = useState<Record<string, EditableHostTeams>>(() => ({
     [host]: {
       ...initial,
-      teams: initial.teams.map((record) => ({
-        ...record,
-        draft: initialDrafts[record.saved.id] ?? clone(record.saved),
-      })),
+      teams: teamsWithDrafts(
+        initial.teams,
+        Object.values(initialDrafts).map((draft) => ({
+          saved: draft,
+          draft,
+          history: [],
+        })),
+      ),
     },
-  });
+  }));
   const [draftError, setDraftError] = useState(false);
   const draftQueue = useRef(Promise.resolve());
   const drafts = Object.fromEntries(
@@ -194,24 +215,18 @@ export function TeamEditor({
       const response = await connection.requestHost(host, "teams.list", {});
       if (!response?.ok) throw new Error();
       setLoadError(false);
-      setRemoteSettings(response.result);
-      confirmedSettings.current = response.result;
-      updateHost((current) => {
-        const drafts = new Map(
-          current.teams.filter(isTeamDirty).map((r) => [r.saved.id, r]),
-        );
-        const teams: EditableTeamRecord[] = response.result.teams.map(
-          (record) => {
-            const draft =
-              drafts.get(record.saved.id)?.draft ?? clone(record.saved);
-            drafts.delete(record.saved.id);
-            return { ...record, draft };
-          },
-        );
-        // Keep unsaved work recoverable if a different team was deleted remotely.
-        if (forReplacement) teams.push(...drafts.values());
-        return { ...response.result, teams };
-      });
+      // Rolling back a settings change must never replace teams or local drafts.
+      const { defaultTeam, limits } = response.result;
+      const settings = { defaultTeam, limits };
+      setRemoteSettings(settings);
+      confirmedSettings.current = settings;
+      updateHost((current) => ({
+        ...response.result,
+        teams: teamsWithDrafts(
+          response.result.teams,
+          current.teams.filter(isTeamDirty),
+        ),
+      }));
       if (forReplacement && selection.page === "team" && !dirty) {
         const saved = response.result.teams.find(
           (r) => r.saved.id === selection.teamId,
@@ -330,6 +345,7 @@ export function TeamEditor({
   );
 
   const [confirmLeave, setConfirmLeave] = useState(false);
+  const [confirmingDefinition, setConfirmingDefinition] = useState(false);
   const pendingLeave = useRef<{
     action: () => void;
     onCancel?: () => void;
@@ -352,7 +368,7 @@ export function TeamEditor({
     setDialogError("");
     if (
       teamSource.startsWith("existing:") &&
-      !data.teams.some(({ saved }) => teamSource === `existing:${saved.id}`)
+      !savedTeams.some(({ saved }) => teamSource === `existing:${saved.id}`)
     )
       setTeamSource("template:development");
     const cli = pickerClis(clis)[0];
@@ -378,6 +394,13 @@ export function TeamEditor({
   const [dialogError, setDialogError] = useState("");
   const [saveMessage, setSaveMessage] = useState("");
   const [message, setMessage] = useState("");
+  const draftReplacementMessage = (count: number) =>
+    count === 1
+      ? t("Replaced 1 place in the draft.")
+      : t("Replaced {count} places in the draft.").replace(
+          "{count}",
+          String(count),
+        );
   const scrollRef = useRef<HTMLDivElement>(null);
   const lastHost = useRef(host);
 
@@ -392,6 +415,7 @@ export function TeamEditor({
     ...hosts[host],
     teams: [...hosts[host].teams].sort((a, b) => nameOrder(a.saved, b.saved)),
   };
+  const savedTeams = data.teams.filter((record) => !record.deleted);
   const selectedRecord =
     selection.page === "team"
       ? data.teams.find((r) => r.draft.id === selection.teamId)
@@ -470,21 +494,31 @@ export function TeamEditor({
       ),
     }));
 
-  const undo = (record = selectedRecord) => {
-    if (
-      record &&
-      selection.page === "team" &&
-      selection.teamId === record.saved.id &&
-      !["overview", "parent"].includes(selection.detail) &&
-      !record.saved.roles.some((r) => r.id === selection.detail)
-    )
-      setSelection({
-        page: "team",
-        teamId: record.saved.id,
-        detail: "overview",
-      });
-    if (record)
+  const forgetTeam = (id: string) =>
+    updateHost((d) => ({
+      ...d,
+      defaultTeam: d.defaultTeam === id ? "" : d.defaultTeam,
+      teams: d.teams.filter((r) => r.saved.id !== id),
+    }));
+
+  const discardChanges = (record = selectedRecord) => {
+    if (record?.deleted) {
+      forgetTeam(record.saved.id);
+      if (record === selectedRecord) setSelection({ page: "teams" });
+    } else if (record) {
+      if (
+        selection.page === "team" &&
+        selection.teamId === record.saved.id &&
+        !["overview", "parent"].includes(selection.detail) &&
+        !record.saved.roles.some((r) => r.id === selection.detail)
+      )
+        setSelection({
+          page: "team",
+          teamId: record.saved.id,
+          detail: "overview",
+        });
       updateTeamDraft(record.saved.id, (_draft, saved) => clone(saved));
+    }
     setSaveMessage("");
     setMessage("");
   };
@@ -496,6 +530,21 @@ export function TeamEditor({
       editors.current.delete(editor);
     };
   }, []);
+
+  const saveEditors = async () => {
+    setWorkingOn("save");
+    try {
+      for (const editor of [...editors.current]) {
+        if (editor() && !(await editor.save?.())) return false;
+      }
+      return true;
+    } catch {
+      setMessage(t("Could not save CLI settings. Retry."));
+      return false;
+    } finally {
+      setWorkingOn(undefined);
+    }
+  };
 
   const guard: LeaveGuard = (action, onCancel) => {
     if (
@@ -707,11 +756,7 @@ export function TeamEditor({
         teamId: id,
       });
       if (!response?.ok) throw new Error();
-      updateHost((d) => ({
-        ...d,
-        defaultTeam: d.defaultTeam === id ? "" : d.defaultTeam,
-        teams: d.teams.filter((r) => r.saved.id !== id),
-      }));
+      forgetTeam(id);
       if (selection.page === "team" && selection.teamId === id) {
         setSelection({ page: "teams" });
         setMobileDetail(true);
@@ -1095,6 +1140,15 @@ export function TeamEditor({
       });
   };
 
+  const undo = (record: EditableTeamRecord) => {
+    if (!record.deleted) return discardChanges(record);
+    // Undo would delete the only remaining copy. Offer the same recovery as Save.
+    withTreeTeam(record, "overview", () => {
+      setConflictError(false);
+      setSaveConflict({ current: null, editedFrom: record.draft.version });
+    });
+  };
+
   const moveRole = (
     record: EditableTeamRecord,
     id: string,
@@ -1146,7 +1200,7 @@ export function TeamEditor({
         isMobile={isMobile}
         mobileDetail={mobileDetail}
         sensors={sensors}
-        onBack={onBack ? () => guard(onBack) : undefined}
+        onBack={onBack}
         onNavigate={(next) => go(next)}
         onNewTeam={() => guard(openNewTeam)}
         onOpenTeam={openTeam}
@@ -1338,7 +1392,7 @@ export function TeamEditor({
             onOpenIntegrations={onOpenIntegrations}
             onOpenWorkspaceSettings={onOpenWorkspaceSettings}
             active={active && selection.page === "automations"}
-            teams={data.teams.map((r) => ({ ...r.saved, hidden: r.hidden }))}
+            teams={savedTeams.map((r) => ({ ...r.saved, hidden: r.hidden }))}
             defaultTeam={data.defaultTeam}
             onOpenTerminal={onOpenTerminal}
             registerBack={(back) =>
@@ -1409,6 +1463,7 @@ export function TeamEditor({
                 setAgentExpanded((e) => ({ ...e, [id]: yes }))
               }
               registerEditor={registerEditor}
+              onConfirmOpenChange={setConfirmingDefinition}
               renderModelError={(cli) =>
                 (catalogs[cli.id]?.error ||
                   catalogs[cli.id]?.requestFailed) && (
@@ -1464,10 +1519,14 @@ export function TeamEditor({
                   cli={cli.id}
                   models={availableModels[cli.id] ?? []}
                   limits={data.limits}
+                  getLimits={() => settingsRef.current.limits}
                   registerEditor={registerEditor}
+                  onSaveFailed={() =>
+                    setAgentExpanded((e) => ({ ...e, [cli.id]: true }))
+                  }
                   onChange={(limits) =>
                     saveSettings({
-                      defaultTeam: data.defaultTeam,
+                      defaultTeam: settingsRef.current.defaultTeam,
                       limits,
                     })
                   }
@@ -1493,29 +1552,51 @@ export function TeamEditor({
               if (team?.id !== draft.id) selectTeamDetail(draft.id, "overview");
               setMobileDetail(true);
               setSaveMessage("");
-              setMessage(
-                count === 1
-                  ? t("Replaced 1 place in the draft.")
-                  : t("Replaced {count} places in the draft.").replace(
-                      "{count}",
-                      String(count),
-                    ),
-              );
+              setMessage(draftReplacementMessage(count));
               setReplacement(undefined);
             };
             if (team?.id === draft.id) apply();
             else guard(apply);
           }}
-          onSaved={({ teams, settings }, count, copyRequested) => {
+          onSaved={(result, plan, selectedIds, count) => {
+            const { teams = [], settings } = result ?? {};
             const saved = new Map(teams.map((r) => [r.saved.id, r]));
+            const groups = new Map(
+              plan.teams
+                .filter((group) =>
+                  group.items.some((item) => selectedIds.has(item.id)),
+                )
+                .map((group) => [group.teamId, group]),
+            );
             updateHost((current) => ({
               ...current,
               ...settings,
               teams: current.teams.map((record) => {
+                const group = groups.get(record.saved.id);
+                if (!group) return record;
                 const next = saved.get(record.saved.id);
-                return next
-                  ? { ...record, ...next, draft: clone(next.saved) }
-                  : record;
+                if (next && !isTeamDirty(record))
+                  return { ...record, ...next, draft: clone(next.saved) };
+                const { definition } = applyModelReplacementToTeam(
+                  record.draft,
+                  group,
+                  selectedIds,
+                );
+                // A draft already behind the saved team still needs the normal save conflict.
+                const advance =
+                  next && record.draft.version === record.saved.version;
+                return {
+                  ...record,
+                  ...next,
+                  draft: {
+                    ...record.draft,
+                    ...definition,
+                    ...(advance && {
+                      version: next.saved.version,
+                      updated: next.saved.updated,
+                    }),
+                  },
+                };
               }),
             }));
             if (settings) {
@@ -1523,7 +1604,10 @@ export function TeamEditor({
               setRemoteSettings(settings);
             }
             setMobileDetail(true);
-            if (team && saved.has(team.id)) setSaveMessage("");
+            if (team && groups.has(team.id)) setSaveMessage("");
+            const copyRequested =
+              !!plan.limitCopy && selectedIds.has(plan.limitCopy.id);
+            const draftCount = selectedIds.size - count - Number(copyRequested);
             const replaced =
               count === 1
                 ? t("Replaced 1 place and saved.")
@@ -1537,7 +1621,11 @@ export function TeamEditor({
                 : "The target model already has a limit. The limit was not copied.",
             );
             setMessage(
-              [count > 0 && replaced, copyRequested && copied]
+              [
+                count > 0 && replaced,
+                draftCount > 0 && draftReplacementMessage(draftCount),
+                copyRequested && copied,
+              ]
                 .filter(Boolean)
                 .join(" "),
             );
@@ -1546,13 +1634,15 @@ export function TeamEditor({
         />
       )}
       <SaveConflictDialog
+        kind="team"
         saveConflict={saveConflict}
         conflictError={conflictError}
         working={working}
-        workingOn={workingOn}
         formatDate={formatDate}
         onCancel={cancelConflict}
-        onReload={(current) => {
+        onReload={() => {
+          const current = saveConflict?.current;
+          if (!current) return;
           putRecord(current);
           if (
             selection.page === "team" &&
@@ -1578,11 +1668,7 @@ export function TeamEditor({
         }}
         onDiscardDeleted={() => {
           if (!team) return;
-          updateHost((d) => ({
-            ...d,
-            defaultTeam: d.defaultTeam === team.id ? "" : d.defaultTeam,
-            teams: d.teams.filter((r) => r.saved.id !== team.id),
-          }));
+          forgetTeam(team.id);
           setSelection({ page: "teams" });
           setMobileDetail(true);
           setSaveMessage("");
@@ -1602,11 +1688,7 @@ export function TeamEditor({
               setConflictError(true);
               return;
             }
-            updateHost((d) => ({
-              ...d,
-              defaultTeam: d.defaultTeam === team.id ? "" : d.defaultTeam,
-              teams: d.teams.filter((r) => r.saved.id !== team.id),
-            }));
+            forgetTeam(team.id);
             putRecord(response.result);
             setExpanded((e) => ({
               ...e,
@@ -1629,23 +1711,23 @@ export function TeamEditor({
       />
 
       <LeaveConfirmDialog
-        open={confirmLeave}
+        open={confirmLeave && !confirmingDefinition}
         dirty={dirty}
-        working={working}
         saving={workingOn === "save"}
         onCancel={() => finishLeave(false)}
         onDiscard={() => {
-          undo();
+          discardChanges();
           for (const editor of editors.current) editor.discard?.();
           finishLeave(true);
         }}
         onSave={() => {
           void (async () => {
-            const saved = await save();
+            const saved = dirty ? await save() : await saveEditors();
             if (saved === "conflict") {
               setConfirmLeave(false);
               return;
             }
+            if (!saved && !dirty) setMobileDetail(true);
             finishLeave(!!saved);
           })();
         }}
@@ -1675,7 +1757,7 @@ export function TeamEditor({
         error={dialogError}
         onOpenChange={setNewTeamOpen}
         templates={templates}
-        teams={data.teams}
+        teams={savedTeams}
         teamSource={teamSource}
         onTeamSourceChange={(source) => {
           setDialogError("");
@@ -1710,7 +1792,7 @@ export function TeamEditor({
       />
 
       <TeamHistorySheet
-        key={selectedRecord?.saved.id}
+        teams={hosts[host].teams}
         open={historyOpen}
         error={dialogError}
         onOpenChange={setHistoryOpen}

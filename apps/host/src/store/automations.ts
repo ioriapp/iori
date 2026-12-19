@@ -7,13 +7,18 @@ import {
   failure,
 } from "./connection.ts";
 
+export function parseStoredAutomation(json: string) {
+  const automation = JSON.parse(json) as Automation;
+  return { ...automation, version: automation.version ?? 1 };
+}
+
 export function createAutomationsRepository({
   database,
   transaction,
   readOperation,
   saveOperation,
 }: Connection) {
-  function automations(): Automation[] {
+  function automations() {
     return (
       database
         .prepare(
@@ -21,7 +26,7 @@ export function createAutomationsRepository({
         )
         .all() as { value_json: string; token: string | null }[]
     ).map((row) => ({
-      ...JSON.parse(row.value_json),
+      ...parseStoredAutomation(row.value_json),
       ...(row.token === null ? {} : { webhookToken: row.token }),
     }));
   }

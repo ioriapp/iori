@@ -49,9 +49,9 @@ export function Board({
   const [data, setData] = useState<BoardData>();
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
-  const [selected, setSelected] = useState(
-    typeof viewState === "string" ? viewState : "",
-  );
+  // Home can open another conversation in this same retained Board tab.
+  const [localSelection, setLocalSelection] = useState("");
+  const selected = typeof viewState === "string" ? viewState : localSelection;
   const [section, setSection] = useState("plan");
   const [now, setNow] = useState(Date.now);
   const sectionPicked = useRef(false);
@@ -64,6 +64,7 @@ export function Board({
     (item) =>
       item.teamConversation &&
       !item.teamChild &&
+      !item.teamPreviousParent &&
       samePath(item.worktreePath ?? item.cwd, cwd),
   );
   const parentIds = JSON.stringify(parents.map((item) => item.id));
@@ -109,7 +110,7 @@ export function Board({
             setSection(hasTasks ? "plan" : "agents");
           }
           setData(result.result);
-          setSelected((current) =>
+          setLocalSelection((current) =>
             result.result.conversations.some((entry) => entry.id === current)
               ? current
               : (result.result.defaultConversation ?? ""),
@@ -316,7 +317,7 @@ export function Board({
               language={language}
               t={t}
               onSelectConversation={(id) => {
-                setSelected(id);
+                setLocalSelection(id);
                 onViewState(id);
               }}
               onOpenConversation={onOpenTerminal}

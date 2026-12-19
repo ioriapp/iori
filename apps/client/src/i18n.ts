@@ -276,6 +276,8 @@ const japanese: Record<string, string> = {
     "ファイルツリーでフォルダーを表示: {name}",
   "approval.allow": "許可",
   Deny: "拒否",
+  Allowed: "許可しました",
+  Denied: "拒否しました",
   "Show all ({N} more lines)": "すべて表示（あと{N}行）",
   "Could not send. Check the connection and try again.":
     "送信できませんでした。接続を確認して、もう一度お試しください。",
@@ -1170,6 +1172,12 @@ const japanese: Record<string, string> = {
     "上限をコピーできませんでした。もう一度お試しください。",
   "This team has changed.": "このTeamは変更されました。",
   "This team was deleted.": "このTeamは削除されました。",
+  "This automation has changed.": "このAutomationは変更されました。",
+  "Changed fields": "変更された項目",
+  "This automation was deleted.": "このAutomationは削除されました。",
+  "To keep your changes, save them as a new automation.":
+    "このデバイスでの変更を残すには、新しいAutomationとして保存してください。",
+  "Save as New Automation": "新しいAutomationとして保存",
   "Reloading discards unsaved changes on this device. Overwriting saves your changes as a new version and keeps the current version in History.":
     "再読み込みすると、このデバイスでの未保存の変更は破棄されます。上書きすると、変更が新しいバージョンとして保存され、現在のバージョンは履歴に残ります。",
   "Team history, memos and the draft on this device will also be deleted.":
@@ -1347,8 +1355,6 @@ const japanese: Record<string, string> = {
   "The source model limit stays unchanged. No version history.":
     "置換元のモデルの上限は残ります。履歴がないため、元に戻すにはAI Agentsで変更します。",
   "Set {model} limit to {limit}": "{model}の上限を{limit}に設定",
-  "Has unsaved changes. Save or undo first to include it.":
-    "未保存の変更があるため選択できません。先に保存するか、元に戻してください。",
   "(Separate by difficulty is off)": "（難易度で分けるがオフ）",
   "Removed as duplicate": "重複のため削除",
   "Effort: {from} → Not specified": "Effort: {from} → 指定なし",
@@ -1905,9 +1911,6 @@ const japanese: Record<string, string> = {
   Idle: "待機中",
   Done: "完了",
   Stopped: "停止",
-  "No decisions waiting.": "Attentionはありません。",
-  "No open team conversations.": "開いているTeamの会話はありません。",
-  "No agents running.": "実行中のAgentはありません。",
   Teams: "Teams",
   Automations: "Automations",
   Records: "Records",
@@ -2320,6 +2323,8 @@ const japanese: Record<string, string> = {
     "IPアドレスまたは名前とポートを、1行に1つ入力してください。",
   "Enter an address and port.": "接続先とポートを入力してください。",
   "Example: my-host:49171": "例: my-host:49171",
+  "Could not start the CLI. Check its settings and try again.":
+    "CLIを起動できませんでした。設定を確認して、もう一度お試しください。",
   "Could not create a terminal. Check the folder and try again.":
     "Terminalを作成できませんでした。フォルダーを確認して、もう一度お試しください。",
   Running: "実行中",
@@ -2522,6 +2527,8 @@ const japanese: Record<string, string> = {
   "Move down": "下へ移動",
   "1 conversation": "会話 1件",
   "{count} conversations": "会話 {count}件",
+  "1 team": "チーム 1件",
+  "{count} teams": "チーム {count}件",
   "Advanced settings": "詳細設定",
   "Type a message…": "メッセージを入力…",
   "Terminal text size": "Terminalの文字サイズ",
@@ -2584,6 +2591,9 @@ const japanese: Record<string, string> = {
     "CLIの画面を開いて承認の状態を確認してください。",
   "Switch terminals": "Terminalを切り替え",
   "Folders and worktrees": "フォルダーとworktree",
+  "Select a location": "場所を選択",
+  Pinned: "ピン留め",
+  "No folders or worktrees yet.": "フォルダーやworktreeはまだありません。",
   "Select a folder or worktree in the sidebar.":
     "サイドバーからフォルダーまたはworktreeを選んでください。",
   "No active folders or worktrees.":

@@ -1,30 +1,41 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowRight, CircleAlert } from "lucide-react";
 import { CliIcon } from "./CliIcon.tsx";
-import { CliStateDot } from "./CliStatus.tsx";
+import { cn } from "cn";
+import { MiddleEllipsis } from "./MiddleEllipsis.tsx";
+import { NameEllipsis } from "./reading/PathEllipsis.tsx";
+import { CliElapsed, CliStateDot } from "./CliStatus.tsx";
 import { Button } from "./components/ui/button.tsx";
 import { connection } from "./connection.ts";
-import type { AttentionItem } from "./attention.ts";
+import type { MobileHomeAttentionItem } from "./mobile-home-model.ts";
 import type { CliApproval } from "@iori/protocol";
 
 export function MobileAttentionRow({
   item,
-  location,
+  started,
   approval,
   connected,
+  resolved,
+  retain,
   onOpen,
   t,
 }: {
-  item: AttentionItem;
-  location: string;
+  item: MobileHomeAttentionItem;
+  started?: string;
   approval?: CliApproval;
   connected: boolean;
+  resolved: boolean;
+  retain: () => (sent: boolean) => void;
   onOpen: () => void;
   t: (key: string) => string;
 }) {
   const { host, terminal } = item;
   const detail = terminal.cliStatus?.attention;
-  const [pending, setPending] = useState<"allow" | "deny">();
+  const card = useRef<HTMLElement>(null);
+  const [pending, setPending] = useState<{
+    decision: "allow" | "deny";
+    height?: number;
+  }>();
   const [failed, setFailed] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -56,9 +67,13 @@ export function MobileAttentionRow({
     if (connected) setFailed(false);
   }, [connected]);
   async function respond(decision: "allow" | "deny") {
-    if (!approval || sending.current) return;
+    if (!connected || !approval || sending.current) return;
     sending.current = true;
-    setPending(decision);
+    const finish = retain();
+    setPending({
+      decision,
+      height: card.current?.getBoundingClientRect().height,
+    });
     setFailed(false);
     try {
       const response = await connection.requestHost(
@@ -67,92 +82,167 @@ export function MobileAttentionRow({
         { terminalId: terminal.id, approvalId: approval.id, decision },
       );
       if (!response?.ok) throw new Error("approval_send_failed");
+      finish(response.result.status === "sent");
       if (response.result.status === "unavailable") setUnavailable(true);
-      // sent/stale wait for the Host's terminal update; do not resend.
     } catch {
+      finish(false);
       sending.current = false;
       setPending(undefined);
       setFailed(true);
     }
   }
+  const tool = approval?.tool ?? detail?.tool;
+  const label = t(detail?.kind === "question" ? "Question" : "Approval");
   return (
     <article
-      className={inline ? "mobile-approval-row" : undefined}
+      ref={card}
+      style={{ minHeight: pending?.height }}
+      className={cn(
+        "mb-2.5 rounded-md border p-3 text-sm",
+        connected
+          ? "border-status-waiting-border bg-status-waiting-bg"
+          : "border-border bg-muted/40 text-muted-foreground",
+      )}
       data-iori-attention-terminal={terminal.id}
       onClick={(event) => {
         if (
-          event.target instanceof Element &&
-          event.target.closest("button, .mobile-approval-actions")
+          resolved ||
+          (event.target instanceof Element &&
+            event.target.closest(
+              "button, .mobile-approval-actions, .mobile-approval-error",
+            ))
         )
           return;
         if (window.getSelection()?.isCollapsed === false) return;
         onOpen();
       }}
     >
-      <button className="mobile-task" onClick={onOpen}>
-        <div>
+      <button
+        type="button"
+        className="flex w-full min-w-0 flex-col gap-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        onClick={onOpen}
+      >
+        <span className="flex w-full min-w-0 items-center gap-1">
           <CliStateDot status={terminal.cliStatus} t={t} />
-          {terminal.cli && (
-            <CliIcon hostKey={host.publicKey} cli={terminal.cli} size={15} />
-          )}
-          <strong>{terminal.cli?.name}</strong>
-          <span className="mobile-task-title">
-            {terminal.title !== terminal.cli?.name ? terminal.title : ""}
-          </span>
-          <ArrowRight size={16} />
-        </div>
-        <p>{location}</p>
-        <span>
-          {t("Attention")} ·{" "}
-          {t(detail?.kind === "question" ? "Question" : "Approval")}
-          {(approval?.tool ?? detail?.tool)
-            ? ` · ${approval?.tool ?? detail?.tool}`
-            : ""}
+          <strong className="min-w-0 font-semibold text-status-waiting-text [overflow-wrap:anywhere]">
+            {tool ? `${tool} · ${label}` : label}
+          </strong>
+          <CliElapsed status={terminal.cliStatus} />
+          <ArrowRight className="ml-auto size-4 shrink-0" aria-hidden="true" />
         </span>
-        {!inline && detail?.summary && <code>{detail.summary}</code>}
+        {(!item.childTitle || item.parentTitle) && (
+          <MiddleEllipsis
+            text={item.parentTitle ?? item.title}
+            twoLines
+            className="w-full font-semibold leading-normal"
+          />
+        )}
+        {started && (
+          <span className="text-xs text-muted-foreground">{started}</span>
+        )}
+        {item.childTitle && (
+          <MiddleEllipsis
+            text={[item.role, item.childTitle].filter(Boolean).join(" · ")}
+            twoLines
+            className="w-full font-medium leading-normal"
+          />
+        )}
+        <span className="flex w-full min-w-0 items-center gap-1 text-xs text-muted-foreground">
+          {!connected && (
+            <span className="shrink-0">{t("Disconnected")} ·</span>
+          )}
+          {terminal.cli && (
+            <>
+              <CliIcon hostKey={host.publicKey} cli={terminal.cli} size={13} />
+              <NameEllipsis text={terminal.cli.name} /> ·
+            </>
+          )}
+          <NameEllipsis text={host.hostName} /> ·{" "}
+          <NameEllipsis text={item.location} />
+          {item.locationDetail && (
+            <>
+              · <NameEllipsis text={item.locationDetail} />
+            </>
+          )}
+        </span>
+        {!inline && detail?.summary && (
+          <span className="max-w-full whitespace-pre-wrap [overflow-wrap:anywhere]">
+            {detail.summary}
+          </span>
+        )}
         {unavailable && (
-          <p role="status">
+          <span role="status">
             {t("Open the CLI screen to check the approval status.")}
-          </p>
+          </span>
         )}
       </button>
       {command !== undefined && (
-        <div
-          className={`mobile-approval-command${!expanded ? " is-collapsed" : ""}`}
-        >
-          <code ref={code}>{command}</code>
+        <div className="mt-3 overflow-hidden rounded-md border border-border bg-background p-2 text-xs select-text">
+          <code
+            ref={code}
+            className={cn(
+              "block font-mono leading-[1.6] whitespace-pre-wrap [overflow-wrap:anywhere]",
+              !expanded && "max-h-[9.6em] overflow-hidden",
+            )}
+          >
+            {command}
+          </code>
         </div>
       )}
-      {inline && !expanded && hiddenLines > 0 && (
-        <Button
-          variant="ghost"
-          className="mobile-approval-expand"
-          onClick={() => setExpanded(true)}
-        >
-          {t("Show all ({N} more lines)").replace("{N}", String(hiddenLines))}
-        </Button>
-      )}
       {failed && (
-        <p className="mobile-approval-error" role="alert">
-          <CircleAlert size={16} aria-hidden="true" />
+        <p
+          className="mobile-approval-error mt-3 flex items-start gap-2 text-xs leading-relaxed"
+          role="alert"
+        >
+          <CircleAlert
+            className="mt-0.5 size-4 shrink-0 text-status-failed-text"
+            aria-hidden="true"
+          />
           <span>
             {t("Could not send. Check the connection and try again.")}
           </span>
         </p>
       )}
-      {inline && (
-        <div className="mobile-approval-actions">
+      {resolved && (
+        <div
+          role="status"
+          className="mt-2.5 flex min-h-11 items-center justify-end font-medium"
+        >
+          {t(pending?.decision === "allow" ? "Allowed" : "Denied")}
+        </div>
+      )}
+      {inline && !resolved && (
+        <div className="mobile-approval-actions mt-2.5 flex flex-wrap items-center justify-end gap-1.5 @min-[23rem]:gap-3">
+          {!expanded && hiddenLines > 0 && (
+            <Button
+              type="button"
+              variant="ghost"
+              className="h-auto min-h-11 min-w-0 flex-1 justify-start px-0 text-left whitespace-normal text-link [overflow-wrap:anywhere]"
+              onClick={() => setExpanded(true)}
+            >
+              {t("Show all ({N} more lines)").replace(
+                "{N}",
+                String(hiddenLines),
+              )}
+            </Button>
+          )}
           <Button
-            pending={pending === "allow"}
-            disabled={!!pending}
+            type="button"
+            size="touch"
+            className="min-w-16 px-2 @min-[23rem]:min-w-22"
+            pending={pending?.decision === "allow"}
+            disabled={!connected || !!pending}
             onClick={() => void respond("allow")}
           >
             {t("approval.allow")}
           </Button>
           <Button
+            type="button"
+            size="touch"
+            className="min-w-16 px-2 @min-[23rem]:min-w-22"
             variant="outline"
-            pending={pending === "deny"}
-            disabled={!!pending}
+            pending={pending?.decision === "deny"}
+            disabled={!connected || !!pending}
             onClick={() => void respond("deny")}
           >
             {t("Deny")}

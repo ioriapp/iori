@@ -299,11 +299,11 @@ test("自動化の操作結果にWebhookトークンを残さず、再送で現�
     const saveId = randomUUID();
     const params = { definition: await webhookDefinition(request) };
     const saved = await request("automation.save", params, saveId);
-    assert.ok(saved.ok);
+    assert.ok(saved.ok && "automation" in saved.result);
     const { id, webhookToken } = saved.result.automation;
     assert.ok(webhookToken);
     const retriedSave = await request("automation.save", params, saveId);
-    assert.ok(retriedSave.ok);
+    assert.ok(retriedSave.ok && "automation" in retriedSave.result);
     assert.equal(retriedSave.result.automation.id, id);
     assert.ok(retriedSave.result.automation.webhookToken === webhookToken);
 
@@ -335,7 +335,9 @@ test("自動化の操作結果にWebhookトークンを残さず、再送で現�
       params,
       saveId,
     );
-    assert.ok(savedBeforeRotation.ok);
+    assert.ok(
+      savedBeforeRotation.ok && "automation" in savedBeforeRotation.result,
+    );
     assert.ok(
       savedBeforeRotation.result.automation.webhookToken === rotatedToken,
     );

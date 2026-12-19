@@ -1,28 +1,49 @@
-import type { ReactNode } from "react";
-import { creationOrder } from "@iori/protocol";
+import { useEffect, useState, type ReactNode } from "react";
+import type { FolderHistoryItem, HostInfo, Worktree } from "@iori/protocol";
 import { cn } from "cn";
-import { ArrowRight, LayoutDashboard, Settings, Zap } from "lucide-react";
-import type {
-  BoardSummary,
-  TerminalListResult,
-  FolderHistoryItem,
-  HostInfo,
-  Worktree,
-} from "@iori/protocol";
-import { childStatus } from "./teams/children.ts";
-import type { MobileBoardsState } from "./teams/mobile-boards.ts";
-import { StatusDot } from "./components/StatusDot.tsx";
-import { AsyncState, type AsyncViewMode } from "./components/AsyncState.tsx";
-import { SettingsUpdateMark } from "./updates/UpdateSettings.tsx";
-import { samePath } from "./host-path.ts";
-import { Button } from "./components/ui/button.tsx";
-import { SidebarTrigger } from "./components/ui/sidebar.tsx";
-import { basename } from "./workspace-panel.tsx";
-import { CliIcon } from "./CliIcon.tsx";
-import { CliStateDot, CliElapsed } from "./CliStatus.tsx";
+import {
+  ChevronRight,
+  FileCode,
+  Folder,
+  GitBranch,
+  LayoutDashboard,
+  Menu,
+  MoreHorizontal,
+  Plus,
+  Search,
+  Terminal,
+} from "lucide-react";
 import type { AttentionItem } from "./attention.ts";
+import { CliIcon } from "./CliIcon.tsx";
+import { CliElapsed } from "./CliStatus.tsx";
+import { StatusDot, type AgentStatus } from "./components/StatusDot.tsx";
+import { Button } from "./components/ui/button.tsx";
+import {
+  Sheet,
+  SheetClose,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+} from "./components/ui/sheet.tsx";
+import { SidebarTrigger } from "./components/ui/sidebar.tsx";
+import { MiddleEllipsis } from "./MiddleEllipsis.tsx";
 import { MobileAttentionRow } from "./MobileAttentionRow.tsx";
-import { mobileSessionTitle } from "./navigation/types.ts";
+import { MobileStartSheet } from "./MobileStartSheet.tsx";
+import {
+  attentionOrder,
+  buildMobileHomeModel,
+  type MobileHomeActiveChild,
+  type MobileHomeAttentionItem,
+  type MobileHomeBoardCounts,
+  type MobileHomeModelInput,
+  type MobileHomeRunningTeam,
+  type MobileHomeSessionItem,
+} from "./mobile-home-model.ts";
+import { worktreeOrgKey } from "./navigation/sidebar-organization.ts";
+import { NameEllipsis } from "./reading/PathEllipsis.tsx";
+import { basename, worktreeLabel } from "./workspace-panel.tsx";
 import {
   HostDataNotices,
   type HostDataNotice,
@@ -34,533 +55,785 @@ export type OpenWorktree = {
   worktree: Worktree;
 };
 
-function isMobileBoardsState(
-  value: MobileBoardsState | Record<string, BoardSummary[]>,
-): value is MobileBoardsState {
-  return (
-    "boards" in value &&
-    "loading" in value &&
-    typeof value.boards === "object" &&
-    typeof value.loading === "object"
+type Actions = {
+  t: (key: string) => string;
+  onBoard: (item: OpenWorktree, conversation: string) => void;
+  onAttention: (item: AttentionItem) => void;
+  onChild: (host: HostInfo, terminalId: string) => void;
+  onView: (item: MobileHomeSessionItem, kind: "files" | "git") => void;
+  onStart: (item: OpenWorktree, backToLocations?: () => void) => void;
+};
+
+type HomeProps = Actions &
+  MobileHomeModelInput & {
+    usage?: ReactNode;
+    emptyFolders?: ReactNode;
+    dataNotices: HostDataNotice[];
+    recentWorktreeKeys: string[];
+    onAddFolder: () => void;
+    onOpen: (item: OpenWorktree) => void;
+    onQuickOpen: () => void;
+  };
+
+const rowClass =
+  "min-h-11 min-w-0 text-left focus-visible:outline-2 focus-visible:outline-ring [@media(hover:hover)]:hover:bg-accent";
+const titleClass = "min-w-0 flex-1 text-sm leading-normal";
+const states: Record<
+  MobileHomeSessionItem["parentState"],
+  [AgentStatus, string]
+> = {
+  running: ["active", "Running"],
+  starting: ["active", "Starting"],
+  failed: ["failed", "Failed"],
+  stalled: ["waiting", "Not responding"],
+  done: ["done", "Done"],
+  idle: ["stopped", "Idle"],
+  waiting: ["stopped", "Waiting"],
+  stopped: ["stopped", "Stopped"],
+};
+
+function locationKey({ host, folder, worktree }: OpenWorktree) {
+  return worktreeOrgKey(host.publicKey, folder.workspacePath, worktree.path);
+}
+
+function sessionKey({ host, terminal }: AttentionItem) {
+  return `${host.publicKey}:${terminal.id}`;
+}
+
+function approvalFor(item: MobileHomeAttentionItem) {
+  const detail = item.terminal.cliStatus?.attention;
+  return detail?.kind === "approval" ? detail.approval : undefined;
+}
+
+type AttentionRow = { item: MobileHomeAttentionItem; resolved: boolean };
+
+function rowOrder(a: AttentionRow, b: AttentionRow) {
+  return attentionOrder(a.item, b.item);
+}
+
+export function conversationStartLabel(
+  at: number | undefined,
+  t: Actions["t"],
+) {
+  if (at === undefined) return;
+  return t("Started {time}").replace(
+    "{time}",
+    new Date(at).toLocaleString(document.documentElement.lang),
   );
 }
 
-const MOBILE_ATTENTION_LIST_CLASS = cn(
-  "flex flex-col",
-  "[&_article.mobile-approval-row]:border-b [&_article.mobile-approval-row]:border-border [&_article.mobile-approval-row]:pb-4",
-  "[&_.mobile-task]:block [&_.mobile-task]:w-full [&_.mobile-task]:border-0 [&_.mobile-task]:border-b [&_.mobile-task]:border-border [&_.mobile-task]:bg-transparent [&_.mobile-task]:py-3.5 [&_.mobile-task]:text-left [&_.mobile-task]:text-sm [&_.mobile-task]:text-foreground [&_.mobile-task]:transition-colors [@media(hover:hover)]:[&_.mobile-task:hover]:bg-accent [&_.mobile-task:focus-visible]:outline-2 [&_.mobile-task:focus-visible]:outline-offset-2 [&_.mobile-task:focus-visible]:outline-ring",
-  "[&_article.mobile-approval-row_.mobile-task]:border-b-0 [&_article.mobile-approval-row_.mobile-task]:pb-0",
-  "[&_.mobile-task>div]:flex [&_.mobile-task>div]:min-w-0 [&_.mobile-task>div]:items-center [&_.mobile-task>div]:gap-2",
-  "[&_.mobile-task_strong]:shrink-0 [&_.mobile-task_strong]:text-sm [&_.mobile-task_strong]:font-semibold",
-  "[&_.mobile-task>div>svg]:ml-auto [&_.mobile-task>div>svg]:shrink-0 [&_.mobile-task>div>svg]:text-muted-foreground",
-  "[&_.mobile-task-title]:min-w-0 [&_.mobile-task-title]:truncate",
-  "[&_.mobile-task_p]:my-1.5 [&_.mobile-task_p]:text-xs [&_.mobile-task_p]:text-muted-foreground [&_.mobile-task_p]:[overflow-wrap:anywhere]",
-  "[&_.mobile-task>span]:text-xs [&_.mobile-task>span]:text-muted-foreground",
-  "[&_.mobile-task_code]:mt-2 [&_.mobile-task_code]:block [&_.mobile-task_code]:truncate [&_.mobile-task_code]:rounded-md [&_.mobile-task_code]:border [&_.mobile-task_code]:border-border [&_.mobile-task_code]:bg-muted/40 [&_.mobile-task_code]:p-2 [&_.mobile-task_code]:font-mono [&_.mobile-task_code]:text-2xs",
-  "[&_.mobile-approval-command]:mt-2.5 [&_.mobile-approval-command]:block [&_.mobile-approval-command]:w-full [&_.mobile-approval-command]:overflow-hidden [&_.mobile-approval-command]:rounded-md [&_.mobile-approval-command]:border [&_.mobile-approval-command]:border-border [&_.mobile-approval-command]:bg-muted/40 [&_.mobile-approval-command]:p-2 [&_.mobile-approval-command]:text-left [&_.mobile-approval-command]:text-xs [&_.mobile-approval-command]:select-text",
-  "[&_.mobile-approval-command_code]:block [&_.mobile-approval-command_code]:font-mono [&_.mobile-approval-command_code]:leading-relaxed [&_.mobile-approval-command_code]:whitespace-pre-wrap [&_.mobile-approval-command_code]:[overflow-wrap:anywhere]",
-  "[&_.mobile-approval-command.is-collapsed_code]:max-h-[9.6em] [&_.mobile-approval-command.is-collapsed_code]:overflow-hidden",
-  "[&_.mobile-approval-expand]:mt-1 [&_.mobile-approval-expand]:min-h-11 [&_.mobile-approval-expand]:px-2",
-  "[&_.mobile-approval-actions]:mt-3.5 [&_.mobile-approval-actions]:flex [&_.mobile-approval-actions]:justify-end [&_.mobile-approval-actions]:gap-3 [&_.mobile-approval-actions>button]:min-w-16 [@media(pointer:coarse)]:[&_.mobile-approval-actions>button]:min-h-11 [@media(pointer:coarse)]:[&_.mobile-approval-actions>button]:min-w-22",
-  "[&_.mobile-approval-error]:mt-3 [&_.mobile-approval-error]:flex [&_.mobile-approval-error]:items-start [&_.mobile-approval-error]:gap-2 [&_.mobile-approval-error]:text-xs [&_.mobile-approval-error]:leading-relaxed [&_.mobile-approval-error]:text-foreground [&_.mobile-approval-error_svg]:mt-0.5 [&_.mobile-approval-error_svg]:shrink-0 [&_.mobile-approval-error_svg]:text-status-failed-text",
-);
+function Section({
+  title,
+  count,
+  children,
+  attention,
+}: {
+  title: string;
+  count: number | string;
+  children: ReactNode;
+  attention?: boolean;
+}) {
+  if (!count) return null;
+  return (
+    <section aria-label={title} className="mt-1 first:mt-0">
+      <div
+        className={cn(
+          "flex min-h-13 flex-wrap items-center gap-x-2 pt-1.5",
+          !attention && "border-b border-border",
+        )}
+      >
+        <h2 className="font-heading text-base font-semibold">{title}</h2>
+        <span className="text-xs tabular-nums text-muted-foreground">
+          {count}
+        </span>
+      </div>
+      {children}
+    </section>
+  );
+}
 
-const ROW_BUTTON_CLASS = cn(
-  "mobile-worktree block w-full border-0 border-b border-border bg-transparent py-3.5 text-left text-sm text-foreground transition-colors",
-  "[@media(hover:hover)]:hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-);
+function Location({
+  item,
+  t,
+}: {
+  item: MobileHomeSessionItem;
+  t: Actions["t"];
+}) {
+  const detail = item.locationDetail;
+  return (
+    <span className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5">
+      {item.disconnected && <span>{t("Disconnected")} ·</span>}
+      <NameEllipsis
+        text={[item.hostName, item.location].filter(Boolean).join(" · ")}
+      />
+      {detail && (
+        <span
+          className="inline-flex min-w-0 max-w-full items-center gap-0.5"
+          title={detail}
+        >
+          <GitBranch className="size-3 shrink-0" aria-hidden="true" />
+          <NameEllipsis
+            className="max-w-[8em]"
+            text={
+              detail.match(/^(?:iori\/)?worktree-.*?([0-9a-f]{8})$/iu)?.[1] ??
+              detail
+            }
+          />
+        </span>
+      )}
+    </span>
+  );
+}
 
-const STATE_ORDER = [
-  "Running",
-  "Not responding",
-  "Approval",
-  "Question",
-  "Waiting",
-  "Reported",
-  "Starting",
-  "Finished",
-  "Stopped",
-  "Failed",
-];
+function MoreActions({
+  item,
+  actions,
+}: {
+  item: MobileHomeSessionItem;
+  actions: Actions;
+}) {
+  const { t, onAttention, onBoard, onStart, onView } = actions;
+  const { conversationId, worktree, terminal } = item;
+  const options = [
+    {
+      icon: Terminal,
+      label: terminal.cli ? t("Conversation") : t("Terminal"),
+      open: () => onAttention(item),
+    },
+    ...(conversationId
+      ? [
+          {
+            icon: LayoutDashboard,
+            label: "Board",
+            open: () => onBoard(worktree, conversationId),
+          },
+        ]
+      : []),
+    { icon: FileCode, label: t("Files"), open: () => onView(item, "files") },
+    ...(worktree.folder.kind === "git"
+      ? [{ icon: GitBranch, label: "Git", open: () => onView(item, "git") }]
+      : []),
+    { icon: Plus, label: t("Start"), open: () => onStart(worktree) },
+  ];
+  return (
+    <Sheet>
+      <SheetTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-touch"
+          className="-mr-2 min-h-[44px] min-w-[44px] text-muted-foreground"
+          aria-label={t("More actions")}
+        >
+          <MoreHorizontal className="size-4.5" aria-hidden="true" />
+        </Button>
+      </SheetTrigger>
+      <SheetContent
+        side="bottom"
+        className="max-h-[90dvh] overflow-y-auto rounded-t-lg"
+      >
+        <SheetHeader className="shrink-0 gap-2 border-b border-border py-4 pr-14 pl-4 select-text [overflow-wrap:anywhere]">
+          <SheetTitle className="text-base font-semibold whitespace-pre-wrap">
+            {item.title}
+          </SheetTitle>
+          <SheetDescription>
+            {item.parentStartedAt !== undefined && (
+              <span className="block">
+                {conversationStartLabel(item.parentStartedAt, t)}
+              </span>
+            )}
+            {item.host.hostName} · {item.location}
+            <span className="block font-mono">{worktree.worktree.path}</span>
+          </SheetDescription>
+        </SheetHeader>
+        <div className="divide-y divide-border-subtle px-4">
+          {options.map(({ icon: Icon, label, open }) => (
+            <SheetClose key={label} asChild>
+              <button
+                type="button"
+                className={cn(
+                  rowClass,
+                  "flex w-full items-center gap-3 py-3 text-sm",
+                )}
+                onClick={open}
+              >
+                <Icon className="size-4" aria-hidden="true" />
+                {label}
+                <ChevronRight className="ml-auto size-4" aria-hidden="true" />
+              </button>
+            </SheetClose>
+          ))}
+        </div>
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+function BoardButton({
+  item,
+  counts,
+  actions,
+}: {
+  item: MobileHomeSessionItem;
+  counts?: MobileHomeBoardCounts;
+  actions: Actions;
+}) {
+  const { t, onBoard } = actions;
+  const { conversationId } = item;
+  if (!conversationId) return null;
+  return (
+    <button
+      type="button"
+      aria-label={[
+        "Board",
+        item.parentTitle ?? item.title,
+        conversationStartLabel(item.parentStartedAt, t),
+      ]
+        .filter(Boolean)
+        .join(" · ")}
+      className={cn(
+        rowClass,
+        "max-w-full shrink-0 text-xs font-medium",
+        !counts && "text-muted-foreground",
+      )}
+      onClick={() => onBoard(item.worktree, conversationId)}
+    >
+      <span
+        className={cn(
+          "inline-flex max-w-full flex-wrap items-center gap-x-1",
+          counts && "rounded-md border border-border px-1.5 py-1.5",
+        )}
+      >
+        Board
+        {counts && counts.runningCount > 0 && (
+          <span>
+            · {t("Running")} {counts.runningCount}
+          </span>
+        )}
+        {counts && counts.failedCount > 0 && (
+          <span className="text-status-failed-text">
+            · {t("Failed")} {counts.failedCount}
+          </span>
+        )}
+        {counts && counts.doneCount > 0 && (
+          <span>
+            · {t("Done")} {counts.doneCount}
+          </span>
+        )}
+        <ChevronRight className="size-3.5" aria-hidden="true" />
+      </span>
+    </button>
+  );
+}
+
+function ChildRows({
+  parent,
+  items,
+  actions,
+}: {
+  parent: MobileHomeSessionItem;
+  items: MobileHomeActiveChild[];
+  actions: Actions;
+}) {
+  const { t, onChild, onBoard } = actions;
+  const { conversationId } = parent;
+  if (!conversationId || !items.length) return null;
+  return (
+    <div className="mb-1.5 ml-4 divide-y divide-border-subtle border-l border-border pl-2 @min-[23rem]:ml-5.5 @min-[23rem]:pl-3">
+      {items.map(
+        ({ child, role, title, terminalId, state, elapsedSinceMs }) => {
+          const [dot, label] = states[state];
+          return (
+            <button
+              type="button"
+              key={child.id}
+              className={cn(
+                rowClass,
+                "flex w-full items-center gap-2 py-1.5 text-xs",
+              )}
+              data-iori-running-terminal={terminalId}
+              onClick={() =>
+                terminalId
+                  ? onChild(parent.host, terminalId)
+                  : onBoard(parent.worktree, conversationId)
+              }
+            >
+              <StatusDot state={dot} label={t(label)} />
+              {role && (
+                <NameEllipsis
+                  text={role}
+                  className="max-w-1/3 font-medium text-muted-foreground"
+                />
+              )}
+              <MiddleEllipsis text={title} twoLines className={titleClass} />
+              <CliElapsed status={{ state: "active", since: elapsedSinceMs }} />
+            </button>
+          );
+        },
+      )}
+    </div>
+  );
+}
+
+function RunningTeam({
+  team,
+  actions,
+}: {
+  team: MobileHomeRunningTeam;
+  actions: Actions;
+}) {
+  const { parent, boardCounts, activeChildren } = team;
+  const { t, onAttention } = actions;
+  const title = (
+    <>
+      <span className="flex h-5.5 w-3.5 shrink-0 items-center justify-center">
+        <StatusDot state="active" t={t} />
+      </span>
+      <MiddleEllipsis text={parent.title} twoLines className={titleClass} />
+    </>
+  );
+  const titleRow =
+    "flex min-h-11 min-w-0 flex-1 items-start gap-2 py-1.5 font-semibold";
+  const meta = (
+    <>
+      <Location item={parent} t={t} />
+      <CliElapsed status={{ state: "active", since: parent.elapsedSinceMs }} />
+    </>
+  );
+  const metaRow =
+    "flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-1.5 text-xs text-muted-foreground";
+  return (
+    <article
+      className={cn(
+        "border-b border-border pt-1",
+        parent.disconnected && "text-muted-foreground",
+      )}
+      data-iori-running-worktree={parent.worktree.worktree.path}
+    >
+      <div className="flex items-start gap-2">
+        {parent.parentInAttention ? (
+          <h3 className={titleRow}>{title}</h3>
+        ) : (
+          <button
+            type="button"
+            className={cn(rowClass, titleRow)}
+            data-iori-running-terminal={parent.terminal.id}
+            onClick={() => onAttention(parent)}
+          >
+            {title}
+          </button>
+        )}
+        <MoreActions item={parent} actions={actions} />
+      </div>
+      <div className="flex flex-wrap items-center gap-x-2.5 pl-1 @min-[23rem]:pl-5.5">
+        <BoardButton item={parent} counts={boardCounts} actions={actions} />
+        {parent.parentInAttention ? (
+          <div className={metaRow}>{meta}</div>
+        ) : (
+          <button
+            type="button"
+            className={cn(rowClass, metaRow)}
+            onClick={() => onAttention(parent)}
+          >
+            {meta}
+          </button>
+        )}
+        {parent.parentStartedAt !== undefined && (
+          <span className="basis-full pb-1 text-xs text-muted-foreground">
+            {conversationStartLabel(parent.parentStartedAt, t)}
+          </span>
+        )}
+      </div>
+      <ChildRows parent={parent} actions={actions} items={activeChildren} />
+    </article>
+  );
+}
+
+function SessionRow({
+  item,
+  actions,
+  running = false,
+}: {
+  item: MobileHomeSessionItem;
+  actions: Actions;
+  running?: boolean;
+}) {
+  const { t, onAttention } = actions;
+  const { terminal, conversationId, reason } = item;
+  const state = reason ?? item.parentState;
+  const [dot, label] = states[state];
+  return (
+    <article
+      className={cn(
+        "border-b border-border-subtle last:border-border",
+        item.disconnected && "text-muted-foreground",
+      )}
+      data-iori-running-worktree={
+        running ? item.worktree.worktree.path : undefined
+      }
+    >
+      <div className="flex min-h-17 items-center gap-2">
+        <button
+          type="button"
+          className={cn(
+            rowClass,
+            "flex flex-1 items-start gap-2 self-stretch py-2.5",
+          )}
+          data-iori-running-terminal={running ? terminal.id : undefined}
+          onClick={() =>
+            conversationId &&
+            item.child &&
+            terminal.id !== item.child.terminalId
+              ? actions.onBoard(item.worktree, conversationId)
+              : onAttention(item)
+          }
+        >
+          <span className="flex h-5.5 w-3.5 shrink-0 items-center justify-center">
+            <StatusDot state={dot} label={t(label)} />
+          </span>
+          <span className="flex min-w-0 flex-1 flex-col gap-1">
+            {item.parentTitle && (
+              <MiddleEllipsis
+                text={item.parentTitle}
+                twoLines
+                className="text-sm font-semibold leading-normal"
+              />
+            )}
+            <MiddleEllipsis
+              text={[item.role, item.title].filter(Boolean).join(" · ")}
+              twoLines
+              className={cn(
+                "text-sm leading-normal",
+                running && "font-semibold",
+                reason === "done" && "font-bold",
+              )}
+            />
+            <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
+              {!conversationId && terminal.cli && (
+                <span className="inline-flex min-w-0 items-center gap-1">
+                  <CliIcon
+                    hostKey={item.host.publicKey}
+                    cli={terminal.cli}
+                    size={13}
+                  />
+                  <NameEllipsis text={terminal.cli.name} /> ·
+                </span>
+              )}
+              <Location item={item} t={t} />
+              <span
+                className={cn(
+                  "shrink-0",
+                  state === "failed" && "text-status-failed-text",
+                  state === "stalled" && "text-status-waiting-text",
+                  running && "text-status-running-text",
+                )}
+              >
+                · {t(label)}
+              </span>
+              {conversationId && (
+                <span className="ml-auto">
+                  <CliElapsed
+                    status={{ state: "idle", since: item.elapsedSinceMs }}
+                  />
+                </span>
+              )}
+              {item.parentStartedAt !== undefined && (
+                <span className="basis-full">
+                  {conversationStartLabel(item.parentStartedAt, t)}
+                </span>
+              )}
+            </span>
+          </span>
+          {!conversationId && (
+            <CliElapsed
+              status={{ state: "idle", since: item.elapsedSinceMs }}
+            />
+          )}
+        </button>
+        <BoardButton item={item} actions={actions} />
+        {(running || (conversationId && reason && !item.child)) && (
+          <MoreActions item={item} actions={actions} />
+        )}
+      </div>
+    </article>
+  );
+}
 
 export function MobileHome({
   usage,
   emptyFolders,
-  t,
-  hosts = [],
-  dataNotices = [],
+  dataNotices,
+  recentWorktreeKeys,
+  onAddFolder,
+  onOpen,
+  onQuickOpen,
+  hosts,
   worktrees,
   connectedHosts,
-  summaries,
   terminalLists,
-  onBoard,
+  childrenByHost,
   attention,
-  running,
-  onOpen,
-  onAttention,
-  onSettings,
-  onQuickOpen,
-}: {
-  usage?: ReactNode;
-  emptyFolders?: ReactNode;
-  t: (key: string) => string;
-  hosts?: HostInfo[];
-  dataNotices?: HostDataNotice[];
-  worktrees: OpenWorktree[];
-  connectedHosts: string[];
-  summaries: MobileBoardsState | Record<string, BoardSummary[]>;
-  terminalLists: Record<string, TerminalListResult>;
-  onBoard: (item: OpenWorktree, conversation: string) => void;
-  attention: AttentionItem[];
-  running: AttentionItem[];
-  onOpen: (item: OpenWorktree) => void;
-  onAttention: (item: AttentionItem) => void;
-  onSettings: () => void;
-  onQuickOpen: () => void;
-}) {
-  const boardsState = isMobileBoardsState(summaries)
-    ? summaries
-    : {
-        boards: summaries,
-        loading: {} as Record<string, boolean>,
-        errors: {} as Record<string, string | undefined>,
-        retry: undefined,
-      };
-  const boardsByHost = boardsState.boards;
-  const foldersReady = dataNotices.every(
-    ({ source }) => source === "terminals",
-  );
-  const terminalsReady = dataNotices.every(
-    ({ source }) => source === "folders",
-  );
-
-  const boards = worktrees
-    .flatMap((item) => {
-      if (!connectedHosts.includes(item.host.publicKey)) return [];
-      const summary = boardsByHost[item.host.publicKey]?.find((entry) =>
-        samePath(entry.cwd, item.worktree.path),
+  archivedKeys,
+  pinnedKeys = new Set(),
+  ...actions
+}: HomeProps) {
+  const { t, onStart, onAttention } = actions;
+  const [selectLocation, setSelectLocation] = useState(false);
+  const [held, setHeld] = useState<AttentionRow[]>([]);
+  // A terminal update can remove the request before the reply arrives. Keep
+  // the same row mounted so a second tap can't answer the next request.
+  function retain(item: MobileHomeAttentionItem) {
+    setHeld((rows) => [...rows, { item, resolved: false }].sort(rowOrder));
+    return (sent: boolean) =>
+      setHeld((rows) =>
+        sent
+          ? rows.map((row) =>
+              row.item === item ? { item, resolved: true } : row,
+            )
+          : rows.filter((row) => row.item !== item),
       );
-      if (!summary) return [];
-      const counts = new Map<
-        string,
-        ReturnType<typeof childStatus> & { count: number }
-      >();
-      for (const child of summary.children) {
-        const status = childStatus(child);
-        const previous = counts.get(status.label);
-        counts.set(status.label, {
-          ...status,
-          count: (previous?.count ?? 0) + 1,
-        });
-      }
-      return [
-        {
-          item,
-          summary,
-          states: [...counts.values()].sort(
-            (a, b) =>
-              STATE_ORDER.indexOf(a.label) - STATE_ORDER.indexOf(b.label),
-          ),
-        },
-      ];
-    })
-    .sort(
-      (a, b) =>
-        Number(b.summary.hasActive) - Number(a.summary.hasActive) ||
-        b.summary.lastActivityAt - a.summary.lastActivityAt ||
-        a.summary.createdAt - b.summary.createdAt ||
-        a.summary.conversation.localeCompare(b.summary.conversation),
+  }
+  const model = buildMobileHomeModel({
+    hosts,
+    connectedHosts,
+    worktrees,
+    terminalLists,
+    childrenByHost,
+    attention,
+    archivedKeys,
+    pinnedKeys,
+    shellLabel: t("Terminal"),
+  });
+  // The Host removes the approval id before the CLI leaves the waiting state.
+  // A different id (or a question) is a new request on the same terminal.
+  const live = model.attention.filter((item) => {
+    const detail = item.terminal.cliStatus?.attention;
+    if (detail?.kind !== "approval") return true;
+    const id = detail.approval?.id;
+    return !held.some(
+      (row) =>
+        sessionKey(row.item) === sessionKey(item) &&
+        (!id || approvalFor(row.item)?.id === id),
     );
-
-  const hasLoadedBoardHost = connectedHosts.some(
-    (host) => boardsByHost[host] !== undefined,
+  });
+  const lastApproval = live
+    .filter((item) => item.terminal.cliStatus?.attention?.kind === "approval")
+    .at(-1);
+  // Never collapse a row above an unanswered or in-flight approval. Once the
+  // last one is settled, dismiss the trailing confirmations together.
+  let keepCount = 0;
+  held.forEach(({ item, resolved }, index) => {
+    if (!resolved || (lastApproval && attentionOrder(item, lastApproval) <= 0))
+      keepCount = index + 1;
+  });
+  useEffect(() => {
+    if (keepCount === held.length) return;
+    const timer = window.setTimeout(() => {
+      setHeld((rows) => (rows === held ? rows.slice(0, keepCount) : rows));
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [held, keepCount]);
+  const attentionRows = [
+    ...held,
+    ...live.map((item) => ({ item, resolved: false })),
+  ].sort(rowOrder);
+  const { runningTeams, runningStandalone } = model.summaryCounts;
+  const runningCount = [
+    runningTeams &&
+      t(runningTeams === 1 ? "1 team" : "{count} teams").replace(
+        "{count}",
+        String(runningTeams),
+      ),
+    runningStandalone &&
+      t(
+        runningStandalone === 1 ? "1 conversation" : "{count} conversations",
+      ).replace("{count}", String(runningStandalone)),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const disconnected = new Set(
+    model.disconnectedHosts.map((host) => host.publicKey),
   );
-  const anyBoardsLoading = connectedHosts.some(
-    (host) =>
-      boardsState.loading[host] ||
-      (boardsState.retry &&
-        boardsState.loading[host] === undefined &&
-        !boardsByHost[host] &&
-        !boardsState.errors[host]),
+  const locations = worktrees.filter(
+    (item) =>
+      !disconnected.has(item.host.publicKey) &&
+      !item.worktree.removing &&
+      !archivedKeys?.has(locationKey(item)),
   );
-  const boardFailures = hosts.filter(
-    ({ publicKey }) =>
-      connectedHosts.includes(publicKey) &&
-      boardsState.errors[publicKey] &&
-      !boardsState.loading[publicKey],
+  const loading = new Set(
+    dataNotices
+      .filter(({ message }) => message === "Loading")
+      .map(({ host }) => host.publicKey),
   );
-  const boardsReady =
-    foldersReady && !anyBoardsLoading && boardFailures.length === 0;
-  const showBoardsSection =
-    boards.length > 0 ||
-    (hasLoadedBoardHost && boardsReady) ||
-    anyBoardsLoading ||
-    boardFailures.length > 0;
-  const boardsMode: AsyncViewMode =
-    boards.length > 0
-      ? "ready"
-      : anyBoardsLoading
-        ? "loading"
-        : boardsReady
-          ? "empty"
-          : "ready";
-
-  const groups = worktrees
-    .map((item) => ({
-      item,
-      sessions: running
-        .filter(
-          (session) =>
-            session.host.publicKey === item.host.publicKey &&
-            samePath(
-              session.terminal.worktreePath ?? session.terminal.cwd,
-              item.worktree.path,
-            ),
-        )
-        .sort((a, b) => creationOrder(a.terminal, b.terminal)),
-    }))
-    .filter((group) => group.sessions.length);
-  const runningCount = groups.reduce(
-    (count, group) => count + group.sessions.length,
-    0,
-  );
-
+  const folders = locations.filter(({ host }) => !loading.has(host.publicKey));
   const showFolders =
-    !groups.length &&
-    !attention.length &&
-    (foldersReady || worktrees.length > 0);
-
+    !attentionRows.length &&
+    !model.toCheck.length &&
+    !model.running.length &&
+    !model.recent.length;
   return (
     <div
-      className="mobile-home h-full w-full overflow-y-auto bg-background px-4 pb-8"
+      className="mobile-home @container flex h-full min-h-0 w-full flex-col bg-background text-foreground"
       data-iori-view="mobile-home"
     >
-      <header className="-mx-4 grid h-[calc(var(--spacing)*12+1px)] grid-cols-[1fr_auto_1fr] items-center border-b border-border px-1.5">
+      <header className="flex min-h-13 shrink-0 items-center gap-1 border-b border-border px-1.5">
         <SidebarTrigger
-          className="size-11 min-h-[44px] min-w-[44px] text-muted-foreground hover:text-foreground"
+          className="relative size-11 min-h-[44px] min-w-[44px]"
           title={t("Open sidebar")}
           data-iori-action="sidebar-toggle"
           aria-label={t("Open sidebar")}
-        />
-        <strong className="font-heading text-xl font-semibold tracking-tight text-foreground">
-          iori
-        </strong>
-        <div className="flex items-center justify-end">
-          {usage}
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="size-11 min-h-[44px] min-w-[44px] text-muted-foreground hover:text-foreground"
-            aria-label={t("Quick Open")}
-            title={t("Quick Open")}
-            data-iori-action="quick-open-all"
-            onClick={onQuickOpen}
-          >
-            <Zap className="size-4.5" aria-hidden="true" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="relative size-11 min-h-[44px] min-w-[44px] text-muted-foreground hover:text-foreground"
-            aria-label={t("Settings")}
-            data-iori-action="settings-open"
-            onClick={onSettings}
-          >
-            <Settings className="size-4.5" aria-hidden="true" />
-            <SettingsUpdateMark t={t} />
-          </Button>
-        </div>
-      </header>
-
-      {emptyFolders}
-      <HostDataNotices notices={dataNotices} t={t} />
-
-      <section className="mt-6" hidden={!terminalsReady && !attention.length}>
-        <h1 className="mb-3 flex items-center gap-2 font-heading text-base font-semibold text-foreground">
-          {t("Attention")}
-          <span className="text-xs font-normal tabular-nums text-muted-foreground">
-            {attention.length}
-          </span>
-        </h1>
-        {attention.length > 0 ? (
-          <div className={MOBILE_ATTENTION_LIST_CLASS}>
-            {attention.map(({ host, terminal }) => {
-              const location = worktrees.find(
-                (item) =>
-                  item.host.publicKey === host.publicKey &&
-                  samePath(
-                    item.worktree.path,
-                    terminal.worktreePath ?? terminal.cwd,
-                  ),
-              );
-              const detail = terminal.cliStatus?.attention;
-              const approval =
-                detail?.kind === "approval" ? detail.approval : undefined;
-              return (
-                <MobileAttentionRow
-                  key={`${host.publicKey}:${terminal.id}:${approval?.id ?? ""}`}
-                  item={{ host, terminal }}
-                  approval={
-                    approval?.canRespond === true ? approval : undefined
-                  }
-                  connected={connectedHosts.includes(host.publicKey)}
-                  location={`${host.hostName} · ${
-                    location
-                      ? `${basename(location.folder.workspacePath)} · ${location.worktree.branch ?? basename(location.worktree.path)}`
-                      : (terminal.worktreePath ?? terminal.cwd)
-                  }`}
-                  onOpen={() => onAttention({ host, terminal })}
-                  t={t}
-                />
-              );
-            })}
-          </div>
-        ) : (
-          <p className="mobile-home-empty border-y border-border-subtle py-3 text-xs text-muted-foreground">
-            {t("No decisions waiting.")}
-          </p>
-        )}
-      </section>
-
-      {showBoardsSection && (
-        <section className="mt-6" aria-labelledby="mobile-boards-heading">
-          <h2
-            id="mobile-boards-heading"
-            className="mb-3 flex items-center gap-2 font-heading text-base font-semibold text-foreground"
-          >
-            Boards
-            {(boardsReady || boards.length > 0) && (
-              <span className="text-xs font-normal tabular-nums text-muted-foreground">
-                {boards.length}
-              </span>
-            )}
-          </h2>
-          {boardFailures.map(({ publicKey, hostName }) => (
-            <AsyncState
-              key={publicKey}
-              mode="error"
-              t={t}
-              compact
-              errorTitle={`${hostName} · ${t("Could not load Board")}`}
-              errorReason={t(boardsState.errors[publicKey]!)}
-              emptyTitle=""
-              onRetry={
-                boardsState.retry
-                  ? () => boardsState.retry?.(publicKey)
-                  : undefined
-              }
-            >
-              {null}
-            </AsyncState>
-          ))}
-          <AsyncState
-            mode={boardsMode}
-            t={t}
-            compact
-            skeletonRows={2}
-            emptyIcon={
-              <LayoutDashboard className="size-4" aria-hidden="true" />
-            }
-            emptyTitle={t("No open team conversations.")}
-            errorTitle={t("Could not load Board")}
-          >
-            <div className="flex flex-col border-t border-border empty:hidden">
-              {boards.map(({ item, summary, states }) => {
-                const location = [
-                  item.host.hostName,
-                  basename(item.folder.workspacePath),
-                  item.worktree.branch,
-                ]
-                  .filter(Boolean)
-                  .join(" · ");
-                const parentTitle = terminalLists[
-                  item.host.publicKey
-                ]?.terminals.find(
-                  (terminal) => terminal.id === summary.terminalId,
-                )?.title;
-                return (
-                  <button
-                    key={`${item.host.publicKey}:${item.worktree.path}`}
-                    type="button"
-                    className={cn(ROW_BUTTON_CLASS, "mobile-board")}
-                    data-iori-board-worktree={item.worktree.path}
-                    onClick={() => onBoard(item, summary.conversation)}
-                  >
-                    <div className="mobile-board-heading flex min-w-0 items-start gap-2">
-                      <strong className="min-w-0 flex-1 text-sm font-semibold [overflow-wrap:anywhere] text-foreground">
-                        {basename(item.worktree.path)}
-                      </strong>
-                      <CliElapsed
-                        status={{
-                          state: "idle",
-                          since: summary.lastActivityAt,
-                        }}
-                      />
-                      <ArrowRight
-                        className="mt-0.5 size-4 shrink-0 text-muted-foreground"
-                        aria-hidden="true"
-                      />
-                    </div>
-                    <p
-                      className="mobile-board-location mt-1.5 truncate text-xs text-muted-foreground"
-                      title={location}
-                    >
-                      {location}
-                    </p>
-                    {parentTitle && (
-                      <div className="mobile-board-conversation my-2 flex items-baseline">
-                        <span className="min-w-0 shrink text-xs [overflow-wrap:anywhere] text-foreground">
-                          {parentTitle}
-                        </span>
-                      </div>
-                    )}
-                    <div className="mobile-board-states flex flex-wrap gap-x-3.5 gap-y-1.5">
-                      {states.map(({ label, state, count }) => {
-                        const translated = t(label);
-                        return (
-                          <span
-                            key={label}
-                            className="mobile-board-state inline-flex items-center gap-1.5 text-2xs tabular-nums text-muted-foreground"
-                          >
-                            <StatusDot
-                              state={state}
-                              animated={state === "active"}
-                              t={t}
-                              label={translated}
-                            />
-                            {translated} {count}
-                          </span>
-                        );
-                      })}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </AsyncState>
-        </section>
-      )}
-
-      <section
-        className="mt-6"
-        hidden={!groups.length && (!terminalsReady || !foldersReady)}
-      >
-        <h2 className="mb-3 flex items-center gap-2 font-heading text-base font-semibold text-foreground">
-          {t("Running")}
-          <span className="text-xs font-normal tabular-nums text-muted-foreground">
-            {t(
-              runningCount === 1 ? "1 conversation" : "{count} conversations",
-            ).replace("{count}", String(runningCount))}
-          </span>
-        </h2>
-        {groups.length > 0 ? (
-          <div className="flex flex-col border-t border-border">
-            {groups.map(({ item, sessions }) => (
-              <section
-                key={`${item.host.publicKey}:${item.worktree.path}`}
-                className="border-b border-border pt-3 pb-1"
-                data-iori-running-worktree={item.worktree.path}
-              >
-                <h3 className="text-sm font-semibold text-foreground [overflow-wrap:anywhere]">
-                  {basename(item.worktree.path)}
-                  {item.worktree.branch && (
-                    <span className="text-xs font-normal text-muted-foreground">
-                      {" · "}
-                      {item.worktree.branch}
-                    </span>
-                  )}
-                </h3>
-                <p className="mt-1 mb-1.5 text-xs text-muted-foreground [overflow-wrap:anywhere]">
-                  {item.host.hostName} · {basename(item.folder.workspacePath)}
-                </p>
-                {sessions.map((session) => {
-                  const { terminal } = session;
-                  const title = mobileSessionTitle(terminal);
-                  return (
-                    <button
-                      key={terminal.id}
-                      type="button"
-                      className="mobile-session-activity flex min-h-[40px] w-full items-center gap-2 rounded-md py-1.5 text-left text-xs text-foreground focus-visible:outline-2 focus-visible:outline-ring [@media(hover:hover)]:hover:bg-accent"
-                      data-iori-running-terminal={terminal.id}
-                      onClick={() => onAttention(session)}
-                    >
-                      <CliStateDot status={terminal.cliStatus} t={t} />
-                      {terminal.cli && (
-                        <CliIcon
-                          hostKey={item.host.publicKey}
-                          cli={terminal.cli}
-                          size={14}
-                        />
-                      )}
-                      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-                        {title}
-                        {terminal.cli && title !== terminal.cli.name && (
-                          <span className="text-muted-foreground">
-                            {" "}
-                            · {terminal.cli.name}
-                          </span>
-                        )}
-                      </span>
-                      <CliElapsed status={terminal.cliStatus} />
-                      <ArrowRight
-                        className="size-4 shrink-0 text-muted-foreground"
-                        aria-hidden="true"
-                      />
-                    </button>
-                  );
-                })}
-              </section>
-            ))}
-          </div>
-        ) : (
-          <p className="mobile-home-empty border-y border-border-subtle py-3 text-xs text-muted-foreground">
-            {t("No agents running.")}
-          </p>
-        )}
-      </section>
-
-      {showFolders && !emptyFolders && (
-        <section className="mt-6">
-          <h2 className="mb-3 flex items-center gap-2 font-heading text-base font-semibold text-foreground">
-            {t("Folders and worktrees")}
-            <span className="text-xs font-normal tabular-nums text-muted-foreground">
-              {worktrees.length}
+        >
+          <Menu className="size-5" aria-hidden="true" />
+          {model.attention.length > 0 && (
+            <span className="absolute top-0 right-0 min-w-4 rounded-sm bg-status-waiting px-1 text-2xs leading-4 font-semibold text-background">
+              {model.attention.length}
             </span>
-          </h2>
-          {worktrees.length > 0 ? (
-            <div className="flex flex-col border-t border-border">
-              {worktrees.map((item) => (
+          )}
+        </SidebarTrigger>
+        <h1 className="min-w-0 flex-1 font-heading text-lg font-semibold">
+          {t("Home")}
+        </h1>
+        {usage}
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-touch"
+          aria-label={t("Quick Open")}
+          title={t("Quick Open")}
+          data-iori-action="quick-open-all"
+          onClick={onQuickOpen}
+        >
+          <Search className="size-5" aria-hidden="true" />
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-touch"
+          aria-label={t("Start")}
+          title={t("Start")}
+          onClick={() =>
+            locations.length === 1
+              ? onStart(locations[0])
+              : setSelectLocation(true)
+          }
+        >
+          <Plus className="size-5" aria-hidden="true" />
+        </Button>
+      </header>
+      <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-4 @min-[23rem]:px-4">
+        <HostDataNotices notices={dataNotices} t={t} />
+        {emptyFolders}
+        <Section title={t("Attention")} count={attentionRows.length} attention>
+          {attentionRows.map(({ item, resolved }) => {
+            const approval = approvalFor(item);
+            return (
+              <MobileAttentionRow
+                key={`${sessionKey(item)}:${approval?.id ?? ""}`}
+                item={item}
+                resolved={resolved}
+                retain={() => retain(item)}
+                started={conversationStartLabel(item.parentStartedAt, t)}
+                approval={approval?.canRespond ? approval : undefined}
+                connected={!disconnected.has(item.host.publicKey)}
+                onOpen={() => onAttention(item)}
+                t={t}
+              />
+            );
+          })}
+        </Section>
+        <Section title={t("To check")} count={model.toCheck.length}>
+          {model.toCheck.map((item) => (
+            <SessionRow
+              key={`${sessionKey(item)}:${item.child?.id ?? ""}`}
+              item={item}
+              actions={actions}
+            />
+          ))}
+        </Section>
+        <Section title={t("Running")} count={runningCount}>
+          {model.running.map((item) =>
+            item.kind === "team" ? (
+              <RunningTeam
+                key={sessionKey(item.parent)}
+                team={item}
+                actions={actions}
+              />
+            ) : (
+              <SessionRow
+                key={sessionKey(item)}
+                item={item}
+                actions={actions}
+                running
+              />
+            ),
+          )}
+        </Section>
+        <Section title={t("Recent")} count={model.recent.length}>
+          {model.recent.map((item) => (
+            <SessionRow key={sessionKey(item)} item={item} actions={actions} />
+          ))}
+        </Section>
+        {showFolders && !emptyFolders && (
+          <Section title={t("Folders and worktrees")} count={folders.length}>
+            {folders.map((item) => (
+              <div
+                className="flex items-center gap-2 border-b border-border-subtle py-2"
+                key={locationKey(item)}
+              >
                 <button
-                  key={`${item.host.publicKey}:${item.worktree.path}`}
                   type="button"
-                  className={ROW_BUTTON_CLASS}
+                  className={cn(rowClass, "flex flex-1 items-center gap-2")}
                   data-iori-home-worktree-path={item.worktree.path}
                   onClick={() => onOpen(item)}
                 >
-                  <div className="flex min-w-0 items-center gap-2">
-                    <strong className="min-w-0 truncate text-sm font-semibold text-foreground">
-                      {basename(item.worktree.path)}
+                  <Folder className="size-4 shrink-0" aria-hidden="true" />
+                  <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                    <strong className="text-sm font-semibold">
+                      {basename(item.folder.workspacePath)}
                     </strong>
-                    {item.worktree.branch && (
-                      <span className="max-w-1/2 shrink-0 truncate rounded-sm border border-border px-1.5 py-0.5 text-2xs text-muted-foreground">
-                        {item.worktree.branch}
-                      </span>
-                    )}
-                  </div>
-                  <p className="mt-1.5 truncate text-xs text-muted-foreground">
-                    {item.host.hostName} · {basename(item.folder.workspacePath)}
-                  </p>
+                    <span className="block text-xs text-muted-foreground">
+                      {[
+                        item.host.hostName,
+                        item.folder.kind === "git" &&
+                          worktreeLabel(
+                            item.worktree.branch,
+                            item.worktree.path,
+                            item.folder.workspacePath,
+                          ),
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </span>
+                  </span>
                 </button>
-              ))}
-            </div>
-          ) : (
-            <p className="mobile-home-empty border-y border-border-subtle py-3 text-xs text-muted-foreground">
-              {t("Open a folder with Add folder in the sidebar.")}
-            </p>
-          )}
-        </section>
-      )}
+                <Button
+                  type="button"
+                  size="touch"
+                  variant="outline"
+                  onClick={() => onStart(item)}
+                >
+                  {t("Start")}
+                </Button>
+              </div>
+            ))}
+          </Section>
+        )}
+      </div>
+      <MobileStartSheet
+        open={selectLocation}
+        onOpenChange={setSelectLocation}
+        worktrees={locations}
+        disconnected={dataNotices.filter(
+          ({ message }) => message === "Disconnected",
+        )}
+        pinnedKeys={pinnedKeys}
+        recentWorktreeKeys={recentWorktreeKeys}
+        onSelectWorktree={(item) =>
+          onStart(item, () => setSelectLocation(true))
+        }
+        onAddFolder={onAddFolder}
+        t={t}
+      />
     </div>
   );
 }

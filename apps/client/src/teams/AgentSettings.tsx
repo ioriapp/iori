@@ -28,7 +28,9 @@ export function AgentSettings({
   cli,
   models,
   limits: stored,
+  getLimits = () => stored,
   onChange: persist,
+  onSaveFailed,
   registerEditor,
 }: {
   host: string;
@@ -37,7 +39,9 @@ export function AgentSettings({
   cli: string;
   models: string[];
   limits: Record<string, string>;
+  getLimits?: () => Record<string, string>;
   onChange: (next: Record<string, string>) => Promise<boolean>;
+  onSaveFailed?: () => void;
   registerEditor?: RegisterSettingsEditor;
 }) {
   const { t } = useI18n();
@@ -75,6 +79,11 @@ export function AgentSettings({
       onChange(baseline.current);
       setStatus(undefined);
     },
+    async () => {
+      const saved = await save();
+      if (!saved) onSaveFailed?.();
+      return saved;
+    },
   );
 
   useEffect(() => {
@@ -91,15 +100,10 @@ export function AgentSettings({
   }, [status]);
 
   const save = async () => {
-    if (busy) return;
+    if (busy) return false;
     const submitted = limits;
     setBusy(true);
     setStatus(undefined);
-    const next = Object.fromEntries(
-      Object.entries(stored).filter(([key]) => limitTarget(key).cli !== cli),
-    );
-    for (const [key, value] of Object.entries(submitted))
-      if (limitTarget(key).cli === cli) next[key] = value;
     let argumentsSaved = true;
     if (initialArguments !== undefined) {
       try {
@@ -117,15 +121,23 @@ export function AgentSettings({
         argumentsSaved = false;
       }
     }
+    // Another CLI may already have saved its limits before this row re-renders.
+    const next = Object.fromEntries(
+      Object.entries(getLimits()).filter(
+        ([key]) => limitTarget(key).cli !== cli,
+      ),
+    );
+    for (const [key, value] of Object.entries(submitted))
+      if (limitTarget(key).cli === cli) next[key] = value;
     const saved = await persist(next).catch(() => false);
+    const complete =
+      saved &&
+      argumentsSaved &&
+      argumentsDraft.current === argumentsBaseline.current &&
+      cliLimits(draft.current) === cliLimits(submitted);
     if (saved) {
       baseline.current = submitted;
-      if (
-        argumentsSaved &&
-        argumentsDraft.current === argumentsBaseline.current &&
-        cliLimits(draft.current) === cliLimits(submitted)
-      )
-        setStatus("saved");
+      if (complete) setStatus("saved");
       else if (!argumentsSaved)
         setStatus(
           "Concurrency limits were saved, but the startup arguments could not be saved. Try again.",
@@ -139,6 +151,7 @@ export function AgentSettings({
             : "Startup arguments were saved, but the concurrency limits could not be saved. Try again.",
       );
     setBusy(false);
+    return complete;
   };
 
   const cliName = useCliName();

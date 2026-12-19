@@ -1,5 +1,11 @@
 import { cn } from "cn";
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { ArrowLeft, Check, Copy, X } from "lucide-react";
 import {
   DndContext,
@@ -8,8 +14,8 @@ import {
 } from "@dnd-kit/core";
 import {
   defaultBackgroundWakeMinutes,
+  type Automation,
   type TeamDefinition,
-  type TeamRecord as SavedRecord,
 } from "@iori/protocol";
 import { UnsavedChangesDialog } from "../../components/UnsavedChangesDialog.tsx";
 import { Button } from "../../components/ui/button.tsx";
@@ -66,45 +72,71 @@ import {
   type ConfirmationState,
   type EditableTeamRecord,
   type SaveConflictState,
-  type WorkingAction,
 } from "./types.ts";
 
-export function SaveConflictDialog({
-  saveConflict,
-  conflictError,
-  working,
-  workingOn,
-  formatDate,
-  onCancel,
-  onReload,
-  onOverwrite,
-  onDiscardDeleted,
-  onSaveAsNew,
-}: {
-  saveConflict: SaveConflictState | null;
+type SaveConflictProps = {
   conflictError: boolean;
   working: boolean;
-  workingOn?: WorkingAction;
-  formatDate: (value: string) => string;
   onCancel: () => void;
-  onReload: (current: SavedRecord) => void;
-  onOverwrite: () => Promise<void>;
+  onReload: () => void;
+  onOverwrite: () => void;
   onDiscardDeleted: () => void;
-  onSaveAsNew: () => Promise<void>;
-}) {
+  onSaveAsNew: () => void;
+} & (
+  | {
+      kind: "team";
+      saveConflict: SaveConflictState | null;
+      formatDate: (value: string) => string;
+    }
+  | {
+      kind: "automation";
+      saveConflict: { current: Automation | null } | null;
+      changedFields: { label: string; value?: string }[];
+    }
+);
+
+export function SaveConflictDialog(props: SaveConflictProps) {
   const { t } = useI18n();
+  const {
+    kind,
+    saveConflict,
+    conflictError,
+    working,
+    onCancel,
+    onReload,
+    onOverwrite,
+    onDiscardDeleted,
+    onSaveAsNew,
+  } = props;
+  const team = kind === "team";
+  const changed = !!saveConflict?.current;
+  const title = team
+    ? changed
+      ? "This team has changed."
+      : "This team was deleted."
+    : changed
+      ? "This automation has changed."
+      : "This automation was deleted.";
+  const description = team
+    ? changed
+      ? "Reloading discards unsaved changes on this device. Overwriting saves your changes as a new version and keeps the current version in History."
+      : "To keep your changes, save them as a new team."
+    : changed
+      ? "Reloading discards your unsaved changes. Overwriting discards the external changes."
+      : "To keep your changes, save them as a new automation.";
   return (
     <Dialog
       open={!!saveConflict}
       onOpenChange={(open) => {
-        if (!open) onCancel();
+        if (!open && !working) onCancel();
       }}
     >
       <DialogContent
         showCloseButton={false}
-        data-iori-view="team-save-conflict"
+        data-iori-view={team ? "team-save-conflict" : undefined}
         className="max-md:top-auto max-md:bottom-3 max-md:w-[calc(100%-1.5rem)] max-md:max-w-none max-md:translate-y-0 sm:max-w-md"
         onCloseAutoFocus={(event) => {
+          if (!team) return;
           event.preventDefault();
           document
             .querySelector<HTMLButtonElement>(
@@ -114,21 +146,15 @@ export function SaveConflictDialog({
         }}
       >
         <DialogHeader className="pr-0">
-          <DialogTitle>
-            {t(
-              saveConflict?.current
-                ? "This team has changed."
-                : "This team was deleted.",
-            )}
-          </DialogTitle>
-          {saveConflict?.current && (
+          <DialogTitle>{t(title)}</DialogTitle>
+          {team && saveConflict?.current && (
             <p className="text-xs text-muted-foreground tabular-nums">
               {[
                 t("Version {version}").replace(
                   "{version}",
                   String(saveConflict.current.saved.version),
                 ),
-                formatDate(saveConflict.current.saved.updated),
+                props.formatDate(saveConflict.current.saved.updated),
                 historySummary(
                   saveConflict.current.history[0],
                   t,
@@ -137,18 +163,32 @@ export function SaveConflictDialog({
               ].join(" · ")}
             </p>
           )}
-          <DialogDescription>
-            {t(
-              saveConflict?.current
-                ? "Reloading discards unsaved changes on this device. Overwriting saves your changes as a new version and keeps the current version in History."
-                : "To keep your changes, save them as a new team.",
-            )}
-          </DialogDescription>
+          <DialogDescription>{t(description)}</DialogDescription>
         </DialogHeader>
+
+        {!team && props.changedFields.length > 0 && (
+          <DialogBody className="gap-1 text-xs [overflow-wrap:anywhere]">
+            <h3 className="font-medium">{t("Changed fields")}</h3>
+            <ul className="list-disc space-y-1 pl-4 text-muted-foreground">
+              {props.changedFields.map(({ label, value }) => (
+                <li key={label}>
+                  {t(label)}
+                  {value && (
+                    <span className="ml-2 text-foreground">{value}</span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </DialogBody>
+        )}
 
         {conflictError && (
           <p role="alert" className="text-xs text-status-failed-text">
-            {t("Could not save the team. Try again.")}
+            {t(
+              team
+                ? "Could not save the team. Try again."
+                : "Could not save the automation. Check its fields and retry.",
+            )}
           </p>
         )}
 
@@ -156,61 +196,52 @@ export function SaveConflictDialog({
           <Button
             type="button"
             variant="outline"
-            data-iori-action="team-conflict-cancel"
+            data-iori-action={team ? "team-conflict-cancel" : undefined}
             disabled={working}
             className="max-md:min-h-11 max-md:w-full"
             onClick={onCancel}
           >
             {t("Cancel")}
           </Button>
-          {saveConflict?.current ? (
-            <>
-              <Button
-                type="button"
-                variant="outline"
-                data-iori-action="team-conflict-reload"
-                disabled={working}
-                className="max-md:min-h-11 max-md:w-full"
-                onClick={() => onReload(saveConflict.current!)}
-              >
-                {t("Reload")}
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                data-iori-action="team-conflict-overwrite"
-                disabled={working}
-                pending={workingOn === "save"}
-                className="max-md:min-h-11 max-md:w-full"
-                onClick={() => void onOverwrite()}
-              >
-                {t("Overwrite")}
-              </Button>
-            </>
-          ) : (
-            <>
-              <Button
-                type="button"
-                variant="outline"
-                data-iori-action="team-conflict-discard"
-                disabled={working}
-                className="max-md:min-h-11 max-md:w-full"
-                onClick={onDiscardDeleted}
-              >
-                {t("Discard Changes")}
-              </Button>
-              <Button
-                type="button"
-                data-iori-action="team-conflict-create"
-                disabled={working}
-                pending={workingOn === "create"}
-                className="max-md:min-h-11 max-md:w-full"
-                onClick={() => void onSaveAsNew()}
-              >
-                {t("Save as New Team")}
-              </Button>
-            </>
-          )}
+          <Button
+            type="button"
+            variant="outline"
+            data-iori-action={
+              team
+                ? changed
+                  ? "team-conflict-reload"
+                  : "team-conflict-discard"
+                : undefined
+            }
+            disabled={working}
+            className="max-md:min-h-11 max-md:w-full"
+            onClick={changed ? onReload : onDiscardDeleted}
+          >
+            {t(changed ? "Reload" : "Discard Changes")}
+          </Button>
+          <Button
+            type="button"
+            variant={changed ? "outline" : "default"}
+            data-iori-action={
+              team
+                ? changed
+                  ? "team-conflict-overwrite"
+                  : "team-conflict-create"
+                : undefined
+            }
+            disabled={working}
+            pending={working}
+            className="max-md:min-h-11 max-md:w-full"
+            onClick={changed ? onOverwrite : onSaveAsNew}
+          >
+            {t(
+              changed
+                ? "Overwrite"
+                : team
+                  ? "Save as New Team"
+                  : "Save as New Automation",
+            )}
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -220,7 +251,6 @@ export function SaveConflictDialog({
 export function LeaveConfirmDialog({
   open,
   dirty,
-  working,
   saving,
   onCancel,
   onDiscard,
@@ -228,66 +258,26 @@ export function LeaveConfirmDialog({
 }: {
   open: boolean;
   dirty: boolean;
-  working: boolean;
   saving: boolean;
   onCancel: () => void;
   onDiscard: () => void;
   onSave: () => void;
 }) {
   const { t } = useI18n();
-  if (dirty) {
-    return (
-      <UnsavedChangesDialog
-        open={open}
-        t={t}
-        saving={saving}
-        description={t("Changes to this team have not been saved.")}
-        onCancel={onCancel}
-        onDiscard={onDiscard}
-        onSave={onSave}
-      />
-    );
-  }
   return (
-    <Dialog
+    <UnsavedChangesDialog
       open={open}
-      onOpenChange={(next) => {
-        if (!next) onCancel();
-      }}
-    >
-      <DialogContent
-        showCloseButton={false}
-        data-iori-view="team-discard-confirmation"
-        className="max-md:top-auto max-md:bottom-3 max-md:w-[calc(100%-1.5rem)] max-md:max-w-none max-md:translate-y-0 sm:max-w-md"
-      >
-        <DialogHeader className="pr-0">
-          <DialogTitle>{t("Discard changes?")}</DialogTitle>
-          <DialogDescription>
-            {t("Changes to these settings have not been saved.")}
-          </DialogDescription>
-        </DialogHeader>
-        <DialogFooter className="flex flex-col-reverse gap-2 md:flex-row md:justify-end">
-          <Button
-            type="button"
-            variant="outline"
-            className="max-md:min-h-11 max-md:w-full"
-            onClick={onCancel}
-          >
-            {t("Keep editing")}
-          </Button>
-          <Button
-            type="button"
-            variant="destructive"
-            disabled={working}
-            data-iori-action="team-discard"
-            className="max-md:min-h-11 max-md:w-full"
-            onClick={onDiscard}
-          >
-            {t("Discard changes")}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+      t={t}
+      saving={saving}
+      description={t(
+        dirty
+          ? "Changes to this team have not been saved."
+          : "Changes to these settings have not been saved.",
+      )}
+      onCancel={onCancel}
+      onDiscard={onDiscard}
+      onSave={onSave}
+    />
   );
 }
 
@@ -679,6 +669,7 @@ export function CopyToHostDialog({
 }
 
 export function TeamHistorySheet({
+  teams,
   open,
   error,
   onOpenChange,
@@ -691,6 +682,7 @@ export function TeamHistorySheet({
   onSaveMemo,
   onRestore,
 }: {
+  teams: EditableTeamRecord[];
   open: boolean;
   error: string;
   onOpenChange: (open: boolean) => void;
@@ -731,17 +723,37 @@ export function TeamHistorySheet({
   const mobile = useIsMobile();
   const [showList, setShowList] = useState(false);
   const [memoDrafts, setMemoDrafts] = useState<
-    Record<number, TeamMemoDraft | undefined>
-  >({});
+    Map<string, Record<number, TeamMemoDraft>>
+  >(() => new Map());
+  useEffect(() => {
+    setMemoDrafts((current) => {
+      if (!current.size) return current;
+      const ids = new Set(
+        teams.filter((team) => !team.deleted).map((team) => team.saved.id),
+      );
+      const next = new Map([...current].filter(([id]) => ids.has(id)));
+      return next.size === current.size ? current : next;
+    });
+  }, [teams]);
+  const changeMemo = (draft?: TeamMemoDraft, pending?: TeamMemoDraft) => {
+    if (!currentHistory) return;
+    const { id, version } = currentHistory.team;
+    setMemoDrafts((current) => {
+      if (pending && current.get(id)?.[version] !== pending) return current;
+      const versions = { ...current.get(id) };
+      if (draft) versions[version] = draft;
+      else delete versions[version];
+      const next = new Map(current);
+      if (Object.keys(versions).length) next.set(id, versions);
+      else next.delete(id);
+      return next;
+    });
+  };
   const saveMemo = async (version: number, text: string) => {
     const pending = { text, saving: true };
-    setMemoDrafts((current) => ({ ...current, [version]: pending }));
+    changeMemo(pending);
     const saved = await onSaveMemo(version, text);
-    setMemoDrafts((current) =>
-      current[version] === pending
-        ? { ...current, [version]: saved ? undefined : { text, error: true } }
-        : current,
-    );
+    changeMemo(saved ? undefined : { text, error: true }, pending);
   };
   const list = useRef<HTMLDivElement>(null);
   const back = useRef<HTMLButtonElement>(null);
@@ -774,7 +786,6 @@ export function TeamHistorySheet({
       open={open}
       onOpenChange={(next) => {
         if (restoring) return;
-        if (!next) setMemoDrafts({});
         onOpenChange(next);
       }}
     >
@@ -901,12 +912,9 @@ export function TeamHistorySheet({
                   )}
                   <TeamHistoryMemo
                     entry={currentHistory}
-                    draft={memoDrafts[version]}
+                    draft={memoDrafts.get(currentHistory.team.id)?.[version]}
                     onChange={(text) =>
-                      setMemoDrafts((current) => ({
-                        ...current,
-                        [version]: text === undefined ? undefined : { text },
-                      }))
+                      changeMemo(text === undefined ? undefined : { text })
                     }
                     onSaveMemo={(memo) => void saveMemo(version, memo)}
                   />
@@ -1047,11 +1055,7 @@ export function TeamHistorySheet({
                     type="button"
                     size="sm"
                     className="h-auto min-h-8 self-end py-1 whitespace-normal mobile:min-h-11 mobile:w-full short-landscape:self-center mobile:short-landscape:w-auto"
-                    disabled={
-                      version === record?.saved.version ||
-                      memoDrafts[version] !== undefined ||
-                      working
-                    }
+                    disabled={version === record?.saved.version || working}
                     pending={restoring}
                     data-iori-action="team-restore"
                     onClick={onRestore}

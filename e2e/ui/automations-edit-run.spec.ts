@@ -1,4 +1,6 @@
+import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
+import type { Page } from "@playwright/test";
 import { test, expect, type App } from "./fixtures/test.ts";
 
 async function addModel(app: App) {
@@ -79,6 +81,164 @@ test(
     await expect(
       page.locator('[data-iori-view="terminal"][data-iori-displayed="true"]'),
     ).toBeVisible();
+  },
+);
+
+async function editReview(page: Page, app: App) {
+  await addModel(app);
+  const result = await app.request("automation.save", {
+    definition: {
+      name: "Daily review",
+      instruction: "Review all changes.",
+      cwd: app.folder,
+      target: {
+        kind: "cli",
+        candidate: {
+          id: app.cliId,
+          cli: app.cliId,
+          model: "test-model",
+          tools: [],
+          minimum: "",
+        },
+      },
+      schedule: { kind: "manual" },
+      missed: "skip",
+      enabled: true,
+    },
+  });
+  assert.ok("automation" in result);
+  const { automation } = result;
+  await app.open(page);
+  await page
+    .getByRole("button", { name: "AI Agents/Teams", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Automations", exact: true }).click();
+  await page.getByRole("button", { name: /Daily review/ }).click();
+  const instructions = page.getByRole("textbox", {
+    name: "Instructions",
+    exact: true,
+  });
+  await instructions.fill("Review my changes.");
+  return { automation, instructions };
+}
+
+test(
+  "Automationの編集中に先に保存された変更を上書きせず、競合の確認から再読み込みする",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    const { automation, instructions } = await editReview(page, app);
+    await app.request("automation.save", {
+      id: automation.id,
+      baseVersion: automation.version,
+      definition: {
+        ...automation,
+        instruction: "Review the release.",
+        enabled: false,
+      },
+    });
+    await expect(
+      page.getByRole("switch", { name: "Enabled", exact: true }),
+    ).not.toBeChecked();
+    await expect(instructions).toHaveValue("Review my changes.");
+    const save = page.getByRole("button", { name: "Save", exact: true });
+    await save.click();
+    const conflict = page.getByRole("dialog", {
+      name: "This automation has changed.",
+    });
+    await expect(conflict).toContainText("Instructions");
+    await expect(conflict).toContainText("Enabled");
+    expect(
+      (await app.request("automation.list", {})).automations[0].instruction,
+    ).toBe("Review the release.");
+    await conflict.getByRole("button", { name: "Reload", exact: true }).click();
+    await expect(instructions).toHaveValue("Review the release.");
+    await expect(save).toBeDisabled();
+  },
+);
+
+test(
+  "Automationの保存前に置換された実行対象のCLIとモデルを確認して上書きできる",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    const { automation } = await editReview(page, app);
+    assert.ok(automation.target.kind === "cli");
+    const { candidate } = automation.target;
+    const to = { cli: app.cliId, model: "release-model" };
+    await app.request("teams.model.replace", {
+      from: { cli: candidate.cli, model: candidate.model },
+      to,
+      teams: [],
+      automations: [
+        {
+          id: automation.id,
+          expectedVersion: automation.version,
+          expectedCli: candidate.cli,
+          expectedModel: candidate.model,
+          candidate: { ...candidate, ...to },
+        },
+      ],
+    });
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    const conflict = page.getByRole("dialog", {
+      name: "This automation has changed.",
+    });
+    await expect(conflict).toContainText("Changed fields");
+    await expect(conflict).toContainText(`${app.cliId} › release-model`);
+    await expect(conflict).not.toContainText("Instructions");
+    await conflict.getByRole("button", { name: "Overwrite" }).click();
+    await expect(conflict).toBeHidden();
+    expect(
+      (await app.request("automation.list", {})).automations,
+    ).toMatchObject([
+      { instruction: "Review my changes.", target: automation.target },
+    ]);
+  },
+);
+
+test(
+  "編集中に削除されたAutomationを新しく保存しても有効スイッチの表示と保存値が一致する",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    const { automation } = await editReview(page, app);
+    const enabled = page.getByRole("switch", { name: "Enabled", exact: true });
+    await app.request("automation.save", {
+      id: automation.id,
+      baseVersion: automation.version,
+      definition: { ...automation, enabled: false, name: "Other review" },
+    });
+    await expect(enabled).not.toBeChecked();
+    await enabled.click();
+    await expect(enabled).toBeChecked();
+    await enabled.click();
+    await expect(enabled).not.toBeChecked();
+    await app.request("automation.delete", { id: automation.id });
+    const save = page.getByRole("button", { name: "Save", exact: true });
+    await save.click();
+    const conflict = page.getByRole("dialog", {
+      name: "This automation was deleted.",
+    });
+    await conflict.getByRole("button", { name: "Cancel" }).click();
+    await expect(enabled).not.toBeChecked();
+    await enabled.click();
+    await expect(conflict).toBeVisible();
+    await expect(
+      page.getByRole("switch", {
+        name: "Enabled",
+        exact: true,
+        includeHidden: true,
+      }),
+    ).toBeChecked();
+    await conflict.getByRole("button", { name: "Cancel" }).click();
+    await expect(enabled).not.toBeChecked();
+    await save.click();
+    await conflict
+      .getByRole("button", { name: "Save as New Automation" })
+      .click();
+    await expect(conflict).toBeHidden();
+    await expect(enabled).not.toBeChecked();
+    expect(
+      (await app.request("automation.list", {})).automations,
+    ).toMatchObject([{ instruction: "Review my changes.", enabled: false }]);
   },
 );
 
@@ -169,7 +329,7 @@ test(
   { tag: "@desktop" },
   async ({ page, registeredApp: app }) => {
     await addModel(app);
-    const { automation } = await app.request("automation.save", {
+    const saved = await app.request("automation.save", {
       definition: {
         name: "Webhook history",
         instruction: "Read the webhook.",
@@ -190,6 +350,8 @@ test(
         enabled: false,
       },
     });
+    assert.ok("automation" in saved);
+    const { automation } = saved;
     const { webhook } = await app.request("automation.list", {});
     const body = "Sample webhook delivery";
     const delivery = await fetch(

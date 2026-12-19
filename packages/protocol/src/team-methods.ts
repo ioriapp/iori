@@ -86,6 +86,7 @@ const replaceModel = v.pipe(
             id: identifier,
             expectedCli: identifier,
             expectedModel: v.string(),
+            expectedVersion: v.optional(integer(1)),
             candidate,
           }),
         ),

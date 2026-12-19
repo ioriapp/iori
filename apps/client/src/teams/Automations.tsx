@@ -10,6 +10,7 @@ import { cn } from "cn";
 import {
   automationDateTime,
   automationDateTimeAt,
+  isCandidateDuplicate,
   type Automation,
   type AutomationDefinition,
   type AutomationList,
@@ -49,7 +50,8 @@ import { ForgeFailure } from "../forge/ForgeFailure.tsx";
 import { useIsMobile } from "../hooks/use-mobile.ts";
 import { native } from "../native.ts";
 import type { OpenTeamTerminal } from "./TaskHistory.tsx";
-import { useI18n } from "./context.tsx";
+import { useCliName, useI18n, useModelLabel } from "./context.tsx";
+import { SaveConflictDialog } from "./editor/TeamDialogs.tsx";
 import { pickerTeams } from "./team-data.ts";
 import { AutomationDialogs } from "./automations/AutomationDialogs.tsx";
 import { AutomationHistorySection } from "./automations/AutomationHistorySection.tsx";
@@ -62,6 +64,92 @@ import {
   type HistoryState,
   type WebhookScope,
 } from "./automations/types.ts";
+
+type EditingAutomation = AutomationDraft & { baseVersion?: number };
+type SaveAction =
+  { kind: "save" | "run" } | { kind: "enabled"; enabled: boolean };
+type SaveConflict = {
+  current: Automation | null;
+  action: SaveAction;
+  editor: EditingAutomation;
+  error?: boolean;
+};
+
+function startEditing(
+  automation: Automation,
+  zone?: string,
+): EditingAutomation {
+  const draft = editableAutomation(automation);
+  return {
+    draft,
+    saved: draft.id ? draft : undefined,
+    baseVersion: draft.version,
+    onceInput:
+      draft.schedule.kind === "once" && zone
+        ? automationDateTime(draft.schedule.at, zone)
+        : "",
+  };
+}
+
+function hasChanges(
+  { draft, saved, onceInput }: EditingAutomation,
+  zone?: string,
+) {
+  return (
+    !saved ||
+    // Enabled is saved immediately. Its latest value is not an unsaved edit.
+    JSON.stringify({ ...draft, enabled: saved.enabled }) !==
+      JSON.stringify(saved) ||
+    (draft.schedule.kind === "once" &&
+      !!zone &&
+      onceInput !== automationDateTime(draft.schedule.at, zone))
+  );
+}
+
+function syncEnabled(editor: EditingAutomation, automation?: Automation) {
+  if (!automation || editor.draft.enabled === automation.enabled) return editor;
+  return {
+    ...editor,
+    draft: { ...editor.draft, enabled: automation.enabled },
+  };
+}
+
+// Drafts created before versioning share the Host's initial version.
+function baseVersionOf(editor: EditingAutomation) {
+  return editor.baseVersion ?? editor.draft.version ?? 1;
+}
+
+function changedFields(
+  conflict: SaveConflict | null,
+  targetLabel: (target: Automation["target"]) => string,
+) {
+  const fields: { label: string; value?: string }[] = [];
+  if (!conflict?.current) return fields;
+  const { current, editor } = conflict;
+  const before = editor.saved ?? editor.draft;
+  if (before.name !== current.name) fields.push({ label: "Name" });
+  if (before.instruction !== current.instruction)
+    fields.push({ label: "Instructions" });
+  if (before.cwd !== current.cwd) fields.push({ label: "Folder" });
+  const { target } = current;
+  if (
+    target.kind === "team"
+      ? before.target.kind !== "team" || before.target.teamId !== target.teamId
+      : before.target.kind !== "cli" ||
+        !isCandidateDuplicate(before.target.candidate, target.candidate)
+  )
+    fields.push({ label: "Run", value: targetLabel(target) });
+  if (JSON.stringify(before.schedule) !== JSON.stringify(current.schedule))
+    fields.push({ label: "Schedule" });
+  if (before.missed !== current.missed)
+    fields.push({ label: "Missed schedules" });
+  if (before.enabled !== current.enabled) fields.push({ label: "Enabled" });
+  if (before.webhook?.scope !== current.webhook?.scope)
+    fields.push({ label: "Webhook" });
+  if (before.issue?.label !== current.issue?.label)
+    fields.push({ label: "Issue" });
+  return fields;
+}
 
 function Choice({
   label,
@@ -139,6 +227,8 @@ export function Automations({
   registerBack: (back: () => boolean) => void;
 }) {
   const { t, language, clis } = useI18n();
+  const cliName = useCliName();
+  const modelLabel = useModelLabel();
   const selectableTeams = pickerTeams(teams);
   const selectableClis = pickerClis(clis);
 
@@ -146,8 +236,10 @@ export function Automations({
   const mobile = useIsMobile();
   const [data, setData] = useState<AutomationList>();
   const [listError, setListError] = useState(false);
-  const savedDefinitions = useRef(new Map<string, Automation>());
-  const [draft, setDraft] = useState<Automation>();
+  const [editor, setEditor] = useState<EditingAutomation>();
+  const draft = editor?.draft;
+  const onceInput = editor?.onceInput ?? "";
+  const [saveConflict, setSaveConflict] = useState<SaveConflict | null>(null);
   const [historyState, setHistoryState] = useState<HistoryState>({
     status: "idle",
     runs: [],
@@ -155,7 +247,7 @@ export function Automations({
   const historyRequestRef = useRef(0);
   const historySection = useRef<HTMLElement>(null);
   const [error, setError] = useState("");
-  const [retryEnabled, setRetryEnabled] = useState<() => void>();
+  const [retryEnabled, setRetryEnabled] = useState<boolean>();
   const [workingOn, setWorkingOn] = useState<
     "save" | "run" | "delete" | "enabled" | "regenerate"
   >();
@@ -172,33 +264,21 @@ export function Automations({
     Record<string, "copied" | "error">
   >({});
   const [folderPicker, setFolderPicker] = useState(false);
-  const drafts = useRef<Record<string, AutomationDraft>>({});
+  const drafts = useRef<Record<string, EditingAutomation>>({});
   const [draftRetry, setDraftRetry] = useState(0);
   const [loadedDraft, setLoadedDraft] = useState(false);
-  const [onceInput, setOnceInput] = useState("");
 
   const load = useCallback(async () => {
     try {
       const result = await connection.requestHost(host, "automation.list", {});
       if (result?.ok) {
-        const previous = savedDefinitions.current;
-        setDraft((current) => {
-          if (
-            !current?.id ||
-            (JSON.stringify(current) !==
-              JSON.stringify(previous.get(current.id)) &&
-              JSON.stringify(current) !==
-                JSON.stringify(drafts.current[current.id]?.saved))
-          )
-            return current;
-          const value = result.result.automations.find(
-            (a) => a.id === current.id,
-          );
-          return value ? editableAutomation(value) : undefined;
+        const { automations, timeZone } = result.result;
+        setEditor((current) => {
+          if (!current?.draft.id) return current;
+          const value = automations.find((a) => a.id === current.draft.id);
+          if (hasChanges(current, timeZone)) return syncEnabled(current, value);
+          return value ? startEditing(value, timeZone) : undefined;
         });
-        savedDefinitions.current = new Map(
-          result.result.automations.map((a) => [a.id, editableAutomation(a)]),
-        );
         setData(result.result);
         setListError(false);
         setError((current) =>
@@ -271,9 +351,10 @@ export function Automations({
   useEffect(() => {
     let alive = true;
     void native
-      .loadView<{ drafts: Record<string, AutomationDraft>; selected?: string }>(
-        `automations:${host}:draft`,
-      )
+      .loadView<{
+        drafts: Record<string, EditingAutomation>;
+        selected?: string;
+      }>(`automations:${host}:draft`)
       .then((stored) => {
         if (!alive) return;
         if (stored) {
@@ -282,10 +363,7 @@ export function Automations({
             stored.selected === undefined
               ? undefined
               : stored.drafts[stored.selected];
-          if (selected) {
-            setDraft((current) => current ?? selected.draft);
-            setOnceInput((current) => current || selected.onceInput);
-          }
+          if (selected) setEditor((current) => current ?? selected);
         }
         setLoadedDraft(true);
       })
@@ -300,24 +378,18 @@ export function Automations({
 
   useEffect(() => {
     if (!loadedDraft) return;
-    if (draft) {
-      drafts.current[draft.id] = {
-        draft,
-        onceInput,
-        saved: savedDefinitions.current.get(draft.id),
-      };
-    }
+    if (editor) drafts.current[editor.draft.id] = editor;
     void native
       .saveView(`automations:${host}:draft`, {
         drafts: structuredClone(drafts.current),
-        selected: draft?.id,
+        selected: editor?.draft.id,
       })
       .catch(() => {
         setError(
           "Could not save this draft on this device. Save the automation or copy its instructions.",
         );
       });
-  }, [draft, onceInput, loadedDraft, host, data]);
+  }, [editor, loadedDraft, host]);
 
   useEffect(() => {
     if (draft?.id) void loadHistory(draft.id);
@@ -328,33 +400,37 @@ export function Automations({
     if (active)
       registerBack(() => {
         if (!draft) return false;
-        setDraft(undefined);
+        setEditor(undefined);
         return true;
       });
   }, [active, draft, registerBack]);
 
   useEffect(() => {
-    setDraft((current) => {
-      if (!current || current.id) return current;
-      if (current.target.kind === "cli" && !current.target.candidate.cli) {
+    setEditor((current) => {
+      if (!current || current.draft.id) return current;
+      const { draft } = current;
+      if (draft.target.kind === "cli" && !draft.target.candidate.cli) {
         const cli = selectableClis[0]?.id;
         if (!cli) return current;
         return {
           ...current,
-          target: {
-            kind: "cli",
-            candidate: { ...current.target.candidate, cli },
+          draft: {
+            ...draft,
+            target: {
+              kind: "cli",
+              candidate: { ...draft.target.candidate, cli },
+            },
           },
         };
       }
-      if (current.target.kind === "team" && !current.target.teamId) {
+      if (draft.target.kind === "team" && !draft.target.teamId) {
         const teamId =
           selectableTeams.find((team) => team.id === defaultTeam)?.id ??
           selectableTeams[0]?.id;
         if (!teamId) return current;
         return {
           ...current,
-          target: { kind: "team", teamId },
+          draft: { ...draft, target: { kind: "team", teamId } },
         };
       }
       return current;
@@ -386,22 +462,18 @@ export function Automations({
 
   const edit = (changes: Partial<AutomationDefinition>) => {
     clearEditedError(changes);
-    setDraft((old) => (old ? { ...old, ...changes } : old));
+    setEditor((old) =>
+      old ? { ...old, draft: { ...old.draft, ...changes } } : old,
+    );
   };
 
   const open = (automation: Automation, restore = true) => {
     const cached = restore ? drafts.current[automation.id] : undefined;
-    const pending =
-      cached &&
-      (!cached.saved ||
-        JSON.stringify(cached.draft) !== JSON.stringify(cached.saved) ||
-        (cached.draft.schedule.kind === "once" &&
-          zone &&
-          cached.onceInput !==
-            automationDateTime(cached.draft.schedule.at, zone)))
-        ? cached
-        : undefined;
-    setDraft(structuredClone(pending?.draft ?? editableAutomation(automation)));
+    setEditor(
+      cached && hasChanges(cached, zone)
+        ? syncEnabled(cached, automation)
+        : startEditing(automation, zone),
+    );
     if (automation.id !== draft?.id)
       setHistoryState(
         automation.id
@@ -412,12 +484,6 @@ export function Automations({
     setError("");
     setRunError("");
     setSaved(false);
-    setOnceInput(
-      pending?.onceInput ??
-        (automation.schedule.kind === "once" && zone
-          ? automationDateTime(automation.schedule.at, zone)
-          : ""),
-    );
   };
 
   const create = () =>
@@ -441,77 +507,159 @@ export function Automations({
       missed: "latest",
     });
 
-  const save = async (action: "save" | "run" = "save") => {
-    if (!draft || !zone) return;
-    if (!draftChanged) return draft;
+  const storedAutomation = data?.automations.find(
+    (value) => value.id === draft?.id,
+  );
+  const savedDefinition = storedAutomation ?? editor?.saved;
+  const draftChanged = editor && hasChanges(editor, zone);
+  const enabled =
+    saveConflict?.current === null && saveConflict.action.kind === "enabled"
+      ? saveConflict.action.enabled
+      : (saveConflict?.current?.enabled ??
+        storedAutomation?.enabled ??
+        draft?.enabled);
+
+  const save = async (
+    action: SaveAction = { kind: "save" },
+    conflict?: SaveConflict,
+  ) => {
+    const editing =
+      conflict && conflict.editor.draft.id !== editor?.draft.id
+        ? conflict.editor
+        : editor;
+    if (!editing || !zone || working) return;
+    if (!draftChanged && !conflict && action.kind !== "enabled") {
+      if (action.kind === "run") await run(editing.draft.id, false);
+      return;
+    }
+    const asNew = conflict?.current === null;
+    const toggleOnly = action.kind === "enabled" && !asNew;
+    const source = toggleOnly
+      ? (conflict?.current ?? savedDefinition)
+      : editing.draft;
+    if (!source) return;
+    const baseVersion =
+      conflict?.current?.version ??
+      (toggleOnly ? (source.version ?? 1) : baseVersionOf(editing));
     setRunError("");
-    const missing = missingFieldError(draft);
+    const missing = missingFieldError(source);
     if (missing) {
+      setSaveConflict(null);
       setError(missing);
       return;
     }
-    setWorkingOn(action);
+    setWorkingOn(action.kind);
+    if (conflict) setSaveConflict({ ...conflict, error: false });
+    setRetryEnabled(undefined);
     setError("");
     try {
       const {
         id,
+        version: _version,
         nextAt: _nextAt,
         webhookToken: _token,
         ...definition
-      } = draft;
-      if (definition.schedule.kind === "once")
+      } = editableAutomation(source);
+      if (action.kind === "enabled") definition.enabled = action.enabled;
+      else if (editing === editor && enabled !== undefined)
+        definition.enabled = enabled;
+      if (!toggleOnly && definition.schedule.kind === "once")
         definition.schedule = {
           kind: "once",
-          at: automationDateTimeAt(onceInput, zone),
+          at: automationDateTimeAt(editing.onceInput, zone),
         };
       const result = await connection.requestHost(host, "automation.save", {
-        ...(id ? { id } : {}),
+        ...(id && !asNew ? { id, baseVersion } : {}),
         definition,
       });
-      if (result?.ok) {
-        delete drafts.current[draft.id];
-        savedDefinitions.current.set(
-          result.result.automation.id,
-          editableAutomation(result.result.automation),
-        );
-        open(result.result.automation, false);
-        await load();
+      if (!result?.ok) throw new Error();
+      if ("conflict" in result.result) {
+        setSaveConflict({
+          current:
+            result.result.conflict === "changed" ? result.result.current : null,
+          editor: editing,
+          action,
+        });
+        return;
+      }
+      setSaveConflict(null);
+      const { automation } = result.result;
+      const latest = startEditing(automation, zone);
+      if (!toggleOnly) {
+        delete drafts.current[editing.draft.id];
+        setCopyState({});
         setSaved(true);
-        return result.result.automation;
+      }
+      setEditor((current) => {
+        if (asNew || (!toggleOnly && current === editing)) return latest;
+        if (current?.draft.id !== id) return current;
+        if (toggleOnly && !hasChanges(current, zone)) return latest;
+        // Keep edits made while saving, and edits independent of the Enabled switch.
+        const draft = { ...current.draft, enabled: automation.enabled };
+        if (toggleOnly && baseVersionOf(current) !== baseVersion)
+          return {
+            ...current,
+            draft,
+            saved: current.saved && {
+              ...current.saved,
+              enabled: automation.enabled,
+            },
+          };
+        return {
+          ...latest,
+          onceInput: current.onceInput,
+          draft: {
+            ...draft,
+            id: automation.id,
+            version: automation.version,
+            nextAt: automation.nextAt,
+            schedule:
+              !toggleOnly && draft.schedule === editing.draft.schedule
+                ? automation.schedule
+                : draft.schedule,
+          },
+        };
+      });
+      await load();
+      if (action.kind === "run") await run(automation.id, true);
+    } catch {
+      if (conflict) setSaveConflict({ ...conflict, error: true });
+      else if (action.kind === "enabled") {
+        setError("Could not change the automation. Retry.");
+        setRetryEnabled(action.enabled);
       } else
         setError("Could not save the automation. Check its fields and retry.");
-    } catch {
-      setError("Could not save the automation. Check its fields and retry.");
     } finally {
       setWorkingOn(undefined);
     }
   };
 
-  const run = async () => {
-    if (!draft?.id) return;
-    const current = await save("run");
-    if (!current) return;
+  const resolveConflict = () => {
+    if (saveConflict) void save(saveConflict.action, saveConflict);
+  };
+
+  const run = async (id: string, afterSave: boolean) => {
     setWorkingOn("run");
     setError("");
     setRunError("");
-    const unconfirmed = draftChanged
+    const unconfirmed = afterSave
       ? "The automation was saved, but the run could not be confirmed. Check History."
       : "Could not confirm the run. Check History.";
     try {
       const result = await connection.requestHost(host, "automation.run", {
-        id: current.id,
+        id,
       });
       if (!result) setRunError(unconfirmed);
       else if (!result.ok || result.result.run.launchError)
         setRunError(
-          draftChanged
+          afterSave
             ? "The automation was saved but could not run. Check History and try again."
             : result.ok
               ? result.result.run.launchError!
               : "Could not run the automation. Retry.",
         );
       else if (!result.result.run.terminalId) setRunError(unconfirmed);
-      await loadHistory(draft.id);
+      await loadHistory(id);
       await load();
     } catch {
       setRunError(unconfirmed);
@@ -531,48 +679,11 @@ export function Automations({
       if (result?.ok) {
         setDeleting(false);
         delete drafts.current[draft.id];
-        setDraft(undefined);
+        setEditor(undefined);
         await load();
       } else setDeleteFailed(true);
     } catch {
       setDeleteFailed(true);
-    } finally {
-      setWorkingOn(undefined);
-    }
-  };
-
-  const toggleEnabled = async (enabled: boolean, targetId = draft?.id) => {
-    if (!targetId) return;
-    const stored = savedDefinitions.current.get(targetId);
-    if (!stored) return;
-    setWorkingOn("enabled");
-    setError("");
-    setRetryEnabled(undefined);
-    try {
-      const {
-        id,
-        nextAt: _nextAt,
-        webhookToken: _token,
-        ...definition
-      } = stored;
-      const response = await connection.requestHost(host, "automation.save", {
-        id,
-        definition: { ...definition, enabled },
-      });
-      if (!response?.ok) throw new Error();
-      savedDefinitions.current.set(
-        id,
-        editableAutomation(response.result.automation),
-      );
-      setDraft((current) =>
-        current?.id === id
-          ? { ...current, enabled, nextAt: response.result.automation.nextAt }
-          : current,
-      );
-      await load();
-    } catch {
-      setError("Could not change the automation. Retry.");
-      setRetryEnabled(() => () => void toggleEnabled(enabled, targetId));
     } finally {
       setWorkingOn(undefined);
     }
@@ -664,9 +775,6 @@ export function Automations({
     </div>
   );
 
-  const storedAutomation = data?.automations.find(
-    (value) => value.id === draft?.id,
-  );
   const listener = data?.webhook;
   const directAddresses =
     connection
@@ -692,15 +800,6 @@ export function Automations({
     `curl -X POST -H "Authorization: Bearer ${value}" -H "Content-Type: application/json" -d '{"message":"hello"}' ${url}`;
 
   const saveError = SAVE_ERRORS.has(error);
-  const savedDefinition = draft && savedDefinitions.current.get(draft.id);
-  const draftChanged =
-    draft &&
-    (JSON.stringify(draft) !== JSON.stringify(savedDefinition) ||
-      (draft.schedule.kind === "once" &&
-        zone &&
-        (savedDefinition?.schedule.kind !== "once" ||
-          onceInput !==
-            automationDateTime(savedDefinition.schedule.at, zone))));
 
   const field = (
     label: string,
@@ -797,7 +896,7 @@ export function Automations({
               type="button"
               variant="ghost"
               size="sm"
-              onClick={() => setDraft(undefined)}
+              onClick={() => setEditor(undefined)}
               data-iori-action="automation-back"
               className="px-2 text-muted-foreground hover:text-foreground mobile:h-11 mobile:@max-md/automation:w-11"
             >
@@ -884,9 +983,11 @@ export function Automations({
                       aria-label={t("Enabled")}
                       aria-describedby="automation-enabled-hint"
                       data-iori-action="automation-enabled"
-                      checked={savedDefinition?.enabled ?? draft.enabled}
+                      checked={enabled}
                       disabled={working}
-                      onCheckedChange={(enabled) => void toggleEnabled(enabled)}
+                      onCheckedChange={(enabled) =>
+                        void save({ kind: "enabled", enabled })
+                      }
                     />
                   </label>
                   <Button
@@ -894,7 +995,7 @@ export function Automations({
                     variant="outline"
                     size="sm"
                     className="ml-auto h-auto min-h-7 max-w-full px-3 py-1 whitespace-normal mobile:min-h-10"
-                    onClick={() => void run()}
+                    onClick={() => void save({ kind: "run" })}
                     disabled={working}
                     pending={workingOn === "run"}
                     data-iori-action="automation-run"
@@ -929,9 +1030,9 @@ export function Automations({
             onClick={() => {
               if (
                 error === "Could not change the automation. Retry." &&
-                retryEnabled
+                retryEnabled !== undefined
               ) {
-                retryEnabled();
+                void save({ kind: "enabled", enabled: retryEnabled });
                 return;
               }
               if (
@@ -1125,7 +1226,10 @@ export function Automations({
                   data-iori-field="automation-once"
                   value={onceInput}
                   onChange={(e) => {
-                    setOnceInput(e.target.value);
+                    const onceInput = e.target.value;
+                    setEditor(
+                      (current) => current && { ...current, onceInput },
+                    );
                     clearEditedError({ schedule: draft.schedule });
                   }}
                 />,
@@ -1423,6 +1527,36 @@ export function Automations({
           }}
         />
       )}
+
+      <SaveConflictDialog
+        kind="automation"
+        saveConflict={saveConflict}
+        changedFields={changedFields(saveConflict, (target) => {
+          if (target.kind === "team")
+            return (
+              teams.find((team) => team.id === target.teamId)?.name ?? t("Team")
+            );
+          const { cli, cliName: savedName, model } = target.candidate;
+          return `${cliName(cli) || savedName || cli} › ${model ? modelLabel(cli, model) : t("Default")}`;
+        })}
+        conflictError={!!saveConflict?.error}
+        working={working}
+        onCancel={() => setSaveConflict(null)}
+        onReload={() => {
+          if (!saveConflict?.current) return;
+          open(saveConflict.current, false);
+          setSaveConflict(null);
+        }}
+        onOverwrite={resolveConflict}
+        onDiscardDeleted={() => {
+          if (!saveConflict) return;
+          delete drafts.current[saveConflict.editor.draft.id];
+          setEditor(undefined);
+          setSaveConflict(null);
+          void load();
+        }}
+        onSaveAsNew={resolveConflict}
+      />
 
       <AutomationDialogs
         savedName={

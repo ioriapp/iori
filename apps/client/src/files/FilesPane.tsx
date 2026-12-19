@@ -793,14 +793,15 @@ function FilesWorkspace({
       const browserId = currentWebBrowserId();
       if (!browserId) return;
       const editor = editorRef.current;
-      if (!link && (!path || path === active) && editor?.isDirty()) {
-        if (
-          editor.hasConflict() ||
-          !(await editor.save(false)) ||
-          editor.isDirty()
-        )
-          return;
-      }
+      // Only the original tab owns the draft. The copy reads what the Host has.
+      if (
+        !link &&
+        (!path || path === active) &&
+        editor?.isDirty() &&
+        !editor.hasConflict() &&
+        !editor.hasSaveError()
+      )
+        await editor.save(false).catch(() => false);
       const entry = latest.current;
       const tabView = link
         ? readViewState(undefined)
