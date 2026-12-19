@@ -5,7 +5,7 @@ export default {
     schema: [],
     messages: {
       entrance:
-        "Files・Git・Boardの入口はopenWorkspaceViewを使ってください。PCはタブまたは＋、Mobileはドロワーから開きます。新しいTerminalはterminal/scenario.mjsのcreateを使ってください。",
+        "Files・Git・Boardの入口はopenWorkspaceViewを使ってください。PCはタブまたは＋、Mobileは一覧から開きます。新しいTerminalはterminal/scenario.mjsのcreateを使ってください。",
     },
   },
   create(context) {

@@ -195,8 +195,8 @@ export async function workspaceScenario({
     async () => !(await screen.visible(worktreeButton(fixture.addedWorktree))),
   );
   await record("外部Gitのworktree追加・削除が操作なしで反映");
-  if (mobile) await back();
   if (mobile) {
+    await screen.click(worktreeButton(fixture.repository));
     await viewport(true);
     narrow = false;
     await waitFor(() => screen.evaluate("innerWidth>=768"));
@@ -364,24 +364,14 @@ export async function workspaceScenario({
     await viewport(false);
     await waitFor(() => screen.evaluate("innerWidth<768"));
     await openSidebar(screen);
+    const mobileTerminal = attr("data-iori-terminal-row", terminalId);
+    await screen.click(mobileTerminal);
     await openWorkspaceView(screen, "files");
     await screen.wait(mobileView("files"));
-    await openSidebar(screen);
     await openWorkspaceView(screen, "git");
     await screen.wait(mobileView("git"));
-    await screen.swipe(
-      '[data-iori-view="workspace"]',
-      { x: 0.01, y: 0.5 },
-      { x: 0.6, y: 0.5 },
-    );
-    await screen.wait(action("sidebar-open-terminal"));
     await openWorkspaceView(screen, "terminal");
-    await waitFor(
-      async () =>
-        !(await screen.evaluate(
-          "Boolean(document.querySelector('[data-sidebar=sidebar][data-mobile=true]'))",
-        )) && (await screen.visible(mobileView("terminal"))),
-    );
+    await screen.wait(mobileView("terminal"));
     await observe(client());
     await typeTerminal(client(), say(hostOs, "帯の矢印キー"));
     await observed(client(), "帯の矢印キー");
@@ -391,6 +381,11 @@ export async function workspaceScenario({
     await observed(client(), "帯の矢印キー");
     await shot("mobile-terminal");
     await record("スマホの全画面のTerminalでキーの帯から矢印とEnterを送る");
+    await back();
+    await screen.wait(mobileView("git"));
+    await back();
+    await screen.wait(mobileView("files"));
+    await shot("mobile-workspace");
     await openSidebar(screen);
     await screen.click(action("settings-open"));
     await screen.click(action("settings-keyboard"));
@@ -411,37 +406,17 @@ export async function workspaceScenario({
     await waitFor(
       async () => !(await screen.visible('[data-iori-view="settings"]')),
     );
+    await screen.click(mobileTerminal);
+    await screen.wait(mobileView("terminal"));
     await clearObserved(client());
     await screen.tap(`${mobileView("terminal")} [data-iori-key^="custom-"]`);
     await observed(client(), "決まった文字列キー");
     await record("キーボードの設定で決まった文字列のキーを足し、帯から送る");
     await back();
-    await screen.wait(mobileView("git"));
-    await back();
-    await screen.wait(mobileView("files"));
-    await shot("mobile-workspace");
-    await openSidebar(screen);
+    await screen.wait('[data-iori-view="mobile-list"]');
     await screen.wait(worktreeButton(fixture.repository));
-    await shot("mobile-drawer");
-    await back();
-    await waitFor(
-      async () => !(await screen.visible(action("sidebar-open-files"))),
-    );
-    // Back walks every View visited in this worktree, then the first screen.
-    const shown = () =>
-      screen.evaluate(
-        "document.querySelector('[data-iori-view=\"mobile-home\"]')?'home':[...document.querySelectorAll('[data-iori-mobile-view-kind]')].find(e=>!e.hidden)?.getAttribute('data-iori-workspace-panel')??''",
-      );
-    for (let step = 0; (await shown()) !== "home"; step++) {
-      assert.equal(step < 20, true, "戻る操作で最初の画面へ着く");
-      const before = await shown();
-      await back();
-      await waitFor(async () => (await shown()) !== before);
-    }
-    await shot("mobile-home");
-    await record(
-      "スマホの左端スワイプ・ドロワー選択とAndroid戻る操作（最初の画面まで）",
-    );
+    await shot("mobile-list");
+    await record("スマホでタブを切り替え、Androidの戻る操作で一覧へ戻る");
   }
 }
 

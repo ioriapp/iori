@@ -157,11 +157,7 @@ const realClients = new WeakMap<
   Awaited<ReturnType<typeof startRealClient>>
 >();
 
-async function registerRealClientThroughUi(
-  page: Page,
-  descriptor: Started,
-  platform: Exclude<ClientPlatform, "web">,
-) {
+async function registerRealClientThroughUi(page: Page, descriptor: Started) {
   await page
     .getByRole("textbox", { name: "Invitation", exact: true })
     .fill(descriptor.inviteText);
@@ -172,7 +168,7 @@ async function registerRealClientThroughUi(
   await page.getByRole("button", { name: "Register", exact: true }).click();
   await expect(
     page.getByRole("button", {
-      name: platform === "android" ? "Open sidebar" : "Add folder",
+      name: "Add folder",
       exact: true,
     }),
   ).toBeVisible();
@@ -317,11 +313,7 @@ export const test = base.extend<Fixtures>({
           if (queuedUiRegistration.has(instance)) {
             queuedUiRegistration.delete(instance);
             const registrationStarted = performance.now();
-            await registerRealClientThroughUi(
-              targetPage,
-              descriptor,
-              clientPlatform,
-            );
+            await registerRealClientThroughUi(targetPage, descriptor);
             info.annotations.push({
               type: "registrationMs",
               description: String(performance.now() - registrationStarted),
@@ -594,9 +586,7 @@ export async function registerWebHost(page: Page, app: App) {
 
 export async function openFolder(page: Page, app: App, mobile = false) {
   if (mobile)
-    await page
-      .getByRole("button", { name: "Open sidebar", exact: true })
-      .click();
+    await expect(page.locator('[data-iori-view="mobile-list"]')).toBeVisible();
   await page.getByRole("button", { name: "Add folder", exact: true }).click();
   const picker = page.locator('[data-iori-view="folder-picker"]');
   // The search box can turn into Browse when suggestions arrive. In Browse,

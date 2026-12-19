@@ -29,9 +29,10 @@ import { CliIcon } from "./CliIcon.tsx";
 import { useCurrentIconDefinition } from "./cli-icon-images.ts";
 import { CliStateDot, isStalledCliStatus, useTick } from "./CliStatus.tsx";
 import { elapsedTime } from "./teams/board-i18n.ts";
-import type { OpenWorktree } from "./MobileHome.tsx";
+import type { OpenWorktree } from "./mobile-attention.ts";
 import { basename, worktreeLabel } from "./workspace-panel.tsx";
-import { SidebarTrigger } from "./components/ui/sidebar.tsx";
+import { MobileListBack } from "./MobileListBack.tsx";
+import { NameEllipsis } from "./reading/PathEllipsis.tsx";
 import { StatusDot } from "./components/StatusDot.tsx";
 import { hasWindowChrome } from "./native.ts";
 import {
@@ -299,7 +300,7 @@ export function MobileWorkspace({
   location: OpenWorktree;
   t: (key: string) => string;
   /** Opens the list of shells to start a new View in this worktree. */
-  onNew: () => void;
+  onNew?: () => void;
   /** Closes the shown View, as a tab's × does; a Terminal keeps running. */
   onCloseView?: () => void;
   onStopChild?: () => void;
@@ -348,12 +349,7 @@ export function MobileWorkspace({
         className="mobile-location flex min-w-0 shrink-0 flex-wrap items-center gap-x-1 border-b border-border bg-background px-1 text-xs text-muted-foreground short-landscape:flex-nowrap"
         data-iori-part="mobile-location"
       >
-        <SidebarTrigger
-          className="size-11 min-h-[44px] min-w-[44px] shrink-0 text-muted-foreground hover:text-foreground"
-          title={t("Open sidebar")}
-          data-iori-action="sidebar-toggle"
-          aria-label={t("Open sidebar")}
-        />
+        <MobileListBack t={t} />
         <Popover>
           <PopoverTrigger asChild>
             <button
@@ -364,15 +360,13 @@ export function MobileWorkspace({
                 .join(" · ")}
             >
               <span className="flex w-full min-w-0 items-baseline gap-1">
-                <span className="truncate">{project}</span>
+                <NameEllipsis text={project} />
                 {branch && (
                   <>
                     <span aria-hidden="true" className="text-muted-foreground">
                       ·
                     </span>
-                    <span className="min-w-0 flex-[1_0_45%] truncate">
-                      {branch}
-                    </span>
+                    <NameEllipsis text={branch} className="flex-[1_0_45%]" />
                   </>
                 )}
               </span>
@@ -484,6 +478,7 @@ export function MobileWorkspace({
           aria-label={t("New tab")}
           title={t("New tab")}
           data-iori-action="workspace-add-tab"
+          disabled={!onNew}
           onClick={onNew}
         >
           <Plus className="size-4" aria-hidden="true" />

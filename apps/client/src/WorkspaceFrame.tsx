@@ -15,6 +15,9 @@ import type {
 import { cn } from "cn";
 import type {
   ForgeStatus,
+  FolderHistoryItem,
+  HostInfo,
+  Worktree,
   TerminalSummary,
   WorkspaceCommand,
 } from "@iori/protocol";
@@ -38,7 +41,11 @@ import {
   issueRepositoryKey,
   useIssueRepositories,
 } from "./issues/issue-repositories.ts";
-import type { OpenWorktree } from "./MobileHome.tsx";
+import { mobileAttention, type OpenWorktree } from "./mobile-attention.ts";
+import {
+  MobileAttentionSection,
+  useMobileAttention,
+} from "./MobileAttentionSection.tsx";
 import { hasWindowChrome, native } from "./native.ts";
 import { useIsMobile } from "./hooks/use-mobile.ts";
 import { useMobileWorkspaceRestore } from "./hooks/use-mobile-workspace.ts";
@@ -92,8 +99,6 @@ import {
 } from "./workspace/use-popout-files.ts";
 import {
   createWorkspaceStore,
-  rememberWorkspaceTerminal,
-  selectWorkspaceReadingWorktree,
   setWorkspaceViewState,
 } from "./workspace-state.ts";
 import {
@@ -162,6 +167,8 @@ type WorkspaceStatusCommandsState = {
 
 function WorkspaceFrameInner({
   mobileSession,
+  settingsOpen,
+  onMobileListChange,
   terminalToOpen,
   notificationPreferences,
   state,
@@ -218,7 +225,8 @@ function WorkspaceFrameInner({
     onUsageHostChange: (hostKey: string) => void;
     onStatusCommandsChange: (state: WorkspaceStatusCommandsState) => void;
   }) {
-  const { isMobile, openMobile, setOpenMobile } = useSidebar();
+  const { isMobile } = useSidebar();
+  const listScrollTop = useRef(0);
   const hosts = useMemo(() => state.initial?.hosts ?? [], [state.initial]);
   const nativeMobile = !native.isWebRuntime && Boolean(state.initial?.mobile);
   const mobileInput = native.isWebRuntime ? isMobile : nativeMobile;
@@ -235,17 +243,17 @@ function WorkspaceFrameInner({
   const dockRoot = useRef<HTMLDivElement>(null);
 
   const [folderHostKey, setFolderHostKey] = useState<string>();
-  const [shellPicker, setShellPicker] = useState<"home" | "workspace">();
+  const [shellPicker, setShellPicker] = useState<"list" | "workspace">();
   const shellPickerOpen = Boolean(shellPicker);
-  const homePicker = shellPicker === "home";
+  const listPicker = shellPicker === "list";
   // The launcher needs the target layout, but cancelling it isn't a visit.
-  const homeStart = useRef<
-    { target?: LastWorkspaceTarget; backToLocations?: () => void } | undefined
-  >(undefined);
+  const listStart = useRef<{ target?: LastWorkspaceTarget } | undefined>(
+    undefined,
+  );
   const rememberTarget = useCallback(
     (target: LastWorkspaceTarget) => {
-      if (homeStart.current && !homeStart.current.target)
-        homeStart.current.target = target;
+      if (listStart.current && !listStart.current.target)
+        listStart.current.target = target;
       else onLastWorkspaceTargetChange(target);
     },
     [onLastWorkspaceTargetChange],
@@ -253,11 +261,6 @@ function WorkspaceFrameInner({
   const setShellPickerOpen = useCallback((open: boolean) => {
     setShellPicker(open ? "workspace" : undefined);
   }, []);
-  const [homeReading, setHomeReading] = useState<{
-    scope: string;
-    kind: "files" | "git";
-    terminalId: string;
-  }>();
   const [quickOpen, setQuickOpen] = useState(false);
   const [quickOpenAll, setQuickOpenAll] = useState(false);
   const [quickOpenAllQuery, setQuickOpenAllQuery] = useState("");
@@ -334,6 +337,7 @@ function WorkspaceFrameInner({
     teamsEntry,
     teamBacks,
     teamGuards,
+    fileGuards,
     leaveTeams,
     openTeams,
     selectedTarget,
@@ -344,13 +348,11 @@ function WorkspaceFrameInner({
     setTabVisitHistory,
     shownMobileTab,
     openTarget,
-    goHome,
+    backToList,
     activateTab,
   } = useWorkspaceSelection({
-    onGoHome: mobileSession.clear,
+    onBackToList: mobileSession.clear,
     isMobile,
-    openMobile,
-    setOpenMobile,
     onLastWorkspaceTargetChange: rememberTarget,
     workspace,
     setTeamToOpen,
@@ -456,6 +458,7 @@ function WorkspaceFrameInner({
 
   const {
     layoutScope,
+    initialMobileStart,
     layoutLoading,
     loadedLayoutScope,
     layoutError,
@@ -539,7 +542,6 @@ function WorkspaceFrameInner({
     terminalClose,
     terminalCloseAllDialog,
     closeAllTerminals,
-    recentTerminal,
     splitGroup,
     dropSidebarView,
     dropPath,
@@ -571,7 +573,6 @@ function WorkspaceFrameInner({
     loadTerminals,
     activateTab,
     setTabVisitHistory,
-    homePicker,
     setShellPickerOpen,
     setClosedParents,
     removeTerminalRef,
@@ -620,8 +621,6 @@ function WorkspaceFrameInner({
     attentionItems,
     setAttentionToOpen,
     openAttention,
-    viewToOpen,
-    setViewToOpen,
     boardToOpen,
     setBoardToOpen,
     setBranchToOpen,
@@ -647,6 +646,9 @@ function WorkspaceFrameInner({
     childrenByHost,
     childDisplay,
     notificationPreferences,
+    onOpenNotification: () => {
+      listScrollTop.current = 0;
+    },
     cancelWorkspaceRestore: mobileSession.pending
       ? mobileSession.clear
       : undefined,
@@ -668,11 +670,9 @@ function WorkspaceFrameInner({
     addPanel,
     activateTab,
     openTerminal,
-    createTerminal,
     openTerminalInFolder,
     sendPathToTerminal:
       targetTerminals.length > 0 ? sendPathToTerminal : undefined,
-    recentTerminal,
     setTabVisitHistory,
     setTeamToOpen,
     setCreationTarget,
@@ -786,6 +786,7 @@ function WorkspaceFrameInner({
       (terminalLists[hostKey]?.terminals ?? []).filter(
         (terminal) =>
           samePath(terminal.worktreePath ?? terminal.cwd, path) &&
+          !terminal.teamPreviousParent &&
           !terminal.teamChild &&
           !childDisplay[hostKey]?.terminalIds.has(terminal.id),
       ),
@@ -813,59 +814,66 @@ function WorkspaceFrameInner({
 
   const closePicker = useCallback(
     (open: boolean) => {
-      if (!open && homePicker) goHome();
+      if (!open && listPicker) backToList();
       setShellPickerOpen(open);
     },
-    [goHome, homePicker, setShellPickerOpen],
+    [backToList, listPicker, setShellPickerOpen],
   );
-  const startingFromHome = Boolean(launchingItem && homeStart.current);
-  const homeTransition = homePicker || startingFromHome || Boolean(homeReading);
+  const startingFromList = Boolean(launchingItem && listStart.current);
+  const listTransition = listPicker || startingFromList;
+  // Only a fresh mobile Start can be replaced by the most recent conversation.
+  // A restored tab or an explicit destination (Board, a session, etc.) wins.
+  useLayoutEffect(() => {
+    const startTabId = initialMobileStart.current;
+    if (!startTabId || layoutLoading || loadedLayoutScope !== scope) return;
+    if (
+      !isMobile ||
+      !selectedTarget ||
+      activeTabId !== startTabId ||
+      hasPendingTransition ||
+      listTransition ||
+      launchingItem
+    ) {
+      initialMobileStart.current = undefined;
+      return;
+    }
+    if (shellStatus === "loading") return;
+    initialMobileStart.current = undefined;
+    const agent = sessionsForWorktree(currentHostKey, selectedTarget.cwd)
+      .filter((session) => session.cli)
+      .at(-1);
+    if (agent) openTerminal(agent, undefined, undefined, { startTabId });
+  }, [
+    activeTabId,
+    currentHostKey,
+    hasPendingTransition,
+    initialMobileStart,
+    isMobile,
+    launchingItem,
+    layoutLoading,
+    listTransition,
+    loadedLayoutScope,
+    openTerminal,
+    scope,
+    selectedTarget,
+    sessionsForWorktree,
+    shellStatus,
+  ]);
   useEffect(() => {
-    if (homePicker || startingFromHome || !homeStart.current) return;
-    const { target } = homeStart.current;
-    homeStart.current = undefined;
+    if (listPicker || startingFromList || !listStart.current) return;
+    const { target } = listStart.current;
+    listStart.current = undefined;
     if (
       target &&
       scope ===
         scopeKey(target.hostKey, target.workspacePath, target.worktreePath)
     )
       onLastWorkspaceTargetChange(target);
-  }, [homePicker, startingFromHome, scope, onLastWorkspaceTargetChange]);
-  useEffect(() => {
-    if (!homeReading) return;
-    if (homeReading.scope !== scope || !selectedTarget) {
-      setHomeReading(undefined);
-      return;
-    }
-    if (layoutLoading || loadedLayoutScope !== scope) return;
-    const id = addPanel(homeReading.kind);
-    if (id) {
-      workspace.update((current) =>
-        rememberWorkspaceTerminal(
-          selectWorkspaceReadingWorktree(
-            current,
-            id,
-            selectedTarget.worktree.path,
-          ),
-          homeReading.terminalId,
-        ),
-      );
-    }
-    setHomeReading(undefined);
-  }, [
-    homeReading,
-    scope,
-    selectedTarget,
-    layoutLoading,
-    loadedLayoutScope,
-    addPanel,
-    workspace,
-  ]);
-
+  }, [listPicker, startingFromList, scope, onLastWorkspaceTargetChange]);
   const activeTab = tabs.find((tab) => tab.id === activeTabId);
   const activeTerminalId = teamsHost ? undefined : activeTab?.terminalId;
   useEffect(() => {
-    if (!selectedTarget || teamsHost || homeTransition || hasPendingTransition)
+    if (!selectedTarget || teamsHost || listTransition || hasPendingTransition)
       return;
     const hostKey = selectedTarget.host.publicKey;
     const workspacePath = selectedTarget.folder.workspacePath;
@@ -892,7 +900,7 @@ function WorkspaceFrameInner({
     selectedTarget,
     teamsHost,
     activeTerminalId,
-    homeTransition,
+    listTransition,
     hasPendingTransition,
     childrenByHost,
     recordQuickOpenMru,
@@ -1109,7 +1117,6 @@ function WorkspaceFrameInner({
   useMobileWorkspaceRestore({
     session: mobileSession,
     isMobile,
-    openMobile,
     teamsHost,
     state,
     histories,
@@ -1117,15 +1124,13 @@ function WorkspaceFrameInner({
     historyError,
     selectedTarget,
     openTarget,
-    hasPendingTransition: hasPendingTransition || homeTransition,
+    hasPendingTransition: hasPendingTransition || listTransition,
     workspace,
     activeTabId,
   });
 
   useWorkspaceBackAndShortcuts({
     isMobile,
-    openMobile,
-    setOpenMobile,
     scope,
     tabs,
     activeTabId,
@@ -1154,11 +1159,11 @@ function WorkspaceFrameInner({
     visitedTargets,
     setVisitedTargets,
     openTarget,
-    goHome,
+    backToList,
     onBackHandler,
     shownMobileTab,
     hasPendingTransition:
-      hasPendingTransition || homeTransition || Boolean(launchingItem),
+      hasPendingTransition || listTransition || Boolean(launchingItem),
     requestTabFocus,
   });
 
@@ -1185,10 +1190,6 @@ function WorkspaceFrameInner({
       );
     };
 
-  const deferMobileHome =
-    isMobile &&
-    ((startingFromHome && !homePicker) ||
-      (!selectedTarget && (openingNotification || Boolean(teamsHost))));
   const openWorktrees: OpenWorktree[] = navigationHosts.flatMap((host) =>
     navigationFolders
       .filter((entry) => entry.host.publicKey === host.publicKey)
@@ -1197,25 +1198,46 @@ function WorkspaceFrameInner({
       ),
   );
 
-  const recentLocations = new Map(
-    isMobile && (!selectedTarget || homePicker)
-      ? openWorktrees.map(
-          ({ host, folder, worktree }) =>
-            [
-              quickOpenWorktreeId(
-                host.publicKey,
-                folder.workspacePath,
-                worktree.path,
-              ),
-              worktreeOrgKey(
-                host.publicKey,
-                folder.workspacePath,
-                worktree.path,
-              ),
-            ] as const,
-        )
+  const listVisible =
+    isMobile &&
+    !teamsHost &&
+    !openingNotification &&
+    (!selectedTarget || listPicker);
+  const listAttention = useMobileAttention(
+    isMobile
+      ? mobileAttention({
+          hosts,
+          worktrees: openWorktrees,
+          terminalLists,
+          childrenByHost,
+          shellLabel: t("Terminal"),
+        })
       : [],
+    listVisible && !settingsOpen,
   );
+  const attentionCount = isMobile
+    ? listAttention.unanswered.length
+    : attentionItems.length;
+  useLayoutEffect(() => {
+    if (!isMobile) return;
+    onMobileListChange({ attentionCount, back: () => leaveTeams(backToList) });
+    return () => onMobileListChange(undefined);
+  }, [isMobile, attentionCount, leaveTeams, backToList, onMobileListChange]);
+
+  const openListBoard = (
+    host: HostInfo,
+    folder: FolderHistoryItem,
+    worktree: Worktree,
+    conversation: string,
+  ) => {
+    setBoardToOpen({
+      hostKey: host.publicKey,
+      cwd: worktree.path,
+      conversation,
+    });
+    openTarget(host, folder, worktree);
+  };
+
   const target = selectedTarget;
   const startName = target
     ? target.folder.kind === "git"
@@ -1226,7 +1248,7 @@ function WorkspaceFrameInner({
         )
       : basename(target.worktree.path)
     : "";
-  const homeStartName =
+  const pickerStartName =
     target?.folder.kind === "git"
       ? `${basename(target.folder.workspacePath)} · ${startName}`
       : startName;
@@ -1337,53 +1359,64 @@ function WorkspaceFrameInner({
       : []),
   ];
 
-  const launcher = (large: boolean, startTabId?: string) => (
-    <WorkspaceLauncher
-      key={JSON.stringify([currentHostKey, target?.cwd, startTabId])}
-      readingViews={large && !isMobile ? readingViews : undefined}
-      onView={(kind) => addPanel(kind, undefined, "within", startTabId)}
-      onEscape={
-        startTabId && !isMobile ? () => cancelStartTab(startTabId) : undefined
-      }
-      maximized={Boolean(maximizedGroup)}
-      focusSearch={
-        large && !isMobile && !nativeMobile && startTabId === activeTabId
-      }
-      large={large}
-      startTabId={startTabId}
-      launchingItem={launchingItem}
-      reloadClis={reloadClis}
-      currentHostKey={currentHostKey}
-      cwd={target?.cwd}
-      locale={language}
-      active={!teamsHost}
-      hosts={hosts}
-      dock={dock}
-      shells={shells}
-      clis={cliList.clis}
-      cliError={cliError}
-      cliLoading={cliLoading}
-      defaultShellId={terminalList?.defaultShell}
-      shellStatus={shellStatus}
-      commands={workspaceCommands}
-      commandsStatus={commandsStatus}
-      commandTerminals={commandTerminals}
-      t={t}
-      setShellPickerOpen={setShellPickerOpen}
-      setTeamToOpen={setTeamToOpen}
-      openTeams={openTeams}
-      openWorkspaceCommands={openWorkspaceCommands}
-      createTerminal={createTerminal}
-      resumeExternalSession={resumeExternalSession}
-      runCommand={runCommand}
-      restartCommand={restartCommand}
-      stopCommand={stopCommand}
-      openTerminal={openTerminal}
-      loadTerminals={loadTerminals}
-      reloadCommands={reloadCommands}
-      chooseShell={chooseShell}
-    />
-  );
+  const mobileDisconnected =
+    isMobile && !state.connectedHosts.includes(currentHostKey);
+  const launcher = (large: boolean, startTabId?: string) => {
+    const controls = (
+      <WorkspaceLauncher
+        key={JSON.stringify([currentHostKey, target?.cwd, startTabId])}
+        readingViews={large && !isMobile ? readingViews : undefined}
+        onView={(kind) => addPanel(kind, undefined, "within", startTabId)}
+        onEscape={
+          startTabId && !isMobile ? () => cancelStartTab(startTabId) : undefined
+        }
+        maximized={Boolean(maximizedGroup)}
+        focusSearch={
+          large && !isMobile && !nativeMobile && startTabId === activeTabId
+        }
+        large={large}
+        startTabId={startTabId}
+        launchingItem={launchingItem}
+        reloadClis={reloadClis}
+        currentHostKey={currentHostKey}
+        cwd={target?.cwd}
+        locale={language}
+        active={!teamsHost && !mobileDisconnected}
+        hosts={hosts}
+        dock={dock}
+        shells={shells}
+        clis={cliList.clis}
+        cliError={cliError}
+        cliLoading={cliLoading}
+        defaultShellId={terminalList?.defaultShell}
+        shellStatus={shellStatus}
+        commands={workspaceCommands}
+        commandsStatus={commandsStatus}
+        commandTerminals={commandTerminals}
+        t={t}
+        setShellPickerOpen={setShellPickerOpen}
+        setTeamToOpen={setTeamToOpen}
+        openTeams={openTeams}
+        openWorkspaceCommands={openWorkspaceCommands}
+        createTerminal={createTerminal}
+        resumeExternalSession={resumeExternalSession}
+        runCommand={runCommand}
+        restartCommand={restartCommand}
+        stopCommand={stopCommand}
+        openTerminal={openTerminal}
+        loadTerminals={loadTerminals}
+        reloadCommands={reloadCommands}
+        chooseShell={chooseShell}
+      />
+    );
+    return isMobile ? (
+      <fieldset disabled={mobileDisconnected} className="contents">
+        {controls}
+      </fieldset>
+    ) : (
+      controls
+    );
+  };
 
   const startScreen = (startTabId?: string) =>
     target && (
@@ -1408,7 +1441,15 @@ function WorkspaceFrameInner({
     openTeams,
     setTeamToOpen,
     renderPanel: (props) => {
-      const panel = renderPanel?.(props);
+      const panel = renderPanel?.({
+        ...props,
+        registerFilesGuard: isMobile
+          ? (guard) => {
+              fileGuards.current.set(props.tabId, guard);
+              return () => fileGuards.current.delete(props.tabId);
+            }
+          : undefined,
+      });
       if (
         !native.isProductWeb ||
         !target ||
@@ -1580,7 +1621,7 @@ function WorkspaceFrameInner({
     terminalId:
       layoutReady &&
       !teamsHost &&
-      !homeTransition &&
+      !listTransition &&
       displayedTab?.kind === "terminal"
         ? displayedTab.terminalId
         : undefined,
@@ -1626,13 +1667,26 @@ function WorkspaceFrameInner({
                 host,
                 folder,
                 worktreesOf(folder).find((worktree) => worktree.primary),
-                true,
-                false,
               );
-            setOpenMobile(false);
           })
         }
-        attentionCount={attentionItems.length}
+        attentionCount={attentionCount}
+        mobileListVisible={listVisible && !settingsOpen}
+        listScrollTop={listScrollTop}
+        mobileUsage={mobileUsage}
+        mobileAttention={
+          isMobile && (
+            <MobileAttentionSection
+              attention={listAttention}
+              connectedHosts={state.connectedHosts}
+              onOpen={(item) => {
+                listScrollTop.current = 0;
+                void openAttention(item);
+              }}
+              t={t}
+            />
+          )
+        }
         onAttention={() => {
           void openAttention(attentionItems[0]);
         }}
@@ -1652,13 +1706,6 @@ function WorkspaceFrameInner({
           void reorderFolders(hostKey, paths)
         }
         observedHosts={state.observedHosts}
-        homeActive={!target && !teamsHost}
-        onHome={() => {
-          leaveTeams(() => {
-            goHome();
-            setOpenMobile(false);
-          });
-        }}
         teamsHostKey={teamsHost?.publicKey}
         onTeams={(host) => {
           setTeamToOpen(undefined);
@@ -1666,7 +1713,7 @@ function WorkspaceFrameInner({
         }}
         folders={navigationFolders}
         selected={
-          target && !teamsHost
+          !isMobile && target && !teamsHost
             ? {
                 hostKey: target.host.publicKey,
                 workspacePath: target.folder.workspacePath,
@@ -1679,15 +1726,16 @@ function WorkspaceFrameInner({
         onSelectWorktree={(host, folder, worktree) =>
           leaveTeams(() => {
             setTeamsHost(undefined);
-            openTarget(host, folder, worktree, true, false);
+            openTarget(host, folder, worktree);
           })
         }
-        onOpenView={(kind) =>
-          leaveTeams(() => {
-            setTeamsHost(undefined);
-            setViewToOpen({ scope, kind });
-          })
-        }
+        onNewTab={(host, folder, worktree) => {
+          dock.pendingPosition = undefined;
+          listStart.current = {};
+          openTarget(host, folder, worktree);
+          setShellPicker("list");
+        }}
+        onOpenBoard={openListBoard}
         onOpenCi={(host, folder, worktree, section) =>
           leaveTeams(() => {
             setTeamsHost(undefined);
@@ -1705,9 +1753,10 @@ function WorkspaceFrameInner({
           children:
             childDisplay[hostKey]?.byWorktree.get(hostPathKey(path)) ?? [],
           t,
-          activeTerminalId: teamsHost
-            ? undefined
-            : tabs.find((tab) => tab.id === activeTabId)?.terminalId,
+          activeTerminalId:
+            teamsHost || isMobile
+              ? undefined
+              : tabs.find((tab) => tab.id === activeTabId)?.terminalId,
           dragViews: !isMobile,
           errors: childErrors,
           branches: Object.fromEntries(
@@ -1724,8 +1773,22 @@ function WorkspaceFrameInner({
             const terminal = terminalLists[hostKey]?.terminals.find(
               (item) => item.id === child.terminalId,
             );
-            if (host && terminal) void openAttention({ host, terminal });
-            setOpenMobile(false);
+            if (!host) return;
+            if (terminal) void openAttention({ host, terminal });
+            else if (isMobile) {
+              const parent = openWorktrees.find(
+                (entry) =>
+                  entry.host.publicKey === hostKey &&
+                  samePath(entry.worktree.path, child.parentCwd),
+              );
+              if (parent)
+                openListBoard(
+                  host,
+                  parent.folder,
+                  parent.worktree,
+                  child.conversation,
+                );
+            }
           },
           onStop: (child) => void stopChild(hostKey, child),
           onDrag: (child) => (event) => {
@@ -1772,12 +1835,11 @@ function WorkspaceFrameInner({
                 ),
               );
             });
-            setOpenMobile(false);
           },
         })}
         isChildWorktree={isChildWorktreeFor}
         sessionsFor={sessionsForWorktree}
-        activeTerminalId={activeTerminalId}
+        activeTerminalId={isMobile ? undefined : activeTerminalId}
         onOpenTerminal={(terminalId, hostKey) => {
           const host = hosts.find((item) => item.publicKey === hostKey);
           const summary = terminalLists[hostKey]?.terminals.find(
@@ -1822,8 +1884,9 @@ function WorkspaceFrameInner({
         onRegisterNewHost={onRegisterNewHost}
       />
       <main
+        hidden={listVisible}
         className={cn(
-          "workspace-main relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background",
+          "workspace-main relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background [&[hidden]]:hidden",
           hasWindowChrome &&
             "pt-[var(--window-caption-height,35px)] has-[.workspace-content:not([hidden])_.iori-dock]:pt-0 has-[.workspace-content:not([hidden])_.mobile-location]:pt-0",
         )}
@@ -1874,14 +1937,15 @@ function WorkspaceFrameInner({
               </Button>
             </WorkspaceInlineAlert>
           )}
-          {!homePicker && terminalAlert}
+          {!shellPickerOpen && terminalAlert}
           <WorkspaceViewServicesContext.Provider value={viewServices}>
-            {deferMobileHome ? (
+            {isMobile &&
+            (startingFromList || (!selectedTarget && openingNotification)) ? (
               <TerminalWaiting t={t} />
             ) : (
               <WorkspaceBody
                 mobileUsage={mobileUsage}
-                target={isMobile && homePicker ? undefined : target}
+                target={isMobile && listPicker ? undefined : target}
                 readingPath={
                   isMobile && activeMobileTab
                     ? readingTabTarget(activeMobileTab, viewServices.worktrees)
@@ -1904,51 +1968,11 @@ function WorkspaceFrameInner({
                 layoutError={layoutError}
                 layoutLoading={layoutLoading}
                 layoutReady={layoutReady}
-                pendingOpen={Boolean(boardToOpen || viewToOpen || homeReading)}
+                pendingOpen={Boolean(boardToOpen)}
                 tabs={tabs}
                 activeMobileTab={activeMobileTab}
                 openWorktrees={openWorktrees}
                 dataNotices={dataNotices}
-                connectedHosts={state.connectedHosts}
-                mobileHome={{
-                  pinnedKeys: new Set(sidebarPinned),
-                  archivedKeys: new Set(sidebarArchived),
-                  recentWorktreeKeys: quickOpenMru.flatMap(({ id }) => {
-                    const key = recentLocations.get(id);
-                    return key ? [key] : [];
-                  }),
-                  onStart: ({ host, folder, worktree }, backToLocations) => {
-                    dock.pendingPosition = undefined;
-                    homeStart.current = { backToLocations };
-                    openTarget(host, folder, worktree);
-                    setShellPicker("home");
-                  },
-                  onView: (
-                    { worktree: { host, folder, worktree }, terminal },
-                    kind,
-                  ) => {
-                    setHomeReading({
-                      scope: scopeKey(
-                        host.publicKey,
-                        folder.workspacePath,
-                        worktree.path,
-                      ),
-                      kind,
-                      terminalId: terminal.id,
-                    });
-                    openTarget(host, folder, worktree);
-                  },
-                  onChild: async (host, terminalId) => {
-                    const terminal =
-                      terminalLists[host.publicKey]?.terminals.find(
-                        (entry) => entry.id === terminalId,
-                      ) ??
-                      (await readTerminals(host.publicKey))?.terminals.find(
-                        (entry) => entry.id === terminalId,
-                      );
-                    if (terminal) void openAttention({ host, terminal });
-                  },
-                }}
                 mobileContext={{
                   lastTerminalId: workspaceState.lastTerminalId,
                   boardConversation:
@@ -1960,7 +1984,9 @@ function WorkspaceFrameInner({
                 terminalLists={terminalLists}
                 sessionsFor={sessionsForWorktree}
                 hosts={hosts}
-                attentionItems={attentionItems}
+                attentionItems={
+                  isMobile ? listAttention.unanswered : attentionItems
+                }
                 childrenByHost={childrenByHost}
                 currentHostKey={currentHostKey}
                 dockRoot={dockRoot}
@@ -1971,28 +1997,19 @@ function WorkspaceFrameInner({
                 t={t}
                 startScreen={startScreen}
                 renderAll={renderAll}
-                onBoard={(item, conversation) => {
-                  setBoardToOpen({
-                    hostKey: item.host.publicKey,
-                    cwd: item.worktree.path,
-                    conversation,
-                  });
-                  openTarget(item.host, item.folder, item.worktree);
-                }}
-                onAttention={(item) => void openAttention(item)}
-                onOpenWorktree={(item) =>
-                  openTarget(item.host, item.folder, item.worktree)
-                }
-                onQuickOpen={() => handleQuickOpenAllChange(true)}
                 onRetryLoadLayout={() =>
                   void loadTargetLayout(scope, selectedTarget, isMobile)
                 }
                 onDiscardLayout={() => discardLayout(scope)}
                 onStopChild={(child) => void stopChild(currentHostKey, child)}
-                onNewMobileTab={() => {
-                  dock.pendingPosition = undefined;
-                  setShellPickerOpen(true);
-                }}
+                onNewMobileTab={
+                  mobileDisconnected
+                    ? undefined
+                    : () => {
+                        dock.pendingPosition = undefined;
+                        setShellPickerOpen(true);
+                      }
+                }
                 onOpenView={(kind, conversation) => {
                   const id = addPanel(kind);
                   if (id && kind === "board" && conversation)
@@ -2029,9 +2046,6 @@ function WorkspaceFrameInner({
         setFolderHostKey={setFolderHostKey}
         shellPickerOpen={shellPickerOpen}
         setShellPickerOpen={closePicker}
-        backToLocations={
-          homePicker ? homeStart.current?.backToLocations : undefined
-        }
         hosts={hosts}
         selectedTarget={selectedTarget}
         teamsHostRef={teamsHostRef}
@@ -2047,11 +2061,11 @@ function WorkspaceFrameInner({
         leaveTeams={leaveTeams}
         openFolder={openFolder}
         shellPickerContent={
-          homePicker && target ? (
+          target && (
             <>
               <div className="min-w-0 [overflow-wrap:anywhere]">
                 <h2 className="font-semibold">
-                  {t("Start in {name}").replace("{name}", homeStartName)}
+                  {t("Start in {name}").replace("{name}", pickerStartName)}
                 </h2>
                 <p className="text-xs text-muted-foreground">
                   {target.host.hostName} · {target.cwd}
@@ -2084,8 +2098,6 @@ function WorkspaceFrameInner({
                 {t("Cancel")}
               </Button>
             </>
-          ) : (
-            launcher(false)
           )
         }
       />

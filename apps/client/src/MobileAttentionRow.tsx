@@ -7,7 +7,7 @@ import { NameEllipsis } from "./reading/PathEllipsis.tsx";
 import { CliElapsed, CliStateDot } from "./CliStatus.tsx";
 import { Button } from "./components/ui/button.tsx";
 import { connection } from "./connection.ts";
-import type { MobileHomeAttentionItem } from "./mobile-home-model.ts";
+import type { MobileAttentionItem } from "./mobile-attention.ts";
 import type { CliApproval } from "@iori/protocol";
 
 export function MobileAttentionRow({
@@ -16,26 +16,25 @@ export function MobileAttentionRow({
   approval,
   connected,
   resolved,
+  decision,
   retain,
   onOpen,
   t,
 }: {
-  item: MobileHomeAttentionItem;
+  item: MobileAttentionItem;
   started?: string;
   approval?: CliApproval;
   connected: boolean;
   resolved: boolean;
-  retain: () => (sent: boolean) => void;
+  decision?: "allow" | "deny";
+  retain: (decision: "allow" | "deny") => (sent: boolean) => void;
   onOpen: () => void;
   t: (key: string) => string;
 }) {
   const { host, terminal } = item;
   const detail = terminal.cliStatus?.attention;
   const card = useRef<HTMLElement>(null);
-  const [pending, setPending] = useState<{
-    decision: "allow" | "deny";
-    height?: number;
-  }>();
+  const [height, setHeight] = useState<number>();
   const [failed, setFailed] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -69,11 +68,8 @@ export function MobileAttentionRow({
   async function respond(decision: "allow" | "deny") {
     if (!connected || !approval || sending.current) return;
     sending.current = true;
-    const finish = retain();
-    setPending({
-      decision,
-      height: card.current?.getBoundingClientRect().height,
-    });
+    const finish = retain(decision);
+    setHeight(card.current?.getBoundingClientRect().height);
     setFailed(false);
     try {
       const response = await connection.requestHost(
@@ -83,11 +79,11 @@ export function MobileAttentionRow({
       );
       if (!response?.ok) throw new Error("approval_send_failed");
       finish(response.result.status === "sent");
-      if (response.result.status === "unavailable") setUnavailable(true);
+      if (response.result.status !== "sent") setUnavailable(true);
     } catch {
       finish(false);
       sending.current = false;
-      setPending(undefined);
+      setHeight(undefined);
       setFailed(true);
     }
   }
@@ -96,12 +92,12 @@ export function MobileAttentionRow({
   return (
     <article
       ref={card}
-      style={{ minHeight: pending?.height }}
+      style={{ minHeight: height }}
       className={cn(
         "mb-2.5 rounded-md border p-3 text-sm",
         connected
           ? "border-status-waiting-border bg-status-waiting-bg"
-          : "border-border bg-muted/40 text-muted-foreground",
+          : "border-border bg-muted/40 text-muted-foreground opacity-70",
       )}
       data-iori-attention-terminal={terminal.id}
       onClick={(event) => {
@@ -208,7 +204,7 @@ export function MobileAttentionRow({
           role="status"
           className="mt-2.5 flex min-h-11 items-center justify-end font-medium"
         >
-          {t(pending?.decision === "allow" ? "Allowed" : "Denied")}
+          {t(decision === "allow" ? "Allowed" : "Denied")}
         </div>
       )}
       {inline && !resolved && (
@@ -230,8 +226,8 @@ export function MobileAttentionRow({
             type="button"
             size="touch"
             className="min-w-16 px-2 @min-[23rem]:min-w-22"
-            pending={pending?.decision === "allow"}
-            disabled={!connected || !!pending}
+            pending={decision === "allow"}
+            disabled={!connected || !!decision}
             onClick={() => void respond("allow")}
           >
             {t("approval.allow")}
@@ -241,8 +237,8 @@ export function MobileAttentionRow({
             size="touch"
             className="min-w-16 px-2 @min-[23rem]:min-w-22"
             variant="outline"
-            pending={pending?.decision === "deny"}
-            disabled={!connected || !!pending}
+            pending={decision === "deny"}
+            disabled={!connected || !!decision}
             onClick={() => void respond("deny")}
           >
             {t("Deny")}

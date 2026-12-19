@@ -14,14 +14,18 @@ test(
   async ({ page, registeredApp: app }) => {
     // An older worker can deliver a click without a preparation message.
     await page.addInitScript(() => {
-      document.addEventListener("test-click", (event) => {
+      let target: { hostKey?: string; terminalId?: string };
+      document.addEventListener("test-target", (event) => {
         const { ioriHostKey, ioriTerminalId } = (event.target as HTMLElement)
           .dataset;
+        target = { hostKey: ioriHostKey, terminalId: ioriTerminalId };
+      });
+      document.addEventListener("test-click", () => {
         navigator.serviceWorker.dispatchEvent(
           new MessageEvent("message", {
             data: {
               type: "iori:notification-click",
-              target: { hostKey: ioriHostKey, terminalId: ioriTerminalId },
+              target,
             },
           }),
         );
@@ -34,10 +38,12 @@ test(
     const first = await terminalId(visibleTerminal(page));
     await launch(page, app.cliId);
     const second = await terminalId(visibleTerminal(page));
-    const click = (id: string) =>
+    const target = (id: string) =>
       page
         .locator(`[data-iori-view="terminal"][data-iori-terminal-id="${id}"]`)
-        .dispatchEvent("test-click");
+        .dispatchEvent("test-target");
+    const click = () =>
+      page.locator('[data-iori-view="workspace"]').dispatchEvent("test-click");
     const loading = page.getByRole("status").filter({ hasText: "Loading" });
     const files = page.getByRole("tree", { name: "Files" });
     const filesButton = page.getByRole("button", {
@@ -47,15 +53,18 @@ test(
     await filesButton.tap();
     await expect(files).toBeVisible();
     await app.faults.hold("terminal.list");
-    await click(first);
+    await target(first);
+    await click();
     await expect(loading).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(loading).toBeHidden();
     await expect(files).toBeVisible();
 
-    await click(first);
+    await target(first);
+    await click();
     await expect(loading).toBeVisible();
-    await click(second);
+    await target(second);
+    await click();
     await app.faults.clear();
     await expect(visibleTerminal(page)).toHaveAttribute(
       "data-iori-terminal-id",
@@ -66,7 +75,8 @@ test(
     await filesButton.tap();
     await expect(files).toBeVisible();
     await app.faults.hold("terminal.list");
-    await click(first);
+    await target(first);
+    await click();
     await expect(loading).toBeVisible();
     await app.request("terminal.close", { terminalId: first, confirm: true });
     await expect(loading).toBeHidden();
@@ -76,19 +86,21 @@ test(
       page.getByRole("heading", { name: "Old notes" }),
     ).toBeVisible();
 
-    await page.getByRole("button", { name: "Open sidebar" }).tap();
+    // Leaving the workspace unmounts the Terminal. The push still has its target.
+    await target(second);
+    await page.getByRole("button", { name: "Back to list" }).tap();
     await page.getByRole("button", { name: "Settings", exact: true }).tap();
     await page.getByRole("button", { name: "Connection", exact: true }).tap();
     const relay = page.getByLabel("Relay URL");
     await relay.fill("https://relay.example.test");
     const confirm = page.getByRole("dialog", { name: "Save changes?" });
-    await click(second);
+    await click();
     await confirm.getByRole("button", { name: "Cancel" }).tap();
     await expect(loading).toBeHidden();
     await expect(relay).toHaveValue("https://relay.example.test");
 
     await app.faults.fail("host.relay.set");
-    await click(second);
+    await click();
     await confirm.getByRole("button", { name: "Save", exact: true }).tap();
     await expect(confirm).toBeHidden();
     await expect(loading).toBeHidden();

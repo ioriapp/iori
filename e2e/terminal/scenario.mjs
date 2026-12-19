@@ -291,13 +291,14 @@ async function terminalRows(client) {
 }
 // A new Terminal starts with the Host's default shell in the opened folder:
 // from the start screen, or from "New tab" (the tab bar, or the Mobile row).
-export async function create(client) {
+export async function create(client, cwd) {
+  if (cwd && (await client.screen.visible('[data-iori-view="mobile-list"]')))
+    await selectFolder(client, cwd);
   const shownId = () =>
     client.screen.evaluate(
       `${shownPane}?.getAttribute('data-iori-terminal-id')??''`,
     );
-  // Mobile keeps the sidebar rows only while the drawer is open, so the new
-  // Terminal is also recognized as the View that replaces the shown one.
+  // On mobile the list disappears when a Terminal opens. Use the visible pane.
   const mobile = await client.screen.visible(
     '[data-iori-part="mobile-location"]',
   );
@@ -352,14 +353,6 @@ export async function open(
     await runPhase(phase, `${prefix}/select-terminal`, () =>
       client.screen.click(row(id)),
     );
-    // The closing drawer returns focus to its trigger; type after it is gone.
-    await runPhase(phase, `${prefix}/drawer-closed`, () =>
-      waitFor(() =>
-        client.screen.evaluate(
-          "!document.querySelector('[data-sidebar=sidebar][data-mobile=true]')",
-        ),
-      ),
-    );
   }
   await runPhase(phase, `${prefix}/pane-visible`, () =>
     waitFor(() =>
@@ -378,7 +371,7 @@ export async function open(
   return !shown;
 }
 // "Close" ends the Terminal from its sidebar row: the right-click menu on PC,
-// or a long press in the phone's drawer.
+// or a long press in the phone's list.
 export async function requestClose(client, id) {
   await openSidebar(client);
   if (client.browser.webdriver) await client.screen.contextMenu(row(id));
@@ -394,16 +387,6 @@ export async function closedRow(client, id) {
       `!document.querySelector(${JSON.stringify(row(id))})`,
     ),
   );
-  // The phone closed it from the drawer; go back to the work surface.
-  const drawer = '[data-sidebar="sidebar"][data-mobile="true"]';
-  if (await client.screen.visible(drawer)) {
-    await client.screen.key("Escape");
-    await waitFor(() =>
-      client.screen.evaluate(
-        `!document.querySelector(${JSON.stringify(drawer)})`,
-      ),
-    );
-  }
 }
 async function interrupt(client) {
   // Ctrl+C goes to the shown Terminal, as typing does.
@@ -1146,14 +1129,11 @@ export async function selectFolder(client, cwd) {
   await waitFor(
     async () =>
       (await current()) === cwd ||
-      (await client.screen.visible('[data-iori-view="mobile-home"]')) ||
       (await client.screen.visible(
         `button[data-iori-worktree-path=${JSON.stringify(cwd)}]`,
       )),
   );
   if ((await current()) === cwd) return;
-  if (await client.screen.visible('[data-iori-view="mobile-home"]'))
-    await openSidebar(client);
   await client.screen.click(
     `button[data-iori-worktree-path=${JSON.stringify(cwd)}]`,
   );

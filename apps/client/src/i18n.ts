@@ -347,6 +347,10 @@ const japanese: Record<string, string> = {
   "Could not save the reading position.":
     "スクロール位置を保存できませんでした。",
   "Back to list": "一覧へ戻る",
+  "Back to changes": "変更に戻る",
+  "Back to history": "履歴に戻る",
+  "Back to Issues": "Issuesに戻る",
+  "Back to CI": "CIに戻る",
   "Hide list": "一覧を非表示",
   "Show list": "一覧を表示",
   "Back to file tree": "ファイルツリーへ戻る",
@@ -875,7 +879,6 @@ const japanese: Record<string, string> = {
   "Could not load worktrees. Check Git and retry.":
     "worktreeを読み込めませんでした。Gitの状態を確認してから、もう一度お試しください。",
 
-  Home: "ホーム",
   "Host settings": "Hostの設定",
   Start: "開始",
   "Create worktree": "作成",
@@ -2497,7 +2500,6 @@ const japanese: Record<string, string> = {
   "No shells found": "シェルが見つかりませんでした",
   "No shells were returned by this Host":
     "このHostで使えるシェルはありません。",
-  "Open sidebar": "サイドバーを開く",
   "Open tabs": "開いているタブ",
   "Opened folder": "開いたフォルダー",
   "Could not reorder folders. Retry.":
@@ -2527,8 +2529,6 @@ const japanese: Record<string, string> = {
   "Move down": "下へ移動",
   "1 conversation": "会話 1件",
   "{count} conversations": "会話 {count}件",
-  "1 team": "チーム 1件",
-  "{count} teams": "チーム {count}件",
   "Advanced settings": "詳細設定",
   "Type a message…": "メッセージを入力…",
   "Terminal text size": "Terminalの文字サイズ",
@@ -2590,10 +2590,6 @@ const japanese: Record<string, string> = {
   "Open the CLI screen to check the approval status.":
     "CLIの画面を開いて承認の状態を確認してください。",
   "Switch terminals": "Terminalを切り替え",
-  "Folders and worktrees": "フォルダーとworktree",
-  "Select a location": "場所を選択",
-  Pinned: "ピン留め",
-  "No folders or worktrees yet.": "フォルダーやworktreeはまだありません。",
   "Select a folder or worktree in the sidebar.":
     "サイドバーからフォルダーまたはworktreeを選んでください。",
   "No active folders or worktrees.":
@@ -2605,7 +2601,6 @@ const japanese: Record<string, string> = {
   "No folders, worktrees, or Agents yet.":
     "フォルダー、worktree、Agentはまだありません。",
   Sidebar: "サイドバー",
-  "Displays the mobile sidebar.": "サイドバーを表示します。",
   Suggestions: "候補",
   Worktree: "Worktree",
   invalid_request: "入力内容を確認してください。",

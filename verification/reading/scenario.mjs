@@ -50,10 +50,8 @@ export async function readingScenario({
     await screen.click("button" + attr("data-iori-worktree-path", path));
     await currentWorktree(path);
   };
-  // PC uses its tab or + menu; Mobile keeps the drawer's entries.
   const show = async (kind) => {
     view = kind;
-    if (mobile) await openSidebar(screen);
     await openWorkspaceView(screen, kind);
     if (mobile)
       await waitFor(() =>

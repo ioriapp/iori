@@ -35,6 +35,7 @@ import { childFailure, elapsedTime, endedSummary } from "./board-i18n.ts";
 export type ChildRowProps = {
   hostKey: string;
   isRemoving?: (path: string) => boolean;
+  openBoardIfMissing?: boolean;
   children: ChildSummary[];
   activeTerminalId?: string;
   t: (key: string) => string;
@@ -156,7 +157,9 @@ export function ChildRows(props: ChildRowProps) {
             ]
               .filter(Boolean)
               .join(" · ")}
-            disabled={removing || !child.terminalId}
+            disabled={
+              removing || (!child.terminalId && !props.openBoardIfMissing)
+            }
             draggable={!removing && dragViews && !!child.terminalId}
             onDragStart={onDrag(child)}
             onClick={() => onOpen(child)}
@@ -171,7 +174,7 @@ export function ChildRows(props: ChildRowProps) {
                 />
                 <span
                   className={cn(
-                    "nav-child-role shrink-0",
+                    "nav-child-role shrink-0 mobile:max-w-[35%] mobile:truncate",
                     isCurrent
                       ? "font-semibold text-foreground"
                       : "font-medium text-foreground/65",
@@ -179,9 +182,17 @@ export function ChildRows(props: ChildRowProps) {
                 >
                   {child.role}
                 </span>
-                <span className="nav-child-task min-w-0 flex-1 truncate text-sidebar-muted-foreground">
-                  {child.title}
-                </span>
+                {props.openBoardIfMissing ? (
+                  <MiddleEllipsis
+                    text={child.title}
+                    twoLines
+                    className="nav-child-task min-w-0 flex-1 leading-snug text-sidebar-muted-foreground"
+                  />
+                ) : (
+                  <span className="nav-child-task min-w-0 flex-1 truncate text-sidebar-muted-foreground">
+                    {child.title}
+                  </span>
+                )}
                 <Elapsed child={child} current={isCurrent} />
               </span>
               <span

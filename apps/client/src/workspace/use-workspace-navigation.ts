@@ -33,18 +33,14 @@ import {
 } from "./types.ts";
 
 export function useWorkspaceSelection({
-  onGoHome,
+  onBackToList,
   isMobile,
-  openMobile,
-  setOpenMobile,
   onLastWorkspaceTargetChange,
   workspace,
   setTeamToOpen,
 }: {
-  onGoHome: () => void;
+  onBackToList: () => void;
   isMobile: boolean;
-  openMobile: boolean;
-  setOpenMobile: (open: boolean) => void;
   onLastWorkspaceTargetChange: (target: LastWorkspaceTarget) => void;
   workspace: ReturnType<typeof createWorkspaceStore>;
   setTeamToOpen: (value: TeamToOpen | undefined) => void;
@@ -57,6 +53,7 @@ export function useWorkspaceSelection({
   const [teamsEntry, setTeamsEntry] = useState(0);
   const teamBacks = useRef(new Map<string, () => boolean>());
   const teamGuards = useRef(new Map<string, LeaveGuard>());
+  const fileGuards = useRef(new Map<string, LeaveGuard>());
   const teamsHostRef = useRef(teamsHost);
   teamsHostRef.current = teamsHost;
 
@@ -86,9 +83,6 @@ export function useWorkspaceSelection({
   const openTeams = useCallback(
     (host: HostInfo, page?: "agents" | "teams") => {
       leaveTeams(() => {
-        // A worktree selected only inside the drawer was never shown.
-        if (isMobile && openMobile)
-          setSelectedTarget(shownMobileTarget.current);
         setTeamsInitialPage(page);
         setTeamsEntry((value) => value + 1);
         if (page === "agents") setTeamToOpen(undefined);
@@ -98,14 +92,13 @@ export function useWorkspaceSelection({
             : [...current, host],
         );
         setTeamsHost(host);
-        setOpenMobile(false);
       });
     },
-    [isMobile, leaveTeams, openMobile, setOpenMobile, setTeamToOpen],
+    [leaveTeams, setTeamToOpen],
   );
 
   useEffect(() => {
-    if (isMobile && (openMobile || teamsHost)) return;
+    if (isMobile && teamsHost) return;
     const previous = shownMobileTarget.current;
     shownMobileTarget.current = selectedTarget;
     if (
@@ -124,7 +117,7 @@ export function useWorkspaceSelection({
         )
     )
       setVisitedTargets((stack) => [...stack, previous]);
-  }, [isMobile, openMobile, selectedTarget, teamsHost]);
+  }, [isMobile, selectedTarget, teamsHost]);
 
   const openTarget = useCallback(
     (
@@ -132,12 +125,9 @@ export function useWorkspaceSelection({
       folder: FolderHistoryItem,
       worktree?: Worktree,
       rememberPrevious = true,
-      closeDrawer = true,
     ): void => {
       if (teamsHostRef.current && rememberPrevious) {
-        leaveTeams(() =>
-          openTarget(host, folder, worktree, rememberPrevious, closeDrawer),
-        );
+        leaveTeams(() => openTarget(host, folder, worktree, rememberPrevious));
         return;
       }
       const primary = folder.worktrees?.find((item) => item.primary);
@@ -174,27 +164,37 @@ export function useWorkspaceSelection({
         worktreePath: selectedWorktree.path,
       });
       void connection.selectHost(host.publicKey);
-      if (isMobile && closeDrawer) setOpenMobile(false);
     },
-    [
-      isMobile,
-      leaveTeams,
-      onLastWorkspaceTargetChange,
-      selectedTarget,
-      setOpenMobile,
-    ],
+    [isMobile, leaveTeams, onLastWorkspaceTargetChange, selectedTarget],
   );
 
-  const goHome = useCallback(() => {
-    onGoHome();
-    // A new trip from Home must not inherit visits from any worktree.
-    shownMobileTarget.current = undefined;
-    shownMobileTab.current = undefined;
-    setVisitedTargets([]);
-    setTabVisitHistories({});
-    setSelectedTarget(undefined);
+  const backToList = useCallback(() => {
+    // Back may already have returned from Files to a previous tab. Leaving
+    // the workspace unmounts every retained editor, including the hidden ones.
+    const { activeTabId } = workspace.getSnapshot();
+    const pending = [...fileGuards.current].sort(
+      ([a], [b]) => Number(b === activeTabId) - Number(a === activeTabId),
+    );
+    const next = () => {
+      const entry = pending.shift();
+      if (entry) {
+        const [tabId, guard] = entry;
+        guard(next, () => {
+          workspace.update((current) => selectWorkspaceTab(current, tabId));
+        });
+        return;
+      }
+      onBackToList();
+      // A new trip from the list must not inherit visits from any worktree.
+      shownMobileTarget.current = undefined;
+      shownMobileTab.current = undefined;
+      setVisitedTargets([]);
+      setTabVisitHistories({});
+      setSelectedTarget(undefined);
+    };
+    next();
     return Boolean(selectedTarget);
-  }, [onGoHome, selectedTarget]);
+  }, [onBackToList, selectedTarget, workspace]);
 
   const scope = selectedTarget
     ? scopeKey(
@@ -218,7 +218,7 @@ export function useWorkspaceSelection({
 
   const activateTab = useCallback(
     (id: string) => {
-      // A restored tab behind the drawer has not been visited. Only the tab
+      // A restored layout may have a different tab selected. Only the tab
       // actually shown in this worktree can precede the newly opened one.
       const previous = isMobile
         ? shownMobileTab.current?.scope === scope
@@ -241,6 +241,7 @@ export function useWorkspaceSelection({
     teamsEntry,
     teamBacks,
     teamGuards,
+    fileGuards,
     leaveTeams,
     openTeams,
     selectedTarget,
@@ -252,7 +253,7 @@ export function useWorkspaceSelection({
     setTabVisitHistory,
     shownMobileTab,
     openTarget,
-    goHome,
+    backToList,
     activateTab,
   };
 }
@@ -277,7 +278,6 @@ export function useWorkspaceRestoreAndRemoval({
     folder: FolderHistoryItem,
     worktree?: Worktree,
     rememberPrevious?: boolean,
-    closeDrawer?: boolean,
   ) => void;
 }) {
   const restoredTargetKey = useRef("");
@@ -357,8 +357,6 @@ export function useWorkspaceRestoreAndRemoval({
 
 export function useWorkspaceBackAndShortcuts({
   isMobile,
-  openMobile,
-  setOpenMobile,
   scope,
   tabs,
   activeTabId,
@@ -387,15 +385,13 @@ export function useWorkspaceBackAndShortcuts({
   visitedTargets,
   setVisitedTargets,
   openTarget,
-  goHome,
+  backToList,
   onBackHandler,
   shownMobileTab,
   hasPendingTransition,
   requestTabFocus,
 }: {
   isMobile: boolean;
-  openMobile: boolean;
-  setOpenMobile: (open: boolean) => void;
   scope: string;
   tabs: WorkspaceTab[];
   activeTabId: string;
@@ -433,15 +429,13 @@ export function useWorkspaceBackAndShortcuts({
     folder: FolderHistoryItem,
     worktree?: Worktree,
     rememberPrevious?: boolean,
-    closeDrawer?: boolean,
   ) => void;
-  goHome: () => boolean;
+  backToList: () => boolean;
   onBackHandler: (handler: () => boolean) => void;
   shownMobileTab: RefObject<{ scope: string; id: string } | undefined>;
   hasPendingTransition: boolean;
   requestTabFocus: (tabId: string) => void;
 }) {
-  const touchStart = useRef<{ x: number; y: number } | undefined>(undefined);
   const keySequence = useRef(false);
   // Each Back skips closed tabs and consecutive visits to the displayed tab.
   // The detail views and Radix layers contribute their own history entries.
@@ -460,71 +454,17 @@ export function useWorkspaceBackAndShortcuts({
   }
   useWebBackDepth(depth);
 
-  // Mobile: a swipe from the left edge opens the sidebar drawer. Vertical
-  // scrolling wins whenever the gesture moves more vertically.
-  useEffect(() => {
-    if (!isMobile) return;
-    const handleTouchStart = (event: TouchEvent) => {
-      if (openMobile || event.touches.length !== 1) {
-        touchStart.current = undefined;
-        return;
-      }
-      const touch = event.touches[0];
-      touchStart.current =
-        touch && touch.clientX <= 24
-          ? { x: touch.clientX, y: touch.clientY }
-          : undefined;
-    };
-    const handleTouchMove = (event: TouchEvent) => {
-      const start = touchStart.current;
-      const touch = event.touches[0];
-      if (!start || !touch || openMobile) return;
-      const deltaX = touch.clientX - start.x;
-      const deltaY = Math.abs(touch.clientY - start.y);
-      if (deltaX > 0 && deltaX > deltaY) {
-        if (event.cancelable) event.preventDefault();
-        if (deltaX > 60) setOpenMobile(true);
-      } else if (deltaY > deltaX) {
-        touchStart.current = undefined;
-      }
-    };
-    const handleTouchFinish = (event: TouchEvent) => {
-      const start = touchStart.current;
-      const touch = event.changedTouches[0];
-      touchStart.current = undefined;
-      if (!start || !touch || openMobile) return;
-      const deltaX = touch.clientX - start.x;
-      const deltaY = Math.abs(touch.clientY - start.y);
-      if (deltaX > 60 && deltaX > deltaY) setOpenMobile(true);
-    };
-    document.addEventListener("touchstart", handleTouchStart, true);
-    document.addEventListener("touchmove", handleTouchMove, {
-      capture: true,
-      passive: false,
-    });
-    document.addEventListener("touchend", handleTouchFinish, true);
-    document.addEventListener("touchcancel", handleTouchFinish, true);
-    return () => {
-      touchStart.current = undefined;
-      document.removeEventListener("touchstart", handleTouchStart, true);
-      document.removeEventListener("touchmove", handleTouchMove, true);
-      document.removeEventListener("touchend", handleTouchFinish, true);
-      document.removeEventListener("touchcancel", handleTouchFinish, true);
-    };
-  }, [isMobile, openMobile, setOpenMobile]);
-
   useEffect(() => {
     if (!isMobile || !scope) {
       shownMobileTab.current = undefined;
       return;
     }
-    if (openMobile || teamsHost || hasPendingTransition) return;
+    if (teamsHost || hasPendingTransition) return;
     const id = tabs.find((tab) => tab.id === activeTabId)?.id ?? tabs[0]?.id;
     shownMobileTab.current = id ? { scope, id } : undefined;
   }, [
     isMobile,
     scope,
-    openMobile,
     teamsHost,
     hasPendingTransition,
     tabs,
@@ -551,10 +491,6 @@ export function useWorkspaceBackAndShortcuts({
     }
     if (maximizedGroup) {
       closeMaximize();
-      return true;
-    }
-    if (isMobile && openMobile) {
-      setOpenMobile(false);
       return true;
     }
     if (teamsHost) {
@@ -594,20 +530,18 @@ export function useWorkspaceBackAndShortcuts({
       return true;
     }
     // Mobile came to the worktree from its first screen.
-    return isMobile ? goHome() : false;
+    return isMobile ? backToList() : false;
   }, [
     backHandlers,
     closeMaximize,
     dock,
     folderHostKey,
-    goHome,
+    backToList,
     isMobile,
     leaveTeams,
     maximizedGroup,
-    openMobile,
     openTarget,
     setFolderHostKey,
-    setOpenMobile,
     setShellPickerOpen,
     setTabVisitHistory,
     setTeamsHost,

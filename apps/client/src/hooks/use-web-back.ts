@@ -62,7 +62,7 @@ export function useWebBack(
           observer.observe(layer, { attributeFilter: ["data-state"] });
       }
       if (removing.current) return;
-      // A reloading workspace already owns an entry. Its drawer and dialogs
+      // A reloading workspace already owns an entry. Its dialogs
       // must still respond to Back while the Host is reconnecting.
       const next = isMobile
         ? Math.max(screens, Number(restoring)) +

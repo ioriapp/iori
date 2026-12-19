@@ -47,7 +47,6 @@ import {
   rejectUsedInvitation,
   openSettingsSection,
   openSidebar,
-  closeSidebar,
   relayConnection,
   dismissNotificationPrompt,
 } from "../../e2e/connection/scenario.mjs";
@@ -90,10 +89,7 @@ async function cliForHost() {
 async function relayCli(client, cwd, prompt) {
   const screen = client.screen;
   await screen.click('[data-iori-action="settings-close"]');
-  if (client === android) {
-    await dismissNotificationPrompt(client);
-    await closeSidebar(screen);
-  }
+  if (client === android) await dismissNotificationPrompt(client);
   if (!cliTerminals.has(client)) {
     await openFolder(
       screen,
@@ -113,9 +109,10 @@ async function relayCli(client, cwd, prompt) {
       await screen.input(argumentsField, argumentsValue);
       await screen.click(`${row} [data-iori-action="save-cli-settings"]`);
     }
+    // On Android, leave the AI Agents detail before returning to the workspace list.
+    if (client === android) adb(["shell", "input", "keyevent", "4"]);
     await openSidebar(screen);
     await returnToWorktree(screen, cwd);
-    if (client === android) await closeSidebar(screen);
     await create(client);
     const panes = () =>
       screen.evaluate(

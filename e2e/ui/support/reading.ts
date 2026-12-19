@@ -42,13 +42,18 @@ export async function openReading(
 ) {
   await app.open(page);
   await openFolder(page, app, mobile);
-  if (mobile) await page.getByRole("button", { name: "Open sidebar" }).click();
-  if (kind === "git")
+  if (!mobile && kind === "git")
     await expect(
       page.getByRole("button", { name: "New worktree" }),
     ).toBeVisible();
   if (mobile) {
-    await page.locator(`[data-iori-action="sidebar-open-${kind}"]`).click();
+    await page
+      .getByRole("navigation", { name: "Workspace" })
+      .getByRole("button", {
+        name: kind === "files" ? "Files" : "Git",
+        exact: true,
+      })
+      .tap();
   } else {
     await page.getByRole("button", { name: "New tab", exact: true }).click();
     await page.locator(`[data-iori-action="workspace-open-${kind}"]`).click();

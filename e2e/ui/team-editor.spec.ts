@@ -31,7 +31,6 @@ test(
       ],
     });
     await app.open(page);
-    await page.getByRole("button", { name: "Open sidebar" }).tap();
     await page
       .getByRole("button", { name: "AI Agents/Teams", exact: true })
       .tap();
@@ -64,7 +63,6 @@ test(
     await createTeam(app, { name: "Existing development", makeDefault: false });
     await page.setViewportSize({ width: 844, height: 390 });
     await app.open(page);
-    await page.getByRole("button", { name: "Open sidebar" }).tap();
     await page
       .getByRole("button", { name: "AI Agents/Teams", exact: true })
       .tap();
@@ -91,14 +89,12 @@ test(
   async ({ page, registeredApp: app }) => {
     await page.setViewportSize({ width: 320, height: 550 });
     await app.open(page);
-    await page.getByRole("button", { name: "Open sidebar" }).tap();
     await page.getByRole("button", { name: "Settings", exact: true }).tap();
     await page.getByRole("button", { name: "Display", exact: true }).tap();
     const increase = page.getByRole("button", { name: "Increase text size" });
     for (let i = 0; i < 8; i++) await increase.tap();
     await expect(increase).toBeDisabled();
     await page.getByRole("button", { name: "Close", exact: true }).tap();
-    await page.getByRole("button", { name: "Open sidebar" }).tap();
     await page
       .getByRole("button", { name: "AI Agents/Teams", exact: true })
       .tap();

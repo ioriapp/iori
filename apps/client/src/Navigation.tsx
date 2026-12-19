@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Archive,
   Bot,
@@ -6,7 +6,7 @@ import {
   ChevronRight,
   CircleDot,
   Folder,
-  Home,
+  ArrowUp,
   ListFilter,
   Plus,
   Search,
@@ -60,6 +60,7 @@ import {
 } from "./navigation/types.ts";
 import {
   isWorktreeActive,
+  mobileWorktreeRows,
   partitionWorktrees,
   pruneWorktreeOrgKeys,
   worktreeOrgKey,
@@ -96,8 +97,10 @@ export function Navigation({
   onOpenQuickOpen,
   onReorderFolders,
   observedHosts,
-  homeActive,
-  onHome,
+  mobileListVisible,
+  listScrollTop,
+  mobileUsage,
+  mobileAttention,
   teamsHostKey,
   onTeams,
   issueRepositories,
@@ -109,7 +112,8 @@ export function Navigation({
   onCreate,
   onOpenIssues,
   onDeleteWorktree,
-  onOpenView,
+  onOpenBoard,
+  onNewTab,
   onOpenCi,
   onDragView,
   onAddFolder,
@@ -139,12 +143,29 @@ export function Navigation({
           (item) => item.path === path && item.removing,
         ),
     );
-  const {
-    isMobile,
-    setOpenMobile,
-    open: sidebarOpen,
-    openMobile,
-  } = useSidebar();
+  const { isMobile, open: sidebarOpen } = useSidebar();
+  const scroll = useRef<HTMLDivElement>(null);
+  const attention = useRef<HTMLDivElement>(null);
+  const [attentionOffscreen, setAttentionOffscreen] = useState(false);
+  const hasAttention = mobileListVisible && attentionCount > 0;
+  useLayoutEffect(() => {
+    if (mobileListVisible && scroll.current)
+      scroll.current.scrollTop = listScrollTop.current;
+  }, [mobileListVisible, listScrollTop]);
+  useEffect(() => {
+    if (!hasAttention || !scroll.current || !attention.current) {
+      setAttentionOffscreen(false);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        setAttentionOffscreen(!entry.isIntersecting);
+      },
+      { root: scroll.current },
+    );
+    observer.observe(attention.current);
+    return () => observer.disconnect();
+  }, [hasAttention]);
   const [cliOrders, setCliOrders] = useState<Record<string, string[]>>({});
   const now = useTick(
     folders.some((entry) =>
@@ -188,14 +209,27 @@ export function Navigation({
     forgeTargets,
     selected?.worktreePath,
     selected?.hostKey,
-    showForgeStatus && (isMobile ? openMobile : sidebarOpen),
+    showForgeStatus && (isMobile ? mobileListVisible : sidebarOpen),
   );
   const [query, setQuery] = useState("");
   const [activeOnly, setActiveOnly] = useState(false);
   const [expandedArchiveRepos, setExpandedArchiveRepos] = useState<Set<string>>(
     () => new Set(),
   );
-  const collapsed = new Set(collapsedKeys);
+  const [filterCollapsed, setFilterCollapsed] = useState<Set<string>>(
+    new Set(),
+  );
+  const needle = query.trim().toLocaleLowerCase();
+  const mobileFilter = isMobile && Boolean(activeOnly || needle);
+  const collapsed = mobileFilter ? filterCollapsed : new Set(collapsedKeys);
+  const changeFilter = (text: string, active: boolean) => {
+    setQuery(text);
+    setActiveOnly(active);
+    if (isMobile) {
+      setFilterCollapsed(new Set());
+      if (scroll.current) scroll.current.scrollTop = 0;
+    }
+  };
   const pinnedSet = new Set(pinnedKeys);
   const archivedSet = new Set(archivedKeys);
   useEffect(() => {
@@ -285,7 +319,7 @@ export function Navigation({
     onArchivedChange,
   ]);
 
-  const needle = query.trim().toLocaleLowerCase();
+  if (isMobile && !mobileListVisible) return null;
   const matching = (value: string) =>
     value.toLocaleLowerCase().includes(needle);
   const toggle = (id: string, open: boolean) => {
@@ -293,7 +327,8 @@ export function Navigation({
     const next = new Set(collapsed);
     if (open) next.delete(id);
     else next.add(id);
-    onCollapsedChange([...next]);
+    if (mobileFilter) setFilterCollapsed(next);
+    else onCollapsedChange([...next]);
   };
   const togglePin = (key: string) => {
     const next = new Set(pinnedKeys);
@@ -326,7 +361,8 @@ export function Navigation({
       return next;
     });
   };
-  const closeMobile = () => setOpenMobile(false);
+  let activeCount = 0;
+  const mobileRows = new Map<Worktree, ReturnType<typeof mobileWorktreeRows>>();
 
   const renderWorktree = (
     host: HostInfo,
@@ -349,6 +385,8 @@ export function Navigation({
         folder={folder}
         item={item}
         needle={needle}
+        mobileRows={mobileRows.get(item)}
+        disconnected={isMobile && !connectedHosts.includes(host.publicKey)}
         isMobile={isMobile}
         isSelected={
           selected?.hostKey === host.publicKey &&
@@ -380,7 +418,8 @@ export function Navigation({
         onTogglePin={() => togglePin(orgKey)}
         onToggleArchive={() => toggleArchive(orgKey)}
         onCreate={onCreate}
-        onOpenView={onOpenView}
+        onOpenBoard={onOpenBoard}
+        onNewTab={onNewTab}
         onOpenCi={onOpenCi}
         onDragView={onDragView}
         onOpenTerminal={onOpenTerminal}
@@ -391,7 +430,6 @@ export function Navigation({
         onDeleteWorktree={onDeleteWorktree}
         onRemoveFolder={onRemoveFolder}
         onSettings={onSettings}
-        onCloseMobile={closeMobile}
       />
     );
   };
@@ -403,18 +441,44 @@ export function Navigation({
     folder: FolderHistoryItem,
     items: Worktree[],
   ) => {
-    const filteredByQuery = needle
-      ? items.filter((item) =>
-          matchesWorktreeNeedle({
-            host,
-            folder,
-            item,
-            terminals: sessionsFor(host.publicKey, item.path),
-            children: getChildRows(host.publicKey, item.path).children,
+    const filteredByQuery = isMobile
+      ? items.filter((item) => {
+          const pr =
+            showForgeStatus &&
+            forgeStatuses[forgeKey(host.publicKey, item.path)]?.pullRequest;
+          const pathMatches = matching(
+            [
+              host.hostName,
+              folder.workspacePath,
+              folder.path,
+              item.branch,
+              item.path,
+              pr ? "#" + pr.number : "",
+            ].join(" "),
+          );
+          const filtered = mobileWorktreeRows(
+            sessionsFor(host.publicKey, item.path),
+            getChildRows(host.publicKey, item.path).children,
+            activeOnly,
             needle,
-          }),
-        )
-      : items;
+            pathMatches,
+          );
+          if (filtered.active) activeCount++;
+          mobileRows.set(item, filtered);
+          return filtered.sessions.length > 0 || (!activeOnly && pathMatches);
+        })
+      : needle
+        ? items.filter((item) =>
+            matchesWorktreeNeedle({
+              host,
+              folder,
+              item,
+              terminals: sessionsFor(host.publicKey, item.path),
+              children: getChildRows(host.publicKey, item.path).children,
+              needle,
+            }),
+          )
+        : items;
     return partitionWorktrees(filteredByQuery, {
       hostKey: host.publicKey,
       workspacePath: folder.workspacePath,
@@ -428,6 +492,7 @@ export function Navigation({
           ? selected.worktreePath
           : undefined,
       isActive: (item) =>
+        mobileRows.get(item)?.active ??
         isWorktreeActive(
           sessionsFor(host.publicKey, item.path),
           getChildRows(host.publicKey, item.path).children,
@@ -460,7 +525,8 @@ export function Navigation({
       renderWorktree(host, folder, item, true),
     );
     const id = `repo:${host.publicKey}:${folder.workspacePath}`;
-    const open = !collapsed.has(id) || Boolean(needle) || activeOnly;
+    const open =
+      !collapsed.has(id) || (!isMobile && (Boolean(needle) || activeOnly));
     const archiveRepoKey = `${host.publicKey}:${folder.workspacePath}`;
     const archiveExpanded = expandedArchiveRepos.has(archiveRepoKey);
     return (
@@ -520,7 +586,6 @@ export function Navigation({
                 }
                 onDeleteWorktree={onDeleteWorktree}
                 onRemoveFolder={onRemoveFolder}
-                onCloseMobile={closeMobile}
               />
             </WorktreeMenu>
             {issueRepositories[
@@ -551,6 +616,7 @@ export function Navigation({
               )}
               aria-label={t("New worktree")}
               title={t("New worktree")}
+              disabled={isMobile && !connectedHosts.includes(host.publicKey)}
               data-iori-action="new-worktree"
               data-iori-repository-path={folder.workspacePath}
               onClick={() => onCreate(host, folder)}
@@ -651,14 +717,16 @@ export function Navigation({
         : plainFolder(host, folder),
     );
     if (
-      needle &&
+      (needle || (isMobile && activeOnly)) &&
       notices.length === 0 &&
       !rows.flat().some(Boolean) &&
-      !matching(`${host.hostName} ${t("AI Agents/Teams")}`)
+      ((isMobile && activeOnly) ||
+        !matching(`${host.hostName} ${t("AI Agents/Teams")}`))
     )
       return null;
     const id = `host:${host.publicKey}`;
-    const open = !collapsed.has(id) || Boolean(needle) || activeOnly;
+    const open =
+      !collapsed.has(id) || (!isMobile && (Boolean(needle) || activeOnly));
     const connected = connectedHosts.includes(host.publicKey);
     const foldersReady = notices.every(({ source }) => source === "terminals");
 
@@ -666,7 +734,11 @@ export function Navigation({
       <SortableSidebarItem
         id={host.publicKey}
         disabled={Boolean(needle) || activeOnly}
-        className={cn(SORTABLE_ITEM_CLASS, "nav-host-section mt-4 first:mt-1")}
+        className={cn(
+          SORTABLE_ITEM_CLASS,
+          "nav-host-section mt-4 first:mt-1",
+          isMobile && !connected && "opacity-70",
+        )}
         key={host.publicKey}
       >
         <Collapsible open={open} onOpenChange={(value) => toggle(id, value)}>
@@ -705,10 +777,7 @@ export function Navigation({
               title={t("Host settings")}
               data-iori-action="host-settings-open"
               data-iori-host-key={host.publicKey}
-              onClick={() => {
-                onSettings(host.publicKey);
-                closeMobile();
-              }}
+              onClick={() => onSettings(host.publicKey)}
             >
               <Settings className="size-3.5" aria-hidden="true" />
               <UpdateMark
@@ -722,6 +791,7 @@ export function Navigation({
               className="nav-host-add size-6.5 shrink-0 text-muted-foreground hover:text-foreground mobile:size-[40px] pointer-coarse:size-[40px]"
               aria-label={t("Add folder")}
               title={t("Add folder")}
+              disabled={isMobile && !connected}
               data-iori-action="sidebar-add-folder"
               data-iori-host-name={host.hostName}
               onClick={() => onAddFolder(host.publicKey)}
@@ -736,24 +806,24 @@ export function Navigation({
               </div>
             )}
             <SidebarMenu className="gap-0">
-              <SidebarMenuItem className="mx-1.5">
-                <SidebarMenuButton
-                  isActive={teamsHostKey === host.publicKey}
-                  aria-current={
-                    teamsHostKey === host.publicKey ? "page" : undefined
-                  }
-                  className="h-auto min-h-7 gap-2 px-2 py-1 text-[0.8125rem] text-sidebar-foreground/85 data-[active=true]:bg-primary/15 data-[active=true]:font-semibold data-[active=true]:[&>svg]:text-primary mobile:min-h-[40px] pointer-coarse:min-h-[40px]"
-                  data-iori-action="open-agents-teams"
-                  data-iori-host-key={host.publicKey}
-                  onClick={() => {
-                    onTeams(host);
-                    closeMobile();
-                  }}
-                >
-                  <Bot className="size-3.5 shrink-0" aria-hidden="true" />
-                  <span>{t("AI Agents/Teams")}</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
+              {(!isMobile ||
+                matching(`${host.hostName} ${t("AI Agents/Teams")}`)) && (
+                <SidebarMenuItem className="mx-1.5">
+                  <SidebarMenuButton
+                    isActive={teamsHostKey === host.publicKey}
+                    aria-current={
+                      teamsHostKey === host.publicKey ? "page" : undefined
+                    }
+                    className="h-auto min-h-7 gap-2 px-2 py-1 text-[0.8125rem] text-sidebar-foreground/85 data-[active=true]:bg-primary/15 data-[active=true]:font-semibold data-[active=true]:[&>svg]:text-primary mobile:min-h-[40px] pointer-coarse:min-h-[40px]"
+                    data-iori-action="open-agents-teams"
+                    data-iori-host-key={host.publicKey}
+                    onClick={() => onTeams(host)}
+                  >
+                    <Bot className="size-3.5 shrink-0" aria-hidden="true" />
+                    <span>{t("AI Agents/Teams")}</span>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              )}
               <SidebarSort
                 ids={own.map(({ folder }) => folder.workspacePath)}
                 disabled={Boolean(needle) || activeOnly}
@@ -766,6 +836,7 @@ export function Navigation({
                 <SidebarMenuItem className="nav-worktree mx-1.5">
                   <SidebarMenuButton
                     className="nav-add-folder h-auto min-h-8 gap-2 px-2 py-1 text-sm text-muted-foreground mobile:min-h-[40px] pointer-coarse:min-h-[40px]"
+                    disabled={isMobile && !connected}
                     onClick={() => onAddFolder(host.publicKey)}
                   >
                     <Plus className="size-3.5 shrink-0" aria-hidden="true" />
@@ -788,23 +859,63 @@ export function Navigation({
       ? t("Quick Open")
       : `${t("Quick Open")} (${isMac ? "Cmd+Shift+K" : "Ctrl+Shift+K"})`;
   const renderedHosts = hosts.map(hostSection);
-  const filterEmpty =
-    !dataNotices.length && !visibleWorktreeCount && (activeOnly || needle);
+  const filterEmpty = isMobile
+    ? mobileFilter && !renderedHosts.some(Boolean)
+    : !dataNotices.length && !visibleWorktreeCount && (activeOnly || needle);
   const attentionReady = dataNotices.every(
     ({ source }) => source === "folders",
   );
 
+  const filterButton = (
+    <Button
+      type="button"
+      variant="ghost"
+      size={isMobile ? "sm" : "icon-sm"}
+      aria-pressed={activeOnly}
+      aria-label={
+        isMobile ? `${t("Active only")} ${activeCount}` : t("Active only")
+      }
+      title={t("Active only")}
+      data-iori-action="sidebar-active-filter"
+      className={cn(
+        "shrink-0 rounded-md transition-colors",
+        isMobile
+          ? "h-[40px] w-auto gap-1.5 px-2 text-xs"
+          : "size-7 pointer-coarse:size-[40px]",
+        activeOnly
+          ? "bg-sidebar-primary text-sidebar-primary-foreground hover:bg-sidebar-primary/90 hover:text-sidebar-primary-foreground"
+          : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground",
+      )}
+      onClick={() => changeFilter(query, !activeOnly)}
+    >
+      <ListFilter className="size-3.5" aria-hidden="true" />
+      {isMobile && (
+        <>
+          {t("Active only")} <span className="tabular-nums">{activeCount}</span>
+        </>
+      )}
+    </Button>
+  );
+  const addHost = onRegisterNewHost && (
+    <SidebarMenuItem className="mx-1.5 mb-1">
+      <SidebarMenuButton
+        className="h-auto min-h-8 gap-2 px-2 py-1 text-xs text-sidebar-muted-foreground mobile:min-h-[40px] pointer-coarse:min-h-[40px]"
+        data-iori-action="sidebar-add-host"
+        onClick={onRegisterNewHost}
+      >
+        <Server className="size-3.5 shrink-0" aria-hidden="true" />
+        <span>{t("Add iori Host")}</span>
+      </SidebarMenuButton>
+    </SidebarMenuItem>
+  );
+
   return (
     <Sidebar
-      className="nav-sidebar border-r border-sidebar-border bg-sidebar text-sm text-sidebar-foreground data-[mobile=true]:w-[min(20.375rem,calc(100vw-2.75rem))] data-[mobile=true]:max-w-[calc(100vw-2.75rem)]"
+      className={cn(
+        "nav-sidebar bg-sidebar text-sm text-sidebar-foreground",
+        !isMobile && "border-r border-sidebar-border",
+      )}
       collapsible="offcanvas"
-      onOpenAutoFocus={(event) => {
-        // Opening the drawer must not raise the software keyboard on mobile.
-        event.preventDefault();
-        if (event.currentTarget instanceof HTMLElement) {
-          event.currentTarget.focus({ preventScroll: true });
-        }
-      }}
     >
       <SidebarHeader className="gap-1.5 px-2 pt-2 pb-1.5">
         {hasWindowChrome && (
@@ -841,7 +952,9 @@ export function Navigation({
             className="nav-search flex min-h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md border border-sidebar-border bg-sidebar-accent/60 px-2.5 text-muted-foreground focus-within:border-ring focus-within:ring-1 focus-within:ring-ring/40 mobile:min-h-[40px] pointer-coarse:min-h-[40px]"
             data-tauri-drag-region={hasWindowChrome ? "" : undefined}
           >
-            <Search className="size-3.5 shrink-0" aria-hidden="true" />
+            {!isMobile && (
+              <Search className="size-3.5 shrink-0" aria-hidden="true" />
+            )}
             <Input
               placeholder={t("Search")}
               aria-label={t("Search")}
@@ -849,27 +962,10 @@ export function Navigation({
               autoComplete="off"
               spellCheck={false}
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={(event) => changeFilter(event.target.value, activeOnly)}
             />
           </div>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-pressed={activeOnly}
-            aria-label={t("Active only")}
-            title={t("Active only")}
-            data-iori-action="sidebar-active-filter"
-            className={cn(
-              "size-7 shrink-0 rounded-md transition-colors mobile:size-[40px] pointer-coarse:size-[40px]",
-              activeOnly
-                ? "bg-sidebar-primary text-sidebar-primary-foreground hover:bg-sidebar-primary/90 hover:text-sidebar-primary-foreground"
-                : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground",
-            )}
-            onClick={() => setActiveOnly((current) => !current)}
-          >
-            <ListFilter className="size-3.5" aria-hidden="true" />
-          </Button>
+          {isMobile ? mobileUsage : filterButton}
           <Button
             type="button"
             variant="ghost"
@@ -878,10 +974,7 @@ export function Navigation({
             title={quickOpenLabel}
             data-iori-action="quick-open-all"
             className="size-7 shrink-0 rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-foreground mobile:size-[40px] pointer-coarse:size-[40px]"
-            onClick={() => {
-              if (isMobile) closeMobile();
-              onOpenQuickOpen?.();
-            }}
+            onClick={onOpenQuickOpen}
           >
             {isMobile ? (
               <Search className="size-4" aria-hidden="true" />
@@ -890,41 +983,81 @@ export function Navigation({
             )}
           </Button>
         </div>
-        {needle && (
+        {isMobile && (
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-1">
+            {filterButton}
+            {hasAttention && attentionOffscreen && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-[40px] w-auto gap-1.5 border-status-waiting-border bg-status-waiting-bg px-2 text-xs text-status-waiting-text"
+                onClick={() =>
+                  scroll.current?.scrollTo({
+                    top: 0,
+                    behavior: window.matchMedia(
+                      "(prefers-reduced-motion: reduce)",
+                    ).matches
+                      ? "instant"
+                      : "smooth",
+                  })
+                }
+              >
+                {t("Attention")} {attentionCount}
+                <ArrowUp className="size-3.5" aria-hidden="true" />
+              </Button>
+            )}
+          </div>
+        )}
+        {needle && !isMobile && (
           <p role="status" className="mx-2 my-1 text-xs text-muted-foreground">
             {t("“Active only” does not apply while searching.")}
           </p>
         )}
-        <SidebarMenu className="gap-0">
-          <SidebarMenuItem>
-            <SidebarMenuButton
-              className={cn(
-                "nav-pending flex h-auto min-h-8 items-center gap-2 rounded-md border border-transparent px-2 py-1 text-sm font-medium mobile:min-h-[40px] pointer-coarse:min-h-[40px]",
-                attentionCount > 0 &&
-                  "border-status-waiting-border bg-status-waiting-bg/50 text-foreground",
-              )}
-              data-iori-action="attention-open"
-              data-iori-attention-count={attentionCount}
-              onClick={() => {
-                onAttention();
-                closeMobile();
-              }}
-              disabled={attentionCount === 0}
-            >
-              <StatusDot state="waiting" t={t} label={t("Attention")} />
-              <span>{t("Attention")}</span>
-              {(attentionReady || attentionCount > 0) && (
-                <span className="nav-count ml-auto text-xs tabular-nums text-muted-foreground">
-                  {attentionCount}
-                </span>
-              )}
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        </SidebarMenu>
+        {!isMobile && (
+          <SidebarMenu className="gap-0">
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                className={cn(
+                  "nav-pending flex h-auto min-h-8 items-center gap-2 rounded-md border border-transparent px-2 py-1 text-sm font-medium mobile:min-h-[40px] pointer-coarse:min-h-[40px]",
+                  attentionCount > 0 &&
+                    "border-status-waiting-border bg-status-waiting-bg/50 text-foreground",
+                )}
+                data-iori-action="attention-open"
+                data-iori-attention-count={attentionCount}
+                onClick={onAttention}
+                disabled={attentionCount === 0}
+              >
+                <StatusDot state="waiting" t={t} label={t("Attention")} />
+                <span>{t("Attention")}</span>
+                {(attentionReady || attentionCount > 0) && (
+                  <span className="nav-count ml-auto text-xs tabular-nums text-muted-foreground">
+                    {attentionCount}
+                  </span>
+                )}
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          </SidebarMenu>
+        )}
       </SidebarHeader>
 
       <SidebarContent className="gap-0 overflow-hidden">
-        <div className="navigation-scroll flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto pr-1.5">
+        <div
+          ref={scroll}
+          onScroll={
+            isMobile
+              ? (event) => {
+                  listScrollTop.current = event.currentTarget.scrollTop;
+                }
+              : undefined
+          }
+          className="navigation-scroll flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto pr-1.5 mobile:pr-0"
+        >
+          {isMobile && (
+            <div ref={attention} className="shrink-0 empty:hidden">
+              {mobileAttention}
+            </div>
+          )}
           {removeError && (
             <p
               className="nav-inline-error mx-3 my-1 text-xs text-status-failed-text"
@@ -934,35 +1067,7 @@ export function Navigation({
             </p>
           )}
           <SidebarMenu className="gap-0 pb-2">
-            {isMobile && (
-              <SidebarMenuItem className="mx-1.5 mb-1">
-                <SidebarMenuButton
-                  isActive={homeActive}
-                  aria-current={homeActive ? "page" : undefined}
-                  className="h-auto min-h-9 gap-2 px-2 py-1 text-sm data-[active=true]:bg-primary/15 data-[active=true]:font-semibold data-[active=true]:[&>svg]:text-primary mobile:min-h-[40px] pointer-coarse:min-h-[40px]"
-                  data-iori-action="mobile-home"
-                  onClick={onHome}
-                >
-                  <Home className="size-3.5 shrink-0" aria-hidden="true" />
-                  <span>{t("Home")}</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            )}
-            {onRegisterNewHost && (
-              <SidebarMenuItem className="mx-1.5 mb-1">
-                <SidebarMenuButton
-                  className="h-auto min-h-8 gap-2 px-2 py-1 text-xs text-sidebar-muted-foreground mobile:min-h-[40px] pointer-coarse:min-h-[40px]"
-                  data-iori-action="sidebar-add-host"
-                  onClick={() => {
-                    closeMobile();
-                    onRegisterNewHost();
-                  }}
-                >
-                  <Server className="size-3.5 shrink-0" aria-hidden="true" />
-                  <span>{t("Add iori Host")}</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            )}
+            {!isMobile && addHost}
             <SidebarSort
               ids={hosts.map((host) => host.publicKey)}
               disabled={Boolean(needle) || activeOnly}
@@ -971,30 +1076,35 @@ export function Navigation({
             >
               {renderedHosts}
             </SidebarSort>
-            {filterEmpty && (
+            {(filterEmpty || mobileFilter) && (
               <li
                 className="mt-4 flex flex-col items-start gap-2.5 px-3 py-2"
-                data-iori-part="sidebar-filter-empty"
+                data-iori-part={
+                  filterEmpty ? "sidebar-filter-empty" : undefined
+                }
               >
-                <p className="text-xs leading-relaxed text-muted-foreground">
-                  {needle
-                    ? t("No matches")
-                    : t("No active folders or worktrees.")}
-                </p>
-                {activeOnly && !needle && (
+                {filterEmpty && (
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    {needle || isMobile
+                      ? t("No matches")
+                      : t("No active folders or worktrees.")}
+                  </p>
+                )}
+                {(mobileFilter || (activeOnly && !needle)) && (
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
                     className="h-7 px-2.5 text-xs mobile:min-h-[40px] pointer-coarse:min-h-[40px]"
                     data-iori-action="sidebar-clear-active-filter"
-                    onClick={() => setActiveOnly(false)}
+                    onClick={() => changeFilter("", false)}
                   >
                     {t("Clear filter")}
                   </Button>
                 )}
               </li>
             )}
+            {isMobile && addHost}
           </SidebarMenu>
         </div>
       </SidebarContent>
@@ -1008,10 +1118,7 @@ export function Navigation({
             aria-label={t("Settings")}
             title={t("Settings")}
             data-iori-action="settings-open"
-            onClick={() => {
-              onSettings();
-              closeMobile();
-            }}
+            onClick={() => onSettings()}
           >
             <Settings className="size-3.5" aria-hidden="true" />
             <SettingsUpdateMark t={t} />

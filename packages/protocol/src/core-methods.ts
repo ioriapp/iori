@@ -172,6 +172,9 @@ export const coreMethods = {
     parse: parseTerminalCreatedResult,
   }),
   "terminal.list": method(emptyParams, { parse: parseTerminalListResult }),
+  "terminal.seen": method(v.object({ terminalId: identifier }), {
+    parse: (value) => ({ seen: boolean(record(value).seen, "seen") }),
+  }),
   "terminal.create": method(
     v.object({ cwd: identifier, shell: v.optional(identifier) }),
     { parse: parseTerminalCreatedResult },

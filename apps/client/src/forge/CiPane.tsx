@@ -11,7 +11,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import {
-  ArrowLeft,
+  ChevronLeft,
   ChevronRight,
   ExternalLink,
   MoreHorizontal,
@@ -1111,11 +1111,12 @@ function CiWorkspace({
       data-iori-action={narrow ? "ci-back" : "toggle-ci-list"}
       aria-label={
         narrow
-          ? t("Back to list")
+          ? t("Back to CI")
           : view.listOpen
             ? t("Hide list")
             : t("Show list")
       }
+      title={narrow ? t("Back to CI") : undefined}
       aria-pressed={narrow ? undefined : view.listOpen}
       onClick={() =>
         narrow
@@ -1123,7 +1124,7 @@ function CiWorkspace({
           : update({ listOpen: !view.listOpen })
       }
     >
-      {narrow ? <ArrowLeft /> : <PanelLeft />}
+      {narrow ? <ChevronLeft /> : <PanelLeft />}
     </Button>
   );
   const shownStatus =

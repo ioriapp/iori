@@ -10,7 +10,84 @@ import { daemonProxy } from "../../verification/host/daemon-proxy.mjs";
 const run = promisify(execFile);
 import { pathToFileURL } from "node:url";
 import { quoteShellWord } from "../../verification/host/environment.mjs";
+import { registerLifecycleCli } from "../../verification/host/lifecycle-definition.mjs";
 import { runHostTest } from "../../verification/host/process.mjs";
+
+async function completeTurn(client, dataRoot, action) {
+  const cliId = await registerLifecycleCli(client, dataRoot, action);
+  const { terminal: created } = await client.request("cli.launch", {
+    cliId,
+    cwd: dataRoot,
+  });
+  const terminal = await client.terminal(created.id);
+  await terminal.output("LIFECYCLE_READY:startup");
+  const events = await client.events();
+  await events.waitFor((event) => event.type === "snapshot");
+  await terminal.input("Check the changes\r");
+  const done = await events.waitFor(
+    (event) =>
+      event.type === "terminal.updated" &&
+      event.terminal.id === created.id &&
+      event.terminal.cliStatus?.state === "done",
+  );
+  // Drain the final output so a later PTY update cannot save the seen state.
+  await terminal.output(
+    action === "failure" ? "LIFECYCLE_FAILED:1" : "LIFECYCLE_DONE:1",
+  );
+  return { terminal, events, completed: done.terminal };
+}
+
+for (const source of ["stream", "RPC"]) {
+  test(`${source}のterminal.seenで確認した完了はHostの再起動後も待機中のまま`, (t) =>
+    runHostTest(t, async ({ client, dataRoot, restart, stage }) => {
+      const { terminal, events, completed } = await completeTurn(
+        client,
+        dataRoot,
+        "success",
+      );
+      stage("完了を確認して待機中への変更を受け取る");
+      const terminalId = completed.id;
+      const start = events.values.length;
+      if (source === "stream") await terminal.seen();
+      else
+        assert.deepEqual(
+          await client.request("terminal.seen", { terminalId }),
+          {
+            seen: true,
+          },
+        );
+      await events.waitFor(
+        (event, index) =>
+          index >= start &&
+          event.type === "terminal.updated" &&
+          event.terminal.id === terminalId &&
+          event.terminal.cliStatus?.state === "idle",
+      );
+
+      stage("終了処理での保存を経ずにHostだけを再起動する");
+      const restarted = await restart({ interrupt: true });
+      const { terminals } = await restarted.request("terminal.list");
+      assert.equal(
+        terminals.find((item) => item.id === terminalId)?.cliStatus?.state,
+        "idle",
+      );
+    }));
+}
+
+test("terminal.seenでCLIの失敗は消えない", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const { completed } = await completeTurn(client, dataRoot, "failure");
+    assert.equal(completed.cliStatus.outcome, "failure");
+    assert.deepEqual(
+      await client.request("terminal.seen", { terminalId: completed.id }),
+      { seen: false },
+    );
+    const { terminals } = await client.request("terminal.list");
+    assert.deepEqual(
+      terminals.find((item) => item.id === completed.id)?.cliStatus,
+      completed.cliStatus,
+    );
+  }));
 
 async function daemonThreadCount(pid) {
   if (process.platform === "linux") {

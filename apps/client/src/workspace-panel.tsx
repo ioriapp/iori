@@ -24,6 +24,7 @@ import { samePath } from "./host-path.ts";
 import type { WorktreeChoice } from "./reading/WorktreePicker.tsx";
 import type { AgentTarget } from "./forge/AgentTargetPicker.tsx";
 import type { FilesFlush } from "./files/FilesPane.tsx";
+import type { LeaveGuard } from "./teams/TeamEditor.tsx";
 
 export type WorkspaceViewKind =
   "start" | "file" | "files" | "git" | "terminal" | "board" | "issues" | "ci";
@@ -71,6 +72,8 @@ export type WorkspacePanelProps = {
   /** What going back does in this View first (detail → list); undefined when
    * the View has nothing to go back to. */
   onBackHandler: (handler: (() => boolean) | undefined) => void;
+  /** Leaving the mobile workspace also closes retained file editors. */
+  registerFilesGuard?: (guard: LeaveGuard) => () => void;
   /** Shows the history of this file in the worktree's Git View. */
   onFileHistory: (absolutePath: string) => void;
   /** A file whose history this Git View is asked to show. */

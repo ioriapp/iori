@@ -75,6 +75,7 @@ export function useWorkspaceRouting({
   childDisplay,
   notificationPreferences,
   cancelWorkspaceRestore,
+  onOpenNotification,
   terminalToOpen,
   selectedTarget,
   scope,
@@ -93,10 +94,8 @@ export function useWorkspaceRouting({
   addPanel,
   activateTab,
   openTerminal,
-  createTerminal,
   openTerminalInFolder,
   sendPathToTerminal,
-  recentTerminal,
   setTabVisitHistory,
   setTeamToOpen,
   setCreationTarget,
@@ -126,6 +125,7 @@ export function useWorkspaceRouting({
   childDisplay: Record<string, ChildDisplayEntry>;
   notificationPreferences?: NotificationPreferences;
   cancelWorkspaceRestore?: () => void;
+  onOpenNotification: () => void;
   terminalToOpen?: { hostKey: string; terminalId: string; nonce: number };
   selectedTarget?: WorkspaceTarget;
   scope: string;
@@ -144,7 +144,6 @@ export function useWorkspaceRouting({
     folder: FolderHistoryItem,
     worktree?: Worktree,
     rememberPrevious?: boolean,
-    closeDrawer?: boolean,
   ) => void;
   addTab: (
     tab: WorkspaceTab,
@@ -163,10 +162,8 @@ export function useWorkspaceRouting({
     direction?: DropDirection,
     launch?: { startTabId?: string },
   ) => void;
-  createTerminal: (shellId?: string) => Promise<void>;
   openTerminalInFolder: (cwd: string) => void;
   sendPathToTerminal?: (absolutePath: string, worktreePath: string) => void;
-  recentTerminal: () => TerminalSummary | undefined;
   setTabVisitHistory: (
     update: string[] | ((current: string[]) => string[]),
   ) => void;
@@ -213,10 +210,6 @@ export function useWorkspaceRouting({
   }>();
   startingAttentionRef.current = attentionToOpen;
 
-  const [viewToOpen, setViewToOpen] = useState<{
-    scope: string;
-    kind: WorkspaceViewKind;
-  }>();
   const [boardToOpen, setBoardToOpen] = useState<{
     hostKey: string;
     cwd: string;
@@ -279,6 +272,7 @@ export function useWorkspaceRouting({
       leaveTeams(() => {
         if (signal?.aborted) return;
         if (signal) webNotifications.advance(signal, "opening");
+        onOpenNotification();
         show();
       }, cancel);
     }, cancel);
@@ -496,33 +490,6 @@ export function useWorkspaceRouting({
     workspace,
   ]);
 
-  // A sidebar entry may be pressed while the chosen worktree is loading.
-  // Open it only in that layout, never in the previous worktree's tabs.
-  useEffect(() => {
-    if (!viewToOpen) return;
-    if (viewToOpen.scope !== scope) {
-      setViewToOpen(undefined);
-      return;
-    }
-    if (layoutLoading || loadedLayoutScope !== scope) return;
-    setViewToOpen(undefined);
-    if (viewToOpen.kind !== "terminal") addPanel(viewToOpen.kind);
-    else {
-      const recent = recentTerminal();
-      if (recent) openTerminal(recent);
-      else void createTerminal();
-    }
-  }, [
-    viewToOpen,
-    scope,
-    layoutLoading,
-    loadedLayoutScope,
-    addPanel,
-    recentTerminal,
-    openTerminal,
-    createTerminal,
-  ]);
-
   const selectReadingWorktree = useCallback(
     (tabId: string, path: string) => {
       workspace.update((current) =>
@@ -617,7 +584,7 @@ export function useWorkspaceRouting({
       workspace.update((current) =>
         setWorkspaceViewState(current, id, boardToOpen.conversation),
       );
-      // The restored active tab was not visited on this trip from Home.
+      // The restored active tab was not visited on this trip from the list.
       setTabVisitHistory([]);
     }
     setBoardToOpen(undefined);
@@ -981,7 +948,6 @@ export function useWorkspaceRouting({
   const hasPendingTransition = Boolean(
     layoutLoading ||
     loadedLayoutScope !== scope ||
-    viewToOpen ||
     attentionToOpen ||
     branchToOpen ||
     ciToOpen ||
@@ -996,8 +962,6 @@ export function useWorkspaceRouting({
     attentionToOpen,
     setAttentionToOpen,
     openAttention,
-    viewToOpen,
-    setViewToOpen,
     boardToOpen,
     setBoardToOpen,
     setBranchToOpen,

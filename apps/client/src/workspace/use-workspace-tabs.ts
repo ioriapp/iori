@@ -83,7 +83,6 @@ export function useWorkspaceTabs({
   reloadClis,
   activateTab,
   setTabVisitHistory,
-  homePicker,
   setShellPickerOpen,
   setClosedParents,
   removeTerminalRef,
@@ -120,7 +119,6 @@ export function useWorkspaceTabs({
   setTabVisitHistory: (
     update: string[] | ((current: string[]) => string[]),
   ) => void;
-  homePicker: boolean;
   setShellPickerOpen: (open: boolean) => void;
   setClosedParents: Dispatch<SetStateAction<Record<string, Set<string>>>>;
   removeTerminalRef: MutableRefObject<
@@ -440,7 +438,6 @@ export function useWorkspaceTabs({
       const cwd = cwdOverride ?? target.cwd;
       const hostKey = target.host.publicKey;
       const startedIn = layoutScope.current;
-      if (!homePicker) setShellPickerOpen(false);
       setTerminalError("");
       const reportFailure = () => {
         if (layoutScope.current === startedIn)
@@ -486,7 +483,7 @@ export function useWorkspaceTabs({
             direction,
             cli?.sessionId && !startTabId ? undefined : { startTabId },
           );
-          if (homePicker) setShellPickerOpen(false);
+          setShellPickerOpen(false);
         }
       } catch {
         reportFailure();
@@ -500,7 +497,6 @@ export function useWorkspaceTabs({
     },
     [
       applyTerminalEventFor,
-      homePicker,
       layoutScope,
       openTerminal,
       selectedTarget,
@@ -554,7 +550,6 @@ export function useWorkspaceTabs({
       const cwd = target.cwd;
       const hostKey = target.host.publicKey;
       const startedIn = layoutScope.current;
-      if (!homePicker) setShellPickerOpen(false);
       setTerminalError("");
       const reportFailure = () => {
         if (layoutScope.current === startedIn)
@@ -575,7 +570,7 @@ export function useWorkspaceTabs({
         applyTerminalEventFor(hostKey, { type: "terminal.created", terminal });
         if (layoutScope.current === startedIn) {
           openTerminal(terminal, groupId, direction, { startTabId });
-          if (homePicker) setShellPickerOpen(false);
+          setShellPickerOpen(false);
         }
       } catch {
         reportFailure();
@@ -589,7 +584,6 @@ export function useWorkspaceTabs({
     },
     [
       applyTerminalEventFor,
-      homePicker,
       layoutScope,
       openTerminal,
       selectedTarget,
@@ -1087,7 +1081,6 @@ export function useWorkspaceTabs({
     terminalClose,
     terminalCloseAllDialog: terminalCloseAll.dialog,
     closeAllTerminals,
-    recentTerminal,
     splitGroup,
     dropSidebarView,
     dropPath,

@@ -6,7 +6,7 @@ import { CliIconHost } from "../CliIcon.tsx";
 import { useCliList } from "../cli-list.ts";
 import { AsyncState } from "../components/AsyncState.tsx";
 import { FlatPageHeader } from "../components/SectionLayout.tsx";
-import { SidebarTrigger } from "../components/ui/sidebar.tsx";
+import { MobileListBack } from "../MobileListBack.tsx";
 import { connection } from "../connection.ts";
 import { native } from "../native.ts";
 import type { OpenTeamTerminal } from "./TaskHistory.tsx";
@@ -179,12 +179,7 @@ export function TeamsScreen({
       ) : (
         <div className="mx-auto flex w-full max-w-[960px] flex-col gap-5 px-6 py-5 mobile:px-4 mobile:py-3">
           <div className="hidden mobile:flex">
-            <SidebarTrigger
-              className="size-11"
-              aria-label={t("Open sidebar")}
-              title={t("Open sidebar")}
-              data-iori-action="sidebar-toggle"
-            />
+            <MobileListBack t={t} />
           </div>
           <FlatPageHeader title={t("AI Agents/Teams")} bordered={false} />
           <AsyncState

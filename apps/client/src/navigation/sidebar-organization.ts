@@ -65,22 +65,137 @@ export function pruneWorktreeOrgKeys(
   });
 }
 
+function isActiveSession(session: TerminalSummary) {
+  return (
+    sessionAttention(session) !== undefined ||
+    session.cliStatus?.state === "active" ||
+    session.setup?.state === "running"
+  );
+}
+
+function isMobileSessionActive(session: TerminalSummary) {
+  const command = session.runCommand;
+  return (
+    isActiveSession(session) ||
+    Boolean(session.cliStatus?.failure) ||
+    command?.state === "running" ||
+    (command?.state === "exited" &&
+      command.exitCode !== undefined &&
+      command.exitCode !== 0)
+  );
+}
+
 export function isWorktreeActive(
   sessions: readonly TerminalSummary[],
   childRows: readonly ChildSummary[],
 ): boolean {
   return (
-    sessions.some(
-      (session) =>
-        sessionAttention(session) !== undefined ||
-        session.cliStatus?.state === "active" ||
-        session.cliStatus?.state === "waiting" ||
-        session.setup?.state === "running",
-    ) ||
+    sessions.some(isActiveSession) ||
     childRows.some(
       (child) => child.state !== "finished" && child.state !== "stopped",
     )
   );
+}
+
+function activeChild(child: ChildSummary) {
+  return (
+    child.state === "starting" ||
+    child.state === "failed" ||
+    childWorkState(child) !== undefined ||
+    childAttention(child) !== undefined
+  );
+}
+
+// During a search keep the parent of a matching child. Counts and Board actions
+// always refer to the full conversation, including children in other worktrees.
+export function mobileWorktreeRows(
+  sessions: TerminalSummary[],
+  children: ChildSummary[],
+  activeOnly: boolean,
+  needle: string,
+  pathMatches: boolean,
+) {
+  const working = children.filter(activeChild);
+  const activeParents = new Set(working.map((child) => child.parentTerminalId));
+  const active = sessions.filter(
+    (session) =>
+      isMobileSessionActive(session) || activeParents.has(session.id),
+  );
+  const eligible = activeOnly ? active : sessions;
+  const eligibleChildren = activeOnly ? working : children;
+  if (!needle || pathMatches)
+    return {
+      sessions: eligible,
+      children: eligibleChildren,
+      active: active.length > 0,
+    };
+  const matches = (...values: (string | undefined)[]) =>
+    values.filter(Boolean).join(" ").toLocaleLowerCase().includes(needle);
+  const matched = new Set(
+    eligible
+      .filter((session) =>
+        matches(
+          session.title,
+          session.cli?.name,
+          session.teamName,
+          session.teamGoal,
+          session.runCommand?.name,
+        ),
+      )
+      .map((session) => session.id),
+  );
+  const visibleChildren = eligibleChildren.filter(
+    (child) =>
+      matched.has(child.parentTerminalId) ||
+      matches(child.role, child.title, child.model, child.cli?.name),
+  );
+  for (const child of visibleChildren) matched.add(child.parentTerminalId);
+  return {
+    sessions: eligible.filter((session) => matched.has(session.id)),
+    children: visibleChildren,
+    active: active.length > 0,
+  };
+}
+
+export function teamActivity(
+  parent: TerminalSummary,
+  children: ChildSummary[],
+) {
+  let running = 0;
+  let failed = 0;
+  let pending = false;
+  for (const child of children) {
+    if (child.state === "finished" || child.state === "stopped") continue;
+    const work = childWorkState(child);
+    if (
+      child.state === "failed" ||
+      child.cliStatus?.outcome === "failure" ||
+      child.cliStatus?.failure
+    ) {
+      failed++;
+    } else if (work === "approval") {
+      pending = true;
+    } else if (child.state === "starting" || work === "running") {
+      pending = true;
+      if (child.cliStatus?.stalledSince === undefined) running++;
+    }
+  }
+  // A parent's unread completion is redundant while a child is still working.
+  const status = parent.cliStatus;
+  const displayParent =
+    pending &&
+    status?.state === "done" &&
+    status.outcome !== "failure" &&
+    !status.failure
+      ? {
+          ...parent,
+          cliStatus: {
+            state: running ? ("active" as const) : ("idle" as const),
+            since: status.since,
+          },
+        }
+      : parent;
+  return { running, failed, displayParent };
 }
 
 type AttentionToken =

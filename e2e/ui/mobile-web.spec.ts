@@ -31,9 +31,9 @@ test.describe("モバイルブラウザ", { tag: ["@phone", "@web-only"] }, () =
     ]) {
       await page.setViewportSize(size);
       const tabs = page.getByRole("navigation", { name: "Workspace" });
-      const sidebar = page.getByRole("button", { name: "Open sidebar" });
+      const back = page.getByRole("button", { name: "Back to list" });
       await expect(tabs).toBeInViewport({ ratio: 1 });
-      const row = (await sidebar.boundingBox())!;
+      const row = (await back.boundingBox())!;
       const tabBar = (await tabs.boundingBox())!;
       expect(tabBar.y < row.y + row.height).toBe(sameRow);
       await expect(
@@ -113,7 +113,7 @@ test.describe("モバイルブラウザ", { tag: ["@phone", "@web-only"] }, () =
     await expect(input).not.toBeFocused();
   });
 
-  test("戻る操作でダイアログ、ファイルの詳細、Files タブから順に戻りホームに移る", async ({
+  test("戻る操作でダイアログ、ファイルの詳細、Files タブから順に戻り一覧に移る", async ({
     page,
     registeredApp: app,
   }) => {
@@ -138,7 +138,7 @@ test.describe("モバイルブラウザ", { tag: ["@phone", "@web-only"] }, () =
     await page.goBack();
     await expect(start).toBeVisible();
     await page.goBack();
-    await expect(page.locator('[data-iori-view="mobile-home"]')).toBeVisible();
+    await expect(page.locator('[data-iori-view="mobile-list"]')).toBeVisible();
   });
 
   test("htmlとbodyに下スワイプ再読み込み抑止のoverscroll-behavior-y: containが適用され横軸はautoを保つ", async ({
@@ -146,14 +146,14 @@ test.describe("モバイルブラウザ", { tag: ["@phone", "@web-only"] }, () =
     registeredApp: app,
   }) => {
     await app.open(page);
-    await expect(page.locator('[data-iori-view="mobile-home"]')).toBeVisible();
+    await expect(page.locator('[data-iori-view="mobile-list"]')).toBeVisible();
     for (const element of [page.locator("html"), page.locator("body")]) {
       await expect(element).toHaveCSS("overscroll-behavior-y", "contain");
       await expect(element).toHaveCSS("overscroll-behavior-x", "auto");
     }
   });
 
-  test("再読み込みで直前の Terminal と Files に復帰し、ホームへ移った後はホームを保つ", async ({
+  test("再読み込みで直前の Terminal と Files に復帰し、一覧へ移った後は一覧を保つ", async ({
     page,
     registeredApp: app,
   }) => {
@@ -168,22 +168,17 @@ test.describe("モバイルブラウザ", { tag: ["@phone", "@web-only"] }, () =
     await expect(files).toBeVisible();
     await page.reload();
     await expect(files).toBeVisible();
-    await page.getByRole("button", { name: "Open sidebar" }).tap();
-    await page.getByRole("button", { name: "Home", exact: true }).tap();
-    const home = page.locator('[data-iori-view="mobile-home"]');
-    await expect(home).toBeVisible();
+    await page.getByRole("button", { name: "Back to list" }).tap();
+    const list = page.locator('[data-iori-view="mobile-list"]');
+    await expect(list).toBeVisible();
     await page.reload();
     await expect(
-      home
-        .getByRole("region", { name: "Recent" })
-        .getByRole("button", { name: /Terminal|Bash/ }),
+      list.locator(`[data-iori-terminal-row="${id}"]`),
     ).toBeVisible();
-    await page.getByRole("button", { name: "Open sidebar" }).tap();
-    await expect(
-      page.locator(`[data-iori-worktree-path="${app.folder}"]`),
-    ).toBeVisible();
+    await list.locator(`[data-iori-worktree-path="${app.folder}"]`).tap();
+    await expect(files).toBeVisible();
     await page.goBack();
-    await expect(home).toBeVisible();
+    await expect(list).toBeVisible();
   });
 
   test.describe("セルフホスト WebUI", () => {
@@ -199,7 +194,7 @@ test.describe("モバイルブラウザ", { tag: ["@phone", "@web-only"] }, () =
       git(app.folder, "worktree", "add", "-b", "feature", feature);
       await registerWebHost(page, app);
       await openFolder(page, app, true);
-      await page.getByRole("button", { name: "Open sidebar" }).tap();
+      await page.getByRole("button", { name: "Back to list" }).tap();
       await page.getByRole("button", { name: "feature", exact: true }).tap();
       await page.getByRole("button", { name: "Files", exact: true }).tap();
       const toolbar = page.locator('[data-iori-part="files-list-header"]');
@@ -238,7 +233,7 @@ test.describe("モバイルブラウザ", { tag: ["@phone", "@web-only"] }, () =
       await page.setViewportSize({ width: 844, height: 390 });
       await registerWebHost(page, app);
       await openFolder(page, app, true);
-      await page.getByRole("button", { name: "Open sidebar" }).tap();
+      await page.getByRole("button", { name: "Back to list" }).tap();
       await page.getByRole("button", { name: "Settings", exact: true }).tap();
       const settings = page.getByRole("dialog", { name: "Settings" });
       const version = settings.getByRole("button", {
@@ -254,6 +249,7 @@ test.describe("モバイルブラウザ", { tag: ["@phone", "@web-only"] }, () =
         settings.getByRole("button", { name: "Uninstall", exact: true }),
       ).toHaveCount(0);
       await settings.getByRole("button", { name: "Close", exact: true }).tap();
+      await page.getByRole("button", { name: "main", exact: true }).tap();
       await page.getByRole("button", { name: "Git", exact: true }).tap();
       await page.getByRole("button", { name: /notes\.md/ }).tap();
       const diff = page.locator('[data-iori-scroll="git-diff"]');

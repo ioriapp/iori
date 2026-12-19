@@ -1,6 +1,9 @@
 import type { AttentionItem } from "../../apps/client/src/attention.ts";
-import { MobileHome } from "../../apps/client/src/MobileHome.tsx";
-import { SidebarProvider } from "../../apps/client/src/components/ui/sidebar.tsx";
+import {
+  MobileAttentionSection,
+  useMobileAttention,
+} from "../../apps/client/src/MobileAttentionSection.tsx";
+import { mobileAttention } from "../../apps/client/src/mobile-attention.ts";
 import { translator } from "../../apps/client/src/i18n.ts";
 
 const host = {
@@ -118,21 +121,26 @@ export function ApprovalPreview({
       },
     },
   }));
+  const items = mobileAttention({
+    hosts: [host],
+    worktrees: [],
+    terminalLists: {
+      [host.publicKey]: {
+        terminals: attention.map((item) => item.terminal),
+        shells: [],
+        defaultShell: "bash",
+        homeDirectory: "/preview",
+      },
+    },
+    childrenByHost: {},
+  });
+  const section = useMobileAttention(items, true);
   return (
-    <SidebarProvider>
-      <MobileHome
-        t={translator(language)}
-        worktrees={[]}
-        connectedHosts={scene === 6 ? [] : [host.publicKey]}
-        summaries={{ [host.publicKey]: [] }}
-        terminalLists={{}}
-        attention={attention}
-        running={[]}
-        onBoard={() => {}}
-        onOpen={() => {}}
-        onAttention={() => {}}
-        onSettings={() => {}}
-      />
-    </SidebarProvider>
+    <MobileAttentionSection
+      attention={section}
+      t={translator(language)}
+      connectedHosts={scene === 6 ? [] : [host.publicKey]}
+      onOpen={() => {}}
+    />
   );
 }

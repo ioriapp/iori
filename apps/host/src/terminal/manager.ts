@@ -250,6 +250,10 @@ export class TerminalManager {
   list(): Response<TerminalListResult> {
     return this.#runtime.list();
   }
+  async markSeen(terminalId: string) {
+    await this.#ready;
+    return this.#runtime.markSeen(terminalId);
+  }
   shellActivity(id: string) {
     return this.#runtime.shellActivity(id);
   }

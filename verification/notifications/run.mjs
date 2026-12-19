@@ -643,7 +643,7 @@ try {
   }
   if (android) {
     try {
-      // Open the same CLI through the ordinary sidebar row (Mobile drawer).
+      // Open the same CLI through the mobile list.
       if (!(await android.screen.visible(`[data-iori-terminal-row="${id}"]`)))
         await openSidebar(android.screen);
       await android.screen.click(`[data-iori-terminal-row="${id}"]`);
@@ -651,8 +651,6 @@ try {
         `[data-iori-terminal-id="${id}"][data-iori-stream-state="ready"]`,
       );
       emit(active);
-      if (!(await android.screen.visible(action("sidebar-open-files"))))
-        await openSidebar(android.screen);
       await openWorkspaceView(android.screen, "files");
       adb(["shell", "input", "keyevent", "KEYCODE_HOME"]);
       await waitFor(

@@ -1,20 +1,16 @@
 import assert from "node:assert/strict";
 import { waitFor } from "../../verification/ui.mjs";
 export async function openSidebar(screen) {
-  // Reload and drawer transitions can replace the trigger. Decide whether to
-  // click in the same browser task: a drawer that has opened meanwhile already
-  // satisfies this operation, even if its trigger is no longer on screen.
+  // Decide in the same browser task, since a reload can replace the trigger.
   await waitFor(() =>
     screen.evaluate(`(()=>{
       const visible=e=>{
         const r=e.getBoundingClientRect();
         return r.width>0&&r.height>0&&r.right>0&&r.bottom>0&&r.left<innerWidth&&r.top<innerHeight&&getComputedStyle(e).visibility!=='hidden';
       };
-      const open='[data-slot="sidebar"][data-state="expanded"], [data-sidebar="sidebar"][data-mobile="true"][data-state="open"]';
+      const open='[data-slot="sidebar"][data-state="expanded"], [data-iori-view="mobile-list"]';
       if([...document.querySelectorAll(open)].some(visible))return true;
-      // A closing drawer still covers the trigger until its exit completes.
-      if(document.querySelector('[data-sidebar="sidebar"][data-mobile="true"][data-state="closed"]'))return false;
-      const trigger=[...document.querySelectorAll('[data-iori-action="sidebar-toggle"]')].find(visible);
+      const trigger=[...document.querySelectorAll('[data-iori-action="sidebar-toggle"], [data-iori-action="back-to-list"]')].find(visible);
       if(!trigger||trigger.disabled)return false;
       const r=trigger.getBoundingClientRect(),hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
       if(!hit||!trigger.contains(hit))return false;
@@ -23,7 +19,6 @@ export async function openSidebar(screen) {
     })()`),
   );
   await screen.wait('[data-sidebar="sidebar"]');
-  // Touch coordinates must be taken after the drawer's entrance has settled.
   await waitFor(() =>
     screen.evaluate(`(()=>{
     const sidebar=[...document.querySelectorAll('[data-sidebar="sidebar"]')].find(e=>{
@@ -36,52 +31,20 @@ export async function openSidebar(screen) {
   })()`),
   );
 }
-// Compare the actual touch target across Mobile's full-screen surfaces.
-export async function mobileSidebarTarget(screen) {
-  const target = await screen.evaluate(
-    `(()=>{const e=[...document.querySelectorAll('[data-sidebar="trigger"]')].find(e=>e.getBoundingClientRect().width&&e.getBoundingClientRect().height);const {x,y,width,height}=e.getBoundingClientRect();return {x,y,width,height};})()`,
-  );
-  assert.ok(
-    target.width >= 48 && target.height >= 48,
-    `サイドバーの押せる範囲は48px以上: ${JSON.stringify(target)}`,
-  );
-  assert.equal(await screen.visible('[data-iori-action="mobile-back"]'), false);
-  return target;
-}
-
-export async function mobileHome(screen) {
-  await openSidebar(screen);
-  await screen.click('[data-iori-action="mobile-home"]');
-  await screen.wait('[data-iori-view="mobile-home"]');
-  await waitFor(
-    async () =>
-      !(await screen.visible('[data-sidebar="sidebar"][data-mobile="true"]')),
-  );
-}
-
 export async function closeSidebar(screen) {
-  // Decide and activate in one browser task, as openSidebar does. A drawer
-  // transition must not turn a second geometry read into a desktop toggle.
-  const mobile = await screen.evaluate(`(()=>{
-    const drawer=document.querySelector('[data-sidebar="sidebar"][data-mobile="true"]');
-    if(drawer)return drawer.getAttribute('data-state')==='open';
-    if(document.querySelector('[data-slot="sidebar"][data-state="expanded"]'))
-      document.querySelector('[data-iori-action="sidebar-toggle"]')?.click();
-    return false;
-  })()`);
-  if (mobile) await screen.key("Escape");
+  if (await screen.visible('[data-slot="sidebar"][data-state="expanded"]'))
+    await screen.click('[data-iori-action="sidebar-toggle"]');
   await waitFor(
     async () => !(await screen.visible('[data-sidebar="sidebar"]')),
   );
 }
 export async function openSettingsSection(screen, section) {
   if (!(await screen.visible('[data-iori-view="settings"]'))) {
-    // The settings button is in the sidebar: a phone's full-screen View keeps
-    // it in the drawer, and a PC can have the sidebar closed.
+    // Settings lives in the mobile list and the PC sidebar.
     if (!(await screen.visible('[data-iori-action="settings-open"]')))
       await openSidebar(screen);
     // A fresh Android registration can show the notification choice while
-    // the drawer opens. Close it through the same UI helper before Settings.
+    // the list opens. Close it through the same UI helper before Settings.
     if (await screen.visible('[data-iori-view="notification-permission"]'))
       await dismissNotificationPrompt({ screen });
     await screen.click('[data-iori-action="settings-open"]');

@@ -10,7 +10,6 @@ test(
     await app.registerHost(second);
     const android = await unifiedPushAndroid(page, app);
     await app.open(page);
-    await page.getByRole("button", { name: "Open sidebar" }).tap();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page
       .getByRole("button", { name: "Notifications", exact: true })
@@ -33,7 +32,6 @@ test(
   async ({ page, registeredApp: app }) => {
     const android = await unifiedPushAndroid(page, app);
     await app.open(page);
-    await page.getByRole("button", { name: "Open sidebar" }).tap();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page
       .getByRole("button", { name: "Notifications", exact: true })
@@ -54,7 +52,6 @@ test(
   async ({ page, registeredApp: app }) => {
     const android = await unifiedPushAndroid(page, app);
     await app.open(page);
-    await page.getByRole("button", { name: "Open sidebar" }).tap();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page
       .getByRole("button", { name: "Notifications", exact: true })
@@ -110,7 +107,6 @@ test(
       },
     );
     await app.open(page);
-    await page.getByRole("button", { name: "Open sidebar" }).tap();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page
       .getByRole("button", { name: "Notifications", exact: true })

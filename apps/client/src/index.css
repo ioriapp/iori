@@ -61,7 +61,6 @@ html[data-iori-mobile="true"]
   position: fixed;
 }
 
-[data-slot="sidebar"][data-mobile="true"],
 [data-slot="sheet-content"][data-side="left"],
 [data-slot="sheet-content"][data-side="right"] {
   top: var(--iori-safe-top);
@@ -70,7 +69,6 @@ html[data-iori-mobile="true"]
   max-width: var(--iori-safe-width);
 }
 
-[data-slot="sidebar"][data-mobile="true"],
 [data-slot="sheet-content"][data-side="left"] {
   left: var(--iori-safe-left);
 }
@@ -591,10 +589,6 @@ html[data-iori-mobile="true"]
 }
 
 /* App-wide pointer/touch/reduced-motion/desktop-chrome rules */
-[data-slot="sidebar"][data-mobile="true"] {
-  --sidebar-width: min(326px, calc(100vw - 44px));
-}
-
 [data-slot="sidebar"][data-mobile="true"]:focus-visible,
 html[data-input-modality="pointer"]
   :is(

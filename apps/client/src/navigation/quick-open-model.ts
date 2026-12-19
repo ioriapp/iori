@@ -214,6 +214,18 @@ function mruTimes(mru: readonly QuickOpenMruRecord[]) {
   return new Map(mru.map(({ id, at }) => [id, at]));
 }
 
+function pendingTeamStatuses(children: readonly ChildSummary[]) {
+  const statuses = new Map<string, "running" | "idle">();
+  for (const child of children) {
+    const work = childWorkState(child);
+    if (child.state === "starting" || work === "running")
+      statuses.set(child.conversation, "running");
+    else if (work === "approval" && !statuses.has(child.conversation))
+      statuses.set(child.conversation, "idle");
+  }
+  return statuses;
+}
+
 export function buildQuickOpenSnapshot(
   input: QuickOpenBuildInput,
 ): QuickOpenSnapshot {
@@ -296,6 +308,7 @@ export function buildQuickOpenSnapshot(
               !childTerminalIds.has(session.id),
           );
         const attention = buildWorktreeAttentionSignature(sessions, children);
+        const pendingTeams = pendingTeamStatuses(children);
         add({
           ...base,
           id: quickOpenWorktreeId(hostKey, workspacePath, worktreePath),
@@ -308,6 +321,10 @@ export function buildQuickOpenSnapshot(
             attention[session.id],
             session.cliStatus,
           );
+          const teamStatus =
+            level === "done" && session.teamConversation
+              ? pendingTeams.get(session.teamConversation)
+              : undefined;
           const title = terminalTitle(session.title);
           add(
             {
@@ -326,12 +343,13 @@ export function buildQuickOpenSnapshot(
               cliId: session.cli?.id,
               isTeamParent: Boolean(session.teamConversation),
               status:
+                teamStatus ??
                 level ??
                 (session.cliStatus?.state === "active" ||
                 session.setup?.state === "running"
                   ? "running"
                   : "idle"),
-              attentionLevel: level,
+              attentionLevel: teamStatus ? undefined : level,
               elapsedSinceMs:
                 level === "stalled"
                   ? session.cliStatus?.stalledSince

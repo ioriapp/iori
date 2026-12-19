@@ -11,6 +11,7 @@ import { cn } from "cn";
 import { connection } from "./connection.ts";
 import { native } from "./native.ts";
 import { basename } from "./workspace-panel.tsx";
+import { MobileListBack } from "./MobileListBack.tsx";
 import { useIsMobile } from "./hooks/use-mobile.ts";
 import { useWebBackDepth } from "./hooks/use-web-back.ts";
 import { AsyncState } from "./components/AsyncState.tsx";
@@ -481,10 +482,20 @@ export function SettingsDialog({
           className={cn(
             "flex min-w-0 shrink-0 items-center justify-between gap-2 border-b border-border bg-popover px-4 py-2.5",
             "mobile:min-h-14 mobile:gap-1 mobile:bg-background mobile:px-2 mobile:py-2",
-            !mobileDetail && "mobile:pl-5",
           )}
         >
           <div className="flex min-w-0 flex-1 items-center gap-2 mobile:gap-1">
+            {!mobileDetail && (
+              <MobileListBack
+                t={t}
+                leave={(back) =>
+                  leave(() => {
+                    onOpenChange(false);
+                    back();
+                  })
+                }
+              />
+            )}
             {mobileDetail && (
               <Button
                 variant="ghost"

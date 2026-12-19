@@ -94,6 +94,7 @@ export function ReadingPanel({
         viewState={props.viewState}
         onViewState={props.onViewState}
         onBackHandler={props.onBackHandler}
+        registerGuard={props.registerFilesGuard}
         onFileHistory={props.file ? undefined : props.onFileHistory}
         onOpenDiff={props.file ? undefined : props.onOpenDiff}
         onSendPathToTerminal={props.onSendPathToTerminal}

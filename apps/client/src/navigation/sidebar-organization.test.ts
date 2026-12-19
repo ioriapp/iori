@@ -10,6 +10,8 @@ import {
   buildWorktreeAttentionSignature,
   hasNewAttentionTransition,
   isWorktreeActive,
+  mobileWorktreeRows,
+  teamActivity,
   partitionWorktrees,
   pruneOrgKeysForHosts,
   pruneWorktreeOrgKeys,
@@ -226,4 +228,96 @@ test("active work includes setup, unfinished child work, and attention but not a
     "failed",
   ] as const)
     assert.equal(isWorktreeActive([], [child({ state })]), true);
+});
+
+test("mobile active work keeps the relevant parent, children and commands alongside unread, stalled and failed sessions", () => {
+  const command = {
+    commandId: "build",
+    name: "Build",
+    command: "make",
+    state: "running",
+  } as const;
+  const active = [
+    terminal("parent", {
+      teamConversation: "parent-conversation",
+      cliStatus: { state: "idle", since: 1 },
+    }),
+    terminal("run", { runCommand: command }),
+    terminal("setup", { setup: { state: "running" } }),
+    terminal("failed", {
+      runCommand: { ...command, state: "exited", exitCode: 1 },
+    }),
+    terminal("stalled", {
+      cliStatus: { state: "active", since: 1, stalledSince: 2 },
+    }),
+    terminal("done", { cliStatus: { state: "done", since: 1 } }),
+    terminal("question", {
+      cliStatus: {
+        state: "waiting",
+        since: 1,
+        attention: { kind: "question" },
+      },
+    }),
+  ];
+  const idle = [
+    terminal("unused", { cliStatus: { state: "idle", since: 1 } }),
+    terminal("stopped", { state: "exited" }),
+  ];
+  const worker = child({ state: "starting" });
+  const children = [
+    worker,
+    child({ id: "old", state: "finished" }),
+    child({ id: "stopped", state: "stopped" }),
+  ];
+  const sessions = [...active, ...idle];
+  assert.deepEqual(mobileWorktreeRows(sessions, children, true, "", true), {
+    sessions: active,
+    children: [worker],
+    active: true,
+  });
+  assert.deepEqual(
+    mobileWorktreeRows(sessions, children, true, "authentication", false)
+      .sessions,
+    [active[0]],
+  );
+  assert.deepEqual(
+    mobileWorktreeRows(sessions, children, false, "", true).sessions,
+    sessions,
+  );
+  assert.equal(mobileWorktreeRows(idle, [], true, "", true).active, false);
+});
+
+test("Board counts running and failed children only and suppresses redundant parent completions", () => {
+  const parent = terminal("parent", {
+    teamConversation: "parent-conversation",
+    cliStatus: { state: "done", since: 1 },
+  });
+  const failed = child({ id: "failed", state: "failed" });
+  const approval = child({
+    id: "approval",
+    cliStatus: { state: "waiting", since: 1, attention: { kind: "approval" } },
+  });
+  const activity = teamActivity(parent, [
+    child({ state: "starting" }),
+    child({ id: "other", cwd: api.path }),
+    failed,
+    approval,
+    child({ id: "finished", state: "finished" }),
+    child({
+      id: "stalled",
+      cliStatus: { state: "active", since: 1, stalledSince: 2 },
+    }),
+  ]);
+  assert.equal(activity.running, 2);
+  assert.equal(activity.failed, 1);
+  assert.equal(activity.displayParent.cliStatus?.state, "active");
+  assert.equal(
+    teamActivity(parent, [approval]).displayParent.cliStatus?.state,
+    "idle",
+  );
+  assert.equal(teamActivity(parent, [failed]).displayParent, parent);
+  const failure = terminal("failed", {
+    cliStatus: { state: "done", since: 2, outcome: "failure" },
+  });
+  assert.equal(teamActivity(failure, [approval]).displayParent, failure);
 });

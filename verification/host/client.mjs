@@ -243,6 +243,8 @@ export async function connectClient(dataRoot, secretKey) {
       await terminal.waitFor(({ frame }) => frame.kind === "terminal.snapshot");
       return {
         ...terminal,
+        seen: () =>
+          stream.write(Buffer.from(encodeFrame({ kind: "terminal.seen" }))),
         resize: (cols, rows) =>
           stream.write(
             Buffer.from(encodeFrame({ kind: "terminal.resize", cols, rows })),

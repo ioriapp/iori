@@ -232,7 +232,7 @@ try {
   if (client) {
     results.screenState = await client.screen
       .evaluate(
-        `({width:innerWidth,height:innerHeight,sidebarButtons:[...document.querySelectorAll('[data-iori-action="sidebar-toggle"]')].map(e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,expanded:e.getAttribute('aria-expanded')}}),drawers:[...document.querySelectorAll('[data-sidebar]')].map(e=>({role:e.getAttribute('data-sidebar'),state:e.getAttribute('data-state')}))})`,
+        `({width:innerWidth,height:innerHeight,sidebarButtons:[...document.querySelectorAll('[data-iori-action="sidebar-toggle"],[data-iori-action="back-to-list"]')].map(e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,expanded:e.getAttribute('aria-expanded')}}),drawers:[...document.querySelectorAll('[data-sidebar]')].map(e=>({role:e.getAttribute('data-sidebar'),state:e.getAttribute('data-state')}))})`,
       )
       .catch(() => undefined);
   }

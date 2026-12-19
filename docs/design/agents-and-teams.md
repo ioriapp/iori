@@ -4,7 +4,7 @@ HostごとのCLIの一覧・追加・同時実行の上限と、チームの一�
 
 ## 入口と構成
 
-各Hostのサイドバーの「AI Agents/Teams」から、そのHostの管理画面を開く。上端の戻る操作で離れる前のワークスペースに戻る。Mobileではドロワーの同じ入口から全画面で開く。
+PCのサイドバーと[モバイルの一覧](workspace-layout.md#mobileと戻る操作)では、各Hostの先頭の「AI Agents/Teams」からそのHostの管理画面を開く。PCでは上端の戻る操作で直前のワークスペースへ戻る。モバイルでは管理画面を全画面で開き、左上の「←」（一覧へ戻る）で元の一覧へ戻る。未回答のAttentionがあるときは「←」に件数を表示する。
 
 管理画面は、AI Agents（CLIの確認と管理）、Teams（チームの一覧と編集）、[Automations](automations.md#画面)、[Records](records.md#置き場所)の4領域を並列に置く。最初はAI Agentsを開く。領域のナビゲーションと本文は罫線で分け、本文の一覧と編集は共通のフラットな作業面を使う。Teamsの一覧には、そのTeamを使用中の会話数を表示する（[チームの編集画面](team-editor.md#チームの一覧)）。
 

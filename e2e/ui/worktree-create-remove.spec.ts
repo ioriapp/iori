@@ -1,4 +1,4 @@
-import { createTeam } from "./fixtures/journeys.ts";
+import { createTeam, openPath, sidebar } from "./fixtures/journeys.ts";
 import type { Page } from "@playwright/test";
 import type { App } from "./fixtures/test.ts";
 import { execFileSync } from "node:child_process";
@@ -65,8 +65,7 @@ function worktreeJourney(mobile: boolean) {
     await createTeam(app, { name: "Removal team" });
     await app.open(page);
     await openFolder(page, app, mobile);
-    if (mobile)
-      await page.getByRole("button", { name: "Open sidebar" }).click();
+    await sidebar(page, mobile);
     await createWorktreeWithTeam(page, "feature", "Removal team");
     const path = `${app.folder}-feature`;
     await expect(
@@ -75,8 +74,12 @@ function worktreeJourney(mobile: boolean) {
     const id = await terminalId(visibleTerminal(page));
     await app.terminalText(id, "ACTOR_PROMPT:");
     await delegateToWorktree(app, id, "new", "Owned child");
-    if (mobile)
-      await page.getByRole("button", { name: "Open sidebar" }).click();
+    await app.input(
+      id,
+      JSON.stringify({ id: "working", hook: "UserPromptSubmit" }) + "\r",
+    );
+    await app.terminalText(id, "ACTOR_HOOK:working");
+    await sidebar(page, mobile);
     await expect(
       page.locator("[data-iori-child-id]").filter({ hasText: "Owned child" }),
     ).toBeVisible();
@@ -90,11 +93,6 @@ function worktreeJourney(mobile: boolean) {
     git(path, "add", "notes.md");
     git(path, "commit", "-m", "Feature commit");
     await writeFile(join(path, "draft.txt"), "Uncommitted change\n");
-    await app.input(
-      id,
-      JSON.stringify({ id: "working", hook: "UserPromptSubmit" }) + "\r",
-    );
-    await app.terminalText(id, "ACTOR_HOOK:working");
     const worktree = page.locator(
       `[data-iori-worktree-path=${JSON.stringify(path)}]`,
     );
@@ -150,7 +148,7 @@ async function mergedWithDrafts(folder: string) {
 async function openCleanup(page: Page, app: App, mobile = false) {
   await app.open(page);
   await openFolder(page, app, mobile);
-  if (mobile) await page.getByRole("button", { name: "Open sidebar" }).click();
+  await sidebar(page, mobile);
   const project = page.getByRole("button", { name: "project", exact: true });
   if (mobile) await longPress(project);
   else await project.click({ button: "right" });
@@ -293,6 +291,35 @@ test(
     await expect(dialog.getByText("Select worktrees to delete.")).toBeVisible();
     await candidate.check();
     await expect(remove).toBeEnabled();
+  },
+);
+
+test(
+  "別のworktreeを開いても「この場所で」に主worktreeのブランチとパスが表示される",
+  { tag: ["@desktop", "@phone"] },
+  async ({ page, registeredApp: app, isMobile, clientPlatform }) => {
+    const mobile = isMobile || clientPlatform === "android";
+    await repository(app.folder);
+    git(app.folder, "branch", "-m", "trunk");
+    git(app.folder, "update-ref", "refs/remotes/origin/main", "HEAD");
+    const feature = `${app.folder}-feature`;
+    git(app.folder, "worktree", "add", "-b", "feature", feature);
+    await app.open(page);
+    await openPath(page, feature, app.hostKey, mobile);
+    await sidebar(page, mobile);
+    await page.getByRole("button", { name: "New worktree" }).click();
+    const dialog = page.getByRole("dialog", { name: "New worktree" });
+    const here = dialog.getByRole("button", {
+      name: "Here (without a worktree)",
+      exact: true,
+    });
+    const location = `${app.hostName} › project › trunk`;
+    await expect(here).toHaveAccessibleDescription(`${location} ${app.folder}`);
+    const destination = dialog.getByRole("note");
+    await expect(destination.getByText(/› trunk$/)).toBeVisible();
+    await expect(
+      destination.getByTitle(app.folder, { exact: true }),
+    ).toBeVisible();
   },
 );
 

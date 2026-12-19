@@ -6,6 +6,7 @@ import { cn } from "cn";
 import {
   ArrowLeft,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   CircleAlert,
   FolderTree,
@@ -1016,6 +1017,8 @@ function GitWorkspace({
   const handlePush = () => {
     void runWrite("push", () => transport.request("git.push", { root }));
   };
+  const backLabel =
+    view.mode === "history" ? t("Back to history") : t("Back to changes");
   const listToggle = (
     <Button
       variant="ghost"
@@ -1023,12 +1026,9 @@ function GitWorkspace({
       className="aria-pressed:bg-accent aria-pressed:text-accent-foreground"
       data-iori-action={narrow ? "reading-back" : "toggle-git-list"}
       aria-label={
-        narrow
-          ? t("Back to list")
-          : view.listOpen
-            ? t("Hide list")
-            : t("Show list")
+        narrow ? backLabel : view.listOpen ? t("Hide list") : t("Show list")
       }
+      title={narrow ? backLabel : undefined}
       aria-pressed={narrow ? undefined : view.listOpen}
       onClick={() => {
         if (!narrow) update({ listOpen: !view.listOpen });
@@ -1037,7 +1037,7 @@ function GitWorkspace({
         else update({ detailOpen: false });
       }}
     >
-      {narrow ? <ArrowLeft /> : <PanelLeft />}
+      {narrow ? <ChevronLeft /> : <PanelLeft />}
     </Button>
   );
 
@@ -1724,9 +1724,10 @@ function GitWorkspace({
                   size={narrow ? "icon-touch" : "icon"}
                   data-iori-action={narrow ? "reading-back" : "git-commit-back"}
                   aria-label={t("Back to the commit")}
+                  title={narrow ? t("Back to the commit") : undefined}
                   onClick={() => update({ commitFile: undefined })}
                 >
-                  <ArrowLeft />
+                  {narrow ? <ChevronLeft /> : <ArrowLeft />}
                 </Button>
               </>
             }

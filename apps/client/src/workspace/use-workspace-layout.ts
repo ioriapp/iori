@@ -125,6 +125,7 @@ export function useWorkspaceLayout({
   const layoutScope = useRef("");
   const layoutGeneration = useRef(0);
   const layoutSaved = useRef(false);
+  const initialMobileStart = useRef<string>(undefined);
   // Panels closed by the user; the save a closing View sends is not kept.
   const closedPanels = useRef(new Set<string>());
   const nativeMobileRef = useRef(nativeMobile);
@@ -167,6 +168,7 @@ export function useWorkspaceLayout({
         layoutScope.current === targetScope;
       setLayoutLoading(true);
       layoutSaved.current = false;
+      initialMobileStart.current = undefined;
       templateApplied.current = false;
       templateAgentPanel.current = undefined;
       try {
@@ -218,6 +220,7 @@ export function useWorkspaceLayout({
         const saved = readWorkspaceState(values[0]);
         let initialTabs: WorkspaceTab[] =
           !saved && target ? defaultTabsForTarget(target, mobile) : [];
+        if (mobile) initialMobileStart.current = initialTabs[0]?.id;
         let templateLayout: SerializedDockview | undefined;
         let templateActive: string | undefined;
         if (!saved && target && !mobile && !nativeMobileRef.current) {
@@ -616,6 +619,7 @@ export function useWorkspaceLayout({
 
   return {
     layoutScope,
+    initialMobileStart,
     layoutLoading,
     loadedLayoutScope,
     layoutError,

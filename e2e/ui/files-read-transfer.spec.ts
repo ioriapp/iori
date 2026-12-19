@@ -52,7 +52,7 @@ function switchWorktree(mobile: boolean) {
     await writeFile(join(child, "notes.md"), "# Feature notes\n");
     await openReading(page, app, mobile, "files");
     if (mobile)
-      await page.getByRole("button", { name: "Open sidebar" }).click();
+      await page.getByRole("button", { name: "Back to list" }).click();
     await page
       .locator(`[data-iori-worktree-path=${JSON.stringify(child)}]`)
       .click();
@@ -510,14 +510,14 @@ test.describe("Filesの転送エラー", () => {
     await mkdir(join(app.folder, "uploads"));
     await app.request("folders.open", { path: app.folder });
     await app.open(page);
-    const sidebar = page.getByRole("button", { name: "サイドバーを開く" });
-    if (isMobile) await sidebar.tap();
     await page
       .getByRole("button", { name: basename(app.folder), exact: true })
       .click();
     if (isMobile) {
-      await sidebar.tap();
-      await page.locator('[data-iori-action="sidebar-open-files"]').tap();
+      await page
+        .getByRole("navigation", { name: "ワークスペース" })
+        .getByRole("button", { name: "Files", exact: true })
+        .tap();
     } else {
       await page
         .getByRole("button", { name: "新しいタブ", exact: true })
@@ -1155,6 +1155,15 @@ test(
     expect(await readFile(join(app.folder, "mobile.txt"), "utf8")).toBe(
       "Start edited",
     );
+    await toggleEdit.tap();
+    await editor.locator(".cm-content").tap();
+    await page.keyboard.press("End");
+    await page.keyboard.type(" again");
+    await page.getByRole("button", { name: "Back to list" }).tap();
+    await expect(page.locator('[data-iori-view="mobile-list"]')).toBeVisible();
+    expect(await readFile(join(app.folder, "mobile.txt"), "utf8")).toBe(
+      "Start edited again",
+    );
   },
 );
 
@@ -1606,6 +1615,50 @@ test(
       .tap();
     await expect(second).toHaveCount(0);
     await expect(first).toHaveAttribute("aria-selected", "true");
+  },
+);
+
+test(
+  "スマホで保存できない編集を残して一覧へ戻るときはキャンセルか破棄を選べる",
+  { tag: ["@phone", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    await app.files({ "note.txt": "Original" });
+    await openReading(page, app, true, "files");
+    await page.getByRole("treeitem", { name: "note.txt", exact: true }).tap();
+    await app.faults.fail("files.write");
+    await page.getByRole("button", { name: "Edit", exact: true }).tap();
+    const content = page.locator('[data-iori-view="file-editor"] .cm-content');
+    await content.tap();
+    await page.keyboard.press("End");
+    await page.keyboard.type(" changed");
+
+    const back = page.getByRole("button", {
+      name: "Back to list",
+      exact: true,
+    });
+    const dialog = page.getByRole("dialog", { name: "Save changes?" });
+    await back.tap();
+    await expect(dialog.getByText("note.txt", { exact: true })).toBeVisible();
+    await dialog.getByRole("button", { name: "Cancel" }).tap();
+    await expect(content).toContainText("Original changed");
+    await app.back(page);
+    await expect(
+      page.getByRole("treeitem", { name: "note.txt" }),
+    ).toBeVisible();
+    await app.back(page);
+    await expect(
+      page.locator('[data-iori-view="workspace-start"]'),
+    ).toBeVisible();
+    await app.back(page);
+    await dialog.getByRole("button", { name: "Cancel" }).tap();
+    await expect(content).toBeVisible();
+    await expect(content).toContainText("Original changed");
+    await back.tap();
+    await dialog.getByRole("button", { name: "Don't save" }).tap();
+    await expect(page.locator('[data-iori-view="mobile-list"]')).toBeVisible();
+    expect(await readFile(join(app.folder, "note.txt"), "utf8")).toBe(
+      "Original",
+    );
   },
 );
 

@@ -760,6 +760,34 @@ export class TerminalRuntime {
     return record ? this.#summary(record) : undefined;
   }
 
+  async markSeen(terminalId: string): Promise<{ seen: boolean }> {
+    const runtime = this.#runtimes.get(terminalId);
+    if (!runtime) return { seen: false };
+    return { seen: await runtime.runSerial(() => this.#markSeen(runtime)) };
+  }
+
+  #markSeen(runtime: TerminalSession): boolean {
+    if (
+      runtime.stopped ||
+      this.#store.isPreviousParent(runtime.record.id) ||
+      runtime.cliStatus?.state !== "done" ||
+      runtime.cliStatus.outcome === "failure"
+    )
+      return false;
+    const backgroundTasks = runtime.cliStatus.backgroundTasks;
+    runtime.cliStatus = {
+      state: "idle",
+      since: Date.now(),
+      ...(backgroundTasks?.length ? { backgroundTasks } : {}),
+    };
+    this.#saveCli(runtime);
+    this.#publish({
+      type: "terminal.updated",
+      terminal: this.#summary(runtime.record),
+    });
+    return true;
+  }
+
   workGeneration(id: string): string | undefined {
     const runtime = this.#runtimes.get(id);
     if (!runtime) return undefined;
@@ -2931,21 +2959,12 @@ export class TerminalRuntime {
         return;
       }
       await runtime.runSerial(async () => {
-        if (runtime.stopped || this.#store.isPreviousParent(runtime.record.id))
-          return;
         if (message.kind === "terminal.seen") {
-          if (
-            runtime.cliStatus?.state === "done" &&
-            runtime.cliStatus.outcome !== "failure"
-          ) {
-            runtime.cliStatus = { state: "idle", since: Date.now() };
-            this.#publish({
-              type: "terminal.updated",
-              terminal: this.#summary(runtime.record),
-            });
-          }
+          this.#markSeen(runtime);
           return;
         }
+        if (runtime.stopped || this.#store.isPreviousParent(runtime.record.id))
+          return;
         if (message.kind === "terminal.theme") {
           subscriber.viewAttributes = message.viewAttributes;
           if (runtime.sizeOwnerViewId === subscriber.viewId) {

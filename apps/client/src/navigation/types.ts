@@ -1,4 +1,4 @@
-import type { DragEvent as ReactDragEvent } from "react";
+import type { DragEvent as ReactDragEvent, ReactNode, RefObject } from "react";
 import { worktreeOrder } from "@iori/protocol";
 import type {
   CliSummary,
@@ -12,30 +12,11 @@ import type { ChildRowProps } from "../teams/ChildRows.tsx";
 import { elapsedTime } from "../teams/board-i18n.ts";
 import { isStalledCliStatus } from "../CliStatus.tsx";
 import type { HostDataState } from "../workspace/HostDataNotices.tsx";
-import {
-  terminalTitle,
-  worktreeLabel,
-  type WorkspaceViewKind,
-} from "../workspace-panel.tsx";
+import { worktreeLabel, type WorkspaceViewKind } from "../workspace-panel.tsx";
 
 export type SidebarFolder = { host: HostInfo; folder: FolderHistoryItem };
 
 export type ActivityGroup = { cli?: CliSummary; count: number };
-
-export function mobileSessionTitle(terminal: TerminalSummary) {
-  const title = terminalTitle(terminal.title).trim();
-  const customTitle =
-    title !== terminal.cli?.name && title !== terminal.shell ? title : "";
-  return (
-    terminal.teamGoal?.trim() ||
-    terminal.runCommand?.name ||
-    customTitle ||
-    terminal.teamName ||
-    title ||
-    terminal.cli?.name ||
-    terminal.shell
-  );
-}
 
 export type NavigationProps = HostDataState & {
   showForgeStatus: boolean;
@@ -55,8 +36,10 @@ export type NavigationProps = HostDataState & {
   onOpenQuickOpen?: () => void;
   onReorderFolders: (hostKey: string, paths: string[]) => void;
   observedHosts: Record<string, HostInfo>;
-  homeActive: boolean;
-  onHome: () => void;
+  mobileListVisible: boolean;
+  listScrollTop: RefObject<number>;
+  mobileUsage?: ReactNode;
+  mobileAttention?: ReactNode;
   teamsHostKey?: string;
   onTeams: (host: HostInfo) => void;
   issueRepositories: Record<string, ForgeIssueRepository | null>;
@@ -77,7 +60,17 @@ export type NavigationProps = HostDataState & {
     folder: FolderHistoryItem,
     worktree: Worktree,
   ) => void;
-  onOpenView: (kind: WorkspaceViewKind) => void;
+  onNewTab: (
+    host: HostInfo,
+    folder: FolderHistoryItem,
+    worktree: Worktree,
+  ) => void;
+  onOpenBoard: (
+    host: HostInfo,
+    folder: FolderHistoryItem,
+    worktree: Worktree,
+    conversation: string,
+  ) => void;
   /** A worktree row's PR or CI mark: that worktree's PR / CI View. */
   onOpenCi: (
     host: HostInfo,

@@ -7,6 +7,7 @@ import type {
   TerminalEvent,
   TerminalListResult,
 } from "@iori/protocol";
+import type { MobileListNavigation } from "../MobileListBack.tsx";
 import type { AttentionItem } from "../attention.ts";
 import type { ConnectionState } from "../connection.ts";
 import type { MobileWorkspaceSession } from "../hooks/use-mobile-workspace.ts";
@@ -37,6 +38,8 @@ export type LastWorkspaceTarget = {
 
 export type WorkspaceFrameProps = {
   mobileSession: MobileWorkspaceSession;
+  settingsOpen: boolean;
+  onMobileListChange: (list?: MobileListNavigation) => void;
   onMaintenanceClisReader: (
     read: () => Record<string, Record<string, CliSummary>>,
   ) => void;

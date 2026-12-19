@@ -1,7 +1,7 @@
 import { openWorkspaceView } from "../../verification/workspace/interaction.mjs";
 import assert from "node:assert/strict";
 import { waitFor } from "../../verification/ui.mjs";
-import { closeSidebar, openSidebar } from "../connection/scenario.mjs";
+import { openSidebar } from "../connection/scenario.mjs";
 
 /** The Host surface returns to the worktree layout that stayed mounted. */
 export async function returnToWorktree(screen, worktreePath) {
@@ -208,15 +208,7 @@ export async function sidebarWorktrees({
   await mobile({ width: 390, height: 844 });
   await screen.wait('[data-iori-view="workspace"]');
   await openSidebar(screen);
-  await screen.click(button(repository));
-  assert.equal(
-    await screen.visible('[data-sidebar="sidebar"][data-mobile="true"]'),
-    true,
-  );
-  await screen.reveal(
-    `${group(repository)} [data-iori-action="sidebar-open-files"]`,
-  );
-  await screen.click(button(worktree));
+  await screen.click(toggle);
   await screen.reveal(parentRow);
   // Reload reads the real queued child first; then apply the display fixture.
   await screen.reveal(`${childRow} .nav-child-button`);
@@ -229,7 +221,7 @@ export async function sidebarWorktrees({
   await collapse();
   assert.match(await screen.text(`${summary} .nav-activity-visible`), /\+\d/u);
   await shot("mobile-sidebar-summary-overflow");
-  await screen.click(button(worktree));
+  await screen.click(toggle);
   await screen.reveal(parentRow);
   await screen.click(button(repository));
   await openWorkspaceView(screen, "files");
@@ -246,87 +238,36 @@ export async function sidebarWorktrees({
     "別worktreeのTerminalタブをFilesの配置へ持ち込まない",
   );
   await shot("mobile-sidebar-files");
-  await screen.key("Alt+ArrowLeft");
-  await screen.wait('[data-iori-view="mobile-home"]');
   await openSidebar(screen);
-  await screen.click(button(repository));
-  await openWorkspaceView(screen, "files");
-  await screen.wait('[data-iori-mobile-view-kind="files"]:not([hidden])');
-  await openSidebar(screen);
-  await screen.click(button(worktree));
   await screen.click('[data-iori-action="open-agents-teams"]');
   await screen.wait(".team-surface:not([hidden])");
   await screen.key("Alt+ArrowLeft");
-  await waitFor(current, (path) => path === repository);
-  await screen.wait('[data-iori-mobile-view-kind="files"]:not([hidden])');
-  await record("Mobileのドロワーで覗いたworktreeを飛ばしてAI Agentsから戻る");
-  await screen.key("Alt+ArrowLeft");
-  await screen.wait('[data-iori-view="mobile-home"]');
-  // Once the body is actually shown, Back remembers it, but still skips
-  // intermediate worktree selections made entirely inside the drawer.
-  await openSidebar(screen);
-  await screen.click(button(repository));
-  await openWorkspaceView(screen, "files");
-  await waitFor(
-    async () =>
-      !(await screen.visible('[data-sidebar="sidebar"][data-mobile="true"]')),
-  );
-  await openSidebar(screen);
+  await screen.wait('[data-iori-view="mobile-list"]');
+  await record("MobileのAI Agentsから一覧へ戻る");
   await screen.click(button(worktree));
-  await screen.click(button(repository));
-  await screen.click(button(worktree));
-  await openWorkspaceView(screen, "files");
-  await waitFor(
-    async () =>
-      !(await screen.visible('[data-sidebar="sidebar"][data-mobile="true"]')),
-  );
-  await screen.key("Alt+ArrowLeft");
-  await waitFor(current, (path) => path === repository);
-  await screen.key("Alt+ArrowLeft");
-  await screen.wait('[data-iori-view="mobile-home"]');
-  await record(
-    "Mobileの戻るは本体を見たworktreeだけを履歴に残し、ドロワー内だけの選択を飛ばす",
-  );
-  // A normal visit: Board -> another worktree's Files -> Back to Board.
-  await openSidebar(screen);
-  await screen.click(button(worktree));
+  await waitFor(current, (path) => path === worktree);
   await openWorkspaceView(screen, "board");
   await screen.wait('[data-iori-mobile-view-kind="board"]:not([hidden])');
-  await waitFor(
-    async () =>
-      !(await screen.visible('[data-sidebar="sidebar"][data-mobile="true"]')),
-  );
   await openSidebar(screen);
   await screen.click(button(repository));
   await openWorkspaceView(screen, "files");
   await screen.wait('[data-iori-mobile-view-kind="files"]:not([hidden])');
-  await waitFor(
-    async () =>
-      !(await screen.visible('[data-sidebar="sidebar"][data-mobile="true"]')),
-  );
   await screen.key("Alt+ArrowLeft");
-  await waitFor(current, (path) => path === worktree);
+  await screen.wait('[data-iori-view="mobile-list"]');
+  await record("Mobileで一覧から別のworktreeを開いた後、戻る操作で一覧を表示");
+  await screen.click(button(worktree));
   await screen.wait('[data-iori-mobile-view-kind="board"]:not([hidden])');
-  await record(
-    "MobileでBoardを見て別worktreeのFilesへ移り、戻ると元のBoardを表示",
-  );
-  await openSidebar(screen);
   await openWorkspaceView(screen, "files");
   await screen.wait('[data-iori-mobile-view-kind="files"]:not([hidden])');
-  await openSidebar(screen);
   await openWorkspaceView(screen, "git");
   await screen.wait('[data-iori-mobile-view-kind="git"]:not([hidden])');
-  await openSidebar(screen);
-  await screen.click(button(repository));
-  await screen.click(button(worktree));
-  await closeSidebar(screen);
   await screen.key("Alt+ArrowLeft");
   await screen.wait('[data-iori-mobile-view-kind="files"]:not([hidden])');
   await screen.key("Alt+ArrowLeft");
   await screen.wait('[data-iori-mobile-view-kind="board"]:not([hidden])');
-  await record("Mobileで別worktreeを覗いた後も元のタブの戻る順を保つ");
+  await record("Mobileで訪れた順にGitからFiles、Boardへ戻る");
   await record(
-    "worktree別の開閉・CLI種類と数・要約の省略、Mobileでworktree選択後もドロワーからFilesへ移動",
+    "worktree別の開閉・CLI種類と数・要約の省略、Mobileでworktree選択後にFilesへ移動",
   );
 }
 

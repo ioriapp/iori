@@ -123,7 +123,7 @@ test(
 );
 
 test(
-  "スマホのドロワーから実行設定を開閉し、親を新しいセッションに引き継ぐ",
+  "スマホの一覧から実行設定を開閉し、親を新しいセッションに引き継ぐ",
   { tag: "@phone" },
   async ({ page, registeredApp: app }) => {
     await createTeam(app, { name: team });
@@ -148,6 +148,15 @@ test(
     await expect(options).toBeHidden();
     await dialog.getByRole("button", { name: "Stop and hand off" }).tap();
     await expect(dialog).toBeHidden();
+    const parent = page
+      .locator('[data-iori-view="mobile-list"]')
+      .getByRole("button", { name: /Handoff team/ })
+      .filter({ hasText: team });
+    await expect(parent).not.toHaveAttribute(
+      "data-iori-terminal-row",
+      previous,
+    );
+    await parent.tap();
     await expect(terminal).not.toHaveAttribute(
       "data-iori-terminal-id",
       previous,

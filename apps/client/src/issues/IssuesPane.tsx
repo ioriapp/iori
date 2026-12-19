@@ -9,8 +9,8 @@ import {
   useSyncExternalStore,
 } from "react";
 import {
-  ArrowLeft,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   CircleCheck,
   CircleDot,
@@ -747,12 +747,12 @@ function IssuesView({
             variant="ghost"
             size="icon-sm"
             className="mobile:size-11 [@media(pointer:coarse)]:size-11"
-            aria-label={t("Back to list")}
-            title={t("Back to list")}
+            aria-label={t("Back to Issues")}
+            title={t("Back to Issues")}
             data-iori-action="issues-back"
             onClick={() => update({ detailOpen: false })}
           >
-            <ArrowLeft />
+            <ChevronLeft />
           </Button>
         </div>
       )}

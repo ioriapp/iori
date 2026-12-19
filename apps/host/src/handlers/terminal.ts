@@ -89,6 +89,12 @@ export async function handleTerminal(
     case "terminal.list":
       response = host.terminalManager.list();
       break;
+    case "terminal.seen":
+      response = {
+        ok: true,
+        result: await host.terminalManager.markSeen(request.params.terminalId),
+      };
+      break;
     case "terminal.create":
       response = await host.terminalManager.createTerminal(
         operation,

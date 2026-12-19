@@ -253,34 +253,6 @@ function findElement(
   return undefined;
 }
 
-function dispatchDomEvent(target: TestElement, type: string): void {
-  const path: TestElement[] = [];
-  let cursor: TestElement | null = target;
-  while (cursor) {
-    path.push(cursor);
-    cursor = cursor.parentNode;
-  }
-  const event = {
-    type,
-    target,
-    currentTarget: target,
-    bubbles: true,
-    cancelable: true,
-    defaultPrevented: false,
-    preventDefault() {
-      event.defaultPrevented = true;
-    },
-    stopPropagation() {},
-    nativeEvent: {},
-  };
-  for (const node of path) {
-    event.currentTarget = node;
-    for (const listener of node.listeners.get(type) ?? []) {
-      listener(event);
-    }
-  }
-}
-
 Object.assign(globalThis, {
   window: Object.assign(globalThis, {
     innerWidth: 375,
@@ -396,11 +368,10 @@ registerHooks({
 const React = (await import("react")).default;
 const { createRoot } = await import("react-dom/client");
 const { flushSync } = await import("react-dom");
-const { SidebarProvider, SidebarTrigger } =
-  await import("./components/ui/sidebar.tsx");
+const { SidebarProvider } = await import("./components/ui/sidebar.tsx");
 const { Navigation } = await import("./Navigation.tsx");
 
-test("NavigationはMobileモードでも検索入力欄をTab到達可能かつ自動補完抑止にし、ドロワー開時は検索欄へ自動フォーカスしない", async (t) => {
+test("NavigationはMobileモードでも検索入力欄をTab到達可能かつ自動補完抑止にし、一覧表示時は検索欄へ自動フォーカスしない", async (t) => {
   const container = new TestElement("div");
   testDocument.body.appendChild(container);
   testDocument.activeElement = null;
@@ -415,7 +386,6 @@ test("NavigationはMobileモードでも検索入力欄をTab到達可能かつ�
       React.createElement(
         SidebarProvider,
         null,
-        React.createElement(SidebarTrigger),
         React.createElement(Navigation, {
           showForgeStatus: false,
           clisRevision: 0,
@@ -440,8 +410,8 @@ test("NavigationはMobileモードでも検索入力欄をTab到達可能かつ�
           loadedHistoryHosts: [],
           onReorderFolders: () => {},
           observedHosts: {},
-          homeActive: false,
-          onHome: () => {},
+          mobileListVisible: true,
+          listScrollTop: { current: 0 },
           onTeams: () => {},
           connectedHosts: [],
           issueRepositories: {},
@@ -454,7 +424,8 @@ test("NavigationはMobileモードでも検索入力欄をTab到達可能かつ�
           onCreate: () => {},
           onOpenIssues: () => {},
           onSelectWorktree: () => {},
-          onOpenView: () => {},
+          onNewTab: () => {},
+          onOpenBoard: () => {},
           onOpenCi: () => {},
           onDragView: () => () => {},
           attentionCount: 0,
@@ -471,36 +442,21 @@ test("NavigationはMobileモードでも検索入力欄をTab到達可能かつ�
   });
   await setImmediate();
 
-  const trigger = findElement(
+  const list = findElement(
     container,
-    (el) => el.getAttribute("data-slot") === "sidebar-trigger",
+    (el) => el.getAttribute("data-iori-view") === "mobile-list",
   );
-  assert.ok(trigger, "sidebar trigger should be rendered");
-
-  flushSync(() => {
-    dispatchDomEvent(trigger, "click");
-  });
-  await setImmediate();
-
-  const drawer = findElement(
-    testDocument.body,
-    (el) =>
-      el.getAttribute("data-slot") === "sidebar" &&
-      el.getAttribute("data-mobile") === "true",
-  );
-  assert.ok(drawer, "mobile sidebar drawer should open in document.body");
-
+  assert.ok(list, "the list is the first mobile screen");
   const searchInput = findElement(
-    drawer,
+    list,
     (el) =>
       el.tagName === "INPUT" && el.getAttribute("aria-label") === "Search",
   );
-  assert.ok(searchInput, "search input should be rendered in mobile drawer");
+  assert.ok(searchInput, "search input should be rendered in the mobile list");
   assert.notEqual(searchInput.getAttribute("tabindex"), "-1");
   assert.equal(searchInput.tabIndex, 0);
   assert.equal(searchInput.getAttribute("autocomplete"), "off");
   assert.equal(searchInput.getAttribute("spellcheck"), "false");
   const activeElement = () => testDocument.activeElement;
-  assert.equal(activeElement()?.getAttribute("data-slot"), "sidebar");
   assert.notEqual(activeElement()?.getAttribute("aria-label"), "Search");
 });

@@ -66,8 +66,12 @@ export async function createTeam(
 }
 
 export async function sidebar(page: Page, mobile: boolean) {
-  if (mobile)
-    await page.getByRole("button", { name: "Open sidebar", exact: true }).tap();
+  if (!mobile) return;
+  const back = page.getByRole("button", { name: "Back to list", exact: true });
+  const list = page.locator('[data-iori-view="mobile-list"]');
+  await expect(list.or(back)).toBeVisible();
+  if (await back.count()) await back.tap();
+  await expect(list).toBeVisible();
 }
 export async function openPath(
   page: Page,
@@ -104,6 +108,7 @@ export async function launch(page: Page, name: string) {
     )
     .getByRole("button", { name, exact: true })
     .click();
+  await expect(page.getByRole("dialog", { name: "New tab" })).toBeHidden();
 }
 export async function hostSettings(
   page: Page,

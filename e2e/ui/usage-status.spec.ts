@@ -12,8 +12,15 @@ import {
 
 function screenAfterReload(page: Page, platform: ClientPlatform) {
   return platform === "android"
-    ? page.getByRole("region", { name: "Folders and worktrees" })
+    ? page.locator('[data-iori-view="mobile-list"]')
     : page.getByRole("navigation", { name: "Workspace" });
+}
+
+async function showMobileListAfterReload(page: Page, platform: ClientPlatform) {
+  if (platform === "android") return;
+  await expect(page.getByRole("img", { name: "Connected" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Back to list" }).tap();
+  await page.setViewportSize({ width: 320, height: 640 });
 }
 
 async function journey(page: Page, app: App, mobile: boolean) {
@@ -26,7 +33,9 @@ async function journey(page: Page, app: App, mobile: boolean) {
     page.getByRole("button", { name: new RegExp(`${app.cliId} usage`) }),
   ).toHaveCount(0);
   const usage = (
-    mobile ? page.locator("header") : page.locator(".status-bar")
+    mobile
+      ? page.locator('header, [data-iori-view="mobile-list"]')
+      : page.locator(".status-bar")
   ).getByRole("button", { name: /Usage test usage/ });
   await expect(usage).toHaveCount(0);
   const uploadId = randomUUID();
@@ -76,17 +85,18 @@ test(
 );
 
 test(
-  "スマホの作業画面とホームの上部で利用枠の詳細を開き再取得する",
+  "スマホの作業画面と一覧の上部で利用枠の詳細を開き再取得する",
   { tag: "@phone" },
-  async ({ page, registeredApp: app }) => {
+  async ({ page, registeredApp: app, clientPlatform }) => {
     const usage = await journey(page, app, true);
     await app.back(page);
     await expect(page.locator(".status-bar")).toHaveCount(0);
-    await expect(page.getByRole("img", { name: "Connected" })).toHaveCount(0);
-    await page.getByRole("button", { name: "Open sidebar" }).tap();
-    await page.getByRole("button", { name: "Home", exact: true }).tap();
-    await expect(page.locator('[data-iori-view="mobile-home"]')).toBeVisible();
+    await showMobileListAfterReload(page, clientPlatform);
+    await expect(page.locator('[data-iori-view="mobile-list"]')).toBeVisible();
     await expect(usage).toBeInViewport({ ratio: 1 });
+    await expect(
+      page.getByRole("button", { name: "Quick Open", exact: true }),
+    ).toBeInViewport({ ratio: 1 });
     await usage.tap();
     await expect(
       page.getByRole("dialog", { name: "Usage", exact: true }),

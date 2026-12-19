@@ -33,7 +33,7 @@ import {
   ContextMenuContent,
   ContextMenuTrigger,
 } from "../../components/ui/context-menu.tsx";
-import { SidebarTrigger } from "../../components/ui/sidebar.tsx";
+import { MobileListBack } from "../../MobileListBack.tsx";
 import { useI18n } from "../context.tsx";
 import { pickerTeams, type Role, type Team } from "../team-data.ts";
 import { ActionsMenu, keepDialogFocus } from "./EditorPrimitives.tsx";
@@ -194,13 +194,8 @@ export function AdminSidebar({
     >
       {/* Top workspace-back / host bar */}
       <div className="mb-3 flex min-h-8 items-center gap-1.5 px-1 mobile:mb-2 mobile:min-h-12 mobile:border-b mobile:border-border mobile:px-1.5">
-        <SidebarTrigger
-          className="hidden size-11 mobile:inline-flex"
-          aria-label={t("Open sidebar")}
-          title={t("Open sidebar")}
-          data-iori-action="sidebar-toggle"
-        />
-        {onBack ? (
+        <MobileListBack t={t} />
+        {onBack && !isMobile ? (
           <button
             type="button"
             onClick={onBack}

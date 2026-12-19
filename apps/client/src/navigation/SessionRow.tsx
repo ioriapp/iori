@@ -1,4 +1,5 @@
 import {
+  ChevronRight,
   MoreHorizontal,
   Play,
   RotateCw,
@@ -43,6 +44,9 @@ import {
   RunCommandStateDot,
   withStalledDescription,
 } from "../CliStatus.tsx";
+import { MiddleEllipsis } from "../MiddleEllipsis.tsx";
+import { conversationStartLabel } from "../mobile-attention.ts";
+import { teamActivity } from "./sidebar-organization.ts";
 import { terminalTitle } from "../workspace-panel.tsx";
 import { parentStateLabel, type NavigationProps } from "./types.ts";
 
@@ -50,7 +54,7 @@ export function SessionRow({
   host,
   folder,
   item,
-  terminal,
+  terminal: session,
   removing,
   isRemoving,
   activeTerminalId,
@@ -65,7 +69,10 @@ export function SessionRow({
   onCloseTerminal,
   onRestartCommand,
   onStopCommand,
-  onCloseMobile,
+  mobileChildren,
+  onBoard,
+  parentStartedAt,
+  disconnected,
 }: {
   host: HostInfo;
   folder: FolderHistoryItem;
@@ -85,8 +92,16 @@ export function SessionRow({
   onCloseTerminal: NavigationProps["onCloseTerminal"];
   onRestartCommand?: NavigationProps["onRestartCommand"];
   onStopCommand?: NavigationProps["onStopCommand"];
-  onCloseMobile: () => void;
+  mobileChildren?: ChildSummary[];
+  onBoard?: () => void;
+  parentStartedAt?: number;
+  disconnected: boolean;
 }) {
+  const activity = onBoard
+    ? teamActivity(session, childrenOfParent)
+    : undefined;
+  const terminal = activity?.displayParent ?? session;
+  const started = conversationStartLabel(parentStartedAt, t);
   const close = () => onCloseTerminal(host.publicKey, terminal.id);
   const isTeamParent =
     terminal.teamConversation &&
@@ -113,9 +128,44 @@ export function SessionRow({
         .join(" · ")
     : withStalledDescription(titleText, terminal.cliStatus, t, now);
 
+  const meta = isTeamParent && (
+    <span
+      className={cn(
+        "nav-child-detail nav-session-detail flex min-w-0 items-center pl-3 text-2xs leading-tight font-normal [&>.cli-icon]:mr-1 [&>.cli-icon]:shrink-0",
+        isCurrent ? "text-muted-foreground" : "text-sidebar-muted-foreground",
+      )}
+    >
+      {terminal.cli ? (
+        <CliIcon hostKey={host.publicKey} cli={terminal.cli} size={12} />
+      ) : (
+        <Terminal
+          className="cli-icon mr-1 size-3 shrink-0"
+          aria-hidden="true"
+        />
+      )}
+      <span className="nav-child-model min-w-0 shrink truncate">
+        {conversationTitle ? teamName || terminal.cli?.name : titleText}
+      </span>
+      {stateLabel && (
+        <>
+          <span className="mx-1 shrink-0" aria-hidden="true">
+            ·
+          </span>
+          <span className="nav-child-state max-w-[65%] min-w-0 shrink-0 truncate">
+            {stateLabel}
+          </span>
+        </>
+      )}
+    </span>
+  );
   return (
     <SidebarMenuItem className="[&:has(.nav-session_.state-dot)>.nav-children]:ml-4.5">
-      <div className="group/session flex items-center">
+      <div
+        className={cn(
+          "group/session flex items-center",
+          onBoard && "relative grid grid-cols-[minmax(0,1fr)_auto]",
+        )}
+      >
         <ContextMenu>
           <ContextMenuTrigger asChild disabled={removing}>
             <SidebarMenuButton
@@ -124,6 +174,8 @@ export function SessionRow({
                 "[&>.cli-icon]:size-4 [&>.cli-icon]:shrink-0 [&>.cli-icon>img]:size-4 [&>.cli-icon>img]:shrink-0 [&_.cli-icon]:opacity-80",
                 isTeamParent &&
                   "is-team-parent flex-col items-stretch gap-0 [&:not(:has(.state-dot))_.nav-session-detail]:pl-0",
+                onBoard &&
+                  "col-start-1 row-start-1 justify-center after:absolute after:inset-y-0 after:right-[40px] after:left-0",
                 isCurrent &&
                   "is-current bg-primary/15 font-semibold text-foreground [&>svg:not(.state-dot_svg)]:text-primary [&_.nav-session-line>svg:not(.state-dot_svg)]:text-primary [&_.cli-icon]:opacity-100",
                 removing && "removal-disabled pointer-events-none opacity-50",
@@ -140,10 +192,7 @@ export function SessionRow({
               data-iori-terminal-row={terminal.id}
               data-iori-row-cli={terminal.cli?.id}
               data-iori-row-command={terminal.runCommand?.commandId}
-              onClick={() => {
-                onOpenTerminal(terminal.id, host.publicKey);
-                onCloseMobile();
-              }}
+              onClick={() => onOpenTerminal(terminal.id, host.publicKey)}
             >
               {isTeamParent ? (
                 <>
@@ -154,55 +203,33 @@ export function SessionRow({
                       aria-hidden="true"
                     />
                     <span className="nav-session-copy flex min-w-0 flex-1 overflow-hidden">
-                      <span
-                        className={cn(
-                          "nav-session-title truncate leading-snug",
-                          isCurrent
-                            ? "font-semibold text-foreground"
-                            : "font-medium text-foreground/75",
-                        )}
-                      >
-                        {conversationTitle || teamName}
-                      </span>
+                      {onBoard ? (
+                        <MiddleEllipsis
+                          text={conversationTitle || teamName || titleText}
+                          twoLines
+                          className="nav-session-title w-full min-w-0 font-semibold leading-snug text-foreground/80"
+                        />
+                      ) : (
+                        <span
+                          className={cn(
+                            "nav-session-title truncate leading-snug",
+                            isCurrent
+                              ? "font-semibold text-foreground"
+                              : "font-medium text-foreground/75",
+                          )}
+                        >
+                          {conversationTitle || teamName}
+                        </span>
+                      )}
                     </span>
                     <CliElapsed status={terminal.cliStatus} />
                   </span>
-                  <span
-                    className={cn(
-                      "nav-child-detail nav-session-detail flex min-w-0 items-center pl-3 text-2xs leading-tight font-normal [&>.cli-icon]:mr-1 [&>.cli-icon]:shrink-0",
-                      isCurrent
-                        ? "text-muted-foreground"
-                        : "text-sidebar-muted-foreground",
-                    )}
-                  >
-                    {terminal.cli ? (
-                      <CliIcon
-                        hostKey={host.publicKey}
-                        cli={terminal.cli}
-                        size={12}
-                      />
-                    ) : (
-                      <Terminal
-                        className="cli-icon mr-1 size-3 shrink-0"
-                        aria-hidden="true"
-                      />
-                    )}
-                    <span className="nav-child-model min-w-0 shrink truncate">
-                      {conversationTitle
-                        ? teamName || terminal.cli?.name
-                        : titleText}
+                  {!onBoard && meta}
+                  {started && (
+                    <span className="text-2xs text-muted-foreground">
+                      {started}
                     </span>
-                    {stateLabel && (
-                      <>
-                        <span className="mx-1 shrink-0" aria-hidden="true">
-                          ·
-                        </span>
-                        <span className="nav-child-state max-w-[65%] min-w-0 shrink-0 truncate">
-                          {stateLabel}
-                        </span>
-                      </>
-                    )}
-                  </span>
+                  )}
                   <RepeatedOutputLabel
                     host={host.publicKey}
                     terminalId={terminal.id}
@@ -268,6 +295,7 @@ export function SessionRow({
                 <>
                   {onRestartCommand && (
                     <ContextMenuItem
+                      disabled={disconnected}
                       data-iori-action="workspace-command-restart"
                       onSelect={() =>
                         onRestartCommand(host.publicKey, terminal.id)
@@ -292,6 +320,7 @@ export function SessionRow({
               ) : (
                 onRestartCommand && (
                   <ContextMenuItem
+                    disabled={disconnected}
                     data-iori-action="workspace-command-rerun"
                     onSelect={() =>
                       onRestartCommand(host.publicKey, terminal.id)
@@ -308,6 +337,39 @@ export function SessionRow({
             </ContextMenuItem>
           </ContextMenuContent>
         </ContextMenu>
+        {onBoard && activity && (
+          <div className="col-span-2 col-start-1 row-start-2 flex min-w-0 items-center gap-x-1.5 px-2">
+            {meta}
+            <button
+              type="button"
+              disabled={removing}
+              aria-label={[
+                "Board",
+                conversationTitle || teamName || titleText,
+                started,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+              className="relative ml-auto min-h-[40px] max-w-[60%] shrink-0 rounded-md text-left text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              onClick={onBoard}
+            >
+              <span className="inline-flex max-w-full flex-wrap items-center gap-x-1 rounded-md border border-border px-1.5 py-1.5">
+                Board
+                {activity.running > 0 && (
+                  <span>
+                    · {t("Running")} {activity.running}
+                  </span>
+                )}
+                {activity.failed > 0 && (
+                  <span className="text-status-failed-text">
+                    · {t("Failed")} {activity.failed}
+                  </span>
+                )}
+                <ChevronRight className="size-3.5" aria-hidden="true" />
+              </span>
+            </button>
+          </div>
+        )}
         {!removing && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -336,6 +398,7 @@ export function SessionRow({
                   <>
                     {onRestartCommand && (
                       <DropdownMenuItem
+                        disabled={disconnected}
                         data-iori-action="workspace-command-restart"
                         onSelect={() =>
                           onRestartCommand(host.publicKey, terminal.id)
@@ -360,6 +423,7 @@ export function SessionRow({
                 ) : (
                   onRestartCommand && (
                     <DropdownMenuItem
+                      disabled={disconnected}
                       data-iori-action="workspace-command-rerun"
                       onSelect={() =>
                         onRestartCommand(host.publicKey, terminal.id)
@@ -392,7 +456,12 @@ export function SessionRow({
       <ChildRows
         {...childRows}
         isRemoving={(path) => removing || isRemoving(host.publicKey, path)}
-        children={childrenOfParent}
+        children={
+          mobileChildren
+            ? childrenOfParent.filter((child) => mobileChildren.includes(child))
+            : childrenOfParent
+        }
+        openBoardIfMissing={Boolean(onBoard)}
       />
     </SidebarMenuItem>
   );

@@ -1,5 +1,4 @@
 import type {
-  ComponentProps,
   Dispatch,
   PointerEvent as ReactPointerEvent,
   ReactNode,
@@ -25,11 +24,11 @@ import { connection } from "../connection.ts";
 import { DockLayout, type DockContextValue } from "../DockLayout.tsx";
 import { samePath } from "../host-path.ts";
 import {
-  MobileHome,
   conversationStartLabel,
+  duplicateGoalStarts,
   type OpenWorktree,
-} from "../MobileHome.tsx";
-import { duplicateGoalStarts } from "../mobile-home-model.ts";
+} from "../mobile-attention.ts";
+import { MobileListBack } from "../MobileListBack.tsx";
 import {
   MobileWorkspace,
   type MobileConversationSwitchItem,
@@ -369,8 +368,6 @@ export function WorkspaceBody({
   activeMobileTab,
   openWorktrees,
   dataNotices,
-  connectedHosts,
-  mobileHome,
   mobileContext,
   terminalLists,
   sessionsFor,
@@ -386,10 +383,6 @@ export function WorkspaceBody({
   t,
   startScreen,
   renderAll,
-  onBoard,
-  onAttention,
-  onOpenWorktree,
-  onQuickOpen,
   onRetryLoadLayout,
   onDiscardLayout,
   onStopChild,
@@ -418,16 +411,6 @@ export function WorkspaceBody({
   activeMobileTab?: WorkspaceTab;
   openWorktrees: OpenWorktree[];
   dataNotices: HostDataNotice[];
-  connectedHosts: string[];
-  mobileHome: Pick<
-    ComponentProps<typeof MobileHome>,
-    | "onStart"
-    | "onChild"
-    | "onView"
-    | "pinnedKeys"
-    | "archivedKeys"
-    | "recentWorktreeKeys"
-  >;
   mobileContext: {
     lastTerminalId?: string;
     boardConversation?: unknown;
@@ -447,14 +430,10 @@ export function WorkspaceBody({
   t: (key: string) => string;
   startScreen: (startTabId?: string) => ReactNode;
   renderAll: WorkspacePanelRenderer;
-  onBoard: (item: OpenWorktree, conversation: string) => void;
-  onAttention: (item: AttentionRequest) => void;
-  onOpenWorktree: (item: OpenWorktree) => void;
-  onQuickOpen: () => void;
   onRetryLoadLayout: () => void;
   onDiscardLayout: () => void;
   onStopChild: (child: ChildSummary) => void;
-  onNewMobileTab: () => void;
+  onNewMobileTab?: () => void;
   onOpenView: (
     kind: Exclude<WorkspaceViewKind, "terminal">,
     conversation?: string,
@@ -470,44 +449,25 @@ export function WorkspaceBody({
   ) => (event: ReactPointerEvent<HTMLDivElement>) => void;
 }) {
   if (!target) {
+    if (isMobile) return null;
     const folderNotices = dataNotices.filter(
       ({ source }) => source !== "terminals",
     );
     const emptyFolders = !sidebarHasFolders &&
       !folderNotices.length &&
-      (isMobile || hosts.length > 0) && (
+      hosts.length > 0 && (
         <div className="flex flex-col items-center gap-2 py-4 text-center text-sm text-muted-foreground">
-          {hosts.length > 0 &&
-            t("Open a folder with Add folder in the sidebar.")}
+          {t("Open a folder with Add folder in the sidebar.")}
           <Button
             className="mobile:min-h-11 pointer-coarse:min-h-10"
             onClick={() => onAddFolder()}
           >
             <Plus aria-hidden="true" />
-            {t(hosts.length ? "Add folder" : "Add iori Host")}…
+            {t("Add folder")}…
           </Button>
         </div>
       );
-    return isMobile ? (
-      <MobileHome
-        usage={mobileUsage}
-        emptyFolders={emptyFolders}
-        t={t}
-        hosts={hosts}
-        dataNotices={dataNotices}
-        worktrees={openWorktrees}
-        connectedHosts={connectedHosts}
-        {...mobileHome}
-        terminalLists={terminalLists}
-        childrenByHost={childrenByHost}
-        onAddFolder={onAddFolder}
-        onBoard={onBoard}
-        attention={attentionItems}
-        onAttention={onAttention}
-        onOpen={onOpenWorktree}
-        onQuickOpen={onQuickOpen}
-      />
-    ) : (
+    return (
       <WorkspaceEmptySurface
         toggleLabel={t("Toggle sidebar")}
         message={
@@ -526,6 +486,7 @@ export function WorkspaceBody({
   if (layoutError === "load" && !layoutLoading) {
     return (
       <WorkspaceInlineAlert>
+        <MobileListBack t={t} />
         <p>{t("Could not restore this workspace layout.")}</p>
         <Button
           variant="outline"
@@ -706,7 +667,7 @@ export function WorkspaceBody({
         badge: worktreeAttentionCount > 0 ? worktreeAttentionCount : undefined,
         onSelect: () => {
           if (session) onOpenTerminalSession(session);
-          else onNewMobileTab();
+          else onNewMobileTab?.();
         },
       },
       ...(hasBoard

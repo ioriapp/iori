@@ -30,7 +30,7 @@ import { randomUuid } from "../random-uuid.ts";
 import type { SettingsEditor } from "../settings-save.ts";
 import { Button } from "../components/ui/button.tsx";
 import { DropdownMenuItem } from "../components/ui/dropdown-menu.tsx";
-import { SidebarTrigger } from "../components/ui/sidebar.tsx";
+import { ArrowLeft } from "lucide-react";
 import { AgentSettings } from "./AgentSettings.tsx";
 import { AgentsPage } from "./AgentsPage.tsx";
 import { Automations } from "./Automations.tsx";
@@ -1254,14 +1254,17 @@ export function TeamEditor({
           !mobileDetail && "mobile:hidden",
         )}
       >
-        {/* Mobile top navigation strip (non-team sections, or sidebar opener) */}
         <div className="hidden min-h-12 shrink-0 items-center gap-1.5 border-b border-border bg-background px-1.5 mobile:flex short-landscape:min-h-[44px]">
-          <SidebarTrigger
-            className="size-[44px]"
-            aria-label={t("Open sidebar")}
-            title={t("Open sidebar")}
-            data-iori-action="sidebar-toggle"
-          />
+          {!(team && selection.page === "team" && selectedRecord) && (
+            <Button
+              variant="ghost"
+              size="icon-touch"
+              aria-label={t("Back")}
+              onClick={() => setMobileDetail(false)}
+            >
+              <ArrowLeft className="size-5" aria-hidden="true" />
+            </Button>
+          )}
           <h1 className="flex min-w-0 flex-1 items-center gap-1 font-heading text-sm font-medium whitespace-nowrap text-foreground">
             {team && (
               <>

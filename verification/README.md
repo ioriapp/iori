@@ -28,9 +28,9 @@ Linux Clientの共通helperは、専用のXvfb画面のスクリーンショッ�
 
 - 画面は共通の操作helper（`verification/ui.mjs` の待機・スクロール・可視判定・入力）と安定した識別子（`data-iori-*`）で操作し、表示文言や画面の偶然の状態に頼らない。
 - メニューを開くボタンは `screen.click` を使う。スマホの指操作の確認は `screen.tap` を使い、フォルダー選択の「開く」では `{ dismissKeyboard: true }` でIMEの退場と座標の安定を共通helper側で待ってから押す。Radixのメニューが受け取るpointerdownをhelperが送る。クリック後の描画と予約されたスクロール・focusが終わってから次の操作へ進む。クリック・右クリック・指操作では、閉じる途中のメニューやダイアログが消え、対象の中央が他の要素に覆われなくなってから操作する。
-- サイドバーを開く時は `e2e/connection/scenario.mjs` の `openSidebar` を使い、開いていればそのまま操作する。再読込後も入口の表示を待ってから開閉を判定する。閉じる時は同じ共通helperの `closeSidebar` を使う。シナリオ内の直接のトグル操作はlintで止める。Mobileの開始画面には作業画面の `mobile-location` がないため、作業画面のボタンだけに対象を限定しない。
+- PCのサイドバーを開く時やMobileの一覧へ戻る時は `e2e/connection/scenario.mjs` の `openSidebar` を使い、開いていればそのまま操作する。再読込後も入口の表示を待ってから開閉を判定する。PCのサイドバーを閉じる時は同じ共通helperの `closeSidebar` を使う。シナリオ内の直接のトグル操作はlintで止める。Mobileの開始画面には作業画面の `mobile-location` がないため、作業画面のボタンだけに対象を限定しない。
 - 並べ替えなどのpointerドラッグは `verification/ui.mjs` の `screen.drag`、長押しは `screen.longPress` を使う。並べ替えのtouch sensorを使う長押しも、終了直後にはクリックが抑制される。どちらも抑制が解けるまでhelperが待つので、シナリオへ独自の待ちを足さない。
-- Files・Git・Boardを開く時は `verification/workspace/interaction.mjs` の `openWorkspaceView` を使う。PCは開いているタブまたは「＋」の一覧、Mobileはドロワーの入口を使う。新しいタブを置くペインが決まっている操作は第3引数にそのgroup IDを渡す。 `sidebar-open-*` を直接押す操作はlintで止める。
+- Files・Git・Boardを開く時は `verification/workspace/interaction.mjs` の `openWorkspaceView` を使う。PCは開いているタブまたは「＋」の一覧、Mobileはworktreeを開き、画面上部のタブを使う。新しいタブを置くペインが決まっている操作は第3引数にそのgroup IDを渡す。
 - RadixのSelectの項目は、headlessのChromiumでは `screen.click` でも本物のマウスの押下と解放（`clickWithin`）でも選べない（#302、前のバージョンでも同じ）。欄に焦点を置き、Home・↓で項目へ移るたびに焦点の移った項目を `waitFor` で確かめてからEnterで選ぶ（`e2e/workspace/scenario.mjs` の `selectFolderHost`）。選んだ後に続けて入力する時は、入力の欄を押してから入力する（閉じた後の焦点の戻りと入力が重なる）。
 - 新しいシナリオを書く前に、同じ操作の共通helperがないか確かめて使う。既知の失敗への対策は、その操作のhelperに入れ、誤った書き方は静的検査で止める。
 - Piの検証用ファイルは `verification/cli/home.mjs` の `piAgentDirectory` が返す専用HOME内へ置く。呼び出し元の `PI_CODING_AGENT_DIR` は引き継がず、シナリオからの直接参照はlintで止める。

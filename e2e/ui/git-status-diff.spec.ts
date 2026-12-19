@@ -41,7 +41,7 @@ function gitJourney(mobile: boolean) {
       "Changed notes",
     );
     if (mobile) {
-      await page.getByRole("button", { name: "Back to list" }).tap();
+      await page.getByRole("button", { name: "Back to changes" }).tap();
       await expect(changed).toBeVisible();
     }
     await page.getByRole("button", { name: /image\.png/ }).click();
@@ -66,7 +66,7 @@ function gitJourney(mobile: boolean) {
       await expect(
         page.locator('[data-iori-part="commit-header"]'),
       ).toBeVisible();
-      await page.getByRole("button", { name: "Back to list" }).tap();
+      await page.getByRole("button", { name: "Back to history" }).tap();
       await expect(
         page.getByRole("button", { name: /Initial notes/ }),
       ).toBeVisible();

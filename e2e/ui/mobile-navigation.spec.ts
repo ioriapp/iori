@@ -3,7 +3,8 @@ import { mkdir } from "node:fs/promises";
 import { basename } from "node:path";
 import type { Page } from "@playwright/test";
 import { createTeam, launch } from "./fixtures/journeys.ts";
-import { repository } from "./support/reading.ts";
+import { git, repository } from "./support/reading.ts";
+import { longPress } from "./fixtures/browser.ts";
 import {
   type App,
   type ClientPlatform,
@@ -15,7 +16,7 @@ import {
 } from "./fixtures/test.ts";
 
 test(
-  "スマホの一覧から会話へ移り入力して戻りドロワーからホームへ移動する",
+  "スマホで一覧からBoard、会話へ進み、戻る操作でBoardを経て一覧へ戻る",
   { tag: "@phone" },
   async ({ page, registeredApp: app }) => {
     await createTeam(app, { name: "Mobile team", roles: [] });
@@ -28,8 +29,7 @@ test(
       .tap();
     const id = await terminalId(visibleTerminal(page));
     await app.terminalText(id, "ACTOR_PROMPT:");
-    await page.getByRole("button", { name: "Open sidebar", exact: true }).tap();
-    await page.getByRole("button", { name: "Home", exact: true }).tap();
+    await page.getByRole("button", { name: "Back to list", exact: true }).tap();
     await page.getByRole("button", { name: /^Board · / }).tap();
     await page
       .getByRole("button", { name: "Open conversation", exact: true })
@@ -48,24 +48,38 @@ test(
     await app.back(page);
     await expect(page.locator('[data-iori-view="board"]')).toBeVisible();
     await app.back(page);
-    await expect(page.locator('[data-iori-view="mobile-home"]')).toBeVisible();
+    await expect(page.locator('[data-iori-view="mobile-list"]')).toBeVisible();
     await page.getByRole("button", { name: /^Board · / }).tap();
-    await page.getByRole("button", { name: "Open sidebar", exact: true }).tap();
-    await page.getByRole("button", { name: "Home", exact: true }).tap();
-    await expect(page.locator('[data-iori-view="mobile-home"]')).toBeVisible();
+    await backToList(page);
   },
 );
 
 test(
-  "モバイルドロワーのworktree行を1タップすると直ちにそのworktreeへ遷移してドロワーが閉じる",
+  "スマホの最初の画面に一覧を表示し、worktreeの1タップで詳細へ移る",
   { tag: "@phone" },
   async ({ page, registeredApp: app }) => {
     await app.open(page);
+    const list = page.locator('[data-iori-view="mobile-list"]');
+    await expect(
+      list.getByRole("button", { name: "AI Agents/Teams", exact: true }),
+    ).toBeVisible();
+    await expect(
+      list.getByRole("button", { name: "Add folder…", exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.locator('[data-iori-action="sidebar-toggle"]'),
+    ).toHaveCount(0);
+    await expect(
+      list.getByRole("button", { name: "Active only 0" }),
+    ).toHaveAttribute("aria-pressed", "false");
+    await list.getByRole("button", { name: "Settings", exact: true }).tap();
+    await backToList(page);
+    await list
+      .getByRole("button", { name: "AI Agents/Teams", exact: true })
+      .tap();
+    await backToList(page);
     await openFolder(page, app, true);
-    await page.getByRole("button", { name: "Open sidebar", exact: true }).tap();
-    await page.getByRole("button", { name: "Home", exact: true }).tap();
-    await expect(page.locator('[data-iori-view="mobile-home"]')).toBeVisible();
-    await page.getByRole("button", { name: "Open sidebar", exact: true }).tap();
+    await backToList(page);
     const worktreeButton = page.locator(
       `[data-iori-worktree-path=${JSON.stringify(app.folder)}]`,
     );
@@ -82,9 +96,27 @@ test(
     await expect(location.getByText(app.folder, { exact: true })).toBeVisible();
     await app.back(page);
     await expect(location).toBeHidden();
-    await expect(
-      page.locator('[data-slot="sidebar"][data-mobile="true"]'),
-    ).toBeHidden();
+    await expect(list).toBeHidden();
+  },
+);
+
+test(
+  "スマホで初めて開くworktreeに既存の会話があれば直近の会話を表示する",
+  { tag: "@phone" },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    await app.request("folders.open", { path: app.folder });
+    const cli = { cliId: app.cliId, cwd: app.folder };
+    await app.request("cli.launch", cli);
+    const { terminal } = await app.request("cli.launch", cli);
+    await app.open(page);
+    const list = page.locator('[data-iori-view="mobile-list"]');
+    await expect(list.locator("[data-iori-terminal-row]")).toHaveCount(2);
+    await list.getByRole("button", { name: "main", exact: true }).tap();
+    await expect(visibleTerminal(page)).toHaveAttribute(
+      "data-iori-terminal-id",
+      terminal.id,
+    );
   },
 );
 
@@ -128,6 +160,7 @@ test(
       .getByRole("dialog")
       .getByRole("button", { name: "Bash", exact: true })
       .tap();
+    await expect(page.getByRole("dialog", { name: "New tab" })).toBeHidden();
     const secondId = await terminalId(visibleTerminal(page));
     expect(secondId).not.toBe(firstId);
 
@@ -142,7 +175,7 @@ test(
 );
 
 test(
-  "ホームの同じworktreeで実行中の各会話を直接開ける",
+  "一覧の同じworktreeで実行中の各会話を直接開ける",
   { tag: "@phone" },
   async ({ page, registeredApp: app }) => {
     await app.open(page);
@@ -162,13 +195,10 @@ test(
     const second = await start("second");
     expect(second).not.toBe(first);
     for (const id of [first, second]) {
-      await page.getByRole("button", { name: "Open sidebar" }).tap();
-      await page.getByRole("button", { name: "Home", exact: true }).tap();
-      const group = page.getByRole("region", { name: "Running" });
-      await expect(group.locator("[data-iori-running-terminal]")).toHaveCount(
-        2,
-      );
-      await group.locator(`[data-iori-running-terminal="${id}"]`).tap();
+      await backToList(page);
+      const list = page.locator('[data-iori-view="mobile-list"]');
+      await expect(list.locator("[data-iori-terminal-row]")).toHaveCount(2);
+      await list.locator(`[data-iori-terminal-row="${id}"]`).tap();
       await expect(visibleTerminal(page)).toHaveAttribute(
         "data-iori-terminal-id",
         id,
@@ -178,17 +208,13 @@ test(
 );
 
 test(
-  "スマホのサイドバーからHostを追加すると招待を入力できる",
+  "スマホの一覧からHostを追加すると招待を入力できる",
   { tag: "@phone" },
   async ({ page, registeredApp: app }) => {
     await app.open(page);
-    await page.getByRole("button", { name: "Open sidebar" }).tap();
     await page
       .getByRole("button", { name: "Add iori Host", exact: true })
       .tap();
-    await expect(
-      page.locator('[data-slot="sidebar"][data-mobile="true"]'),
-    ).toBeHidden();
     await expect(
       page
         .getByRole("dialog")
@@ -232,12 +258,9 @@ test(
   },
 );
 
-async function goHome(page: Page) {
-  await page.getByRole("button", { name: "Open sidebar", exact: true }).tap();
-  await page.getByRole("button", { name: "Home", exact: true }).tap();
-  await expect(
-    page.getByRole("heading", { name: "Home", exact: true }),
-  ).toBeVisible();
+async function backToList(page: Page) {
+  await page.getByRole("button", { name: "Back to list", exact: true }).tap();
+  await expect(page.locator('[data-iori-view="mobile-list"]')).toBeVisible();
 }
 
 async function mobileTeam(page: Page, app: App) {
@@ -290,18 +313,21 @@ async function mobileTeam(page: Page, app: App) {
 }
 
 // Only the browser fixture can resize a phone during the journey.
-function phoneWidths(platform: ClientPlatform) {
-  return platform === "web" ? [390, 360, 320] : [];
+async function preparePhoneWidths(page: Page, platform: ClientPlatform) {
+  if (platform !== "web") return [];
+  // Start with a short viewport so reaching the last conversation requires scrolling.
+  await page.setViewportSize({ width: 320, height: 640 });
+  return [390, 360, 320];
 }
 
 test(
-  "完了済みのチームが多数あっても実行中の目標と子を先頭に表示し、親・子・Boardを直接開ける",
+  "作業中のチームを一時展開し、親・子・Boardを直接開いても検索、絞り込み、スクロール位置を保つ",
   { tag: "@phone" },
   async ({ page, registeredApp: app, clientPlatform }) => {
     const launchGoal = await mobileTeam(page, app);
     const prefix =
       "Prepare the next release for publication by checking the changes in the installation guide and the signed packages for ";
-    const history = [1, 2, 3, 4, 5, 6, 7, 7].map(
+    const history = [1, 2, 3, 4, 4].map(
       (version) => prefix + `version ${version}`,
     );
     for (const goal of history)
@@ -311,53 +337,58 @@ test(
     const child =
       "Check whether the published package can be installed on a device running the previous release of Android";
     const parent = await launchGoal(goal, task, { child });
-    await goHome(page);
-    const home = page.locator('[data-iori-view="mobile-home"]');
-    const active = home.getByRole("region", { name: "Running" });
-    const recent = home.getByRole("region", { name: "Recent" });
-    const title = active.getByTitle(goal, { exact: true });
-    const chip = active.getByRole("button", { name: `Board · ${goal}` });
-    const subtask = active.getByTitle(child, { exact: true });
-    await expect(home.getByRole("heading", { level: 2 })).toHaveText([
-      "Running",
-      "Recent",
-    ]);
-    await expect(recent.getByRole("article")).toHaveCount(history.length);
-    await expect(recent.getByText(/^Started /)).toHaveCount(2);
+    const widths = await preparePhoneWidths(page, clientPlatform);
+    await backToList(page);
+    const list = page.locator('[data-iori-view="mobile-list"]');
+    const title = list.getByTitle(goal, { exact: true });
+    const chip = list.getByRole("button", { name: `Board · ${goal}` });
+    const subtask = list.getByTitle(child, { exact: true });
+    const sessions = list.locator("[data-iori-terminal-row]");
+    const filter = list.getByRole("button", {
+      name: "Active only 1",
+      exact: true,
+    });
+    const search = list.getByRole("textbox", { name: "Search", exact: true });
+    const collapse = list.getByRole("button", {
+      name: `Collapse ${basename(app.folder)}`,
+      exact: true,
+    });
+    await expect(sessions).toHaveCount(history.length + 1);
+    await expect(list.getByText(/^Started /)).toHaveCount(2);
+    await expect(list.getByTitle(history[0], { exact: true })).toHaveText(
+      /^Prepare.*….*version 1$/,
+    );
+    await title.scrollIntoViewIfNeeded();
+    await title.tap();
+    await backToList(page);
+    await expect(title).toBeInViewport();
+    await collapse.tap();
+    await expect(title).toBeHidden();
+    await filter.tap();
+    await expect(sessions).toHaveCount(1);
     await expect(chip).toContainText("Running 1");
-    await expect(
-      active.getByRole("button", { name: /Worker Check whether/ }),
-    ).toBeVisible();
-    for (const width of phoneWidths(clientPlatform)) {
+    await search.fill("Android");
+    for (const width of widths) {
       await page.setViewportSize({
         width,
         height: page.viewportSize()!.height,
       });
       await expect(title).toHaveText(/^Prepare.*….*Android$/);
       await expect(subtask).toHaveText(/^Check.*….*Android$/);
-      await expect(recent.getByTitle(history[0], { exact: true })).toHaveText(
-        /^Prepare.*….*version 1$/,
-      );
       await expect(
-        active.getByRole("button", { name: "More actions" }),
+        list.getByRole("button", { name: "Quick Open", exact: true }),
       ).toBeInViewport({ ratio: 1 });
       await expect(chip).toBeInViewport({ ratio: 1 });
       await expect(subtask).toBeInViewport({ ratio: 1 });
-      await expect(
-        recent.getByRole("button", { name: /^Board · / }).first(),
-      ).toBeInViewport({ ratio: 1 });
     }
-    await active.getByRole("button", { name: "More actions" }).tap();
-    const detail = page.getByRole("dialog");
-    await expect(detail.getByRole("heading", { name: goal })).toBeVisible();
-    await expect(detail.getByText(app.folder, { exact: true })).toBeVisible();
-    await app.back(page);
     await title.tap();
     await expect(visibleTerminal(page)).toHaveAttribute(
       "data-iori-terminal-id",
       parent,
     );
-    await app.back(page);
+    await backToList(page);
+    await expect(search).toHaveValue("Android");
+    await expect(filter).toHaveAttribute("aria-pressed", "true");
     await subtask.tap();
     const { terminals } = await app.request("terminal.list", {});
     await expect(visibleTerminal(page)).toHaveAttribute(
@@ -369,6 +400,18 @@ test(
     await expect(
       page.locator('[data-iori-view="board"]').getByText(task, { exact: true }),
     ).toBeVisible();
+    await backToList(page);
+    await search.clear();
+    await list.getByRole("button", { name: "Clear filter", exact: true }).tap();
+    await expect(filter).toHaveAttribute("aria-pressed", "false");
+    await expect(title).toBeHidden();
+    await list
+      .getByRole("button", {
+        name: `Expand ${basename(app.folder)}`,
+        exact: true,
+      })
+      .tap();
+    await expect(sessions).toHaveCount(history.length + 1);
   },
 );
 
@@ -381,7 +424,7 @@ test(
     const windows = await launchGoal("Release Windows", "Check installer", {
       child: "Check signatures",
     });
-    await goHome(page);
+    await backToList(page);
     const plan = page.locator('[data-iori-view="board"]');
     const tabs = page.getByRole("navigation", { name: "Workspace" });
     const select = async (name: RegExp, id: string) => {
@@ -394,7 +437,7 @@ test(
     };
     await page.getByRole("button", { name: "Board · Release Android" }).tap();
     await expect(plan.getByText("Check APK", { exact: true })).toBeVisible();
-    await goHome(page);
+    await backToList(page);
     await page.getByRole("button", { name: "Board · Release Windows" }).tap();
     await expect(
       plan.getByText("Check installer", { exact: true }),
@@ -481,17 +524,55 @@ test(
 );
 
 test(
-  "ホームからCLIを起動できなくても別の会話に移らず、エラーを閉じて再試行できる",
+  "スマホの詳細画面の新しいタブで開始先を確認し、起動失敗後も再試行できる",
+  { tag: ["@phone", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    const branch = "iori/worktree-c517b89a";
+    git(app.folder, "branch", "-m", branch);
+    await app.request("folders.open", { path: app.folder });
+    await app.open(page);
+    await page.getByRole("button", { name: branch, exact: true }).tap();
+    const header = page.locator('[data-iori-part="mobile-location"]');
+    const label = header.locator(`[data-iori-full-name="${branch}"]`);
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 640 });
+      await expect(label).toHaveText(/^iori.*b89a$/);
+      await expect(label).toBeInViewport({ ratio: 1 });
+    }
+    await header.getByRole("button", { name: "New tab", exact: true }).tap();
+    const picker = page.getByRole("dialog", { name: "New tab" });
+    await expect(
+      picker.getByRole("heading", {
+        name: `Start in ${basename(app.folder)} · ${branch}`,
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(picker).toContainText(app.folder);
+    const cli = picker.getByRole("button", { name: app.cliId, exact: true });
+    await app.faults.fail("cli.launch");
+    await cli.tap();
+    await expect(picker.getByRole("alert")).toContainText(
+      "Could not start the CLI. Check its settings and try again.",
+    );
+    await app.faults.clear();
+    await cli.tap();
+    await expect(picker).toBeHidden();
+    await expect(visibleTerminal(page)).toBeVisible();
+    await expect(page.getByRole("alert")).toBeHidden();
+  },
+);
+
+test(
+  "一覧からCLIを起動できなくても別の会話に移らず、エラーを閉じて再試行できる",
   { tag: ["@phone", "@web-only"] },
   async ({ page, registeredApp: app }) => {
     await app.open(page);
     await openFolder(page, app, true);
     await launch(page, app.cliId);
     const previous = await terminalId(visibleTerminal(page));
-    await goHome(page);
-    const start = page
-      .locator("header")
-      .getByRole("button", { name: "Start", exact: true });
+    await backToList(page);
+    const start = page.getByRole("button", { name: "New tab", exact: true });
     const picker = page.getByRole("dialog", { name: "New tab" });
     const cli = picker.getByRole("button", { name: app.cliId, exact: true });
     const error = picker.getByRole("alert");
@@ -507,9 +588,7 @@ test(
     await cli.tap();
     await expect(error).toBeVisible();
     await picker.getByRole("button", { name: "Cancel" }).tap();
-    await expect(
-      page.getByRole("heading", { name: "Home", exact: true }),
-    ).toBeVisible();
+    await expect(page.locator('[data-iori-view="mobile-list"]')).toBeVisible();
     await expect(page.getByRole("alert")).toBeHidden();
     await start.tap();
     await expect(cli).toBeEnabled();
@@ -524,7 +603,7 @@ test(
 );
 
 test(
-  "ホームの＋でリポジトリとブランチを確認し、場所の選び直しやキャンセル後に別の場所でTerminalを開始する",
+  "リポジトリの＋でworktree作成を開き、既存のworktreeと通常フォルダーから新しいタブを開く",
   { tag: "@phone" },
   async ({ page, registeredApp: app }) => {
     const other = app.folder + "-other";
@@ -533,43 +612,35 @@ test(
     await app.request("folders.open", { path: app.folder });
     await app.request("folders.open", { path: other });
     await app.open(page);
-    const folders = page.getByRole("region", { name: "Folders and worktrees" });
-    const openLocations = async () => {
-      await expect(
-        folders.getByRole("button", { name: "Start", exact: true }),
-      ).toHaveCount(2);
-      await page
-        .locator("header")
-        .getByRole("button", { name: "Start", exact: true })
-        .tap();
-    };
-    const choose = async (path: string) => {
-      const picker = page.getByRole("dialog", { name: "Select a location" });
-      await picker
-        .getByRole("option")
-        .filter({ has: page.getByText(path, { exact: true }) })
-        .tap();
-      const launcher = page.getByRole("dialog", { name: "New tab" });
+    const list = page.locator('[data-iori-view="mobile-list"]');
+    await list.getByRole("button", { name: "New worktree", exact: true }).tap();
+    const creator = page.getByRole("dialog", { name: "New worktree" });
+    await expect(creator).toBeVisible();
+    await creator.getByRole("button", { name: "Cancel", exact: true }).tap();
+    const launcher = page.getByRole("dialog", { name: "New tab" });
+    for (const openMenu of [
+      () => list.getByRole("button", { name: "main Menu", exact: true }).tap(),
+      () => longPress(list.getByRole("button", { name: "main", exact: true })),
+    ]) {
+      await openMenu();
+      await page.getByRole("menuitem", { name: "New tab", exact: true }).tap();
       await expect(
         launcher.getByRole("heading", {
-          name: `Start in ${basename(path)}${path === app.folder ? " · main" : ""}`,
+          name: `Start in ${basename(app.folder)} · main`,
           exact: true,
         }),
       ).toBeVisible();
-      await expect(
-        launcher.getByRole("button", { name: "Bash", exact: true }),
-      ).toBeVisible();
-      return launcher;
-    };
-    await openLocations();
-    const first = await choose(app.folder);
-    await first.getByRole("button", { name: "Back", exact: true }).tap();
-    const changed = await choose(other);
-    await changed.getByRole("button", { name: "Cancel", exact: true }).tap();
-    await expect(changed).toBeHidden();
-    await openLocations();
-    const second = await choose(other);
-    await second.getByRole("button", { name: "Bash", exact: true }).tap();
+      await launcher.getByRole("button", { name: "Cancel", exact: true }).tap();
+      await expect(launcher).toBeHidden();
+    }
+    await list.getByRole("button", { name: "New tab", exact: true }).tap();
+    await expect(
+      launcher.getByRole("heading", {
+        name: `Start in ${basename(other)}`,
+        exact: true,
+      }),
+    ).toBeVisible();
+    await launcher.getByRole("button", { name: "Bash", exact: true }).tap();
     const id = await terminalId(visibleTerminal(page));
     const { terminals } = await app.request("terminal.list", {});
     expect(terminals.find((terminal) => terminal.id === id)?.cwd).toBe(other);
@@ -577,20 +648,20 @@ test(
 );
 
 test(
-  "Boardからホームへ戻って目標をQuick Openで検索し、別の会話から戻るとホームを表示する",
+  "Boardから一覧へ戻って目標をQuick Openで検索し、別の会話から戻ると一覧を表示する",
   { tag: "@phone" },
   async ({ page, registeredApp: app }) => {
     const launchGoal = await mobileTeam(page, app);
     await launchGoal("Review signatures", "Check installer");
     const parent = await launchGoal("Publish translations", "Check messages");
-    await goHome(page);
+    await backToList(page);
     await page.getByRole("button", { name: "Board · Review signatures" }).tap();
     await expect(
       page
         .locator('[data-iori-view="board"]')
         .getByText("Check installer", { exact: true }),
     ).toBeVisible();
-    await goHome(page);
+    await backToList(page);
     await page.getByRole("button", { name: "Quick Open", exact: true }).tap();
     await page
       .locator('[data-iori-field="quick-open-all-input"]')
@@ -601,6 +672,6 @@ test(
       parent,
     );
     await app.back(page);
-    await expect(page.locator('[data-iori-view="mobile-home"]')).toBeVisible();
+    await expect(page.locator('[data-iori-view="mobile-list"]')).toBeVisible();
   },
 );

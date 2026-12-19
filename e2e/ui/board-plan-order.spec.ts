@@ -9,6 +9,42 @@ import {
 } from "./fixtures/test.ts";
 
 test(
+  "親のTerminalを開かずにBoardを見ると、表示した会話の親の完了だけが確認済みになる",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    const team = await createTeam(app, { name: "Board team" });
+    await app.open(page);
+    await openFolder(page, app);
+    const completeParent = async () => {
+      const { terminal } = await app.request("team.launch", {
+        teamId: team.id,
+        cwd: app.folder,
+      });
+      const row = page.locator(`[data-iori-terminal-row="${terminal.id}"]`);
+      await expect(row.getByRole("img", { name: "Idle" })).toBeVisible();
+      await app.input(
+        terminal.id,
+        JSON.stringify({ id: "start", hook: "UserPromptSubmit" }) +
+          "\r" +
+          JSON.stringify({ id: "finish", hook: "Stop" }) +
+          "\r",
+      );
+      await expect(row.getByRole("img", { name: "Done" })).toBeVisible();
+      return row;
+    };
+    const other = await completeParent();
+    const latest = await completeParent();
+    await page.getByRole("button", { name: "Board", exact: true }).click();
+    await expect(
+      page.getByRole("button", { name: "Open conversation", exact: true }),
+    ).toBeVisible();
+    await expect(visibleTerminal(page)).toBeHidden();
+    await expect(latest.getByRole("img", { name: "Idle" })).toBeVisible();
+    await expect(other.getByRole("img", { name: "Done" })).toBeVisible();
+  },
+);
+
+test(
   "BoardのPlanは状態順に並べ、同じ状態では計画の順を保つ",
   { tag: "@desktop" },
   async ({ page, registeredApp: app }) => {

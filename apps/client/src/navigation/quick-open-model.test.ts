@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type {
   ChildSummary,
+  CliStatus,
   FolderHistoryItem,
   HostInfo,
   TerminalSummary,
@@ -245,6 +246,92 @@ test("Quick Open collects openable targets across Hosts while suppressing stale 
     snapshot.all.find((entry) => entry.id === prId)?.title,
     "PR #412",
   );
+});
+
+function teamSnapshot(cliStatus: CliStatus, children: readonly ChildSummary[]) {
+  const parent = terminal("parent", {
+    teamConversation: "conversation",
+    cliStatus,
+  });
+  const done = { state: "done", since: 1 } as const;
+  const other = terminal("other", {
+    teamConversation: "other",
+    cliStatus: done,
+  });
+  const solo = terminal("solo", { cliStatus: done });
+  return buildQuickOpenSnapshot({
+    ...input,
+    hosts: [desktop],
+    sessionsFor: (_host, path) =>
+      path === authPath ? [parent, other, solo] : [],
+    childRowsFor: (_host, path) =>
+      path === authPath
+        ? children.map((item) => ({ ...item, parentTerminalId: parent.id }))
+        : [],
+  });
+}
+
+test("Quick Open defers only the completion of the parent whose children still need work", () => {
+  const starting = child({ state: "starting", terminalId: undefined });
+  const running = child({ state: "running" });
+  const approval = child({
+    id: "review",
+    terminalId: "review-terminal",
+    state: "running",
+    cliStatus: { state: "waiting", since: 5, attention: { kind: "approval" } },
+  });
+  for (const [children, status] of [
+    [[starting], "running"],
+    [[running], "running"],
+    [[approval], "idle"],
+    [[running, approval], "running"],
+  ] as const) {
+    const { all, toCheck } = teamSnapshot(
+      { state: "done", since: 10 },
+      children,
+    );
+    const parent = all.find((entry) => entry.id === termId("parent"));
+    assert.ok(parent);
+    assert.equal(parent.status, status);
+    assert.equal(parent.attentionLevel, undefined);
+    assert.deepEqual(
+      toCheck
+        .filter((entry) => entry.kind === "agent")
+        .map((entry) => entry.id),
+      [termId("other"), termId("solo")],
+    );
+  }
+});
+
+test("Quick Open keeps completed parents after all children finish or report, and keeps the parent's own alerts during work", () => {
+  const finished = child({ state: "finished" });
+  const reported = child({
+    state: "reported",
+    id: "review",
+    terminalId: "review-terminal",
+  });
+  const running = child({ state: "running" });
+  for (const [status, children, expected] of [
+    [{ state: "done" }, [finished, reported], "done"],
+    [{ state: "done", outcome: "failure" }, [running], "failed"],
+    [
+      { state: "waiting", attention: { kind: "question" } },
+      [running],
+      "question",
+    ],
+    [
+      { state: "waiting", attention: { kind: "approval" } },
+      [running],
+      "approval",
+    ],
+    [{ state: "active", stalledSince: 10 }, [running], "stalled"],
+  ] as const) {
+    const { toCheck } = teamSnapshot({ ...status, since: 5 }, children);
+    assert.equal(
+      toCheck.find((entry) => entry.id === termId("parent"))?.attentionLevel,
+      expected,
+    );
+  }
 });
 
 test("Quick Open shows stalled parents and children as not responding from the time they stalled", () => {

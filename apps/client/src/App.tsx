@@ -48,6 +48,7 @@ import { TerminalWaiting } from "./workspace/TerminalWaiting.tsx";
 import { canUseWebQrScanner, webQrHttpsRequired } from "./web-qr-scanner.ts";
 import { WebQrScannerDialog } from "./WebQrScannerDialog.tsx";
 import { translator } from "./i18n.ts";
+import { MobileList, type MobileListNavigation } from "./MobileListBack.tsx";
 import { WorkspaceFrame, type LastWorkspaceTarget } from "./WorkspaceFrame.tsx";
 import { pruneOrgKeysForHosts } from "./navigation/sidebar-organization.ts";
 import { ReadingPanel } from "./reading/ReadingPanel.tsx";
@@ -280,10 +281,10 @@ export default function App() {
   );
 }
 
-function dismissOpenRadixLayer(mobileWeb: boolean): boolean {
+function dismissOpenRadixLayer(isMobile: boolean): boolean {
   const layers = document.querySelectorAll(OPEN_RADIX_LAYER_SELECTOR);
   const top = layers[layers.length - 1];
-  if (!top || (mobileWeb && top.matches('[data-iori-view="settings"]')))
+  if (!top || (isMobile && top.matches('[data-iori-view="settings"]')))
     return false;
   // bubbles: false keeps window-level Escape handlers (such as workspace maximize)
   // from firing while still reaching Radix's capture listener on document.
@@ -334,6 +335,7 @@ function AppContent({
   useEffect(startHostMaintenance, []);
   useEffect(startUninstallFlows, []);
   const clientUpdate = useClientUpdate();
+  const [mobileList, setMobileList] = useState<MobileListNavigation>();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const notification = useSyncExternalStore(
     webNotifications.subscribe,
@@ -859,7 +861,7 @@ function AppContent({
       webNotifications.cancel();
       return true;
     }
-    if (dismissOpenRadixLayer(mobileWeb)) return true;
+    if (dismissOpenRadixLayer(isMobile)) return true;
     if (nestedBackRef.current) {
       nestedBackRef.current();
       return true;
@@ -1575,6 +1577,8 @@ function AppContent({
       ) : (
         <WorkspaceFrame
           mobileSession={mobileSession}
+          settingsOpen={settingsOpen}
+          onMobileListChange={setMobileList}
           onRegisterNewHost={registerNewHost}
           onMaintenanceClisReader={onMaintenanceClisReader}
           onOpenIntegrations={(hostKey) => {
@@ -1915,7 +1919,9 @@ function AppContent({
       >
         <WebBackDepth.Provider value={webDepth}>
           <WebNotifications.Provider value={notificationActions}>
-            {content}
+            <MobileList.Provider value={mobileList}>
+              {content}
+            </MobileList.Provider>
             {notification &&
               createPortal(
                 <div className="pointer-events-auto fixed inset-0 z-(--z-modal) flex bg-background">

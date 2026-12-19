@@ -206,16 +206,16 @@ export async function cliStatusScenario({
     );
     await observed(client, "sleep 90");
     await mobile();
-    await screen.wait('[data-iori-view="mobile-home"]');
+    await screen.wait('[data-iori-view="mobile-list"]');
     await screen.wait(`[data-iori-attention-terminal="${id}"]`);
-    await screen.wait(
-      `[data-iori-running-worktree] [data-iori-running-terminal="${running}"]`,
-    );
+    await screen.wait(`[data-iori-terminal-row="${running}"]`);
     await screen.click(`[data-iori-attention-terminal="${id}"]`);
     await screen.wait(
       `[data-iori-terminal-id="${id}"][data-iori-stream-state="ready"]`,
     );
-    await record("Mobileの最初の画面で判断待ちとRunningを見て対象のCLIへ移る");
+    await record(
+      "Mobileの最初の画面で判断待ちと実行中の会話を見て対象のCLIへ移る",
+    );
   }
   if (windows && shot) await themedShots(client, shot, "pc-overall-ja-status");
   // A phone's CLI screen starts in batch input, where the terminal takes no

@@ -20,10 +20,10 @@ export async function splitTab(screen, selector, direction) {
   );
 }
 
-// PC uses tabs and the + menu; Mobile keeps the drawer entries.
+// On phones the view tabs are in the workspace header.
 export async function openWorkspaceView(screen, kind, groupId) {
-  const drawer = `[data-iori-action="sidebar-open-${kind}"]`;
-  if (await screen.visible(drawer)) return screen.click(drawer);
+  const mobileTab = `[data-iori-mobile-view-tab="${kind}"]`;
+  if (await screen.visible(mobileTab)) return screen.click(mobileTab);
   const tab = `button[data-iori-tab-kind="${kind}"]`;
   if (
     await screen.evaluate(

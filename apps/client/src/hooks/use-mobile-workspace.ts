@@ -161,7 +161,6 @@ export type MobileWorkspaceSession = ReturnType<
 export function useMobileWorkspaceRestore({
   session: { pending, saved, clear, remember },
   isMobile,
-  openMobile,
   teamsHost,
   state,
   histories,
@@ -175,7 +174,6 @@ export function useMobileWorkspaceRestore({
 }: {
   session: MobileWorkspaceSession;
   isMobile: boolean;
-  openMobile: boolean;
   teamsHost?: HostInfo;
   state: ConnectionState;
   histories: Record<string, FolderHistoryItem[]>;
@@ -189,8 +187,7 @@ export function useMobileWorkspaceRestore({
 }) {
   const openingNotification = webNotifications.pending();
   useLayoutEffect(() => {
-    if (!native.isWebRuntime || !isMobile || openMobile || openingNotification)
-      return;
+    if (!native.isWebRuntime || !isMobile || openingNotification) return;
     if (teamsHost) {
       if (pending) clear();
       return;
@@ -258,7 +255,6 @@ export function useMobileWorkspaceRestore({
     clear,
     remember,
     isMobile,
-    openMobile,
     openingNotification,
     teamsHost,
     state.initial,

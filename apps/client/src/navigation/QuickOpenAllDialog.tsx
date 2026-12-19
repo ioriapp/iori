@@ -386,7 +386,7 @@ export function QuickOpenAllDialog<T extends QuickOpenDisplayEntry>({
         "flex translate-y-0 flex-col gap-0 overflow-hidden rounded-xl! p-0",
         isMobile
           ? "inset-x-3 top-6 right-3 left-3 max-h-[calc(100dvh-3rem)] w-auto max-w-none translate-x-0 sm:max-w-none"
-          : "top-[14%] max-h-[76%] sm:max-w-lg",
+          : "top-[12vh] max-h-[76vh] w-[min(42.5rem,calc(100vw-4rem))] max-w-[42.5rem] sm:max-w-[42.5rem]",
       )}
     >
       <Command
@@ -429,7 +429,7 @@ export function QuickOpenAllDialog<T extends QuickOpenDisplayEntry>({
           label={t("Suggestions")}
           showScrollbar
           className={
-            isMobile ? "min-h-0 max-h-none flex-1" : "max-h-[19.75rem]"
+            isMobile ? "min-h-0 max-h-none flex-1" : "max-h-[min(32rem,56vh)]"
           }
         >
           {!hasResults && dataNotices.length > 0 && (

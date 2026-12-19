@@ -12,6 +12,7 @@ import {
 import { createViewSaves } from "../view-saves.ts";
 import { useIsMobile } from "../hooks/use-mobile.ts";
 import { useNarrowBack } from "../reading/useNarrowBack.ts";
+import type { LeaveGuard } from "../teams/TeamEditor.tsx";
 import { useFileUploads } from "./FileUploads.tsx";
 import { MiddleEllipsis } from "../MiddleEllipsis.tsx";
 import {
@@ -26,9 +27,9 @@ import {
   useSyncExternalStore,
 } from "react";
 import {
-  ArrowLeft,
   ArrowUpDown,
   Check,
+  ChevronLeft,
   ChevronsDownUp,
   Code,
   Download,
@@ -190,6 +191,7 @@ export type FilesPaneProps = {
   viewState?: unknown;
   onViewState?: (state: FilesViewState) => void;
   onBackHandler?: (handler: (() => boolean) | undefined) => void;
+  registerGuard?: (guard: LeaveGuard) => () => void;
   positions?: ReadingPositions;
   onFileHistory?: (absolutePath: string) => void;
   onOpenDiff?: (path: string) => void;
@@ -329,6 +331,7 @@ function FilesWorkspace({
   viewState,
   onViewState,
   onBackHandler,
+  registerGuard,
   positions = nativeReadingPositions,
   onFileHistory,
   onOpenDiff,
@@ -613,6 +616,10 @@ function FilesWorkspace({
       });
     },
     [],
+  );
+  useLayoutEffect(
+    () => registerGuard?.(guardLeave),
+    [registerGuard, guardLeave],
   );
   const cancelLeave = () => {
     pendingLeave?.onCancel?.();
@@ -2303,7 +2310,7 @@ function FilesWorkspace({
                 )
               }
             >
-              {narrow ? <ArrowLeft /> : <PanelLeft />}
+              {narrow ? <ChevronLeft /> : <PanelLeft />}
             </Button>
             <div className="group/tab-strip relative flex h-full min-w-0 flex-1">
               <div

@@ -60,7 +60,8 @@ import {
 import { SortableSidebarItem, useSidebarSortHandle } from "../SidebarSort.tsx";
 import { ForgeMarks } from "../ForgeMarks.tsx";
 import { MiddleEllipsis } from "../MiddleEllipsis.tsx";
-import { WorktreeEntrances } from "../WorktreeEntrances.tsx";
+import { duplicateGoalStarts } from "../mobile-attention.ts";
+import type { mobileWorktreeRows } from "./sidebar-organization.ts";
 import { basename, terminalTitle, worktreeLabel } from "../workspace-panel.tsx";
 import { WorktreeActivity } from "./WorktreeActivity.tsx";
 import { SessionRow } from "./SessionRow.tsx";
@@ -106,11 +107,6 @@ const FORGE_MARKS_CLASS = cn(
   "[&_.nav-forge-failed]:text-status-failed-text [&_.nav-forge-closed]:text-status-failed-text",
   "[&_.nav-forge-running]:text-muted-foreground [&_.nav-forge-running_svg]:stroke-[2.6]",
   "[&_.nav-forge-draft]:text-muted-foreground [&_.nav-forge-merged]:text-muted-foreground [&_.nav-forge-other]:text-muted-foreground",
-);
-
-const MOBILE_ENTRANCES_CLASS = cn(
-  "[&_.nav-view-links]:flex [&_.nav-view-links]:flex-wrap [&_.nav-view-links]:items-center [&_.nav-view-links]:gap-1 [&_.nav-view-links]:py-1 [&_.nav-view-links]:pr-1 [&_.nav-view-links]:pl-2",
-  "[&_.nav-view-link]:h-auto [&_.nav-view-link]:min-h-[40px] [&_.nav-view-link]:gap-1 [&_.nav-view-link]:px-2 [&_.nav-view-link]:text-xs [&_.nav-view-link]:font-normal [&_.nav-view-link]:text-muted-foreground [&_.nav-view-link]:hover:bg-sidebar-accent [&_.nav-view-link]:hover:text-foreground",
 );
 
 export const SORTABLE_ITEM_CLASS = cn(
@@ -204,7 +200,7 @@ function WorktreeRow({
   );
 }
 
-// Rotation can leave the menu outside the drawer. Dismissing the search
+// Rotation can leave the menu outside the viewport. Dismissing the search
 // keyboard only changes the height and should leave the menu open.
 export function WorktreeMenu({
   dropdown,
@@ -245,13 +241,14 @@ export function WorktreeContextMenuContent({
   pinned = false,
   archived = false,
   t,
+  onNewTab,
+  disconnected,
   onTogglePin,
   onToggleArchive,
   onSettings,
   onCloseAll,
   onDeleteWorktree,
   onRemoveFolder,
-  onCloseMobile,
 }: {
   host: HostInfo;
   folder: FolderHistoryItem;
@@ -259,13 +256,14 @@ export function WorktreeContextMenuContent({
   pinned?: boolean;
   archived?: boolean;
   t: (key: string) => string;
+  onNewTab?: () => void;
+  disconnected?: boolean;
   onTogglePin?: () => void;
   onToggleArchive?: () => void;
   onSettings: NavigationProps["onSettings"];
   onCloseAll?: () => void;
   onDeleteWorktree: NavigationProps["onDeleteWorktree"];
   onRemoveFolder: NavigationProps["onRemoveFolder"];
-  onCloseMobile: () => void;
 }) {
   const hasSettings = !item || folder.kind !== "git";
   const hasPin = Boolean(item && !archived && onTogglePin);
@@ -284,12 +282,17 @@ export function WorktreeContextMenuContent({
           {basename(item.path)}
         </ContextMenuLabel>
       )}
+      {onNewTab && (
+        <ContextMenuItem disabled={disconnected} onSelect={onNewTab}>
+          <Plus className="size-3.5" aria-hidden="true" />
+          {t("New tab")}
+        </ContextMenuItem>
+      )}
       {hasSettings && (
         <ContextMenuItem
           data-iori-action="workspace-settings"
           onSelect={() => {
             onSettings(host.publicKey, folder.workspacePath);
-            onCloseMobile();
           }}
         >
           <Settings className="size-3.5" aria-hidden="true" />
@@ -332,7 +335,6 @@ export function WorktreeContextMenuContent({
           data-iori-action="terminals-close-all"
           onSelect={() => {
             onCloseAll();
-            onCloseMobile();
           }}
         >
           <X className="size-3.5" aria-hidden="true" />
@@ -401,7 +403,10 @@ export function WorktreeItem({
   onTogglePin,
   onToggleArchive,
   onCreate,
-  onOpenView,
+  onNewTab,
+  onOpenBoard,
+  mobileRows,
+  disconnected,
   onOpenCi,
   onDragView,
   onOpenTerminal,
@@ -412,7 +417,6 @@ export function WorktreeItem({
   onDeleteWorktree,
   onRemoveFolder,
   onSettings,
-  onCloseMobile,
 }: {
   host: HostInfo;
   folder: FolderHistoryItem;
@@ -441,7 +445,10 @@ export function WorktreeItem({
   onTogglePin: () => void;
   onToggleArchive: () => void;
   onCreate: NavigationProps["onCreate"];
-  onOpenView: NavigationProps["onOpenView"];
+  onNewTab: NavigationProps["onNewTab"];
+  onOpenBoard: NavigationProps["onOpenBoard"];
+  mobileRows?: ReturnType<typeof mobileWorktreeRows>;
+  disconnected: boolean;
   onOpenCi: NavigationProps["onOpenCi"];
   onDragView: NavigationProps["onDragView"];
   onOpenTerminal: NavigationProps["onOpenTerminal"];
@@ -452,10 +459,16 @@ export function WorktreeItem({
   onDeleteWorktree: NavigationProps["onDeleteWorktree"];
   onRemoveFolder: NavigationProps["onRemoveFolder"];
   onSettings: NavigationProps["onSettings"];
-  onCloseMobile: () => void;
 }) {
   const plain = folder.kind !== "git";
-  const terminals = [...sessions].sort(
+  const newTab = () => onNewTab(host, folder, item);
+  const starts = isMobile
+    ? duplicateGoalStarts(
+        sessions.filter((session) => session.teamConversation),
+        t("Terminal"),
+      )
+    : undefined;
+  const terminals = [...(mobileRows?.sessions ?? sessions)].sort(
     (a, b) =>
       (a.teamConversationStartedAt ?? a.createdAt) -
         (b.teamConversationStartedAt ?? b.createdAt) ||
@@ -470,6 +483,7 @@ export function WorktreeItem({
   }
 
   if (
+    !isMobile &&
     !matchesWorktreeNeedle({
       host,
       folder,
@@ -486,10 +500,10 @@ export function WorktreeItem({
     ? folderName
     : worktreeLabel(item.branch, item.path, folder.workspacePath);
   const id = `worktree:${host.publicKey}:${folder.workspacePath}:${item.path}`;
+  const visibleChildren = mobileRows?.children ?? childRows.children;
   const hasRows =
-    !inArchivedSection &&
-    (terminals.length > 0 || childRows.children.length > 0);
-  const open = !hasRows || !collapsed.has(id) || Boolean(needle);
+    !inArchivedSection && (terminals.length > 0 || visibleChildren.length > 0);
+  const open = !hasRows || !collapsed.has(id) || (!isMobile && Boolean(needle));
 
   const activity = new Map<string, ActivityGroup>();
   const addActivity = (cli?: CliSummary) => {
@@ -501,7 +515,7 @@ export function WorktreeItem({
   for (const terminal of terminals)
     if (terminal.state === "running" && !terminal.cliResumePending)
       addActivity(terminal.cli);
-  for (const child of [...childRows.children].sort(creationOrder))
+  for (const child of [...visibleChildren].sort(creationOrder))
     if (
       child.terminalId &&
       child.cli &&
@@ -545,10 +559,9 @@ export function WorktreeItem({
       data-iori-workspace-path={plain ? folder.workspacePath : undefined}
       data-iori-host-key={host.publicKey}
       onClick={() => {
-        toggle(id, true);
+        if (!isMobile) toggle(id, true);
         if (archived) onUnarchiveAndOpen();
         else onSelectWorktree(host, folder, item);
-        if (isMobile) onCloseMobile();
       }}
     >
       <span className="nav-worktree-titleline flex w-full min-w-0 items-center gap-1.5">
@@ -641,17 +654,10 @@ export function WorktreeItem({
         <DropdownMenuLabel className="nav-folder-menu-name max-w-[22rem] [overflow-wrap:anywhere]">
           {folderName}
         </DropdownMenuLabel>
-        {isMobile && plain && (
-          <DropdownMenuItem
-            data-iori-action="folder-start-cli"
-            data-iori-folder-path={folder.path}
-            onSelect={() => {
-              onCreate(host, folder);
-              onCloseMobile();
-            }}
-          >
+        {isMobile && (
+          <DropdownMenuItem disabled={disconnected} onSelect={newTab}>
             <Plus className="size-3.5" aria-hidden="true" />
-            {t("Start CLI or team")}
+            {t("New tab")}
           </DropdownMenuItem>
         )}
         {isMobile && forgeStatus?.pullRequest && (
@@ -659,7 +665,6 @@ export function WorktreeItem({
             data-iori-forge="pull-request"
             onSelect={() => {
               onOpenCi(host, folder, item, "pr");
-              onCloseMobile();
             }}
           >
             <GitPullRequest className="size-3.5" aria-hidden="true" />
@@ -671,27 +676,10 @@ export function WorktreeItem({
             data-iori-forge="ci"
             onSelect={() => {
               onOpenCi(host, folder, item, "ci");
-              onCloseMobile();
             }}
           >
             <Workflow className="size-3.5" aria-hidden="true" />
             CI
-          </DropdownMenuItem>
-        )}
-        {isMobile && hasRows && (
-          <DropdownMenuItem
-            data-iori-action="worktree-toggle"
-            onSelect={() => toggle(id, !open)}
-          >
-            {open ? (
-              <ChevronDown className="size-3.5" aria-hidden="true" />
-            ) : (
-              <ChevronRight className="size-3.5" aria-hidden="true" />
-            )}
-            {t(open ? "Collapse {name}" : "Expand {name}").replace(
-              "{name}",
-              label,
-            )}
           </DropdownMenuItem>
         )}
         {plain && (
@@ -699,7 +687,6 @@ export function WorktreeItem({
             data-iori-action="workspace-settings"
             onSelect={() => {
               onSettings(host.publicKey, folder.workspacePath);
-              onCloseMobile();
             }}
           >
             <Settings className="size-3.5" aria-hidden="true" />
@@ -741,7 +728,6 @@ export function WorktreeItem({
             data-iori-action="terminals-close-all"
             onSelect={() => {
               closeAll();
-              onCloseMobile();
             }}
           >
             <X className="size-3.5" aria-hidden="true" />
@@ -811,55 +797,56 @@ export function WorktreeItem({
             removing ? (event) => event.preventDefault() : undefined
           }
           controls={
-            isMobile ? (
-              overflowMenu
-            ) : (
-              <>
-                {!inArchivedSection && (
-                  <ForgeMarks
-                    status={removing ? undefined : forgeStatus}
-                    t={t}
-                    onOpenPr={() => onOpenCi(host, folder, item, "pr")}
-                    onOpenCi={() => onOpenCi(host, folder, item, "ci")}
-                  />
-                )}
-                {plain && (
+            <>
+              {!inArchivedSection && (
+                <ForgeMarks
+                  status={removing ? undefined : forgeStatus}
+                  t={t}
+                  onOpenPr={() => onOpenCi(host, folder, item, "pr")}
+                  onOpenCi={() => onOpenCi(host, folder, item, "ci")}
+                />
+              )}
+              {plain && (
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={t(isMobile ? "New tab" : "Start CLI or team")}
+                  title={t(isMobile ? "New tab" : "Start CLI or team")}
+                  disabled={disconnected || removing}
+                  className={cn(
+                    "nav-folder-start size-6.5 mobile:size-[40px] pointer-coarse:size-[40px] text-muted-foreground hover:text-foreground",
+                    !isMobile &&
+                      "[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:transition-opacity [@media(hover:hover)]:group-hover/worktree:opacity-100 [@media(hover:hover)]:group-focus-within/worktree:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100",
+                  )}
+                  data-iori-action="folder-start-cli"
+                  data-iori-folder-path={folder.path}
+                  onClick={isMobile ? newTab : () => onCreate(host, folder)}
+                >
+                  <Plus className="size-3.5" aria-hidden="true" />
+                </Button>
+              )}
+              {hasRows && (
+                <CollapsibleTrigger asChild>
                   <Button
                     variant="ghost"
                     size="icon-sm"
-                    aria-label={t("Start CLI or team")}
-                    title={t("Start CLI or team")}
-                    className="nav-folder-start size-6.5 pointer-coarse:size-[40px] text-muted-foreground hover:text-foreground [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:transition-opacity [@media(hover:hover)]:group-hover/worktree:opacity-100 [@media(hover:hover)]:group-focus-within/worktree:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100"
-                    data-iori-action="folder-start-cli"
-                    data-iori-folder-path={folder.path}
-                    onClick={() => onCreate(host, folder)}
+                    className="nav-worktree-toggle size-6.5 mobile:size-[40px] pointer-coarse:size-[40px] text-muted-foreground hover:text-foreground aria-expanded:bg-transparent aria-expanded:hover:bg-accent"
+                    disabled={removing}
+                    aria-label={t(
+                      open ? "Collapse {name}" : "Expand {name}",
+                    ).replace("{name}", label)}
+                    data-iori-action="worktree-toggle"
                   >
-                    <Plus className="size-3.5" aria-hidden="true" />
+                    {open ? (
+                      <ChevronDown className="size-3.5" aria-hidden="true" />
+                    ) : (
+                      <ChevronRight className="size-3.5" aria-hidden="true" />
+                    )}
                   </Button>
-                )}
-                {hasRows && (
-                  <CollapsibleTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      className="nav-worktree-toggle size-6.5 pointer-coarse:size-[40px] text-muted-foreground hover:text-foreground aria-expanded:bg-transparent aria-expanded:hover:bg-accent"
-                      disabled={removing}
-                      aria-label={t(
-                        open ? "Collapse {name}" : "Expand {name}",
-                      ).replace("{name}", label)}
-                      data-iori-action="worktree-toggle"
-                    >
-                      {open ? (
-                        <ChevronDown className="size-3.5" aria-hidden="true" />
-                      ) : (
-                        <ChevronRight className="size-3.5" aria-hidden="true" />
-                      )}
-                    </Button>
-                  </CollapsibleTrigger>
-                )}
-                {overflowMenu}
-              </>
-            )
+                </CollapsibleTrigger>
+              )}
+              {overflowMenu}
+            </>
           }
         >
           {removing ? (
@@ -880,27 +867,13 @@ export function WorktreeItem({
                 onCloseAll={closeAll}
                 onDeleteWorktree={onDeleteWorktree}
                 onRemoveFolder={onRemoveFolder}
-                onCloseMobile={onCloseMobile}
+                onNewTab={isMobile ? newTab : undefined}
+                disconnected={disconnected}
               />
             </WorktreeMenu>
           )}
         </WorktreeRow>
         <CollapsibleContent>
-          {effectiveSelected && isMobile && !removing && (
-            <div className={MOBILE_ENTRANCES_CLASS}>
-              <WorktreeEntrances
-                plain={plain}
-                board={terminals.some((terminal) => terminal.teamConversation)}
-                mobile
-                t={t}
-                onDrag={onDragView}
-                onOpen={(kind) => {
-                  onOpenView(kind);
-                  onCloseMobile();
-                }}
-              />
-            </div>
-          )}
           {hasRows && (
             <SidebarMenu
               className={cn(
@@ -929,7 +902,20 @@ export function WorktreeItem({
                   onCloseTerminal={onCloseTerminal}
                   onRestartCommand={onRestartCommand}
                   onStopCommand={onStopCommand}
-                  onCloseMobile={onCloseMobile}
+                  mobileChildren={mobileRows?.children}
+                  parentStartedAt={starts?.get(terminal.id)}
+                  onBoard={
+                    isMobile && terminal.teamConversation
+                      ? () =>
+                          onOpenBoard(
+                            host,
+                            folder,
+                            item,
+                            terminal.teamConversation!,
+                          )
+                      : undefined
+                  }
+                  disconnected={disconnected}
                 />
               ))}
             </SidebarMenu>

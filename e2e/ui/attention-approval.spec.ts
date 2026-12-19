@@ -195,8 +195,7 @@ async function showApprovals(page: Page, app: App, names: string[]) {
     await app.terminalText(id, "APPROVAL_READY");
     requests.push({ id, name });
   }
-  await page.getByRole("button", { name: "Open sidebar" }).tap();
-  await page.getByRole("button", { name: "Home", exact: true }).tap();
+  await page.getByRole("button", { name: "Back to list" }).tap();
   const cards = page
     .getByRole("region", { name: "Attention" })
     .getByRole("article");
@@ -233,9 +232,12 @@ test(
     );
     await expect(card("first").getByRole("status")).toHaveText("Allowed");
     await expect(allow("second")).toBeEnabled();
+    const attention = page.getByRole("region", { name: "Attention" });
+    await expect(attention.getByText("1", { exact: true })).toBeVisible();
     await cards.getByRole("button", { name: "Deny", exact: true }).tap();
     await expect(card("second").getByRole("status")).toHaveText("Denied");
     await expect(cards).toHaveCount(0);
+    await expect(attention).toHaveCount(0);
   },
 );
 
@@ -268,11 +270,33 @@ test(
     await expect(allow("third")).toBeEnabled();
     expect(await allow("third").boundingBox()).toEqual(third);
     await expect(cards).toHaveCount(3);
+    await page.setViewportSize({ width: 320, height: 350 });
+    const jump = page.getByRole("button", { name: "Attention 1", exact: true });
+    await page
+      .getByRole("button", { name: "Add iori Host", exact: true })
+      .scrollIntoViewIfNeeded();
+    await expect(jump).toBeInViewport({ ratio: 1 });
+    await jump.tap();
+    await expect(
+      page.getByRole("heading", { name: "Attention" }),
+    ).toBeInViewport();
+    await expect(jump).toBeHidden();
+    await card("third")
+      .getByRole("button", { name: /Approval/ })
+      .tap();
+    const back = page.getByRole("button", {
+      name: "Back to list",
+      exact: true,
+    });
+    await expect(back).toHaveText("1");
+    await back.tap();
+    await expect(cards).toHaveCount(1);
+    await expect(card("third")).toBeInViewport();
   },
 );
 
 test(
-  "スマホで最後のフォルダーを一覧から削除してもホームから承認できる",
+  "スマホで最後のフォルダーを一覧から削除しても承認できる",
   { tag: "@phone" },
   async ({ page, registeredApp: app }) => {
     await registerApprovalCli(app);
@@ -281,8 +305,7 @@ test(
     await launch(page, "claude");
     const id = await terminalId(visibleTerminal(page));
     await app.terminalText(id, "APPROVAL_READY");
-    await page.getByRole("button", { name: "Open sidebar" }).tap();
-    await page.getByRole("button", { name: "Home", exact: true }).tap();
+    await page.getByRole("button", { name: "Back to list" }).tap();
     await app.request("folders.sidebar.remove", { path: app.folder });
     await expect(
       page.getByRole("button", { name: "Add folder…" }),
@@ -319,12 +342,8 @@ test(
       id,
       JSON.stringify({ id: "offline", command: "echo offline" }) + "\r",
     );
-    await page.getByRole("button", { name: "Open sidebar" }).tap();
-    await page.getByRole("button", { name: "Home", exact: true }).tap();
-    const recent = page
-      .getByRole("region", { name: "Recent" })
-      .getByRole("article")
-      .filter({ hasText: app.cliId });
+    await page.getByRole("button", { name: "Back to list" }).tap();
+    const recent = page.locator(`[data-iori-row-cli="${app.cliId}"]`);
     const card = page.getByRole("article").filter({ hasText: "echo offline" });
     const allow = card.getByRole("button", { name: "Allow", exact: true });
     const deny = card.getByRole("button", { name: "Deny", exact: true });
@@ -334,14 +353,18 @@ test(
     await expect(card).toContainText("Disconnected");
     await expect(allow).toBeDisabled();
     await expect(deny).toBeDisabled();
-    await expect(recent).toContainText("Disconnected");
-    await page.getByRole("button", { name: "Start", exact: true }).tap();
-    const picker = page.getByRole("dialog", { name: "Select a location" });
-    await expect(picker).toContainText("Disconnected");
-    await expect(picker).not.toContainText("No folders or worktrees yet.");
-    await picker.getByRole("button", { name: "Cancel" }).tap();
+    await expect(recent).toBeVisible();
+    await expect(
+      page.getByRole("img", { name: "Disconnected", exact: true }),
+    ).toBeVisible();
+    const create = page.getByRole("button", { name: "New tab", exact: true });
+    const add = page.getByRole("button", { name: "Add folder", exact: true });
+    await expect(create).toBeDisabled();
+    await expect(add).toBeDisabled();
     await app.setOffline(false);
     await expect(deny).toBeEnabled();
+    await expect(add).toBeEnabled();
+    await expect(create).toBeEnabled();
     await deny.tap();
     await expect(card.getByRole("status")).toHaveText("Denied");
   },
@@ -366,10 +389,18 @@ test(
       id,
       JSON.stringify({ id: "inline", command: "echo approval" }) + "\r",
     );
-    await page.getByRole("button", { name: "Open sidebar", exact: true }).tap();
-    await page.getByRole("button", { name: "Home", exact: true }).tap();
-    const home = page.locator('[data-iori-view="mobile-home"]');
-    const row = home.locator(`[data-iori-attention-terminal="${id}"]`);
+    const back = page.getByRole("button", {
+      name: "Back to list",
+      exact: true,
+    });
+    await expect(back).toHaveText("1");
+    await back.tap();
+    await page
+      .getByRole("textbox", { name: "Search", exact: true })
+      .fill("missing folder");
+    await page.getByRole("button", { name: /^Active only/ }).tap();
+    const list = page.locator('[data-iori-view="mobile-list"]');
+    const row = list.locator(`[data-iori-attention-terminal="${id}"]`);
     const allow = row.getByRole("button", { name: "Allow", exact: true });
     const deny = row.getByRole("button", { name: "Deny", exact: true });
     await expect(allow).toBeVisible();
@@ -390,6 +421,6 @@ test(
     await expect(row.getByRole("alert")).toHaveCount(0);
     await app.faults.clear();
     await expect(row).toHaveCount(0);
-    await expect(home).toBeVisible();
+    await expect(list).toBeVisible();
   },
 );

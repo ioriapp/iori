@@ -57,7 +57,7 @@ async function newTab(page: Page, mobile: boolean) {
 }
 async function reopen(page: Page, id: string, mobile: boolean) {
   if (mobile)
-    await page.getByRole("button", { name: "Open sidebar", exact: true }).tap();
+    await page.getByRole("button", { name: "Back to list", exact: true }).tap();
   await page.locator(`[data-iori-terminal-row="${id}"]`).click();
   await expect(visibleTerminal(page)).toHaveAttribute(
     "data-iori-terminal-id",

@@ -101,7 +101,6 @@ test(
   { tag: ["@phone", "@web-only"] },
   async ({ page, registeredApp: app }) => {
     await app.open(page);
-    await page.getByRole("button", { name: "Open sidebar" }).tap();
     await page.getByRole("button", { name: "Settings", exact: true }).tap();
     await page.getByRole("button", { name: "Display", exact: true }).tap();
     for (const size of [
@@ -126,7 +125,6 @@ test(
   { tag: ["@phone", "@web-only"] },
   async ({ page, registeredApp: app }) => {
     await app.open(page);
-    await page.getByRole("button", { name: "Open sidebar" }).tap();
     await page.getByRole("button", { name: "Settings", exact: true }).tap();
     await page.getByRole("button", { name: "Display", exact: true }).tap();
     const increase = page.getByRole("button", { name: "Increase text size" });

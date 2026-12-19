@@ -930,21 +930,11 @@ async function runTheme(theme, forbidden) {
     mobilePage.setDefaultTimeout(20_000);
     await mobilePage.goto(web.url);
 
-    // Navigate to mobile Home (Attention) view
-    const openSidebarBtn = mobilePage.getByRole("button", {
-      name: "Open sidebar",
-      exact: true,
-    });
-    await openSidebarBtn.waitFor({ state: "visible" });
-    const mobileHome = mobilePage.locator('[data-iori-view="mobile-home"]');
-    if (!(await mobileHome.isVisible().catch(() => false))) {
-      await openSidebarBtn.tap();
-      await mobilePage.getByRole("button", { name: "Home", exact: true }).tap();
-    }
-    await mobileHome
+    const mobileList = mobilePage.locator('[data-iori-view="mobile-list"]');
+    await mobileList
       .locator(`[data-iori-attention-terminal="${parentId}"]`)
       .waitFor({ state: "visible" });
-    await mobileHome
+    await mobileList
       .locator(`[data-iori-attention-terminal="${directId}"]`)
       .waitFor({ state: "visible" });
     if (selected.has("mobile-attention"))
@@ -952,7 +942,7 @@ async function runTheme(theme, forbidden) {
 
     if (selected.has("mobile-terminal")) {
       // Open parent terminal from Attention and render mobile approval screen with key bar
-      await mobileHome
+      await mobileList
         .locator(`[data-iori-attention-terminal="${parentId}"]`)
         .tap();
       await mobilePage

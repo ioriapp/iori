@@ -97,7 +97,6 @@ test(
 
     await app.updates.publish();
     await app.open(page);
-    await page.getByRole("button", { name: "Open sidebar" }).tap();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page.locator('[data-iori-action="settings-general"]').click();
     const updates = page.locator('[data-iori-view="client-update"]');

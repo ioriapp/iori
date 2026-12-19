@@ -4,6 +4,7 @@ import type { BoardData, Changes, TerminalSummary } from "@iori/protocol";
 import { samePath } from "../host-path.ts";
 import { cn } from "cn";
 import { connection } from "../connection.ts";
+import { useClientWindowForeground } from "../window-presence.ts";
 import { AsyncState, type AsyncViewMode } from "../components/AsyncState.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Tabs, TabsList, TabsTrigger } from "../components/ui/tabs.tsx";
@@ -166,6 +167,24 @@ export function Board({
   const conversation =
     data?.conversations.find((item) => item.id === selected) ??
     data?.conversations.find((item) => item.id === data.defaultConversation);
+  const activeParent = parents.find(
+    (item) => item.teamConversation === conversation?.id,
+  );
+  const windowForeground = useClientWindowForeground();
+  const completedParentId =
+    visible &&
+    windowForeground &&
+    activeParent?.cliStatus?.state === "done" &&
+    activeParent.cliStatus.outcome !== "failure"
+      ? activeParent.id
+      : undefined;
+  useEffect(() => {
+    if (!completedParentId) return;
+    void connection
+      .requestHost(host, "terminal.seen", { terminalId: completedParentId })
+      .catch(() => {});
+  }, [host, completedParentId, activeParent?.cliStatus?.since]);
+
   const teamId = conversation?.teamId;
   const [team, setTeam] = useState<{
     host: string;
