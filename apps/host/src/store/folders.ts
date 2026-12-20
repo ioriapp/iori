@@ -15,7 +15,6 @@ interface FolderHistoryRow {
   workspace_path: string;
   kind: "folder" | "git";
   opened_at: number;
-  in_sidebar: number;
 }
 
 export function createFoldersRepository({
@@ -103,22 +102,21 @@ export function createFoldersRepository({
   }
 
   function folderHistory(): FolderHistoryItem[] {
-    const order = sidebarOrder();
+    const positions = new Map(
+      sidebarOrder().map((path, index) => [path, index + 1]),
+    );
     const rows = database
       .prepare(
-        `SELECT folder_history.path, folder_history.workspace_path,
-                folder_history.kind, folder_history.opened_at,
-                CASE WHEN sidebar_targets.workspace_path IS NULL THEN 0 ELSE 1 END AS in_sidebar
-         FROM folder_history
-         LEFT JOIN sidebar_targets
-           ON sidebar_targets.workspace_path = folder_history.workspace_path
-         ORDER BY folder_history.opened_at DESC, folder_history.path`,
+        `SELECT path, workspace_path, kind, opened_at FROM folder_history
+         ORDER BY opened_at DESC, path`,
       )
-      .all() as unknown as FolderHistoryRow[];
+      .iterate() as unknown as Iterable<FolderHistoryRow>;
     const sidebarRepresentatives = new Set<string>();
-    return rows.map((row) => {
+    return Array.from(rows, (row) => {
+      const sidebarPosition = positions.get(row.workspace_path) ?? 0;
       const inSidebar =
-        row.in_sidebar !== 0 && !sidebarRepresentatives.has(row.workspace_path);
+        sidebarPosition !== 0 &&
+        !sidebarRepresentatives.has(row.workspace_path);
       if (inSidebar) sidebarRepresentatives.add(row.workspace_path);
       return {
         path: row.path,
@@ -126,7 +124,7 @@ export function createFoldersRepository({
         kind: row.kind,
         openedAt: row.opened_at,
         inSidebar,
-        sidebarPosition: order.indexOf(row.workspace_path) + 1,
+        sidebarPosition,
       };
     });
   }

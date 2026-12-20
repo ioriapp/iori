@@ -28,7 +28,33 @@ impl PopoutState {
         self.payloads
             .lock()
             .unwrap()
-            .insert(label.to_owned(), payload);
+            .entry(label.to_owned())
+            .or_insert(payload);
+    }
+
+    // The old View can refuse to leave (unsaved edits or transfers). Only the
+    // View that the popout actually mounted may replace its reload target.
+    fn shown(&self, message: &str) -> Option<String> {
+        #[derive(serde::Deserialize)]
+        struct Event {
+            kind: String,
+            payload: Option<serde_json::Value>,
+        }
+        let event: Event = serde_json::from_str(message).ok()?;
+        if event.kind != "shown" {
+            return None;
+        }
+        let payload = event.payload?;
+        let title = format!(
+            "{} · {} — iori",
+            payload["label"].as_str()?,
+            payload["hostLabel"].as_str()?
+        );
+        self.payloads
+            .lock()
+            .unwrap()
+            .insert(FILES_LABEL.to_owned(), payload.to_string());
+        Some(title)
     }
 
     fn payload(&self, label: &str) -> Option<String> {
@@ -70,9 +96,8 @@ fn reveal(window: &WebviewWindow) {
     let _ = window.set_focus();
 }
 
-/// Gives an open popout its new title and payload and raises it.
-fn update_open(app: &AppHandle, window: &WebviewWindow, title: &str, payload: &str) {
-    let _ = window.set_title(title);
+/// Ask the popout to switch. It may cancel the request.
+fn update_open(app: &AppHandle, window: &WebviewWindow, payload: &str) {
     let _ = app.emit_to(
         EventTarget::webview_window(window.label()),
         PAYLOAD_EVENT,
@@ -96,7 +121,7 @@ pub(crate) async fn native_popout_open(
     check_popout_label(&label)?;
     state.store(&label, payload.clone());
     if let Some(window) = app.get_webview_window(&label) {
-        update_open(&app, &window, &title, &payload);
+        update_open(&app, &window, &payload);
         return Ok(());
     }
     let builder = WebviewWindowBuilder::new(
@@ -119,10 +144,13 @@ pub(crate) async fn native_popout_open(
             // A second request may have created the window while this one waited.
             return match app.get_webview_window(&label) {
                 Some(window) => {
-                    update_open(&app, &window, &title, &payload);
+                    update_open(&app, &window, &payload);
                     Ok(())
                 }
-                None => Err(error.to_string()),
+                None => {
+                    state.clear(&label);
+                    Err(error.to_string())
+                }
             };
         }
     };
@@ -173,6 +201,13 @@ pub(crate) fn native_popout_emit(
 ) -> Result<(), String> {
     check_emit_target(&target_label)?;
     check_emit_event(&event)?;
+    if target_label == MAIN_LABEL
+        && event == POPOUT_TO_MAIN_EVENT
+        && let Some(window) = app.get_webview_window(FILES_LABEL)
+        && let Some(title) = app.state::<PopoutState>().shown(&payload)
+    {
+        let _ = window.set_title(&title);
+    }
     app.emit_to(EventTarget::webview_window(&target_label), &event, payload)
         .map_err(|error| error.to_string())
 }
@@ -232,6 +267,14 @@ mod tests {
     }
 
     #[test]
+    fn canceled_switch_keeps_the_shown_payload_for_reload() {
+        let state = PopoutState::default();
+        state.store(FILES_LABEL, "shown".to_string());
+        state.store(FILES_LABEL, "requested".to_string());
+        assert_eq!(state.payload(FILES_LABEL).as_deref(), Some("shown"));
+    }
+
+    #[test]
     fn stored_payload_is_replaced_and_then_cleared() {
         let state = PopoutState::default();
         assert_eq!(state.payload(FILES_LABEL), None);
@@ -240,11 +283,13 @@ mod tests {
             state.payload(FILES_LABEL),
             Some(r#"{"path":"a"}"#.to_string())
         );
-        state.store(FILES_LABEL, r#"{"path":"b"}"#.to_string());
+        let payload = serde_json::json!({"path":"b", "label":"b","hostLabel":"Host"});
+        let message = serde_json::json!({"kind":"shown","payload":payload});
         assert_eq!(
-            state.payload(FILES_LABEL),
-            Some(r#"{"path":"b"}"#.to_string())
+            state.shown(&message.to_string()).as_deref(),
+            Some("b · Host — iori")
         );
+        assert_eq!(state.payload(FILES_LABEL), Some(payload.to_string()));
         state.clear(FILES_LABEL);
         assert_eq!(state.payload(FILES_LABEL), None);
     }

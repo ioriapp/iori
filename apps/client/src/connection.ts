@@ -150,7 +150,7 @@ export class ConnectionController {
   private initialized?: Promise<void>;
   private forgottenHosts: string[] = [];
   private reconnecting?: Promise<void>;
-  private pairing = false;
+  private pairingHost?: string;
   private eventStops: (() => void)[] = [];
   private hostEventListeners = new Set<
     (hostKey: string, event: HostEvent) => void
@@ -165,7 +165,6 @@ export class ConnectionController {
           this.scheduleHostReconnect(record.host.publicKey);
     if (!enabled && !this.foreground) this.setForeground(false);
   };
-  private retry?: ReturnType<typeof setTimeout>;
   private connection?: { hostKey: string; promise: Promise<string> };
   private connections = new Map<string, HostConnection>();
   private connectionHosts = new Map<string, string>();
@@ -467,8 +466,7 @@ export class ConnectionController {
               connected: false,
               disconnectedAt: record.disconnectedAt,
             });
-          if (!this.pairing && !record.revoked)
-            this.scheduleHostReconnect(hostKey, failureReason("closed"));
+          this.scheduleHostReconnect(hostKey, failureReason("closed"));
         }),
       );
       this.eventStops.push(
@@ -616,7 +614,6 @@ export class ConnectionController {
     delete observedHosts[key];
     const record = this.connections.get(key);
     if (record?.retry) clearTimeout(record.retry);
-    if (this.retry === record?.retry) this.retry = undefined;
     this.connections.delete(key);
     if (this.pendingHost?.publicKey === key) {
       this.pendingHost = undefined;
@@ -780,7 +777,13 @@ export class ConnectionController {
     if (!signal) {
       if (method === "teams.list" && record.teams)
         return record.teams.read(
-          () => this.sendRequest(id, "teams.list", {}, operationId),
+          () =>
+            this.sendRequest(
+              id,
+              "teams.list",
+              { includeHistory: false },
+              operationId,
+            ),
           (list) => teamLists.publish(hostKey, list),
         ) as Promise<HostResponse<ResultByMethod[M]>>;
       if (method === "automation.list" && record.automations)
@@ -789,10 +792,16 @@ export class ConnectionController {
           (list) => automationLists.publish(hostKey, list),
         ) as Promise<HostResponse<ResultByMethod[M]>>;
     }
+    // Board, workspace routing and bulk replacement also read team records.
+    const omitHistory =
+      method === "teams.read" ||
+      method === "teams.duplicate" ||
+      method === "teams.model.replace" ||
+      method === "teams.list";
     const result = await this.sendRequest(
       id,
       method,
-      params,
+      omitHistory ? { ...params, includeHistory: false } : params,
       operationId,
       signal,
     );
@@ -907,7 +916,6 @@ export class ConnectionController {
     );
     this.releaseConnection(record, disconnect);
     if (record.retry) clearTimeout(record.retry);
-    if (this.retry === record.retry) this.retry = undefined;
     record.retry = undefined;
     if (this.state.host?.publicKey === record.host.publicKey) {
       this.connection = undefined;
@@ -949,7 +957,6 @@ export class ConnectionController {
         else if (!record.revoked)
           this.setPhase(record.host.publicKey, "disconnected");
       }
-      this.retry = undefined;
       this.connection = undefined;
       this.update({
         connectionId: undefined,
@@ -958,16 +965,16 @@ export class ConnectionController {
           ? this.connections.get(this.state.host.publicKey)?.disconnectedAt
           : undefined,
       });
-    } else if (!this.pairing) {
+    } else {
       for (const record of this.connections.values())
-        if (!record.connected && !record.revoked)
+        if (
+          !record.connected &&
+          !record.revoked &&
+          record.host.publicKey !== this.pairingHost
+        )
           void this.reconnectHost(record.host.publicKey).catch(() => undefined);
     }
   };
-  private scheduleReconnect() {
-    const hostKey = this.state.host?.publicKey;
-    if (hostKey) this.scheduleHostReconnect(hostKey);
-  }
   private scheduleHostReconnect(
     hostKey: string,
     reason?: HostConnectionReason,
@@ -975,7 +982,7 @@ export class ConnectionController {
     const record = this.connections.get(hostKey);
     if (
       !record ||
-      this.pairing ||
+      this.pairingHost === hostKey ||
       !this.canReconnect() ||
       record.revoked ||
       hostReconnectPaused(hostKey)
@@ -991,11 +998,9 @@ export class ConnectionController {
     record.backoff = Math.min(10000, record.backoff * 1.6);
     const retry = setTimeout(() => {
       record.retry = undefined;
-      if (this.retry === retry) this.retry = undefined;
       void this.reconnectHost(hostKey).catch(() => undefined);
     }, delay);
     record.retry = retry;
-    if (this.state.host?.publicKey === hostKey) this.retry = retry;
   }
   private async connect(host: HostInfo) {
     // An invitation can supply a new address. Keep the saved one until pair succeeds.
@@ -1046,7 +1051,6 @@ export class ConnectionController {
       throw new Error("Host is unavailable");
     if (record.retry) clearTimeout(record.retry);
     record.retry = undefined;
-    if (this.state.host?.publicKey === hostKey) this.retry = undefined;
     if (record.ready) return record.ready;
     // A retry scheduled while connecting can fire after the connection is ready.
     // Keep its live event subscription instead of opening a gap in delivery.
@@ -1138,16 +1142,23 @@ export class ConnectionController {
     sshDestination?: string,
   ) => {
     const previousHost = this.state.host;
-    this.pairing = true;
+    this.pairingHost = invite.hostKey;
+    const target = this.connections.get(invite.hostKey);
+    if (target?.retry) {
+      clearTimeout(target.retry);
+      target.retry = undefined;
+    }
     let registered = false;
     try {
       registered = await this.useInvite(invite, deviceName, sshDestination);
       return registered;
     } finally {
-      this.pairing = false;
+      this.pairingHost = undefined;
       if (registered) this.refreshLocalHostKey();
-      if (registered && !this.state.connected) this.scheduleReconnect();
-      else if (!registered && previousHost && !this.state.revoked)
+      const record = this.connections.get(invite.hostKey);
+      if ((registered || target) && !record?.connected && !record?.ready)
+        this.scheduleHostReconnect(invite.hostKey);
+      if (!registered && previousHost && !this.state.revoked)
         void this.reconnect();
     }
   };
@@ -1157,8 +1168,6 @@ export class ConnectionController {
     sshDestination?: string,
   ) => {
     this.clearError();
-    if (this.retry) clearTimeout(this.retry);
-    this.retry = undefined;
     const host = {
       publicKey: invite.hostKey,
       hostName: invite.hostName,
@@ -1427,7 +1436,6 @@ export class ConnectionController {
     if (record) {
       record.host = host;
       if (record.retry) clearTimeout(record.retry);
-      if (this.retry === record.retry) this.retry = undefined;
       record.retry = undefined;
       this.releaseConnection(record);
     }

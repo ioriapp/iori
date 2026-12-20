@@ -8,11 +8,14 @@ export type AutomationDraft = {
 
 export type WebhookScope = "lan" | "local";
 
-export type HistoryState =
-  | { status: "idle"; runs: AutomationRun[] }
-  | { status: "loading"; runs: AutomationRun[] }
-  | { status: "error"; runs: AutomationRun[]; message: string }
-  | { status: "ready"; runs: AutomationRun[] };
+export type HistoryState = {
+  runs: AutomationRun[];
+  before?: string;
+  expanded?: boolean;
+} & (
+  | { status: "idle" | "loading" | "ready" }
+  | { status: "error"; message: string; retryBefore?: string }
+);
 
 export function editableAutomation(
   value: AutomationList["automations"][number],
@@ -50,6 +53,15 @@ export function formatRunReason(
   value: AutomationRun,
   t: (key: string) => string,
 ): string {
+  if (value.setupFailure) {
+    const { exitCode } = value.setupFailure;
+    return exitCode === undefined
+      ? t("Setup command was interrupted")
+      : t("Setup command failed (exit {code})").replace(
+          "{code}",
+          String(exitCode),
+        );
+  }
   return value.launchError
     ? t(value.launchError)
     : value.reason === "busy"

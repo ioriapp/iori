@@ -186,10 +186,18 @@ test("計画の目標を親の会話に配信し、待機中の親とシェル�
         event.terminal.teamGoal === goal,
     );
 
-    const preview = await client.request("terminal.closeAll", {
+    const selected = await client.request("terminal.closeAll", {
       paths: [dataRoot],
       preview: true,
       terminalIds: [shell],
+    });
+    assert.deepEqual(
+      selected.items.map((item) => item.id),
+      [shell],
+    );
+    const preview = await client.request("terminal.closeAll", {
+      paths: [dataRoot],
+      preview: true,
     });
     assert.equal(preview.confirmationRequired, true);
     assert.equal(preview.totalCount, 2);
@@ -367,5 +375,10 @@ test("確認後にコマンドが始まった場合は閉じずに再確認し�
         event.child.id === child.id &&
         event.child.state === "stopped",
     );
+    assert.ok(!remaining.includes(child.terminalId));
+    const { tasks } = await client.request("teams.records");
+    const task = tasks.find((item) => item.conversation === child.conversation);
+    assert.equal(task.agents[0].id, child.id);
+    assert.equal(task.parentTerminalId, undefined);
     assert.ok((await stat(child.cwd)).isDirectory());
   }));

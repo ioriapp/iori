@@ -279,6 +279,57 @@ impl Peer {
             .inspect_err(|_| Failure::new("save_view", "database").log("socket-failed"))
     }
 
+    // A browser can have multiple sockets. Keep the read and write together
+    // across those sockets, including when Web Locks are unavailable over HTTP.
+    async fn save_settings(&self, name: &str, mut value: Value) -> Result<(), String> {
+        static WRITER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        #[derive(Deserialize)]
+        struct Change {
+            path: Vec<String>,
+            value: Option<Value>,
+        }
+        let _writer = WRITER.lock().await;
+        let Some(changes) = value.get_mut("changes") else {
+            // Older clients send the entire document.
+            return self.save(name, value).await;
+        };
+        let changes: Vec<Change> =
+            serde_json::from_value(changes.take()).map_err(|_| "invalid settings change")?;
+        let mut saved = self.load(name).await?;
+        for change in changes {
+            let Some((field, parents)) = change.path.split_last() else {
+                return Err("invalid settings change".into());
+            };
+            // The deepest field is terminalInput.terminals[host][terminal].draft.
+            if parents.len() > 4 {
+                return Err("invalid settings change".into());
+            }
+            let mut target = &mut saved;
+            for key in parents {
+                if !target.is_object() {
+                    *target = json!({});
+                }
+                target = &mut target[key];
+            }
+            if let Some(value) = change.value {
+                if !target.is_object() {
+                    *target = json!({});
+                }
+                target[field] = value;
+            } else if let Some(map) = target.as_object_mut() {
+                map.remove(field);
+            }
+        }
+        if name == "preferences"
+            && let Some(input) = saved
+                .get_mut("terminalInput")
+                .and_then(Value::as_object_mut)
+        {
+            input.entry("desktopWidth").or_insert(json!(false));
+        }
+        self.save(name, saved).await
+    }
+
     async fn invoke(self: &Arc<Self>, command: Command) -> Result<Value, String> {
         let core = &self.web.core;
         match command {
@@ -320,7 +371,12 @@ impl Peer {
             }
             Command::LoadView { scope } => return self.load(&format!("view:{scope}")).await,
             Command::SaveView { scope, value } => {
-                self.save(&format!("view:{scope}"), value).await?;
+                let name = format!("view:{scope}");
+                if scope.starts_with("teams:") && scope.ends_with(":drafts") {
+                    self.save_settings(&name, value).await?;
+                } else {
+                    self.save(&name, value).await?;
+                }
                 if scope == "forgotten-hosts" {
                     self.web.push.refresh();
                 }
@@ -333,7 +389,7 @@ impl Peer {
             }
             Command::LoadPreferences {} => return self.load("preferences").await,
             Command::SavePreferences { preferences } => {
-                self.save("preferences", preferences).await?
+                self.save_settings("preferences", preferences).await?
             }
             Command::Connect {
                 public_key,
@@ -495,6 +551,10 @@ async fn run(web: Arc<Web>, browser: Browser, socket: WebSocket) {
                         let Ok(value) = serde_json::from_str::<Value>(&text) else { break; };
                         if value["type"] == "ping" {
                             let _ = peer.tx.send(json!({"type":"pong","id":value["id"]}).to_string());
+                        } else if matches!(value["command"].as_str(), Some("native_save_client_preferences" | "native_save_view")) {
+                            // A pagehide write can be followed immediately by the close frame.
+                            // Process it in receive order before accepting that close.
+                            peer.respond(value).await;
                         } else {
                             calls.push(peer.respond(value));
                         }

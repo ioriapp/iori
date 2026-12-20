@@ -5,6 +5,7 @@ import type {
   Difficulty,
   RecordedCandidate,
   TeamRecord as SavedRecord,
+  TeamHistorySummary,
 } from "@iori/protocol";
 import type { HostTeams, TeamRecord } from "../team-data.ts";
 import type { ModelCatalog } from "../use-cli-models.ts";
@@ -28,6 +29,7 @@ export type WorkingAction = "save" | "create" | "restore" | "copy";
 
 export type SaveConflictState = {
   current: SavedRecord | null;
+  latestHistory?: TeamHistorySummary;
   editedFrom: number;
 };
 

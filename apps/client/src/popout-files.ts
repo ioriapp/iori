@@ -32,6 +32,8 @@ export type PopoutFilesPayload = {
   scopeKey: string;
   tabId: string;
   panelId: string;
+  dockPanelId: string;
+  selectWorktree?: boolean;
   hostKey: string;
   hostLabel: string;
   /** The main window's connection to the Host; empty when it had none. */
@@ -63,6 +65,14 @@ export type PopoutFilesPayload = {
   diffOpenRequest?: DiffOpenRequest;
 };
 
+type PopoutTarget = Pick<PopoutFilesPayload, "scopeKey" | "tabId" | "panelId">;
+
+export function samePopoutTarget(a: PopoutTarget, b: PopoutTarget) {
+  return (
+    a.scopeKey === b.scopeKey && a.tabId === b.tabId && a.panelId === b.panelId
+  );
+}
+
 export type MainToPopoutMessage =
   | { kind: "open-file"; request: FileOpenRequest }
   | { kind: "workspace-search"; request: WorkspaceSearchRequest }
@@ -78,10 +88,11 @@ export type MainToPopoutMessage =
   | { kind: "agent-targets"; agentTargets: AgentTarget[] }
   | { kind: "file-history"; request: FileHistoryRequest }
   | { kind: "open-diff"; request: DiffOpenRequest }
-  | { kind: "return-to-main" }
-  | { kind: "close-tab" };
+  | ({ kind: "return-to-main" } & PopoutTarget)
+  | ({ kind: "close-tab" } & PopoutTarget);
 
 export type PopoutToMainMessage =
+  | { kind: "shown"; payload: PopoutFilesPayload }
   | { kind: "reading-view-preferences"; patch: Partial<ReadingViewPreferences> }
   | {
       kind: "view-state";
@@ -324,12 +335,17 @@ function readSearchRequest(value: unknown): WorkspaceSearchRequest | undefined {
 export function parsePopoutFilesPayload(
   raw: string | null,
 ): PopoutFilesPayload | null {
-  const value = parseJson(raw);
+  return readPayload(parseJson(raw));
+}
+
+function readPayload(value: unknown): PopoutFilesPayload | null {
   if (!isFields(value)) return null;
   const {
     scopeKey,
     tabId,
     panelId,
+    dockPanelId,
+    selectWorktree,
     hostKey,
     hostLabel,
     connectionId,
@@ -369,6 +385,8 @@ export function parsePopoutFilesPayload(
     !isText(scopeKey) ||
     !isText(tabId) ||
     !isText(panelId) ||
+    !isText(dockPanelId) ||
+    !absentOr(selectWorktree, isFlag) ||
     !isText(hostKey) ||
     !isText(hostLabel) ||
     !isText(connectionId) ||
@@ -396,6 +414,8 @@ export function parsePopoutFilesPayload(
     scopeKey,
     tabId,
     panelId,
+    dockPanelId,
+    selectWorktree,
     hostKey,
     hostLabel,
     connectionId,
@@ -471,8 +491,12 @@ export function parseMainToPopoutMessage(
       return request ? { kind, request } : null;
     }
     case "return-to-main":
-    case "close-tab":
-      return { kind };
+    case "close-tab": {
+      const { scopeKey, tabId, panelId } = value;
+      return isText(scopeKey) && isText(tabId) && isText(panelId)
+        ? { kind, scopeKey, tabId, panelId }
+        : null;
+    }
     default:
       return null;
   }
@@ -485,6 +509,10 @@ export function parsePopoutToMainMessage(
   const value = parseJson(raw);
   if (!isFields(value)) return null;
   const kind = value.kind;
+  if (kind === "shown") {
+    const payload = readPayload(value.payload);
+    return payload ? { kind, payload } : null;
+  }
   if (kind === "reading-view-preferences") {
     const patch = readReadingViewPreferencesPatch(value.patch);
     return Object.keys(patch).length ? { kind, patch } : undefined;

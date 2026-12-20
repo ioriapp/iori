@@ -7,7 +7,8 @@ import {
   useSyncExternalStore,
   type RefObject,
 } from "react";
-import { parseResult, responseSchema } from "@iori/protocol";
+import { parseResponse } from "@iori/protocol";
+import { readFolderHistory } from "./workspace/folder-history.ts";
 import { ChevronDown } from "lucide-react";
 import { Button } from "./components/ui/button.tsx";
 import {
@@ -142,19 +143,21 @@ function useFilesConnection(tabRef: RefObject<WebFilesTab>) {
   useEffect(() => {
     if (!connectionId) return;
     let disposed = false;
-    void native
-      .request(
+    void readFolderHistory(async (params) => {
+      const json = await native.request(
         connectionId,
         JSON.stringify({
           kind: "request",
           method: "folders.history",
           operationId: randomUuid(),
-          params: {},
+          params,
         }),
-      )
-      .then((json) => {
+      );
+      return parseResponse("folders.history", JSON.parse(json));
+    }, tabRef.current.workspacePath)
+      .then((response) => {
         if (disposed) return;
-        const response = responseSchema.parse(JSON.parse(json));
+        if (!response) throw new Error();
         if (!response.ok) {
           setError(
             response.error.code === "not_registered"
@@ -165,7 +168,7 @@ function useFilesConnection(tabRef: RefObject<WebFilesTab>) {
           );
           return;
         }
-        const { folders } = parseResult("folders.history", response.result);
+        const { folders } = response.result;
         if (!matchesFilesWorkspace(tabRef.current, hostKey, folders)) {
           setError(missingWorkspaceMessage);
           return;

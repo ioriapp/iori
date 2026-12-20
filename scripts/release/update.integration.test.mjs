@@ -14,6 +14,7 @@ import {
 import { join, resolve } from "node:path";
 import { createServer } from "node:net";
 import { once } from "node:events";
+import { DatabaseSync } from "node:sqlite";
 import {
   encodeFrame,
   decodeFrame,
@@ -22,15 +23,22 @@ import {
 import { tmpdir } from "node:os";
 const run = promisify(execFile);
 
-// E2E cannot deterministically lose service-manager access during rollback.
-// Substitute systemctl to inject the stop outcome and observe start requests;
-// the updater, Linux adapter, extraction, moves, copies and result writes are real.
-test(
-  "Host rollback preserves data when stop is denied",
-  { skip: process.platform !== "linux" },
-  async () => {
-    const root = await mkdtemp(join(tmpdir(), "iori-update-"));
-    try {
+// Substitute systemctl to inject failures during rollback and observe starts.
+// The updater, Linux adapter, extraction, moves, copies and result writes are real.
+for (const [scenario, title] of [
+  ["denied", "preserves data when stop is denied"],
+  [
+    "full",
+    "keeps the live database and backup without starting after a WAL copy error",
+  ],
+  ["restored", "restores committed WAL data before restarting the old Host"],
+])
+  test(
+    `Host rollback ${title}`,
+    { skip: process.platform !== "linux" },
+    async (t) => {
+      const root = await mkdtemp(join(tmpdir(), "iori-update-"));
+      t.after(() => rm(root, { recursive: true, force: true }));
       const bundle = join(root, "bundle"),
         work = join(root, "work"),
         storage = join(root, "storage");
@@ -44,20 +52,36 @@ test(
         await mkdir(directory);
       await writeFile(join(bundle, "version"), "old");
       await writeFile(join(root, "new/version"), "new");
-      for (const file of ["host.sqlite", "host.sqlite-wal", "host.sqlite-shm"])
-        await writeFile(join(storage, file), `before:${file}`);
+      const files = ["host.sqlite", "host.sqlite-wal", "host.sqlite-shm"];
+      // Snapshot the open seed so that committed data exists only in the WAL.
+      const seed = new DatabaseSync(join(root, "host.sqlite"));
+      try {
+        seed.exec(
+          "PRAGMA journal_mode=WAL; CREATE TABLE devices(id TEXT); INSERT INTO devices VALUES ('registered')",
+        );
+        for (const file of files)
+          await cp(join(root, file), join(storage, file));
+      } finally {
+        seed.close();
+      }
       const archive = join(work, "host.tar.gz");
       await run("tar", ["-czf", archive, "-C", join(root, "new"), "."]);
       await writeFile(
         join(root, "bin/systemctl"),
         `#!${process.execPath}
-import {readFileSync,writeFileSync,existsSync} from 'node:fs';
+import {readFileSync,writeFileSync,existsSync,statSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
 import {join} from 'node:path';
 const root=${JSON.stringify(root)};
+const scenario=${JSON.stringify(scenario)};
 const state=join(root,'calls.json');
 const calls=existsSync(state)?JSON.parse(readFileSync(state,'utf8')):[];
 const operation=process.argv[3];calls.push(operation);writeFileSync(state,JSON.stringify(calls));
-if(operation==='stop'&&calls.filter(x=>x==='stop').length===2)process.exit(1);
+if(operation==='stop'&&calls.filter(x=>x==='stop').length===2){
+  if(scenario==='denied')process.exit(1);
+  // Only the updater is limited, after the backup. Its main file fits, the WAL does not.
+  if(scenario==='full')execFileSync('prlimit',['--pid',String(process.ppid),'--fsize='+statSync(join(root,'work/database/host.sqlite')).size]);
+}
 if(operation==='start'){
   if(readFileSync(join(root,'bundle/version'),'utf8')==='new'){
     for(const file of ['host.sqlite','host.sqlite-wal','host.sqlite-shm'])writeFileSync(join(root,'storage',file),'live:'+file);
@@ -85,36 +109,61 @@ if(operation==='start'){
           },
         }),
       );
-      // retain() writes only inside this isolated storage.
       await mkdir(join(storage, "maintenance"));
+      const args = [resolve("scripts/release/update.mjs"), request];
+      const options = {
+        env: {
+          ...process.env,
+          PATH: join(root, "bin") + ":" + process.env.PATH,
+          XDG_RUNTIME_DIR: join(root, "runtime"),
+        },
+      };
+      // Make the kernel return EFBIG to the updater instead of terminating it.
+      const onLimit =
+        "--import=data:text/javascript,process.on('SIGXFSZ',()=>{})";
       await run(
         process.execPath,
-        [resolve("scripts/release/update.mjs"), request],
-        {
-          env: {
-            ...process.env,
-            PATH: join(root, "bin") + ":" + process.env.PATH,
-            XDG_RUNTIME_DIR: join(root, "runtime"),
-          },
-        },
+        scenario === "full" ? [onLimit, ...args] : args,
+        options,
       );
+      await run(process.execPath, [...args, "--cleanup"], options);
       assert.equal(await readFile(join(bundle, "version"), "utf8"), "old");
-      assert.equal(await readFile(join(root, "old-started"), "utf8"), "yes");
-      for (const file of ["host.sqlite", "host.sqlite-wal", "host.sqlite-shm"])
-        assert.equal(
-          await readFile(join(storage, file), "utf8"),
-          `live:${file}`,
-        );
       const status = JSON.parse(await readFile(statusFile, "utf8"));
-      assert.equal(status.reason, "restore-data");
-      assert.equal(status.restored, false);
-      assert.equal(status.stage, "stop");
+      const started = join(root, "old-started");
+      const previous = join(storage, "maintenance/previous-update.txt");
+      if (scenario === "full") {
+        assert.equal(status.osError, "EFBIG");
+        await assert.rejects(readFile(started), { code: "ENOENT" });
+      } else assert.equal(await readFile(started, "utf8"), "yes");
+      if (scenario === "restored") {
+        assert.equal(status.restored, true);
+        assert.equal(await readFile(previous, "utf8"), work);
+      } else {
+        assert.equal(status.reason, "restore-data");
+        assert.equal(status.restored, false);
+        assert.equal(status.stage, scenario === "denied" ? "stop" : "restore");
+        for (const file of files)
+          assert.equal(
+            await readFile(join(storage, file), "utf8"),
+            `live:${file}`,
+          );
+        await assert.rejects(readFile(previous), { code: "ENOENT" });
+      }
+      const saved = scenario === "restored" ? storage : join(work, "database");
+      const database = new DatabaseSync(join(saved, "host.sqlite"), {
+        readOnly: true,
+      });
+      try {
+        assert.equal(
+          database.prepare("SELECT id FROM devices").get().id,
+          "registered",
+        );
+      } finally {
+        database.close();
+      }
       assert.equal(await readFile(join(work, "failed/version"), "utf8"), "new");
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  },
-);
+    },
+  );
 
 test(
   "macOS detached update waits for the old PID and the new Host response, then retains the backup",

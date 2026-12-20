@@ -138,6 +138,8 @@ export type CodeEditorHandle = {
   save(force?: boolean): Promise<boolean>;
   reload(): Promise<void>;
   isDirty(): boolean;
+  hasPendingChanges(): boolean;
+  markConflict(): void;
   hasConflict(): boolean;
   hasSaveError(): boolean;
   setEditing(editing: boolean): void;
@@ -163,6 +165,7 @@ export type CodeEditorSurfaceProps = {
   extraActions?: MenuAction[];
   refresh: number;
   saveFile: (params: FileSaveParams) => Promise<FileSaveResult>;
+  onReloadReplacement?: () => void;
   onSaved?: (result: FileSaveResult, lineCount: number) => void;
   onFileInfo?: (info: EditorFileInfo) => void;
   onStatusChange?: (status: CodeEditorStatus) => void;
@@ -469,6 +472,7 @@ export function CodeEditorSurface({
   extraActions = [],
   refresh,
   saveFile,
+  onReloadReplacement,
   onSaved,
   onFileInfo,
   onStatusChange,
@@ -598,6 +602,7 @@ export function CodeEditorSurface({
   const suppressingChangesRef = useRef(false);
   const autosaveTimerRef = useRef<number | undefined>(undefined);
   const inFlightSaveRef = useRef<Promise<boolean> | null>(null);
+  const editVersion = useRef(0);
   const readAbortRef = useRef<AbortController | null>(null);
   const lineAnchorRef = useRef<number | undefined>(undefined);
   const scrollRafRef = useRef<number | undefined>(undefined);
@@ -611,6 +616,21 @@ export function CodeEditorSurface({
       autosaveTimerRef.current = undefined;
     }
   }, []);
+
+  const hasPendingChanges = useCallback(
+    () =>
+      dirtyRef.current ||
+      savingRef.current ||
+      conflictRef.current ||
+      Boolean(saveErrorRef.current),
+    [],
+  );
+  const markConflict = useCallback(() => {
+    readAbortRef.current?.abort();
+    clearAutosaveTimer();
+    conflictRef.current = true;
+    setConflict(true);
+  }, [clearAutosaveTimer]);
 
   const triggerFallback = useCallback(
     (reason: "too_large" | "invalid_utf8" | "long_line") => {
@@ -651,8 +671,8 @@ export function CodeEditorSurface({
   const performSave = useCallback(
     async (force = false): Promise<boolean> => {
       clearAutosaveTimer();
-      if (inFlightSaveRef.current) {
-        await inFlightSaveRef.current;
+      while (inFlightSaveRef.current) {
+        if (!(await inFlightSaveRef.current) && !force) return false;
       }
       const view = viewRef.current;
       if (!view || !loadedRef.current) return false;
@@ -660,7 +680,11 @@ export function CodeEditorSurface({
 
       const lineCount = view.state.doc.lines;
       const currentText = view.state.doc.toString();
-      if (!force && currentText === savedTextRef.current) {
+      if (
+        !force &&
+        !saveErrorRef.current &&
+        currentText === savedTextRef.current
+      ) {
         dirtyRef.current = false;
         setDirty(false);
         return true;
@@ -670,6 +694,7 @@ export function CodeEditorSurface({
         savingRef.current = true;
         setSaving(true);
         const previousRevision = savedRevisionRef.current;
+        const watchedAtStart = latestInfoRevisionRef.current;
         try {
           const contentBase64 = encodeDocumentToBase64(
             currentText,
@@ -684,6 +709,9 @@ export function CodeEditorSurface({
                 ? { expectedRevision: previousRevision }
                 : {}),
           });
+          // A replacement may have been reported after the Host wrote this
+          // version but before we received its response.
+          if (!force && conflictRef.current) return false;
           savedRevisionRef.current = result.revision;
           savedTextRef.current = currentText;
           if (force) {
@@ -694,31 +722,32 @@ export function CodeEditorSurface({
           setSaveError(undefined);
           mixedEolRef.current = false;
           if (viewRef.current) reportFileInfo.current(viewRef.current.state);
-          onSavedRef.current?.(result, lineCount);
-
           const latestView = viewRef.current;
           const stillDirty =
             latestView !== null &&
             latestView.state.doc.toString() !== savedTextRef.current;
           dirtyRef.current = stillDirty;
           setDirty(stillDirty);
+          // Publishing a large intermediate save would switch to the read-only
+          // view before the subsequent edits have been saved.
+          if (!stillDirty || result.sizeBytes <= MAX_EDIT_BYTES)
+            onSavedRef.current?.(result, lineCount);
           const watchedRevision = latestInfoRevisionRef.current;
+          // A chained save may start before the previous save is rendered.
           if (
             watchedRevision &&
             watchedRevision !== result.revision &&
-            watchedRevision !== previousRevision
+            watchedRevision !== previousRevision &&
+            watchedRevision !== watchedAtStart
           ) {
             // A real external change arrived while this save was in flight.
             if (stillDirty) {
-              clearAutosaveTimer();
-              conflictRef.current = true;
-              setConflict(true);
+              markConflict();
               return true;
             }
             void loadFromHostRef.current({
               preserveView: true,
               clearConflict: false,
-              emptyFastPath: true,
             });
             return true;
           }
@@ -728,9 +757,7 @@ export function CodeEditorSurface({
           return true;
         } catch (error) {
           if (error instanceof ReadError && error.code === "file_conflict") {
-            clearAutosaveTimer();
-            conflictRef.current = true;
-            setConflict(true);
+            markConflict();
             saveErrorRef.current = undefined;
             setSaveError(undefined);
             return false;
@@ -762,11 +789,11 @@ export function CodeEditorSurface({
         viewRef.current &&
         viewRef.current.state.doc.toString() !== savedTextRef.current
       ) {
-        return performSave(force);
+        return performSave(false);
       }
       return ok;
     },
-    [clearAutosaveTimer],
+    [clearAutosaveTimer, markConflict],
   );
 
   const scheduleAutosave = useCallback(() => {
@@ -880,6 +907,7 @@ export function CodeEditorSurface({
       }
 
       const controller = new AbortController();
+      const version = editVersion.current;
       readAbortRef.current = controller;
       if (!loadedRef.current) setLoading(true);
       setLoadError(undefined);
@@ -891,6 +919,13 @@ export function CodeEditorSurface({
           controller.signal,
         );
         if (controller.signal.aborted) return;
+        if (
+          version !== editVersion.current ||
+          (!options.clearConflict && hasPendingChanges())
+        ) {
+          markConflict();
+          return;
+        }
         if (!result.ok) {
           triggerFallback(result.reason);
           return;
@@ -914,6 +949,8 @@ export function CodeEditorSurface({
     },
     [
       applyDocumentContent,
+      hasPendingChanges,
+      markConflict,
       info.path,
       info.revision,
       info.sizeBytes,
@@ -923,6 +960,10 @@ export function CodeEditorSurface({
     ],
   );
   loadFromHostRef.current = loadFromHost;
+  const reload = useCallback(async () => {
+    if (onReloadReplacement) onReloadReplacement();
+    else await loadFromHost({ preserveView: true, clearConflict: true });
+  }, [loadFromHost, onReloadReplacement]);
 
   const goToLine = useCallback((lineNumber: number, endLine?: number) => {
     const view = viewRef.current;
@@ -1100,7 +1141,9 @@ export function CodeEditorSurface({
     handle,
     () => ({
       save: (force?: boolean) => performSave(Boolean(force)),
-      reload: () => loadFromHost({ preserveView: true, clearConflict: true }),
+      reload,
+      hasPendingChanges,
+      markConflict,
       isDirty: () => dirtyRef.current,
       hasConflict: () => conflictRef.current,
       hasSaveError: () => Boolean(saveErrorRef.current),
@@ -1108,7 +1151,15 @@ export function CodeEditorSurface({
       goToLine,
       openFind,
     }),
-    [goToLine, loadFromHost, openFind, performSave, setEditing],
+    [
+      goToLine,
+      hasPendingChanges,
+      markConflict,
+      reload,
+      openFind,
+      performSave,
+      setEditing,
+    ],
   );
 
   // Mount CodeMirror EditorView once per file path.
@@ -1230,6 +1281,8 @@ export function CodeEditorSurface({
         if (update.docChanged) {
           setDocLineCount(update.state.doc.lines);
           if (!suppressingChangesRef.current) {
+            editVersion.current++;
+            if (readAbortRef.current && loadedRef.current) markConflict();
             const nextDirty =
               update.state.doc.toString() !== savedTextRef.current;
             dirtyRef.current = nextDirty;
@@ -1238,6 +1291,10 @@ export function CodeEditorSurface({
               scheduleAutosaveRef.current();
             } else if (!nextDirty) {
               clearAutosaveTimer();
+              if (!savingRef.current) {
+                saveErrorRef.current = undefined;
+                setSaveError(undefined);
+              }
             }
           }
         }
@@ -1259,7 +1316,12 @@ export function CodeEditorSurface({
       }),
       EditorView.domEventHandlers({
         blur: () => {
-          if (dirtyRef.current && !conflictRef.current && editingRef.current) {
+          if (
+            dirtyRef.current &&
+            !conflictRef.current &&
+            !saveErrorRef.current &&
+            editingRef.current
+          ) {
             void performSave(false);
           }
           return false;
@@ -1380,10 +1442,8 @@ export function CodeEditorSurface({
     // Wait for an in-flight save to finish; Host returns authoritative result
     // (either matching revision on success, or file_conflict on real collision).
     if (savingRef.current) return;
-    if (dirtyRef.current) {
-      clearAutosaveTimer();
-      conflictRef.current = true;
-      setConflict(true);
+    if (hasPendingChanges()) {
+      markConflict();
       return;
     }
     void loadFromHost({
@@ -1391,7 +1451,7 @@ export function CodeEditorSurface({
       clearConflict: false,
       emptyFastPath: true,
     });
-  }, [info.revision, clearAutosaveTimer, loadFromHost]);
+  }, [info.revision, hasPendingChanges, markConflict, loadFromHost]);
 
   // Reconfigure editing / read-only mode.
   useEffect(() => {
@@ -1639,9 +1699,7 @@ export function CodeEditorSurface({
               size="sm"
               className="[@media(pointer:coarse)]:min-h-11"
               data-iori-action="file-conflict-reload"
-              onClick={() =>
-                void loadFromHost({ preserveView: true, clearConflict: true })
-              }
+              onClick={() => void reload()}
             >
               {t("Reload")}
             </Button>

@@ -21,6 +21,7 @@ import {
   POPOUT_FILES_LABEL,
   POPOUT_FILES_STATE_VIEW_KEY,
   popoutViewStateKey,
+  samePopoutTarget,
   type MainToPopoutMessage,
   type PopoutCloseBehavior,
   type PopoutFilesPayload,
@@ -244,12 +245,7 @@ export function usePopoutFiles({
 
   const isPopoutOpenFor = useCallback((saved: SavedPopoutFilesState) => {
     const current = activePopoutRef.current;
-    return Boolean(
-      current &&
-      current.scopeKey === saved.scopeKey &&
-      current.tabId === saved.tabId &&
-      current.panelId === saved.panelId,
-    );
+    return Boolean(current && samePopoutTarget(current, saved));
   }, []);
 
   const buildPayload = useCallback(
@@ -264,7 +260,6 @@ export function usePopoutFiles({
     ): {
       payload: PopoutFilesPayload;
       title: string;
-      next: ActivePopout;
     } => {
       const {
         externalFolder,
@@ -304,6 +299,7 @@ export function usePopoutFiles({
         scopeKey: targetScope,
         tabId: tab.id,
         panelId: stateKey,
+        dockPanelId,
         hostKey,
         hostLabel,
         connectionId: connection.connectionIdOf(hostKey) ?? "",
@@ -325,16 +321,6 @@ export function usePopoutFiles({
       return {
         payload,
         title: `${label} · ${hostLabel} — iori`,
-        next: {
-          scopeKey: targetScope,
-          tabId: tab.id,
-          panelId: stateKey,
-          dockPanelId,
-          hostKey,
-          worktreePath: readingPath,
-          externalFolder: Boolean(externalFolder),
-          viewKind,
-        },
       };
     },
     [],
@@ -363,7 +349,7 @@ export function usePopoutFiles({
           ? await flush()
           : { ok: true, viewState: workspace.getSnapshot().views?.[stateKey] };
         if (!flushed.ok || layoutScope.current !== scopeAtStart) return;
-        const { payload, title, next } = buildPayload(
+        const { payload, title } = buildPayload(
           tab,
           dockPanelId,
           scopeAtStart,
@@ -371,20 +357,11 @@ export function usePopoutFiles({
           agentTargetsRef.current,
           flushed.viewState,
         );
-        worktreesCacheRef.current = payload.worktrees;
-        agentTargetsCacheRef.current = payload.agentTargets ?? [];
-        lastAgentTargetsRef.current = JSON.stringify(
-          agentTargetsCacheRef.current,
-        );
-        lastPreferencesRef.current = JSON.stringify(preferencesRef.current);
-        lastWorktreesRef.current = JSON.stringify(payload.worktrees);
         await native.popoutOpen(
           POPOUT_FILES_LABEL,
           title,
           JSON.stringify(payload),
         );
-        activePopoutRef.current = next;
-        setActivePopout(next);
       } finally {
         poppingOutRef.current = false;
       }
@@ -397,15 +374,30 @@ export function usePopoutFiles({
   }, []);
 
   const returnPopout = useCallback(() => {
-    void emitToPopout({ kind: "return-to-main" });
+    const current = activePopoutRef.current;
+    if (!current) return;
+    const { scopeKey, tabId, panelId } = current;
+    void emitToPopout({ kind: "return-to-main", scopeKey, tabId, panelId });
   }, []);
 
   const requestClosePopoutTab = useCallback(
     (tabId: string, dockPanelId?: string) => {
+      const current = activePopoutRef.current;
+      if (
+        !current ||
+        current.tabId !== tabId ||
+        current.scopeKey !== layoutScope.current
+      )
+        return;
       pendingClosePanelRef.current.set(tabId, dockPanelId);
-      void emitToPopout({ kind: "close-tab" });
+      void emitToPopout({
+        kind: "close-tab",
+        scopeKey: current.scopeKey,
+        tabId,
+        panelId: current.panelId,
+      });
     },
-    [],
+    [layoutScope],
   );
 
   const nextRequestId = useCallback(() => {
@@ -424,11 +416,14 @@ export function usePopoutFiles({
       path: string,
       initialRequests?: PopoutRequests,
     ) => {
-      await updateScopeLayout(current.scopeKey, (state) =>
-        selectWorkspaceReadingWorktree(state, current.tabId, path),
+      const state = await readScopeLayout(current.scopeKey);
+      if (!state || activePopoutRef.current !== current) return;
+      const snapshot = selectWorkspaceReadingWorktree(
+        state,
+        current.tabId,
+        path,
       );
-      const snapshot = await readScopeLayout(current.scopeKey);
-      const tab = snapshot?.tabs.find((item) => item.id === current.tabId);
+      const tab = snapshot.tabs.find((item) => item.id === current.tabId);
       if (!tab) return;
       const shown = current.scopeKey === layoutScope.current;
       const worktrees = shown
@@ -441,26 +436,23 @@ export function usePopoutFiles({
         readingPath,
         tab.file,
       );
-      const { payload, title, next } = buildPayload(
+      const { payload, title } = buildPayload(
         tab,
         current.dockPanelId,
         current.scopeKey,
         worktrees,
         shown ? agentTargetsRef.current : agentTargetsCacheRef.current,
-        snapshot?.views?.[stateKey],
+        snapshot.views?.[stateKey],
         initialRequests,
       );
-      activePopoutRef.current = next;
-      setActivePopout(next);
-      lastWorktreesRef.current = JSON.stringify(payload.worktrees);
-      lastAgentTargetsRef.current = JSON.stringify(payload.agentTargets ?? []);
+      payload.selectWorktree = true;
       await native.popoutOpen(
         POPOUT_FILES_LABEL,
         title,
         JSON.stringify(payload),
       );
     },
-    [buildPayload, layoutScope, readScopeLayout, updateScopeLayout],
+    [buildPayload, layoutScope, readScopeLayout],
   );
 
   /**
@@ -639,6 +631,43 @@ export function usePopoutFiles({
   onMessageRef.current = (raw: string) => {
     const message = parsePopoutToMainMessage(raw);
     if (!message) return;
+    if (message.kind === "shown") {
+      const { payload } = message;
+      const {
+        scopeKey,
+        tabId,
+        panelId,
+        dockPanelId,
+        hostKey,
+        worktreePath,
+        externalFolder,
+        viewKind = "files",
+      } = payload;
+      const next = {
+        scopeKey,
+        tabId,
+        panelId,
+        dockPanelId,
+        hostKey,
+        worktreePath,
+        externalFolder,
+        viewKind,
+      };
+      worktreesCacheRef.current = payload.worktrees;
+      agentTargetsCacheRef.current = payload.agentTargets ?? [];
+      lastAgentTargetsRef.current = JSON.stringify(
+        agentTargetsCacheRef.current,
+      );
+      lastWorktreesRef.current = JSON.stringify(payload.worktrees);
+      lastPreferencesRef.current = "";
+      activePopoutRef.current = next;
+      setActivePopout(next);
+      if (payload.selectWorktree)
+        void updateScopeLayout(scopeKey, (state) =>
+          selectWorkspaceReadingWorktree(state, tabId, worktreePath),
+        );
+      return;
+    }
     if (message.kind === "reading-view-preferences") {
       onReadingViewPreferencesChangeRef.current(message.patch);
       return;
@@ -654,12 +683,8 @@ export function usePopoutFiles({
     }
     if (message.kind === "returning") {
       const current = activePopoutRef.current;
-      const isCurrent = Boolean(
-        current &&
-        current.scopeKey === message.scopeKey &&
-        current.tabId === message.tabId &&
-        current.panelId === message.panelId,
-      );
+      const isCurrent = current && samePopoutTarget(current, message);
+      if (message.closeTab && !isCurrent) return;
       if (isCurrent) {
         activePopoutRef.current = undefined;
         setActivePopout(undefined);

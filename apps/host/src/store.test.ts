@@ -4,8 +4,12 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
+import type { TeamMethod, TeamParamsByMethod } from "@iori/protocol";
 import { HostStore, type StoredTerminal } from "./store.ts";
+import { openConnection } from "./store/connection.ts";
+import { createTeamsRepository } from "./store/teams.ts";
+import { role, templates } from "./team-templates.ts";
 
 function terminal(
   id: string,
@@ -296,6 +300,220 @@ test("チーム一覧の定義・履歴・非表示設定は個別の読み取�
   } finally {
     store.close();
   }
+});
+
+function teamStore(t: TestContext) {
+  const connection = openConnection(":memory:");
+  const { database } = connection;
+  t.after(() => database.close());
+  const store = createTeamsRepository(connection);
+  function run<M extends Exclude<TeamMethod, "cli.models">>(
+    method: M,
+    params: TeamParamsByMethod[M],
+  ) {
+    const context = { clientPublicKey: "device", operationId: randomUUID() };
+    const response = store.teamOperation(context, method, params);
+    assert.ok(response.ok, method);
+    if ("includeHistory" in params && params.includeHistory === false) {
+      const json = JSON.stringify(response.result);
+      assert.doesNotMatch(
+        json,
+        /"history":|past-instruction|Past CLI/u,
+        method,
+      );
+      const row = database
+        .prepare(
+          "SELECT result_json FROM operation_results WHERE operation_id = ?",
+        )
+        .get(context.operationId);
+      if (method === "teams.list" || method === "teams.read")
+        assert.equal(row, undefined);
+      else {
+        assert.equal(row?.result_json, json, method);
+        assert.deepEqual(
+          store.teamOperation(context, method, params),
+          response,
+        );
+      }
+    }
+    return response.result;
+  }
+  return { database, store, run };
+}
+
+test("履歴を省いたチームの操作は再送用にも同じ応答を保存し、競合とメモには対象の要約を返す", (t) => {
+  const { run, store } = teamStore(t);
+  const initial = run("teams.create", {
+    definition: {
+      ...templates.minimal!,
+      instruction: "past-instruction",
+      parent: {
+        ...templates.minimal!.parent,
+        cli: "past",
+        cliName: "Past CLI",
+      },
+    },
+  });
+  const teamId = initial.saved.id;
+  const light = { teamId, includeHistory: false };
+  const definition = {
+    ...initial.saved,
+    instruction: "current",
+    parent: {
+      ...initial.saved.parent,
+      cli: "codex",
+      cliName: "Codex",
+      model: "",
+    },
+  };
+  const saved = run("teams.save", { ...light, definition, baseVersion: 1 });
+  assert.ok("saved" in saved);
+  assert.equal(saved.saved.version, 2);
+  assert.deepEqual(run("teams.read", light), saved);
+  assert.deepEqual(run("teams.list", { includeHistory: false }).teams, [
+    { ...saved, conversationCount: 0 },
+  ]);
+  assert.deepEqual(store.listCurrentTeams(), [saved]);
+  assert.deepEqual(store.readTeamCurrent(teamId), saved);
+  const conflict = run("teams.save", { ...light, definition, baseVersion: 1 });
+  assert.ok("conflict" in conflict && conflict.conflict === "changed");
+  assert.deepEqual(conflict.current, saved);
+  assert.equal(conflict.latestHistory?.version, 2);
+  assert.equal(conflict.latestHistory?.parentInstructionChanged, true);
+  assert.ok(!("team" in conflict.latestHistory));
+  const memo = run("teams.memo", { ...light, version: 1, memo: "first" });
+  assert.equal(memo.updatedHistory?.version, 1);
+  assert.equal(memo.updatedHistory?.memo, "first");
+  assert.ok(!("team" in memo.updatedHistory));
+  const replacement = {
+    includeHistory: false,
+    from: { cli: "codex", model: "" },
+    to: { cli: "codex", model: "next" },
+    teams: [
+      {
+        teamId,
+        baseVersion: 2,
+        replacedCount: 1,
+        definition: {
+          ...definition,
+          parent: { ...definition.parent, model: "next" },
+        },
+      },
+    ],
+  };
+  const replaced = run("teams.model.replace", replacement);
+  assert.ok("teams" in replaced);
+  assert.equal(replaced.teams[0]?.saved.parent.model, "next");
+  const stale = run("teams.model.replace", replacement);
+  assert.ok("conflicts" in stale);
+  const [changed] = stale.conflicts;
+  assert.ok(changed?.kind === "team" && changed.conflict === "changed");
+  assert.deepEqual(changed.current, replaced.teams[0]);
+  const restored = run("teams.restore", { ...light, version: 2 });
+  assert.equal(restored.saved.version, 4);
+  assert.equal(restored.saved.parent.model, definition.parent.model);
+  const legacy = run("teams.read", { teamId });
+  assert.deepEqual(
+    legacy.history?.map((h) => h.team.version),
+    [4, 3, 2, 1],
+  );
+  assert.equal(legacy.history?.at(-1)?.team.instruction, "past-instruction");
+  assert.deepEqual(run("teams.list", {}).teams[0]?.history, legacy.history);
+  assert.equal(run("teams.duplicate", light).saved.version, 1);
+  assert.equal(
+    run("teams.create", { sourceId: teamId, includeHistory: false }).saved
+      .version,
+    1,
+  );
+});
+
+test("チーム履歴はページ境界でも親と同名の役割の指示を区別し、選択したバージョンだけを取得する", (t) => {
+  const { run, store, database } = teamStore(t);
+  const { saved } = run("teams.create", {
+    definition: {
+      ...templates.minimal!,
+      instruction: "original",
+      roles: [role("Parent")],
+    },
+  });
+  const teamId = saved.id;
+  const second = run("teams.save", {
+    teamId,
+    definition: {
+      ...saved,
+      instruction: "changed",
+      parent: { ...saved.parent, cli: "custom", cliName: "Custom CLI" },
+    },
+  });
+  assert.ok("saved" in second);
+  const third = run("teams.save", {
+    teamId,
+    baseVersion: 2,
+    editedFrom: 1,
+    definition: {
+      ...saved,
+      roles: saved.roles.map((r) => ({ ...r, instruction: "role only" })),
+    },
+  });
+  assert.ok("saved" in third);
+  assert.equal(third.history?.[0]?.parentInstructionChanged, false);
+  assert.equal(third.history?.[1]?.parentInstructionChanged, true);
+  // Simulate versions saved before the Host recorded parent instruction changes.
+  database.exec(
+    "UPDATE team_versions SET value_json = json_remove(value_json, '$.parentInstructionChanged') WHERE version < 3",
+  );
+  const first = run("teams.versions.list", { teamId, limit: 2 });
+  assert.deepEqual(
+    first.entries.map((h) => [h.version, h.parentInstructionChanged]),
+    [
+      [3, false],
+      [2, true],
+    ],
+  );
+  assert.ok(first.entries.every((h) => !("team" in h)));
+  assert.equal(first.cliNames?.custom, "Custom CLI");
+  assert.equal(first.nextBeforeVersion, 2);
+  const last = run("teams.versions.list", {
+    teamId,
+    beforeVersion: first.nextBeforeVersion,
+    limit: 2,
+  });
+  assert.deepEqual(
+    last.entries.map((h) => h.version),
+    [1],
+  );
+  assert.equal(last.nextBeforeVersion, undefined);
+  const detail = run("teams.version.read", { teamId, version: 2 });
+  assert.deepEqual(detail.entry.team, second.saved);
+  assert.equal(detail.cliNames?.custom, "Custom CLI");
+  assert.deepEqual(store.readTeamVersion(teamId, 2), detail.entry);
+});
+
+test("子の再保存で同じ行を参照するデータが削除されない", (t) => {
+  const { store, database } = teamStore(t);
+  const child = {
+    id: "child",
+    task: "task",
+    conversation: "conversation",
+    title: "Work",
+    roleId: "role",
+    difficulty: "medium" as const,
+    worktree: "none",
+    requestFile: "request",
+    reportFiles: [],
+    questionFiles: [],
+    state: "running" as const,
+    createdAt: 1,
+  };
+  store.putTeamChild(child);
+  database.exec(`CREATE TABLE child_reference (child_id TEXT REFERENCES team_children(id) ON DELETE CASCADE);
+    INSERT INTO child_reference VALUES ('child')`);
+  store.putTeamChild({ ...child, state: "finished" });
+  assert.equal(store.teamChildren()[0]?.state, "finished");
+  assert.equal(
+    database.prepare("SELECT child_id FROM child_reference").get()?.child_id,
+    child.id,
+  );
 });
 
 test("saved team terminal identities follow replacement, clearing and removal", () => {

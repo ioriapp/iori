@@ -146,6 +146,7 @@ test(
       name: "This team has changed.",
     });
     await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText("Changed Name");
     await dialog.getByRole("button", { name: "Reload", exact: true }).click();
     await expect(name).toHaveValue("Other changes");
   },
@@ -228,6 +229,45 @@ test(
 );
 
 test(
+  "履歴を開いた時点のメモを読み込み、更新後もチームの下書きを残す",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    const { id } = await createTeam(app, {
+      name: "Memo team",
+      makeDefault: false,
+    });
+    await app.open(page);
+    await page
+      .getByRole("button", { name: "AI Agents/Teams", exact: true })
+      .click();
+    await page.getByRole("button", { name: "Teams", exact: true }).click();
+    await page.getByRole("button", { name: /Memo team Version/ }).click();
+    const name = page.getByRole("textbox", { name: "Name", exact: true });
+    await name.fill("Draft team name");
+    await app.request("teams.memo", {
+      teamId: id,
+      version: 1,
+      memo: "From another device",
+    });
+    await page.getByRole("button", { name: "History", exact: true }).click();
+    const history = page.getByRole("dialog", { name: "Team history" });
+    const version = history.getByRole("button", { name: /^Version 1\b/ });
+    await expect(version).toContainText("From another device");
+    await history.getByRole("button", { name: "Edit memo" }).click();
+    await history
+      .getByRole("textbox", { name: "Version 1 Memo" })
+      .fill("Updated memo");
+    await history.getByRole("button", { name: "Save memo" }).click();
+    await expect(version).toContainText("Updated memo");
+    await history.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(name).toHaveValue("Draft team name");
+    await expect(
+      page.getByRole("button", { name: "Save", exact: true }),
+    ).toBeEnabled();
+  },
+);
+
+test(
   "履歴を閉じてもメモの下書きが残り、メモの編集中にチームを復元できる",
   { tag: "@desktop" },
   async ({ page, registeredApp: app }) => {
@@ -255,6 +295,9 @@ test(
       await history.getByRole("button", { name: /^Version 1\b/ }).click();
     };
     await openOriginal();
+    await expect(
+      history.getByRole("heading", { name: "Review team", exact: true }),
+    ).toBeVisible();
     await history.getByRole("button", { name: "Add memo" }).click();
     const restore = history.getByRole("button", {
       name: "Restore this version",
@@ -265,6 +308,9 @@ test(
     await history.getByRole("button", { name: "Close", exact: true }).click();
     await openOriginal();
     await expect(memo).toHaveValue("Original review workflow");
+    await expect(
+      history.getByRole("heading", { name: "Review team", exact: true }),
+    ).toBeVisible();
     await restore.click();
     await expect(history).toBeHidden();
     await expect(
@@ -290,6 +336,11 @@ test(
     await page
       .getByRole("spinbutton", { name: `${app.cliId} All models`, exact: true })
       .fill("3");
+    const key = limitKey("pi", "cli");
+    await app.request("teams.settings", {
+      defaultTeam: "",
+      limits: { [key]: "2" },
+    });
     await page.getByRole("button", { name: "Teams", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Save changes?" });
     await dialog.getByRole("button", { name: "Save", exact: true }).click();
@@ -299,6 +350,7 @@ test(
     expect(
       (await app.request("teams.list", {})).limits[limitKey(app.cliId, "cli")],
     ).toBe("3");
+    expect((await app.request("teams.list", {})).limits[key]).toBe("2");
   },
 );
 

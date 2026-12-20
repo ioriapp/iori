@@ -51,7 +51,9 @@ function subscriptions<T>(read: (key: string) => Promise<HostResponse<T>>) {
 }
 
 export function requestTeamsList(hostKey: string): Promise<TeamsListResponse> {
-  return connection.requestHost(hostKey, "teams.list", {});
+  return connection.requestHost(hostKey, "teams.list", {
+    includeHistory: false,
+  });
 }
 export function requestAutomationList(hostKey: string) {
   return connection.requestHost(hostKey, "automation.list", {});

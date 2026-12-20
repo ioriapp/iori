@@ -30,13 +30,22 @@ import type { LeaveGuard } from "./teams/TeamEditor.tsx";
 export { basename, terminalTitle, worktreeLabel } from "./workspace-labels.ts";
 
 export type WorkspaceViewKind =
-  "start" | "file" | "files" | "git" | "terminal" | "board" | "issues" | "ci";
+  | "start"
+  | "file"
+  | "files"
+  | "git"
+  | "terminal"
+  | "finalScreen"
+  | "board"
+  | "issues"
+  | "ci";
 
 export function initialTabTitle(
   kind: Exclude<WorkspaceViewKind, "terminal" | "file">,
 ): string {
   return {
     start: "Start",
+    finalScreen: "Final screen",
     files: "Files",
     git: "Git",
     board: "Board",
@@ -65,6 +74,7 @@ export type WorkspacePanelProps = {
   cwd: string;
   /** The Host Terminal shown by a terminal tab. */
   terminalId?: string;
+  finalScreenId?: string;
   /** Whether the view is on screen: the selected tab of its group, or the
    * Mobile view being shown. Retained views stay mounted while hidden. */
   visible: boolean;
@@ -215,6 +225,8 @@ export type WorkspaceTab = {
   runCommand?: TerminalRunCommand;
   /** The Host Terminal of a terminal tab; one tab per Terminal. */
   terminalId?: string;
+  /** Archived screens never own a live Terminal. */
+  finalScreenId?: string;
   /** Stable parent identity for restoring a layout after a handoff on another device. */
   teamConversation?: string;
   childId?: string;
@@ -232,6 +244,7 @@ export const viewIcons = {
   files: Files,
   git: GitBranch,
   terminal: TerminalIcon,
+  finalScreen: TerminalIcon,
   issues: CircleDot,
   ci: Workflow,
 };
@@ -345,6 +358,7 @@ export function panelProps(
     worktreePath: reading ? path : tab.target.worktree.path,
     cwd: reading ? path : tab.target.cwd,
     terminalId: tab.terminalId,
+    finalScreenId: tab.finalScreenId,
     visible,
     viewState: services?.viewState(stateKey),
     onViewState: (state) => services?.setViewState(stateKey, state),

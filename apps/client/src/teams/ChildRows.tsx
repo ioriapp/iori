@@ -110,7 +110,9 @@ export function ChildRows(props: ChildRowProps) {
     (["finished", "stopped"].includes(child.state) ? ended : live).push(child);
 
   const row = (child: ChildSummary) => {
-    const removing = props.isRemoving?.(child.cwd ?? child.parentCwd);
+    const removing = props.isRemoving?.(
+      child.worktreeRemoved ? child.parentCwd : (child.cwd ?? child.parentCwd),
+    );
     const status = childStatus(child);
     const translatedStatusLabel = t(status.label);
     const elapsed =

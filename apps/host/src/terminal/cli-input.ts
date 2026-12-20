@@ -114,6 +114,8 @@ export class CliInput {
   ): Promise<"queued" | "delivered"> {
     if (!runtime?.pty || !runtime.cli)
       throw new Error("CLI is stopped. Resume the parent conversation first.");
+    const target = runtime.pty;
+    const cli = runtime.cli;
     let wasDelivered = false;
     const message = {
       line,
@@ -125,7 +127,12 @@ export class CliInput {
     };
     await runtime.runSerial(async () => {
       await runtime.ready;
-      if (!runtime.pty || !runtime.cli || runtime.stopped)
+      if (
+        runtime.pty !== target ||
+        runtime.cli !== cli ||
+        runtime.stopped ||
+        runtime.ptyExited
+      )
         throw new Error(
           "CLI is stopped. Resume the parent conversation first.",
         );
@@ -148,6 +155,7 @@ export class CliInput {
     beforeWrite?: () => void,
     onAccepted?: () => void,
     options?: {
+      automatic?: TerminalSession["pendingLines"][number];
       holdOnWait?: boolean;
       rawSingleLine?: boolean;
       preserveBackgroundTasks?: boolean;
@@ -155,6 +163,8 @@ export class CliInput {
   ): Promise<boolean> {
     const holdOnWait = options?.holdOnWait !== false;
     const child = runtime.pty;
+    const cli = runtime.cli;
+    const automatic = options?.automatic;
     const submission = (runtime.submission ?? Promise.resolve())
       .catch(() => {})
       .then(async () => {
@@ -164,8 +174,7 @@ export class CliInput {
         let exit: pty.IDisposable | undefined;
         if (!child) return false;
         let exited = false;
-        // Text sent to an open question or approval is the user's answer; hold
-        // the Enter only for a prompt that appears after the text was written.
+        // Only explicit input can answer an open question or approval.
         let writtenWhileWaiting = false;
         let writtenCli: CliSummary | undefined;
         let settle!: () => void;
@@ -178,7 +187,11 @@ export class CliInput {
               runtime.stopped ||
               this.#events.stopping() ||
               runtime.ptyExited ||
-              runtime.pty !== child
+              runtime.pty !== child ||
+              (automatic &&
+                (runtime.cli !== cli ||
+                  runtime.pendingLines[0] !== automatic ||
+                  !this.#readyToDeliver(runtime)))
             )
               return;
 
@@ -200,7 +213,8 @@ export class CliInput {
               runtime.submissionStateChanged?.();
             });
             beforeWrite?.();
-            writtenWhileWaiting = runtime.cliStatus?.state === "waiting";
+            writtenWhileWaiting =
+              !automatic && runtime.cliStatus?.state === "waiting";
             writtenCli = runtime.cli;
             deadline = setTimeout(settle, SUBMIT_MAX_WAIT_MS);
             const payload =
@@ -229,6 +243,7 @@ export class CliInput {
                 this.#events.stopping() ||
                 runtime.ptyExited ||
                 runtime.pty !== child ||
+                (automatic && runtime.cli !== cli) ||
                 // The CLI ended while the Enter was held; do not reach the shell.
                 (writtenCli && !runtime.cli)
               )
@@ -282,11 +297,11 @@ export class CliInput {
     this.sendPendingLines(runtime);
   }
 
-  sendPendingLines(runtime: TerminalSession): void {
+  #readyToDeliver(runtime: TerminalSession): boolean {
     const waitForBracketedPaste = cliDefinitions.find(
       (definition) => definition.id === runtime.cli?.id,
     )?.waitForBracketedPaste;
-    if (
+    return !(
       runtime.setup ||
       runtime.cliStatus?.state === "waiting" ||
       (runtime.teamOptions &&
@@ -299,10 +314,19 @@ export class CliInput {
       !runtime.pty ||
       !runtime.cli ||
       runtime.stopped ||
+      runtime.ptyExited ||
       this.#events.stopping()
+    );
+  }
+
+  sendPendingLines(runtime: TerminalSession): void {
+    if (
+      runtime.delivery ||
+      !runtime.pendingLines.length ||
+      !this.#readyToDeliver(runtime)
     )
       return;
-    if (runtime.delivery) return;
+    let deferred = false;
     runtime.delivery = (async () => {
       while (runtime.pendingLines.length) {
         const message = runtime.pendingLines[0]!;
@@ -317,13 +341,16 @@ export class CliInput {
             },
             undefined,
             {
+              automatic: message,
               // Internal reminders repeat until the CLI itself produces an event.
               preserveBackgroundTasks:
                 message.deliveryId?.startsWith("background-wake:"),
             },
           ))
-        )
+        ) {
+          deferred = runtime.pendingLines.includes(message);
           return;
+        }
         message.delivered?.();
         if (message.deliveryId) this.#events.delivered(message.deliveryId);
         this.#events.saveCli(runtime);
@@ -332,6 +359,8 @@ export class CliInput {
       .catch(() => this.#events.reportRuntimeError(runtime))
       .finally(() => {
         runtime.delivery = undefined;
+        // A hook can clear the wait before this delivery has released the queue.
+        if (deferred) this.sendPendingLines(runtime);
       });
   }
 }

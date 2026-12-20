@@ -53,11 +53,15 @@ export function useWorkspaceSelection({
   const [teamsEntry, setTeamsEntry] = useState(0);
   const teamBacks = useRef(new Map<string, () => boolean>());
   const teamGuards = useRef(new Map<string, LeaveGuard>());
-  const fileGuards = useRef(new Map<string, LeaveGuard>());
+  const fileGuards = useRef(
+    new Map<string, { tabId: string; guard: LeaveGuard }>(),
+  );
   const teamsHostRef = useRef(teamsHost);
   teamsHostRef.current = teamsHost;
 
   const [selectedTarget, setSelectedTarget] = useState<WorkspaceTarget>();
+  const currentTarget = useRef(selectedTarget);
+  currentTarget.current = selectedTarget;
   const [visitedTargets, setVisitedTargets] = useState<WorkspaceTarget[]>([]);
   const shownMobileTarget = useRef<WorkspaceTarget | undefined>(undefined);
   const [tabVisitHistories, setTabVisitHistories] = useState<
@@ -119,15 +123,60 @@ export function useWorkspaceSelection({
       setVisitedTargets((stack) => [...stack, previous]);
   }, [isMobile, selectedTarget, teamsHost]);
 
+  // Changing the layout unmounts even hidden editors. Closing a panel or
+  // switching the Files worktree only affects the corresponding editors.
+  const leaveFiles = useCallback(
+    (
+      action: () => void,
+      {
+        tabId,
+        panelId,
+        onCancel,
+      }: { tabId?: string; panelId?: string; onCancel?: () => void } = {},
+    ) => {
+      const { activeTabId } = workspace.getSnapshot();
+      const pending = [...fileGuards.current]
+        .filter(
+          ([id, entry]) =>
+            (!panelId || panelId === id) && (!tabId || tabId === entry.tabId),
+        )
+        .sort(
+          ([, a], [, b]) =>
+            Number(b.tabId === activeTabId) - Number(a.tabId === activeTabId),
+        );
+      const next = () => {
+        const entry = pending.shift();
+        if (!entry) return action();
+        const [, file] = entry;
+        file.guard(next, () => {
+          workspace.update((current) =>
+            selectWorkspaceTab(current, file.tabId),
+          );
+          onCancel?.();
+        });
+      };
+      next();
+    },
+    [workspace],
+  );
+
   const openTarget = useCallback(
     (
       host: HostInfo,
       folder: FolderHistoryItem,
       worktree?: Worktree,
       rememberPrevious = true,
+      options?: {
+        onOpen?: () => void;
+        onCancel?: () => void;
+        signal?: AbortSignal;
+      },
     ): void => {
       if (teamsHostRef.current && rememberPrevious) {
-        leaveTeams(() => openTarget(host, folder, worktree, rememberPrevious));
+        leaveTeams(
+          () => openTarget(host, folder, worktree, rememberPrevious, options),
+          options?.onCancel,
+        );
         return;
       }
       const primary = folder.worktrees?.find((item) => item.primary);
@@ -143,47 +192,38 @@ export function useWorkspaceSelection({
         worktree: selectedWorktree,
         cwd: folder.kind === "git" ? selectedWorktree.path : folder.path,
       };
-      if (
-        !isMobile &&
-        rememberPrevious &&
-        selectedTarget &&
+      const previous = currentTarget.current;
+      const switching =
+        previous &&
         scopeKey(
-          selectedTarget.host.publicKey,
-          selectedTarget.folder.workspacePath,
-          selectedTarget.worktree.path,
+          previous.host.publicKey,
+          previous.folder.workspacePath,
+          previous.worktree.path,
         ) !==
-          scopeKey(host.publicKey, folder.workspacePath, selectedWorktree.path)
-      )
-        setVisitedTargets((stack) => [...stack, selectedTarget]);
-      if (!rememberPrevious) shownMobileTarget.current = target;
-      setSelectedTarget(target);
-      onLastWorkspaceTargetChange({
-        hostKey: host.publicKey,
-        workspacePath: folder.workspacePath,
-        folderPath: target.folderPath,
-        worktreePath: selectedWorktree.path,
-      });
-      void connection.selectHost(host.publicKey);
+          scopeKey(host.publicKey, folder.workspacePath, selectedWorktree.path);
+      const open = () => {
+        if (options?.signal?.aborted) return;
+        if (!isMobile && rememberPrevious && switching)
+          setVisitedTargets((stack) => [...stack, previous]);
+        if (!rememberPrevious) shownMobileTarget.current = target;
+        setSelectedTarget(target);
+        onLastWorkspaceTargetChange({
+          hostKey: host.publicKey,
+          workspacePath: folder.workspacePath,
+          folderPath: target.folderPath,
+          worktreePath: selectedWorktree.path,
+        });
+        void connection.selectHost(host.publicKey);
+        options?.onOpen?.();
+      };
+      if (switching) leaveFiles(open, { onCancel: options?.onCancel });
+      else open();
     },
-    [isMobile, leaveTeams, onLastWorkspaceTargetChange, selectedTarget],
+    [isMobile, leaveTeams, leaveFiles, onLastWorkspaceTargetChange],
   );
 
   const backToList = useCallback(() => {
-    // Back may already have returned from Files to a previous tab. Leaving
-    // the workspace unmounts every retained editor, including the hidden ones.
-    const { activeTabId } = workspace.getSnapshot();
-    const pending = [...fileGuards.current].sort(
-      ([a], [b]) => Number(b === activeTabId) - Number(a === activeTabId),
-    );
-    const next = () => {
-      const entry = pending.shift();
-      if (entry) {
-        const [tabId, guard] = entry;
-        guard(next, () => {
-          workspace.update((current) => selectWorkspaceTab(current, tabId));
-        });
-        return;
-      }
+    leaveFiles(() => {
       onBackToList();
       // A new trip from the list must not inherit visits from any worktree.
       shownMobileTarget.current = undefined;
@@ -191,10 +231,9 @@ export function useWorkspaceSelection({
       setVisitedTargets([]);
       setTabVisitHistories({});
       setSelectedTarget(undefined);
-    };
-    next();
+    });
     return Boolean(selectedTarget);
-  }, [onBackToList, selectedTarget, workspace]);
+  }, [leaveFiles, onBackToList, selectedTarget]);
 
   const scope = selectedTarget
     ? scopeKey(
@@ -242,6 +281,7 @@ export function useWorkspaceSelection({
     teamBacks,
     teamGuards,
     fileGuards,
+    leaveFiles,
     leaveTeams,
     openTeams,
     selectedTarget,
@@ -273,12 +313,7 @@ export function useWorkspaceRestoreAndRemoval({
   isMobile: boolean;
   selectedTarget?: WorkspaceTarget;
   lastWorkspaceTarget?: LastWorkspaceTarget;
-  openTarget: (
-    host: HostInfo,
-    folder: FolderHistoryItem,
-    worktree?: Worktree,
-    rememberPrevious?: boolean,
-  ) => void;
+  openTarget: ReturnType<typeof useWorkspaceSelection>["openTarget"];
 }) {
   const restoredTargetKey = useRef("");
   const openingNotification = webNotifications.pending();
@@ -424,12 +459,7 @@ export function useWorkspaceBackAndShortcuts({
     update:
       WorkspaceTarget[] | ((current: WorkspaceTarget[]) => WorkspaceTarget[]),
   ) => void;
-  openTarget: (
-    host: HostInfo,
-    folder: FolderHistoryItem,
-    worktree?: Worktree,
-    rememberPrevious?: boolean,
-  ) => void;
+  openTarget: ReturnType<typeof useWorkspaceSelection>["openTarget"];
   backToList: () => boolean;
   onBackHandler: (handler: () => boolean) => void;
   shownMobileTab: RefObject<{ scope: string; id: string } | undefined>;
@@ -525,8 +555,9 @@ export function useWorkspaceBackAndShortcuts({
     }
     const previous = visitedTargets.at(-1);
     if (previous) {
-      setVisitedTargets((current) => current.slice(0, -1));
-      openTarget(previous.host, previous.folder, previous.worktree, false);
+      openTarget(previous.host, previous.folder, previous.worktree, false, {
+        onOpen: () => setVisitedTargets((current) => current.slice(0, -1)),
+      });
       return true;
     }
     // Mobile came to the worktree from its first screen.

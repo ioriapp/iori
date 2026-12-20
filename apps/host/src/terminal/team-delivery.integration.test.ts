@@ -268,6 +268,38 @@ await save(name+'-ready.json',true);
           assert.deepEqual(await readJson(name + "-received.json"), [
             { line: "without-mode", waiting: false, bracketed: false },
           ]);
+          // The explicit input opens a question while the following automatic
+          // submission is queued behind it. Only the explicit Enter may pass.
+          await rm(join(root, name + "-checkpoint.json"));
+          const delivered = Promise.withResolvers<void>();
+          assert.deepEqual(
+            await Promise.all([
+              terminals.sendCliInput(id, { text: "\x1d", enter: true }),
+              terminals.sendLine(id, "after-question", delivered.resolve),
+            ]),
+            [true, "queued"],
+          );
+          await key("\x1f");
+          const received = [
+            { line: "without-mode", waiting: false, bracketed: false },
+            { line: "", waiting: true, bracketed: false },
+          ];
+          assert.deepEqual(await readJson(name + "-checkpoint.json"), {
+            waiting: true,
+            received,
+            partial: "",
+          });
+          await rm(join(root, name + "-checkpoint.json"));
+          await key("\x1e");
+          await delivered.promise;
+          await key("\x1f");
+          assert.deepEqual(
+            (await readJson(name + "-checkpoint.json")).received,
+            [
+              ...received,
+              { line: "after-question", waiting: false, bracketed: false },
+            ],
+          );
           await terminals.stopTeamTerminal(id);
           continue;
         }

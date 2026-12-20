@@ -46,6 +46,7 @@ import {
   type Role,
   type Team,
 } from "./team-data.ts";
+import { requestTeamsList } from "./teams-list-cache.ts";
 import { AdminSidebar } from "./editor/AdminSidebar.tsx";
 import { ExecutionRow } from "./editor/CandidateControls.tsx";
 import {
@@ -167,13 +168,13 @@ export function TeamEditor({
         Object.values(initialDrafts).map((draft) => ({
           saved: draft,
           draft,
-          history: [],
         })),
       ),
     },
   }));
   const [draftError, setDraftError] = useState(false);
   const draftQueue = useRef(Promise.resolve());
+  const savedDrafts = useRef(initialDrafts);
   const drafts = Object.fromEntries(
     hosts[host].teams
       .filter(isTeamDirty)
@@ -183,7 +184,19 @@ export function TeamEditor({
   const persistDrafts = () => {
     draftQueue.current = draftQueue.current.then(async () => {
       try {
-        await native.saveView(`teams:${host}:drafts`, drafts);
+        const previous = savedDrafts.current;
+        const changes = Object.keys({ ...previous, ...drafts })
+          .filter(
+            (key) =>
+              JSON.stringify(previous[key]) !== JSON.stringify(drafts[key]),
+          )
+          .map((key) => ({ path: [key], value: drafts[key] }));
+        if (changes.length)
+          await native.saveView(
+            `teams:${host}:drafts`,
+            native.isWebRuntime ? { changes } : drafts,
+          );
+        savedDrafts.current = drafts;
         setDraftError(false);
       } catch {
         setDraftError(true);
@@ -212,7 +225,7 @@ export function TeamEditor({
 
   const reload = async (forReplacement = false) => {
     try {
-      const response = await connection.requestHost(host, "teams.list", {});
+      const response = await requestTeamsList(host);
       if (!response?.ok) throw new Error();
       setLoadError(false);
       // Rolling back a settings change must never replace teams or local drafts.
@@ -255,40 +268,52 @@ export function TeamEditor({
   }, [host, active]);
 
   const putRecord = (record: SavedRecord, preserveDraft = false) =>
-    setHosts((current) => ({
-      ...current,
-      [host]: {
-        ...current[host],
-        teams: current[host].teams.some((r) => r.saved.id === record.saved.id)
-          ? current[host].teams.map((r) =>
-              r.saved.id === record.saved.id
-                ? {
-                    ...r,
-                    ...record,
-                    draft: preserveDraft ? r.draft : clone(record.saved),
-                  }
-                : r,
-            )
-          : [...current[host].teams, { ...record, draft: clone(record.saved) }],
-      },
-    }));
+    updateHost((current) => {
+      const previous = current.teams.find(
+        (team) => team.saved.id === record.saved.id,
+      );
+      // A memo response can arrive after restoring or deleting the team.
+      if (
+        preserveDraft &&
+        (!previous || previous.saved.version > record.saved.version)
+      )
+        return current;
+      const updated = {
+        ...previous,
+        ...record,
+        draft: preserveDraft && previous ? previous.draft : clone(record.saved),
+      };
+      return {
+        ...current,
+        teams: previous
+          ? current.teams.map((team) => (team === previous ? updated : team))
+          : [...current.teams, updated],
+      };
+    });
 
   const saveSettings = ({ defaultTeam, limits }: TeamSettings) => {
+    const previous = settingsRef.current;
     const next = { defaultTeam, limits };
     const field =
-      defaultTeam !== settingsRef.current.defaultTeam
-        ? "defaultTeam"
-        : "limits";
+      defaultTeam !== previous.defaultTeam ? "defaultTeam" : "limits";
+    const patch =
+      field === "defaultTeam"
+        ? { defaultTeam }
+        : {
+            limits: Object.fromEntries(
+              Object.keys({ ...previous.limits, ...limits })
+                .filter((key) => previous.limits[key] !== limits[key])
+                .map((key) => [key, limits[key] ?? null]),
+            ),
+          };
     settingsRef.current = next;
     setRemoteSettings(next);
     updateHost((d) => ({ ...d, ...next }));
     settingsQueue.current = settingsQueue.current.then(async () => {
       try {
-        const response = await connection.requestHost(
-          host,
-          "teams.settings",
-          next,
-        );
+        const response = await connection.requestHost(host, "teams.settings", {
+          patch,
+        });
         if (!response?.ok) throw new Error();
         confirmedSettings.current = response.result;
         setSettingsError(undefined);
@@ -382,8 +407,7 @@ export function TeamEditor({
     initialSource?: ModelRef;
   }>();
   const [copyHost, setCopyHost] = useState("");
-  const [historyOpen, setHistoryOpen] = useState(false);
-  const [historyVersion, setHistoryVersion] = useState<number | null>(null);
+  const [historyTeamId, setHistoryTeamId] = useState<string>();
   const [agentExpanded, setAgentExpanded] = useState<Record<string, boolean>>(
     {},
   );
@@ -421,6 +445,9 @@ export function TeamEditor({
       ? data.teams.find((r) => r.draft.id === selection.teamId)
       : undefined;
   const team = selectedRecord?.draft;
+  useEffect(() => {
+    if (!active || historyTeamId !== team?.id) setHistoryTeamId(undefined);
+  }, [active, historyTeamId, team?.id]);
   useWebPresenceTarget({
     hostKey: host,
     teamId: active && (!isMobile || mobileDetail) ? team?.id : undefined,
@@ -626,6 +653,7 @@ export function TeamEditor({
     setConflictError(false);
     try {
       const response = await connection.requestHost(host, "teams.save", {
+        includeHistory: false,
         teamId: currentTeam.id,
         definition: submitted,
         baseVersion,
@@ -646,6 +674,8 @@ export function TeamEditor({
       if (result && "conflict" in result && !saved) {
         setSaveConflict({
           current: result.conflict === "changed" ? result.current : null,
+          latestHistory:
+            result.conflict === "changed" ? result.latestHistory : undefined,
           editedFrom: editedFrom ?? submitted.version,
         });
         return "conflict";
@@ -708,11 +738,10 @@ export function TeamEditor({
     setWorkingOn("create");
     setDialogError("");
     try {
-      const response = await connection.requestHost(
-        host,
-        "teams.create",
-        source,
-      );
+      const response = await connection.requestHost(host, "teams.create", {
+        ...source,
+        includeHistory: false,
+      });
       if (!response?.ok) throw new Error();
       putRecord(response.result);
       setNewTeamOpen(false);
@@ -828,22 +857,19 @@ export function TeamEditor({
     />
   );
 
-  const currentHistory =
-    selectedRecord?.history.find((h) => h.team.version === historyVersion) ??
-    selectedRecord?.history[0];
-
-  const restore = async () => {
-    if (!currentHistory || !team) return;
+  const restore = async (version: number) => {
+    if (!team) return;
     setWorkingOn("restore");
     setDialogError("");
     try {
       const response = await connection.requestHost(host, "teams.restore", {
         teamId: team.id,
-        version: currentHistory.team.version,
+        version,
+        includeHistory: false,
       });
       if (response?.ok) {
         putRecord(response.result);
-        setHistoryOpen(false);
+        setHistoryTeamId(undefined);
         setSelection({ page: "team", teamId: team.id, detail: "overview" });
         setSaveMessage("Team saved");
         setMessage("");
@@ -862,6 +888,7 @@ export function TeamEditor({
     try {
       const response = await connection.requestHost(copyHost, "teams.create", {
         definition: copyTeam,
+        includeHistory: false,
       });
       if (response?.ok) {
         setMessage(
@@ -1298,8 +1325,7 @@ export function TeamEditor({
             }}
             onOpenHistory={() => {
               setDialogError("");
-              setHistoryVersion(null);
-              setHistoryOpen(true);
+              setHistoryTeamId(team.id);
             }}
             onUndo={() => undo(selectedRecord)}
             onSave={() => void save(selectedRecord)}
@@ -1341,7 +1367,10 @@ export function TeamEditor({
               defaultTeam={data.defaultTeam}
               settingsError={settingsError}
               onDefaultTeamChange={(defaultTeam) =>
-                saveSettings({ limits: data.limits, defaultTeam })
+                saveSettings({
+                  limits: settingsRef.current.limits,
+                  defaultTeam,
+                })
               }
               onNewTeam={openNewTeam}
               onReplaceModel={() => setReplacement({})}
@@ -1692,7 +1721,7 @@ export function TeamEditor({
             const response = await connection.requestHost(
               host,
               "teams.create",
-              { definition: clone(team) },
+              { definition: clone(team), includeHistory: false },
             );
             if (!response?.ok) {
               setConflictError(true);
@@ -1802,37 +1831,41 @@ export function TeamEditor({
       />
 
       <TeamHistorySheet
+        host={host}
         teams={hosts[host].teams}
-        open={historyOpen}
+        open={active && !!team && historyTeamId === team.id}
         error={dialogError}
-        onOpenChange={setHistoryOpen}
+        onClose={() => setHistoryTeamId(undefined)}
         record={selectedRecord}
-        historyVersion={historyVersion}
-        onSelectVersion={(version) => {
-          setDialogError("");
-          setHistoryVersion(version);
-        }}
+        onSelectVersion={() => setDialogError("")}
         formatDate={formatDate}
         working={working}
         restoring={workingOn === "restore"}
         onSaveMemo={async (version, memo) => {
-          if (!selectedRecord) return false;
+          if (!selectedRecord) return;
           try {
             const response = await connection.requestHost(host, "teams.memo", {
               teamId: selectedRecord.saved.id,
               version,
               memo,
+              includeHistory: false,
             });
-            if (!response?.ok) return false;
-            putRecord(response.result, true);
-            return true;
+            if (!response?.ok) return;
+            const { updatedHistory, ...record } = response.result;
+            putRecord(record, true);
+            return (
+              updatedHistory ??
+              record.history?.find(
+                (entry) => entry.team.version === version,
+              ) ?? { memo }
+            );
           } catch {
-            return false;
+            return;
           }
         }}
-        onRestore={() =>
+        onRestore={(version) =>
           guard(() => {
-            void restore();
+            void restore(version);
           })
         }
       />

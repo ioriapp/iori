@@ -24,6 +24,7 @@ import {
 import { ApprovalBroker } from "../cli/approval-broker.ts";
 import { CliInput, initialPromptReadyWhen } from "./cli-input.ts";
 import { commitAtomicFile } from "../fs/atomic-write.ts";
+import { restoreIssueSetups } from "../automations/issue-setup.ts";
 import { copyDeliveryFile } from "../fs/delivery-file.ts";
 import { filterKittyKeyReleases } from "./kitty-key-release.ts";
 import { isNonKeyTerminalInput } from "./non-key-input.ts";
@@ -308,7 +309,9 @@ export class TerminalRuntime {
         .catch(() => undefined);
       if (lines) return lines;
     }
-    const snapshot = this.#store.terminal(id)?.snapshot;
+    const snapshot =
+      this.#store.getFinalScreen(id)?.snapshot ??
+      this.#store.terminal(id)?.snapshot;
     if (snapshot)
       return this.#remote.channel.call("visibleLinesFromSnapshot", snapshot);
   }
@@ -398,28 +401,33 @@ export class TerminalRuntime {
       deliveryId,
     );
   }
+  async saveStoppedScreen(id: string) {
+    const runtime = this.#runtimes.get(id);
+    if (!runtime?.hasScreen) return;
+    await runtime.runSerial(() => this.#persist(runtime).catch(() => {}));
+  }
+
   async stopTeamTerminal(id: string): Promise<void> {
-    const previous = this.#store.isPreviousParent(id);
-    const runtime = previous ? this.#storedSession(id) : this.#runtimes.get(id);
+    const runtime = this.#runtimes.get(id);
     if (!runtime) return;
     await runtime.runSerial(async () => {
       if (runtime.stopped) return;
-      if (previous) {
-        // A parent already exited before a Host restart may only have a
-        // stored screen. Keep it if the daemon has no newer snapshot.
-        if (runtime.hasScreen) await this.#persist(runtime).catch(() => {});
-      } else await this.#persist(runtime);
+      if (runtime.hasScreen) {
+        await this.#persist(runtime).catch(() => {
+          runtime.record.snapshot = this.#store.terminal(id)?.snapshot ?? null;
+        });
+      }
       await this.#killAndWait(runtime);
       this.#clearCli(runtime, false);
-      if (previous) {
-        this.#store.setTerminalCli(id);
-        this.#store.saveTerminalSetup(id, undefined);
-        runtime.setup = undefined;
+      if (this.#store.teamConversationByTerminal(id)) {
+        const saved = this.#store.terminalCli(id);
+        if (saved)
+          this.#store.setTerminalCli(id, { ...saved, resumePending: true });
       }
       runtime.record.state = "error";
       runtime.record.restartPending = false;
       runtime.record.exitCode = null;
-      this.#store.putTerminal(runtime.record);
+      this.#store.putTerminalCheckpoint(runtime.record);
       this.#publish({
         type: "terminal.updated",
         terminal: this.#summary(runtime.record),
@@ -598,6 +606,7 @@ export class TerminalRuntime {
       remote,
       approvals,
     );
+    await restoreIssueSetups(store, storageRoot);
     if (!preserveImages) {
       await manager.#removeImages(manager.#imagesRoot);
       for (const terminal of store.listTerminals()) {
@@ -608,6 +617,8 @@ export class TerminalRuntime {
           state: "failed",
           exitCode: undefined,
         });
+        if (setup.automation)
+          store.recordAutomationSetup(setup.automation.runId, {});
         terminal.state = "error";
         terminal.exitCode = null;
         terminal.restartPending = false;
@@ -1189,18 +1200,28 @@ export class TerminalRuntime {
         if (!setup || setup.state !== "failed" || !shell)
           return failed("invalid_request");
         // The failed process is gone; the terminal screen and its subscribers remain.
-        const command = action === "retry" ? setup.command : setup.cliCommand;
-        runtime.setup =
-          action === "retry"
-            ? { ...setup, state: "running", exitCode: undefined }
-            : undefined;
         const saved = this.#store.terminalCli(id);
         try {
+          runtime.record.cwd =
+            this.#store.terminalWorktree(id) ?? runtime.record.cwd;
+          // The daemon may have retired the original delivery directory. Rebuild
+          // both argument-based and interactive prompts on the current route.
+          const launch = setup.automation
+            ? await this.#cliLaunch(runtime, shell, false, setup.automation)
+            : undefined;
+          if (setup.automation && !launch) return failed("invalid_request");
+          const cliCommand = launch?.command ?? setup.cliCommand;
+          runtime.setup =
+            action === "retry"
+              ? { ...setup, cliCommand, state: "running", exitCode: undefined }
+              : undefined;
           this.#store.saveTerminalSetup(id, runtime.setup);
           if (saved) {
             runtime.cliExitNotified = false;
             runtime.cli = saved.cli;
-            runtime.initialInput ??= saved.runtime?.initialInput;
+            runtime.initialInput = launch
+              ? launch.initialInput
+              : (runtime.initialInput ?? saved.runtime?.initialInput);
             runtime.pendingLines =
               saved.runtime?.pendingLines ?? runtime.pendingLines;
             runtime.hooks = saved.observed
@@ -1208,15 +1229,15 @@ export class TerminalRuntime {
               : undefined;
             this.#store.setTerminalCli(id, { ...saved, resumePending: false });
           }
-          runtime.record.cwd =
-            this.#store.terminalWorktree(id) ?? runtime.record.cwd;
           await this.#spawn(
             runtime,
             shell,
-            command,
-            action === "skip"
-              ? await this.#launchEnvironment(runtime, shell)
-              : undefined,
+            action === "retry" ? setup.command : cliCommand,
+            launch
+              ? launch.env
+              : action === "skip"
+                ? await this.#launchEnvironment(runtime, shell)
+                : undefined,
           );
         } catch {
           // A post-spawn write can fail after the daemon allocated the PTY.
@@ -1235,6 +1256,10 @@ export class TerminalRuntime {
             });
           }
           return failed("internal_error");
+        }
+        if (setup.automation) {
+          this.#store.recordAutomationSetup(setup.automation.runId);
+          this.#publish({ type: "automation.changed" });
         }
         this.#store.putTerminalSummary(runtime.record);
         const result = { terminal: this.#summary(runtime.record) };
@@ -1460,6 +1485,23 @@ export class TerminalRuntime {
     return runtime?.pty ? shellActivity(runtime.pty.pid) : { busy: false };
   }
 
+  // The owning transaction has committed. Invalidate pending writes before
+  // yielding to the daemon or any subscriber.
+  async releaseTerminal(id: string) {
+    const runtime = this.#runtimes.get(id);
+    if (runtime) this.#disposeTerminal(runtime);
+    this.#publish({ type: "terminal.closed", terminalId: id });
+    this.#remote.send("retireRoute", id);
+    await Promise.all([
+      this.#remote
+        .remove(id)
+        .catch(() => console.warn("iori-host terminal cleanup failed")),
+      basename(id) === id && id !== "." && id !== ".." && id
+        ? this.#removeImages(join(this.#imagesRoot, id))
+        : undefined,
+    ]);
+  }
+
   async #removeTerminal(id: string, processExited = false) {
     await this.#remote.remove(id);
     this.#remote.send("retireRoute", id);
@@ -1566,7 +1608,7 @@ export class TerminalRuntime {
     readFrame: FrameReader,
   ): Promise<void> {
     const stored = this.#store.terminal(open.terminalId);
-    if (!stored) {
+    if (!stored || !this.#store.publicTerminal(open.terminalId)) {
       await sendTerminalError(stream, "Terminal not found");
       return;
     }
@@ -1832,7 +1874,7 @@ export class TerminalRuntime {
       ? (teamOptions?.teamId ?? conversation?.teamId)
       : undefined;
     const teamName = teamId
-      ? this.#store.readTeam(teamId)?.saved.name
+      ? this.#store.readTeamCurrent(teamId)?.saved.name
       : undefined;
     const teamGoal = conversation?.plan?.goal?.trim() || undefined;
     return {
@@ -2069,6 +2111,15 @@ export class TerminalRuntime {
     shell: ShellDefinition,
     resume = false,
   ): Promise<Record<string, string> | undefined> {
+    return (await this.#cliLaunch(runtime, shell, resume))?.env;
+  }
+
+  async #cliLaunch(
+    runtime: TerminalSession,
+    shell: ShellDefinition,
+    resume: boolean,
+    automation?: WorktreeSetup["automation"],
+  ) {
     const saved = this.#store.terminalCli(runtime.record.id);
     const cliId = runtime.cli?.id ?? saved?.cli.id;
     if (!cliId) return undefined;
@@ -2080,28 +2131,49 @@ export class TerminalRuntime {
     const route =
       !runtime.teamOptions &&
       (await this.#commandRoute(runtime.record.id, cliId));
-    const launch = await this.#clis.launch(
+    let initial: string | undefined;
+    if (automation) {
+      const directory =
+        runtime.teamOptions?.team.teamFilesDirectory ||
+        (route && route.IORI_TEAM_FILES_DIRECTORY);
+      if (!directory || (route && !saved?.candidate)) return undefined;
+      const path = await copyDeliveryFile(
+        automation.runId + ".md",
+        directory,
+        automation.instruction,
+      );
+      initial = runtime.teamOptions
+        ? `Read ${runtime.teamOptions.team.instructionFile} and follow its instructions. Then read ${path} and follow its instructions.`
+        : `Read ${path} and follow its instructions.`;
+    }
+    return this.#clis.launch(
       cliId,
       shell,
-      runtime.teamOptions ? { ...runtime.teamOptions.team, resume } : undefined,
+      runtime.teamOptions
+        ? { ...runtime.teamOptions.team, resume, ...(initial && { initial }) }
+        : undefined,
       {
         cwd: runtime.record.cwd,
         worktreeEnvironment: await this.#worktreeEnvironment(
           runtime.record,
           runtime.setup?.rootPath,
         ),
-        ...(route && { contextDirectory: route.IORI_TEAM_FILES_DIRECTORY }),
+        ...(automation && { sessionId: saved?.session?.id }),
+        ...(route && {
+          ...(automation && { commandDirectory: route.IORI_COMMAND_DIRECTORY }),
+          contextDirectory: route.IORI_TEAM_FILES_DIRECTORY,
+        }),
         ...(!route || !saved?.candidate
           ? {}
           : {
               execution: {
                 candidate: saved.candidate,
+                initial,
                 teamFilesDirectory: route.IORI_TEAM_FILES_DIRECTORY,
               },
             }),
       },
     );
-    return launch?.env;
   }
 
   respondApproval(
@@ -2696,6 +2768,13 @@ export class TerminalRuntime {
                 exitCode: reportedExitCode,
               };
               this.#store.saveTerminalSetup(runtime.record.id, runtime.setup);
+              if (runtime.setup.automation) {
+                this.#store.recordAutomationSetup(
+                  runtime.setup.automation.runId,
+                  { exitCode: reportedExitCode },
+                );
+                this.#publish({ type: "automation.changed" });
+              }
               runtime.record.state = "error";
               runtime.record.exitCode = reportedExitCode;
               await this.#persist(runtime);
@@ -3188,9 +3267,10 @@ export class TerminalRuntime {
         runtime.record.id,
         SCROLLBACK_LINES,
       );
+      if (runtime.stopped) return;
       runtime.record.snapshot = toWireSnapshot(snapshot);
       try {
-        this.#store.putTerminal(runtime.record);
+        this.#store.putTerminalCheckpoint(runtime.record);
       } catch {
         runtime.persistDirty = true;
         this.#schedulePersist(runtime);

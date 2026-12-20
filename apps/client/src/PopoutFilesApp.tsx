@@ -39,6 +39,7 @@ import {
   POPOUT_FILES_STATE_VIEW_KEY,
   parseMainToPopoutMessage,
   parsePopoutFilesPayload,
+  samePopoutTarget,
   type PopoutCloseBehavior,
   type PopoutFilesPayload,
   type PopoutToMainMessage,
@@ -371,16 +372,19 @@ export function PopoutFilesApp() {
     viewStateRef.current = payload.initialViewState;
     closeBehaviorRef.current = payload.closeBehavior ?? "return";
     connections.attach(host, payload.connectionId);
-    setShown({
-      id,
-      payload,
-      clientOs: initial.clientOs,
-      worktrees: payload.worktrees,
-      openRequest: payload.openRequest,
-      agentTargets: payload.agentTargets ?? [],
-      fileHistoryRequest: payload.fileHistoryRequest,
-      diffOpenRequest: payload.diffOpenRequest,
-    });
+    flushSync(() =>
+      setShown({
+        id,
+        payload,
+        clientOs: initial.clientOs,
+        worktrees: payload.worktrees,
+        openRequest: payload.openRequest,
+        agentTargets: payload.agentTargets ?? [],
+        fileHistoryRequest: payload.fileHistoryRequest,
+        diffOpenRequest: payload.diffOpenRequest,
+      }),
+    );
+    await send({ kind: "shown", payload });
   };
 
   const reportViewState = useCallback((id: number, state: unknown) => {
@@ -478,7 +482,13 @@ export function PopoutFilesApp() {
       return;
     }
     if (message.kind === "return-to-main" || message.kind === "close-tab") {
-      void closeWindow(message.kind === "close-tab");
+      const current = shownRef.current;
+      if (
+        typeof current === "object" &&
+        live.current === current.id &&
+        samePopoutTarget(current.payload, message)
+      )
+        void closeWindow(message.kind === "close-tab");
       return;
     }
     setShown((current) => {
@@ -512,13 +522,7 @@ export function PopoutFilesApp() {
     if (!next) return;
     const current = shownRef.current;
     if (typeof current === "object") {
-      const { scopeKey, tabId, panelId } = current.payload;
-      if (
-        next.scopeKey === scopeKey &&
-        next.tabId === tabId &&
-        next.panelId === panelId
-      )
-        return;
+      if (samePopoutTarget(next, current.payload)) return;
       if (!(await leave(false))) return;
     }
     await show(next);
@@ -564,7 +568,7 @@ export function PopoutFilesApp() {
       const payload = parsePopoutFilesPayload(
         await native.popoutGetPayload(POPOUT_FILES_LABEL),
       );
-      if (disposed) return;
+      if (disposed || sessions.current !== 0) return;
       if (payload) await handlers.current.show(payload);
       else setShown("unavailable");
     })().catch(() => {

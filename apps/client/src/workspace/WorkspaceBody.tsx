@@ -38,6 +38,7 @@ import {
 import { navigationSessionTitle } from "../navigation/quick-open-model.ts";
 import type { NumberedTitles } from "../terminal/terminal-disambiguation.ts";
 import { randomUuid } from "../random-uuid.ts";
+import { FinalScreenView } from "../terminal/FinalScreenView.tsx";
 import { Board } from "../teams/Board.tsx";
 import { childStatus } from "../teams/children.ts";
 import {
@@ -118,6 +119,7 @@ export function createWorkspacePanelRenderer({
   terminalLists,
   dataNotices,
   openAttention,
+  openFinalScreen,
   openGit,
   openTeams,
   setTeamToOpen,
@@ -159,6 +161,7 @@ export function createWorkspacePanelRenderer({
   terminalLists: Record<string, TerminalListResult>;
   dataNotices: HostDataNotice[];
   openAttention: (item?: AttentionRequest) => Promise<void>;
+  openFinalScreen: (terminalId: string, child?: ChildSummary) => void;
   openGit: (cwd: string) => void;
   openTeams: (host: HostInfo, page?: "agents" | "teams") => void;
   setTeamToOpen: (value: TeamToOpen | undefined) => void;
@@ -217,11 +220,14 @@ export function createWorkspacePanelRenderer({
           language={language}
           viewState={props.viewState}
           onViewState={props.onViewState}
-          onOpenTerminal={(id) => {
+          onOpenTerminal={(id, screen) => {
             const terminal = terminalLists[
               props.host.publicKey
             ]?.terminals.find((item) => item.id === id);
-            if (terminal) void openAttention({ host: props.host, terminal });
+            if (screen && (screen.archived || !terminal))
+              openFinalScreen(id, screen.child);
+            else if (terminal)
+              void openAttention({ host: props.host, terminal });
           }}
           onOpenGit={openGit}
           onEditTeam={(teamId, roleId) => {
@@ -233,6 +239,22 @@ export function createWorkspacePanelRenderer({
               nonce: Date.now(),
             });
           }}
+        />
+      );
+    if (props.kind === "finalScreen" && props.finalScreenId)
+      return (
+        <FinalScreenView
+          key={props.tabId}
+          hostKey={props.host.publicKey}
+          terminalId={props.finalScreenId}
+          t={t}
+          mobile={mobileInput}
+          fontFamily={terminalFontFamily}
+          fontSize={terminalFontSize}
+          rightClick={terminalRightClick}
+          visible={props.visible && !teamsHost}
+          searchHandle={props.visible ? mobileTerminalSearch : undefined}
+          onBackHandler={props.onBackHandler}
         />
       );
     if (props.kind !== "terminal") return renderPanel?.(props);
@@ -533,6 +555,8 @@ export function WorkspaceBody({
       activeMobileTab?.kind === "terminal" && activeMobileTab.terminalId
         ? byId.get(activeMobileTab.terminalId)
         : undefined;
+    const finalScreen =
+      activeMobileTab?.kind === "finalScreen" ? activeMobileTab : undefined;
     const currentChild = currentTerminal && childOf(currentTerminal);
     const activeChild =
       currentChild &&
@@ -566,7 +590,9 @@ export function WorkspaceBody({
       boardParent ??
       worktreeTerminals[0];
     const conversation =
-      boardParent?.teamConversation ?? (session && conversationOf(session));
+      finalScreen?.teamConversation ??
+      boardParent?.teamConversation ??
+      (session && conversationOf(session));
     const parent = conversation ? parents.get(conversation) : undefined;
     const sessionTitle = (terminal: TerminalSummary) =>
       childOf(terminal)?.title ??
@@ -617,13 +643,26 @@ export function WorkspaceBody({
           isParent: Boolean(
             terminal.teamConversation && !terminal.teamChild && !child,
           ),
-          active: session?.id === terminal.id,
+          active: !finalScreen && session?.id === terminal.id,
           elapsedSinceMs:
             cliStatus?.since ?? child?.startedAt ?? terminal.createdAt,
           onSelect: () => onOpenTerminalSession(terminal),
         };
       },
     );
+    for (const tab of tabs) {
+      if (!tab.finalScreenId) continue;
+      conversationItems.push({
+        group: tab.teamConversation === conversation ? "current" : "other",
+        id: tab.id,
+        terminalId: tab.finalScreenId,
+        title: tab.title,
+        subtitle: t("Read-only"),
+        isChild: true,
+        active: finalScreen?.id === tab.id,
+        onSelect: () => dockContext.setActiveTab(tab.id),
+      });
+    }
     const currentPath = currentTerminal?.worktreePath ?? readingPath;
     const location =
       currentPath && !samePath(currentPath, target.worktree.path)
@@ -658,13 +697,18 @@ export function WorkspaceBody({
     const viewTabs: MobileViewTab[] = [
       {
         id: "mobile-view-terminal",
-        label: terminalLabel,
+        label: finalScreen ? t("Final screen") : terminalLabel,
         kind: "terminal",
-        active: activeMobileTab?.kind === "terminal",
+        active: Boolean(finalScreen) || activeMobileTab?.kind === "terminal",
         badge: worktreeAttentionCount > 0 ? worktreeAttentionCount : undefined,
         onSelect: () => {
+          if (finalScreen) return;
           if (session) onOpenTerminalSession(session);
-          else onNewMobileTab?.();
+          else {
+            const screen = tabs.find((tab) => tab.finalScreenId);
+            if (screen) dockContext.setActiveTab(screen.id);
+            else onNewMobileTab?.();
+          }
         },
       },
       ...(hasBoard
@@ -728,23 +772,27 @@ export function WorkspaceBody({
         conversationItems={conversationItems}
         currentGoal={currentGoal}
         activeSession={
-          activeMobileTab?.kind === "terminal"
-            ? {
-                label:
-                  currentTerminal?.cli || activeMobileTab.childId
-                    ? t("Conversation")
-                    : t("Terminal"),
-                title: currentTerminal
-                  ? sessionTitle(currentTerminal)
-                  : activeMobileTab.title,
-                displayNumber: activeMobileTab.displayNumber,
-              }
-            : currentGoal
-              ? { label: t("Goal"), title: currentGoal }
-              : undefined
+          finalScreen
+            ? { label: t("Final screen"), title: finalScreen.title }
+            : activeMobileTab?.kind === "terminal"
+              ? {
+                  label:
+                    currentTerminal?.cli || activeMobileTab.childId
+                      ? t("Conversation")
+                      : t("Terminal"),
+                  title: currentTerminal
+                    ? sessionTitle(currentTerminal)
+                    : activeMobileTab.title,
+                  displayNumber: activeMobileTab.displayNumber,
+                }
+              : currentGoal
+                ? { label: t("Goal"), title: currentGoal }
+                : undefined
         }
         onStopChild={activeChild ? () => onStopChild(activeChild) : undefined}
-        onSearchTerminal={currentTerminal ? onSearchTerminal : undefined}
+        onSearchTerminal={
+          currentTerminal || finalScreen ? onSearchTerminal : undefined
+        }
         onNew={onNewMobileTab}
         onCloseView={
           activeMobileTab ? () => onCloseTab(activeMobileTab.id) : undefined

@@ -323,7 +323,7 @@ export async function startHost(
   const terminalSummaries = new Map<string, TerminalSummary>();
   function configureNotifications() {
     terminalSummaries.clear();
-    const list = terminalManager.list();
+    const list = terminalManager.publicList();
     if (list.ok)
       for (const terminal of list.result.terminals)
         terminalSummaries.set(terminal.id, terminal);
@@ -341,10 +341,17 @@ export async function startHost(
       event.type === "terminal.updated" ||
       event.type === "team.handedOff"
     ) {
+      if (
+        event.type === "terminal.updated" &&
+        (!store.publicTerminal(event.terminal.id) ||
+          !store.terminalSummary(event.terminal.id))
+      ) {
+        terminalSummaries.delete(event.terminal.id);
+        return;
+      }
       terminalSummaries.set(event.terminal.id, event.terminal);
       if (event.type === "team.handedOff") {
-        const previous = terminalManager.summary(event.previousTerminalId);
-        if (previous) terminalSummaries.set(previous.id, previous);
+        terminalSummaries.delete(event.previousTerminalId);
       }
     }
     events.publish(event);

@@ -1,10 +1,15 @@
 import { createServer } from "node:net";
-import { realpath, stat } from "node:fs/promises";
+import { lstat, realpath, stat } from "node:fs/promises";
 import { isAbsolute, relative, sep } from "node:path";
 import { type DatabaseSync } from "node:sqlite";
 import { startGit, finishGit } from "./git-process.ts";
 import { parseGitWorktrees } from "./worktree-list.ts";
 import { ReadingFailure } from "./reading-failure.ts";
+
+function containsPath(root: string, path: string) {
+  const rel = relative(root, path);
+  return rel !== ".." && !rel.startsWith(".." + sep) && !isAbsolute(rel);
+}
 
 // Only display reads supply an index. Commands and writes use fresh Git data.
 export async function workspacePaths(
@@ -36,10 +41,7 @@ export async function workspacePaths(
   if (!records.length)
     return { workspacePath: path, worktreePath: path, isGit: false };
   const selected = records
-    .filter((item) => {
-      const rel = relative(item.path, path);
-      return rel !== ".." && !rel.startsWith(".." + sep) && !isAbsolute(rel);
-    })
+    .filter((item) => containsPath(item.path, path))
     .sort((a, b) => b.path.length - a.path.length)[0];
   return {
     workspacePath: await realpath(records[0]!.path),
@@ -94,6 +96,34 @@ export function worktreePorts(database: DatabaseSync) {
     const row = lookup.get(path);
     return row ? Number(row.base_port) : undefined;
   }
+  async function missing(path: string) {
+    try {
+      await lstat(path);
+      return false;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === "ENOENT";
+    }
+  }
+  function unused(path: string, root: string) {
+    // Check after the filesystem read, immediately before changing the reservation.
+    if (
+      lookup.get(path)?.root_path !== root ||
+      database
+        .prepare("SELECT 1 FROM sidebar_targets WHERE workspace_path = ?")
+        .get(path)
+    )
+      return false;
+    const terminals = database.prepare(`SELECT cwd, path FROM terminals
+      LEFT JOIN terminal_worktrees ON terminal_id = terminals.id
+      WHERE state = 'running' OR restart_pending = 1`);
+    for (const terminal of terminals.iterate()) {
+      for (const directory of [terminal.cwd, terminal.path]) {
+        if (typeof directory !== "string") continue;
+        if (containsPath(path, directory)) return false;
+      }
+    }
+    return true;
+  }
   function ensureWorktreePort(path: string, root = path): Promise<number> {
     const assigned = lookup.get(path);
     if (assigned) {
@@ -124,9 +154,35 @@ export function worktreePorts(database: DatabaseSync) {
           return assign(base);
         }
       }
-      if (fallback === undefined)
-        throw new Error("No worktree port block available");
-      return assign(fallback);
+      if (fallback !== undefined) return assign(fallback);
+
+      // Only inspect old roots on exhaustion. Linked worktrees require Git
+      // confirmation and are handled when listing their repository.
+      const roots = database
+        .prepare(
+          `SELECT worktree_path, base_port FROM worktree_ports
+        WHERE worktree_path = root_path
+          AND worktree_path NOT IN (SELECT workspace_path FROM sidebar_targets)
+        ORDER BY rowid`,
+        )
+        .all();
+      for (const row of roots) {
+        const previous = String(row.worktree_path);
+        const base = Number(row.base_port);
+        if (!(await missing(previous)) || !(await blockAvailable(base)))
+          continue;
+        // The folder or one of its terminals could have returned during the probe.
+        if (!(await missing(previous)) || !unused(previous, previous)) continue;
+        database
+          .prepare(
+            "UPDATE worktree_ports SET worktree_path = ?, root_path = ? WHERE worktree_path = ?",
+          )
+          .run(path, root, previous);
+        lookup.delete(previous);
+        lookup.set(path, { base_port: base, root_path: root });
+        return base;
+      }
+      throw new Error("No worktree port block available");
     });
     pending = allocation.then(
       () => {},
@@ -170,6 +226,10 @@ export function worktreePorts(database: DatabaseSync) {
         .map((row) => String(row.worktree_path));
     },
     assignedPort,
+    async releaseMissingWorktreePort(path: string, root: string) {
+      if ((await missing(path)) && unused(path, root))
+        releaseWorktreePort(path);
+    },
     ensureWorktreePort,
     releaseWorktreePort,
     worktreeEnvironment,

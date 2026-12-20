@@ -9,6 +9,7 @@ import { ArrowLeft, FolderGit2, X } from "lucide-react";
 import type { FolderHistoryItem } from "@iori/protocol";
 import { cn } from "cn";
 import { connection } from "./connection.ts";
+import { readFolderHistory } from "./workspace/folder-history.ts";
 import { native } from "./native.ts";
 import { basename } from "./workspace-panel.tsx";
 import { MobileListBack } from "./MobileListBack.tsx";
@@ -324,10 +325,8 @@ export function SettingsDialog({
     if (!hostKey) return;
     const revision = ++repositoryReads.current;
     try {
-      const response = await connection.requestHost(
-        hostKey,
-        "folders.history",
-        {},
+      const response = await readFolderHistory((params) =>
+        connection.requestHost(hostKey, "folders.history", params),
       );
       if (revision !== repositoryReads.current) return;
       if (!response?.ok) throw new Error();

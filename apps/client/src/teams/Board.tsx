@@ -431,7 +431,10 @@ export function Board({
                 now={now}
                 language={language}
                 t={t}
-                onOpenTerminal={onOpenTerminal}
+                // Expanded history may still link to the pre-handoff parent.
+                onOpenTerminal={(id, screen) =>
+                  onOpenTerminal(screen ? id : (activeParent?.id ?? id), screen)
+                }
                 onOpenGit={onOpenGit}
                 className={cn(
                   paneClassName,

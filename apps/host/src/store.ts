@@ -1,3 +1,4 @@
+import { createFinalScreensRepository } from "./store/final-screens.ts";
 import { openConnection } from "./store/connection.ts";
 export type { StoreContext, Mutation } from "./store/connection.ts";
 export {
@@ -22,7 +23,14 @@ import { createTerminalsRepository } from "./store/terminals.ts";
 function repositories(path: string) {
   const connection = openConnection(path);
   const teams = createTeamsRepository(connection);
+  const screens = createFinalScreensRepository(connection);
   return {
+    publicTerminal(id: string) {
+      if (teams.isPreviousParent(id) || screens.hasFinalScreen(id))
+        return false;
+      const child = teams.teamChildIdentityByTerminal(id);
+      return !child || !screens.isFinishedChild(child.child);
+    },
     close: () => connection.database.close(),
     transaction: connection.transaction,
     replayOperation: connection.replayOperation,
@@ -34,6 +42,7 @@ function repositories(path: string) {
     ...createForgeRepository(connection),
     ...createSettingsRepository(connection),
     ...teams,
+    ...screens,
     ...createTerminalsRepository(
       connection,
       (id) =>

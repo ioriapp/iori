@@ -201,6 +201,25 @@ test(
       previous,
     );
     await expect(screen.getByRole("textbox")).not.toBeEditable();
+    await expect(screen.getByText(/ACTOR_READY/)).toBeInViewport();
+    await screen.getByRole("textbox").press("Control+Shift+F");
+    const search = screen.getByRole("textbox", {
+      name: "Search terminal output",
+    });
+    await search.press("Escape");
+    await expect(search).toBeHidden();
+    await expect(screen).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(screen).toBeHidden();
+    await page
+      .getByRole("button", { name: /^Terminal actions / })
+      .first()
+      .click();
+    await page
+      .getByRole("menuitem", {
+        name: "Open the previous session’s final screen",
+      })
+      .click();
     await screen
       .getByRole("button", { name: "Close", exact: true })
       .first()

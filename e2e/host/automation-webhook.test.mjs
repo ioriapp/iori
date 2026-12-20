@@ -1,3 +1,7 @@
+import {
+  actorCommand,
+  registerScriptedCli,
+} from "../../verification/host/scripted-definition.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createServer } from "node:net";
@@ -53,8 +57,8 @@ const post = (url, token, body = '{"message":"hello"}') =>
 
 test("WebhookはBearer tokenを確認し、秘密を除いた受信内容を履歴に残す", (t) =>
   runHostTest(t, async ({ client, dataRoot, stage }) => {
-    stage("Webhook付きの無効な自動化を登録する");
-    const { automation, url } = await setup(client, dataRoot, false);
+    stage("Webhook付きの自動化を登録する");
+    const { automation, url } = await setup(client, dataRoot);
     stage("誤ったtokenを拒否し履歴を増やさない");
     assert.equal((await post(url, "wrong-token")).status, 401);
     assert.deepEqual(
@@ -68,7 +72,7 @@ test("WebhookはBearer tokenを確認し、秘密を除いた受信内容を履�
     );
     assert.equal(response.status, 202);
     const result = await response.json();
-    assert.equal(result.reason, "disabled");
+    assert.equal(result.status, "started");
     const { received } = await client.request("automation.received", {
       id: result.run,
     });
@@ -117,7 +121,7 @@ test("Webhookのtoken再生成で古いtokenを拒否する", (t) =>
     assert.equal((await post(url, updated.webhookToken)).status, 202);
   }));
 
-test("Webhookは作業中の受信を飛ばして履歴に本文を残す", (t) =>
+test("Webhookは作業中の受信を飛ばして履歴に理由だけを残す", (t) =>
   runHostTest(t, async ({ client, dataRoot, stage }) => {
     const { automation, url } = await setup(client, dataRoot);
     const first = await (await post(url, automation.webhookToken)).json();
@@ -137,10 +141,18 @@ test("Webhookは作業中の受信を飛ばして履歴に本文を残す", (t) 
       await client.request("automation.history", { id: automation.id })
     ).runs.find((run) => run.id === skipped.run);
     assert.equal(saved.terminalId, undefined);
-    assert.equal(
-      (await client.request("automation.received", { id: skipped.run }))
-        .received.body,
-      "second delivery",
+    assert.equal(saved.reason, "busy");
+    assert.equal(saved.receivedOmitted, true);
+    await assert.rejects(
+      client.request("automation.received", { id: skipped.run }),
+      /invalid_request/u,
+    );
+    const files = await readdir(
+      join(dataRoot, "iori-host", "automation-files", automation.id),
+    );
+    assert.deepEqual(
+      files.filter((file) => file.endsWith(".received.json")),
+      [first.run + ".received.json"],
     );
   }));
 
@@ -505,4 +517,135 @@ test("Webhookで受けた秘密を含むヘッダーは値だけを[redacted]に
     assert.equal(received.headers["x-gitlab-token"], "[redacted]");
     assert.equal(received.headers["x-hub-signature-256"], "[redacted]");
     assert.equal(received.headers["x-github-event"], "push");
+  }));
+
+for (const handoff of [false, true])
+  test(`Webhookは${handoff ? "引き継ぎ後の親" : "親が完了しても子"}の作業中に二重起動しない`, (t) =>
+    runHostTest(t, async ({ client, dataRoot }) => {
+      const { automation, url, definition } = await setup(client, dataRoot);
+      const cli = await registerScriptedCli(client, dataRoot, {
+        resumable: true,
+      });
+      const candidate = {
+        id: "worker-cli",
+        cli,
+        model: "",
+        tools: [],
+        minimum: "",
+      };
+      const { saved } = await client.request("teams.create", {
+        definition: {
+          name: "Workers",
+          description: "",
+          instruction: "",
+          parent: { ...candidate, id: "parent" },
+          roles: [
+            {
+              id: "worker",
+              name: "Worker",
+              when: "",
+              limit: "",
+              reuse: true,
+              split: false,
+              instruction: "",
+              request: "",
+              report: "",
+              candidates: { high: [], medium: [candidate], low: [] },
+            },
+          ],
+        },
+      });
+      await client.request("automation.save", {
+        id: automation.id,
+        definition: {
+          ...definition,
+          target: { kind: "team", teamId: saved.id },
+        },
+      });
+      const { run } = await client.request("automation.run", {
+        id: automation.id,
+      });
+      const parent = await client.terminal(run.terminalId);
+      await parent.output("ACTOR_PROMPT:");
+      if (handoff) {
+        const conversationId = (
+          await client.request("terminal.list")
+        ).terminals.find(
+          (value) => value.id === run.terminalId,
+        ).teamConversation;
+        assert.equal(run.conversationId, conversationId);
+        let expectedTerminalId = run.terminalId;
+        let next;
+        // A second handoff retires even the original parent's saved screen.
+        for (let generation = 0; generation < 2; generation++) {
+          const { terminal } = await client.request("team.handoff", {
+            conversationId,
+            expectedTerminalId,
+          });
+          expectedTerminalId = terminal.id;
+          next = await client.terminal(terminal.id);
+          await next.output("ACTOR_PROMPT:");
+        }
+        const { runs } = await client.request("automation.history", {
+          id: automation.id,
+        });
+        assert.equal(runs[0].terminalId, expectedTerminalId);
+        await next.input(
+          JSON.stringify({ id: "start", hook: "UserPromptSubmit" }) + "\r",
+        );
+        await next.output("ACTOR_HOOK:start");
+      } else {
+        await actorCommand(parent, "delegate", [
+          "delegate",
+          "--role",
+          "Worker",
+          "--difficulty",
+          "medium",
+          "--title",
+          "Work",
+          "--worktree",
+          "parent",
+          "--body",
+          "Work.",
+        ]);
+        await parent.input(JSON.stringify({ id: "stop", hook: "Stop" }) + "\r");
+        await parent.output("ACTOR_HOOK:stop");
+      }
+      const skipped = await (await post(url, automation.webhookToken)).json();
+      assert.equal(skipped.reason, "busy");
+    }));
+
+test("スキップしたWebhookは本文を保存せず履歴を新しい順にページで取得する", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const { automation, url } = await setup(client, dataRoot, false);
+    const { id, webhookToken } = automation;
+    const ids = [];
+    for (let index = 0; index < 3; index++)
+      ids.unshift(
+        (await (await post(url, webhookToken, "x".repeat(1024 * 1024))).json())
+          .run,
+      );
+    const page = await client.request("automation.history", { id, limit: 2 });
+    assert.deepEqual(
+      page.runs.map((run) => run.id),
+      ids.slice(0, 2),
+    );
+    assert.equal(page.before, ids[1]);
+    const last = await client.request("automation.history", {
+      id,
+      before: page.before,
+      limit: 2,
+    });
+    assert.deepEqual(
+      last.runs.map((run) => run.id),
+      ids.slice(2),
+    );
+    assert.equal(last.before, undefined);
+    const files = await readdir(
+      join(dataRoot, "iori-host", "automation-files", id),
+    ).catch((error) => {
+      if (error.code !== "ENOENT") throw error;
+      return [];
+    });
+    assert.deepEqual(files, []);
   }));

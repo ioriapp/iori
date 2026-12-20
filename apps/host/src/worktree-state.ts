@@ -344,7 +344,53 @@ async function matchesTarget(
     .split("\n")
     .map((line) => line.trim())
     .filter(Boolean);
-  return lines.length > 0 && lines.every((line) => line.startsWith("-"));
+  if (!lines.length || !lines.every((line) => line.startsWith("- ")))
+    return false;
+
+  // cherry ignores even whitespace inside literals. Limit the full diffs to
+  // potential matches on each side, then require whitespace-preserving IDs.
+  const reverse = await collectGit(path, ["cherry", head, sha]);
+  const candidates = reverse.stdout
+    .toString("utf8")
+    .split("\n")
+    .filter((line) => line.startsWith("- "));
+  if (!candidates.length) return false;
+  const patchIds = async (matches: string[]) => {
+    const commits = matches.map((line) => line.slice(2));
+    const diff = await collectGit(
+      path,
+      [
+        "diff-tree",
+        "--stdin",
+        "--root",
+        "--patch",
+        "--no-renames",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-color",
+        "--full-index",
+      ],
+      undefined,
+      [0],
+      Buffer.from(commits.join("\n") + "\n"),
+    );
+    const result = await collectGit(
+      path,
+      ["patch-id", "--verbatim"],
+      undefined,
+      [0],
+      diff.stdout,
+    );
+    return result.stdout
+      .toString("utf8")
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => line.split(" ")[0]!);
+  };
+  const ids = await patchIds(lines);
+  if (ids.length !== lines.length) return false;
+  const targetIds = new Set(await patchIds(candidates));
+  return ids.every((id) => targetIds.has(id));
 }
 /**
  * Whether every child commit has a distinct target counterpart with the same

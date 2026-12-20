@@ -1,3 +1,8 @@
+import { useState } from "react";
+import {
+  FinalScreenDialog,
+  type ScreenOptions,
+} from "../teams/PreviousParentScreen.tsx";
 import type { Dispatch, ReactNode, RefObject, SetStateAction } from "react";
 import type {
   CliSummary,
@@ -35,6 +40,7 @@ export function WorkspaceTeamsOverlays({
   teamBacks,
   teamGuards,
   terminalLists,
+  display,
   language,
   t,
   onOpenIntegrations,
@@ -52,6 +58,7 @@ export function WorkspaceTeamsOverlays({
   teamBacks: RefObject<Map<string, () => boolean>>;
   teamGuards: RefObject<Map<string, LeaveGuard>>;
   terminalLists: Record<string, TerminalListResult>;
+  display: ScreenOptions;
   language: string;
   t: (key: string) => string;
   onOpenIntegrations?: (hostKey: string) => void;
@@ -60,6 +67,10 @@ export function WorkspaceTeamsOverlays({
   onClisChanged: (hostKey: string) => void;
   onLeaveTeams: () => void;
 }) {
+  const [finalScreen, setFinalScreen] = useState<{
+    hostKey: string;
+    terminalId: string;
+  }>();
   return (
     <>
       {openedTeams.map((host) => (
@@ -83,16 +94,26 @@ export function WorkspaceTeamsOverlays({
           registerGuard={(guard) => {
             teamGuards.current.set(host.publicKey, guard);
           }}
-          onOpenTerminal={(id) => {
+          onOpenTerminal={(id, childScreen) => {
             const terminal = terminalLists[host.publicKey]?.terminals.find(
               (item) => item.id === id,
             );
-            if (terminal) onOpenAttention({ host, terminal });
+            if (childScreen && (childScreen.archived || !terminal))
+              setFinalScreen({ hostKey: host.publicKey, terminalId: id });
+            else if (terminal) onOpenAttention({ host, terminal });
           }}
           onClisChanged={onClisChanged}
           onBack={onLeaveTeams}
         />
       ))}
+      {finalScreen && (
+        <FinalScreenDialog
+          {...finalScreen}
+          display={display}
+          t={t}
+          onClose={() => setFinalScreen(undefined)}
+        />
+      )}
     </>
   );
 }

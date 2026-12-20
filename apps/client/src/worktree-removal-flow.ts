@@ -319,14 +319,15 @@ export const worktreeRemovalFlow = {
             )
               updatedBranchPaths.push(item.path);
           }
-          settle(selectedItems.map((item) => item.path));
-          continue;
         }
-        onRemoved(
-          response.result.outcomes
-            .filter((item) => item.removed)
-            .map((item) => item.path),
-        );
+        // A command can require reconfirmation for one worktree while
+        // the same request already finished processing others.
+        if (response.result.outcomes.length)
+          onRemoved(
+            response.result.outcomes
+              .filter((item) => item.removed)
+              .map((item) => item.path),
+          );
         failures.push(
           ...response.result.outcomes
             .filter((item) => !item.removed || item.error || item.branchRemains)

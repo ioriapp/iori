@@ -169,3 +169,34 @@ test(
     ).toBeVisible();
   },
 );
+
+test(
+  "別のHostの登録中に切断したHostへ自動で再接続する",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    const second = await app.addHost();
+    await app.open(page);
+    const first = page.locator(
+      `[data-iori-host-key="${app.hostKey}"][aria-expanded]`,
+    );
+    const connected = first.getByRole("img", {
+      name: "Connected",
+      exact: true,
+    });
+    await expect(connected).toBeVisible();
+    await addHost(page);
+    await enterInvitation(page, second.inviteText);
+    await app.faults.hold("pair");
+    const register = page.getByRole("button", {
+      name: "Register",
+      exact: true,
+    });
+    await register.click();
+    await app.host.stop();
+    await expect(first.locator('[aria-label="Connected"]')).toHaveCount(0);
+    await app.faults.clear();
+    await expect(page.getByRole("dialog")).toBeHidden();
+    await app.host.start();
+    await expect(connected).toBeVisible();
+  },
+);

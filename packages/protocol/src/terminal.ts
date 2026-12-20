@@ -94,6 +94,8 @@ export interface TerminalClosedResult {
   terminalId: string;
   confirmationRequired?: boolean;
   command?: string;
+  isTeamParent?: boolean;
+  workingChildren?: TerminalCloseWorking[];
 }
 
 export interface TerminalCloseWorking {
@@ -163,6 +165,18 @@ export interface TerminalSnapshot {
   /** The Host keeps more scrollback than this snapshot carries. */
   scrollbackTruncated?: boolean;
 }
+
+export type TerminalFinalScreenResult = Omit<
+  TerminalSnapshot,
+  "scrollbackTruncated"
+> & {
+  terminalId: string;
+  title: string;
+  cliId?: string;
+  cliName?: string;
+  truncated?: boolean;
+  windowsPty?: TerminalWindowsPty;
+};
 
 const channel = integer(0, 255);
 const rgb = v.strictTuple([channel, channel, channel]);

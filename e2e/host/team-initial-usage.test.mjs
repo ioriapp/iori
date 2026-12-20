@@ -164,6 +164,36 @@ test("初回読み取り中は下限の候補を待たせ、下限以上と分�
     ).output("RESPONSE_ACTIVE");
   }));
 
+test("Host 再起動後は画面を開かなくても利用枠が回復した子を割り当てる", (t) =>
+  runHostTest(t, async ({ client, dataRoot, restart, stage }) => {
+    const provider = await usageProvider(t);
+    const { parent } = await setup(client, dataRoot, provider.url);
+    const events = await client.events();
+    await events.waitFor((event) => event.type === "snapshot");
+    await client.request("cli.list", {});
+    await provider.reply({ windows: [{ remaining: 10, minutes: 300 }] });
+    await events.waitFor(
+      (event) =>
+        event.type === "cli.usage" && event.usage?.windows[0]?.remaining === 10,
+    );
+    const result = await delegate(parent, "depleted");
+    assert.equal(result.data.waiting, "candidates");
+
+    stage("一覧取得や更新要求なしで Host が利用枠を取得する");
+    const restarted = await restart();
+    await provider.requested();
+    const restored = await restarted.events();
+    await restored.waitFor((event) => event.type === "snapshot");
+    stage("回復した残量で元の委譲を開始する");
+    await provider.reply({ windows: [{ remaining: 80, minutes: 300 }] });
+    await restored.waitFor(
+      (event) =>
+        event.type === "teams.child.updated" &&
+        event.child.id === result.data.child &&
+        event.child.state === "running",
+    );
+  }));
+
 test("初回読み取りが戻らなくても下限のない候補を割り当てる", (t) =>
   runHostTest(t, async ({ client, dataRoot, stage }) => {
     const provider = await usageProvider(t);

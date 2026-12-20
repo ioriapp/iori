@@ -153,6 +153,12 @@ test("board, children, list and records read saved identities without repeatedly
         .sort(),
       ["deleted", "first", "second", "third"],
     );
+    const visible = terminals.publicList();
+    assert.ok(visible.ok);
+    assert.deepEqual(
+      visible.result.terminals.map((row) => row.id),
+      ["parent"],
+    );
     const list = terminals.list();
     assert.ok(list.ok);
     const summaries = list.result.terminals;

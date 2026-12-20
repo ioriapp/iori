@@ -95,6 +95,7 @@ export type {
   TerminalCreatedResult,
   TerminalDefaultShellResult,
   TerminalEvent,
+  TerminalFinalScreenResult,
   TerminalListResult,
   TerminalModes,
   TerminalMouseTrackingMode,
@@ -139,6 +140,7 @@ export {
 export {
   parseCliSessionsListResult,
   parseTerminalCloseAllResult,
+  parseTerminalFinalScreenResult,
   parseTerminalSnapshot,
   terminalServerMessageSchema,
 } from "./terminal-values.ts";

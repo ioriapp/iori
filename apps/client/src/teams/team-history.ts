@@ -1,11 +1,7 @@
-import type { ModelRef, TeamHistory } from "@iori/protocol";
-export type { TeamHistory } from "@iori/protocol";
+import type { ModelRef, TeamHistory, TeamHistorySummary } from "@iori/protocol";
+export type { TeamHistory, TeamHistorySummary } from "@iori/protocol";
 type Translate = (text: string) => string;
-type HistoryEntry = Pick<
-  TeamHistory,
-  "summary" | "changes" | "restoredFrom" | "overwrote" | "replacedModel"
-> &
-  Partial<Pick<TeamHistory, "team">>;
+type HistoryEntry = TeamHistory | TeamHistorySummary;
 function changeSummary(
   entry: HistoryEntry,
   t: Translate,
@@ -29,10 +25,12 @@ function changeSummary(
   if (!entry.changes) return t(entry.summary);
   // The Host records orchestrator changes before role changes. Both can be
   // named "Parent" and share the Instructions field.
+  const team = "team" in entry ? entry.team : undefined;
   let parentInstructions =
-    previous && entry.team
-      ? previous.team.instruction !== entry.team.instruction
-      : !entry.team?.roles.some((role) => role.name === "Parent");
+    entry.parentInstructionChanged ??
+    (previous && team
+      ? previous.team.instruction !== team.instruction
+      : !team?.roles.some((role) => role.name === "Parent"));
   const parts = entry.changes.map((change) => {
     const roleName = !change.name && change.action !== "changed";
     const orchestrator =

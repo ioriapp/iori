@@ -76,7 +76,7 @@ if(process.argv[2]==='parent') {
  await writeFile(${JSON.stringify(deniedFile + ".tmp")},JSON.stringify({denied}));await rename(${JSON.stringify(deniedFile + ".tmp")},${JSON.stringify(deniedFile)});
 } else {
  const denied=await exec(command,['tasks','--json']).then(r=>JSON.parse(r.stdout),e=>JSON.parse(e.stdout));
- await writeFile('child-denied.json.tmp',JSON.stringify(denied)); await rename('child-denied.json.tmp','child-denied.json');
+ await writeFile('child-denied.json.tmp',JSON.stringify({denied,pid:process.pid})); await rename('child-denied.json.tmp','child-denied.json');
 }
 process.stdout.write('actor ready\\n'); process.stdin.resume(); setInterval(()=>{},1000);
 `,
@@ -213,20 +213,22 @@ process.stdout.write('actor ready\\n'); process.stdin.resume(); setInterval(()=>
       store.teamTasks().find((task) => task.id === first.task)!.decision,
       undefined,
     );
-    for (;;) {
-      try {
-        assert.deepEqual(
-          JSON.parse(
-            await readFile(join(first.cwd!, "child-denied.json"), "utf8"),
-          ),
-          { ok: false, text: "Only the parent can use this command." },
-        );
-        break;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-        await nextTurn();
+    const workerResult = async (cwd: string) => {
+      for (;;) {
+        try {
+          return JSON.parse(
+            await readFile(join(cwd, "child-denied.json"), "utf8"),
+          ) as { denied: unknown; pid: number };
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+          await nextTurn();
+        }
       }
-    }
+    };
+    assert.deepEqual((await workerResult(first.cwd!)).denied, {
+      ok: false,
+      text: "Only the parent can use this command.",
+    });
     await writeFile(
       join(root, "parent-command.json.tmp"),
       JSON.stringify(["stop", first.id, "--json"]),
@@ -290,6 +292,30 @@ process.stdout.write('actor ready\\n'); process.stdin.resume(); setInterval(()=>
         }
       }
     };
+    // The removal command must see the worker already gone.
+    const second = store.teamChildren().find((c) => c.state === "running")!;
+    const { pid } = await workerResult(second.cwd!);
+    process.kill(pid, 0);
+    const check = `try { process.kill(${pid}, 0); process.exit(1) } catch (e) { if (e.code !== "ESRCH") throw e }`;
+    store.saveWorkspaceCommands(context(), repository, true, {
+      removeCommand: `${process.platform === "win32" ? "& " : ""}${quote(process.execPath)} -e ${quote(check)}`,
+    });
+    const removed = await parentCommand([
+      "finish",
+      second.id,
+      "--decision",
+      "accept",
+      "--reason",
+      "done",
+      "--worktree",
+      "remove",
+      "--discard",
+      "--json",
+    ]);
+    assert.ok(removed.ok, removed.text);
+    assert.equal(store.terminalSummary(second.terminalId!), undefined);
+    assert.ok(store.hasFinalScreen(second.terminalId!));
+    assert.ok(teams.records({}).tasks.some((task) => task.id === second.task));
     // A new revision and the delayed finish of a stopped revision belong to
     // different child lifetimes, even though they share one task and folder.
     const continuation = await parentCommand([
@@ -313,7 +339,9 @@ process.stdout.write('actor ready\\n'); process.stdin.resume(); setInterval(()=>
       .teamChildren()
       .filter(
         (child) =>
-          child.id !== first.id && child.id !== continuation.data.child,
+          child.id !== first.id &&
+          child.id !== second.id &&
+          child.id !== continuation.data.child,
       )) {
       assert.deepEqual(await parentCommand(["stop", previous.id, "--json"]), {
         ok: true,
@@ -342,6 +370,53 @@ process.stdout.write('actor ready\\n'); process.stdin.resume(); setInterval(()=>
         ok: false,
         text: "Another child uses this worktree. Use --worktree keep.",
       },
+    );
+    assert.ok(store.terminalSummary(first.terminalId!));
+    const kept = await parentCommand([
+      "finish",
+      first.id,
+      "--decision",
+      "accept",
+      "--reason",
+      "older revision",
+      "--worktree",
+      "keep",
+      "--json",
+    ]);
+    assert.ok(kept.ok);
+    assert.equal(store.terminalSummary(first.terminalId!), undefined);
+    assert.equal(
+      store.getFinalScreenMeta(first.terminalId!)?.cliName,
+      "Worker actor",
+    );
+    const history = await teams.taskHistory(first.task, first.id);
+    assert.equal(history.childTerminalId, first.terminalId);
+    assert.equal(history.childScreenArchived, true);
+    assert.ok((await parentCommand(["screen", first.id, "--json"])).ok);
+
+    // Queue both commands behind stop before the worker's route is retired.
+    const command = terminals.onTeamCommand!;
+    const caller = {
+      conversation: first.conversation,
+      child: continuation.data.child,
+    };
+    await command(caller, { kind: "report", body: "Before stop" });
+    const stopped = command(
+      { conversation: first.conversation },
+      { kind: "stop", child: caller.child },
+    );
+    const late = await Promise.allSettled([
+      command(caller, { kind: "report", body: "Late report" }),
+      command(caller, { kind: "ask", body: "Late question" }),
+    ]);
+    assert.ok((await stopped).ok);
+    const ended = store.teamChildren().find((c) => c.id === caller.child)!;
+    assert.equal(ended.state, "stopped");
+    assert.equal(ended.stoppedBy, "parent");
+    assert.equal(await readFile(ended.reportFiles[0]!, "utf8"), "Before stop");
+    assert.deepEqual(
+      late.map((r) => r.status),
+      ["rejected", "rejected"],
     );
   } finally {
     await teams.close();

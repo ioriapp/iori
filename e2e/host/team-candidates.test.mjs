@@ -299,6 +299,44 @@ else if (process.stdin.isTTY && !args.includes("app-server")) {
     }
   }));
 
+test("停止した子の再開には元の候補と現在の役割の同時実行上限を使う", (t) =>
+  runHostTest(t, async ({ client, dataRoot, stage }) => {
+    const context = await setup(client, dataRoot);
+    context.definition.roles[0].reuse = true;
+    const first = await startFirst(client, context);
+    await actorCommand(context.parent, "stop", ["stop", first.data.child]);
+    const second = await delegate(context.parent, "second", "Second");
+    await context.events.waitFor(
+      (event) =>
+        event.type === "teams.child.updated" &&
+        event.child.id === second.data.child &&
+        event.child.state === "running",
+    );
+    stage("上限を 2 に増やし、候補を入れ替えてから最初の子を再開する");
+    context.definition.roles[0].limit = "2";
+    await client.request("teams.save", {
+      teamId: context.teamId,
+      definition: context.definition,
+    });
+    const events = await client.events();
+    await events.waitFor((event) => event.type === "snapshot");
+    const resumed = await actorCommand(context.parent, "resume", [
+      "send",
+      first.data.child,
+      "--kind",
+      "request",
+      "--body",
+      "Continue.",
+    ]);
+    assert.doesNotMatch(resumed.text, /waiting/u);
+    await events.waitFor(
+      (event) =>
+        event.type === "teams.child.updated" &&
+        event.child.id === first.data.child &&
+        event.child.state === "running",
+    );
+  }));
+
 test("上限待ちが候補なしに変わると親へ知らせる", (t) =>
   runHostTest(t, async ({ client, dataRoot, stage }) => {
     stage("最初の候補なしを返答し、候補を追加して子を起動する");

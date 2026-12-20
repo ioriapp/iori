@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   collectExternalSessions,
   storedCliSessions,
@@ -94,7 +95,7 @@ export class CliRegistry extends CliDefinitionEditor {
 
   readonly usage = new Map<string, import("@iori/protocol").CliUsage>();
   readonly initialUsagePending = new Set<string>();
-  readonly #usageMonitors = new Set<string>();
+  readonly #usageMonitors = new Map<string, "active" | "ended">();
   readonly #usageRefresh = new Map<string, () => void | Promise<void>>();
   readonly #requestedRefresh = new Map<
     string,
@@ -206,14 +207,18 @@ export class CliRegistry extends CliDefinitionEditor {
     definition: CliDefinition,
     shell: ShellDefinition,
     command: string,
-    refreshUsage: boolean,
+    refreshUsage: boolean | "assignment",
   ) {
+    if (!definition.usageMonitor) return;
+    const monitor = this.#usageMonitors.get(definition.id);
+    // Assignment starts the first read. Only a Client list can retry a
+    // missing value or restart a monitor that exited without a result.
+    if (refreshUsage === "assignment" && monitor) return;
     if (refreshUsage || !this.usage.has(definition.id))
       this.#usageRefresh.get(definition.id)?.();
-    if (!definition.usageMonitor || this.#usageMonitors.has(definition.id))
-      return;
-    this.#usageMonitors.add(definition.id);
-    if (!this.initialUsagePending.has(definition.id)) {
+    if (monitor === "active") return;
+    this.#usageMonitors.set(definition.id, "active");
+    if (!monitor) {
       this.initialUsagePending.add(definition.id);
       this.#publish({
         type: "cli.usage",
@@ -228,6 +233,8 @@ export class CliRegistry extends CliDefinitionEditor {
         this.#controller.signal,
         (usage) => {
           const wasPending = this.initialUsagePending.delete(definition.id);
+          const previous = this.usage.get(definition.id);
+          if (!wasPending && !usage && !previous) return;
           if (usage)
             usage = {
               ...usage,
@@ -242,7 +249,13 @@ export class CliRegistry extends CliDefinitionEditor {
             ...(usage ? { usage } : {}),
             ...(wasPending ? { pending: false } : {}),
           });
-          this.onUsageChanged?.();
+          // Keep the observation time fresh for Clients. Assignment only
+          // depends on the initial result and the periodic usage windows.
+          if (
+            wasPending ||
+            !isDeepStrictEqual(previous?.windows, usage?.windows)
+          )
+            this.onUsageChanged?.();
         },
         (refresh) => {
           if (refresh) this.#usageRefresh.set(definition.id, refresh);
@@ -262,13 +275,13 @@ export class CliRegistry extends CliDefinitionEditor {
           });
           this.onUsageChanged?.();
         }
-        this.#usageMonitors.delete(definition.id);
+        this.#usageMonitors.set(definition.id, "ended");
       });
   }
 
   async list(
     shell: ShellDefinition,
-    refreshUsage = false,
+    refreshUsage: boolean | "assignment" = false,
   ): Promise<Response<CliListResult>> {
     if (isWindowsHost()) await refreshWindowsPath();
     if (this.definitionsRoot) await loadCliDefinitions(this.definitionsRoot);

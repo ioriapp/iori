@@ -28,6 +28,13 @@ const execution = ({
   paceWindows,
 });
 
+export function parentInstructionChanged(
+  before: TeamDefinition | undefined,
+  after: TeamDefinition,
+): boolean {
+  return before !== undefined && before.instruction !== after.instruction;
+}
+
 export function teamChanges(
   before: TeamDefinition,
   after: TeamDefinition,
@@ -39,7 +46,7 @@ export function teamChanges(
   if (before.description !== after.description) changed("Description");
   if (!same(execution(before.parent), execution(after.parent)))
     changed("Execution settings", "Parent");
-  if (before.instruction !== after.instruction)
+  if (parentInstructionChanged(before, after))
     changed("Instructions", "Parent");
   if (!!before.parentInput !== !!after.parentInput)
     changed("Allow parent input to children", "Parent");

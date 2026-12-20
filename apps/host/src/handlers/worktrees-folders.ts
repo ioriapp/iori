@@ -2,10 +2,63 @@ import { projectSuggestions } from "../cli/external-sessions.ts";
 import { notifyWorkspaceFilesChanged } from "../reading-watch.ts";
 import { workspacePaths } from "../worktree-ports.ts";
 import { worktreeOptions } from "../worktree-creation.ts";
-import type { Event, Response } from "@iori/protocol";
+import {
+  MAX_FRAME_BYTES,
+  type Event,
+  type Response,
+  type ResultByMethod,
+} from "@iori/protocol";
 import { browseFolders, createFolder, WorkspaceError } from "../workspace.ts";
 import type { HostServices, MethodRequest, RequestContext } from "./context.ts";
 import { sendStreamResponse, responseError } from "../host-transport.ts";
+
+type History = ResultByMethod["folders.history"];
+
+// A large sidebar can exceed one frame even without recent paths. Keep
+// repositories together unless a single worktree list needs multiple frames.
+function historyPage(history: History, cursor?: History["next"]): History {
+  const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+  if (!cursor && bytes({ ok: true, result: history }) <= MAX_FRAME_BYTES)
+    return history;
+
+  const page: History = { folders: [], partial: history.partial };
+  const max = Number.MAX_SAFE_INTEGER;
+  let remaining =
+    MAX_FRAME_BYTES -
+    bytes({
+      ok: true,
+      result: { ...page, next: { folder: max, worktree: max } },
+    });
+  // The amount of recent history that fits can change between requests.
+  const sidebar = history.folders.filter((item) => item.inSidebar);
+  for (let i = cursor?.folder ?? 0; i < sidebar.length; i++) {
+    const item = sidebar[i]!;
+    const start = i === cursor?.folder ? cursor.worktree : 0;
+    const folder = start
+      ? { ...item, worktrees: item.worktrees?.slice(start) }
+      : item;
+    const size = bytes(folder) + 1;
+    if (size <= remaining) {
+      page.folders.push(folder);
+      remaining -= size;
+    } else if (page.folders.length) {
+      return { ...page, next: { folder: i, worktree: 0 } };
+    } else {
+      const trees = folder.worktrees ?? [];
+      remaining -= bytes({ ...folder, worktrees: [] });
+      let count = 0;
+      for (const tree of trees) {
+        remaining -= bytes(tree) + 1;
+        if (remaining < 0) break;
+        count++;
+      }
+      if (!count) throw new Error("Folder entry exceeds the frame limit");
+      page.folders.push({ ...folder, worktrees: trees.slice(0, count) });
+      return { ...page, next: { folder: i, worktree: start + count } };
+    }
+  }
+  return page;
+}
 
 export async function handleWorkspaces(
   host: HostServices,
@@ -209,7 +262,10 @@ export async function handleWorkspaces(
     case "folders.history":
       response = {
         ok: true,
-        result: await workspaces.history(request.params.priorityPath),
+        result: historyPage(
+          await workspaces.history(request.params.priorityPath),
+          request.params.cursor,
+        ),
       };
       break;
     case "folders.open": {

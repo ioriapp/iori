@@ -46,6 +46,7 @@ import {
   addWorkspaceTab,
   closeMobileWorkspaceTab,
   closeWorkspaceTab,
+  finalScreenTab,
   forgetWorkspacePanelState,
   missingWorkspaceTerminals,
   rememberWorkspaceTerminal,
@@ -329,6 +330,29 @@ export function useWorkspaceTabs({
       return tab.id;
     },
     [addTab, replaceStart, requestFocus, selectedTarget, showPanel, workspace],
+  );
+
+  const openFinalScreen = useCallback(
+    (
+      terminalId: string,
+      child?: ChildSummary,
+      group?: DockGroup,
+      direction: DropDirection = "within",
+    ) => {
+      if (!selectedTarget) return;
+      const tab = finalScreenTab(
+        selectedTarget,
+        terminalId,
+        t("Final screen"),
+        child,
+      );
+      if (workspace.getSnapshot().tabs.some((entry) => entry.id === tab.id)) {
+        if (group) dock.move(tab.id, group, direction);
+        showPanel(tab.id);
+        requestFocus(tab.id);
+      } else addTab(tab, group?.id, direction);
+    },
+    [selectedTarget, workspace, dock, showPanel, requestFocus, addTab, t],
   );
 
   // One tab per Terminal: opening a Terminal that has a tab moves to it.
@@ -850,7 +874,8 @@ export function useWorkspaceTabs({
     }
     if (payload.kind === "terminal") {
       if (summary) openTerminal(summary, group.id, direction);
-      else void createTerminal(undefined, group.id, direction);
+      else if (!payload.terminalId)
+        void createTerminal(undefined, group.id, direction);
       return;
     }
     addPanel(payload.kind, group.id, direction);
@@ -1076,6 +1101,7 @@ export function useWorkspaceTabs({
     addTab,
     addPanel,
     openTerminal,
+    openFinalScreen,
     createTerminal,
     resumeExternalSession,
     runCommand,

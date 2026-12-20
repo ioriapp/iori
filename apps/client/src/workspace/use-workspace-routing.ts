@@ -16,7 +16,6 @@ import type {
   HostInfo,
   TerminalListResult,
   TerminalSummary,
-  Worktree,
 } from "@iori/protocol";
 import type { AttentionItem } from "../attention.ts";
 import { connection } from "../connection.ts";
@@ -34,6 +33,7 @@ import {
 import type { FilesFlush } from "../files/FilesPane.tsx";
 import {
   basename,
+  readingTabTarget,
   type CiOpenRequest,
   type DiffOpenRequest,
   type FileHistoryRequest,
@@ -54,6 +54,7 @@ import {
 import { queueTerminalInput } from "../terminal/terminal-input.ts";
 import { resolveAgentTargets } from "./agent-targets.ts";
 import { terminalWorkspacePath } from "./use-host-data.ts";
+import type { useWorkspaceSelection } from "./use-workspace-navigation.ts";
 import { scopeKey } from "./types.ts";
 import type {
   AttentionRequest,
@@ -90,6 +91,7 @@ export function useWorkspaceRouting({
   leaveTeams,
   openTeams,
   openTarget,
+  leaveFiles,
   addTab,
   addPanel,
   activateTab,
@@ -139,12 +141,8 @@ export function useWorkspaceRouting({
   t: (key: string) => string;
   leaveTeams: LeaveGuard;
   openTeams: (host: HostInfo, page?: "agents" | "teams") => void;
-  openTarget: (
-    host: HostInfo,
-    folder: FolderHistoryItem,
-    worktree?: Worktree,
-    rememberPrevious?: boolean,
-  ) => void;
+  openTarget: ReturnType<typeof useWorkspaceSelection>["openTarget"];
+  leaveFiles: ReturnType<typeof useWorkspaceSelection>["leaveFiles"];
   addTab: (
     tab: WorkspaceTab,
     groupId?: string,
@@ -330,10 +328,14 @@ export function useWorkspaceRouting({
     if (destination) prefetchLayout(destination.scope);
     const show = () => {
       if (signal?.aborted) return;
-      setAttentionToOpen(
-        destination ? { ...item, notification: destination } : item,
-      );
-      openTarget(item.host, folder, worktree);
+      openTarget(item.host, folder, worktree, true, {
+        signal,
+        onCancel: signal ? () => webNotifications.finish(signal) : undefined,
+        onOpen: () =>
+          setAttentionToOpen(
+            destination ? { ...item, notification: destination } : item,
+          ),
+      });
     };
     if (notification) navigateNotification(signal, show);
     else show();
@@ -743,6 +745,25 @@ export function useWorkspaceRouting({
     ],
   );
 
+  const selectFilesWorktree = useCallback(
+    (tabId: string, path: string, onOpen?: () => void) => {
+      const tab = workspace
+        .getSnapshot()
+        .tabs.find((item) => item.id === tabId);
+      const open = () => {
+        selectReadingWorktree(tabId, path);
+        onOpen?.();
+      };
+      if (
+        tab?.kind === "files" &&
+        !samePath(readingTabTarget(tab, targetWorktrees).path, path)
+      )
+        leaveFiles(open, { tabId });
+      else open();
+    },
+    [leaveFiles, selectReadingWorktree, targetWorktrees, workspace],
+  );
+
   const viewServices = useMemo<WorkspaceViewServices>(
     () => ({
       openFile: (file, standalone) => {
@@ -785,12 +806,13 @@ export function useWorkspaceRouting({
           }
           const targetTabId = addPanel("files");
           if (!targetTabId) return;
-          selectReadingWorktree(targetTabId, worktree.path);
-          setFileOpenRequest((current) => ({
-            tabId: targetTabId,
-            ...target,
-            id: Math.max(Date.now(), (current?.id ?? 0) + 1),
-          }));
+          selectFilesWorktree(targetTabId, worktree.path, () =>
+            setFileOpenRequest((current) => ({
+              tabId: targetTabId,
+              ...target,
+              id: Math.max(Date.now(), (current?.id ?? 0) + 1),
+            })),
+          );
         } else {
           const existing = workspace
             .getSnapshot()
@@ -893,7 +915,7 @@ export function useWorkspaceRouting({
         agentTargets.length > 0 ? sendTextToTerminal : undefined,
       openTerminalInFolder,
       worktrees: targetWorktrees,
-      selectWorktree: selectReadingWorktree,
+      selectWorktree: selectFilesWorktree,
       ciOpenRequest,
       ciOpenShown: (id) =>
         setCiOpenRequest((current) =>
@@ -944,6 +966,7 @@ export function useWorkspaceRouting({
       openTerminalInFolder,
       targetWorktrees,
       selectReadingWorktree,
+      selectFilesWorktree,
       ciOpenRequest,
       workspaceSearchRequest,
       setCreationTarget,

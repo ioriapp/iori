@@ -325,7 +325,7 @@ test(
 );
 
 test(
-  "受信内容の読み込みに失敗した回を再試行して本文を開く",
+  "履歴の続きを表示し、受信内容の読み込みに失敗した回を再試行して本文を開く",
   { tag: "@desktop" },
   async ({ page, registeredApp: app }) => {
     await addModel(app);
@@ -347,7 +347,7 @@ test(
         schedule: { kind: "manual" },
         webhook: { scope: "local" },
         missed: "skip",
-        enabled: false,
+        enabled: true,
       },
     });
     assert.ok("automation" in saved);
@@ -364,6 +364,22 @@ test(
     );
     expect(delivery.status).toBe(202);
 
+    await app.request("automation.save", {
+      id: automation.id,
+      definition: { ...automation, enabled: false },
+    });
+    for (let i = 0; i < 50; i++) {
+      const skipped = await fetch(
+        `http://127.0.0.1:${webhook?.port}/hooks/${automation.id}`,
+        {
+          method: "POST",
+          headers: { Authorization: `Bearer ${automation.webhookToken}` },
+          body,
+        },
+      );
+      expect(skipped.status).toBe(202);
+      await skipped.text();
+    }
     await app.open(page);
     await page
       .getByRole("button", { name: "AI Agents/Teams", exact: true })
@@ -372,6 +388,13 @@ test(
       .getByRole("button", { name: "Automations", exact: true })
       .click();
     await page.getByRole("button", { name: /Webhook history/ }).click();
+    const more = page.getByRole("button", { name: "Show More", exact: true });
+    await expect(more).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Received content", exact: true }),
+    ).toHaveCount(0);
+    await more.click();
+    await expect(more).toBeHidden();
     await app.faults.fail("automation.received");
     await page
       .getByRole("button", { name: "Received content", exact: true })

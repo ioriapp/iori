@@ -325,6 +325,52 @@ async fn browsers_share_hosts_but_keep_their_own_selection_layout_preferences_an
 }
 
 #[tokio::test]
+async fn tabs_merge_preferences_and_remove_only_the_selected_team_draft() {
+    let app = App::start().await;
+    let browser = app.register("phone").await;
+    let mut first = app.socket(&browser).await;
+    let mut second = app.socket(&browser).await;
+    let save = "native_save_client_preferences";
+    invoke(&mut first, save, json!({"preferences":{"theme":"dark"}})).await;
+    tokio::join!(
+        invoke(
+            &mut first,
+            save,
+            json!({"preferences":{"changes":[{"path":["terminalInput","terminals","host","one","draft"],"value":"text"}]}})
+        ),
+        invoke(
+            &mut second,
+            save,
+            json!({"preferences":{"changes":[{"path":["lastWorkspaceTarget"],"value":{"workspacePath":"b"}}]}})
+        ),
+    );
+    let saved = invoke(&mut second, "native_load_client_preferences", json!({})).await;
+    assert_eq!(saved["theme"], "dark");
+    assert_eq!(
+        saved["terminalInput"]["terminals"]["host"]["one"]["draft"],
+        "text"
+    );
+    assert_eq!(saved["lastWorkspaceTarget"]["workspacePath"], "b");
+    let scope = "teams:host:drafts";
+    invoke(
+        &mut first,
+        "native_save_view",
+        json!({"scope":scope,"value":{"one":{"name":"old"},"two":{"name":"keep"}}}),
+    )
+    .await;
+    invoke(
+        &mut second,
+        "native_save_view",
+        json!({"scope":scope,"value":{"changes":[{"path":["one"]}]}}),
+    )
+    .await;
+    assert_eq!(
+        invoke(&mut first, "native_load_view", json!({"scope":scope})).await,
+        json!({"two":{"name":"keep"}})
+    );
+}
+
+#[tokio::test]
 async fn another_browser_cannot_take_a_download_reference() {
     let app = App::start().await;
     let first = app.register("pc").await;
@@ -512,6 +558,41 @@ mod zip {
         assert_eq!(call["method"], method);
         respond(send, result).await;
         call["params"]["archiveId"].clone()
+    }
+
+    #[tokio::test]
+    async fn download_interrupts_when_the_file_changes_between_chunks() {
+        let app = App::start().await;
+        let cookie = app.register("browser").await;
+        let host = Host::new().await;
+        let (_tab, peer) = host.connect(&app, &cookie).await;
+        for (revision, size) in [("changed", 2), ("original", 3)] {
+            let data = json!({"hostKey":host.key,"root":"/project","path":"notes.txt"});
+            let download = body(
+                app.send(request("/api/downloads", &cookie, Some(data)))
+                    .await,
+            )
+            .await;
+            let path = format!("/api/downloads/{}", download["id"].as_str().unwrap());
+            let (response, _) = tokio::join!(
+                app.send(request(&path, &cookie, None)),
+                expect(
+                    &peer,
+                    "files.read",
+                    json!({"bytesBase64":"YQ==","sizeBytes":2,"revision":"original","eof":false})
+                )
+            );
+            assert_eq!(response.status(), StatusCode::OK);
+            let (result, _) = tokio::join!(
+                to_bytes(response.into_body(), usize::MAX),
+                expect(
+                    &peer,
+                    "files.read",
+                    json!({"bytesBase64":"Yg==","sizeBytes":size,"revision":revision,"eof":true})
+                )
+            );
+            assert!(result.is_err());
+        }
     }
 
     impl Tab {

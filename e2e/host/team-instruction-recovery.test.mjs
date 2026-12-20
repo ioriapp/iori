@@ -58,6 +58,15 @@ test("親の指示ファイルがなくても元のチーム版から復元し�
   runHostTest(t, async ({ client, dataRoot, restart, stage }) => {
     const parent = await launch(client, dataRoot);
     const original = await readFile(parent.instructions, "utf8");
+    const { saved } = await client.request("teams.read", {
+      teamId: parent.teamId,
+      includeHistory: false,
+    });
+    await client.request("teams.save", {
+      teamId: parent.teamId,
+      definition: { ...saved, instruction: "For new conversations only." },
+      includeHistory: false,
+    });
     stage("指示ファイルを失ってから検証Hostを再起動する");
     await stopTerminalDaemon(join(dataRoot, "iori-host"));
     await parent.events.waitFor(

@@ -33,6 +33,7 @@ export function assignmentRole(
       .find((candidate) => candidate.id === assigned.id);
     return {
       ...child.role,
+      limit: current?.limit ?? child.role.limit,
       split: false,
       candidates: {
         high: [],

@@ -3,7 +3,11 @@ import { cn } from "cn";
 import { Button } from "../components/ui/button.tsx";
 import { Textarea } from "../components/ui/textarea.tsx";
 import { useI18n } from "./context.tsx";
-import { historySummary, type TeamHistory } from "./team-history.ts";
+import {
+  historySummary,
+  type TeamHistory,
+  type TeamHistorySummary,
+} from "./team-history.ts";
 
 export function TeamHistoryEntry({
   entry,
@@ -12,18 +16,19 @@ export function TeamHistoryEntry({
   date,
   onSelect,
 }: {
-  entry: TeamHistory;
+  entry: TeamHistorySummary | TeamHistory;
   previous?: TeamHistory;
   selected: boolean;
   date: string;
   onSelect: () => void;
 }) {
   const { t } = useI18n();
+  const version = "team" in entry ? entry.team.version : entry.version;
 
   return (
     <button
       type="button"
-      data-iori-history-version={entry.team.version}
+      data-iori-history-version={version}
       aria-current={selected || undefined}
       onClick={onSelect}
       className={cn(
@@ -35,10 +40,7 @@ export function TeamHistoryEntry({
       <span className="flex min-w-0 flex-col gap-1">
         <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1 tabular-nums">
           <strong className="font-semibold text-foreground mobile:text-sm">
-            {t("Version {version}").replace(
-              "{version}",
-              String(entry.team.version),
-            )}
+            {t("Version {version}").replace("{version}", String(version))}
           </strong>
           <time className="text-2xs text-muted-foreground mobile:text-xs">
             {date}
@@ -73,7 +75,7 @@ export function TeamHistoryMemo({
   onChange,
   onSaveMemo,
 }: {
-  entry: TeamHistory;
+  entry: TeamHistorySummary;
   draft?: TeamMemoDraft;
   onChange: (draft?: string) => void;
   onSaveMemo: (memo: string) => void;
@@ -105,7 +107,7 @@ export function TeamHistoryMemo({
         autoFocus
         rows={3}
         data-iori-field="team-memo"
-        aria-label={`${t("Version {version}").replace("{version}", String(entry.team.version))} ${t("Memo")}`}
+        aria-label={`${t("Version {version}").replace("{version}", String(entry.version))} ${t("Memo")}`}
         value={draft.text}
         disabled={draft.saving}
         className="min-h-20 text-xs"

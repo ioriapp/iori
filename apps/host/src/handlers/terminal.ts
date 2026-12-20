@@ -1,8 +1,21 @@
 import { worktreeSetup } from "../worktree-creation.ts";
-import { closeAllTerminals } from "../terminal/close-all.ts";
+import { closeAllTerminals, closeTerminal } from "../terminal/close-all.ts";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import type { Response } from "@iori/protocol";
+import {
+  MAX_TERMINAL_SNAPSHOT_LINES,
+  MAX_TERMINAL_SNAPSHOT_BYTES,
+  type Response,
+  type RequestParamsByMethod,
+  type TerminalFinalScreenResult,
+} from "@iori/protocol";
+import {
+  buildTerminalSnapshotRestoreSequence,
+  buildWindowsPtyCompatibilityOptions,
+} from "@iori/protocol/terminal-restore";
+import { getWindowsPtyCompatibility } from "../terminal/platform.ts";
+import { terminalScreen } from "../store/final-screens.ts";
+import { failure, succeeded } from "../store/connection.ts";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import type { HostServices, MethodRequest, RequestContext } from "./context.ts";
 import { sendStreamResponse } from "../host-transport.ts";
@@ -24,6 +37,60 @@ async function withInstruction<T>(
   } finally {
     // The CLI reads the copy delivered to its session; this one is done.
     await rm(file, { force: true });
+  }
+}
+
+export async function finalScreen(
+  store: HostServices["store"],
+  {
+    terminalId,
+    snapshotMaxLines = MAX_TERMINAL_SNAPSHOT_LINES,
+    snapshotMaxBytes = MAX_TERMINAL_SNAPSHOT_BYTES,
+  }: RequestParamsByMethod["terminal.finalScreen"],
+): Promise<Response<TerminalFinalScreenResult>> {
+  let saved = store.getFinalScreen(terminalId);
+  if (!saved) {
+    const record = store.terminalSummary(terminalId);
+    if (record && record.state !== "running")
+      saved = terminalScreen(store, terminalId);
+  }
+  if (!saved) return failure("invalid_request");
+  const { title, cliId, cliName, snapshot } = saved;
+  const windowsPty = getWindowsPtyCompatibility();
+  const metadata = { terminalId, title, cliId, cliName, windowsPty };
+  const result = { ...metadata, ...snapshot };
+  const fits = (screen: TerminalFinalScreenResult) =>
+    Buffer.byteLength(JSON.stringify(succeeded(screen))) <=
+    Math.min(MAX_TERMINAL_SNAPSHOT_BYTES, snapshotMaxBytes);
+  if (snapshotMaxLines >= MAX_TERMINAL_SNAPSHOT_LINES && fits(result))
+    return succeeded(result);
+
+  // Re-serialize whole xterm rows, including wraps, styles and link offsets.
+  // No daemon session, PTY or working directory is needed.
+  const { HeadlessEmulator } =
+    await import("../terminal/daemon/headless-emulator.ts");
+  const emulator = new HeadlessEmulator({
+    cols: snapshot.cols,
+    rows: snapshot.rows,
+    scrollback: MAX_TERMINAL_SNAPSHOT_LINES,
+    ...buildWindowsPtyCompatibilityOptions(windowsPty),
+  });
+  try {
+    await emulator.write(buildTerminalSnapshotRestoreSequence(snapshot));
+    emulator.setRestoredOscLinks(snapshot.oscLinks);
+    let limit = Math.min(snapshotMaxLines, MAX_TERMINAL_SNAPSHOT_LINES);
+    for (;;) {
+      const { scrollbackLines, ...content } = emulator.getSnapshot({
+        scrollbackRows: limit,
+      });
+      if (scrollbackLines <= limit && fits(result)) return succeeded(result);
+      const bounded = { ...metadata, ...content, truncated: true };
+      if (fits(bounded)) return succeeded(bounded);
+      if (!limit || !scrollbackLines) return failure("read_failed");
+      limit = Math.floor(Math.min(limit, scrollbackLines) / 2);
+    }
+  } finally {
+    emulator.dispose();
   }
 }
 
@@ -87,7 +154,10 @@ export async function handleTerminal(
       break;
     }
     case "terminal.list":
-      response = host.terminalManager.list();
+      response = host.terminalManager.publicList();
+      break;
+    case "terminal.finalScreen":
+      response = await finalScreen(store, request.params);
       break;
     case "terminal.seen":
       response = {
@@ -129,11 +199,7 @@ export async function handleTerminal(
       };
       break;
     case "terminal.close":
-      response = await host.terminalManager.closeTerminal(
-        operation,
-        request.params.terminalId,
-        request.params.confirm ?? false,
-      );
+      response = await closeTerminal(host, operation, request.params);
       break;
     case "terminal.closeAll":
       response = await closeAllTerminals(host, operation, request.params);

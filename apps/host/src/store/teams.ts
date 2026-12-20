@@ -6,6 +6,10 @@ import {
   type ReplacedModelSummary,
   type Team,
   type TeamDefinition,
+  type TeamHistory,
+  type TeamHistorySummary,
+  type TeamVersionListResult,
+  type TeamVersionReadResult,
   type TeamRecord,
   type TeamSettings,
   type TeamMethod,
@@ -22,7 +26,7 @@ import type {
   TeamConversation,
   TeamTask,
 } from "../teams/records.ts";
-import { teamChanges } from "../team-changes.ts";
+import { parentInstructionChanged, teamChanges } from "../team-changes.ts";
 import { englishTemplates, templates } from "../team-templates.ts";
 import { parseStoredAutomation } from "./automations.ts";
 import {
@@ -42,10 +46,10 @@ type TeamRow = {
 type VersionRow = {
   value_json: string;
 };
-function teamRecord(
-  row: TeamRow,
-  versions: VersionRow[],
-): TeamRecord & { hidden: boolean } {
+function parseHistory(row: VersionRow): TeamHistory {
+  return JSON.parse(row.value_json);
+}
+function currentTeam(row: TeamRow): { saved: Team; hidden: boolean } {
   return {
     hidden: row.hidden === 1,
     saved: {
@@ -54,8 +58,29 @@ function teamRecord(
       version: row.version,
       updated: row.updated,
     },
-    history: versions.map((version) => JSON.parse(version.value_json)),
   };
+}
+
+function teamCandidates(team: TeamDefinition) {
+  return [
+    team.parent,
+    ...team.roles.flatMap((role) => Object.values(role.candidates).flat()),
+  ];
+}
+
+function cliNames(teams: Team[], history: TeamHistory[] = []) {
+  const names = new Map(cliDefinitions.map(({ id, name }) => [id, name]));
+  for (const { replacedModel } of history) {
+    if (!replacedModel) continue;
+    for (const ref of [replacedModel.from, replacedModel.to])
+      if (ref.cliName) names.set(ref.cli, ref.cliName);
+  }
+  for (const team of teams) {
+    for (const candidate of teamCandidates(team)) {
+      if (candidate.cliName) names.set(candidate.cli, candidate.cliName);
+    }
+  }
+  return Object.fromEntries(names);
 }
 
 // Preserve the first conversation / last child in SQLite's row scan order.
@@ -172,19 +197,28 @@ export function createTeamsRepository({
   function putTeamConversation(value: TeamConversation): void {
     const json = JSON.stringify(value);
     database
-      .prepare("INSERT OR REPLACE INTO team_conversations VALUES (?, ?)")
+      .prepare(
+        `INSERT INTO team_conversations (id, value_json) VALUES (?, ?)
+        ON CONFLICT(id) DO UPDATE SET value_json = excluded.value_json`,
+      )
       .run(value.id, json);
     if (database.isTransaction) conversationIndex = undefined;
     else conversationIndex?.put(JSON.parse(json) as TeamConversation);
   }
   function putTeamTask(value: TeamTask): void {
     database
-      .prepare("INSERT OR REPLACE INTO team_tasks VALUES (?, ?)")
+      .prepare(
+        `INSERT INTO team_tasks (id, value_json) VALUES (?, ?)
+        ON CONFLICT(id) DO UPDATE SET value_json = excluded.value_json`,
+      )
       .run(value.id, JSON.stringify(value));
   }
   function putTeamChild(value: TeamChild): void {
     database
-      .prepare("INSERT OR REPLACE INTO team_children VALUES (?, ?)")
+      .prepare(
+        `INSERT INTO team_children (id, value_json) VALUES (?, ?)
+        ON CONFLICT(id) DO UPDATE SET value_json = excluded.value_json`,
+      )
       .run(value.id, JSON.stringify(value));
     if (database.isTransaction) childIndex = undefined;
     else childIndex?.put(childIdentity(value));
@@ -211,33 +245,119 @@ export function createTeamsRepository({
         }),
       );
   }
-  function readTeam(
-    id: string,
-  ): (TeamRecord & { hidden: boolean }) | undefined {
+  function readTeamCurrent(id: string) {
     const row = database
       .prepare(
         "SELECT id, definition_json, version, updated, hidden FROM teams WHERE id = ?",
       )
       .get(id) as TeamRow | undefined;
-    if (!row) return undefined;
+    return row && currentTeam(row);
+  }
+  function readTeam(id: string) {
+    const current = readTeamCurrent(id);
+    if (!current) return undefined;
     const versions = database
       .prepare(
         "SELECT value_json FROM team_versions WHERE team_id = ? ORDER BY version DESC",
       )
       .all(id) as VersionRow[];
-    return teamRecord(row, versions);
+    return { ...current, history: versions.map(parseHistory) };
   }
-  function listTeams(): TeamResultByMethod["teams.list"] {
+  function listCurrentTeams() {
     const rows = database
       .prepare(
         "SELECT id, definition_json, version, updated, hidden FROM teams",
       )
       .all() as TeamRow[];
-    const versions = database
+    return rows.map(currentTeam);
+  }
+  function readTeamVersion(
+    teamId: string,
+    version: number,
+  ): TeamHistory | undefined {
+    const row = database
       .prepare(
-        "SELECT team_id, value_json FROM team_versions ORDER BY team_id, version DESC",
+        "SELECT value_json FROM team_versions WHERE team_id = ? AND version = ?",
       )
-      .all() as (VersionRow & { team_id: string })[];
+      .get(teamId, version) as VersionRow | undefined;
+    return row && parseHistory(row);
+  }
+  function readTeamVersionDetail(
+    teamId: string,
+    version: number,
+  ): TeamVersionReadResult | undefined {
+    const entry = readTeamVersion(teamId, version);
+    return entry && { entry, cliNames: cliNames([entry.team], [entry]) };
+  }
+  function historySummary(
+    { team, editedFrom, ...summary }: TeamHistory & { editedFrom?: number },
+    previous?: TeamHistory,
+  ): TeamHistorySummary {
+    // Older entries lack the flag. The list supplies the previous version
+    // even at the page boundary; a memo or conflict only has one entry.
+    if (summary.parentInstructionChanged === undefined) {
+      const original =
+        summary.overwrote !== undefined && editedFrom !== undefined
+          ? readTeamVersion(team.id, editedFrom)
+          : undefined;
+      const before =
+        original ??
+        previous ??
+        (team.version > 1
+          ? readTeamVersion(team.id, team.version - 1)
+          : undefined);
+      summary.parentInstructionChanged = parentInstructionChanged(
+        before?.team,
+        team,
+      );
+    }
+    return { version: team.version, updated: team.updated, ...summary };
+  }
+  function listTeamVersions(
+    teamId: string,
+    {
+      beforeVersion,
+      limit = 50,
+    }: { beforeVersion?: number; limit?: number } = {},
+  ): TeamVersionListResult | undefined {
+    if (!database.prepare("SELECT 1 FROM teams WHERE id = ?").get(teamId))
+      return undefined;
+    const size = Math.min(limit, 200);
+    const rows = database
+      .prepare(
+        `SELECT value_json FROM team_versions WHERE team_id = ?
+        ${beforeVersion === undefined ? "" : "AND version < ?"}
+        ORDER BY version DESC LIMIT ?`,
+      )
+      .all(
+        teamId,
+        ...(beforeVersion === undefined ? [] : [beforeVersion]),
+        size + 1,
+      ) as VersionRow[];
+    const versions = rows.map(parseHistory);
+    const page = versions.slice(0, size);
+    return {
+      entries: page.map((entry, index) =>
+        historySummary(entry, versions[index + 1]),
+      ),
+      ...(versions.length > size
+        ? { nextBeforeVersion: page.at(-1)!.team.version }
+        : {}),
+      cliNames: cliNames(
+        page.map((entry) => entry.team),
+        page,
+      ),
+    };
+  }
+  function listTeams(includeHistory = true): TeamResultByMethod["teams.list"] {
+    const rows = listCurrentTeams();
+    const versions = includeHistory
+      ? (database
+          .prepare(
+            "SELECT team_id, value_json FROM team_versions ORDER BY team_id, version DESC",
+          )
+          .all() as (VersionRow & { team_id: string })[])
+      : [];
     const history = Map.groupBy(versions, (row) => row.team_id);
     const conversations = database
       .prepare(
@@ -252,8 +372,11 @@ export function createTeamsRepository({
     );
     const teams = rows
       .map((row) => ({
-        ...teamRecord(row, history.get(row.id) ?? []),
-        conversationCount: counts.get(row.id) ?? 0,
+        ...row,
+        ...(includeHistory
+          ? { history: (history.get(row.saved.id) ?? []).map(parseHistory) }
+          : {}),
+        conversationCount: counts.get(row.saved.id) ?? 0,
       }))
       .sort((a, b) => nameOrder(a.saved, b.saved));
     return {
@@ -263,22 +386,12 @@ export function createTeamsRepository({
       usageClis: cliDefinitions
         .filter((cli) => cli.supportsUsage)
         .map((cli) => cli.id),
-      cliNames: Object.fromEntries([
-        ...cliDefinitions.map((cli) => [cli.id, cli.name]),
-        ...teams
-          .flatMap((record) => [
-            ...record.history.map((entry) => entry.team),
-            record.saved,
-          ])
-          .flatMap((team) => [
-            team.parent,
-            ...team.roles.flatMap((role) =>
-              Object.values(role.candidates).flat(),
-            ),
-          ])
-          .filter((candidate) => candidate.cliName)
-          .map((candidate) => [candidate.cli, candidate.cliName!]),
-      ]),
+      cliNames: cliNames(
+        teams.flatMap((record) => [
+          ...(record.history ?? []).map((entry) => entry.team),
+          record.saved,
+        ]),
+      ),
     };
   }
 
@@ -287,11 +400,17 @@ export function createTeamsRepository({
   ): TeamModelReplaceResult {
     const conflicts: TeamModelReplaceConflict[] = [];
     const currentTeams = params.teams.map(({ teamId, baseVersion }) => {
-      const current = readTeam(teamId);
+      const current = readTeamCurrent(teamId);
       if (!current)
         conflicts.push({ kind: "team", teamId, conflict: "deleted" });
       else if (current.saved.version !== baseVersion)
-        conflicts.push({ kind: "team", teamId, conflict: "changed", current });
+        conflicts.push({
+          kind: "team",
+          teamId,
+          conflict: "changed",
+          current:
+            params.includeHistory === false ? current : readTeam(teamId)!,
+        });
       return current;
     });
     const automations: Automation[] = [];
@@ -346,14 +465,11 @@ export function createTeamsRepository({
     const to = withName(params.to);
     const teams = params.teams.map(
       ({ teamId, definition, replacedCount }, index) =>
-        writeTeam(
-          teamId,
-          definition,
-          currentTeams[index],
-          undefined,
-          undefined,
-          { from, to, count: replacedCount },
-        ),
+        writeTeam(teamId, definition, {
+          before: currentTeams[index],
+          includeHistory: params.includeHistory,
+          replacedModel: { from, to, count: replacedCount },
+        }),
     );
     for (const automation of automations)
       database
@@ -378,15 +494,30 @@ export function createTeamsRepository({
     method: M,
     params: TeamParamsByMethod[M],
   ): Response<TeamResultByMethod[M]> {
-    if (method === "teams.list")
-      return succeeded(listTeams()) as Response<TeamResultByMethod[M]>;
     const p = params as TeamParamsByMethod["teams.save"] &
       TeamParamsByMethod["teams.memo"] &
+      TeamParamsByMethod["teams.versions.list"] &
       TeamParamsByMethod["teams.create"] &
       TeamParamsByMethod["teams.hidden.set"] &
       TeamSettings;
+    if (method === "teams.list")
+      return succeeded(listTeams(p.includeHistory)) as Response<
+        TeamResultByMethod[M]
+      >;
+    if (method === "teams.versions.list" || method === "teams.version.read") {
+      const result =
+        method === "teams.versions.list"
+          ? listTeamVersions(p.teamId, p)
+          : readTeamVersionDetail(p.teamId, p.version);
+      return result
+        ? (succeeded(result) as Response<TeamResultByMethod[M]>)
+        : failure("invalid_request");
+    }
     if (method === "teams.read") {
-      const team = readTeam(p.teamId);
+      const team =
+        p.includeHistory === false
+          ? readTeamCurrent(p.teamId)
+          : readTeam(p.teamId);
       return team
         ? (succeeded(team) as Response<TeamResultByMethod[M]>)
         : failure("invalid_request");
@@ -400,27 +531,35 @@ export function createTeamsRepository({
           params as TeamParamsByMethod["teams.model.replace"],
         );
       } else if (method === "teams.settings") {
-        const settings = params as TeamSettings;
+        const update = params as TeamParamsByMethod["teams.settings"];
+        const settings = "patch" in update ? teamSettings() : update;
+        if ("patch" in update) {
+          settings.defaultTeam =
+            update.patch.defaultTeam ?? settings.defaultTeam;
+          for (const [key, value] of Object.entries(
+            update.patch.limits ?? {},
+          )) {
+            if (value === null) delete settings.limits[key];
+            else settings.limits[key] = value;
+          }
+        }
+        const current =
+          settings.defaultTeam && readTeamCurrent(settings.defaultTeam);
         result = {
-          defaultTeam:
-            settings.defaultTeam &&
-            readTeam(settings.defaultTeam) &&
-            !readTeam(settings.defaultTeam)!.hidden
-              ? settings.defaultTeam
-              : "",
+          defaultTeam: current && !current.hidden ? settings.defaultTeam : "",
           limits: settings.limits,
         };
         saveTeamSettings(result as TeamSettings);
       } else if (method === "teams.create" || method === "teams.duplicate") {
         const definition =
           method === "teams.duplicate"
-            ? readTeam(p.teamId)?.saved
+            ? readTeamCurrent(p.teamId)?.saved
             : (p.definition ??
               (p.template
                 ? (p.language === "en" ? englishTemplates : templates)[
                     p.template
                   ]
-                : readTeam(p.sourceId!)?.saved));
+                : readTeamCurrent(p.sourceId!)?.saved));
         if (!definition) return failure("invalid_request");
         const fresh = structuredClone(definition);
         if (p.name !== undefined) fresh.name = p.name;
@@ -438,9 +577,11 @@ export function createTeamsRepository({
           for (const candidate of Object.values(role.candidates).flat())
             candidate.id = randomUUID();
         }
-        result = writeTeam(randomUUID(), fresh);
+        result = writeTeam(randomUUID(), fresh, {
+          includeHistory: p.includeHistory,
+        });
       } else {
-        const record = readTeam(p.teamId);
+        const record = readTeamCurrent(p.teamId);
         if (!record) {
           if (method === "teams.save" && p.baseVersion !== undefined)
             result = { conflict: "deleted" };
@@ -450,7 +591,16 @@ export function createTeamsRepository({
           p.baseVersion !== undefined &&
           p.baseVersion !== record.saved.version
         ) {
-          result = { conflict: "changed", current: record };
+          result =
+            p.includeHistory === false
+              ? {
+                  conflict: "changed",
+                  current: record,
+                  latestHistory: historySummary(
+                    readTeamVersion(p.teamId, record.saved.version)!,
+                  ),
+                }
+              : { conflict: "changed", current: readTeam(p.teamId)! };
         } else if (method === "teams.hidden.set") {
           database
             .prepare("UPDATE teams SET hidden = ? WHERE id = ?")
@@ -460,13 +610,11 @@ export function createTeamsRepository({
             saveTeamSettings({ ...settings, defaultTeam: "" });
           result = { teamId: p.teamId, hidden: p.hidden };
         } else if (method === "teams.save")
-          result = writeTeam(
-            p.teamId,
-            p.definition,
-            record,
-            undefined,
-            p.editedFrom,
-          );
+          result = writeTeam(p.teamId, p.definition, {
+            before: record,
+            editedFrom: p.editedFrom,
+            includeHistory: p.includeHistory,
+          });
         else if (method === "teams.delete") {
           database.prepare("DELETE FROM teams WHERE id = ?").run(p.teamId);
           const settings = teamSettings();
@@ -474,12 +622,14 @@ export function createTeamsRepository({
             saveTeamSettings({ ...settings, defaultTeam: "" });
           result = { teamId: p.teamId };
         } else {
-          const entry = record.history.find(
-            (h) => h.team.version === p.version,
-          );
+          const entry = readTeamVersion(p.teamId, p.version);
           if (!entry) return failure("invalid_request");
           if (method === "teams.restore")
-            result = writeTeam(p.teamId, entry.team, record, p.version);
+            result = writeTeam(p.teamId, entry.team, {
+              before: record,
+              restoredFrom: p.version,
+              includeHistory: p.includeHistory,
+            });
           else {
             entry.memo = p.memo;
             database
@@ -487,7 +637,10 @@ export function createTeamsRepository({
                 "UPDATE team_versions SET value_json = ? WHERE team_id = ? AND version = ?",
               )
               .run(JSON.stringify(entry), p.teamId, p.version);
-            result = readTeam(p.teamId);
+            result =
+              p.includeHistory === false
+                ? { ...record, updatedHistory: historySummary(entry) }
+                : readTeam(p.teamId);
           }
         }
       }
@@ -498,10 +651,19 @@ export function createTeamsRepository({
   function writeTeam(
     id: string,
     definition: TeamDefinition,
-    before?: TeamRecord,
-    restoredFrom?: number,
-    editedFrom?: number,
-    replacedModel?: ReplacedModelSummary,
+    {
+      before,
+      includeHistory,
+      restoredFrom,
+      editedFrom,
+      replacedModel,
+    }: {
+      before?: TeamRecord;
+      includeHistory?: boolean;
+      restoredFrom?: number;
+      editedFrom?: number;
+      replacedModel?: ReplacedModelSummary;
+    },
   ): TeamRecord {
     const {
       name,
@@ -523,13 +685,8 @@ export function createTeamsRepository({
       ...(checkMinutes ? { checkMinutes } : {}),
       ...(backgroundWakeMinutes !== undefined ? { backgroundWakeMinutes } : {}),
     });
-    const names = new Map([
-      ...cliDefinitions.map((cli) => [cli.id, cli.name] as const),
-    ]);
-    for (const candidate of [
-      clean.parent,
-      ...clean.roles.flatMap((role) => Object.values(role.candidates).flat()),
-    ]) {
+    const names = new Map(cliDefinitions.map(({ id, name }) => [id, name]));
+    for (const candidate of teamCandidates(clean)) {
       const cliName = names.get(candidate.cli);
       if (cliName) candidate.cliName = cliName;
     }
@@ -540,13 +697,16 @@ export function createTeamsRepository({
       updated: new Date().toISOString(),
     };
     const original =
-      editedFrom !== undefined
-        ? before?.history.find((entry) => entry.team.version === editedFrom)
-            ?.team
-        : undefined;
-    const history = {
+      editedFrom === undefined
+        ? undefined
+        : readTeamVersion(id, editedFrom)?.team;
+    const history: TeamHistory = {
       team,
       summary: before ? "" : "Team created",
+      parentInstructionChanged: parentInstructionChanged(
+        original ?? before?.saved,
+        team,
+      ),
       ...(replacedModel ? { replacedModel } : {}),
       ...(restoredFrom === undefined
         ? before
@@ -569,7 +729,7 @@ export function createTeamsRepository({
         "INSERT INTO team_versions(team_id, version, value_json) VALUES (?, ?, ?)",
       )
       .run(id, team.version, JSON.stringify(history));
-    return readTeam(id)!;
+    return includeHistory === false ? readTeamCurrent(id)! : readTeam(id)!;
   }
   function removeTeamConversation(id: string): void {
     database.prepare("DELETE FROM team_conversations WHERE id = ?").run(id);
@@ -596,6 +756,11 @@ export function createTeamsRepository({
     putTeamTask,
     putTeamChild,
     teamSettings,
+    readTeamCurrent,
+    listCurrentTeams,
+    readTeamVersion,
+    listTeamVersions,
+    readTeamVersionDetail,
     readTeam,
     listTeams,
     teamOperation,

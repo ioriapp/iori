@@ -1,4 +1,4 @@
-import { test, expect } from "./fixtures/test.ts";
+import { test, expect, openFolder } from "./fixtures/test.ts";
 
 test.describe("日本語の連携設定", () => {
   test.use({ locale: "ja-JP" });
@@ -272,5 +272,70 @@ test(
     await expect(
       page.locator('[data-iori-value="display-text-size"]'),
     ).toBeVisible();
+  },
+);
+
+test(
+  "設定の取得失敗中にワークスペースを開いても再試行で保存済み設定を復元する",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    await app.open(page);
+    const display = async () => {
+      await page.getByRole("button", { name: "Settings", exact: true }).click();
+      await page.getByRole("button", { name: "Display", exact: true }).click();
+    };
+    await display();
+    const maximize = page.getByRole("switch", {
+      name: "Double-click a tab to maximize",
+    });
+    await maximize.uncheck();
+    await expect(
+      page.getByRole("status").filter({ hasText: "Saved" }).first(),
+    ).toBeVisible();
+    await app.faults.fail("native:native_load_client_preferences");
+    await page.reload();
+    await openFolder(page, app);
+    await display();
+    await expect(maximize).toBeChecked();
+    await app.faults.clear();
+    await page.getByRole("button", { name: "Retry", exact: true }).click();
+    await expect(maximize).not.toBeChecked();
+  },
+);
+
+test(
+  "別の設定を保存すると失敗した変更も再度保存する",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    await app.open(page);
+    const display = async () => {
+      await page.getByRole("button", { name: "Settings", exact: true }).click();
+      await page.getByRole("button", { name: "Display", exact: true }).click();
+    };
+    await display();
+    const maximize = page.getByRole("switch", {
+      name: "Double-click a tab to maximize",
+    });
+    await app.faults.fail("native:native_save_client_preferences");
+    await maximize.click();
+    await expect(
+      page.getByText("Could not save settings. Choose it again to retry."),
+    ).toBeVisible();
+    await app.faults.clear();
+    await page
+      .getByRole("button", { name: "Notifications", exact: true })
+      .click();
+    await page
+      .getByRole("switch", {
+        name: "Completion and failure notifications",
+        exact: true,
+      })
+      .uncheck();
+    await expect(
+      page.getByRole("status").filter({ hasText: "Saved" }).first(),
+    ).toBeVisible();
+    await page.reload();
+    await display();
+    await expect(maximize).not.toBeChecked();
   },
 );

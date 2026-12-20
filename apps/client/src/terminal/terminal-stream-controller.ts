@@ -87,6 +87,7 @@ export class TerminalStreamController {
     allowStopped = false,
     input = false,
     onFailure?: () => void,
+    onWritten?: () => void,
   ) => {
     const { id, opened } = this.#state;
     if (!id || !this.#canSend(allowStopped)) return false;
@@ -112,6 +113,7 @@ export class TerminalStreamController {
               : message;
           await native.terminalWrite(id, JSON.stringify(frame));
         }
+        onWritten?.();
         if (claimsSize && this.#state.id === id) this.#sizeOwner = this.#viewId;
       })
       .catch(() => {

@@ -30,7 +30,7 @@ import type {
   ResultByMethod,
   Worktree,
 } from "@iori/protocol";
-import { isValidFolderName } from "@iori/protocol";
+import { isValidFolderName, MAX_FRAME_BYTES } from "@iori/protocol";
 import { HostStore, type Mutation, type StoreContext } from "./store.ts";
 import { folderRoots } from "./folders-native.ts";
 
@@ -214,8 +214,8 @@ async function listGitWorktrees(
   if (records[0] && relative(normalize(records[0].path), primaryPath) === "") {
     const registered = new Set(records.map((item) => normalize(item.path)));
     for (const path of store.allocatedWorktrees(primaryPath)) {
-      if (!registered.has(path) && !(await pathIsDirectory(path)))
-        store.releaseWorktreePort(path);
+      if (!registered.has(path))
+        await store.releaseMissingWorktreePort(path, primaryPath);
     }
   }
   for (const worktree of existing)
@@ -868,7 +868,26 @@ export class WorkspaceService {
   }
 
   snapshot(): FolderHistoryItem[] {
-    return this.#folders.map((folder) => this.#summary(folder));
+    // Reserve room for every sidebar entry, including its live worktrees.
+    // The remaining budget goes to recent paths in their original order.
+    const sidebar = new Map<string, FolderHistoryItem>();
+    let remaining = (MAX_FRAME_BYTES * 3) / 4;
+    for (const folder of this.#folders) {
+      if (!folder.inSidebar) continue;
+      const item = this.#summary(folder);
+      sidebar.set(folder.path, item);
+      remaining -= Buffer.byteLength(JSON.stringify(item)) + 1;
+    }
+    const folders: FolderHistoryItem[] = [];
+    for (const folder of this.#folders) {
+      if (folder.inSidebar) folders.push(sidebar.get(folder.path)!);
+      else if (remaining > 0) {
+        const item = this.#summary(folder);
+        remaining -= Buffer.byteLength(JSON.stringify(item)) + 1;
+        if (remaining >= 0) folders.push(item);
+      }
+    }
+    return folders;
   }
 
   async history(

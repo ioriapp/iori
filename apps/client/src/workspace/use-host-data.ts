@@ -19,6 +19,7 @@ import type {
 } from "@iori/protocol";
 import type { ShellStatus } from "../CliLauncher.tsx";
 import { connection } from "../connection.ts";
+import { readFolderHistory } from "./folder-history.ts";
 import { hostPathKey, samePath } from "../host-path.ts";
 import {
   WorkspaceHistory,
@@ -448,13 +449,10 @@ export function useHostData({
       const done = startupTiming?.measure(
         priorityPath ? "folders.priority" : "folders.history",
       );
-      const result = await connection
-        .requestHost(
-          hostKey,
-          "folders.history",
-          priorityPath ? { priorityPath } : {},
-        )
-        .catch(() => undefined);
+      const result = await readFolderHistory(
+        (params) => connection.requestHost(hostKey, "folders.history", params),
+        priorityPath,
+      ).catch(() => undefined);
       done?.(
         !!result?.ok,
         result?.ok ? result.result.folders.length : undefined,

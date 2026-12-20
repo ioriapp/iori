@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
+import { readFolderHistory } from "../../apps/client/src/workspace/folder-history.ts";
 import { linkGit } from "../../verification/host/environment.mjs";
 import { runHostTest } from "../../verification/host/process.mjs";
 
@@ -140,4 +141,78 @@ test("Terminal一覧が大きくても初回のsnapshotにフォルダー一覧�
     const { terminals } = await client.request("terminal.list");
     assert.equal(terminals.length, count);
     assert.ok(Buffer.byteLength(JSON.stringify(terminals)) > 512 * 1024);
+  }));
+
+test("サイドバー外の履歴が4 MiBを超えても、登録中の全件と最新の履歴を取得できる", (t) =>
+  runHostTest(t, async ({ client, dataRoot, restart }) => {
+    const sidebar = [dataRoot, join(dataRoot, "other")];
+    await mkdir(sidebar[1]);
+    for (const path of sidebar) await client.request("folders.open", { path });
+    const segment = "作業".repeat(32);
+    const recent = (i) => join(dataRoot, segment, segment, segment, String(i));
+    const count = 4000;
+    client = await restart({
+      whileStopped: () => {
+        using db = new DatabaseSync(join(dataRoot, "iori-host", "host.sqlite"));
+        const insert = db.prepare(
+          "INSERT INTO folder_history VALUES (?, ?, 'folder', ?)",
+        );
+        const now = Date.now();
+        db.exec("BEGIN");
+        for (let i = 1; i <= count; i++)
+          insert.run(recent(i), recent(i), now + i);
+        db.exec("COMMIT");
+      },
+    });
+    const result = await client.request("folders.history");
+    assert.ok(Buffer.byteLength(JSON.stringify(result)) < 4 * 1024 * 1024);
+    assert.deepEqual(
+      result.folders
+        .filter((item) => item.inSidebar)
+        .sort((a, b) => a.sidebarPosition - b.sidebarPosition)
+        .map((item) => item.path),
+      sidebar,
+    );
+    const history = result.folders.filter((item) => !item.inSidebar);
+    assert.ok(history.length > 0 && history.length < count);
+    assert.ok(history.every((item, i) => item.path === recent(count - i)));
+  }));
+
+test("サイドバーのworktreeだけで4 MiBを超えても全件を順に取得できる", (t) =>
+  runHostTest(t, async ({ client, dataRoot, restart }) => {
+    await client.request("folders.open", { path: dataRoot });
+    const root = join(dataRoot, "repository");
+    const count = 4000;
+    const segments = Array(6).fill("作業".repeat(32));
+    const path = (i) => join(root, ...segments, String(i));
+    client = await restart({
+      whileStopped: () => {
+        using db = new DatabaseSync(join(dataRoot, "iori-host", "host.sqlite"));
+        db.exec("BEGIN");
+        db.prepare("INSERT INTO sidebar_targets VALUES (?, 'git', 1)").run(
+          root,
+        );
+        db.prepare("INSERT INTO folder_history VALUES (?, ?, 'git', 1)").run(
+          root,
+          root,
+        );
+        const insert = db.prepare(
+          "INSERT INTO workspace_worktrees (workspace_path, path, detached, is_primary) VALUES (?, ?, 0, 0)",
+        );
+        for (let i = 0; i < count; i++) insert.run(root, path(i));
+        db.exec("COMMIT");
+      },
+    });
+    const history = await readFolderHistory(async (params) => ({
+      ok: true,
+      result: await client.request("folders.history", params),
+    }));
+    assert.ok(history.ok);
+    assert.deepEqual(
+      history.result.folders.map((item) => item.path),
+      [dataRoot, root],
+    );
+    const trees = history.result.folders[1].worktrees;
+    assert.equal(trees.length, count);
+    assert.ok(trees.every((tree, i) => tree.path === path(i)));
   }));

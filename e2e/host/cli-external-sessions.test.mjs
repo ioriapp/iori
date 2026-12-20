@@ -5,6 +5,10 @@ import { devNull } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { linkGit, writeFakeCli } from "../../verification/host/environment.mjs";
+import {
+  actorCommand,
+  registerScriptedCli,
+} from "../../verification/host/scripted-definition.mjs";
 import { runHostTest } from "../../verification/host/process.mjs";
 import { stopTerminalDaemon } from "../../verification/terminal/daemon-process.mjs";
 
@@ -34,7 +38,7 @@ async function claudeSession(root, id, cwd, records, updatedAt) {
   await utimes(file, updatedAt, updatedAt);
 }
 
-async function prepareClaude(root) {
+async function prepareClaudeSessions(root) {
   const project = join(root, "project");
   await mkdir(project);
   await mkdir(cliEnvironment(root).CODEX_HOME);
@@ -45,6 +49,11 @@ async function prepareClaude(root) {
     [{ type: "custom-title", customTitle: "Review Bearer secret-token-123" }],
     timestamp,
   );
+  return cliEnvironment(root);
+}
+
+async function prepareClaude(root) {
+  const environment = await prepareClaudeSessions(root);
   await writeFakeCli(
     join(root, "bin"),
     "claude",
@@ -63,7 +72,7 @@ if (args.includes("--version")) {
 }
 `,
   );
-  return cliEnvironment(root);
+  return environment;
 }
 
 async function installCodex(root, threads) {
@@ -239,4 +248,129 @@ test("外部の会話を同じ Terminal で開き、Host 再起動後もタブ�
       await expectClaudeResume(restarted, terminal.id, 2);
     },
     { prepareEnvironment: prepareClaude },
+  ));
+
+test("終了した子のClaude Codeの会話は外部会話に表示せず単独でも再開しない", (t) =>
+  runHostTest(
+    t,
+    async ({ client, dataRoot, stage, restart }) => {
+      const cwd = join(dataRoot, "project");
+      const cli = await registerScriptedCli(client, dataRoot, {
+        capturePrompts: true,
+      });
+      const candidate = {
+        id: "parent",
+        cli,
+        model: "",
+        tools: [],
+        minimum: "",
+      };
+      const { saved } = await client.request("teams.create", {
+        definition: {
+          name: "Session team",
+          description: "",
+          instruction: "",
+          parent: candidate,
+          roles: [
+            {
+              id: "worker",
+              name: "Worker",
+              when: "",
+              limit: "",
+              reuse: true,
+              split: false,
+              instruction: "",
+              request: "",
+              report: "",
+              candidates: {
+                high: [],
+                low: [],
+                medium: [{ ...candidate, id: "worker-cli", cli: "claude" }],
+              },
+            },
+          ],
+        },
+      });
+      const { terminal } = await client.request("team.launch", {
+        teamId: saved.id,
+        cwd,
+      });
+      const parent = await client.terminal(terminal.id);
+      await parent.output("ACTOR_PROMPT:");
+      const events = await client.events();
+      await events.waitFor((event) => event.type === "snapshot");
+      stage("Claude Codeの子に委譲する");
+      const { data } = await actorCommand(parent, "delegate", [
+        "delegate",
+        "--role",
+        "Worker",
+        "--difficulty",
+        "medium",
+        "--title",
+        "Check files",
+        "--worktree",
+        "parent",
+        "--body",
+        "Check the files.",
+      ]);
+      const { child } = await events.waitFor(
+        (event) =>
+          event.type === "teams.child.updated" &&
+          event.child.id === data.child &&
+          event.child.state === "running",
+      );
+      stage("台本CLIのセッションIDを取得する");
+      const worker = await client.terminal(child.terminalId);
+      const output = await worker.output(/RESPONSE_SESSION:[a-f0-9-]+\r?\n/u);
+      stage("子の報告を親が受け入れる");
+      await actorCommand(worker, "report", ["report", "--body", "Checked."]);
+      const childSession = output.match(/RESPONSE_SESSION:([a-f0-9-]+)/u)[1];
+      await claudeSession(dataRoot, childSession, cwd, [], timestamp + 10);
+      await parent.output(/ACTOR_INPUT:.*reported\./u);
+      await actorCommand(parent, "accept", [
+        "finish",
+        child.id,
+        "--decision",
+        "accept",
+        "--reason",
+        "Verified",
+        "--worktree",
+        "keep",
+      ]);
+      const { terminals } = await client.request("terminal.list");
+      assert.ok(!terminals.some((item) => item.id === child.terminalId));
+      stage("再起動後も同じフォルダーの外部会話だけを表示する");
+      const restarted = await restart();
+      const { sessions } = await restarted.request("cli.sessions.list", {
+        cwd,
+      });
+      assert.deepEqual(
+        sessions.map((item) => item.sessionId),
+        [sessionId],
+      );
+      await assert.rejects(
+        restarted.request("cli.launch", {
+          cliId: "claude",
+          sessionId: childSession,
+          cwd,
+        }),
+        /invalid_request/u,
+      );
+    },
+    {
+      async prepareEnvironment(root) {
+        const env = await prepareClaudeSessions(root);
+        const script = new URL(
+          "../../verification/host/response-cli.mjs",
+          import.meta.url,
+        );
+        await writeFakeCli(
+          join(root, "bin"),
+          "claude",
+          `if(process.argv.includes("--version")) console.log("2.1.0 (Claude Code)");
+else if(process.stdin.isTTY && !process.argv.includes("-p")) await import(${JSON.stringify(script.href)});`,
+        );
+        return env;
+      },
+    },
   ));

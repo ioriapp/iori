@@ -7,6 +7,7 @@ import {
   type RequestParamsByMethod,
   type Response,
   type TerminalCloseAllResult,
+  type TerminalClosedResult,
   type TerminalCloseItem,
   type TerminalCloseWorking,
   type TerminalSummary,
@@ -17,8 +18,7 @@ import type { TeamChild } from "../teams/records.ts";
 
 type Params = RequestParamsByMethod["terminal.closeAll"];
 type Target = { summary: TerminalSummary; children: TeamChild[] };
-const unfinished = (child: TeamChild) =>
-  child.state !== "finished" && child.state !== "stopped";
+const unfinished = (child: TeamChild) => child.state !== "finished";
 
 async function pathCandidates(path: string) {
   return [path, await realpath(path).catch(() => path)];
@@ -114,6 +114,21 @@ async function terminalWorking(
 
 const workOrder = { running: 0, approval: 1, question: 2, team: 3, idle: 4 };
 
+function childWorking(host: HostServices, child: TeamChild) {
+  if (child.state === "finished") return;
+  const id = child.terminalId;
+  const status = id ? host.terminalManager.summary(id)?.cliStatus : undefined;
+  if (
+    child.state === "reported" ||
+    child.state === "failed" ||
+    child.state === "stopped"
+  )
+    return id && host.terminalManager.isCliRunning(id)
+      ? (cliWorkState(status) ?? "running")
+      : undefined;
+  return cliWorkState(status, child) ?? "running";
+}
+
 async function workingItems(host: HostServices, targets: Target[]) {
   const found: (TerminalCloseWorking & { at: number })[] = [];
   const seen = new Set<string>();
@@ -123,10 +138,7 @@ async function workingItems(host: HostServices, targets: Target[]) {
     for (const child of children) {
       if (seen.has(child.id)) continue;
       seen.add(child.id);
-      const status = child.terminalId
-        ? host.terminalManager.summary(child.terminalId)?.cliStatus
-        : undefined;
-      const state = cliWorkState(status, child);
+      const state = childWorking(host, child);
       if (state)
         found.push({
           id: child.id,
@@ -191,28 +203,68 @@ function closeItems(targets: Target[], working: TerminalCloseWorking[]) {
   );
 }
 
-async function closeTarget(
+export async function closeTerminal(
   host: HostServices,
   context: StoreContext,
-  { summary, children }: Target,
-): Promise<boolean> {
-  for (const child of children) {
-    const stopped = await host.teamManager.stopChild(
-      { ...context, operationId: randomUUID() },
-      child.id,
-    );
+  {
+    terminalId,
+    confirm = false,
+    confirmedIds,
+  }: RequestParamsByMethod["terminal.close"],
+): Promise<Response<TerminalClosedResult>> {
+  const previous =
+    host.store.terminalOperationResult<TerminalClosedResult>(context);
+  if (previous) return { ok: true, result: previous };
+  const parent = host.store.teamConversationByTerminal(terminalId);
+  if (!parent || !host.store.terminalSummary(terminalId)) {
     if (
-      !stopped.ok &&
-      host.store.teamChildren().some((c) => c.id === child.id && unfinished(c))
+      host.store.isPreviousParent(terminalId) ||
+      host.store.teamChildIdentityByTerminal(terminalId)
     )
-      return false;
+      return { ok: false, error: { code: "invalid_request" } };
+    return host.terminalManager.closeTerminal(context, terminalId, confirm);
   }
-  const closed = await host.terminalManager.closeTerminal(
-    { ...context, operationId: randomUUID() },
-    summary.id,
-    true,
-  );
-  return closed.ok;
+  const confirmed = new Set(confirmedIds);
+  const summary = host.terminalManager.summary(terminalId);
+  const own = summary && (await terminalWorking(host, summary));
+  const activity = !confirm
+    ? await host.terminalManager.shellActivity(terminalId)
+    : undefined;
+  const workingChildren: TerminalCloseWorking[] = [];
+  try {
+    const closed = await host.teamManager.closeParent(
+      parent.id,
+      terminalId,
+      (children) => {
+        workingChildren.length = 0;
+        for (const child of children.sort(creationOrder)) {
+          const state = childWorking(host, child);
+          if (state)
+            workingChildren.push({ id: child.id, name: child.title, state });
+        }
+        return confirm
+          ? workingChildren.every((item) => confirmed.has(item.id))
+          : !own && !activity?.busy && !workingChildren.length;
+      },
+    );
+    if (!closed) {
+      return {
+        ok: true,
+        result: {
+          terminalId,
+          confirmationRequired: true,
+          isTeamParent: true,
+          command: activity?.command ?? own?.command,
+          workingChildren,
+        },
+      };
+    }
+    const result = { terminalId };
+    host.store.saveTerminalOperationResult(context, result);
+    return { ok: true, result };
+  } catch {
+    return { ok: false, error: { code: "internal_error" } };
+  }
 }
 
 async function inspectAndClose(
@@ -221,10 +273,7 @@ async function inspectAndClose(
   params: Params,
 ): Promise<Response<TerminalCloseAllResult>> {
   const matches = await closeTargets(host, params.paths);
-  const selected =
-    !params.preview && params.terminalIds
-      ? new Set(params.terminalIds)
-      : undefined;
+  const selected = params.terminalIds ? new Set(params.terminalIds) : undefined;
   const targets = selected
     ? matches.filter(({ summary }) => selected.has(summary.id))
     : matches;
@@ -247,8 +296,33 @@ async function inspectAndClose(
     };
   }
   for (const target of targets) {
-    const closed = await closeTarget(host, context, target).catch(() => false);
-    (closed ? result.closedIds : result.failedIds).push(target.summary.id);
+    const closed = await closeTerminal(
+      host,
+      { ...context, operationId: randomUUID() },
+      {
+        terminalId: target.summary.id,
+        confirm: true,
+        confirmedIds: params.confirmedIds,
+      },
+    ).catch(() => undefined);
+    if (closed?.ok && closed.result.confirmationRequired) {
+      const refreshed = await inspectAndClose(host, context, {
+        ...params,
+        preview: true,
+        terminalIds: targets.map((t) => t.summary.id),
+      });
+      if (refreshed.ok)
+        return {
+          ok: true,
+          result: {
+            ...refreshed.result,
+            closedIds: result.closedIds,
+            failedIds: result.failedIds,
+          },
+        };
+      return refreshed;
+    }
+    (closed?.ok ? result.closedIds : result.failedIds).push(target.summary.id);
   }
   host.store.saveTerminalOperationResult(context, result);
   return { ok: true, result };

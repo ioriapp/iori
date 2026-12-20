@@ -8,6 +8,7 @@ import {
   test,
   expect,
   openFolder,
+  sendLine,
   terminalId,
   visibleTerminal,
 } from "./fixtures/test.ts";
@@ -163,6 +164,10 @@ async function mergedWithDrafts(folder: string) {
 async function openCleanup(page: Page, app: App, mobile = false) {
   await app.open(page);
   await openFolder(page, app, mobile);
+  return cleanupDialog(page, mobile);
+}
+
+async function cleanupDialog(page: Page, mobile = false) {
   await sidebar(page, mobile);
   const project = page.getByRole("button", { name: "project", exact: true });
   if (mobile) await longPress(project);
@@ -268,6 +273,81 @@ test(
 );
 
 test("取り込み済みのworktreeを片付ける", { tag: "@desktop" }, cleanup(false));
+
+test(
+  "一括削除で変更の再確認と別の候補の失敗通知を表示し、削除済みの候補を一覧から外す",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    const clean = await mergedWorktree(app.folder, "clean");
+    const locked = await mergedWorktree(app.folder, "locked");
+    const review = await mergedWorktree(app.folder, "review");
+    git(
+      app.folder,
+      "worktree",
+      "lock",
+      "--reason",
+      "Keep this checkout",
+      locked,
+    );
+    await app.request("workspace.commands.set", {
+      path: app.folder,
+      removeCommand: `node -e "if(process.cwd().endsWith('-review')) require('fs').writeFileSync('draft.txt','draft')"`,
+    });
+    const dialog = await openCleanup(page, app);
+    await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+    const check = page.getByRole("dialog", { name: "Delete worktree?" });
+    await expect(
+      check.getByText(/What will be deleted has changed/),
+    ).toBeVisible();
+    await expect(check.getByText("draft.txt", { exact: true })).toBeVisible();
+    await check.getByRole("button", { name: "Cancel" }).click();
+    const row = (path: string) =>
+      page.locator(`[data-iori-worktree-path=${JSON.stringify(path)}]`);
+    await expect(row(clean)).toHaveCount(0);
+    await expect(row(review)).toBeVisible();
+    await expect(row(locked)).toBeVisible();
+    const toast = page.locator('[data-iori-removal-failure="true"]');
+    await expect(toast).toContainText("Keep this checkout");
+    await expect(toast.getByRole("button", { name: "Retry…" })).toBeVisible();
+  },
+);
+
+test(
+  "実行中のシェルに停止の警告を表示し、一括削除では入力待ちの候補だけを選択する",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    const busy = await mergedWorktree(app.folder, "busy");
+    const idle = await mergedWorktree(app.folder, "idle");
+    await app.open(page);
+    await openFolder(page, app);
+    await app.request("terminal.create", { cwd: idle, shell: "bash" });
+    const { terminal } = await app.request("terminal.create", {
+      cwd: busy,
+      shell: "bash",
+    });
+    await page.locator(`[data-iori-terminal-row="${terminal.id}"]`).click();
+    await sendLine(
+      visibleTerminal(page),
+      `node -e "console.log('COMMAND_' + 'READY'); process.stdin.resume()"`,
+    );
+    await app.terminalText(terminal.id, "COMMAND_READY");
+    const dialog = await cleanupDialog(page);
+    await expect(dialog.getByRole("checkbox", { name: "idle" })).toBeChecked();
+    await expect(
+      dialog.getByRole("checkbox", { name: "busy" }),
+    ).not.toBeChecked();
+    await expect(dialog.getByText(/· Running/)).toBeVisible();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    const single = await openRemoval(page, busy, false);
+    await expect(
+      single.getByText("Work in progress will be stopped"),
+    ).toBeVisible();
+    await expect(single.getByText("Running", { exact: true })).toBeVisible();
+  },
+);
+
 test(
   "スマホで取り込み済みのworktreeを片付ける",
   { tag: "@phone" },

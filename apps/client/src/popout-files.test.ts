@@ -32,6 +32,7 @@ registerHooks({
 
 const {
   isPopoutFilesTab,
+  samePopoutTarget,
   mergePopoutViewStateIntoViews,
   parseMainToPopoutMessage,
   parsePopoutFilesPayload,
@@ -73,6 +74,7 @@ const payload: PopoutFilesPayload = {
   scopeKey: "host-a:/work/app",
   tabId: "tab-1",
   panelId: "panel-1",
+  dockPanelId: "dock-1",
   hostKey: "host-a",
   hostLabel: "Build machine",
   connectionId: "connection-1",
@@ -278,8 +280,8 @@ test("each message the main window sends to the pop-out is read back as sent", (
       request: { tabId: "tab-1", path: "src/a.ts", baseBranch: "main", id: 5 },
     },
     { kind: "open-diff", request: { tabId: "tab-1", path: "src/a.ts", id: 6 } },
-    { kind: "return-to-main" },
-    { kind: "close-tab" },
+    { kind: "return-to-main", scopeKey: "s", tabId: "t", panelId: "p" },
+    { kind: "close-tab", scopeKey: "s", tabId: "t", panelId: "p" },
   ];
   for (const message of messages)
     assert.deepEqual(
@@ -490,4 +492,25 @@ test("saved pop-out state is validated before merging", () => {
   );
   assert.equal(parseSavedPopoutFilesState(null), null);
   assert.equal(parseSavedPopoutFilesState({ scopeKey: "a" }), null);
+});
+
+test("切り替え完了と閉じる操作は別ウィンドウの表示対象を識別する", () => {
+  const target = {
+    scopeKey: payload.scopeKey,
+    tabId: payload.tabId,
+    panelId: payload.panelId,
+  };
+  const shown = { kind: "shown", payload };
+  const close = parseMainToPopoutMessage(
+    JSON.stringify({ kind: "close-tab", ...target }),
+  );
+  assert.ok(close?.kind === "close-tab");
+  assert.equal(samePopoutTarget(payload, close), true);
+  for (const field of ["scopeKey", "tabId", "panelId"])
+    assert.equal(
+      samePopoutTarget({ ...payload, [field]: "other" }, close),
+      false,
+    );
+  assert.deepEqual(parsePopoutToMainMessage(JSON.stringify(shown)), shown);
+  assert.equal(parseMainToPopoutMessage('{"kind":"close-tab"}'), null);
 });

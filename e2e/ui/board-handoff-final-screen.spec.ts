@@ -77,6 +77,28 @@ test(
     await page.locator('[data-iori-action="board-finished"]').click();
     const handedOff = page.locator(`[data-iori-board-agent="${firstChild}"]`);
     await handedOff.getByRole("button", { expanded: false }).click();
+    const openParent = handedOff.getByRole("button", {
+      name: "Open orchestrator conversation",
+    });
+    await expect(openParent).toBeVisible();
+    await page.locator('[data-iori-action="board-menu"]').click();
+    await page
+      .getByRole("menuitem", { name: "Hand off to a new session…" })
+      .click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: "Stop and hand off" }).click();
+    await expect(dialog).toBeHidden();
+    const row = page
+      .locator("[data-iori-terminal-row]")
+      .filter({ hasText: "Handoff team" });
+    await expect(row).not.toHaveAttribute("data-iori-terminal-row", parent);
+    const current = (await row.getAttribute("data-iori-terminal-row"))!;
+    await openParent.click();
+    await expect(visibleTerminal(page)).toHaveAttribute(
+      "data-iori-terminal-id",
+      current,
+    );
+    await page.getByRole("tab", { name: "Board", exact: true }).click();
     await handedOff
       .getByRole("button", { name: "Open final screen", exact: true })
       .click();

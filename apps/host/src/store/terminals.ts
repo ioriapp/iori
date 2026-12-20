@@ -40,6 +40,8 @@ export interface StoredCli {
   };
 }
 export interface WorktreeSetup {
+  // Keep the original request until setup finishes, even when its temporary route is gone.
+  automation?: { runId: string; instruction: string };
   command: string;
   rootPath: string;
 }
@@ -207,12 +209,11 @@ export function createTerminalsRepository(
     return row ? toStoredTerminal(row) : undefined;
   }
 
-  function hasTerminalSnapshot(id: string): boolean {
-    return !!database
-      .prepare(
-        "SELECT 1 FROM terminals WHERE id = ? AND snapshot_json IS NOT NULL",
-      )
-      .get(id);
+  const snapshotExists = database.prepare(
+    "SELECT 1 FROM terminals WHERE id = ? AND snapshot_json IS NOT NULL AND snapshot_json <> ''",
+  );
+  function hasTerminalSnapshot(id: string) {
+    return !!snapshotExists.get(id);
   }
 
   function setTerminalImageSequence(id: string, imageSequence: number): void {

@@ -533,3 +533,53 @@ test("window-scoped events are listened for as the current webview window", asyn
     for (const stop of stops) stop();
   }
 });
+
+test("a download cancels the temporary save if the revision or size changes", async (t) => {
+  const { saveFile } = await import("./files/save-file.ts");
+  t.after(clearMocks);
+  mockWindows("main");
+  const controller = new ConnectionController();
+  t.mock.method(controller, "connectionIdOf", () => "connection");
+  t.mock.method(controller, "getSnapshot", () => ({
+    connectedHosts: ["host"],
+  }));
+  for (const change of [{ revision: "new" }, { sizeBytes: 3 }]) {
+    const commands: string[] = [];
+    mockIPC((command, args) => {
+      if (command === "native_request" && args && "json" in args) {
+        const {
+          params: { offset },
+        } = JSON.parse(String(args.json));
+        return JSON.stringify({
+          ok: true,
+          result: {
+            offset,
+            nextOffset: offset + 1,
+            bytesBase64: offset ? "Yg==" : "YQ==",
+            eof: offset > 0,
+            sizeBytes: 2,
+            revision: "original",
+            ...(offset ? change : {}),
+          },
+        });
+      }
+      commands.push(command);
+      if (command === "native_file_save_begin") return "temporary";
+    });
+    await assert.rejects(
+      saveFile(
+        createReadingTransport("host", controller),
+        "/project",
+        "notes.txt",
+        new AbortController().signal,
+        () => {},
+        (task) => task(),
+      ),
+    );
+    assert.deepEqual(commands, [
+      "native_file_save_begin",
+      "native_file_save_write",
+      "native_file_save_cancel",
+    ]);
+  }
+});

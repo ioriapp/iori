@@ -22,7 +22,7 @@ import type {
   TeamParamsByMethod,
   TerminalCreatedResult,
 } from "@iori/protocol";
-import { issueWorktreeName } from "@iori/protocol";
+import { childWorkState, issueWorktreeName } from "@iori/protocol";
 import { repositoryIssues, type RepositoryIssues } from "../forge-issues.ts";
 import { ForgeReadError, forgeReadFailure } from "../forge/failure.ts";
 import type { ForgeDetection } from "../forge/adapters.ts";
@@ -282,7 +282,7 @@ export class AutomationManager {
   received(id: string): Promise<Response<{ received: AutomationReceived }>> {
     return this.#serial(async () => {
       const run = this.store.automationRun(id);
-      if (run?.trigger !== "webhook")
+      if (run?.trigger !== "webhook" || run.receivedOmitted)
         return { ok: false, error: { code: "invalid_request" } };
       const received: AutomationReceived = JSON.parse(
         await readFile(this.#receivedFile(run), "utf8"),
@@ -311,11 +311,14 @@ export class AutomationManager {
             ? { reason: "busy" as const }
             : {}),
       };
-      const directory = join(this.root, "automation-files", id);
-      await mkdir(directory, { recursive: true, mode: 0o700 });
-      await writeFile(this.#receivedFile(run), JSON.stringify(received), {
-        mode: 0o600,
-      });
+      if (run.reason) run.receivedOmitted = true;
+      else {
+        const directory = join(this.root, "automation-files", id);
+        await mkdir(directory, { recursive: true, mode: 0o700 });
+        await writeFile(this.#receivedFile(run), JSON.stringify(received), {
+          mode: 0o600,
+        });
+      }
       this.store.claimAutomationRun(run);
       this.publish({ type: "automation.changed" });
       respond(run);
@@ -346,7 +349,9 @@ export class AutomationManager {
       const automation = this.store.automations().find((a) => a.id === id);
       if (!automation) return { ok: false, error: { code: "invalid_request" } };
       const runId = `manual:${context.clientPublicKey}:${context.operationId}`;
-      const stored = this.store.automationRuns(id).find((r) => r.id === runId);
+      const stored = this.store.automationRun(runId);
+      if (stored && stored.automationId !== id)
+        return { ok: false, error: { code: "invalid_request" } };
       const run =
         stored ??
         (await this.#execute(automation, {
@@ -474,7 +479,7 @@ export class AutomationManager {
   async #pollIssue(snapshot: Automation): Promise<void> {
     if (this.#closed || !snapshot.enabled || !snapshot.issue) return;
     const revision = this.#issueRevisions.get(snapshot.id);
-    const since = this.store.automationIssueStart(snapshot.id)!;
+    let since = this.store.automationIssueStart(snapshot.id)!;
     let issues: RepositoryIssues | undefined;
     try {
       const resolved = await repositoryIssues(
@@ -501,6 +506,8 @@ export class AutomationManager {
         target.repo,
         snapshot.issue.label,
       ]);
+      if (!this.#currentIssueAutomation(snapshot, revision, since)) return;
+      since = this.store.observeIssueTarget(snapshot.id, key, since);
       const saved = this.#issueCache.get(snapshot.id);
       const result = await issues.reader.issueMarks(
         target,
@@ -519,18 +526,17 @@ export class AutomationManager {
         this.#issueCache.set(automation.id, { key, entries: result.cache });
         this.#setIssueError(automation.id, undefined);
         if (this.#busy(automation)) return;
-        const runs = this.store.automationRuns(automation.id);
         const mark = result.marks
           .filter(
             (value) =>
               value.at >= Math.floor(since / 1000) * 1000 &&
               value.login &&
               value.login.toLowerCase() === value.account.toLowerCase() &&
-              !runs.some(
-                (run) =>
-                  run.trigger === "issue" &&
-                  run.issue?.number === value.issue.number &&
-                  run.scheduledAt === value.at,
+              !this.store.automationHasIssueRun(
+                automation.id,
+                key,
+                value.issue,
+                value.at,
               ),
           )
           .sort((a, b) => a.at - b.at)[0];
@@ -540,6 +546,7 @@ export class AutomationManager {
           automationId: automation.id,
           trigger: "issue",
           scheduledAt: mark.at,
+          issueTarget: key,
           issue: {
             number: mark.issue.number,
             title: mark.issue.title,
@@ -644,20 +651,42 @@ export class AutomationManager {
     return run;
   }
   #busy(automation: Automation): boolean {
-    const terminals = this.terminals().list();
-    return (
-      terminals.ok &&
-      terminals.result.terminals.some(
-        (terminal) =>
-          ((!terminal.cliStatus &&
-            !!terminal.cli &&
-            !terminal.cliResumePending) ||
-            terminal.cliStatus?.state === "active" ||
-            terminal.cliStatus?.state === "waiting" ||
-            !!terminal.cliStatus?.backgroundTasks?.length) &&
-          this.store.automationHasTerminalRun(automation.id, terminal.id),
+    const terminals = this.terminals().publicList();
+    if (!terminals.ok) return false;
+    return terminals.result.terminals.some((terminal) => {
+      if (terminal.teamChild || terminal.setup?.state === "failed")
+        return false;
+      const working =
+        terminal.setup?.state === "running" ||
+        (!terminal.cliStatus && !!terminal.cli && !terminal.cliResumePending) ||
+        terminal.cliStatus?.state === "active" ||
+        terminal.cliStatus?.state === "waiting" ||
+        !!terminal.cliStatus?.backgroundTasks?.length;
+      const conversation = terminal.teamConversation;
+      if (!working && !conversation) return false;
+      if (
+        !this.store.automationHasTerminalRun(
+          automation.id,
+          terminal.id,
+          conversation,
+          terminal.previousParentTerminalId,
+        )
       )
-    );
+        return false;
+      if (working) return true;
+      return (
+        !!conversation &&
+        this.teams()
+          .listChildren({ conversation })
+          .children.some(
+            (child) =>
+              child.state === "waiting" ||
+              child.state === "starting" ||
+              !!childWorkState(child) ||
+              !!child.cliStatus?.backgroundTasks?.length,
+          )
+      );
+    });
   }
   async #launch(
     automation: Automation,
@@ -683,28 +712,27 @@ export class AutomationManager {
         const directory = join(this.root, "automation-files", automation.id);
         await mkdir(directory, { recursive: true, mode: 0o700 });
         const instructionFile = join(directory, `${randomUUID()}.md`);
-        await writeFile(
-          instructionFile,
-          received
-            ? webhookInstruction(automation.instruction, received)
-            : run.issue
-              ? `${automation.instruction}\n\nWork on issue #${run.issue.number}. Read its body and comments with ` +
-                "`iori issue show " +
-                run.issue.number +
-                "`" +
-                `. When the change is ready, commit it and create a draft pull request with ` +
-                "`iori pr create --issue " +
-                run.issue.number +
-                ' --title "<a short title>"`' +
-                "."
-              : automation.instruction,
-          {
-            mode: 0o600,
-          },
-        );
-        const setup = setupWorktree
+        const instruction = received
+          ? webhookInstruction(automation.instruction, received)
+          : run.issue
+            ? `${automation.instruction}\n\nWork on issue #${run.issue.number}. Read its body and comments with ` +
+              "`iori issue show " +
+              run.issue.number +
+              "`" +
+              `. When the change is ready, commit it and create a draft pull request with ` +
+              "`iori pr create --issue " +
+              run.issue.number +
+              ' --title "<a short title>"`' +
+              "."
+            : automation.instruction;
+        await writeFile(instructionFile, instruction, { mode: 0o600 });
+        const worktree = setupWorktree
           ? await worktreeSetup(automation.cwd, this.store)
           : undefined;
+        const setup = worktree && {
+          ...worktree,
+          automation: { runId: run.id, instruction },
+        };
         const context = { clientPublicKey: "automation", operationId: run.id };
         launchRequested = true;
         const result: Response<TerminalCreatedResult> =
@@ -728,11 +756,15 @@ export class AutomationManager {
                   instructionFile,
                 },
               );
-        if (result.ok) run.terminalId = result.result.terminal.id;
-        else {
+        if (result.ok) {
+          run.terminalId = result.result.terminal.id;
+          run.conversationId = result.result.terminal.teamConversation;
+          if (setup)
+            run.setupFailure = this.store.automationRun(run.id)?.setupFailure;
+        } else {
           const team =
             automation.target.kind === "team"
-              ? this.store.readTeam(automation.target.teamId)?.saved
+              ? this.store.readTeamCurrent(automation.target.teamId)?.saved
               : undefined;
           run.launchError =
             team && !team.parent.cli

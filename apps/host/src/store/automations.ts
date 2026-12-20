@@ -1,5 +1,11 @@
 import { randomBytes } from "node:crypto";
-import type { Automation, AutomationRun, Response } from "@iori/protocol";
+import { historyPage } from "../automations/history.ts";
+import type {
+  Automation,
+  AutomationParams,
+  AutomationRun,
+  Response,
+} from "@iori/protocol";
 import {
   type Connection,
   type StoreContext,
@@ -54,12 +60,22 @@ export function createAutomationsRepository({
           "INSERT INTO automations VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET value_json = excluded.value_json",
         )
         .run(value.id, JSON.stringify(definition));
-      if (value.issue && (!old?.issue || (value.enabled && !old.enabled))) {
+      if (
+        value.issue &&
+        (old?.issue?.label !== value.issue.label ||
+          old.cwd !== value.cwd ||
+          (value.enabled && !old.enabled))
+      ) {
         database
           .prepare(
             "INSERT INTO automation_issue_start VALUES (?, ?) ON CONFLICT(automation_id) DO UPDATE SET started_at = excluded.started_at",
           )
           .run(value.id, Date.now());
+        database
+          .prepare(
+            "DELETE FROM automation_issue_targets WHERE automation_id = ?",
+          )
+          .run(value.id);
       }
       if (value.webhook) {
         database
@@ -80,6 +96,30 @@ export function createAutomationsRepository({
       .get(id) as { started_at: number } | undefined;
     return row?.started_at;
   }
+  function observeIssueTarget(id: string, target: string, since: number) {
+    const previous = database
+      .prepare(
+        "SELECT target FROM automation_issue_targets WHERE automation_id = ?",
+      )
+      .get(id);
+    if (previous?.target === target) return since;
+    // A remote may change in place, including while the Host is stopped.
+    return transaction(() => {
+      database
+        .prepare(
+          "INSERT OR REPLACE INTO automation_issue_targets VALUES (?, ?)",
+        )
+        .run(id, target);
+      if (!previous) return since;
+      const now = Date.now();
+      database
+        .prepare(
+          "UPDATE automation_issue_start SET started_at = ? WHERE automation_id = ?",
+        )
+        .run(now, id);
+      return now;
+    });
+  }
   function regenerateAutomationToken(id: string, context: StoreContext): void {
     transaction(() => {
       database
@@ -93,14 +133,45 @@ export function createAutomationsRepository({
   function deleteAutomation(id: string): void {
     database.prepare("DELETE FROM automations WHERE id = ?").run(id);
   }
-  function automationRuns(id: string): AutomationRun[] {
-    return (
-      database
-        .prepare(
-          "SELECT value_json FROM automation_runs WHERE automation_id = ? ORDER BY scheduled_at DESC, rowid DESC",
-        )
-        .all(id) as { value_json: string }[]
-    ).map((row) => JSON.parse(row.value_json));
+  function automationHistory({
+    id,
+    before,
+    limit = 50,
+  }: AutomationParams["automation.history"]) {
+    const cursor = before
+      ? "AND (r.scheduled_at, r.rowid) < (SELECT scheduled_at, rowid FROM automation_runs WHERE automation_id = ? AND id = ?)"
+      : "";
+    const rows = database
+      .prepare(
+        `SELECT r.value_json, json_extract(c.value_json, '$.terminalId') AS parent
+         FROM automation_runs r LEFT JOIN team_conversations c ON c.id = json_extract(r.value_json, '$.conversationId')
+         WHERE r.automation_id = ? ${cursor} ORDER BY r.scheduled_at DESC, r.rowid DESC LIMIT ?`,
+      )
+      .iterate(id, ...(before ? [id, before] : []), limit + 1);
+    return historyPage(
+      rows.map((row) => {
+        const run: AutomationRun = JSON.parse(String(row.value_json));
+        if (typeof row.parent === "string") run.terminalId = row.parent;
+        return run;
+      }),
+      limit,
+    );
+  }
+  function automationHasIssueRun(
+    id: string,
+    target: string,
+    issue: { number: number; url: string },
+    at: number,
+  ) {
+    // Older runs predate target keys. Their URL still identifies the repository.
+    return !!database
+      .prepare(
+        `SELECT 1 FROM automation_runs WHERE automation_id = ? AND trigger = 'issue' AND scheduled_at = ?
+      AND json_extract(value_json, '$.issue.number') = ?
+      AND (json_extract(value_json, '$.issueTarget') = ? OR
+        (json_extract(value_json, '$.issueTarget') IS NULL AND json_extract(value_json, '$.issue.url') = ?)) LIMIT 1`,
+      )
+      .get(id, at, issue.number, target, issue.url);
   }
   function latestAutomationRun(id: string): AutomationRun | undefined {
     const row = database
@@ -110,18 +181,40 @@ export function createAutomationsRepository({
       .get(id) as { value_json: string } | undefined;
     return row ? JSON.parse(row.value_json) : undefined;
   }
-  function automationHasTerminalRun(id: string, terminalId: string): boolean {
+  function automationHasTerminalRun(
+    id: string,
+    terminalId: string,
+    conversationId?: string,
+    previousId?: string,
+  ): boolean {
     return !!database
       .prepare(
-        "SELECT 1 FROM automation_runs WHERE automation_id = ? AND json_extract(value_json, '$.terminalId') = ? LIMIT 1",
+        `SELECT 1 FROM automation_runs WHERE json_extract(value_json, '$.terminalId') IN (?, ?) AND automation_id = ?
+         UNION ALL SELECT 1 FROM automation_runs WHERE json_extract(value_json, '$.conversationId') = ? AND automation_id = ? LIMIT 1`,
       )
-      .get(id, terminalId);
+      .get(terminalId, previousId ?? null, id, conversationId ?? null, id);
   }
   function automationRun(id: string): AutomationRun | undefined {
     const row = database
       .prepare("SELECT value_json FROM automation_runs WHERE id = ?")
       .get(id) as { value_json: string } | undefined;
     return row ? JSON.parse(row.value_json) : undefined;
+  }
+  function legacyIssueSetups() {
+    return database
+      .prepare(
+        `SELECT s.terminal_id AS terminalId, r.automation_id AS automationId, r.id AS runId
+      FROM terminal_setups s CROSS JOIN automation_runs r ON json_extract(r.value_json, '$.terminalId') = s.terminal_id
+      WHERE r.trigger = 'issue' AND json_extract(s.value_json,'$.automation') IS NULL`,
+      )
+      .all() as { terminalId: string; automationId: string; runId: string }[];
+  }
+  function recordAutomationSetup(
+    runId: string,
+    setupFailure?: AutomationRun["setupFailure"],
+  ) {
+    const run = automationRun(runId);
+    if (run) putAutomationRun({ ...run, setupFailure });
   }
   function claimAutomationRun(value: AutomationRun): boolean {
     return (
@@ -146,13 +239,17 @@ export function createAutomationsRepository({
     replayAutomationOperation,
     putAutomation,
     automationIssueStart,
+    observeIssueTarget,
     regenerateAutomationToken,
     deleteAutomation,
-    automationRuns,
+    automationHistory,
+    automationHasIssueRun,
     latestAutomationRun,
     automationHasTerminalRun,
     automationRun,
     claimAutomationRun,
+    recordAutomationSetup,
+    legacyIssueSetups,
     putAutomationRun,
   };
 }

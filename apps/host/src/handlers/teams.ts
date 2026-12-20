@@ -66,6 +66,8 @@ export async function handleTeams(
     }
     case "teams.list":
     case "teams.read":
+    case "teams.versions.list":
+    case "teams.version.read":
       response = store.teamOperation(operation, request.method, request.params);
       break;
     case "teams.create":

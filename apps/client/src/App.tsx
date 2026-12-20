@@ -251,10 +251,11 @@ function readPreferences(value: unknown): Preferences {
       ? { lastWorkspaceTarget: target as Preferences["lastWorkspaceTarget"] }
       : {}),
     ...(value.keyboard === undefined ? {} : { keyboard: value.keyboard }),
-    ...(isObject(input) && isBoolean(input.desktopWidth)
+    ...(isObject(input) &&
+    (isBoolean(input.desktopWidth) || isObject(input.terminals))
       ? {
           terminalInput: {
-            desktopWidth: input.desktopWidth,
+            desktopWidth: input.desktopWidth === true,
             terminals: input.terminals as NonNullable<
               Preferences["terminalInput"]
             >["terminals"],
@@ -262,6 +263,68 @@ function readPreferences(value: unknown): Preferences {
         }
       : {}),
   };
+}
+
+// Only the fields edited in this tab may overwrite a newer saved value.
+// In particular, changing input mode and changing a draft are independent.
+type PreferenceChange = { path: string[]; value: unknown };
+
+function preferenceChanges(current: Preferences, change: Partial<Preferences>) {
+  const result: PreferenceChange[] = [];
+  const fields = (path: string[], before: unknown, after: unknown) => {
+    if (before === after) return;
+    const old = isObject(before) ? before : {};
+    const next = isObject(after) ? after : {};
+    for (const key of Object.keys({ ...old, ...next })) {
+      if (old[key] !== next[key])
+        result.push({ path: [...path, key], value: next[key] });
+    }
+  };
+  for (const [key, value] of Object.entries(change)) {
+    if (key === "terminalInput" && change.terminalInput) {
+      const old = current.terminalInput;
+      const next = change.terminalInput;
+      if ((old?.desktopWidth ?? false) !== next.desktopWidth)
+        result.push({ path: [key, "desktopWidth"], value: next.desktopWidth });
+      for (const host of Object.keys({
+        ...old?.terminals,
+        ...next.terminals,
+      })) {
+        const previous = old?.terminals?.[host];
+        const updated = next.terminals?.[host];
+        if (previous === updated) continue;
+        for (const id of Object.keys({ ...previous, ...updated })) {
+          const path = [key, "terminals", host, id];
+          if (!updated?.[id]) result.push({ path, value: undefined });
+          else fields(path, previous?.[id], updated[id]);
+        }
+      }
+    } else if (
+      ["readingView", "panelWidths", "panelFullWidth", "usageWindows"].includes(
+        key,
+      )
+    ) {
+      fields([key], current[key as keyof Preferences], value);
+    } else result.push({ path: [key], value });
+  }
+  return result;
+}
+
+function applyPreferences(base: Preferences, changes: PreferenceChange[]) {
+  const result = { ...base };
+  for (const { path, value } of changes) {
+    let target: Record<string, unknown> = result;
+    for (const key of path.slice(0, -1)) {
+      const current = target[key];
+      const copy = isObject(current) ? { ...current } : {};
+      target[key] = copy;
+      target = copy;
+    }
+    const key = path[path.length - 1];
+    if (value === undefined) delete target[key];
+    else target[key] = value;
+  }
+  return readPreferences(result);
 }
 
 export default function App() {
@@ -366,9 +429,8 @@ function AppContent({
   const preferencesRef = useRef(preferences);
   preferencesRef.current = preferences;
   const preferencesReady = useRef(false);
-  const preferencesDirty = useRef(false);
-  const pendingPreferences = useRef<Preferences | undefined>(undefined);
-  const failedPreferences = useRef<Preferences | undefined>(undefined);
+  const pendingPreferences = useRef(new Map<string, PreferenceChange>());
+  const rolledBack = useRef(false);
   const preferencesQueue = useRef<Promise<void>>(Promise.resolve());
   const attemptedSidebarCleanups = useRef(new Set<string>());
   const [preferencesError, setPreferencesError] = useState<"load" | "save">();
@@ -548,37 +610,47 @@ function AppContent({
         : "light"
       : preferences.theme;
 
-  const savePreferences = useCallback((value: Preferences, restore = false) => {
-    pendingPreferences.current = value;
+  const savePreferences = useCallback((changes: PreferenceChange[] = []) => {
+    const pending = pendingPreferences.current;
+    for (const change of changes)
+      pending.set(JSON.stringify(change.path), change);
     if (!preferencesReady.current) return Promise.resolve(false);
-    const displayed = preferencesRef.current;
     let saved = true;
-    let snapshot: Preferences | undefined;
-    preferencesQueue.current = preferencesQueue.current
-      .catch(() => undefined)
-      .then(async () => {
-        snapshot = pendingPreferences.current;
-        if (!snapshot) return;
-        await native.saveClientPreferences(snapshot);
-        savedPreferences.current = snapshot;
-        failedPreferences.current = undefined;
-        if (pendingPreferences.current === snapshot) {
-          pendingPreferences.current = undefined;
-          if (restore && preferencesRef.current === displayed) {
-            preferencesRef.current = snapshot;
-            setPreferences(snapshot);
-          }
+    preferencesQueue.current = preferencesQueue.current.then(async () => {
+      if (!pending.size || pending !== pendingPreferences.current) return;
+      const batch = [...pending.values()];
+      const next = applyPreferences(savedPreferences.current, batch);
+      try {
+        await native.saveClientPreferences(
+          native.isWebRuntime ? { changes: batch } : next,
+        );
+        if (pending !== pendingPreferences.current) return;
+        savedPreferences.current = next;
+        for (const change of batch) {
+          const key = JSON.stringify(change.path);
+          if (pending.get(key) === change) pending.delete(key);
+        }
+        if (!pending.size && rolledBack.current) {
+          rolledBack.current = false;
+          preferencesRef.current = next;
+          setPreferences(next);
         }
         setPreferencesError(undefined);
-      })
-      .catch(() => {
+      } catch {
+        if (pending !== pendingPreferences.current) return;
         saved = false;
-        failedPreferences.current = pendingPreferences.current ?? snapshot;
-        pendingPreferences.current = undefined;
-        preferencesRef.current = savedPreferences.current;
-        setPreferences(savedPreferences.current);
+        rolledBack.current = true;
+        // Keep the edits for retry even when controls roll back. The current
+        // draft must also remain available when its pane is reopened.
+        const restored = {
+          ...savedPreferences.current,
+          terminalInput: preferencesRef.current.terminalInput,
+        };
+        preferencesRef.current = restored;
+        setPreferences(restored);
         setPreferencesError("save");
-      });
+      }
+    });
     return preferencesQueue.current.then(() => saved);
   }, []);
 
@@ -602,15 +674,18 @@ function AppContent({
       ) {
         attemptedSidebarCleanups.current.clear();
       }
-      preferencesDirty.current = true;
       const normalizedChange =
         change.fontSize === undefined
           ? change
           : { ...change, fontSize: clampUiFontSize(change.fontSize) };
+      const changes = preferenceChanges(
+        preferencesRef.current,
+        normalizedChange,
+      );
       const next = { ...preferencesRef.current, ...normalizedChange };
       preferencesRef.current = next;
       setPreferences(next);
-      return savePreferences(next);
+      return savePreferences(changes);
     },
     [savePreferences],
   );
@@ -673,10 +748,8 @@ function AppContent({
       const next = { ...preferencesRef.current, terminalFontSize: size };
       preferencesRef.current = next;
       setPreferences(next);
-      if (save) {
-        preferencesDirty.current = true;
-        savePreferences(next);
-      }
+      if (save)
+        void savePreferences([{ path: ["terminalFontSize"], value: size }]);
     },
     [savePreferences],
   );
@@ -684,15 +757,17 @@ function AppContent({
   const loadPreferences = useCallback(async () => {
     try {
       const stored = await native.loadClientPreferences<unknown>();
-      if (stored) savedPreferences.current = readPreferences(stored);
-      if (!preferencesDirty.current && stored) {
-        const next = readPreferences(stored);
-        preferencesRef.current = next;
-        setPreferences(next);
-      }
+      if (preferencesReady.current) return;
+      savedPreferences.current = readPreferences(stored);
+      const pending = [...pendingPreferences.current.values()];
+      const next = pending.length
+        ? applyPreferences(savedPreferences.current, pending)
+        : savedPreferences.current;
+      preferencesRef.current = next;
+      setPreferences(next);
       preferencesReady.current = true;
       setPreferencesError(undefined);
-      if (preferencesDirty.current) savePreferences(preferencesRef.current);
+      if (pending.length) void savePreferences();
     } catch {
       setPreferencesError("load");
     } finally {
@@ -961,12 +1036,7 @@ function AppContent({
 
   const retryPreferences = () => {
     if (preferencesError === "save") {
-      savePreferences(
-        pendingPreferences.current ??
-          failedPreferences.current ??
-          preferencesRef.current,
-        true,
-      );
+      void savePreferences();
       return;
     }
     void loadPreferences();
@@ -1508,8 +1578,9 @@ function AppContent({
           t={t}
           onRetry={connection.initialize}
           onReset={async () => {
-            preferencesDirty.current = false;
-            pendingPreferences.current = undefined;
+            preferencesReady.current = false;
+            pendingPreferences.current = new Map();
+            rolledBack.current = false;
             savedPreferences.current = defaultPreferences;
             preferencesRef.current = defaultPreferences;
             setPreferences(defaultPreferences);

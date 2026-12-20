@@ -40,6 +40,7 @@ import {
   parseFoldersCreateResult,
   parseFoldersSuggestionsResult,
   parseFoldersHistoryResult,
+  folderHistoryCursor,
   parseFoldersOpenResult,
   parseFoldersSidebarRemoveResult,
 } from "./host-values.ts";
@@ -49,6 +50,7 @@ import {
   cliStartupArguments,
   parseTerminalCreatedResult,
   parseTerminalListResult,
+  parseTerminalFinalScreenResult,
   parseTerminalClosedResult,
   parseTerminalCloseAllResult,
   parseTerminalDefaultShellResult,
@@ -76,6 +78,7 @@ export function isTerminalImageExtension(
   return TERMINAL_IMAGE_EXTENSIONS.some((extension) => extension === value);
 }
 
+const confirmedIds = v.optional(v.pipe(v.array(identifier), v.maxLength(512)));
 const usageSourceTargetSchema = v.nullable(
   v.object({
     cli: identifier,
@@ -208,6 +211,14 @@ export const coreMethods = {
     parse: parseTerminalCreatedResult,
   }),
   "terminal.list": method(emptyParams, { parse: parseTerminalListResult }),
+  "terminal.finalScreen": method(
+    v.object({
+      terminalId: identifier,
+      snapshotMaxLines: v.optional(integer(1)),
+      snapshotMaxBytes: v.optional(integer(1)),
+    }),
+    { parse: parseTerminalFinalScreenResult },
+  ),
   "terminal.seen": method(v.object({ terminalId: identifier }), {
     parse: (value) => ({ seen: boolean(record(value).seen, "seen") }),
   }),
@@ -262,7 +273,11 @@ export const coreMethods = {
     },
   ),
   "terminal.close": method(
-    v.object({ terminalId: identifier, confirm: v.optional(v.boolean()) }),
+    v.object({
+      terminalId: identifier,
+      confirm: v.optional(v.boolean()),
+      confirmedIds,
+    }),
     { parse: parseTerminalClosedResult },
   ),
   "terminal.closeAll": method(
@@ -272,7 +287,7 @@ export const coreMethods = {
       terminalIds: v.optional(
         v.pipe(v.array(identifier), v.minLength(1), v.maxLength(512)),
       ),
-      confirmedIds: v.optional(v.pipe(v.array(identifier), v.maxLength(512))),
+      confirmedIds,
     }),
     { parse: parseTerminalCloseAllResult },
   ),
@@ -400,7 +415,10 @@ export const coreMethods = {
     { parse: parseFoldersCreateResult },
   ),
   "folders.history": method(
-    v.object({ priorityPath: v.optional(pathSchema) }),
+    v.object({
+      priorityPath: v.optional(pathSchema),
+      cursor: v.optional(folderHistoryCursor),
+    }),
     { parse: parseFoldersHistoryResult },
   ),
   "folders.open": method(v.object({ path: pathSchema }), {

@@ -168,5 +168,6 @@ export type TaskHistoryEvent = {
 export type TaskHistoryData = {
   events: TaskHistoryEvent[];
   childTerminalId?: string;
+  childScreenArchived?: boolean;
   parentTerminalId?: string;
 };

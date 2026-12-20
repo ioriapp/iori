@@ -33,31 +33,71 @@ test("テンプレートから選んだ親でチームを作る", (t) =>
     });
   }));
 
-test("チームの編集、履歴、メモと復元を再起動後も保持する", (t) =>
-  runHostTest(t, async ({ client, restart, stage }) => {
-    stage("テンプレートから作ったチームの役割の上限を変更する");
+test("履歴を省いて編集・復元したチームの履歴とメモを新旧のClientで読める", (t) =>
+  runHostTest(t, async ({ client, dataRoot, restart, stage }) => {
+    stage("チームの指示を編集し、応答と再送用の保存から履歴を省く");
     const created = await client.request("teams.create", {
       template: "development",
       language: "ja",
+      includeHistory: false,
     });
+    const light = { teamId: created.saved.id, includeHistory: false };
     const definition = structuredClone(created.saved);
     definition.roles[0].limit = "3";
-    const saved = await client.request("teams.save", {
-      teamId: created.saved.id,
-      definition,
-    });
+    definition.instruction = "Updated instructions";
+    const saved = await client.request("teams.save", { ...light, definition });
     assert.equal(saved.saved.roles[0].limit, "3");
-    await client.request("teams.memo", {
-      teamId: created.saved.id,
+    const memo = await client.request("teams.memo", {
+      ...light,
       version: saved.saved.version,
       memo: "上限を調整",
     });
-    await client.request("teams.restore", {
-      teamId: created.saved.id,
+    assert.equal(memo.updatedHistory.memo, "上限を調整");
+    const restored = await client.request("teams.restore", {
+      ...light,
       version: created.saved.version,
     });
+    const db = new DatabaseSync(join(dataRoot, "iori-host", "host.sqlite"), {
+      readOnly: true,
+    });
+    try {
+      const results = db
+        .prepare(
+          "SELECT result_json FROM operation_results WHERE json_extract(result_json, '$.saved.id') = ? ORDER BY rowid",
+        )
+        .all(light.teamId);
+      assert.deepEqual(
+        results.map(({ result_json }) => JSON.parse(result_json)),
+        [created, saved, memo, restored],
+      );
+      for (const result of [created, saved, memo, restored])
+        assert.ok(!("history" in result));
+    } finally {
+      db.close();
+    }
     stage("再起動後も復元と変更履歴を読める");
     const restarted = await restart();
+    const list = await restarted.request("teams.list", {
+      includeHistory: false,
+    });
+    const team = list.teams.find((item) => item.saved.id === light.teamId);
+    assert.ok(!("history" in team));
+    assert.equal(team.saved.version, restored.saved.version);
+    assert.equal(team.saved.instruction, created.saved.instruction);
+    const versions = await restarted.request("teams.versions.list", {
+      teamId: light.teamId,
+    });
+    assert.deepEqual(
+      versions.entries.map((entry) => entry.version),
+      [3, 2, 1],
+    );
+    assert.ok(versions.entries.every((entry) => !("team" in entry)));
+    assert.equal(versions.entries[1].memo, "上限を調整");
+    const detail = await restarted.request("teams.version.read", {
+      teamId: light.teamId,
+      version: 2,
+    });
+    assert.deepEqual(detail.entry.team, saved.saved);
     const read = await restarted.request("teams.read", {
       teamId: created.saved.id,
     });
@@ -424,4 +464,36 @@ test("enabled を保存していない状態や enabled: false の保存デー�
     });
     const secondTerminal = await restarted.terminal(secondLaunch.terminal.id);
     await secondTerminal.output("ACTOR_READY");
+  }));
+
+test("別端末の既定チームと他のCLIの上限を保って個別に更新・解除できる", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const other = await connectClient(dataRoot);
+    try {
+      const { saved } = await client.request("teams.create", {
+        template: "development",
+        language: "ja",
+      });
+      const pi = '["pi","cli",""]';
+      const codex = '["codex","cli",""]';
+      await client.request("teams.settings", {
+        defaultTeam: saved.id,
+        limits: { [pi]: "2" },
+      });
+      assert.deepEqual(
+        await other.request("teams.settings", {
+          patch: { limits: { [codex]: "3" } },
+        }),
+        { defaultTeam: saved.id, limits: { [pi]: "2", [codex]: "3" } },
+      );
+      await client.request("teams.settings", { patch: { defaultTeam: "" } });
+      await other.request("teams.settings", {
+        patch: { limits: { [pi]: null } },
+      });
+      const list = await client.request("teams.list");
+      assert.equal(list.defaultTeam, "");
+      assert.deepEqual(list.limits, { [codex]: "3" });
+    } finally {
+      await other.close();
+    }
   }));

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rmdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { linkGit } from "../../verification/host/environment.mjs";
 import { runHostTest } from "../../verification/host/process.mjs";
@@ -50,4 +51,46 @@ test("親のパスが存在しない場合とファイルの場合に、それ�
       /\(not_a_directory\)/u,
     );
     assert.equal(await readFile(file, "utf8"), "parent file");
+  }));
+
+test("ポートが5000枠埋まると、実在・登録中・稼働中の予約を保ち削除済みの枠を再利用する", (t) =>
+  runHostTest(t, async ({ client, dataRoot, restart }) => {
+    const present = join(dataRoot, "present");
+    const sidebar = join(dataRoot, "sidebar");
+    const running = join(dataRoot, "running");
+    const saved = new Map();
+    for (const path of [present, sidebar, running]) {
+      await mkdir(path);
+      const { folder } = await client.request("folders.open", { path });
+      saved.set(path, folder.port);
+      if (path !== sidebar)
+        await client.request("folders.sidebar.remove", { path });
+    }
+    await client.request("terminal.create", { cwd: running });
+    const file = join(dataRoot, "iori-host", "host.sqlite");
+    client = await restart({
+      whileStopped: async () => {
+        await rmdir(sidebar);
+        await rmdir(running);
+        using db = new DatabaseSync(file);
+        db.exec("BEGIN");
+        const insert = db.prepare(
+          "INSERT OR IGNORE INTO worktree_ports VALUES (?, ?, ?)",
+        );
+        for (let port = 10000; port <= 59990; port += 10) {
+          const path = join(dataRoot, String(port));
+          insert.run(path, path, port);
+        }
+        db.exec("COMMIT");
+      },
+    });
+    const { folder } = await client.request("folders.open", { path: dataRoot });
+    assert.ok(folder.port);
+    using db = new DatabaseSync(file, { readOnly: true });
+    const lookup = db.prepare(
+      "SELECT base_port FROM worktree_ports WHERE worktree_path = ?",
+    );
+    assert.equal(lookup.get(dataRoot).base_port, folder.port);
+    for (const [path, port] of saved)
+      assert.equal(lookup.get(path)?.base_port, port);
   }));

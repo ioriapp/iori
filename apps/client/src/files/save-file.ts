@@ -39,6 +39,7 @@ export async function saveFile(
   if (!save) return;
   try {
     let offset = 0;
+    let source: { revision: string; sizeBytes: number } | undefined;
     for (;;) {
       signal.throwIfAborted();
       const page = await recover(() =>
@@ -48,6 +49,11 @@ export async function saveFile(
           signal,
         ),
       );
+      const { revision, sizeBytes } = page;
+      source ??= { revision, sizeBytes };
+      // eslint-disable-next-line iori/no-stored-value-rejection -- External file contents can change between reads.
+      if (revision !== source.revision || sizeBytes !== source.sizeBytes)
+        throw new Error("File changed during download");
       progress(page.sizeBytes, offset);
       signal.throwIfAborted();
       await save.write(page.bytesBase64);

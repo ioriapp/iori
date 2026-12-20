@@ -1,6 +1,11 @@
 import { replaceStartTab } from "./workspace-launch-tabs.ts";
 import type { SerializedDockview } from "dockview-react";
-import type { WorkspaceTab, WorkspaceViewKind } from "./workspace-panel.tsx";
+import type { ChildSummary } from "@iori/protocol";
+import type {
+  WorkspaceTab,
+  WorkspaceTarget,
+  WorkspaceViewKind,
+} from "./workspace-panel.tsx";
 
 export type SavedLayout = {
   layout?: SerializedDockview;
@@ -15,6 +20,26 @@ export type SavedLayout = {
 /** Logical workspace state; Dockview still owns the live panel placement. */
 export type WorkspaceState = SavedLayout & { activeTabId: string };
 
+export function finalScreenTab(
+  target: WorkspaceTarget,
+  terminalId: string,
+  title: string,
+  child?: ChildSummary,
+): WorkspaceTab {
+  return {
+    kind: "finalScreen",
+    id: `finalScreen:${terminalId}`,
+    title: child
+      ? [child.role, child.title].filter(Boolean).join(" · ")
+      : title,
+    target,
+    finalScreenId: terminalId,
+    childId: child?.id,
+    teamConversation: child?.conversation,
+  };
+}
+
+// A final screen is opened on demand, not restored as a running session.
 const viewKinds: WorkspaceViewKind[] = [
   "start",
   "file",
@@ -47,13 +72,21 @@ export function readWorkspaceState(value: unknown): WorkspaceState | undefined {
           isObject(tab.target.worktree),
       )
     : [];
+  const selectedScreen =
+    typeof value.activeTabId === "string" &&
+    value.activeTabId.startsWith("finalScreen:");
+  if (selectedScreen && !tabs.length) return undefined;
   return {
     // Dockview checks the layout itself; a failure there is caught on load.
     layout: isObject(value.layout)
       ? (value.layout as unknown as SerializedDockview)
       : undefined,
     tabs,
-    activeTabId: typeof value.activeTabId === "string" ? value.activeTabId : "",
+    activeTabId: selectedScreen
+      ? (tabs[0]?.id ?? "")
+      : typeof value.activeTabId === "string"
+        ? value.activeTabId
+        : "",
     lastTerminalId:
       typeof value.lastTerminalId === "string"
         ? value.lastTerminalId

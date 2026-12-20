@@ -556,6 +556,7 @@ struct Reader {
     browser: Browser,
     lease: Lease,
     source: Source,
+    file_version: Option<(String, u64)>,
     offset: u64,
     eof: bool,
 }
@@ -602,6 +603,15 @@ impl Reader {
             .decode(result[data].as_str().ok_or_else(invalid)?)
             .map_err(|_| invalid())?;
         let size = result[size].as_u64().ok_or_else(invalid)?;
+        if matches!(self.source, Source::File { .. }) {
+            let revision = result["revision"].as_str().ok_or_else(invalid)?;
+            let (original, length) = self
+                .file_version
+                .get_or_insert_with(|| (revision.to_owned(), size));
+            if revision != original || size != *length {
+                return Err(failed(stage, "file_changed"));
+            }
+        }
         let eof = result["eof"].as_bool().ok_or_else(invalid)?;
         if bytes.len() > READ_BYTES || (bytes.is_empty() && !eof) {
             return Err(invalid());
@@ -634,6 +644,7 @@ pub async fn download(
         browser,
         lease,
         source: download.source,
+        file_version: None,
         offset: 0,
         eof: false,
     };

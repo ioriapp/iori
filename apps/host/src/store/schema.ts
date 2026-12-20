@@ -11,6 +11,10 @@ export function initializeSchema(database: DatabaseSync) {
       automation_id TEXT PRIMARY KEY REFERENCES automations(id) ON DELETE CASCADE,
       started_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS automation_issue_targets (
+      automation_id TEXT PRIMARY KEY REFERENCES automations(id) ON DELETE CASCADE,
+      target TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS automation_runs (
       id TEXT PRIMARY KEY,
       automation_id TEXT NOT NULL REFERENCES automations(id) ON DELETE CASCADE,
@@ -18,10 +22,27 @@ export function initializeSchema(database: DatabaseSync) {
       trigger TEXT NOT NULL,
       value_json TEXT NOT NULL
     );
+    CREATE INDEX IF NOT EXISTS automation_history ON automation_runs(automation_id, scheduled_at);
+    CREATE INDEX IF NOT EXISTS automation_terminal ON automation_runs(json_extract(value_json, '$.terminalId'), automation_id) WHERE json_extract(value_json, '$.terminalId') IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS automation_conversation ON automation_runs(json_extract(value_json, '$.conversationId'), automation_id) WHERE json_extract(value_json, '$.conversationId') IS NOT NULL;
     CREATE UNIQUE INDEX IF NOT EXISTS automation_scheduled_run ON automation_runs(automation_id, scheduled_at) WHERE trigger = 'schedule';
     CREATE TABLE IF NOT EXISTS team_conversations (id TEXT PRIMARY KEY, value_json TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS team_tasks (id TEXT PRIMARY KEY, value_json TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS team_children (id TEXT PRIMARY KEY, value_json TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS team_final_screens (
+      terminal_id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      cli_id TEXT,
+      cli_name TEXT,
+      cli_session_id TEXT,
+      cols INTEGER NOT NULL,
+      rows INTEGER NOT NULL,
+      snapshot_json TEXT NOT NULL,
+      archived_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS team_final_screens_cli_session
+      ON team_final_screens(cli_id, cli_session_id)
+      WHERE cli_id IS NOT NULL AND cli_session_id IS NOT NULL;
     CREATE TABLE IF NOT EXISTS teams (
       id TEXT PRIMARY KEY,
       definition_json TEXT NOT NULL,

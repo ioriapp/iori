@@ -30,6 +30,10 @@ export type AutomationRun = {
   trigger: "schedule" | "manual" | "webhook" | "issue";
   startedAt?: number;
   terminalId?: string;
+  conversationId?: string;
+  setupFailure?: { exitCode?: number };
+  issueTarget?: string;
+  receivedOmitted?: boolean;
   reason?: "busy" | "offline" | "disabled";
   launchError?: string;
   // Sender address of a webhook run.
@@ -129,8 +133,12 @@ export const automationMethods = {
     hostResult<{ run: AutomationRun }>(),
   ),
   "automation.history": method(
-    v.object({ id: name }),
-    hostResult<{ runs: AutomationRun[] }>(),
+    v.object({
+      id: name,
+      before: v.optional(name),
+      limit: v.optional(integer(1, 50)),
+    }),
+    hostResult<{ runs: AutomationRun[]; before?: string }>(),
   ),
   "automation.regenerateToken": method(
     v.object({ id: name }),

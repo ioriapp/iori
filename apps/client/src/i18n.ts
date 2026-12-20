@@ -934,6 +934,10 @@ const japanese: Record<string, string> = {
   "Hand off to a new session…": "新しいセッションに引き継ぐ…",
   "Open the previous session’s final screen":
     "前のセッションの最後の画面を開く",
+  "{warning} Child worktrees are kept.": "{warning}子のworktreeは残ります。",
+  "Final screen": "最後の画面",
+  "Could not load the final screen.": "最後の画面を読み込めませんでした。",
+  "Some earlier output was omitted.": "以前の出力の一部を省略しました。",
   "Previous session’s final screen": "前のセッションの最後の画面",
   "Could not load the previous session’s screen.":
     "前のセッションの画面を読み込めませんでした。",
@@ -956,6 +960,7 @@ const japanese: Record<string, string> = {
     "新しいセッションを開始できませんでした。",
   Scheduled: "スケジュール",
   Started: "開始時刻",
+  "Show More": "さらに表示",
   "Delete automation": "Automationを削除",
   Sunday: "日曜日",
   Monday: "月曜日",
@@ -2542,7 +2547,7 @@ const japanese: Record<string, string> = {
   "Search in workspace": "ワークスペース内を検索",
   Edit: "編集",
   Saving: "保存中",
-  "Read-only": "閲覧専用",
+  "Read-only": "読み取り専用",
   "This file changed outside iori.": "このファイルは外部で変更されました。",
   "Working tree": "作業ツリー",
   "Branch diff": "ブランチ全体",

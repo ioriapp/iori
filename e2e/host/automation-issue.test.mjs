@@ -1,8 +1,10 @@
+import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
+import { registerScriptedCli } from "../../verification/host/scripted-definition.mjs";
 import { linkGit } from "../../verification/host/environment.mjs";
 import { runHostTest } from "../../verification/host/process.mjs";
 import { forgeFixture } from "../../verification/host/forge-fixture.mjs";
@@ -10,6 +12,7 @@ import {
   automationDefinition,
   delivered,
   launchedRun,
+  plainOutput,
   registerAutomationCli,
 } from "../../verification/host/automation-definition.mjs";
 
@@ -185,4 +188,165 @@ test("remoteの無いフォルダーでIssueからの実行を有効にして保
       (item) => item?.issueError === "no-remote",
     );
     assert.equal(updated.issueError, "no-remote");
+  }));
+
+test("有効なAutomationのラベル変更前に付いていたラベルは拾わない", (t) =>
+  runHostTest(t, async ({ client, dataRoot, restart }) => {
+    const { forge, automation } = await setup(t, client, dataRoot);
+    await client.request("automation.save", {
+      id: automation.id,
+      definition: { ...automation, issue: { label: "other" } },
+    });
+    const at = Date.now();
+    client = await restart({
+      whileStopped: () => {
+        const db = new DatabaseSync(join(dataRoot, "iori-host", "host.sqlite"));
+        try {
+          db.prepare(
+            "UPDATE automation_issue_start SET started_at = ? WHERE automation_id = ?",
+          ).run(at - 3000, automation.id);
+        } finally {
+          db.close();
+        }
+      },
+    });
+    forge.state.marks = [
+      { number: 1, login: "owner", at: at - 2000 },
+      { number: 2, login: "owner", at: Date.now() + 1000 },
+    ];
+    await client.request("automation.save", {
+      id: automation.id,
+      definition: automation,
+    });
+    assert.equal((await launchedRun(client, automation.id)).issue.number, 2);
+  }));
+
+async function failedSetup(t, client, dataRoot, restart, team = false) {
+  const { forge, automation } = await setup(t, client, dataRoot);
+  if (team) {
+    const cli = await registerScriptedCli(client, dataRoot, {
+      resumable: true,
+      capturePrompts: true,
+    });
+    const { saved } = await client.request("teams.create", {
+      definition: {
+        name: "Issue",
+        description: "",
+        instruction: "Original instructions.",
+        parent: { id: "parent", cli, model: "", minimum: "", tools: [] },
+        roles: [],
+      },
+    });
+    await client.request("automation.save", {
+      id: automation.id,
+      definition: { ...automation, target: { kind: "team", teamId: saved.id } },
+    });
+  }
+  await client.request("repository.git.set", {
+    path: forge.repository,
+    setupCommand: "if [ ! -f .attempt ]; then printf x > .attempt; exit 23; fi",
+  });
+  forge.state.marks = [{ number: 1, login: "owner", at: Date.now() }];
+  client = await restart();
+  const events = await client.events();
+  await events.waitFor((event) => event.type === "snapshot");
+  const run = await launchedRun(client, automation.id);
+  const terminal = (await client.request("terminal.list")).terminals.find(
+    (value) => value.id === run.terminalId,
+  );
+  if (terminal.setup?.state !== "failed")
+    await events.waitFor(
+      (event) =>
+        event.type === "terminal.updated" &&
+        event.terminal.id === run.terminalId &&
+        event.terminal.setup?.state === "failed",
+    );
+  return { automation, run, client };
+}
+
+test("Issueの準備に失敗したタブを残してもWebhookが起動し、履歴に失敗が残る", (t) =>
+  runHostTest(t, async ({ client, dataRoot, restart }) => {
+    const { automation, client: current } = await failedSetup(
+      t,
+      client,
+      dataRoot,
+      restart,
+    );
+    const { automation: updated } = await current.request("automation.save", {
+      id: automation.id,
+      definition: { ...automation, webhook: { scope: "local" } },
+    });
+    const { webhook } = await current.request("automation.list");
+    const response = await fetch(
+      `http://127.0.0.1:${webhook.port}/hooks/${automation.id}`,
+      {
+        method: "POST",
+        headers: { Authorization: `Bearer ${updated.webhookToken}` },
+      },
+    );
+    assert.equal((await response.json()).status, "started");
+    const { runs } = await current.request("automation.history", {
+      id: automation.id,
+    });
+    assert.equal(
+      runs.find((run) => run.trigger === "issue").setupFailure.exitCode,
+      23,
+    );
+  }));
+
+for (const action of ["retry", "skip"])
+  test(`Issueの準備失敗後にデーモンを再起動しても${action}で指示が届く`, (t) =>
+    runHostTest(t, async ({ client, dataRoot, restart, stop, start }) => {
+      const { run, automation } = await failedSetup(
+        t,
+        client,
+        dataRoot,
+        restart,
+      );
+      await stop({ stopDaemon: true });
+      if (action === "skip") {
+        // Existing installations saved only the delivery path in the launch command.
+        const db = new DatabaseSync(join(dataRoot, "iori-host", "host.sqlite"));
+        try {
+          db.prepare(
+            "UPDATE terminal_setups SET value_json=json_remove(value_json, '$.automation') WHERE terminal_id = ?",
+          ).run(run.terminalId);
+        } finally {
+          db.close();
+        }
+      }
+      client = await start();
+      await client.request("terminal.setup", {
+        terminalId: run.terminalId,
+        action,
+      });
+      const terminal = await client.terminal(run.terminalId);
+      const screen = await terminal.waitFor(
+        ({ output }) =>
+          output.includes("AUTOMATION_READY") || output.includes("ENOENT"),
+      );
+      assert.doesNotMatch(screen.output, /ENOENT/u);
+      const body = await delivered(terminal);
+      assert.ok(body.includes(automation.instruction));
+      assert.ok(body.includes("Work on issue #1."));
+    }));
+
+test("Issueの準備失敗後にデーモンを再起動しても親にチームとIssue両方の指示が届く", (t) =>
+  runHostTest(t, async ({ client, dataRoot, restart, stop, start }) => {
+    const { run } = await failedSetup(t, client, dataRoot, restart, true);
+    await stop({ stopDaemon: true });
+    client = await start();
+    await client.request("terminal.setup", {
+      terminalId: run.terminalId,
+      action: "skip",
+    });
+    const terminal = await client.terminal(run.terminalId);
+    const output = await terminal.output("ACTOR_PROMPT:");
+    const match =
+      /ACTOR_INPUT:"Read (.+?) and follow its instructions\. Then read (.+?) and follow its instructions\."/u.exec(
+        plainOutput(output),
+      );
+    assert.ok(match);
+    assert.match(await readFile(match[1], "utf8"), /Original instructions\./u);
+    assert.match(await readFile(match[2], "utf8"), /Work on issue #1\./u);
   }));

@@ -1,3 +1,4 @@
+import { migrateFinalScreens } from "../teams/migration.ts";
 import { randomUUID } from "node:crypto";
 import { parseTerminalSnapshot } from "@iori/protocol";
 import type {
@@ -121,7 +122,6 @@ export class TerminalManager {
     this.#channel = attached.channel;
     this.continuedTerminals = attached.continued;
     this.#saveShutdownScreens(attached.previous);
-    if (!attached.continued) this.#store.markTerminalsForRestart();
     const remote = new RemotePtys(this.#channel);
     this.#channel.handle = {
       data: (pid, output) => remote.data(pid, output),
@@ -152,6 +152,13 @@ export class TerminalManager {
       "attach",
       TERMINAL_PARSER_SUBSCRIPTIONS,
     );
+    if (!this.#runtime)
+      await migrateFinalScreens(this.#store, this.#root, screens, (id) =>
+        remote.remove(id),
+      ).catch(() =>
+        console.warn("iori-host final screen migration rolled back"),
+      );
+    if (!attached.continued) this.#store.markTerminalsForRestart();
     this.#runtime = await TerminalRuntime.create(
       this.#store,
       this.#publish,
@@ -250,6 +257,14 @@ export class TerminalManager {
   list(): Response<TerminalListResult> {
     return this.#runtime.list();
   }
+  publicList(): Response<TerminalListResult> {
+    const response = this.list();
+    if (response.ok)
+      response.result.terminals = response.result.terminals.filter((t) =>
+        this.#store.publicTerminal(t.id),
+      );
+    return response;
+  }
   async markSeen(terminalId: string) {
     await this.#ready;
     return this.#runtime.markSeen(terminalId);
@@ -298,7 +313,7 @@ export class TerminalManager {
   requestCliUsageRefresh(cliId?: string) {
     return this.#clis.requestUsageRefresh(cliId);
   }
-  listClis(refreshUsage = false) {
+  listClis(refreshUsage: boolean | "assignment" = false) {
     return this.#clis.list(this.#shell(), refreshUsage);
   }
   cliDefinitionIds() {
@@ -484,7 +499,9 @@ export class TerminalManager {
           this.#store.terminalOperationResult<TerminalCreatedResult>(context);
         if (previous) return { ok: true as const, result: previous };
         await this.#ready;
-        const { open, teamChildren } = storedCliSessions(this.#store);
+        if (this.#store.hasFinalScreenCliSession(cliId, sessionId))
+          return { ok: false, error: { code: "invalid_request" } } as const;
+        const { open, teamChildren } = storedCliSessions(this.#store, false);
         const childId = teamChildren.get(key);
         const match = open.get(key);
         if (!childId && match?.resumePending)
@@ -556,6 +573,14 @@ export class TerminalManager {
     ...args: Parameters<TerminalRuntime["restartTeamTerminal"]>
   ): Promise<Awaited<ReturnType<TerminalRuntime["restartTeamTerminal"]>>> {
     return this.#call("restartTeamTerminal", ...args);
+  }
+  async saveStoppedScreen(id: string) {
+    await this.#ready;
+    await this.#runtime.saveStoppedScreen(id);
+  }
+  async releaseTerminal(id: string) {
+    await this.#ready;
+    return this.#runtime.releaseTerminal(id);
   }
   async stopTeamTerminal(
     ...args: Parameters<TerminalRuntime["stopTeamTerminal"]>

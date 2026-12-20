@@ -1,5 +1,12 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -116,6 +123,30 @@ test("利用枠の監視開始と初回応答でpendingを知らせ、一覧に�
       namedGroups: ["Group A", "Group B"],
       namedGroupsOnly: true,
     });
+
+    await t.test(
+      "未取得のままの利用枠は割り当てで再取得せず、明示更新でも再評価しない",
+      async () => {
+        const calls = join(root, "usage-reads");
+        await writeFile(
+          join(folder, "usage.mjs"),
+          `import {appendFileSync} from "node:fs"; appendFileSync(${JSON.stringify(calls)}, "x");`,
+        );
+        const unavailable = Promise.withResolvers<void>();
+        let changes = 0;
+        registry.onUsageChanged = () => {
+          changes++;
+          unavailable.resolve();
+        };
+        await registry.list(shell, true);
+        await unavailable.promise;
+        assert.equal(registry.usage.has("pending-cli"), false);
+        await registry.list(shell, "assignment");
+        await registry.requestUsageRefresh("pending-cli");
+        assert.equal(await readFile(calls, "utf8"), "xx");
+        assert.equal(changes, 1);
+      },
+    );
   } finally {
     await registry.close();
     store.close();

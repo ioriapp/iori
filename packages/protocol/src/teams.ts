@@ -18,6 +18,7 @@ export type ChildSummary = {
   role?: string;
   title: string;
   terminalId?: string;
+  finalScreenAvailable?: boolean;
   cwd?: string;
   createdWorktree?: boolean;
   worktreeRemoved?: boolean;
@@ -115,14 +116,27 @@ export type TeamHistory = {
   team: Team;
   summary: string;
   changes?: TeamChange[];
+  parentInstructionChanged?: boolean;
   replacedModel?: ReplacedModelSummary;
   restoredFrom?: number;
   overwrote?: number;
   memo?: string;
 };
+export type TeamHistorySummary = Omit<TeamHistory, "team"> &
+  Pick<Team, "version" | "updated">;
+export type TeamVersionListResult = {
+  entries: TeamHistorySummary[];
+  nextBeforeVersion?: number;
+  cliNames?: Record<string, string>;
+};
+export type TeamVersionReadResult = {
+  entry: TeamHistory;
+  cliNames?: Record<string, string>;
+};
 export type TeamRecord = {
   saved: Team;
-  history: TeamHistory[];
+  /** Omitted when the Client requests includeHistory: false. */
+  history?: TeamHistory[];
   hidden?: boolean;
 };
 export type TeamList = TeamSettings & {
@@ -249,22 +263,35 @@ const concurrencyScope = schema(
   v.tuple([identifier, v.picklist(["cli", "provider", "model"]), v.string()]),
 );
 const concurrencyLimit = schema(limit);
-export const teamSettings = v.object({
-  defaultTeam: v.string(),
-  limits: decoded((value) =>
+function limits<T>(parse: (value: unknown) => T) {
+  return decoded((value) =>
     Object.fromEntries(
       Object.entries(record(value)).map(([key, maximum]) => {
         const [cli, kind, name] = concurrencyScope.parse(JSON.parse(key));
         if (kind === "cli" ? name !== "" : !name)
           return fail("Expected a concurrency scope");
-        return [
-          limitKey(cli, kind, name),
-          concurrencyLimit.parse(maximum),
-        ] as const;
+        return [limitKey(cli, kind, name), parse(maximum)] as const;
       }),
     ),
-  ),
+  );
+}
+export const teamSettings = v.object({
+  defaultTeam: v.string(),
+  limits: limits(concurrencyLimit.parse),
 });
+export const teamSettingsUpdate = v.union([
+  v.object({
+    patch: v.object({
+      defaultTeam: v.optional(v.string()),
+      limits: v.optional(
+        limits((value) =>
+          value === null ? null : concurrencyLimit.parse(value),
+        ),
+      ),
+    }),
+  }),
+  teamSettings,
+]);
 export type TeamSettings = v.InferOutput<typeof teamSettings>;
 export const parseTeamSettings = schema(teamSettings).parse;
 export function modelProvider(model: string): string {

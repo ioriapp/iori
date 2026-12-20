@@ -14,6 +14,7 @@ import type {
 } from "react";
 import { cn } from "cn";
 import type {
+  ChildSummary,
   ForgeStatus,
   FolderHistoryItem,
   HostInfo,
@@ -362,6 +363,7 @@ function WorkspaceFrameInner({
     teamBacks,
     teamGuards,
     fileGuards,
+    leaveFiles,
     leaveTeams,
     openTeams,
     selectedTarget,
@@ -570,6 +572,7 @@ function WorkspaceFrameInner({
     addTab,
     addPanel,
     openTerminal,
+    openFinalScreen,
     createTerminal,
     resumeExternalSession,
     runCommand,
@@ -675,7 +678,7 @@ function WorkspaceFrameInner({
     worktreesByHost,
     openGit,
     viewServices,
-    hasPendingTransition,
+    hasPendingTransition: routingPending,
   } = useWorkspaceRouting({
     hosts,
     connectedHosts: state.connectedHosts,
@@ -708,6 +711,7 @@ function WorkspaceFrameInner({
     leaveTeams,
     openTeams,
     openTarget,
+    leaveFiles,
     addTab,
     addPanel,
     activateTab,
@@ -730,6 +734,23 @@ function WorkspaceFrameInner({
     registerFilesFlush: registerFilesFlushFromRef,
   });
   viewServicesRef.current = viewServices;
+
+  const [pendingScreen, setPendingScreen] = useState<{
+    scope: string;
+    child: ChildSummary;
+    terminalId: string;
+  }>();
+  const hasPendingTransition = routingPending || Boolean(pendingScreen);
+  useLayoutEffect(() => {
+    if (!pendingScreen) return;
+    if (pendingScreen.scope !== scope) {
+      setPendingScreen(undefined);
+      return;
+    }
+    if (layoutLoading || loadedLayoutScope !== scope) return;
+    setPendingScreen(undefined);
+    openFinalScreen(pendingScreen.terminalId, pendingScreen.child);
+  }, [pendingScreen, scope, layoutLoading, loadedLayoutScope, openFinalScreen]);
 
   const popout = usePopoutFiles({
     canPopout,
@@ -764,9 +785,12 @@ function WorkspaceFrameInner({
         popout.requestClosePopoutTab(id, panelId);
         return;
       }
-      closeTab(id, panelId, preservePane);
+      leaveFiles(() => closeTab(id, panelId, preservePane), {
+        tabId: id,
+        panelId,
+      });
     },
-    [closeTab, popout],
+    [closeTab, popout, leaveFiles],
   );
 
   resetScopeRef.current = () => {
@@ -1284,12 +1308,14 @@ function WorkspaceFrameInner({
         leaveTeams(() => {
           unarchiveWorktreeKey(orgKey);
           setTeamsHost(undefined);
-          setCiToOpen({
-            hostKey: host.publicKey,
-            cwd: worktree.path,
-            section: "pr",
+          openTarget(host, folder, worktree, true, {
+            onOpen: () =>
+              setCiToOpen({
+                hostKey: host.publicKey,
+                cwd: worktree.path,
+                section: "pr",
+              }),
           });
-          openTarget(host, folder, worktree);
         });
       }
     },
@@ -1396,6 +1422,30 @@ function WorkspaceFrameInner({
       ),
   );
 
+  const openChildScreen = (hostKey: string, child: ChildSummary) => {
+    const terminalId = child.terminalId;
+    if (!terminalId) return;
+    const parent = openWorktrees.find(
+      (item) =>
+        item.host.publicKey === hostKey &&
+        samePath(item.worktree.path, child.parentCwd),
+    );
+    if (!parent) return;
+    const { host, folder, worktree } = parent;
+    chooseWorkspace(host, folder, worktree, (verified, tree) =>
+      leaveTeams(() => {
+        openTarget(host, verified, tree, true, {
+          onOpen: () =>
+            setPendingScreen({
+              scope: scopeKey(hostKey, verified.workspacePath, tree.path),
+              child,
+              terminalId,
+            }),
+        });
+      }),
+    );
+  };
+
   const listVisible =
     isMobile &&
     !teamsHost &&
@@ -1429,12 +1479,14 @@ function WorkspaceFrameInner({
     conversation: string,
   ) => {
     chooseWorkspace(host, folder, worktree, (verified, tree) => {
-      setBoardToOpen({
-        hostKey: host.publicKey,
-        cwd: tree.path,
-        conversation,
+      openTarget(host, verified, tree, true, {
+        onOpen: () =>
+          setBoardToOpen({
+            hostKey: host.publicKey,
+            cwd: tree.path,
+            conversation,
+          }),
       });
-      openTarget(host, verified, tree);
     });
   };
 
@@ -1634,6 +1686,12 @@ function WorkspaceFrameInner({
       </WorkspaceStartScreen>
     );
 
+  const screenDisplay = {
+    mobile: mobileInput,
+    fontSize: terminalFontSize,
+    fontFamily: terminalFontFamily,
+    rightClick: terminalRightClick,
+  };
   const mobileTerminalSearch = useRef<() => void>(null);
   const renderAll = createWorkspacePanelRenderer({
     startScreen,
@@ -1644,18 +1702,24 @@ function WorkspaceFrameInner({
     terminalLists,
     dataNotices,
     openAttention,
+    openFinalScreen,
     openGit,
     openTeams,
     setTeamToOpen,
     renderPanel: (props) => {
       const panel = renderPanel?.({
         ...props,
-        registerFilesGuard: isMobile
-          ? (guard) => {
-              fileGuards.current.set(props.tabId, guard);
-              return () => fileGuards.current.delete(props.tabId);
-            }
-          : undefined,
+        registerFilesGuard: (guard) => {
+          fileGuards.current.set(props.panelId, {
+            tabId: props.tabId,
+            guard: (action, onCancel) =>
+              guard(action, () => {
+                dock.api?.getPanel(props.panelId)?.api.setActive();
+                onCancel?.();
+              }),
+          });
+          return () => fileGuards.current.delete(props.panelId);
+        },
       });
       if (
         !native.isProductWeb ||
@@ -1798,7 +1862,34 @@ function WorkspaceFrameInner({
       );
       if (child) void stopChild(currentHostKey, child);
     },
-    dropSidebarView,
+    dropSidebarView: (payload, group, direction) => {
+      const { hostKey, terminalId } = payload;
+      if (
+        payload.kind === "terminal" &&
+        hostKey &&
+        terminalId &&
+        !terminalLists[hostKey]?.terminals.some(
+          (entry) => entry.id === terminalId,
+        )
+      ) {
+        const child = childrenFor(hostKey).find(
+          (item) => item.terminalId === terminalId,
+        );
+        if (
+          !child ||
+          !(child.finalScreenAvailable || child.state === "finished")
+        )
+          return;
+        if (
+          target?.host.publicKey === hostKey &&
+          samePath(target.cwd, child.parentCwd)
+        )
+          openFinalScreen(terminalId, child, group, direction);
+        else openChildScreen(hostKey, child);
+        return;
+      }
+      dropSidebarView(payload, group, direction);
+    },
     split: splitGroup,
     setActiveTab: activateTab,
     requestTabFocus,
@@ -1862,10 +1953,11 @@ function WorkspaceFrameInner({
         onOpenIssues={(host, folder) =>
           leaveTeams(() => {
             setTeamsHost(undefined);
-            setIssuesToOpen({
-              hostKey: host.publicKey,
-              workspacePath: folder.workspacePath,
-            });
+            const openIssues = () =>
+              setIssuesToOpen({
+                hostKey: host.publicKey,
+                workspacePath: folder.workspacePath,
+              });
             if (
               selectedTarget?.host.publicKey !== host.publicKey ||
               selectedTarget.folder.workspacePath !== folder.workspacePath
@@ -1874,7 +1966,10 @@ function WorkspaceFrameInner({
                 host,
                 folder,
                 worktreesOf(folder).find((worktree) => worktree.primary),
+                true,
+                { onOpen: openIssues },
               );
+            else openIssues();
           })
         }
         attentionCount={attentionCount}
@@ -1935,22 +2030,27 @@ function WorkspaceFrameInner({
         onSelectWorktree={selectWorktree}
         onNewTab={(host, folder, worktree) =>
           chooseWorkspace(host, folder, worktree, (verified, tree) => {
-            dock.pendingPosition = undefined;
-            listStart.current = {};
-            openTarget(host, verified, tree);
-            setShellPicker("list");
+            openTarget(host, verified, tree, true, {
+              onOpen: () => {
+                dock.pendingPosition = undefined;
+                listStart.current = {};
+                setShellPicker("list");
+              },
+            });
           })
         }
         onOpenBoard={openListBoard}
         onOpenCi={(host, folder, worktree, section) =>
           leaveTeams(() => {
             setTeamsHost(undefined);
-            setCiToOpen({
-              hostKey: host.publicKey,
-              cwd: worktree.path,
-              section,
+            openTarget(host, folder, worktree, true, {
+              onOpen: () =>
+                setCiToOpen({
+                  hostKey: host.publicKey,
+                  cwd: worktree.path,
+                  section,
+                }),
             });
-            openTarget(host, folder, worktree);
           })
         }
         onDragView={beginSidebarViewDrag}
@@ -1962,7 +2062,7 @@ function WorkspaceFrameInner({
           activeTerminalId:
             teamsHost || isMobile
               ? undefined
-              : tabs.find((tab) => tab.id === activeTabId)?.terminalId,
+              : (activeTab?.terminalId ?? activeTab?.finalScreenId),
           dragViews: !isMobile,
           errors: childErrors,
           branches: worktreesByHost[hostKey] ?? {},
@@ -1974,6 +2074,11 @@ function WorkspaceFrameInner({
             );
             if (!host) return;
             if (terminal) void openAttention({ host, terminal });
+            else if (
+              child.terminalId &&
+              (child.finalScreenAvailable || child.state === "finished")
+            )
+              openChildScreen(hostKey, child);
             else if (isMobile) {
               const parent = openWorktrees.find(
                 (entry) =>
@@ -2021,17 +2126,21 @@ function WorkspaceFrameInner({
             );
             if (!entry || !child.cwd || child.worktreeRemoved) return;
             leaveTeams(() => {
-              setBranchToOpen({
-                hostKey,
-                parentCwd: child.parentCwd,
-                cwd: child.cwd!,
-              });
               openTarget(
                 entry.host,
                 entry.folder,
                 worktreesOf(entry.folder).find((worktree) =>
                   samePath(worktree.path, child.parentCwd),
                 ),
+                true,
+                {
+                  onOpen: () =>
+                    setBranchToOpen({
+                      hostKey,
+                      parentCwd: child.parentCwd,
+                      cwd: child.cwd!,
+                    }),
+                },
               );
             });
           },
@@ -2102,6 +2211,7 @@ function WorkspaceFrameInner({
           />
         )}
         <WorkspaceTeamsOverlays
+          display={screenDisplay}
           openedTeams={openedTeams}
           teamsHost={teamsHost}
           teamsInitialPage={teamsInitialPage}
@@ -2369,21 +2479,7 @@ function WorkspaceFrameInner({
       t={t}
       language={language}
       onInputPreferences={onInputPreferences}
-      display={{
-        foreground: state.foreground,
-        mobile: mobileInput,
-        fontSize: terminalFontSize,
-        fontFamily: terminalFontFamily,
-        onFontSize: onTerminalFontSize,
-        rightClick: terminalRightClick,
-        linkOpen: terminalLinkOpen,
-        accessoryLayout,
-        inputPreferences,
-        onOpenFile: (hostKey, file) => {
-          if (hostKey === selectedTarget?.host.publicKey)
-            viewServices.openFile(file);
-        },
-      }}
+      display={{ ...screenDisplay, inputPreferences }}
     >
       {content}
     </TeamSessions>

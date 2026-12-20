@@ -22,11 +22,14 @@ import type { Automation } from "./automations.ts";
 import {
   candidate,
   teamDefinition,
-  teamSettings,
+  teamSettingsUpdate,
   type CliModels,
+  type TeamHistorySummary,
   type TeamRecord,
   type TeamList,
   type TeamSettings,
+  type TeamVersionListResult,
+  type TeamVersionReadResult,
 } from "./teams.ts";
 import type {
   BoardData,
@@ -56,6 +59,7 @@ export type TeamModelReplaceResult =
   | { teams: TeamRecord[]; automations: Automation[]; settings?: TeamSettings }
   | { conflicts: TeamModelReplaceConflict[] };
 
+const includeHistory = v.optional(v.boolean());
 const modelRef = v.object({
   cli: identifier,
   cliName: v.optional(v.string()),
@@ -63,6 +67,7 @@ const modelRef = v.object({
 });
 const replaceModel = v.pipe(
   v.object({
+    includeHistory,
     from: modelRef,
     to: modelRef,
     teams: v.pipe(
@@ -130,6 +135,7 @@ const boardFilter = v.pipe(
 const teamSource = schema(
   v.pipe(
     v.object({
+      includeHistory,
       template: v.optional(identifier),
       sourceId: v.optional(identifier),
       definition: v.optional(teamDefinition),
@@ -188,10 +194,22 @@ export const teamMethods = {
     v.object({ childId: identifier }),
     hostResult<{ childId: string }>(),
   ),
-  "teams.list": method(emptyParams, hostResult<TeamList>()),
+  "teams.list": method(v.object({ includeHistory }), hostResult<TeamList>()),
   "teams.read": method(
-    v.object({ teamId: identifier }),
+    v.object({ teamId: identifier, includeHistory }),
     hostResult<TeamRecord>(),
+  ),
+  "teams.versions.list": method(
+    v.object({
+      teamId: identifier,
+      beforeVersion: v.optional(integer(1)),
+      limit: v.optional(integer(1, 200)),
+    }),
+    hostResult<TeamVersionListResult>(),
+  ),
+  "teams.version.read": method(
+    v.object({ teamId: identifier, version: integer(1) }),
+    hostResult<TeamVersionReadResult>(),
   ),
   "teams.create": method(createTeam, hostResult<TeamRecord>()),
   "teams.model.replace": method(
@@ -204,23 +222,37 @@ export const teamMethods = {
       definition: teamDefinition,
       baseVersion: v.optional(integer(1)),
       editedFrom: v.optional(integer(1)),
+      includeHistory,
     }),
     hostResult<
       | TeamRecord
-      | { conflict: "changed"; current: TeamRecord }
+      | {
+          conflict: "changed";
+          current: TeamRecord;
+          latestHistory?: TeamHistorySummary;
+        }
       | { conflict: "deleted" }
     >(),
   ),
   "teams.memo": method(
-    v.object({ teamId: identifier, version: integer(1), memo: v.string() }),
-    hostResult<TeamRecord>(),
+    v.object({
+      teamId: identifier,
+      version: integer(1),
+      memo: v.string(),
+      includeHistory,
+    }),
+    hostResult<TeamRecord & { updatedHistory?: TeamHistorySummary }>(),
   ),
   "teams.restore": method(
-    v.object({ teamId: identifier, version: integer(1) }),
+    v.object({ teamId: identifier, version: integer(1), includeHistory }),
     hostResult<TeamRecord>(),
   ),
   "teams.duplicate": method(
-    v.object({ teamId: identifier, name: v.optional(identifier) }),
+    v.object({
+      teamId: identifier,
+      name: v.optional(identifier),
+      includeHistory,
+    }),
     hostResult<TeamRecord>(),
   ),
   "teams.hidden.set": method(
@@ -231,7 +263,7 @@ export const teamMethods = {
     v.object({ teamId: identifier }),
     hostResult<{ teamId: string }>(),
   ),
-  "teams.settings": method(teamSettings, hostResult<TeamSettings>()),
+  "teams.settings": method(teamSettingsUpdate, hostResult<TeamSettings>()),
   "cli.models": method(
     v.object({ cliId: identifier }),
     hostResult<CliModels>(),
@@ -248,7 +280,11 @@ export function parseTeamParams<M extends TeamMethod>(
   key: M,
   value: unknown,
 ): TeamParamsByMethod[M] {
-  return paramsOf<TeamParamsByMethod, M>(teamMethods, key, value);
+  return paramsOf<TeamParamsByMethod, M>(
+    teamMethods,
+    key,
+    key === "teams.list" && value === undefined ? {} : value,
+  );
 }
 // Keep the domain-only result readers compatible with stored Host values.
 export const teamResultSchemas: ResultSchemas<TeamResultByMethod> = {

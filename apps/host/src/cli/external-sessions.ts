@@ -38,7 +38,7 @@ export function sessionKey(cliId: string, sessionId: string) {
   return JSON.stringify([cliId, sessionId]);
 }
 
-export function storedCliSessions(store: HostStore) {
+export function storedCliSessions(store: HostStore, includeArchived = true) {
   const open = new Map<
     string,
     { openTerminalId: string; resumePending?: true }
@@ -60,7 +60,14 @@ export function storedCliSessions(store: HostStore) {
         ...(cli.resumePending ? { resumePending: true } : {}),
       });
   }
-  return { open, teamChildren };
+  const archived = new Set(
+    includeArchived
+      ? store
+          .listFinalScreenCliSessions()
+          .map(({ cliId, sessionId }) => sessionKey(cliId, sessionId))
+      : [],
+  );
+  return { open, teamChildren, archived };
 }
 
 export interface SessionSource {
@@ -120,9 +127,9 @@ export async function collectExternalSessions(
     }
   }
   if (unique.size) {
-    const { open, teamChildren } = storedSessions();
+    const { open, teamChildren, archived } = storedSessions();
     for (const [key, session] of unique) {
-      if (teamChildren.has(key)) unique.delete(key);
+      if (teamChildren.has(key) || archived.has(key)) unique.delete(key);
       else Object.assign(session, open.get(key));
     }
   }

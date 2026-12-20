@@ -6,6 +6,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { stopTerminalDaemon } from "../../apps/host/src/terminal/daemon/launch.ts";
 import { linkGit } from "../../verification/host/environment.mjs";
 import { runHostTest } from "../../verification/host/process.mjs";
 import { actorCommand } from "../../verification/host/scripted-definition.mjs";
@@ -457,6 +458,133 @@ test("指示ファイルの引数の無い CLI の子は、最初の文で指示
     assert.ok(match, `子の最初の文: ${initial}`);
     assert.match(await readFile(match[1], "utf8"), /iori report/u);
     assert.match(await readFile(match[2], "utf8"), /Do the delegated work\./u);
+  }));
+
+test("受け入れた子を一覧とデーモンから回収し、親とRecordsから最後の画面を読める", (t) =>
+  runHostTest(t, async ({ client, dataRoot, restart, stage }) => {
+    const context = await setup(client, dataRoot, ["response"]);
+    const task = await delegate(context, "review", "AUTO_REPORT_COMPLETED");
+    const worker = await childTerminal(client, context, task.child);
+    await worker.output("RESPONSE_TURN_DONE:1");
+    const { child } = await context.events.waitFor(
+      (e) =>
+        e.type === "teams.child.updated" &&
+        e.child.id === task.child &&
+        e.child.state === "reported",
+    );
+    await context.parent.output(/LIFECYCLE_PARENT_INPUT:.*reported\./u);
+    await actorCommand(context.parent, "accept", [
+      "finish",
+      task.child,
+      "--decision",
+      "accept",
+      "--reason",
+      "Verified",
+      "--worktree",
+      "keep",
+    ]);
+    const { terminals } = await client.request("terminal.list");
+    assert.deepEqual(
+      terminals.map((item) => item.id),
+      [context.parentId],
+    );
+    const screen = await actorCommand(context.parent, "screen", [
+      "screen",
+      task.child,
+    ]);
+    assert.ok(
+      screen.data.lines.some((line) => line.includes("RESPONSE_TURN_DONE:1")),
+    );
+
+    stage("検証用デーモンの終了時に返る画面には親だけが残る");
+    let screens;
+    const restarted = await restart({
+      whileStopped: async () => {
+        screens = await stopTerminalDaemon(join(dataRoot, "iori-host"));
+      },
+    });
+    assert.deepEqual(
+      screens.map((item) => item.id),
+      [context.parentId],
+    );
+    stage("再起動後もRecordsからCLIの表示名と最後の画面を確認する");
+    const { tasks } = await restarted.request("teams.records");
+    const record = tasks.find((item) => item.id === task.task);
+    assert.equal(record.agents[0].candidate.cliName, "Response CLI");
+    const history = await restarted.request("teams.task.history", {
+      taskId: record.id,
+    });
+    assert.equal(history.childTerminalId, child.terminalId);
+    assert.equal(history.childScreenArchived, true);
+    const saved = await restarted.request("terminal.finalScreen", {
+      terminalId: history.childTerminalId,
+    });
+    assert.match(saved.snapshotAnsi, /RESPONSE_TURN_DONE:1/u);
+  }));
+
+test("親を閉じる確認中に子が増えたら再確認し、全員の停止後もRecordsと画面が残る", (t) =>
+  runHostTest(t, async ({ client, dataRoot, stage }) => {
+    const context = await setup(client, dataRoot, ["report-later"]);
+    const start = async (name) => {
+      const task = await delegate(context, name);
+      const child = await childTerminal(client, context, task.child);
+      await child.output("LIFECYCLE_WORKING");
+      return task;
+    };
+    const close = (confirmedIds) =>
+      client.request("terminal.close", {
+        terminalId: context.parentId,
+        confirm: !!confirmedIds,
+        confirmedIds,
+      });
+    const first = await start("first");
+    const initial = await close();
+    assert.equal(initial.confirmationRequired, true);
+    assert.equal(initial.isTeamParent, true);
+    assert.deepEqual(
+      initial.workingChildren.map((item) => item.id),
+      [first.child],
+    );
+    const next = await start("second");
+    const updated = await close(initial.workingChildren.map((item) => item.id));
+    assert.equal(updated.confirmationRequired, true);
+    const ids = updated.workingChildren.map((item) => item.id);
+    assert.deepEqual(ids, [first.child, next.child]);
+    const { children } = await client.request("teams.children");
+    assert.deepEqual(children.map((child) => child.id).sort(), [...ids].sort());
+    for (const child of children) assert.equal(child.state, "running");
+
+    stage("両方の子の停止を知らせてから最後の画面を公開する");
+    assert.deepEqual(await close(ids), { terminalId: context.parentId });
+    const { events } = context;
+    const archived = await events.waitFor(
+      (event) =>
+        event.type === "teams.child.updated" &&
+        event.child.finalScreenAvailable,
+    );
+    const stopped = events.values
+      .slice(0, events.values.indexOf(archived))
+      .filter(
+        (event) =>
+          event.type === "teams.child.updated" &&
+          event.child.state === "stopped",
+      );
+    for (const id of ids)
+      assert.ok(stopped.some(({ child }) => child.id === id));
+    assert.deepEqual((await client.request("terminal.list")).terminals, []);
+    const { tasks } = await client.request("teams.records");
+    for (const task of [first, next]) {
+      const record = tasks.find((item) => item.id === task.task);
+      assert.equal(record.parentTerminalId, undefined);
+      const history = await client.request("teams.task.history", {
+        taskId: record.id,
+      });
+      assert.equal(history.childScreenArchived, true);
+      const screen = await client.request("terminal.finalScreen", {
+        terminalId: history.childTerminalId,
+      });
+      assert.match(screen.snapshotAnsi, /LIFECYCLE_WORKING/u);
+    }
   }));
 
 test("親の停止で上限待ちの子から待機情報が消える", (t) =>

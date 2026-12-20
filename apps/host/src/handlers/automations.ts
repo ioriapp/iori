@@ -17,7 +17,7 @@ export async function handleAutomations(
     case "automation.history":
       response = {
         ok: true,
-        result: { runs: store.automationRuns(request.params.id) },
+        result: store.automationHistory(request.params),
       };
       break;
     case "automation.save":

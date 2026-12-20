@@ -19,6 +19,7 @@ import {
   type TerminalShell,
   type TerminalWindowsPty,
   type TerminalListResult,
+  type TerminalFinalScreenResult,
   type TerminalCreatedResult,
   type TerminalClosedResult,
   type TerminalCloseAllResult,
@@ -263,6 +264,14 @@ export function parseChildSummary(
     title: string(input.title, "child.title"),
     state,
     ...optionalText("terminalId"),
+    ...(input.finalScreenAvailable === undefined
+      ? {}
+      : {
+          finalScreenAvailable: boolean(
+            input.finalScreenAvailable,
+            "child.finalScreenAvailable",
+          ),
+        }),
     ...(input.createdWorktree === undefined
       ? {}
       : {
@@ -509,12 +518,25 @@ export function parseTerminalCreatedResult(
   return { terminal: parseTerminalSummary(input.terminal) };
 }
 
+const closeWorking = v.object({
+  id: identifier,
+  name: v.string(),
+  state: v.picklist(["running", "approval", "question"]),
+  command: v.optional(identifier),
+});
+const closeTeam = v.object({
+  isTeamParent: v.optional(v.boolean()),
+  workingChildren: v.optional(v.array(closeWorking)),
+});
+const parseCloseTeam = schema(closeTeam).parse;
+
 export function parseTerminalClosedResult(
   value: unknown,
 ): TerminalClosedResult {
   const input = record(value);
   return {
     terminalId: nonEmptyString(input.terminalId, "terminalId"),
+    ...parseCloseTeam(input),
     ...(input.command === undefined
       ? {}
       : { command: nonEmptyString(input.command, "command") }),
@@ -524,21 +546,14 @@ export function parseTerminalClosedResult(
   };
 }
 
-const closeWorking = v.object({
-  id: identifier,
-  name: v.string(),
-  state: v.picklist(["running", "approval", "question"]),
-  command: v.optional(identifier),
-});
 const closeItem = v.object({
   ...closeWorking.entries,
+  ...closeTeam.entries,
   displayNumber: v.optional(integer(1)),
   state: v.optional(closeWorking.entries.state),
   subtitle: v.optional(v.string()),
   worktreePath: pathSchema,
   createdAt: integer(0),
-  isTeamParent: v.optional(v.boolean()),
-  workingChildren: v.optional(v.array(closeWorking)),
 });
 
 export const parseTerminalCloseAllResult: (
@@ -598,8 +613,7 @@ function parseTerminalOscLinkRange(value: unknown): TerminalOscLinkRange {
   };
 }
 
-export function parseTerminalSnapshot(value: unknown): TerminalSnapshot {
-  const input = record(value);
+function parseScreenContent(input: Record<string, unknown>): TerminalSnapshot {
   const snapshot: TerminalSnapshot = {
     snapshotAnsi: string(input.snapshotAnsi, "snapshotAnsi"),
     scrollbackAnsi: string(input.scrollbackAnsi, "scrollbackAnsi"),
@@ -620,8 +634,37 @@ export function parseTerminalSnapshot(value: unknown): TerminalSnapshot {
       input.oscLinks,
     );
   }
+  return snapshot;
+}
+
+export function parseTerminalSnapshot(value: unknown): TerminalSnapshot {
+  const input = record(value);
+  const snapshot = parseScreenContent(input);
   if (input.scrollbackTruncated === true) snapshot.scrollbackTruncated = true;
   return snapshot;
+}
+
+export function parseTerminalFinalScreenResult(
+  value: unknown,
+): TerminalFinalScreenResult {
+  const input = record(value);
+  return {
+    ...parseScreenContent(input),
+    terminalId: nonEmptyString(input.terminalId, "terminalId"),
+    title: string(input.title, "title"),
+    ...(input.cliId === undefined
+      ? {}
+      : { cliId: string(input.cliId, "cliId") }),
+    ...(input.cliName === undefined
+      ? {}
+      : { cliName: string(input.cliName, "cliName") }),
+    ...(input.truncated === undefined
+      ? {}
+      : { truncated: boolean(input.truncated, "truncated") }),
+    ...(input.windowsPty === undefined
+      ? {}
+      : { windowsPty: readable(parseTerminalWindowsPty, input.windowsPty) }),
+  };
 }
 
 function parseTerminalServerMessage(

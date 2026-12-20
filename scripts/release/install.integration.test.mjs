@@ -20,6 +20,7 @@ import {
 } from "../../packages/protocol/src/framing.ts";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { promisify } from "node:util";
 
@@ -622,13 +623,18 @@ test(
     const marker = join(fx.home, ".local/lib/iori-host/previous-marker");
     await writeFile(marker, "old");
     const db = join(custom, "iori-host/host.sqlite");
-    await writeFile(db, "before");
+    const database = new DatabaseSync(db);
+    database.exec(
+      "CREATE TABLE settings(value TEXT); INSERT INTO settings VALUES ('before')",
+    );
+    database.close();
+    const before = await readFile(db);
     await assert.rejects(
       fx.runInstall({ FAIL_NEW_START: "1", IORI_SETUP_CLIENT: "1" }),
       { stdout: /"type":"error","stage":"start"/u },
     );
     assert.equal(await readFile(marker, "utf8"), "old");
-    assert.equal(await readFile(db, "utf8"), "before");
+    assert.deepEqual(await readFile(db), before);
     assert.deepEqual(
       (await fx.readServiceEvents()).map((event) => event.xdgDataHome),
       [custom, custom, custom],

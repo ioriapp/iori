@@ -7,6 +7,7 @@ import {
   addWorkspaceTab,
   closeWorkspaceTab,
   closeMobileWorkspaceTab,
+  finalScreenTab,
   missingWorkspaceTerminals,
   readWorkspaceState,
   replaceWorkspaceStartTab,
@@ -185,4 +186,18 @@ test("スマホでタブを閉じてもPCの配置と空ペインを残す区別
     ]);
     assert.deepEqual(desktop.tabs, [terminal]);
   }
+});
+
+test("終了した子の最後の画面はTerminal一覧の更新や終了通知でも閉じない", () => {
+  const final = finalScreenTab(terminal.target, "1", "Worker");
+  let state = addWorkspaceTab(empty, terminal);
+  state = selectWorkspaceTab(addWorkspaceTab(state, final), final.id);
+  assert.deepEqual(missingWorkspaceTerminals(state, new Set()), [terminal]);
+  const closed = terminalWorkspaceTab(state, "host", "1");
+  assert.equal(closed, terminal);
+  state = closeWorkspaceTab(state, closed!.id);
+  assert.equal(terminalWorkspaceTab(state, "host", "1"), undefined);
+  assert.deepEqual(missingWorkspaceTerminals(state, new Set(["other"])), []);
+  assert.equal(state.activeTabId, final.id);
+  assert.deepEqual(addWorkspaceTab(state, final).tabs, [final]);
 });

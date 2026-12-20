@@ -19,6 +19,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "../../components/ui/collapsible.tsx";
+import type { OpenTeamTerminal } from "../TaskHistory.tsx";
 import { TextShimmer } from "../TextShimmer.tsx";
 import { timeOf } from "../board-i18n.ts";
 import {
@@ -42,7 +43,7 @@ export function BoardPlan({
   language: string;
   t: (key: string) => string;
   className?: string;
-  onOpenTerminal: (terminalId: string) => void;
+  onOpenTerminal: OpenTeamTerminal;
 }) {
   const [showGoal, setShowGoal] = useState(false);
   const [showActivity, setShowActivity] = useState(false);
@@ -210,7 +211,9 @@ export function BoardPlan({
                 key={task.number}
                 data-iori-plan-task={task.number}
                 onClick={() =>
-                  onOpenTerminal(latest?.terminalId ?? conversation.terminalId)
+                  latest?.terminalId
+                    ? onOpenTerminal(latest.terminalId, { child: latest })
+                    : onOpenTerminal(conversation.terminalId)
                 }
                 className="flex w-full cursor-pointer items-start gap-2.5 rounded-xs px-1.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 [@media(hover:hover)]:hover:bg-accent/50 [@media(pointer:coarse)]:min-h-11"
               >

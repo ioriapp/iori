@@ -234,24 +234,24 @@ test("親を2回引き継ぐと直前の画面だけを閲覧でき、入力と�
     assert.equal(current.previousParentTerminalId, second.id);
     const { terminals } = await client.request("terminal.list");
     assert.ok(!terminals.some((item) => item.id === terminal.id));
-    assert.deepEqual(
-      terminals
-        .filter((item) => item.teamPreviousParent)
-        .map((item) => item.id),
-      [second.id],
+    assert.ok(!terminals.some((item) => item.id === second.id));
+    await assert.rejects(
+      client.request("terminal.finalScreen", { terminalId: terminal.id }),
+      /invalid_request/u,
     );
-    stage("直前の画面は入力と再開を受け付けない");
-    const screen = await client.terminal(second.id);
-    const { output } = await screen.waitFor(
-      ({ frame }) => frame.kind === "terminal.exit",
+    stage("直前の画面は閲覧専用で入力と再開を受け付けない");
+    const screen = await client.request("terminal.finalScreen", {
+      terminalId: second.id,
+    });
+    assert.match(
+      screen.scrollbackAnsi + screen.snapshotAnsi,
+      /ACTOR_RESULT:second-session:/u,
     );
-    assert.match(output, /ACTOR_RESULT:second-session:/u);
-    await screen.finished;
+    await assert.rejects(client.terminal(second.id));
     await assert.rejects(
       client.request("cli.resume", { terminalId: second.id }),
       /invalid_request/u,
     );
-    await assert.rejects(screen.input("continue\r"));
   }));
 
 test("引き継ぎの競合やCLIの起動失敗があっても現在の親で作業を続けられる", (t) =>

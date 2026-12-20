@@ -8,9 +8,17 @@ import {
 } from "./fixtures/test.ts";
 
 test(
-  "差し戻して受け入れたタスクの経緯をRecordsで見返す",
+  "親を閉じた後もRecordsでCLI名・差し戻し・受け入れと最後の画面を見返す",
   { tag: "@desktop" },
   async ({ page, registeredApp: app }) => {
+    const { clis } = await app.request("cli.list", {});
+    const definition = clis.find((cli) => cli.id === app.cliId)!.definition!;
+    await app.request("cli.definition.save", {
+      definition: JSON.stringify({
+        ...JSON.parse(definition),
+        name: "Review CLI",
+      }),
+    });
     await createTeam(app, { name: "Records team" });
     await app.open(page);
     await openFolder(page, app);
@@ -73,13 +81,17 @@ test(
       "--worktree",
       "keep",
     ]);
+    await app.request("terminal.close", { terminalId: parent, confirm: true });
+    await expect(
+      page.locator(`[data-iori-terminal-row="${parent}"]`),
+    ).toHaveCount(0);
     await page
       .getByRole("button", { name: "AI Agents/Teams", exact: true })
       .click();
     await page.getByRole("button", { name: "Records", exact: true }).click();
     await page
       .getByRole("table", { name: "Worker", exact: true })
-      .getByRole("button", { name: new RegExp(app.cliId) })
+      .getByRole("button", { name: /Review CLI/ })
       .click();
     const task = page.getByRole("button", { name: /Review work/ });
     await expect(task).toContainText("Accepted");
@@ -90,5 +102,14 @@ test(
     await expect(
       page.locator('[data-iori-view="record-task-list"]'),
     ).toContainText("Verified");
+    await page
+      .getByRole("button", { name: "Open final screen", exact: true })
+      .click();
+    const screen = page.getByRole("dialog", {
+      name: "Final screen · Read-only",
+    });
+    await expect(
+      screen.locator('[data-iori-part="terminal-screen"]'),
+    ).toBeVisible();
   },
 );

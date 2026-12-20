@@ -10,6 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import test from "node:test";
+import { HeadlessEmulator } from "../terminal/daemon/headless-emulator.ts";
 import { HostStore } from "../store.ts";
 import {
   collectExternalSessions,
@@ -57,12 +58,28 @@ test("チームの子の会話を外部の会話一覧とフォルダー候補�
     state: "running",
     createdAt: 1,
   });
+  const screen = new HeadlessEmulator({ cols: 80, rows: 24 });
+  store.putFinalScreen({
+    terminalId: "completed",
+    title: "Completed",
+    cliId: cli.id,
+    cliName: cli.name,
+    cliSessionId: "completed-session",
+    cols: 80,
+    rows: 24,
+    snapshot: screen.getSnapshot(),
+    archivedAt: 1,
+  });
+  screen.dispose();
   const { sessions } = await collectExternalSessions(
     [
       {
         cliId: cli.id,
         cliName: cli.name,
-        list: async () => [{ sessionId: "child-session", cwd, updatedAt: 1 }],
+        list: async () => [
+          { sessionId: "child-session", cwd, updatedAt: 1 },
+          { sessionId: "completed-session", cwd, updatedAt: 2 },
+        ],
       },
     ],
     undefined,

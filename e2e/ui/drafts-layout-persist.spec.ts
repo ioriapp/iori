@@ -131,3 +131,52 @@ test(
   { tag: "@phone" },
   draftJourney(true),
 );
+
+async function batchInput(page: Page, app: App) {
+  await app.open(page);
+  await openFolder(page, app, true);
+  await launch(page, "Bash");
+  await page
+    .getByRole("button", { name: "Switch to batch input", exact: true })
+    .tap();
+  return page.getByRole("textbox", { name: "Type a command…", exact: true });
+}
+
+test(
+  "Terminalの初回受信前に送信して切断しても続けて入力した本文と一緒に戻す",
+  { tag: ["@phone", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    await app.faults.holdNative("native_terminal_open");
+    const input = await batchInput(page, app);
+    await input.fill("draft before open");
+    await page.getByRole("button", { name: "Send", exact: true }).tap();
+    await expect(input).toHaveValue("");
+    await input.fill("next draft");
+    await app.setOffline(true);
+    await expect(input).toHaveValue("draft before open\nnext draft");
+    await app.faults.clear();
+  },
+);
+
+test(
+  "別タブでワークスペースを開いても他のタブの下書きを保つ",
+  { tag: ["@phone", "@web-only"] },
+  async ({ page, context, registeredApp: app }) => {
+    const input = await batchInput(page, app);
+    const other = await context.newPage();
+    await app.open(other);
+    await expect(
+      other.getByRole("button", { name: "project", exact: true }),
+    ).toBeVisible();
+    await input.fill("from first tab");
+    await input.blur();
+    await page.reload();
+    await expect(input).toHaveValue("from first tab");
+    await other.getByRole("button", { name: "project", exact: true }).tap();
+    await expect(
+      other.getByRole("textbox", { name: "Type a command…", exact: true }),
+    ).toBeVisible();
+    await page.reload();
+    await expect(input).toHaveValue("from first tab");
+  },
+);

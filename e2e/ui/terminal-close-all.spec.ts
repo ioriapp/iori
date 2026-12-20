@@ -337,6 +337,66 @@ test(
 );
 
 test(
+  "親を個別に閉じる前に子を確認し、キャンセルで残して確定で閉じる",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await createTeam(app, { name: "Delivery team" });
+    await app.open(page);
+    await openFolder(page, app);
+    await launch(page, "Delivery team");
+    const parent = await terminalId(visibleTerminal(page));
+    await app.terminalText(parent, "ACTOR_PROMPT:");
+    await app.input(
+      parent,
+      JSON.stringify({
+        id: "delegate",
+        command: [
+          "delegate",
+          "--role",
+          "Worker",
+          "--difficulty",
+          "medium",
+          "--title",
+          "Check package",
+          "--worktree",
+          "parent",
+          "--body",
+          "Verify the files.",
+        ],
+      }) + "\r",
+    );
+    const child = page
+      .locator("[data-iori-child-id]")
+      .filter({ hasText: "Check package" });
+    await child.getByRole("button").first().click();
+    await app.terminalText(
+      await terminalId(visibleTerminal(page)),
+      "ACTOR_PROMPT:",
+    );
+    const row = page.locator(`[data-iori-terminal-row="${parent}"]`);
+    const close = async () => {
+      await row.click({ button: "right" });
+      await page.getByRole("menuitem", { name: /^Close terminal/ }).click();
+    };
+    await close();
+    const dialog = page.getByRole("dialog", { name: "Close terminal" });
+    await expect(dialog).toContainText("Check package");
+    await expect(dialog).toContainText("Work files and records are kept.");
+    await expect(dialog).not.toContainText(
+      "Closing this terminal will stop its process and remove its saved screen.",
+    );
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(child).toBeVisible();
+    await close();
+    await dialog.getByRole("button", { name: "Close terminal" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(row).toHaveCount(0);
+    await expect(child).toHaveCount(0);
+  },
+);
+
+test(
   "一括で閉じる要求が失敗したら通知を表示し、Terminalを残す",
   { tag: ["@desktop", "@web-only"] },
   async ({ page, registeredApp: app }) => {

@@ -851,11 +851,19 @@ export type FoldersCreateResult = { path: string };
 export const parseFoldersCreateResult: (value: unknown) => FoldersCreateResult =
   schema(v.object({ path: pathSchema })).parse;
 
+export const folderHistoryCursor = v.object({
+  folder: integer(0),
+  worktree: integer(0),
+});
+
 export function parseFoldersHistoryResult(value: unknown) {
   const input = record(value);
   if (!Array.isArray(input.folders)) return fail("folders must be an array");
   return {
     folders: input.folders.map(parseFolderHistoryItem),
+    ...(input.next === undefined
+      ? {}
+      : { next: schema(folderHistoryCursor).parse(input.next) }),
     // Hosts without priority reads return the complete history without this flag.
     ...(input.partial === undefined
       ? {}

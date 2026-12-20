@@ -104,7 +104,10 @@ test("非表示を含むチームと自動化のモデルを一括置換し、�
     const events = await client.events();
     await events.waitFor((event) => event.type === "snapshot");
     stage("置換と自動化の変更通知");
-    const result = await client.request("teams.model.replace", params);
+    const result = await client.request("teams.model.replace", {
+      ...params,
+      includeHistory: false,
+    });
     assert.ok(!("conflicts" in result));
     await events.waitFor((event) => event.type === "automation.changed");
     const { teams, cliNames, limits, defaultTeam } =
@@ -113,6 +116,7 @@ test("非表示を含むチームと自動化のモデルを一括置換し、�
     assert.deepEqual(limits, { [sourceKey]: "2", [targetKey]: "2" });
     assert.deepEqual(result.settings, { defaultTeam, limits });
     assert.equal(result.teams.length, 2);
+    assert.ok(result.teams.every((record) => !("history" in record)));
     for (const original of [first, second]) {
       const record = teams.find((item) => item.saved.id === original.id);
       const { saved, history } = record;

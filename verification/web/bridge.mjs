@@ -408,6 +408,37 @@ function session(
         .map(([key]) => stopForward(key)),
     );
 
+  // Match the WebUI's per-field save in a single synchronous SQLite turn.
+  const saveSettings = (scope, value) => {
+    if (!Array.isArray(value?.changes)) return storage.save(scope, value);
+    const saved = storage.load(scope) ?? {};
+    for (const { path, value: next } of value.changes) {
+      let target = saved;
+      for (const key of path.slice(0, -1)) {
+        if (!Object.hasOwn(target, key))
+          Object.defineProperty(target, key, {
+            value: {},
+            enumerable: true,
+            configurable: true,
+            writable: true,
+          });
+        target = target[key];
+      }
+      const field = path.at(-1);
+      if (next === undefined) delete target[field];
+      else
+        Object.defineProperty(target, field, {
+          value: next,
+          enumerable: true,
+          configurable: true,
+          writable: true,
+        });
+    }
+    if (scope === "preferences" && saved.terminalInput)
+      saved.terminalInput.desktopWidth ??= false;
+    storage.save(scope, saved);
+  };
+
   const commands = {
     ...updateCommands(updateSource, { download: updateDownload }),
     ...(hostUninstall ? removalCommands(onResponse) : {}),
@@ -430,7 +461,10 @@ function session(
     native_load_view: ({ scope }) => storage.load("view:" + string(scope)),
     native_save_view: async ({ scope, value }) => {
       await interceptNative("native_save_view", { scope });
-      storage.save("view:" + string(scope), value);
+      const name = "view:" + string(scope);
+      if (scope.startsWith("teams:") && scope.endsWith(":drafts"))
+        saveSettings(name, value);
+      else storage.save(name, value);
     },
     native_load_workspace_layout: ({ scopeKey }) =>
       storage.load("layout:" + string(scopeKey)),
@@ -438,7 +472,7 @@ function session(
       storage.save("layout:" + string(scopeKey), layout),
     native_load_client_preferences: () => storage.load("preferences"),
     native_save_client_preferences: ({ preferences }) =>
-      storage.save("preferences", preferences),
+      saveSettings("preferences", preferences),
     // Installed-font stand-in for the development browser, which has no native
     // font enumeration. Keep these names aligned with the UI preview fixture.
     native_font_families: () => [

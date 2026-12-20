@@ -14,7 +14,7 @@ import test from "node:test";
 import { teamMethods, type Candidate, type Event } from "@iori/protocol";
 import type { HostServices } from "../handlers/context.ts";
 import { HostStore } from "../store.ts";
-import { closeAllTerminals } from "../terminal/close-all.ts";
+import { closeAllTerminals, closeTerminal } from "../terminal/close-all.ts";
 import { stopTerminalDaemon } from "../terminal/daemon/launch.ts";
 import { TerminalManager } from "../terminal/manager.ts";
 import { TeamManager } from "./manager.ts";
@@ -263,19 +263,13 @@ for await (const line of input) {
     await assert.rejects(command({ conversation }, { kind: "tasks" }));
     assert.equal(terminals.isCliRunning(old.id), false);
     assert.equal(terminals.isCliRunning(worker.terminalId!), true);
-    assert.equal(terminals.summary(old.id)?.teamPreviousParent, true);
+    assert.equal(terminals.summary(old.id), undefined);
     const list = terminals.list();
     assert.ok(
-      list.ok &&
-        list.result.terminals.some(
-          (row) =>
-            row.id === old.id &&
-            row.teamPreviousParent &&
-            row.displayNumber === undefined,
-        ),
+      list.ok && !list.result.terminals.some((row) => row.id === old.id),
     );
     assert.match(
-      store.terminal(old.id)!.snapshot!.snapshotAnsi,
+      store.getFinalScreen(old.id)!.snapshot.snapshotAnsi,
       /parent screen/u,
     );
     assert.deepEqual(await terminals.resumeCli(context(), old.id), invalid);
@@ -291,11 +285,7 @@ for await (const line of input) {
     assert.ok(switched >= 0);
     assert.ok(
       events.findIndex(
-        (e) =>
-          e.type === "terminal.updated" &&
-          e.terminal.id === old.id &&
-          e.terminal.teamPreviousParent &&
-          e.terminal.displayNumber === undefined,
+        (e) => e.type === "terminal.closed" && e.terminalId === old.id,
       ) > switched,
     );
     const children = events.findLast((e) => e.type === "teams.children");
@@ -322,7 +312,7 @@ for await (const line of input) {
     await terminals.close();
     terminals = await TerminalManager.create(store, publish, root);
     teams = await TeamManager.create(store, terminals, root, publish);
-    assert.equal(terminals.summary(old.id)?.teamPreviousParent, true);
+    assert.equal(terminals.summary(old.id), undefined);
     assert.equal(
       terminals.summary(terminal.id)?.displayNumber,
       old.displayNumber,
@@ -331,6 +321,10 @@ for await (const line of input) {
       terminals.summary(terminal.id)?.teamParentCandidate,
       candidate,
     );
+    store.setTerminalCli(terminal.id, {
+      ...store.terminalCli(terminal.id)!,
+      session: { id: "previous-session" },
+    });
     const again = await teams.handoff(context(), {
       conversationId: conversation,
       expectedTerminalId: terminal.id,
@@ -343,6 +337,12 @@ for await (const line of input) {
     );
     assert.equal(again.result.terminal.previousParentTerminalId, terminal.id);
     assert.equal(store.terminal(old.id), undefined);
+    assert.equal(store.hasFinalScreen(old.id), false);
+    assert.equal(store.hasFinalScreen(terminal.id), true);
+    assert.equal(
+      store.getFinalScreenMeta(terminal.id)?.cliSessionId,
+      undefined,
+    );
     const second = await read("transfers", "reports:");
     const reported = store.teamChildren().find((c) => c.id === worker.id)!;
     assert.ok(second.includes(reported.reportFiles[0]!));
@@ -377,6 +377,21 @@ for await (const line of input) {
       terminalManager: terminals,
       teamManager: teams,
     } as HostServices;
+    const prompt = await closeTerminal(host, context(), {
+      terminalId: latest,
+      confirm: true,
+      confirmedIds: [],
+    });
+    assert.ok(
+      prompt.ok &&
+        prompt.result.confirmationRequired &&
+        prompt.result.isTeamParent,
+    );
+    assert.deepEqual(
+      prompt.result.workingChildren?.map((c) => c.id),
+      [worker.id],
+    );
+    assert.ok(terminals.isCliRunning(worker.terminalId!));
     const preview = await closeAllTerminals(host, context(), {
       paths: [root],
       confirmedIds: [],
@@ -397,5 +412,23 @@ for await (const line of input) {
     assert.ok(closed.ok);
     assert.equal(store.terminal(active), undefined);
     assert.equal(store.terminal(latest), undefined);
+    assert.equal(store.terminal(worker.terminalId!), undefined);
+    assert.equal(
+      store.getFinalScreenMeta(worker.terminalId!)?.cliName,
+      "Original",
+    );
+    assert.equal(
+      store.teamChildren().find((c) => c.id === worker.id)?.stoppedBy,
+      "user",
+    );
+    assert.equal(
+      store.teamChildren().find((c) => c.title === "Queued")?.stoppedBy,
+      "parent_exit",
+    );
+    assert.equal(store.hasFinalScreen(active), false);
+    assert.equal(
+      (await teams.taskHistory(worker.task)).childScreenArchived,
+      true,
+    );
   },
 );

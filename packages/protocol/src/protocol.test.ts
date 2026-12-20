@@ -142,6 +142,99 @@ test("フォルダーの作成は1階層の有効な名前だけを受け付け�
   }
 });
 
+test("Terminalの最後の画面は取得範囲を検証し、復元用の情報を保つ", () => {
+  const request = (options: object) =>
+    parseRequest({
+      kind: "request",
+      operationId: "screen",
+      method: "terminal.finalScreen",
+      params: { terminalId: "child", ...options },
+    });
+  for (const options of [{}, { snapshotMaxLines: 50, snapshotMaxBytes: 1024 }])
+    assert.deepEqual(request(options).params, {
+      terminalId: "child",
+      ...options,
+    });
+  for (const invalid of [
+    { terminalId: "" },
+    { snapshotMaxLines: 0 },
+    { snapshotMaxBytes: 1.5 },
+  ])
+    assert.throws(() => request(invalid), ProtocolValidationError);
+
+  const screen = {
+    terminalId: "child",
+    title: "Worker",
+    cliId: "codex",
+    cliName: "Codex",
+    cols: 80,
+    rows: 24,
+    snapshotAnsi: "done",
+    scrollbackAnsi: "start\r\n",
+    oscLinks: [{ row: 0, startCol: 0, endCol: 4, uri: "https://example.org" }],
+    frameRestoreAnsi: "\x1b[H",
+    rehydrateSequences: "",
+    modes: {
+      bracketedPaste: true,
+      mouseTracking: false,
+      mouseTrackingMode: "none",
+      sgrMouseMode: false,
+      sgrMousePixelsMode: false,
+      applicationCursor: false,
+      alternateScreen: false,
+      kittyKeyboardFlags: 0,
+    },
+    pendingEscapeTailAnsi: "\x1b[",
+    truncated: true,
+    windowsPty: { backend: "conpty", buildNumber: 22621 },
+  };
+  const response = (fields: object) =>
+    parseResponse("terminal.finalScreen", {
+      ok: true,
+      result: { ...screen, ...fields },
+    });
+  assert.deepEqual(response({ oscLinks: [...screen.oscLinks, null] }), {
+    ok: true,
+    result: screen,
+  });
+  for (const invalid of [{ rows: 0 }, { snapshotAnsi: null }, { modes: null }])
+    assert.throws(() => response(invalid), ProtocolValidationError);
+});
+
+test("親のTerminalを閉じるときは確認済みIDと作業中の子を検証する", () => {
+  const request = (confirmedIds: string[]) => ({
+    kind: "request",
+    operationId: "close",
+    method: "terminal.close",
+    params: { terminalId: "parent", confirm: true, confirmedIds },
+  });
+  for (const ids of [[], ["child"], Array(512).fill("child")])
+    assert.deepEqual(parseRequest(request(ids)), request(ids));
+  for (const ids of [[""], Array(513).fill("child")])
+    assert.throws(() => parseRequest(request(ids)), ProtocolValidationError);
+  const child = {
+    id: "child",
+    name: "Worker",
+    state: "approval",
+    command: "git",
+  };
+  const preview = {
+    terminalId: "parent",
+    confirmationRequired: true,
+    isTeamParent: true,
+    workingChildren: [child],
+  };
+  const response = (result: object) =>
+    parseResponse("terminal.close", { ok: true, result });
+  for (const result of [preview, { terminalId: "parent" }])
+    assert.deepEqual(response(result), { ok: true, result });
+  assert.throws(
+    () =>
+      response({ ...preview, workingChildren: [{ ...child, state: "idle" }] }),
+    ProtocolValidationError,
+  );
+});
+
 test("Terminalをまとめて閉じる要求は対象パスと確認済みIDを検証する", () => {
   const request = (paths: unknown, confirmedIds?: unknown) => ({
     kind: "request",
@@ -340,6 +433,53 @@ test("古いClientは将来のconnectionScopeを省略と同じに扱い接続�
   });
   assert.equal(parsed.ok, true);
   if (parsed.ok) assert.deepEqual(parsed.result, result);
+});
+
+test("チーム一覧で履歴の取得指定と引数の省略を受け付ける", () => {
+  const request = {
+    kind: "request",
+    operationId: "list",
+    method: "teams.list",
+  };
+  assert.deepEqual(parseRequest(request).params, {});
+  for (const params of [
+    {},
+    { includeHistory: false },
+    { includeHistory: true },
+  ])
+    assert.deepEqual(parseRequest({ ...request, params }).params, params);
+  assert.throws(
+    () => parseRequest({ ...request, params: { includeHistory: "false" } }),
+    ProtocolValidationError,
+  );
+});
+
+test("チームの履歴一覧と詳細で取得範囲とバージョンを検証する", () => {
+  const request = (method: string, params: object) =>
+    parseRequest({ kind: "request", operationId: "versions", method, params });
+  const list = "teams.versions.list";
+  const read = "teams.version.read";
+  const team = { teamId: "team" };
+  for (const params of [team, { ...team, beforeVersion: 3, limit: 200 }])
+    assert.deepEqual(request(list, params).params, params);
+  for (const invalid of [
+    { teamId: "" },
+    { beforeVersion: 0 },
+    { limit: 0 },
+    { limit: 201 },
+  ])
+    assert.throws(
+      () => request(list, { ...team, ...invalid }),
+      ProtocolValidationError,
+    );
+  const version = { ...team, version: 1 };
+  assert.deepEqual(request(read, version).params, version);
+  for (const invalid of [
+    team,
+    { ...team, version: 0 },
+    { ...team, version: 1.5 },
+  ])
+    assert.throws(() => request(read, invalid), ProtocolValidationError);
 });
 
 test("チームの作成と保存で確認間隔の範囲外を拒否する", () => {

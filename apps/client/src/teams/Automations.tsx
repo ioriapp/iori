@@ -295,37 +295,50 @@ export function Automations({
   }, [host]);
 
   const loadHistory = useCallback(
-    async (id: string) => {
+    async (id: string, before?: string) => {
       const requestId = ++historyRequestRef.current;
       if (!id) {
         setHistoryState({ status: "idle", runs: [] });
         return;
       }
-      setHistoryState((current) => ({
-        status: "loading",
-        runs: current.runs,
-      }));
+      setHistoryState((current) => ({ ...current, status: "loading" }));
       try {
         const result = await connection.requestHost(
           host,
           "automation.history",
-          { id },
+          { id, before },
         );
         if (historyRequestRef.current !== requestId) return;
-        if (result?.ok) {
-          setHistoryState({ status: "ready", runs: result.result.runs });
-        } else {
-          setHistoryState((current) => ({
-            status: "error",
-            runs: current.runs,
-            message: "Could not load automation history. Retry.",
-          }));
-        }
+        if (!result?.ok) throw new Error();
+        const page = result.result;
+        setHistoryState((current) => {
+          if (before)
+            return {
+              status: "ready",
+              expanded: true,
+              before: page.before,
+              runs: [...current.runs, ...page.runs],
+            };
+          // A new delivery refreshes the first page without discarding earlier
+          // pages the user has opened. Only join at a known overlap.
+          if (current.expanded && page.before) {
+            const end = current.runs.findIndex((run) => run.id === page.before);
+            if (end !== -1)
+              return {
+                status: "ready",
+                expanded: true,
+                before: current.before,
+                runs: [...page.runs, ...current.runs.slice(end + 1)],
+              };
+          }
+          return { status: "ready", ...page };
+        });
       } catch {
         if (historyRequestRef.current !== requestId) return;
         setHistoryState((current) => ({
+          ...current,
           status: "error",
-          runs: current.runs,
+          retryBefore: before,
           message: "Could not load automation history. Retry.",
         }));
       }
@@ -392,8 +405,7 @@ export function Automations({
   }, [editor, loadedDraft, host]);
 
   useEffect(() => {
-    if (draft?.id) void loadHistory(draft.id);
-    else setHistoryState({ status: "idle", runs: [] });
+    void loadHistory(draft?.id ?? "");
   }, [draft?.id, loadHistory]);
 
   useEffect(() => {
@@ -1502,7 +1514,15 @@ export function Automations({
               historyState={historyState}
               receivedError={receivedError}
               formatDate={formatDate}
-              onRetryHistory={() => void loadHistory(draft.id)}
+              onRetryHistory={() =>
+                void loadHistory(
+                  draft.id,
+                  historyState.status === "error"
+                    ? historyState.retryBefore
+                    : undefined,
+                )
+              }
+              onMore={() => void loadHistory(draft.id, historyState.before)}
               onShowReceived={(id) => void showReceived(id)}
               onOpenTerminal={onOpenTerminal}
             />

@@ -154,7 +154,7 @@ type Props = {
   t: (key: string) => string;
 };
 
-type SearchAction = "next" | "previous" | "incremental";
+export type SearchAction = "next" | "previous" | "incremental";
 
 export type TerminalInputPreferences = {
   desktopWidth: boolean;
@@ -224,7 +224,7 @@ function colorHex(value: string, fallback: string) {
     .join("")}`;
 }
 
-function terminalTheme(element: HTMLElement) {
+export function terminalTheme(element: HTMLElement) {
   const css = getComputedStyle(element);
   const value = (name: string, fallback: string) =>
     css.getPropertyValue(name).trim() || fallback;
@@ -256,7 +256,7 @@ function terminalTheme(element: HTMLElement) {
   };
 }
 
-async function copySelection(
+export async function copySelection(
   terminal: Terminal | undefined,
   t: (key: string) => string,
   report: (message: string) => void,
@@ -460,8 +460,10 @@ export function TerminalPane({
   const [batchText, setLocalBatchText] = useState(savedInput?.draft ?? "");
   const batchTextRef = useRef(batchText);
   const edited = useRef(false);
-  const submitResultRef = useRef(false);
-  const pendingBatchesRef = useRef(new Map<string, string>());
+  const submitResultRef = useRef<boolean | undefined>(undefined);
+  const pendingBatchesRef = useRef(
+    new Map<string, { text: string; written: boolean }>(),
+  );
   const updateInput = (change: { live?: boolean; draft?: string }) => {
     onInputPreferences((current) => {
       const next = { ...current.terminals?.[hostKey]?.[summary.id], ...change };
@@ -487,7 +489,13 @@ export function TerminalPane({
   );
   const savedBatchText = useCallback(
     () =>
-      [...pendingBatchesRef.current.values(), batchTextRef.current]
+      [
+        ...Array.from(
+          pendingBatchesRef.current.values(),
+          (batch) => batch.text,
+        ),
+        batchTextRef.current,
+      ]
         .filter(Boolean)
         .join("\n"),
     [],
@@ -507,6 +515,14 @@ export function TerminalPane({
       draftSaveTimer.current = setTimeout(flushBatchText, 400);
     },
     [flushBatchText],
+  );
+  const confirmBatch = useCallback(
+    (id: string) => {
+      if (!pendingBatchesRef.current.delete(id)) return;
+      setBatchText(batchTextRef.current);
+      flushBatchText();
+    },
+    [flushBatchText, setBatchText],
   );
   const restorePendingBatches = useCallback(() => {
     if (!pendingBatchesRef.current.size) return;
@@ -787,20 +803,8 @@ export function TerminalPane({
     if (!query) return;
     const addon = searchRef.current;
     if (!addon) return;
-    // xterm only reports the result count and active match with decorations.
-    const options = {
-      caseSensitive: searchCaseSensitiveRef.current,
-      incremental: action === "incremental",
-      decorations: {
-        matchBorder: "var(--muted-foreground)",
-        activeMatchBorder: "var(--primary)",
-        matchOverviewRuler: "var(--muted-foreground)",
-        activeMatchColorOverviewRuler: "var(--primary)",
-      },
-    };
     trackingSearch.current = true;
-    if (action === "previous") addon.findPrevious(query, options);
-    else addon.findNext(query, options);
+    searchTerminal(addon, query, action, searchCaseSensitiveRef.current);
   }, []);
 
   const applyServerMessage = useCallback(
@@ -809,6 +813,11 @@ export function TerminalPane({
       if (!terminal) return;
       if (message.kind === "terminal.snapshot") {
         submitResultRef.current = message.submitResult === true;
+        // Older Hosts have no submit result. The write and initial snapshot
+        // can complete in either order, so wait for both before clearing.
+        if (!submitResultRef.current)
+          for (const [id, batch] of pendingBatchesRef.current)
+            if (batch.written) confirmBatch(id);
         const desktopSize = desktopDimensions(message.terminal);
         desktopDimensionsRef.current = desktopSize;
         setDesktopHostDimensions(desktopSize);
@@ -898,9 +907,7 @@ export function TerminalPane({
       if (message.kind === "terminal.submitted") {
         if (!pendingBatchesRef.current.has(message.id)) return;
         if (message.success) {
-          pendingBatchesRef.current.delete(message.id);
-          setBatchText(batchTextRef.current);
-          flushBatchText();
+          confirmBatch(message.id);
         } else {
           restorePendingBatches();
           setTransportError(
@@ -939,10 +946,9 @@ export function TerminalPane({
     },
     [
       stream,
-      flushBatchText,
+      confirmBatch,
       runSearch,
       restorePendingBatches,
-      setBatchText,
       summary.id,
       summary.teamConversation,
     ],
@@ -1176,18 +1182,7 @@ export function TerminalPane({
     terminal.open(mount);
     // Native copy shortcuts (such as Ctrl+Insert) reach xterm's DOM listener
     // instead of copySelection. Capture on the mount before xterm writes it.
-    const onNativeCopy = (event: ClipboardEvent) => {
-      if (!terminal.hasSelection() || !event.clipboardData) return;
-      event.clipboardData.setData(
-        "text/plain",
-        trimTerminalCopyMargin(
-          terminal.getSelection(),
-          terminal.getSelectionPosition()?.start.x,
-        ),
-      );
-      event.preventDefault();
-      event.stopImmediatePropagation();
-    };
+    const onNativeCopy = terminalCopyHandler(terminal);
     mount.addEventListener("copy", onNativeCopy, true);
     const detachTouchCoordinates = attachTerminalTouchCoordinates(terminal);
     // A lost WebGL context (an app sent to the background, too many contexts)
@@ -1630,7 +1625,7 @@ export function TerminalPane({
     // every Terminal's output and slow the shown one and the Host.
     const restore = () => {
       restorePendingBatches();
-      submitResultRef.current = false;
+      submitResultRef.current = undefined;
     };
     if (
       !mounted ||
@@ -2206,113 +2201,23 @@ export function TerminalPane({
       )}
 
       {searchOpen && (
-        <div
-          className={cn(
-            "flex shrink-0 flex-col gap-1 border-b border-border bg-popover px-2 py-1 [&_button]:size-[44px] [&_input]:h-[44px]",
-            !mobile &&
-              "@[480px]/terminal:flex-row [@media(pointer:fine)]:@[480px]/terminal:[&_button]:size-7 [@media(pointer:fine)]:@[480px]/terminal:[&_input]:h-7.5",
-          )}
-          data-iori-panel="terminal-search"
-          onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-            if (event.key === "Escape") {
-              event.preventDefault();
-              event.stopPropagation();
-              closeSearch();
-            }
+        <TerminalSearch
+          mobile={mobile}
+          t={t}
+          searchFieldRef={searchFieldRef}
+          searchText={searchText}
+          updateSearchText={updateSearchText}
+          searchCaseSensitive={searchCaseSensitive}
+          searchResult={searchResult}
+          search={search}
+          closeSearch={closeSearch}
+          onToggleCase={() => {
+            resetSearchResults();
+            searchCaseSensitiveRef.current = !searchCaseSensitive;
+            setSearchCaseSensitive(!searchCaseSensitive);
+            search("incremental");
           }}
-        >
-          <div className="flex min-w-0 flex-1 items-center gap-1">
-            <Input
-              ref={searchFieldRef}
-              autoFocus
-              autoComplete="off"
-              autoCorrect="off"
-              autoCapitalize="off"
-              spellCheck={false}
-              className="min-w-0 flex-1 mobile:text-[1rem]"
-              aria-label={t("Search terminal output")}
-              placeholder={t("Search")}
-              data-iori-field="terminal-search"
-              value={searchText}
-              onChange={(event) => updateSearchText(event.currentTarget)}
-              onCompositionEnd={(event) =>
-                updateSearchText(event.currentTarget)
-              }
-              onKeyDown={(event) => {
-                if (event.nativeEvent.isComposing || event.keyCode === 229)
-                  return;
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  search(event.shiftKey ? "previous" : "next");
-                }
-              }}
-            />
-            <Button
-              variant={searchCaseSensitive ? "secondary" : "ghost"}
-              size="icon-sm"
-              data-iori-action="terminal-search-case"
-              aria-label={t("Case sensitive")}
-              title={t("Case sensitive")}
-              aria-pressed={searchCaseSensitive}
-              onPointerDown={(event) => event.preventDefault()}
-              onClick={() => {
-                resetSearchResults();
-                searchCaseSensitiveRef.current = !searchCaseSensitive;
-                setSearchCaseSensitive(!searchCaseSensitive);
-                search("incremental");
-              }}
-            >
-              <CaseSensitive className="size-4" aria-hidden="true" />
-            </Button>
-          </div>
-          <div className="flex min-w-0 items-center gap-1">
-            <span
-              role="status"
-              data-iori-part="terminal-search-count"
-              className="mr-auto h-5 min-w-0 truncate text-xs leading-5 tabular-nums text-muted-foreground @[480px]/terminal:w-20"
-            >
-              {searchResult &&
-                (searchResult.resultCount === 0
-                  ? t("No matches")
-                  : searchResult.resultIndex < 0
-                    ? searchResult.resultCount
-                    : `${searchResult.resultIndex + 1}/${searchResult.resultCount}`)}
-            </span>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              data-iori-action="terminal-search-previous"
-              onPointerDown={(event) => event.preventDefault()}
-              onClick={() => search("previous")}
-              aria-label={t("Previous match")}
-              title={t("Previous match")}
-            >
-              <ArrowUp className="size-4" aria-hidden="true" />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              data-iori-action="terminal-search-next"
-              onPointerDown={(event) => event.preventDefault()}
-              onClick={() => search("next")}
-              aria-label={t("Next match")}
-              title={t("Next match")}
-            >
-              <ArrowDown className="size-4" aria-hidden="true" />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              data-iori-action="terminal-search-close"
-              onClick={closeSearch}
-              aria-label={t("Close")}
-              title={t("Close")}
-            >
-              <X className="size-4" aria-hidden="true" />
-            </Button>
-          </div>
-        </div>
+        />
       )}
 
       <div
@@ -2669,22 +2574,26 @@ export function TerminalPane({
             const value = batchTextRef.current;
             if (!value) return false;
             focusTerminal();
-            const id = submitResultRef.current ? randomUuid() : undefined;
-            if (id) pendingBatchesRef.current.set(id, value);
+            const id = randomUuid();
+            const batch = { text: value, written: false };
+            pendingBatchesRef.current.set(id, batch);
             const sent = sendMessage(
-              { kind: "terminal.submit", data: value, ...(id ? { id } : {}) },
+              { kind: "terminal.submit", data: value, id },
               false,
               false,
               () => {
-                if (id && pendingBatchesRef.current.has(id))
-                  restorePendingBatches();
+                if (pendingBatchesRef.current.has(id)) restorePendingBatches();
+              },
+              () => {
+                batch.written = true;
+                if (submitResultRef.current === false) confirmBatch(id);
               },
             );
             if (sent) {
               terminalRef.current?.scrollToBottom();
               setBatchText("");
               flushBatchText();
-            } else if (id) {
+            } else {
               pendingBatchesRef.current.delete(id);
             }
             return sent;
@@ -2716,5 +2625,167 @@ function SendingImage({ t }: { t: (key: string) => string }) {
         {t("Sending image")}
       </div>
     )
+  );
+}
+
+export function terminalCopyHandler(terminal: Terminal) {
+  return (event: ClipboardEvent) => {
+    if (!terminal.hasSelection() || !event.clipboardData) return;
+    event.clipboardData.setData(
+      "text/plain",
+      trimTerminalCopyMargin(
+        terminal.getSelection(),
+        terminal.getSelectionPosition()?.start.x,
+      ),
+    );
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+}
+
+export function searchTerminal(
+  addon: SearchAddon,
+  query: string,
+  action: SearchAction,
+  caseSensitive: boolean,
+) {
+  // xterm only reports the result count and active match with decorations.
+  const options = {
+    caseSensitive,
+    incremental: action === "incremental",
+    decorations: {
+      matchBorder: "var(--muted-foreground)",
+      activeMatchBorder: "var(--primary)",
+      matchOverviewRuler: "var(--muted-foreground)",
+      activeMatchColorOverviewRuler: "var(--primary)",
+    },
+  };
+  if (action === "previous") addon.findPrevious(query, options);
+  else addon.findNext(query, options);
+}
+
+export function TerminalSearch({
+  mobile,
+  t,
+  searchFieldRef,
+  searchText,
+  updateSearchText,
+  searchCaseSensitive,
+  onToggleCase,
+  searchResult,
+  search,
+  closeSearch,
+}: {
+  mobile: boolean;
+  t: (key: string) => string;
+  searchFieldRef: Ref<HTMLInputElement>;
+  searchText: string;
+  updateSearchText: (input: HTMLInputElement) => void;
+  searchCaseSensitive: boolean;
+  onToggleCase: () => void;
+  searchResult?: ISearchResultChangeEvent;
+  search: (action: SearchAction) => void;
+  closeSearch: () => void;
+}) {
+  return (
+    <div
+      className={cn(
+        "flex shrink-0 flex-col gap-1 border-b border-border bg-popover px-2 py-1 [&_button]:size-[44px] [&_input]:h-[44px]",
+        !mobile &&
+          "@[480px]/terminal:flex-row [@media(pointer:fine)]:@[480px]/terminal:[&_button]:size-7 [@media(pointer:fine)]:@[480px]/terminal:[&_input]:h-7.5",
+      )}
+      data-iori-panel="terminal-search"
+      onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          closeSearch();
+        }
+      }}
+    >
+      <div className="flex min-w-0 flex-1 items-center gap-1">
+        <Input
+          ref={searchFieldRef}
+          autoFocus
+          autoComplete="off"
+          autoCorrect="off"
+          autoCapitalize="off"
+          spellCheck={false}
+          className="min-w-0 flex-1 mobile:text-[1rem]"
+          aria-label={t("Search terminal output")}
+          placeholder={t("Search")}
+          data-iori-field="terminal-search"
+          value={searchText}
+          onChange={(event) => updateSearchText(event.currentTarget)}
+          onCompositionEnd={(event) => updateSearchText(event.currentTarget)}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+            if (event.key === "Enter") {
+              event.preventDefault();
+              search(event.shiftKey ? "previous" : "next");
+            }
+          }}
+        />
+        <Button
+          variant={searchCaseSensitive ? "secondary" : "ghost"}
+          size="icon-sm"
+          data-iori-action="terminal-search-case"
+          aria-label={t("Case sensitive")}
+          title={t("Case sensitive")}
+          aria-pressed={searchCaseSensitive}
+          onPointerDown={(event) => event.preventDefault()}
+          onClick={onToggleCase}
+        >
+          <CaseSensitive className="size-4" aria-hidden="true" />
+        </Button>
+      </div>
+      <div className="flex min-w-0 items-center gap-1">
+        <span
+          role="status"
+          data-iori-part="terminal-search-count"
+          className="mr-auto h-5 min-w-0 truncate text-xs leading-5 tabular-nums text-muted-foreground @[480px]/terminal:w-20"
+        >
+          {searchResult &&
+            (searchResult.resultCount === 0
+              ? t("No matches")
+              : searchResult.resultIndex < 0
+                ? searchResult.resultCount
+                : `${searchResult.resultIndex + 1}/${searchResult.resultCount}`)}
+        </span>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          data-iori-action="terminal-search-previous"
+          onPointerDown={(event) => event.preventDefault()}
+          onClick={() => search("previous")}
+          aria-label={t("Previous match")}
+          title={t("Previous match")}
+        >
+          <ArrowUp className="size-4" aria-hidden="true" />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          data-iori-action="terminal-search-next"
+          onPointerDown={(event) => event.preventDefault()}
+          onClick={() => search("next")}
+          aria-label={t("Next match")}
+          title={t("Next match")}
+        >
+          <ArrowDown className="size-4" aria-hidden="true" />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          data-iori-action="terminal-search-close"
+          onClick={closeSearch}
+          aria-label={t("Close")}
+          title={t("Close")}
+        >
+          <X className="size-4" aria-hidden="true" />
+        </Button>
+      </div>
+    </div>
   );
 }

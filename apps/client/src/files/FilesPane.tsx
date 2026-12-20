@@ -302,6 +302,14 @@ const positionSaves = createViewSaves(nativeReadingPositions.save);
 if (native.isProductWeb)
   void native.onWebReconnected(positionSaves.retryFailed);
 
+function editableFile(info: FileInfo) {
+  return (
+    info.kind === "text" &&
+    !info.symlinkTarget &&
+    (info.sizeBytes ?? 0) <= MAX_EDIT_BYTES
+  );
+}
+
 /** A View of the workspace frame: the frame supplies the Host, the folder and the saved state. */
 export function FilesPane(props: FilesPaneProps) {
   // A different Host or folder starts from its own state.
@@ -358,6 +366,9 @@ function FilesWorkspace({
   );
   const [narrow, setNarrow] = useState(false);
   const [info, setInfo] = useState<FileInfo>();
+  // A missing or no longer editable file would unmount CodeMirror. Keep its
+  // replacement separate until the user chooses to discard the buffer.
+  const [replacement, setReplacement] = useState<FileInfo | null>();
   const [infoError, setInfoError] = useState<{
     message: string;
     missing: boolean;
@@ -440,6 +451,12 @@ function FilesWorkspace({
   const [mobileEditing, setMobileEditing] = useState(false);
   const [editorStatus, setEditorStatus] = useState<CodeEditorStatus>();
   const isMobile = useIsMobile();
+  const pendingChanges = Boolean(
+    editorStatus?.dirty ||
+    editorStatus?.saving ||
+    editorStatus?.conflict ||
+    editorStatus?.saveError,
+  );
   const webTab = useContext(WebFilesTabContext);
   const showNewTabAction = !!webTab && !isMobile;
   const independentTab = !!webTab && !webTab.register;
@@ -451,14 +468,14 @@ function FilesWorkspace({
     link?: OpenFile;
   }>();
   useEffect(() => {
-    if (!native.isProductWeb || !editorStatus?.dirty) return;
+    if (!native.isProductWeb || !pendingChanges) return;
     const confirmLeave = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = true;
     };
     window.addEventListener("beforeunload", confirmLeave);
     return () => window.removeEventListener("beforeunload", confirmLeave);
-  }, [editorStatus?.dirty]);
+  }, [pendingChanges]);
   const [fallbackReadOnly, setFallbackReadOnly] = useState<{
     reason: "too_large" | "invalid_utf8" | "long_line";
     path: string;
@@ -601,7 +618,7 @@ function FilesWorkspace({
     (action: () => void, onCancel?: () => void) => {
       const path = activeRef.current;
       const editor = editorRef.current;
-      if (!path || !editor?.isDirty()) {
+      if (!path || !editor?.hasPendingChanges()) {
         action();
         return;
       }
@@ -611,7 +628,7 @@ function FilesWorkspace({
       }
       void editor.save(false).then((ok) => {
         if (activeRef.current !== path) onCancel?.();
-        else if (ok && !editor.isDirty()) action();
+        else if (ok && !editor.hasPendingChanges()) action();
         else setPendingLeave({ path, action, onCancel });
       });
     },
@@ -760,15 +777,16 @@ function FilesWorkspace({
   const flush: FilesFlush = async () => {
     const editor = editorRef.current;
     const state = () => ({ ...latestView.current, ratio: latestRatio.current });
-    if (active && editor?.isDirty()) {
+    if (active && editor?.hasPendingChanges()) {
       const saved =
         !editor.hasConflict() && !editor.hasSaveError()
           ? await editor.save(false)
           : false;
-      if (!saved || editor.isDirty()) {
+      if (!saved || editor.hasPendingChanges()) {
         // Choosing not to save drops the edit, so that the window can close.
         const discard = () => {
-          if (editorRef.current?.isDirty()) void editorRef.current.reload();
+          if (editorRef.current?.hasPendingChanges())
+            void editorRef.current.reload();
         };
         setPendingLeave({ path: active, action: discard });
         return { ok: false, viewState: state() };
@@ -953,10 +971,21 @@ function FilesWorkspace({
   useEffect(() => {
     if (!active || !visible) return;
     const controller = new AbortController();
+    const updateInfo = (value?: FileInfo) => {
+      const editor = editorRef.current;
+      if ((!value || !editableFile(value)) && editor?.hasPendingChanges()) {
+        editor.markConflict();
+        setReplacement(value ?? null);
+        return;
+      }
+      setReplacement(undefined);
+      setInfo(value);
+    };
     void transport
       .request("files.info", { root, path: active }, controller.signal)
       .then((value) => {
-        setInfo(value);
+        if (controller.signal.aborted) return;
+        updateInfo(value);
         setInfoError(undefined);
       })
       .catch((cause: unknown) => {
@@ -967,7 +996,7 @@ function FilesWorkspace({
         )
           return;
         if (cause instanceof ReadError && cause.code === "path_not_found") {
-          if (!webTab || !editorRef.current?.isDirty()) setInfo(undefined);
+          updateInfo();
           setInfoError({
             message: t("File not found"),
             missing: true,
@@ -981,6 +1010,7 @@ function FilesWorkspace({
   }, [transport, root, active, visible, infoRequest, locale, standalone]);
   useEffect(() => {
     setInfo((current) => (current?.path === active ? current : undefined));
+    setReplacement(undefined);
     setJumpRequest((jump) => (jump?.path === active ? jump : undefined));
     setInfoError(undefined);
     setMobileEditing(false);
@@ -1128,12 +1158,7 @@ function FilesWorkspace({
     fallbackReadOnly.revision === current.revision,
   );
   const canEditText = Boolean(
-    current &&
-    current.kind === "text" &&
-    !rendered &&
-    !current.symlinkTarget &&
-    (current.sizeBytes ?? 0) <= MAX_EDIT_BYTES &&
-    !isFallbackReadOnly,
+    current && editableFile(current) && !rendered && !isFallbackReadOnly,
   );
   const { Surface: MarkdownSurface, fallback: markdownFallback } =
     useLazySurface(loadMarkdown, Boolean(rendered), t);
@@ -1566,9 +1591,9 @@ function FilesWorkspace({
           root={root}
           worktrees={worktrees}
           onSelect={
-            onSelectWorktree
+            onSelectWorktree && !registerGuard
               ? (path) => guardLeave(() => onSelectWorktree(path))
-              : undefined
+              : onSelectWorktree
           }
           field="files-worktree"
         />
@@ -2038,7 +2063,19 @@ function FilesWorkspace({
           })
         }
         onFileInfo={setEditorInfo}
+        onReloadReplacement={
+          replacement === undefined
+            ? undefined
+            : () => {
+                setEditorStatus(undefined);
+                setInfo(replacement ?? undefined);
+                setReplacement(undefined);
+              }
+        }
         onSaved={(result, lineCount) => {
+          if (result.sizeBytes > MAX_EDIT_BYTES) setEditorStatus(undefined);
+          setReplacement(undefined);
+          setInfoError(undefined);
           setInfo((prev) =>
             prev && prev.path === current.path
               ? {
@@ -2166,7 +2203,7 @@ function FilesWorkspace({
   const detail = (
     <>
       {header}
-      {current && fileError}
+      {current && replacement === undefined && fileError}
       <div
         className="reading-body peer/body relative flex min-h-0 flex-1 flex-col"
         onKeyDown={(event) => {
@@ -2217,14 +2254,14 @@ function FilesWorkspace({
   const focusableTabIndex = activeTabIndex >= 0 ? activeTabIndex : 0;
   const missingRootError = rootMissing && (
     <ReadingError
-      centered={!editorStatus?.dirty}
+      centered={!pendingChanges}
       retryLabel={t("Reload")}
       onRetry={() => location.reload()}
     >
       {t(folderMissing ? "path_not_found" : missingWorkspaceMessage)}
     </ReadingError>
   );
-  if (rootMissing && !editorStatus?.dirty)
+  if (rootMissing && !pendingChanges)
     return (
       <>
         {missingRootError}
@@ -2582,7 +2619,7 @@ function FilesWorkspace({
               setLeaveSaving(false);
               if (
                 ok &&
-                !editor.isDirty() &&
+                !editor.hasPendingChanges() &&
                 activeRef.current === pendingLeave.path
               ) {
                 setPendingLeave(undefined);

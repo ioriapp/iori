@@ -216,7 +216,8 @@ function BoardAgentRow({
               onClick={() =>
                 finished
                   ? onToggleExpanded(expanded ? undefined : agent.id)
-                  : agent.terminalId && onOpenTerminal(agent.terminalId)
+                  : agent.terminalId &&
+                    onOpenTerminal(agent.terminalId, { child: agent })
               }
               className="group flex w-full min-w-0 cursor-pointer flex-col gap-0.5 rounded-xs text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-default [@media(pointer:coarse)]:min-h-10"
             >
@@ -340,7 +341,9 @@ function BoardAgentRow({
                   childId={agent.id}
                   t={t}
                   language={language}
-                  onOpenTerminal={onOpenTerminal}
+                  onOpenTerminal={(id, screen) =>
+                    onOpenTerminal(id, screen && { ...screen, child: agent })
+                  }
                 />
               </CollapsibleContent>
             )}

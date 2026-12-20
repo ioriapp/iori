@@ -69,18 +69,26 @@ export class TeamQueries {
   }
   childSummary(
     child: TeamChild,
-    teams: Map<string, ReturnType<HostStore["readTeam"]>>,
+    teams: Map<string, ReturnType<HostStore["readTeamCurrent"]>>,
   ): ChildSummary {
     const { store, terminals, conversations, replyState } = this.#source;
     const parent = conversations.get(child.conversation)!;
     const terminal = child.terminalId
       ? terminals.summary(child.terminalId)
       : undefined;
+    const archived = child.terminalId
+      ? store.getFinalScreenMeta(child.terminalId)
+      : undefined;
+    const cliId = archived?.cliId ?? child.candidate?.cli;
+    const cliName = child.candidate?.cliName || archived?.cliName;
     const cli =
       terminal?.cli ??
-      (child.terminalId ? store.terminalCli(child.terminalId)?.cli : undefined);
+      (child.terminalId
+        ? store.terminalCli(child.terminalId)?.cli
+        : undefined) ??
+      (cliId && cliName ? { id: cliId, name: cliName } : undefined);
     if (!child.role?.name && !teams.has(parent.teamId))
-      teams.set(parent.teamId, store.readTeam(parent.teamId));
+      teams.set(parent.teamId, store.readTeamCurrent(parent.teamId));
     return {
       id: child.id,
       createdAt: child.createdAt,
@@ -95,6 +103,12 @@ export class TeamQueries {
         child.roleName,
       title: child.title,
       terminalId: child.terminalId,
+      finalScreenAvailable: Boolean(
+        archived ||
+        (child.state === "finished" &&
+          child.terminalId &&
+          store.hasTerminalSnapshot(child.terminalId)),
+      ),
       cwd: child.cwd,
       createdWorktree:
         child.cwd !== undefined
@@ -236,7 +250,7 @@ export class TeamQueries {
       terminals.isCliRunning(child.terminalId ?? ""),
     );
     await measure(active);
-    const teams = new Map<string, ReturnType<HostStore["readTeam"]>>();
+    const teams = new Map<string, ReturnType<HostStore["readTeamCurrent"]>>();
     const agents: BoardAgent[] = children.map((child) => ({
       ...this.childSummary(child, teams),
       roleId: child.roleId,
@@ -274,7 +288,10 @@ export class TeamQueries {
         teamId: conversation.teamId,
         name:
           conversation.title ??
-          store.readTeam(conversation.teamId)?.saved.name ??
+          (teams.has(conversation.teamId)
+            ? teams.get(conversation.teamId)
+            : store.readTeamCurrent(conversation.teamId)
+          )?.saved.name ??
           conversation.teamName,
         createdAt: conversation.createdAt,
         lastActiveAt: conversation.lastActiveAt,
@@ -282,24 +299,27 @@ export class TeamQueries {
       })),
       agents,
       roles: conversations.flatMap((conversation) =>
-        (store.readTeam(conversation.teamId)?.saved.roles ?? []).map(
-          (role) => ({
-            conversation: conversation.id,
-            name: role.name,
-            limit: role.limit,
-            used: running.filter(
-              (cli) =>
-                cli.conversation === conversation.id && cli.role === role.id,
-            ).length,
-            waiting: children.filter(
-              (child) =>
-                child.conversation === conversation.id &&
-                child.roleId === role.id &&
-                child.state === "waiting" &&
-                child.waiting === "capacity",
-            ).length,
-          }),
-        ),
+        (
+          (teams.has(conversation.teamId)
+            ? teams.get(conversation.teamId)
+            : store.readTeamCurrent(conversation.teamId)
+          )?.saved.roles ?? []
+        ).map((role) => ({
+          conversation: conversation.id,
+          name: role.name,
+          limit: role.limit,
+          used: running.filter(
+            (cli) =>
+              cli.conversation === conversation.id && cli.role === role.id,
+          ).length,
+          waiting: children.filter(
+            (child) =>
+              child.conversation === conversation.id &&
+              child.roleId === role.id &&
+              child.state === "waiting" &&
+              child.waiting === "capacity",
+          ).length,
+        })),
       ),
       usage: boardUsage(
         children,
@@ -312,6 +332,10 @@ export class TeamQueries {
   records(filter: RecordsFilter): RecordsData {
     const { store, workStarted } = this.#source;
     const now = Date.now();
+    const currentTeams = store.listCurrentTeams();
+    const currentTeamById = new Map(
+      currentTeams.map((team) => [team.saved.id, team.saved]),
+    );
     const childrenByTask = Map.groupBy(
       this.#source.children.values(),
       (child) => child.task,
@@ -337,7 +361,7 @@ export class TeamQueries {
             title: first.title,
             teamId: conversation.teamId,
             team:
-              store.readTeam(conversation.teamId)?.saved.name ??
+              currentTeamById.get(conversation.teamId)?.name ??
               conversation.teamName,
             version: first.teamVersion ?? conversation.teamVersion,
             role: first.role?.name ?? first.roleName,
@@ -356,9 +380,12 @@ export class TeamQueries {
               candidate: child.candidate
                 ? {
                     ...child.candidate,
-                    cliName: child.terminalId
-                      ? store.terminalCli(child.terminalId)?.cli.name
-                      : undefined,
+                    cliName:
+                      child.candidate.cliName ||
+                      (child.terminalId
+                        ? (store.terminalCli(child.terminalId)?.cli.name ??
+                          store.getFinalScreenMeta(child.terminalId)?.cliName)
+                        : undefined),
                   }
                 : undefined,
               createdAt: child.createdAt,
@@ -397,11 +424,8 @@ export class TeamQueries {
     }
     return {
       roleNames: roleOrder(
-        store
-          .listTeams()
-          .teams.filter(
-            (team) => !filter.teamId || team.saved.id === filter.teamId,
-          )
+        currentTeams
+          .filter((team) => !filter.teamId || team.saved.id === filter.teamId)
           .map((team) => team.saved),
       ),
       tasks: tasks.filter(
@@ -483,6 +507,17 @@ export class TeamQueries {
         body,
       });
     }
+    for (const event of events) {
+      if (!event.candidate || event.candidate.cliName) continue;
+      const child = this.#source.children.get(event.child);
+      if (!child?.terminalId || child.candidate?.cli !== event.candidate.cli)
+        continue;
+      const cliName =
+        child.candidate.cliName ??
+        store.getFinalScreenMeta(child.terminalId)?.cliName ??
+        store.terminalCli(child.terminalId)?.cli.name;
+      if (cliName) event.candidate = { ...event.candidate, cliName };
+    }
     events.sort((a, b) => a.at - b.at);
     const parent = conversations.get(task.conversation)!.terminalId;
     // Without a child (Records) the task's latest child; a child outside this
@@ -491,10 +526,19 @@ export class TeamQueries {
       childId === undefined
         ? children.at(-1)
         : children.find((child) => child.id === childId);
+    const archived =
+      shown?.terminalId &&
+      (store.hasFinalScreen(shown.terminalId) ||
+        (shown.state === "finished" &&
+          store.hasTerminalSnapshot(shown.terminalId)));
     return {
       events,
+      ...(archived ? { childScreenArchived: true } : {}),
       childTerminalId:
-        shown?.terminalId && store.terminalSummary(shown.terminalId)
+        shown?.terminalId &&
+        (archived ||
+          (shown.state !== "finished" &&
+            store.terminalSummary(shown.terminalId)))
           ? shown.terminalId
           : undefined,
       parentTerminalId: store.terminalSummary(parent) ? parent : undefined,

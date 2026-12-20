@@ -18,6 +18,7 @@ import {
 } from "@iori/protocol";
 import { HostStore, type StoreContext } from "./store.ts";
 import type { TerminalManager } from "./terminal/manager.ts";
+import { terminalWorkState } from "./terminal/close-all.ts";
 import type { TeamManager } from "./teams/manager.ts";
 import { collectGit, startGit, finishGit } from "./git-process.ts";
 import { worktreeOptions, inventory } from "./worktree-creation.ts";
@@ -31,8 +32,6 @@ import {
 import {
   branchRemovable,
   checkChildWorktreeRemoval,
-  deleteWorktreeBranch,
-  worktreeBranch,
   worktreeChanges,
 } from "./teams/worktrees.ts";
 import {
@@ -42,9 +41,75 @@ import {
 
 interface Preview {
   items: WorktreeRemovalItem[];
+  heads: Map<string, string | undefined>;
   changes: Map<string, Set<string>>;
   commits: Map<string, Set<string>>;
 }
+const MAX_PREVIEWS = 64;
+
+async function shellWorking(manager: TerminalManager, id: string) {
+  const summary = manager.summary(id);
+  if (!summary) return;
+  const state = terminalWorkState(summary);
+  if (
+    state === "running" ||
+    (state === "check-shell" && (await manager.shellActivity(id)).busy)
+  )
+    return summary.runCommand?.name ?? (summary.title || summary.shell);
+}
+
+async function worktreeHead(path: string) {
+  const result = await collectGit(
+    path,
+    ["rev-parse", "--verify", "--quiet", "HEAD"],
+    undefined,
+    [0, 1],
+  );
+  if (result.code === 1) return undefined;
+  return result.stdout.toString("utf8").trim();
+}
+
+async function checkedOutBranch(path: string) {
+  // --short can include "heads/" when a tag has the same name.
+  const result = await collectGit(
+    path,
+    ["symbolic-ref", "--quiet", "HEAD"],
+    undefined,
+    [0, 1],
+  );
+  if (result.code === 1) return undefined;
+  return result.stdout
+    .toString("utf8")
+    .trim()
+    .replace(/^refs\/heads\//u, "");
+}
+
+async function deleteConfirmedBranch(
+  repository: string,
+  branch: string,
+  head: string,
+) {
+  // Unlike branch -D, update-ref can require the confirmed commit atomically,
+  // but does not itself guard against a checkout in another worktree.
+  if ((await inventory(repository)).some((entry) => entry.branch === branch))
+    return false;
+  const result = await collectGit(
+    repository,
+    ["update-ref", "--no-deref", "-d", `refs/heads/${branch}`, head],
+    undefined,
+    [0, 1, 128],
+  );
+  if (result.code !== 0) return false;
+  // Match branch -D's cleanup of local upstream and tracking settings.
+  await collectGit(repository, [
+    "config",
+    "--local",
+    "--remove-section",
+    `branch.${branch}`,
+  ]).catch(() => undefined);
+  return true;
+}
+
 async function lostCommits(
   items: WorktreeRemovalItem[],
 ): Promise<Map<string, Set<string>>> {
@@ -213,11 +278,46 @@ export class WorktreeRemover {
     this.setRemoving = setRemoving;
   }
 
+  private async savePreview(
+    preview: Preview,
+    working: WorktreeRemovalWorking[],
+    fetchFailed?: boolean,
+  ): Promise<WorktreeRemovalPreview> {
+    const items = await displayCandidates(preview.items);
+    const id = randomUUID();
+    if (this.previews.size >= MAX_PREVIEWS)
+      this.previews.delete(this.previews.keys().next().value!);
+    this.previews.set(id, preview);
+    return { id, items, fetchFailed, ...(working.length ? { working } : {}) };
+  }
+
   async preview(
     path: string,
     cleanup: boolean,
     includeAll = false,
   ): Promise<WorktreeRemovalPreview> {
+    const { items, heads, working, fetchFailed } = await this.inspectTargets(
+      path,
+      cleanup,
+      includeAll,
+    );
+    return this.savePreview(
+      {
+        items,
+        heads,
+        changes: await changedPaths(items, "preview"),
+        commits: await lostCommits(items),
+      },
+      working,
+      fetchFailed,
+    );
+  }
+
+  private async inspectTargets(
+    path: string,
+    cleanup = false,
+    includeAll = false,
+  ) {
     path = await realpath(path);
     const { mainPath } = await worktreeOptions(path);
     let fetchFailed = false;
@@ -245,9 +345,13 @@ export class WorktreeRemover {
           : false;
       return { id, title, open: kind };
     };
+    const heads: Preview["heads"] = new Map();
+    const shells = new Map<string, string>();
     const stateOf = await worktreeStateReader(mainPath, records);
     const targets = new Map<string, WorktreeRemovalItem>();
-    const childRecords = this.store.teamChildren();
+    const childRecords = this.store
+      .teamChildren()
+      .filter((child) => !child.worktreeRemoved);
     const childOf = new Map(childRecords.map((child) => [child.id, child]));
     const childByTerminal = new Map(
       childRecords.flatMap((child) =>
@@ -262,27 +366,21 @@ export class WorktreeRemover {
         ? mainPath
         : (await worktreeOptions(path)).mainPath;
       await checkChildWorktreeRemoval(ownMain, path);
-      const symbolic = await collectGit(
-        path,
-        ["symbolic-ref", "--quiet", "--short", "HEAD"],
-        undefined,
-        [0, 1],
-      );
-      const branch = symbolic.stdout.toString("utf8").trim() || undefined;
-      const detachedCommits =
-        symbolic.code === 1
-          ? await collectGit(path, [
-              "rev-list",
-              "--count",
-              "HEAD",
-              "--not",
-              "--branches",
-              "--tags",
-              "--remotes",
-            ])
-              .then((result) => Number(result.stdout.toString("utf8").trim()))
-              .catch(() => undefined)
-          : undefined;
+      heads.set(path, await worktreeHead(path));
+      const branch = await checkedOutBranch(path);
+      const detachedCommits = !branch
+        ? await collectGit(path, [
+            "rev-list",
+            "--count",
+            "HEAD",
+            "--not",
+            "--branches",
+            "--tags",
+            "--remotes",
+          ])
+            .then((result) => Number(result.stdout.toString("utf8").trim()))
+            .catch(() => undefined)
+        : undefined;
       const state = same(ownMain, mainPath)
         ? await stateOf(path, branch)
         : await worktreeState(path, branch);
@@ -294,7 +392,7 @@ export class WorktreeRemover {
         children
           ? this.store
               .teamConversations()
-              .filter((c) => same(c.cwd, path))
+              .filter((c) => terminals.has(c.terminalId) && same(c.cwd, path))
               .map((c) => c.id)
           : [],
       );
@@ -333,6 +431,11 @@ export class WorktreeRemover {
         worktrees: [],
       };
       targets.set(path, item);
+      for (const terminal of item.terminals) {
+        if (terminal.open !== "terminal") continue;
+        const name = await shellWorking(this.terminals(), terminal.id);
+        if (name) shells.set(terminal.id, name);
+      }
       if (children) {
         for (const child of teamChildren) {
           const exists = child.cwd
@@ -358,7 +461,12 @@ export class WorktreeRemover {
             )) &&
             !this.store
               .teamConversations()
-              .some((c) => !conversations.has(c.id) && c.cwd === child.cwd);
+              .some(
+                (c) =>
+                  terminals.has(c.terminalId) &&
+                  !conversations.has(c.id) &&
+                  c.cwd === child.cwd,
+              );
           const childItem =
             candidate && child.cwd
               ? await (async () => {
@@ -408,7 +516,19 @@ export class WorktreeRemover {
       const seen = new Set<string>();
       const visit = (item: WorktreeRemovalItem) => {
         for (const terminal of item.terminals) {
-          if (terminal.open !== "cli" || seen.has(terminal.id)) continue;
+          if (seen.has(terminal.id)) continue;
+          const shell = shells.get(terminal.id);
+          if (shell) {
+            seen.add(terminal.id);
+            found.push({
+              id: terminal.id,
+              name: shell,
+              state: "running",
+              at: terminals.get(terminal.id)?.createdAt ?? 0,
+            });
+            continue;
+          }
+          if (terminal.open !== "cli") continue;
           seen.add(terminal.id);
           const status = this.terminals().summary(terminal.id)?.cliStatus;
           const child = childByTerminal.get(terminal.id);
@@ -480,20 +600,9 @@ export class WorktreeRemover {
       for (let index = items.length - 1; index >= 0; index--)
         if (grouped.has(items[index]!.path)) items.splice(index, 1);
     }
-    const id = randomUUID();
     items.sort(worktreeOrder);
     const working = work(items);
-    this.previews.set(id, {
-      items,
-      changes: await changedPaths(items, "preview"),
-      commits: await lostCommits(items),
-    });
-    return {
-      id,
-      items: await displayCandidates(items),
-      fetchFailed,
-      ...(working.length ? { working } : {}),
-    };
+    return { items, heads, working, fetchFailed };
   }
 
   async remove(
@@ -511,56 +620,79 @@ export class WorktreeRemover {
     const branchSelected = (item: WorktreeRemovalItem) =>
       !!item.branch &&
       selectedBranches.has(branchPaths === undefined ? item.branch : item.path);
+    const losesHead = (item: WorktreeRemovalItem) =>
+      !item.branch || item.deleteBranch || branchSelected(item);
     const preview = this.previews.get(previewId);
-    let refreshed: WorktreeRemovalItem[] | undefined;
-    if (!preview && !recheck)
-      throw new Error("Open the deletion dialog again.");
-    if (recheck) {
-      const originals = preview?.items.filter((item) =>
-        paths.includes(item.path),
-      );
+    const readSelected = async (paths: string[]) => {
       const fresh = await Promise.all(
-        (originals?.map((item) => item.path) ?? paths).map(async (path) => {
-          const result = await this.preview(path, false);
-          this.previews.delete(result.id);
-          return result;
-        }),
+        paths.map((path) => this.inspectTargets(path)),
       );
       const items = fresh.flatMap((entry) => entry.items);
-      const working = fresh.flatMap((entry) => entry.working ?? []);
+      const working = fresh.flatMap((entry) => entry.working);
+      const heads = new Map(fresh.flatMap((entry) => [...entry.heads]));
       const changes = await changedPaths(items);
       const commits = await lostCommits(items);
+      return { items, working, heads, changes, commits };
+    };
+    const reconfirm = async ({
+      items,
+      heads,
+      changes,
+      commits,
+      working,
+    }: Awaited<ReturnType<typeof readSelected>>) => {
+      this.previews.delete(previewId);
+      return this.savePreview(
+        {
+          items,
+          heads,
+          changes: await changedPaths(items, "preview", changes),
+          commits,
+        },
+        working,
+      );
+    };
+    if (!preview)
+      return {
+        outcomes: [],
+        preview: await reconfirm(await readSelected(paths)),
+      };
+    // An unborn branch must still be unborn when removal is confirmed.
+    const requiresSameHead = (item: WorktreeRemovalItem) =>
+      losesHead(item) || preview.heads.get(item.path) === undefined;
+    const originals = preview.items.filter((item) => paths.includes(item.path));
+    const previousWork = originals.flatMap((item) => item.working ?? []);
+    const oldWork = new Set(previousWork.map((item) => item.id));
+    let selected = originals;
+    if (recheck) {
+      const fresh = await readSelected(originals.map((item) => item.path));
+      const { items, changes, commits, working } = fresh;
       const oldItems = new Map<string, WorktreeRemovalItem>();
       const collectOld = (item: WorktreeRemovalItem) => {
         oldItems.set(item.path, item);
         item.worktrees.forEach(collectOld);
       };
-      originals?.forEach(collectOld);
+      originals.forEach(collectOld);
       const increased = (item: WorktreeRemovalItem): boolean => {
         const old = oldItems.get(item.path);
         if (
           !old ||
+          old.branch !== item.branch ||
+          (requiresSameHead(old) &&
+            preview.heads.get(item.path) !== fresh.heads.get(item.path)) ||
           (!skipRemoveCommand &&
             item.removeCommand &&
             item.removeCommand !== old.removeCommand)
         )
           return true;
-        const before = preview?.changes.get(item.path) ?? new Set<string>();
+        const before = preview.changes.get(item.path) ?? new Set<string>();
         if (
           [...(changes.get(item.path) ?? [])].some((path) => !before.has(path))
         )
           return true;
-        const losesBranch =
-          item.branch && (item.deleteBranch || branchSelected(item));
-        const lostBefore =
-          old.branch && (old.deleteBranch || branchSelected(old));
-        if (
-          losesBranch &&
-          item.branch !== (lostBefore ? old.branch : undefined)
-        )
-          return true;
-        if (!item.branch || losesBranch) {
-          const before = preview?.commits.get(item.path) ?? new Set<string>();
+        if (losesHead(item)) {
+          if (!losesHead(old)) return true;
+          const before = preview.commits.get(item.path) ?? new Set<string>();
           if (
             [...(commits.get(item.path) ?? [])].some(
               (commit) => !before.has(commit),
@@ -570,35 +702,14 @@ export class WorktreeRemover {
         }
         return item.worktrees.some(increased);
       };
-      // An item without work must not inherit another candidate's active CLI.
-      const previousWork = originals?.flatMap((item) => item.working ?? []);
-      const oldWork = new Set(previousWork?.map((item) => item.id));
       if (
-        !preview ||
         items.some(increased) ||
         working.some((item) => !oldWork.has(item.id))
       ) {
-        const id = randomUUID();
-        this.previews.set(id, {
-          items,
-          changes: await changedPaths(items, "preview", changes),
-          commits,
-        });
-        this.previews.delete(previewId);
-        return {
-          outcomes: [],
-          preview: {
-            id,
-            items: await displayCandidates(items),
-            ...(working.length ? { working } : {}),
-          },
-        };
+        return { outcomes: [], preview: await reconfirm(fresh) };
       }
-      refreshed = items;
+      selected = items;
     }
-    if (!preview) throw new Error("Open the deletion dialog again.");
-    const selected =
-      refreshed ?? preview.items.filter((item) => paths.includes(item.path));
     const outcomes: WorktreeRemovalResult["outcomes"] = [];
     const repositories = new Map<
       string,
@@ -620,7 +731,13 @@ export class WorktreeRemover {
         throw error;
       }
     };
-    const remove = async (item: WorktreeRemovalItem): Promise<boolean> => {
+    let release: (() => void) | undefined;
+    const changed = new Error("Worktree changed after confirmation.");
+    const retry: string[] = [];
+    const remove = async (
+      item: WorktreeRemovalItem,
+      forgetWorktree?: (path: string) => Promise<void>,
+    ): Promise<boolean> => {
       let removeCommandFailed: RemoveCommandError["failure"] | undefined;
       let error: string | undefined;
       let locked: { reason?: string } | undefined;
@@ -629,18 +746,28 @@ export class WorktreeRemover {
       let branchRemains = false;
       const finishWatches: Array<(restore: boolean) => void> = [];
       try {
-        for (const child of item.children) {
-          const state = this.store
-            .teamChildren()
-            .find((record) => record.id === child.id)?.state;
-          const result = await this.teams().stopChild(
-            { ...context, operationId: randomUUID() },
-            child.id,
-          );
-          if (result.ok && state && state !== "finished" && state !== "stopped")
-            stopped = true;
+        if (!forgetWorktree) {
+          const paused = await this.teams().stopWorktrees([
+            item.path,
+            ...item.worktrees.map((child) => child.path),
+          ]);
+          release = paused.release;
+          forgetWorktree = paused.forgetWorktree;
+          stopped = paused.stopped;
         }
         for (const terminal of item.terminals) {
+          if (
+            this.store.teamChildIdentityByTerminal(terminal.id) ||
+            this.store.teamConversationByTerminal(terminal.id) ||
+            this.store.isPreviousParent(terminal.id)
+          )
+            continue;
+          if (
+            terminal.open === "terminal" &&
+            !oldWork.has(terminal.id) &&
+            (await shellWorking(this.terminals(), terminal.id))
+          )
+            throw changed;
           const existed = Boolean(this.store.terminalSummary(terminal.id));
           const running =
             this.terminals().isCliRunning(terminal.id) ||
@@ -656,16 +783,10 @@ export class WorktreeRemover {
           if (existed) stopped = true;
         }
         for (const child of item.worktrees)
-          if (!(await remove(child)))
+          if (!(await remove(child, forgetWorktree)))
             throw new Error(
               "A child worktree could not be removed. Retry after resolving its error.",
             );
-        const branch = await worktreeBranch(item.path);
-        const deleteBranch =
-          !!branch &&
-          branch === item.branch &&
-          ((item.deleteBranch && (await branchRemovable(item.path, branch))) ||
-            branchSelected(item));
         const { mainPath: ownMain } = await worktreeOptions(item.path);
         if (!repositories.has(ownMain))
           repositories.set(ownMain, this.stopRepositoryWatches(ownMain));
@@ -686,6 +807,24 @@ export class WorktreeRemover {
             ownMain,
             item.removeCommand,
           );
+        // Commands (including those for earlier items) may write files,
+        // commit a backup, or switch branches after the dialog was checked.
+        const branch = await checkedOutBranch(item.path);
+        if (branch !== item.branch) throw changed;
+        const deleteBranch =
+          !!branch &&
+          ((item.deleteBranch && (await branchRemovable(item.path, branch))) ||
+            branchSelected(item));
+        const head = preview.heads.get(item.path);
+        if (
+          !preview.heads.has(item.path) ||
+          (!branch && !head) ||
+          (requiresSameHead(item) && head !== (await worktreeHead(item.path)))
+        )
+          throw changed;
+        const confirmed = preview.changes.get(item.path);
+        for (const file of statusPaths(await readStatus(item.path, "all")))
+          if (!confirmed?.has(file)) throw changed;
         const removal = startGit(ownMain, [
           "worktree",
           "remove",
@@ -724,9 +863,9 @@ export class WorktreeRemover {
           }
         }
         if (!(await exists(item.path))) {
-          if (deleteBranch && item.branch) {
+          if (deleteBranch && item.branch && head) {
             branchRemains = true;
-            if (await deleteWorktreeBranch(ownMain, item.branch))
+            if (await deleteConfirmedBranch(ownMain, item.branch, head))
               branchRemains = false;
             else
               error =
@@ -734,6 +873,10 @@ export class WorktreeRemover {
           }
         }
       } catch (reason) {
+        if (reason === changed) {
+          for (const finish of finishWatches) finish(true);
+          throw changed;
+        }
         if (reason instanceof RemoveCommandError)
           removeCommandFailed = reason.failure;
         else
@@ -757,17 +900,29 @@ export class WorktreeRemover {
       if (removed) {
         this.store.releaseWorktreePort(item.path);
         for (const publish of repositories.values()) publish([item.path]);
-        await this.teams().forgetWorktree(item.path);
+        await forgetWorktree?.(item.path);
       }
       if (pending.delete(item.path)) this.setRemoving([item.path], false);
       return removed;
     };
     try {
-      for (const item of selected) await remove(item);
+      for (const item of selected) {
+        try {
+          await remove(item);
+        } catch (reason) {
+          if (reason !== changed) throw reason;
+          retry.push(item.path);
+        } finally {
+          release?.();
+          release = undefined;
+        }
+      }
     } finally {
       this.setRemoving([...pending], false);
       for (const publish of repositories.values()) publish([], true);
     }
+    if (retry.length)
+      return { outcomes, preview: await reconfirm(await readSelected(retry)) };
     this.previews.delete(previewId);
     return { outcomes };
   }

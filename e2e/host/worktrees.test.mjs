@@ -615,6 +615,27 @@ for (const skip of [false, true])
       ]);
     }));
 
+test("最初のコミットがないブランチのworktreeでも変更を確認して削除できる", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const { git, add } = await repository(dataRoot);
+    const worktree = add("task");
+    git(worktree, "switch", "--orphan", "unborn");
+    await writeFile(join(worktree, "draft.txt"), "draft\n");
+    const preview = await client.request("worktrees.preview", {
+      path: worktree,
+    });
+    assert.equal(preview.items[0].branch, "unborn");
+    assert.deepEqual(preview.items[0].changes.paths, ["draft.txt"]);
+    const result = await client.request("worktrees.remove", {
+      previewId: preview.id,
+      paths: [worktree],
+      branches: [],
+      recheck: true,
+    });
+    assert.deepEqual(result.outcomes, [{ path: worktree, removed: true }]);
+    assert.equal(await exists(worktree), false);
+  }));
+
 test("分離HEADの未保存コミットを削除前に知らせる", (t) =>
   runHostTest(t, async ({ client, dataRoot }) => {
     const { path, git, add } = await repository(dataRoot);
@@ -756,6 +777,59 @@ test("確認を記憶していない時は削除せず新しい確認を返す",
     });
     assert.deepEqual(result.outcomes, []);
     assert.equal(result.preview.items[0].path, worktree);
+    assert.equal(await exists(worktree), true);
+  }));
+
+test("キャンセルが続いても古い削除候補を解放し、失効した確認で削除しない", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const { add } = await repository(dataRoot);
+    const worktree = add("old-preview");
+    const first = await client.request("worktrees.preview", { path: worktree });
+    for (let i = 0; i < 64; i++)
+      await client.request("worktrees.preview", { path: worktree });
+    const result = await client.request("worktrees.remove", {
+      previewId: first.id,
+      paths: [worktree],
+      branches: [],
+      recheck: true,
+    });
+    assert.deepEqual(result.outcomes, []);
+    assert.equal(result.preview.items[0].path, worktree);
+    assert.equal(await exists(worktree), true);
+  }));
+
+test("入力待ちのシェルで確認後に始まったコマンドを停止せず再確認する", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const { path, git, add } = await repository(dataRoot);
+    const worktree = add("shell-work");
+    await commit(git, worktree, "work");
+    git(path, "merge", "--ff-only", "shell-work");
+    const { terminal } = await client.request("terminal.create", {
+      cwd: worktree,
+    });
+    const view = await client.terminal(terminal.id);
+    await view.input("printf '%s%s\\n' 'IDLE_' 'SHELL'\r");
+    await view.output("IDLE_SHELL");
+    const idle = await client.request("worktrees.cleanup", { path });
+    assert.equal(idle.items[0].path, worktree);
+    assert.equal(idle.working, undefined);
+    await view.input(
+      `node -e "console.log('COMMAND_' + 'READY'); process.stdin.resume()"\r`,
+    );
+    await view.output("COMMAND_READY");
+    const result = await client.request("worktrees.remove", {
+      previewId: idle.id,
+      paths: [worktree],
+      branches: [],
+      recheck: true,
+    });
+    assert.deepEqual(result.outcomes, []);
+    assert.equal(result.preview.working[0].id, terminal.id);
+    assert.equal(result.preview.items[0].working[0].state, "running");
+    assert.deepEqual(
+      (await client.request("worktrees.cleanup", { path })).items,
+      [],
+    );
     assert.equal(await exists(worktree), true);
   }));
 
@@ -962,6 +1036,36 @@ test("fetch失敗や削除できない候補があっても他の片付けを続
     assert.equal(await exists(locked), true);
   }));
 
+test("空白やインデントだけが異なるコミットを取り込み済みとせず、同じ内容のrebaseは候補にする", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const { path, git, add } = await repository(dataRoot);
+    const literal = add("literal");
+    const indent = add("indent");
+    const copied = add("copied");
+    const change = async (cwd, name, text) => {
+      await writeFile(join(cwd, name), text);
+      git(cwd, "add", name);
+      git(cwd, "commit", "-m", name);
+    };
+    await change(literal, "value.py", 'value = "a b"\n');
+    await change(indent, "list.yml", "key:\n    - item\n");
+    await change(path, "value.py", 'value = "ab"\n');
+    await change(path, "list.yml", "key:\n  - item\n");
+    await commit(git, copied, "copied");
+    git(path, "branch", "rebased", "copied");
+    git(path, "rebase", "main", "rebased");
+    git(path, "switch", "main");
+    git(path, "merge", "--ff-only", "rebased");
+    const cleanup = await client.request("worktrees.cleanup", {
+      path,
+      includeAll: true,
+    });
+    assert.deepEqual(
+      cleanup.items.map((item) => item.path),
+      [copied],
+    );
+  }));
+
 test("cherry-pick後に同じ行を編集しても取り込み済みとして片付ける", (t) =>
   runHostTest(t, async ({ client, dataRoot }) => {
     const { path, git, add } = await repository(dataRoot);
@@ -1029,7 +1133,13 @@ test("mergeコミットだけの新しい内容は未取り込みとして知ら
     assert.equal(await exists(join(worktree, "textconv-called")), false);
   }));
 
-async function teamParent(client, root, cwd, launch = {}, observePids = false) {
+async function teamParent(
+  client,
+  root,
+  cwd,
+  { reuse = false, ...launch } = {},
+  observePids = false,
+) {
   const parentCli = await registerScriptedCli(client, root, { noReady: true });
   const childCli = await registerResponseCli(client, root);
   if (observePids) {
@@ -1084,7 +1194,7 @@ async function teamParent(client, root, cwd, launch = {}, observePids = false) {
           name: "Worker",
           when: "",
           limit: "",
-          reuse: false,
+          reuse,
           split: false,
           instruction: "",
           request: "",
@@ -1347,30 +1457,41 @@ test("Gitから削除された子のフォルダーが残っていても親のwo
     assert.equal(await readFile(remaining, "utf8"), "keep");
   }));
 
-test("worktreeの削除で対象のチームファイルだけを削除する", (t) =>
-  runHostTest(t, async ({ client, dataRoot, stage }) => {
+test("親のworktreeを削除してもRecordsに差し戻し本文と最後の画面を残し、別の会話のファイルを保つ", (t) =>
+  runHostTest(t, async ({ client, dataRoot, stage, restart }) => {
     const { add } = await repository(dataRoot);
     const parentPath = add("parent");
     const keptPath = add("kept");
-    const team = await teamParent(client, dataRoot, parentPath);
+    const team = await teamParent(client, dataRoot, parentPath, {
+      reuse: true,
+    });
     const child = await team.delegate("removed-child");
     const borrowed = await team.delegate("borrowed-child", "kept");
     const keptTeam = await teamParent(client, dataRoot, keptPath);
     const keptChild = await keptTeam.delegate("kept-child", "parent");
-    const directory = (id) => join(dataRoot, "iori-host", "team-files", id);
-    const removedIds = [child.conversation, child.id, borrowed.id];
-    const keptIds = [keptChild.conversation, keptChild.id];
     const keptFiles = new Map();
-    for (const id of [...removedIds, ...keptIds]) {
-      const files = await readdir(directory(id));
+    for (const id of [keptChild.conversation, keptChild.id]) {
+      const directory = join(dataRoot, "iori-host", "team-files", id);
+      const files = await readdir(directory);
       assert.ok(files.length > 0);
-      if (keptIds.includes(id))
-        for (const file of files) {
-          const path = join(directory(id), file);
-          keptFiles.set(path, await readFile(path, "utf8"));
-        }
+      for (const file of files) {
+        const path = join(directory, file);
+        keptFiles.set(path, await readFile(path, "utf8"));
+      }
     }
-    stage("worktreeとその会話のチームファイルを削除する");
+    const revision = "Review these files again.";
+    await actorCommand(team.parent, "revise", [
+      "send",
+      child.id,
+      "--kind",
+      "revise",
+      "--body",
+      revision,
+    ]);
+    await (
+      await client.terminal(child.terminalId)
+    ).output("RESPONSE_TURN_DONE:2");
+    stage("親のworktreeを削除しても別の会話は残る");
     const preview = await client.request("worktrees.preview", {
       path: parentPath,
     });
@@ -1378,11 +1499,159 @@ test("worktreeの削除で対象のチームファイルだけを削除する", 
       (await remove(client, preview, [parentPath])).outcomes[0].removed,
       true,
     );
-    for (const id of removedIds)
-      assert.equal(await exists(directory(id)), false);
     assert.equal(await exists(keptPath), true);
     for (const [path, body] of keptFiles)
       assert.equal(await readFile(path, "utf8"), body);
+
+    stage("再起動後、親の会話の記録から差し戻しと子の最後の画面を読む");
+    const restarted = await restart();
+    const { tasks } = await restarted.request("teams.records");
+    const records = tasks.filter(
+      (task) => task.conversation === child.conversation,
+    );
+    assert.deepEqual(
+      records.map((task) => task.agents[0].id).sort(),
+      [child.id, borrowed.id].sort(),
+    );
+    const record = records.find((task) => task.agents[0].id === child.id);
+    assert.equal(record.parentTerminalId, undefined);
+    assert.equal(record.revisions, 1);
+    const history = await restarted.request("teams.task.history", {
+      taskId: record.id,
+    });
+    assert.equal(
+      history.events.find((event) => event.kind === "Revise").body,
+      revision,
+    );
+    assert.equal(history.childScreenArchived, true);
+    assert.equal(history.childTerminalId, child.terminalId);
+    const screen = await restarted.request("terminal.finalScreen", {
+      terminalId: history.childTerminalId,
+    });
+    assert.match(screen.snapshotAnsi, /RESPONSE_TURN_DONE:2/u);
+  }));
+
+test("削除中のworktreeへの委譲だけを断り、別のworktreeでは子を起動できる", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const { path, add } = await repository(dataRoot);
+    const target = add("removing");
+    const other = add("other");
+    const team = await teamParent(client, dataRoot, path);
+    const hold = await holdCommand(t);
+    await client.request("workspace.commands.set", {
+      path,
+      removeCommand: `'${process.execPath}' -e 'require("node:net").connect(${hold.port}, "127.0.0.1")'`,
+    });
+    const preview = await client.request("worktrees.preview", { path: target });
+    const removing = remove(client, preview, [target]);
+    try {
+      await hold.blocked;
+      await assert.rejects(
+        actorCommand(team.parent, "blocked", [
+          "delegate",
+          "--role",
+          "Worker",
+          "--difficulty",
+          "low",
+          "--title",
+          "blocked",
+          "--worktree",
+          "removing",
+          "--body",
+          "Check files",
+        ]),
+      );
+      const line = /ACTOR_RESULT:blocked:(.+)\r?\n/u;
+      const output = await team.parent.output(line);
+      assert.match(JSON.parse(output.match(line)[1]).text, /being removed/u);
+      assert.equal((await team.delegate("allowed", "other")).cwd, other);
+    } finally {
+      hold.release();
+      await removing;
+    }
+  }));
+
+test("別の会話の子がいるworktreeの削除に失敗したら再開でき、成功後も親と子の記録を残す", (t) =>
+  runHostTest(t, async ({ client, dataRoot, stage }) => {
+    const { path, add, git } = await repository(dataRoot);
+    const target = add("borrowed");
+    const team = await teamParent(client, dataRoot, path, { reuse: true });
+    const child = await team.delegate("borrowed-task", "borrowed");
+    const sibling = await team.delegate("other-task", "parent");
+    const removeTarget = async () => {
+      const preview = await client.request("worktrees.preview", {
+        path: target,
+      });
+      return (await remove(client, preview, [target])).outcomes[0];
+    };
+    const members = async () =>
+      (
+        await client.request("teams.children", {
+          conversation: child.conversation,
+        })
+      ).children;
+    git(path, "worktree", "lock", "--reason", "in use", target);
+    const failed = await removeTarget();
+    assert.equal(failed.removed, false);
+    assert.equal(failed.locked.reason, "in use");
+    const stopped = (await members()).find((item) => item.id === child.id);
+    assert.equal(stopped.state, "stopped");
+    assert.ok(!stopped.worktreeRemoved);
+    stage("同じ子に依頼し、同じTerminalで再開する");
+    const resumedEvents = await client.events();
+    await resumedEvents.waitFor((event) => event.type === "snapshot");
+    await actorCommand(team.parent, "resume", [
+      "send",
+      child.id,
+      "--kind",
+      "request",
+      "--body",
+      "Continue in the worktree.",
+    ]);
+    await resumedEvents.waitFor(
+      (event) =>
+        event.type === "teams.child.updated" &&
+        event.child.id === child.id &&
+        event.child.state === "running",
+    );
+    const worker = await client.terminal(child.terminalId);
+    await worker.output("RESPONSE_READY:resume");
+    await worker.output("Continue in the worktree.");
+    git(path, "worktree", "unlock", target);
+    stage("子だけのworktreeを削除している間も親はタスクを確認できる");
+    const hold = await holdCommand(t);
+    await client.request("workspace.commands.set", {
+      path,
+      removeCommand: `'${process.execPath}' -e 'require("node:net").connect(${hold.port}, "127.0.0.1")'`,
+    });
+    const removing = removeTarget();
+    try {
+      await hold.blocked;
+      await actorCommand(team.parent, "during-removal", ["tasks"]);
+    } finally {
+      hold.release();
+    }
+    stage("削除後は対象の子だけが停止し、親は別の子と作業を続けられる");
+    assert.equal((await removing).removed, true);
+    const children = await members();
+    const removed = children.find((item) => item.id === child.id);
+    assert.equal(removed.worktreeRemoved, true);
+    assert.equal(removed.state, "stopped");
+    assert.equal(removed.finalScreenAvailable, true);
+    assert.equal(
+      children.find((item) => item.id === sibling.id).state,
+      "reported",
+    );
+    const { terminals } = await client.request("terminal.list");
+    assert.deepEqual(
+      terminals.map((item) => item.id).sort(),
+      [team.parentId, sibling.terminalId].sort(),
+    );
+    const screen = await client.request("terminal.finalScreen", {
+      terminalId: removed.terminalId,
+    });
+    assert.match(screen.snapshotAnsi, /Continue in the worktree\./u);
+    await actorCommand(team.parent, "after-removal", ["tasks"]);
   }));
 
 test("受け入れただけで未取り込みの子のブランチは削除せずに残す", (t) =>
@@ -2804,6 +3073,67 @@ test("ポート割り当てを再起動後も保持し、実行コマンドを�
     assert.equal(rerun.terminal.id, terminalId);
   }));
 
+test("削除前コマンドで後続の候補に増えたファイルは再確認し、同じパスの追記ならそのまま削除する", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const { path, git, add } = await repository(dataRoot);
+    const clean = add("clean");
+    const worktree = add("draft");
+    for (const cwd of [clean, worktree]) {
+      await commit(git, cwd, basename(cwd));
+      git(path, "merge", "--no-ff", basename(cwd), "-m", "merge");
+    }
+    await client.request("workspace.commands.set", {
+      path,
+      removeCommand: 'echo new >> "$IORI_ROOT_PATH/../draft/new.txt"',
+    });
+    const preview = await client.request("worktrees.cleanup", { path });
+    const confirm = ({ id, items }) =>
+      client.request("worktrees.remove", {
+        previewId: id,
+        paths: items.map((item) => item.path),
+        branches: [],
+        recheck: true,
+      });
+    const changed = await confirm(preview);
+    assert.deepEqual(changed.outcomes, [{ path: clean, removed: true }]);
+    assert.deepEqual(
+      changed.preview.items.map((item) => item.path),
+      [worktree],
+    );
+    assert.deepEqual(changed.preview.items[0].changes.paths, ["new.txt"]);
+    assert.equal(
+      await readFile(join(worktree, "new.txt"), "utf8"),
+      "new\nnew\n",
+    );
+    assert.equal((await confirm(changed.preview)).outcomes[0].removed, true);
+    assert.equal(await exists(worktree), false);
+  }));
+
+test("削除前コマンドで退避コミットが増えたらブランチとworktreeを保持する", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const { path, git, add } = await repository(dataRoot);
+    const worktree = add("backup");
+    await client.request("workspace.commands.set", {
+      path,
+      removeCommand:
+        "echo saved > saved.txt && git add saved.txt && git commit -m backup",
+    });
+    const preview = await client.request("worktrees.preview", {
+      path: worktree,
+    });
+    const result = await client.request("worktrees.remove", {
+      previewId: preview.id,
+      paths: [worktree],
+      branches: [],
+      recheck: true,
+    });
+    assert.deepEqual(result.outcomes, []);
+    assert.equal(result.preview.items[0].deleteBranch, false);
+    assert.equal(result.preview.items[0].commits, 1);
+    assert.equal(git(path, "show", "backup:saved.txt"), "saved");
+    assert.equal(await exists(worktree), true);
+  }));
+
 test("削除前コマンドは対話シェルで実行し、失敗時は worktree を保持して再試行できる", (t) =>
   runHostTest(t, async ({ client, dataRoot }) => {
     const { path, add } = await repository(dataRoot);
@@ -2892,6 +3222,14 @@ test("finish の削除前コマンドが失敗したら子の worktree を保持
     assert.ok(Buffer.byteLength(text.split("\n").slice(1).join("\n")) <= 4096);
     assert.doesNotMatch(text, /DISCARD_ME/u);
     assert.equal(await exists(child.cwd), true);
+    const { children } = await client.request("teams.children", {
+      conversation: child.conversation,
+    });
+    const stopped = children.find((item) => item.id === child.id);
+    assert.equal(stopped.state, "stopped");
+    assert.ok(!stopped.finalScreenAvailable);
+    const { terminals } = await client.request("terminal.list");
+    assert.ok(terminals.some((item) => item.id === child.terminalId));
     await actorCommand(team.parent, "finish-skip", [
       ...command,
       "--skip-remove-command",

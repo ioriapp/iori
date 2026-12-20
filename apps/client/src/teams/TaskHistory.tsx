@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
-import type { TaskHistoryData } from "@iori/protocol";
+import type { ChildSummary, TaskHistoryData } from "@iori/protocol";
 import { connection } from "../connection.ts";
 import { AsyncState } from "../components/AsyncState.tsx";
 import { Button } from "../components/ui/button.tsx";
@@ -12,7 +12,10 @@ import {
 import { difficultyKey, timeOf } from "./board-i18n.ts";
 import { useRecordedModelLabel } from "./context.tsx";
 
-export type OpenTeamTerminal = (id: string) => void;
+export type OpenTeamTerminal = (
+  id: string,
+  childScreen?: { archived?: boolean; child?: ChildSummary },
+) => void;
 
 function HistoryBody({
   body,
@@ -152,7 +155,11 @@ export function TaskHistory({
               type="button"
               size="sm"
               variant="outline"
-              onClick={() => onOpenTerminal(data.childTerminalId!)}
+              onClick={() =>
+                onOpenTerminal(data.childTerminalId!, {
+                  archived: data.childScreenArchived,
+                })
+              }
             >
               {t("Open final screen")}
             </Button>

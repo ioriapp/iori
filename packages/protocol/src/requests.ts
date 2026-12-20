@@ -140,7 +140,10 @@ export function parseRequest(value: unknown): Request {
     input.kind === "request" && isReadMethod(input.method)
       ? readOperationId(input.operationId)
       : nonEmptyString(input.operationId, "operationId");
-  const params = record(input.params);
+  const params =
+    input.method === "teams.list" && input.params === undefined
+      ? {}
+      : record(input.params);
   if (input.kind === "subscribe" && input.method === "events")
     return { kind: "subscribe", operationId, method: "events", params: {} };
   if (input.kind !== "request") return fail("unsupported stream kind");

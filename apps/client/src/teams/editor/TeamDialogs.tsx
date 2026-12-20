@@ -5,6 +5,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { ArrowLeft, Check, Copy, X } from "lucide-react";
 import {
@@ -16,7 +17,10 @@ import {
   defaultBackgroundWakeMinutes,
   type Automation,
   type TeamDefinition,
+  type TeamHistorySummary,
+  type TeamVersionReadResult,
 } from "@iori/protocol";
+import { AsyncState } from "../../components/AsyncState.tsx";
 import { UnsavedChangesDialog } from "../../components/UnsavedChangesDialog.tsx";
 import { Button } from "../../components/ui/button.tsx";
 import {
@@ -110,6 +114,9 @@ export function SaveConflictDialog(props: SaveConflictProps) {
   } = props;
   const team = kind === "team";
   const changed = !!saveConflict?.current;
+  const latestHistory = team
+    ? (saveConflict?.latestHistory ?? saveConflict?.current?.history?.[0])
+    : undefined;
   const title = team
     ? changed
       ? "This team has changed."
@@ -155,12 +162,15 @@ export function SaveConflictDialog(props: SaveConflictProps) {
                   String(saveConflict.current.saved.version),
                 ),
                 props.formatDate(saveConflict.current.saved.updated),
-                historySummary(
-                  saveConflict.current.history[0],
-                  t,
-                  saveConflict.current.history[1],
-                ),
-              ].join(" · ")}
+                latestHistory &&
+                  historySummary(
+                    latestHistory,
+                    t,
+                    saveConflict.current.history?.[1],
+                  ),
+              ]
+                .filter(Boolean)
+                .join(" · ")}
             </p>
           )}
           <DialogDescription>{t(description)}</DialogDescription>
@@ -661,13 +671,131 @@ export function CopyToHostDialog({
   );
 }
 
+function useTeamHistory(host: string, record?: EditableTeamRecord) {
+  const teamId = record?.saved.id;
+  const savedVersion = record?.saved.version;
+  const connectionId = useSyncExternalStore(connection.subscribe, () =>
+    teamId && connection.getSnapshot().connectedHosts.includes(host)
+      ? connection.connectionIdOf(host)
+      : undefined,
+  );
+  const generation = useRef(0);
+  const [entries, setEntries] = useState<TeamHistorySummary[]>([]);
+  const [next, setNext] = useState<number>();
+  const [mode, setMode] = useState<"loading" | "error" | "ready">("loading");
+  const [selected, setSelected] = useState<number>();
+  const more = useRef<HTMLDivElement>(null);
+
+  const load = useCallback(
+    async (beforeVersion?: number) => {
+      if (!teamId) return;
+      const request = generation.current;
+      setMode("loading");
+      const response = await connection
+        .requestHost(host, "teams.versions.list", {
+          teamId,
+          limit: 50,
+          ...(beforeVersion === undefined ? {} : { beforeVersion }),
+        })
+        .catch(() => undefined);
+      if (generation.current !== request) return;
+      if (!response?.ok) {
+        setMode("error");
+        return;
+      }
+      const page = response.result;
+      setEntries((current) => [...current, ...page.entries]);
+      setNext(page.nextBeforeVersion);
+      setMode("ready");
+    },
+    [host, teamId],
+  );
+
+  // A memo can change without a new version. Start a fresh list on every open.
+  useLayoutEffect(() => {
+    setEntries([]);
+    setNext(undefined);
+    setSelected(undefined);
+    if (teamId && connectionId) void load();
+    else if (teamId) setMode("error");
+    return () => {
+      generation.current++;
+    };
+  }, [teamId, savedVersion, connectionId, load]);
+
+  useEffect(() => {
+    const target = more.current;
+    if (!target || next === undefined || mode !== "ready") return;
+    const request = generation.current;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting || generation.current !== request) return;
+      observer.disconnect();
+      void load(next);
+    });
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [next, mode, load]);
+
+  const updateMemo = async (
+    version: number,
+    saving: Promise<{ memo?: string } | undefined>,
+  ) => {
+    const request = generation.current;
+    const saved = await saving;
+    if (saved && request === generation.current) {
+      setEntries((current) =>
+        current.map((entry) =>
+          entry.version === version ? { ...entry, memo: saved.memo } : entry,
+        ),
+      );
+    }
+    return !!saved;
+  };
+  return {
+    entries,
+    selected,
+    setSelected,
+    mode,
+    more,
+    next,
+    retry: () => void load(next),
+    updateMemo,
+  };
+}
+
+function useVersionPreview(host: string, teamId?: string, version?: number) {
+  const [preview, setPreview] = useState<TeamVersionReadResult>();
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useLayoutEffect(() => {
+    setPreview(undefined);
+    setFailed(false);
+    if (!teamId || version === undefined) return;
+    let active = true;
+    void connection
+      .requestHost(host, "teams.version.read", { teamId, version })
+      .then((response) => {
+        if (!active) return;
+        if (response?.ok) setPreview(response.result);
+        else setFailed(true);
+      })
+      .catch(() => {
+        if (active) setFailed(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [host, teamId, version, attempt]);
+  return { preview, failed, retry: () => setAttempt((value) => value + 1) };
+}
+
 export function TeamHistorySheet({
+  host,
   teams,
   open,
   error,
-  onOpenChange,
+  onClose,
   record,
-  historyVersion,
   onSelectVersion,
   formatDate,
   working,
@@ -675,20 +803,37 @@ export function TeamHistorySheet({
   onSaveMemo,
   onRestore,
 }: {
+  host: string;
   teams: EditableTeamRecord[];
   open: boolean;
   error: string;
-  onOpenChange: (open: boolean) => void;
+  onClose: () => void;
   record?: EditableTeamRecord;
-  historyVersion: number | null;
-  onSelectVersion: (version: number) => void;
+  onSelectVersion: () => void;
   formatDate: (value: string) => string;
   working: boolean;
   restoring: boolean;
-  onSaveMemo: (version: number, memo: string) => Promise<boolean>;
-  onRestore: () => void;
+  onSaveMemo: (
+    version: number,
+    memo: string,
+  ) => Promise<{ memo?: string } | undefined>;
+  onRestore: (version: number) => void;
 }) {
   const { t, catalogs } = useI18n();
+  const mobile = useIsMobile();
+  const history = useTeamHistory(host, open ? record : undefined);
+  const [showList, setShowList] = useState(false);
+  const selected =
+    history.entries.find((entry) => entry.version === history.selected) ??
+    (mobile ? undefined : history.entries[0]);
+  const detailOnly = mobile && !!selected && !showList;
+  const version = selected?.version;
+  const { preview, failed, retry } = useVersionPreview(
+    host,
+    open ? record?.saved.id : undefined,
+    !mobile || detailOnly ? version : undefined,
+  );
+  const currentHistory = preview?.entry;
   const cliName = useCliName();
   const modelLabel = useModelLabel();
   const interval = (minutes?: number) =>
@@ -703,18 +848,12 @@ export function TeamHistorySheet({
       .filter(Boolean)
       .join(", ");
     return [
-      `${cliName(item.cli) || item.cliName || item.cli} › ${item.model ? modelLabel(item.cli, item.model) : t("Default")}`,
+      `${cliName(item.cli) || preview?.cliNames?.[item.cli] || item.cliName || item.cli} › ${item.model ? modelLabel(item.cli, item.model) : t("Default")}`,
       `Effort: ${item.effort ?? t("Not specified")}`,
       `${t("Speed")}: ${serviceTierLabel(item, catalogs) ?? t("Not specified")}`,
       `${t("Permissions")}: ${permissions || t("Not specified")}`,
     ].join(t(" · "));
   };
-  const currentHistory =
-    record?.history.find((entry) => entry.team.version === historyVersion) ??
-    record?.history[0];
-
-  const mobile = useIsMobile();
-  const [showList, setShowList] = useState(false);
   const [memoDrafts, setMemoDrafts] = useState<
     Map<string, Record<number, TeamMemoDraft>>
   >(() => new Map());
@@ -745,31 +884,28 @@ export function TeamHistorySheet({
   const saveMemo = async (version: number, text: string) => {
     const pending = { text, saving: true };
     changeMemo(pending);
-    const saved = await onSaveMemo(version, text);
+    const saved = await history.updateMemo(version, onSaveMemo(version, text));
     changeMemo(saved ? undefined : { text, error: true }, pending);
   };
   const list = useRef<HTMLDivElement>(null);
   const back = useRef<HTMLButtonElement>(null);
-  const detailOnly =
-    mobile && historyVersion !== null && !showList && !!currentHistory;
   useWebBackDepth(Number(open && detailOnly));
   useLayoutEffect(() => {
-    if (!open || !mobile || historyVersion === null) return;
+    if (!open || !mobile || history.selected === undefined) return;
     if (detailOnly) back.current?.focus({ preventScroll: true });
     else
       list.current
         ?.querySelector<HTMLButtonElement>('[aria-current="true"]')
         ?.focus();
-  }, [open, mobile, historyVersion, detailOnly]);
+  }, [open, mobile, history.selected, detailOnly]);
 
-  const version = currentHistory?.team.version;
-  const versionTitle = currentHistory && (
+  const versionTitle = selected && (
     <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 tabular-nums">
       <span>
         {t("Version {version}").replace("{version}", String(version))}
       </span>
       <time className="text-xs font-normal text-muted-foreground">
-        ({formatDate(currentHistory.team.updated)})
+        ({formatDate(selected.updated)})
       </time>
     </span>
   );
@@ -778,8 +914,7 @@ export function TeamHistorySheet({
     <Sheet
       open={open}
       onOpenChange={(next) => {
-        if (restoring) return;
-        onOpenChange(next);
+        if (!restoring && !next) onClose();
       }}
     >
       <SheetContent
@@ -859,26 +994,51 @@ export function TeamHistorySheet({
             )}
             inert={restoring}
           >
-            {record?.history.map((entry, index) => (
+            {history.entries.map((entry) => (
               <TeamHistoryEntry
-                key={entry.team.version}
+                key={entry.version}
                 entry={entry}
-                previous={record.history[index + 1]}
-                selected={
-                  version === entry.team.version &&
-                  (!mobile || historyVersion !== null)
-                }
-                date={formatDate(entry.team.updated)}
+                selected={version === entry.version}
+                date={formatDate(entry.updated)}
                 onSelect={() => {
                   setShowList(false);
-                  onSelectVersion(entry.team.version);
+                  history.setSelected(entry.version);
+                  onSelectVersion();
                 }}
               />
             ))}
+            {history.next !== undefined && history.mode === "ready" && (
+              <div ref={history.more} className="h-px" aria-hidden="true" />
+            )}
+            <AsyncState
+              mode={history.mode}
+              t={t}
+              compact
+              emptyTitle=""
+              errorTitle={t("Could not load history")}
+              onRetry={history.retry}
+            >
+              {null}
+            </AsyncState>
           </div>
 
+          {(!mobile || detailOnly) && selected && !currentHistory && (
+            <div className="min-w-0 flex-[2] overflow-y-auto">
+              <AsyncState
+                mode={failed ? "error" : "loading"}
+                t={t}
+                compact
+                emptyTitle=""
+                errorTitle={t("Could not load history")}
+                onRetry={retry}
+              >
+                {null}
+              </AsyncState>
+            </div>
+          )}
           {(!mobile || detailOnly) &&
             currentHistory &&
+            selected &&
             version !== undefined && (
               <div className="flex min-h-0 min-w-0 flex-[2] flex-col">
                 {!mobile && (
@@ -893,18 +1053,11 @@ export function TeamHistorySheet({
                 >
                   {mobile && (
                     <p className="text-muted-foreground">
-                      {historySummary(
-                        currentHistory,
-                        t,
-                        record &&
-                          record.history[
-                            record.history.indexOf(currentHistory) + 1
-                          ],
-                      )}
+                      {historySummary(selected, t)}
                     </p>
                   )}
                   <TeamHistoryMemo
-                    entry={currentHistory}
+                    entry={selected}
                     draft={memoDrafts.get(currentHistory.team.id)?.[version]}
                     onChange={(text) =>
                       changeMemo(text === undefined ? undefined : { text })
@@ -1048,10 +1201,12 @@ export function TeamHistorySheet({
                     type="button"
                     size="sm"
                     className="h-auto min-h-8 self-end py-1 whitespace-normal mobile:min-h-11 mobile:w-full short-landscape:self-center mobile:short-landscape:w-auto"
-                    disabled={version === record?.saved.version || working}
+                    disabled={
+                      version === history.entries[0]?.version || working
+                    }
                     pending={restoring}
                     data-iori-action="team-restore"
-                    onClick={onRestore}
+                    onClick={() => onRestore(version)}
                   >
                     {t("Restore this version")}
                   </Button>

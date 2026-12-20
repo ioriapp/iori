@@ -16,6 +16,7 @@ import { connection } from "../connection.ts";
 import { native } from "../native.ts";
 import type { OpenTeamTerminal } from "./TaskHistory.tsx";
 import { TeamEditor, type LeaveGuard } from "./TeamEditor.tsx";
+import { requestTeamsList } from "./teams-list-cache.ts";
 import { TeamContext } from "./context.tsx";
 
 export function TeamsScreen({
@@ -83,7 +84,7 @@ export function TeamsScreen({
     try {
       const [stored, result] = await Promise.all([
         native.loadView<Record<string, Team>>(`teams:${host.publicKey}:drafts`),
-        connection.requestHost(host.publicKey, "teams.list", {}),
+        requestTeamsList(host.publicKey),
       ]);
       if (result?.ok) {
         setDrafts(stored ?? {});

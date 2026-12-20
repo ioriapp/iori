@@ -17,6 +17,7 @@ export function AutomationHistorySection({
   receivedError,
   formatDate,
   onRetryHistory,
+  onMore,
   onShowReceived,
   onOpenTerminal,
 }: {
@@ -25,6 +26,7 @@ export function AutomationHistorySection({
   receivedError?: string;
   formatDate: (at: number) => string;
   onRetryHistory: () => void;
+  onMore: () => void;
   onShowReceived: (id: string) => void;
   onOpenTerminal: (terminalId: string) => void;
 }) {
@@ -43,6 +45,22 @@ export function AutomationHistorySection({
 
   const refreshFailed = status === "error" && runs.length > 0;
 
+  const alert = refreshFailed && (
+    <div
+      role="alert"
+      className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-status-failed-border bg-status-failed-bg/45 px-3 py-2 text-xs text-status-failed-text"
+    >
+      <span>{t(historyState.message)}</span>
+      <Button
+        type="button"
+        variant="outline"
+        size="xs"
+        onClick={onRetryHistory}
+      >
+        {t("Retry")}
+      </Button>
+    </div>
+  );
   return (
     <FlatSection
       ref={ref}
@@ -53,23 +71,7 @@ export function AutomationHistorySection({
       bodyClassName="border-t-0 divide-y-0"
       data-iori-view="automation-history"
     >
-      {refreshFailed && (
-        <div
-          role="alert"
-          className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-status-failed-border bg-status-failed-bg/45 px-3 py-2 text-xs text-status-failed-text"
-        >
-          <span>{t(historyState.message)}</span>
-          <Button
-            type="button"
-            variant="outline"
-            size="xs"
-            onClick={onRetryHistory}
-          >
-            {t("Retry")}
-          </Button>
-        </div>
-      )}
-
+      {status === "error" && !historyState.retryBefore && alert}
       <AsyncState
         mode={mode}
         t={t}
@@ -132,7 +134,7 @@ export function AutomationHistorySection({
                 )}
 
                 {(value.trigger === "issue" && value.issue) ||
-                value.trigger === "webhook" ||
+                (value.trigger === "webhook" && !value.receivedOmitted) ||
                 value.terminalId ? (
                   <div className="flex flex-wrap items-center gap-2">
                     {value.trigger === "issue" && value.issue && (
@@ -148,7 +150,7 @@ export function AutomationHistorySection({
                           : "Open in browser"}
                       </Button>
                     )}
-                    {value.trigger === "webhook" && (
+                    {value.trigger === "webhook" && !value.receivedOmitted && (
                       <Button
                         type="button"
                         variant="outline"
@@ -197,6 +199,20 @@ export function AutomationHistorySection({
           })}
         </div>
       </AsyncState>
+      {status === "error" && historyState.retryBefore
+        ? alert
+        : historyState.before && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="mt-3"
+              onClick={onMore}
+              disabled={status === "loading"}
+            >
+              {t("Show More")}
+            </Button>
+          )}
     </FlatSection>
   );
 }
