@@ -1,7 +1,9 @@
 import type { Automation } from "./automations.ts";
 import {
+  sameUsageTarget,
   usageAppliesToModel,
   type CliUsage,
+  type UsageSourceTarget,
   type UsageWindowSelection,
 } from "./cli.ts";
 import type { TeamParamsByMethod } from "./team-methods.ts";
@@ -112,6 +114,12 @@ export type CandidateReplacementNote =
   | { kind: "speed-cleared"; from: string }
   | { kind: "usage-windows-reset" }
   | { kind: "usage-cleared" }
+  | {
+      kind: "usage-source-changed";
+      from: string;
+      to: string;
+      windowsReset?: boolean;
+    }
   | { kind: "permission-changed"; from: PermissionValue; to: PermissionValue }
   | { kind: "duplicate-removed" };
 
@@ -121,6 +129,11 @@ export type CandidateReplacementOptions = {
   targetUsage?: CliUsage;
   targetSupportsUsage: boolean;
   permissionMap?: Record<string, PermissionValue>;
+  sourceUsageTarget?: UsageSourceTarget;
+  sourceUsageLabel?: string;
+  targetUsageTarget?: UsageSourceTarget;
+  targetUsageLabel?: string;
+  targetUsageWindows?: CliUsage["windows"];
 };
 
 export type ModelReplacementPlanInput = CandidateReplacementOptions & {
@@ -214,6 +227,39 @@ function sameWindow(a?: UsageWindowSelection, b?: UsageWindowSelection) {
   return a?.minutes === b?.minutes && a?.name === b?.name;
 }
 
+function selectionInWindows(
+  selection: UsageWindowSelection,
+  windows: readonly CliUsage["windows"][number][],
+): boolean {
+  return windows.some((window) => sameWindow(window, selection));
+}
+
+function sameUsageSource(
+  source: UsageSourceTarget | undefined,
+  target: UsageSourceTarget,
+  targetWindows: CliUsage["windows"] | undefined,
+  before: Candidate,
+): boolean {
+  if (!source || !target || source.cli !== target.cli) return false;
+  if (sameUsageTarget(source, target)) return true;
+  const sourceWindow = source.windowName || undefined;
+  const targetWindow = target.windowName || undefined;
+  if ((sourceWindow === undefined) === (targetWindow === undefined))
+    return false;
+  if (!targetWindows?.length) return true;
+  const selected: UsageWindowSelection[] = [
+    ...(before.minimumWindow ? [before.minimumWindow] : []),
+    ...(before.paceWindows ?? []),
+  ];
+  return selected.every((selection) =>
+    selectionInWindows(selection, targetWindows),
+  );
+}
+
+function fallbackUsageLabel(target: UsageSourceTarget | undefined): string {
+  return target ? (target.windowName ?? target.cli) : "";
+}
+
 export function replaceCandidateModel(
   before: Candidate,
   {
@@ -222,6 +268,11 @@ export function replaceCandidateModel(
     targetUsage,
     targetSupportsUsage,
     permissionMap,
+    sourceUsageTarget,
+    sourceUsageLabel,
+    targetUsageTarget,
+    targetUsageLabel,
+    targetUsageWindows,
   }: CandidateReplacementOptions,
 ): { next: Candidate; notes: CandidateReplacementNote[] } {
   const sameCli = before.cli === target.cli;
@@ -265,7 +316,62 @@ export function replaceCandidateModel(
       });
   }
 
-  if (!sameCli && !targetSupportsUsage) {
+  if (targetUsageTarget !== undefined) {
+    if (targetUsageTarget === null) {
+      if (
+        next.minimum ||
+        next.paceMargin ||
+        next.minimumWindow ||
+        next.paceWindows?.length
+      )
+        notes.push({ kind: "usage-cleared" });
+      next.minimum = "";
+      delete next.minimumWindow;
+      delete next.paceMargin;
+      delete next.paceWindows;
+    } else if (
+      sameUsageSource(
+        sourceUsageTarget,
+        targetUsageTarget,
+        targetUsageWindows,
+        before,
+      )
+    ) {
+      if (targetUsageWindows?.length) {
+        if (
+          next.minimumWindow &&
+          !selectionInWindows(next.minimumWindow, targetUsageWindows)
+        )
+          delete next.minimumWindow;
+        const windows = next.paceWindows?.filter((selection) =>
+          selectionInWindows(selection, targetUsageWindows),
+        );
+        if (windows?.length) next.paceWindows = windows;
+        else delete next.paceWindows;
+        if (
+          before.minimumWindow !== next.minimumWindow ||
+          before.paceWindows?.length !== windows?.length
+        )
+          notes.push({ kind: "usage-windows-reset" });
+      }
+    } else {
+      const windowsReset = Boolean(
+        before.minimumWindow || before.paceWindows?.length,
+      );
+      const hasSettings = Boolean(
+        next.minimum || next.paceMargin || windowsReset,
+      );
+      delete next.minimumWindow;
+      delete next.paceWindows;
+      if (hasSettings)
+        notes.push({
+          kind: "usage-source-changed",
+          from: sourceUsageLabel ?? fallbackUsageLabel(sourceUsageTarget),
+          to: targetUsageLabel ?? fallbackUsageLabel(targetUsageTarget),
+          windowsReset,
+        });
+    }
+  } else if (!sameCli && !targetSupportsUsage) {
     if (
       next.minimum ||
       next.paceMargin ||

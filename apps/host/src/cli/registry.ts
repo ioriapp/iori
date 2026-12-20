@@ -7,9 +7,14 @@ import { hookInstallContext } from "./hook-install.ts";
 import type { CliHooks } from "./hooks.ts";
 import {
   orderUsageWindows,
+  resolveUsageTarget,
   type CliListResult,
+  type CliSummary,
+  type CliUsageSourceInfo,
+  type ResolvedUsageTarget,
   type Response,
   type Event,
+  type UsageMappingRule,
 } from "@iori/protocol";
 import type { HostStore } from "../store.ts";
 import { isWindowsHost, type ShellDefinition } from "../terminal/platform.ts";
@@ -35,6 +40,30 @@ import {
   CliDefinitionEditor,
   definitionFiles,
 } from "./registry-definitions.ts";
+import type { UsageResolutionContext } from "./usage-context.ts";
+
+function usageSummaryFields(
+  store: HostStore,
+  definition: CliDefinition,
+): Pick<
+  CliSummary,
+  | "defaultUsageMappings"
+  | "usageMappings"
+  | "usageGroups"
+  | "usageNamedGroupsOnly"
+> {
+  const usageMappings = store.cliUsageMappings(definition.id);
+  return {
+    ...(definition.defaultUsageMappings?.length
+      ? { defaultUsageMappings: [...definition.defaultUsageMappings] }
+      : {}),
+    ...(usageMappings.length ? { usageMappings } : {}),
+    ...(definition.usageGroups?.length
+      ? { usageGroups: [...definition.usageGroups] }
+      : {}),
+    ...(definition.usageNamedGroupsOnly ? { usageNamedGroupsOnly: true } : {}),
+  };
+}
 
 export class CliRegistry extends CliDefinitionEditor {
   readonly #discovery: CliDiscovery;
@@ -71,6 +100,71 @@ export class CliRegistry extends CliDefinitionEditor {
     string,
     { started: number; pending?: Promise<void> }
   >();
+  #missingCliIds = new Set<string>();
+
+  usageContext(): UsageResolutionContext {
+    const definitions = new Map(
+      cliDefinitions.map((definition) => [definition.id, definition]),
+    );
+    const userMappings = new Map<string, UsageMappingRule[]>();
+    const mappingsOf = (cliId: string) => {
+      let mappings = userMappings.get(cliId);
+      if (!mappings) {
+        mappings = this.store.cliUsageMappings(cliId);
+        userMappings.set(cliId, mappings);
+      }
+      return mappings;
+    };
+    return {
+      cli: (cliId) => {
+        const definition = definitions.get(cliId);
+        return {
+          name: definition?.name ?? cliId,
+          supportsOwnUsage: !!definition?.supportsUsage,
+          ...(definition?.defaultUsageMappings
+            ? { defaultMappings: definition.defaultUsageMappings }
+            : {}),
+          userMappings: mappingsOf(cliId),
+        };
+      },
+    };
+  }
+  resolveUsageTargetFor(cliId: string, model: string): ResolvedUsageTarget {
+    const policy = this.usageContext().cli(cliId);
+    return resolveUsageTarget({
+      cli: cliId,
+      model,
+      supportsOwnUsage: !!policy?.supportsOwnUsage,
+      ...(policy?.defaultMappings
+        ? { defaultMappings: policy.defaultMappings }
+        : {}),
+      ...(policy?.userMappings ? { userMappings: policy.userMappings } : {}),
+    });
+  }
+  #usageSources(): CliUsageSourceInfo[] {
+    return cliDefinitions
+      .filter((definition) => definition.supportsUsage === true)
+      .map((definition) => {
+        const windows = this.usage.get(definition.id)?.windows ?? [];
+        const namedGroups = [
+          ...new Set([
+            ...(definition.usageGroups ?? []),
+            ...windows.flatMap((window) => (window.name ? [window.name] : [])),
+          ]),
+        ];
+        return {
+          cli: definition.id,
+          name: definition.name,
+          ...(this.#missingCliIds.has(definition.id) ? { missing: true } : {}),
+          ...(this.store.cliHidden(definition.id) ? { hidden: true } : {}),
+          ...(this.initialUsagePending.has(definition.id)
+            ? { pending: true }
+            : {}),
+          ...(namedGroups.length ? { namedGroups } : {}),
+          ...(definition.usageNamedGroupsOnly ? { namedGroupsOnly: true } : {}),
+        };
+      });
+  }
 
   async requestUsageRefresh(cliId?: string): Promise<void> {
     const ids = cliId ? [cliId] : [...this.#usageRefresh.keys()];
@@ -119,14 +213,21 @@ export class CliRegistry extends CliDefinitionEditor {
     if (!definition.usageMonitor || this.#usageMonitors.has(definition.id))
       return;
     this.#usageMonitors.add(definition.id);
-    this.initialUsagePending.add(definition.id);
+    if (!this.initialUsagePending.has(definition.id)) {
+      this.initialUsagePending.add(definition.id);
+      this.#publish({
+        type: "cli.usage",
+        cliId: definition.id,
+        pending: true,
+      });
+    }
     definition
       .usageMonitor(
         shell,
         command,
         this.#controller.signal,
         (usage) => {
-          this.initialUsagePending.delete(definition.id);
+          const wasPending = this.initialUsagePending.delete(definition.id);
           if (usage)
             usage = {
               ...usage,
@@ -138,7 +239,8 @@ export class CliRegistry extends CliDefinitionEditor {
           this.#publish({
             type: "cli.usage",
             cliId: definition.id,
-            usage,
+            ...(usage ? { usage } : {}),
+            ...(wasPending ? { pending: false } : {}),
           });
           this.onUsageChanged?.();
         },
@@ -150,8 +252,16 @@ export class CliRegistry extends CliDefinitionEditor {
       )
       .catch(() => {})
       .finally(() => {
-        if (this.initialUsagePending.delete(definition.id))
+        if (this.initialUsagePending.delete(definition.id)) {
+          const usage = this.usage.get(definition.id);
+          this.#publish({
+            type: "cli.usage",
+            cliId: definition.id,
+            ...(usage ? { usage } : {}),
+            pending: false,
+          });
           this.onUsageChanged?.();
+        }
         this.#usageMonitors.delete(definition.id);
       });
   }
@@ -164,6 +274,11 @@ export class CliRegistry extends CliDefinitionEditor {
     if (this.definitionsRoot) await loadCliDefinitions(this.definitionsRoot);
     const definitions = [...cliDefinitions];
     const commands = await this.#discovery.list(definitions, shell);
+    this.#missingCliIds = new Set(
+      definitions.flatMap((definition, index) =>
+        commands[index] ? [] : [definition.id],
+      ),
+    );
     const detected = await Promise.all(
       definitions.map(async (definition, index) => {
         const command = commands[index];
@@ -192,6 +307,7 @@ export class CliRegistry extends CliDefinitionEditor {
                 missing: true,
                 hidden: this.store.cliHidden(definition.id),
                 support: cliSupport(definition, undefined),
+                ...usageSummaryFields(this.store, definition),
               }
             : undefined;
         const cached = await this.#discovery.probeVersion(
@@ -230,11 +346,16 @@ export class CliRegistry extends CliDefinitionEditor {
           aliases: _aliases,
           versionArguments: _versionArguments,
           matchesCommand: _matchesCommand,
+          defaultUsageMappings: _defaultUsageMappings,
+          usageMappings: _usageMappings,
+          usageGroups: _usageGroups,
+          usageNamedGroupsOnly: _usageNamedGroupsOnly,
           commandLine,
           ...summary
         } = definition;
         return {
           ...summary,
+          ...usageSummaryFields(this.store, definition),
           ...(definition.launchEffortForVersion
             ? {
                 launchEffort: definition.launchEffortForVersion(cached.version),
@@ -275,6 +396,7 @@ export class CliRegistry extends CliDefinitionEditor {
           ? { lastUsedId: this.store.lastUsedCli() }
           : {}),
         ...(failed.length ? { failed } : {}),
+        usageSources: this.#usageSources(),
       },
     };
   }

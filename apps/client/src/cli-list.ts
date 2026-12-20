@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useMemo, useState, useRef } from "react";
-import type { CliListResult, CliSummary, Event } from "@iori/protocol";
+import type {
+  CliListResult,
+  CliSummary,
+  CliUsageSourceInfo,
+  Event,
+  UsageMappingRule,
+} from "@iori/protocol";
 import { updateCliIconDefinitions } from "./cli-icon-images.ts";
 import { connection } from "./connection.ts";
 import { refreshUsage as refreshCliUsage } from "./usage/refresh.ts";
@@ -15,6 +21,7 @@ type CliListEvent = Extract<
     type:
       | "cli.order.changed"
       | "cli.usage"
+      | "cli.usage.mappings.changed"
       | "cli.hidden.changed"
       | "terminal.created";
   }
@@ -36,9 +43,30 @@ function applyChange(list: CliListResult, event: CliListEvent): CliListResult {
       ),
     };
   }
+  if (event.type === "cli.usage") {
+    const updateUsage = event.usage !== undefined || !event.pending;
+    const usageSources = list.usageSources?.map((source) =>
+      source.cli !== event.cliId
+        ? source
+        : event.pending !== undefined
+          ? { ...source, pending: event.pending }
+          : event.usage
+            ? { ...source, pending: false }
+            : source,
+    );
+    return {
+      ...list,
+      clis: updateUsage
+        ? list.clis.map((cli) =>
+            cli.id === event.cliId ? { ...cli, usage: event.usage } : cli,
+          )
+        : list.clis,
+      ...(usageSources ? { usageSources } : {}),
+    };
+  }
   const fields =
-    event.type === "cli.usage"
-      ? { usage: event.usage }
+    event.type === "cli.usage.mappings.changed"
+      ? { usageMappings: event.mappings }
       : { hidden: event.hidden };
   return {
     ...list,
@@ -184,6 +212,14 @@ export function useCliList(hostKey: string, revision?: unknown) {
       }),
     [updateList],
   );
+  const applyUsageMappings = useCallback(
+    (cliId: string, mappings: UsageMappingRule[]) =>
+      updateList({
+        type: "changed",
+        event: { type: "cli.usage.mappings.changed", cliId, mappings },
+      }),
+    [updateList],
+  );
   useEffect(() => {
     const unsubscribe = connection.subscribeHostEvents((eventHost, event) => {
       if (
@@ -191,6 +227,7 @@ export function useCliList(hostKey: string, revision?: unknown) {
         (event.type === "cli.hidden.changed" ||
           event.type === "cli.order.changed" ||
           event.type === "cli.usage" ||
+          event.type === "cli.usage.mappings.changed" ||
           (event.type === "terminal.created" && event.terminal.cli))
       ) {
         updateList({ type: "changed", event });
@@ -246,15 +283,21 @@ export function useCliList(hostKey: string, revision?: unknown) {
         : all,
     [all],
   );
+  const usageSources: CliUsageSourceInfo[] = useMemo(
+    () => all.usageSources ?? [],
+    [all.usageSources],
+  );
   return {
     list,
     pickers: useMemo(() => ({ ...all, clis: pickerClis(all.clis) }), [all]),
     all,
+    usageSources,
     error: value.hostKey === hostKey && value.error,
     reload,
     reloadAfterChange,
     loading: Boolean(hostKey) && (value.hostKey !== hostKey || loading),
     applyHidden,
+    applyUsageMappings,
   };
 }
 const empty: CliListResult = { clis: [] };

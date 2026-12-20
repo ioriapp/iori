@@ -251,7 +251,19 @@ export function Board({
               kind: "No candidate",
               agent,
               at: agent.createdAt,
-              detail: waitingDescription(agent, language),
+              detail: waitingDescription(
+                agent,
+                language,
+                Object.fromEntries([
+                  ...(data?.usage ?? []).map((entry) => [
+                    entry.cli,
+                    entry.name,
+                  ]),
+                  ...agents.flatMap((entry) =>
+                    entry.cli ? [[entry.cli.id, entry.cli.name]] : [],
+                  ),
+                ]),
+              ),
             },
           ]
         : [],

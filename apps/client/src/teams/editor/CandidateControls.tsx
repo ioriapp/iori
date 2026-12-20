@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
   ArrowDown,
@@ -15,12 +15,11 @@ import {
 import { useSortable } from "@dnd-kit/sortable";
 import { cn } from "cn";
 import {
-  belowUsageMinimum,
+  belowResolvedUsageMinimum,
   limitKey,
-  orderUsageWindows,
-  overUsagePace,
-  usageAppliesToModel,
+  overResolvedUsagePace,
   type CliUsage,
+  type UsageMappingRule,
   type UsageWindowSelection,
 } from "@iori/protocol";
 import { Button } from "../../components/ui/button.tsx";
@@ -52,6 +51,20 @@ import { formatUsage, formatUsageLength } from "../../usage-format.ts";
 import { useUsagePreferences } from "../../usage/preferences.tsx";
 import { CliIcon, useCliName, useI18n, useModelLabel } from "../context.tsx";
 import { ModelPicker } from "../ModelPicker.tsx";
+import {
+  buildUsageSourceOptions,
+  cliSupportsOwnUsage,
+  decodeUsageSourceValue,
+  encodeUsageSourceValue,
+  findUsageMappingRule,
+  popoverDefaultUsageTarget,
+  popoverUsageScope,
+  resolveCandidateUsage,
+  upsertUsageMapping,
+  usageSourceCliName,
+  usageTargetLabel,
+  usageUnavailableMessage,
+} from "../usage-source-options.ts";
 import { Usage } from "../Usage.tsx";
 import type { Candidate, Difficulty, Role } from "../team-data.ts";
 import {
@@ -95,7 +108,13 @@ export function CliModelSearch({
   recent: { cli: string; model: string }[];
   onChange: (changes: Partial<Candidate>) => void;
 }) {
-  const { t, catalogs, clis } = useI18n();
+  const {
+    t,
+    catalogs,
+    clis,
+    usageClis: supportedUsageClis,
+    usageSources,
+  } = useI18n();
   const [open, setOpen] = useState(false);
   const cliName = useCliName();
   const selectedLabel = useCandidateLabel(item);
@@ -140,29 +159,34 @@ export function CliModelSearch({
           recent={recent}
           selected={item}
           onSelect={({ cli, name: model }) => {
+            const beforeUsage = resolveCandidateUsage({
+              cli: item.cli,
+              model: item.model,
+              clis,
+              usageClis: supportedUsageClis,
+              usageSources,
+            });
+            const afterUsage = resolveCandidateUsage({
+              cli,
+              model,
+              clis,
+              usageClis: supportedUsageClis,
+              usageSources,
+            });
+            const matchesAfterWindow = (selection: UsageWindowSelection) =>
+              !afterUsage.windows.length ||
+              afterUsage.windows.some(
+                (window) =>
+                  window.minutes === selection.minutes &&
+                  (window.name ?? "") === (selection.name ?? ""),
+              );
+            const keepMinimumWindow =
+              item.minimumWindow !== undefined &&
+              matchesAfterWindow(item.minimumWindow);
+            const paceWindows = item.paceWindows?.filter(matchesAfterWindow);
             if (cli === item.cli) {
               const selectedModel = catalogs[cli]?.models.find(
                 (entry) => entry.name === model,
-              );
-              const usage = clis.find((entry) => entry.id === cli)?.usage;
-              const keepMinimumWindow =
-                item.minimumWindow !== undefined &&
-                (!usage?.windows.length ||
-                  usage.windows.some(
-                    (window) =>
-                      usageAppliesToModel(window, model) &&
-                      window.minutes === item.minimumWindow!.minutes &&
-                      (window.name ?? "") === (item.minimumWindow!.name ?? ""),
-                  ));
-              const paceWindows = item.paceWindows?.filter(
-                (window) =>
-                  !usage?.windows.length ||
-                  usage.windows.some(
-                    (entry) =>
-                      usageAppliesToModel(entry, model) &&
-                      entry.minutes === window.minutes &&
-                      (entry.name ?? "") === (window.name ?? ""),
-                  ),
               );
               onChange({
                 model,
@@ -182,6 +206,10 @@ export function CliModelSearch({
                 paceWindows: paceWindows?.length ? paceWindows : undefined,
               });
             } else {
+              const sameUsagePool =
+                beforeUsage.target !== null &&
+                afterUsage.target !== null &&
+                beforeUsage.target.cli === afterUsage.target.cli;
               onChange({
                 cli,
                 cliName: cliName(cli),
@@ -190,10 +218,16 @@ export function CliModelSearch({
                 serviceTier: undefined,
                 permission: undefined,
                 sandbox: undefined,
-                minimum: "",
-                minimumWindow: undefined,
-                paceMargin: undefined,
-                paceWindows: undefined,
+                minimum: sameUsagePool ? item.minimum : "",
+                minimumWindow:
+                  sameUsagePool && keepMinimumWindow
+                    ? item.minimumWindow
+                    : undefined,
+                paceMargin: sameUsagePool ? item.paceMargin : undefined,
+                paceWindows:
+                  sameUsagePool && paceWindows?.length
+                    ? paceWindows
+                    : undefined,
                 tools: [],
               });
             }
@@ -409,11 +443,38 @@ function usageSummary(
   return [minimumText, paceText].filter(Boolean).join(compact ? "/" : t(" · "));
 }
 
+function formatUsageHeading(template: string, name: string): ReactNode {
+  const token = "{name}";
+  const index = template.indexOf(token);
+  if (index === -1) return template;
+  const before = template.slice(0, index);
+  const after = template.slice(index + token.length);
+  return (
+    <>
+      {before && <span className="whitespace-nowrap">{before}</span>}
+      <span>{name}</span>
+      {after && (
+        <>
+          <wbr />
+          <span className="whitespace-nowrap">{after}</span>
+        </>
+      )}
+    </>
+  );
+}
+
 function UsagePopover({
   item,
   position,
   lowUsage,
   overPace,
+  hasRule,
+  isExternalTarget,
+  targetLabel,
+  targetIsNull,
+  selfDefaultMappings,
+  selfUserMappings,
+  selfSupportsOwnUsage,
   minimumOptions,
   paceOptions,
   showMinimumWindows,
@@ -424,14 +485,45 @@ function UsagePopover({
   position: number;
   lowUsage: boolean;
   overPace: boolean;
+  hasRule: boolean;
+  isExternalTarget: boolean;
+  targetLabel: string;
+  targetIsNull: boolean;
+  selfDefaultMappings?: readonly UsageMappingRule[];
+  selfUserMappings?: readonly UsageMappingRule[];
+  selfSupportsOwnUsage: boolean;
   minimumOptions: UsageWindowOption[];
   paceOptions: UsageWindowOption[];
   showMinimumWindows: boolean;
   showPaceWindows: boolean;
   onChange: (changes: Partial<Candidate>) => void;
 }) {
-  const { t } = useI18n();
+  const { t, clis, cliNames, usageSources, saveUsageMappings } = useI18n();
   const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
+  const [content, setContent] = useState<HTMLDivElement | null>(null);
+  const [canScrollDown, setCanScrollDown] = useState(false);
+  const [pendingSourceValue, setPendingSourceValue] = useState<string>();
+  const [sourceSaveError, setSourceSaveError] = useState(false);
+  const savingSource = pendingSourceValue !== undefined;
+  useEffect(() => {
+    if (!content) {
+      setCanScrollDown(false);
+      return;
+    }
+    const update = () => {
+      setCanScrollDown(
+        content.scrollTop + content.clientHeight < content.scrollHeight - 2,
+      );
+    };
+    update();
+    content.addEventListener("scroll", update, { passive: true });
+    const observer = new ResizeObserver(update);
+    observer.observe(content);
+    return () => {
+      content.removeEventListener("scroll", update);
+      observer.disconnect();
+    };
+  }, [content, item.minimum, item.paceMargin, minimumOptions, paceOptions]);
   const summary =
     usageSummary(item, minimumOptions, paceOptions, t) || t("None");
   const paceWindowKeys = new Set(
@@ -443,6 +535,55 @@ function UsagePopover({
       ? [...current, option.selection]
       : current.filter((window) => usageWindowKey(window) !== option.key);
     onChange({ paceWindows: next.length ? next : undefined });
+  };
+  const showSourceSelect =
+    usageSources.length > 0 && Boolean(item.cli) && item.model !== "";
+  const editScope = popoverUsageScope(item.model, selfUserMappings);
+  const userRule = findUsageMappingRule(
+    selfUserMappings,
+    editScope.kind,
+    editScope.name,
+  );
+  const defaultTarget = popoverDefaultUsageTarget({
+    cli: item.cli,
+    kind: editScope.kind,
+    name: editScope.name,
+    supportsOwnUsage: selfSupportsOwnUsage,
+    defaultMappings: selfDefaultMappings,
+    userMappings: selfUserMappings,
+  });
+  const currentTarget = userRule ? userRule.target : defaultTarget;
+  const selectValue =
+    !userRule && defaultTarget !== null
+      ? "auto"
+      : encodeUsageSourceValue(currentTarget);
+  const displaySelectValue = pendingSourceValue ?? selectValue;
+  const sourceOptions = buildUsageSourceOptions({
+    defaultTarget,
+    currentTarget,
+    usageSources,
+    t,
+    clis,
+    cliNames,
+  });
+  const showRuleFields = !targetIsNull || hasRule;
+
+  const handleSourceChange = async (value: string) => {
+    if (!saveUsageMappings || savingSource) return;
+    const target = decodeUsageSourceValue(value);
+    const nextMappings = upsertUsageMapping(
+      selfUserMappings,
+      editScope.kind,
+      editScope.name,
+      target,
+    );
+    setPendingSourceValue(value);
+    setSourceSaveError(false);
+    const ok = await saveUsageMappings(item.cli, nextMappings).catch(
+      () => false,
+    );
+    setPendingSourceValue(undefined);
+    if (!ok) setSourceSaveError(true);
   };
 
   return (
@@ -470,8 +611,9 @@ function UsagePopover({
         </Button>
       </PopoverTrigger>
       <PopoverContent
+        ref={setContent}
         aria-label={t("Usage")}
-        className="max-h-[min(var(--radix-popover-content-available-height),calc(var(--iori-safe-height)-1.5rem))] w-80 max-w-[calc(100vw-2rem)] gap-3 overflow-y-auto overscroll-contain p-3.5 [overflow-wrap:anywhere] *:shrink-0 mobile:[&_label]:min-h-10"
+        className="max-h-[min(var(--radix-popover-content-available-height),calc(var(--iori-safe-height)-1.5rem))] w-80 max-w-[calc(100vw-2rem)] gap-3 overflow-y-auto overscroll-contain p-3.5 [overflow-wrap:anywhere] *:shrink-0 mobile:gap-2 mobile:px-3 mobile:pt-3 mobile:pb-5 mobile:[scrollbar-gutter:stable] mobile:[&_label]:min-h-10"
         collisionBoundary={
           trigger?.closest(".team-role-content")?.parentElement
         }
@@ -479,210 +621,256 @@ function UsagePopover({
         align="start"
       >
         <PopoverHeader>
-          <PopoverTitle className="text-xs font-semibold">
-            {t("Usage")}
+          <PopoverTitle className="text-xs leading-snug font-semibold [word-break:auto-phrase]">
+            {isExternalTarget
+              ? formatUsageHeading(t("Usage for {name}"), targetLabel)
+              : t("Usage")}
           </PopoverTitle>
         </PopoverHeader>
 
-        <div className="flex flex-col gap-2">
-          <div className="flex flex-col gap-0.5">
-            <span className="text-xs font-semibold text-foreground">
-              {t("Minimum remaining")}
-            </span>
-            <p className="m-0 text-2xs leading-relaxed text-muted-foreground [word-break:auto-phrase]">
-              {t("Below this, the candidate is not assigned.")}
-            </p>
-          </div>
-          <div className="relative flex w-20 items-center">
-            <Input
-              aria-label={`${t("Minimum remaining")} ${position}`}
-              data-iori-field="candidate-minimum"
-              type="number"
-              min="0"
-              max="100"
-              step="any"
-              placeholder={t("None")}
-              value={item.minimum}
-              onChange={(event) => {
-                const value = event.target.value;
-                if (acceptPercentage(value)) onChange({ minimum: value });
-              }}
-              className={cn(
-                "h-8 pr-5 pl-2 text-xs tabular-nums",
-                lowUsage &&
-                  "border-status-waiting-border text-status-waiting-text",
-              )}
-            />
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute right-2 text-2xs text-muted-foreground"
+        {showSourceSelect && (
+          <div className="flex flex-col gap-1.5 mobile:gap-1">
+            <Label
+              htmlFor={`candidate-usage-source-${item.id}`}
+              className="text-xs font-medium text-foreground"
             >
-              %
-            </span>
-          </div>
-          {showMinimumWindows && (
-            <fieldset
-              data-iori-field="candidate-minimum-window"
-              className="m-0 min-w-0 border-0 p-0"
+              {t("usageSource.label")}
+            </Label>
+            <select
+              id={`candidate-usage-source-${item.id}`}
+              data-iori-field="candidate-usage-source"
+              disabled={savingSource || !saveUsageMappings}
+              value={displaySelectValue}
+              onChange={(event) => void handleSourceChange(event.target.value)}
+              className="h-8 w-full min-w-0 rounded-md border border-input bg-card px-2 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60 mobile:min-h-10 dark:bg-input/25"
             >
-              <legend className="mb-1 p-0 text-2xs font-medium text-muted-foreground">
-                {t("Usage windows")}
-              </legend>
-              <div className="flex flex-col gap-1.5">
-                <label className="flex cursor-pointer items-center gap-2 text-xs text-foreground">
-                  <input
-                    type="radio"
-                    name={`candidate-minimum-window-${item.id}`}
-                    checked={item.minimumWindow === undefined}
-                    onChange={() => onChange({ minimumWindow: undefined })}
-                    className="size-3.5 shrink-0 accent-primary scheme-light dark:scheme-dark"
-                  />
-                  <span>{t("Auto (lowest remaining)")}</span>
-                </label>
-                {minimumOptions.map((option) => (
-                  <label
-                    key={option.key}
-                    className="flex cursor-pointer items-center gap-2 text-xs text-foreground"
-                  >
-                    <input
-                      type="radio"
-                      name={`candidate-minimum-window-${item.id}`}
-                      value={option.key}
-                      data-iori-window={option.key}
-                      checked={
-                        item.minimumWindow !== undefined &&
-                        usageWindowKey(item.minimumWindow) === option.key
-                      }
-                      onChange={() =>
-                        onChange({ minimumWindow: option.selection })
-                      }
-                      className="size-3.5 shrink-0 accent-primary scheme-light dark:scheme-dark"
-                    />
-                    <span>{option.label}</span>
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-          )}
-        </div>
+              {sourceOptions.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+            {sourceSaveError && (
+              <p
+                role="alert"
+                className="m-0 text-2xs text-status-failed-text [overflow-wrap:anywhere]"
+              >
+                {t("Could not save usage limits source. Try again.")}
+              </p>
+            )}
+          </div>
+        )}
 
-        <Separator />
+        {showSourceSelect && showRuleFields && <Separator />}
 
-        <div className="flex flex-col gap-2">
-          <div className="flex flex-col gap-0.5">
-            <span className="text-xs font-semibold text-foreground">
-              {t("Consumption pace")}
-            </span>
-            <p className="m-0 text-2xs leading-relaxed text-muted-foreground [word-break:auto-phrase]">
-              {t(
-                "When usage is above the ideal amount by more than this margin, other candidates are preferred.",
-              )}
-            </p>
-          </div>
-          <div className="relative flex w-20 items-center">
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute left-2 text-xs text-muted-foreground"
-            >
-              +
-            </span>
-            <Input
-              aria-label={`${t("Pace margin")} ${position}`}
-              data-iori-field="candidate-pace-margin"
-              type="number"
-              min="0"
-              max="100"
-              step="any"
-              placeholder={t("None")}
-              value={item.paceMargin ?? ""}
-              onChange={(event) => {
-                const value = event.target.value;
-                if (acceptPercentage(value))
-                  onChange({ paceMargin: value === "" ? undefined : value });
-              }}
-              className="h-8 pr-5 pl-6 text-xs tabular-nums"
-            />
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute right-2 text-2xs text-muted-foreground"
-            >
-              %
-            </span>
-          </div>
-          {showPaceWindows && (
-            <fieldset
-              data-iori-field="candidate-pace-windows"
-              className="m-0 min-w-0 border-0 p-0"
-            >
-              <legend className="mb-1 p-0 text-2xs font-medium text-muted-foreground">
-                {t("Usage windows")}
-              </legend>
-              <div className="flex flex-col gap-1.5">
-                {!(item.paceWindows?.length ?? 0) && (
-                  <p className="m-0 text-2xs text-muted-foreground">
-                    {t("Auto (1 day or longer, otherwise all)")}
-                  </p>
-                )}
-                {paceOptions.map((option) => (
-                  <label
-                    key={option.key}
-                    className="flex cursor-pointer items-center gap-2 text-xs text-foreground"
-                  >
-                    <Checkbox
-                      data-iori-field="candidate-pace-window"
-                      data-iori-window={option.key}
-                      checked={paceWindowKeys.has(option.key)}
-                      onCheckedChange={(checked) =>
-                        togglePaceWindow(option, checked === true)
-                      }
-                    />
-                    <span>{option.label}</span>
-                  </label>
-                ))}
+        {showRuleFields && (
+          <>
+            <div className="flex flex-col gap-2 mobile:gap-1.5">
+              <div className="flex flex-col gap-0.5">
+                <span className="text-xs font-semibold text-foreground">
+                  {t("Minimum remaining")}
+                </span>
+                <p className="m-0 text-2xs leading-relaxed text-muted-foreground [word-break:auto-phrase] mobile:leading-snug">
+                  {t("Below this, the candidate is not assigned.")}
+                </p>
               </div>
-            </fieldset>
-          )}
-          {overPace && (
-            <p className="m-0 text-2xs leading-relaxed text-muted-foreground [word-break:auto-phrase]">
-              {t(
-                "Currently over pace. It is used after other available candidates.",
+              <div className="relative flex w-20 items-center">
+                <Input
+                  aria-label={`${t("Minimum remaining")} ${position}`}
+                  data-iori-field="candidate-minimum"
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="any"
+                  placeholder={t("None")}
+                  value={item.minimum}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    if (acceptPercentage(value)) onChange({ minimum: value });
+                  }}
+                  className={cn(
+                    "h-8 pr-5 pl-2 text-xs tabular-nums",
+                    lowUsage &&
+                      "border-status-waiting-border text-status-waiting-text",
+                  )}
+                />
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute right-2 text-2xs text-muted-foreground"
+                >
+                  %
+                </span>
+              </div>
+              {showMinimumWindows && (
+                <fieldset
+                  data-iori-field="candidate-minimum-window"
+                  className="m-0 min-w-0 border-0 p-0"
+                >
+                  <legend className="mb-1 p-0 text-2xs font-medium text-muted-foreground">
+                    {t("Usage windows")}
+                  </legend>
+                  <div className="flex flex-col gap-1.5 mobile:gap-0.5">
+                    <label className="flex cursor-pointer items-center gap-2 text-xs text-foreground">
+                      <input
+                        type="radio"
+                        name={`candidate-minimum-window-${item.id}`}
+                        checked={item.minimumWindow === undefined}
+                        onChange={() => onChange({ minimumWindow: undefined })}
+                        className="size-3.5 shrink-0 accent-primary scheme-light dark:scheme-dark"
+                      />
+                      <span>{t("Auto (lowest remaining)")}</span>
+                    </label>
+                    {minimumOptions.map((option) => (
+                      <label
+                        key={option.key}
+                        className="flex cursor-pointer items-center gap-2 text-xs text-foreground"
+                      >
+                        <input
+                          type="radio"
+                          name={`candidate-minimum-window-${item.id}`}
+                          value={option.key}
+                          data-iori-window={option.key}
+                          checked={
+                            item.minimumWindow !== undefined &&
+                            usageWindowKey(item.minimumWindow) === option.key
+                          }
+                          onChange={() =>
+                            onChange({ minimumWindow: option.selection })
+                          }
+                          className="size-3.5 shrink-0 accent-primary scheme-light dark:scheme-dark"
+                        />
+                        <span>{option.label}</span>
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
               )}
-            </p>
-          )}
-        </div>
+            </div>
+
+            <Separator />
+
+            <div className="flex flex-col gap-2 mobile:gap-1.5">
+              <div className="flex flex-col gap-0.5">
+                <span className="text-xs font-semibold text-foreground">
+                  {t("Consumption pace")}
+                </span>
+                <p className="m-0 text-2xs leading-relaxed text-muted-foreground [word-break:auto-phrase] mobile:leading-snug">
+                  {t(
+                    "When usage is above the ideal amount by more than this margin, other candidates are preferred.",
+                  )}
+                </p>
+              </div>
+              <div className="relative flex w-20 items-center">
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-2 text-xs text-muted-foreground"
+                >
+                  +
+                </span>
+                <Input
+                  aria-label={`${t("Pace margin")} ${position}`}
+                  data-iori-field="candidate-pace-margin"
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="any"
+                  placeholder={t("None")}
+                  value={item.paceMargin ?? ""}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    if (acceptPercentage(value))
+                      onChange({
+                        paceMargin: value === "" ? undefined : value,
+                      });
+                  }}
+                  className="h-8 pr-5 pl-6 text-xs tabular-nums"
+                />
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute right-2 text-2xs text-muted-foreground"
+                >
+                  %
+                </span>
+              </div>
+              {showPaceWindows && (
+                <fieldset
+                  data-iori-field="candidate-pace-windows"
+                  className="m-0 min-w-0 border-0 p-0"
+                >
+                  <legend className="mb-1 p-0 text-2xs font-medium text-muted-foreground">
+                    {t("Usage windows")}
+                  </legend>
+                  <div className="flex flex-col gap-1.5 mobile:gap-0.5">
+                    {!(item.paceWindows?.length ?? 0) && (
+                      <p className="m-0 text-2xs text-muted-foreground">
+                        {t("Auto (1 day or longer, otherwise all)")}
+                      </p>
+                    )}
+                    {paceOptions.map((option) => (
+                      <label
+                        key={option.key}
+                        className="flex cursor-pointer items-center gap-2 text-xs text-foreground"
+                      >
+                        <Checkbox
+                          data-iori-field="candidate-pace-window"
+                          data-iori-window={option.key}
+                          checked={paceWindowKeys.has(option.key)}
+                          onCheckedChange={(checked) =>
+                            togglePaceWindow(option, checked === true)
+                          }
+                        />
+                        <span>{option.label}</span>
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+              )}
+              {overPace && (
+                <p className="m-0 text-2xs leading-relaxed text-muted-foreground [word-break:auto-phrase]">
+                  {t(
+                    "Currently over pace. It is used after other available candidates.",
+                  )}
+                </p>
+              )}
+            </div>
+          </>
+        )}
+        {canScrollDown && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none sticky -bottom-3.5 -mx-3.5 -mt-6 h-6 bg-gradient-to-t from-popover via-popover/85 to-transparent mobile:-bottom-5 mobile:-mx-3"
+          />
+        )}
       </PopoverContent>
     </Popover>
   );
 }
 
 function usageWarnings(item: Candidate, windows: CliUsage["windows"]) {
-  const minimum =
-    item.minimumWindow &&
-    windows.find(
-      (window) =>
-        usageWindowKey(window) === usageWindowKey(item.minimumWindow!),
-    );
-  const below = (minimum ? [minimum] : windows).filter((window) =>
-    belowUsageMinimum(item.minimum, { windows: [window] }, item.model),
+  const minimumResult = belowResolvedUsageMinimum(
+    item.minimum,
+    windows,
+    item.minimumWindow,
   );
-  // A missing selection falls back to automatic, just as it does for assignment.
-  const selected = windows.filter((window) =>
-    item.paceWindows?.some(
-      (target) => usageWindowKey(window) === usageWindowKey(target),
-    ),
+  const below =
+    minimumResult.below && minimumResult.window
+      ? windows.filter(
+          (window) =>
+            usageWindowKey(window) === usageWindowKey(minimumResult.window!),
+        )
+      : [];
+  const paceResult = overResolvedUsagePace(
+    item.paceMargin,
+    windows,
+    item.paceWindows,
   );
-  const long = windows.filter((window) => window.minutes >= 1440);
-  const paced = selected.length ? selected : long.length ? long : windows;
-  const now = Date.now();
-  const over = paced.filter((window) =>
-    overUsagePace(
-      item.paceMargin,
-      { windows: [window] },
-      item.model,
-      undefined,
-      now,
-    ),
-  );
+  const over = paceResult.over
+    ? windows.filter((window) =>
+        paceResult.windows.some(
+          (target) => usageWindowKey(window) === usageWindowKey(target),
+        ),
+      )
+    : [];
   return { below, over };
 }
 
@@ -794,7 +982,9 @@ export function ExecutionRow({
     t,
     catalogs,
     clis: usageClis,
+    cliNames,
     usageClis: supportedUsageClis,
+    usageSources,
     loadingClis,
     cliListError,
   } = useI18n();
@@ -828,29 +1018,88 @@ export function ExecutionRow({
     item.model !== "" &&
     catalogModels.length > 0 &&
     !catalogModels.some((entry) => entry.name === item.model);
-  const usageCli = usageClis.find((cli) => cli.id === item.cli);
-  const supportsUsage =
-    usageCli?.supportsUsage ?? supportedUsageClis?.includes(item.cli);
-  const applicableWindows = orderUsageWindows(
-    (usageCli?.usage?.windows ?? []).filter((window) =>
-      usageAppliesToModel(window, item.model),
-    ),
+  const cliEntry = usageClis.find((cli) => cli.id === item.cli);
+  const selfSupportsOwnUsage = cliSupportsOwnUsage(
+    item.cli,
+    usageClis,
+    supportedUsageClis,
   );
+  const hasUsageRule = Boolean(
+    item.minimum !== "" ||
+    item.paceMargin ||
+    item.minimumWindow !== undefined ||
+    item.paceWindows?.length,
+  );
+  const resolvedUsage = resolveCandidateUsage({
+    cli: item.cli,
+    model: item.model,
+    clis: usageClis,
+    usageClis: supportedUsageClis,
+    usageSources,
+  });
+  const showUsageControl =
+    !parent &&
+    (hasUsageRule ||
+      resolvedUsage.target !== null ||
+      (usageSources.length > 0 && item.model !== ""));
+  const applicableWindows = resolvedUsage.windows;
+  const isExternalTarget = Boolean(
+    resolvedUsage.target && resolvedUsage.target.cli !== item.cli,
+  );
+  const targetLabel = resolvedUsage.target
+    ? usageTargetLabel(
+        resolvedUsage.target,
+        usageSources,
+        t,
+        usageClis,
+        cliNames,
+      )
+    : "";
+  const targetCliLabel = resolvedUsage.target
+    ? usageSourceCliName(
+        resolvedUsage.target.cli,
+        usageSources,
+        usageClis,
+        cliNames,
+      )
+    : "";
+  const usageWarningNotice =
+    !parent && hasUsageRule
+      ? usageUnavailableMessage({
+          status: resolvedUsage.status,
+          target: resolvedUsage.target,
+          usageSources,
+          clis: usageClis,
+          cliNames,
+          t,
+          variant: "warning",
+        })
+      : undefined;
+  const usagePlainNotice =
+    !parent && !hasUsageRule && isExternalTarget
+      ? usageUnavailableMessage({
+          status: resolvedUsage.status,
+          target: resolvedUsage.target,
+          usageSources,
+          clis: usageClis,
+          cliNames,
+          t,
+          variant: "plain",
+        })
+      : undefined;
   const { below, over } = usageWarnings(
     item,
-    !parent && supportsUsage ? applicableWindows : [],
+    !parent && resolvedUsage.status === "available" ? applicableWindows : [],
   );
   const lowUsage = below.length > 0;
   const overPace = over.length > 0;
   const warningWindows = lowUsage ? below : over;
   const showWindowSelector = !!(
-    !parent &&
-    supportsUsage &&
+    showUsageControl &&
     (applicableWindows.length >= 2 || item.minimumWindow !== undefined)
   );
   const showPaceWindowSelector = !!(
-    !parent &&
-    supportsUsage &&
+    showUsageControl &&
     (applicableWindows.length >= 2 || (item.paceWindows?.length ?? 0) > 0)
   );
   const distinctWindowNames = new Set(
@@ -928,13 +1177,24 @@ export function ExecutionRow({
     showEffort && item.effort && `Effort: ${item.effort}`,
     showSpeed && serviceTierLabel(item, catalogs),
     showPermissions && permissions,
-    supportsUsage &&
+    showUsageControl &&
       usageSummary(item, windowOptions, paceWindowOptions, t, true),
   ]
     .filter(Boolean)
     .join(" · ");
-  const status = (lowUsage || overPace || missing || missingModel) && (
+  const status = (lowUsage ||
+    overPace ||
+    usageWarningNotice ||
+    usagePlainNotice ||
+    missing ||
+    missingModel) && (
     <span className="flex min-w-0 flex-col gap-1 text-2xs text-muted-foreground [overflow-wrap:anywhere]">
+      {usageWarningNotice && (
+        <span className="flex items-start gap-1.5 font-medium text-status-waiting-text">
+          <AlertTriangle className="mt-px size-3 shrink-0" aria-hidden="true" />
+          {usageWarningNotice}
+        </span>
+      )}
       {lowUsage ? (
         <span className="flex items-start gap-1.5 font-medium text-status-waiting-text">
           <AlertTriangle className="mt-px size-3 shrink-0" aria-hidden="true" />
@@ -950,6 +1210,9 @@ export function ExecutionRow({
             )}
           </span>
         )
+      )}
+      {usagePlainNotice && (
+        <span className="text-muted-foreground/80">{usagePlainNotice}</span>
       )}
       {missing && <span>{t("Not found on this Host")}</span>}
       {missingModel && <span>{t("Not found in this CLI's model list")}</span>}
@@ -1123,7 +1386,7 @@ export function ExecutionRow({
               )}
             </div>
           )}
-          {(showPermissions || (!parent && supportsUsage)) && (
+          {(showPermissions || showUsageControl) && (
             <div
               className={cn(
                 detailColumns,
@@ -1133,12 +1396,19 @@ export function ExecutionRow({
               {showPermissions && (
                 <PermissionsPopover item={item} onChange={onChange} />
               )}
-              {!parent && supportsUsage && (
+              {showUsageControl && (
                 <UsagePopover
                   item={item}
                   position={index! + 1}
                   lowUsage={lowUsage}
                   overPace={overPace}
+                  hasRule={hasUsageRule}
+                  isExternalTarget={isExternalTarget}
+                  targetLabel={targetLabel}
+                  targetIsNull={resolvedUsage.target === null}
+                  selfDefaultMappings={cliEntry?.defaultUsageMappings}
+                  selfUserMappings={cliEntry?.usageMappings}
+                  selfSupportsOwnUsage={selfSupportsOwnUsage}
                   minimumOptions={windowOptions}
                   paceOptions={paceWindowOptions}
                   showMinimumWindows={showWindowSelector}
@@ -1157,10 +1427,16 @@ export function ExecutionRow({
                 )}
               >
                 <Usage
-                  cliId={item.cli}
-                  usage={usageCli?.usage}
-                  model={item.model}
-                  name={t("Usage")}
+                  cliId={resolvedUsage.target?.cli ?? item.cli}
+                  usage={{ windows: applicableWindows }}
+                  name={
+                    isExternalTarget
+                      ? t("Usage for {name}").replace(
+                          "{name}",
+                          () => targetCliLabel,
+                        )
+                      : t("Usage")
+                  }
                   compact
                   highlight={
                     lowUsage || overPace

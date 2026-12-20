@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { cn } from "cn";
 import { useCliModels } from "./use-cli-models.ts";
-import type { HostInfo, Team, TeamList } from "@iori/protocol";
+import type {
+  HostInfo,
+  Team,
+  TeamList,
+  UsageMappingRule,
+} from "@iori/protocol";
 import { CliIconHost } from "../CliIcon.tsx";
 import { useCliList } from "../cli-list.ts";
 import { AsyncState } from "../components/AsyncState.tsx";
@@ -49,11 +54,13 @@ export function TeamsScreen({
   const {
     list,
     all,
+    usageSources,
     error: cliListError,
     reload,
     reloadAfterChange,
     loading: loadingClis,
     applyHidden,
+    applyUsageMappings,
   } = useCliList(host.publicKey);
   useEffect(() => {
     if (active) void reload();
@@ -96,6 +103,24 @@ export function TeamsScreen({
     void reload(true);
   }, [reload]);
 
+  const saveUsageMappings = useCallback(
+    async (cliId: string, mappings: UsageMappingRule[]) => {
+      try {
+        const response = await connection.requestHost(
+          host.publicKey,
+          "cli.usage.mappings.set",
+          { cliId, mappings },
+        );
+        if (!response?.ok) return false;
+        applyUsageMappings(cliId, mappings);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [applyUsageMappings, host.publicKey],
+  );
+
   const reloadClis = async () => {
     await reload();
     onClisChanged(host.publicKey);
@@ -129,6 +154,8 @@ export function TeamsScreen({
               reloadClis,
               retryModels: loadModels,
               usageClis: initial.usageClis,
+              usageSources,
+              saveUsageMappings,
               loadingModels,
               hostName: host.hostName,
               cliNames: {

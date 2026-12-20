@@ -2,7 +2,11 @@ import {
   type MaintenanceStatus,
   parseMaintenanceStatus,
 } from "./maintenance.ts";
-import { parseCliUsage } from "./cli.ts";
+import {
+  parseCliUsage,
+  parseUsageMappingRules,
+  type UsageMappingRule,
+} from "./cli.ts";
 import {
   type HostInfo,
   type Device,
@@ -50,7 +54,17 @@ export type Event =
   | { type: "teams.child.updated"; child: import("./teams.ts").ChildSummary }
   | { type: "cli.order.changed"; order: string[] }
   | { type: "cli.hidden.changed"; cliId: string; hidden: boolean }
-  | { type: "cli.usage"; cliId: string; usage?: import("./cli.ts").CliUsage }
+  | {
+      type: "cli.usage";
+      cliId: string;
+      usage?: import("./cli.ts").CliUsage;
+      pending?: boolean;
+    }
+  | {
+      type: "cli.usage.mappings.changed";
+      cliId: string;
+      mappings: UsageMappingRule[];
+    }
   | {
       type: "cli.version";
       shell: string;
@@ -143,6 +157,18 @@ function parseEvent(value: unknown): Event | undefined {
         type: "cli.usage",
         cliId: nonEmptyString(input.cliId, "cliId"),
         ...(usage ? { usage } : {}),
+        ...(typeof input.pending === "boolean"
+          ? { pending: input.pending }
+          : {}),
+      };
+    }
+    case "cli.usage.mappings.changed": {
+      if (!Array.isArray(input.mappings))
+        return fail("mappings must be an array");
+      return {
+        type: "cli.usage.mappings.changed",
+        cliId: nonEmptyString(input.cliId, "cliId"),
+        mappings: parseUsageMappingRules(input.mappings),
       };
     }
     case "cli.version":

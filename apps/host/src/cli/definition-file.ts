@@ -1,5 +1,9 @@
 import { isAbsolute, join, posix, win32 } from "node:path";
-import type { CliDefinitionReason } from "@iori/protocol";
+import type {
+  CliDefinitionReason,
+  UsageMappingRule,
+  UsageSourceTarget,
+} from "@iori/protocol";
 import type { ManagedTeamArgument } from "./team-startup-arguments.ts";
 import { hookSyntax, type HookSyntax } from "./hook-documents.ts";
 
@@ -135,6 +139,9 @@ export interface DefinitionFile {
   hooks?: DefinitionHooks;
   tokens?: DefinitionScript;
   usage?: DefinitionScript;
+  usageMappings?: UsageMappingRule[];
+  usageGroups?: string[];
+  usageNamedGroupsOnly?: boolean;
   unavailable: UnavailableItem[];
 }
 
@@ -512,6 +519,67 @@ function model(value: unknown, field: string): DefinitionModel {
       : { efforts: words(input.efforts, `${field}.efforts`) }),
   };
 }
+function usageTarget(
+  value: unknown,
+  field: string,
+  id: string,
+): UsageSourceTarget {
+  if (value === null) return null;
+  const input = fields(value, field);
+  const cli = name(input.cli, `${field}.cli`);
+  if (!/^[a-z0-9-]+$/u.test(cli)) fail({ kind: "id" });
+  if (cli === id)
+    fail({ kind: "values", field: `${field}.cli`, values: ["another CLI"] });
+  return {
+    cli,
+    ...(input.windowName === undefined
+      ? {}
+      : { windowName: name(input.windowName, `${field}.windowName`) }),
+  };
+}
+function usageMappingRule(
+  value: unknown,
+  field: string,
+  id: string,
+): UsageMappingRule {
+  const input = fields(value, field);
+  const kind = input.kind;
+  if (kind !== "all" && kind !== "provider" && kind !== "model")
+    fail({
+      kind: "values",
+      field: `${field}.kind`,
+      values: ["all", "provider", "model"],
+    });
+  let mappingName: string;
+  if (kind === "all") {
+    if (typeof input.name !== "string")
+      expect(input.name, `${field}.name`, "string");
+    if (input.name !== "")
+      fail({ kind: "values", field: `${field}.name`, values: ['""'] });
+    mappingName = "";
+  } else {
+    mappingName = name(input.name, `${field}.name`);
+  }
+  return {
+    kind,
+    name: mappingName,
+    target: usageTarget(input.target, `${field}.target`, id),
+  };
+}
+function usageMappings(value: unknown, id: string): UsageMappingRule[] {
+  if (!Array.isArray(value)) expect(value, "usageMappings", "array");
+  return value.map((item, index) =>
+    usageMappingRule(item, `usageMappings[${index}]`, id),
+  );
+}
+function usageGroups(value: unknown): string[] {
+  if (!Array.isArray(value)) expect(value, "usageGroups", "array");
+  return value.map((item, index) => name(item, `usageGroups[${index}]`));
+}
+function usageNamedGroupsOnly(value: unknown): true | undefined {
+  if (value === undefined) return undefined;
+  return flag(value, "usageNamedGroupsOnly") ? true : undefined;
+}
 function models(value: unknown): DefinitionFile["models"] {
   const input = available(value, "models");
   if (!input) return undefined;
@@ -684,6 +752,17 @@ export function readDefinition(
       input.tokens === undefined ? undefined : script(input.tokens, "tokens");
     const definitionUsage =
       input.usage === undefined ? undefined : script(input.usage, "usage");
+    const definitionUsageMappings =
+      input.usageMappings === undefined
+        ? undefined
+        : usageMappings(input.usageMappings, id);
+    const definitionUsageGroups =
+      input.usageGroups === undefined
+        ? undefined
+        : usageGroups(input.usageGroups);
+    const definitionUsageNamedGroupsOnly = usageNamedGroupsOnly(
+      input.usageNamedGroupsOnly,
+    );
     return {
       definition: {
         id,
@@ -702,6 +781,15 @@ export function readDefinition(
         ...(definitionHooks ? { hooks: definitionHooks } : {}),
         ...(definitionTokens ? { tokens: definitionTokens } : {}),
         ...(definitionUsage ? { usage: definitionUsage } : {}),
+        ...(definitionUsageMappings !== undefined
+          ? { usageMappings: definitionUsageMappings }
+          : {}),
+        ...(definitionUsageGroups !== undefined
+          ? { usageGroups: definitionUsageGroups }
+          : {}),
+        ...(definitionUsageNamedGroupsOnly
+          ? { usageNamedGroupsOnly: true as const }
+          : {}),
         unavailable,
       },
     };

@@ -57,6 +57,7 @@ export function HandoffSettings({
           cliListError: error,
           reloadClis: reload,
           retryModels: loadModels,
+          usageSources: [],
           loadingModels,
           cliNames: { [item.cli]: item.cliName ?? item.cli },
           hostName: host.hostName,

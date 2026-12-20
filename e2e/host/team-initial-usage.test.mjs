@@ -138,7 +138,16 @@ test("初回読み取り中は下限の候補を待たせ、下限以上と分�
     assert.deepEqual(
       tasks.data.children.find((entry) => entry.child === result.data.child)
         .waitingReasons,
-      [{ cli: "response-cli", reason: "usage", minimum: "50" }],
+      [
+        {
+          cli: "response-cli",
+          cliName: "Response CLI",
+          reason: "usage",
+          minimum: "50",
+          usageCli: "response-cli",
+          usageCliName: "Response CLI",
+        },
+      ],
     );
     stage("読み取った残量が下限以上なら待っていた子を割り当てる");
     const events = await client.events();

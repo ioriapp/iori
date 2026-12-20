@@ -2164,6 +2164,8 @@ export class TeamManager {
             failed,
             this.terminals.initialUsagePending(),
             team?.parent,
+            undefined,
+            this.terminals.usageContext(),
           )
         : {
             waiting: "candidates" as const,

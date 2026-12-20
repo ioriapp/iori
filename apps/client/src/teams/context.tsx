@@ -1,5 +1,10 @@
 import { createContext, useContext } from "react";
-import type { CliSummary, RecordedCandidate } from "@iori/protocol";
+import type {
+  CliSummary,
+  CliUsageSourceInfo,
+  RecordedCandidate,
+  UsageMappingRule,
+} from "@iori/protocol";
 import type { ModelCatalog } from "./use-cli-models.ts";
 import { CliIcon as Icon } from "../CliIcon.tsx";
 import { serviceTierLabel } from "./editor/types.ts";
@@ -13,6 +18,11 @@ export const TeamContext = createContext<{
   reloadClis?: () => void;
   retryModels?: (cli: string) => void;
   usageClis?: string[];
+  usageSources: CliUsageSourceInfo[];
+  saveUsageMappings?: (
+    cliId: string,
+    mappings: UsageMappingRule[],
+  ) => Promise<boolean>;
   loadingModels: Record<string, boolean>;
   hostName: string;
   cliNames: Record<string, string>;
@@ -21,6 +31,7 @@ export const TeamContext = createContext<{
   language: "en",
   clis: [],
   catalogs: {},
+  usageSources: [],
   loadingModels: {},
   cliNames: {},
   hostName: "",

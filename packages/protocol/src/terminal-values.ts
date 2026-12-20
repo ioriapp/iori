@@ -33,6 +33,8 @@ import {
   type CliSummary,
   parseCliUsage,
   parseCliStatus,
+  parseCliUsageSourceInfo,
+  parseUsageMappingRules,
   type CliListResult,
   isExternalSessionId,
   type CliSessionsListResult,
@@ -103,6 +105,17 @@ function parseTerminalSize(value: unknown, field: string): TerminalSize {
 function parseCliSummary(value: unknown): CliSummary {
   const input = record(value);
   const usage = parseCliUsage(input.usage);
+  const defaultUsageMappings = Array.isArray(input.defaultUsageMappings)
+    ? parseUsageMappingRules(input.defaultUsageMappings)
+    : undefined;
+  const usageMappings = Array.isArray(input.usageMappings)
+    ? parseUsageMappingRules(input.usageMappings)
+    : undefined;
+  const usageGroups = Array.isArray(input.usageGroups)
+    ? input.usageGroups.filter(
+        (group): group is string => typeof group === "string",
+      )
+    : undefined;
   const icon = readable(record, input.icon);
   const support = parseCliSupport(input.support);
   const simple = readable(parseCliSimpleDefinition, input.simple);
@@ -141,6 +154,12 @@ function parseCliSummary(value: unknown): CliSummary {
       ? { launchEffort: input.launchEffort }
       : {}),
     ...(usage ? { usage } : {}),
+    ...(defaultUsageMappings ? { defaultUsageMappings } : {}),
+    ...(usageMappings ? { usageMappings } : {}),
+    ...(usageGroups ? { usageGroups } : {}),
+    ...(typeof input.usageNamedGroupsOnly === "boolean"
+      ? { usageNamedGroupsOnly: input.usageNamedGroupsOnly }
+      : {}),
     ...(typeof input.startupArguments === "string"
       ? { startupArguments: input.startupArguments }
       : {}),
@@ -296,6 +315,12 @@ export function parseChildrenResult(value: unknown): {
 export function parseCliListResult(value: unknown): CliListResult {
   const input = record(value);
   if (!Array.isArray(input.clis)) return fail("clis must be an array");
+  const usageSources = Array.isArray(input.usageSources)
+    ? input.usageSources.flatMap((value) => {
+        const source = readable(parseCliUsageSourceInfo, value);
+        return source ? [source] : [];
+      })
+    : undefined;
   return {
     ...(typeof input.shell === "string" ? { shell: input.shell } : {}),
     ...(input.orderable === true ? { orderable: true as const } : {}),
@@ -309,6 +334,7 @@ export function parseCliListResult(value: unknown): CliListResult {
     ...(Array.isArray(input.failed)
       ? { failed: readableItems(parseCliDefinitionFailure, input.failed) }
       : {}),
+    ...(usageSources ? { usageSources } : {}),
   };
 }
 export function cliStartupArguments(value: unknown): string {

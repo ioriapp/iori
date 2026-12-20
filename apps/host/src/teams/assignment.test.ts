@@ -8,6 +8,7 @@ import {
   type Role,
 } from "@iori/protocol";
 import { chooseCandidate } from "./assignment.ts";
+import type { UsageResolutionContext } from "../cli/usage-context.ts";
 import {
   assignedCandidate,
   launchCandidate,
@@ -257,4 +258,71 @@ test("candidate assignment uses the selected usage window and falls back when it
     third,
   );
   assert.equal(choose([{ remaining: 20, minutes: 300 }]), third);
+});
+
+test("参照先の利用枠で消費ペースを判定し、遅い候補を後回しにする", () => {
+  const minute = 60_000;
+  const now = 1_800_000_000_000;
+  const paceWindow = (remaining: number) => ({
+    remaining,
+    minutes: 10080,
+    resetsAt: now + (10080 - 1008) * minute,
+  });
+  const over: Candidate = {
+    ...candidate("over", "pi", "opencode-go/model"),
+    paceMargin: "10",
+  };
+  const within: Candidate = {
+    ...candidate("within", "claude", "haiku"),
+    paceMargin: "10",
+  };
+  const paceRole: Role = {
+    ...role,
+    candidates: { high: [over, within], medium: [], low: [] },
+  };
+  const usage = new Map<string, CliUsage>([
+    ["pi", { windows: [paceWindow(90)] }],
+    ["opencode", { windows: [paceWindow(79)] }],
+    ["claude", { windows: [paceWindow(90)] }],
+  ]);
+  const context: UsageResolutionContext = {
+    cli: (cli) =>
+      cli === "pi"
+        ? {
+            name: "Pi",
+            supportsOwnUsage: false,
+            defaultMappings: [
+              {
+                kind: "provider",
+                name: "opencode-go",
+                target: { cli: "opencode" },
+              },
+            ],
+            userMappings: [],
+          }
+        : cli === "opencode"
+          ? { name: "OpenCode", supportsOwnUsage: true, userMappings: [] }
+          : cli === "claude"
+            ? { name: "Claude Code", supportsOwnUsage: true, userMappings: [] }
+            : undefined,
+  };
+  const choose = (initialUsagePending: ReadonlySet<string> = new Set()) =>
+    chooseCandidate(
+      paceRole,
+      "high",
+      new Set(["pi", "opencode", "claude"]),
+      [],
+      { defaultTeam: "", limits: {} },
+      "conversation",
+      usage,
+      new Set(),
+      initialUsagePending,
+      undefined,
+      now,
+      context,
+    ).candidate;
+  assert.equal(choose(), within);
+  usage.set("opencode", { windows: [paceWindow(90)] });
+  assert.equal(choose(), over);
+  assert.equal(choose(new Set(["opencode"])), over);
 });

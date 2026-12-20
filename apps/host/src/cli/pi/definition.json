@@ -5,6 +5,18 @@
   "command": "pi",
   "icon": { "light": "pi-badge.svg" },
   "version": { "args": ["--version"] },
+  "usageMappings": [
+    {
+      "kind": "provider",
+      "name": "opencode-go",
+      "target": { "cli": "opencode", "windowName": "OpenCode Go" }
+    },
+    {
+      "kind": "provider",
+      "name": "openai-codex",
+      "target": { "cli": "codex" }
+    }
+  ],
   "launch": {
     "model": ["--model", "{model}"],
     "effort": ["--thinking", "{effort}"],

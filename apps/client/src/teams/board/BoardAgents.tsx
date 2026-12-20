@@ -36,11 +36,13 @@ function CurrentOperation({
   language,
   now,
   t,
+  cliNames,
 }: {
   agent: BoardAgent;
   language: string;
   now: number;
   t: (key: string) => string;
+  cliNames: Readonly<Record<string, string>>;
 }) {
   const state = agentState(agent);
   const activity = useBoardActivity(
@@ -60,7 +62,7 @@ function CurrentOperation({
     agent.state === "waiting"
       ? agent.waiting === "capacity"
         ? `${t("Capacity")} (${agent.role})`
-        : waitingDescription(agent, language)
+        : waitingDescription(agent, language, cliNames)
       : agent.state === "reported"
         ? t("Awaiting orchestrator decision")
         : agent.state === "question"
@@ -75,7 +77,12 @@ function CurrentOperation({
   return (
     <span
       title={description}
-      className="block w-full truncate text-2xs leading-4 min-h-4 text-muted-foreground"
+      className={cn(
+        "min-h-4 w-full text-2xs leading-4 text-muted-foreground",
+        agent.state === "waiting"
+          ? "line-clamp-2 [overflow-wrap:anywhere]"
+          : "block truncate",
+      )}
     >
       {description}
     </span>
@@ -138,6 +145,7 @@ function BoardAgentRow({
   now,
   language,
   t,
+  cliNames,
   onToggleExpanded,
   onOpenTerminal,
   onOpenGit,
@@ -149,6 +157,7 @@ function BoardAgentRow({
   now: number;
   language: string;
   t: (key: string) => string;
+  cliNames: Readonly<Record<string, string>>;
   onToggleExpanded: (id: string | undefined) => void;
   onOpenTerminal: OpenTeamTerminal;
   onOpenGit: (cwd: string) => void;
@@ -250,6 +259,7 @@ function BoardAgentRow({
                   language={language}
                   now={now}
                   t={t}
+                  cliNames={cliNames}
                 />
               )}
             </button>
@@ -378,9 +388,36 @@ export function BoardAgents({
   const conversationRoles = roles.filter(
     (role) => role.conversation === conversationId,
   );
-  const relevantUsage = usage.filter((entry) =>
-    agents.some((agent) => agent.cli?.id === entry.cli),
-  );
+  const cliNames: Record<string, string> = {};
+  for (const entry of usage) cliNames[entry.cli] = entry.name;
+  for (const agent of agents) {
+    if (agent.cli) cliNames[agent.cli.id] = agent.cli.name;
+  }
+  const waitingUsageWindows = new Map<
+    string,
+    NonNullable<
+      NonNullable<BoardAgent["waitingReasons"]>[number]["usageWindow"]
+    >[]
+  >();
+  for (const agent of agents) {
+    if (agent.state !== "waiting") continue;
+    for (const reason of agent.waitingReasons ?? []) {
+      if (reason.reason !== "usage" || !reason.usageWindow) continue;
+      const targetCli = reason.usageCli ?? reason.cli;
+      if (!targetCli) continue;
+      const list = waitingUsageWindows.get(targetCli) ?? [];
+      if (
+        !list.some(
+          (w) =>
+            w.minutes === reason.usageWindow!.minutes &&
+            (w.name ?? "") === (reason.usageWindow!.name ?? ""),
+        )
+      ) {
+        list.push(reason.usageWindow);
+      }
+      waitingUsageWindows.set(targetCli, list);
+    }
+  }
 
   return (
     <section className={cn("min-w-0 px-4 py-3 @3xl:px-6", className)}>
@@ -399,7 +436,7 @@ export function BoardAgents({
         </span>
       </header>
 
-      {(conversationRoles.length > 0 || relevantUsage.length > 0) && (
+      {(conversationRoles.length > 0 || usage.length > 0) && (
         <div className="mb-2 space-y-1.5 border-b border-border pb-2.5 text-xs tabular-nums text-muted-foreground">
           {conversationRoles.length > 0 && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -416,16 +453,25 @@ export function BoardAgents({
               ))}
             </div>
           )}
-          {relevantUsage.map((entry) => (
-            <div key={entry.cli}>
-              <Usage
-                compact
-                cliId={entry.cli}
-                usage={entry.usage}
-                name={t("Usage for {name}").replace("{name}", () => entry.name)}
-              />
-            </div>
-          ))}
+          {usage.map((entry) => {
+            const windows = waitingUsageWindows.get(entry.cli);
+            return (
+              <div key={entry.cli}>
+                <Usage
+                  compact
+                  cliId={entry.cli}
+                  usage={entry.usage}
+                  name={t("Usage for {name}").replace(
+                    "{name}",
+                    () => entry.name,
+                  )}
+                  highlight={
+                    windows?.length ? { windows, warning: true } : undefined
+                  }
+                />
+              </div>
+            );
+          })}
         </div>
       )}
 
@@ -447,6 +493,7 @@ export function BoardAgents({
               now={now}
               language={language}
               t={t}
+              cliNames={cliNames}
               onToggleExpanded={setExpanded}
               onOpenTerminal={onOpenTerminal}
               onOpenGit={onOpenGit}
@@ -487,6 +534,7 @@ export function BoardAgents({
                   now={now}
                   language={language}
                   t={t}
+                  cliNames={cliNames}
                   onToggleExpanded={setExpanded}
                   onOpenTerminal={onOpenTerminal}
                   onOpenGit={onOpenGit}

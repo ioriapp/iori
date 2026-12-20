@@ -331,6 +331,7 @@ function renderSettings(
             language: "en",
             clis: [{ id: "claude", name: "Claude", hidden: false }],
             catalogs: {},
+            usageSources: [],
             loadingModels: {},
             hostName: "host",
             cliNames: { claude: "Claude" },

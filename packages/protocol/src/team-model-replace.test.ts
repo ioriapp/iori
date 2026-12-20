@@ -489,3 +489,247 @@ test("保存済みのCLI・モデルや候補の難易度が下書きと異な�
     target.model,
   );
 });
+
+test("同じ利用枠ではCLIが変わっても下限とペースを保ち、対象枠にある選択だけ残す", () => {
+  const opencodeWindow = { minutes: 10080, name: "OpenCode Go" };
+  const before = candidate("worker", {
+    cli: "opencode",
+    model: "opencode-go/a",
+    minimum: "20",
+    minimumWindow: opencodeWindow,
+    paceMargin: "10",
+    paceWindows: [opencodeWindow, weekly],
+  });
+  const targetModel = { cli: "pi", model: "opencode-go/b" };
+  const same = replaceCandidateModel(before, {
+    target: targetModel,
+    targetSupportsUsage: false,
+    sourceUsageTarget: { cli: "opencode" },
+    targetUsageTarget: { cli: "opencode" },
+    sourceUsageLabel: "OpenCode",
+    targetUsageLabel: "OpenCode",
+    targetUsageWindows: [
+      { ...opencodeWindow, remaining: 40 },
+      { ...weekly, remaining: 50 },
+    ],
+  });
+  assert.deepEqual(same.next, { ...before, ...targetModel });
+  assert.deepEqual(same.notes, []);
+
+  const trimmed = replaceCandidateModel(before, {
+    target: targetModel,
+    targetSupportsUsage: true,
+    sourceUsageTarget: { cli: "opencode" },
+    targetUsageTarget: { cli: "opencode" },
+    targetUsageWindows: [{ ...weekly, remaining: 50 }],
+  });
+  const { minimumWindow: _minimumWindow, ...withoutMinimumWindow } = before;
+  assert.deepEqual(trimmed.next, {
+    ...withoutMinimumWindow,
+    ...targetModel,
+    paceWindows: [weekly],
+  });
+  assert.deepEqual(trimmed.notes, [{ kind: "usage-windows-reset" }]);
+
+  const filtered = replaceCandidateModel(before, {
+    target: targetModel,
+    targetSupportsUsage: true,
+    sourceUsageTarget: { cli: "opencode" },
+    targetUsageTarget: { cli: "opencode" },
+    targetUsageWindows: [{ ...opencodeWindow, remaining: 40 }],
+  });
+  assert.deepEqual(filtered.next, {
+    ...before,
+    ...targetModel,
+    paceWindows: [opencodeWindow],
+  });
+  assert.deepEqual(filtered.notes, [{ kind: "usage-windows-reset" }]);
+
+  const unfetched = replaceCandidateModel(before, {
+    target: targetModel,
+    targetSupportsUsage: false,
+    sourceUsageTarget: { cli: "opencode" },
+    targetUsageTarget: { cli: "opencode" },
+    targetUsageWindows: [],
+  });
+  assert.deepEqual(unfetched.next, { ...before, ...targetModel });
+  assert.deepEqual(unfetched.notes, []);
+});
+
+test("参照先が無い置換では利用枠設定を解除し、設定がなければ注記しない", () => {
+  const cleared = replaceCandidateModel(configured, {
+    ...options,
+    targetUsageTarget: null,
+  });
+  const {
+    minimum: _minimum,
+    minimumWindow: _minimumWindow,
+    paceMargin: _paceMargin,
+    paceWindows: _paceWindows,
+    ...rest
+  } = configured;
+  assert.deepEqual(cleared.next, { ...rest, ...target, minimum: "" });
+  assert.deepEqual(cleared.notes, [{ kind: "usage-cleared" }]);
+
+  const plain = candidate("plain");
+  const untouched = replaceCandidateModel(plain, {
+    ...options,
+    targetUsageTarget: null,
+  });
+  assert.deepEqual(untouched.next, { ...plain, ...target });
+  assert.deepEqual(untouched.notes, []);
+});
+
+test("異なる利用枠への置換では率を保ち窓選択だけ解除して変更を注記する", () => {
+  const before = candidate("worker", {
+    cli: "opencode",
+    model: "opencode-go/a",
+    minimum: "20",
+    minimumWindow: named,
+    paceMargin: "10",
+    paceWindows: [named, weekly],
+  });
+  const targetModel = { cli: "opencode", model: "opencode-go/b" };
+  const changed = replaceCandidateModel(before, {
+    target: targetModel,
+    targetSupportsUsage: true,
+    sourceUsageTarget: { cli: "opencode", windowName: "Fable" },
+    targetUsageTarget: { cli: "opencode", windowName: "Other" },
+    sourceUsageLabel: "OpenCode › Fable",
+    targetUsageLabel: "OpenCode › Other",
+  });
+  const {
+    minimumWindow: _minimumWindow,
+    paceWindows: _paceWindows,
+    ...rest
+  } = before;
+  assert.deepEqual(changed.next, { ...rest, ...targetModel });
+  assert.deepEqual(changed.notes, [
+    {
+      kind: "usage-source-changed",
+      from: "OpenCode › Fable",
+      to: "OpenCode › Other",
+      windowsReset: true,
+    },
+  ]);
+
+  const percentOnly = candidate("percent", {
+    cli: "opencode",
+    model: "opencode-go/a",
+    minimum: "20",
+  });
+  const changedOnly = replaceCandidateModel(percentOnly, {
+    target: targetModel,
+    targetSupportsUsage: true,
+    sourceUsageTarget: { cli: "claude" },
+    targetUsageTarget: { cli: "opencode" },
+  });
+  assert.deepEqual(changedOnly.next, { ...percentOnly, ...targetModel });
+  assert.deepEqual(changedOnly.notes, [
+    {
+      kind: "usage-source-changed",
+      from: "claude",
+      to: "opencode",
+      windowsReset: false,
+    },
+  ]);
+
+  const empty = candidate("empty", {
+    cli: "opencode",
+    model: "opencode-go/a",
+  });
+  const changedEmpty = replaceCandidateModel(empty, {
+    target: targetModel,
+    targetSupportsUsage: true,
+    sourceUsageTarget: { cli: "claude" },
+    targetUsageTarget: { cli: "opencode" },
+  });
+  assert.deepEqual(changedEmpty.next, { ...empty, ...targetModel });
+  assert.deepEqual(changedEmpty.notes, []);
+
+  const fromNone = replaceCandidateModel(before, {
+    target: targetModel,
+    targetSupportsUsage: true,
+    sourceUsageTarget: null,
+    targetUsageTarget: { cli: "opencode", windowName: "Other" },
+    sourceUsageLabel: "なし",
+    targetUsageLabel: "OpenCode › Other",
+  });
+  assert.deepEqual(fromNone.next, { ...rest, ...targetModel });
+  assert.deepEqual(fromNone.notes, [
+    {
+      kind: "usage-source-changed",
+      from: "なし",
+      to: "OpenCode › Other",
+      windowsReset: true,
+    },
+  ]);
+});
+
+test("同じCLIでCLI全体と名前付き枠をまたぐ場合は対象枠にある選択だけ同じ利用枠として保つ", () => {
+  const fable = { minutes: 10080, name: "Fable" };
+  const sonnet = { minutes: 300, name: "Sonnet" };
+  const before = candidate("worker", {
+    cli: "claude",
+    model: "claude-fable-5",
+    minimum: "20",
+    minimumWindow: fable,
+    paceMargin: "10",
+    paceWindows: [fable],
+  });
+  const targetModel = { cli: "claude", model: "claude-sonnet-5" };
+  const kept = replaceCandidateModel(before, {
+    target: targetModel,
+    targetSupportsUsage: true,
+    sourceUsageTarget: { cli: "claude" },
+    targetUsageTarget: { cli: "claude", windowName: "Fable" },
+    targetUsageWindows: [
+      { ...fable, remaining: 60, modelPatterns: ["claude-fable-*"] },
+    ],
+  });
+  assert.deepEqual(kept.next, { ...before, ...targetModel });
+  assert.deepEqual(kept.notes, []);
+
+  const changed = replaceCandidateModel(before, {
+    target: targetModel,
+    targetSupportsUsage: true,
+    sourceUsageTarget: { cli: "claude" },
+    targetUsageTarget: { cli: "claude", windowName: "Sonnet" },
+    targetUsageWindows: [{ ...sonnet, remaining: 60 }],
+    sourceUsageLabel: "Claude",
+    targetUsageLabel: "Claude › Sonnet",
+  });
+  const {
+    minimumWindow: _minimumWindow,
+    paceWindows: _paceWindows,
+    ...rest
+  } = before;
+  assert.deepEqual(changed.next, { ...rest, ...targetModel });
+  assert.deepEqual(changed.notes, [
+    {
+      kind: "usage-source-changed",
+      from: "Claude",
+      to: "Claude › Sonnet",
+      windowsReset: true,
+    },
+  ]);
+
+  const unfetched = replaceCandidateModel(before, {
+    target: targetModel,
+    targetSupportsUsage: true,
+    sourceUsageTarget: { cli: "claude" },
+    targetUsageTarget: { cli: "claude", windowName: "Sonnet" },
+  });
+  assert.deepEqual(unfetched.next, { ...before, ...targetModel });
+  assert.deepEqual(unfetched.notes, []);
+
+  const wide = replaceCandidateModel(before, {
+    target: targetModel,
+    targetSupportsUsage: true,
+    sourceUsageTarget: { cli: "claude", windowName: "Fable" },
+    targetUsageTarget: { cli: "claude" },
+    targetUsageWindows: [{ ...fable, remaining: 60 }],
+  });
+  assert.deepEqual(wide.next, { ...before, ...targetModel });
+  assert.deepEqual(wide.notes, []);
+});

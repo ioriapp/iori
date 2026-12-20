@@ -5,6 +5,8 @@
   "command": "opencode",
   "icon": { "light": "opencode-light.svg", "dark": "opencode-dark.svg" },
   "version": { "args": ["--version"] },
+  "usageGroups": ["OpenCode Go"],
+  "usageNamedGroupsOnly": true,
   "launch": {
     "interrupt": "separate-esc",
     "permissions": { "Auto-approve permissions": ["--auto"] },

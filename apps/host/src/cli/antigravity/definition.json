@@ -5,6 +5,7 @@
   "command": "agy",
   "icon": { "light": "antigravity.svg" },
   "version": { "args": ["--version"] },
+  "usageNamedGroupsOnly": true,
   "launch": {
     "directories": ["--add-dir", "{directory}"],
     "model": ["--model", "{model}"],

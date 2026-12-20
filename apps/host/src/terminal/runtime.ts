@@ -121,7 +121,7 @@ import type { CliRegistry } from "../cli/registry.ts";
 import { readCommonHook } from "../cli/common-hook.ts";
 export type RuntimeCli = Pick<
   CliRegistry,
-  "launch" | "refreshUsage" | "resumeWithTeamPrompt"
+  "launch" | "refreshUsage" | "resolveUsageTargetFor" | "resumeWithTeamPrompt"
 >;
 import {
   withCommandPath,
@@ -2106,6 +2106,15 @@ export class TerminalRuntime {
     return this.#approvals.respond(terminalId, approvalId, decision);
   }
 
+  #refreshUsageAfterResponse(runtime: TerminalSession): void {
+    const cliId = runtime.cli?.id;
+    this.#clis.refreshUsage(cliId);
+    if (!cliId) return;
+    const model =
+      runtime.observedModel ?? runtime.teamOptions?.team.candidate.model ?? "";
+    const target = this.#clis.resolveUsageTargetFor(cliId, model).target;
+    if (target && target.cli !== cliId) this.#clis.refreshUsage(target.cli);
+  }
   async #registerCliHooks(runtime: TerminalSession): Promise<void> {
     if (runtime.hooks?.approval && !runtime.approvalFile) {
       runtime.approvalFile = await this.#approvals.register(
@@ -2162,7 +2171,7 @@ export class TerminalRuntime {
           .runSerial(() => {
             this.#updateCliState(runtime, state);
             if (state.state === "done")
-              this.#clis.refreshUsage(runtime.cli?.id);
+              this.#refreshUsageAfterResponse(runtime);
           })
           .catch(() => this.#reportRuntimeError(runtime));
       });
@@ -2257,7 +2266,7 @@ export class TerminalRuntime {
               runtime.userInputSinceActivity = false;
             this.#updateCliState(runtime, next);
             if (next?.state === "done")
-              this.#clis.refreshUsage(runtime.cli?.id);
+              this.#refreshUsageAfterResponse(runtime);
             this.#input.sendInitialInput(runtime);
             this.#saveCli(runtime);
           }),

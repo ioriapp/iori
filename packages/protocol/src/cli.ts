@@ -1,3 +1,5 @@
+import { modelProvider } from "./teams.ts";
+
 export interface CliExternalSession {
   cliId: string;
   cliName: string;
@@ -77,6 +79,33 @@ export type CliUsage = {
   }[];
   credits?: CliUsageCredits;
   bankedResets?: CliUsageBankedResets;
+};
+export type UsageSourceTarget = { cli: string; windowName?: string } | null;
+export type UsageMappingRule = {
+  kind: "all" | "provider" | "model";
+  name: string;
+  target: UsageSourceTarget;
+};
+export type CliUsageSourceInfo = {
+  cli: string;
+  name: string;
+  missing?: boolean;
+  hidden?: boolean;
+  pending?: boolean;
+  namedGroups?: string[];
+  namedGroupsOnly?: boolean;
+};
+export type ResolvedUsageTarget = {
+  target: UsageSourceTarget;
+  ruleSource: "user" | "default" | "own" | "none";
+  matchedKind: "model" | "provider" | "all";
+  matchedName: string;
+  defaultTarget: UsageSourceTarget;
+};
+export type ResolvedModelUsage = ResolvedUsageTarget & {
+  source?: CliUsageSourceInfo;
+  status: "available" | "pending" | "missing" | "unavailable" | "none";
+  windows: CliUsage["windows"];
 };
 /**
  * Orders usage windows: unnamed windows first, then named groups in first-seen
@@ -280,6 +309,82 @@ export function parseCliUsage(value: unknown): CliUsage | undefined {
       }
     : undefined;
 }
+export function parseUsageSourceTarget(
+  value: unknown,
+): UsageSourceTarget | undefined {
+  if (value === null) return null;
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    return undefined;
+  const input = value as Record<string, unknown>;
+  if (typeof input.cli !== "string" || input.cli.length === 0) return undefined;
+  if (
+    input.windowName !== undefined &&
+    (typeof input.windowName !== "string" || input.windowName.length === 0)
+  )
+    return undefined;
+  return {
+    cli: input.cli,
+    ...(typeof input.windowName === "string"
+      ? { windowName: input.windowName }
+      : {}),
+  };
+}
+export function parseUsageMappingRule(
+  value: unknown,
+): UsageMappingRule | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    return undefined;
+  const input = value as Record<string, unknown>;
+  if (
+    input.kind !== "all" &&
+    input.kind !== "provider" &&
+    input.kind !== "model"
+  )
+    return undefined;
+  if (typeof input.name !== "string") return undefined;
+  if (input.kind === "all" ? input.name !== "" : input.name.length === 0)
+    return undefined;
+  const target = parseUsageSourceTarget(input.target);
+  if (target === undefined) return undefined;
+  return { kind: input.kind, name: input.name, target };
+}
+export function parseUsageMappingRules(value: unknown): UsageMappingRule[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    const rule = parseUsageMappingRule(item);
+    return rule ? [rule] : [];
+  });
+}
+export function parseCliUsageSourceInfo(
+  value: unknown,
+): CliUsageSourceInfo | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    return undefined;
+  const input = value as Record<string, unknown>;
+  if (
+    typeof input.cli !== "string" ||
+    input.cli.length === 0 ||
+    typeof input.name !== "string" ||
+    input.name.length === 0
+  )
+    return undefined;
+  const namedGroups = Array.isArray(input.namedGroups)
+    ? input.namedGroups.filter(
+        (group): group is string => typeof group === "string",
+      )
+    : undefined;
+  return {
+    cli: input.cli,
+    name: input.name,
+    ...(typeof input.missing === "boolean" ? { missing: input.missing } : {}),
+    ...(typeof input.hidden === "boolean" ? { hidden: input.hidden } : {}),
+    ...(typeof input.pending === "boolean" ? { pending: input.pending } : {}),
+    ...(namedGroups ? { namedGroups } : {}),
+    ...(typeof input.namedGroupsOnly === "boolean"
+      ? { namedGroupsOnly: input.namedGroupsOnly }
+      : {}),
+  };
+}
 export function usageAppliesToModel(
   window: CliUsage["windows"][number],
   model: string,
@@ -377,6 +482,307 @@ export function overUsagePace(
     return window.remaining < 100 && used > expectedUsed + margin;
   });
 }
+export function sameUsageTarget(
+  a: UsageSourceTarget | undefined,
+  b: UsageSourceTarget | undefined,
+): boolean {
+  if (!a || !b) return !a && !b;
+  return a.cli === b.cli && (a.windowName ?? "") === (b.windowName ?? "");
+}
+export function stripModelForCrossCliMatch(model: string): string {
+  const slash = model.indexOf("/");
+  const withoutProvider = slash >= 0 ? model.slice(slash + 1) : model;
+  const hash = withoutProvider.indexOf("#");
+  return hash >= 0 ? withoutProvider.slice(0, hash) : withoutProvider;
+}
+function findUsageRule(
+  mappings: readonly UsageMappingRule[] | undefined,
+  kind: UsageMappingRule["kind"],
+  name: string,
+): UsageMappingRule | undefined {
+  const normalized = name.toLowerCase();
+  return mappings?.find(
+    (rule) =>
+      rule.kind === kind &&
+      (kind === "all" || rule.name.toLowerCase() === normalized),
+  );
+}
+export function defaultUsageTargetForScope({
+  cli,
+  kind,
+  name,
+  supportsOwnUsage,
+  defaultMappings,
+}: {
+  cli: string;
+  kind: "all" | "provider" | "model";
+  name: string;
+  supportsOwnUsage: boolean;
+  defaultMappings?: readonly UsageMappingRule[];
+}): UsageSourceTarget {
+  if (kind === "model") {
+    const modelRule = findUsageRule(defaultMappings, "model", name);
+    if (modelRule) return modelRule.target;
+    const provider = modelProvider(name);
+    if (provider !== "") {
+      const providerRule = findUsageRule(defaultMappings, "provider", provider);
+      if (providerRule) return providerRule.target;
+    }
+  } else if (kind === "provider") {
+    const providerRule = findUsageRule(defaultMappings, "provider", name);
+    if (providerRule) return providerRule.target;
+  }
+  const allRule = findUsageRule(defaultMappings, "all", "");
+  if (allRule) return allRule.target;
+  return supportsOwnUsage ? { cli } : null;
+}
+export function resolveUsageTarget({
+  cli,
+  model,
+  supportsOwnUsage,
+  defaultMappings,
+  userMappings,
+}: {
+  cli: string;
+  model: string;
+  supportsOwnUsage: boolean;
+  defaultMappings?: readonly UsageMappingRule[];
+  userMappings?: readonly UsageMappingRule[];
+}): ResolvedUsageTarget {
+  const resolveDefault = (kind: UsageMappingRule["kind"], name: string) =>
+    defaultUsageTargetForScope({
+      cli,
+      kind,
+      name,
+      supportsOwnUsage,
+      defaultMappings,
+    });
+  const matched = (
+    rule: UsageMappingRule,
+    ruleSource: "user" | "default",
+  ): ResolvedUsageTarget => ({
+    target: rule.target,
+    ruleSource,
+    matchedKind: rule.kind,
+    matchedName: rule.name,
+    defaultTarget: resolveDefault(rule.kind, rule.name),
+  });
+  if (model !== "") {
+    const userModel = findUsageRule(userMappings, "model", model);
+    if (userModel) return matched(userModel, "user");
+    const defaultModel = findUsageRule(defaultMappings, "model", model);
+    if (defaultModel) return matched(defaultModel, "default");
+    const provider = modelProvider(model);
+    if (provider !== "") {
+      const userProvider = findUsageRule(userMappings, "provider", provider);
+      if (userProvider) return matched(userProvider, "user");
+      const defaultProvider = findUsageRule(
+        defaultMappings,
+        "provider",
+        provider,
+      );
+      if (defaultProvider) return matched(defaultProvider, "default");
+    }
+  }
+  const userAll = findUsageRule(userMappings, "all", "");
+  if (userAll) return matched(userAll, "user");
+  const defaultAll = findUsageRule(defaultMappings, "all", "");
+  if (defaultAll) return matched(defaultAll, "default");
+  if (supportsOwnUsage) {
+    return {
+      target: { cli },
+      ruleSource: "own",
+      matchedKind: "all",
+      matchedName: "",
+      defaultTarget: resolveDefault("all", ""),
+    };
+  }
+  return {
+    target: null,
+    ruleSource: "none",
+    matchedKind: "all",
+    matchedName: "",
+    defaultTarget: resolveDefault("all", ""),
+  };
+}
+function withoutUsageModelPatterns(
+  window: CliUsage["windows"][number],
+): CliUsage["windows"][number] {
+  const { modelPatterns: _modelPatterns, ...rest } = window;
+  return rest;
+}
+export function resolveUsageWindows({
+  cli,
+  model,
+  target,
+  usages,
+}: {
+  cli: string;
+  model: string;
+  target: UsageSourceTarget | undefined;
+  usages: ReadonlyMap<string, CliUsage>;
+}): CliUsage["windows"] {
+  if (!target) return [];
+  const usage = usages.get(target.cli);
+  if (!usage) return [];
+  if (target.windowName !== undefined) {
+    return orderUsageWindows(
+      usage.windows
+        .filter((window) => window.name === target.windowName)
+        .map(withoutUsageModelPatterns),
+    );
+  }
+  if (target.cli === cli) {
+    return orderUsageWindows(
+      usage.windows.filter((window) => usageAppliesToModel(window, model)),
+    );
+  }
+  const stripped = stripModelForCrossCliMatch(model);
+  return orderUsageWindows(
+    usage.windows
+      .filter(
+        (window) =>
+          usageAppliesToModel(window, model) ||
+          usageAppliesToModel(window, stripped),
+      )
+      .map(withoutUsageModelPatterns),
+  );
+}
+export function resolveModelUsage({
+  cli,
+  model,
+  supportsOwnUsage,
+  defaultMappings,
+  userMappings,
+  usages,
+  usageSources,
+}: {
+  cli: string;
+  model: string;
+  supportsOwnUsage: boolean;
+  defaultMappings?: readonly UsageMappingRule[];
+  userMappings?: readonly UsageMappingRule[];
+  usages: ReadonlyMap<string, CliUsage>;
+  usageSources?: ReadonlyMap<string, CliUsageSourceInfo>;
+}): ResolvedModelUsage {
+  const resolved = resolveUsageTarget({
+    cli,
+    model,
+    supportsOwnUsage,
+    defaultMappings,
+    userMappings,
+  });
+  const windows = resolveUsageWindows({
+    cli,
+    model,
+    target: resolved.target,
+    usages,
+  });
+  const source = resolved.target
+    ? usageSources?.get(resolved.target.cli)
+    : undefined;
+  const status: ResolvedModelUsage["status"] = !resolved.target
+    ? "none"
+    : windows.length > 0
+      ? "available"
+      : source?.missing
+        ? "missing"
+        : source?.pending
+          ? "pending"
+          : "unavailable";
+  return {
+    ...resolved,
+    ...(source ? { source } : {}),
+    status,
+    windows,
+  };
+}
+function usageWindowSelection(
+  window: CliUsage["windows"][number],
+): UsageWindowSelection {
+  return {
+    minutes: window.minutes,
+    ...(window.name !== undefined ? { name: window.name } : {}),
+  };
+}
+export function belowResolvedUsageMinimum(
+  minimum: string,
+  windows: readonly CliUsage["windows"][number][],
+  selected?: UsageWindowSelection,
+): { below: boolean; window?: UsageWindowSelection } {
+  if (minimum === "" || windows.length === 0) return { below: false };
+  const threshold = Number(minimum);
+  if (selected) {
+    const matched = windows.find(
+      (window) =>
+        window.minutes === selected.minutes &&
+        (window.name ?? "") === (selected.name ?? ""),
+    );
+    if (matched) {
+      return matched.remaining < threshold
+        ? { below: true, window: selected }
+        : { below: false };
+    }
+  }
+  let lowest: CliUsage["windows"][number] | undefined;
+  for (const window of windows) {
+    if (!(window.remaining < threshold)) continue;
+    if (!lowest || window.remaining < lowest.remaining) lowest = window;
+  }
+  return lowest
+    ? { below: true, window: usageWindowSelection(lowest) }
+    : { below: false };
+}
+export function overResolvedUsagePace(
+  paceMargin: string | undefined,
+  windows: readonly CliUsage["windows"][number][],
+  selected?: readonly UsageWindowSelection[],
+  now = Date.now(),
+): { over: boolean; windows: UsageWindowSelection[] } {
+  if (!paceMargin || windows.length === 0) return { over: false, windows: [] };
+  const matchesSelection = (
+    window: CliUsage["windows"][number],
+    selection: UsageWindowSelection,
+  ) =>
+    window.minutes === selection.minutes &&
+    (window.name ?? "") === (selection.name ?? "");
+  const matched = selected?.length
+    ? windows.filter((window) =>
+        selected.some((selection) => matchesSelection(window, selection)),
+      )
+    : [];
+  let targets: readonly CliUsage["windows"][number][] = matched;
+  if (targets.length === 0) {
+    const long = windows.filter((window) => window.minutes >= 1440);
+    targets = long.length > 0 ? long : windows;
+  }
+  const margin = Number(paceMargin);
+  if (!Number.isFinite(margin)) return { over: false, windows: [] };
+  const over = targets.filter((window) => {
+    if (
+      window.resetsAt === undefined ||
+      !Number.isFinite(window.resetsAt) ||
+      !Number.isFinite(window.minutes) ||
+      window.minutes <= 0 ||
+      !Number.isFinite(now)
+    )
+      return false;
+    const remainingMinutes = (window.resetsAt - now) / 60000;
+    if (!(remainingMinutes > 0)) return false;
+    const elapsedMinutes = window.minutes - remainingMinutes;
+    if (!(elapsedMinutes >= 0)) return false;
+    const expectedUsed = Math.min(
+      100,
+      Math.max(0, (elapsedMinutes / window.minutes) * 100),
+    );
+    const used = 100 - window.remaining;
+    return window.remaining < 100 && used > expectedUsed + margin;
+  });
+  return {
+    over: over.length > 0,
+    windows: over.map(usageWindowSelection),
+  };
+}
 export type CliDefinitionFileKind = "usage" | "tokens" | "plugin";
 export interface CliDefinitionFile {
   name: string;
@@ -398,6 +804,10 @@ export interface CliSummary {
   /** Whether this CLI accepts an effort setting at launch. */
   launchEffort?: boolean;
   usage?: CliUsage;
+  defaultUsageMappings?: UsageMappingRule[];
+  usageMappings?: UsageMappingRule[];
+  usageGroups?: string[];
+  usageNamedGroupsOnly?: boolean;
   startupArguments?: string;
   /** Only the CLI list carries where the definition comes from. */
   source?: import("./cli-definitions.ts").CliDefinitionSource;
@@ -421,6 +831,7 @@ export interface CliListResult {
   lastUsedId?: string;
   /** Definitions in `cli-definitions/` that are not read, and why. */
   failed?: import("./cli-definitions.ts").CliDefinitionFailure[];
+  usageSources?: CliUsageSourceInfo[];
 }
 
 /** CLI-owned identity used to resume; conversation content remains in the CLI. */

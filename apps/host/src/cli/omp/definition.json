@@ -5,6 +5,28 @@
   "command": "omp",
   "icon": { "light": "omp-light.svg", "dark": "omp.svg" },
   "version": { "args": ["--version"] },
+  "usageMappings": [
+    {
+      "kind": "provider",
+      "name": "opencode-go",
+      "target": { "cli": "opencode", "windowName": "OpenCode Go" }
+    },
+    {
+      "kind": "provider",
+      "name": "openai-codex",
+      "target": { "cli": "codex" }
+    },
+    {
+      "kind": "provider",
+      "name": "xai-oauth",
+      "target": { "cli": "grok" }
+    },
+    {
+      "kind": "provider",
+      "name": "muse-code",
+      "target": { "cli": "muse-code" }
+    }
+  ],
   "models": {
     "list": {
       "args": ["models", "--json"],

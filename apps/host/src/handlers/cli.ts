@@ -1,4 +1,4 @@
-import type { Response } from "@iori/protocol";
+import type { Response, UsageMappingRule } from "@iori/protocol";
 import type { HostServices, MethodRequest, RequestContext } from "./context.ts";
 import { sendStreamResponse } from "../host-transport.ts";
 
@@ -156,6 +156,30 @@ export async function handleCli(
       );
       store.saveTerminalOperationResult(operation, request.params);
       response = { ok: true, result: request.params };
+      break;
+    }
+    case "cli.usage.mappings.set": {
+      const previous = store.terminalOperationResult<{
+        cliId: string;
+        mappings: UsageMappingRule[];
+      }>(operation);
+      if (previous) {
+        response = { ok: true, result: previous };
+        break;
+      }
+      const mappings = store.setCliUsageMappings(
+        request.params.cliId,
+        request.params.mappings,
+      );
+      const result = { cliId: request.params.cliId, mappings };
+      store.saveTerminalOperationResult(operation, result);
+      events.publish({
+        type: "cli.usage.mappings.changed",
+        cliId: request.params.cliId,
+        mappings,
+      });
+      host.teamManager?.conditionsChanged();
+      response = { ok: true, result };
       break;
     }
     case "cli.definition.remove":

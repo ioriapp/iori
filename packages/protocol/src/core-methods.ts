@@ -53,7 +53,11 @@ import {
   parseTerminalCloseAllResult,
   parseTerminalDefaultShellResult,
 } from "./terminal-values.ts";
-import { isExternalSessionId, type TerminalApprovalResponse } from "./cli.ts";
+import {
+  isExternalSessionId,
+  parseUsageMappingRules,
+  type TerminalApprovalResponse,
+} from "./cli.ts";
 export const TERMINAL_IMAGE_EXTENSIONS = [
   "png",
   "jpg",
@@ -71,6 +75,21 @@ export function isTerminalImageExtension(
 ): value is TerminalImageExtension {
   return TERMINAL_IMAGE_EXTENSIONS.some((extension) => extension === value);
 }
+
+const usageSourceTargetSchema = v.nullable(
+  v.object({
+    cli: identifier,
+    windowName: v.optional(identifier),
+  }),
+);
+const usageMappingRuleSchema = v.pipe(
+  v.object({
+    kind: v.picklist(["all", "provider", "model"]),
+    name: v.string(),
+    target: usageSourceTargetSchema,
+  }),
+  v.check(({ kind, name }) => (kind === "all" ? name === "" : name.length > 0)),
+);
 
 function launch<const T extends v.ObjectEntries>(id: T) {
   return v.pipe(
@@ -144,6 +163,23 @@ export const coreMethods = {
         cliId: nonEmptyString(record(value).cliId, "cliId"),
         arguments: string(record(value).arguments, "arguments"),
       }),
+    },
+  ),
+  "cli.usage.mappings.set": method(
+    v.object({
+      cliId: identifier,
+      mappings: v.array(usageMappingRuleSchema),
+    }),
+    {
+      parse: (value: unknown) => {
+        const input = record(value);
+        if (!Array.isArray(input.mappings))
+          return fail("mappings must be an array");
+        return {
+          cliId: nonEmptyString(input.cliId, "cliId"),
+          mappings: parseUsageMappingRules(input.mappings),
+        };
+      },
     },
   ),
   "cli.sessions.list": method(

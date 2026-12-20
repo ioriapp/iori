@@ -1,6 +1,8 @@
 import { worktreePorts } from "../worktree-ports.ts";
 import {
+  parseUsageMappingRules,
   parseWorkspaceFilesSettings,
+  type UsageMappingRule,
   type WorkspaceFilesSettings,
 } from "@iori/protocol";
 import type {
@@ -281,6 +283,35 @@ export function createSettingsRepository({
       .run(`cliArguments:${id}`, value);
   }
 
+  function cliUsageMappings(id: string): UsageMappingRule[] {
+    const row = database
+      .prepare("SELECT value FROM terminal_settings WHERE key = ?")
+      .get(`cliUsageMappings:${id}`) as { value: string } | undefined;
+    if (!row) return [];
+    try {
+      return parseUsageMappingRules(JSON.parse(row.value));
+    } catch {
+      return [];
+    }
+  }
+
+  function setCliUsageMappings(
+    id: string,
+    mappings: UsageMappingRule[],
+  ): UsageMappingRule[] {
+    const normalized = parseUsageMappingRules(mappings);
+    const key = `cliUsageMappings:${id}`;
+    if (normalized.length === 0)
+      database.prepare("DELETE FROM terminal_settings WHERE key = ?").run(key);
+    else
+      database
+        .prepare(
+          "INSERT INTO terminal_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        )
+        .run(key, JSON.stringify(normalized));
+    return normalized;
+  }
+
   /** A deleted definition is no longer the CLI that the launcher selects. */
   function forgetLastUsedCli(): void {
     database
@@ -362,6 +393,8 @@ export function createSettingsRepository({
     saveCliHidden,
     cliStartupArguments,
     saveCliStartupArguments,
+    cliUsageMappings,
+    setCliUsageMappings,
     forgetLastUsedCli,
     lastUsedCli,
     setLastUsedCli,

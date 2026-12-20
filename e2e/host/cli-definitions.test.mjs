@@ -865,7 +865,8 @@ test("クレジットとレート制限リセットをCLI一覧とイベント�
       });
       await client.request("cli.list", {});
       const event = await events.waitFor(
-        (event) => event.type === "cli.usage" && event.cliId === id,
+        (event) =>
+          event.type === "cli.usage" && event.cliId === id && event.usage,
       );
       assert.deepEqual(event.usage, {
         ...expected,

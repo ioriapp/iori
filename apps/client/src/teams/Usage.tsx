@@ -4,6 +4,7 @@ import {
   selectUsageWindow,
   usageAppliesToModel,
   type CliUsage,
+  type UsageWindowSelection,
 } from "@iori/protocol";
 import {
   Tooltip,
@@ -28,7 +29,10 @@ export function Usage({
   model?: string;
   compact?: boolean;
   expanded?: boolean;
-  highlight?: { windows: CliUsage["windows"]; warning: boolean };
+  highlight?: {
+    windows: readonly (CliUsage["windows"][number] | UsageWindowSelection)[];
+    warning: boolean;
+  };
 }) {
   const { display } = useUsagePreferences();
   const [now, setNow] = useState(Date.now);
@@ -44,7 +48,7 @@ export function Usage({
     usage?.windows.filter(
       (window) => model === undefined || usageAppliesToModel(window, model),
     ) ?? [];
-  const lowest = compact ? undefined : selectUsageWindow(applicable);
+  const lowest = selectUsageWindow(applicable);
   const keep = lowest ? applicable.indexOf(lowest) : -1;
   const line = useRef<HTMLDivElement>(null);
   // Keep the most constrained window in AI Agents without moving it ahead of others.
@@ -92,7 +96,11 @@ export function Usage({
         : Math.max(0, Math.ceil((window.resetsAt - now) / 60000));
     const prefix = `${window.name ? `${window.name} ` : ""}`;
     return {
-      highlighted: highlight?.windows.includes(window),
+      highlighted: highlight?.windows.some(
+        (target) =>
+          target.minutes === window.minutes &&
+          (target.name ?? "") === (window.name ?? ""),
+      ),
       full:
         prefix +
         formatUsage(window.minutes, window.remaining, minutes, display),
@@ -117,7 +125,6 @@ export function Usage({
             : "font-semibold text-foreground"),
       )}
     >
-      {compact && index > 0 && "　"}
       <span className="group-data-[short]/usage-line:hidden">
         {window.full}
       </span>
@@ -135,7 +142,7 @@ export function Usage({
         ref={line}
         title={fullText}
       >
-        {name && <span>{name} </span>}
+        {name && <span className="[word-break:auto-phrase]">{name} </span>}
         {content}
         <span
           data-iori-usage-more
@@ -149,7 +156,7 @@ export function Usage({
     <Tooltip open={open} onOpenChange={setOpen}>
       <TooltipTrigger asChild>
         <div
-          className="group/usage-line team-usage block min-w-0 cursor-pointer overflow-hidden whitespace-nowrap text-2xs leading-[1.125rem] tabular-nums text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-[wrap]:whitespace-normal [overflow-wrap:anywhere]"
+          className="group/usage-line team-usage flex min-w-0 cursor-pointer content-center items-baseline gap-x-2 overflow-hidden whitespace-nowrap text-2xs leading-[1.125rem] tabular-nums text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-[wrap]:flex-wrap data-[wrap]:whitespace-normal [overflow-wrap:anywhere]"
           ref={line}
           data-iori-usage={cliId}
           role="button"
@@ -163,12 +170,12 @@ export function Usage({
             }
           }}
         >
-          {name && <span>{name} </span>}
+          {name && <span className="[word-break:auto-phrase]">{name} </span>}
           {content}
           <span
             data-iori-usage-more
             hidden
-            className="ms-3 [&[hidden]]:hidden"
+            className="shrink-0 [&[hidden]]:hidden"
           />
         </div>
       </TooltipTrigger>

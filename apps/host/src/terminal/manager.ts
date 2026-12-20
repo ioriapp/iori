@@ -368,6 +368,12 @@ export class TerminalManager {
   initialUsagePending() {
     return this.#clis.initialUsagePending;
   }
+  usageContext() {
+    return this.#clis.usageContext();
+  }
+  resolveUsageTargetFor(cliId: string, model: string) {
+    return this.#clis.resolveUsageTargetFor(cliId, model);
+  }
   cliUsage() {
     return this.#clis.usage;
   }

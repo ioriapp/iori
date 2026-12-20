@@ -7,6 +7,7 @@ import {
   type BoardData,
   type BoardSummary,
   type ChildSummary,
+  type CliUsage,
   type RecordsData,
   type RecordsFilter,
   type TaskHistoryData,
@@ -16,6 +17,39 @@ import { cliDefinitions, withCurrentCliIcon } from "../cli/definitions.ts";
 import type { HostStore } from "../store.ts";
 import type { TerminalManager } from "../terminal/manager.ts";
 import type { TeamChild, TeamConversation, TeamTask } from "./records.ts";
+
+export function boardUsage(
+  children: readonly TeamChild[],
+  usages: ReadonlyMap<string, CliUsage>,
+  resolveTarget: (cli: string, model: string) => string | undefined,
+  definitions: readonly { id: string; name: string }[],
+): BoardData["usage"] {
+  const sources = new Set<string>();
+  for (const child of children) {
+    if (child.candidate) {
+      const target = resolveTarget(
+        child.candidate.cli,
+        child.candidate.model ?? "",
+      );
+      if (target) sources.add(target);
+    }
+    for (const reason of child.waitingReasons ?? []) {
+      if (reason.reason !== "usage") continue;
+      const cli = reason.usageCli ?? reason.cli;
+      if (cli) sources.add(cli);
+    }
+  }
+  const compareClis = definitionOrder(definitions.map((cli) => cli.id));
+  const names = new Map(definitions.map((cli) => [cli.id, cli.name]));
+  return [...usages]
+    .filter(([cli]) => sources.has(cli))
+    .sort(([a], [b]) => compareClis(a, b))
+    .map(([cli, usage]) => ({
+      cli,
+      name: names.get(cli) ?? cli,
+      usage,
+    }));
+}
 
 interface TeamQuerySource {
   store: HostStore;
@@ -228,7 +262,6 @@ export class TeamQueries {
       waitingReasons: child.waitingReasons,
     }));
     const running = terminals.runningClis();
-    const compareClis = definitionOrder(cliDefinitions.map((cli) => cli.id));
     return {
       defaultConversation:
         conversations
@@ -268,18 +301,12 @@ export class TeamQueries {
           }),
         ),
       ),
-      usage: [...terminals.cliUsage()]
-        .sort(([a], [b]) => compareClis(a, b))
-        .filter(([cli]) =>
-          children.some((child) => child.candidate?.cli === cli),
-        )
-        .map(([cli, usage]) => ({
-          cli,
-          name:
-            cliDefinitions.find((definition) => definition.id === cli)?.name ??
-            cli,
-          usage,
-        })),
+      usage: boardUsage(
+        children,
+        terminals.cliUsage(),
+        (cli, model) => terminals.resolveUsageTargetFor(cli, model).target?.cli,
+        cliDefinitions,
+      ),
     };
   }
   records(filter: RecordsFilter): RecordsData {

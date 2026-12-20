@@ -1363,7 +1363,36 @@ const japanese: Record<string, string> = {
   "Effort: {from} → Not specified": "Effort: {from} → 指定なし",
   "Speed: {from} → Not specified": "速度: {from} → 指定なし",
   "Usage window → Auto": "対象の利用枠 → 自動",
+  "Usage windows → Auto": "対象の利用枠 → 自動",
   "Usage settings → None": "利用枠の設定 → なし",
+  "Usage: {from} → {to}": "利用枠: {from} → {to}",
+  "Usage limits used by models": "モデルが使う利用枠",
+  "usageSource.label": "参照する利用枠",
+  "Auto ({name})": "自動（{name}）",
+  "Other models": "その他のモデル",
+  "Add provider or model": "プロバイダー・モデルを追加",
+  "{cli} (not found on this Host)": "{cli}（このHostに見つかりません）",
+  // eslint-disable-next-line iori/no-unknown-display -- Approved usage-source status text; hidden while initial fetch is pending.
+  "{cli} was not found on this Host, so its usage limits are unavailable":
+    "このHostに{cli}が見つからないため、利用枠を取得できません",
+  // eslint-disable-next-line iori/no-unknown-display -- Approved usage-source status text; hidden while initial fetch is pending.
+  "{cli} usage limits are unavailable": "{cli}の利用枠を取得できません",
+  "{cli} was not found on this Host, so usage settings aren’t applied.":
+    "このHostに{cli}が見つからないため、利用枠の設定は適用されません。",
+  // eslint-disable-next-line iori/no-unknown-display -- Approved usage-source warning text when usage limits cannot be fetched and rules are set.
+  "{cli} usage limits are unavailable, so usage settings aren’t applied.":
+    "{cli}の利用枠を取得できないため、利用枠の設定は適用されません。",
+  "This model’s usage limits are set to None, so usage settings aren’t applied.":
+    "このモデルが使う利用枠は「なし」のため、利用枠の設定は適用されません。",
+  "{cli} was not found on this Host, so usage settings won’t apply to the target.":
+    "このHostに{cli}が見つからないため、置換先では利用枠の設定は適用されません。",
+  // eslint-disable-next-line iori/no-unknown-display -- Approved model-replacement warning text when the target usage source cannot be fetched.
+  "{cli} usage limits are unavailable, so usage settings won’t apply to the target.":
+    "{cli}の利用枠を取得できないため、置換先では利用枠の設定は適用されません。",
+  "{cli}: {window} below {minimum}% minimum":
+    "{cli}: {window}の残量が下限{minimum}%未満",
+  "Could not save usage limits source. Try again.":
+    "利用枠の参照先を保存できませんでした。もう一度お試しください。",
   "Permissions: {from} → {to}": "許可: {from} → {to}",
   "Replace {count} (apply to draft)": "{count}件を置換（下書きに反映）",
   "Replace {count} and save": "{count}件を置換して保存",
@@ -2817,6 +2846,7 @@ const english: Record<string, string> = {
   "files.End of line": "End of line",
   "files.Permissions": "Permissions",
   "replaceModel.From": "From",
+  "usageSource.label": "Usage limits",
   "files.Read-only": "Read-only",
   "folder.added": "Added",
   "settings.files": "Files",

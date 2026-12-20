@@ -453,6 +453,9 @@ function codedDefinition(
           usageMonitor: scriptUsage(file.id, folder, file.usage),
         }
       : {}),
+    ...(file.usageMappings ? { defaultUsageMappings: file.usageMappings } : {}),
+    ...(file.usageGroups ? { usageGroups: file.usageGroups } : {}),
+    ...(file.usageNamedGroupsOnly ? { usageNamedGroupsOnly: true } : {}),
   };
   if (!code) return built;
   // The code of an official CLI stays in use when a user's file replaces

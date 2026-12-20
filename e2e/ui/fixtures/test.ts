@@ -627,3 +627,28 @@ export async function sendLine(terminal: Locator, line: string) {
   await input.pressSequentially(line);
   await input.press("Enter");
 }
+
+export async function waitForCliUsage(app: App, cliIds: string[]) {
+  await expect
+    .poll(async () => {
+      const { clis } = await app.request("cli.list", {});
+      return cliIds.every(
+        (id) =>
+          (clis.find((cli) => cli.id === id)?.usage?.windows.length ?? 0) > 0,
+      );
+    })
+    .toBe(true);
+}
+
+export async function waitForCliUsageMappings(
+  app: App,
+  cliId: string,
+  expected: unknown,
+) {
+  await expect
+    .poll(async () => {
+      const { clis } = await app.request("cli.list", {});
+      return clis.find((cli) => cli.id === cliId)?.usageMappings ?? [];
+    })
+    .toEqual(expected);
+}

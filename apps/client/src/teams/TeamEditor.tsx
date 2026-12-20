@@ -1521,6 +1521,13 @@ export function TeamEditor({
                   onSaved={() => void onClisChanged()}
                   cli={cli.id}
                   models={availableModels[cli.id] ?? []}
+                  defaultUsageMappings={cli.defaultUsageMappings}
+                  usageMappings={cli.usageMappings}
+                  supportsOwnUsage={
+                    cli.supportsUsage ??
+                    initial.usageClis?.includes(cli.id) ??
+                    false
+                  }
                   limits={data.limits}
                   getLimits={() => settingsRef.current.limits}
                   registerEditor={registerEditor}

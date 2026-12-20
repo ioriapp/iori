@@ -53,6 +53,11 @@ import {
 } from "../../components/ui/toggle-group.tsx";
 import { useCliName, useI18n, useModelLabel } from "../context.tsx";
 import { ModelPicker } from "../ModelPicker.tsx";
+import {
+  resolveCandidateUsage,
+  usageTargetLabel,
+  usageUnavailableMessage,
+} from "../usage-source-options.ts";
 import { PermissionsPopover } from "./CandidateControls.tsx";
 import {
   Field,
@@ -395,11 +400,32 @@ function ChangeNotes({
         return <Badge variant="waiting">{t("Removed as duplicate")}</Badge>;
     }
   }
-  return item.notes.map((note) => (
-    <span key={note.kind} className="text-2xs text-muted-foreground">
-      {noteText(note)}
-    </span>
-  ));
+  return item.notes.flatMap((note) => {
+    if (note.kind === "usage-source-changed") {
+      return [
+        <span key={note.kind} className="text-2xs text-muted-foreground">
+          {t("Usage: {from} → {to}").replace(/\{from\}|\{to\}/gu, (key) =>
+            key === "{from}" ? note.from : note.to,
+          )}
+        </span>,
+        ...(note.windowsReset
+          ? [
+              <span
+                key={`${note.kind}-windows`}
+                className="text-2xs text-muted-foreground"
+              >
+                {t("Usage windows → Auto")}
+              </span>,
+            ]
+          : []),
+      ];
+    }
+    return [
+      <span key={note.kind} className="text-2xs text-muted-foreground">
+        {noteText(note)}
+      </span>,
+    ];
+  });
 }
 
 function SelectionRow({
@@ -526,7 +552,7 @@ export function ModelReplaceDialog({
   ) => void;
   onClose: () => void;
 }) {
-  const { t, clis, catalogs, usageClis } = useI18n();
+  const { t, clis, cliNames, catalogs, usageClis, usageSources } = useI18n();
   const label = useModelRefLabel();
   const [returnFocus] = useState(() => replacementTrigger(contextTeamId));
   const [scope, setScope] = useState(contextTeamId ? "team" : "all");
@@ -566,6 +592,7 @@ export function ModelReplaceDialog({
     same,
     used,
     plan: preview,
+    targetUsage,
   } = useMemo(() => {
     const teams = all ? data.teams : record ? [record] : [];
     const extras = all
@@ -585,6 +612,25 @@ export function ModelReplaceDialog({
     const used = source && models.some((m) => modelKey(m) === modelKey(source));
     const same = source && target && modelKey(source) === modelKey(target);
     const cli = clis.find((c) => c.id === target?.cli);
+    const sourceUsage =
+      source && used
+        ? resolveCandidateUsage({
+            cli: source.cli,
+            model: source.model,
+            clis,
+            usageClis,
+            usageSources,
+          })
+        : undefined;
+    const targetUsage = target
+      ? resolveCandidateUsage({
+          cli: target.cli,
+          model: target.model,
+          clis,
+          usageClis,
+          usageSources,
+        })
+      : undefined;
     const plan =
       source && used && target && !same
         ? buildModelReplacementPlan({
@@ -604,11 +650,32 @@ export function ModelReplaceDialog({
             targetUsage: cli?.usage,
             targetSupportsUsage:
               cli?.supportsUsage ?? usageClis?.includes(target.cli) ?? false,
+            ...(usageSources.length > 0 && sourceUsage && targetUsage
+              ? {
+                  sourceUsageTarget: sourceUsage.target,
+                  sourceUsageLabel: usageTargetLabel(
+                    sourceUsage.target,
+                    usageSources,
+                    t,
+                    clis,
+                    cliNames,
+                  ),
+                  targetUsageTarget: targetUsage.target,
+                  targetUsageLabel: usageTargetLabel(
+                    targetUsage.target,
+                    usageSources,
+                    t,
+                    clis,
+                    cliNames,
+                  ),
+                  targetUsageWindows: targetUsage.windows,
+                }
+              : {}),
             permissionMap,
           })
         : undefined;
 
-    return { models, same, used, plan };
+    return { models, same, used, plan, targetUsage };
   }, [
     all,
     data,
@@ -617,9 +684,12 @@ export function ModelReplaceDialog({
     source,
     target,
     clis,
+    cliNames,
     catalogs,
     usageClis,
+    usageSources,
     permissionMap,
+    t,
   ]);
 
   // Apply explicit choices over the defaults so late Automations can join the preview.
@@ -736,6 +806,31 @@ export function ModelReplaceDialog({
   const copy = plan?.limitCopy;
   const copySelected = !!copy && selectedIds.has(copy.id);
   const selected = plan && selectedReplacements(plan, selectedIds);
+  const hasUsageSettingInPlan = Boolean(
+    plan &&
+    (plan.teams.some((group) =>
+      group.items.some(
+        (item) => item.before.minimum !== "" || Boolean(item.before.paceMargin),
+      ),
+    ) ||
+      plan.automations.some(
+        (item) => item.before.minimum !== "" || Boolean(item.before.paceMargin),
+      )),
+  );
+  const targetUsageNotice =
+    targetUsage &&
+    hasUsageSettingInPlan &&
+    (targetUsage.status === "missing" || targetUsage.status === "unavailable")
+      ? usageUnavailableMessage({
+          status: targetUsage.status,
+          target: targetUsage.target,
+          usageSources,
+          clis,
+          cliNames,
+          t,
+          variant: "replace",
+        })
+      : undefined;
   const replaceCount = selected
     ? selected.entry.teamMatchCount + selected.entry.automationCount
     : 0;
@@ -843,6 +938,11 @@ export function ModelReplaceDialog({
                 setTarget(value);
               }}
             />
+            {targetUsageNotice && (
+              <p role="status" className="text-xs text-status-waiting-text">
+                {targetUsageNotice}
+              </p>
+            )}
             {!loading && !models.length && (
               <p role="status" className="text-xs text-muted-foreground">
                 {t("No models are configured to replace.")}

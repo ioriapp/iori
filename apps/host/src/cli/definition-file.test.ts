@@ -77,3 +77,161 @@ test("指示を返す hook のイベントと出力形式を読み、誤った�
     assert.equal(result.reason.field, field);
   }
 });
+
+test("利用枠の対応規則と枠群の設定を読み取る", () => {
+  const read = readDefinition(
+    {
+      id: "example",
+      name: "Example",
+      command: "example",
+      usageMappings: [
+        { kind: "all", name: "", target: null },
+        {
+          kind: "provider",
+          name: "opencode-go",
+          target: { cli: "opencode", windowName: "OpenCode Go" },
+        },
+        { kind: "model", name: "example-model", target: { cli: "codex" } },
+      ],
+      usageGroups: ["OpenCode Go", "Fable"],
+      usageNamedGroupsOnly: true,
+    },
+    "example",
+  );
+  assert.ok("definition" in read);
+  assert.deepEqual(read.definition.usageMappings, [
+    { kind: "all", name: "", target: null },
+    {
+      kind: "provider",
+      name: "opencode-go",
+      target: { cli: "opencode", windowName: "OpenCode Go" },
+    },
+    { kind: "model", name: "example-model", target: { cli: "codex" } },
+  ]);
+  assert.deepEqual(read.definition.usageGroups, ["OpenCode Go", "Fable"]);
+  assert.equal(read.definition.usageNamedGroupsOnly, true);
+
+  const namedGroupsOff = readDefinition(
+    {
+      id: "example",
+      name: "Example",
+      command: "example",
+      usageNamedGroupsOnly: false,
+    },
+    "example",
+  );
+  assert.ok("definition" in namedGroupsOff);
+  assert.equal(namedGroupsOff.definition.usageNamedGroupsOnly, undefined);
+
+  const unavailable = readDefinition(
+    {
+      id: "example",
+      name: "Example",
+      command: "example",
+      usage: { unavailable: true },
+      usageMappings: [
+        {
+          kind: "provider",
+          name: "opencode-go",
+          target: { cli: "opencode" },
+        },
+      ],
+    },
+    "example",
+  );
+  assert.ok("definition" in unavailable);
+  assert.deepEqual(unavailable.definition.usageMappings, [
+    {
+      kind: "provider",
+      name: "opencode-go",
+      target: { cli: "opencode" },
+    },
+  ]);
+});
+
+test("利用枠の対応規則と枠群の誤った形は理由を返す", () => {
+  const base = {
+    id: "example",
+    name: "Example",
+    command: "example",
+  };
+  const rule = {
+    kind: "provider",
+    name: "opencode-go",
+    target: { cli: "opencode" },
+  };
+  const cases: [
+    Record<string, unknown>,
+    "type" | "missing" | "values" | "id",
+    string | undefined,
+  ][] = [
+    [{ usageMappings: "x" }, "type", "usageMappings"],
+    [{ usageMappings: [null] }, "type", "usageMappings[0]"],
+    [
+      { usageMappings: [{ ...rule, kind: "cli" }] },
+      "values",
+      "usageMappings[0].kind",
+    ],
+    [
+      { usageMappings: [{ ...rule, kind: "all", name: "x" }] },
+      "values",
+      "usageMappings[0].name",
+    ],
+    [
+      { usageMappings: [{ ...rule, name: "" }] },
+      "missing",
+      "usageMappings[0].name",
+    ],
+    [
+      { usageMappings: [{ ...rule, name: 3 }] },
+      "type",
+      "usageMappings[0].name",
+    ],
+    [
+      { usageMappings: [{ kind: "provider", name: "x" }] },
+      "missing",
+      "usageMappings[0].target",
+    ],
+    [
+      { usageMappings: [{ ...rule, target: { cli: "OpenCode" } }] },
+      "id",
+      undefined,
+    ],
+    [
+      { usageMappings: [{ ...rule, target: { cli: "example" } }] },
+      "values",
+      "usageMappings[0].target.cli",
+    ],
+    [
+      {
+        usageMappings: [
+          { ...rule, target: { cli: "opencode", windowName: "" } },
+        ],
+      },
+      "missing",
+      "usageMappings[0].target.windowName",
+    ],
+    [
+      {
+        usageMappings: [
+          { ...rule, target: { cli: "opencode", windowName: 3 } },
+        ],
+      },
+      "type",
+      "usageMappings[0].target.windowName",
+    ],
+    [{ usageGroups: "x" }, "type", "usageGroups"],
+    [{ usageGroups: [""] }, "missing", "usageGroups[0]"],
+    [{ usageGroups: [3] }, "type", "usageGroups[0]"],
+    [{ usageNamedGroupsOnly: "true" }, "type", "usageNamedGroupsOnly"],
+  ];
+  for (const [fields, kind, field] of cases) {
+    const result = readDefinition({ ...base, ...fields }, "example");
+    assert.ok("reason" in result);
+    assert.equal(result.reason.kind, kind);
+    if (field !== undefined) {
+      assert.ok("field" in result.reason);
+      assert.equal(result.reason.field, field);
+    }
+  }
+});

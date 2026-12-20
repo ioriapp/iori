@@ -1,6 +1,7 @@
 import type { BoardAgent } from "@iori/protocol";
 import type { IndicatorStatus } from "../../components/StatusIndicator.tsx";
 import { isStalledCliStatus } from "../../CliStatus.tsx";
+import { formatUsageLength } from "../../usage-format.ts";
 import { difficultyKey, elapsedTime } from "../board-i18n.ts";
 
 export type AgentStateKey =
@@ -89,25 +90,47 @@ export function summarizeAgentStates(
 export function waitingDescription(
   agent: BoardAgent,
   language: string,
+  cliNames?: Readonly<Record<string, string>>,
 ): string {
   const japanese = language.toLowerCase().startsWith("ja");
   return (
     agent.waitingReasons
-      ?.map((entry) =>
-        entry.reason === "not_installed"
-          ? `${entry.cli}: ${japanese ? "このHostにCLIが見つかりません" : "CLI not installed"}`
-          : entry.reason === "usage"
-            ? `${entry.cli}: ${japanese ? `残量が下限${entry.minimum}%未満` : `Usage below ${entry.minimum}% minimum`}`
-            : entry.reason === "failed"
-              ? `${entry.cli}: ${japanese ? "このタスクで失敗" : "Failed in this task"}`
-              : entry.reason === "role_removed"
-                ? japanese
-                  ? "役割が削除されました"
-                  : "Role removed"
-                : japanese
-                  ? "候補が設定されていません"
-                  : "No candidates configured",
-      )
+      ?.map((entry) => {
+        const displayCli =
+          entry.cliName ??
+          (entry.cli ? cliNames?.[entry.cli] : undefined) ??
+          entry.cli;
+        if (entry.reason === "not_installed") {
+          return `${displayCli}: ${japanese ? "このHostにCLIが見つかりません" : "CLI not installed"}`;
+        }
+        if (entry.reason === "usage") {
+          if (entry.usageWindow) {
+            const duration = formatUsageLength(entry.usageWindow.minutes);
+            const usageCliName =
+              entry.usageCliName ??
+              (entry.usageCli ? cliNames?.[entry.usageCli] : undefined) ??
+              entry.usageCli;
+            const windowText = entry.usageWindow.name
+              ? `${entry.usageWindow.name} ${duration}`
+              : entry.usageCli && entry.usageCli !== entry.cli && usageCliName
+                ? `${usageCliName} ${duration}`
+                : duration;
+            return japanese
+              ? `${displayCli}: ${windowText}の残量が下限${entry.minimum}%未満`
+              : `${displayCli}: ${windowText} below ${entry.minimum}% minimum`;
+          }
+          return `${displayCli}: ${japanese ? `残量が下限${entry.minimum}%未満` : `Usage below ${entry.minimum}% minimum`}`;
+        }
+        if (entry.reason === "failed") {
+          return `${displayCli}: ${japanese ? "このタスクで失敗" : "Failed in this task"}`;
+        }
+        if (entry.reason === "role_removed") {
+          return japanese ? "役割が削除されました" : "Role removed";
+        }
+        return japanese
+          ? "候補が設定されていません"
+          : "No candidates configured";
+      })
       .join(" · ") ?? ""
   );
 }

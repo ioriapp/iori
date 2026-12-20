@@ -1,5 +1,5 @@
 import type { ChildSummary, Difficulty } from "./teams.ts";
-import type { CliUsage } from "./cli.ts";
+import type { CliUsage, UsageWindowSelection } from "./cli.ts";
 
 export type Changes = { added?: number; removed?: number; files?: number };
 export type TokenUsage = {
@@ -51,6 +51,10 @@ export type CandidateWaitingReason = {
     "not_installed" | "usage" | "failed" | "role_removed" | "no_candidates";
   cli?: string;
   minimum?: string;
+  cliName?: string;
+  usageCli?: string;
+  usageCliName?: string;
+  usageWindow?: UsageWindowSelection;
 };
 export type BoardAgent = ChildSummary & {
   roleId: string;
