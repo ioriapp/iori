@@ -21,7 +21,12 @@ export async function handleWorkspaces(
   switch (request.method) {
     case "workspace.files.get":
     case "workspace.files.set": {
-      const { workspacePath } = await workspacePaths(request.params.path);
+      const { workspacePath } = await workspacePaths(
+        request.params.path,
+        request.method === "workspace.files.get"
+          ? store.workspaceIndex
+          : undefined,
+      );
       if (request.method === "workspace.files.get") {
         response = {
           ok: true,
@@ -50,6 +55,9 @@ export async function handleWorkspaces(
     case "workspace.commands.set": {
       const { workspacePath, isGit } = await workspacePaths(
         request.params.path,
+        request.method === "workspace.commands.get"
+          ? store.workspaceIndex
+          : undefined,
       );
       if (request.method === "workspace.commands.get") {
         response = {

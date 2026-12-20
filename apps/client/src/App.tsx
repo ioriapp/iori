@@ -796,7 +796,10 @@ function AppContent({
     : 0;
   const disconnectedMinutes = Math.floor(disconnectedSeconds / 60);
   const staleNote =
-    !state.connected && !state.revoked && disconnectedSeconds >= 60
+    state.disconnectedAt !== undefined &&
+    !state.connected &&
+    !state.revoked &&
+    disconnectedSeconds >= 60
       ? t(
           disconnectedMinutes === 1
             ? "Showing content from {n} minute ago"
@@ -831,7 +834,10 @@ function AppContent({
   const mobileWeb = native.isWebRuntime && isMobile;
   useLayoutEffect(() => {
     if (!notification) return;
-    if (state.revoked || (!state.initial && state.error)) {
+    if (
+      state.hostConnectionPhase[notification.hostKey] === "revoked" ||
+      (!state.initial && state.error)
+    ) {
       webNotifications.cancel();
       return;
     }
@@ -850,7 +856,13 @@ function AppContent({
       window.removeEventListener("keydown", cancel, true);
       window.removeEventListener("popstate", cancel, true);
     };
-  }, [notification, state.revoked, state.initial, state.error, mobileWeb]);
+  }, [
+    notification,
+    state.hostConnectionPhase,
+    state.initial,
+    state.error,
+    mobileWeb,
+  ]);
   const webDepth = useWebBack(
     isMobile,
     Boolean(mobileSession.pending),
@@ -1143,7 +1155,8 @@ function AppContent({
     }),
     [preferences.usageDisplay, preferences.usageWindows, setUsageWindow],
   );
-  const firstRun = !state.host || (state.revoked && adding);
+  const onlyHostRevoked = state.revoked && state.initial?.hosts.length === 1;
+  const firstRun = !state.host || (onlyHostRevoked && adding);
   const canSetupHost = state.initial?.canSetupHost === true;
   const showingInvitationInput = !invite && (!canSetupHost || invitationEntry);
   const registerNewHost = () => {
@@ -1543,7 +1556,7 @@ function AppContent({
             )}
           </section>
         </main>
-      ) : state.revoked ? (
+      ) : onlyHostRevoked ? (
         <main
           className="onboarding-screen grid h-full w-full place-items-center overflow-auto p-6 max-[700px]:items-start max-[700px]:p-4.5 in-[.has-window-chrome]:pt-(--window-caption-height)"
           data-iori-view="revoked"
@@ -1581,6 +1594,11 @@ function AppContent({
           settingsOpen={settingsOpen}
           onMobileListChange={setMobileList}
           onRegisterNewHost={registerNewHost}
+          onRegisterAgain={() => {
+            setInput("");
+            backToInvitation();
+            setAdding(true);
+          }}
           onMaintenanceClisReader={onMaintenanceClisReader}
           onOpenIntegrations={(hostKey) => {
             void connection.selectHost(hostKey);
@@ -1690,7 +1708,7 @@ function AppContent({
           }}
         />
       )}
-      {state.host && adding && !state.revoked && (
+      {state.host && adding && !onlyHostRevoked && (
         <Dialog
           open
           onOpenChange={(open) => {
@@ -1746,7 +1764,7 @@ function AppContent({
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      {(!state.host || state.revoked) && (
+      {(!state.host || onlyHostRevoked) && (
         <Button
           className="app-settings-trigger absolute top-3 right-3 z-(--z-popover) border border-border bg-card mobile:size-[44px] in-[.has-window-chrome]:top-[calc(var(--window-caption-height)+0.75rem)]"
           variant="ghost"

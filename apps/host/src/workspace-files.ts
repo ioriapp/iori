@@ -20,7 +20,12 @@ export function invalidateFilesWorkspaceCache(): void {
   workspaces.clear();
 }
 
-export function filesWorkspacePath(canonicalRoot: string): Promise<string> {
+export function filesWorkspacePath(
+  canonicalRoot: string,
+  store?: HostStore,
+): Promise<string> {
+  const known = store?.workspaceIndex?.known(canonicalRoot);
+  if (known) return Promise.resolve(known.workspacePath);
   const now = Date.now();
   const cached = workspaces.get(canonicalRoot);
   if (cached && cached.expires > now) return cached.path;
@@ -37,7 +42,7 @@ export async function workspaceFilesMatcher(
   store: HostStore,
   canonicalRoot: string,
 ) {
-  const path = await filesWorkspacePath(canonicalRoot);
+  const path = await filesWorkspacePath(canonicalRoot, store);
   const exclude = store.workspaceFiles(path);
   return Object.keys(exclude).length
     ? compileFilesExcludeMatcher(resolveEffectiveFilesExclude(exclude))

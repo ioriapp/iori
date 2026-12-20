@@ -59,7 +59,62 @@ const statusSnapshots = new Map<
   { snapshot?: StatusSnapshot; expires?: number; timer?: NodeJS.Timeout }
 >();
 
+type StatusRead = {
+  controller: AbortController;
+  consumers: number;
+  result: Promise<ReadResultByMethod["git.status"]>;
+};
+const pendingStatuses = new Map<string, Map<string, StatusRead>>();
+
+async function sharedStatus(
+  repository: Repository,
+  start: number,
+  count: number,
+  signal?: Signal,
+) {
+  const { root } = repository;
+  const reads = pendingStatuses.get(root) ?? new Map<string, StatusRead>();
+  const key = start + ":" + count;
+  let active = reads.get(key);
+  if (!active) {
+    const controller = new AbortController();
+    const result = gitStatus(
+      repository,
+      start,
+      count,
+      controller.signal,
+    ).finally(() => {
+      if (reads.get(key)?.result === result) reads.delete(key);
+      if (!reads.size && pendingStatuses.get(root) === reads)
+        pendingStatuses.delete(root);
+    });
+    active = { controller, consumers: 0, result };
+    reads.set(key, active);
+    pendingStatuses.set(root, reads);
+  }
+  const current = active;
+  current.consumers++;
+  const cancel = () => {
+    if (--current.consumers === 0) {
+      reads.delete(key);
+      current.controller.abort();
+    }
+  };
+  signal?.addEventListener("abort", cancel, { once: true });
+  try {
+    const result = await current.result;
+    throwIfAborted(signal);
+    return result;
+  } finally {
+    signal?.removeEventListener("abort", cancel);
+  }
+}
+
 export function invalidateGitStatus(root: string): void {
+  pendingStatuses.delete(root);
+  clearSnapshot(root);
+}
+function clearSnapshot(root: string) {
   clearTimeout(statusSnapshots.get(root)?.timer);
   statusSnapshots.delete(root);
 }
@@ -74,9 +129,9 @@ async function statusSnapshot(
   if (start !== 0 && cached?.snapshot && cached.expires! > performance.now())
     return cached.snapshot;
 
-  invalidateGitStatus(root);
+  clearSnapshot(root);
   if (statusSnapshots.size >= MAX_STATUS_SNAPSHOTS)
-    invalidateGitStatus(statusSnapshots.keys().next().value!);
+    clearSnapshot(statusSnapshots.keys().next().value!);
   const entry: NonNullable<ReturnType<typeof statusSnapshots.get>> = {};
   statusSnapshots.set(root, entry);
   try {
@@ -94,14 +149,14 @@ async function statusSnapshot(
         entry.snapshot = snapshot;
         entry.expires = performance.now() + STATUS_SNAPSHOT_MS;
         entry.timer = setTimeout(
-          () => invalidateGitStatus(root),
+          () => clearSnapshot(root),
           STATUS_SNAPSHOT_MS,
         ).unref();
-      } else invalidateGitStatus(root);
+      } else clearSnapshot(root);
     }
     return snapshot;
   } catch (error) {
-    if (statusSnapshots.get(root) === entry) invalidateGitStatus(root);
+    if (statusSnapshots.get(root) === entry) clearSnapshot(root);
     throw error;
   }
 }
@@ -919,7 +974,7 @@ export async function handleGitRead<M extends ReadMethod>(
   switch (method) {
     case "git.status": {
       const value = params as ReadParamsByMethod["git.status"];
-      return (await gitStatus(
+      return (await sharedStatus(
         repository,
         value.start,
         value.count,

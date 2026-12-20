@@ -14,8 +14,8 @@ type VersionProbe = {
   version?: string;
   rawVersion?: string;
   pending?: Promise<void>;
-  published?: boolean;
-  matched?: boolean;
+  published?: Set<string>;
+  matched?: Set<string>;
 };
 
 export class CliDiscovery {
@@ -58,7 +58,7 @@ export class CliDiscovery {
       });
       if (matches) {
         if (probe) {
-          probe.matched = true;
+          (probe.matched ??= new Set()).add(definition.id);
           this.#publishVersion(definition, shell, key, probe);
         }
         return command;
@@ -130,7 +130,6 @@ export class CliDiscovery {
   ) {
     // Definitions may share a command but not their version arguments.
     return JSON.stringify([
-      definition.id,
       shell.executable,
       command,
       definition.versionArguments,
@@ -146,12 +145,12 @@ export class CliDiscovery {
   ) {
     if (
       !probe.version ||
-      probe.published ||
+      probe.published?.has(definition.id) ||
       this.#signal.aborted ||
       this.#versions.get(key) !== probe
     )
       return;
-    probe.published = true;
+    (probe.published ??= new Set()).add(definition.id);
     this.#publish({
       type: "cli.version",
       shell: shell.id,
@@ -174,7 +173,7 @@ export class CliDiscovery {
     // A predicate has already probed and selected this command. Reuse that
     // result, including failure, until the next discovery.
     const cached = this.#versions.get(key);
-    if (cached?.matched) return cached;
+    if (cached?.matched?.has(id)) return cached;
     const probe = await this.#readVersion(definition, shell, command);
     void probe.pending?.then(() =>
       this.#publishVersion(definition, shell, key, probe),

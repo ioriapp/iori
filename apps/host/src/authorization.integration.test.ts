@@ -366,8 +366,8 @@ async function consumeUntilClosed(stream: NativeBiStream): Promise<void> {
   }
 }
 
-// E2EではHost情報の取得を待つ間に端末登録を確実に重ねられないため、本物の接続で順序を確かめる。
-test("events購読でHost情報の待機中に登録した端末は最初のsnapshotに含まれる", async () => {
+// Replace only the descriptor for new connections. The attached daemon stays live.
+test("events購読時にデーモンへ再接続せず、直前に登録した端末を初回のsnapshotに含める", async () => {
   const addon = loadNativeAddon();
   const dataHome = await mkdtemp(join(tmpdir(), "iori-events-"));
   const port = await availablePort();
@@ -429,6 +429,7 @@ test("events購読でHost情報の待機中に登録した端末は最初のsnap
       descriptorPath,
       JSON.stringify({ ...JSON.parse(descriptor), endpoint }),
     );
+    await pair(newClient, invite.result.invite.secret, "New client");
     const subscription = await administrator.connection.openBi();
     await subscription.write(
       Buffer.from(
@@ -441,11 +442,14 @@ test("events購読でHost情報の待機中に登録した端末は最初のsnap
       ),
     );
     await subscription.finish();
-    await helloReceived.promise;
-    await pair(newClient, invite.result.invite.secret, "New client");
-    releaseHello.resolve();
-
-    const first = eventSchema.parse(await readFrame(subscription));
+    const first = eventSchema.parse(
+      await Promise.race([
+        readFrame(subscription),
+        helloReceived.promise.then(() =>
+          assert.fail("events subscription contacted the daemon"),
+        ),
+      ]),
+    );
     assert.equal(first?.type, "snapshot");
     if (first?.type !== "snapshot")
       throw new Error("first event was not a snapshot");

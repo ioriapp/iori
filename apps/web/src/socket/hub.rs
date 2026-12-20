@@ -10,7 +10,7 @@ use std::{
     collections::HashMap,
     sync::{Arc, Mutex, Weak},
 };
-use tokio::sync::{Mutex as AsyncMutex, oneshot};
+use tokio::sync::{RwLock, oneshot};
 
 struct User {
     id: String,
@@ -30,7 +30,7 @@ struct Shared {
 #[derive(Default)]
 struct Table {
     connections: HashMap<String, Shared>,
-    gates: HashMap<String, Weak<AsyncMutex<()>>>,
+    gates: HashMap<String, Weak<RwLock<()>>>,
 }
 
 #[derive(Clone, Default)]
@@ -93,14 +93,15 @@ impl EventSink for Hub {
 }
 
 impl Hub {
-    // Serialize the last release with new connections to this Host only.
-    fn gate(&self, host: &str) -> Arc<AsyncMutex<()>> {
+    // Joins share a read lock to contribute new addresses to the same dial.
+    // Only the last release needs exclusive access for this Host.
+    fn gate(&self, host: &str) -> Arc<RwLock<()>> {
         let mut table = lock(&self.0, "connections");
         let gate = table.gates.entry(host.to_owned()).or_default();
         if let Some(lock) = gate.upgrade() {
             return lock;
         }
-        let lock = Arc::new(AsyncMutex::new(()));
+        let lock = Arc::new(RwLock::new(()));
         *gate = Arc::downgrade(&lock);
         lock
     }
@@ -114,7 +115,7 @@ impl Hub {
         add: impl FnOnce(&str, &mut Shared) -> T,
     ) -> Result<T, String> {
         let gate = self.gate(&host);
-        let _guard = gate.lock().await;
+        let _guard = gate.read().await;
         let response = core
             .connect(
                 host.clone(),
@@ -243,11 +244,17 @@ impl Hub {
             entry.host.clone()
         };
         let gate = self.gate(&host);
+        // Reserve the disconnect before replying to native_disconnect. An
+        // immediate reconnect must not reacquire the last tab's stale id.
+        let reserved = gate.clone().try_write_owned().ok();
         let hub = self.clone();
         let core = core.clone();
         let raw = raw.to_owned();
         tokio::spawn(async move {
-            let _guard = gate.lock().await;
+            let _guard = match reserved {
+                Some(guard) => guard,
+                None => gate.write_owned().await,
+            };
             {
                 let mut table = lock(&hub.0, "connections");
                 if !table

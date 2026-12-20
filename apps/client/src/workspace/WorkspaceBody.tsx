@@ -19,6 +19,7 @@ import type {
   TerminalListResult,
   TerminalSummary,
 } from "@iori/protocol";
+import { useSidebar } from "../components/ui/sidebar.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { connection } from "../connection.ts";
 import { DockLayout, type DockContextValue } from "../DockLayout.tsx";
@@ -110,6 +111,7 @@ function PopoutFilesPlaceholder({
 
 export function createWorkspacePanelRenderer({
   startScreen,
+  isMobile,
   teamsHost,
   t,
   language,
@@ -150,6 +152,7 @@ export function createWorkspacePanelRenderer({
   onReturnPopout,
 }: {
   startScreen: (startTabId?: string) => ReactNode;
+  isMobile: boolean;
   teamsHost?: HostInfo;
   t: (key: string) => string;
   language: string;
@@ -241,11 +244,13 @@ export function createWorkspacePanelRenderer({
     const connectionId = connection.connectionIdOf(hostKey);
     if (!list) {
       const notices = dataNotices.filter(
-        ({ host, source, message }) =>
-          host.publicKey === hostKey &&
-          source !== "folders" &&
-          message !== "Loading",
+        ({ host, source }) =>
+          host.publicKey === hostKey && source !== "folders",
       );
+      // Desktop recovery lives in the sidebar or above the workspace when
+      // the sidebar is hidden, never in each individual terminal pane.
+      if (!isMobile && notices.some(({ phase }) => phase === "revoked"))
+        return null;
       return notices.length ? (
         <div className="p-3">
           <HostDataNotices notices={notices} t={t} />
@@ -451,36 +456,23 @@ export function WorkspaceBody({
     side: "left" | "right",
   ) => (event: ReactPointerEvent<HTMLDivElement>) => void;
 }) {
+  const { open: sidebarOpen } = useSidebar();
   if (!target) {
     if (isMobile) return null;
-    const folderNotices = dataNotices.filter(
-      ({ source }) => source !== "terminals",
-    );
-    const emptyFolders = !sidebarHasFolders &&
-      !folderNotices.length &&
-      hosts.length > 0 && (
-        <div className="flex flex-col items-center gap-2 py-4 text-center text-sm text-muted-foreground">
-          {t("Open a folder with Add folder in the sidebar.")}
-          <Button
-            className="mobile:min-h-11 pointer-coarse:min-h-10"
-            onClick={() => onAddFolder()}
-          >
-            <Plus aria-hidden="true" />
-            {t("Add folder")}…
-          </Button>
-        </div>
-      );
     return (
       <WorkspaceEmptySurface
         toggleLabel={t("Toggle sidebar")}
         message={
-          sidebarHasFolders ? (
+          !sidebarOpen && dataNotices.length ? (
+            <HostDataNotices notices={dataNotices} t={t} />
+          ) : sidebarHasFolders ? (
             t("Select a folder or worktree in the sidebar.")
-          ) : folderNotices.length ? (
-            <HostDataNotices notices={folderNotices} t={t} />
-          ) : (
-            emptyFolders || t("Open a folder with Add folder in the sidebar.")
-          )
+          ) : !sidebarOpen && hosts.length > 0 ? (
+            <Button onClick={() => onAddFolder()}>
+              <Plus aria-hidden="true" />
+              {t("Add folder")}…
+            </Button>
+          ) : null
         }
       />
     );

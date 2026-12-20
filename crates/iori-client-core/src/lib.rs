@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     sync::{
-        Arc, Mutex as StdMutex,
+        Arc, Mutex as StdMutex, Weak,
         atomic::{AtomicU64, Ordering},
     },
 };
@@ -63,8 +63,10 @@ pub struct ClientCore {
     secret_key: SecretKey,
     database: ClientDatabase,
     endpoint: Mutex<transport::RelayEndpoint>,
+    bind_endpoint: Mutex<()>,
+    save_registration: Mutex<()>,
     connections: Mutex<transport::ConnectionTable>,
-    connect_gates: StdMutex<HashMap<String, Arc<Mutex<()>>>>,
+    connect_gates: StdMutex<HashMap<String, Weak<transport::ConnectGate>>>,
     stream_stops: Arc<Mutex<transport::StreamStops>>,
     terminals: Mutex<HashMap<String, Arc<terminal::TerminalStream>>>,
 }
@@ -79,6 +81,8 @@ impl ClientCore {
             secret_key,
             database,
             endpoint: Default::default(),
+            bind_endpoint: Default::default(),
+            save_registration: Default::default(),
             connections: Default::default(),
             connect_gates: Default::default(),
             stream_stops: Default::default(),

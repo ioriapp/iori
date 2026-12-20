@@ -3,6 +3,17 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub fn gzip(name: &str, bytes: &[u8]) -> io::Result<Option<Vec<u8>>> {
+    use std::io::Write;
+
+    if !name.ends_with(".js") && !name.ends_with(".css") {
+        return Ok(None);
+    }
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(bytes)?;
+    encoder.finish().map(Some)
+}
+
 pub fn content_type(name: &str) -> Option<&'static str> {
     Some(match name {
         "index.html" => "text/html; charset=utf-8",

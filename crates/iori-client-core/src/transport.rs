@@ -7,8 +7,13 @@ use std::{
     collections::{HashMap, HashSet},
     net::{SocketAddr, ToSocketAddrs},
     sync::Arc,
+    time::Duration,
 };
-use tokio::sync::{Mutex, Semaphore};
+use tokio::{
+    sync::{Mutex, Semaphore, watch},
+    task::JoinSet,
+    time::sleep,
+};
 
 pub const MAX_FRAME_BYTES: usize = 4 * 1024 * 1024;
 
@@ -103,14 +108,110 @@ impl RelayEndpoint {
     }
 }
 
+// Only live callers own this set. A second tab can contribute a new route
+// before it waits for the caller performing the shared handshake.
+#[derive(Default)]
+pub(super) struct ConnectGate {
+    dialing: Mutex<()>,
+    addresses: watch::Sender<Vec<String>>,
+}
+
+const PROBE_INTERVAL: Duration = Duration::from_secs(2);
+
+// Keep the primary attempt (including its normal QUIC error deadline). At most
+// one additional handshake runs, so a slow path can still win. Dropping either
+// Connecting releases its noq handle. No application stream is opened here.
+async fn handshake(
+    endpoint: &Endpoint,
+    peer: &mut EndpointAddr,
+    mut pending: Lookups,
+) -> Result<Connection, String> {
+    let primary = endpoint.connect(peer.clone(), ALPN);
+    let probes = async {
+        sleep(PROBE_INTERVAL).await;
+        loop {
+            // A stored IP can be obsolete. Include late DNS answers in retries
+            // without delaying the primary handshake or repeating any lookup.
+            while let Some(answer) = pending.try_join_next() {
+                if let Ok(Ok(ips)) = answer {
+                    peer.addrs
+                        .extend(ips.into_iter().map(iroh::TransportAddr::Ip));
+                }
+            }
+            tokio::select! {
+                Ok(connection) = endpoint.connect(peer.clone(), ALPN) => break connection,
+                _ = sleep(PROBE_INTERVAL) => (),
+            }
+        }
+    };
+    let connection = tokio::select! {
+        result = primary => result.map_err(|error| error.to_string())?,
+        connection = probes => connection,
+    };
+    if connection.remote_id() != peer.id {
+        connection.close(0_u32.into(), b"unexpected endpoint identity");
+        return Err("the Host endpoint identity did not match the invitation".to_owned());
+    }
+    Ok(connection)
+}
+
 struct ConnectionEntry {
     host_key: String,
     connection: Connection,
+    endpoint: Endpoint,
+    peer: watch::Sender<EndpointAddr>,
+    probing: Mutex<()>,
+}
+
+impl ConnectionEntry {
+    // A slow application response is not a transport failure. Only race a
+    // fresh handshake while QUIC has not acknowledged the original stream.
+    // The probe never carries a request. The existing disconnect event makes
+    // all consumers acquire a new generation, with no replay of writes.
+    async fn first_frame(
+        &self,
+        send: iroh::endpoint::SendStream,
+        receive: &mut iroh::endpoint::RecvStream,
+    ) -> Result<Option<String>, FrameReadError> {
+        let read = read_frame(receive);
+        tokio::pin!(read);
+        let probe = async {
+            sleep(PROBE_INTERVAL).await;
+            let _guard = self.probing.lock().await;
+            if self.connection.close_reason().is_some() {
+                return;
+            }
+            let received = self.connection.stats().udp_rx.datagrams;
+            let mut candidates = self.peer.subscribe();
+            loop {
+                let mut target = candidates.borrow_and_update().clone();
+                tokio::select! {
+                    result = handshake(&self.endpoint, &mut target, Lookups::new()) => {
+                        if let Ok(fresh) = result {
+                            fresh.close(0_u32.into(), b"probe complete");
+                            if received == self.connection.stats().udp_rx.datagrams {
+                                self.connection.close(0_u32.into(), b"stale connection");
+                            }
+                        }
+                        return;
+                    }
+                    _ = candidates.changed() => (),
+                }
+            }
+        };
+        tokio::select! {
+            biased;
+            result = &mut read => return result,
+            _ = send.stopped() => (),
+            _ = probe => (),
+        }
+        read.await
+    }
 }
 
 #[derive(Default)]
 pub(super) struct ConnectionTable {
-    by_id: HashMap<String, ConnectionEntry>,
+    by_id: HashMap<String, Arc<ConnectionEntry>>,
     by_host: HashMap<String, String>,
 }
 
@@ -160,15 +261,18 @@ impl ClientCore {
         Some(entry.connection.clone())
     }
 
-    fn connection_gate(&self, host_key: &str) -> Result<Arc<Mutex<()>>, String> {
+    fn connection_gate(&self, host_key: &str) -> Result<Arc<ConnectGate>, String> {
         let mut gates = self
             .connect_gates
             .lock()
             .map_err(|_| "connection state is unavailable".to_owned())?;
-        Ok(gates
-            .entry(host_key.to_owned())
-            .or_insert_with(|| Arc::new(Mutex::new(())))
-            .clone())
+        let slot = gates.entry(host_key.to_owned()).or_default();
+        if let Some(gate) = slot.upgrade() {
+            return Ok(gate);
+        }
+        let gate = Arc::new(ConnectGate::default());
+        *slot = Arc::downgrade(&gate);
+        Ok(gate)
     }
 
     async fn endpoint(
@@ -176,7 +280,7 @@ impl ClientCore {
         host_key: &str,
         relay: Option<RelaySettings>,
     ) -> Result<Endpoint, String> {
-        let mut current = self.endpoint.lock().await;
+        let _bind = self.bind_endpoint.lock().await;
         let local_hosts = self
             .database
             .hosts()?
@@ -184,19 +288,18 @@ impl ClientCore {
             .filter(|host| host.connection_scope.as_deref() == Some("loopback"))
             .map(|host| host.public_key)
             .collect::<Vec<_>>();
+        let current = self.endpoint.lock().await;
         let settings = current.configuration(host_key, relay.as_ref(), &local_hosts);
         if current.applied == settings
             && let Some(endpoint) = &current.endpoint
         {
             return Ok(endpoint.clone());
         }
+        drop(current);
         let configs = settings
             .iter()
             .map(|relay| iori_iroh_config::relay_config(&relay.url, relay.token.as_deref()))
             .collect::<Result<Vec<_>, _>>()?;
-        if let Some(old) = current.endpoint.take() {
-            old.close().await;
-        }
 
         let ipv4 = SocketAddr::from(([0, 0, 0, 0], 0));
         let ipv6 = SocketAddr::from(([0u16; 8], 0));
@@ -212,8 +315,14 @@ impl ClientCore {
                 })?
             }
         };
-        current.endpoint = Some(bound.clone());
+        let mut current = self.endpoint.lock().await;
+        let old = current.endpoint.replace(bound.clone());
         current.applied = settings;
+        drop(current);
+        if let Some(old) = old {
+            // Draining unacknowledged packets must not hold up the new endpoint.
+            tokio::spawn(async move { old.close().await });
+        }
         Ok(bound)
     }
 
@@ -226,56 +335,82 @@ impl ClientCore {
         cleanup: Arc<impl HostCleanup>,
     ) -> Result<ConnectionResponse, String> {
         let gate = self.connection_gate(&public_key)?;
-        let _gate = gate.lock().await;
+        let mut candidates = gate.addresses.subscribe();
+        gate.addresses.send_if_modified(|current| {
+            let count = current.len();
+            for address in addresses {
+                if !current.contains(&address) {
+                    current.push(address);
+                }
+            }
+            current.len() != count
+        });
+        let _gate = gate.dialing.lock().await;
 
         {
             let mut connections = self.connections.lock().await;
             if let Some(connection_id) = connections.by_host.get(&public_key).cloned() {
-                if connections
-                    .by_id
-                    .get(&connection_id)
-                    .is_some_and(|entry| entry.connection.close_reason().is_none())
+                if let Some(entry) = connections.by_id.get(&connection_id)
+                    && entry.connection.close_reason().is_none()
                 {
+                    entry.peer.send_if_modified(|peer| {
+                        let before = peer.addrs.len();
+                        for address in candidates.borrow().iter() {
+                            if let Ok(ip) = address.parse::<SocketAddr>() {
+                                peer.addrs.insert(iroh::TransportAddr::Ip(ip));
+                            }
+                        }
+                        before != peer.addrs.len()
+                    });
                     return Ok(ConnectionResponse { connection_id });
                 }
                 connections.by_host.remove(&public_key);
-                connections.by_id.remove(&connection_id);
             }
         }
 
         let peer_id = parse_public_key(&public_key)?;
-        let resolved_addresses = resolve_addresses(&addresses, relay.is_some()).await?;
-        let mut peer = EndpointAddr::from(peer_id);
-        for address in resolved_addresses {
-            peer = peer.with_ip_addr(address);
-        }
-
+        let mut target = EndpointAddr::from(peer_id);
         if let Some(relay) = &relay {
-            peer = peer.with_relay_url(
+            target = target.with_relay_url(
                 relay
                     .url
                     .parse()
                     .map_err(|_| "invalid Relay URL".to_owned())?,
             );
         }
-        let relay_token = relay.as_ref().and_then(|relay| relay.token.clone());
-        let endpoint = self.endpoint(&public_key, relay).await?;
-        let connection = endpoint.connect(peer, ALPN).await.map_err(|error| {
-            let message = error.to_string();
-            let safe = relay_token.as_deref().map_or_else(
-                || message.clone(),
-                |token| message.replace(token, "[token removed]"),
-            );
-            eprintln!(
-                "[connection] native_connect failed: {}",
-                safe.replace(['\r', '\n'], " ")
-            );
-            message
-        })?;
-        if connection.remote_id() != peer_id {
-            connection.close(0_u32.into(), b"unexpected endpoint identity");
-            return Err("the Host endpoint identity did not match the invitation".to_owned());
-        }
+        let (connection, peer, endpoint) = loop {
+            let addresses = candidates.borrow_and_update().clone();
+            let attempt = async {
+                let mut peer = target.clone();
+                let mut pending = Lookups::new();
+                for address in
+                    resolve_batch(&addresses, relay.is_some(), system_lookup, &mut pending).await?
+                {
+                    peer = peer.with_ip_addr(address);
+                }
+                let endpoint = self.endpoint(&public_key, relay.clone()).await?;
+                let connection =
+                    handshake(&endpoint, &mut peer, pending)
+                        .await
+                        .map_err(|message| {
+                            let safe = match relay.as_ref().and_then(|relay| relay.token.as_deref())
+                            {
+                                Some(token) => message.replace(token, "[token removed]"),
+                                None => message,
+                            };
+                            eprintln!(
+                                "[connection] native_connect failed: {}",
+                                safe.replace(['\r', '\n'], " ")
+                            );
+                            safe
+                        })?;
+                Ok::<_, String>((connection, peer, endpoint))
+            };
+            tokio::select! {
+                result = attempt => break result?,
+                _ = candidates.changed() => continue,
+            }
+        };
 
         let connection_id = next_native_id("connection");
         {
@@ -285,10 +420,13 @@ impl ClientCore {
                 .insert(public_key.clone(), connection_id.clone());
             connections.by_id.insert(
                 connection_id.clone(),
-                ConnectionEntry {
+                Arc::new(ConnectionEntry {
                     host_key: public_key.clone(),
                     connection: connection.clone(),
-                },
+                    endpoint,
+                    peer: watch::Sender::new(peer),
+                    probing: Mutex::new(()),
+                }),
             );
         }
 
@@ -326,9 +464,10 @@ impl ClientCore {
                     .is_some_and(|current_id| current_id == &watch_id);
                 if is_current {
                     connections.by_host.remove(&host_key);
-                    connections.by_id.remove(&watch_id);
                 }
-                is_current
+                // A replacement may have been installed before this task ran.
+                // Notify users of the old id unless explicitly disconnected.
+                connections.by_id.remove(&watch_id).is_some()
             };
             if should_notify {
                 if reason == "not_registered" {
@@ -353,7 +492,8 @@ impl ClientCore {
         json: String,
         cancel_key: Option<String>,
     ) -> Result<String, String> {
-        let connection = self.get_connection(&connection_id).await?;
+        let entry = self.connection_entry(&connection_id).await?;
+        let connection = &entry.connection;
         // The cancel handle exists before the stream is opened, so a cancel that
         // arrives while the request is still being sent also stops it.
         let stopped = match &cancel_key {
@@ -373,7 +513,7 @@ impl ClientCore {
                 .map_err(FrameReadError::Other)?;
             send.finish()
                 .map_err(|error| FrameReadError::Other(error.to_string()))?;
-            read_frame(&mut receive).await
+            entry.first_frame(send, &mut receive).await
         };
         let response = match stopped {
             Some(stopped) => {
@@ -407,7 +547,8 @@ impl ClientCore {
         cancel_key: Option<String>,
         events: impl EventSink,
     ) -> Result<SubscriptionResponse, String> {
-        let connection = self.get_connection(&connection_id).await?;
+        let entry = self.connection_entry(&connection_id).await?;
+        let connection = &entry.connection;
         let subscription_id = cancel_key.unwrap_or_else(|| next_native_id("subscription"));
         let Some(mut stopped) = self.stream_stops.lock().await.register(&subscription_id) else {
             return Err("subscription cancelled".to_owned());
@@ -419,14 +560,14 @@ impl ClientCore {
                 .map_err(|error| error.to_string())?;
             write_frame(&mut send, json.as_bytes()).await?;
             send.finish().map_err(|error| error.to_string())?;
-            Ok::<_, String>(receive)
+            Ok::<_, String>((send, receive))
         };
         let opened = tokio::select! {
             result = opened => result,
             _ = &mut stopped => Err("subscription cancelled".to_owned()),
         };
-        let mut receive = match opened {
-            Ok(receive) => receive,
+        let (send, mut receive) = match opened {
+            Ok(streams) => streams,
             Err(error) => {
                 self.stream_stops.lock().await.remove(&subscription_id);
                 return Err(error);
@@ -436,9 +577,15 @@ impl ClientCore {
         let stream_subscription_id = subscription_id.clone();
         let stops = self.stream_stops.clone();
         tokio::spawn(async move {
+            let mut first = Some(send);
             let reason = loop {
                 let frame = tokio::select! {
-                    result = read_frame(&mut receive) => result,
+                    result = async {
+                        match first.take() {
+                            Some(send) => entry.first_frame(send, &mut receive).await,
+                            None => read_frame(&mut receive).await,
+                        }
+                    } => result,
                     _ = &mut stopped => {
                         let _ = receive.stop(0_u32.into());
                         break None;
@@ -463,7 +610,9 @@ impl ClientCore {
                     Ok(None) => break None,
                     Err(error) => {
                         if matches!(&error, FrameReadError::TooLarge) {
-                            connection.close(0_u32.into(), b"frame exceeds 4 MiB limit");
+                            entry
+                                .connection
+                                .close(0_u32.into(), b"frame exceeds 4 MiB limit");
                         }
                         break Some(error.to_string());
                     }
@@ -503,20 +652,28 @@ impl ClientCore {
             }
             entry
         };
-        cleanup.stop_host(&connection.host_key).await;
         connection
             .connection
             .close(0_u32.into(), b"client disconnected");
+        cleanup.stop_host(&connection.host_key).await;
         Ok(())
     }
 
     pub(super) async fn get_connection(&self, connection_id: &str) -> Result<Connection, String> {
+        Ok(self
+            .connection_entry(connection_id)
+            .await?
+            .connection
+            .clone())
+    }
+
+    async fn connection_entry(&self, connection_id: &str) -> Result<Arc<ConnectionEntry>, String> {
         self.connections
             .lock()
             .await
             .by_id
             .get(connection_id)
-            .map(|entry| entry.connection.clone())
+            .cloned()
             .ok_or_else(|| "connection is not available".to_owned())
     }
 }
@@ -559,16 +716,28 @@ pub async fn resolve_addresses(
     addresses: &[String],
     allow_relay: bool,
 ) -> Result<Vec<SocketAddr>, String> {
-    resolve_addresses_with(addresses, allow_relay, |address| {
-        address.to_socket_addrs().map(Iterator::collect)
-    })
-    .await
+    resolve_addresses_with(addresses, allow_relay, system_lookup).await
 }
+
+fn system_lookup(address: &str) -> std::io::Result<Vec<SocketAddr>> {
+    address.to_socket_addrs().map(Iterator::collect)
+}
+
+type Lookups = JoinSet<std::io::Result<Vec<SocketAddr>>>;
 
 async fn resolve_addresses_with(
     addresses: &[String],
     allow_relay: bool,
     lookup: impl Fn(&str) -> std::io::Result<Vec<SocketAddr>> + Clone + Send + 'static,
+) -> Result<Vec<SocketAddr>, String> {
+    resolve_batch(addresses, allow_relay, lookup, &mut Lookups::new()).await
+}
+
+async fn resolve_batch(
+    addresses: &[String],
+    allow_relay: bool,
+    lookup: impl Fn(&str) -> std::io::Result<Vec<SocketAddr>> + Clone + Send + 'static,
+    lookups: &mut Lookups,
 ) -> Result<Vec<SocketAddr>, String> {
     let mut resolved = Vec::new();
     let mut seen = HashSet::new();
@@ -581,31 +750,34 @@ async fn resolve_addresses_with(
             _ => {}
         }
     }
-    // Slow names for this Host must not occupy another Host's DNS slots.
-    let dns_slots = Arc::new(Semaphore::new(4));
-    let mut lookups = Vec::new();
-    for address in names {
-        let permit = Arc::clone(&dns_slots)
-            .acquire_owned()
-            .await
-            .map_err(|error| error.to_string())?;
+    // Bound the whole batch, including queuing for a DNS slot. Consume
+    // completed lookups in readiness order, even when the first name stalls.
+    let have_route = !resolved.is_empty() || allow_relay;
+    let grace = sleep(Duration::from_millis(250));
+    tokio::pin!(grace);
+    let slots = Arc::new(Semaphore::new(4));
+    for name in names {
+        let slots = slots.clone();
         let lookup = lookup.clone();
-        let address = address.clone();
-        lookups.push(tokio::task::spawn_blocking(move || {
-            let _permit = permit;
-            lookup(&address)
-        }));
+        let name = name.clone();
+        lookups.spawn(async move {
+            let permit = slots.acquire_owned().await.map_err(std::io::Error::other)?;
+            tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                lookup(&name)
+            })
+            .await
+            .map_err(std::io::Error::other)?
+        });
     }
     let mut resolution_error = None;
-    for task in lookups {
-        match task.await.map_err(|error| error.to_string())? {
-            Ok(entries) => {
-                for entry in entries {
-                    if seen.insert(entry) {
-                        resolved.push(entry);
-                    }
-                }
-            }
+    while !lookups.is_empty() {
+        let result = tokio::select! {
+            result = lookups.join_next() => result.unwrap().map_err(|error| error.to_string())?,
+            _ = &mut grace, if have_route => break,
+        };
+        match result {
+            Ok(entries) => resolved.extend(entries.into_iter().filter(|entry| seen.insert(*entry))),
             Err(error) => resolution_error = Some(error),
         }
     }
@@ -697,6 +869,42 @@ mod tests {
             ["127.0.0.1:1", "[::1]:1", "127.0.0.1:2"].map(|s| s.parse::<SocketAddr>().unwrap());
         assert_eq!(first.unwrap(), expected);
         assert_eq!(second.unwrap(), expected);
+    }
+
+    #[tokio::test]
+    async fn slow_dns_only_blocks_when_there_is_no_other_route() {
+        let lookup = |name: &str| {
+            if name == "fast:1" {
+                return Ok(vec!["127.0.0.1:2".parse().unwrap()]);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(650));
+            Ok(vec!["127.0.0.1:3".parse().unwrap()])
+        };
+        let mixed = [
+            "slow:1",
+            "fast:1",
+            "slow:2",
+            "slow:3",
+            "slow:4",
+            "slow:5",
+            "127.0.0.1:1",
+        ]
+        .map(str::to_owned);
+        let only_name = ["slow:1".to_owned()];
+        let (direct, relay, name) = tokio::join!(
+            resolve_addresses_with(&mixed, false, lookup),
+            resolve_addresses_with(&only_name, true, lookup),
+            resolve_addresses_with(&only_name, false, lookup),
+        );
+        assert_eq!(
+            direct.unwrap(),
+            ["127.0.0.1:1", "127.0.0.1:2"].map(|s| s.parse::<SocketAddr>().unwrap())
+        );
+        assert!(relay.unwrap().is_empty());
+        assert_eq!(
+            name.unwrap(),
+            ["127.0.0.1:3".parse::<SocketAddr>().unwrap()]
+        );
     }
 
     #[tokio::test]

@@ -317,7 +317,7 @@ export class WorktreeRemover {
         commits: state.commits,
         ...(detachedCommits && detachedCommits > 0 ? { detachedCommits } : {}),
         ...(rebase ? { rebasingBranch: rebase } : {}),
-        merged: state.merged,
+        merged: state.merged ?? false,
         deleteBranch: !!branch && (state.merged || state.createdCommits === 0),
         terminals: [...terminals.values()]
           .filter((terminal) =>

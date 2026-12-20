@@ -164,7 +164,8 @@ export async function handleForge(
       if (response.ok) {
         try {
           forge.repositoryChanged(
-            await repositoryMainPath(request.params.path),
+            store.workspaceIndex?.known(request.params.path)?.workspacePath ??
+              (await repositoryMainPath(request.params.path)),
           );
         } catch {
           // Best-effort refresh of sidebar PR badge.

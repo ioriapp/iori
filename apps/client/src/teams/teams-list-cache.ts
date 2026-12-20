@@ -1,51 +1,64 @@
-import type { TeamList } from "@iori/protocol";
-import { connection } from "../connection.ts";
+import type { ResultByMethod, TeamList } from "@iori/protocol";
+import { connection, type HostResponse } from "../connection.ts";
 
-export type TeamsListResponse = Awaited<
-  ReturnType<typeof connection.requestHost<"teams.list">>
->;
+export type TeamsListResponse = HostResponse<TeamList>;
+type Automations = ResultByMethod["automation.list"];
 
-const inflight = new Map<string, Promise<TeamsListResponse>>();
-const listeners = new Map<string, Set<(list: TeamList) => void>>();
-
-/** Subscribe to fresh `teams.list` snapshots fetched for a Host. */
-export function subscribeTeamsList(
-  hostKey: string,
-  listener: (list: TeamList) => void,
-): () => void {
-  let set = listeners.get(hostKey);
-  if (!set) {
-    set = new Set();
-    listeners.set(hostKey, set);
+// Share a read only while it is running. A save can detach it sooner.
+export class SharedList<T> {
+  private current?: Promise<HostResponse<T>>;
+  invalidate() {
+    this.current = undefined;
   }
-  set.add(listener);
-  return () => {
-    set.delete(listener);
-    if (set.size === 0) listeners.delete(hostKey);
+  read(load: () => Promise<HostResponse<T>>, publish: (value: T) => void) {
+    if (this.current) return this.current;
+    const pending: Promise<HostResponse<T>> = load()
+      .then((response) => {
+        if (this.current !== pending) return this.current;
+        if (response?.ok) publish(response.result);
+        return response;
+      })
+      .finally(() => {
+        if (this.current === pending) this.invalidate();
+      });
+    this.current = pending;
+    return pending;
+  }
+}
+
+function subscriptions<T>(read: (key: string) => Promise<HostResponse<T>>) {
+  const listeners = new Map<string, Set<(value: T) => void>>();
+  return {
+    subscribe(hostKey: string, listener: (value: T) => void) {
+      let set = listeners.get(hostKey);
+      if (!set) {
+        set = new Set();
+        listeners.set(hostKey, set);
+      }
+      set.add(listener);
+      return () => {
+        set.delete(listener);
+        if (!set.size) listeners.delete(hostKey);
+      };
+    },
+    publish(hostKey: string, value: T) {
+      for (const listener of listeners.get(hostKey) ?? []) listener(value);
+    },
+    refresh(hostKey: string) {
+      if (listeners.has(hostKey)) void read(hostKey).catch(() => undefined);
+    },
   };
 }
 
-/**
- * Fetch `teams.list` for a Host while deduplicating concurrent in-flight
- * requests to the same Host and broadcasting fresh results to active listeners.
- */
 export function requestTeamsList(hostKey: string): Promise<TeamsListResponse> {
-  const existing = inflight.get(hostKey);
-  if (existing) return existing;
-  const promise = connection
-    .requestHost(hostKey, "teams.list", {})
-    .then((response) => {
-      if (response?.ok) {
-        const set = listeners.get(hostKey);
-        if (set) {
-          for (const listener of set) listener(response.result);
-        }
-      }
-      return response;
-    })
-    .finally(() => {
-      if (inflight.get(hostKey) === promise) inflight.delete(hostKey);
-    });
-  inflight.set(hostKey, promise);
-  return promise;
+  return connection.requestHost(hostKey, "teams.list", {});
 }
+export function requestAutomationList(hostKey: string) {
+  return connection.requestHost(hostKey, "automation.list", {});
+}
+export const teamLists = subscriptions<TeamList>(requestTeamsList);
+export const automationLists = subscriptions<Automations>(
+  requestAutomationList,
+);
+export const subscribeTeamsList = teamLists.subscribe;
+export const subscribeAutomationList = automationLists.subscribe;

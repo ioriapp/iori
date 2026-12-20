@@ -1,6 +1,7 @@
 import type {
   Request,
   HostInfo,
+  TerminalSummary,
   Event,
   RelaySettings,
   Response,
@@ -38,6 +39,7 @@ export interface HostServices {
   identity: HostIdentity;
   root: string;
   hostInfo(): Promise<HostInfo>;
+  terminalSnapshot(): TerminalSummary[];
   currentAddresses(): string[];
   readonly relay: RelaySettings | undefined;
   readonly connectionScope: ConnectionScope;

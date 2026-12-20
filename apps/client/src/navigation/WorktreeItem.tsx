@@ -402,7 +402,7 @@ export function WorktreeItem({
   now,
   t,
   onSelectWorktree,
-  onUnarchiveAndOpen,
+  checking,
   onTogglePin,
   onToggleArchive,
   onCreate,
@@ -445,7 +445,7 @@ export function WorktreeItem({
   now: number;
   t: (key: string) => string;
   onSelectWorktree: NavigationProps["onSelectWorktree"];
-  onUnarchiveAndOpen: () => void;
+  checking: boolean;
   onTogglePin: () => void;
   onToggleArchive: () => void;
   onCreate: NavigationProps["onCreate"];
@@ -560,19 +560,19 @@ export function WorktreeItem({
       )}
       disabled={removing}
       aria-current={effectiveSelected ? "page" : undefined}
+      aria-busy={checking || undefined}
       title={removing ? undefined : `${label}\n${folderName}\n${item.path}`}
       data-iori-worktree-path={item.path}
       data-iori-workspace-path={plain ? folder.workspacePath : undefined}
       data-iori-host-key={host.publicKey}
       onClick={() => {
         if (!isMobile) toggle(id, true);
-        if (archived) onUnarchiveAndOpen();
-        else onSelectWorktree(host, folder, item);
+        onSelectWorktree(host, folder, item);
       }}
     >
       <span className="nav-worktree-titleline flex w-full min-w-0 items-center gap-1.5">
-        {removing ? (
-          <Spinner aria-hidden="true" />
+        {removing || checking ? (
+          <Spinner aria-hidden="true" className="shrink-0" />
         ) : pinned && !archived ? (
           <Pin
             className={cn(
@@ -608,16 +608,24 @@ export function WorktreeItem({
             aria-hidden="true"
           />
         )}
-        {/* Selection changes the font weight used to fit the name. */}
-        <MiddleEllipsis
-          key={plain || effectiveSelected ? "selected" : "unselected"}
-          className={cn(
-            "nav-worktree-name min-w-0 flex-1 overflow-hidden whitespace-nowrap",
-            plain || effectiveSelected ? "font-semibold" : "font-normal",
-            removing && "text-sidebar-muted-foreground",
-          )}
-          text={label}
-        />
+        {checking ? (
+          <span
+            role="status"
+            className="min-w-0 whitespace-normal [overflow-wrap:anywhere]"
+          >
+            {t("Checking {name}").replace("{name}", () => label)}
+          </span>
+        ) : (
+          <MiddleEllipsis
+            key={plain || effectiveSelected ? "selected" : "unselected"}
+            className={cn(
+              "nav-worktree-name min-w-0 flex-1 overflow-hidden whitespace-nowrap",
+              plain || effectiveSelected ? "font-semibold" : "font-normal",
+              removing && "text-sidebar-muted-foreground",
+            )}
+            text={label}
+          />
+        )}
         {item.merged && forgeStatus?.pullRequest?.state !== "merged" && (
           <span
             className="nav-branch ml-auto max-w-[6.5rem] shrink-0 truncate text-xs font-normal text-muted-foreground"

@@ -187,12 +187,15 @@ impl ClientCore {
         select: bool,
         cipher: &impl ViewCipher,
     ) -> Result<(), String> {
+        // Order writers without blocking reads or connections while protecting the token.
+        let _write = self.save_registration.lock().await;
         self.database.save_host(&host.metadata, select)?;
-        let mut endpoint = self.endpoint.lock().await;
+        let endpoint = self.endpoint.lock().await;
         if endpoint.relay_for(&host.metadata.public_key) == host.relay.as_ref() {
             return Ok(());
         }
         let mut hosts = endpoint.hosts.clone();
+        drop(endpoint);
         hosts.retain(|(key, _)| key != &host.metadata.public_key);
         if let Some(relay) = host.relay {
             hosts.push((host.metadata.public_key, relay));
@@ -201,7 +204,7 @@ impl ClientCore {
             .map_err(|_| "could not save Relay settings".to_owned())?;
         let ciphertext = Ciphertext(cipher.protect_view(&plaintext).await?);
         self.database.save_view("host-relays", &ciphertext)?;
-        endpoint.hosts = hosts;
+        self.endpoint.lock().await.hosts = hosts;
         Ok(())
     }
 

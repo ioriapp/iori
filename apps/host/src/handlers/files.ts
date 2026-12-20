@@ -64,6 +64,12 @@ export async function handleFiles(
   try {
     if (matchesMethod(request, isGitWriteMethod)) {
       const result = await handleGitWrite(request, signal);
+      if (
+        ["git.createCommit", "git.pull", "git.fetch", "git.push"].includes(
+          request.method,
+        )
+      )
+        void store.workspaceIndex?.refresh(request.params.root, false);
       await sendStreamResponse(stream, { ok: true, result });
       return;
     }

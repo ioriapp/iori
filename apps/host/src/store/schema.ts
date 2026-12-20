@@ -144,6 +144,11 @@ export function initializeSchema(database: DatabaseSync) {
       kind TEXT NOT NULL CHECK (kind IN ('folder', 'git')),
       opened_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS workspace_worktrees (
+      workspace_path TEXT NOT NULL, path TEXT NOT NULL,
+      branch TEXT, detached INTEGER NOT NULL, is_primary INTEGER NOT NULL, created_at INTEGER,
+      PRIMARY KEY (workspace_path, path)
+    );
     CREATE TABLE IF NOT EXISTS sidebar_order (
       workspace_path TEXT PRIMARY KEY,
       position INTEGER NOT NULL

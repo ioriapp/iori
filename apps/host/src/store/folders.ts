@@ -1,4 +1,8 @@
-import type { FolderHistoryItem, ResultByMethod } from "@iori/protocol";
+import type {
+  FolderHistoryItem,
+  ResultByMethod,
+  Worktree,
+} from "@iori/protocol";
 import {
   type Connection,
   type Mutation,
@@ -21,6 +25,45 @@ export function createFoldersRepository({
   saveOperation,
   replayOperation,
 }: Connection) {
+  function loadWorktrees() {
+    const trees = new Map<string, Worktree[]>();
+    const rows = database
+      .prepare("SELECT * FROM workspace_worktrees ORDER BY rowid")
+      .all();
+    for (const row of rows) {
+      const key = String(row.workspace_path);
+      const items = trees.get(key) ?? [];
+      items.push({
+        path: String(row.path),
+        branch: row.branch === null ? undefined : String(row.branch),
+        detached: Boolean(row.detached),
+        primary: Boolean(row.is_primary),
+        createdAt: row.created_at === null ? undefined : Number(row.created_at),
+      });
+      trees.set(key, items);
+    }
+    return trees;
+  }
+
+  function saveWorktrees(workspacePath: string, worktrees: Worktree[]) {
+    transaction(() => {
+      database
+        .prepare("DELETE FROM workspace_worktrees WHERE workspace_path = ?")
+        .run(workspacePath);
+      const insert = database.prepare(`INSERT INTO workspace_worktrees
+        (workspace_path,path,branch,detached,is_primary,created_at) VALUES (?,?,?,?,?,?)`);
+      for (const item of worktrees)
+        insert.run(
+          workspacePath,
+          item.path,
+          item.branch ?? null,
+          Number(item.detached),
+          Number(item.primary),
+          item.createdAt ?? null,
+        );
+    });
+  }
+
   function sidebarOrder(): string[] {
     return (
       database
@@ -213,6 +256,8 @@ export function createFoldersRepository({
     });
   }
   return {
+    loadWorktrees,
+    saveWorktrees,
     sidebarOrder,
     reorderSidebar,
     folderHistory,

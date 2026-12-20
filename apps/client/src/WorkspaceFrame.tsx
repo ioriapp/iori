@@ -47,6 +47,8 @@ import {
   useMobileAttention,
 } from "./MobileAttentionSection.tsx";
 import { hasWindowChrome, native } from "./native.ts";
+import { notices } from "./notices.ts";
+import { useWebBackDepth } from "./hooks/use-web-back.ts";
 import { useIsMobile } from "./hooks/use-mobile.ts";
 import { useMobileWorkspaceRestore } from "./hooks/use-mobile-workspace.ts";
 import { Navigation, worktreesOf } from "./Navigation.tsx";
@@ -120,7 +122,10 @@ import type {
 import { scopeKey } from "./workspace/types.ts";
 import { useHostData } from "./workspace/use-host-data.ts";
 import { useWorkspaceCommands } from "./workspace/use-workspace-commands.ts";
-import { hostDataNotices } from "./workspace/HostDataNotices.tsx";
+import {
+  HostDataNotices,
+  useHostDataNotices,
+} from "./workspace/HostDataNotices.tsx";
 import { useWorkspaceLayout } from "./workspace/use-workspace-layout.ts";
 import { useWorkspaceMaximize } from "./workspace/use-workspace-maximize.ts";
 import {
@@ -166,6 +171,19 @@ type WorkspaceStatusCommandsState = {
   onEditCommands: () => void;
 };
 
+type FrameProps = WorkspaceFrameProps &
+  PopoutReadingViewProps & {
+    onRegisterAgain: () => void;
+  };
+
+type WorkspaceCheck = {
+  hostKey: string;
+  workspacePath: string;
+  path: string;
+  name: string;
+  open: (folder: FolderHistoryItem, worktree: Worktree) => void;
+};
+
 function WorkspaceFrameInner({
   mobileSession,
   settingsOpen,
@@ -176,6 +194,8 @@ function WorkspaceFrameInner({
   t,
   onSettings,
   onRegisterNewHost,
+  onRegisterAgain,
+  showConnection,
   onOpenIntegrations,
   onOpenWorkspaceSettings,
   language,
@@ -220,13 +240,12 @@ function WorkspaceFrameInner({
   mobileUsage,
   onUsageHostChange,
   onStatusCommandsChange,
-}: WorkspaceFrameProps &
-  PopoutReadingViewProps & {
-    mobileUsage: ReactNode;
-    onUsageHostChange: (hostKey: string) => void;
-    onStatusCommandsChange: (state: WorkspaceStatusCommandsState) => void;
-  }) {
-  const { isMobile } = useSidebar();
+}: FrameProps & {
+  mobileUsage: ReactNode;
+  onUsageHostChange: (hostKey: string) => void;
+  onStatusCommandsChange: (state: WorkspaceStatusCommandsState) => void;
+}) {
+  const { isMobile, open: sidebarOpen } = useSidebar();
   const listScrollTop = useRef(0);
   const hosts = useMemo(() => state.initial?.hosts ?? [], [state.initial]);
   const nativeMobile = !native.isWebRuntime && Boolean(state.initial?.mobile);
@@ -374,7 +393,10 @@ function WorkspaceFrameInner({
     replacementParent,
     loadTerminals,
     readTerminals,
-    histories,
+    verifiedHistories,
+    historySyncState,
+    hasConfirmedFullHistory,
+    verifyCachedWorkspace,
     loadedHistoryHosts,
     historyError,
     removeError,
@@ -414,13 +436,16 @@ function WorkspaceFrameInner({
     },
   });
 
+  // A deliberate selection supersedes automatic restoration even if the
+  // selected row turns out to be missing, or Back cancels the check.
+  const [choseWorkspace, setChoseWorkspace] = useState(false);
   useWorkspaceRestoreAndRemoval({
     hosts,
-    histories,
+    histories: verifiedHistories,
     removalState,
     isMobile,
     selectedTarget,
-    lastWorkspaceTarget,
+    lastWorkspaceTarget: choseWorkspace ? undefined : lastWorkspaceTarget,
     openTarget,
   });
 
@@ -759,16 +784,163 @@ function WorkspaceFrameInner({
     void connection.selectHost(hostKey);
     setFolderHostKey(hostKey);
   };
+  const [checking, setChecking] = useState<WorkspaceCheck>();
+  const [failedCheck, setFailedCheck] = useState<WorkspaceCheck>();
+  const currentCheck = useRef<WorkspaceCheck>(undefined);
+  const cancelCheck = useCallback(() => {
+    const pending = Boolean(currentCheck.current);
+    currentCheck.current = undefined;
+    setChecking(undefined);
+    setFailedCheck(undefined);
+    return pending;
+  }, []);
+  useWebBackDepth(Number(Boolean(checking)));
+  // Invalidate only the pending navigation. Other consumers share the read.
+  useLayoutEffect(() => {
+    cancelCheck();
+    return () => {
+      currentCheck.current = undefined;
+    };
+  }, [
+    cancelCheck,
+    scope,
+    activeTabId,
+    teamsHost,
+    settingsOpen,
+    showConnection,
+    isMobile,
+    sidebarOpen,
+    folderHostKey,
+    creationOpen,
+    shellPickerOpen,
+    openingNotification,
+    terminalToOpen,
+    removalTarget,
+  ]);
+  useLayoutEffect(() => {
+    if (quickOpenAll || quickOpen) cancelCheck();
+  }, [quickOpenAll, quickOpen, cancelCheck]);
+  useLayoutEffect(() => {
+    const hostKey = checking?.hostKey ?? failedCheck?.hostKey;
+    if (!hostKey) return;
+    const phase = state.hostConnectionPhase[hostKey];
+    if (
+      !phase ||
+      phase === "revoked" ||
+      (failedCheck && hasConfirmedFullHistory[hostKey])
+    )
+      cancelCheck();
+  }, [
+    checking,
+    failedCheck,
+    state.hostConnectionPhase,
+    hasConfirmedFullHistory,
+    cancelCheck,
+  ]);
+  const registerBack = useCallback(
+    (back: () => boolean) => {
+      onBackHandler(() => cancelCheck() || back());
+    },
+    [cancelCheck, onBackHandler],
+  );
+
+  const showMissingWorkspace = useCallback(
+    (name: string) => {
+      notices.show({
+        key: "workspace-missing",
+        text: t("{name} is no longer in the list.").replace(
+          "{name}",
+          () => name,
+        ),
+      });
+    },
+    [t],
+  );
+
+  const checkWorkspace = useCallback(
+    async (check: WorkspaceCheck) => {
+      const { hostKey, path, workspacePath, name } = check;
+      currentCheck.current = check;
+      setChecking(check);
+      setFailedCheck(undefined);
+      const result = await verifyCachedWorkspace(hostKey, path);
+      if (currentCheck.current !== check) return;
+      currentCheck.current = undefined;
+      setChecking(undefined);
+      if (result.status === "error") {
+        setFailedCheck(check);
+        return;
+      }
+      if (
+        result.status === "found" &&
+        result.folder.inSidebar &&
+        samePath(result.folder.workspacePath, workspacePath)
+      ) {
+        const item = worktreesOf(result.folder).find((tree) =>
+          samePath(tree.path, path),
+        );
+        if (item) {
+          check.open(result.folder, item);
+          return;
+        }
+      }
+      showMissingWorkspace(name);
+    },
+    [verifyCachedWorkspace, showMissingWorkspace],
+  );
+
+  const chooseWorkspace = useCallback(
+    (
+      host: HostInfo,
+      folder: FolderHistoryItem,
+      item: Worktree,
+      open: WorkspaceCheck["open"],
+    ) => {
+      const hostKey = host.publicKey;
+      cancelCheck();
+      setChoseWorkspace(true);
+      if (hasConfirmedFullHistory[hostKey]) {
+        open(folder, item);
+        return;
+      }
+      void checkWorkspace({
+        hostKey,
+        workspacePath: folder.workspacePath,
+        path: item.path,
+        name:
+          folder.kind === "git"
+            ? worktreeLabel(item.branch, item.path, folder.workspacePath)
+            : basename(item.path),
+        open,
+      });
+    },
+    [cancelCheck, checkWorkspace, hasConfirmedFullHistory],
+  );
+  const dataNotices = useHostDataNotices({
+    hosts: navigationHosts,
+    state,
+    historySyncState,
+    hasConfirmedFullHistory,
+    hasPreviousList: (key) =>
+      sidebarFolders.some(({ host }) => host.publicKey === key),
+    onRetryHistory: refreshHistory,
+    terminalStatus,
+    onRetryTerminals: loadTerminals,
+    onRegisterAgain,
+    failedCheck: failedCheck && {
+      hostKey: failedCheck.hostKey,
+      name: failedCheck.name,
+      retry: () => checkWorkspace(failedCheck),
+    },
+  });
   const hostData = {
     hosts: navigationHosts,
     connectedHosts: state.connectedHosts,
     loadedHistoryHosts,
-    historyError,
-    onRetryHistory: refreshHistory,
-    terminalStatus,
-    onRetryTerminals: loadTerminals,
+    hasConfirmedFullHistory,
+    checking,
+    dataNotices,
   };
-  const dataNotices = hostDataNotices(hostData);
   const [terminalErrors, setTerminalErrors] = useState<
     Record<string, Record<string, string>>
   >({});
@@ -1052,6 +1224,19 @@ function WorkspaceFrameInner({
     setQuickOpenAll(nextOpen);
   }, []);
 
+  const selectWorktree = useCallback(
+    (host: HostInfo, folder: FolderHistoryItem, worktree: Worktree) =>
+      chooseWorkspace(host, folder, worktree, (verified, tree) =>
+        leaveTeams(() => {
+          unarchiveWorktreeKey(
+            worktreeOrgKey(host.publicKey, folder.workspacePath, worktree.path),
+          );
+          openTarget(host, verified, tree);
+        }),
+      ),
+    [chooseWorkspace, leaveTeams, unarchiveWorktreeKey, openTarget],
+  );
+
   const handleSelectQuickOpenEntry = useCallback(
     (entry: QuickOpenEntry) => {
       recordQuickOpenMru(entry.id);
@@ -1061,7 +1246,7 @@ function WorkspaceFrameInner({
         entry.worktreePath,
       );
       const host = hosts.find((item) => item.publicKey === entry.hostKey);
-      const folderEntry = allFolders.find(
+      const folderEntry = sidebarFolders.find(
         (item) =>
           item.host.publicKey === entry.hostKey &&
           item.folder.workspacePath === entry.workspacePath,
@@ -1074,12 +1259,9 @@ function WorkspaceFrameInner({
         : undefined;
 
       if (entry.target.kind === "worktree") {
-        if (!host || !folder) return;
-        leaveTeams(() => {
-          unarchiveWorktreeKey(orgKey);
-          setTeamsHost(undefined);
-          openTarget(host, folder, worktree);
-        });
+        if (!host || !folder || !worktree)
+          showMissingWorkspace(entry.worktreeName);
+        else selectWorktree(host, folder, worktree);
         return;
       }
 
@@ -1115,7 +1297,9 @@ function WorkspaceFrameInner({
       }
     },
     [
-      allFolders,
+      sidebarFolders,
+      selectWorktree,
+      showMissingWorkspace,
       hosts,
       leaveTeams,
       openAttention,
@@ -1133,12 +1317,15 @@ function WorkspaceFrameInner({
     isMobile,
     teamsHost,
     state,
-    histories,
+    histories: verifiedHistories,
     loadedHistoryHosts,
     historyError,
     selectedTarget,
     openTarget,
-    hasPendingTransition: hasPendingTransition || listTransition,
+    hasPendingTransition:
+      hasPendingTransition ||
+      listTransition ||
+      (choseWorkspace && !selectedTarget),
     workspace,
     activeTabId,
   });
@@ -1174,7 +1361,7 @@ function WorkspaceFrameInner({
     setVisitedTargets,
     openTarget,
     backToList,
-    onBackHandler,
+    onBackHandler: registerBack,
     shownMobileTab,
     hasPendingTransition:
       hasPendingTransition || listTransition || Boolean(launchingItem),
@@ -1244,12 +1431,14 @@ function WorkspaceFrameInner({
     worktree: Worktree,
     conversation: string,
   ) => {
-    setBoardToOpen({
-      hostKey: host.publicKey,
-      cwd: worktree.path,
-      conversation,
+    chooseWorkspace(host, folder, worktree, (verified, tree) => {
+      setBoardToOpen({
+        hostKey: host.publicKey,
+        cwd: tree.path,
+        conversation,
+      });
+      openTarget(host, verified, tree);
     });
-    openTarget(host, folder, worktree);
   };
 
   const target = selectedTarget;
@@ -1445,6 +1634,7 @@ function WorkspaceFrameInner({
   const mobileTerminalSearch = useRef<() => void>(null);
   const renderAll = createWorkspacePanelRenderer({
     startScreen,
+    isMobile,
     teamsHost,
     t,
     language,
@@ -1694,6 +1884,7 @@ function WorkspaceFrameInner({
               attention={listAttention}
               connectedHosts={state.connectedHosts}
               onOpen={(item) => {
+                cancelCheck();
                 listScrollTop.current = 0;
                 void openAttention(item);
               }}
@@ -1702,6 +1893,7 @@ function WorkspaceFrameInner({
           )
         }
         onAttention={() => {
+          cancelCheck();
           void openAttention(attentionItems[0]);
         }}
         t={t}
@@ -1737,18 +1929,15 @@ function WorkspaceFrameInner({
         }
         removeError={removeError}
         dragViews={!isMobile}
-        onSelectWorktree={(host, folder, worktree) =>
-          leaveTeams(() => {
-            setTeamsHost(undefined);
-            openTarget(host, folder, worktree);
+        onSelectWorktree={selectWorktree}
+        onNewTab={(host, folder, worktree) =>
+          chooseWorkspace(host, folder, worktree, (verified, tree) => {
+            dock.pendingPosition = undefined;
+            listStart.current = {};
+            openTarget(host, verified, tree);
+            setShellPicker("list");
           })
         }
-        onNewTab={(host, folder, worktree) => {
-          dock.pendingPosition = undefined;
-          listStart.current = {};
-          openTarget(host, folder, worktree);
-          setShellPicker("list");
-        }}
         onOpenBoard={openListBoard}
         onOpenCi={(host, folder, worktree, section) =>
           leaveTeams(() => {
@@ -1775,6 +1964,7 @@ function WorkspaceFrameInner({
           errors: childErrors,
           branches: worktreesByHost[hostKey] ?? {},
           onOpen: (child) => {
+            cancelCheck();
             const host = hosts.find((item) => item.publicKey === hostKey);
             const terminal = terminalLists[hostKey]?.terminals.find(
               (item) => item.id === child.terminalId,
@@ -1848,6 +2038,7 @@ function WorkspaceFrameInner({
         numberedTitlesByHost={numberedTitlesByHost}
         activeTerminalId={isMobile ? undefined : activeTerminalId}
         onOpenTerminal={(terminalId, hostKey) => {
+          cancelCheck();
           const host = hosts.find((item) => item.publicKey === hostKey);
           const summary = terminalLists[hostKey]?.terminals.find(
             (terminal) => terminal.id === terminalId,
@@ -1888,7 +2079,10 @@ function WorkspaceFrameInner({
           void removeFromSidebar(hostKey, folder)
         }
         onSettings={onSettings}
-        onRegisterNewHost={onRegisterNewHost}
+        onRegisterNewHost={() => {
+          cancelCheck();
+          onRegisterNewHost();
+        }}
       />
       <main
         hidden={listVisible}
@@ -1931,6 +2125,17 @@ function WorkspaceFrameInner({
           data-iori-layout-scope={scope}
           data-iori-current-worktree-path={target?.worktree.path}
         >
+          {target && !isMobile && !sidebarOpen && (
+            <div className="mx-3 shrink-0 empty:hidden">
+              <HostDataNotices
+                notices={dataNotices.filter(
+                  ({ source, phase }) =>
+                    source === "folders" || phase === "revoked",
+                )}
+                t={t}
+              />
+            </div>
+          )}
           {target && layoutError === "save" && (
             <WorkspaceInlineAlert>
               <p>{t("Could not save this workspace layout. Retry saving.")}</p>
@@ -2182,9 +2387,7 @@ function WorkspaceFrameInner({
   );
 }
 
-export function WorkspaceFrame(
-  props: WorkspaceFrameProps & PopoutReadingViewProps,
-) {
+export function WorkspaceFrame(props: FrameProps) {
   const isMobile = useIsMobile();
   const [usageHost, setUsageHost] = useState(props.state.host?.publicKey ?? "");
   const [statusCommands, setStatusCommands] =

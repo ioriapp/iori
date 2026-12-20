@@ -1,3 +1,5 @@
+import { connectClient } from "../../verification/host/client.mjs";
+import { holdCommand } from "./hold-command.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -1419,6 +1421,63 @@ test("受け入れただけで未取り込みの子のブランチは削除せ�
     assert.equal(git(path, "branch", "--list", branch), branch);
   }));
 
+test("別のworktreeにコミットしても取り込み済みの表示を保つ", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const { path, git, add } = await repository(dataRoot);
+    const kept = add("kept");
+    const changed = add("changed");
+    for (const tree of [kept, changed]) {
+      await commit(git, tree, basename(tree));
+      git(path, "merge", "--no-ff", basename(tree), "-m", "merge");
+    }
+    const events = await client.events();
+    await events.waitFor((event) => event.type === "snapshot");
+    await client.request("folders.open", { path });
+    const merged = (event, tree) =>
+      event.worktrees.find((item) => item.path === tree)?.merged;
+    const both = await events.waitFor(
+      (event) =>
+        event.type === "worktrees.changed" &&
+        merged(event, kept) &&
+        merged(event, changed),
+    );
+    await commit(git, changed, "new");
+    const start = events.values.indexOf(both);
+    await events.waitFor(
+      (event) =>
+        events.values.indexOf(event) > start &&
+        event.type === "worktrees.changed" &&
+        merged(event, changed) === false,
+    );
+    for (const event of events.values.slice(start))
+      if (event.type === "worktrees.changed")
+        assert.equal(merged(event, kept), true);
+  }));
+
+test("起動時にGitを読めなかったリポジトリの監視を履歴取得で再開する", (t) =>
+  runHostTest(t, async ({ client, dataRoot, restart }) => {
+    const { path, add } = await repository(dataRoot);
+    await client.request("folders.open", { path });
+    const gitPath = join(dataRoot, "bin", "git");
+    client = await restart({ whileStopped: () => rm(gitPath) });
+    const events = await client.events();
+    await events.waitFor((event) => event.type === "snapshot");
+    const first = add("during-outage");
+    await symlink(
+      execFileSync("which", ["git"], { encoding: "utf8" }).trim(),
+      gitPath,
+    );
+    await client.request("folders.history");
+    const added = (tree) =>
+      events.waitFor(
+        (event) =>
+          event.type === "worktrees.changed" &&
+          event.worktrees.some((item) => item.path === tree),
+      );
+    await added(first);
+    await added(add("after-recovery"));
+  }));
+
 test("外部Gitのworktree追加と削除を接続中のClientへ知らせる", (t) =>
   runHostTest(t, async ({ client, dataRoot, stage }) => {
     const { path, git, add } = await repository(dataRoot);
@@ -1475,10 +1534,13 @@ test(
       await commit(git, worktree, "task");
       const events = await client.events();
       await events.waitFor((event) => event.type === "snapshot");
-      const opened = await client.request("folders.open", { path });
-      assert.equal(
-        opened.folder.worktrees.find((item) => item.path === worktree).merged,
-        false,
+      await client.request("folders.open", { path });
+      await events.waitFor(
+        (event) =>
+          event.type === "worktrees.changed" &&
+          event.worktrees.some(
+            (item) => item.path === worktree && item.merged === false,
+          ),
       );
       stage("監視を始めて外部のworktree追加を受け取る");
       const marker = add("marker");
@@ -2589,81 +2651,72 @@ test("履歴の優先取得は別のリポジトリを待たず、履歴順と�
       path: other,
     });
     const linked = join(dataRoot, "linked");
-    client = await restart({ whileStopped: () => add("linked") });
-    const priority = (priorityPath) =>
-      client.request("folders.history", { priorityPath });
-    const partial = await priority(linked);
-    assert.equal(partial.partial, true);
-    assert.deepEqual(
-      partial.folders.map((item) => item.path),
-      [path],
-    );
-    assert.equal(partial.folders[0].port, folder.port);
-    const worktree = partial.folders[0].worktrees.find(
-      (item) => item.path === linked,
-    );
-    assert.equal(worktree.port, undefined);
-    assert.equal(worktree.merged, undefined);
-    assert.deepEqual(await priority(dataRoot), { folders: [], partial: true });
-
-    // Hold the unrelated Git process until the selected folder has arrived.
-    const server = createServer();
-    const sockets = [];
-    server.on("connection", (socket) => {
-      sockets.push(socket);
-      if (sockets.length > 1) socket.end();
-    });
-    server.listen(0, "127.0.0.1");
-    await once(server, "listening");
-    const release = () => {
-      server.close();
-      for (const socket of sockets) socket.end();
-    };
-    t.signal.addEventListener("abort", release, { once: true });
+    const hold = await holdCommand(t);
     const gitPath = join(dataRoot, "bin", "git");
     const git = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
-    await rm(gitPath);
-    await writeFile(
-      gitPath,
-      `#!/bin/sh
+    try {
+      client = await restart({
+        whileStopped: async () => {
+          add("linked");
+          await rm(gitPath);
+          await writeFile(
+            gitPath,
+            `#!/bin/sh
 if [ "$2" = '${other}' ] && [ "$4" = "--show-toplevel" ]; then
-  '${process.execPath}' -e 'require("node:net").connect(${server.address().port}, "127.0.0.1")'
+  '${process.execPath}' -e 'require("node:net").connect(${hold.port}, "127.0.0.1")'
 fi
 exec '${git}' "$@"
 `,
-      { mode: 0o755 },
-    );
-    stage(
-      "全件取得で別のリポジトリを読んでいる間に、選択したフォルダーを取得する",
-    );
-    const blocked = once(server, "connection");
-    const all = client.request("folders.history");
-    try {
-      await blocked;
-      const selected = await priority(path);
-      assert.equal(selected.partial, true);
+            { mode: 0o755 },
+          );
+        },
+      });
+      await hold.blocked;
+      stage(
+        "ほかのリポジトリの検証を待たず、停止中に追加したworktreeを取得する",
+      );
+      const events = await client.events();
+      await events.waitFor((event) =>
+        event.type === "snapshot"
+          ? event.folders.some((item) =>
+              item.worktrees?.some((tree) => tree.path === linked),
+            )
+          : event.type === "worktrees.changed" &&
+            event.worktrees.some((tree) => tree.path === linked),
+      );
+      const priority = (priorityPath) =>
+        client.request("folders.history", { priorityPath });
+      const partial = await priority(linked);
+      assert.equal(partial.partial, true);
       assert.deepEqual(
-        selected.folders.map((item) => item.path),
+        partial.folders.map((item) => item.path),
         [path],
       );
-      assert.equal(selected.folders[0].openedAt, folder.openedAt);
-      assert.equal(sockets.length, 1);
+      assert.equal(partial.folders[0].port, folder.port);
+      assert.equal(partial.folders[0].openedAt, folder.openedAt);
+      assert.deepEqual(await priority(dataRoot), {
+        folders: [],
+        partial: true,
+      });
+      const full = await client.request("folders.history");
+      assert.equal(full.partial, undefined);
+      assert.deepEqual(
+        full.folders.map(({ path, openedAt }) => [path, openedAt]),
+        [
+          [other, recent.openedAt],
+          [path, folder.openedAt],
+        ],
+      );
+      assert.ok(
+        full.folders[1].worktrees.find((item) => item.path === linked).port,
+      );
+      assert.equal(
+        partial.folders[0].worktrees.find((item) => item.path === linked).port,
+        full.folders[1].worktrees.find((item) => item.path === linked).port,
+      );
     } finally {
-      t.signal.removeEventListener("abort", release);
-      release();
+      hold.release();
     }
-    const full = await all;
-    assert.equal(full.partial, undefined);
-    assert.deepEqual(
-      full.folders.map(({ path, openedAt }) => [path, openedAt]),
-      [
-        [other, recent.openedAt],
-        [path, folder.openedAt],
-      ],
-    );
-    assert.ok(
-      full.folders[1].worktrees.find((item) => item.path === linked).port,
-    );
   }));
 
 test("ポート割り当てを再起動後も保持し、実行コマンドを同じタブで停止・再実行する", (t) =>
@@ -2702,6 +2755,15 @@ test("ポート割り当てを再起動後も保持し、実行コマンドを�
     await (await client.terminal(terminalId, { cols: 500 })).output(expected);
     client = await restart({
       whileStopped: () => git(path, "worktree", "remove", external),
+    });
+    const changes = await client.events();
+    await changes.waitFor((event) => {
+      const trees =
+        event.type === "snapshot"
+          ? event.folders?.find((item) => item.workspacePath === path)
+              ?.worktrees
+          : event.type === "worktrees.changed" && event.worktrees;
+      return trees && !trees.some((tree) => tree.path === external);
     });
     const folder = (await client.request("folders.history")).folders.find(
       (folder) => folder.workspacePath === path,
@@ -2835,4 +2897,96 @@ test("finish の削除前コマンドが失敗したら子の worktree を保持
       "--skip-remove-command",
     ]);
     assert.equal(await exists(child.cwd), false);
+  }));
+
+test("再起動直後も複数のClientがマージ判定を待たずに一覧を取得し、削除時は最新の状態を確認する", (t) =>
+  runHostTest(t, async ({ client, dataRoot, restart, stage }) => {
+    const { path, git, add } = await repository(dataRoot);
+    const linked = add("picked");
+    await commit(git, linked, "picked");
+    git(path, "cherry-pick", git(linked, "rev-parse", "HEAD"));
+    const { folder } = await client.request("folders.open", { path });
+    const listing = await holdCommand(t);
+    const hold = await holdCommand(t);
+    const log = join(dataRoot, "git-list");
+    const gitPath = join(dataRoot, "bin", "git");
+    const executable = execFileSync("which", ["git"], {
+      encoding: "utf8",
+    }).trim();
+    let second, events;
+    try {
+      stage("Gitのマージ判定を保留する");
+      client = await restart({
+        whileStopped: async () => {
+          await rm(gitPath);
+          await writeFile(
+            gitPath,
+            `#!/bin/sh
+case "$*" in
+  *"rev-list --count"*) '${process.execPath}' -e 'require("node:net").connect(${hold.port}, "127.0.0.1")' ;;
+  *"worktree list"*) echo list >> '${log}'
+    '${process.execPath}' -e 'require("node:net").connect(${listing.port}, "127.0.0.1").on("error",()=>{})' ;;
+esac
+exec '${executable}' "$@"
+`,
+            { mode: 0o755 },
+          );
+        },
+      });
+      await listing.blocked;
+      second = await connectClient(dataRoot);
+      events = await client.events();
+      const snapshot = await events.waitFor(
+        (event) => event.type === "snapshot",
+      );
+      const tree = (folder) =>
+        folder.worktrees.find((item) => item.path === linked);
+      assert.deepEqual(tree(snapshot.folders[0]), tree(folder));
+      assert.equal(tree(snapshot.folders[0]).merged, undefined);
+      assert.deepEqual(
+        (await client.request("folders.history")).folders,
+        snapshot.folders,
+      );
+      listing.release();
+      await hold.blocked;
+      stage("複数のClientが同時に取得する");
+
+      const results = await Promise.all(
+        [client, second, client, second].map((connection) =>
+          connection.request("folders.history"),
+        ),
+      );
+      for (const result of results)
+        assert.deepEqual(result.folders, snapshot.folders);
+      assert.equal(await readFile(log, "utf8"), "list\n");
+    } finally {
+      listing.release();
+      await rm(gitPath);
+      await symlink(executable, gitPath);
+      hold.release();
+      await second?.close();
+    }
+    stage("マージ結果の通知後に追加のコミットを作り、削除時の判定を確認する");
+    await events.waitFor(
+      (event) =>
+        event.type === "worktrees.changed" &&
+        event.worktrees.some((tree) => tree.path === linked && tree.merged),
+    );
+    await commit(git, linked, "new");
+    const preview = await client.request("worktrees.preview", { path: linked });
+    assert.equal(preview.items[0].merged, false);
+    assert.equal(preview.items[0].deleteBranch, false);
+    assert.ok((await remove(client, preview, [linked])).outcomes[0].removed);
+    assert.equal(git(path, "branch", "--list", "picked"), "picked");
+    assert.ok(
+      !(await client.request("folders.history")).folders[0].worktrees.some(
+        (tree) => tree.path === linked,
+      ),
+    );
+    const created = await create(client, path, "fresh");
+    assert.ok(
+      (await client.request("folders.history")).folders[0].worktrees.some(
+        (tree) => tree.path === created.path,
+      ),
+    );
   }));

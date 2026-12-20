@@ -21,6 +21,7 @@ import {
   locallyRemoving,
 } from "./worktree-removal-flow.ts";
 import ioriIcon from "./assets/iori-icon.svg";
+import { MiddleEllipsis } from "./MiddleEllipsis.tsx";
 import { connection } from "./connection.ts";
 import { useForgeStatus, forgeKey } from "./forge-status.ts";
 import { issueRepositoryKey } from "./issues/issue-repositories.ts";
@@ -49,7 +50,7 @@ import {
 import { basename } from "./workspace-panel.tsx";
 import { disambiguateWorktreeLabels } from "./terminal/terminal-disambiguation.ts";
 import {
-  hostDataNotices,
+  HostIndicator,
   HostDataNotices,
 } from "./workspace/HostDataNotices.tsx";
 import { isStalledCliStatus, useTick } from "./CliStatus.tsx";
@@ -131,10 +132,13 @@ export function Navigation({
   onCloseAllTerminals,
   onRestartCommand,
   onStopCommand,
-  ...hostData
+  hosts,
+  connectedHosts,
+  loadedHistoryHosts,
+  hasConfirmedFullHistory,
+  dataNotices,
+  checking,
 }: NavigationProps) {
-  const { hosts, connectedHosts, loadedHistoryHosts } = hostData;
-  const dataNotices = hostDataNotices(hostData);
   const removalState = useWorktreeRemovalFlow();
   const isRemoving = (hostKey: string, path: string) =>
     locallyRemoving(removalState, hostKey, path) ||
@@ -344,17 +348,6 @@ export function Navigation({
     else next.add(key);
     onArchivedChange?.([...next]);
   };
-  const unarchiveAndSelect = (
-    host: HostInfo,
-    folder: FolderHistoryItem,
-    item: Worktree,
-  ) => {
-    const key = worktreeOrgKey(host.publicKey, folder.workspacePath, item.path);
-    if (archivedSet.has(key)) {
-      onArchivedChange?.((archivedKeys ?? []).filter((entry) => entry !== key));
-    }
-    onSelectWorktree(host, folder, item);
-  };
   const toggleArchiveRepo = (repoKey: string) => {
     setExpandedArchiveRepos((current) => {
       const next = new Set(current);
@@ -417,7 +410,9 @@ export function Navigation({
         now={now}
         t={t}
         onSelectWorktree={onSelectWorktree}
-        onUnarchiveAndOpen={() => unarchiveAndSelect(host, folder, item)}
+        checking={
+          checking?.hostKey === host.publicKey && checking.path === item.path
+        }
         onTogglePin={() => togglePin(orgKey)}
         onToggleArchive={() => toggleArchive(orgKey)}
         onCreate={onCreate}
@@ -549,7 +544,7 @@ export function Navigation({
                 <CollapsibleTrigger asChild>
                   <SortableRowButton
                     sortable={!needle && !activeOnly}
-                    className="nav-repository-button h-auto min-h-6.5 min-w-0 flex-1 touch-manipulation gap-1.5 px-1.5 py-0.5 text-sm font-semibold tracking-[-0.01em] text-foreground mobile:min-h-[36px] pointer-coarse:min-h-[36px]"
+                    className="nav-repository-button h-auto min-h-6.5 min-w-0 flex-1 touch-manipulation gap-1.5 px-1.5 py-0.5 text-sm font-semibold tracking-[-0.01em] text-foreground mobile:min-h-[40px] pointer-coarse:min-h-[40px]"
                     data-iori-repository-path={folder.workspacePath}
                     data-iori-workspace-path={folder.workspacePath}
                     title={folder.workspacePath}
@@ -560,9 +555,10 @@ export function Navigation({
                       strokeWidth={1.25}
                       aria-hidden="true"
                     />
-                    <span className="truncate">
-                      {basename(folder.workspacePath)}
-                    </span>
+                    <MiddleEllipsis
+                      text={basename(folder.workspacePath)}
+                      className="min-w-0 flex-1 overflow-hidden whitespace-nowrap"
+                    />
                   </SortableRowButton>
                 </CollapsibleTrigger>
               </ContextMenuTrigger>
@@ -658,7 +654,7 @@ export function Navigation({
                       <button
                         type="button"
                         data-iori-action="archived-toggle"
-                        className="flex h-auto min-h-6 w-full cursor-pointer items-center gap-1.5 rounded-md py-0.5 pr-1.5 pl-3.5 text-left text-xs font-normal text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground mobile:min-h-[36px] pointer-coarse:min-h-[36px]"
+                        className="flex h-auto min-h-6 w-full cursor-pointer items-center gap-1.5 rounded-md py-0.5 pr-1.5 pl-3.5 text-left text-xs font-normal text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground mobile:min-h-[40px] pointer-coarse:min-h-[40px]"
                       >
                         <Archive
                           className="size-3.5 shrink-0 text-muted-foreground"
@@ -729,17 +725,13 @@ export function Navigation({
     const open =
       !collapsed.has(id) || (!isMobile && (Boolean(needle) || activeOnly));
     const connected = connectedHosts.includes(host.publicKey);
-    const foldersReady = notices.every(({ source }) => source === "terminals");
+    const foldersReady = hasConfirmedFullHistory[host.publicKey];
 
     return (
       <SortableSidebarItem
         id={host.publicKey}
         disabled={Boolean(needle) || activeOnly}
-        className={cn(
-          SORTABLE_ITEM_CLASS,
-          "nav-host-section mt-4 first:mt-1",
-          isMobile && !connected && "opacity-70",
-        )}
+        className={cn(SORTABLE_ITEM_CLASS, "nav-host-section mt-4 first:mt-1")}
         key={host.publicKey}
       >
         <Collapsible open={open} onOpenChange={(value) => toggle(id, value)}>
@@ -749,25 +741,28 @@ export function Navigation({
                 sortable={!needle && !activeOnly}
                 className="nav-host-title flex h-auto min-h-6 min-w-0 flex-1 touch-manipulation items-center gap-1.5 px-3 py-1 text-xs font-medium tracking-[0.005em] text-muted-foreground mobile:min-h-[40px] pointer-coarse:min-h-[40px]"
                 data-iori-host-key={host.publicKey}
+                title={host.hostName}
               >
-                <span className="nav-host-name min-w-0 truncate">
-                  {host.hostName}
-                </span>
-                {host.os && (
-                  <span className="nav-host-os ml-auto shrink-0 text-2xs font-normal text-muted-foreground">
-                    {host.os}
-                  </span>
-                )}
-                <span
-                  className={cn(
-                    "nav-connected-mark size-1.5 shrink-0 rounded-full",
-                    host.os ? "ml-1" : "ml-auto",
-                    connected ? "bg-status-running" : "bg-status-stopped",
-                  )}
-                  data-connected={connected}
-                  role="img"
-                  aria-label={t(connected ? "Connected" : "Disconnected")}
+                <MiddleEllipsis
+                  text={host.hostName}
+                  className="nav-host-name min-w-0 flex-1 overflow-hidden tracking-normal whitespace-nowrap"
                 />
+                <span className="ml-auto inline-flex shrink-0 items-center gap-2">
+                  {host.os && (
+                    <span className="nav-host-os shrink-0 text-2xs font-normal text-muted-foreground">
+                      {host.os}
+                    </span>
+                  )}
+                  <HostIndicator
+                    notice={
+                      open && connected
+                        ? undefined
+                        : (notices.find((notice) => !notice.loading) ??
+                          notices[0])
+                    }
+                    t={t}
+                  />
+                </span>
               </SortableRowButton>
             </CollapsibleTrigger>
             <Button
@@ -801,12 +796,12 @@ export function Navigation({
             </Button>
           </div>
           <CollapsibleContent>
-            {notices.length > 0 && (
-              <div className="mx-3">
-                <HostDataNotices notices={notices} showName={false} t={t} />
-              </div>
-            )}
-            <SidebarMenu className="gap-0">
+            <SidebarMenu
+              className={cn(
+                "gap-0",
+                !connected && "[&>.nav-workspace]:opacity-85",
+              )}
+            >
               {(!isMobile ||
                 matching(`${host.hostName} ${t("AI Agents/Teams")}`)) && (
                 <SidebarMenuItem className="mx-1.5">
@@ -825,6 +820,11 @@ export function Navigation({
                   </SidebarMenuButton>
                 </SidebarMenuItem>
               )}
+              {(isMobile || sidebarOpen) && notices.length > 0 && (
+                <li className="mx-3 empty:hidden">
+                  <HostDataNotices notices={notices} showName={false} t={t} />
+                </li>
+              )}
               <SidebarSort
                 ids={own.map(({ folder }) => folder.workspacePath)}
                 disabled={Boolean(needle) || activeOnly}
@@ -833,7 +833,7 @@ export function Navigation({
               >
                 {rows}
               </SidebarSort>
-              {own.length === 0 && foldersReady && !needle && (
+              {own.length === 0 && foldersReady && !needle && !activeOnly && (
                 <SidebarMenuItem className="nav-worktree mx-1.5">
                   <SidebarMenuButton
                     className="nav-add-folder h-auto min-h-8 gap-2 px-2 py-1 text-sm text-muted-foreground mobile:min-h-[40px] pointer-coarse:min-h-[40px]"
@@ -867,6 +867,8 @@ export function Navigation({
     ({ source }) => source === "folders",
   );
 
+  const showActiveCount =
+    isMobile && (activeCount > 0 || dataNotices.length === 0);
   const filterButton = (
     <Button
       type="button"
@@ -874,7 +876,9 @@ export function Navigation({
       size={isMobile ? "sm" : "icon-sm"}
       aria-pressed={activeOnly}
       aria-label={
-        isMobile ? `${t("Active only")} ${activeCount}` : t("Active only")
+        showActiveCount
+          ? `${t("Active only")} ${activeCount}`
+          : t("Active only")
       }
       title={t("Active only")}
       data-iori-action="sidebar-active-filter"
@@ -892,7 +896,10 @@ export function Navigation({
       <ListFilter className="size-3.5" aria-hidden="true" />
       {isMobile && (
         <>
-          {t("Active only")} <span className="tabular-nums">{activeCount}</span>
+          {t("Active only")}{" "}
+          {showActiveCount && (
+            <span className="tabular-nums">{activeCount}</span>
+          )}
         </>
       )}
     </Button>

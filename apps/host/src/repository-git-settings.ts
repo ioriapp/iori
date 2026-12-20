@@ -36,7 +36,10 @@ export async function repositoryGitSettings(
   store: HostStore,
   detection: ForgeDetection,
 ): Promise<RepositoryGitSettings> {
-  const mainPath = await repositoryMainPath(path);
+  const known = store.workspaceIndex?.known(path);
+  const mainPath = known?.isGit
+    ? known.workspacePath
+    : await repositoryMainPath(path);
   const rawRemotes = await readRemoteUrls(mainPath);
   const otherPaths = [
     ...new Set(

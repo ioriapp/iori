@@ -46,6 +46,7 @@ async function connectHost(
   const streams: Subscription[] = [];
   const disconnected: string[] = [];
   const cancelled: string[] = [];
+  const cleared: string[] = [];
   mockWindows("main");
   mockIPC(
     (command, args) => {
@@ -55,6 +56,14 @@ async function connectHost(
           hosts: [host],
           mobile: true,
         };
+      if (
+        command === "native_save_view" &&
+        args &&
+        "scope" in args &&
+        "value" in args &&
+        args.value === null
+      )
+        cleared.push(String(args.scope));
       if (command === "native_connect")
         return { connectionId: crypto.randomUUID() };
       if (command === "native_disconnect" && args && "connectionId" in args)
@@ -65,6 +74,16 @@ async function connectHost(
       const { method } = JSON.parse(String(args.json));
       if (command === "native_request") {
         requests.push(method);
+        if (method === "teams.list")
+          return JSON.stringify({
+            ok: true,
+            result: { teams: [], templates: {}, cliNames: {}, limits: {} },
+          });
+        if (method === "automation.list")
+          return JSON.stringify({
+            ok: true,
+            result: { automations: [], timeZone: "UTC" },
+          });
         if (method === "pair") {
           const device = {
             publicKey: snapshot.currentDevicePublicKey,
@@ -99,11 +118,24 @@ async function connectHost(
   assert.equal(streams.length, 1);
   const history = () =>
     controller.requestHost(host.publicKey, "folders.history", {});
-  return { controller, history, streams, requests, cancelled, disconnected };
+  return {
+    controller,
+    history,
+    streams,
+    requests,
+    cancelled,
+    disconnected,
+    cleared,
+  };
 }
 
 test("Host requests wait for the event snapshot without a separate host.info request", async (t) => {
   const { controller, history, streams, requests } = await connectHost(t);
+  assert.equal(
+    controller.getSnapshot().hostConnectionPhase[host.publicKey],
+    "connecting",
+  );
+  assert.equal(controller.getSnapshot().disconnectedAt, undefined);
   const reading = history();
   const stream = streams[0]!;
   await deliver({ ...stream, subscriptionId: "another-watch" }, snapshot);
@@ -122,6 +154,19 @@ test("Host requests wait for the event snapshot without a separate host.info req
   assert.deepEqual(requests, ["folders.history", "host.info"]);
 });
 
+test("team and automation lists share only concurrent reads on a Host", async (t) => {
+  const { controller, streams, requests } = await connectHost(t);
+  await deliver(streams[0]!, snapshot);
+  for (const method of ["teams.list", "automation.list"] as const) {
+    const read = () => controller.requestHost(host.publicKey, method, {});
+    const [first, second] = await Promise.all([read(), read()]);
+    assert.ok(first?.ok && second?.ok);
+    assert.equal(requests.filter((name) => name === method).length, 1);
+    assert.ok((await read())?.ok);
+    assert.equal(requests.filter((name) => name === method).length, 2);
+  }
+});
+
 test("a failed subscription send retries on a fresh connection and accepts an early snapshot", async (t) => {
   let first = true;
   const { controller, history, streams, disconnected } = await connectHost(
@@ -135,6 +180,11 @@ test("a failed subscription send retries on a fresh connection and accepts an ea
     },
   );
   assert.equal(controller.getSnapshot().connected, false);
+  assert.equal(
+    controller.getSnapshot().hostConnectionPhase[host.publicKey],
+    "reconnecting",
+  );
+  assert.equal(controller.getSnapshot().disconnectedAt, undefined);
   assert.deepEqual(disconnected, [streams[0]!.connectionId]);
   assert.ok((await history())?.ok);
   assert.notEqual(streams[1]!.connectionId, streams[0]!.connectionId);
@@ -154,6 +204,28 @@ test("a subscription rejection before the native reply revokes the device", asyn
   await deliver(streams[0]!, snapshot);
   assert.equal(controller.getSnapshot().connected, false);
   assert.equal(streams.length, 1);
+});
+
+test("revocation and forgetting a Host clear its saved workspace list", async (t) => {
+  const { controller, streams, cleared } = await connectHost(t);
+  const scope = `workspace-catalog:${host.publicKey}`;
+  await deliver(streams[0]!, snapshot);
+  await deliver(streams[0]!, {
+    type: "device.revoked",
+    publicKey: snapshot.currentDevicePublicKey,
+  });
+  await setImmediate();
+  assert.equal(
+    controller.getSnapshot().hostConnectionPhase[host.publicKey],
+    "revoked",
+  );
+  assert.deepEqual(cleared, [scope]);
+  await controller.forgetHost(host.publicKey);
+  assert.deepEqual(cleared, [scope, scope]);
+  assert.equal(
+    controller.getSnapshot().hostConnectionPhase[host.publicKey],
+    undefined,
+  );
 });
 
 test("a lost first snapshot after registration retries without reusing the invitation", async (t) => {

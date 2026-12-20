@@ -4,6 +4,7 @@ use crate::{
     http::{self, Site, Web},
     storage,
 };
+use axum::serve::ListenerExt;
 use qrcode::{QrCode, render::unicode::Dense1x2};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -174,7 +175,10 @@ async fn serve(dir: &Path, static_dir: Option<&Path>) -> io::Result<()> {
     let web = Web::open(dir, site, http::assets(static_dir)?).await?;
     let public = TcpListener::bind(config.listen)
         .await
-        .map_err(io_stage("listen"))?;
+        .map_err(io_stage("listen"))?
+        .tap_io(|socket| {
+            let _ = socket.set_nodelay(true);
+        });
     let local = TcpListener::bind(("127.0.0.1", 0))
         .await
         .map_err(io_stage("control_listen"))?;

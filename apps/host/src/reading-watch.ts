@@ -88,6 +88,7 @@ export async function watchReading(
   scope: "files" | "file" | "git",
   send: (paths: string[] | undefined) => Promise<void>,
   failed: Failure,
+  store?: import("./store.ts").HostStore,
 ): Promise<() => void> {
   const stops: Array<() => void> = [];
   const stop = () => {
@@ -108,7 +109,7 @@ export async function watchReading(
       );
       if (scope === "files")
         stops.push(
-          watchFilesSettings(await filesWorkspacePath(base), () =>
+          watchFilesSettings(await filesWorkspacePath(base, store), () =>
             changed(undefined),
           ),
         );

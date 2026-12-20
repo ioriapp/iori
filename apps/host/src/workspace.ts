@@ -5,7 +5,10 @@ import {
   readWorktreeCreatedAt,
   worktreeStateReader,
 } from "./worktree-state.ts";
-import { mapWithConcurrency } from "./resource-limits.ts";
+import {
+  createConcurrencyLimiter,
+  mapWithConcurrency,
+} from "./resource-limits.ts";
 import { spawn } from "node:child_process";
 import { watch, type FSWatcher } from "node:fs";
 import { mkdir, realpath, readdir, readFile, stat } from "node:fs/promises";
@@ -32,9 +35,11 @@ import { HostStore, type Mutation, type StoreContext } from "./store.ts";
 import { folderRoots } from "./folders-native.ts";
 
 const WORKSPACE_READ_CONCURRENCY = 4;
+const compareWorkspace = createConcurrencyLimiter(WORKSPACE_READ_CONCURRENCY);
 
 interface ListedWorktree extends Worktree {
   gitDirectory?: string;
+  head?: string;
 }
 
 interface GitWorktree extends ListedWorktree {
@@ -42,6 +47,7 @@ interface GitWorktree extends ListedWorktree {
 }
 
 interface GitWorkspace {
+  worktreesModified?: number;
   workspacePath: string;
   commonDirectory: string;
   worktrees: GitWorktree[];
@@ -120,10 +126,12 @@ function publicWorktrees(
   worktrees: ListedWorktree[],
   removing: ReadonlyMap<string, number>,
 ): Worktree[] {
-  return worktrees.map(({ gitDirectory: _gitDirectory, ...item }) => ({
-    ...item,
-    ...(removing.has(item.path) ? { removing: true } : {}),
-  }));
+  return worktrees.map(
+    ({ gitDirectory: _gitDirectory, head: _head, ...item }) => ({
+      ...item,
+      ...(removing.has(item.path) ? { removing: true } : {}),
+    }),
+  );
 }
 
 async function worktreeGitDirectory(path: string): Promise<string | undefined> {
@@ -167,10 +175,18 @@ async function readGitWorktrees(commonDirectory: string) {
   const paths = await mapWithConcurrency(
     records,
     WORKSPACE_READ_CONCURRENCY,
-    async ({ path, branch, detached }) => {
-      const canonical = await realpath(normalize(path)).catch(() => undefined);
+    async ({ path, branch, detached, head }) => {
+      const canonical = await realpath(normalize(path)).catch((error) => {
+        if (
+          ["path_not_found", "not_a_directory"].includes(
+            filesystemErrorCode(error),
+          )
+        )
+          return undefined;
+        throw error;
+      });
       if (canonical && (await pathIsDirectory(canonical)))
-        return { path: canonical, branch, detached };
+        return { path: canonical, branch, detached, head };
     },
   );
   const existing = await mapWithConcurrency(
@@ -202,22 +218,12 @@ async function listGitWorktrees(
         store.releaseWorktreePort(path);
     }
   }
-  const state = await worktreeStateReader(primaryPath, existing);
-  // Allocate in Git's order regardless of when the reads completed.
   for (const worktree of existing)
     worktree.port = await store.ensureWorktreePort(worktree.path, primaryPath);
-  return mapWithConcurrency(
-    existing,
-    WORKSPACE_READ_CONCURRENCY,
-    async (worktree): Promise<GitWorktree> => {
-      const { path, branch, primary, gitDirectory } = worktree;
-      return {
-        ...worktree,
-        gitDirectory: gitDirectory ?? commonDirectory,
-        merged: !primary && (await state(path, branch, gitDirectory)).merged,
-      };
-    },
-  );
+  return existing.map((item) => ({
+    ...item,
+    gitDirectory: item.gitDirectory ?? commonDirectory,
+  }));
 }
 
 async function locateGitWorkspace(path: string) {
@@ -246,18 +252,26 @@ async function locateGitWorkspace(path: string) {
   return { commonDirectory, topLevel: outputLine(topLevel.stdout) };
 }
 
+async function worktreesModified(commonDirectory: string) {
+  return stat(join(commonDirectory, "worktrees"))
+    .then((info) => info.mtimeMs)
+    .catch(() => undefined);
+}
+
 async function inspectGitWorkspace(
   path: string,
-  store: HostStore,
+  list: (directory: string) => Promise<GitWorktree[]>,
 ): Promise<GitWorkspace | undefined> {
   const repository = await locateGitWorkspace(path);
   if (!repository) return undefined;
   const { commonDirectory, topLevel } = repository;
-  const worktrees = await listGitWorktrees(commonDirectory, store);
+  const modified = await worktreesModified(commonDirectory);
+  const worktrees = await list(commonDirectory);
   const primary = worktrees.find((worktree) => worktree.primary);
   return {
     workspacePath: primary?.path ?? (await realpath(normalize(topLevel))),
     commonDirectory,
+    worktreesModified: modified,
     worktrees,
   };
 }
@@ -321,13 +335,14 @@ export async function browseFolders(
 async function inspectOpenedFolder(
   requestedPath: string,
   store: HostStore,
+  inspect: (path: string) => Promise<GitWorkspace | undefined>,
 ): Promise<{ folder: FolderHistoryItem; workspace?: GitWorkspace }> {
   try {
     const path = requireHostPath(requestedPath);
     const canonicalPath = await realpath(path);
     const info = await stat(canonicalPath);
     if (!info.isDirectory()) throw new WorkspaceError("not_a_directory");
-    const gitWorkspace = await inspectGitWorkspace(canonicalPath, store);
+    const gitWorkspace = await inspect(canonicalPath);
     return {
       folder: {
         port: await store.ensureWorktreePort(
@@ -382,41 +397,142 @@ async function worktreeWatchDirectories(
 }
 
 class WorktreeWatcher {
-  readonly #store: HostStore;
   readonly workspacePath: string;
-  readonly #commonDirectory: string;
-  readonly #onChange: (event: Event) => void;
+  readonly commonDirectory: string;
+  readonly #publish: (worktrees: GitWorktree[]) => void;
+  readonly #refreshList: () => Promise<GitWorktree[]>;
   readonly #onGitChange: (paths: string[]) => void;
-  readonly #removing: ReadonlyMap<string, number>;
   readonly #watchers = new Map<string, FSWatcher>();
   readonly #watchFailures = new Map<string, number>();
-  #worktrees: Worktree[];
-  #gitWorktrees: GitWorktree[];
-  readonly #batch = batchChanges(() => this.#refresh());
+  #gitWorktrees: GitWorktree[] = [];
+  readonly #batch = batchChanges(async () => {
+    if (this.#dirty) await this.#scan();
+  });
+  #scanning?: Promise<void>;
+  #dirty = false;
   #closed = false;
+  #generation = 0;
+  #full = false;
 
   constructor(
-    workspacePath: string,
-    commonDirectory: string,
-    worktrees: GitWorktree[],
-    onChange: (event: Event) => void,
+    workspace: GitWorkspace,
+    refreshList: () => Promise<GitWorktree[]>,
+    publish: (worktrees: GitWorktree[]) => void,
     onGitChange: (paths: string[]) => void,
-    removing: ReadonlyMap<string, number>,
-    store: HostStore,
   ) {
-    this.#store = store;
-    this.workspacePath = workspacePath;
-    this.#commonDirectory = commonDirectory;
-    this.#removing = removing;
-    this.#worktrees = publicWorktrees(worktrees, removing);
-    this.#gitWorktrees = worktrees;
-    this.#onChange = onChange;
+    this.workspacePath = workspace.workspacePath;
+    this.commonDirectory = workspace.commonDirectory;
+    this.#refreshList = refreshList;
+    this.#publish = publish;
     this.#onGitChange = onGitChange;
   }
 
-  async start(): Promise<void> {
+  update(trees: GitWorktree[], modified?: number) {
+    if (this.#closed) return;
+    const initial = !this.#gitWorktrees.length;
+    const generation = ++this.#generation;
+    if (trees !== this.#gitWorktrees) {
+      const previous = new Map(
+        this.#gitWorktrees.map((tree) => [tree.path, tree]),
+      );
+      trees = trees.map((tree) => {
+        const old = previous.get(tree.path);
+        return old &&
+          !tree.primary &&
+          old.branch === tree.branch &&
+          old.head === tree.head &&
+          old.detached === tree.detached
+          ? { ...tree, merged: old.merged }
+          : { ...tree };
+      });
+      this.#gitWorktrees = trees;
+      this.#publish(trees);
+    }
+    void this.#observe(trees, generation, initial, modified).catch(() => {});
+  }
+
+  async #observe(
+    trees: GitWorktree[],
+    generation: number,
+    initial: boolean,
+    modified?: number,
+  ) {
     await this.#syncWatchers();
-    this.#queueRefresh();
+    if (this.#closed || generation !== this.#generation) return;
+    // Close the window between Git's first listing and watch registration.
+    // Only rescan if worktree metadata or a checked-out branch actually changed.
+    if (
+      initial &&
+      (modified !== (await worktreesModified(this.commonDirectory)) ||
+        !(await this.#sameBranches()))
+    ) {
+      if (!this.#closed && generation === this.#generation)
+        this.#queueRefresh();
+      return;
+    }
+    if (trees.length > 1)
+      await compareWorkspace(async () => {
+        if (!this.#closed && generation === this.#generation)
+          await this.#compare(trees, generation);
+      });
+  }
+
+  async #sameBranches() {
+    const same = await mapWithConcurrency(
+      this.#gitWorktrees,
+      WORKSPACE_READ_CONCURRENCY,
+      async (tree) => {
+        const head = await readFile(
+          join(tree.gitDirectory, "HEAD"),
+          "utf8",
+        ).catch(() => "");
+        return tree.detached
+          ? head.trim() === tree.head
+          : tree.branch && head.trim() === "ref: refs/heads/" + tree.branch;
+      },
+    );
+    return same.every(Boolean);
+  }
+
+  async #compare(trees: GitWorktree[], generation: number) {
+    const current = () => !this.#closed && generation === this.#generation;
+    // Lightweight refreshes reuse the listing. Invalidate only the branches
+    // that moved, using the same refs as the pending merge comparison.
+    const state = await worktreeStateReader(
+      this.workspacePath,
+      trees,
+      [],
+      (refs) => {
+        if (!current()) return;
+        let changed = false;
+        for (const tree of trees) {
+          if (!tree.branch) continue;
+          const head = refs.get(tree.branch);
+          if (tree.head === head) continue;
+          tree.head = head;
+          tree.merged = undefined;
+          changed = true;
+        }
+        if (changed) this.#publish(trees);
+      },
+    );
+    const next = await mapWithConcurrency(
+      trees,
+      WORKSPACE_READ_CONCURRENCY,
+      async (tree) => {
+        if (tree.primary || !current()) return tree;
+        const result = await state(
+          tree.path,
+          tree.branch,
+          tree.gitDirectory,
+        ).catch(() => undefined);
+        return { ...tree, merged: result?.merged };
+      },
+    );
+    if (current()) {
+      this.#gitWorktrees = next;
+      this.#publish(next);
+    }
   }
 
   close(): void {
@@ -426,31 +542,14 @@ class WorktreeWatcher {
     this.#watchers.clear();
   }
 
-  publishRemovedWorktrees(paths: string[]): void {
-    this.#gitWorktrees = this.#gitWorktrees.filter(
-      (worktree) => !paths.some((path) => relative(path, worktree.path) === ""),
-    );
-    this.publishWorktrees();
-  }
-
-  publishWorktrees(): void {
-    const worktrees = publicWorktrees(this.#gitWorktrees, this.#removing);
-    if (JSON.stringify(worktrees) === JSON.stringify(this.#worktrees)) return;
-    this.#worktrees = worktrees;
-    this.#onChange({
-      type: "worktrees.changed",
-      repositoryPath: this.workspacePath,
-      worktrees,
-    });
-  }
-
   async #syncWatchers(): Promise<void> {
     if (this.#closed) return;
+    const trees = this.#gitWorktrees;
     const directories = await worktreeWatchDirectories(
-      this.#commonDirectory,
-      this.#gitWorktrees,
+      this.commonDirectory,
+      trees,
     );
-    if (this.#closed) return;
+    if (this.#closed || trees !== this.#gitWorktrees) return;
     const required = new Set(directories);
     for (const path of this.#watchFailures.keys())
       if (!required.has(path)) this.#watchFailures.delete(path);
@@ -468,7 +567,14 @@ class WorktreeWatcher {
           if (name !== null && !this.#affectsWorktrees(path, name.toString()))
             return;
           this.#watchFailures.delete(path);
-          this.#queueRefresh();
+          const refs = relative(this.commonDirectory, path).split(sep)[0];
+          const lightweight =
+            name !== null &&
+            (name === "HEAD" ||
+              name === "iori-accepted-commit" ||
+              refs === "refs" ||
+              refs === "logs");
+          this.#queueRefresh(!lightweight);
         });
         watcher.on("error", () => {
           if (this.#watchers.get(path) !== watcher) return;
@@ -494,7 +600,7 @@ class WorktreeWatcher {
 
   #affectsWorktrees(directory: string, name: string): boolean {
     const metadata = new Set([
-      this.#commonDirectory,
+      this.commonDirectory,
       ...this.#gitWorktrees.map((worktree) => worktree.gitDirectory),
     ]);
     if (metadata.has(directory))
@@ -503,7 +609,7 @@ class WorktreeWatcher {
       );
     if ([...metadata].some((path) => directory === join(path, "reftable")))
       return true;
-    const rel = relative(this.#commonDirectory, directory);
+    const rel = relative(this.commonDirectory, directory);
     if (
       rel === "worktrees" ||
       rel.startsWith(`refs${sep}`) ||
@@ -519,27 +625,40 @@ class WorktreeWatcher {
     );
   }
 
-  #queueRefresh(): void {
+  #queueRefresh(full = true): void {
+    this.#dirty = true;
+    this.#full ||= full;
     this.#batch.changed();
   }
 
-  async #refresh(): Promise<void> {
-    if (this.#closed) return;
-    const next = await listGitWorktrees(this.#commonDirectory, this.#store);
-    if (this.#closed) return;
-    this.#gitWorktrees = next;
+  refresh(full: boolean): Promise<void> {
+    this.#dirty = true;
+    this.#full ||= full;
+    return this.#scan();
+  }
+
+  async #scan() {
+    // Join at most one pending read and one follow-up. Later filesystem
+    // events are collected by the next batch, even during continuous writes.
+    if (this.#scanning) await this.#scanning.catch(() => {});
+    if (this.#closed || !this.#dirty) return this.#scanning;
+    return (this.#scanning = this.#readChanges().finally(() => {
+      this.#scanning = undefined;
+    }));
+  }
+
+  async #readChanges() {
+    const generation = this.#generation;
+    const full = this.#full;
+    this.#dirty = false;
+    this.#full = false;
+    const next =
+      !full && (await this.#sameBranches())
+        ? this.#gitWorktrees
+        : await this.#refreshList();
+    if (this.#closed || generation !== this.#generation) return;
     this.#onGitChange(next.map((item) => item.path));
-    await this.#syncWatchers();
-    if (this.#closed) return;
-    const visibleWorktrees = publicWorktrees(next, this.#removing);
-    if (JSON.stringify(visibleWorktrees) !== JSON.stringify(this.#worktrees)) {
-      this.#worktrees = visibleWorktrees;
-      this.#onChange({
-        type: "worktrees.changed",
-        repositoryPath: this.workspacePath,
-        worktrees: visibleWorktrees,
-      });
-    }
+    this.update(next);
   }
 }
 
@@ -549,7 +668,13 @@ export class WorkspaceService {
   readonly #onGitChange: (paths: string[]) => void;
   readonly #watchers = new Map<string, WorktreeWatcher>();
   readonly #folderWatchers = new Map<string, { close(): void }>();
-  readonly #suspended = new Set<WorktreeWatcher>();
+  readonly #trees: Map<string, Worktree[]>;
+  readonly #listing = new Map<string, Promise<GitWorktree[]>>();
+  readonly #inspecting = new Map<string, Promise<GitWorkspace | undefined>>();
+  readonly #unverified = new Set<string>();
+  #folders: FolderHistoryItem[];
+  #closed = false;
+  readonly #suspended = new Set<string>();
   readonly #removing = new Map<string, number>();
 
   constructor(
@@ -560,6 +685,136 @@ export class WorkspaceService {
     this.#store = store;
     this.#onEvent = onEvent;
     this.#onGitChange = onGitChange;
+    this.#folders = store.folderHistory();
+    this.#trees = store.loadWorktrees();
+    for (const trees of this.#trees.values())
+      for (const tree of trees) tree.port = store.assignedPort(tree.path);
+    store.workspaceIndex = this;
+    this.#verifySidebar(this.#folders.filter((item) => item.inSidebar));
+  }
+
+  #verifySidebar(folders: FolderHistoryItem[]) {
+    void mapWithConcurrency(folders, WORKSPACE_READ_CONCURRENCY, (folder) =>
+      this.#verify(folder),
+    );
+  }
+
+  readonly #list = (directory: string) => {
+    const pending = this.#listing.get(directory);
+    if (pending) return pending;
+    const task = listGitWorktrees(directory, this.#store).finally(() => {
+      if (this.#listing.get(directory) === task)
+        this.#listing.delete(directory);
+    });
+    this.#listing.set(directory, task);
+    return task;
+  };
+
+  readonly #inspect = (path: string) => {
+    const pending = this.#inspecting.get(path);
+    if (pending) return pending;
+    const task = inspectGitWorkspace(path, this.#list).finally(() => {
+      this.#inspecting.delete(path);
+    });
+    this.#inspecting.set(path, task);
+    return task;
+  };
+
+  async #verify(folder: FolderHistoryItem) {
+    if (this.#closed || this.#suspended.has(folder.workspacePath)) return;
+    if (folder.kind === "folder") this.#watchFolder(folder.path);
+    try {
+      const workspace =
+        (await this.#inspect(folder.workspacePath)) ??
+        (folder.path !== folder.workspacePath
+          ? await this.#inspect(folder.path)
+          : undefined);
+      if (this.#closed || !this.#store.isSidebarTarget(folder.workspacePath))
+        return;
+      if (workspace) {
+        if (folder.kind === "folder")
+          this.#promoteFolder(folder.path, workspace);
+        else this.#watch(workspace);
+        return;
+      }
+      if (folder.kind === "git" || !this.#folderWatchers.has(folder.path))
+        this.#unverified.add(folder.workspacePath);
+      if (
+        folder.kind === "folder" &&
+        !this.#store.assignedPort(folder.path) &&
+        (await pathIsDirectory(folder.path))
+      ) {
+        await this.#store.ensureWorktreePort(folder.path);
+        if (!this.#closed) this.#onEvent({ type: "folders.changed" });
+      }
+    } catch {
+      // A temporarily unavailable repository keeps its last confirmed listing.
+      if (!this.#closed && !this.#watchers.has(folder.workspacePath))
+        this.#unverified.add(folder.workspacePath);
+    }
+  }
+
+  // Display lookups only. Launches, writes and deletion rediscover the target.
+  known(path: string) {
+    for (const folder of this.#folders) {
+      if (!folder.inSidebar) continue;
+      const { workspacePath, kind } = folder;
+      if (
+        workspacePath === path ||
+        this.#trees.get(workspacePath)?.some((tree) => tree.path === path)
+      )
+        return { workspacePath, worktreePath: path, isGit: kind === "git" };
+    }
+  }
+
+  async refresh(path: string, full = true) {
+    const root = this.known(path)?.workspacePath;
+    if (!root || this.#suspended.has(root)) return;
+    const watcher = this.#watchers.get(root);
+    if (watcher) await watcher.refresh(full).catch(() => {});
+    else {
+      const folder = this.#folders.find(
+        (item) => item.inSidebar && item.workspacePath === root,
+      );
+      if (folder) await this.#verify(folder);
+    }
+  }
+
+  #visible(root: string) {
+    const trees = this.#trees.get(root);
+    if (!trees) return;
+    return publicWorktrees(trees, this.#removing).map((item) => ({
+      ...item,
+      port: this.#store.assignedPort(item.path),
+    }));
+  }
+
+  #publish(root: string) {
+    const worktrees = this.#visible(root);
+    if (worktrees)
+      this.#onEvent({
+        type: "worktrees.changed",
+        repositoryPath: root,
+        worktrees,
+      });
+  }
+
+  #replace(root: string, trees: ListedWorktree[]) {
+    const next = publicWorktrees(trees, new Map());
+    const previous = this.#trees.get(root);
+    if (JSON.stringify(previous) === JSON.stringify(next)) return;
+    const metadata = (items?: Worktree[]) =>
+      JSON.stringify(items, [
+        "path",
+        "branch",
+        "detached",
+        "primary",
+        "createdAt",
+      ]);
+    if (metadata(previous) !== metadata(next))
+      this.#store.saveWorktrees(root, next);
+    this.#trees.set(root, next);
+    this.#publish(root);
   }
 
   setRemoving(paths: string[], removing: boolean): void {
@@ -569,131 +824,75 @@ export class WorkspaceService {
       else if (count > 1) this.#removing.set(path, count - 1);
       else this.#removing.delete(path);
     }
-    for (const watcher of new Set([
-      ...this.#watchers.values(),
-      ...this.#suspended,
-    ]))
-      watcher.publishWorktrees();
+    for (const [root, trees] of this.#trees)
+      if (trees.some((item) => paths.includes(item.path))) this.#publish(root);
   }
 
   stopRepositoryWatches(
-    path: string,
+    target: string,
   ): (removed: string[], done?: boolean) => void {
-    const stopped: WorktreeWatcher[] = [];
-    for (const [key, watcher] of this.#watchers) {
-      if (relative(watcher.workspacePath, path) !== "") continue;
-      watcher.close();
-      this.#watchers.delete(key);
-      stopped.push(watcher);
-      this.#suspended.add(watcher);
-    }
-    // Publish completed deletions from the snapshot, without asking Git to
-    // rebuild the whole list while a parent and its children are being removed.
+    const path = this.#watchers.has(target)
+      ? target
+      : ([...this.#watchers.keys()].find(
+          (key) => relative(key, target) === "",
+        ) ?? target);
+    const watcher = this.#watchers.get(path);
+    watcher?.close();
+    if (watcher) this.#listing.delete(watcher.commonDirectory);
+    this.#watchers.delete(path);
+    this.#suspended.add(path);
     return (removed, done) => {
-      for (const watcher of new Set([
-        ...stopped,
-        ...[...this.#watchers.values()].filter(
-          (watcher) => relative(watcher.workspacePath, path) === "",
-        ),
-      ]))
-        watcher.publishRemovedWorktrees(removed);
-      if (done) for (const watcher of stopped) this.#suspended.delete(watcher);
+      const trees = this.#trees.get(path);
+      if (trees && removed.length)
+        this.#replace(
+          path,
+          trees.filter(
+            (tree) => !removed.some((item) => relative(tree.path, item) === ""),
+          ),
+        );
+      if (done) {
+        this.#suspended.delete(path);
+        void this.refresh(path);
+      }
     };
   }
 
-  // Only a full refresh may promote a folder, allocate ports, register watches
-  // or compare merges (which can write Git objects).
-  async #priorityFolder(folders: FolderHistoryItem[], path: string) {
-    const match = folders.find(
-      (item) => item.workspacePath === path || item.path === path,
-    );
-    const representative = (root: string) =>
-      folders.find((item) => item.inSidebar && item.workspacePath === root);
-    let folder = match && (representative(match.workspacePath) ?? match);
-    if (folder) {
-      folder.port = this.#store.assignedPort(folder.workspacePath);
-      if (!folder.inSidebar) return folder;
-    }
-    try {
-      const repository =
-        (await locateGitWorkspace(requireHostPath(path))) ??
-        (folder?.kind === "git" && folder.workspacePath !== path
-          ? await locateGitWorkspace(folder.workspacePath)
-          : undefined);
-      if (!repository) return folder;
-      const { existing } = await readGitWorktrees(repository.commonDirectory);
-      const workspacePath = existing[0]?.path;
-      if (!workspacePath) return folder;
-      // A linked worktree need never have been opened separately.
-      if (!folder && existing.some((item) => relative(item.path, path) === ""))
-        folder = representative(workspacePath);
-      if (!folder) return;
-      return {
-        ...folder,
-        workspacePath,
-        kind: "git" as const,
-        port: this.#store.assignedPort(workspacePath),
-        worktrees: publicWorktrees(existing, this.#removing).map((item) => ({
-          ...item,
-          port: this.#store.assignedPort(item.path),
-        })),
-      };
-    } catch {
-      return folder;
-    }
+  #summary(folder: FolderHistoryItem): FolderHistoryItem {
+    return {
+      ...folder,
+      port: this.#store.assignedPort(folder.workspacePath),
+      ...(folder.inSidebar && folder.kind === "git"
+        ? { worktrees: this.#visible(folder.workspacePath) }
+        : {}),
+    };
+  }
+
+  snapshot(): FolderHistoryItem[] {
+    return this.#folders.map((folder) => this.#summary(folder));
   }
 
   async history(
     priorityPath?: string,
   ): Promise<ResultByMethod["folders.history"]> {
-    const folders = this.#store.folderHistory();
-    if (priorityPath !== undefined) {
-      const folder = await this.#priorityFolder(folders, priorityPath);
-      return { folders: folder ? [folder] : [], partial: true };
+    if (this.#unverified.size) {
+      const folders = this.#folders.filter(
+        (item) => item.inSidebar && this.#unverified.has(item.workspacePath),
+      );
+      this.#unverified.clear();
+      this.#verifySidebar(folders);
     }
-    const resolved = await mapWithConcurrency(
-      folders,
-      WORKSPACE_READ_CONCURRENCY,
-      async (folder): Promise<FolderHistoryItem> => {
-        const assigned = this.#store.assignedPort(folder.workspacePath);
-        if (assigned !== undefined) folder.port = assigned;
-        if (!folder.inSidebar) return folder;
-        try {
-          if (folder.kind === "folder") this.#watchFolder(folder.path);
-          const workspace =
-            (await inspectGitWorkspace(folder.path, this.#store)) ??
-            (folder.kind === "git"
-              ? await inspectGitWorkspace(folder.workspacePath, this.#store)
-              : undefined);
-          if (!workspace) {
-            if (
-              folder.kind === "folder" &&
-              assigned === undefined &&
-              (await pathIsDirectory(folder.path))
-            )
-              folder.port = await this.#store.ensureWorktreePort(folder.path);
-            return folder;
-          }
-          if (folder.kind === "folder")
-            this.#promoteFolder(folder.path, workspace);
-          const enriched: FolderHistoryItem = {
-            ...folder,
-            port: await this.#store.ensureWorktreePort(workspace.workspacePath),
-            kind: "git",
-            workspacePath: workspace.workspacePath,
-            inSidebar:
-              folder.inSidebar &&
-              this.#store.isSidebarTarget(workspace.workspacePath),
-            worktrees: publicWorktrees(workspace.worktrees, this.#removing),
-          };
-          if (enriched.inSidebar) this.#watch(workspace);
-          return enriched;
-        } catch {
-          return folder;
-        }
-      },
+    if (priorityPath === undefined) return { folders: this.snapshot() };
+    const match = this.#folders.find(
+      (item) =>
+        item.path === priorityPath || item.workspacePath === priorityPath,
     );
-    return { folders: resolved };
+    const root =
+      match?.workspacePath ?? this.known(priorityPath)?.workspacePath;
+    const folder =
+      this.#folders.find(
+        (item) => item.inSidebar && item.workspacePath === root,
+      ) ?? match;
+    return { folders: folder ? [this.#summary(folder)] : [], partial: true };
   }
 
   async open(
@@ -704,8 +903,13 @@ export class WorkspaceService {
       this.#store.replayOperation<ResultByMethod["folders.open"]>(context);
     if (previous) return { response: previous };
     try {
-      const inspected = await inspectOpenedFolder(requestedPath, this.#store);
+      const inspected = await inspectOpenedFolder(
+        requestedPath,
+        this.#store,
+        this.#inspect,
+      );
       const result = this.#store.openFolder(context, inspected.folder);
+      if (result.changed) this.#folders = this.#store.folderHistory();
       if (inspected.workspace) {
         this.#folderWatchers.get(inspected.folder.path)?.close();
         this.#folderWatchers.delete(inspected.folder.path);
@@ -728,7 +932,9 @@ export class WorkspaceService {
   }
 
   reorderSidebar(context: StoreContext, paths: string[]) {
-    return this.#store.reorderSidebar(context, paths);
+    const result = this.#store.reorderSidebar(context, paths);
+    if (result.changed) this.#folders = this.#store.folderHistory();
+    return result;
   }
 
   removeSidebarTarget(
@@ -737,22 +943,21 @@ export class WorkspaceService {
   ): Mutation<ResultByMethod["folders.sidebar.remove"]> {
     const result = this.#store.removeSidebarTarget(context, path);
     if (result.changed) {
+      this.#unverified.delete(path);
       this.#folderWatchers.get(path)?.close();
       this.#folderWatchers.delete(path);
-      for (const [commonDirectory, watcher] of this.#watchers) {
-        if (
-          watcher.workspacePath === path &&
-          !this.#store.isSidebarTarget(watcher.workspacePath)
-        ) {
-          watcher.close();
-          this.#watchers.delete(commonDirectory);
-        }
-      }
+      this.#folders = this.#store.folderHistory();
+      this.#watchers.get(path)?.close();
+      this.#watchers.delete(path);
+      this.#trees.delete(path);
+      this.#store.saveWorktrees(path, []);
     }
     return result;
   }
 
   close(): void {
+    this.#closed = true;
+    this.#store.workspaceIndex = undefined;
     for (const watcher of this.#folderWatchers.values()) watcher.close();
     this.#folderWatchers.clear();
     for (const watcher of this.#watchers.values()) watcher.close();
@@ -760,7 +965,12 @@ export class WorkspaceService {
   }
 
   #promoteFolder(path: string, workspace: GitWorkspace): void {
-    if (!this.#store.promoteFolder(path, workspace.workspacePath)) return;
+    if (
+      this.#closed ||
+      !this.#store.promoteFolder(path, workspace.workspacePath)
+    )
+      return;
+    this.#folders = this.#store.folderHistory();
     this.#folderWatchers.get(path)?.close();
     this.#folderWatchers.delete(path);
     this.#watch(workspace);
@@ -770,7 +980,7 @@ export class WorkspaceService {
   #watchFolder(path: string): void {
     if (this.#folderWatchers.has(path)) return;
     const batch = batchChanges(async () => {
-      const workspace = await inspectGitWorkspace(path, this.#store);
+      const workspace = await this.#inspect(path);
       if (workspace) this.#promoteFolder(path, workspace);
     });
     try {
@@ -792,18 +1002,25 @@ export class WorkspaceService {
   }
 
   #watch(workspace: GitWorkspace): void {
-    const key = workspace.commonDirectory;
-    if (this.#watchers.has(key)) return;
-    const watcher = new WorktreeWatcher(
-      workspace.workspacePath,
-      workspace.commonDirectory,
-      workspace.worktrees,
-      this.#onEvent,
-      this.#onGitChange,
-      this.#removing,
-      this.#store,
-    );
-    this.#watchers.set(key, watcher);
-    void watcher.start().catch(() => undefined);
+    const root = workspace.workspacePath;
+    if (
+      this.#closed ||
+      this.#suspended.has(root) ||
+      !this.#store.isSidebarTarget(root)
+    )
+      return;
+    let watcher = this.#watchers.get(root);
+    this.#unverified.delete(root);
+    if (!watcher || watcher.commonDirectory !== workspace.commonDirectory) {
+      watcher?.close();
+      watcher = new WorktreeWatcher(
+        workspace,
+        () => this.#list(workspace.commonDirectory),
+        (trees) => this.#replace(root, trees),
+        this.#onGitChange,
+      );
+      this.#watchers.set(root, watcher);
+    }
+    watcher.update(workspace.worktrees, workspace.worktreesModified);
   }
 }

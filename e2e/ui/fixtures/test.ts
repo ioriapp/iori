@@ -78,6 +78,7 @@ export type App = Started & {
   faults: {
     fail(method: string): Promise<void>;
     hold(method: string): Promise<void>;
+    holdNative(command: string): Promise<void>;
     clear(): Promise<void>;
   };
   host: HostFixture;
@@ -402,6 +403,7 @@ export const test = base.extend<Fixtures>({
           ? {
               fail: unsupported("app.faults.fail"),
               hold: unsupported("app.faults.hold"),
+              holdNative: unsupported("app.faults.holdNative"),
               clear: unsupported("app.faults.clear"),
             }
           : {
@@ -416,6 +418,12 @@ export const test = base.extend<Fixtures>({
                   deviceId: descriptor.deviceId,
                   action: "hold",
                   args: [method],
+                }),
+              holdNative: (command) =>
+                call("fault", {
+                  deviceId: descriptor.deviceId,
+                  action: "holdNative",
+                  args: [command],
                 }),
               clear: () =>
                 call("fault", {

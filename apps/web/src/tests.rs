@@ -342,6 +342,69 @@ async fn another_browser_cannot_take_a_download_reference() {
     );
 }
 
+#[tokio::test]
+async fn static_scripts_and_styles_negotiate_precompressed_gzip() {
+    use std::{fs, io::Read};
+
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("index.html"), "index").unwrap();
+    fs::create_dir(dir.path().join("assets")).unwrap();
+    let source = "/* static content */".repeat(256);
+    let names = ["assets/app.js", "assets/app.css"];
+    for name in names {
+        fs::write(dir.path().join(name), &source).unwrap();
+    }
+    let assets = http::assets(Some(dir.path())).unwrap();
+    let web = Web::open(dir.path(), Site::parse(SITE_URL).unwrap(), assets)
+        .await
+        .unwrap();
+    let app = App { web, _dir: dir };
+    for name in names {
+        for (encoding, gzip) in [
+            ("gzip", true),
+            ("br, GZip; q=0.4", true),
+            ("gzip;q=0, *;q=1", false),
+            ("br", false),
+            ("gzip;q=0.5, identity;q=1", false),
+            ("*", true),
+            ("", false),
+        ] {
+            let mut req = request(&format!("/{name}"), "", None);
+            if !encoding.is_empty() {
+                req.headers_mut()
+                    .insert(ACCEPT_ENCODING, encoding.parse().unwrap());
+            }
+            let response = app.send(req).await;
+            let headers = response.headers();
+            assert_eq!(headers[VARY], "Accept-Encoding");
+            assert_eq!(
+                headers[CACHE_CONTROL],
+                "public, max-age=31536000, immutable"
+            );
+            let length = headers[CONTENT_LENGTH]
+                .to_str()
+                .unwrap()
+                .parse::<usize>()
+                .unwrap();
+            assert_eq!(
+                headers.get(CONTENT_ENCODING).map(|v| v.to_str().unwrap()),
+                gzip.then_some("gzip")
+            );
+            let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            assert_eq!(bytes.len(), length);
+            if gzip {
+                let mut text = String::new();
+                flate2::read::GzDecoder::new(&bytes[..])
+                    .read_to_string(&mut text)
+                    .unwrap();
+                assert_eq!(source, text);
+            } else {
+                assert_eq!(bytes, source);
+            }
+        }
+    }
+}
+
 mod zip {
     use super::*;
     use iori_client_core::{encode_hex, read_frame, write_frame};
@@ -403,6 +466,30 @@ mod zip {
             let download = body(response).await;
             assert_eq!(download["filename"], "weekly.zip");
             format!("/api/downloads/{}", download["id"].as_str().unwrap())
+        }
+    }
+
+    #[tokio::test]
+    async fn second_tab_adds_a_reachable_address_to_the_pending_connection() {
+        let app = App::start().await;
+        let cookie = app.register("phone").await;
+        let host = Host::new().await;
+        let offline = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let mut first = app.socket(&cookie).await;
+        let args =
+            json!({"publicKey":host.key,"addresses":[offline.local_addr().unwrap().to_string()]});
+        let pending = invoke(&mut first, "native_connect", args);
+        let next = async {
+            offline.recv(&mut [0; 1]).await.unwrap();
+            host.connect(&app, &cookie).await
+        };
+        tokio::select! {
+            result = async { tokio::join!(pending, next) } => {
+                let (reply, (second, peer)) = result;
+                assert_ne!(reply["connectionId"], second.connection);
+                assert!(peer.close_reason().is_none());
+            },
+            _ = time::sleep(Duration::from_secs(2)) => panic!("the first tab blocked the second"),
         }
     }
 

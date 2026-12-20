@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, useRef } from "react";
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import type {
   CliListResult,
   CliSummary,
@@ -7,7 +7,7 @@ import type {
   UsageMappingRule,
 } from "@iori/protocol";
 import { updateCliIconDefinitions } from "./cli-icon-images.ts";
-import { connection } from "./connection.ts";
+import { connection, type HostResponse } from "./connection.ts";
 import { refreshUsage as refreshCliUsage } from "./usage/refresh.ts";
 
 /** New selections exclude hidden and unavailable CLIs; saved values keep using all. */
@@ -19,6 +19,7 @@ type CliListEvent = Extract<
   Event,
   {
     type:
+      | "cli.version"
       | "cli.order.changed"
       | "cli.usage"
       | "cli.usage.mappings.changed"
@@ -28,6 +29,23 @@ type CliListEvent = Extract<
 >;
 
 function applyChange(list: CliListResult, event: CliListEvent): CliListResult {
+  if (event.type === "cli.version") {
+    if (list.shell !== event.shell) return list;
+    return {
+      ...list,
+      clis: list.clis.map((cli) =>
+        cli.id === event.cliId
+          ? {
+              ...cli,
+              version: event.version,
+              ...(event.launchEffort === undefined
+                ? {}
+                : { launchEffort: event.launchEffort }),
+            }
+          : cli,
+      ),
+    };
+  }
   if (event.type === "terminal.created")
     return event.terminal.cli
       ? { ...list, lastUsedId: event.terminal.cli.id }
@@ -117,165 +135,173 @@ export function updateCliList(
       if (current.hostKey !== hostKey) return current;
       return {
         ...current,
-        list: applyChange(current.list, update.event),
+        // A change alone does not complete the first scan.
+        list:
+          current.list === empty
+            ? empty
+            : applyChange(current.list, update.event),
         pendingChanges: current.pendingChanges?.concat(update.event),
       };
   }
 }
 
-/** The Host's CLIs. `list` has the CLIs that can be launched; `all` also
- * has the user's definitions whose command the Host does not find, for the
- * AI agents screen. */
-export function useCliList(hostKey: string, revision?: unknown) {
-  const [value, setValue] = useState<ListState>({
-    hostKey,
-    list: empty,
-    error: false,
-  });
-  const updateList = useCallback(
-    (action: ListUpdate) =>
-      setValue((current) => updateCliList(current, hostKey, action)),
-    [hostKey],
-  );
-  // A different Host or revision needs a fresh snapshot. Ignore the old
-  // response even if it arrives after the new list has been displayed.
-  const request = useMemo<{
-    active: boolean;
-    refreshUsage?: boolean;
-    pending?: Promise<void>;
-  }>(() => ({ active: true }), [hostKey, revision]);
-  const [loading, setLoading] = useState(Boolean(hostKey));
-  const versions = useRef(
-    new Map<string, { version: string; launchEffort?: boolean }>(),
-  );
-  const read = useCallback(
-    async (refreshUsage: boolean) => {
-      if (!hostKey) return;
-      updateList({ type: "reading" });
-      try {
-        const response = await connection.requestHost(
-          hostKey,
-          "cli.list",
-          refreshUsage ? { refreshUsage: true } : {},
-        );
-        if (!request.active) return;
-        if (response?.ok) {
-          updateCliIconDefinitions(hostKey, response.result.clis);
-          updateList({
-            type: "received",
-            list: {
-              ...response.result,
-              clis: response.result.clis.map((cli) => ({
-                ...cli,
-                ...versions.current.get(
-                  `${hostKey}:${response.result.shell}:${cli.id}`,
-                ),
-              })),
-            },
-          });
-        } else updateList({ type: "failed" });
-      } catch {
-        if (request.active) updateList({ type: "failed" });
-      }
-    },
-    [hostKey, request, updateList],
-  );
-  const reload = useCallback(
-    (refreshUsage = false): Promise<void> => {
-      if (!request.active) return Promise.resolve();
-      if (!request.pending) {
-        setLoading(Boolean(hostKey));
-        request.refreshUsage = refreshUsage;
-        request.pending = read(refreshUsage).finally(() => {
-          request.pending = undefined;
-          if (request.active) setLoading(false);
-        });
-      } else if (refreshUsage && !request.refreshUsage) {
-        // The pending list already checks every command. Only usage is missing.
-        request.refreshUsage = true;
-        void refreshCliUsage(hostKey);
-      }
-      return request.pending;
-    },
-    [hostKey, read, request],
-  );
-  const reloadAfterChange = async () => {
-    // A definition saved during a scan may be newer than its snapshot.
-    await request.pending;
-    await reload();
+const empty: CliListResult = { clis: [] };
+type CliResponse = HostResponse<CliListResult>;
+
+// Shared by direct callers and every hook on one Host event stream.
+export class CliListStore {
+  private state: ListState;
+  private listeners = new Set<() => void>();
+  private pending?: Promise<CliResponse>;
+  private refreshing = false;
+  private valid = false;
+  private load?: (refresh: boolean) => Promise<CliResponse>;
+  private versions = new Map<string, Extract<Event, { type: "cli.version" }>>();
+  constructor(
+    hostKey: string,
+    load: (refresh: boolean) => Promise<CliResponse>,
+    previousList: CliListResult = empty,
+  ) {
+    this.state = { hostKey, list: previousList, error: false };
+    this.load = load;
+  }
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
   };
+  getSnapshot = () => this.state;
+  private update(action: ListUpdate) {
+    this.state = updateCliList(this.state, this.state.hostKey, action);
+    for (const listener of this.listeners) listener();
+  }
+  change(event: Event) {
+    if (event.type === "cli.version")
+      this.versions.set(JSON.stringify([event.shell, event.cliId]), event);
+    if (
+      event.type === "cli.version" ||
+      event.type === "cli.order.changed" ||
+      event.type === "cli.hidden.changed" ||
+      event.type === "cli.usage" ||
+      event.type === "cli.usage.mappings.changed" ||
+      (event.type === "terminal.created" && event.terminal.cli)
+    )
+      this.update({ type: "changed", event });
+  }
+  invalidate() {
+    this.versions.clear();
+    this.valid = false;
+    this.pending = undefined;
+  }
+  disconnect() {
+    // Keep the last display value, but never send a read on the old stream.
+    this.invalidate();
+    this.load = undefined;
+  }
+  read(refresh = false, force = false): Promise<CliResponse> {
+    if (!this.load) return Promise.resolve(undefined);
+    if (this.pending) {
+      if (refresh && !this.refreshing) {
+        this.refreshing = true;
+        void refreshCliUsage(this.state.hostKey);
+      }
+      return this.pending;
+    }
+    if (!force && !refresh && this.valid)
+      return Promise.resolve({ ok: true, result: this.state.list });
+    this.valid = false;
+    this.refreshing = refresh;
+    const pending = this.load(refresh)
+      .then((response) => {
+        if (this.pending !== pending) return;
+        if (!response?.ok) {
+          this.update({ type: "failed" });
+          return response;
+        }
+        const list = {
+          ...response.result,
+          clis: response.result.clis.map((cli) => {
+            const version = this.versions.get(
+              JSON.stringify([response.result.shell, cli.id]),
+            );
+            return version
+              ? {
+                  ...cli,
+                  version: version.version,
+                  ...(version.launchEffort === undefined
+                    ? {}
+                    : { launchEffort: version.launchEffort }),
+                }
+              : cli;
+          }),
+        };
+        this.valid = true;
+        updateCliIconDefinitions(this.state.hostKey, list.clis);
+        this.update({ type: "received", list });
+        return { ok: true as const, result: this.state.list };
+      })
+      .catch((error) => {
+        if (this.pending === pending) this.update({ type: "failed" });
+        throw error;
+      })
+      .finally(() => {
+        if (this.pending === pending) this.pending = undefined;
+      });
+    this.pending = pending;
+    this.update({ type: "reading" });
+    return pending;
+  }
+  async reloadAfterChange() {
+    await this.pending?.catch(() => undefined);
+    await this.read(false, true).catch(() => undefined);
+  }
+}
+
+const noSubscription = () => () => {};
+const noList = () => undefined;
+
+/** The Host's CLIs. `list` has the CLIs that can be launched; `all` also
+ * has the user's definitions whose command the Host does not find. */
+export function useCliList(hostKey: string, revision?: unknown) {
+  const store = useSyncExternalStore(connection.subscribe, () =>
+    connection.cliListOf(hostKey),
+  );
+  const value = useSyncExternalStore(
+    store?.subscribe ?? noSubscription,
+    store?.getSnapshot ?? noList,
+  );
+  useEffect(() => {
+    void store?.read().catch(() => undefined);
+  }, [store, revision]);
+  const reload = useCallback(
+    async (refreshUsage = false) => {
+      if (store) await store.read(refreshUsage, true).catch(() => undefined);
+      else if (hostKey)
+        await connection
+          .requestHost(
+            hostKey,
+            "cli.list",
+            refreshUsage ? { refreshUsage: true } : {},
+          )
+          .catch(() => undefined);
+    },
+    [store, hostKey],
+  );
+  const reloadAfterChange = useCallback(async () => {
+    await store?.reloadAfterChange();
+  }, [store]);
   const applyHidden = useCallback(
     (cliId: string, hidden: boolean) =>
-      updateList({
-        type: "changed",
-        event: { type: "cli.hidden.changed", cliId, hidden },
-      }),
-    [updateList],
+      store?.change({ type: "cli.hidden.changed", cliId, hidden }),
+    [store],
   );
   const applyUsageMappings = useCallback(
     (cliId: string, mappings: UsageMappingRule[]) =>
-      updateList({
-        type: "changed",
-        event: { type: "cli.usage.mappings.changed", cliId, mappings },
-      }),
-    [updateList],
+      store?.change({ type: "cli.usage.mappings.changed", cliId, mappings }),
+    [store],
   );
-  useEffect(() => {
-    const unsubscribe = connection.subscribeHostEvents((eventHost, event) => {
-      if (
-        eventHost === hostKey &&
-        (event.type === "cli.hidden.changed" ||
-          event.type === "cli.order.changed" ||
-          event.type === "cli.usage" ||
-          event.type === "cli.usage.mappings.changed" ||
-          (event.type === "terminal.created" && event.terminal.cli))
-      ) {
-        updateList({ type: "changed", event });
-        return;
-      }
-      if (eventHost === hostKey && event.type === "cli.version") {
-        versions.current.set(`${hostKey}:${event.shell}:${event.cliId}`, {
-          version: event.version,
-          ...(event.launchEffort === undefined
-            ? {}
-            : { launchEffort: event.launchEffort }),
-        });
-        setValue((current) =>
-          current.hostKey === hostKey && current.list.shell === event.shell
-            ? {
-                ...current,
-                list: {
-                  ...current.list,
-                  clis: current.list.clis.map((cli) =>
-                    cli.id === event.cliId
-                      ? {
-                          ...cli,
-                          version: event.version,
-                          ...(event.launchEffort === undefined
-                            ? {}
-                            : { launchEffort: event.launchEffort }),
-                        }
-                      : cli,
-                  ),
-                },
-              }
-            : current,
-        );
-        return;
-      }
-    });
-    return () => {
-      unsubscribe();
-    };
-  }, [hostKey, updateList]);
-  useEffect(() => {
-    request.active = true;
-    void reload();
-    return () => {
-      request.active = false;
-    };
-  }, [request, reload]);
-  const all = value.hostKey === hostKey ? value.list : empty;
+  const all = value?.list ?? empty;
   const list = useMemo(
     () =>
       all.clis.some((cli) => cli.missing)
@@ -292,12 +318,13 @@ export function useCliList(hostKey: string, revision?: unknown) {
     pickers: useMemo(() => ({ ...all, clis: pickerClis(all.clis) }), [all]),
     all,
     usageSources,
-    error: value.hostKey === hostKey && value.error,
+    error: value?.error ?? false,
     reload,
     reloadAfterChange,
-    loading: Boolean(hostKey) && (value.hostKey !== hostKey || loading),
+    loading:
+      Boolean(hostKey) &&
+      (!value || (all === empty && (!value.error || !!value.pendingChanges))),
     applyHidden,
     applyUsageMappings,
   };
 }
-const empty: CliListResult = { clis: [] };

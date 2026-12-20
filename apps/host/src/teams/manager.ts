@@ -1943,6 +1943,7 @@ export class TeamManager {
               runRemove,
             );
           this.store.releaseWorktreePort(child.cwd);
+          await this.store.workspaceIndex?.refresh(repository);
         } catch (error) {
           const remains = await lstat(child.cwd).then(
             () => true,
@@ -1985,6 +1986,7 @@ export class TeamManager {
           )
           .catch(() => "");
         if (head) await recordWorktreeAccepted(child.cwd, head);
+        await this.store.workspaceIndex?.refresh(child.cwd, false);
       }
       this.#elapsed(child);
       this.#measureWork(child);
@@ -2287,6 +2289,9 @@ export class TeamManager {
           child.createdBranch = child.pendingWorktree.branch;
           delete child.pendingWorktree;
           this.#saveChild(child);
+          await this.store.workspaceIndex?.refresh(
+            child.repository?.mainPath ?? conversation.cwd,
+          );
           setup = await worktreeSetup(child.cwd, this.store);
         } else {
           const previousCreated = [...this.#children.values()].find(

@@ -1,4 +1,4 @@
-import type { Event, SubscribeRequest } from "@iori/protocol";
+import type { SubscribeRequest } from "@iori/protocol";
 import { ReadingFailure, errorCode } from "../reading-failure.ts";
 import { watchReading } from "../reading-watch.ts";
 import type { HostServices, RequestContext } from "./context.ts";
@@ -52,6 +52,7 @@ export async function subscribe(
             ),
           ).catch(() => undefined);
         },
+        store,
       );
     } catch (error) {
       await sendStreamResponse(
@@ -77,7 +78,7 @@ export async function subscribe(
     const info = await hostInfo();
     const subscription = events.addSubscription(session.connection, stream);
     try {
-      await events.send(subscription, {
+      const snapshot = {
         ...store.snapshot(identity, currentAddresses(), session.publicKey),
         host: {
           ...info,
@@ -85,7 +86,19 @@ export async function subscribe(
           connectionScope: host.connectionScope,
           relay: host.relay,
         },
-      } as Extract<Event, { type: "snapshot" }>);
+      };
+      const initial = {
+        ...snapshot,
+        instanceId: info.instanceId,
+        folders: host.workspaces.snapshot(),
+        terminals: host.terminalSnapshot(),
+      };
+      await events.send(
+        subscription,
+        Buffer.byteLength(JSON.stringify(initial)) <= 512 * 1024
+          ? initial
+          : snapshot,
+      );
       const expired = host.expiredInviteStatus();
       if (expired) await events.send(subscription, expired);
       await stream.stopped();

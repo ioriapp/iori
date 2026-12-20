@@ -154,7 +154,7 @@ export function createDevicesRepository({
     identity: HostIdentity,
     addresses: string[],
     currentDevicePublicKey: string,
-  ): Event {
+  ): Extract<Event, { type: "snapshot" }> {
     return {
       type: "snapshot",
       host: hostInfo(identity, addresses),

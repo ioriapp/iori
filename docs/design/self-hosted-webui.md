@@ -62,7 +62,7 @@ PTY（実質フル権限のシェル）をブラウザ越しに扱うため、�
 
 ### CSP と保存データの保護
 
-- **CSP・フレーム抑止**: 全応答へ `Content-Security-Policy`（`default-src 'none'`、`script-src 'self'`、`style-src 'self' 'unsafe-inline'`［`@xterm/xterm` の DOM 描画に必要な最小緩和］、`connect-src 'self' <ws(s)://公開authority>`、`img-src 'self' data: blob:`、`font-src 'self' data:`、`worker-src 'self'`、`manifest-src 'self'`、`base-uri 'none'`、`frame-ancestors 'none'`、`object-src 'none'`、`form-action 'self'`）、`X-Content-Type-Options: nosniff`、`Referrer-Policy: same-origin` を付与する。API / WebSocket は `Cache-Control: no-store`、HTML / `sw.js` は `no-cache`、`/assets/` のみ長期キャッシュとする。
+- **CSP・フレーム抑止**: 全応答へ `Content-Security-Policy`（`default-src 'none'`、`script-src 'self'`、`style-src 'self' 'unsafe-inline'`［`@xterm/xterm` の DOM 描画に必要な最小緩和］、`connect-src 'self' <ws(s)://公開authority>`、`img-src 'self' data: blob:`、`font-src 'self' data:`、`worker-src 'self'`、`manifest-src 'self'`、`base-uri 'none'`、`frame-ancestors 'none'`、`object-src 'none'`、`form-action 'self'`）、`X-Content-Type-Options: nosniff`、`Referrer-Policy: same-origin` を付与する。API / WebSocket は `Cache-Control: no-store`、HTML / `sw.js` は `no-cache`、`/assets/` のみ長期キャッシュとする。静的 JS・CSS はビルド時および `--static-dir` 起動時に gzip で事前圧縮し、`Accept-Encoding` の品質値・優先度に応じて `Content-Encoding: gzip` と `Vary: Accept-Encoding` 付きで配信する（非対応時は非圧縮へフォールバック）。HTTP・WebSocket 待受ソケットでは `TCP_NODELAY` を有効にして小さい応答の送信待ちを抑える。
 - **保存領域の保護**: データディレクトリ単位の単一起動ロック（`flock`）で多重起動を防ぎ、保存ディレクトリ `0700`・鍵／設定／SQLite／`control.json` のファイル権限 `0600` を強制する。初回生成した公開鍵を DB へ保存して起動ごとに照合し、`device-key` の破損・欠損時に黙って新しい鍵を作り直さない。Docker コンテナーは非 root 実行とし、同じボリューム内に暗号化鍵を並べる見せかけの暗号化は行わず、「データディレクトリを読める権限は登録済み全 Host の操作権限と等価である」ことを導入手順へ明記する（デスクトップ環境向けの OS キーリング連携は未実装・今後の強化候補）。
 
 ## 通信・ファイル転送・再接続

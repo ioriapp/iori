@@ -8,6 +8,8 @@ import {
   type UsageMappingRule,
 } from "./cli.ts";
 import {
+  type FolderHistoryItem,
+  parseFolderHistoryItem,
   type HostInfo,
   type Device,
   type RelaySettings,
@@ -28,7 +30,7 @@ import {
   type ReadingChangedEvent,
   parseReadingChangedEvent,
 } from "./reading.ts";
-import { type TerminalEvent } from "./terminal.ts";
+import { type TerminalEvent, type TerminalSummary } from "./terminal.ts";
 import { teamMethods, type TeamHandoffResult } from "./team-methods.ts";
 import {
   record,
@@ -77,6 +79,9 @@ export type Event =
       host: HostInfo;
       devices: Device[];
       currentDevicePublicKey: string;
+      instanceId?: string;
+      folders?: FolderHistoryItem[];
+      terminals?: TerminalSummary[];
     }
   | {
       type: "device.registered";
@@ -188,6 +193,15 @@ function parseEvent(value: unknown): Event | undefined {
         type: "snapshot",
         host: parseHostInfo(input.host),
         devices: readableItems(parseDevice, input.devices),
+        ...(typeof input.instanceId === "string" && input.instanceId.length
+          ? { instanceId: input.instanceId }
+          : {}),
+        ...(Array.isArray(input.folders)
+          ? { folders: readableItems(parseFolderHistoryItem, input.folders) }
+          : {}),
+        ...(Array.isArray(input.terminals)
+          ? { terminals: readableItems(parseTerminalSummary, input.terminals) }
+          : {}),
         currentDevicePublicKey: publicKey(
           input.currentDevicePublicKey,
           "currentDevicePublicKey",

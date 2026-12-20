@@ -213,3 +213,128 @@ async fn terminal_input_drains_and_finishes_after_the_host_ends_output() {
     assert_eq!(read_frame(&mut input).await.unwrap().as_deref(), Some(last));
     assert_eq!(read_frame(&mut input).await.unwrap(), None);
 }
+
+async fn dial(
+    core: &Arc<ClientCore>,
+    key: &SecretKey,
+    addr: std::net::SocketAddr,
+) -> Result<ConnectionResponse, String> {
+    core.connect(
+        encode_hex(key.public().as_bytes()),
+        vec![addr.to_string()],
+        None,
+        Events(mpsc::unbounded_channel().0),
+        Arc::new(Cleanup),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn relay_replacement_does_not_wait_for_an_unreachable_host_to_drain() {
+    let device = TestDevice::new();
+    let core = device.open().await;
+    let offline = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let key = SecretKey::generate();
+    let mut pending = std::pin::pin!(dial(&core, &key, offline.local_addr().unwrap()));
+    let mut byte = [0; 1];
+    tokio::select! {
+        _ = &mut pending => panic!("unexpected connection result"),
+        _ = offline.recv(&mut byte) => (),
+    }
+    let host = serde_json::from_value(json!({
+        "publicKey": "relay-host", "hostName": "relay", "addresses": [],
+        "relay": {"url":"http://127.0.0.1:1/"}
+    }))
+    .unwrap();
+    core.save_host(host, false, &TestCipher).await.unwrap();
+    tokio::select! {
+        _ = connect(&core) => (),
+        _ = tokio::time::sleep(std::time::Duration::from_secs(2)) => panic!("another Host waited for the old endpoint"),
+    }
+}
+
+#[tokio::test]
+async fn a_restarted_host_accepts_a_fresh_handshake_during_backoff() {
+    use std::time::Duration;
+    let device = TestDevice::new();
+    let core = device.open().await;
+    let key = SecretKey::generate();
+    let offline = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let addr = offline.local_addr().unwrap();
+    let (client, (_host, peer)) = tokio::join!(dial(&core, &key, addr), async {
+        offline.recv(&mut [0; 1]).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(3500)).await;
+        drop(offline);
+        let host = endpoint_builder(key.clone(), &[addr], vec![])
+            .unwrap()
+            .bind()
+            .await
+            .unwrap();
+        let peer = tokio::select! {
+            // A cancelled probe may also send its closing packet to the restarted Host.
+            accepted = async {
+                loop {
+                    if let Ok(peer) = host.accept().await.unwrap().await {
+                        break peer;
+                    }
+                }
+            } => accepted,
+            _ = tokio::time::sleep(Duration::from_millis(2200)) => panic!("still in backoff"),
+        };
+        (host, peer)
+    });
+    assert_eq!(peer.remote_id(), device.key.public());
+    assert!(
+        core.get_connection(&client.unwrap().connection_id)
+            .await
+            .is_ok()
+    );
+}
+
+#[tokio::test]
+async fn a_stale_request_is_not_replayed_on_the_restarted_host() {
+    let device = TestDevice::new();
+    let core = device.open().await;
+    let key = SecretKey::generate();
+    // Stop the old Host's entire network runtime without a QUIC close.
+    // A forwarding socket alone cannot do this: iroh can migrate off it.
+    let (address, remote) = tokio::sync::oneshot::channel();
+    let old_key = key.clone();
+    let original = tokio::task::spawn_blocking(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let session = runtime.block_on(async {
+            let host = endpoint_builder(old_key, &[([127, 0, 0, 1], 0).into()], vec![])
+                .unwrap()
+                .bind()
+                .await
+                .unwrap();
+            address.send(host.bound_sockets()[0]).unwrap();
+            let peer = host.accept().await.unwrap().await.unwrap();
+            (host, peer)
+        });
+        drop(runtime);
+        drop(session);
+    });
+    let addr = remote.await.unwrap();
+    let id = dial(&core, &key, addr).await.unwrap().connection_id;
+    original.await.unwrap();
+    let restarted = endpoint_builder(key.clone(), &[addr], vec![])
+        .unwrap()
+        .bind()
+        .await
+        .unwrap();
+    assert_eq!(dial(&core, &key, addr).await.unwrap().connection_id, id);
+    let request = core.request(id, "write".into(), None);
+    tokio::select! {
+        result = async {
+            tokio::join!(request, async {
+                let peer = restarted.accept().await.unwrap().await.unwrap();
+                assert!(peer.accept_bi().await.is_err(), "request was replayed");
+            })
+        } => assert!(result.0.is_err()),
+        _ = tokio::time::sleep(std::time::Duration::from_secs(5)) => panic!("stale connection was reused indefinitely"),
+    }
+}

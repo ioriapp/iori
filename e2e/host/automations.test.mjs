@@ -1,3 +1,5 @@
+import { holdCommand } from "./hold-command.mjs";
+import { writeFakeCli } from "../../verification/host/environment.mjs";
 import assert from "node:assert/strict";
 import {
   access,
@@ -307,4 +309,63 @@ test("受信ファイルを消せない自動化は、原因を解消してか�
     await writeFile(file, "{}");
     await client.request("automation.delete", { id: automation.id });
     await assert.rejects(access(file), { code: "ENOENT" });
+  }));
+
+test("期限を過ぎた自動化のCLI調査を待たず接続でき、同じコマンドの調査を共有する", (t) =>
+  runHostTest(t, async ({ client, dataRoot, restart, stage }) => {
+    const definition = automationDefinition("cursor", dataRoot, {
+      schedule: { kind: "once", at: Date.now() + 86400000 },
+    });
+    const { automation } = await client.request("automation.save", {
+      definition,
+    });
+    await client.request("folders.open", { path: dataRoot });
+    const log = join(dataRoot, "probes");
+    const hold = await holdCommand(t);
+    try {
+      stage("起動時のバージョン調査を保留する");
+      client = await restart({
+        whileStopped: async () => {
+          pastSchedule(dataRoot, automation.id, Date.now() - 1000);
+          await writeFakeCli(
+            join(dataRoot, "bin"),
+            "cursor-agent",
+            `
+import {connect} from "node:net";
+import {appendFileSync} from "node:fs";
+if(process.argv[2]==="--version"){
+  appendFileSync(${JSON.stringify(log)},"probe\\n");
+  connect(${hold.port},"127.0.0.1").on("end",()=>console.log("2026.04.01")).on("error",()=>console.log("2026.04.01")).resume();
+}else process.stdin.resume();
+`,
+          );
+        },
+      });
+      await hold.blocked;
+      stage("調査中のHostから初回の一覧と予定を取得する");
+      const snapshot = await (
+        await client.events()
+      ).waitFor((event) => event.type === "snapshot");
+      assert.deepEqual(
+        snapshot.folders,
+        (await client.request("folders.history")).folders,
+      );
+      assert.deepEqual(snapshot.terminals, []);
+      const saved = (await client.request("automation.list")).automations.find(
+        (item) => item.id === automation.id,
+      );
+      assert.equal(saved.enabled, false);
+      assert.ok(saved.lastRun);
+    } finally {
+      hold.release();
+    }
+    await launchedRun(client, automation.id);
+    const { clis } = await client.request("cli.list");
+    assert.deepEqual(
+      clis
+        .filter((item) => ["cursor", "grok"].includes(item.id))
+        .map((item) => item.id),
+      ["cursor"],
+    );
+    assert.equal(await readFile(log, "utf8"), "probe\n");
   }));

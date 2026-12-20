@@ -118,7 +118,13 @@ pub fn one(headers: &HeaderMap, name: impl AsHeaderName) -> Result<Option<&[u8]>
     Ok(value)
 }
 
-pub type Assets = HashMap<String, Bytes>;
+pub struct Asset {
+    plain: Bytes,
+    gzip: Option<Bytes>,
+}
+
+pub type Assets = HashMap<String, Asset>;
+
 pub fn assets(dir: Option<&FsPath>) -> io::Result<Assets> {
     if let Some(root) = dir {
         return assets::files(root)
@@ -134,20 +140,18 @@ pub fn assets(dir: Option<&FsPath>) -> io::Result<Assets> {
             })?
             .into_iter()
             .map(|(name, path)| {
-                Ok((
-                    name,
-                    Bytes::from(fs::read(path).map_err(io_stage("assets"))?),
-                ))
+                let plain = Bytes::from(fs::read(path).map_err(io_stage("assets"))?);
+                let gzip = assets::gzip(&name, &plain)
+                    .map_err(io_stage("assets"))?
+                    .map(Bytes::from);
+                Ok((name, Asset { plain, gzip }))
             })
             .collect();
     }
     #[cfg(feature = "embed-web")]
     {
-        let entries: &[(&str, &'static [u8])] = include!(concat!(env!("OUT_DIR"), "/assets.rs"));
-        Ok(entries
-            .iter()
-            .map(|(name, data)| (name.to_string(), Bytes::from_static(data)))
-            .collect())
+        let entries = include!(concat!(env!("OUT_DIR"), "/assets.rs"));
+        Ok(entries.into_iter().collect())
     }
     #[cfg(not(feature = "embed-web"))]
     Err(Failure::new("assets", "missing_assets")
@@ -331,6 +335,40 @@ async fn protect(State(web): State<Arc<Web>>, mut request: Request, next: Next) 
     response
 }
 
+fn prefers_gzip(headers: &HeaderMap) -> bool {
+    let mut gzip = None;
+    let mut wildcard = None;
+    let mut identity = None;
+    for value in headers
+        .get_all(ACCEPT_ENCODING)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+    {
+        for item in value.split(',') {
+            let (coding, quality) = match item.split_once(';') {
+                None => (item, 1.0),
+                Some((coding, params)) => {
+                    let q = params
+                        .split_once('=')
+                        .filter(|(key, _)| key.trim().eq_ignore_ascii_case("q"))
+                        .and_then(|(_, q)| q.trim().parse::<f32>().ok())
+                        .filter(|q| (0.0..=1.0).contains(q))
+                        .unwrap_or(0.0);
+                    (coding, q)
+                }
+            };
+            match coding.trim() {
+                "*" => wildcard = Some(quality),
+                name if name.eq_ignore_ascii_case("gzip") => gzip = Some(quality),
+                name if name.eq_ignore_ascii_case("identity") => identity = Some(quality),
+                _ => (),
+            }
+        }
+    }
+    gzip.or(wildcard)
+        .is_some_and(|q| q > 0.0 && q >= identity.unwrap_or(0.0))
+}
+
 async fn asset(
     State(web): State<Arc<Web>>,
     request: Request,
@@ -342,13 +380,24 @@ async fn asset(
         .ok_or(StatusCode::NOT_FOUND)?;
     let name = if path.is_empty() { "index.html" } else { path };
     let asset = web.assets.get(name).ok_or(StatusCode::NOT_FOUND)?;
-    Ok((
-        [(
-            CONTENT_TYPE,
-            assets::content_type(name).ok_or(StatusCode::NOT_FOUND)?,
-        )],
-        asset.clone(),
-    ))
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        CONTENT_TYPE,
+        HeaderValue::from_static(assets::content_type(name).ok_or(StatusCode::NOT_FOUND)?),
+    );
+    let bytes = if let Some(gzip) = &asset.gzip {
+        headers.insert(VARY, HeaderValue::from_static("Accept-Encoding"));
+        if prefers_gzip(request.headers()) {
+            headers.insert(CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+            gzip
+        } else {
+            &asset.plain
+        }
+    } else {
+        &asset.plain
+    };
+    headers.insert(CONTENT_LENGTH, HeaderValue::from(bytes.len()));
+    Ok((headers, bytes.clone()))
 }
 
 async fn session(State(web): State<Arc<Web>>, browser: Option<Extension<Browser>>) -> Json<Value> {

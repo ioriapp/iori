@@ -233,7 +233,9 @@ export class WorktreeCreator {
         );
         await recordWorktreeBase(path, resolved.stdout.toString("utf8").trim());
       }
-      return save({ ...planned, state: "created" });
+      const created = save({ ...planned, state: "created" });
+      await this.store.workspaceIndex?.refresh(mainPath);
+      return created;
     } catch {
       if (planned) {
         const actual = await this.status(context, true);

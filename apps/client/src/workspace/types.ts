@@ -194,3 +194,10 @@ export function defaultTabsForTarget(
     target,
   }));
 }
+
+export type HistorySyncState =
+  "idle" | "loading" | "cached" | "reloading" | "live" | "error";
+export type WorkspaceVerification =
+  | { status: "found"; folder: FolderHistoryItem }
+  | { status: "missing" }
+  | { status: "error"; message: string };

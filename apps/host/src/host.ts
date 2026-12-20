@@ -22,7 +22,12 @@ import { randomBytes } from "node:crypto";
 import { createServer, type Socket } from "node:net";
 import { hostname, platform } from "node:os";
 import { join } from "node:path";
-import { parseRequest, type Event, type Response } from "@iori/protocol";
+import {
+  parseRequest,
+  type Event,
+  type Response,
+  type TerminalSummary,
+} from "@iori/protocol";
 import type {
   NativeAddon,
   NativeConnection,
@@ -43,7 +48,6 @@ import {
   MaintenanceManager,
   type MaintenanceService,
 } from "./maintenance/manager.ts";
-import { terminalDaemonCanContinue } from "./terminal/daemon/launch.ts";
 import {
   diagnosticError,
   HostDiagnostics,
@@ -225,7 +229,7 @@ export async function startHost(
           store,
           terminalManager,
           storage.root,
-          (event) => events.publish(event),
+          publishTerminalEvent,
         );
         automationManager = new AutomationManager(
           store,
@@ -263,7 +267,7 @@ export async function startHost(
       relay,
       version,
       instanceId: maintenance.instanceId,
-      terminalDaemonCanContinue: await terminalDaemonCanContinue(storage.root),
+      terminalDaemonCanContinue: terminalManager?.preservesTerminals ?? false,
       maintenanceAvailable: Boolean(service),
     };
   }
@@ -316,14 +320,33 @@ export async function startHost(
     () => workspaces.history(),
     () => refreshRepeatedOutput(services),
   );
+  const terminalSummaries = new Map<string, TerminalSummary>();
   function configureNotifications() {
+    terminalSummaries.clear();
+    const list = terminalManager.list();
+    if (list.ok)
+      for (const terminal of list.result.terminals)
+        terminalSummaries.set(terminal.id, terminal);
+
     terminalManager.onCliNotification = (terminal) =>
       pushNotifications.notify(terminal);
     refreshRepeatedOutput(services);
   }
   const publishTerminalEvent = (event: Event) => {
-    if (event.type === "terminal.closed")
+    if (event.type === "terminal.closed") {
+      terminalSummaries.delete(event.terminalId);
       pushNotifications.forget(event.terminalId);
+    } else if (
+      event.type === "terminal.created" ||
+      event.type === "terminal.updated" ||
+      event.type === "team.handedOff"
+    ) {
+      terminalSummaries.set(event.terminal.id, event.terminal);
+      if (event.type === "team.handedOff") {
+        const previous = terminalManager.summary(event.previousTerminalId);
+        if (previous) terminalSummaries.set(previous.id, previous);
+      }
+    }
     events.publish(event);
   };
   const unauthenticated = new Set<Session>();
@@ -528,6 +551,10 @@ export async function startHost(
     events,
     root: storage.root,
     hostInfo,
+    terminalSnapshot: () =>
+      [...terminalSummaries.values()].sort(
+        (a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id),
+      ),
     currentAddresses,
     createInvite,
     get relay() {
@@ -723,7 +750,7 @@ export async function startHost(
       store,
       terminalManager,
       storage.root,
-      (event) => events.publish(event),
+      publishTerminalEvent,
     );
     automationManager = new AutomationManager(
       store,
@@ -746,6 +773,7 @@ export async function startHost(
     await endpoint.close();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await storage.removeLocalConfig();
+    workspaces.close();
     store.close();
     throw error;
   }

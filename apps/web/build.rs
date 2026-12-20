@@ -12,14 +12,23 @@ fn main() -> io::Result<()> {
     }
     let root = Path::new("../client/dist-web");
     println!("cargo:rerun-if-changed={}", root.display());
-    let mut source = String::from("&[\n");
+    let out = env::var_os("OUT_DIR").unwrap();
+    let out = Path::new(&out);
+    let mut source = String::from("vec![\n");
     for (name, path) in assets::files(root)? {
         let path = path.canonicalize()?;
-        source.push_str(&format!("({name:?}, &include_bytes!({path:?})[..]),\n"));
+        let gzip = if let Some(bytes) = assets::gzip(&name, &fs::read(&path)?)? {
+            let compressed = out.join(format!("{name}.gz"));
+            fs::create_dir_all(compressed.parent().unwrap())?;
+            fs::write(&compressed, bytes)?;
+            format!("Some(Bytes::from_static(include_bytes!({compressed:?})))")
+        } else {
+            "None".to_owned()
+        };
+        source.push_str(&format!(
+            "({name:?}.to_owned(), Asset {{ plain: Bytes::from_static(include_bytes!({path:?})), gzip: {gzip} }}),\n"
+        ));
     }
     source.push(']');
-    fs::write(
-        Path::new(&env::var_os("OUT_DIR").unwrap()).join("assets.rs"),
-        source,
-    )
+    fs::write(out.join("assets.rs"), source)
 }

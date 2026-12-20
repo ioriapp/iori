@@ -45,6 +45,10 @@ function repositories(path: string) {
 type Repositories = ReturnType<typeof repositories>;
 export interface HostStore extends Repositories {}
 export class HostStore {
+  workspaceIndex?: Pick<
+    import("./workspace.ts").WorkspaceService,
+    "known" | "refresh"
+  >;
   constructor(path: string) {
     Object.assign(this, repositories(path));
   }

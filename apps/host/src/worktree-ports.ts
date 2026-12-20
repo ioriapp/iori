@@ -6,7 +6,13 @@ import { startGit, finishGit } from "./git-process.ts";
 import { parseGitWorktrees } from "./worktree-list.ts";
 import { ReadingFailure } from "./reading-failure.ts";
 
-export async function workspacePaths(cwd: string) {
+// Only display reads supply an index. Commands and writes use fresh Git data.
+export async function workspacePaths(
+  cwd: string,
+  display?: import("./store.ts").HostStore["workspaceIndex"],
+) {
+  const known = display?.known(cwd);
+  if (known) return known;
   const path = await realpath(cwd);
   if (!(await stat(path)).isDirectory())
     throw new ReadingFailure("not_a_directory", "Expected a folder");
@@ -71,8 +77,14 @@ async function blockAvailable(base: number) {
 }
 
 export function worktreePorts(database: DatabaseSync) {
-  const lookup = database.prepare(
-    "SELECT base_port, root_path FROM worktree_ports WHERE worktree_path = ?",
+  const lookup = new Map(
+    database
+      .prepare("SELECT * FROM worktree_ports")
+      .all()
+      .map((row) => [
+        String(row.worktree_path),
+        { root_path: String(row.root_path), base_port: Number(row.base_port) },
+      ]),
   );
   const insert = database.prepare(
     "INSERT INTO worktree_ports(worktree_path, root_path, base_port) VALUES (?, ?, ?)",
@@ -85,36 +97,36 @@ export function worktreePorts(database: DatabaseSync) {
   function ensureWorktreePort(path: string, root = path): Promise<number> {
     const assigned = lookup.get(path);
     if (assigned) {
-      if (assigned.root_path !== root)
+      if (assigned.root_path !== root) {
         database
           .prepare(
             "UPDATE worktree_ports SET root_path=? WHERE worktree_path=?",
           )
           .run(root, path);
+        assigned.root_path = root;
+      }
       return Promise.resolve(Number(assigned.base_port));
     }
+    const assign = (base: number) => {
+      insert.run(path, root, base);
+      lookup.set(path, { base_port: base, root_path: root });
+      return base;
+    };
     const allocation = pending.then(async () => {
       const existing = assignedPort(path);
       if (existing !== undefined) return existing;
-      const used = new Set(
-        database
-          .prepare("SELECT base_port FROM worktree_ports")
-          .all()
-          .map((row) => Number(row.base_port)),
-      );
+      const used = new Set([...lookup.values()].map((row) => row.base_port));
       let fallback: number | undefined;
       for (let base = 10000; base <= 59990; base += 10) {
         if (used.has(base)) continue;
         fallback ??= base;
         if (await blockAvailable(base)) {
-          insert.run(path, root, base);
-          return base;
+          return assign(base);
         }
       }
       if (fallback === undefined)
         throw new Error("No worktree port block available");
-      insert.run(path, root, fallback);
-      return fallback;
+      return assign(fallback);
     });
     pending = allocation.then(
       () => {},
@@ -126,18 +138,22 @@ export function worktreePorts(database: DatabaseSync) {
     database
       .prepare("DELETE FROM worktree_ports WHERE worktree_path = ?")
       .run(path);
+    lookup.delete(path);
   }
   async function worktreeEnvironment(path: string, rootPath?: string) {
-    const { worktreePath, workspacePath } = rootPath
-      ? { worktreePath: path, workspacePath: rootPath }
+    const workspace = rootPath
+      ? undefined
       : await workspacePaths(path).catch((error: unknown) => {
           // A shell must still open when Git cannot read the working copy.
           if (!(error instanceof ReadingFailure)) throw error;
-          return {
-            worktreePath: path,
-            workspacePath: String(lookup.get(path)?.root_path ?? path),
-          };
+          return undefined;
         });
+    const worktreePath = workspace?.worktreePath ?? path;
+    const workspacePath =
+      rootPath ??
+      (workspace?.isGit
+        ? workspace.workspacePath
+        : (lookup.get(worktreePath)?.root_path ?? worktreePath));
     return {
       IORI_PORT: String(await ensureWorktreePort(worktreePath, workspacePath)),
       IORI_WORKTREE_PATH: worktreePath,

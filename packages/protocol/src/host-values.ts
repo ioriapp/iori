@@ -756,7 +756,7 @@ export function parseRemovalResult(value: unknown): WorktreeRemovalResult {
   };
 }
 
-function parseFolderHistoryItem(value: unknown): FolderHistoryItem {
+export function parseFolderHistoryItem(value: unknown): FolderHistoryItem {
   const input = record(value);
   if (input.kind !== "folder" && input.kind !== "git") {
     return fail("unsupported folder kind");

@@ -686,3 +686,51 @@ test("外部の会話を再開する要求は、有効な ID をそのまま渡�
     );
   }
 });
+
+test("初回のsnapshotは従来の形式と一覧付きの形式を読み、読めない項目を除く", () => {
+  const snapshot = {
+    type: "snapshot",
+    host: {
+      publicKey: invite.hostKey,
+      hostName: invite.hostName,
+      addresses: invite.addresses,
+    },
+    devices: [],
+    currentDevicePublicKey: "2".repeat(64),
+  };
+  assert.deepEqual(eventSchema.parse(snapshot), snapshot);
+  for (const instanceId of ["", null, 123])
+    assert.deepEqual(eventSchema.parse({ ...snapshot, instanceId }), snapshot);
+  const folder = {
+    path: "/work",
+    workspacePath: "/work",
+    kind: "folder",
+    openedAt: 1,
+    inSidebar: true,
+  };
+  const terminal = {
+    id: "shell",
+    createdAt: 1,
+    shell: "sh",
+    cwd: folder.path,
+    title: "sh",
+    state: "running",
+    cols: 80,
+    rows: 24,
+    lastDesktopSize: { cols: 80, rows: 24 },
+  };
+  assert.deepEqual(
+    eventSchema.parse({
+      ...snapshot,
+      instanceId: "abc",
+      folders: [folder, {}],
+      terminals: [null, terminal],
+    }),
+    {
+      ...snapshot,
+      instanceId: "abc",
+      folders: [folder],
+      terminals: [terminal],
+    },
+  );
+});

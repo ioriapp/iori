@@ -386,7 +386,31 @@ export class AutomationManager {
           automation.version += 1;
         }
         this.store.putAutomation(automation);
-        if (claimed && !run.reason) await this.#launch(automation, run);
+        if (claimed && !run.reason) {
+          if (starting) {
+            // Keep launches on the same queue as edits and manual runs. Only
+            // recording all missed occurrences is required before accepting clients.
+            void this.#serial(async () => {
+              const latest = this.store
+                .automations()
+                .find((item) => item.id === run.automationId);
+              if (!latest) return;
+              // Claiming a one-time run disables that very version above.
+              const claimedOnce =
+                automation.schedule.kind === "once" &&
+                latest.version === automation.version;
+              if (latest.enabled || claimedOnce)
+                await this.#launch(latest, run);
+              else {
+                run.reason = "disabled";
+                this.store.putAutomationRun(run);
+              }
+              this.publish({ type: "automation.changed" });
+            }).catch(() =>
+              console.error("Automation launch could not be saved"),
+            );
+          } else await this.#launch(automation, run);
+        }
         this.publish({ type: "automation.changed" });
       }
     }

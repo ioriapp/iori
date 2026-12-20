@@ -116,7 +116,7 @@ export async function recordWorktreeAccepted(
 }
 export type WorktreeTarget = { name: string; sha: string };
 type State = {
-  merged: boolean;
+  merged?: boolean;
   commits?: number;
   createdCommits?: number;
   target?: string;
@@ -128,6 +128,7 @@ export async function worktreeStateReader(
   cwd: string,
   records?: { path: string; branch?: string }[],
   extraTargets: readonly WorktreeTarget[] = [],
+  onRefs?: (shas: ReadonlyMap<string, string>) => void,
 ): Promise<
   (path: string, branch?: string, directory?: string) => Promise<State>
 > {
@@ -145,6 +146,7 @@ export async function worktreeStateReader(
     .split("\n")
     .map((line) => line.split("\t"));
   const shas = new Map(refs.map(([name, sha]) => [name!, sha!]));
+  onRefs?.(shas);
   const defaultBranch = shas.has("origin/main")
     ? "origin/main"
     : refs
@@ -199,7 +201,7 @@ export async function worktreeStateReader(
             ?.split(" ")[1];
         }
       }
-      if (!head || candidates.length === 0) return { merged: false };
+      if (!head || candidates.length === 0) return {};
       const key = JSON.stringify([head, base, accepted, branch, candidates]);
       const previous = cache.get(path);
       if (previous?.key === key) return previous.state;
@@ -230,24 +232,20 @@ export async function worktreeStateReader(
             "--merges",
             "--parents",
             `${base}..${head}`,
-          ])
-            .then((result) =>
-              result.stdout.toString("utf8").trim().split("\n").filter(Boolean),
+          ]).then((result) =>
+            result.stdout.toString("utf8").trim().split("\n").filter(Boolean),
+          );
+          const hasMerges = !(
+            await mapWithConcurrency(
+              merges,
+              WORKTREE_GIT_CONCURRENCY,
+              async (line) => {
+                const [sha, ...parents] = line.split(" ");
+                if (parents.length !== 2) return false;
+                return runWorktreeGit(() => hasEmptyRemergeDiff(path, sha!));
+              },
             )
-            .catch(() => undefined);
-          const hasMerges =
-            !merges ||
-            !(
-              await mapWithConcurrency(
-                merges,
-                WORKTREE_GIT_CONCURRENCY,
-                async (line) => {
-                  const [sha, ...parents] = line.split(" ");
-                  if (parents.length !== 2) return false;
-                  return runWorktreeGit(() => hasEmptyRemergeDiff(path, sha!));
-                },
-              )
-            ).every(Boolean);
+          ).every(Boolean);
           for (const target of targets)
             if (
               await matchesTarget(
@@ -279,7 +277,7 @@ export async function worktreeStateReader(
       cache.set(path, { key, state });
       return state;
     } catch {
-      return { merged: false };
+      return {};
     }
   };
 }
@@ -301,8 +299,6 @@ async function hasEmptyRemergeDiff(
       if (chunk.length > 0) return false;
     await finishGit(git);
     return true;
-  } catch {
-    return false;
   } finally {
     await stopGit(git);
   }
@@ -323,32 +319,26 @@ async function matchesTarget(
   cwd: string,
   hasMerges: boolean,
 ): Promise<boolean> {
-  if (!trees.has(sha))
-    trees.set(
-      sha,
-      collectGit(cwd, ["rev-parse", `${sha}^{tree}`]).then((result) =>
-        result.stdout.toString("utf8").trim(),
-      ),
-    );
   const merged = await collectGit(
     path,
     ["merge-tree", "--write-tree", sha, head],
     undefined,
     [0, 1],
   );
+  if (merged.code === 0 && !trees.has(sha))
+    trees.set(
+      sha,
+      collectGit(cwd, ["rev-parse", `${sha}^{tree}`]).then((result) =>
+        result.stdout.toString("utf8").trim(),
+      ),
+    );
   if (
     merged.code === 0 &&
     merged.stdout.toString("utf8").trim() === (await trees.get(sha))
   )
     return true;
   if (hasMerges) return false;
-  const cherry = await collectGit(
-    path,
-    ["cherry", sha, head, base],
-    undefined,
-    [0, 1],
-  );
-  if (cherry.code !== 0) return false;
+  const cherry = await collectGit(path, ["cherry", sha, head, base]);
   const lines = cherry.stdout
     .toString("utf8")
     .split("\n")
@@ -366,92 +356,88 @@ async function pairsWithTarget(
   head: string,
   sha: string,
 ): Promise<boolean> {
-  try {
-    const readCommits = async (end: string) => {
-      const result = await collectGit(path, [
-        "log",
-        "--no-merges",
-        "-z",
-        "--format=%H%x00%an%x00%ae%x00%aI%x00%s",
-        `${base}..${end}`,
-      ]);
-      const fields = result.stdout.toString("utf8").split("\0");
-      fields.pop();
-      const commits: { sha: string; identity: string }[] = [];
-      for (let i = 0; i < fields.length; i += 5)
-        commits.push({
-          sha: fields[i]!,
-          identity: JSON.stringify(fields.slice(i + 1, i + 5)),
-        });
-      return commits;
-    };
-    const [children, targets] = await Promise.all([
-      readCommits(head),
-      readCommits(sha),
+  const readCommits = async (end: string) => {
+    const result = await collectGit(path, [
+      "log",
+      "--no-merges",
+      "-z",
+      "--format=%H%x00%an%x00%ae%x00%aI%x00%s",
+      `${base}..${end}`,
     ]);
-    if (children.length === 0 || children.length > targets.length) return false;
-    const paths = new Map<string, Promise<Set<string>>>();
-    const changedPaths = (commit: string) => {
-      if (!paths.has(commit))
-        paths.set(
-          commit,
-          runWorktreeGit(() =>
-            collectGit(path, [
-              "diff-tree",
-              "--no-commit-id",
-              "--no-renames",
-              "--name-only",
-              "-r",
-              "-z",
-              commit,
-            ]),
-          ).then((result) => {
-            const names = result.stdout.toString("utf8").split("\0");
-            names.pop();
-            return new Set(names);
-          }),
-        );
-      return paths.get(commit)!;
-    };
-    const targetsByIdentity = new Map<string, number[]>();
-    for (const [index, target] of targets.entries()) {
-      const matching = targetsByIdentity.get(target.identity);
-      if (matching) matching.push(index);
-      else targetsByIdentity.set(target.identity, [index]);
-    }
-    const candidates = await mapWithConcurrency(
-      children,
-      WORKTREE_GIT_CONCURRENCY,
-      async (child) => {
-        const matching = targetsByIdentity.get(child.identity);
-        if (!matching) return [];
-        const childPaths = await changedPaths(child.sha);
-        const names = [...childPaths];
-        const matches: number[] = [];
-        for (const index of matching) {
-          const targetPaths = await changedPaths(targets[index]!.sha);
-          if (names.some((name) => targetPaths.has(name))) matches.push(index);
-        }
-        return matches;
-      },
-    );
-    const owners = new Map<number, number>();
-    const pair = (child: number, visited: Set<number>): boolean => {
-      for (const target of candidates[child]!) {
-        if (visited.has(target)) continue;
-        visited.add(target);
-        const owner = owners.get(target);
-        if (owner === undefined || pair(owner, visited)) {
-          owners.set(target, child);
-          return true;
-        }
-      }
-      return false;
-    };
-    return children.every((_, index) => pair(index, new Set()));
-  } catch {
-    return false;
+    const fields = result.stdout.toString("utf8").split("\0");
+    fields.pop();
+    const commits: { sha: string; identity: string }[] = [];
+    for (let i = 0; i < fields.length; i += 5)
+      commits.push({
+        sha: fields[i]!,
+        identity: JSON.stringify(fields.slice(i + 1, i + 5)),
+      });
+    return commits;
+  };
+  const [children, targets] = await Promise.all([
+    readCommits(head),
+    readCommits(sha),
+  ]);
+  if (children.length === 0 || children.length > targets.length) return false;
+  const paths = new Map<string, Promise<Set<string>>>();
+  const changedPaths = (commit: string) => {
+    if (!paths.has(commit))
+      paths.set(
+        commit,
+        runWorktreeGit(() =>
+          collectGit(path, [
+            "diff-tree",
+            "--no-commit-id",
+            "--no-renames",
+            "--name-only",
+            "-r",
+            "-z",
+            commit,
+          ]),
+        ).then((result) => {
+          const names = result.stdout.toString("utf8").split("\0");
+          names.pop();
+          return new Set(names);
+        }),
+      );
+    return paths.get(commit)!;
+  };
+  const targetsByIdentity = new Map<string, number[]>();
+  for (const [index, target] of targets.entries()) {
+    const matching = targetsByIdentity.get(target.identity);
+    if (matching) matching.push(index);
+    else targetsByIdentity.set(target.identity, [index]);
   }
+  const candidates = await mapWithConcurrency(
+    children,
+    WORKTREE_GIT_CONCURRENCY,
+    async (child) => {
+      const matching = targetsByIdentity.get(child.identity);
+      if (!matching) return [];
+      const childPaths = await changedPaths(child.sha);
+      const names = [...childPaths];
+      const matches: number[] = [];
+      for (const index of matching) {
+        const targetPaths = await changedPaths(targets[index]!.sha);
+        if (names.some((name) => targetPaths.has(name))) matches.push(index);
+      }
+      return matches;
+    },
+  );
+  const owners = new Map<number, number>();
+  const pair = (child: number, visited: Set<number>): boolean => {
+    for (const target of candidates[child]!) {
+      if (visited.has(target)) continue;
+      visited.add(target);
+      const owner = owners.get(target);
+      if (owner === undefined || pair(owner, visited)) {
+        owners.set(target, child);
+        return true;
+      }
+    }
+    return false;
+  };
+  return children.every((_, index) => pair(index, new Set()));
 }
 export async function worktreeState(
   path: string,
