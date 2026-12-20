@@ -12,6 +12,8 @@ import {
 import { cn } from "cn";
 import { CliIcon } from "../CliIcon.tsx";
 import { NameEllipsis } from "../reading/PathEllipsis.tsx";
+import { TerminalNumber } from "../terminal/TerminalNumber.tsx";
+import type { NumberedTitle } from "../terminal/terminal-disambiguation.ts";
 import { StatusDot, type AgentStatus } from "../components/StatusDot.tsx";
 import { Button } from "../components/ui/button.tsx";
 import {
@@ -39,6 +41,7 @@ export type QuickOpenDisplayEntry = {
   id: string;
   kind: QuickOpenItemKind;
   title: string;
+  numberedTitle?: NumberedTitle;
   hostKey: string;
   hostName: string;
   hostConnected: boolean;
@@ -262,13 +265,15 @@ function QuickOpenRow<T extends QuickOpenDisplayEntry>({
               t={t}
             />
           )}
-          <NameEllipsis
-            text={entry.title}
+          <span
             className={cn(
-              "flex-1 text-xs font-medium",
+              "flex min-w-0 flex-1 items-baseline gap-1 text-xs font-medium",
               entry.archived ? "text-muted-foreground" : "text-foreground",
             )}
-          />
+          >
+            <NameEllipsis text={entry.numberedTitle?.title ?? entry.title} />
+            <TerminalNumber value={entry.numberedTitle?.displayNumber} />
+          </span>
           {!isMobile && trailingMeta}
         </span>
         <span className="flex min-w-0 items-center gap-1.5">

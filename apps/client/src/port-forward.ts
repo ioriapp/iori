@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { ForwardedPort, HostInfo } from "./native.ts";
+import { isSameMachineConnection } from "./same-machine.ts";
 
 const localHosts = new Set(["localhost", "127.0.0.1", "[::1]", "0.0.0.0"]);
 
@@ -12,6 +13,7 @@ function defaultPort(protocol: string) {
 /** Recognize a link to a service on the Host's loopback address. */
 export function parseLocalhostUrl(rawUrl: string): {
   port: number;
+  directUrl: string;
   rewrite: (localPort: number) => string;
 } | null {
   let url: URL;
@@ -27,20 +29,35 @@ export function parseLocalhostUrl(rawUrl: string): {
   const port = url.port ? Number(url.port) : fallbackPort;
   if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
   const original = url.href;
+  const rewrite = (localPort: number) => {
+    const next = new URL(original);
+    next.hostname = "127.0.0.1";
+    next.port = String(localPort);
+    return next.href;
+  };
   return {
     port,
-    rewrite: (localPort) => {
-      const next = new URL(original);
-      next.hostname = "127.0.0.1";
-      next.port = String(localPort);
-      return next.href;
-    },
+    directUrl: url.hostname === "0.0.0.0" ? rewrite(port) : rawUrl,
+    rewrite,
   };
 }
 
-/** Read the Host capability without requiring the protocol type to declare it. */
-export function hostSupportsPortForwarding(host: HostInfo): boolean {
-  return Reflect.get(host, "portForwardingAvailable") === true;
+export function localPortMode({
+  canPortForward,
+  localHostKey,
+  host,
+}: {
+  canPortForward: boolean;
+  localHostKey?: string;
+  host?: Pick<
+    HostInfo,
+    "publicKey" | "connectionScope" | "portForwardingAvailable"
+  >;
+}) {
+  // A loopback connection to iori-web says nothing about the browser's device.
+  if (!canPortForward) return "notice";
+  if (host?.portForwardingAvailable !== true) return "original";
+  return isSameMachineConnection({ localHostKey, host }) ? "direct" : "forward";
 }
 
 let forwardedPorts: ForwardedPort[] = [];

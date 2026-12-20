@@ -46,6 +46,13 @@ import {
 } from "../CliStatus.tsx";
 import { MiddleEllipsis } from "../MiddleEllipsis.tsx";
 import { conversationStartLabel } from "../mobile-attention.ts";
+import { NameEllipsis } from "../reading/PathEllipsis.tsx";
+import { TerminalNumber } from "../terminal/TerminalNumber.tsx";
+import {
+  teamConversationTitle,
+  withTerminalNumber,
+  type NumberedTitle,
+} from "../terminal/terminal-disambiguation.ts";
 import { teamActivity } from "./sidebar-organization.ts";
 import { terminalTitle } from "../workspace-panel.tsx";
 import { parentStateLabel, type NavigationProps } from "./types.ts";
@@ -55,6 +62,7 @@ export function SessionRow({
   folder,
   item,
   terminal: session,
+  numberedTitle,
   removing,
   isRemoving,
   activeTerminalId,
@@ -78,6 +86,7 @@ export function SessionRow({
   folder: FolderHistoryItem;
   item: Worktree;
   terminal: TerminalSummary;
+  numberedTitle?: NumberedTitle;
   removing: boolean;
   isRemoving: (hostKey: string, path: string) => boolean;
   activeTerminalId?: string;
@@ -114,19 +123,27 @@ export function SessionRow({
   const isCurrent = terminal.id === activeTerminalId;
   const title = terminalTitle(terminal.title);
   const titleText = terminal.runCommand?.name ?? title;
-  const rawTitle = title.trim();
-  const oscTitle =
-    rawTitle && rawTitle !== terminal.cli?.name && rawTitle !== terminal.shell
-      ? rawTitle
-      : "";
-  const conversationTitle = isTeamParent
-    ? terminal.teamGoal?.trim() || oscTitle
-    : "";
+  const conversationTitle = isTeamParent ? teamConversationTitle(terminal) : "";
+  const displayName =
+    numberedTitle &&
+    withTerminalNumber(numberedTitle.title, numberedTitle.displayNumber);
+  const closeLabel = displayName && `${t("Close terminal")} ${displayName}`;
   const tooltip = isTeamParent
-    ? [...new Set([conversationTitle, teamName, stateLabel])]
+    ? [
+        ...new Set([
+          displayName ?? conversationTitle,
+          numberedTitle?.title === teamName ? undefined : teamName,
+          stateLabel,
+        ]),
+      ]
         .filter(Boolean)
         .join(" · ")
-    : withStalledDescription(titleText, terminal.cliStatus, t, now);
+    : withStalledDescription(
+        displayName ?? titleText,
+        terminal.cliStatus,
+        t,
+        now,
+      );
 
   const meta = isTeamParent && (
     <span
@@ -202,12 +219,18 @@ export function SessionRow({
                       className="nav-session-team-icon size-3.5 shrink-0"
                       aria-hidden="true"
                     />
-                    <span className="nav-session-copy flex min-w-0 flex-1 overflow-hidden">
+                    <span className="nav-session-copy flex min-w-0 flex-1 items-baseline gap-1 overflow-hidden">
                       {onBoard ? (
                         <MiddleEllipsis
-                          text={conversationTitle || teamName || titleText}
+                          text={
+                            numberedTitle?.title ??
+                            (conversationTitle || teamName || titleText)
+                          }
                           twoLines
-                          className="nav-session-title w-full min-w-0 font-semibold leading-snug text-foreground/80"
+                          className={cn(
+                            "nav-session-title min-w-0 font-semibold leading-snug text-foreground/80",
+                            numberedTitle ? "pointer-events-none" : "w-full",
+                          )}
                         />
                       ) : (
                         <span
@@ -218,9 +241,11 @@ export function SessionRow({
                               : "font-medium text-foreground/75",
                           )}
                         >
-                          {conversationTitle || teamName}
+                          {numberedTitle?.title ??
+                            (conversationTitle || teamName)}
                         </span>
                       )}
+                      <TerminalNumber value={numberedTitle?.displayNumber} />
                     </span>
                     <CliElapsed status={terminal.cliStatus} />
                   </span>
@@ -260,8 +285,12 @@ export function SessionRow({
                     />
                   )}
                   <span className="nav-session-copy flex min-w-0 flex-1 flex-col overflow-hidden">
-                    <span className="nav-session-title truncate leading-snug">
-                      {titleText}
+                    <span className="flex min-w-0 items-baseline gap-1 leading-snug">
+                      <NameEllipsis
+                        text={numberedTitle?.title ?? titleText}
+                        className="nav-session-title"
+                      />
+                      <TerminalNumber value={numberedTitle?.displayNumber} />
                     </span>
                     <RepeatedOutputLabel
                       host={host.publicKey}
@@ -331,7 +360,11 @@ export function SessionRow({
                   </ContextMenuItem>
                 )
               ))}
-            <ContextMenuItem data-iori-action="terminal-close" onSelect={close}>
+            <ContextMenuItem
+              data-iori-action="terminal-close"
+              aria-label={closeLabel}
+              onSelect={close}
+            >
               <X className="size-3.5" aria-hidden="true" />
               {t("Close terminal")}
             </ContextMenuItem>
@@ -345,7 +378,7 @@ export function SessionRow({
               disabled={removing}
               aria-label={[
                 "Board",
-                conversationTitle || teamName || titleText,
+                displayName ?? (conversationTitle || teamName || titleText),
                 started,
               ]
                 .filter(Boolean)
@@ -377,7 +410,7 @@ export function SessionRow({
                 variant="ghost"
                 size="icon-sm"
                 className="size-7 shrink-0 text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-focus-within/session:opacity-100 group-hover/session:opacity-100 data-[state=open]:opacity-100 mobile:size-[40px] mobile:opacity-100 pointer-coarse:size-[40px] pointer-coarse:opacity-100"
-                aria-label={`${t("Terminal actions")} ${conversationTitle || titleText}`}
+                aria-label={`${t("Terminal actions")} ${displayName ?? (conversationTitle || titleText)}`}
                 data-iori-action="terminal-menu"
               >
                 <MoreHorizontal className="size-3.5" aria-hidden="true" />
@@ -436,6 +469,7 @@ export function SessionRow({
                 ))}
               <DropdownMenuItem
                 data-iori-action="terminal-close"
+                aria-label={closeLabel}
                 onSelect={close}
               >
                 <X className="size-3.5" aria-hidden="true" />

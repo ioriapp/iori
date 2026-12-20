@@ -14,9 +14,9 @@ async function setup(context, cli = "claude") {
   const pty = await context.client.terminal(terminal.id);
   await pty.output("APPROVAL_READY");
   let previous;
-  const ask = async (id, command = "echo approval") => {
+  const ask = async (id, options = {}) => {
     context.stage("台本の承認に回答できる状態を待つ");
-    await pty.input(JSON.stringify({ id, command }) + "\r");
+    await pty.input(JSON.stringify({ id, ...options }) + "\r");
     const event = await events.waitFor(
       (e) =>
         e.type === "terminal.updated" &&
@@ -30,6 +30,7 @@ async function setup(context, cli = "claude") {
   return {
     pty,
     ask,
+    events,
     terminalId: terminal.id,
     respond: (approvalId, decision = "allow") =>
       context.client.request("terminal.approval.respond", {
@@ -44,7 +45,7 @@ test("スマホの許可をClaudeのhookへ返し状態を進める", (t) =>
   runHostTest(t, async (context) => {
     const { ask, respond, pty } = await setup(context);
     const command = "echo " + "x".repeat(5000) + " password=private-value";
-    const approval = await ask("first", command);
+    const approval = await ask("first", { command });
     assert.equal(
       approval.command,
       command.replace("private-value", "[redacted]"),
@@ -77,11 +78,21 @@ for (const [name, step] of [
     }));
 }
 
-test("同じ承認への2回目の回答はstaleになる", (t) =>
+test("許可の直後にPostToolUseを待たず作業中へ戻り、2回目の回答はstaleになる", (t) =>
   runHostTest(t, async (context) => {
-    const { ask, respond, pty } = await setup(context);
-    const approval = await ask("first");
+    const { ask, respond, pty, terminalId, events } = await setup(context);
+    const approval = await ask("first", { postToolUse: false });
+    const seen = events.values.length;
     assert.deepEqual(await respond(approval.id), { status: "sent" });
+    const event = await events.waitFor(
+      (e, index) =>
+        index >= seen &&
+        e.type === "terminal.updated" &&
+        e.terminal.id === terminalId &&
+        !e.terminal.cliStatus?.attention?.approval,
+    );
+    assert.equal(event.terminal.cliStatus.state, "active");
+    assert.equal(event.terminal.cliStatus.attention, undefined);
     assert.deepEqual(await respond(approval.id, "deny"), { status: "stale" });
     assert.match(
       await pty.output("APPROVAL_RESULT:first:"),
@@ -91,10 +102,14 @@ test("同じ承認への2回目の回答はstaleになる", (t) =>
 
 test("承認の入れ替わり後に古いIDへ答えても新しい承認へ届かない", (t) =>
   runHostTest(t, async (context) => {
-    const { ask, respond, pty } = await setup(context);
+    const { ask, respond, pty, terminalId } = await setup(context);
     const first = await ask("first");
     const second = await ask("second");
     assert.deepEqual(await respond(first.id), { status: "stale" });
+    const { terminals } = await context.client.request("terminal.list");
+    const current = terminals.find((t) => t.id === terminalId).cliStatus;
+    assert.equal(current.state, "waiting");
+    assert.equal(current.attention.approval.id, second.id);
     assert.deepEqual(await respond(second.id, "deny"), { status: "sent" });
     const output = await pty.output("APPROVAL_RESULT:second:");
     assert.match(output, /\\"behavior\\":\\"deny\\"/u);

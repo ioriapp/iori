@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
 import { basename } from "node:path";
-import { createTeam, launch } from "./fixtures/journeys.ts";
+import { createTeam, launch, sidebar } from "./fixtures/journeys.ts";
 import {
   expect,
   openFolder,
@@ -12,6 +12,8 @@ import {
   type App,
 } from "./fixtures/test.ts";
 import { git, repository } from "./support/reading.ts";
+
+const runningCommand = `node -e "console.log('COMMAND_' + 'READY'); process.stdin.resume()"`;
 
 function closeAllItem(page: Page) {
   return page.getByRole("menuitem", {
@@ -36,6 +38,139 @@ async function shell(page: Page, app: App, cwd: string) {
   await expect(row).toBeVisible();
   return { row, id: terminal.id };
 }
+
+test(
+  "同名のBashを番号で選び、再確認後も選択を外したTerminalと新しいTerminalを残す",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    await app.open(page);
+    await openFolder(page, app);
+    const row = (name: string) =>
+      page.getByRole("button", { name, exact: true });
+    const tab = (name: string) => page.getByRole("tab", { name, exact: true });
+    const expectShell = async (name: string) => {
+      await expect(row(name)).toBeVisible();
+      await expect(tab(name)).toHaveText(name, { useInnerText: true });
+    };
+    await launch(page, "Bash");
+    await expectShell("Bash");
+    await launch(page, "Bash");
+    await expectShell("Bash #2");
+    await launch(page, "Bash");
+    for (const name of ["Bash #1", "Bash #2", "Bash #3"])
+      await expectShell(name);
+
+    const terminal = visibleTerminal(page);
+    await tab("Bash #2").click();
+    await sendLine(terminal, "printf 'KEEP_PC_%s\\n' 2");
+    await app.terminalText(await terminalId(terminal), "KEEP_PC_2");
+    await tab("Bash #1").click();
+    const first = await terminalId(terminal);
+    await page
+      .getByRole("button", { name: "main", exact: true })
+      .click({ button: "right" });
+    await closeAllItem(page).click();
+    const dialog = closeDialog(page, "main");
+    const kept = dialog.getByRole("checkbox", { name: /^Bash #2\b/ });
+    await expect(kept).toBeChecked();
+    await kept.uncheck();
+
+    await app.input(first, `${runningCommand}\r`);
+    await app.terminalText(first, "COMMAND_READY");
+    await app.request("terminal.create", { cwd: app.folder, shell: "bash" });
+    const close = dialog.getByRole("button", {
+      name: "Close 2 terminals",
+      exact: true,
+    });
+    await close.click();
+    await expect(
+      dialog.getByText(
+        "New work started while confirming. Review the list and confirm again.",
+      ),
+    ).toBeVisible();
+    await expect(close).toBeDisabled();
+    await expect(
+      dialog.getByRole("button", { name: "Cancel", exact: true }),
+    ).toBeFocused();
+    await expect(
+      dialog.getByRole("checkbox", { name: /^Bash #1 Running node/ }),
+    ).toBeChecked();
+    await expect(kept).toBeChecked({ checked: false });
+    await expect(
+      dialog.getByRole("checkbox", { name: /^Bash #3\b/ }),
+    ).toBeChecked();
+    await expect(
+      dialog.getByRole("checkbox", { name: /^Bash #4\b/ }),
+    ).toHaveCount(0);
+
+    await expect(close).toBeEnabled();
+    await close.click();
+    await expect(dialog).toBeHidden();
+    for (const name of ["Bash #1", "Bash #3"]) {
+      await expect(row(name)).toHaveCount(0);
+      await expect(tab(name)).toHaveCount(0);
+    }
+    await expectShell("Bash #2");
+    await expect(row("Bash #4")).toBeVisible();
+    await row("Bash #2").click();
+    await sendLine(terminal, "printf 'CONTINUED_%s\\n' PC");
+    const output = await app.terminalText(
+      await terminalId(terminal),
+      "CONTINUED_PC",
+    );
+    expect(output).toContain("KEEP_PC_2");
+
+    await row("Bash #4").click({ button: "right" });
+    await page
+      .getByRole("menuitem", { name: "Close terminal Bash #4", exact: true })
+      .click();
+    await expectShell("Bash");
+  },
+);
+
+test(
+  "スマホで同名のBashを番号で切り替え、一括終了から外したTerminalの出力を残す",
+  { tag: ["@phone", "@mobile"] },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    await app.open(page);
+    await openFolder(page, app, true);
+    await launch(page, "Bash");
+    await launch(page, "Bash");
+    const header = page.locator('[data-iori-part="mobile-location"]');
+    const switcher = header.getByRole("button", { name: "Switch terminals" });
+    await switcher.tap();
+    const second = page.getByRole("menuitem", { name: /^Bash #2\b/ });
+    await expect(second).toBeVisible();
+    await page.getByRole("menuitem", { name: /^Bash #1\b/ }).tap();
+    await expect(header).toContainText("Bash #1", { useInnerText: true });
+    const terminal = visibleTerminal(page);
+    await sendLine(terminal, "printf 'KEEP_MOBILE_%s\\n' 1");
+    await app.terminalText(await terminalId(terminal), "KEEP_MOBILE_1");
+    await switcher.tap();
+    await second.tap();
+    await expect(header).toContainText("Bash #2", { useInnerText: true });
+
+    await sidebar(page, true);
+    const list = page.locator('[data-iori-view="mobile-list"]');
+    await list.getByRole("button", { name: "main Menu", exact: true }).tap();
+    await closeAllItem(page).tap();
+    const dialog = closeDialog(page, "main");
+    await dialog.getByRole("checkbox", { name: /^Bash #1\b/ }).tap();
+    await expect(
+      dialog.getByRole("checkbox", { name: /^Bash #2\b/ }),
+    ).toBeChecked();
+    await dialog
+      .getByRole("button", { name: "Close 1 terminal", exact: true })
+      .tap();
+    await expect(dialog).toBeHidden();
+    const remaining = list.getByRole("button", { name: /^Bash\b/ });
+    await expect(remaining).toHaveText(["Bash"], { useInnerText: true });
+    await remaining.tap();
+    await app.terminalText(await terminalId(terminal), "KEEP_MOBILE_1");
+  },
+);
 
 test(
   "リポジトリで閉じるTerminalを選択し、選択を外したTerminalとアーカイブ済みは残す",
@@ -140,10 +275,7 @@ test(
     await openFolder(page, app);
     const busy = await shell(page, app, feature);
     await busy.row.click();
-    await sendLine(
-      visibleTerminal(page),
-      `node -e "console.log('COMMAND_' + 'READY'); process.stdin.resume()"`,
-    );
+    await sendLine(visibleTerminal(page), runningCommand);
     await app.terminalText(busy.id, "COMMAND_READY");
     const branch = page.getByRole("button", { name: "feature", exact: true });
     await branch.click({ button: "right" });

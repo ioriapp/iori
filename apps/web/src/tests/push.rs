@@ -103,12 +103,16 @@ async fn push_rejects_invalid_endpoints_keys_settings_and_oversized_json() {
     for (path, value) in [
         (SETTINGS, invalid["settings"].clone()),
         (SUBSCRIBE, invalid),
+        (SETTINGS, json!({})),
+        (SETTINGS, json!({"waiting":true,"done":null})),
+        (SETTINGS, json!({"waiting":null})),
+        (SETTINGS, json!({"repeatedOutput":null})),
+        (SETTINGS, json!({"language":null})),
+        (SETTINGS, json!({"done":false,"repeated":true})),
     ] {
-        assert!(
-            app.send(request(path, &cookie, Some(value)))
-                .await
-                .status()
-                .is_client_error()
+        assert_eq!(
+            app.send(request(path, &cookie, Some(value))).await.status(),
+            StatusCode::BAD_REQUEST
         );
     }
     let oversized = json!({"text":"x".repeat(8192)});
@@ -119,6 +123,56 @@ async fn push_rejects_invalid_endpoints_keys_settings_and_oversized_json() {
         StatusCode::PAYLOAD_TOO_LARGE
     );
     assert_eq!(push(&app, CONFIG, &cookie, None).await["enabled"], false);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tabs_merge_settings_and_resubscribe_with_only_the_explicit_changes() {
+    let app = Arc::new(App::start().await);
+    let cookie = app.register("phone").await;
+    let mut sub = subscription(&SecretKey::generate());
+    sub.as_object_mut().unwrap().remove("settings");
+    let defaults = push(&app, SUBSCRIBE, &cookie, Some(sub.clone())).await;
+    assert_eq!(
+        defaults["settings"],
+        json!({"language":"en","waiting":true,"done":true,"repeatedOutput":false})
+    );
+    let start = Arc::new(tokio::sync::Barrier::new(2));
+    let change = |patch| {
+        let (app, cookie, start) = (app.clone(), cookie.clone(), start.clone());
+        tokio::spawn(async move {
+            start.wait().await;
+            push(&app, SETTINGS, &cookie, Some(patch)).await
+        })
+    };
+    let first = change(json!({"waiting":false}));
+    let second = change(json!({"done":false}));
+    for result in [first.await.unwrap(), second.await.unwrap()] {
+        assert_eq!(result["settings"]["language"], "en");
+        assert_eq!(result["settings"]["repeatedOutput"], false);
+        assert!(result["settings"]["waiting"].is_boolean());
+        assert!(result["settings"]["done"].is_boolean());
+    }
+    let saved = push(
+        &app,
+        SETTINGS,
+        &cookie,
+        Some(json!({"repeatedOutput":true})),
+    )
+    .await;
+    let mut expected = json!({"language":"en","waiting":false,"done":false,"repeatedOutput":true});
+    assert_eq!(saved["settings"], expected);
+    push(&app, UNSUBSCRIBE, &cookie, Some(json!({}))).await;
+    sub["settings"] = json!({"language":"ja"});
+    expected["language"] = json!("ja");
+    assert_eq!(
+        push(&app, SUBSCRIBE, &cookie, Some(sub.clone())).await["settings"],
+        expected
+    );
+    sub.as_object_mut().unwrap().remove("settings");
+    assert_eq!(
+        push(&app, SUBSCRIBE, &cookie, Some(sub)).await["settings"],
+        expected
+    );
 }
 
 #[tokio::test]
@@ -245,14 +299,33 @@ async fn expect_sync(peer: &Connection, repeated: bool) {
     respond(send, json!({})).await;
 }
 
-async fn mock_push(app: &App) -> mpsc::UnboundedReceiver<(HeaderMap, Bytes)> {
+type Messages = mpsc::UnboundedReceiver<(HeaderMap, Bytes)>;
+
+async fn subscribed_phone() -> (App, String, SecretKey) {
+    let app = App::start().await;
+    let phone = app.register("phone").await;
+    let key = SecretKey::generate();
+    let mut sub = subscription(&key);
+    sub["settings"] = settings(false);
+    push(&app, SUBSCRIBE, &phone, Some(sub)).await;
+    (app, phone, key)
+}
+
+async fn mock_push(app: &App) -> Messages {
+    mock_responses(app, || async { StatusCode::CREATED }).await
+}
+
+async fn mock_responses<R: axum::response::IntoResponse, F: Future<Output = R> + Send + 'static>(
+    app: &App,
+    reply: impl Fn() -> F + Clone + Send + Sync + 'static,
+) -> Messages {
     let (tx, messages) = mpsc::unbounded_channel();
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     app.web.push.mock_endpoint(listener.local_addr().unwrap());
     tokio::spawn(async move {
         let handler = move |headers: HeaderMap, body: Bytes| async move {
             tx.send((headers, body)).unwrap();
-            StatusCode::CREATED
+            reply().await
         };
         axum::serve(listener, Router::new().route("/", post(handler)))
             .await
@@ -260,6 +333,339 @@ async fn mock_push(app: &App) -> mpsc::UnboundedReceiver<(HeaderMap, Bytes)> {
     });
 
     messages
+}
+
+async fn mock_retry_after<const N: usize>(
+    app: &App,
+    replies: [(u16, &'static str); N],
+) -> Messages {
+    let replies = Arc::new(std::sync::Mutex::new(replies.into_iter()));
+    mock_responses(app, move || {
+        let (code, wait) = replies.lock().unwrap().next().unwrap();
+        async move { (StatusCode::from_u16(code).unwrap(), [(RETRY_AFTER, wait)]) }
+    })
+    .await
+}
+
+async fn block_first_push(app: &App) -> (tokio::sync::oneshot::Sender<()>, Messages) {
+    let (release, blocked) = tokio::sync::oneshot::channel();
+    let first = Arc::new(std::sync::Mutex::new(Some(blocked)));
+    let messages = mock_responses(app, move || {
+        let blocked = first.lock().unwrap().take();
+        async move {
+            if let Some(blocked) = blocked {
+                blocked.await.unwrap();
+            }
+            StatusCode::CREATED
+        }
+    })
+    .await;
+    (release, messages)
+}
+
+async fn watch_host(app: &App, cookie: &str) -> (iroh::Endpoint, Connection, SendStream) {
+    let host = mock_host().await;
+    let mut socket = app.socket(cookie).await;
+    invoke(
+        &mut socket,
+        "native_save_host",
+        json!({"host":{
+            "publicKey":encode_hex(host.id().as_bytes()), "hostName":"test",
+            "addresses":[host.bound_sockets()[0].to_string()]
+        }}),
+    )
+    .await;
+    socket.close(None).await.unwrap();
+    let (peer, events) = initial_lists(&host, json!([])).await;
+    (host, peer, events)
+}
+
+async fn send_wait(events: &mut SendStream, id: &str, since: i64) {
+    let event = json!({"type":"terminal.updated","terminal":{
+        "id":id,"cwd":"/source/topic","cli":{"name":"CLI"},
+        "cliStatus":{"state":"waiting","since":since,"waitingSince":since}
+    }});
+    write_frame(events, event.to_string().as_bytes())
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn retry_limit_keeps_the_subscription_delay_for_the_next_host() {
+    let (app, phone, key) = subscribed_phone().await;
+    let mut messages = mock_retry_after(
+        &app,
+        [
+            (429, "1"),
+            (503, "Wed, 21 Oct 2015 07:28:00 GMT"),
+            (429, "1"),
+            (201, "0"),
+        ],
+    )
+    .await;
+    let (_one, _peer, mut first) = watch_host(&app, &phone).await;
+    let (_two, _other_peer, mut second) = watch_host(&app, &phone).await;
+    let start = tokio::time::Instant::now();
+    send_wait(&mut first, "a", 1).await;
+    let (initial, body) = messages.recv().await.unwrap();
+    assert_eq!(decrypt(&body, &key)["target"]["terminalId"], "a");
+    let db = rusqlite::Connection::open(app._dir.path().join(crate::storage::AUTH_FILE)).unwrap();
+    db.execute(
+        "UPDATE vapid_tokens SET expires=?1",
+        [auth::now() / 1000 + 120],
+    )
+    .unwrap();
+    send_wait(&mut second, "b", 2).await;
+    for _ in 0..2 {
+        let (headers, body) = messages.recv().await.unwrap();
+        assert_eq!(decrypt(&body, &key)["target"]["terminalId"], "a");
+        assert_eq!(headers["topic"], initial["topic"]);
+        assert!(headers[AUTHORIZATION] != initial[AUTHORIZATION]);
+        assert!(start.elapsed() >= std::time::Duration::from_secs(1));
+    }
+    let (_, body) = messages.recv().await.unwrap();
+    assert_eq!(decrypt(&body, &key)["target"]["terminalId"], "b");
+    assert!(start.elapsed() >= std::time::Duration::from_secs(2));
+}
+
+#[tokio::test]
+async fn blocked_request_serializes_hosts_only_for_its_own_subscription() {
+    let (app, phone, phone_key) = subscribed_phone().await;
+    let pc = app.register("desktop").await;
+    let pc_key = SecretKey::generate();
+    let (release, mut messages) = block_first_push(&app).await;
+    let (_one, first_peer, mut first) = watch_host(&app, &phone).await;
+    let (_two, second_peer, mut second) = watch_host(&app, &phone).await;
+    send_wait(&mut first, "a", 1).await;
+    let (_, body) = messages.recv().await.unwrap();
+    assert_eq!(decrypt(&body, &phone_key)["target"]["terminalId"], "a");
+    let mut desktop = subscription(&pc_key);
+    desktop["subscription"]["endpoint"] = json!("https://push.example/pc");
+    push(&app, SUBSCRIBE, &pc, Some(desktop)).await;
+    expect_sync(&first_peer, true).await;
+    expect_sync(&second_peer, true).await;
+    send_wait(&mut second, "b", 2).await;
+    let (pc_headers, body) = messages.recv().await.unwrap();
+    let notice = decrypt(&body, &pc_key);
+    assert_eq!(notice["target"]["terminalId"], "b");
+    release.send(()).unwrap();
+    let (phone_headers, body) = messages.recv().await.unwrap();
+    assert_eq!(decrypt(&body, &phone_key), notice);
+    assert_ne!(phone_headers["topic"], pc_headers["topic"]);
+}
+
+#[tokio::test]
+async fn a_full_delivery_queue_preserves_waits_and_evicts_old_completions() {
+    let (app, phone, key) = subscribed_phone().await;
+    push(&app, SETTINGS, &phone, Some(json!({"done":true}))).await;
+    let (release, mut messages) = block_first_push(&app).await;
+    let (_host, peer, mut events) = watch_host(&app, &phone).await;
+    send_wait(&mut events, "first", 1).await;
+    messages.recv().await.unwrap();
+    send_wait(&mut events, "urgent", 1).await;
+    for id in 0..64 {
+        let event = json!({"type":"terminal.updated","terminal":{
+            "id":id.to_string(),"cwd":"/dir","cli":{"name":"CLI"},
+            "cliStatus":{"state":"done","since":1}
+        }});
+        write_frame(&mut events, event.to_string().as_bytes())
+            .await
+            .unwrap();
+    }
+    // A later Host request confirms the monitor kept consuming events.
+    write_frame(&mut events, br#"{"type":"folders.changed"}"#)
+        .await
+        .unwrap();
+    let (send, request) = host_request(&peer).await;
+    assert_eq!(request["method"], "folders.history");
+    respond(send, json!({"folders":[]})).await;
+    release.send(()).unwrap();
+    for expected in ["urgent", "2"] {
+        let (_, body) = messages.recv().await.unwrap();
+        assert_eq!(decrypt(&body, &key)["target"]["terminalId"], expected);
+    }
+}
+
+#[tokio::test]
+async fn overflowing_host_events_abandon_a_blocked_request_and_resync_from_lists() {
+    let (app, phone, key) = subscribed_phone().await;
+    let mut messages = mock_push(&app).await;
+    let (host, peer, mut events) = watch_host(&app, &phone).await;
+    write_frame(&mut events, br#"{"type":"folders.changed"}"#)
+        .await
+        .unwrap();
+    let (_unanswered, request) = host_request(&peer).await;
+    assert_eq!(request["method"], "folders.history");
+    for _ in 0..=128 {
+        write_frame(
+            &mut events,
+            br#"{"type":"terminal.closed","terminalId":"t"}"#,
+        )
+        .await
+        .unwrap();
+    }
+    peer.closed().await;
+    let waiting = json!({"id":"t","cwd":"/dir","cli":{"name":"CLI"},
+        "cliStatus":{"state":"waiting","since":2,"waitingSince":2}});
+    let (_peer, _events) = initial_lists(&host, json!([waiting])).await;
+    let (_, body) = messages.recv().await.unwrap();
+    assert_eq!(decrypt(&body, &key)["target"]["terminalId"], "t");
+}
+
+#[tokio::test]
+async fn unsubscribe_and_new_registration_discard_retries_for_the_old_subscription() {
+    for unsubscribe in [true, false] {
+        let (app, phone, key) = subscribed_phone().await;
+        let pc = app.register("pc").await;
+        // Keep the same Host monitor alive through removal of the phone.
+        let mut desktop = subscription(&key);
+        desktop["subscription"]["endpoint"] = json!("https://push.example/pc");
+        desktop["settings"] = json!({"waiting":false});
+        push(&app, SUBSCRIBE, &pc, Some(desktop)).await;
+        let mut messages = mock_retry_after(&app, [(503, "1"), (503, "2"), (201, "0")]).await;
+        let (_host, peer, mut events) = watch_host(&app, &phone).await;
+        send_wait(&mut events, "old", 1).await;
+        let (_, body) = messages.recv().await.unwrap();
+        assert_eq!(decrypt(&body, &key)["target"]["terminalId"], "old");
+        if unsubscribe {
+            push(&app, UNSUBSCRIBE, &phone, Some(json!({}))).await;
+            push(&app, SETTINGS, &pc, Some(settings(true))).await;
+        } else {
+            push(&app, SUBSCRIBE, &phone, Some(subscription(&key))).await;
+        }
+        expect_sync(&peer, true).await;
+        send_wait(&mut events, "new", 2).await;
+        // The new subscription retries later than the previous one's deadline.
+        for _ in 0..2 {
+            let (_, body) = messages.recv().await.unwrap();
+            assert_eq!(decrypt(&body, &key)["target"]["terminalId"], "new");
+        }
+    }
+}
+
+#[tokio::test]
+async fn resolved_candidates_and_failed_history_writes_invalidate_waiting_retries() {
+    let (app, phone, key) = subscribed_phone().await;
+    let mut messages = mock_responses(&app, || async {
+        (StatusCode::SERVICE_UNAVAILABLE, [(RETRY_AFTER, "1")])
+    })
+    .await;
+    let (_host, peer, mut events) = watch_host(&app, &phone).await;
+    for (state, waiting) in [("waiting", "capacity"), ("running", "candidates")] {
+        let mut event = json!({"type":"teams.child.updated", "child":{
+            "id":state,"title":"Build","teamId":state,"notified":true,
+            "state":"waiting","waiting":"candidates"
+        }});
+        write_frame(&mut events, event.to_string().as_bytes())
+            .await
+            .unwrap();
+        let (_, body) = messages.recv().await.unwrap();
+        assert_eq!(decrypt(&body, &key)["target"]["terminalId"], state);
+        event["child"]["state"] = json!(state);
+        event["child"]["waiting"] = json!(waiting);
+        write_frame(&mut events, event.to_string().as_bytes())
+            .await
+            .unwrap();
+    }
+    send_wait(&mut events, "old", 1).await;
+    let (_, body) = messages.recv().await.unwrap();
+    assert_eq!(decrypt(&body, &key)["target"]["terminalId"], "old");
+    let db = rusqlite::Connection::open(app._dir.path().join(crate::storage::AUTH_FILE)).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER fail_seen BEFORE INSERT ON push_seen
+         BEGIN SELECT RAISE(ABORT,'unavailable'); END;",
+    )
+    .unwrap();
+    write_frame(
+        &mut events,
+        br#"{"type":"terminal.closed","terminalId":"old"}"#,
+    )
+    .await
+    .unwrap();
+    write_frame(&mut events, br#"{"type":"folders.changed"}"#)
+        .await
+        .unwrap();
+    let (send, request) = host_request(&peer).await;
+    assert_eq!(request["method"], "folders.history");
+    db.execute_batch("DROP TRIGGER fail_seen").unwrap();
+    respond(send, json!({"folders":[]})).await;
+    send_wait(&mut events, "new", 2).await;
+    let (_, body) = messages.recv().await.unwrap();
+    assert_eq!(decrypt(&body, &key)["target"]["terminalId"], "new");
+}
+
+#[tokio::test]
+async fn retry_skips_resolved_closed_visible_disabled_and_replaced_waits() {
+    let (app, phone, key) = subscribed_phone().await;
+    let (times, mut sent) = mpsc::unbounded_channel();
+    let mut messages = mock_responses(&app, move || {
+        times.send(tokio::time::Instant::now()).unwrap();
+        async { (StatusCode::TOO_MANY_REQUESTS, [(RETRY_AFTER, "1")]) }
+    })
+    .await;
+    let (host, peer, mut events) = watch_host(&app, &phone).await;
+    let mut socket = app.socket(&phone).await;
+    let host_key = encode_hex(host.id().as_bytes());
+    for id in ["resolved", "closed", "seen", "disabled", "replaced"] {
+        send_wait(&mut events, id, 1).await;
+        let (_, body) = messages.recv().await.unwrap();
+        let start = sent.recv().await.unwrap();
+        assert_eq!(decrypt(&body, &key)["target"]["terminalId"], id);
+        match id {
+            "resolved" => {
+                let event = json!({"type":"terminal.updated","terminal":{
+                    "id":id,"cli":{"name":"CLI"},"cliStatus":{"state":"active","since":2}
+                }});
+                write_frame(&mut events, event.to_string().as_bytes())
+                    .await
+                    .unwrap();
+            }
+            "closed" => {
+                let event = json!({"type":"terminal.closed","terminalId":id});
+                write_frame(&mut events, event.to_string().as_bytes())
+                    .await
+                    .unwrap();
+            }
+            "seen" => {
+                for visible in [true, false] {
+                    invoke(
+                        &mut socket,
+                        "native_web_presence",
+                        json!({
+                            "visible":visible,"hostKey":host_key,"terminalId":id
+                        }),
+                    )
+                    .await;
+                }
+            }
+            "disabled" => {
+                for waiting in [false, true] {
+                    push(
+                        &app,
+                        SETTINGS,
+                        &phone,
+                        Some(json!({
+                            "waiting":waiting,"repeatedOutput":!waiting
+                        })),
+                    )
+                    .await;
+                    expect_sync(&peer, !waiting).await;
+                }
+            }
+            _ => {
+                let event = json!({"type":"terminal.updated","terminal":{
+                    "id":id,"cwd":"/dir","cli":{"name":"CLI"},"title":"new wait",
+                    "cliStatus":{"state":"waiting","since":2,"waitingSince":2}
+                }});
+                write_frame(&mut events, event.to_string().as_bytes())
+                    .await
+                    .unwrap();
+                let (_, body) = messages.recv().await.unwrap();
+                assert_eq!(decrypt(&body, &key)["body"], "new wait");
+                assert!(start.elapsed() >= std::time::Duration::from_secs(1));
+            }
+        }
+    }
 }
 
 async fn mock_host() -> iroh::Endpoint {

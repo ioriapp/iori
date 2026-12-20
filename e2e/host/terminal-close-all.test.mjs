@@ -29,6 +29,46 @@ async function terminalIds(client) {
   return terminals.map(({ id }) => id).sort();
 }
 
+test("同じフォルダーのTerminalの番号はHost再起動後も変わらず、すべて閉じると1に戻る", (t) =>
+  runHostTest(t, async ({ client, dataRoot, restart }) => {
+    const paths = [dataRoot];
+    const create = async (number) => {
+      const { terminal } = await client.request("terminal.create", {
+        cwd: dataRoot,
+      });
+      assert.equal(terminal.displayNumber, number);
+      return terminal.id;
+    };
+    const numbers = (items) =>
+      Object.fromEntries(
+        items.map(({ id, displayNumber }) => [id, displayNumber]),
+      );
+
+    const first = await create(1);
+    const second = await create(2);
+    const third = await create(3);
+    await client.request("terminal.close", { terminalId: second });
+    const fourth = await create(4);
+    const expected = { [first]: 1, [third]: 3, [fourth]: 4 };
+    assert.deepEqual(
+      numbers((await client.request("terminal.list")).terminals),
+      expected,
+    );
+
+    client = await restart();
+    const { terminals } = await client.request("terminal.list");
+    const preview = await client.request("terminal.closeAll", {
+      paths,
+      preview: true,
+    });
+    assert.deepEqual(numbers(terminals), expected);
+    assert.deepEqual(numbers(preview.items), expected);
+
+    const closed = await client.request("terminal.closeAll", { paths });
+    assert.deepEqual(closed.closedIds.sort(), [first, third, fourth].sort());
+    await create(1);
+  }));
+
 test("指定したフォルダーの入力待ちTerminalだけを確認なしで閉じる", (t) =>
   runHostTest(t, async ({ client, dataRoot, stage }) => {
     const folder = join(dataRoot, "project");

@@ -426,7 +426,7 @@ export function AgentSettings({
           className="px-4 py-3 md:pl-11"
           label={t("Startup arguments")}
           description={t(
-            "Used when opening or resuming this CLI. In a team, role settings override matching arguments.",
+            "In a team, role settings override matching arguments.",
           )}
         >
           <Input

@@ -427,13 +427,6 @@ export function NewTeamDialog({
       >
         <DialogHeader className="shrink-0">
           <DialogTitle>{t("New team")}</DialogTitle>
-          <DialogDescription>
-            {t(
-              teams.length
-                ? "Start with a template or an existing team."
-                : "Select a template.",
-            )}
-          </DialogDescription>
         </DialogHeader>
 
         <DialogBody

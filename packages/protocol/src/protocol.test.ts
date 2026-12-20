@@ -190,6 +190,43 @@ test("Terminalをまとめて閉じる要求はプレビューと選択したID�
   }
 });
 
+test("Terminalを作成したときとまとめて閉じるときの応答は表示番号の有無を保つ", () => {
+  for (const fields of [{}, { displayNumber: 3 }]) {
+    const terminal = {
+      id: "shell",
+      createdAt: 1,
+      shell: "sh",
+      cwd: "/workspace",
+      title: "sh",
+      state: "running",
+      cols: 80,
+      rows: 24,
+      lastDesktopSize: { cols: 80, rows: 24 },
+      ...fields,
+    };
+    const created = { ok: true, result: { terminal } };
+    assert.deepEqual(parseResponse("terminal.create", created), created);
+    const preview = {
+      ok: true,
+      result: {
+        closedIds: [],
+        failedIds: [],
+        totalCount: 1,
+        items: [
+          {
+            id: "shell",
+            name: "sh",
+            worktreePath: "/workspace",
+            createdAt: 1,
+            ...fields,
+          },
+        ],
+      },
+    };
+    assert.deepEqual(parseResponse("terminal.closeAll", preview), preview);
+  }
+});
+
 test("Terminalをまとめて閉じる応答は作業中の項目と終了結果を検証する", () => {
   const response = (result: unknown) =>
     parseResponse("terminal.closeAll", { ok: true, result });

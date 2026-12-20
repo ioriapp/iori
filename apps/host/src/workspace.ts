@@ -1,7 +1,10 @@
 import { parseGitWorktrees } from "./worktree-list.ts";
 import { homedir } from "node:os";
 import { batchChanges } from "./change-batch.ts";
-import { worktreeStateReader } from "./worktree-state.ts";
+import {
+  readWorktreeCreatedAt,
+  worktreeStateReader,
+} from "./worktree-state.ts";
 import { mapWithConcurrency } from "./resource-limits.ts";
 import { spawn } from "node:child_process";
 import { watch, type FSWatcher } from "node:fs";
@@ -30,7 +33,11 @@ import { folderRoots } from "./folders-native.ts";
 
 const WORKSPACE_READ_CONCURRENCY = 4;
 
-interface GitWorktree extends Worktree {
+interface ListedWorktree extends Worktree {
+  gitDirectory?: string;
+}
+
+interface GitWorktree extends ListedWorktree {
   gitDirectory: string;
 }
 
@@ -110,7 +117,7 @@ function runGit(args: string[]): Promise<GitCommandResult> {
 }
 
 function publicWorktrees(
-  worktrees: GitWorktree[],
+  worktrees: ListedWorktree[],
   removing: ReadonlyMap<string, number>,
 ): Worktree[] {
   return worktrees.map(({ gitDirectory: _gitDirectory, ...item }) => ({
@@ -166,9 +173,18 @@ async function readGitWorktrees(commonDirectory: string) {
         return { path: canonical, branch, detached };
     },
   );
-  const existing = paths
-    .filter((item) => item !== undefined)
-    .map((item, index): Worktree => ({ ...item, primary: index === 0 }));
+  const existing = await mapWithConcurrency(
+    paths.filter((item) => item !== undefined),
+    WORKSPACE_READ_CONCURRENCY,
+    async (item, index): Promise<ListedWorktree> => {
+      const primary = index === 0;
+      const gitDirectory = await worktreeGitDirectory(item.path);
+      const createdAt = primary
+        ? undefined
+        : await readWorktreeCreatedAt(item.path, gitDirectory);
+      return { ...item, primary, gitDirectory, createdAt };
+    },
+  );
   return { records, existing };
 }
 
@@ -194,8 +210,7 @@ async function listGitWorktrees(
     existing,
     WORKSPACE_READ_CONCURRENCY,
     async (worktree): Promise<GitWorktree> => {
-      const { path, branch, primary } = worktree;
-      const gitDirectory = await worktreeGitDirectory(path);
+      const { path, branch, primary, gitDirectory } = worktree;
       return {
         ...worktree,
         gitDirectory: gitDirectory ?? commonDirectory,
@@ -483,7 +498,7 @@ class WorktreeWatcher {
       ...this.#gitWorktrees.map((worktree) => worktree.gitDirectory),
     ]);
     if (metadata.has(directory))
-      return /^(?:HEAD|[A-Z_]+_HEAD|packed-refs|config(?:\.worktree)?|refs|reftable|worktrees|gitdir|commondir|iori-base-commit|iori-accepted-commit)$/u.test(
+      return /^(?:HEAD|[A-Z_]+_HEAD|packed-refs|config(?:\.worktree)?|refs|reftable|worktrees|gitdir|commondir|iori-base-commit|iori-accepted-commit|iori-created-at)$/u.test(
         name,
       );
     if ([...metadata].some((path) => directory === join(path, "reftable")))
@@ -618,10 +633,9 @@ export class WorkspaceService {
         workspacePath,
         kind: "git" as const,
         port: this.#store.assignedPort(workspacePath),
-        worktrees: existing.map((item) => ({
+        worktrees: publicWorktrees(existing, this.#removing).map((item) => ({
           ...item,
           port: this.#store.assignedPort(item.path),
-          ...(this.#removing.has(item.path) ? { removing: true } : {}),
         })),
       };
     } catch {

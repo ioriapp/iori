@@ -28,6 +28,10 @@ import { randomUuid } from "../random-uuid.ts";
 import { childCliStatus } from "../teams/children.ts";
 import { useTerminalClose } from "../terminal/terminal-close.tsx";
 import { useTerminalCloseAll } from "../terminal/terminal-close-all.tsx";
+import {
+  terminalShellLabel,
+  type NumberedTitles,
+} from "../terminal/terminal-disambiguation.ts";
 import { terminalDropText } from "../terminal/terminal-drop-path.ts";
 import { queueTerminalInput } from "../terminal/terminal-input.ts";
 import type { createWorkspaceDockAdapter } from "../workspace-dock-adapter.ts";
@@ -74,6 +78,7 @@ export function useWorkspaceTabs({
   replacementParent,
   childrenByHost,
   childrenFor,
+  numberedTitles,
   currentHostKey,
   isMobile,
   nativeMobile,
@@ -108,6 +113,7 @@ export function useWorkspaceTabs({
   ) => TerminalSummary | undefined;
   childrenByHost: Record<string, ChildSummary[]>;
   childrenFor: (hostKey: string) => ChildSummary[];
+  numberedTitles?: NumberedTitles;
   currentHostKey: string;
   isMobile: boolean;
   nativeMobile: boolean;
@@ -153,10 +159,7 @@ export function useWorkspaceTabs({
   );
   const targetTerminalsRef = useRef(targetTerminals);
   targetTerminalsRef.current = targetTerminals;
-  const shellLabel = useCallback(
-    (id: string) => shells.find((shell) => shell.id === id)?.label ?? id,
-    [shells],
-  );
+  const shellLabel = terminalShellLabel(shells);
 
   // Opening a view on PC moves focus into it, as in VS Code. Mobile does not,
   // so the keyboard does not open by itself.
@@ -764,6 +767,8 @@ export function useWorkspaceTabs({
     connectionIdOf: (key) =>
       connectedHosts.includes(key) ? connection.connectionIdOf(key) : undefined,
     terminalLists,
+    childTerminalIdsOf: (key) =>
+      new Set(childrenFor(key).flatMap((child) => child.terminalId ?? [])),
     onClosed: onTerminalsClosed,
     onRefresh: (hostKey) => void loadTerminals(hostKey),
     t,
@@ -1023,6 +1028,7 @@ export function useWorkspaceTabs({
     const child = childrenFor(currentHostKey).find(
       (item) => item.terminalId === tab.terminalId,
     );
+    const numbered = summary && numberedTitles?.get(summary.id);
     return summary
       ? {
           ...tab,
@@ -1033,6 +1039,7 @@ export function useWorkspaceTabs({
               : terminalTitle(summary.title) ||
                 summary.cli?.name ||
                 shellLabel(summary.shell),
+          ...numbered,
           childId: child?.id ?? summary.teamChild,
           canStopChild:
             !!child && !["finished", "stopped"].includes(child.state),

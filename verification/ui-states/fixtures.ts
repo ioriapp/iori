@@ -205,7 +205,6 @@ export function fixture(id: string): Fixture {
                 ? "deny"
                 : undefined,
           failed: id === "approval-06",
-          unavailable: id === "approval-unavailable",
           expanded: id === "approval-02-expanded",
         },
       },

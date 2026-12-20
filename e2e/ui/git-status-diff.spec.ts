@@ -221,6 +221,88 @@ test(
 );
 
 test(
+  "Gitの一括ステージは絞り込み中に表示されたファイルだけを対象にし、絞り込みを解除すると全件を操作できる",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    await app.files({ "old.md": "obsolete\n" });
+    git(app.folder, "add", "old.md");
+    git(app.folder, "commit", "-m", "Add old notes");
+    await app.files({ "notes.md": "# Updated notes\n", "draft.md": "draft\n" });
+    await rm(join(app.folder, "old.md"));
+    await rm(join(app.folder, "image.png"));
+    await openReading(page, app, false, "git");
+
+    const filter = page.getByRole("textbox", { name: "Filter files…" });
+    const notes = page.getByRole("button", { name: /notes\.md/ });
+    const draft = page.getByRole("button", { name: /draft\.md/ });
+    const old = page.getByRole("button", { name: /old\.md/ });
+    const image = page.getByRole("button", { name: /image\.png/ });
+    const stageAll = page.locator('[data-iori-action="git-stage-all"]');
+    await expect(image.getByRole("img", { name: "Deleted" })).toBeVisible();
+    await filter.fill(".md");
+    await expect(image).toBeHidden();
+    await stageAll.click();
+    await expect(notes).toHaveAttribute("data-area", "staged");
+    await expect(draft).toHaveAttribute("data-area", "staged");
+    await expect(old).toHaveAttribute("data-area", "staged");
+    await expect(stageAll).toBeHidden();
+    await filter.clear();
+    await expect(image).toHaveAttribute("data-area", "unstaged");
+
+    await page
+      .getByRole("button", { name: "Unstage all changes in the repository" })
+      .click();
+    await expect(notes).toHaveAttribute("data-area", "unstaged");
+    await expect(draft).toHaveAttribute("data-area", "untracked");
+    await expect(old).toHaveAttribute("data-area", "unstaged");
+    await page
+      .locator('[data-iori-action="git-stage-all"][data-area="unstaged"]')
+      .click();
+    await expect(notes).toHaveAttribute("data-area", "staged");
+    await expect(draft).toHaveAttribute("data-area", "staged");
+    await expect(old).toHaveAttribute("data-area", "staged");
+    await expect(image).toHaveAttribute("data-area", "staged");
+  },
+);
+
+test(
+  "Gitのツリー表示で変更前の名前にも一致するファイルだけを一括でステージ解除する",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    git(app.folder, "mv", "image.png", "banner.png");
+    await app.files({
+      "notes.md": "# Updated notes\n",
+      "image.txt": "caption\n",
+    });
+    git(app.folder, "add", "notes.md", "image.txt");
+    await openReading(page, app, false, "git");
+
+    await page.locator('[data-iori-action="git-changes-layout"]').click();
+    const filter = page.getByRole("textbox", { name: "Filter files…" });
+    const notes = page.getByRole("button", { name: /notes\.md/ });
+    const banner = page.getByRole("button", { name: /banner\.png/ });
+    const unstageAll = page.locator('[data-iori-action="git-unstage-all"]');
+    await expect(notes).toHaveAttribute("data-area", "staged");
+    await filter.fill("IMAGE");
+    await expect(notes).toBeHidden();
+    await expect(banner.getByRole("img", { name: "Renamed" })).toBeVisible();
+    await unstageAll.click();
+    await expect(
+      page.getByRole("button", { name: /image\.png/ }),
+    ).toHaveAttribute("data-area", "unstaged");
+    await expect(
+      page.getByRole("button", { name: /image\.txt/ }),
+    ).toHaveAttribute("data-area", "untracked");
+    await expect(unstageAll).toBeHidden();
+    await filter.clear();
+    await expect(banner).toHaveAttribute("data-area", "untracked");
+    await expect(notes).toHaveAttribute("data-area", "staged");
+  },
+);
+
+test(
   "Gitでstage・unstage・hunk操作・変更の破棄・commit・fetch/pull/pushを行える",
   { tag: "@desktop" },
   async ({ page, registeredApp: app }) => {

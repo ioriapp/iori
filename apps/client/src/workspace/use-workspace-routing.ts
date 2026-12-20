@@ -24,7 +24,7 @@ import { webNotifications } from "../web-push.ts";
 import type { LeaveGuard } from "../teams/TeamEditor.tsx";
 import type { DropDirection } from "../DockLayout.tsx";
 import { hostPathKey, samePath } from "../host-path.ts";
-import { worktreesOf } from "../Navigation.tsx";
+import { indexWorktrees, worktreesOf } from "../navigation/types.ts";
 import { randomUuid } from "../random-uuid.ts";
 import {
   useCliNotifications,
@@ -629,6 +629,10 @@ export function useWorkspaceRouting({
       )?.folder ?? selectedTarget.folder)
     : undefined;
 
+  const worktreesByHost = useMemo(
+    () => indexWorktrees(allFolders),
+    [allFolders],
+  );
   const targetWorktrees = useMemo(() => {
     const own = targetFolder ? worktreesOf(targetFolder) : [];
     if (!selectedTarget) return [];
@@ -641,6 +645,7 @@ export function useWorkspaceRouting({
         {
           path: selectedTarget.cwd,
           primary: parent.primary,
+          createdAt: parent.createdAt,
           label: parent.branch ?? basename(selectedTarget.cwd),
         },
       ],
@@ -656,15 +661,17 @@ export function useWorkspaceRouting({
         samePath(selectedTarget.cwd, childPath)
       )
         continue;
-      const ownWorktree = own.find((worktree) =>
-        samePath(worktree.path, childPath),
-      );
-      choices.set(hostPathKey(childPath), {
+      const key = hostPathKey(childPath);
+      const worktree =
+        worktreesByHost[selectedTarget.host.publicKey]?.[key] ??
+        own.find((item) => samePath(item.path, childPath));
+      choices.set(key, {
         path: childPath,
         primary: false,
+        createdAt: worktree?.createdAt,
         label: child.repositoryName
           ? `${child.repositoryName} › ${child.branch ?? basename(childPath)}`
-          : (ownWorktree?.branch ?? child.branch ?? basename(childPath)),
+          : (worktree?.branch ?? child.branch ?? basename(childPath)),
       });
     }
     const primary = own.find((worktree) => worktree.primary);
@@ -672,10 +679,11 @@ export function useWorkspaceRouting({
       choices.set(hostPathKey(primary.path), {
         path: primary.path,
         primary: true,
+        createdAt: primary.createdAt,
         label: primary.branch ?? basename(primary.path),
       });
     return [...choices.values()];
-  }, [targetFolder, selectedTarget, childDisplay]);
+  }, [targetFolder, selectedTarget, childDisplay, worktreesByHost]);
 
   const agentTargets = useMemo(() => {
     if (!selectedTarget) return [];
@@ -991,6 +999,7 @@ export function useWorkspaceRouting({
       [addPanel, forwardWorkspaceSearch, isPoppedOutTab, workspace],
     ),
     targetFolder,
+    worktreesByHost,
     openGit,
     viewServices,
     hasPendingTransition,

@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import type {
-  HostInfo,
   WorktreeRemovalItem,
   WorktreeRemovalPreview,
   WorktreeRemovalWorking,
@@ -23,11 +22,13 @@ import { NoticeOriginal } from "./components/flow/Toast.tsx";
 import {
   removalTree,
   removalReason,
+  sharesBranchName,
   worktreeRemovalFlow,
   type RemovalFailure,
+  type RemovalTarget,
 } from "./worktree-removal-flow.ts";
 import { FieldRow, SettingsSection } from "./components/page-layout.tsx";
-import { worktreeLabel } from "./workspace-panel.tsx";
+import { basename, worktreeLabel } from "./workspace-panel.tsx";
 
 const workStates: Record<WorktreeRemovalWorking["state"], string> = {
   running: "Running",
@@ -111,18 +112,11 @@ function heading(title: string, warning = false) {
   );
 }
 
-type Props = {
-  host: HostInfo;
-  path: string;
-  cleanup: boolean;
-  /** The sidebar's name for the worktree, known before the preview arrives. */
-  label?: string;
+type Props = RemovalTarget & {
   t: (key: string) => string;
   onClose: () => void;
   onRemoved: (paths: string[]) => void;
   onStarted: (paths: string[]) => void;
-  failures?: RemovalFailure[];
-  initialPreviews?: WorktreeRemovalPreview[];
 };
 export function WorktreeRemoval({
   host,
@@ -135,6 +129,7 @@ export function WorktreeRemoval({
   onStarted,
   failures,
   initialPreviews,
+  initialBranchPaths,
 }: Props) {
   const [previews, setPreviews] = useState<WorktreeRemovalPreview[]>([]);
   const preview = previews[0];
@@ -151,7 +146,7 @@ export function WorktreeRemoval({
     );
   const cancel = useRef<HTMLButtonElement>(null);
   const [selected, setSelected] = useState<string[]>([]);
-  const [branches, setBranches] = useState<string[]>([]);
+  const [branchPaths, setBranchPaths] = useState<string[]>([]);
   const [runRemoveCommand, setRunRemoveCommand] = useState(true);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -171,7 +166,7 @@ export function WorktreeRemoval({
           entry.items.map((item) => item.path),
         ),
       );
-      setBranches([]);
+      setBranchPaths(initialBranchPaths ?? []);
       setError("");
       setLoading(false);
       return () => {
@@ -220,7 +215,7 @@ export function WorktreeRemoval({
       );
       setPreviews(loaded);
       setSelected(initialSelection(loaded, multiple));
-      setBranches([]);
+      setBranchPaths([]);
       setError(
         loaded.length || (failures && multiple) ? "" : readError(responses[0]),
       );
@@ -237,6 +232,7 @@ export function WorktreeRemoval({
     multiple,
     reload,
     initialPreviews,
+    initialBranchPaths,
   ]);
   const remove = () => {
     if (!preview) return;
@@ -248,7 +244,9 @@ export function WorktreeRemoval({
       target: { host, path, cleanup, label },
       previews,
       paths: selected,
-      branches,
+      branchPaths: lost
+        .filter((item) => branchPaths.includes(item.path))
+        .map((item) => item.path),
       skipRemoveCommand:
         removeCommandItems.length > 0 ? !runRemoveCommand : undefined,
       t,
@@ -656,7 +654,10 @@ export function WorktreeRemoval({
                     <div className="section-rows">
                       {lost.map((item) => {
                         const branch = item.branch!;
-                        const checked = branches.includes(branch);
+                        const branchLabel = sharesBranchName(item, lost)
+                          ? `${branch} · ${basename(item.path)}`
+                          : branch;
+                        const checked = branchPaths.includes(item.path);
                         const commits = item.commits ?? 0;
                         return (
                           <div
@@ -665,7 +666,7 @@ export function WorktreeRemoval({
                             data-iori-removal-branch={branch}
                           >
                             <div className="min-w-0 max-w-full flex-1 text-sm font-medium text-foreground mobile:basis-full">
-                              <Name>{branch}</Name>
+                              <Name>{branchLabel}</Name>
                               {/* Marking the branch replaces the count with
                                   what disappears, in the body's own color. */}
                               <p
@@ -693,13 +694,18 @@ export function WorktreeRemoval({
                             <label className="ml-auto flex shrink-0 cursor-default items-center gap-2 text-xs font-normal text-foreground [@media(pointer:coarse)]:min-h-11">
                               <Checkbox
                                 checked={checked}
+                                aria-label={
+                                  branchLabel === branch
+                                    ? undefined
+                                    : `${t("Also delete the branch")} · ${branchLabel}`
+                                }
                                 data-iori-removal-branch-select={branch}
                                 onCheckedChange={(value) =>
-                                  setBranches((current) =>
+                                  setBranchPaths((current) =>
                                     value
-                                      ? [...current, branch]
+                                      ? [...current, item.path]
                                       : current.filter(
-                                          (name) => name !== branch,
+                                          (path) => path !== item.path,
                                         ),
                                   )
                                 }

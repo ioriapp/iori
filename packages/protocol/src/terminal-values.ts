@@ -49,6 +49,7 @@ import {
 import { candidate } from "./teams.ts";
 
 const candidateSchema = schema(candidate);
+const displayNumberSchema = schema(integer(1));
 
 export const parseCliSessionsListResult: (
   value: unknown,
@@ -390,6 +391,9 @@ export function parseTerminalSummary(value: unknown): TerminalSummary {
     input.cliStatus === undefined ? undefined : parseCliStatus(input.cliStatus);
   return {
     id: nonEmptyString(input.id, "terminal.id"),
+    ...(input.displayNumber === undefined
+      ? {}
+      : { displayNumber: displayNumberSchema.parse(input.displayNumber) }),
     createdAt: nonNegativeInteger(input.createdAt, "terminal.createdAt"),
     shell: nonEmptyString(input.shell, "terminal.shell"),
     cwd: nonEmptyString(input.cwd, "terminal.cwd"),
@@ -528,6 +532,7 @@ const closeWorking = v.object({
 });
 const closeItem = v.object({
   ...closeWorking.entries,
+  displayNumber: v.optional(integer(1)),
   state: v.optional(closeWorking.entries.state),
   subtitle: v.optional(v.string()),
   worktreePath: pathSchema,

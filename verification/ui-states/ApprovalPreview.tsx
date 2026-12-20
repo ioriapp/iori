@@ -3,7 +3,10 @@ import {
   MobileAttentionSection,
   useMobileAttention,
 } from "../../apps/client/src/MobileAttentionSection.tsx";
-import { mobileAttention } from "../../apps/client/src/mobile-attention.ts";
+import {
+  attentionRows,
+  mobileAttention,
+} from "../../apps/client/src/mobile-attention.ts";
 import { translator } from "../../apps/client/src/i18n.ts";
 
 const host = {
@@ -135,9 +138,18 @@ export function ApprovalPreview({
     childrenByHost: {},
   });
   const section = useMobileAttention(items, true);
+  const preview =
+    state === "approval-unavailable"
+      ? {
+          ...section,
+          ...attentionRows(items, [
+            { item: items[0], state: "unavailable", decision: "allow" },
+          ]),
+        }
+      : section;
   return (
     <MobileAttentionSection
-      attention={section}
+      attention={preview}
       t={translator(language)}
       connectedHosts={scene === 6 ? [] : [host.publicKey]}
       onOpen={() => {}}

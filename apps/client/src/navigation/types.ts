@@ -9,8 +9,10 @@ import type {
   Worktree,
 } from "@iori/protocol";
 import type { ChildRowProps } from "../teams/ChildRows.tsx";
+import type { NumberedTitles } from "../terminal/terminal-disambiguation.ts";
 import { elapsedTime } from "../teams/board-i18n.ts";
 import { isStalledCliStatus } from "../CliStatus.tsx";
+import { hostPathKey } from "../host-path.ts";
 import type { HostDataState } from "../workspace/HostDataNotices.tsx";
 import { worktreeLabel, type WorkspaceViewKind } from "../workspace-panel.tsx";
 
@@ -24,6 +26,7 @@ export type NavigationProps = HostDataState & {
   childRows: (hostKey: string, path: string) => ChildRowProps;
   isChildWorktree: (hostKey: string, path: string) => boolean;
   sessionsFor: (hostKey: string, path: string) => TerminalSummary[];
+  numberedTitlesByHost: Record<string, NumberedTitles>;
   t: (key: string) => string;
   onReorderHosts: (keys: string[]) => void;
   collapsedKeys?: string[];
@@ -108,20 +111,29 @@ export type NavigationProps = HostDataState & {
 };
 
 export function worktreesOf(folder: FolderHistoryItem): Worktree[] {
-  return folder.kind === "git"
-    ? [...(folder.worktrees ?? [])].sort((a, b) =>
-        worktreeOrder(
-          {
-            ...a,
-            label: worktreeLabel(a.branch, a.path, folder.workspacePath),
-          },
-          {
-            ...b,
-            label: worktreeLabel(b.branch, b.path, folder.workspacePath),
-          },
-        ),
-      )
-    : [{ path: folder.path, detached: false, primary: true }];
+  if (folder.kind !== "git")
+    return [{ path: folder.path, detached: false, primary: true }];
+  return (folder.worktrees ?? [])
+    .map((item) => ({
+      item,
+      path: item.path,
+      primary: item.primary,
+      createdAt: item.createdAt,
+      label: worktreeLabel(item.branch, item.path, folder.workspacePath),
+    }))
+    .sort(worktreeOrder)
+    .map(({ item }) => item);
+}
+
+/** A child may use a worktree in another repository on the same Host. */
+export function indexWorktrees(folders: SidebarFolder[]) {
+  const byHost: Record<string, Record<string, Worktree>> = {};
+  for (const { host, folder } of folders) {
+    const byPath = (byHost[host.publicKey] ??= {});
+    for (const item of folder.worktrees ?? [])
+      byPath[hostPathKey(item.path)] = item;
+  }
+  return byHost;
 }
 
 export function parentStateLabel(

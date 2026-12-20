@@ -20,7 +20,7 @@ import {
   type HostInfo,
 } from "@iori/protocol";
 import { cn } from "cn";
-import { connection } from "../connection.ts";
+import { connection, type ConnectionState } from "../connection.ts";
 import { native } from "../native.ts";
 import {
   Select,
@@ -80,6 +80,24 @@ export type WorkspaceOption = Pick<
 > & {
   label: string;
 };
+
+export function settingsHosts(state: ConnectionState, hostOrder?: string[]) {
+  const compare = sidebarOrder(hostOrder ?? []);
+  const hosts = (state.initial?.hosts ?? [])
+    .map(({ publicKey, hostName }) => ({
+      publicKey,
+      hostName,
+      needsUpdate: hostNeedsUpdate(state.observedHosts[publicKey]),
+    }))
+    .sort((a, b) => compare(a.publicKey, b.publicKey));
+  const selected = hosts.find(
+    (item) => item.publicKey === state.host?.publicKey,
+  );
+  const updateHost = selected?.needsUpdate
+    ? selected
+    : hosts.find((item) => item.needsUpdate);
+  return { hosts, selected, updateHost };
+}
 
 function NavItemButton({
   active,
@@ -149,7 +167,7 @@ export function SettingsNav({
   mobileInput: boolean;
   mobileDetail: boolean;
   host?: HostInfo;
-  state: ReturnType<typeof connection.getSnapshot>;
+  state: ConnectionState;
   preferences: Preferences;
   repository?: WorkspaceOption;
   repositoryItems: WorkspaceOption[];
@@ -160,6 +178,10 @@ export function SettingsNav({
   onLeave: (action: () => void) => void;
   t: Translate;
 }) {
+  const { hosts, selected, updateHost } = settingsHosts(
+    state,
+    preferences.hostOrder,
+  );
   const dirtyDot = (sectionId: SettingsSection) =>
     hasUnsavedChanges && current === sectionId ? (
       <span
@@ -269,31 +291,19 @@ export function SettingsNav({
               data-iori-host-key={host.publicKey}
             >
               <SelectValue>{host.hostName}</SelectValue>
-              <UpdateMark t={t} available={hostNeedsUpdate(host)} />
+              <UpdateMark t={t} available={Boolean(updateHost)} />
             </SelectTrigger>
             <SelectContent>
-              {[...(state.initial?.hosts ?? [])]
-                .sort((a, b) =>
-                  sidebarOrder(preferences.hostOrder ?? [])(
-                    a.publicKey,
-                    b.publicKey,
-                  ),
-                )
-                .map((item) => (
-                  <SelectItem
-                    key={item.publicKey}
-                    value={item.publicKey}
-                    data-iori-host-key={item.publicKey}
-                  >
-                    {item.hostName}
-                    <UpdateMark
-                      t={t}
-                      available={hostNeedsUpdate(
-                        state.observedHosts[item.publicKey],
-                      )}
-                    />
-                  </SelectItem>
-                ))}
+              {hosts.map((item) => (
+                <SelectItem
+                  key={item.publicKey}
+                  value={item.publicKey}
+                  data-iori-host-key={item.publicKey}
+                >
+                  {item.hostName}
+                  <UpdateMark t={t} available={item.needsUpdate} />
+                </SelectItem>
+              ))}
             </SelectContent>
           </Select>
           <div className="flex flex-col gap-0.5">
@@ -311,7 +321,10 @@ export function SettingsNav({
                 trailing={
                   <span className="flex shrink-0 items-center gap-1.5">
                     {id === "version" && (
-                      <UpdateMark t={t} available={hostNeedsUpdate(host)} />
+                      <UpdateMark
+                        t={t}
+                        available={Boolean(selected?.needsUpdate)}
+                      />
                     )}
                     {dirtyDot(id)}
                   </span>

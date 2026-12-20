@@ -29,7 +29,6 @@ import {
   DialogBody,
   DialogClose,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -336,7 +335,7 @@ function PermissionMapping({
     <FlatSection
       title={t("Permission mapping")}
       description={t(
-        "Permissions differ by CLI and are not carried over automatically. Choose target permissions for each source permission as needed.",
+        "Permissions differ by CLI and are not carried over automatically.",
       )}
     >
       {plan.distinctPermissions.map(({ key, value, count }) => {
@@ -874,13 +873,6 @@ export function ModelReplaceDialog({
           </Button>
         </DialogClose>
         <DialogBody className="min-h-0 flex-1 grid-cols-1 content-start overflow-y-auto [overflow-wrap:anywhere] short-landscape:gap-2">
-          <DialogDescription className="short-landscape:text-xs">
-            {t(
-              all
-                ? "Save replacements in the selected teams and automations, and copy the concurrency limit if selected."
-                : "Apply replacements to this team’s draft. Save the team to keep the changes.",
-            )}
-          </DialogDescription>
           <fieldset
             disabled={submitting || reloading}
             className="flex min-w-0 flex-col gap-4 short-landscape:gap-2"

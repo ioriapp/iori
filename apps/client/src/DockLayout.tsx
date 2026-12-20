@@ -72,6 +72,9 @@ import { SidebarTrigger } from "./components/ui/sidebar.tsx";
 import { hasWindowChrome } from "./native.ts";
 import { carriesPath, readPathDrag, type PathDrag } from "./path-drag.ts";
 import { isPopoutFilesTab } from "./popout-files.ts";
+import { NameEllipsis } from "./reading/PathEllipsis.tsx";
+import { TerminalNumber } from "./terminal/TerminalNumber.tsx";
+import { withTerminalNumber } from "./terminal/terminal-disambiguation.ts";
 import {
   focusAfterDockLayout,
   PanelView,
@@ -425,7 +428,13 @@ function DockTabHeader(panel: IDockviewPanelHeaderProps<{ tabId: string }>) {
   if (!tab) return null;
   const Icon = tabIcon(tab);
   const title = tabTitle(tab, t);
-  const accessibleTitle = withStalledDescription(title, tab.cliStatus, t, now);
+  const displayName = withTerminalNumber(title, tab.displayNumber);
+  const accessibleTitle = withStalledDescription(
+    displayName,
+    tab.cliStatus,
+    t,
+    now,
+  );
   const canPopoutTab = Boolean(
     canPopout && isPopoutFilesTab(tab.kind, tab.file),
   );
@@ -530,14 +539,15 @@ function DockTabHeader(panel: IDockviewPanelHeaderProps<{ tabId: string }>) {
                 <Icon size={14} aria-hidden="true" />
               )}
             </span>
-            <span className="min-w-0 truncate text-xs">{title}</span>
+            <NameEllipsis text={title} className="text-xs" />
+            <TerminalNumber value={tab.displayNumber} />
             {!tab.childId && <CliElapsed status={tab.cliStatus} />}
           </button>
           <Button
             variant="ghost"
             size="icon-sm"
             className="size-5 shrink-0 p-0 text-muted-foreground opacity-0 hover:text-foreground focus-visible:opacity-100 group-hover/tab:opacity-100 group-data-[active=true]/tab:opacity-100 [@media(pointer:coarse)]:size-[40px] [@media(pointer:coarse)]:opacity-100"
-            aria-label={`${title} ${t("Close")}`}
+            aria-label={`${displayName} ${t("Close")}`}
             title={t("Close")}
             data-iori-action="workspace-close-tab"
             onClick={() => closeTab(tab.id, panel.api.id)}
@@ -825,11 +835,15 @@ function DockActions(group: IDockviewHeaderActionsProps) {
             const tab = dock.tabs.find((item) => item.id === id);
             if (!tab) return null;
             const Icon = tabIcon(tab);
+            const title = tabTitle(tab, t);
+            const displayName = withTerminalNumber(title, tab.displayNumber);
             return (
               <Button
                 key={panel.id}
                 variant="ghost"
-                className="h-[1.875rem] w-full justify-start gap-2 px-2 text-xs font-normal data-[active=true]:bg-accent data-[active=true]:font-medium [&>span]:min-w-0 [&>span]:truncate"
+                className="h-[1.875rem] w-full min-w-0 justify-start gap-2 px-2 text-xs font-normal data-[active=true]:bg-accent data-[active=true]:font-medium"
+                title={displayName}
+                aria-label={displayName}
                 data-active={activePanelId === panel.id}
                 onPointerDown={(event) => {
                   listPointerType.current = event.pointerType;
@@ -852,7 +866,10 @@ function DockActions(group: IDockviewHeaderActionsProps) {
                 ) : (
                   <Icon size={14} />
                 )}
-                <span>{tabTitle(tab, t)}</span>
+                <span className="flex min-w-0 items-baseline gap-1">
+                  <NameEllipsis text={title} />
+                  <TerminalNumber value={tab.displayNumber} />
+                </span>
               </Button>
             );
           })}

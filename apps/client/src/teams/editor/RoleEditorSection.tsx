@@ -118,7 +118,7 @@ export function RoleEditorSection({
           </Field>
           <Field
             label="When to call"
-            hint="The orchestrator reads this to choose where to delegate."
+            hint="The orchestrator uses this to choose a role."
           >
             <GrowingText
               label="When to call"
@@ -177,7 +177,7 @@ export function RoleEditorSection({
         {candidateRows.length > 0 && (
           <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere] mobile:mt-1.5">
             {t(
-              "Candidates within the pace margin are preferred and selected from top to bottom.",
+              "Candidates are chosen from top to bottom, favoring those within the pace margin.",
             )}
           </p>
         )}
@@ -330,10 +330,7 @@ export function RoleEditorSection({
 
         <CollapsibleContent className="border-t border-border-subtle">
           <div className="flex flex-col divide-y divide-border-subtle">
-            <SettingsRow
-              label="Concurrency limit"
-              hint="How many children in this role can run at once in a conversation using this team."
-            >
+            <SettingsRow label="Concurrency limit">
               <LimitInput
                 value={role.limit}
                 label={t("Concurrency limit")}

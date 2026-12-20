@@ -35,6 +35,7 @@ import {
   type MobileViewTab,
 } from "../MobileWorkspace.tsx";
 import { navigationSessionTitle } from "../navigation/quick-open-model.ts";
+import type { NumberedTitles } from "../terminal/terminal-disambiguation.ts";
 import { randomUuid } from "../random-uuid.ts";
 import { Board } from "../teams/Board.tsx";
 import { childStatus } from "../teams/children.ts";
@@ -371,6 +372,7 @@ export function WorkspaceBody({
   mobileContext,
   terminalLists,
   sessionsFor,
+  numberedTitles,
   hosts,
   attentionItems,
   childrenByHost,
@@ -418,6 +420,7 @@ export function WorkspaceBody({
   };
   terminalLists: Record<string, TerminalListResult>;
   sessionsFor: (hostKey: string, path: string) => TerminalSummary[];
+  numberedTitles?: NumberedTitles;
   hosts: HostInfo[];
   attentionItems: AttentionRequest[];
   childrenByHost: Record<string, ChildSummary[]>;
@@ -575,6 +578,7 @@ export function WorkspaceBody({
     const parent = conversation ? parents.get(conversation) : undefined;
     const sessionTitle = (terminal: TerminalSummary) =>
       childOf(terminal)?.title ??
+      numberedTitles?.get(terminal.id)?.title ??
       navigationSessionTitle(terminal, t("Terminal"));
     const currentGoal = parent && sessionTitle(parent);
     const currentChildren = parent
@@ -606,6 +610,7 @@ export function WorkspaceBody({
           id: terminal.id,
           terminalId: terminal.id,
           title: sessionTitle(terminal),
+          displayNumber: numberedTitles?.get(terminal.id)?.displayNumber,
           subtitle:
             conversationStartLabel(starts.get(terminal.id), t) ??
             (terminal.cli ? "" : terminal.shell),
@@ -740,6 +745,7 @@ export function WorkspaceBody({
                 title: currentTerminal
                   ? sessionTitle(currentTerminal)
                   : activeMobileTab.title,
+                displayNumber: activeMobileTab.displayNumber,
               }
             : currentGoal
               ? { label: t("Goal"), title: currentGoal }

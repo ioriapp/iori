@@ -143,10 +143,10 @@ async function workingItems(host: HostServices, targets: Target[]) {
 
 function closeTitle(summary: TerminalSummary, isTeamParent: boolean) {
   if (summary.runCommand) return { name: summary.runCommand.name };
-  if (!isTeamParent) return { name: summary.title || summary.shell };
-
   const cliName = summary.cli?.name;
   const rawTitle = summary.title.replace(/^\s*\|\s*/u, "").trim();
+  if (!isTeamParent) return { name: rawTitle || cliName || summary.shell };
+
   const oscTitle =
     rawTitle !== cliName && rawTitle !== summary.shell ? rawTitle : "";
   const title = summary.teamGoal?.trim() || oscTitle;
@@ -175,6 +175,9 @@ function closeItems(targets: Target[], working: TerminalCloseWorking[]) {
       .sort((a, b) => workOrder[a.state] - workOrder[b.state]);
     return {
       id: summary.id,
+      ...(summary.displayNumber !== undefined
+        ? { displayNumber: summary.displayNumber }
+        : {}),
       ...closeTitle(summary, isTeamParent),
       worktreePath: summary.worktreePath ?? summary.cwd,
       createdAt: summary.createdAt,

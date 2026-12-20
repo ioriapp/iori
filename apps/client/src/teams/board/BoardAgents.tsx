@@ -419,23 +419,8 @@ export function BoardAgents({
     }
   }
 
-  return (
-    <section className={cn("min-w-0 px-4 py-3 @3xl:px-6", className)}>
-      <header className="mb-3 hidden items-center justify-between gap-2 @xl:flex">
-        <div className="flex items-center gap-2">
-          <Users
-            className="size-4 shrink-0 text-muted-foreground"
-            aria-hidden="true"
-          />
-          <h2 className="font-heading text-sm font-semibold text-foreground">
-            Agents
-          </h2>
-        </div>
-        <span className="text-xs tabular-nums text-muted-foreground">
-          {agents.length}
-        </span>
-      </header>
-
+  const content = (
+    <>
       {(conversationRoles.length > 0 || usage.length > 0) && (
         <div className="mb-2 space-y-1.5 border-b border-border pb-2.5 text-xs tabular-nums text-muted-foreground">
           {conversationRoles.length > 0 && (
@@ -544,6 +529,26 @@ export function BoardAgents({
           </CollapsibleContent>
         </Collapsible>
       )}
+    </>
+  );
+
+  return (
+    <section className={cn("pt-3", className)}>
+      <header className="mb-3 hidden shrink-0 items-center justify-between gap-2 px-4 @xl:flex @3xl:px-6">
+        <h2 className="flex items-center gap-2 font-heading text-sm font-semibold text-foreground">
+          <Users
+            className="size-4 shrink-0 text-muted-foreground"
+            aria-hidden="true"
+          />
+          Agents
+        </h2>
+        <span className="text-xs tabular-nums text-muted-foreground">
+          {agents.length}
+        </span>
+      </header>
+      <div className="min-h-0 flex-1 px-4 pb-3 @3xl:px-6 @3xl/tall-board:overflow-y-auto @3xl/tall-board:[scrollbar-gutter:stable]">
+        {content}
+      </div>
     </section>
   );
 }

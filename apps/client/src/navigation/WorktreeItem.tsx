@@ -60,6 +60,8 @@ import {
 import { SortableSidebarItem, useSidebarSortHandle } from "../SidebarSort.tsx";
 import { ForgeMarks } from "../ForgeMarks.tsx";
 import { MiddleEllipsis } from "../MiddleEllipsis.tsx";
+import { hostPathKey } from "../host-path.ts";
+import type { NumberedTitles } from "../terminal/terminal-disambiguation.ts";
 import { duplicateGoalStarts } from "../mobile-attention.ts";
 import type { mobileWorktreeRows } from "./sidebar-organization.ts";
 import { basename, terminalTitle, worktreeLabel } from "../workspace-panel.tsx";
@@ -393,6 +395,7 @@ export function WorktreeItem({
   forgeStatus,
   childRows,
   sessions,
+  numberedTitles,
   activeTerminalId,
   terminalErrors,
   dragViews,
@@ -435,6 +438,7 @@ export function WorktreeItem({
   forgeStatus?: ForgeStatus;
   childRows: ReturnType<NavigationProps["childRows"]>;
   sessions: ReturnType<NavigationProps["sessionsFor"]>;
+  numberedTitles?: NumberedTitles;
   activeTerminalId?: string;
   terminalErrors: Record<string, string>;
   dragViews: boolean;
@@ -527,7 +531,9 @@ export function WorktreeItem({
   const closeAll =
     sessions.length > 0 && onCloseAllTerminals
       ? () =>
-          onCloseAllTerminals(host, [item.path], label, { [item.path]: label })
+          onCloseAllTerminals(host, [item.path], label, {
+            [hostPathKey(item.path)]: label,
+          })
       : undefined;
   const hasRemove = plain || item.primary;
   const hasPin = !archived;
@@ -888,6 +894,7 @@ export function WorktreeItem({
                   folder={folder}
                   item={item}
                   terminal={terminal}
+                  numberedTitle={numberedTitles?.get(terminal.id)}
                   removing={removing}
                   isRemoving={isRemoving}
                   activeTerminalId={activeTerminalId}

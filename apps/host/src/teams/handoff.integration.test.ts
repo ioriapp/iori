@@ -149,6 +149,15 @@ for await (const line of input) {
     const launch = await teams.launch(context(), teamId, root);
     assert.ok(launch.ok);
     const old = launch.result.terminal;
+    assert.equal(old.displayNumber, 1);
+    assert.ok(
+      events.some(
+        (event) =>
+          event.type === "terminal.created" &&
+          event.terminal.id === old.id &&
+          event.terminal.displayNumber === 1,
+      ),
+    );
     assert.deepEqual(old.teamParentCandidate, created.result.saved.parent);
     const conversation = old.teamConversation!;
     const target = { conversationId: conversation, expectedTerminalId: old.id };
@@ -175,6 +184,10 @@ for await (const line of input) {
     await read("messages", "delegation-");
     const worker = store.teamChildren().find((c) => c.title === "Working")!;
     assert.equal(worker.state, "running");
+    assert.equal(
+      terminals.summary(worker.terminalId!)?.displayNumber,
+      undefined,
+    );
     const invalid = { ok: false, error: { code: "invalid_request" } };
     const conflict = { ok: false, error: { code: "file_conflict" } };
     // This candidate is registered but its executable is gone. Launch must
@@ -234,6 +247,7 @@ for await (const line of input) {
     const response = await pending;
     assert.ok(response.ok);
     const { terminal } = response.result;
+    assert.equal(terminal.displayNumber, old.displayNumber);
     assert.equal(terminal.teamConversationStartedAt, old.createdAt);
     assert.equal(terminal.previousParentTerminalId, old.id);
     assert.equal(response.result.previousScreenAvailable, true);
@@ -254,7 +268,10 @@ for await (const line of input) {
     assert.ok(
       list.ok &&
         list.result.terminals.some(
-          (row) => row.id === old.id && row.teamPreviousParent,
+          (row) =>
+            row.id === old.id &&
+            row.teamPreviousParent &&
+            row.displayNumber === undefined,
         ),
     );
     assert.match(
@@ -277,7 +294,8 @@ for await (const line of input) {
         (e) =>
           e.type === "terminal.updated" &&
           e.terminal.id === old.id &&
-          e.terminal.teamPreviousParent,
+          e.terminal.teamPreviousParent &&
+          e.terminal.displayNumber === undefined,
       ) > switched,
     );
     const children = events.findLast((e) => e.type === "teams.children");
@@ -305,6 +323,10 @@ for await (const line of input) {
     terminals = await TerminalManager.create(store, publish, root);
     teams = await TeamManager.create(store, terminals, root, publish);
     assert.equal(terminals.summary(old.id)?.teamPreviousParent, true);
+    assert.equal(
+      terminals.summary(terminal.id)?.displayNumber,
+      old.displayNumber,
+    );
     assert.deepEqual(
       terminals.summary(terminal.id)?.teamParentCandidate,
       candidate,
@@ -345,6 +367,10 @@ for await (const line of input) {
       old.createdAt,
     );
     const latest = fromExit.result.terminal.id;
+    assert.equal(fromExit.result.terminal.displayNumber, old.displayNumber);
+    const extra = await terminals.createTerminal(context(), root);
+    assert.ok(extra.ok);
+    assert.equal(extra.result.terminal.displayNumber, 2);
     const host = {
       root,
       store,
@@ -358,12 +384,14 @@ for await (const line of input) {
     });
     assert.ok(preview.ok);
     assert.deepEqual(
-      preview.result.items?.map((i) => i.id),
-      [latest],
+      Object.fromEntries(
+        preview.result.items!.map((i) => [i.id, i.displayNumber]),
+      ),
+      { [latest]: old.displayNumber, [extra.result.terminal.id]: 2 },
     );
     const closed = await closeAllTerminals(host, context(), {
       paths: [root],
-      confirmedIds: [worker.id, latest],
+      confirmedIds: [worker.id, latest, extra.result.terminal.id],
       preview: false,
     });
     assert.ok(closed.ok);

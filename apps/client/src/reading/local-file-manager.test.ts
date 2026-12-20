@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { isSameMachineConnection } from "../same-machine.ts";
 import {
   isSameMachineHost,
   joinHostPath,
@@ -8,6 +9,24 @@ import {
 
 const loopback = { publicKey: "host", connectionScope: "loopback" } as const;
 const network = { publicKey: "host", connectionScope: "network" } as const;
+
+test("公開鍵の一致またはループバック接続で同じPCと判定する", () => {
+  assert.equal(
+    isSameMachineConnection({ host: network, localHostKey: "host" }),
+    true,
+  );
+  assert.equal(
+    isSameMachineConnection({ host: loopback, localHostKey: "other" }),
+    true,
+  );
+  assert.equal(isSameMachineConnection({ host: loopback }), true);
+  assert.equal(
+    isSameMachineConnection({ host: network, localHostKey: "other" }),
+    false,
+  );
+  assert.equal(isSameMachineConnection({ host: network }), false);
+  assert.equal(isSameMachineConnection({ host: { publicKey: "host" } }), false);
+});
 
 test("Windowsでは同じPCのドライブ上のパスだけを表示する", () => {
   assert.equal(

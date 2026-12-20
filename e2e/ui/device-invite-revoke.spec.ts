@@ -19,7 +19,7 @@ async function enterInvitation(page: Page, invitation: string) {
 }
 
 test(
-  "Host追加時は招待の入力から登録の確認に進むと案内が切り替わる",
+  "Host追加時は登録の確認に進むと招待の案内に代わって登録先のHost名が表示される",
   { tag: ["@desktop", "@web-only"] },
   async ({ page, registeredApp: app }) => {
     const second = await app.addHost();
@@ -32,9 +32,9 @@ test(
     await expect(paste).toBeVisible();
     await enterInvitation(page, second.inviteText);
     await expect(dialog).toHaveAccessibleName("Confirm registration");
-    await expect(dialog).toHaveAccessibleDescription(
-      "Check the Host and address before registering.",
-    );
+    await expect(
+      dialog.getByText(second.hostName, { exact: true }),
+    ).toBeVisible();
     await expect(issue).toHaveCount(0);
     await expect(paste).toHaveCount(0);
   },

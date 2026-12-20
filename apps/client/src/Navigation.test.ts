@@ -403,6 +403,7 @@ test("NavigationはMobileモードでも検索入力欄をTab到達可能かつ�
           }),
           isChildWorktree: () => false,
           sessionsFor: () => [],
+          numberedTitlesByHost: {},
           t: (key: string) => key,
           hosts: [],
           onReorderHosts: () => {},

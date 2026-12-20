@@ -468,7 +468,6 @@ export function DisplaySettings({
             }),
           "usage-display",
           "usageDisplay",
-          "Choose whether usage limits show the percentage remaining or used.",
         )}
         {selectRow(
           "Terminal text size",

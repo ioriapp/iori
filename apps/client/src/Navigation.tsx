@@ -46,7 +46,8 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from "./components/ui/sidebar.tsx";
-import { basename, worktreeLabel } from "./workspace-panel.tsx";
+import { basename } from "./workspace-panel.tsx";
+import { disambiguateWorktreeLabels } from "./terminal/terminal-disambiguation.ts";
 import {
   hostDataNotices,
   HostDataNotices,
@@ -85,6 +86,7 @@ export function Navigation({
   childRows: getChildRows,
   isChildWorktree,
   sessionsFor,
+  numberedTitlesByHost,
   t,
   onReorderHosts,
   collapsedKeys,
@@ -408,6 +410,7 @@ export function Navigation({
         }
         childRows={getChildRows(host.publicKey, item.path)}
         sessions={sessionsFor(host.publicKey, item.path)}
+        numberedTitles={numberedTitlesByHost[host.publicKey]}
         activeTerminalId={activeTerminalId}
         terminalErrors={terminalErrors[host.publicKey] ?? {}}
         dragViews={dragViews}
@@ -575,11 +578,9 @@ export function Navigation({
                           host,
                           nonArchived.map((item) => item.path),
                           basename(folder.workspacePath),
-                          Object.fromEntries(
-                            nonArchived.map(({ branch, path }) => [
-                              path,
-                              worktreeLabel(branch, path, folder.workspacePath),
-                            ]),
+                          disambiguateWorktreeLabels(
+                            nonArchived,
+                            folder.workspacePath,
                           ),
                         )
                     : undefined

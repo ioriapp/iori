@@ -1008,7 +1008,7 @@ export function Automations({
                   className="text-xs text-muted-foreground"
                 >
                   {t(
-                    "Changes to Enabled take effect immediately. You can run the automation manually even when it’s disabled.",
+                    "You can run the automation manually even when it’s disabled.",
                   )}
                 </p>
               </div>

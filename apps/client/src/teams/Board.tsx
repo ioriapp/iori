@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { Users } from "lucide-react";
 import type { BoardData, Changes, TerminalSummary } from "@iori/protocol";
 import { samePath } from "../host-path.ts";
@@ -55,6 +61,8 @@ export function Board({
   const selected = typeof viewState === "string" ? viewState : localSelection;
   const [section, setSection] = useState("plan");
   const [now, setNow] = useState(Date.now);
+  const boardRef = useRef<HTMLDivElement>(null);
+  const sectionScroll = useRef(new Map<string, number>());
   const sectionPicked = useRef(false);
   const sectionInitialized = useRef(false);
   const selectedRef = useRef(selected);
@@ -167,6 +175,14 @@ export function Board({
   const conversation =
     data?.conversations.find((item) => item.id === selected) ??
     data?.conversations.find((item) => item.id === data.defaultConversation);
+  useLayoutEffect(() => {
+    sectionScroll.current.clear();
+  }, [conversation?.id]);
+  useLayoutEffect(() => {
+    if (boardRef.current)
+      boardRef.current.scrollTop = sectionScroll.current.get(section) ?? 0;
+  }, [conversation?.id, section]);
+
   const activeParent = parents.find(
     (item) => item.teamConversation === conversation?.id,
   );
@@ -297,11 +313,10 @@ export function Board({
         ? "empty"
         : "ready";
 
-  return (
-    <div
-      data-iori-view="board"
-      className="@container flex h-full min-h-0 flex-col overflow-auto bg-background text-foreground [scrollbar-gutter:stable]"
-    >
+  const paneClassName =
+    "min-w-0 flex-col @3xl/tall-board:flex @3xl/tall-board:min-h-0 @3xl/tall-board:overflow-hidden";
+  const content = (
+    <>
       {failed && data !== undefined && (
         <div
           role="alert"
@@ -367,6 +382,10 @@ export function Board({
             <Tabs
               value={section}
               onValueChange={(value) => {
+                sectionScroll.current.set(
+                  section,
+                  boardRef.current?.scrollTop ?? 0,
+                );
                 sectionPicked.current = true;
                 setSection(value);
               }}
@@ -385,7 +404,7 @@ export function Board({
 
             <div
               data-mobile-section={section}
-              className="board-grid flex-1 @3xl:grid @3xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]"
+              className="board-grid flex-1 @3xl:grid @3xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] @3xl/tall-board:min-h-0 @3xl/tall-board:grid-rows-[minmax(0,1fr)]"
             >
               <BoardPlan
                 conversation={conversation}
@@ -395,8 +414,9 @@ export function Board({
                 t={t}
                 onOpenTerminal={onOpenTerminal}
                 className={cn(
+                  paneClassName,
                   "border-b border-border @3xl:border-b-0",
-                  section === "agents" && "hidden @xl:block",
+                  section === "agents" && "@max-xl:hidden",
                 )}
               />
               <BoardAgents
@@ -410,12 +430,28 @@ export function Board({
                 t={t}
                 onOpenTerminal={onOpenTerminal}
                 onOpenGit={onOpenGit}
-                className={cn(section === "plan" && "hidden @xl:block")}
+                className={cn(
+                  paneClassName,
+                  section === "plan" && "@max-xl:hidden",
+                )}
               />
             </div>
           </>
         )}
       </AsyncState>
+    </>
+  );
+
+  // Use the available panel height, including when the workspace is split vertically.
+  return (
+    <div className="@container-size h-full min-h-0">
+      <div
+        ref={boardRef}
+        data-iori-view="board"
+        className="flex h-full min-h-0 flex-col overflow-auto bg-background text-foreground [scrollbar-gutter:stable] [@container(min-height:600px)]:@container/tall-board @3xl:[@container(min-height:600px)]:overflow-hidden @3xl:[@container(min-height:600px)]:[scrollbar-gutter:auto]"
+      >
+        {content}
+      </div>
     </div>
   );
 }

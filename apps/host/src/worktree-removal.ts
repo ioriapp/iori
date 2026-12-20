@@ -10,6 +10,7 @@ import { lstat, readFile, realpath } from "node:fs/promises";
 import { join, relative } from "node:path";
 import {
   cliWorkState,
+  type RequestParamsByMethod,
   type WorktreeRemovalItem,
   type WorktreeRemovalPreview,
   type WorktreeRemovalResult,
@@ -21,6 +22,7 @@ import type { TeamManager } from "./teams/manager.ts";
 import { collectGit, startGit, finishGit } from "./git-process.ts";
 import { worktreeOptions, inventory } from "./worktree-creation.ts";
 import {
+  readWorktreeCreatedAt,
   worktreeDirectory,
   worktreeState,
   worktreeStateReader,
@@ -172,6 +174,18 @@ function safeForCleanup(item: WorktreeRemovalItem): boolean {
     !item.working?.length &&
     item.worktrees.every((child) => child.deleteBranch && safeForCleanup(child))
   );
+}
+
+// Order the dialog independently of the saved preview used for deletion.
+async function displayCandidates(items: WorktreeRemovalItem[]) {
+  if (items.length < 2) return items;
+  const candidates = [];
+  for (const item of items) {
+    const { path, branch } = item;
+    const createdAt = await readWorktreeCreatedAt(path);
+    candidates.push({ item, path, branch, createdAt });
+  }
+  return candidates.sort(worktreeOrder).map(({ item }) => item);
 }
 
 export class WorktreeRemover {
@@ -476,7 +490,7 @@ export class WorktreeRemover {
     });
     return {
       id,
-      items,
+      items: await displayCandidates(items),
       fetchFailed,
       ...(working.length ? { working } : {}),
     };
@@ -484,12 +498,19 @@ export class WorktreeRemover {
 
   async remove(
     context: StoreContext,
-    previewId: string,
-    paths: string[],
-    branches: string[],
-    recheck?: boolean,
-    skipRemoveCommand?: boolean,
+    {
+      previewId,
+      paths,
+      branches,
+      branchPaths,
+      recheck,
+      skipRemoveCommand,
+    }: RequestParamsByMethod["worktrees.remove"],
   ): Promise<WorktreeRemovalResult> {
+    const selectedBranches = new Set(branchPaths ?? branches);
+    const branchSelected = (item: WorktreeRemovalItem) =>
+      !!item.branch &&
+      selectedBranches.has(branchPaths === undefined ? item.branch : item.path);
     const preview = this.previews.get(previewId);
     let refreshed: WorktreeRemovalItem[] | undefined;
     if (!preview && !recheck)
@@ -530,9 +551,9 @@ export class WorktreeRemover {
         )
           return true;
         const losesBranch =
-          item.branch && (item.deleteBranch || branches.includes(item.branch));
+          item.branch && (item.deleteBranch || branchSelected(item));
         const lostBefore =
-          old.branch && (old.deleteBranch || branches.includes(old.branch));
+          old.branch && (old.deleteBranch || branchSelected(old));
         if (
           losesBranch &&
           item.branch !== (lostBefore ? old.branch : undefined)
@@ -566,7 +587,11 @@ export class WorktreeRemover {
         this.previews.delete(previewId);
         return {
           outcomes: [],
-          preview: { id, items, ...(working.length ? { working } : {}) },
+          preview: {
+            id,
+            items: await displayCandidates(items),
+            ...(working.length ? { working } : {}),
+          },
         };
       }
       refreshed = items;
@@ -640,7 +665,7 @@ export class WorktreeRemover {
           !!branch &&
           branch === item.branch &&
           ((item.deleteBranch && (await branchRemovable(item.path, branch))) ||
-            branches.includes(branch));
+            branchSelected(item));
         const { mainPath: ownMain } = await worktreeOptions(item.path);
         if (!repositories.has(ownMain))
           repositories.set(ownMain, this.stopRepositoryWatches(ownMain));

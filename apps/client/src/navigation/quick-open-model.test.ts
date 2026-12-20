@@ -18,6 +18,10 @@ import {
   type QuickOpenBuildInput,
 } from "./quick-open-model.ts";
 import { worktreeOrgKey } from "./sidebar-organization.ts";
+import {
+  numberedTerminalTitles,
+  type NumberedTerminal,
+} from "../terminal/terminal-disambiguation.ts";
 
 const desktop: HostInfo = {
   publicKey: "desktop",
@@ -100,6 +104,7 @@ const input: QuickOpenBuildInput = {
   ],
   isChildWorktree: (_host, path) => path === childPath,
   sessionsFor: (_host, path) => (path === authPath ? sessions : []),
+  numberedTitlesByHost: {},
   childRowsFor: (_host, path) =>
     path === authPath
       ? [
@@ -125,6 +130,47 @@ const termId = (id: string) =>
   quickOpenTerminalId(desktop.publicKey, workspacePath, authPath, id);
 const wtId = quickOpenWorktreeId(desktop.publicKey, workspacePath, authPath);
 const prId = quickOpenPrId(desktop.publicKey, workspacePath, authPath);
+
+test("Quick Open searches a duplicate title by its fixed number on the matching Host only", () => {
+  const first: NumberedTerminal = {
+    ...terminal("first", { title: "Build #2" }),
+    displayNumber: 2,
+  };
+  const second: NumberedTerminal = {
+    ...terminal("second", {
+      title: "Codex",
+      teamConversation: "goal",
+      teamGoal: "Build #2",
+    }),
+    displayNumber: 7,
+  };
+  const list = (key: string) => ({
+    terminals: key === desktop.publicKey ? [first, second] : [first],
+    shells: [],
+    defaultShell: "bash",
+    homeDirectory: "/home",
+  });
+  const { all } = buildQuickOpenSnapshot({
+    ...input,
+    sessionsFor: (key, path) => (path === authPath ? list(key).terminals : []),
+    numberedTitlesByHost: Object.fromEntries(
+      input.hosts.map(({ publicKey }) => [
+        publicKey,
+        numberedTerminalTitles(list(publicKey)),
+      ]),
+    ),
+  });
+  assert.deepEqual(
+    all
+      .filter((entry) => entry.target.kind === "terminal")
+      .map((entry) => entry.title),
+    ["Build #2 #2", "Build #2 #7", "Build #2"],
+  );
+  assert.deepEqual(
+    filterQuickOpenEntries(all, "Build #7", []).map((entry) => entry.id),
+    [termId("second")],
+  );
+});
 
 test("Quick Open finds a parent by its goal, team, CLI, Host, repository, branch and worktree", () => {
   const parent = terminal("parent", {

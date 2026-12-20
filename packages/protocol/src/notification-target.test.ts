@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  approvalText,
   parseCliNotificationTarget,
   cliNotificationId,
   notificationText,
@@ -72,7 +73,35 @@ test("通知IDは同じ対象で一定で、別Host・別Terminalを区別し、
   assert.ok(Number.isInteger(id) && id >= 2 && id <= 2147483647);
 });
 
+test("承認のコマンドは改行とタブを保ち、ほかの制御文字と文字の向きの制御を除く", () => {
+  assert.equal(
+    approvalText(
+      "# comment\nrm -rf /tmp/x\r\n\techo a\rb\u001bc\u0085d\u202ee\u2069",
+    ),
+    "# comment\nrm -rf /tmp/x\n\techo a b c de",
+  );
+});
+
+test("承認では同じ行の認証値だけを伏せ、次の行のコマンドを隠さない", () => {
+  for (const comment of ["# refresh token", "# secret", "# Bearer"])
+    assert.equal(
+      approvalText(comment + "\nrm -rf /tmp/x"),
+      comment + "\nrm -rf /tmp/x",
+    );
+  assert.equal(
+    approvalText(
+      'token=example\tpassword="fake value"\nAuthorization: Bearer example-token\ntoken\u00a0nbsp password:\u3000wide',
+    ),
+    "token=[redacted]\tpassword=[redacted]\nAuthorization: Bearer [redacted]\ntoken\u00a0[redacted] password:\u3000[redacted]",
+  );
+  assert.equal(
+    approvalText('# password="\nrm -rf /tmp/x\necho "ok"'),
+    '# password=[redacted]\nrm -rf /tmp/x\necho "ok"',
+  );
+});
+
 test("通知文は改行・制御文字・文字の向きの制御を除き、認証値を伏せて日本語を保持する", () => {
+  assert.equal(notificationText("run\n\ttask"), "run  task");
   assert.equal(
     notificationText(
       '\u001b完了\u0085\u202e password="fake value" Bearer\nexample-token\u2069 日本語',

@@ -18,7 +18,12 @@ import {
   DropdownMenuTrigger,
 } from "../components/ui/dropdown-menu";
 
-export type WorktreeChoice = { path: string; label: string; primary?: boolean };
+export type WorktreeChoice = {
+  path: string;
+  label: string;
+  primary?: boolean;
+  createdAt?: number;
+};
 
 /** The list's top: the shown worktree, and the opened folder's others to switch to. */
 export function WorktreePicker({

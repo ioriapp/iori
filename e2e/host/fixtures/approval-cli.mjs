@@ -88,7 +88,7 @@ for await (const line of createInterface({
       },
       step.id,
     ).then(async (output) => {
-      if (output) await hook("PostToolUse");
+      if (output && step.postToolUse !== false) await hook("PostToolUse");
     });
   }
 }

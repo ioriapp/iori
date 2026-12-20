@@ -467,7 +467,6 @@ function UsagePopover({
   item,
   position,
   lowUsage,
-  overPace,
   hasRule,
   isExternalTarget,
   targetLabel,
@@ -484,7 +483,6 @@ function UsagePopover({
   item: Candidate;
   position: number;
   lowUsage: boolean;
-  overPace: boolean;
   hasRule: boolean;
   isExternalTarget: boolean;
   targetLabel: string;
@@ -666,14 +664,9 @@ function UsagePopover({
         {showRuleFields && (
           <>
             <div className="flex flex-col gap-2 mobile:gap-1.5">
-              <div className="flex flex-col gap-0.5">
-                <span className="text-xs font-semibold text-foreground">
-                  {t("Minimum remaining")}
-                </span>
-                <p className="m-0 text-2xs leading-relaxed text-muted-foreground [word-break:auto-phrase] mobile:leading-snug">
-                  {t("Below this, the candidate is not assigned.")}
-                </p>
-              </div>
+              <span className="text-xs font-semibold text-foreground">
+                {t("Minimum remaining")}
+              </span>
               <div className="relative flex w-20 items-center">
                 <Input
                   aria-label={`${t("Minimum remaining")} ${position}`}
@@ -755,9 +748,7 @@ function UsagePopover({
                   {t("Consumption pace")}
                 </span>
                 <p className="m-0 text-2xs leading-relaxed text-muted-foreground [word-break:auto-phrase] mobile:leading-snug">
-                  {t(
-                    "When usage is above the ideal amount by more than this margin, other candidates are preferred.",
-                  )}
+                  {t("Allowed margin above ideal usage.")}
                 </p>
               </div>
               <div className="relative flex w-20 items-center">
@@ -824,13 +815,6 @@ function UsagePopover({
                     ))}
                   </div>
                 </fieldset>
-              )}
-              {overPace && (
-                <p className="m-0 text-2xs leading-relaxed text-muted-foreground [word-break:auto-phrase]">
-                  {t(
-                    "Currently over pace. It is used after other available candidates.",
-                  )}
-                </p>
               )}
             </div>
           </>
@@ -1401,7 +1385,6 @@ export function ExecutionRow({
                   item={item}
                   position={index! + 1}
                   lowUsage={lowUsage}
-                  overPace={overPace}
                   hasRule={hasUsageRule}
                   isExternalTarget={isExternalTarget}
                   targetLabel={targetLabel}

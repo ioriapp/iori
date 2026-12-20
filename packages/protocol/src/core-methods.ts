@@ -347,6 +347,8 @@ export const coreMethods = {
       previewId: identifier,
       paths: v.array(pathSchema),
       branches: v.array(identifier),
+      // When present, only these worktrees select branches, even for an empty list.
+      branchPaths: v.optional(v.array(pathSchema)),
       skipRemoveCommand: v.optional(v.boolean()),
       recheck: v.optional(v.boolean()),
     }),

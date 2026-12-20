@@ -36,7 +36,7 @@ export function AutomationListView({
       mode={mode}
       t={t}
       emptyIcon={<CalendarClock className="size-4" aria-hidden="true" />}
-      emptyTitle={t("No automations yet. Select New automation to create one.")}
+      emptyTitle={t("No automations yet.")}
       errorTitle={t("Could not load Automations. Retry.")}
       onRetry={onRetry}
     >

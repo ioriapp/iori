@@ -7,15 +7,16 @@ import { NameEllipsis } from "./reading/PathEllipsis.tsx";
 import { CliElapsed, CliStateDot } from "./CliStatus.tsx";
 import { Button } from "./components/ui/button.tsx";
 import { connection } from "./connection.ts";
-import type { MobileAttentionItem } from "./mobile-attention.ts";
-import type { CliApproval } from "@iori/protocol";
+import type { HeldApproval, MobileAttentionItem } from "./mobile-attention.ts";
+import type { CliApproval, TerminalApprovalResponse } from "@iori/protocol";
 
 export function MobileAttentionRow({
   item,
   started,
   approval,
+  approvalPosition,
   connected,
-  resolved,
+  state,
   decision,
   retain,
   onOpen,
@@ -24,10 +25,13 @@ export function MobileAttentionRow({
   item: MobileAttentionItem;
   started?: string;
   approval?: CliApproval;
+  approvalPosition?: number;
   connected: boolean;
-  resolved: boolean;
+  state: HeldApproval["state"] | "unanswered";
   decision?: "allow" | "deny";
-  retain: (decision: "allow" | "deny") => (sent: boolean) => void;
+  retain: (
+    decision: "allow" | "deny",
+  ) => (result?: TerminalApprovalResponse) => void;
   onOpen: () => void;
   t: (key: string) => string;
 }) {
@@ -36,11 +40,31 @@ export function MobileAttentionRow({
   const card = useRef<HTMLElement>(null);
   const [height, setHeight] = useState<number>();
   const [failed, setFailed] = useState(false);
-  const [unavailable, setUnavailable] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [hiddenLines, setHiddenLines] = useState(0);
   const code = useRef<HTMLElement>(null);
   const sending = useRef(false);
+  const [previousPosition, setPreviousPosition] = useState(approvalPosition);
+  const movedUp =
+    approvalPosition !== undefined &&
+    previousPosition !== undefined &&
+    approvalPosition < previousPosition;
+  const disabled = !connected || !!decision || movedUp;
+  useLayoutEffect(() => {
+    if (approvalPosition === previousPosition) return;
+    if (!movedUp) {
+      setPreviousPosition(approvalPosition);
+      return;
+    }
+    // A tap aimed at the approval just answered elsewhere can land here.
+    const timer = window.setTimeout(
+      () => setPreviousPosition(approvalPosition),
+      800,
+    );
+    return () => window.clearTimeout(timer);
+  }, [approvalPosition, previousPosition, movedUp]);
+  const unavailable = state === "unavailable";
+  const resolved = state === "resolved";
   const inline = approval && !unavailable;
   const command = inline
     ? (approval.command ??
@@ -66,7 +90,7 @@ export function MobileAttentionRow({
     if (connected) setFailed(false);
   }, [connected]);
   async function respond(decision: "allow" | "deny") {
-    if (!connected || !approval || sending.current) return;
+    if (disabled || !approval || sending.current) return;
     sending.current = true;
     const finish = retain(decision);
     setHeight(card.current?.getBoundingClientRect().height);
@@ -78,10 +102,9 @@ export function MobileAttentionRow({
         { terminalId: terminal.id, approvalId: approval.id, decision },
       );
       if (!response?.ok) throw new Error("approval_send_failed");
-      finish(response.result.status === "sent");
-      if (response.result.status !== "sent") setUnavailable(true);
+      finish(response.result);
     } catch {
-      finish(false);
+      finish();
       sending.current = false;
       setHeight(undefined);
       setFailed(true);
@@ -227,7 +250,7 @@ export function MobileAttentionRow({
             size="touch"
             className="min-w-16 px-2 @min-[23rem]:min-w-22"
             pending={decision === "allow"}
-            disabled={!connected || !!decision}
+            disabled={disabled}
             onClick={() => void respond("allow")}
           >
             {t("approval.allow")}
@@ -238,7 +261,7 @@ export function MobileAttentionRow({
             className="min-w-16 px-2 @min-[23rem]:min-w-22"
             variant="outline"
             pending={decision === "deny"}
-            disabled={!connected || !!decision}
+            disabled={disabled}
             onClick={() => void respond("deny")}
           >
             {t("Deny")}

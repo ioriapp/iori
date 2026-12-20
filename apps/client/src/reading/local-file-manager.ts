@@ -1,4 +1,5 @@
 import type { ClientOs, HostInfo } from "../native.ts";
+import { isSameMachineConnection } from "../same-machine.ts";
 
 export function isSameMachineHost({
   clientOs,
@@ -16,11 +17,7 @@ export function isSameMachineHost({
     clientOs === "windows"
       ? /^[A-Za-z]:[/\\]/u.test(path)
       : path.startsWith("/") && !path.startsWith("//");
-  return (
-    compatiblePath &&
-    ((localHostKey !== undefined && localHostKey === host.publicKey) ||
-      host.connectionScope === "loopback")
-  );
+  return compatiblePath && isSameMachineConnection({ localHostKey, host });
 }
 
 export function revealInFileManagerLabelKey(clientOs: ClientOs) {

@@ -1031,20 +1031,37 @@ export function cliNotificationId(target: CliNotificationTarget): number {
   return 2 + ((hash >>> 0) % 2147483646);
 }
 
-/** Text exposed in OS notifications: strip controls and redact credentials. */
-export function notificationText(value: string): string {
-  return approvalText(value).slice(0, 4096);
+const bidiControls = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu;
+
+function credentialPattern(space: string) {
+  const key = "token|password|secret|api[_-]?key|authorization";
+  const separator = `(?:${space}*[=:]${space}*|${space}+)`;
+  const bearer = `Bearer${space}+`;
+  return new RegExp(
+    String.raw`((?:${key})${separator}(?:${bearer})?|${bearer})(?:"[^"\n]*"|'[^'\n]*'|\S+)`,
+    "giu",
+  );
 }
 
-/** Approval details retain the full command while removing secrets and controls. */
-export function approvalText(value: string): string {
+const notificationCredentials = credentialPattern("\\s");
+const approvalCredentials = credentialPattern("[^\\S\\n]");
+
+/** Text exposed in OS notifications: strip controls and redact credentials. */
+export function notificationText(value: string): string {
   return value
     .replace(/\p{Cc}/gu, " ")
-    .replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, "")
-    .replace(
-      /((?:token|password|secret|api[_-]?key|authorization)(?:\s*[=:]\s*|\s+)(?:Bearer\s+)?|Bearer\s+)(?:"[^"]*"|'[^']*'|\S+)/giu,
-      "$1[redacted]",
-    );
+    .replace(bidiControls, "")
+    .replace(notificationCredentials, "$1[redacted]")
+    .slice(0, 4096);
+}
+
+/** Keep command lines distinct so a comment cannot hide the next command. */
+export function approvalText(value: string): string {
+  return value
+    .replace(/\r\n/gu, "\n")
+    .replace(/(?![\n\t])\p{Cc}/gu, " ")
+    .replace(bidiControls, "")
+    .replace(approvalCredentials, "$1[redacted]");
 }
 
 /** Notification targets can arrive through an external OS protocol URL. */

@@ -113,14 +113,7 @@ export async function handleWorkspaces(
       try {
         response = {
           ok: true,
-          result: await worktreeRemover.remove(
-            operation,
-            request.params.previewId,
-            request.params.paths,
-            request.params.branches,
-            request.params.recheck,
-            request.params.skipRemoveCommand,
-          ),
+          result: await worktreeRemover.remove(operation, request.params),
         };
         mutationEvent = { type: "folders.changed" };
       } catch {

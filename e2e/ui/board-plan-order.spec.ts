@@ -1,5 +1,8 @@
-import { createTeam } from "./fixtures/journeys.ts";
+import type { Page } from "@playwright/test";
+import { limitKey } from "../../packages/protocol/src/index.ts";
+import { createTeam, launch } from "./fixtures/journeys.ts";
 import {
+  type App,
   test,
   expect,
   openFolder,
@@ -7,6 +10,208 @@ import {
   terminalId,
   sendLine,
 } from "./fixtures/test.ts";
+
+const goal = "Review the release packages\n\nCheck the upgrade path.";
+const packages = Array.from({ length: 16 }, (_, index) => index + 1);
+const updatedGoal = packages
+  .map(
+    (n) =>
+      `For package ${n}, check the release notes, signatures and upgrade path from the previous version.`,
+  )
+  .join("\n\n");
+
+async function openReleaseBoard(
+  page: Page,
+  app: App,
+  { mobile = false, longGoal = false, agents = 1 } = {},
+) {
+  const name = "Release team";
+  const team = await createTeam(app, { name, makeDefault: false });
+  await app.request("teams.settings", {
+    defaultTeam: team.id,
+    limits: { [limitKey(app.cliId, "cli")]: "2" },
+  });
+  await app.open(page);
+  await openFolder(page, app, mobile);
+  await launch(page, name);
+  const parent = await terminalId(visibleTerminal(page));
+  await app.terminalText(parent, "ACTOR_PROMPT:");
+
+  const commands = [["plan", "goal", "--body", goal]];
+  if (longGoal) {
+    commands.push(["plan", "goal", "--request", "--body", updatedGoal]);
+  }
+  for (const n of packages)
+    commands.push(["plan", "add", "--title", `Verify package ${n}`]);
+  commands.push(["plan", "update", "1", "--state", "done"]);
+  for (const n of packages.slice(0, agents))
+    commands.push([
+      "delegate",
+      "--role",
+      "Worker",
+      "--difficulty",
+      "medium",
+      "--title",
+      `Review build ${n}`,
+      "--worktree",
+      "parent",
+      "--body",
+      "Check the package.",
+    ]);
+  await app.input(
+    parent,
+    commands
+      .map((command, id) => JSON.stringify({ id, command }) + "\r")
+      .join(""),
+  );
+  await app.terminalText(
+    parent,
+    new RegExp(`ACTOR_RESULT:${commands.length - 1}:.*"ok":true`),
+  );
+
+  if (mobile) {
+    await page
+      .getByRole("navigation", { name: "Workspace" })
+      .getByRole("button", { name: "Board" })
+      .tap();
+  } else {
+    await page.getByRole("tab", { name: "Board", exact: true }).click();
+  }
+  const board = page.locator('[data-iori-view="board"]');
+  return {
+    board,
+    firstTask: board.getByRole("button", { name: /Verify package 1\b/ }),
+    lastTask: board.getByRole("button", { name: /Verify package 16/ }),
+    firstAgent: board.getByText("Review build 1", { exact: true }),
+  };
+}
+
+test(
+  "Boardの2列表示でPlanとAgentsを個別にスクロールしても目標と進捗が残る",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    const { board, firstTask, firstAgent } = await openReleaseBoard(page, app, {
+      agents: packages.length,
+    });
+    const lastAgent = board.getByText("Review build 16", { exact: true });
+    const history = board.getByRole("button", { name: "Show all" });
+    await expect(firstAgent).toBeInViewport({ ratio: 1 });
+    const agentY = (await firstAgent.boundingBox())!.y;
+    await firstTask.hover();
+    await page.mouse.wheel(0, 2000);
+    await expect(history).toBeInViewport({ ratio: 1 });
+    await expect(firstTask).not.toBeInViewport();
+    await expect(board.getByText(goal, { exact: true })).toBeInViewport({
+      ratio: 1,
+    });
+    await expect(
+      board.getByRole("progressbar", { name: "Plan" }),
+    ).toBeInViewport({ ratio: 1 });
+    expect((await firstAgent.boundingBox())!.y).toBe(agentY);
+
+    const historyY = (await history.boundingBox())!.y;
+    await firstAgent.hover();
+    await page.mouse.wheel(0, 2000);
+    await expect(lastAgent).toBeInViewport({ ratio: 1 });
+    await expect(firstAgent).not.toBeInViewport();
+    await expect(board.getByRole("heading", { name: "Agents" })).toBeInViewport(
+      { ratio: 1 },
+    );
+    expect((await history.boundingBox())!.y).toBe(historyY);
+  },
+);
+
+test(
+  "Boardで長い目標と開いた直後の前の目標を段落ごとに読めて、1列の末尾から子の会話を開ける",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    await page.setViewportSize({ width: 1260, height: 720 });
+    const { board, firstTask, firstAgent } = await openReleaseBoard(page, app, {
+      longGoal: true,
+    });
+    await expect(firstTask).toBeInViewport({ ratio: 1 });
+    await board.getByText("Goal", { exact: true }).hover();
+    await page.mouse.wheel(0, 2000);
+    const updated = board.getByRole("button", {
+      name: /Goal updated after your request/,
+    });
+    await expect(updated).toBeInViewport({ ratio: 1 });
+    await updated.click();
+    const previous = board.getByText(`Previous goal · ${goal}`);
+    await expect(previous).toBeInViewport({ ratio: 1 });
+    await expect(previous).toHaveJSProperty(
+      "innerText",
+      `Previous goal · ${goal}`,
+    );
+    await expect(
+      board.getByText(updatedGoal, { exact: true }),
+    ).toHaveJSProperty("innerText", updatedGoal);
+    await expect(firstTask).toBeInViewport({ ratio: 1 });
+    await expect(board).toHaveJSProperty("scrollTop", 0);
+
+    await page.setViewportSize({ width: 960, height: 720 });
+    await expect(board.getByRole("heading", { name: "Agents" })).toBeVisible();
+    await firstAgent.scrollIntoViewIfNeeded();
+    await expect(firstAgent).toBeInViewport({ ratio: 1 });
+    await expect(board).not.toHaveJSProperty("scrollTop", 0);
+    await expect(firstTask).not.toBeInViewport();
+    await firstAgent.click();
+    await expect(
+      page.getByRole("tab", {
+        name: "Worker · Review build 1",
+        selected: true,
+      }),
+    ).toBeVisible();
+  },
+);
+
+test(
+  "高さが限られる2列のBoardでは目標の段落がすべて見え、PlanとAgentsをまとめてスクロールできる",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    await page.setViewportSize({ width: 1440, height: 540 });
+    const { board, firstTask, firstAgent } = await openReleaseBoard(page, app);
+    const currentGoal = board.getByText(goal, { exact: true });
+    await expect(currentGoal).toBeInViewport({ ratio: 1 });
+    await expect(currentGoal).toHaveJSProperty("innerText", goal);
+    await expect(firstAgent).toBeInViewport({ ratio: 1 });
+    await firstTask.hover();
+    await page.mouse.wheel(0, 2000);
+    await expect(board).not.toHaveJSProperty("scrollTop", 0);
+    await expect(currentGoal).not.toBeInViewport();
+    await expect(firstAgent).not.toBeInViewport();
+  },
+);
+
+test(
+  "スマホのBoardでAgentsの先頭を見てからPlanの元の位置に戻れ、横向きの低い画面でもタスクを開ける",
+  { tag: ["@phone", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const { board, lastTask, firstAgent } = await openReleaseBoard(page, app, {
+      mobile: true,
+      longGoal: true,
+      agents: packages.length,
+    });
+    await lastTask.scrollIntoViewIfNeeded();
+    await expect(lastTask).toBeInViewport({ ratio: 1 });
+    await expect(board).not.toHaveJSProperty("scrollTop", 0);
+    const taskY = (await lastTask.boundingBox())!.y;
+    await board.getByRole("tab", { name: /Agents/ }).tap();
+    await expect(firstAgent).toBeInViewport({ ratio: 1 });
+    await expect(board).toHaveJSProperty("scrollTop", 0);
+    await board.getByRole("tab", { name: "Plan" }).tap();
+    await expect(lastTask).toBeInViewport({ ratio: 1 });
+    expect((await lastTask.boundingBox())!.y).toBe(taskY);
+    await page.setViewportSize({ width: 844, height: 390 });
+    await expect(board.getByRole("heading", { name: "Agents" })).toBeVisible();
+    await lastTask.scrollIntoViewIfNeeded();
+    await expect(lastTask).toBeInViewport({ ratio: 1 });
+    await expect(board).not.toHaveJSProperty("scrollTop", 0);
+    await lastTask.tap();
+    await expect(visibleTerminal(page)).toBeVisible();
+  },
+);
 
 test(
   "親のTerminalを開かずにBoardを見ると、表示した会話の親の完了だけが確認済みになる",

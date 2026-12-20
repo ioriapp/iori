@@ -55,6 +55,4 @@ PCでは画面下のステータスバーの右側にCLIごとの項目を並べ
 
 ## 設定
 
-「このデバイス」の「表示」（デバイスごとに保存）に次の1行を、テーマ・文字サイズの後、Terminalの文字サイズの前に置く。
-
-- 利用枠の表示: 残量／使用量（既定）。説明「利用枠の割合を、残量と使用量のどちらで表示するかを選びます。」（英語 Usage display: Remaining / Used, “Choose whether usage limits show the percentage remaining or used.”）
+「このデバイス」の「表示」で、文字サイズとTerminalの文字サイズの間に「利用枠の表示」（Usage display）を置く。「残量」（Remaining）と「使用量」（Used、既定）から選び、デバイスごとに保存する。

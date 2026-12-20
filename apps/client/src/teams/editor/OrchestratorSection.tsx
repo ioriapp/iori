@@ -134,7 +134,7 @@ export function OrchestratorSection({
         <Field
           hideLabel
           label="Orchestrator instructions"
-          hint="Describe how to run the team. iori separately provides the delegation, revision and acceptance commands."
+          hint="iori separately provides the delegation, revision and acceptance commands."
         >
           <GrowingText
             label="Orchestrator instructions"

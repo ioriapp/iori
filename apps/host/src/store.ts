@@ -21,6 +21,7 @@ import { createTerminalsRepository } from "./store/terminals.ts";
 
 function repositories(path: string) {
   const connection = openConnection(path);
+  const teams = createTeamsRepository(connection);
   return {
     close: () => connection.database.close(),
     transaction: connection.transaction,
@@ -32,8 +33,12 @@ function repositories(path: string) {
     ...createFoldersRepository(connection),
     ...createForgeRepository(connection),
     ...createSettingsRepository(connection),
-    ...createTeamsRepository(connection),
-    ...createTerminalsRepository(connection),
+    ...teams,
+    ...createTerminalsRepository(
+      connection,
+      (id) =>
+        !teams.teamChildIdentityByTerminal(id) && !teams.isPreviousParent(id),
+    ),
   };
 }
 

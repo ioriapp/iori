@@ -73,7 +73,7 @@ impl Auth {
         if let Some(jwt) = conn
             .query_row(
                 "SELECT jwt FROM vapid_tokens WHERE origin=?1 AND expires>?2",
-                params![origin, seconds],
+                params![origin, seconds + 120],
                 |row| row.get(0),
             )
             .optional()
@@ -107,9 +107,22 @@ impl Auth {
         }
         let tx = op.db(store.db.transaction())?;
         let id = &browser.id;
-        if let Change::Settings(settings) | Change::Subscribe(_, settings) = &change {
+        let saved: Option<String> = op.db(tx
+            .query_row(
+                "SELECT settings FROM push_settings WHERE browser_id=?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional())?;
+        let mut settings = saved
+            .map(|s| serde_json::from_str(&s))
+            .transpose()
+            .map_err(|_| op.internal("invalid_settings"))?
+            .unwrap_or_default();
+        if let Change::Settings(patch) | Change::Subscribe(_, patch) = &change {
+            settings = patch.apply(settings);
             let value =
-                serde_json::to_string(settings).map_err(|_| op.internal("invalid_settings"))?;
+                serde_json::to_string(&settings).map_err(|_| op.internal("invalid_settings"))?;
             op.db(tx.execute(
                 "INSERT OR REPLACE INTO push_settings VALUES(?1,?2)",
                 params![id, value],
@@ -129,17 +142,13 @@ impl Auth {
             }
             _ => {}
         }
-        let (settings, endpoint): (Option<String>, Option<String>) = op.db(tx.query_row(
-            "SELECT (SELECT settings FROM push_settings WHERE browser_id=?1),
-                    (SELECT endpoint FROM push_subscriptions WHERE browser_id=?1)",
-            [id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        ))?;
-        let settings = settings
-            .map(|s| serde_json::from_str(&s))
-            .transpose()
-            .map_err(|_| op.internal("invalid_settings"))?
-            .unwrap_or_default();
+        let endpoint: Option<String> = op.db(tx
+            .query_row(
+                "SELECT endpoint FROM push_subscriptions WHERE browser_id=?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional())?;
         op.db(tx.commit())?;
         Ok((
             settings,
@@ -197,14 +206,24 @@ impl Auth {
         })
     }
 
-    pub fn push_active(&self, id: i64) -> PushResult<bool> {
-        self.push_db("check_subscription", |db| {
+    // A subscription ID is a generation, including when the same endpoint
+    // is registered again. Check the current session and settings together.
+    pub fn active_push_settings(&self, id: i64) -> PushResult<Option<Settings>> {
+        let saved: Option<String> = self.push_db("check_subscription", |db| {
             db.query_row(
-                "SELECT EXISTS(SELECT 1 FROM push_subscriptions WHERE id=?1)",
-                [id],
+                "SELECT c.settings FROM push_subscriptions p
+                 JOIN push_settings c USING(browser_id) JOIN sessions s USING(browser_id)
+                 JOIN browsers b ON b.id=p.browser_id
+                 WHERE p.id=?1 AND s.expires_at>?2 AND b.revoked_at IS NULL",
+                params![id, now()],
                 |row| row.get(0),
             )
-        })
+            .optional()
+        })?;
+        saved
+            .map(|s| serde_json::from_str(&s))
+            .transpose()
+            .map_err(|_| Failure::new("check_subscription", "invalid_settings"))
     }
 
     pub fn push_seen(&self, id: i64, host: &str) -> PushResult<Option<String>> {

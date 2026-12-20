@@ -84,6 +84,14 @@ export function initializeSchema(database: DatabaseSync) {
       terminal_id TEXT PRIMARY KEY REFERENCES terminals(id) ON DELETE CASCADE,
       path TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS terminal_display_numbers (
+      terminal_id TEXT PRIMARY KEY REFERENCES terminals(id) ON DELETE CASCADE,
+      display_number INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS worktree_terminal_sequences (
+      worktree_key TEXT PRIMARY KEY,
+      last_number INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS forge_mappings (
       remote_host TEXT PRIMARY KEY,
       web_url TEXT NOT NULL

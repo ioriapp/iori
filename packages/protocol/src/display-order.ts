@@ -39,20 +39,34 @@ export function nameOrder(
   return a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
 }
 
+type WorktreeOrderItem = {
+  path: string;
+  primary?: boolean;
+  createdAt?: number;
+  label?: string;
+  branch?: string;
+};
+
 export function worktreeOrder(
-  a: { primary?: boolean; label?: string; branch?: string; path: string },
-  b: { primary?: boolean; label?: string; branch?: string; path: string },
+  a: WorktreeOrderItem,
+  b: WorktreeOrderItem,
 ): number {
-  const name = (item: typeof a) =>
+  const primary = Number(b.primary ?? false) - Number(a.primary ?? false);
+  if (primary) return primary;
+  const left = Number.isFinite(a.createdAt) ? a.createdAt : undefined;
+  const right = Number.isFinite(b.createdAt) ? b.createdAt : undefined;
+  // Keep undated entries together so mixing dates and names stays transitive.
+  if (left !== right) {
+    if (left === undefined) return -1;
+    if (right === undefined) return 1;
+    return left - right;
+  }
+  const name = (item: WorktreeOrderItem) =>
     item.label ??
     item.branch ??
     item.path.split(/[\\/]/u).filter(Boolean).at(-1) ??
     item.path;
-  return (
-    Number(b.primary ?? false) - Number(a.primary ?? false) ||
-    name(a).localeCompare(name(b)) ||
-    a.path.localeCompare(b.path)
-  );
+  return name(a).localeCompare(name(b)) || a.path.localeCompare(b.path);
 }
 
 /** Unpositioned entries retain their persisted creation order. */

@@ -21,16 +21,24 @@ use std::{
     collections::HashMap,
     io,
     sync::{Arc, Mutex},
-    time::{Duration, Instant},
 };
+use tokio::time::{Duration, Instant};
 
 pub const CHUNK_BYTES: usize = MAX_FRAME_BYTES / 2 / 3 * 3;
 const READ_BYTES: usize = 1_048_576;
 const LIFETIME: Duration = Duration::from_secs(600);
+const ZIP_GRACE: Duration = Duration::from_secs(300);
 const UPLOAD_GRACE: Duration = Duration::from_secs(15);
 const MISSING: StatusCode = StatusCode::NOT_FOUND;
 const BAD_HOST: StatusCode = StatusCode::BAD_GATEWAY;
 type HttpResult<T> = Result<T, StatusCode>;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    StartingZip,
+    Active,
+    Download,
+}
 
 #[derive(Clone)]
 struct Job {
@@ -42,76 +50,89 @@ struct Job {
     // previous transfer, even when cancellation is still in flight.
     remote: String,
     archive: bool,
+    stage: Stage,
     name: String,
+}
+
+impl Job {
+    fn within_grace(&self) -> bool {
+        self.resume_by.is_none_or(|until| until > Instant::now())
+    }
+}
+
+// A retired transfer must no longer be reachable by its browser-supplied ID.
+// Keep only what the Host needs for cleanup, keyed by the internal ID.
+struct Cleanup {
+    host: String,
+    archive: bool,
+    success: bool,
+    sent_on: Option<String>,
 }
 
 #[derive(Default)]
 pub struct Transfers {
     jobs: Mutex<HashMap<String, Job>>,
     downloads: Mutex<HashMap<String, Download>>,
+    pending: Mutex<HashMap<String, Cleanup>>,
 }
 
 impl Transfers {
     pub fn disconnected(&self, web: &Arc<Web>, peer: u64) {
-        let until = Instant::now() + UPLOAD_GRACE;
-        // Keep the Host connection alive even when the last tab closes.
-        let mut holds = Vec::new();
-        for job in lock(&self.jobs, "transfers").values_mut() {
-            if !job.archive && job.peer == peer {
-                job.resume_by = Some(until);
-                holds.push(web.hub.lease(web, None, &job.host));
-            }
-        }
-        if holds.is_empty() {
-            return;
-        }
-        let web = web.clone();
-        tokio::spawn(async move {
-            let mut deadline = Some(until);
-            while let Some(next) = deadline {
-                tokio::time::sleep_until(next.into()).await;
-                deadline = web.transfers.cancel_expired(&web, Some(peer));
-            }
-            drop(holds);
-        });
-    }
-
-    fn cancel_expired(&self, web: &Arc<Web>, peer: Option<u64>) -> Option<Instant> {
         let now = Instant::now();
-        let mut next = None;
-        lock(&self.jobs, "transfers").retain(|_, job| {
-            if let Some(until) = job.resume_by
-                && peer.is_none_or(|id| id == job.peer)
-            {
-                if until > now {
-                    next = Some(until.min(next.unwrap_or(until)));
-                } else if let Some(lease) = web.hub.lease(web, None, &job.host) {
-                    finish(web.clone(), lease, job.remote.clone(), false, false);
-                    return false;
-                }
+        for (id, job) in lock(&self.jobs, "transfers").iter_mut() {
+            if job.peer != peer || job.stage == Stage::Download {
+                continue;
             }
-            true
-        });
-        next
+            // Pre-download ZIPs allow 5 minutes so switching apps on mobile
+            // during archive creation can still resume when returning.
+            let until = now + if job.archive { ZIP_GRACE } else { UPLOAD_GRACE };
+            job.resume_by = Some(until);
+            let (id, remote) = (id.clone(), job.remote.clone());
+            // Keep the Host connection alive even when the last tab closes.
+            let hold = web.hub.lease(web, None, &job.host);
+            let web = web.clone();
+            tokio::spawn(async move {
+                let _hold = hold;
+                let mut deadline = until;
+                loop {
+                    tokio::time::sleep_until(deadline).await;
+                    let mut jobs = lock(&web.transfers.jobs, "transfers");
+                    let Some(job) = jobs.get(&id) else { return };
+                    if job.peer != peer || job.remote != remote || job.stage == Stage::Download {
+                        return;
+                    }
+                    let Some(current) = job.resume_by else { return };
+                    if current == deadline {
+                        finish(&web, jobs.remove(&id).unwrap(), false);
+                        return;
+                    }
+                    // HTTP upload chunks can extend the same tab's grace period.
+                    if job.archive || current < deadline {
+                        return;
+                    }
+                    deadline = current;
+                }
+            });
+        }
     }
 
     pub fn revoke(&self, web: &Arc<Web>, browser: &str) {
-        lock(&self.downloads, "downloads").retain(|_, d| d.browser != browser);
+        let mut downloads = lock(&self.downloads, "downloads");
+        downloads.retain(|_, d| d.browser != browser);
         let jobs: Vec<_> = lock(&self.jobs, "transfers")
             .extract_if(|_, job| job.browser == browser)
             .collect();
+        drop(downloads);
         for (_, job) in jobs {
-            if let Some(lease) = web.hub.lease(web, None, &job.host) {
-                finish(web.clone(), lease, job.remote, job.archive, false);
-            }
+            finish(web, job, false);
         }
     }
 
-    fn job(&self, id: &str, browser: &str, archive: bool) -> HttpResult<Job> {
+    fn upload(&self, id: &str, browser: &str) -> HttpResult<Job> {
         let mut jobs = lock(&self.jobs, "transfers");
         let job = jobs
             .get_mut(id)
-            .filter(|j| j.browser == browser && j.archive == archive)
+            .filter(|j| j.browser == browser && !j.archive && j.within_grace())
             .ok_or(MISSING)?;
         // A chunk can arrive over HTTP before the replacement socket's status request.
         if let Some(until) = &mut job.resume_by {
@@ -120,11 +141,13 @@ impl Transfers {
         Ok(job.clone())
     }
 
-    fn retire(&self, remote: &str) -> bool {
-        lock(&self.jobs, "transfers")
+    fn retire(&self, web: &Arc<Web>, remote: &str, success: bool) {
+        if let Some((_, job)) = lock(&self.jobs, "transfers")
             .extract_if(|_, job| job.remote == remote)
             .next()
-            .is_some()
+        {
+            finish(web, job, success);
+        }
     }
 }
 
@@ -167,8 +190,12 @@ pub async fn request(
         .ok_or("missing transfer parameters")?;
     params.insert("sessionId".to_owned(), json!(web.session_id));
     if method == "files.put.session" {
-        // If the Host was also offline, send the cancellation when it reconnects.
-        web.transfers.cancel_expired(web, None);
+        // The Host can reconnect through any tab, including a different browser.
+        for (remote, cleanup) in lock(&web.transfers.pending, "transfers").iter_mut() {
+            if cleanup.host == link.host {
+                cleanup.send(web, remote);
+            }
+        }
     }
     if matches!(method.as_str(), "files.put.session" | "files.put.inspect") {
         return web
@@ -194,15 +221,31 @@ pub async fn request(
                 host: link.host.clone(),
                 remote: new_upload_session_id(),
                 archive,
-                name: String::new(),
+                stage: if archive {
+                    Stage::StartingZip
+                } else {
+                    Stage::Active
+                },
+                name: if archive {
+                    zip_name(params)
+                } else {
+                    String::new()
+                },
             });
         }
         let job = jobs
             .get_mut(&id)
-            .filter(|j| j.browser == browser.id && j.host == link.host && j.archive == archive)
+            .filter(|j| {
+                j.browser == browser.id
+                    && j.host == link.host
+                    && j.archive == archive
+                    && j.within_grace()
+            })
             .ok_or("unknown transfer")?;
-        job.peer = peer;
-        job.resume_by = None;
+        if job.stage != Stage::Download {
+            job.peer = peer;
+            job.resume_by = None;
+        }
         job.remote.clone()
     };
     params.insert(field.to_owned(), json!(remote));
@@ -234,12 +277,21 @@ pub async fn request(
                     "invalid ZIP response"
                 })?
                 .insert("archiveId".to_owned(), json!(id));
+            if job.stage == Stage::StartingZip {
+                job.stage = Stage::Active;
+            }
             return Ok(result.to_string());
+        }
+        if method == "files.zip.status"
+            && result["result"]["state"] == "ready"
+            && job.stage == Stage::StartingZip
+        {
+            job.stage = Stage::Active;
         }
         if method.ends_with(".cancel") || method.ends_with(".finish") {
             jobs.remove(&id);
         }
-    } else if begin {
+    } else if begin && job.stage != Stage::Download {
         jobs.remove(&id);
     }
     Ok(response)
@@ -275,11 +327,30 @@ async fn call(
     Ok(result["result"].take())
 }
 
-fn finish(web: Arc<Web>, lease: Lease, id: String, archive: bool, success: bool) {
-    tokio::spawn(async move {
-        let (method, params) = if archive {
+fn finish(web: &Arc<Web>, job: Job, success: bool) {
+    let mut pending = lock(&web.transfers.pending, "transfers");
+    let mut cleanup = Cleanup {
+        host: job.host,
+        archive: job.archive,
+        success,
+        sent_on: None,
+    };
+    cleanup.send(web, &job.remote);
+    pending.insert(job.remote, cleanup);
+}
+
+impl Cleanup {
+    fn send(&mut self, web: &Arc<Web>, id: &str) {
+        let Some(lease) = web.hub.lease(web, None, &self.host) else {
+            return;
+        };
+        if self.sent_on.as_ref() == Some(&lease.raw) {
+            return;
+        }
+        self.sent_on = Some(lease.raw.clone());
+        let (method, params) = if self.archive {
             (
-                if success {
+                if self.success {
                     "files.zip.finish"
                 } else {
                     "files.zip.cancel"
@@ -289,10 +360,24 @@ fn finish(web: Arc<Web>, lease: Lease, id: String, archive: bool, success: bool)
         } else {
             ("files.put.cancel", json!({"uploadId":id}))
         };
-        if let Err(reason) = call(&web, &lease, method, params).await {
-            Failure::new(method, reason).log("transfer-failed");
-        }
-    });
+        let (web, id) = (web.clone(), id.to_owned());
+        tokio::spawn(async move {
+            let result = call(&web, &lease, method, params).await;
+            let mut pending = lock(&web.transfers.pending, "transfers");
+            if let Err(reason) = result {
+                Failure::new(method, reason).log("transfer-failed");
+                if reason == "disconnected" {
+                    if let Some(cleanup) = pending.get_mut(&id)
+                        && cleanup.sent_on.as_ref() == Some(&lease.raw)
+                    {
+                        cleanup.sent_on = None;
+                    }
+                    return;
+                }
+            }
+            pending.remove(&id);
+        });
+    }
 }
 
 pub async fn upload(
@@ -305,7 +390,7 @@ pub async fn upload(
         .and_then(|v| std::str::from_utf8(v).ok())
         .and_then(|s| s.parse::<u64>().ok())
         .ok_or(StatusCode::BAD_REQUEST)?;
-    let job = web.transfers.job(&id, &browser.id, false)?;
+    let job = web.transfers.upload(&id, &browser.id)?;
     let lease = web
         .hub
         .lease(&web, Some(&browser.id), &job.host)
@@ -375,6 +460,25 @@ fn basename(path: &str) -> String {
     name.replace(|c: char| c.is_control() || "<>:\"|?*".contains(c), "_")
 }
 
+// After a lost begin reply, status confirms the archive but has no name.
+// Use the same suggestion as the Client, keeping only a safe basename.
+fn zip_name(params: &serde_json::Map<String, Value>) -> String {
+    let folder = params
+        .get("path")
+        .and_then(Value::as_str)
+        .filter(|path| !path.is_empty())
+        .or_else(|| params.get("root")?.as_str())
+        .unwrap_or_default()
+        .trim_end_matches(['/', '\\']);
+    if folder.is_empty()
+        || matches!(folder.as_bytes(), [drive, b':'] if drive.is_ascii_alphabetic())
+    {
+        "root.zip".to_owned()
+    } else {
+        format!("{}.zip", basename(folder))
+    }
+}
+
 fn disposition(name: &str) -> String {
     let ascii = name.replace(|c: char| !c.is_ascii() || c == '%', "_");
     format!(
@@ -392,21 +496,33 @@ pub async fn prepare(
         host_key,
         mut source,
     }) = input.map_err(|error| error.status())?;
+    let id = auth::secret()?;
+    // Serialize publication with revocation. The jobs lock also excludes a
+    // racing disconnect timer until ownership has passed to HTTP.
+    let mut downloads = lock(&web.transfers.downloads, "downloads");
     let filename = match &mut source {
         Source::File { path, .. } => basename(path),
         Source::Zip { archive_id } => {
-            let job = web.transfers.job(archive_id, &browser.id, true)?;
-            if job.host != host_key || job.name.is_empty() {
-                return Err(MISSING);
-            }
-            *archive_id = job.remote;
-            job.name
+            let mut jobs = lock(&web.transfers.jobs, "transfers");
+            let job = jobs
+                .get_mut(archive_id)
+                .filter(|job| {
+                    job.browser == browser.id
+                        && job.host == host_key
+                        && job.archive
+                        && job.stage == Stage::Active
+                        && job.within_grace()
+                })
+                .ok_or(MISSING)?;
+            job.stage = Stage::Download;
+            job.resume_by = None;
+            *archive_id = job.remote.clone();
+            std::mem::take(&mut job.name)
         }
     };
-    let id = auth::secret()?;
     let result = json!({"id":id,"filename":filename});
     let expires = Instant::now() + LIFETIME;
-    lock(&web.transfers.downloads, "downloads").insert(
+    downloads.insert(
         id.clone(),
         Download {
             browser: browser.id,
@@ -416,22 +532,20 @@ pub async fn prepare(
             expires,
         },
     );
+    drop(downloads);
     let weak = Arc::downgrade(&web);
     tokio::spawn(async move {
-        tokio::time::sleep_until(expires.into()).await;
+        tokio::time::sleep_until(expires).await;
         let Some(web) = weak.upgrade() else {
             return;
         };
         let expired = lock(&web.transfers.downloads, "downloads").remove(&id);
         if let Some(Download {
-            host,
             source: Source::Zip { archive_id },
             ..
         }) = expired
-            && web.transfers.retire(&archive_id)
-            && let Some(lease) = web.hub.lease(&web, None, &host)
         {
-            finish(web, lease, archive_id, true, false);
+            web.transfers.retire(&web, &archive_id, false);
         }
     });
     Ok(Json(result))
@@ -440,7 +554,7 @@ pub async fn prepare(
 struct Reader {
     web: Arc<Web>,
     browser: Browser,
-    lease: Option<Lease>,
+    lease: Lease,
     source: Source,
     offset: u64,
     eof: bool,
@@ -448,11 +562,8 @@ struct Reader {
 
 impl Drop for Reader {
     fn drop(&mut self) {
-        if let Source::Zip { archive_id } = &self.source
-            && self.web.transfers.retire(archive_id)
-            && let Some(lease) = self.lease.take()
-        {
-            finish(self.web.clone(), lease, archive_id.clone(), true, self.eof);
+        if let Source::Zip { archive_id } = &self.source {
+            self.web.transfers.retire(&self.web, archive_id, self.eof);
         }
     }
 }
@@ -484,7 +595,7 @@ impl Reader {
         let result = tokio::select! {
             biased;
             _ = self.browser.ended() => return Err(StatusCode::UNAUTHORIZED),
-            result = call(&self.web, self.lease.as_ref().unwrap(), method, params) =>
+            result = call(&self.web, &self.lease, method, params) =>
                 result.map_err(|reason| failed(stage, reason))?,
         };
         let bytes = STANDARD
@@ -521,7 +632,7 @@ pub async fn download(
     let mut reader = Reader {
         web,
         browser,
-        lease: Some(lease),
+        lease,
         source: download.source,
         offset: 0,
         eof: false,

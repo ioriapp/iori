@@ -11,6 +11,11 @@ export async function handleTeams(
   const { operation, stream } = context;
   let response: Response<unknown>;
   switch (request.method) {
+    case "teams.handoffCandidate":
+      response = host.teamManager.handoffCandidate(
+        request.params.conversationId,
+      );
+      break;
     case "team.handoff":
       response = await host.teamManager.handoff(operation, request.params);
       break;

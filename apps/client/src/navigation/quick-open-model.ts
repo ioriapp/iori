@@ -9,9 +9,22 @@ import {
   type TerminalSummary,
 } from "@iori/protocol";
 import {
+  basename,
+  terminalTitle,
+  worktreeLabel as worktreeName,
+} from "../workspace-labels.ts";
+import {
+  canonicalTerminalName,
+  withTerminalNumber,
+  type NumberedTitle,
+  type NumberedTitles,
+} from "../terminal/terminal-disambiguation.ts";
+import {
   buildWorktreeAttentionSignature,
   worktreeOrgKey,
 } from "./sidebar-organization.ts";
+
+export { basename, worktreeName };
 
 export type QuickOpenItemKind =
   "worktree" | "agent" | "terminal" | "child" | "pr";
@@ -31,6 +44,7 @@ export type QuickOpenEntry = {
   id: string;
   kind: QuickOpenItemKind;
   title: string;
+  numberedTitle?: NumberedTitle;
   hostKey: string;
   hostName: string;
   hostConnected: boolean;
@@ -117,6 +131,7 @@ export type QuickOpenBuildInput = {
     hostKey: string,
     worktreePath: string,
   ) => readonly TerminalSummary[];
+  numberedTitlesByHost: Record<string, NumberedTitles>;
   childRowsFor: (
     hostKey: string,
     worktreePath: string,
@@ -165,45 +180,17 @@ function attentionLevel(
   }
 }
 
-export function basename(path: string) {
-  return (
-    path
-      .replace(/[\\/]+$/u, "")
-      .split(/[\\/]/u)
-      .at(-1) || path
-  );
-}
-
-export function worktreeName(
-  branch: string | undefined,
-  path: string,
-  repoPath: string,
-) {
-  const name = basename(path);
-  const prefix = `${basename(repoPath)}-`;
-  return branch ?? (name.startsWith(prefix) ? name.slice(prefix.length) : name);
-}
-
-function terminalTitle(title: string) {
-  return title.replace(/^\s*\|\s*/u, "");
-}
-
 export function navigationSessionTitle(
   terminal: TerminalSummary,
   shellLabel = "Terminal",
 ): string {
   if (terminal.teamChild) return terminal.cli?.name ?? shellLabel;
-  if (terminal.runCommand) return terminal.runCommand.name;
+  if (terminal.runCommand || terminal.teamConversation)
+    return canonicalTerminalName(terminal, () => shellLabel);
   const title = terminalTitle(terminal.title).trim();
   const custom =
     title !== terminal.cli?.name && title !== terminal.shell ? title : "";
-  const fallback = terminal.cli?.name ?? shellLabel;
-  return terminal.teamConversation
-    ? terminal.teamGoal?.trim() ||
-        custom ||
-        terminal.teamName?.trim() ||
-        fallback
-    : custom || fallback;
+  return custom || (terminal.cli?.name ?? shellLabel);
 }
 
 function searchText(...values: (string | undefined)[]) {
@@ -326,6 +313,9 @@ export function buildQuickOpenSnapshot(
               ? pendingTeams.get(session.teamConversation)
               : undefined;
           const title = terminalTitle(session.title);
+          const numberedTitle = input.numberedTitlesByHost[hostKey]?.get(
+            session.id,
+          );
           add(
             {
               ...base,
@@ -336,9 +326,15 @@ export function buildQuickOpenSnapshot(
                 session.id,
               ),
               kind: session.cli ? "agent" : "terminal",
-              title: session.teamConversation
-                ? navigationSessionTitle(session)
-                : title,
+              title: numberedTitle
+                ? withTerminalNumber(
+                    numberedTitle.title,
+                    numberedTitle.displayNumber,
+                  )
+                : session.teamConversation
+                  ? navigationSessionTitle(session)
+                  : title,
+              numberedTitle,
               subtitleBranch: item.label,
               cliId: session.cli?.id,
               isTeamParent: Boolean(session.teamConversation),

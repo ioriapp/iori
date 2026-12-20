@@ -135,14 +135,12 @@ function HandoffDialog({
   const hostKey = host.publicKey;
   const saved = display.inputPreferences?.terminals?.[hostKey]?.[terminal.id];
   const [note, setNote] = useState(saved?.handoffNote ?? "");
-  const [initial] = useState(
-    () =>
-      terminal.teamParentCandidate ??
-      candidate(terminal.cli?.id ?? "", "", terminal.cli?.name),
-  );
-  const [item, setItem] = useState<Candidate>(initial);
+  const [initial, setInitial] = useState<Candidate>();
+  const [changes, setChanges] = useState<Partial<Candidate>>({});
+  const item = initial && { ...initial, ...changes };
   const [expanded, setExpanded] = useState(false);
   const [error, setError] = useState<string>();
+  const loading = !initial && !error;
   const [pending, setPending] = useState(false);
   const sending = useRef(false);
   const cancel = useRef<HTMLButtonElement>(null);
@@ -156,12 +154,43 @@ function HandoffDialog({
     current.state !== "error";
   const title = current.teamGoal?.trim() || terminalTitle(current.title);
   const cliName =
-    item.cliName ||
-    (item.cli === terminal.cli?.id ? terminal.cli.name : item.cli);
+    item &&
+    (item.cliName ||
+      (item.cli === terminal.cli?.id ? terminal.cli.name : item.cli));
   const state =
     parentStateLabel(current, t, Date.now()) ??
     t(running ? "Running" : "Stopped");
   const noticeKey = "handoff:" + target.key;
+
+  useEffect(() => {
+    if (!loading || replaced || !terminal.teamConversation) return;
+    let cancelled = false;
+    void connection
+      .requestHost(hostKey, "teams.handoffCandidate", {
+        conversationId: terminal.teamConversation,
+      })
+      .catch(() => undefined)
+      .then((result) => {
+        if (cancelled) return;
+        if (result?.ok) setInitial(result.result);
+        else if (result?.error.code === "invalid_request") {
+          // Hosts without this request only supply the current parent.
+          setInitial(
+            terminal.teamParentCandidate ??
+              candidate(terminal.cli?.id ?? "", "", terminal.cli?.name),
+          );
+        } else {
+          setError(
+            result
+              ? "Could not start the handoff."
+              : "Could not connect to the Host. Check the connection, then try again.",
+          );
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [hostKey, terminal, loading, replaced]);
 
   useEffect(() => {
     if (replaced && (pending || !visible)) {
@@ -199,6 +228,11 @@ function HandoffDialog({
 
   const submit = async () => {
     if (!terminal.teamConversation || sending.current || replaced) return;
+    if (!item) {
+      // Retry loading the settings before asking the user to confirm them.
+      setError(undefined);
+      return;
+    }
     sending.current = true;
     setPending(true);
     setError(undefined);
@@ -207,9 +241,8 @@ function HandoffDialog({
       const result = await connection.requestHost(hostKey, "team.handoff", {
         conversationId: terminal.teamConversation,
         expectedTerminalId: terminal.id,
-        ...(JSON.stringify(initial) !== JSON.stringify(item)
-          ? { candidate: item }
-          : {}),
+        // Keep the confirmed settings even if the Team changed in the meantime.
+        candidate: item,
         ...(note ? { note } : {}),
       });
       if (result?.ok) {
@@ -310,11 +343,14 @@ function HandoffDialog({
                     "The Plan and Task records will be kept. Running children will keep working and waiting children will keep waiting.",
                   )}
                 </p>
-                <p>
-                  {t(
-                    "The Plan, a summary of the children’s work, the locations of report and question files, and your note will be sent to {cli}. The full conversation won’t be sent.",
-                  ).replace("{cli}", () => cliName)}
-                </p>
+                {loading && <p role="status">{t("Loading")}</p>}
+                {cliName && (
+                  <p>
+                    {t(
+                      "The Plan, a summary of the children’s work, the locations of report and question files, and your note will be sent to {cli}. The full conversation won’t be sent.",
+                    ).replace("{cli}", () => cliName)}
+                  </p>
+                )}
                 {current.previousParentTerminalId && (
                   <p>
                     {t("The previous session’s final screen will be deleted.")}
@@ -324,7 +360,7 @@ function HandoffDialog({
               <Collapsible
                 open={expanded}
                 onOpenChange={setExpanded}
-                disabled={pending}
+                disabled={pending || !item}
               >
                 <CollapsibleTrigger asChild>
                   <Button
@@ -333,7 +369,7 @@ function HandoffDialog({
                     size="sm"
                     className="-ml-2 px-2 text-sm max-md:min-h-11 data-[state=open]:[&>svg]:rotate-90"
                     data-iori-action="handoff-settings"
-                    disabled={pending}
+                    disabled={pending || !item}
                   >
                     <ChevronRight aria-hidden="true" />
                     {t("Execution settings")}
@@ -344,16 +380,18 @@ function HandoffDialog({
                   inert={pending}
                 >
                   <p>{t("Changes apply only to the new session.")}</p>
-                  <HandoffSettings
-                    host={host}
-                    item={item}
-                    cliChanged={item.cli !== initial.cli}
-                    onChange={(change) =>
-                      setItem((previous) => ({ ...previous, ...change }))
-                    }
-                    language={language}
-                    t={t}
-                  />
+                  {item && (
+                    <HandoffSettings
+                      host={host}
+                      item={item}
+                      cliChanged={item.cli !== initial?.cli}
+                      onChange={(change) =>
+                        setChanges((previous) => ({ ...previous, ...change }))
+                      }
+                      language={language}
+                      t={t}
+                    />
+                  )}
                 </CollapsibleContent>
               </Collapsible>
               <div className="grid gap-2">
@@ -389,8 +427,8 @@ function HandoffDialog({
             <Button
               type="button"
               data-iori-action="handoff-confirm"
-              disabled={pending}
-              aria-busy={pending}
+              disabled={pending || loading}
+              aria-busy={pending || loading}
               onClick={() => void submit()}
             >
               {t(

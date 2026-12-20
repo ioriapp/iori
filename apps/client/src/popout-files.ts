@@ -216,7 +216,12 @@ function readWorktrees(value: unknown): WorktreeChoice[] | undefined {
       return undefined;
     if (!absentOr(item.primary, isFlag)) return undefined;
     choices.push(
-      present({ path: item.path, label: item.label, primary: item.primary }),
+      present({
+        path: item.path,
+        label: item.label,
+        primary: item.primary,
+        createdAt: isNumber(item.createdAt) ? item.createdAt : undefined,
+      }),
     );
   }
   return choices;

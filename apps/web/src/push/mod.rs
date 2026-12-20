@@ -52,6 +52,38 @@ impl Default for Settings {
     }
 }
 
+// Missing fields keep their saved values. A present field must have the
+// declared type, so an explicit null is never interpreted as "unchanged".
+fn present<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(input).map(Some)
+}
+
+#[derive(Default, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+pub struct SettingsPatch {
+    #[serde(deserialize_with = "present")]
+    language: Option<Language>,
+    #[serde(deserialize_with = "present")]
+    waiting: Option<bool>,
+    #[serde(deserialize_with = "present")]
+    done: Option<bool>,
+    #[serde(deserialize_with = "present")]
+    repeated_output: Option<bool>,
+}
+
+impl SettingsPatch {
+    pub fn apply(&self, current: Settings) -> Settings {
+        Settings {
+            language: self.language.unwrap_or(current.language),
+            waiting: self.waiting.unwrap_or(current.waiting),
+            done: self.done.unwrap_or(current.done),
+            repeated_output: self.repeated_output.unwrap_or(current.repeated_output),
+        }
+    }
+}
+
 #[derive(Clone, PartialEq)]
 pub struct Subscriber {
     pub id: i64,
@@ -68,6 +100,16 @@ pub struct Presence {
     host_key: Option<String>,
     terminal_id: Option<String>,
     team_id: Option<String>,
+}
+
+impl Presence {
+    fn shows(&self, target: &notification::Target) -> bool {
+        self.host_key.as_ref() == Some(&target.host_key)
+            && match &target.team_id {
+                Some(id) => self.team_id.as_ref() == Some(id),
+                None => self.terminal_id.as_ref() == Some(&target.terminal_id),
+            }
+    }
 }
 
 #[derive(Default)]
@@ -169,6 +211,7 @@ impl Push {
     pub fn presence(&self, tab: u64, browser: &str, presence: Option<Presence>) {
         let mut tabs = lock(&self.visible, "presence");
         if let Some(presence) = presence.filter(|p| p.visible) {
+            self.delivery.cancel(browser, |n| presence.shows(&n.target));
             tabs.insert(tab, (browser.to_owned(), presence));
         } else {
             tabs.remove(&tab);
@@ -176,37 +219,43 @@ impl Push {
     }
 
     fn displayed(&self, browser: &str, target: &notification::Target) -> bool {
-        lock(&self.visible, "presence").values().any(|(owner, p)| {
-            owner == browser
-                && p.host_key.as_ref() == Some(&target.host_key)
-                && match &target.team_id {
-                    Some(id) => p.team_id.as_ref() == Some(id),
-                    None => p.terminal_id.as_ref() == Some(&target.terminal_id),
-                }
-        })
+        lock(&self.visible, "presence")
+            .values()
+            .any(|(owner, p)| owner == browser && p.shows(target))
     }
 }
 
 pub enum Change {
     Read,
-    Subscribe(SubscriptionInfo, Settings),
-    Settings(Settings),
+    Subscribe(SubscriptionInfo, SettingsPatch),
+    Settings(SettingsPatch),
     Unsubscribe,
 }
 
 #[derive(Deserialize)]
 struct Subscribe {
     subscription: SubscriptionInfo,
-    settings: Settings,
+    #[serde(default)]
+    settings: SettingsPatch,
 }
 
 type Input<T> = Result<Json<T>, JsonRejection>;
 type Response = Result<Json<Value>, StatusCode>;
 
+fn input_error(error: JsonRejection) -> StatusCode {
+    match error.status() {
+        StatusCode::UNPROCESSABLE_ENTITY => StatusCode::BAD_REQUEST,
+        status => status,
+    }
+}
+
 fn configure(web: &Web, browser: &Browser, change: Change) -> Response {
     let refresh = !matches!(change, Change::Read);
     let (settings, hash) = web.auth.configure_push(browser, change)?;
     if refresh {
+        web.push.delivery.cancel(&browser.id, |n| {
+            hash.is_none() || !n.stamp.enabled(settings)
+        });
         web.push.refresh();
     }
     Ok(Json(json!({
@@ -233,7 +282,7 @@ async fn subscribe(
     let Json(Subscribe {
         subscription,
         settings,
-    }) = input.map_err(|e| e.status())?;
+    }) = input.map_err(input_error)?;
     if !delivery::valid(&subscription) {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -243,9 +292,12 @@ async fn subscribe(
 async fn settings(
     State(web): State<Arc<Web>>,
     Extension(browser): Extension<Browser>,
-    input: Input<Settings>,
+    input: Input<SettingsPatch>,
 ) -> Response {
-    let Json(settings) = input.map_err(|e| e.status())?;
+    let Json(settings) = input.map_err(input_error)?;
+    if settings == SettingsPatch::default() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
     configure(&web, &browser, Change::Settings(settings))
 }
 

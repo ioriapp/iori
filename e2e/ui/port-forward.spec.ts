@@ -1,23 +1,70 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { test, expect } from "./fixtures/test.ts";
+import { launch } from "./fixtures/journeys.ts";
+import {
+  test,
+  expect,
+  openFolder,
+  sendLine,
+  terminalId,
+  useLoopbackHost,
+  visibleTerminal,
+} from "./fixtures/test.ts";
+
+async function startServer() {
+  const server = createServer((request, response) => {
+    const body = `forwarded ${request.url}`;
+    response.writeHead(200, {
+      "Content-Type": "text/plain; charset=utf-8",
+      "Content-Length": Buffer.byteLength(body),
+    });
+    response.end(body);
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  return server;
+}
+
+test(
+  "同じPCのTerminalではlocalhostを直接開き、ポートの割り当てだけを表示する",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ page, context, registeredApp: app }) => {
+    await useLoopbackHost(app);
+    await app.open(page);
+    await openFolder(page, app);
+    await launch(page, "Bash");
+    await using server = await startServer();
+    const { port } = server.address() as AddressInfo;
+    const link = `http://localhost:${port}/preview?q=1#part`;
+    const terminal = visibleTerminal(page);
+    const id = await terminalId(terminal);
+    await sendLine(terminal, `printf '\\033[2J\\033[H%s\\n' '${link}'`);
+    await app.terminalText(id, "\x1b[H" + link);
+    const screen = terminal.locator(".xterm-screen");
+    const position = { x: 1, y: 1 };
+    await screen.hover({ position });
+    await expect(screen).toHaveClass(/xterm-cursor-pointer/);
+    const opened = context.waitForEvent("page");
+    await screen.click({ position });
+    const preview = await opened;
+    await expect(preview).toHaveURL(link);
+    await preview.close();
+    await page.getByRole("button", { name: "Ports", exact: true }).click();
+    const popover = page.locator('[data-slot="popover-content"]');
+    await expect(popover).toContainText("IORI_PORT");
+    await expect(
+      popover.getByRole("textbox", { name: "Port number" }),
+    ).toHaveCount(0);
+  },
+);
 
 test(
   "PCでポートを転送しローカルアドレスから応答を受け取って停止する",
   { tag: "@desktop" },
   async ({ page, registeredApp: app }) => {
-    const server = createServer((request, response) => {
-      const body = `forwarded ${request.url}`;
-      response.writeHead(200, {
-        "Content-Type": "text/plain; charset=utf-8",
-        "Content-Length": Buffer.byteLength(body),
-      });
-      response.end(body);
-    });
-    await new Promise<void>((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(0, "127.0.0.1", resolve);
-    });
+    const server = await startServer();
     const address = server.address() as AddressInfo;
     try {
       await app.open(page);

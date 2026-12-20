@@ -201,8 +201,13 @@ test("retained approvals keep their position without inflating the unanswered co
   assert.deepEqual(dismissed.unanswered, [next]);
 });
 
-test("an answered approval hides its own id-less follow-up while keeping a parallel different request visible", () => {
-  const waiting = (tool: string, summary: string, id?: string) =>
+test("an answered approval hides only its own id-less follow-up, even during a continuous wait", () => {
+  const waiting = (
+    tool: string,
+    summary: string,
+    id?: string,
+    since: number = approval.since,
+  ) =>
     mobileAttention({
       ...input,
       terminalLists: {
@@ -210,6 +215,7 @@ test("an answered approval hides its own id-less follow-up while keeping a paral
           session("agent", {
             cliStatus: {
               ...approval,
+              since,
               attention: {
                 kind: "approval",
                 tool,
@@ -234,6 +240,9 @@ test("an answered approval hides its own id-less follow-up while keeping a paral
   const parallel = waiting("WebFetch", "https://example.com");
   const kept = attentionRows(parallel, [held]);
   assert.deepEqual(kept.unanswered, parallel);
+
+  const repeated = waiting("Bash", "npm test", undefined, approval.since + 1);
+  assert.deepEqual(attentionRows(repeated, [held]).unanswered, repeated);
 });
 
 test("identical goals in a worktree use their original start across a parent handoff", () => {

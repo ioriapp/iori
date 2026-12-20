@@ -1,8 +1,8 @@
 import { realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute } from "node:path";
 import {
-  approvalText,
   isExternalSessionId,
+  notificationText,
   type CliExternalSession,
   type CliProjectCandidate,
   type CliSessionsListResult,
@@ -106,7 +106,8 @@ export async function collectExternalSessions(
       const key = sessionKey(cliId, row.sessionId);
       const previous = unique.get(key);
       if (previous && previous.updatedAt >= row.updatedAt) continue;
-      const title = row.title && approvalText(row.title).trim().slice(0, 200);
+      const title =
+        row.title && notificationText(row.title).trim().slice(0, 200);
       unique.set(key, {
         cliId,
         cliName,

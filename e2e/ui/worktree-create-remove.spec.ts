@@ -3,7 +3,7 @@ import type { Page } from "@playwright/test";
 import type { App } from "./fixtures/test.ts";
 import { execFileSync } from "node:child_process";
 import { mkdir, symlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import {
   test,
   expect,
@@ -59,21 +59,41 @@ async function delegateToWorktree(
   expect(JSON.parse(output.match(result)![1])).toMatchObject({ ok: true });
 }
 
+async function createWorktreeWithChild(
+  page: Page,
+  app: App,
+  mobile: boolean,
+  repo?: string,
+) {
+  await createTeam(app, { name: "Removal team" });
+  await app.open(page);
+  await openFolder(page, app, mobile);
+  await sidebar(page, mobile);
+  await createWorktreeWithTeam(page, "feature", "Removal team");
+  const path = `${app.folder}-feature`;
+  await expect(
+    page.locator("[data-iori-current-worktree-path]"),
+  ).toHaveAttribute("data-iori-current-worktree-path", path);
+  const id = await terminalId(visibleTerminal(page));
+  await app.terminalText(id, "ACTOR_PROMPT:");
+  await delegateToWorktree(app, id, "new", "Owned child", repo);
+  return { path, id };
+}
+
+async function openRemoval(page: Page, path: string, mobile: boolean) {
+  const worktree = page.locator(
+    `[data-iori-worktree-path=${JSON.stringify(path)}]`,
+  );
+  if (mobile) await longPress(worktree);
+  else await worktree.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Delete worktree" }).click();
+  return page.getByRole("dialog", { name: "Delete worktree?" });
+}
+
 function worktreeJourney(mobile: boolean) {
   return async ({ page, registeredApp: app }: Args) => {
     await repository(app.folder);
-    await createTeam(app, { name: "Removal team" });
-    await app.open(page);
-    await openFolder(page, app, mobile);
-    await sidebar(page, mobile);
-    await createWorktreeWithTeam(page, "feature", "Removal team");
-    const path = `${app.folder}-feature`;
-    await expect(
-      page.locator("[data-iori-current-worktree-path]"),
-    ).toHaveAttribute("data-iori-current-worktree-path", path);
-    const id = await terminalId(visibleTerminal(page));
-    await app.terminalText(id, "ACTOR_PROMPT:");
-    await delegateToWorktree(app, id, "new", "Owned child");
+    const { path, id } = await createWorktreeWithChild(page, app, mobile);
     await app.input(
       id,
       JSON.stringify({ id: "working", hook: "UserPromptSubmit" }) + "\r",
@@ -93,12 +113,7 @@ function worktreeJourney(mobile: boolean) {
     git(path, "add", "notes.md");
     git(path, "commit", "-m", "Feature commit");
     await writeFile(join(path, "draft.txt"), "Uncommitted change\n");
-    const worktree = page.locator(
-      `[data-iori-worktree-path=${JSON.stringify(path)}]`,
-    );
-    if (mobile) await longPress(worktree);
-    else await worktree.click({ button: "right" });
-    await page.getByRole("menuitem", { name: "Delete worktree" }).click();
+    await openRemoval(page, path, mobile);
     await expect(page.locator("[data-iori-removal-changes]")).toContainText(
       "Uncommitted changes will be lost",
     );
@@ -353,34 +368,76 @@ test(
 );
 
 test(
+  "別のリポジトリの同名ブランチを個別に選択し、再確認でも選択を保つ",
+  { tag: ["@desktop", "@phone"] },
+  async ({ page, registeredApp: app, isMobile, clientPlatform }) => {
+    const mobile = isMobile || clientPlatform === "android";
+    await repository(app.folder);
+    const other = join(app.folder, "..", "other-repo");
+    git(app.folder, "clone", app.folder, other);
+    git(other, "config", "user.name", "UI Test");
+    git(other, "config", "user.email", "ui@localhost");
+    const { path } = await createWorktreeWithChild(page, app, mobile, other);
+    await sidebar(page, mobile);
+    await expect(
+      page.getByRole("button", { name: /Worker Owned child/ }),
+    ).toBeEnabled();
+    const { children } = await app.request("teams.children", { cwd: path });
+    const child = children.find((item) => item.title === "Owned child")!.cwd!;
+    git(child, "branch", "-m", "feature");
+    const commit = async (cwd: string, text: string) => {
+      await writeFile(join(cwd, "notes.md"), text);
+      git(cwd, "commit", "-m", text, "--", "notes.md");
+    };
+    await commit(path, "Parent change");
+    await commit(child, "Child change");
+    const dialog = await openRemoval(page, path, mobile);
+    const choice = (cwd: string) =>
+      dialog.getByRole("checkbox", {
+        name: `Also delete the branch · feature · ${basename(cwd)}`,
+      });
+    await expect(dialog.getByText(`feature · ${basename(path)}`)).toBeVisible();
+    await expect(
+      dialog.getByText(`feature · ${basename(child)}`),
+    ).toBeVisible();
+    await choice(child).check();
+    await expect(choice(path)).not.toBeChecked();
+    await expect(choice(child)).toBeChecked();
+
+    await commit(child, "Another child change");
+    await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(dialog.getByRole("alert")).toContainText(
+      "What will be deleted has changed.",
+    );
+    await expect(choice(path)).not.toBeChecked();
+    await expect(choice(child)).toBeChecked();
+
+    await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await expect(
+      page.locator(`[data-iori-worktree-path=${JSON.stringify(path)}]`),
+    ).toHaveCount(0);
+    expect(git(other, "branch", "--list", "feature")).toBe("");
+    expect(git(app.folder, "branch", "--list", "feature")).toContain("feature");
+  },
+);
+
+test(
   "別リポジトリの子 worktree だけに設定した削除前コマンドを確認できる",
   { tag: "@desktop" },
   async ({ page, registeredApp: app }) => {
     await repository(app.folder);
     const other = join(app.folder, "..", "other-repo");
     git(app.folder, "clone", app.folder, other);
-    await createTeam(app, { name: "Removal team" });
     await app.request("workspace.commands.set", {
       path: other,
       removeCommand: "echo child-cleanup",
     });
-    await app.open(page);
-    await openFolder(page, app);
-    await createWorktreeWithTeam(page, "feature", "Removal team");
-    const path = `${app.folder}-feature`;
-    await expect(
-      page.locator("[data-iori-current-worktree-path]"),
-    ).toHaveAttribute("data-iori-current-worktree-path", path);
-    const id = await terminalId(visibleTerminal(page));
-    await app.terminalText(id, "ACTOR_PROMPT:");
-    await delegateToWorktree(app, id, "new", "Owned child", other);
+    const { path } = await createWorktreeWithChild(page, app, false, other);
     await expect(
       page.locator("[data-iori-child-id]").filter({ hasText: "Owned child" }),
     ).toBeVisible();
-    await page
-      .locator(`[data-iori-worktree-path=${JSON.stringify(path)}]`)
-      .click({ button: "right" });
-    await page.getByRole("menuitem", { name: "Delete worktree" }).click();
+    await openRemoval(page, path, false);
     await expect(
       page.getByRole("checkbox", { name: "Run command before removal" }),
     ).toBeChecked();

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import {
   Activity,
   Check,
@@ -47,6 +47,16 @@ export function BoardPlan({
   const [showGoal, setShowGoal] = useState(false);
   const [showActivity, setShowActivity] = useState(false);
   const [showCancelled, setShowCancelled] = useState(false);
+  const goalArea = useRef<HTMLDivElement>(null);
+  const previousGoal = useRef<HTMLParagraphElement>(null);
+  const revealPreviousGoal = useCallback(() => {
+    if (showGoal && goalArea.current && previousGoal.current) {
+      // Scroll only the goal area. Short goals stop at its bottom edge.
+      goalArea.current.scrollTop = previousGoal.current.offsetTop;
+    }
+  }, [showGoal]);
+  // With reduced motion the content opens without an animationend event.
+  useLayoutEffect(revealPreviousGoal, [revealPreviousGoal]);
 
   const plan = conversation.plan;
   const tasks = ["done", "in_progress", "pending"].flatMap(
@@ -85,31 +95,32 @@ export function BoardPlan({
     </p>
   );
 
-  return (
-    <section
+  const header = (
+    <header
       className={cn(
-        "min-w-0 px-4 py-3 @3xl:border-r @3xl:border-border @3xl:px-6",
-        className,
+        // Allow 4.5rem for goal text below the headings and above the progress bar.
+        "flex shrink-0 flex-col @3xl/tall-board:max-h-[max(38%,10rem)]",
+        (tasks.length > 0 || cancelledTasks.length > 0 || plan?.goal) &&
+          "border-border @3xl/tall-board:border-b",
       )}
     >
-      <header className="mb-3 hidden items-center justify-between gap-2 @xl:flex">
-        <div className="flex items-center gap-2">
-          <ListTodo
-            className="size-4 shrink-0 text-muted-foreground"
-            aria-hidden="true"
-          />
-          <h2 className="font-heading text-sm font-semibold text-foreground">
-            Plan
-          </h2>
-        </div>
-      </header>
+      <h2 className="mb-3 hidden shrink-0 items-center gap-2 px-4 font-heading text-sm font-semibold text-foreground @xl:flex @3xl:px-6">
+        <ListTodo
+          className="size-4 shrink-0 text-muted-foreground"
+          aria-hidden="true"
+        />
+        Plan
+      </h2>
 
-      {plan?.goal ? (
-        <div className="pb-3.5">
+      {plan?.goal && (
+        <div
+          ref={goalArea}
+          className="relative mb-2.5 px-4 pb-1 @3xl:px-6 @3xl/tall-board:overflow-y-auto"
+        >
           <strong className="text-2xs font-medium text-muted-foreground">
             {t("Goal")}
           </strong>
-          <p className="mt-1 text-sm leading-relaxed text-foreground [overflow-wrap:anywhere]">
+          <p className="mt-1 text-sm leading-relaxed whitespace-pre-wrap text-foreground [overflow-wrap:anywhere]">
             {plan.goal}
           </p>
           {plan.updatedAt !== undefined && (
@@ -129,21 +140,22 @@ export function BoardPlan({
                   {timeOf(goalUpdate.at, language)}
                 </button>
               </CollapsibleTrigger>
-              <CollapsibleContent>
-                <p className="mt-1.5 text-2xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+              <CollapsibleContent onAnimationEnd={revealPreviousGoal}>
+                <p
+                  ref={previousGoal}
+                  className="mt-1.5 text-2xs leading-relaxed whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]"
+                >
                   {t("Previous goal")} · {goalUpdate.previousGoal}
                 </p>
               </CollapsibleContent>
             </Collapsible>
           )}
         </div>
-      ) : tasks.length === 0 && cancelledTasks.length === 0 ? (
-        <p className="py-4 text-xs text-muted-foreground">{t("No plan yet")}</p>
-      ) : null}
+      )}
 
       {tasks.length > 0 && (
         <div
-          className="mb-3 h-1 overflow-hidden rounded-sm bg-muted"
+          className="mx-4 mb-3 h-1 shrink-0 overflow-hidden rounded-sm bg-muted @3xl:mx-6"
           role="progressbar"
           aria-label="Plan"
           aria-valuemin={0}
@@ -158,9 +170,16 @@ export function BoardPlan({
           />
         </div>
       )}
+    </header>
+  );
 
+  const content = (
+    <>
+      {!plan?.goal && tasks.length === 0 && cancelledTasks.length === 0 && (
+        <p className="py-4 text-xs text-muted-foreground">{t("No plan yet")}</p>
+      )}
       {tasks.length > 0 && (
-        <div className="divide-y divide-border-subtle border-t border-border-subtle">
+        <div className="divide-y divide-border-subtle border-t border-border-subtle @3xl/tall-board:border-t-0">
           {tasks.map((task) => {
             const assigned = agents.filter(
               (agent) => agent.plan === task.number,
@@ -366,6 +385,15 @@ export function BoardPlan({
           </section>
         </Collapsible>
       )}
+    </>
+  );
+
+  return (
+    <section className={cn("pt-3 @3xl:border-r @3xl:border-border", className)}>
+      {header}
+      <div className="min-h-0 flex-1 px-4 pb-3 @3xl:px-6 @3xl/tall-board:overflow-y-auto @3xl/tall-board:[scrollbar-gutter:stable]">
+        {content}
+      </div>
     </section>
   );
 }

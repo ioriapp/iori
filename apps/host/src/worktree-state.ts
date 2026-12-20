@@ -1,4 +1,4 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { collectGit, finishGit, startGit, stopGit } from "./git-process.ts";
 import { inventory } from "./worktree-creation.ts";
@@ -51,6 +51,50 @@ export async function recordWorktreeBase(
     // Worktree creation succeeded; the branch reflog remains the fallback.
   }
 }
+
+export async function recordWorktreeCreatedAt(
+  path: string,
+  at = Date.now(),
+): Promise<void> {
+  try {
+    await writeFile(
+      join(await worktreeDirectory(path), "iori-created-at"),
+      `${Math.round(at)}\n`,
+      { flag: "wx" },
+    );
+  } catch {
+    // Keep any existing date. Git's metadata also works without this file.
+  }
+}
+
+export async function readWorktreeCreatedAt(
+  path: string,
+  directory?: string,
+): Promise<number | undefined> {
+  directory ??= await worktreeDirectory(path).catch(() => undefined);
+  if (!directory) return undefined;
+  const saved = Number(
+    await readFile(join(directory, "iori-created-at"), "utf8").catch(
+      () => undefined,
+    ),
+  );
+  if (Number.isFinite(saved) && saved > 0) return Math.round(saved);
+
+  // Some filesystems report ctime as birthtime. Git creates commondir at
+  // worktree add, so later changes to the directory must not move the entry.
+  const [metadata, common] = await Promise.all([
+    stat(directory).catch(() => undefined),
+    stat(join(directory, "commondir")).catch(() => undefined),
+  ]);
+  const birth = metadata?.birthtimeMs ?? 0;
+  const linked = common?.mtimeMs ?? 0;
+  const createdAt = Math.min(
+    birth > 0 ? birth : Infinity,
+    linked > 0 ? linked : Infinity,
+  );
+  return Number.isFinite(createdAt) ? Math.round(createdAt) : undefined;
+}
+
 /**
  * Records the commit a team parent accepted when it finished a child. A child
  * worktree still standing on that commit is merged, even when the parent had to
@@ -70,6 +114,7 @@ export async function recordWorktreeAccepted(
     // never taken as merged through the parent's acceptance.
   }
 }
+export type WorktreeTarget = { name: string; sha: string };
 type State = {
   merged: boolean;
   commits?: number;
@@ -82,6 +127,7 @@ const cache = new Map<string, { key: string; state: State }>();
 export async function worktreeStateReader(
   cwd: string,
   records?: { path: string; branch?: string }[],
+  extraTargets: readonly WorktreeTarget[] = [],
 ): Promise<
   (path: string, branch?: string, directory?: string) => Promise<State>
 > {
@@ -109,6 +155,10 @@ export async function worktreeStateReader(
   const names = [defaultBranch];
   if (defaultBranch.startsWith("origin/") && shas.has(defaultBranch.slice(7)))
     names.push(defaultBranch.slice(7));
+  const allTargets = names
+    .filter((name) => shas.has(name))
+    .map((name) => ({ name, sha: shas.get(name)! }))
+    .concat(extraTargets);
   const common = (
     await collectGit(cwd, [
       "rev-parse",
@@ -125,7 +175,7 @@ export async function worktreeStateReader(
       const head = branch
         ? shas.get(branch)
         : (await readFile(join(directory, "HEAD"), "utf8")).trim();
-      const targets = names.filter((name) => name !== branch && shas.has(name));
+      const candidates = allTargets.filter(({ name }) => name !== branch);
       let base: string | undefined;
       const accepted = await readFile(
         join(directory, "iori-accepted-commit"),
@@ -149,16 +199,14 @@ export async function worktreeStateReader(
             ?.split(" ")[1];
         }
       }
-      if (!head || targets.length === 0) return { merged: false };
-      const key = JSON.stringify([
-        head,
-        base,
-        accepted,
-        branch,
-        targets.map((name) => [name, shas.get(name)]),
-      ]);
+      if (!head || candidates.length === 0) return { merged: false };
+      const key = JSON.stringify([head, base, accepted, branch, candidates]);
       const previous = cache.get(path);
       if (previous?.key === key) return previous.state;
+      const targets: WorktreeTarget[] = [];
+      for (const candidate of candidates)
+        if (!targets.some(({ sha }) => sha === candidate.sha))
+          targets.push(candidate);
       const count = async (range: string) =>
         Number(
           (
@@ -166,13 +214,13 @@ export async function worktreeStateReader(
           ).stdout.toString("utf8"),
         );
       const counts = await Promise.all(
-        targets.map((name) => count(`${shas.get(name)}..${head}`)),
+        targets.map(({ sha }) => count(`${sha}..${head}`)),
       );
       const index = counts.indexOf(Math.min(...counts));
       const state: State = {
         merged: false,
         commits: counts[index],
-        target: targets[index],
+        target: targets[index]!.name,
       };
       if (base && branch) {
         state.createdCommits = await count(`${base}..${head}`);
@@ -204,7 +252,7 @@ export async function worktreeStateReader(
             if (
               await matchesTarget(
                 path,
-                shas.get(target)!,
+                target.sha,
                 head,
                 base,
                 trees,
@@ -213,7 +261,7 @@ export async function worktreeStateReader(
               )
             ) {
               state.merged = true;
-              state.target = target;
+              state.target = target.name;
               break;
             }
           // The parent accepted this child's commits as they stand, and every
@@ -221,9 +269,9 @@ export async function worktreeStateReader(
           // changed the content. Accepted but not yet taken in does not count.
           if (!state.merged && !hasMerges && accepted === head)
             for (const target of targets)
-              if (await pairsWithTarget(path, base, head, shas.get(target)!)) {
+              if (await pairsWithTarget(path, base, head, target.sha)) {
                 state.merged = true;
-                state.target = target;
+                state.target = target.name;
                 break;
               }
         }
@@ -408,10 +456,11 @@ async function pairsWithTarget(
 export async function worktreeState(
   path: string,
   branch?: string,
+  extraTargets?: readonly WorktreeTarget[],
 ): Promise<State> {
   try {
     return await (
-      await worktreeStateReader(path)
+      await worktreeStateReader(path, undefined, extraTargets)
     )(path, branch);
   } catch {
     return { merged: false };

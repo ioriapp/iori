@@ -18,13 +18,13 @@ pub(super) struct Target {
 #[derive(Serialize)]
 pub(super) struct Notification {
     v: u8,
-    id: String,
+    pub id: String,
     kind: &'static str,
     title: String,
     body: String,
     pub target: Target,
     #[serde(skip)]
-    pub urgent: bool,
+    pub stamp: Stamp,
 }
 
 // Persist identifiers only. CLI text, paths and approval summaries are transient.
@@ -105,6 +105,20 @@ impl Stamp {
         matches!(self, Self::Waiting(_) | Self::Candidate)
     }
 
+    pub fn enabled(self, settings: Settings) -> bool {
+        match self {
+            Self::Waiting(_) | Self::Candidate => settings.waiting,
+            Self::Done(..) => settings.done,
+            Self::Repeated(_) => settings.repeated_output,
+        }
+    }
+
+    // A child keeps "notified" after assignment, even though the user no
+    // longer needs to supply a candidate. Keep that history for deduplication.
+    pub fn pending(self, item: &Value) -> bool {
+        self != Self::Candidate || (item["state"] == "waiting" && item["waiting"] == "candidates")
+    }
+
     pub fn terminal(terminal: &Value) -> Option<Self> {
         terminal["cli"]["name"].as_str()?;
         let status = &terminal["cliStatus"];
@@ -124,6 +138,9 @@ impl Stamp {
         folders: &[Value],
         settings: Settings,
     ) -> Option<Notification> {
+        if !self.enabled(settings) || !self.pending(item) {
+            return None;
+        }
         let lang = settings.language;
         let status = &item["cliStatus"];
         let attention = &status["attention"];
@@ -134,7 +151,7 @@ impl Stamp {
             team_id: None,
         };
         let (kind, tag, label, text) = match self {
-            Self::Waiting(_) if settings.waiting => (
+            Self::Waiting(_) => (
                 "waiting",
                 "terminal",
                 if attention["kind"] == "question" {
@@ -144,7 +161,7 @@ impl Stamp {
                 },
                 attention["summary"].as_str(),
             ),
-            Self::Done(_, failed) if settings.done => (
+            Self::Done(_, failed) => (
                 "done",
                 "terminal",
                 if failed {
@@ -154,7 +171,7 @@ impl Stamp {
                 },
                 status["response"].as_str(),
             ),
-            Self::Repeated(_) if settings.repeated_output => (
+            Self::Repeated(_) => (
                 "repeatedOutput",
                 "repeated",
                 lang.text("Repeated output", "出力の繰り返し"),
@@ -163,11 +180,7 @@ impl Stamp {
                     "CLIが同じ内容を繰り返し出力しています。",
                 )),
             ),
-            Self::Candidate
-                if settings.waiting
-                    && item["state"] == "waiting"
-                    && item["waiting"] == "candidates" =>
-            {
+            Self::Candidate => {
                 target.team_id = Some(item["teamId"].as_str()?.to_owned());
                 (
                     "teamCandidates",
@@ -179,7 +192,6 @@ impl Stamp {
                     )),
                 )
             }
-            _ => return None,
         };
         let title = if self == Self::Candidate {
             let title = item["title"].as_str()?;
@@ -207,7 +219,7 @@ impl Stamp {
             title,
             body,
             target,
-            urgent: self.needs_input(),
+            stamp: self,
         })
     }
 }

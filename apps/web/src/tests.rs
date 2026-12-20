@@ -146,8 +146,13 @@ impl App {
 }
 
 async fn receive(socket: &mut Socket) -> Value {
-    let message = socket.next().await.unwrap().unwrap();
-    serde_json::from_str(message.to_text().unwrap()).unwrap()
+    loop {
+        let message = socket.next().await.unwrap().unwrap();
+        if message.is_ping() || message.is_pong() {
+            continue;
+        }
+        return serde_json::from_str(message.to_text().unwrap()).unwrap();
+    }
 }
 
 async fn invoke(socket: &mut Socket, command: &str, args: Value) -> Value {
@@ -156,7 +161,10 @@ async fn invoke(socket: &mut Socket, command: &str, args: Value) -> Value {
         .send(Message::Text(request.to_string().into()))
         .await
         .unwrap();
-    let reply = receive(socket).await;
+    let mut reply = receive(socket).await;
+    while reply["event"] == "native://connection-route" {
+        reply = receive(socket).await;
+    }
     assert_eq!(reply["id"], 1);
     assert!(reply.get("error").is_none());
     reply["result"].clone()
@@ -332,4 +340,290 @@ async fn another_browser_cannot_take_a_download_reference() {
         app.send(request(&path, &other, None)).await.status(),
         StatusCode::NOT_FOUND
     );
+}
+
+mod zip {
+    use super::*;
+    use iori_client_core::{encode_hex, read_frame, write_frame};
+    use iroh::endpoint::{Builder, Connection, SendStream, presets};
+    use tokio::time::{self, Duration};
+
+    async fn elapse(seconds: u64) {
+        time::pause();
+        time::advance(Duration::from_secs(seconds)).await;
+        time::resume();
+    }
+
+    struct Host {
+        endpoint: iroh::Endpoint,
+        key: String,
+    }
+
+    struct Tab {
+        ws: Socket,
+        connection: Value,
+    }
+
+    impl Host {
+        async fn new() -> Self {
+            let endpoint = Builder::new(presets::Minimal)
+                .clear_ip_transports()
+                .bind_addr((std::net::Ipv4Addr::LOCALHOST, 0))
+                .unwrap()
+                .alpns(vec![b"iori".to_vec()])
+                .bind()
+                .await
+                .unwrap();
+            let key = encode_hex(endpoint.id().as_bytes());
+            Self { endpoint, key }
+        }
+
+        async fn tab(&self, app: &App, cookie: &str) -> Tab {
+            let mut ws = app.socket(cookie).await;
+            let args = json!({"publicKey":self.key,"addresses":[self.endpoint.bound_sockets()[0].to_string()]});
+            let connection = invoke(&mut ws, "native_connect", args).await["connectionId"].clone();
+            Tab { ws, connection }
+        }
+
+        async fn connect(&self, app: &App, cookie: &str) -> (Tab, Connection) {
+            tokio::join!(self.tab(app, cookie), async {
+                self.endpoint.accept().await.unwrap().await.unwrap()
+            })
+        }
+
+        async fn prepare(&self, app: &App, cookie: &str, id: &str) -> Response {
+            let data = json!({"hostKey":self.key,"archiveId":id});
+            app.send(request("/api/downloads", cookie, Some(data)))
+                .await
+        }
+
+        async fn reference(&self, app: &App, cookie: &str, id: &str) -> String {
+            let response = self.prepare(app, cookie, id).await;
+            assert_eq!(response.status(), StatusCode::OK);
+            let download = body(response).await;
+            assert_eq!(download["filename"], "weekly.zip");
+            format!("/api/downloads/{}", download["id"].as_str().unwrap())
+        }
+    }
+
+    async fn read(peer: &Connection) -> (SendStream, Value) {
+        let (send, mut recv) = peer.accept_bi().await.unwrap();
+        let text = read_frame(&mut recv).await.unwrap().unwrap();
+        (send, serde_json::from_str(&text).unwrap())
+    }
+
+    async fn respond(mut send: SendStream, result: Value) {
+        let response = json!({"ok":true,"result":result});
+        write_frame(&mut send, response.to_string().as_bytes())
+            .await
+            .unwrap();
+        send.finish().unwrap();
+    }
+
+    async fn expect(peer: &Connection, method: &str, result: Value) -> Value {
+        let (send, call) = read(peer).await;
+        assert_eq!(call["method"], method);
+        respond(send, result).await;
+        call["params"]["archiveId"].clone()
+    }
+
+    impl Tab {
+        async fn call(&mut self, method: &str, id: &str) {
+            let mut params = json!({});
+            if method.starts_with("files.zip.") {
+                params["archiveId"] = json!(id);
+            }
+            if method == "files.zip.begin" {
+                params["root"] = json!("/project");
+                params["path"] = json!("reports/weekly");
+            }
+            let input = json!({"kind":"request","method":method,"params":params});
+            let args = json!({"connectionId":self.connection,"json":input.to_string()});
+            invoke(&mut self.ws, "native_request", args).await;
+        }
+
+        async fn begin(&mut self, peer: &Connection, id: &str) -> Value {
+            let (_, remote) = tokio::join!(
+                self.call("files.zip.begin", id),
+                expect(peer, "files.zip.begin", json!({"name":"weekly"}))
+            );
+            remote
+        }
+
+        async fn status(&mut self, peer: &Connection, id: &str, state: &str) -> Value {
+            let (_, remote) = tokio::join!(
+                self.call("files.zip.status", id),
+                expect(peer, "files.zip.status", json!({"state":state}))
+            );
+            remote
+        }
+
+        async fn close(mut self) {
+            self.ws.close(None).await.unwrap();
+            while let Some(Ok(message)) = self.ws.next().await {
+                if message.is_close() {
+                    break;
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn closing_the_last_tab_cancels_creating_and_ready_archives_without_references() {
+        let app = App::start().await;
+        let cookie = app.register("browser").await;
+        let host = Host::new().await;
+        let (mut tab, peer) = host.connect(&app, &cookie).await;
+        let mut pending = Vec::new();
+        for state in ["creating", "ready"] {
+            let remote = tab.begin(&peer, state).await;
+            assert_eq!(tab.status(&peer, state, state).await, remote);
+            pending.push(remote);
+        }
+        tab.close().await;
+        elapse(60).await;
+        // Brief mobile backgrounding (e.g. 60s) must not cancel archive creation.
+        elapse(240).await;
+        for _ in 0..pending.len() {
+            let id = expect(&peer, "files.zip.cancel", json!({})).await;
+            pending.swap_remove(pending.iter().position(|remote| remote == &id).unwrap());
+        }
+        peer.closed().await;
+    }
+
+    #[tokio::test]
+    async fn a_reconnected_tab_resumes_the_same_zip_when_begin_lost_its_reply() {
+        let app = App::start().await;
+        let cookie = app.register("browser").await;
+        let host = Host::new().await;
+        let (mut tab, peer) = host.connect(&app, &cookie).await;
+        let (_reply, begin) = tokio::select! {
+            call = read(&peer) => call,
+            _ = tab.call("files.zip.begin", "job") => panic!("unexpected reply"),
+        };
+        assert_eq!(begin["method"], "files.zip.begin");
+        let remote = &begin["params"]["archiveId"];
+        tab.close().await;
+        let mut resumed = host.tab(&app, &cookie).await;
+        assert_eq!(&resumed.status(&peer, "job", "creating").await, remote);
+        elapse(300).await;
+        assert_eq!(&resumed.status(&peer, "job", "ready").await, remote);
+        host.reference(&app, &cookie, "job").await;
+    }
+
+    #[tokio::test]
+    async fn a_previous_tabs_deadline_does_not_cancel_the_next_tabs_transfer() {
+        let app = App::start().await;
+        let cookie = app.register("browser").await;
+        let host = Host::new().await;
+        let (mut first, peer) = host.connect(&app, &cookie).await;
+        let mut second = host.tab(&app, &cookie).await;
+        let remote = first.begin(&peer, "job").await;
+        first.close().await;
+        elapse(200).await;
+        assert_eq!(second.status(&peer, "job", "creating").await, remote);
+        second.close().await;
+        elapse(100).await;
+        let mut third = host.tab(&app, &cookie).await;
+        assert_eq!(third.status(&peer, "job", "ready").await, remote);
+    }
+
+    #[tokio::test]
+    async fn issued_zips_survive_socket_loss_until_get_finishes_or_is_dropped() {
+        let app = App::start().await;
+        let cookie = app.register("browser").await;
+        let host = Host::new().await;
+        let (mut tab, peer) = host.connect(&app, &cookie).await;
+        let complete = tab.begin(&peer, "complete").await;
+        let interrupted = tab.begin(&peer, "interrupted").await;
+        let path = host.reference(&app, &cookie, "complete").await;
+        assert_eq!(
+            host.prepare(&app, &cookie, "complete").await.status(),
+            StatusCode::NOT_FOUND
+        );
+        let first = json!({"data":"YQ==","size":2,"eof":false});
+        let (response, remote) = tokio::join!(
+            app.send(request(&path, &cookie, None)),
+            expect(&peer, "files.zip.chunk", first.clone())
+        );
+        assert_eq!(remote, complete);
+        tab.close().await;
+        let path = host.reference(&app, &cookie, "interrupted").await;
+        elapse(300).await;
+        let _new_tab = host.tab(&app, &cookie).await;
+        let (bytes, remote) = tokio::join!(
+            to_bytes(response.into_body(), usize::MAX),
+            expect(
+                &peer,
+                "files.zip.chunk",
+                json!({"data":"Yg==","size":2,"eof":true})
+            )
+        );
+        assert_eq!(bytes.unwrap(), "ab");
+        assert_eq!(remote, complete);
+        assert_eq!(expect(&peer, "files.zip.finish", json!({})).await, complete);
+        let (response, remote) = tokio::join!(
+            app.send(request(&path, &cookie, None)),
+            expect(&peer, "files.zip.chunk", first)
+        );
+        assert_eq!(remote, interrupted);
+        drop(response);
+        assert_eq!(
+            expect(&peer, "files.zip.cancel", json!({})).await,
+            interrupted
+        );
+    }
+
+    #[tokio::test]
+    async fn host_reconnect_cancels_expired_zips_and_revoked_browsers_zips() {
+        let app = App::start().await;
+        let cookie = app.register("browser").await;
+        let other = app.register("other").await;
+        let host = Host::new().await;
+        let (mut tab, peer) = host.connect(&app, &cookie).await;
+        let mut revoked = host.tab(&app, &other).await;
+        let mut pending = vec![
+            tab.begin(&peer, "creating").await,
+            tab.begin(&peer, "unused").await,
+            revoked.begin(&peer, "revoked").await,
+        ];
+        host.reference(&app, &cookie, "unused").await;
+        peer.close(0u32.into(), b"offline");
+        while receive(&mut tab.ws).await["event"] != "native://disconnected" {}
+        tab.close().await;
+        let session = body(app.send(request("/api/session", &other, None)).await).await;
+        let path = format!(
+            "/api/browsers/{}/revoke",
+            session["browserId"].as_str().unwrap()
+        );
+        assert_eq!(
+            app.send(request(&path, &cookie, Some(json!({}))))
+                .await
+                .status(),
+            StatusCode::NO_CONTENT
+        );
+        elapse(600).await;
+
+        let (mut next, peer) = host.connect(&app, &cookie).await;
+        tokio::join!(
+            async {
+                next.call("files.put.session", "").await;
+                next.close().await;
+            },
+            async {
+                for _ in 0..=pending.len() {
+                    let (send, call) = read(&peer).await;
+                    assert_eq!(call["params"]["sessionId"], app.web.session_id);
+                    if call["method"] != "files.put.session" {
+                        assert_eq!(call["method"], "files.zip.cancel");
+                        let id = &call["params"]["archiveId"];
+                        pending
+                            .swap_remove(pending.iter().position(|remote| remote == id).unwrap());
+                    }
+                    respond(send, json!({})).await;
+                }
+                assert!(pending.is_empty());
+            }
+        );
+    }
 }

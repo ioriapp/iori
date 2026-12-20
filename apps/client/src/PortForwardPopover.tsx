@@ -18,7 +18,7 @@ import {
 import { native, portForwardingSupported, type HostInfo } from "./native.ts";
 import {
   forwardPort,
-  hostSupportsPortForwarding,
+  localPortMode,
   refreshForwardedPorts,
   unforwardPort,
   useForwardedPorts,
@@ -27,6 +27,7 @@ import {
 type Props = {
   hosts: HostInfo[];
   connectedHosts: string[];
+  localHostKey?: string;
   assignedPort?: { name: string; port: number; hostKey: string };
   t: (key: string) => string;
 };
@@ -37,17 +38,17 @@ const countLabel = (key: string, count: number) =>
 export function PortForwardPopover({
   hosts,
   connectedHosts,
+  localHostKey,
   assignedPort,
   t,
 }: Props) {
   const forwarded = useForwardedPorts();
-  const availableHosts = portForwardingSupported()
-    ? hosts.filter(
-        (host) =>
-          connectedHosts.includes(host.publicKey) &&
-          hostSupportsPortForwarding(host),
-      )
-    : [];
+  const canPortForward = portForwardingSupported();
+  const availableHosts = hosts.filter(
+    (host) =>
+      connectedHosts.includes(host.publicKey) &&
+      localPortMode({ canPortForward, host, localHostKey }) === "forward",
+  );
   const [open, setOpen] = useState(false);
   const [selectedHostKey, setSelectedHostKey] = useState("");
   const [port, setPort] = useState("");
@@ -83,9 +84,11 @@ export function PortForwardPopover({
       refreshing.current = false;
     }
   }, []);
+  // Existing forwards can outlive a change to the Host's connection scope.
+  const canRefresh = canPortForward && connectedHosts.length > 0;
   useEffect(() => {
-    if (enabled) void refresh();
-  }, [enabled, refresh]);
+    if (canRefresh) void refresh();
+  }, [canRefresh, refresh]);
 
   // A temporary disconnect keeps the tunnels and their stop buttons visible;
   // only the manual form needs a connected, capable Host.

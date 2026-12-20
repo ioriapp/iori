@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { TerminalApprovalResponse } from "@iori/protocol";
 import { MobileAttentionRow } from "./MobileAttentionRow.tsx";
 import {
   approvalFor,
@@ -20,11 +21,17 @@ export function useMobileAttention(
   ) {
     // Keep the row mounted if the Terminal update arrives before the reply.
     setHeld((rows) => [...rows, { item, decision, state: "sending" }]);
-    return (sent: boolean) =>
+    return (result?: TerminalApprovalResponse) =>
       setHeld((rows) =>
-        sent
+        result
           ? rows.map((row) =>
-              row.item === item ? { ...row, state: "resolved" } : row,
+              row.item === item
+                ? {
+                    ...row,
+                    state:
+                      result.status === "sent" ? "resolved" : "unavailable",
+                  }
+                : row,
             )
           : rows.filter((row) => row.item !== item),
       );
@@ -40,20 +47,24 @@ export function useMobileAttention(
     if (next.length !== held.length) setHeld(next);
   }, [held, requests]);
 
-  const dismissCount = dismissible.length;
+  const toDismiss = visible
+    ? dismissible
+    : held.filter(
+        (row) => row.state === "resolved" || row.state === "unavailable",
+      );
+  const dismissCount = toDismiss.length;
   useEffect(() => {
-    const resolved = held.filter((row) => row.state === "resolved");
-    if (visible ? !dismissCount : !resolved.length) return;
-    // Retain only a marker while the Host is still reporting the same wait.
+    if (!dismissCount) return;
+    // Only a successful response can suppress a lingering Host update.
     const dismiss = () =>
       setHeld((current) =>
         current === held
-          ? current.map((row) =>
-              row.state === "resolved" &&
-              (!visible || dismissible.includes(row))
-                ? { ...row, state: "dismissed" }
-                : row,
-            )
+          ? current.flatMap<HeldApproval>((row) => {
+              if (!toDismiss.includes(row)) return row;
+              return row.state === "unavailable"
+                ? []
+                : { ...row, state: "dismissed" };
+            })
           : current,
       );
     if (!visible) {
@@ -63,11 +74,11 @@ export function useMobileAttention(
     const timer = window.setTimeout(dismiss, 1500);
     return () => window.clearTimeout(timer);
   }, [held, dismissCount, visible]);
-  return { rows, unanswered, retain };
+  return { rows, unanswered, retain, visible };
 }
 
 export function MobileAttentionSection({
-  attention: { rows, unanswered, retain },
+  attention: { rows, unanswered, retain, visible },
   connectedHosts,
   onOpen,
   t,
@@ -78,6 +89,7 @@ export function MobileAttentionSection({
   t: (key: string) => string;
 }) {
   if (!rows.length) return null;
+  let approvalCount = 0;
   return (
     <section aria-label={t("Attention")} className="@container shrink-0 px-3">
       <div className="flex min-h-10 items-center gap-2">
@@ -90,11 +102,20 @@ export function MobileAttentionSection({
       </div>
       {rows.map(({ item, state, decision }) => {
         const approval = approvalFor(item);
+        // Local replies keep their slot until there are no approvals below.
+        const position = approvalCount;
+        if (item.terminal.cliStatus?.attention?.kind === "approval")
+          approvalCount++;
         return (
           <MobileAttentionRow
-            key={`${item.host.publicKey}:${item.terminal.id}:${approval?.id ?? ""}`}
+            key={`${item.host.publicKey}:${item.terminal.id}:${approval?.id ?? item.terminal.cliStatus?.since}`}
             item={item}
-            resolved={state === "resolved"}
+            approvalPosition={
+              visible && state === "unanswered" && approval
+                ? position
+                : undefined
+            }
+            state={state}
             decision={decision}
             retain={(choice) => retain(item, choice)}
             started={conversationStartLabel(item.parentStartedAt, t)}

@@ -1,5 +1,5 @@
 use super::{
-    Subscriber, delivery,
+    Subscriber,
     notification::{Notification, Stamp},
 };
 use crate::{
@@ -34,6 +34,7 @@ impl Plan {
 }
 
 const RETRY: Duration = Duration::from_secs(5);
+const EVENT_CAPACITY: usize = 128;
 type Plans = (HashMap<String, Plan>, Option<i64>);
 
 async fn plans(web: &Web) -> Result<Plans, Failure> {
@@ -194,6 +195,11 @@ async fn monitor(
         let mut online = false;
         if let Ok((lease, disconnected)) = connected {
             let stream = new_upload_session_id();
+            let (overflow, mut full) = watch::channel(());
+            let events = Stream {
+                id: &stream,
+                overflow: &overflow,
+            };
             let mut repeated = None;
             let result = tokio::select! {
                 biased;
@@ -203,7 +209,8 @@ async fn monitor(
                     Err(_) => Err(retry("stream", "channel_closed")),
                 },
                 _ = stopped(plans.clone()) => Err(End::Stop),
-                result = observe(&web, &lease, &stream, &mut plans, &mut repeated, &mut online, &mut failures) => result,
+                _ = full.changed() => Err(retry("stream", "queue_full")),
+                result = observe(&web, &lease, events, &mut plans, &mut repeated, &mut online, &mut failures) => result,
             };
             if core.cancel_stream(stream).await.is_err() {
                 failures.failed(Failure::new("cancel_stream", "host_request"));
@@ -238,8 +245,16 @@ async fn monitor(
     }
 }
 
+struct Stream<'a> {
+    id: &'a str,
+    overflow: &'a watch::Sender<()>,
+}
+
 #[derive(Clone)]
-struct Events(mpsc::UnboundedSender<ResultOrEnd<Value>>);
+struct Events {
+    tx: mpsc::Sender<ResultOrEnd<Value>>,
+    overflow: watch::Sender<()>,
+}
 
 impl EventSink for Events {
     fn emit<T: Serialize + Clone>(&self, name: &'static str, payload: T) -> Result<(), String> {
@@ -251,7 +266,12 @@ impl EventSink for Events {
             "native://subscription-ended" => Err(retry("stream", "ended")),
             _ => return Ok(()),
         };
-        self.0.send(event).map_err(|_| "monitor stopped".to_owned())
+        self.tx.try_send(event).map_err(|_| {
+            // A full stream may also lose its final event. Wake the outer
+            // monitor even if it is still fetching the initial lists.
+            self.overflow.send_replace(());
+            "monitor stopped".to_owned()
+        })
     }
 }
 
@@ -290,21 +310,28 @@ async fn sync(lease: &Lease, repeated: bool) -> ResultOrEnd<()> {
 async fn observe(
     web: &Weak<Web>,
     lease: &Lease,
-    stream: &str,
+    stream: Stream<'_>,
     plans: &mut watch::Receiver<Plan>,
     repeated: &mut Option<bool>,
     online: &mut bool,
     failures: &mut Incident,
 ) -> ResultOrEnd<()> {
-    let (tx, mut events) = mpsc::unbounded_channel();
-    let input = json!({"kind":"subscribe","method":"events","operationId":stream,"params":{}});
+    let (tx, mut events) = mpsc::channel(EVENT_CAPACITY);
+    let active = Arc::new(Active {
+        plans: plans.clone(),
+        overflow: stream.overflow.subscribe(),
+    });
+    let input = json!({"kind":"subscribe","method":"events","operationId":stream.id,"params":{}});
     lease
         .core
         .subscribe(
             lease.raw.clone(),
             input.to_string(),
-            Some(stream.to_owned()),
-            Events(tx),
+            Some(stream.id.to_owned()),
+            Events {
+                tx,
+                overflow: stream.overflow.clone(),
+            },
         )
         .await
         .map_err(|_| retry("subscribe", "disconnected"))?;
@@ -351,19 +378,13 @@ async fn observe(
     *online = true;
     failures.recovered();
     let mut pending = pending.into_iter();
-    let mut senders = HashMap::new();
-    dispatch(web, &mut senders, catch_up)?;
+    dispatch(web, &active, catch_up)?;
     loop {
         let event = tokio::select! {
             biased;
             result = plans.changed() => {
                 result.map_err(|_| End::Stop)?;
                 let plan = plans.borrow_and_update().clone();
-                senders.retain(|id, _| {
-                    state.recipients.iter().any(|(previous, _)| {
-                        previous.id == *id && plan.subscribers.contains(previous)
-                    })
-                });
                 state.update(web.upgrade().ok_or(End::Stop)?.as_ref(), &plan)?;
                 if *repeated != Some(plan.repeated()) {
                     *repeated = Some(plan.repeated());
@@ -384,23 +405,43 @@ async fn observe(
             continue;
         }
         let outgoing = state.apply(web.upgrade().ok_or(End::Stop)?.as_ref(), &event);
-        dispatch(web, &mut senders, outgoing)?;
+        dispatch(web, &active, outgoing)?;
     }
 }
 
-type Outgoing = Vec<(Subscriber, Notification)>;
+struct Active {
+    plans: watch::Receiver<Plan>,
+    overflow: watch::Receiver<()>,
+}
 
-fn dispatch(
-    web: &Weak<Web>,
-    senders: &mut HashMap<i64, mpsc::UnboundedSender<Notification>>,
-    outgoing: Outgoing,
-) -> ResultOrEnd<()> {
-    for (sub, notification) in outgoing {
-        let tx = senders
-            .entry(sub.id)
-            .or_insert_with(|| delivery::sender(web.clone(), sub));
-        tx.send(notification)
-            .map_err(|_| retry("delivery", "channel_closed"))?;
+// Do not keep either the Host monitor or a superseded event alive while
+// waiting to retry. Plan removal also takes effect before the next event.
+pub(super) struct Current {
+    monitor: Weak<Active>,
+    event: Weak<Stamp>,
+}
+
+impl Current {
+    pub fn active(&self, id: i64) -> bool {
+        self.event.strong_count() != 0
+            && self.monitor.upgrade().is_some_and(|active| {
+                matches!(active.overflow.has_changed(), Ok(false))
+                    && active.plans.has_changed().is_ok()
+                    && active.plans.borrow().subscribers.iter().any(|s| s.id == id)
+            })
+    }
+}
+
+type Outgoing = Vec<(Subscriber, Notification, Weak<Stamp>)>;
+
+fn dispatch(web: &Weak<Web>, active: &Arc<Active>, outgoing: Outgoing) -> ResultOrEnd<()> {
+    let web = web.upgrade().ok_or(End::Stop)?;
+    for (sub, notification, event) in outgoing {
+        let current = Current {
+            monitor: Arc::downgrade(active),
+            event,
+        };
+        web.push.delivery.enqueue(&web, sub, notification, current);
     }
     Ok(())
 }
@@ -481,6 +522,7 @@ struct State {
     host: String,
     folders: Value,
     recipients: Vec<(Subscriber, Seen)>,
+    pending: HashMap<String, Arc<Stamp>>,
     writes: Incident,
 }
 
@@ -548,6 +590,7 @@ impl State {
             host,
             folders,
             recipients,
+            pending: HashMap::new(),
             writes: Incident::default(),
         };
         let outgoing = state.apply_updates(web, waiting);
@@ -589,6 +632,13 @@ impl State {
         let mut saved = false;
         let mut failure = None;
         for update in updates {
+            // Invalidate before saving. A failed write must not keep the old
+            // wait deliverable or mark this new observation as committed.
+            if self.pending.get(&update.key).is_some_and(|previous| {
+                Some(**previous) != update.stamp || !previous.pending(update.item)
+            }) {
+                self.pending.remove(&update.key);
+            }
             for (sub, seen) in &mut self.recipients {
                 if seen.get(&update.key).copied() == update.stamp {
                     continue;
@@ -615,7 +665,11 @@ impl State {
                         stamp.notification(&self.host, update.item, folders, sub.settings)
                     && !web.push.displayed(&sub.browser, &notification.target)
                 {
-                    outgoing.push((sub.clone(), notification));
+                    let current = self
+                        .pending
+                        .entry(update.key.clone())
+                        .or_insert_with(|| Arc::new(stamp));
+                    outgoing.push((sub.clone(), notification, Arc::downgrade(current)));
                 }
             }
         }
@@ -650,8 +704,9 @@ mod tests {
             &web.push.delivery.public_key,
             "AQEBAQEBAQEBAQEBAQEBAQ",
         );
+        let patch = serde_json::from_value(json!(settings)).unwrap();
         web.auth
-            .configure_push(&browser, Change::Subscribe(sub, settings))
+            .configure_push(&browser, Change::Subscribe(sub, patch))
             .unwrap();
         browser.id
     }

@@ -178,7 +178,12 @@ async function registerApprovalCli(app: App) {
   });
 }
 
-async function showApprovals(page: Page, app: App, names: string[]) {
+async function showApprovals(
+  page: Page,
+  app: App,
+  names: string[],
+  options: { postToolUse?: boolean } = {},
+) {
   await registerApprovalCli(app);
   await app.open(page);
   await openFolder(page, app, true);
@@ -205,12 +210,89 @@ async function showApprovals(page: Page, app: App, names: string[]) {
   for (const { id, name } of requests) {
     await app.input(
       id,
-      JSON.stringify({ id: name, command: `echo ${name}` }) + "\r",
+      JSON.stringify({ id: name, command: `echo ${name}`, ...options }) + "\r",
     );
     await expect(allow(name)).toBeEnabled();
   }
-  return { cards, card, allow };
+  return { cards, card, allow, requests };
 }
+
+// The fixture's Host API client is registered separately from the phone.
+async function allowElsewhere(app: App, terminalId: string) {
+  const { terminals } = await app.request("terminal.list", {});
+  const approval = terminals.find((entry) => entry.id === terminalId)?.cliStatus
+    ?.attention?.approval;
+  await app.request("terminal.approval.respond", {
+    terminalId,
+    approvalId: approval!.id,
+    decision: "allow",
+  });
+}
+
+test(
+  "別のデバイスと回答が重なってもスマホに案内と同じTerminalの次の承認待ちが表示される",
+  { tag: ["@phone", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    const { cards, allow, requests } = await showApprovals(
+      page,
+      app,
+      ["first"],
+      {
+        postToolUse: false,
+      },
+    );
+    const { id } = requests[0];
+    await app.faults.hold("terminal.approval.respond");
+    await allow("first").tap();
+    await expect(allow("first")).toHaveAttribute("aria-busy", "true");
+    await allowElsewhere(app, id);
+    await app.input(
+      id,
+      JSON.stringify({
+        id: "next",
+        tool: "WebFetch",
+        toolInput: { url: "https://example.com" },
+      }) + "\r",
+    );
+    const next = cards.filter({ hasText: "WebFetch" });
+    await expect(next).toBeVisible();
+    await app.faults.clear();
+    await expect(cards.getByRole("status")).toHaveText(
+      "Open the CLI screen to check the approval status.",
+    );
+    await expect(next.getByRole("button", { name: "Allow" })).toHaveCount(0);
+    await next.getByRole("button", { name: /WebFetch/ }).tap();
+    await expect(visibleTerminal(page)).toBeVisible();
+  },
+);
+
+test(
+  "別のデバイスで先頭の承認に回答した直後にスマホで同じ位置をタップしても次の承認待ちが残る",
+  { tag: ["@phone", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    await page.clock.install();
+    const { card, allow, requests } = await showApprovals(page, app, [
+      "first",
+      "second",
+    ]);
+    const bounds = (await allow("first").boundingBox())!;
+    const deny = card("second").getByRole("button", {
+      name: "Deny",
+      exact: true,
+    });
+    await allowElsewhere(app, requests[0].id);
+    await expect(allow("second")).toBeDisabled();
+    await expect(deny).toBeDisabled();
+    await page.touchscreen.tap(
+      bounds.x + bounds.width / 2,
+      bounds.y + bounds.height / 2,
+    );
+    await page.clock.fastForward(1000);
+    await expect(allow("second")).toBeEnabled();
+    await deny.tap();
+    await expect(card("second").getByRole("status")).toHaveText("Denied");
+  },
+);
 
 test(
   "スマホで許可を同じ位置で連続タップしても次の承認待ちが残る",

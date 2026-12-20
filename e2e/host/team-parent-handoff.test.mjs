@@ -56,8 +56,62 @@ async function launchParent(client, dataRoot) {
       expectedTerminalId,
       candidate: replacement,
     });
-  return { parent, terminal, handoff };
+  return { parent, terminal, handoff, saved };
 }
+
+async function checkDefaultHandoff(client, terminal, handoff, expected) {
+  const candidate = await client.request("teams.handoffCandidate", {
+    conversationId: terminal.teamConversation,
+  });
+  assert.deepEqual(candidate, expected);
+  const next = await handoff(terminal.id);
+  assert.equal(next.terminal.cli.id, candidate.cli);
+  assert.deepEqual(next.terminal.teamParentCandidate, candidate);
+}
+
+test("親のCLIを一時変更した後の引き継ぎは、保存済みの親の設定を提示して起動する", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const { terminal, handoff, saved } = await launchParent(client, dataRoot);
+    const cli = await registerScriptedCli(client, dataRoot, {
+      id: "temporary",
+    });
+    const temporary = await handoff(terminal.id, {
+      ...saved.parent,
+      cli,
+      model: "temporary-model",
+    });
+    assert.equal(temporary.terminal.cli.id, cli);
+    await checkDefaultHandoff(
+      client,
+      temporary.terminal,
+      handoff,
+      saved.parent,
+    );
+  }));
+
+test("会話開始後に親のCLIを変更して保存すると、引き継ぎは変更後の設定を提示して起動する", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const { terminal, handoff, saved } = await launchParent(client, dataRoot);
+    const cli = await registerScriptedCli(client, dataRoot, { id: "updated" });
+    const updated = await client.request("teams.save", {
+      teamId: saved.id,
+      baseVersion: saved.version,
+      definition: {
+        ...saved,
+        parent: {
+          ...saved.parent,
+          cli,
+          model: "updated-model",
+          effort: "high",
+          serviceTier: "fast",
+          permission: "plan",
+          sandbox: "read-only",
+          tools: ["search"],
+        },
+      },
+    });
+    await checkDefaultHandoff(client, terminal, handoff, updated.saved.parent);
+  }));
 
 // Leave the old parent's real iori command waiting for stdin. Its credentials
 // stay inside the process, and it cannot send the request until the handoff.

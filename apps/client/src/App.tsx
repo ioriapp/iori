@@ -67,6 +67,7 @@ import {
   type Preferences,
   type SettingsSection,
 } from "./Settings.tsx";
+import { settingsHosts } from "./settings/SettingsNav.tsx";
 import { Button } from "./components/ui/button.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { Textarea } from "./components/ui/textarea.tsx";
@@ -1108,15 +1109,15 @@ function AppContent({
   };
 
   const onSettings = (requested?: SettingsSection) => {
-    const section =
-      requested ??
-      (clientUpdate.available
-        ? "general"
-        : Object.values(state.observedHosts).some(hostNeedsUpdate)
-          ? "version"
-          : "general");
-    setSettingsInitialDetail(requested !== undefined);
-    setSettingsSection(section);
+    const updateHost =
+      requested || clientUpdate.available
+        ? undefined
+        : settingsHosts(state, preferences.hostOrder).updateHost;
+    if (updateHost && updateHost.publicKey !== state.host?.publicKey)
+      void connection.selectHost(updateHost.publicKey);
+    const section = requested ?? (updateHost ? "version" : undefined);
+    setSettingsInitialDetail(section !== undefined);
+    setSettingsSection(section ?? "general");
     setSettingsOpen(true);
   };
   const saveLastWorkspaceTarget = useCallback(
@@ -1230,9 +1231,7 @@ function AppContent({
         ? "This iori-web server is already registered with this Host and shared by all browsers. To use iori from another browser, invite it from Settings → Browsers. Continue only if you want to update the Host address or device name."
         : "This device is already registered with this Host. You don't need to register again unless its address or this device's name changed.",
     )
-  ) : invite ? (
-    t("Check the Host and address before registering.")
-  ) : (
+  ) : invite ? null : (
     <>
       {t(
         "Run iori-host invite on the Host or choose Settings → Devices → Invite a new device on a registered device.",
@@ -1534,9 +1533,11 @@ function AppContent({
               />
             ) : (
               <>
-                <p className="m-0 text-sm leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
-                  {registrationDescription}
-                </p>
+                {registrationDescription && (
+                  <p className="m-0 text-sm leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+                    {registrationDescription}
+                  </p>
+                )}
                 {registrationForm}
               </>
             )}
@@ -1707,7 +1708,9 @@ function AppContent({
           >
             <DialogHeader>
               <DialogTitle>{registrationTitle}</DialogTitle>
-              <DialogDescription>{registrationDescription}</DialogDescription>
+              {registrationDescription && (
+                <DialogDescription>{registrationDescription}</DialogDescription>
+              )}
             </DialogHeader>
             {registrationForm}
           </DialogContent>
@@ -1804,9 +1807,6 @@ function AppContent({
         >
           <DialogHeader>
             <DialogTitle>{t("Add iori Host")}</DialogTitle>
-            <DialogDescription>
-              {t("Choose how to add iori Host.")}
-            </DialogDescription>
           </DialogHeader>
           <HostSetupChoices
             t={t}

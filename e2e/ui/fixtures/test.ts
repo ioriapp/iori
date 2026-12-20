@@ -7,6 +7,7 @@ import {
 } from "@playwright/test";
 import { execFileSync, fork, spawn } from "node:child_process";
 import { once } from "node:events";
+import { writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import type {
@@ -582,6 +583,17 @@ export async function registerWebHost(page: Page, app: App) {
     ),
   ).toBeVisible();
   await page.getByRole("button", { name: "Register", exact: true }).click();
+}
+
+export async function useLoopbackHost(app: App) {
+  await app.host.stop();
+  await writeFile(
+    join(app.folder, "..", "iori-host", "network.json"),
+    JSON.stringify({ scope: "loopback" }),
+  );
+  await app.host.start();
+  await app.registerHost(app.host);
+  expect((await app.request("host.info", {})).connectionScope).toBe("loopback");
 }
 
 export async function openFolder(page: Page, app: App, mobile = false) {

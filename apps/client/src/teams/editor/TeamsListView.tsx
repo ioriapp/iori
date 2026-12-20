@@ -228,9 +228,7 @@ export function TeamsListView({
           mode={teams.length === 0 ? "empty" : "ready"}
           t={t}
           emptyIcon={<Users className="size-4" aria-hidden="true" />}
-          emptyTitle={t(
-            "No teams yet. Choose New team to create one from a template.",
-          )}
+          emptyTitle={t("No teams yet.")}
           errorTitle={t("Could not load teams. Retry.")}
         >
           <div className="divide-y divide-border-subtle border-y border-border">

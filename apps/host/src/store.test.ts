@@ -5,7 +5,127 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { HostStore } from "./store.ts";
+import { HostStore, type StoredTerminal } from "./store.ts";
+
+function terminal(
+  id: string,
+  worktreePath: string | undefined,
+  createdAt: number,
+): StoredTerminal {
+  return {
+    id,
+    shell: "sh",
+    cwd: "/current",
+    worktreePath,
+    title: "Terminal",
+    state: "running",
+    cols: 80,
+    rows: 24,
+    lastDesktopSize: { cols: 80, rows: 24 },
+    imageSequence: 0,
+    snapshot: null,
+    createdAt,
+  };
+}
+
+test("Terminalの表示番号は末尾のスラッシュを無視してworktreeごとに割り当てる", (t) => {
+  const store = new HostStore(":memory:");
+  t.after(() => store.close());
+  store.putTerminal(terminal("a", "/project", 1));
+  store.putTerminal(terminal("b", "/project/", 2));
+  store.putTerminal(terminal("other", "/other", 3));
+  assert.deepEqual(
+    store.listTerminals().map(({ id, displayNumber }) => [id, displayNumber]),
+    [
+      ["a", 1],
+      ["b", 2],
+      ["other", 1],
+    ],
+  );
+});
+
+test("既存のTerminalは子と前の親を除いて作成順に番号を付け、再起動後も番号を保つ", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "iori-terminal-numbers-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const path = join(root, "host.sqlite");
+  const original = new HostStore(path);
+  try {
+    original.putTerminal(terminal("b", "/current/", 3));
+    original.putTerminal(terminal("a", undefined, 3));
+    original.putTerminal(terminal("parent", "/current", 2));
+    original.putTerminal(terminal("worker", "/current", 1));
+    original.putTerminal(terminal("previous", "/current", 1));
+    original.putTeamConversation({
+      id: "conversation",
+      terminalId: "parent",
+      previousParentTerminalId: "previous",
+      teamId: "team",
+      teamVersion: 1,
+      cwd: "/current",
+      parent: {
+        id: "candidate",
+        cli: "claude",
+        model: "",
+        tools: [],
+        minimum: "",
+      },
+      instructionFile: "instruction",
+    });
+    original.putTeamChild({
+      id: "child",
+      terminalId: "worker",
+      conversation: "conversation",
+      task: "task",
+      title: "Work",
+      roleId: "role",
+      difficulty: "medium",
+      worktree: "parent",
+      requestFile: "request",
+      reportFiles: [],
+      questionFiles: [],
+      state: "running",
+      createdAt: 1,
+    });
+  } finally {
+    original.close();
+  }
+  // Reopen a database from before Terminal display numbers were stored.
+  using database = new DatabaseSync(path);
+  database.exec(
+    "DROP TABLE terminal_display_numbers; DROP TABLE worktree_terminal_sequences",
+  );
+  const updated = new HostStore(path);
+  try {
+    assert.deepEqual(
+      updated
+        .listTerminals()
+        .map(({ id, displayNumber }) => [id, displayNumber]),
+      [
+        ["previous", undefined],
+        ["worker", undefined],
+        ["parent", 1],
+        ["a", 2],
+        ["b", 3],
+      ],
+    );
+    updated.removeTerminal("parent");
+    updated.removeTerminal("b");
+  } finally {
+    updated.close();
+  }
+  const reopened = new HostStore(path);
+  try {
+    assert.equal(reopened.terminal("a")?.displayNumber, 2);
+    reopened.putTerminal(terminal("new", "/current", 4));
+    assert.equal(reopened.terminal("new")?.displayNumber, 4);
+    reopened.removeTerminal("a");
+    reopened.removeTerminal("new");
+    reopened.putTerminal(terminal("reset", "/current", 5));
+    assert.equal(reopened.terminal("reset")?.displayNumber, 1);
+  } finally {
+    reopened.close();
+  }
+});
 
 test("操作結果は期限を過ぎると再送に使われない", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "iori-operation-expiration-"));
@@ -321,6 +441,7 @@ test("a checkpoint recovers the latest terminal metadata and screen without recr
     store.putTerminalCheckpoint(checkpoint);
     assert.deepEqual(store.terminal(terminal.id), {
       ...checkpoint,
+      displayNumber: 1,
       imageSequence: 2,
     });
     store.removeTerminal(terminal.id);

@@ -21,10 +21,13 @@ import type {
   TerminalRunCommand,
 } from "@iori/protocol";
 import { samePath } from "./host-path.ts";
+import { basename } from "./workspace-labels.ts";
 import type { WorktreeChoice } from "./reading/WorktreePicker.tsx";
 import type { AgentTarget } from "./forge/AgentTargetPicker.tsx";
 import type { FilesFlush } from "./files/FilesPane.tsx";
 import type { LeaveGuard } from "./teams/TeamEditor.tsx";
+
+export { basename, terminalTitle, worktreeLabel } from "./workspace-labels.ts";
 
 export type WorkspaceViewKind =
   "start" | "file" | "files" | "git" | "terminal" | "board" | "issues" | "ci";
@@ -205,6 +208,8 @@ export type WorkspaceTab = {
   id: string;
   kind: WorkspaceViewKind;
   title: string;
+  /** Only present on displayed tabs, never in the saved layout. */
+  displayNumber?: number;
   cli?: CliSummary;
   cliStatus?: CliStatus;
   runCommand?: TerminalRunCommand;
@@ -235,26 +240,6 @@ export function tabIcon(tab: WorkspaceTab) {
   return tab.kind === "file" && tab.file?.kind === "directory"
     ? Folder
     : viewIcons[tab.kind];
-}
-
-export function basename(path: string) {
-  const parts = path.replace(/[\\/]+$/, "").split(/[\\/]/);
-  return parts.at(-1) || path;
-}
-
-export function worktreeLabel(
-  branch: string | undefined,
-  worktreePath: string,
-  workspacePath: string,
-) {
-  const folderName = basename(worktreePath);
-  const repositoryName = basename(workspacePath);
-  return (
-    branch ??
-    (folderName.startsWith(`${repositoryName}-`)
-      ? folderName.slice(repositoryName.length + 1)
-      : folderName)
-  );
 }
 
 export function tabTitle(tab: WorkspaceTab, t: (key: string) => string) {
@@ -472,9 +457,4 @@ export function focusAfterDockLayout(
     });
   });
   return () => cancelAnimationFrame(frame);
-}
-
-// CLI window titles can contain an empty title before their worktree suffix.
-export function terminalTitle(title: string) {
-  return title.replace(/^\s*\|\s*/u, "");
 }

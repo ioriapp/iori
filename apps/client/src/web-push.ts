@@ -299,7 +299,7 @@ export function createWebPush() {
         endpoint: current.endpoint,
         keys: { p256dh: keys.p256dh, auth: keys.auth },
       },
-      { ...config.settings, language: language ?? config.settings.language },
+      { language: language ?? config.settings.language },
     );
     if (!(await matchesWebPush(next, current)))
       throw new Error("Subscription mismatch");
@@ -327,19 +327,18 @@ export function createWebPush() {
       subscription = null;
       return true;
     }
-    const settings = {
-      ...config.settings,
-      language: language ?? config.settings.language,
-    };
+    const settings: Partial<WebPushPreferences> = {};
     if ("checked" in operation) settings[operation.kind] = operation.checked;
-    else if (settings.language === config.settings.language) return false;
+    else {
+      if (!language || language === config.settings.language) return false;
+      settings.language = language;
+    }
     const next = await webPushApi.settings(settings);
     update({ config: next });
     return true;
   }
 
-  // Each settings request replaces all three choices. Apply a new choice to
-  // the last confirmed response, even if another switch is still saving.
+  // Each response contains all settings. Keep responses in order within a tab.
   let writing: Promise<boolean> | undefined;
   function run(operation: WebPushOperation): Promise<boolean> {
     const { kind } = operation;

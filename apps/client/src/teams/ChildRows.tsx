@@ -1,5 +1,5 @@
 import { Spinner } from "../components/ui/spinner.tsx";
-import { creationOrder } from "@iori/protocol";
+import { creationOrder, worktreeOrder } from "@iori/protocol";
 import { useEffect, useState } from "react";
 import type { DragEvent } from "react";
 import {
@@ -9,8 +9,9 @@ import {
   MoreHorizontal,
   Square,
 } from "lucide-react";
-import type { ChildSummary } from "@iori/protocol";
+import type { ChildSummary, Worktree } from "@iori/protocol";
 import { cn } from "cn";
+import { hostPathKey } from "../host-path.ts";
 import { Button } from "../components/ui/button.tsx";
 import {
   Collapsible,
@@ -47,7 +48,7 @@ export type ChildRowProps = {
   ) => (event: DragEvent<HTMLButtonElement>) => void;
   dragViews: boolean;
   errors: Record<string, string>;
-  branches: Record<string, string>;
+  branches: Record<string, Worktree>;
 };
 
 function Elapsed({
@@ -286,16 +287,24 @@ export function ChildRows(props: ChildRowProps) {
       if (!group) groups.set(path, (group = []));
       group.push(child);
     }
-    const name = (path: string, own: ChildSummary[]) =>
-      `${own[0].repositoryName ?? ""} ${branches[path] ?? own[0].branch ?? path.split(/[\\/]/u).at(-1)}`;
     return [...groups]
-      .sort(
-        ([a, left], [b, right]) =>
-          name(a, left).localeCompare(name(b, right)) || a.localeCompare(b),
-      )
       .map(([path, own]) => {
+        const tree = branches[hostPathKey(path)];
+        const branch =
+          tree?.branch ?? own[0].branch ?? path.split(/[\\/]/u).at(-1);
+        return {
+          path,
+          own,
+          branch,
+          primary: tree?.primary,
+          createdAt: tree?.createdAt,
+          label: `${own[0].repositoryName ?? ""} ${branch}`,
+        };
+      })
+      .sort(worktreeOrder)
+      .map(({ path, own, branch }) => {
         const removing = props.isRemoving?.(path);
-        const label = `${own[0].repositoryName ? `${own[0].repositoryName} › ` : ""}${branches[path] ?? own[0].branch ?? path.split(/[\\/]/u).at(-1)}`;
+        const label = `${own[0].repositoryName ? `${own[0].repositoryName} › ` : ""}${branch}`;
         const pendingLabel = removing
           ? t("Deleting {name}").replace("{name}", () => label)
           : undefined;

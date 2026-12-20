@@ -45,20 +45,11 @@ type ChangeRowProps = {
   getEntryKey?: (entry: GitChangeEntry) => string;
 };
 
-export function ChangesTreeList({
-  entries,
-  filter,
-  scroll,
-  rowHeight,
-  ...rowProps
-}: ChangeRowProps & {
-  entries: GitChangeEntry[];
-  filter: string;
-  scroll?: ListScroll;
-  rowHeight: number;
-}) {
-  const { mode, locale, getEntryKey = defaultEntryKey } = rowProps;
-  const t = translator(locale);
+export function useChangesTree(
+  entries: GitChangeEntry[],
+  mode: ChangeRowProps["mode"],
+  filter: string,
+) {
   const [collapsedFolders, setCollapsedFolders] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -94,6 +85,22 @@ export function ChangesTreeList({
         };
       });
   }, [entries, mode, collapsedFolders, filter]);
+
+  return { rows, collapsedFolders, toggleFolder };
+}
+
+export function ChangesTreeList({
+  tree: { rows, collapsedFolders, toggleFolder },
+  scroll,
+  rowHeight,
+  ...rowProps
+}: ChangeRowProps & {
+  tree: ReturnType<typeof useChangesTree>;
+  scroll?: ListScroll;
+  rowHeight: number;
+}) {
+  const { locale, getEntryKey = defaultEntryKey } = rowProps;
+  const t = translator(locale);
 
   return (
     <GitListRows

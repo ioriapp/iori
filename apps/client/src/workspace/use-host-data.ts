@@ -327,12 +327,9 @@ export function useHostData({
           )
         )
           return current;
-        const remaining = applyTerminalEvent(list, events[0]);
         return {
           ...current,
-          [hostKey]: remaining.terminals.some((item) => item.id === terminal.id)
-            ? remaining
-            : applyTerminalEvent(remaining, events[1]),
+          [hostKey]: events.reduce(applyTerminalEvent, list),
         };
       });
     },

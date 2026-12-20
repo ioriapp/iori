@@ -199,7 +199,7 @@ export function approvalFor(item: AttentionItem) {
 
 export type HeldApproval = {
   item: MobileAttentionItem;
-  state: "sending" | "resolved" | "dismissed";
+  state: "sending" | "resolved" | "unavailable" | "dismissed";
   decision: "allow" | "deny";
 };
 
@@ -214,9 +214,10 @@ export function sameApproval(a: AttentionItem, b: AttentionItem) {
   )
     return false;
   if (detailB.approval) return detailA.approval?.id === detailB.approval.id;
-  // After responding, the Host clears detail.approval while keeping the same
-  // waiting request until the tool finishes; keep parallel different requests visible.
+  // The response channel can close while the CLI still shows this prompt.
+  // A continuous wait may span several requests with identical summaries.
   return (
+    a.terminal.cliStatus?.since === b.terminal.cliStatus?.since &&
     waitingSince(a) === waitingSince(b) &&
     detailA.tool === detailB.tool &&
     detailA.summary === detailB.summary
@@ -238,11 +239,23 @@ export function attentionRows(
       decision: undefined,
     })),
   ].sort((a, b) => attentionOrder(a.item, b.item));
+  // If only the response channel closed, the user still needs to answer in
+  // the CLI. Once the prompt is gone, keep the notice out of the count.
+  const confirmations = new Set(
+    held
+      .filter(
+        (row) =>
+          row.state === "resolved" ||
+          (row.state === "unavailable" &&
+            !requests.some((item) => sameApproval(row.item, item))),
+      )
+      .map((row) => row.item),
+  );
   // A confirmation must not collapse above another approval or an in-flight reply.
   let lastApproval = -1;
-  rows.forEach(({ item, state }, index) => {
+  rows.forEach(({ item }, index) => {
     if (
-      state !== "resolved" &&
+      !confirmations.has(item) &&
       item.terminal.cliStatus?.attention?.kind === "approval"
     )
       lastApproval = index;
@@ -250,10 +263,10 @@ export function attentionRows(
   return {
     rows,
     unanswered: rows
-      .filter((row) => row.state !== "resolved")
+      .filter((row) => !confirmations.has(row.item))
       .map((row) => row.item),
     dismissible: rows
       .slice(lastApproval + 1)
-      .filter((row) => row.state === "resolved"),
+      .filter((row) => confirmations.has(row.item)),
   };
 }

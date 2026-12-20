@@ -83,7 +83,7 @@ import { native } from "../native.ts";
 import { randomUuid } from "../random-uuid.ts";
 import {
   forwardPort,
-  hostSupportsPortForwarding,
+  localPortMode,
   parseLocalhostUrl,
 } from "../port-forward.ts";
 import { useClientWindowForeground } from "../window-presence.ts";
@@ -1031,20 +1031,23 @@ export function TerminalPane({
     const canPortForward = native.canPortForward();
     const showLocalPort = () => setShowLocalPortNotice(true);
     const openLink = (uri: string) => {
-      const kind = terminalUrlKind(uri, !canPortForward);
-      if (!kind) return;
-      if (kind === "local") return showLocalPort();
       const state = connection.getSnapshot();
       const host =
         state.observedHosts[hostKey] ??
         state.initial?.hosts.find((item) => item.publicKey === hostKey) ??
         (state.host?.publicKey === hostKey ? state.host : undefined);
+      const mode = localPortMode({
+        canPortForward,
+        host,
+        localHostKey: state.localHostKey,
+      });
+      const kind = terminalUrlKind(uri, mode === "notice");
+      if (!kind) return;
+      if (kind === "local") return showLocalPort();
       const parsed =
-        canPortForward && host && hostSupportsPortForwarding(host)
-          ? parseLocalhostUrl(uri)
-          : null;
-      if (host && parsed) {
-        void forwardPort(host.publicKey, parsed.port).then(
+        mode === "direct" || mode === "forward" ? parseLocalhostUrl(uri) : null;
+      if (mode === "forward" && parsed) {
+        void forwardPort(hostKey, parsed.port).then(
           (forwarded) =>
             native
               .openUrl(parsed.rewrite(forwarded.localPort))
@@ -1061,7 +1064,7 @@ export function TerminalPane({
         return;
       }
       void native
-        .openUrl(uri)
+        .openUrl(parsed?.directUrl ?? uri)
         .catch(() => setActionError(tRef.current("Could not open this link.")));
     };
     const opensLink = (event: MouseEvent) =>

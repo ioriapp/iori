@@ -482,7 +482,6 @@ function DefaultShellSettings({
           label={
             <label htmlFor="default-shell-select">{t("Default shell")}</label>
           }
-          description={t("Used when you open a new Terminal on this Host.")}
           error={
             error ? (
               <ErrorMessage

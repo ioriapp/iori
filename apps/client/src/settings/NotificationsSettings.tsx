@@ -2,7 +2,6 @@ import type { ReactNode } from "react";
 import { SettingsSection as Section } from "../components/page-layout.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Switch } from "../components/ui/switch.tsx";
-import { native } from "../native.ts";
 import { UnifiedPushSettings } from "../UnifiedPushSettings.tsx";
 import type { UnifiedPushSettingsState } from "../unified-push.ts";
 import {
@@ -30,9 +29,7 @@ const choices = [
     "notifyRepeatedOutput",
     "Notify about repeated output (Experimental)",
     "notifications-repeated-output",
-    native.isProductWeb
-      ? "Notify this browser when a CLI keeps repeating the same output. Work won’t be interrupted automatically."
-      : "Notify this device when a CLI keeps repeating the same output. Work won’t be interrupted automatically.",
+    "Work won’t be interrupted automatically.",
   ],
 ] as const;
 type Choice = (typeof choices)[number];

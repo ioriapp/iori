@@ -972,11 +972,6 @@ function PrCreateForm({
             }}
           />
         )}
-        <p className="m-0 text-xs text-muted-foreground">
-          {t(
-            "This will push this branch, set its upstream branch, and create a PR.",
-          )}
-        </p>
         <div className="flex flex-wrap items-center gap-2 pt-1">
           <Button
             type="submit"

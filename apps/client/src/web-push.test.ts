@@ -335,8 +335,12 @@ test("明示的な登録、許可の取り消し、設定変更と停止の失�
     if (url === fail) return new Response(null, { status: 503 });
     saved.push(body);
     if (url === "/api/push/subscribe")
-      server = { ...config, settings: body.settings };
-    if (url === "/api/push/settings") server = { ...server, settings: body };
+      server = {
+        ...config,
+        settings: { ...server.settings, ...body.settings },
+      };
+    if (url === "/api/push/settings")
+      server = { ...server, settings: { ...server.settings, ...body } };
     if (url === "/api/push/unsubscribe")
       server = { ...server, enabled: false, endpointHash: null };
     return Response.json(server);
@@ -377,14 +381,14 @@ test("明示的な登録、許可の取り消し、設定変更と停止の失�
   ]);
   assert.deepEqual(saved.pop(), {
     subscription: { endpoint, keys },
-    settings: { ...config.settings, language: "ja" },
+    settings: { language: "ja" },
   });
   const reloaded = createWebPush();
   await reloaded.setLanguage("ja");
   assert.equal(reloaded.getSnapshot().config?.enabled, true);
   assert.deepEqual(calls.splice(0), ["/api/push/config"]);
   await push.setLanguage("en");
-  assert.deepEqual(saved.pop(), config.settings);
+  assert.deepEqual(saved.pop(), { language: "en" });
   fail = "/api/push/settings";
   await push.run({ kind: "waiting", checked: false });
   assert.equal(state().config?.settings.waiting, true);
@@ -393,6 +397,11 @@ test("明示的な登録、許可の取り消し、設定変更と停止の失�
   await Promise.all([
     push.run({ kind: "done", checked: false }),
     push.run({ kind: "repeatedOutput", checked: true }),
+  ]);
+  assert.deepEqual(saved.splice(0), [
+    { waiting: false },
+    { done: false },
+    { repeatedOutput: true },
   ]);
   const choices = {
     language: "en",
@@ -512,6 +521,62 @@ test("明示的な登録、許可の取り消し、設定変更と停止の失�
         "browser:subscribe",
         "/api/push/subscribe",
       ]);
+    },
+  );
+
+  async function openTabs() {
+    server = config;
+    const a = createWebPush();
+    const b = createWebPush();
+    await Promise.all([a.setLanguage("en"), b.setLanguage("en")]);
+    assert.deepEqual(a.getSnapshot().config, config);
+    assert.deepEqual(b.getSnapshot().config, config);
+    return [a, b] as const;
+  }
+
+  await t.test(
+    "2 タブで別々の通知をオフにすると、各タブは変更した項目だけを送信しサーバー応答を反映する",
+    async () => {
+      const expected = { ...config.settings, waiting: false, done: false };
+      for (const [first, second] of [
+        ["waiting", "done"],
+        ["done", "waiting"],
+      ] as const) {
+        const [a, b] = await openTabs();
+        saved.length = 0;
+        await Promise.all([
+          a.run({ kind: first, checked: false }),
+          b.run({ kind: second, checked: false }),
+        ]);
+        assert.deepEqual(saved, [{ [first]: false }, { [second]: false }]);
+        assert.deepEqual(b.getSnapshot().config?.settings, expected);
+        await Promise.all([a.run({ kind: "check" }), b.run({ kind: "check" })]);
+        assert.deepEqual(a.getSnapshot().config?.settings, expected);
+        assert.deepEqual(b.getSnapshot().config?.settings, expected);
+      }
+    },
+  );
+
+  await t.test(
+    "別タブでの言語変更と再購読では、通知種別を上書きする項目を送信しない",
+    async () => {
+      const [a, b] = await openTabs();
+      saved.length = 0;
+      await a.run({ kind: "waiting", checked: false });
+      await b.setLanguage("ja");
+      assert.deepEqual(saved, [{ waiting: false }, { language: "ja" }]);
+      const localized = { ...config.settings, language: "ja", waiting: false };
+      assert.deepEqual(b.getSnapshot().config?.settings, localized);
+
+      await b.run({ kind: "unsubscribe" });
+      await a.run({ kind: "done", checked: false });
+      const expected = { ...localized, done: false };
+      assert.equal(await b.run({ kind: "subscribe" }), true);
+      assert.deepEqual(b.getSnapshot().config?.settings, expected);
+      assert.deepEqual(saved.pop(), {
+        subscription: { endpoint, keys },
+        settings: { language: "ja" },
+      });
     },
   );
 });

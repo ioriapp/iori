@@ -15,9 +15,11 @@ export type RemovalTarget = {
   host: HostInfo;
   path: string;
   cleanup: boolean;
+  /** The sidebar's name for the worktree, known before the preview arrives. */
   label?: string;
   failures?: RemovalFailure[];
   initialPreviews?: WorktreeRemovalPreview[];
+  initialBranchPaths?: string[];
 };
 type Pending = {
   id: string;
@@ -36,6 +38,14 @@ export function removalTree(
   items: WorktreeRemovalItem[],
 ): WorktreeRemovalItem[] {
   return items.flatMap((item) => [item, ...removalTree(item.worktrees)]);
+}
+export function sharesBranchName(
+  item: WorktreeRemovalItem,
+  items: WorktreeRemovalItem[],
+) {
+  return items.some(
+    (other) => other.path !== item.path && other.branch === item.branch,
+  );
 }
 export function removalReason(
   failure: WorktreeRemovalOutcome,
@@ -158,7 +168,7 @@ export const worktreeRemovalFlow = {
     target,
     previews,
     paths,
-    branches,
+    branchPaths,
     skipRemoveCommand,
     t,
     onRemoved,
@@ -166,7 +176,7 @@ export const worktreeRemovalFlow = {
     target: RemovalTarget;
     previews: WorktreeRemovalPreview[];
     paths: string[];
-    branches: string[];
+    branchPaths: string[];
     skipRemoveCommand?: boolean;
     t: (key: string) => string;
     onRemoved: (paths: string[]) => void;
@@ -229,6 +239,7 @@ export const worktreeRemovalFlow = {
       });
     const failures: RemovalFailure[] = [];
     const updated: WorktreeRemovalPreview[] = [];
+    const updatedBranchPaths: string[] = [];
     // Each retry preview belongs to one selected row; preserve their order.
     for (const preview of requests) {
       const selected = preview.items.filter((item) =>
@@ -265,13 +276,22 @@ export const worktreeRemovalFlow = {
           ],
         });
       try {
+        const checked = selectedItems.filter((item) =>
+          branchPaths.includes(item.path),
+        );
         const response = await connection.requestHost(
           target.host.publicKey,
           "worktrees.remove",
           {
             previewId: preview.id,
             paths: selected.map((item) => item.path),
-            branches,
+            branchPaths: checked.map((item) => item.path),
+            // Older Hosts delete every matching name within this request.
+            branches: checked.flatMap((item) =>
+              item.branch && !sharesBranchName(item, selectedItems)
+                ? [item.branch]
+                : [],
+            ),
             recheck: true,
             ...(skipRemoveCommand ? { skipRemoveCommand: true } : {}),
           },
@@ -290,6 +310,15 @@ export const worktreeRemovalFlow = {
         }
         if (response.result.preview) {
           updated.push(response.result.preview);
+          // A different branch may now be checked out at the same path.
+          for (const item of removalTree(response.result.preview.items)) {
+            if (
+              checked.some(
+                (old) => old.path === item.path && old.branch === item.branch,
+              )
+            )
+              updatedBranchPaths.push(item.path);
+          }
           settle(selectedItems.map((item) => item.path));
           continue;
         }
@@ -325,6 +354,7 @@ export const worktreeRemovalFlow = {
         cleanup: false,
         failures: undefined,
         initialPreviews: updated,
+        initialBranchPaths: updatedBranchPaths,
       });
   },
 };

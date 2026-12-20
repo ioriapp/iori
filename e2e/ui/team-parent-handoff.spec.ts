@@ -1,8 +1,10 @@
-import type { Page } from "@playwright/test";
+import { fileURLToPath } from "node:url";
+import type { Locator, Page } from "@playwright/test";
 import { createTeam, launch, sidebar } from "./fixtures/journeys.ts";
 import {
   test,
   expect,
+  type App,
   openFolder,
   terminalId,
   visibleTerminal,
@@ -22,6 +24,96 @@ async function openHandoff(page: Page) {
     name: "Hand off the orchestrator’s work to a new session?",
   });
 }
+
+async function startWithAlternative(page: Page, app: App) {
+  const script = fileURLToPath(
+    new URL("../../verification/host/scripted-cli.mjs", import.meta.url),
+  );
+  await app.request("cli.definition.simple", {
+    simple: {
+      name: "alternate",
+      command: `'${process.execPath}' '${script}' --no-ready`,
+      modelArgument: "--model",
+      models: ["nova"],
+    },
+  });
+  const { id } = await createTeam(app, { name: team });
+  await app.open(page);
+  await openFolder(page, app);
+  await launch(page, team);
+  await app.terminalText(
+    await terminalId(visibleTerminal(page)),
+    "ACTOR_PROMPT:",
+  );
+  return id;
+}
+
+async function confirmHandoff(
+  page: Page,
+  dialog: Locator,
+  app: App,
+  output: string,
+) {
+  const terminal = visibleTerminal(page);
+  const previous = await terminalId(terminal);
+  await dialog.getByRole("button", { name: "Stop and hand off" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(terminal).not.toHaveAttribute("data-iori-terminal-id", previous);
+  await app.terminalText(await terminalId(terminal), output);
+}
+
+test(
+  "親のCLIを一時変更した後の引き継ぎで、保存済みのCLIを表示して起動する",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await startWithAlternative(page, app);
+    const first = await openHandoff(page);
+    await first.getByRole("button", { name: "Execution settings" }).click();
+    await first.getByRole("combobox", { name: /^CLI and model:/ }).click();
+    await page.getByRole("option", { name: "alternate › nova" }).click();
+    await confirmHandoff(page, first, app, "NO_READY_SCREEN");
+
+    const next = await openHandoff(page);
+    await expect(next).toContainText(`will be sent to ${app.cliId}.`);
+    await next.getByRole("button", { name: "Execution settings" }).click();
+    await expect(
+      next.getByRole("combobox", { name: /^CLI and model:/ }),
+    ).toContainText(`${app.cliId} › Default`);
+    await confirmHandoff(page, next, app, "ACTOR_HANDOFF:");
+  },
+);
+
+test(
+  "会話開始後にチームの親を変更すると、引き継ぎで変更後のCLIを表示して起動する",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    const teamId = await startWithAlternative(page, app);
+    const { saved } = await app.request("teams.read", { teamId });
+    await app.request("teams.save", {
+      teamId,
+      baseVersion: saved.version,
+      definition: {
+        ...saved,
+        parent: { ...saved.parent, cli: "alternate", model: "nova" },
+      },
+    });
+
+    await app.faults.hold("teams.handoffCandidate");
+    const dialog = await openHandoff(page);
+    await expect(
+      dialog.getByRole("button", { name: "Stop and hand off" }),
+    ).toBeDisabled();
+    await app.faults.clear();
+    await expect(dialog).toContainText("will be sent to alternate.");
+    await dialog.getByRole("button", { name: "Execution settings" }).click();
+    await expect(
+      dialog.getByRole("combobox", { name: /^CLI and model:/ }),
+    ).toContainText("alternate › nova");
+    // Another device restores the Team while this confirmation is open.
+    await app.request("teams.restore", { teamId, version: saved.version });
+    await confirmHandoff(page, dialog, app, "NO_READY_SCREEN");
+  },
+);
 
 test(
   "親を引き継いでもサイドバーとタブの位置、子とBoardのPlanを保ち、前の画面を閲覧できる",

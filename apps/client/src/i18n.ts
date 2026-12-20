@@ -190,8 +190,6 @@ const japanese: Record<string, string> = {
   "Appends Closes #{number} to the description. Merging the PR may close the Issue.":
     "本文の末尾に Closes #{number} を追加します。マージ時にIssueが閉じる場合があります。",
   "Create as Draft": "Draftとして作成",
-  "This will push this branch, set its upstream branch, and create a PR.":
-    "このブランチをpushして上流ブランチを設定し、PRを作成します。",
   "Push and create PR": "pushしてPRを作成",
   "Branch pushed. An existing PR was found.":
     "ブランチをpushしました。既存のPRが見つかりました。",
@@ -246,8 +244,6 @@ const japanese: Record<string, string> = {
   "{formatted} ({bytes} bytes)": "{formatted}（{bytes} バイト）",
   "{bytes} bytes": "{bytes} バイト",
   Items: "項目",
-  "{total} items ({directories} folders, {files} files)":
-    "{total} 項目（フォルダー {directories}・ファイル {files}）",
   Dimensions: "大きさ",
   "MIME type": "MIMEタイプ",
   Lines: "行数",
@@ -287,7 +283,6 @@ const japanese: Record<string, string> = {
   Unstaged: "未ステージ",
   Untracked: "未追跡",
   Conflicts: "競合",
-  "This file was deleted or moved.": "ファイルが削除または移動されました。",
   "This path is not a folder.": "このパスはフォルダーではありません。",
   "Choose a file to read.": "ファイルを選択してください。",
   "This folder is not in a Git repository.":
@@ -321,10 +316,7 @@ const japanese: Record<string, string> = {
   "Replace files": "ファイルを置き換えますか？",
   "Files with the same names already exist.": "同じ名前のファイルがあります。",
   Replace: "置き換える",
-  "Folders cannot be uploaded. Upload files only.":
-    "フォルダーはアップロードできません。ファイルだけをアップロードしてください。",
   "File not found": "ファイルが見つかりません",
-  "Workspace not found.": "ワークスペースが見つかりません。",
   "File history": "ファイル履歴",
   Path: "パス",
   "Large documents are shown as source": "大きいファイルはソースで表示します",
@@ -463,14 +455,10 @@ const japanese: Record<string, string> = {
   "Usage display": "利用枠の表示",
   Remaining: "残量",
   Used: "使用量",
-  "Choose whether usage limits show the percentage remaining or used.":
-    "利用枠の割合を、残量と使用量のどちらで表示するかを選びます。",
 
   "Could not check the iori Host version. Try updating from Version in settings.":
     "iori Hostのバージョンを確認できませんでした。設定の「バージョン」から更新をお試しください。",
   "This team has no orchestrator CLI. Edit the team and choose one.":
-    "このTeamにはOrchestratorのCLIが設定されていません。Teamを編集してOrchestratorのCLIを選んでください。",
-  "This team has no parent CLI. Edit the team and choose one.":
     "このTeamにはOrchestratorのCLIが設定されていません。Teamを編集してOrchestratorのCLIを選んでください。",
   "New worktree layout": "新しいworktreeの配置",
   "Opens with the default layout.": "既定の配置で開きます。",
@@ -522,9 +510,6 @@ const japanese: Record<string, string> = {
   "Start iori Host": "iori Hostを起動",
   "Register this device": "このデバイスを登録",
   "Add firewall permission": "ファイアウォールの許可を追加",
-  "Destination: {platform} · {user} · {home}":
-    "接続先: {platform} · {user} · {home}",
-  "Verified SHA-256 ({hash})": "SHA-256を確認しました（{hash}）",
   "Enter host, user@host, or ssh://user@host:port.":
     "host、user@host、ssh://user@host:portのいずれかの形式で入力してください。",
   "This name appears in the iori Host device list.":
@@ -574,11 +559,7 @@ const japanese: Record<string, string> = {
     "インストール中に、Windows ファイアウォールでiori Hostの受信接続を許可します。",
   "{user} on {host} is not an administrator, so installation over SSH is not available. Open iori Client on {host} and install iori Host using “This PC” in “Set up iori Host”. Windows will ask for an administrator password once during installation. Then, in iori Client on {host}, select Devices → Invite a new device, and read the invitation using “Connect with an invitation” on this device.":
     "{host}の{user}は管理者ではないため、SSHではインストールできません。{host}でiori Clientを開き、「iori Hostをセットアップする」の「この PC」でiori Hostをインストールしてください。インストール中に、Windowsの管理者のパスワードが1回求められます。その後、{host}のiori Clientの「デバイス」→「新しいデバイスを招待する」で表示した招待を、このデバイスの「招待で接続する」で読み取ってください。",
-  "iori Host does not support {platform}. Linux x64 and Windows x64 are supported.":
-    "iori Hostは{platform}に対応していません。対応しているのはLinux x64とWindows x64です。",
   "Choose another destination": "ほかの接続先を選んでください",
-  "The SSH connection to {host} was lost during installation. Retry.":
-    "インストール中に{host}とのSSH接続が切断されました。もう一度お試しください。",
   "Installed iori Host on {host} and registered this device.":
     "{host}にiori Hostをインストールし、このデバイスを登録しました。",
   "iori Host will stop when {user} logs out of {host}. To keep it running after logout, run this command with administrator privileges.":
@@ -669,12 +650,6 @@ const japanese: Record<string, string> = {
   "Remaining folders:": "残ったフォルダー:",
   "Restart {host}, then delete this folder on {host}.":
     "{host}を再起動してから、{host}でこのフォルダーを削除してください。",
-  "Could not uninstall iori Host. The iori entries could not be removed from CLI settings. You do not have permission to change the settings file. iori Host was restored to its state before uninstall and can still be used.":
-    "iori Hostをアンインストールできませんでした。CLIの設定からioriの項目を削除できませんでした。設定ファイルを変更する権限がありません。iori Hostはアンインストール前の状態に戻り、そのまま使えます。",
-  "Could not uninstall iori Host. Terminals and agents could not be stopped. iori Host is running, but will not start automatically after {host} restarts.":
-    "iori Hostをアンインストールできませんでした。TerminalとAgentを停止できませんでした。iori Hostは実行中ですが、{host}の再起動後は自動で起動しません。",
-  "Could not stop Terminals and agents: {error}":
-    "TerminalとAgentを停止できませんでした: {error}",
   "Could not stop Terminals and agents.":
     "TerminalとAgentを停止できませんでした。",
   "Could not uninstall iori Host.":
@@ -742,16 +717,12 @@ const japanese: Record<string, string> = {
     "このリポジトリにアクセスできるGitHubアカウントが、このHostにありません。",
   "The token does not have the {scope} permission.":
     "トークンに{scope}の権限がありません。",
-  "The token does not have enough permissions.":
-    "トークンの権限が不足しています。",
   "The repository {repository} was not found.":
     "リポジトリ{repository}が見つかりません。",
   "The repository was not found.": "リポジトリが見つかりません。",
   "Cannot connect to {site}.": "{site}に接続できません。",
   "{site} has reached its API rate limit.":
     "{site}のAPIの利用回数の上限に達しました。",
-  "{site} has reached its API rate limit. You can read again at {time}.":
-    "{site}のAPIの利用回数の上限に達しました。{time}以降にもう一度お試しください。",
   "Open Integrations": "連携を開く",
   "Open workspace settings": "ワークスペースの設定を開く",
   "Registered as {account}": "{account}として登録済み",
@@ -764,8 +735,6 @@ const japanese: Record<string, string> = {
   "Add site": "サイトを追加",
   "Site URL": "サイトのURL",
   "Token for the site to add": "追加するサイトのトークン",
-  "Enter a token with the read:repository and read:issue permissions. Add read:user to show the account name and to run automations from issues, and write:repository to let agents create pull requests.":
-    "read:repositoryとread:issueの権限を持つトークンを入力してください。アカウント名の表示とIssueからのAutomationの実行にはread:userを、AgentにPRを作成させるにはwrite:repositoryも追加してください。",
   "This Host can't use Credential Manager, so the token is saved in a file in the Host's data folder that only this user can read.":
     "このHostでは資格情報マネージャーを使えないため、トークンはHostのデータフォルダー内の、このユーザーだけが読み取れるファイルに保存します。",
   "This Host has no keyring, so the token is saved in a file in the Host's data folder that only this user can read.":
@@ -794,14 +763,10 @@ const japanese: Record<string, string> = {
   "Could not remove the token. Retry.":
     "トークンを削除できませんでした。もう一度お試しください。",
   "Remove the token for {site}?": "{site}のトークンを削除しますか？",
-  "This removes the token for {site} from this Host. Private repositories and Issues can no longer be read. The token itself stays usable until you revoke it on the site.":
-    "このHostから{site}のトークンを削除します。非公開のリポジトリとIssueは表示できなくなります。トークン自体は、サイトで無効にするまで使用できます。",
   "Run gh auth login in a Terminal on this Host.":
     "このHostのTerminalでgh auth loginを実行してください。",
   "Use gh auth switch in a Terminal on this Host to change the active account.":
     "このHostのTerminalでgh auth switchを実行して、アクティブなアカウントを切り替えてください。",
-  "Other workspaces using {host}{workspaces} use the same URL.":
-    "「{host}」を使うほかのワークスペース{workspaces}にも同じURLを使います。",
   "Enter an http or https URL.": "httpまたはhttpsのURLを入力してください。",
   "Could not save. Press Save or Enter to retry.":
     "保存できませんでした。もう一度お試しください。",
@@ -915,15 +880,9 @@ const japanese: Record<string, string> = {
   "Jump to latest": "最新へ",
   ", ": "、",
   Team: "Team",
-  "This team was changed on another device":
-    "このTeamは別のデバイスで変更されました",
-  "Reloading discards your unsaved changes on this device. Overwriting saves your changes as a new version, and the other device’s changes stay in History.":
-    "再読み込みすると、このデバイスでの未保存の変更は破棄されます。上書きすると、このデバイスでの変更が新しいバージョンになり、別のデバイスでの変更は履歴に残ります。",
   "Overwrote version {version}": "バージョン{version}を上書き",
   "Could not save the team. Try again.":
     "Teamを保存できませんでした。もう一度お試しください。",
-  "This team was deleted on another device":
-    "このTeamは別のデバイスで削除されました",
   "To keep your changes, save them as a new team.":
     "このデバイスでの変更を残すには、新しいTeamとして保存してください。",
   "Discard Changes": "変更を破棄",
@@ -984,10 +943,6 @@ const japanese: Record<string, string> = {
     "現在のOrchestratorを停止します。実行中の応答は中断されます。",
   "The orchestrator’s pending approvals, questions and unsent input won’t carry over.":
     "Orchestrator自身の承認待ちの操作や質問、入力中の内容は引き継がれません。",
-  "The Plan and Task records will be kept. Running and waiting children will continue as they are.":
-    "Planとタスクの記録は残ります。実行中と待機中の子はそのまま作業を続けます。",
-  "The Plan, a summary of the children’s work, report file locations and your note will be sent to {cli}. The full conversation won’t be sent.":
-    "{cli}にPlan、子の作業の要約、報告ファイルの場所、メモを送信します。会話の全文は送信しません。",
   "Changes apply only to the new session.":
     "変更は新しいセッションにのみ適用されます。",
   "If you don’t specify permissions, the CLI’s settings apply.":
@@ -1009,10 +964,6 @@ const japanese: Record<string, string> = {
   Thursday: "木曜日",
   Friday: "金曜日",
   Saturday: "土曜日",
-  "No automations yet. Create one to schedule an agent.":
-    "Automationはまだありません。Automationを作成して、Agentを実行するスケジュールを設定してください。",
-  "The automation and its history will be deleted. Started conversations will remain.":
-    "このAutomationと履歴を削除します。開始済みの会話は残ります。",
   "Skipped: previous conversation is working": "スキップ: 前回の会話が作業中",
   "Skipped: Host was stopped or asleep": "スキップ: Hostが停止またはスリープ中",
   "Skipped: automation was disabled": "スキップ: Automationが無効",
@@ -1039,10 +990,8 @@ const japanese: Record<string, string> = {
     "Automationを削除できませんでした。もう一度お試しください。",
 
   "Startup arguments": "起動時の引数",
-  "Used when opening or resuming this CLI. In a team, role settings override matching arguments.":
-    "このCLIを開くときと再開するときに使います。Teamでは、同じ項目に役割の設定が優先されます。",
-  "Could not save arguments. Try again.":
-    "引数を保存できませんでした。もう一度お試しください。",
+  "In a team, role settings override matching arguments.":
+    "Teamでは、同じ項目に役割の設定が優先されます。",
 
   "Child actions": "子の操作",
   "Stop child": "子を停止",
@@ -1063,11 +1012,7 @@ const japanese: Record<string, string> = {
   "Usage windows": "対象の利用枠",
   "Auto (1 day or longer, otherwise all)":
     "自動（1日以上の利用枠、なければすべて）",
-  "Below this, the candidate is not assigned.": "下回ると割り当てません。",
-  "When usage is above the ideal amount by more than this margin, other candidates are preferred.":
-    "理想の使用量からこの幅を超えると、ほかの候補を優先します。",
-  "Currently over pace. It is used after other available candidates.":
-    "現在、消費ペースを超えています。ほかに使える候補があるときは後回しになります。",
+  "Allowed margin above ideal usage.": "理想の使用量からの許容幅です。",
   "This candidate is currently over the usage pace and will be used after other candidates.":
     "今は消費ペースを超えているため後回しになります。",
   "Auto (lowest remaining)": "自動（残量が最少）",
@@ -1155,10 +1100,6 @@ const japanese: Record<string, string> = {
   "Could not load permission options.": "許可の選択肢を読み込めませんでした。",
   "1 automation": "Automation 1件",
   "{count} automations": "Automation {count}件",
-  "Save replacements in the selected teams and automations, and copy the concurrency limit if selected.":
-    "選択したTeamとAutomationのモデルを置換して保存します。同時実行の上限も選択すると、置換先にコピーして保存します。",
-  "Apply replacements to this team’s draft. Save the team to keep the changes.":
-    "このTeamの下書きに置換を反映します。変更を確定するにはTeamを保存してください。",
   "Could not load Automations. Retry or continue without Automations.":
     "Automationsを読み込めませんでした。再試行するか、Automationsを除いて続けてください。",
   "The source model limit stays unchanged. There is no version history. To undo the copy, change the limit in AI Agents.":
@@ -1189,14 +1130,13 @@ const japanese: Record<string, string> = {
     "既定のTeamの設定も解除されます。",
   "This role will be removed from the draft. The change takes effect when you save the team.":
     "下書きから役割を削除します。Teamを保存すると変更が反映されます。",
-  "Select a template.": "テンプレートを選択してください。",
   "There are no destination Hosts.": "コピー先のHostがありません。",
   "Only the saved team will be copied. Unsaved changes are not included.":
     "保存済みのTeamだけをコピーします。未保存の変更は含まれません。",
   "Hide from pickers and clear default": "選択肢に表示せず、既定も解除",
   "Team saved": "Teamを保存しました",
-  "Candidates within the pace margin are preferred and selected from top to bottom.":
-    "許容幅を超えていない候補を優先し、その中で上から順に選びます。",
+  "Candidates are chosen from top to bottom, favoring those within the pace margin.":
+    "許容幅内の候補を優先し、上から順に選びます。",
   "While a child keeps working, iori prompts the orchestrator to check on it at this interval. Each reminder uses the orchestrator’s tokens.":
     "子の作業が続いている間、この間隔でOrchestratorに確認を促します。確認を促すたびにOrchestratorのトークンを使用します。",
   "Increase interval": "間隔を長くする",
@@ -1226,8 +1166,8 @@ const japanese: Record<string, string> = {
     "Automationは保存しましたが、実行を確認できませんでした。履歴を確認してください。",
   "Could not confirm the run. Check History.":
     "実行を確認できませんでした。履歴を確認してください。",
-  "Changes to Enabled take effect immediately. You can run the automation manually even when it’s disabled.":
-    "「有効」の変更はすぐに反映されます。無効でも手動で実行できます。",
+  "You can run the automation manually even when it’s disabled.":
+    "無効でも手動で実行できます。",
   "Delete the automation “{name}”?": "Automation「{name}」を削除しますか？",
   "The automation, its history and content received via webhook will be deleted. Started conversations will remain.":
     "このAutomationと履歴、Webhookで受信した内容を削除します。開始済みの会話は残ります。",
@@ -1237,8 +1177,7 @@ const japanese: Record<string, string> = {
   "This Host only": "このHostのみ",
   "Runs one open issue at a time, only for labels added by this Host’s account after the automation is enabled. Creates a worktree for each issue or reuses one with the same name.":
     "有効化後にこのHostのアカウントがラベルを付けたOpenのIssueだけを、1件ずつ実行します。Issueごとにworktreeを作成し、同名のworktreeがあれば再利用します。",
-  "No automations yet. Select New automation to create one.":
-    "Automationはまだありません。「新しいAutomation」から作成してください。",
+  "No automations yet.": "Automationはまだありません。",
   "Last record": "前回の記録",
   "Manual run": "手動実行",
   "{count} Stopped": "停止 {count}件",
@@ -1283,20 +1222,16 @@ const japanese: Record<string, string> = {
   Delete: "削除",
   Rename: "名前の変更",
   Description: "説明",
-  "Start with a template or an existing team.":
-    "テンプレートか既存のTeamを選択してください。",
   Templates: "テンプレート",
   "Existing teams": "既存のTeam",
   Development: "Development",
   Research: "Research",
   Minimal: "Minimal",
   "When to call": "使う場面",
-  "The orchestrator reads this to choose where to delegate.":
-    "Orchestratorはこの内容をもとに委譲先を選びます。",
+  "The orchestrator uses this to choose a role.":
+    "Orchestratorが委譲先を選ぶ基準です。",
   "Concurrency limit": "同時実行の上限",
   Unlimited: "無制限",
-  "How many children in this role can run at once in a conversation using this team.":
-    "このTeamを使う会話で、この役割の子を同時に実行できる数",
   "Reuse child sessions": "子のセッションを再利用する",
   Reuse: "する",
   "Do not reuse": "しない",
@@ -1313,9 +1248,6 @@ const japanese: Record<string, string> = {
   High: "高",
   Medium: "中",
   Low: "低",
-  "Candidates are tried in this order.": "上から優先順に使います。",
-  "High and low lists are kept when this is off.":
-    "オフにしても、高・低の候補は保持されます。",
   "Not specified": "指定なし",
   Speed: "速度",
   Permissions: "許可",
@@ -1326,8 +1258,6 @@ const japanese: Record<string, string> = {
   "Copy to difficulty": "別の難易度へコピー",
   "Copy to role": "別の役割へコピー",
   "Replace model": "モデルを置換",
-  "Replace model across teams or within this team.":
-    "Team横断またはこのTeam内で、特定のモデル割り当てを別のモデルへ一括で置換します。",
   Scope: "対象",
   "This team only": "このTeamのみ",
   "All teams": "すべてのTeam",
@@ -1347,16 +1277,14 @@ const japanese: Record<string, string> = {
   "Automation {count}": "Automation {count}件",
   "Limit {limit}": "上限 {limit}",
   "Permission mapping": "許可の対応",
-  "Permissions differ by CLI and are not carried over automatically. Choose target permissions for each source permission as needed.":
-    "許可はCLIごとに異なるため、自動では引き継がれません。必要に応じて置換元の許可ごとに置換先の許可を選択してください。",
+  "Permissions differ by CLI and are not carried over automatically.":
+    "許可はCLIごとに異なるため、自動では引き継がれません。",
   "The target CLI has no permission options. Permissions will be cleared.":
     "置換先のCLIには許可の選択肢がないため、許可は指定なしになります。",
   Preview: "プレビュー",
   "Hidden teams": "非表示のTeam",
   "No version history. To undo, change these manually.":
     "バージョン履歴がないため、元に戻すには手動で変更します。",
-  "The source model limit stays unchanged. No version history.":
-    "置換元のモデルの上限は残ります。履歴がないため、元に戻すにはAI Agentsで変更します。",
   "Set {model} limit to {limit}": "{model}の上限を{limit}に設定",
   "(Separate by difficulty is off)": "（難易度で分けるがオフ）",
   "Removed as duplicate": "重複のため削除",
@@ -1389,8 +1317,6 @@ const japanese: Record<string, string> = {
   // eslint-disable-next-line iori/no-unknown-display -- Approved model-replacement warning text when the target usage source cannot be fetched.
   "{cli} usage limits are unavailable, so usage settings won’t apply to the target.":
     "{cli}の利用枠を取得できないため、置換先では利用枠の設定は適用されません。",
-  "{cli}: {window} below {minimum}% minimum":
-    "{cli}: {window}の残量が下限{minimum}%未満",
   "Could not save usage limits source. Try again.":
     "利用枠の参照先を保存できませんでした。もう一度お試しください。",
   "Permissions: {from} → {to}": "許可: {from} → {to}",
@@ -1402,12 +1328,8 @@ const japanese: Record<string, string> = {
   "Replaced 1 place in the draft.": "1か所を下書きに反映しました。",
   "Replaced {count} places in the draft.":
     "{count}か所を下書きに反映しました。",
-  "Could not replace models because some items changed or were deleted on another device. Reload and try again.":
-    "別のデバイスで変更または削除された項目があるため、置換できませんでした。最新の状態を読み込んでから、もう一度お試しください。",
   "Could not replace models. Try again.":
     "モデルを置換できませんでした。もう一度お試しください。",
-  "Could not load Automations. Retry or continue with teams only.":
-    "Automationsを読み込めませんでした。再試行するか、Teamのみで続けてください。",
   "Replaced model: {from} → {to} ({count})":
     "モデルを置換: {from} → {to}（{count}か所）",
   "#{position}": "{position}番目",
@@ -1420,13 +1342,9 @@ const japanese: Record<string, string> = {
   "Report fields": "報告の項目",
   "Orchestrator instructions": "Orchestratorへの指示",
   "Text sent to orchestrator": "Orchestratorに送る文章",
-  "Describe how to run the team. iori separately provides the delegation, revision and acceptance commands.":
-    "Teamの進め方を入力してください。委譲・差し戻し・受け入れのコマンドの使い方は書く必要はありません。",
+  "iori separately provides the delegation, revision and acceptance commands.":
+    "委譲・差し戻し・受け入れのコマンドの使い方は書く必要はありません。",
   Roles: "役割の一覧",
-  "Follow the project rules. Use iori commands to delegate, request revisions and accept reports. The orchestrator decides whether to accept.":
-    "プロジェクトの規則に従ってください。ioriのコマンドで委譲・差し戻し・受け入れを行ってください。受け入れるかどうかはOrchestratorが決めます。",
-  "Work within the request. Report results to the orchestrator using iori. Ask the orchestrator when a decision is needed.":
-    "依頼の範囲で作業してください。ioriで結果をOrchestratorへ報告してください。判断が必要なときはOrchestratorへ質問してください。",
   "Discard changes?": "変更を破棄しますか？",
   "Save changes?": "変更を保存しますか？",
   "Don't save": "保存しない",
@@ -1446,8 +1364,7 @@ const japanese: Record<string, string> = {
   "CLIs available on this Host": "このHostで使えるCLI",
   "All models": "すべてのモデル",
   "Model list": "モデルの一覧",
-  "No teams yet. Choose New team to create one from a template.":
-    "Teamはまだありません。「新しいTeam」からテンプレートを選んで作成してください。",
+  "No teams yet.": "Teamはまだありません。",
   "Could not save: enter a team name.":
     "保存できませんでした。Team名を入力してください。",
   "Could not save: enter a name for each role.":
@@ -1498,7 +1415,6 @@ const japanese: Record<string, string> = {
   "The JSON format is not valid (line {line}, column {column}).":
     "JSONの形式が正しくありません（行 {line}、列 {column}）。",
   "Add the definition of {name}?": "{name}の定義を追加しますか？",
-  "Overwrite the definition of {name}?": "{name}の定義を上書きしますか？",
   "Save the definition of {name}?": "{name}の定義を保存しますか？",
   "Using this definition does the following on the Host.":
     "この定義を使うと、Host上で次の操作が行われます。",
@@ -1510,7 +1426,6 @@ const japanese: Record<string, string> = {
   "Delete the definition of {name}?": "{name}の定義を削除しますか？",
   "Hooks that iori added to settings files are also deleted. The CLI's own settings and conversations, and running Terminals, are not affected.":
     "CLIの設定ファイルからioriが追加した項目も削除します。CLI本体の設定や会話、実行中のTerminalには影響しません。",
-  "Revert to the bundled definition?": "同梱の定義に戻しますか？",
   "The user definition is deleted.": "ユーザー定義は削除されます。",
   // 定義の形の誤りの理由。{…} は等幅で示す項目・値。
   "{field} must be a non-empty string":
@@ -1533,16 +1448,12 @@ const japanese: Record<string, string> = {
     "idはフォルダー名{folder}と同じにしてください。",
   "{field} must stay inside the definition folder":
     "{field}は定義のフォルダーの中のファイルにしてください。",
-  "{field} must start with ~ or be an absolute path":
-    "{field}は~で始まるパスか絶対パスにしてください。",
   "definition.json cannot be read": "definition.jsonを読み込めませんでした。",
   "Allow orchestrator input to children": "Orchestratorから子への入力を許可",
   "Allow parent input to children": "Orchestratorから子への入力を許可",
   "The orchestrator can send input to a child's Terminal, including answers to approval prompts. When off, the orchestrator can still read the child's screen and stop it.":
     "Orchestratorが子のTerminalに入力を送信できます。承認への回答も含みます。オフのときも、Orchestratorは子の画面の確認と停止ができます。",
   "Check on working children": "作業中の子を確認",
-  "While a child keeps working, the orchestrator reads its screen at this interval. Each check uses the orchestrator's tokens.":
-    "子の作業が続いている間、この間隔でOrchestratorが子の画面を確認します。確認のたびにOrchestratorのトークンを使用します。",
   "Remind children waiting on background commands":
     "バックグラウンドのコマンドを待つ子に確認を促す",
   "When a child ends its response while a background command keeps running, iori asks the child to check that command at this interval. Each reminder uses the child's tokens.":
@@ -1635,8 +1546,6 @@ const japanese: Record<string, string> = {
   "Remove from list": "一覧から削除",
   "Could not stop these processes:": "停止できなかったプロセス:",
   "Remove “{name}” from the list?": "「{name}」を一覧から削除しますか？",
-  "This removes only this Client’s list entry and connection information. Device registrations, data and programs on the Host stay unchanged. To use this Host again, connect with an invitation.":
-    "このClientの一覧と接続情報だけを削除します。Hostに登録したデバイス・データ・プログラムはそのまま残ります。このHostをまた使うときは、招待で接続してください。",
   "Uninstall requested": "アンインストールを開始しました",
   Connecting: "接続中",
   Checking: "確認中",
@@ -1727,7 +1636,6 @@ const japanese: Record<string, string> = {
     "この PCのHostから招待を取得できませんでした。Hostが起動していることを確認して、もう一度お試しください。",
   "Could not complete registration. Retry registration.":
     "登録を完了できませんでした。もう一度登録してください。",
-  "Choose how to add iori Host.": "iori Hostの追加方法を選んでください。",
   "Checking iori Host on this PC": "このPCのiori Hostを確認中",
 
   Version: "バージョン",
@@ -1753,8 +1661,6 @@ const japanese: Record<string, string> = {
   "{name} will be restarted.": "{name}を再起動します。",
   "{name} will be updated from {from} to {to}.":
     "{name}を{from}から{to}に更新します。",
-  "All open CLIs and Terminals will stop. CLI conversations can be resumed later.":
-    "開いているCLIとTerminalはすべて停止します。CLIの会話は後で再開できます。",
   "All open CLIs and Terminals will stop.":
     "開いているCLIとTerminalはすべて停止します。",
   "Work that will be interrupted": "中断される作業",
@@ -1839,8 +1745,6 @@ const japanese: Record<string, string> = {
   "Download and install": "ダウンロードしてインストール",
   "Downloading update": "ダウンロード中",
   "Installing update": "インストール中",
-  "Installation cancelled. You can try again.":
-    "インストールをキャンセルしました。もう一度お試しください。",
   "Continue installation": "インストールを続ける",
   "You are up to date": "最新のバージョンです",
   "Allow apps from this source in Android settings, then return to continue. If a list of apps appears, select iori.":
@@ -1866,8 +1770,6 @@ const japanese: Record<string, string> = {
     "Teamを読み込めませんでした。もう一度お試しください。",
   "Could not start the team. Check its orchestrator CLI settings and try again.":
     "Teamを開始できませんでした。OrchestratorのCLI設定を確認して、もう一度お試しください。",
-  "Could not configure notifications. Retry in notification settings.":
-    "通知を設定できませんでした。設定の「通知」でもう一度お試しください。",
   "iori receives notifications from connected Hosts.":
     "接続中のHostから通知を受け取ります。",
   "Connected in the background": "バックグラウンドで接続中",
@@ -1878,13 +1780,9 @@ const japanese: Record<string, string> = {
   "Receive notifications": "通知を受け取る",
   "Receive push notifications in this browser":
     "このブラウザでプッシュ通知を受け取る",
-  "Depending on your browser, notifications go through servers operated by Apple, Google, or other providers. Notification content is encrypted. Notifications include a preview of the conversation.":
-    "ブラウザに応じて、AppleやGoogleなどのサーバーを経由します。通知の内容は暗号化されます。通知に会話の一部が表示されます。",
   "Choose which notifications to receive.": "受け取る通知を選んでください。",
   "Connect over HTTPS to receive push notifications.":
     "プッシュ通知を受け取るには、HTTPSで接続してください。",
-  "Choose Add to Home Screen in the Share menu, then open iori from the Home Screen.":
-    "共有メニューで「ホーム画面に追加」を選び、ホーム画面からioriを開いてください。",
   "This browser doesn’t support push notifications.":
     "このブラウザはプッシュ通知に対応していません。",
   "Allow notifications for this site in your browser settings.":
@@ -1896,16 +1794,13 @@ const japanese: Record<string, string> = {
   "Could not set up notifications.": "通知を設定できませんでした。",
   "Could not turn off notifications.": "通知を停止できませんでした。",
   "Allow OS notifications": "OSの通知を許可",
-  "Background connection shows a persistent notification and uses battery. When it is off or notifications are denied, return to the app to check pending decisions.":
-    "通知が常に1件表示され、バッテリーを消費します。オフの場合や通知を拒否した場合は、アプリを開いてAttentionを確認してください。",
   "Keep connected in the background": "バックグラウンドで接続を維持",
   "Waiting for approval": "承認待ち",
   "Completion notifications": "完了の通知",
   "Attention notifications": "Attentionの通知",
   "Notify about repeated output (Experimental)":
     "出力の繰り返しを通知 (実験的)",
-  "Notify this device when a CLI keeps repeating the same output. Work won’t be interrupted automatically.":
-    "CLIが同じ内容を繰り返し出力すると、このデバイスに通知します。処理は自動で中断されません。",
+  "Work won’t be interrupted automatically.": "処理は自動で中断されません。",
   "Repeated output": "出力の繰り返し",
   "The CLI is repeating the same output.":
     "CLIが同じ内容を繰り返し出力しています。",
@@ -1918,8 +1813,6 @@ const japanese: Record<string, string> = {
   "Exit when the window closes": "ウィンドウを閉じたら終了する",
   "When the app is closed": "アプリを閉じているとき",
   "Don't receive": "受け取らない",
-  "Receive from Hosts on your LAN or VPN. Shows one ongoing notification and uses battery.":
-    "LAN・VPN内のHostから受け取ります。通知が常に1件表示され、バッテリーを消費します。",
   UnifiedPush: "UnifiedPush",
   "Receive through a UnifiedPush app, even outside your LAN or VPN. Notification contents are encrypted.":
     "LAN・VPNの外でも、UnifiedPushのアプリを通して受け取ります。通知の内容は暗号化されます。",
@@ -1946,7 +1839,6 @@ const japanese: Record<string, string> = {
   Teams: "Teams",
   Automations: "Automations",
   Records: "Records",
-  "No teams yet": "Teamはまだありません",
   "AI Agents": "AI Agents",
   "Add CLI": "CLIを追加",
   Name: "名前",
@@ -1993,8 +1885,6 @@ const japanese: Record<string, string> = {
   "New tab": "新しいタブ",
   "Resize sidebar": "サイドバーの幅を変更",
   "Toggle sidebar": "サイドバーの表示を切り替える",
-  "Select a worktree in the sidebar.":
-    "サイドバーからworktreeを選んでください。",
   "Open a folder with Add folder in the sidebar.":
     "サイドバーの「フォルダーを追加」から、フォルダーを開いてください。",
   "No shells on this Host": "このHostで使えるシェルはありません。",
@@ -2011,8 +1901,6 @@ const japanese: Record<string, string> = {
   "Open this Host": "このHostを開く",
   "Update address or device name": "接続先やデバイス名を更新する",
   "Update registration": "接続先と登録を更新する",
-  "Check the Host and address before registering.":
-    "Hostと接続先を確認してから登録してください。",
   "Run iori-host invite on the Host or choose Settings → Devices → Invite a new device on a registered device.":
     "Hostでiori-host inviteを実行するか、登録済みのデバイスの「設定」→「デバイス」→「新しいデバイスを招待する」で招待を発行してください。",
   "Scan the QR code or paste the invitation code.":
@@ -2099,8 +1987,6 @@ const japanese: Record<string, string> = {
   "Choose “Edit team” to set candidates.":
     "「Teamを編集」で候補を設定してください。",
   "Connect to a Host": "Hostに接続する",
-  "Use an invitation from iori-host invite on the Host or Devices → Invite a new device on a registered device.":
-    "Hostでiori-host inviteを実行するか、登録済みのデバイスで「デバイス」→「新しいデバイスを招待する」を選んで招待を発行し、下に貼り付けてください。",
   Invitation: "招待コード",
   "Register this browser": "このブラウザを登録",
   "Use an invitation from iori-web invite or Settings → Browsers in a registered browser.":
@@ -2109,8 +1995,6 @@ const japanese: Record<string, string> = {
   "web.Register": "登録",
   "This connection is not encrypted. Use HTTPS to protect your data.":
     "通信が暗号化されていません。データを保護するため、HTTPSでの接続をおすすめします。",
-  "This connection is not encrypted. Use HTTPS to protect your data. Your browser may restrict features such as clipboard access.":
-    "通信が暗号化されていません。データを保護するため、HTTPSでの接続をおすすめします。クリップボードなど一部の機能を使用できない場合があります。",
   "This invitation cannot be used. Create a new invitation.":
     "この招待コードは使えません。新しい招待コードを発行してください。",
   "Too many registration attempts. Try again later.":
@@ -2120,8 +2004,6 @@ const japanese: Record<string, string> = {
   "Could not connect to iori-web. Check your connection and try again.":
     "iori-webに接続できませんでした。接続を確認して、もう一度お試しください。",
   "Disconnected from iori-web.": "iori-webから切断されました。",
-  "Your browser registration has expired or been revoked. Register again with a new invitation.":
-    "ブラウザの登録が解除されたか、有効期限が切れました。新しい招待コードで再登録してください。",
   "This page and iori-web use different versions. Copy any unsaved drafts before reloading.":
     "このページとiori-webのバージョンが異なります。未保存の下書きをコピーしてから、ページを再読み込みしてください。",
   "Reload page": "ページを再読み込み",
@@ -2138,8 +2020,6 @@ const japanese: Record<string, string> = {
     "ブラウザの一覧を読み込めませんでした。もう一度お試しください。",
   "Could not create the invitation. Retry.":
     "招待を発行できませんでした。もう一度お試しください。",
-  "This browser will disconnect immediately. To use iori again, register it with a new invitation.":
-    "このブラウザの接続をすぐに切断します。再びioriを使用するには、新しい招待コードで再登録してください。",
   "No registered browsers will remain. To use the WebUI again, run iori-web invite on the server to create a new invitation.":
     "登録済みのブラウザがなくなるため、再度使うにはサーバーで iori-web invite を実行して招待を発行し直す必要があります。",
   "Enlarge QR code": "QRコードを拡大",
@@ -2154,8 +2034,6 @@ const japanese: Record<string, string> = {
     "カメラを起動できませんでした。招待コードを貼り付けてください。",
   "Camera QR scanning requires HTTPS. Paste the invitation instead.":
     "カメラでのQRコード読み取りにはHTTPSが必要です。招待コードを貼り付けてください。",
-  "This QR code is not an iori Host invitation. Paste the invitation instead.":
-    "このQRコードはiori Hostの招待コードではありません。招待コードを貼り付けてください。",
   "Confirm registration": "登録の確認",
   Host: "Host",
   Address: "接続先",
@@ -2201,8 +2079,6 @@ const japanese: Record<string, string> = {
     "Relayの設定を保存できませんでした。このHostに再接続して、もう一度お試しください。",
   "No available shells were found on this Host.":
     "このHostで使用できるシェルが見つかりませんでした。",
-  "Used when you open a new Terminal on this Host.":
-    "このHostで新しいTerminalを開くときに使用します。",
   "Only this browser will disconnect from the Host and remove it from its list. Saved connection information stays in iori-web. Device registrations, data and programs on the Host stay unchanged. To use this Host again, connect with an invitation.":
     "このブラウザの一覧からHostを削除し、このブラウザからの接続を終了します。ほかのブラウザの一覧には影響しません。iori-webに保存した接続情報と、Host側のデバイス登録・データ・プログラムは残ります。このHostをまた使うときは、招待で接続してください。",
   "This removes the Host from this device’s list and ends the connection. Saved connection information stays on this device. Device registrations, data and programs on the Host stay unchanged. To use this Host again, connect with an invitation.":
@@ -2214,8 +2090,6 @@ const japanese: Record<string, string> = {
   "When this is off, iori keeps running in the notification area.":
     "オフの場合、ioriは通知領域で実行を続けます。",
   "Completion and failure notifications": "完了と失敗の通知",
-  "Notify this browser when a CLI keeps repeating the same output. Work won’t be interrupted automatically.":
-    "CLIが同じ内容を繰り返し出力すると、このブラウザに通知します。処理は自動で中断されません。",
   "Could not set up notifications. Try again.":
     "通知を設定できませんでした。もう一度お試しください。",
   "Right-click in Terminal and CLI screens":
@@ -2267,9 +2141,6 @@ const japanese: Record<string, string> = {
   "This site is already listed. You’re registering a token for {site}.":
     "このサイトはすでに一覧にあります。{site}のトークンを登録します。",
   "Invite a new device": "新しいデバイスを招待する",
-  "Valid for 10 minutes. Can be used once.": "10分間・1回だけ使えます。",
-  "Creating a new invitation invalidates the previous one.":
-    "新しく発行すると、それまでの招待は使えなくなります。",
   "This invitation has expired.": "招待の期限が切れました。",
   "This invitation was invalidated by a newer invitation.":
     "新しい招待が発行されたため、この招待は使えなくなりました。",
@@ -2278,8 +2149,6 @@ const japanese: Record<string, string> = {
   Webhook: "Webhook",
   Issue: "Issue",
   "Run from issues": "Issueから実行する",
-  "Runs each open issue labeled by this Host's account, one at a time, in a new worktree per issue.":
-    "このHostのアカウントがラベルを付けたOpenのIssueごとに、新しいworktreeでAutomationを1件ずつ実行します。",
   Label: "ラベル",
   "This folder's repository has no known forge.":
     "このフォルダーのリポジトリのForgeがわかりません。",
@@ -2325,8 +2194,6 @@ const japanese: Record<string, string> = {
     "このデバイスからこのHostに接続できなくなります。Hostのファイルと作業、このデバイスに残っているデータは削除されません。",
   "All browsers using this iori-web server will lose access to this Host. Files and work on the Host, and data in iori-web, are not deleted.":
     "このiori-webを使うすべてのブラウザが、このHostに接続できなくなります。Hostのファイルと作業、iori-webに残っているデータは削除されません。",
-  "This device’s registration was revoked.":
-    "このデバイスの登録は解除されました。",
   "Get a new invitation and register again.":
     "新しい招待を取得して、再登録してください。",
   "Register again": "再登録",
@@ -2346,8 +2213,6 @@ const japanese: Record<string, string> = {
     "Hostで操作を処理できませんでした。もう一度お試しください。",
   "Could not read the QR code. Paste the invitation instead.":
     "QRコードを読み取れませんでした。招待コードを貼り付けてください。",
-  "Could not copy. Select and copy the invitation below.":
-    "コピーできませんでした。下の招待コードを選んでコピーしてください。",
   Retry: "再試行",
   "Retry saving": "保存を再試行",
   Save: "保存",
@@ -2371,15 +2236,9 @@ const japanese: Record<string, string> = {
   "Close 1 terminal": "1件を閉じる",
   "Select at least one terminal to close.":
     "閉じるTerminalを1件以上選択してください。",
-  "Closing a team's orchestrator cannot be resumed as the same team conversation. Work files and records remain.":
-    "Orchestratorの会話を閉じると、同じTeam会話として再開できません（作業ファイルと記録は残ります）。",
   "New work started while confirming. Review the list and confirm again.":
     "確認中に新しい作業が始まりました。一覧を確認してからもう一度お試しください。",
   "Started {time}": "{time} 開始",
-  "Close 1 terminal. Its process will be stopped and its saved screen will be removed.":
-    "1件のTerminalを閉じます。プロセスを停止し、保存した画面を削除します。",
-  "Close {count} terminals. Their processes will be stopped and their saved screens will be removed.":
-    "{count}件のTerminalを閉じます。プロセスを停止し、保存した画面を削除します。",
   "Could not close 1 terminal.": "1件のTerminalを閉じられませんでした。",
   "Could not close {count} terminals.":
     "{count}件のTerminalを閉じられませんでした。",
@@ -2394,10 +2253,6 @@ const japanese: Record<string, string> = {
   "Previous match": "前の一致項目",
   "Next match": "次の一致項目",
   "Opening terminal…": "Terminalを起動中",
-  "Could not open this terminal. Refresh the list to check its state.":
-    "Terminalを開けませんでした。一覧を更新して状態を確認してください。",
-  "Could not reopen this terminal. Refresh the list to check its state.":
-    "Terminalを開き直せませんでした。一覧を更新して状態を確認してください。",
   "Could not listen for terminal updates.":
     "Terminalの更新を受け取れませんでした。",
   "Input could not be sent. Check the connection before continuing.":
@@ -2527,8 +2382,6 @@ const japanese: Record<string, string> = {
   "Close window": "閉じる",
   "Double-click a tab to maximize": "タブをダブルクリックで最大化",
   "No shells found": "シェルが見つかりませんでした",
-  "No shells were returned by this Host":
-    "このHostで使えるシェルはありません。",
   "Open tabs": "開いているタブ",
   "Opened folder": "開いたフォルダー",
   "Could not reorder folders. Retry.":
@@ -2672,8 +2525,6 @@ const japanese: Record<string, string> = {
     "このファイルは完全に削除され、元に戻せません。",
   "This permanently deletes the folder and everything inside it, and cannot be undone.":
     "このフォルダーと中身のすべてが完全に削除され、元に戻せません。",
-  "This deletes the link only. Its target will remain.":
-    "リンクのみを削除します。リンク先の対象は残ります。",
   "An item with this name already exists.": "同じ名前の項目が既にあります。",
   "Enter a valid name.": "有効な名前を入力してください。",
   "Could not complete this operation.": "操作を完了できませんでした。",
@@ -2682,8 +2533,6 @@ const japanese: Record<string, string> = {
   Edit: "編集",
   Saving: "保存中",
   "Read-only": "閲覧専用",
-  "Large or unsupported text files open read-only.":
-    "大きいファイルや長い1行、通常のUTF-8でないファイルは閲覧専用で開きます。",
   "This file changed outside iori.": "このファイルは外部で変更されました。",
   "Working tree": "作業ツリー",
   "Branch diff": "ブランチ全体",
@@ -2756,13 +2605,9 @@ const japanese: Record<string, string> = {
   "Keep Transferring": "転送を続ける",
   "Cancel Transfers": "転送をキャンセル",
   "Quick Open": "Quick Open",
-  "Jump to worktree, Agent, Terminal, or PR…":
-    "worktree、Agent、Terminal、PRへ移動…",
   "To check": "確認が必要",
   Recent: "最近使った項目",
-  "No worktrees or Agents yet.": "worktreeやAgentはまだありません。",
   "Active only": "作業中のみ",
-  "No active worktrees.": "作業中のworktreeはありません。",
   Pin: "ピン留め",
   Unpin: "ピン留めを解除",
   Archive: "アーカイブ",
@@ -2783,8 +2628,6 @@ const japanese: Record<string, string> = {
     "各行に名前とコマンドの両方を入力してください。",
   "Command to run before deleting a worktree":
     "worktree削除前に実行するコマンド",
-  "Runs in the worktree after stopping its CLI and Terminal and before deleting the worktree. If it fails, the worktree is not deleted.":
-    "対象 worktree の CLI・Terminal を停止した後、worktree を削除する前に実行します。失敗したときは worktree を削除しません。",
   "Edit commands": "コマンドを編集",
   "Edit commands…": "コマンドを編集…",
   "command.restart": "再起動",
@@ -2818,8 +2661,6 @@ const japanese: Record<string, string> = {
   "No CLIs registered": "登録済みのCLIはありません",
   "settings.files": "ファイル",
   Exclude: "除外",
-  "Configure glob patterns to exclude files and folders from the file tree, file search, workspace search, and ZIP downloads. Direct paths and open tabs are not affected.":
-    "ファイルツリー、ファイル名の絞り込み、ワークスペース内検索、フォルダーのZIPダウンロードから除外するファイルとフォルダーの glob パターンを設定します。パスの直接指定や開いているタブには影響しません。",
   "Edit Exclude Item": "除外項目を編集",
   "Remove Exclude Item": "除外項目を削除",
   "Add Pattern": "パターンを追加",

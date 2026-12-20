@@ -25,6 +25,7 @@ import {
   visibleTerminal,
   sendLine,
   terminalId,
+  useLoopbackHost,
 } from "./fixtures/test.ts";
 import {
   clickFilesAction,
@@ -159,17 +160,6 @@ fractionalTextTest(
     await expect(path.locator("[data-iori-full-name]")).toHaveText("index.ts");
   },
 );
-
-async function useLoopbackHost(app: App) {
-  await app.host.stop();
-  await writeFile(
-    join(app.folder, "..", "iori-host", "network.json"),
-    JSON.stringify({ scope: "loopback" }),
-  );
-  await app.host.start();
-  await app.registerHost(app.host);
-  expect((await app.request("host.info", {})).connectionScope).toBe("loopback");
-}
 
 test(
   "同じPCのFilesからOSのファイルマネージャーで表示できる",

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { CornerDownRight } from "lucide-react";
 import { MiddleEllipsis } from "../MiddleEllipsis.tsx";
 import type {
@@ -19,9 +19,16 @@ import {
   DialogTitle,
 } from "../components/ui/dialog.tsx";
 import { notices } from "../notices.ts";
+import { hostPathKey } from "../host-path.ts";
 import { basename } from "../workspace-panel.tsx";
 import { randomUuid } from "../random-uuid.ts";
 import { terminalRequest, TerminalRequestError } from "./terminal-api.ts";
+import { TerminalNumber } from "./TerminalNumber.tsx";
+import {
+  terminalClosePreview,
+  withTerminalNumber,
+  type ClosePreview,
+} from "./terminal-disambiguation.ts";
 
 type CloseTarget = {
   hostKey: string;
@@ -30,12 +37,11 @@ type CloseTarget = {
   worktreeLabels?: Record<string, string>;
 };
 
-type Confirmation = CloseTarget & {
-  operationId: string;
-  items: TerminalCloseItem[];
-  selectedIds: Set<string>;
-  revision: number;
-};
+type Confirmation = CloseTarget &
+  ClosePreview & {
+    operationId: string;
+    revision: number;
+  };
 
 const workStates = {
   running: "Running",
@@ -104,18 +110,36 @@ function closeParams({ paths, items, selectedIds }: Confirmation) {
 export function useTerminalCloseAll({
   connectionIdOf,
   terminalLists,
+  childTerminalIdsOf,
   onClosed,
   onRefresh,
   t,
 }: {
   connectionIdOf: (hostKey: string) => string | undefined;
   terminalLists: Record<string, TerminalListResult>;
+  childTerminalIdsOf: (hostKey: string) => ReadonlySet<string>;
   onClosed: (hostKey: string, terminalIds: string[]) => void;
   onRefresh: (hostKey: string) => void;
   t: (key: string) => string;
 }) {
   const [confirmation, setConfirmation] = useState<Confirmation>();
   const [busy, setBusy] = useState(false);
+  const cancelButton = useRef<HTMLButtonElement>(null);
+  const [readyRevision, setReadyRevision] = useState(0);
+  const revision = confirmation?.revision ?? 0;
+  useLayoutEffect(() => {
+    if (revision === 0) {
+      setReadyRevision(0);
+      return;
+    }
+    // A second click must not confirm work that was missing from the first list.
+    cancelButton.current?.focus({ preventScroll: true });
+    const timer = window.setTimeout(() => setReadyRevision(revision), 800);
+    return () => window.clearTimeout(timer);
+  }, [revision]);
+
+  const latest = useRef({ terminalLists, childTerminalIdsOf });
+  latest.current = { terminalLists, childTerminalIdsOf };
 
   const close = async (target: CloseTarget | Confirmation) => {
     const { hostKey, paths, label, worktreeLabels } = target;
@@ -147,20 +171,18 @@ export function useTerminalCloseAll({
         return;
       }
       if (result.confirmationRequired === true) {
-        const items = result.items ?? [];
-        const selectedIds = new Set(items.map((item) => item.id));
-        // A recheck only returns selected terminals. Keep the others available.
-        const unchecked = previous
-          ? previous.items.filter((item) => !previous.selectedIds.has(item.id))
-          : [];
         setConfirmation({
           hostKey,
           paths,
           label,
           worktreeLabels,
           operationId: previous?.operationId ?? randomUuid(),
-          items: [...items, ...unchecked],
-          selectedIds,
+          ...terminalClosePreview(
+            result.items ?? [],
+            latest.current.terminalLists[hostKey],
+            latest.current.childTerminalIdsOf(hostKey),
+            previous,
+          ),
           revision: previous ? previous.revision + 1 : 0,
         });
         return;
@@ -300,9 +322,15 @@ export function useTerminalCloseAll({
                   <span className="flex min-w-0 items-baseline justify-between gap-2">
                     <span
                       className="min-w-0 font-medium [overflow-wrap:anywhere]"
-                      title={item.name}
+                      title={withTerminalNumber(
+                        item.name,
+                        confirmation.displayNumbers.get(item.id),
+                      )}
                     >
                       {item.name}
+                      <TerminalNumber
+                        value={confirmation.displayNumbers.get(item.id)}
+                      />
                     </span>
                     <span
                       data-iori-close-all-work={
@@ -311,8 +339,8 @@ export function useTerminalCloseAll({
                       data-iori-close-all-work-state={item.state}
                       className={
                         item.state
-                          ? "max-w-1/2 shrink-0 text-right text-xs font-medium text-status-waiting-text [overflow-wrap:anywhere]"
-                          : "shrink-0 text-xs text-muted-foreground"
+                          ? "ml-auto max-w-1/2 shrink-0 text-right text-xs font-medium text-status-waiting-text [overflow-wrap:anywhere]"
+                          : "ml-auto max-w-full shrink-0 text-xs text-muted-foreground [overflow-wrap:anywhere]"
                       }
                     >
                       {workLabel(item)}
@@ -321,8 +349,9 @@ export function useTerminalCloseAll({
                   <span className="text-2xs text-muted-foreground [overflow-wrap:anywhere]">
                     {[
                       item.subtitle,
-                      confirmation.worktreeLabels?.[item.worktreePath] ??
-                        basename(item.worktreePath),
+                      confirmation.worktreeLabels?.[
+                        hostPathKey(item.worktreePath)
+                      ] ?? basename(item.worktreePath),
                       t("Started {time}").replace(
                         "{time}",
                         formatStartTime(item.createdAt),
@@ -358,11 +387,12 @@ export function useTerminalCloseAll({
             ))}
           </div>
         </DialogBody>
-        <DialogFooter className="shrink-0 max-md:flex-col-reverse short-landscape:flex-row short-landscape:justify-end">
+        <DialogFooter className="shrink-0 short-landscape:flex-row short-landscape:justify-end">
           <Button
+            ref={cancelButton}
             variant="outline"
             data-iori-action="terminal-close-all-cancel"
-            className="max-md:min-h-11 max-md:w-full max-md:text-sm short-landscape:w-auto"
+            className="max-sm:min-h-11 max-sm:w-full max-sm:text-sm short-landscape:w-auto"
             disabled={busy}
             onClick={() => setConfirmation(undefined)}
           >
@@ -371,9 +401,9 @@ export function useTerminalCloseAll({
           <Button
             variant="destructive"
             data-iori-action="terminal-close-all-confirm"
-            className="max-md:min-h-11 max-md:w-full max-md:text-sm short-landscape:w-auto"
+            className="max-sm:min-h-11 max-sm:w-full max-sm:text-sm short-landscape:w-auto"
             pending={busy}
-            disabled={busy || selectedCount === 0}
+            disabled={busy || selectedCount === 0 || revision > readyRevision}
             onClick={() => void close(confirmation)}
           >
             {selectedCount === 1

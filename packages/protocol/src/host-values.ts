@@ -333,6 +333,8 @@ export interface Worktree {
   port?: number;
   path: string;
   branch?: string;
+  /** Unix milliseconds, when the worktree's creation time is available. */
+  createdAt?: number;
   detached: boolean;
   primary: boolean;
   merged?: boolean;
@@ -602,6 +604,11 @@ export function parseWorktree(value: unknown): Worktree {
       ? {}
       : { branch: nonEmptyString(branch, "branch") }),
     ...optionalPort(input.port),
+    ...(typeof input.createdAt === "number" &&
+    Number.isInteger(input.createdAt) &&
+    input.createdAt > 0
+      ? { createdAt: input.createdAt }
+      : {}),
     detached: input.detached,
     primary: input.primary,
     ...(input.merged === undefined

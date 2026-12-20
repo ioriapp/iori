@@ -1,7 +1,12 @@
 import { parseGitWorktrees } from "../worktree-list.ts";
 import { worktreeTitleSlug } from "@iori/protocol";
 import { worktreeOptions } from "../worktree-creation.ts";
-import { recordWorktreeBase, worktreeState } from "../worktree-state.ts";
+import {
+  recordWorktreeBase,
+  recordWorktreeCreatedAt,
+  worktreeState,
+  type WorktreeTarget,
+} from "../worktree-state.ts";
 import { basename, dirname, join, relative } from "node:path";
 import { realpath, readFile, lstat } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
@@ -177,8 +182,9 @@ export async function worktreeBranch(
 export async function branchRemovable(
   path: string,
   branch: string,
+  extraTargets?: readonly WorktreeTarget[],
 ): Promise<boolean> {
-  const state = await worktreeState(path, branch);
+  const state = await worktreeState(path, branch, extraTargets);
   return state.merged || state.createdCommits === 0;
 }
 export async function deleteWorktreeBranch(
@@ -201,11 +207,29 @@ export async function removeChildWorktree(
   beforeRemove?: () => Promise<void>,
 ): Promise<string | undefined> {
   await checkChildWorktreeRemoval(parent, child);
-  const branch = await worktreeBranch(child);
-  const isCreatedBranch = Boolean(branch && branch === createdBranch);
-  const shouldDeleteBranch =
-    isCreatedBranch && (discard || (await branchRemovable(child, branch!)));
+  // The removal command can change either HEAD before we decide what to keep.
   await beforeRemove?.();
+  const branch = await worktreeBranch(child);
+  const isCreatedBranch = branch !== undefined && branch === createdBranch;
+  let shouldDeleteBranch = isCreatedBranch && discard;
+  if (isCreatedBranch && !discard) {
+    const parentBranch = await worktreeBranch(parent);
+    const head =
+      parentBranch && parentBranch !== branch
+        ? await collectGit(
+            parent,
+            ["rev-parse", "--verify", "HEAD"],
+            undefined,
+            [0, 128],
+          )
+        : undefined;
+    const sha = head?.code === 0 ? head.stdout.toString("utf8").trim() : "";
+    shouldDeleteBranch = await branchRemovable(
+      child,
+      branch,
+      parentBranch && sha ? [{ name: parentBranch, sha }] : [],
+    );
+  }
   // Do not retry with force, unlock or prune after Git's refusal.
   try {
     await collectGit(parent, [
@@ -340,4 +364,5 @@ export async function addGitWorktree(
   base: string,
 ): Promise<void> {
   await collectGit(cwd, ["worktree", "add", "-b", branch, "--", path, base]);
+  await recordWorktreeCreatedAt(path);
 }

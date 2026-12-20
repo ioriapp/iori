@@ -141,6 +141,32 @@ test("指定したブランチから日本語名のworktreeを作る", (t) =>
     );
   }));
 
+test("ioriと外部のGitで作ったworktreeの作成日時をHostの再起動後も保つ", (t) =>
+  runHostTest(t, async ({ client, dataRoot, restart }) => {
+    const { path, git, add } = await repository(dataRoot);
+    const external = add("external-zeta");
+    add("external-alpha");
+    await create(client, path, "zeta");
+    await create(client, path, "alpha");
+    const dates = (folder) =>
+      Object.fromEntries(
+        folder.worktrees
+          .filter((item) => !item.primary)
+          .map((item) => [item.branch, item.createdAt]),
+      );
+    const { folder } = await client.request("folders.open", { path });
+    const before = dates(folder);
+    assert.ok(before["external-zeta"] > 0);
+    assert.ok(before["external-zeta"] < before["external-alpha"]);
+    assert.ok(before["external-alpha"] < before.zeta);
+    assert.ok(before.zeta < before.alpha);
+
+    await commit(git, external, "later");
+    client = await restart();
+    const { folders } = await client.request("folders.history");
+    assert.deepEqual(dates(folders.find((item) => item.path === path)), before);
+  }));
+
 test("重複した名前のworktreeは上書きしない", (t) =>
   runHostTest(t, async ({ client, dataRoot }) => {
     const { path } = await repository(dataRoot);
@@ -860,8 +886,8 @@ test("取り込み済みのworktreeを変更の有無にかかわらず一覧に
       includeAll: true,
     });
     assert.deepEqual(
-      preview.items.map((item) => item.path).sort(),
-      [merged, dirty, untracked].sort(),
+      preview.items.map((item) => item.path),
+      [merged, dirty, untracked],
     );
     assert.deepEqual(
       preview.items.find((item) => item.path === dirty).changes,
@@ -1084,7 +1110,7 @@ async function teamParent(client, root, cwd, launch = {}, observePids = false) {
     parent,
     parentId: summary.id,
     events,
-    async delegate(title, worktree = "new") {
+    async delegate(title, worktree = "new", repo) {
       const result = await actorCommand(parent, title, [
         "delegate",
         "--role",
@@ -1095,6 +1121,7 @@ async function teamParent(client, root, cwd, launch = {}, observePids = false) {
         title,
         "--worktree",
         worktree,
+        ...(repo ? ["--repo", repo] : []),
         "--body",
         "AUTO_REPORT_COMPLETED",
       ]);
@@ -1248,6 +1275,48 @@ test("親の削除では専用の子worktreeを削除し、既存のworktreeは�
       git(existing, "rev-parse", "HEAD"),
     );
   }));
+
+for (const selected of ["子", "親"]) {
+  test(`別のリポジトリに同名ブランチがあるとき、選択した${selected}のブランチだけを削除する`, (t) =>
+    runHostTest(t, async ({ client, dataRoot }) => {
+      const { path, git, add } = await repository(dataRoot);
+      const other = join(dataRoot, "other");
+      git(path, "clone", path, other);
+      git(other, "config", "user.name", "Worktree E2E");
+      git(other, "config", "user.email", "worktree@localhost");
+      const parent = add("feature");
+      const team = await teamParent(client, dataRoot, parent);
+      const child = await team.delegate("child", "new", other);
+      git(child.cwd, "branch", "-m", "feature");
+      await commit(git, parent, "parent-change");
+      await commit(git, child.cwd, "child-change");
+      const preview = await client.request("worktrees.preview", {
+        path: parent,
+      });
+      const deleteChild = selected === "子";
+      // A new commit on the branch being kept does not require reconfirmation.
+      if (!deleteChild) await commit(git, child.cwd, "keep");
+      const result = await client.request("worktrees.remove", {
+        previewId: preview.id,
+        paths: [parent],
+        branches: ["feature"],
+        branchPaths: [deleteChild ? child.cwd : parent],
+        recheck: true,
+      });
+      assert.deepEqual(result.outcomes, [
+        { path: child.cwd, removed: true },
+        { path: parent, removed: true },
+      ]);
+      assert.equal(
+        git(path, "branch", "--list", "feature"),
+        deleteChild ? "feature" : "",
+      );
+      assert.equal(
+        git(other, "branch", "--list", "feature"),
+        deleteChild ? "" : "feature",
+      );
+    }));
+}
 
 test("Gitから削除された子のフォルダーが残っていても親のworktreeを削除できる", (t) =>
   runHostTest(t, async ({ client, dataRoot, stage }) => {
@@ -2246,7 +2315,44 @@ test("親のworktree削除で親子のCLIプロセスを停止する", (t) =>
     assert.equal(await exists(existing), true);
   }));
 
-test("finish --worktree removeは画面の削除と同じ決まりで子のブランチも削除する", (t) =>
+for (const [scenario, command] of [
+  ["マージした子のブランチも削除する", ["merge", "--no-edit"]],
+  ["cherry-pickした子のブランチも削除する", ["cherry-pick"]],
+  ["取り込んでいない子のブランチは残す", undefined],
+]) {
+  test(`finish --worktree removeは親の作業ブランチに${scenario}`, (t) =>
+    runHostTest(t, async ({ client, dataRoot }) => {
+      const { path, git, add } = await repository(dataRoot);
+      git(path, "update-ref", "refs/remotes/origin/main", "main");
+      const parentPath = add("feature");
+      const team = await teamParent(client, dataRoot, parentPath);
+      const child = await team.delegate("child");
+      const branch = git(child.cwd, "branch", "--show-current");
+      await commit(git, child.cwd, "child-change");
+      await commit(git, parentPath, "parent-change");
+      if (command) git(parentPath, ...command, branch);
+
+      const result = await actorCommand(team.parent, "finish", [
+        "finish",
+        child.id,
+        "--decision",
+        "accept",
+        "--reason",
+        "accepted",
+        "--worktree",
+        "remove",
+      ]);
+      assert.equal(await exists(child.cwd), false);
+      assert.equal(
+        git(path, "branch", "--list", branch),
+        command ? "" : branch,
+      );
+      if (!command)
+        assert.match(result.text, /kept because it has unmerged commits/);
+    }));
+}
+
+test("finish --worktree removeはmainへの取り込みや--discardの指定に応じて子のブランチを削除する", (t) =>
   runHostTest(t, async ({ client, dataRoot }) => {
     const { path, git, add } = await repository(dataRoot);
     const parentPath = add("finish-branch-parent");

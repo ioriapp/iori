@@ -31,7 +31,7 @@ export function BoardAttention({
   return (
     <section
       aria-label="Attention"
-      className="border-b border-border px-4 py-3 @3xl:px-6"
+      className="shrink-0 border-b border-border px-4 py-3 @3xl:px-6 @3xl/tall-board:max-h-[30%] @3xl/tall-board:overflow-y-auto"
     >
       <div className="mb-2 flex items-center justify-between gap-2">
         <h2 className="flex items-center gap-1.5 font-heading text-sm font-semibold text-status-waiting-text">

@@ -90,7 +90,9 @@ export class ApprovalBroker {
     pending.response.end(
       JSON.stringify(decision ? { decision } : { accepted: true }),
     );
-    route.end(pending.id);
+    // respondApproval resumes the CLI after sending a decision. A channel
+    // closed without a decision may still have a prompt in the CLI.
+    if (!decision) route.end(pending.id);
   }
   cancel(terminalId: string) {
     const route = this.#terminals.get(terminalId);

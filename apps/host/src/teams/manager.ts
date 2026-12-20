@@ -100,6 +100,10 @@ const ok = (text: string, data?: unknown): CommandResult => ({
   ...(data === undefined ? {} : { data }),
 });
 
+function defaultHandoffCandidate(team: Team, conversation: TeamConversation) {
+  return team.parent.cli ? team.parent : conversation.parent;
+}
+
 const interruptKeys = {
   esc: { sequence: "\u001b", keyName: "escape" },
   "ctrl-c": { sequence: "\u0003", keyName: "ctrl-c" },
@@ -1321,6 +1325,13 @@ export class TeamManager {
       note,
     });
   }
+  handoffCandidate(conversationId: string): Response<Candidate> {
+    const conversation = this.#conversations.get(conversationId);
+    if (!conversation) return failure("invalid_request");
+    const team = this.store.readTeam(conversation.teamId)?.saved;
+    if (!team) return failure("invalid_request");
+    return succeeded(defaultHandoffCandidate(team, conversation));
+  }
   async handoff(
     context: StoreContext,
     params: TeamParamsByMethod["team.handoff"],
@@ -1340,7 +1351,7 @@ export class TeamManager {
     const team = this.store.readTeam(conversation.teamId)?.saved;
     if (!previous || !team) return failure("invalid_request");
     const parent =
-      params.candidate ?? (team.parent.cli ? team.parent : conversation.parent);
+      params.candidate ?? defaultHandoffCandidate(team, conversation);
     const parentRouteId = randomUUID();
     const previousRouteId = conversation.parentRouteId ?? conversation.id;
     const older = conversation.previousParentTerminalId;
@@ -1401,6 +1412,10 @@ export class TeamManager {
         };
         const result = this.store.transaction(() => {
           this.store.putTeamConversation(next);
+          this.store.transferTerminalDisplayNumber(
+            previousTerminalId,
+            next.terminalId,
+          );
           this.store.setLastUsedCli(parent.cli);
           const result = {
             conversationId,

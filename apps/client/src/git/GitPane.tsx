@@ -59,7 +59,12 @@ import { CommitDetail } from "./CommitDetail.tsx";
 import { ChangeIcon, areaName, areaOrder, kindName } from "./changes.tsx";
 import { ReadingError } from "../reading/ReadingError.tsx";
 import { ReadingEmpty, ReadingLoading } from "../reading/ReadingStates.tsx";
-import { ChangesTreeList, ChangeRow } from "./ChangesTree.tsx";
+import {
+  ChangesTreeList,
+  ChangeRow,
+  useChangesTree,
+  type ChangesTreeNode,
+} from "./ChangesTree.tsx";
 import {
   DiffCommentsBar,
   formatDiffCommentsForAgent,
@@ -151,6 +156,25 @@ type Counts = ReadResultByMethod["git.status"]["counts"];
 type Row =
   | { section: GitChangeArea; count: number }
   | { area: GitChangeArea; index: number };
+
+function changePaths(entry: GitChangeEntry) {
+  return entry.kind === "renamed" && entry.oldPath
+    ? [entry.path, entry.oldPath]
+    : [entry.path];
+}
+
+function filteredChangePaths(rows: ChangesTreeNode[]) {
+  const stage: string[] = [];
+  const unstage: string[] = [];
+  for (const row of rows) {
+    if (row.kind !== "file") continue;
+    const { entry } = row;
+    if (entry.area === "staged") unstage.push(...changePaths(entry));
+    else if (entry.area === "unstaged" || entry.area === "untracked")
+      stage.push(...changePaths(entry));
+  }
+  return { stage, unstage };
+}
 
 function DiffPath({ path, oldPath }: { path: string; oldPath?: string }) {
   const name = (value: string) => {
@@ -279,6 +303,7 @@ function GitWorkspace({
   const [branchLoading, setBranchLoading] = useState(false);
   const [branchError, setBranchError] = useState<unknown>();
   const [changesFilter, setChangesFilter] = useState("");
+  const filterInput = useRef<HTMLInputElement>(null);
   const [commentJump, setCommentJump] = useState<{
     id: number;
     path: string;
@@ -620,8 +645,7 @@ function GitWorkspace({
     ? areaOrder.reduce((sum, area) => sum + counts[area], 0)
     : 0;
   const needsAllWorking =
-    scope === "working" &&
-    (listLayout === "tree" || changesFilter.trim().length > 0);
+    scope === "working" && (listLayout === "tree" || changesFilter.length > 0);
   useEffect(() => {
     if (visible && needsAllWorking && totalWorkingChanges > 0) {
       status.ensure(0, Math.min(totalWorkingChanges - 1, 511));
@@ -718,6 +742,19 @@ function GitWorkspace({
 
   const activeEntries =
     scope === "branch" ? branchEntries : workingLoadedEntries;
+  const workingTree = useChangesTree(
+    needsAllWorking ? workingLoadedEntries : [],
+    listLayout,
+    changesFilter,
+  );
+  const branchTree = useChangesTree(
+    scope === "branch" ? branchEntries : [],
+    listLayout,
+    changesFilter,
+  );
+  const filteredPaths = changesFilter
+    ? filteredChangePaths(workingTree.rows)
+    : undefined;
   const fingerprintByPath = new Map<string, string>();
   for (const item of activeEntries) {
     fingerprintByPath.set(item.path, entryFingerprint(item));
@@ -791,7 +828,7 @@ function GitWorkspace({
     operation: () => Promise<GitWriteResult>,
     options?: {
       clearSelectedAreas?: GitChangeArea[];
-      clearSelectedPath?: string;
+      clearSelectedPaths?: string[];
     },
   ): Promise<boolean> => {
     if (writeBusyRef.current) return false;
@@ -828,8 +865,8 @@ function GitWorkspace({
       if (current && !current.branchScope && options) {
         const areaMatch = options.clearSelectedAreas?.includes(current.area);
         const pathMatch =
-          options.clearSelectedPath === undefined ||
-          current.path === options.clearSelectedPath;
+          options.clearSelectedPaths === undefined ||
+          options.clearSelectedPaths.includes(current.path);
         if (areaMatch && pathMatch) {
           update({ change: undefined, detailOpen: false });
         }
@@ -858,41 +895,67 @@ function GitWorkspace({
     }
   };
 
-  const handleStageEntry = (entry: GitChangeEntry) => {
+  const changeStage = (action: "stage" | "unstage", paths?: string[]) => {
+    if (paths?.length === 0) return;
     void runWrite(
-      "stage",
-      () => transport.request("git.stage", { root, paths: [entry.path] }),
+      action,
+      () =>
+        transport.request(
+          action === "stage" ? "git.stage" : "git.unstage",
+          paths ? { root, paths } : { root, all: true },
+        ),
       {
-        clearSelectedAreas: ["unstaged", "untracked", "conflict"],
-        clearSelectedPath: entry.path,
+        clearSelectedAreas:
+          action === "stage"
+            ? ["unstaged", "untracked", "conflict"]
+            : ["staged"],
+        clearSelectedPaths: paths,
       },
     );
   };
-  const handleStageAll = () => {
-    void runWrite(
-      "stage",
-      () => transport.request("git.stage", { root, all: true }),
-      {
-        clearSelectedAreas: ["unstaged", "untracked", "conflict"],
-      },
-    );
-  };
-  const handleUnstageEntry = (entry: GitChangeEntry) => {
-    const paths = entry.oldPath ? [entry.path, entry.oldPath] : [entry.path];
-    void runWrite(
-      "unstage",
-      () => transport.request("git.unstage", { root, paths }),
-      {
-        clearSelectedAreas: ["staged"],
-        clearSelectedPath: entry.path,
-      },
-    );
-  };
-  const handleUnstageAll = () => {
-    void runWrite(
-      "unstage",
-      () => transport.request("git.unstage", { root, all: true }),
-      { clearSelectedAreas: ["staged"] },
+  const bulkStageButton = (
+    action: "stage" | "unstage",
+    section?: GitChangeArea,
+  ) => {
+    const stage = action === "stage";
+    const paths = filteredPaths?.[action];
+    const count = stage
+      ? (counts?.unstaged ?? 0) + (counts?.untracked ?? 0)
+      : (counts?.staged ?? 0);
+    if ((paths?.length ?? count) === 0) return null;
+    const label = stage
+      ? paths
+        ? t("Stage changes")
+        : t("Stage all changes in the repository")
+      : paths
+        ? t("Unstage changes")
+        : t("Unstage all changes in the repository");
+    const Icon = stage ? Plus : Minus;
+    return (
+      <button
+        type="button"
+        disabled={Boolean(writeBusy)}
+        aria-label={label}
+        title={label}
+        data-iori-action={stage ? "git-stage-all" : "git-unstage-all"}
+        data-area={stage ? section : undefined}
+        className={cn(
+          "inline-flex size-6 cursor-pointer items-center justify-center rounded-xs border-0 bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40 mobile:size-10 [@media(pointer:coarse)]:size-10",
+          section &&
+            "flex-none opacity-0 transition-opacity group-hover/section:opacity-100 focus-visible:opacity-100 mobile:opacity-100 [@media(pointer:coarse)]:opacity-100",
+        )}
+        onPointerDown={(event) => {
+          // Blurring an empty filter moves the button before the pointer is released.
+          if (!changesFilter && filterInput.current?.matches(":focus"))
+            event.preventDefault();
+        }}
+        onClick={() => {
+          filterInput.current?.blur();
+          changeStage(action, paths);
+        }}
+      >
+        <Icon className="size-3" aria-hidden="true" />
+      </button>
     );
   };
   const handleDiscardEntry = (entry: GitChangeEntry) => {
@@ -910,7 +973,7 @@ function GitWorkspace({
             }),
           {
             clearSelectedAreas: ["unstaged", "untracked"],
-            clearSelectedPath: entry.path,
+            clearSelectedPaths: [entry.path],
           },
         );
         setDiscardRequest(undefined);
@@ -929,7 +992,7 @@ function GitWorkspace({
           clearSelectedAreas: [
             action === "unstage" ? ("staged" as const) : ("unstaged" as const),
           ],
-          clearSelectedPath: path,
+          clearSelectedPaths: [path],
         }
       : undefined;
     if (action === "discard") {
@@ -1154,6 +1217,7 @@ function GitWorkspace({
             aria-hidden="true"
           />
           <Input
+            ref={filterInput}
             value={changesFilter}
             onChange={(event) => setChangesFilter(event.target.value)}
             placeholder={t("Filter files…")}
@@ -1253,8 +1317,10 @@ function GitWorkspace({
         ? `${view.change.area}:${view.change.path}`
         : undefined,
     onSelect: (entry: GitChangeEntry) => selectEntry(entry, false),
-    onStageEntry: handleStageEntry,
-    onUnstageEntry: handleUnstageEntry,
+    onStageEntry: (entry: GitChangeEntry) =>
+      changeStage("stage", changePaths(entry)),
+    onUnstageEntry: (entry: GitChangeEntry) =>
+      changeStage("unstage", changePaths(entry)),
     onDiscardEntry: handleDiscardEntry,
     writeBusy: Boolean(writeBusy),
   };
@@ -1289,8 +1355,7 @@ function GitWorkspace({
               {...commonRow}
               scroll={scroll}
               rowHeight={row.height}
-              entries={branchEntries}
-              filter={changesFilter}
+              tree={branchTree}
               selectedKey={
                 view.change?.branchScope
                   ? `${view.change.area}:${view.change.path}`
@@ -1312,8 +1377,7 @@ function GitWorkspace({
             {...workingRow}
             scroll={scroll}
             rowHeight={row.height}
-            entries={workingLoadedEntries}
-            filter={changesFilter}
+            tree={workingTree}
           />
         )}
       {isRepository &&
@@ -1366,34 +1430,11 @@ function GitWorkspace({
                         {shown.count}
                       </span>
                     </button>
-                    {shown.section === "staged" && (
-                      <button
-                        type="button"
-                        disabled={Boolean(writeBusy)}
-                        aria-label={t("Unstage all changes in the repository")}
-                        title={t("Unstage all changes in the repository")}
-                        data-iori-action="git-unstage-all"
-                        className="inline-flex size-6 flex-none cursor-pointer items-center justify-center rounded-xs border-0 bg-transparent text-muted-foreground opacity-0 transition-opacity group-hover/section:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100 disabled:opacity-40 mobile:size-10 [@media(pointer:coarse)]:size-10 mobile:opacity-100 [@media(pointer:coarse)]:opacity-100"
-                        onClick={handleUnstageAll}
-                      >
-                        <Minus className="size-3" aria-hidden="true" />
-                      </button>
-                    )}
+                    {shown.section === "staged" &&
+                      bulkStageButton("unstage", shown.section)}
                     {(shown.section === "unstaged" ||
-                      shown.section === "untracked") && (
-                      <button
-                        type="button"
-                        disabled={Boolean(writeBusy)}
-                        aria-label={t("Stage all changes in the repository")}
-                        title={t("Stage all changes in the repository")}
-                        data-iori-action="git-stage-all"
-                        data-area={shown.section}
-                        className="inline-flex size-6 flex-none cursor-pointer items-center justify-center rounded-xs border-0 bg-transparent text-muted-foreground opacity-0 transition-opacity group-hover/section:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100 disabled:opacity-40 mobile:size-10 [@media(pointer:coarse)]:size-10 mobile:opacity-100 [@media(pointer:coarse)]:opacity-100"
-                        onClick={handleStageAll}
-                      >
-                        <Plus className="size-3" aria-hidden="true" />
-                      </button>
-                    )}
+                      shown.section === "untracked") &&
+                      bulkStageButton("stage", shown.section)}
                   </div>
                 );
               }
@@ -1589,32 +1630,8 @@ function GitWorkspace({
                 )}
             </span>
             <div className="flex shrink-0 items-center gap-0.5">
-              {(counts?.unstaged ?? 0) + (counts?.untracked ?? 0) > 0 && (
-                <button
-                  type="button"
-                  disabled={Boolean(writeBusy)}
-                  aria-label={t("Stage all changes in the repository")}
-                  title={t("Stage all changes in the repository")}
-                  data-iori-action="git-stage-all"
-                  className="inline-flex size-6 cursor-pointer items-center justify-center rounded-xs border-0 bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40 mobile:size-10 [@media(pointer:coarse)]:size-10"
-                  onClick={handleStageAll}
-                >
-                  <Plus className="size-3" aria-hidden="true" />
-                </button>
-              )}
-              {(counts?.staged ?? 0) > 0 && (
-                <button
-                  type="button"
-                  disabled={Boolean(writeBusy)}
-                  aria-label={t("Unstage all changes in the repository")}
-                  title={t("Unstage all changes in the repository")}
-                  data-iori-action="git-unstage-all"
-                  className="inline-flex size-6 cursor-pointer items-center justify-center rounded-xs border-0 bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40 mobile:size-10 [@media(pointer:coarse)]:size-10"
-                  onClick={handleUnstageAll}
-                >
-                  <Minus className="size-3" aria-hidden="true" />
-                </button>
-              )}
+              {bulkStageButton("stage")}
+              {bulkStageButton("unstage")}
             </div>
           </div>
         )}

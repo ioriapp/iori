@@ -561,7 +561,7 @@ test(
     ).toBeVisible();
     await expect(
       page.getByText(
-        "Candidates within the pace margin are preferred and selected from top to bottom.",
+        "Candidates are chosen from top to bottom, favoring those within the pace margin.",
         { exact: true },
       ),
     ).toHaveCount(0);

@@ -76,6 +76,7 @@ import { PortForwardPopover } from "./PortForwardPopover.tsx";
 import { WorkspaceCommandsPopover } from "./WorkspaceCommandsPopover.tsx";
 import { isPartialChildList } from "./teams/children.ts";
 import { TeamSessions } from "./teams/TeamHandoff.tsx";
+import { numberedTerminalTitles } from "./terminal/terminal-disambiguation.ts";
 import { createWorkspaceDockAdapter } from "./workspace-dock-adapter.ts";
 import {
   WebFilesTabContext,
@@ -510,6 +511,16 @@ function WorkspaceFrameInner({
     `${clisRevision}:${defaultShellChange?.revision ?? 0}:${state.connectedHosts.join(",")}`,
   );
   const shellStatus: ShellStatus = terminalStatus[currentHostKey] ?? "loading";
+  const numberedTitlesByHost = useMemo(
+    () =>
+      Object.fromEntries(
+        Object.entries(terminalLists).map(([hostKey, list]) => [
+          hostKey,
+          numberedTerminalTitles(list, childDisplay[hostKey]?.terminalIds),
+        ]),
+      ),
+    [terminalLists, childDisplay],
+  );
 
   const {
     terminalList,
@@ -564,6 +575,7 @@ function WorkspaceFrameInner({
     replacementParent,
     childrenByHost,
     childrenFor,
+    numberedTitles: numberedTitlesByHost[currentHostKey],
     currentHostKey,
     isMobile,
     nativeMobile,
@@ -631,6 +643,7 @@ function WorkspaceFrameInner({
     setWorkspaceSearchRequest,
     openWorkspaceSearch,
     targetFolder,
+    worktreesByHost,
     openGit,
     viewServices,
     hasPendingTransition,
@@ -1016,6 +1029,7 @@ function WorkspaceFrameInner({
       folders: navigationFolders,
       isChildWorktree: isChildWorktreeFor,
       sessionsFor: sessionsForWorktree,
+      numberedTitlesByHost,
       childRowsFor: (hostKey, path) =>
         childDisplay[hostKey]?.byWorktree.get(hostPathKey(path)) ?? [],
       forgeStatuses,
@@ -1759,15 +1773,7 @@ function WorkspaceFrameInner({
               : tabs.find((tab) => tab.id === activeTabId)?.terminalId,
           dragViews: !isMobile,
           errors: childErrors,
-          branches: Object.fromEntries(
-            allFolders
-              .filter((entry) => entry.host.publicKey === hostKey)
-              .flatMap((entry) =>
-                worktreesOf(entry.folder).flatMap((worktree) =>
-                  worktree.branch ? [[worktree.path, worktree.branch]] : [],
-                ),
-              ),
-          ),
+          branches: worktreesByHost[hostKey] ?? {},
           onOpen: (child) => {
             const host = hosts.find((item) => item.publicKey === hostKey);
             const terminal = terminalLists[hostKey]?.terminals.find(
@@ -1839,6 +1845,7 @@ function WorkspaceFrameInner({
         })}
         isChildWorktree={isChildWorktreeFor}
         sessionsFor={sessionsForWorktree}
+        numberedTitlesByHost={numberedTitlesByHost}
         activeTerminalId={isMobile ? undefined : activeTerminalId}
         onOpenTerminal={(terminalId, hostKey) => {
           const host = hosts.find((item) => item.publicKey === hostKey);
@@ -1983,6 +1990,7 @@ function WorkspaceFrameInner({
                 }}
                 terminalLists={terminalLists}
                 sessionsFor={sessionsForWorktree}
+                numberedTitles={numberedTitlesByHost[currentHostKey]}
                 hosts={hosts}
                 attentionItems={
                   isMobile ? listAttention.unanswered : attentionItems
@@ -2257,6 +2265,7 @@ export function WorkspaceFrame(
                   <PortForwardPopover
                     hosts={statusHosts}
                     connectedHosts={props.state.connectedHosts}
+                    localHostKey={props.state.localHostKey}
                     assignedPort={statusCommands?.assignedPort}
                     t={props.t}
                   />

@@ -30,6 +30,8 @@ export interface TerminalRunCommand {
 export interface TerminalSummary {
   runCommand?: TerminalRunCommand;
   id: string;
+  /** Stable within the worktree. Child and previous parent sessions have none. */
+  displayNumber?: number;
   createdAt: number;
   shell: string;
   cwd: string;
@@ -103,6 +105,7 @@ export interface TerminalCloseWorking {
 
 export interface TerminalCloseItem {
   id: string;
+  displayNumber?: number;
   name: string;
   subtitle?: string;
   worktreePath: string;

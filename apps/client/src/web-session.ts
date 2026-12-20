@@ -163,9 +163,9 @@ export const webPushApi = {
   config: () => requestJson<WebPushConfig>("/api/push/config"),
   subscribe: (
     subscription: { endpoint: string; keys: { p256dh: string; auth: string } },
-    settings: WebPushPreferences,
+    settings: Pick<WebPushPreferences, "language">,
   ) => post<WebPushConfig>("/api/push/subscribe", { subscription, settings }),
-  settings: (settings: WebPushPreferences) =>
+  settings: (settings: Partial<WebPushPreferences>) =>
     post<WebPushConfig>("/api/push/settings", settings),
   unsubscribe: () => post<WebPushConfig>("/api/push/unsubscribe", {}),
 };

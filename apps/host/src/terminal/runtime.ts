@@ -1104,7 +1104,11 @@ export class TerminalRuntime {
         record.snapshot = toWireSnapshot(
           await this.#remote.snapshot(record.id, 0),
         );
-        this.#store.putTerminal(record);
+        // Children have no independent entry. A replacement parent gets its
+        // predecessor's number only once the conversation switch commits.
+        this.#store.putTerminal(record, {
+          numberOnCreate: !teamOptions?.role && !teamOptions?.handoff,
+        });
         if (runCommand) this.#store.saveTerminalCommand(record.id, runCommand);
         if (launch) {
           this.#store.setTerminalCli(record.id, {
@@ -1782,10 +1786,14 @@ export class TerminalRuntime {
   // otherwise it is where the shell started and may be out of date.
   #summary(record: StoredTerminal): TerminalSummary {
     const runtime = this.#runtimes.get(record.id);
+    const { worktreePath, displayNumber } = this.#store.terminalDisplay(
+      record.id,
+      record.cwd,
+    );
     if (this.#store.isPreviousParent(record.id))
       return {
         ...toSummary(record, runtime?.cwdReported ?? false),
-        worktreePath: this.#store.terminalWorktree(record.id) ?? record.cwd,
+        worktreePath,
         teamPreviousParent: true,
       };
     const recovery = this.#store.terminalCli(record.id);
@@ -1861,7 +1869,8 @@ export class TerminalRuntime {
       ...(teamName ? { teamName } : {}),
       ...(teamGoal ? { teamGoal } : {}),
       ...(childIdentity ? { teamChild: childIdentity.child } : {}),
-      worktreePath: this.#store.terminalWorktree(record.id) ?? record.cwd,
+      worktreePath,
+      ...(displayNumber !== undefined ? { displayNumber } : {}),
       ...(setup && recovery ? { cli: withCurrentCliIcon(recovery.cli) } : {}),
       ...(!setup && recovery?.resumePending
         ? {
@@ -2103,7 +2112,18 @@ export class TerminalRuntime {
     const runtime = this.#runtimes.get(terminalId);
     if (!runtime?.cli || runtime.stopped)
       return { status: "unavailable" as const };
-    return this.#approvals.respond(terminalId, approvalId, decision);
+    const result = this.#approvals.respond(terminalId, approvalId, decision);
+    if (
+      result.status === "sent" &&
+      runtime.cliStatus?.attention?.approval?.id === approvalId
+    )
+      this.#updateCliState(runtime, {
+        state: "active",
+        ...(runtime.cliStatus.backgroundTasks
+          ? { backgroundTasks: runtime.cliStatus.backgroundTasks }
+          : {}),
+      });
+    return result;
   }
 
   #refreshUsageAfterResponse(runtime: TerminalSession): void {

@@ -33,6 +33,8 @@ import type { OpenWorktree } from "./mobile-attention.ts";
 import { basename, worktreeLabel } from "./workspace-panel.tsx";
 import { MobileListBack } from "./MobileListBack.tsx";
 import { NameEllipsis } from "./reading/PathEllipsis.tsx";
+import { TerminalNumber } from "./terminal/TerminalNumber.tsx";
+import { withTerminalNumber } from "./terminal/terminal-disambiguation.ts";
 import { StatusDot } from "./components/StatusDot.tsx";
 import { hasWindowChrome } from "./native.ts";
 import {
@@ -67,6 +69,7 @@ export type MobileConversationSwitchItem = {
   id: string;
   terminalId: string;
   title: string;
+  displayNumber?: number;
   subtitle: string;
   role?: string;
   cli?: CliSummary;
@@ -134,7 +137,7 @@ function ConversationRow({
       data-iori-mobile-session={item.terminalId}
       aria-current={item.active || undefined}
       onSelect={item.onSelect}
-      textValue={item.title}
+      textValue={withTerminalNumber(item.title, item.displayNumber)}
       className={cn(
         "min-h-[44px] items-start gap-2 py-2",
         item.isChild && "pl-6",
@@ -151,6 +154,7 @@ function ConversationRow({
       <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
         <span className="block text-sm font-medium whitespace-pre-wrap">
           {item.title}
+          <TerminalNumber value={item.displayNumber} />
         </span>
         <span className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
           <span className="min-w-0">
@@ -309,7 +313,7 @@ export function MobileWorkspace({
   sessions?: MobileSessionItem[];
   conversationItems?: MobileConversationSwitchItem[];
   currentGoal?: string;
-  activeSession?: { label: string; title: string };
+  activeSession?: { label: string; title: string; displayNumber?: number };
   children: ReactNode;
 }) {
   const { host, folder, worktree } = location;
@@ -322,6 +326,9 @@ export function MobileWorkspace({
   const openAfterMenu = useRef<() => void>(undefined);
   useHorizontalWheelScroll(viewTabsRef);
   const activeTab = viewTabs?.find((tab) => tab.active);
+  const activeTitle =
+    activeSession &&
+    withTerminalNumber(activeSession.title, activeSession.displayNumber);
   const sessionCount = (conversationItems ?? sessions)?.length ?? 0;
   useLayoutEffect(() => {
     const strip = viewTabsRef.current;
@@ -355,9 +362,7 @@ export function MobileWorkspace({
             <button
               type="button"
               className="mobile-location-label flex min-h-[44px] min-w-0 flex-1 flex-col justify-center gap-0.5 rounded-sm px-1 py-0.5 text-left font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring short-landscape:flex-[0_1_28%]"
-              title={[project, branch, activeSession?.title]
-                .filter(Boolean)
-                .join(" · ")}
+              title={[project, branch, activeTitle].filter(Boolean).join(" · ")}
             >
               <span className="flex w-full min-w-0 items-baseline gap-1">
                 <NameEllipsis text={project} />
@@ -371,8 +376,9 @@ export function MobileWorkspace({
                 )}
               </span>
               {activeSession && (
-                <span className="w-full truncate text-2xs font-normal text-muted-foreground">
-                  {activeSession.title}
+                <span className="flex w-full min-w-0 items-baseline gap-1 text-2xs font-normal text-muted-foreground">
+                  <NameEllipsis text={activeSession.title} />
+                  <TerminalNumber value={activeSession.displayNumber} />
                 </span>
               )}
             </button>
@@ -402,13 +408,21 @@ export function MobileWorkspace({
               {currentGoal && (
                 <>
                   <dt>{t("Goal")}</dt>
-                  <dd className="whitespace-pre-wrap">{currentGoal}</dd>
+                  <dd className="whitespace-pre-wrap">
+                    {currentGoal}
+                    {currentGoal === activeSession?.title && (
+                      <TerminalNumber value={activeSession.displayNumber} />
+                    )}
+                  </dd>
                 </>
               )}
               {activeSession && activeSession.title !== currentGoal && (
                 <>
                   <dt>{activeSession.label}</dt>
-                  <dd>{activeSession.title}</dd>
+                  <dd>
+                    {activeSession.title}
+                    <TerminalNumber value={activeSession.displayNumber} />
+                  </dd>
                 </>
               )}
             </dl>

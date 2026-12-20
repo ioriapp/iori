@@ -157,6 +157,10 @@ const createTeam = decoded((value) => {
   });
 });
 export const teamMethods = {
+  "teams.handoffCandidate": method(
+    v.object({ conversationId: identifier }),
+    schema(candidate),
+  ),
   "team.handoff": method(
     v.object({
       conversationId: identifier,

@@ -83,7 +83,7 @@ function Remove-Path($path) {
   }
 }
 function Record-RemovalFailure($path,$failure) {
-  $failedPaths.Add($path)
+  if($path){$failedPaths.Add($path)}
   if(-not $script:firstRemovalError){$script:firstRemovalError=$failure}
 }
 function Remove-Paths($paths) {
@@ -94,8 +94,8 @@ function Remove-Paths($paths) {
 function Complete-RemovalStage {
   if($failedPaths.Count) {
     $result.status | Add-Member -NotePropertyName failedPaths -NotePropertyValue @($failedPaths.ToArray()) -Force
-    throw $script:firstRemovalError
   }
+  if($script:firstRemovalError){throw $script:firstRemovalError}
 }
 function Stop-ProgramProcesses {
   $roots=@(${[bundle, join(storage, "terminal-daemon")].map((path) => quote(path + "\\")).join(",")})
@@ -135,12 +135,16 @@ try {
     $result.status | Add-Member -NotePropertyName processErrors -NotePropertyValue @($processErrors.ToArray()) -Force
   }
   Remove-Paths @(${paths.map(quote).join(",")})
-  foreach($path in @(${backups.map(quote).join(",")})) {
+  ${
+    request.status.deleteData
+      ? ""
+      : `foreach($path in @(${backups.map(quote).join(",")})) {
     try {
       if(Test-Path -LiteralPath $path) {
         Remove-Paths @(Get-ChildItem -LiteralPath $path -Force | Where-Object { $_.Name -ne 'database' } | Select-Object -ExpandProperty FullName)
       }
-    } catch { Record-RemovalFailure $path $_ }
+    } catch { Record-RemovalFailure $null $_ }
+  }`
   }
   Complete-RemovalStage
   $result.status.completed += 'program'

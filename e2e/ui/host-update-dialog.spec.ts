@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import {
   test,
   expect,
@@ -6,6 +7,46 @@ import {
   sendLine,
 } from "./fixtures/test.ts";
 import { openPath, launch, hostSettings } from "./fixtures/journeys.ts";
+
+async function openHostSelector(page: Page, isMobile: boolean) {
+  if (isMobile)
+    await page.getByRole("button", { name: "Back to the settings list" }).tap();
+  const host = page.getByRole("combobox", { name: "Host", exact: true });
+  await host.click();
+  return host;
+}
+
+test(
+  "2台目のHostだけに更新があるとき設定の歯車からそのHostの更新画面を開く",
+  { tag: ["@desktop", "@phone", "@web-only"] },
+  async ({ page, registeredApp: app, isMobile }) => {
+    const second = await app.addHost({ updates: true });
+    await app.registerHost(second);
+    await app.open(page);
+
+    const mark = page.getByRole("img", { name: "Update available" });
+    const settings = page.getByRole("button", {
+      name: "Settings",
+      exact: true,
+    });
+    await expect(settings.locator(mark)).toBeVisible();
+
+    // Registration selects the second Host. Select the first before opening Settings.
+    await page.getByRole("button", { name: "Host settings" }).first().click();
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await settings.click();
+    await expect(
+      page.getByRole("button", { name: "Update iori Host", exact: true }),
+    ).toBeEnabled();
+
+    const host = await openHostSelector(page, isMobile);
+    const options = page.getByRole("option");
+    await expect(options.nth(1).locator(mark)).toBeVisible();
+    await expect(options.first().locator(mark)).toHaveCount(0);
+    await options.first().click();
+    await expect(host.locator(mark)).toBeVisible();
+  },
+);
 
 test(
   "選んだHost更新の停止対象と進行と検証失敗を表示する",

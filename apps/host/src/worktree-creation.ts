@@ -1,5 +1,8 @@
 import { parseGitWorktrees } from "./worktree-list.ts";
-import { recordWorktreeBase } from "./worktree-state.ts";
+import {
+  recordWorktreeBase,
+  recordWorktreeCreatedAt,
+} from "./worktree-state.ts";
 import { basename, dirname, join, relative } from "node:path";
 import { lstat, realpath } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
@@ -218,17 +221,18 @@ export class WorktreeCreator {
         `${base}^{commit}`,
       ]);
       planned = save({ state: "pending", path, branch });
-      if (existingBranch)
+      if (existingBranch) {
         await collectGit(mainPath, ["worktree", "add", "--", path, branch]);
-      else
+        await recordWorktreeCreatedAt(path);
+      } else {
         await addGitWorktree(
           mainPath,
           path,
           branch,
           resolved.stdout.toString("utf8").trim(),
         );
-      if (!existingBranch)
         await recordWorktreeBase(path, resolved.stdout.toString("utf8").trim());
+      }
       return save({ ...planned, state: "created" });
     } catch {
       if (planned) {
