@@ -17,6 +17,18 @@ const marks = new Map<string, ForgeStatus>();
 export const forgeMark = (host: string, path: string) =>
   marks.get(JSON.stringify([host, hostPathKey(path)]));
 
+function sameStatus(a: ForgeStatus | undefined, b: ForgeStatus) {
+  return (
+    a !== undefined &&
+    a.pullRequest?.number === b.pullRequest?.number &&
+    a.pullRequest?.state === b.pullRequest?.state &&
+    a.pullRequest?.url === b.pullRequest?.url &&
+    a.checks?.state === b.checks?.state &&
+    a.checks?.url === b.checks?.url &&
+    a.checks?.word === b.checks?.word
+  );
+}
+
 export function useForgeStatus(
   targets: { host: string; paths: string[] }[],
   selected: string | undefined,
@@ -37,16 +49,27 @@ export function useForgeStatus(
   );
   const hosts = JSON.stringify(state.connectedHosts);
   useEffect(() => {
+    const latest = new Map<string, ForgeStatus>();
+    let pending: Record<string, ForgeStatus> = {};
+    let frame: number | undefined;
     const stop = connection.subscribeHostEvents((host, event) => {
       if (event.type !== "forge.changed") return;
+      const key = forgeKey(host, event.path);
+      if (sameStatus(latest.get(key), event.status)) return;
+      latest.set(key, event.status);
       marks.set(JSON.stringify([host, hostPathKey(event.path)]), event.status);
-      setStatuses((previous) => ({
-        ...previous,
-        [forgeKey(host, event.path)]: event.status,
-      }));
+      pending[key] = event.status;
+      if (frame !== undefined) return;
+      frame = requestAnimationFrame(() => {
+        frame = undefined;
+        const batch = pending;
+        pending = {};
+        setStatuses((previous) => ({ ...previous, ...batch }));
+      });
     });
     return () => {
       stop();
+      if (frame !== undefined) cancelAnimationFrame(frame);
     };
   }, []);
   const send = useCallback(

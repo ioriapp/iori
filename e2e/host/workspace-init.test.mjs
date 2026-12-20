@@ -98,7 +98,10 @@ test("初回のsnapshotに一覧を含め、大きい一覧は個別に取得で
     });
     const next = await snapshot();
     assert.equal(next.folders, undefined);
-    assert.equal(next.terminals, undefined);
+    assert.deepEqual(
+      next.terminals.map((item) => item.id),
+      [terminal.id],
+    );
     assert.equal(
       (await client.request("folders.history")).folders.length,
       1501,
@@ -107,4 +110,34 @@ test("初回のsnapshotに一覧を含め、大きい一覧は個別に取得で
       (await client.request("terminal.list")).terminals[0].id,
       terminal.id,
     );
+  }));
+
+test("Terminal一覧が大きくても初回のsnapshotにフォルダー一覧を含める", (t) =>
+  runHostTest(t, async ({ client, dataRoot, restart }) => {
+    await client.request("folders.open", { path: dataRoot });
+    const count = 1024;
+    client = await restart({
+      whileStopped: () => {
+        using db = new DatabaseSync(join(dataRoot, "iori-host", "host.sqlite"));
+        const insert = db.prepare(
+          `INSERT INTO terminals
+            (id, shell, cwd, title, state, exit_code, cols, rows, last_desktop_cols, last_desktop_rows, created_at)
+           VALUES (?, 'bash', ?, ?, 'exited', 0, 80, 24, 80, 24, ?)`,
+        );
+        db.exec("BEGIN");
+        for (let i = 0; i < count; i++)
+          insert.run(`terminal-${i}`, dataRoot, "作業".repeat(90), i);
+        db.exec("COMMIT");
+      },
+    });
+    const events = await client.events();
+    const snapshot = await events.waitFor((event) => event.type === "snapshot");
+    assert.deepEqual(
+      snapshot.folders,
+      (await client.request("folders.history")).folders,
+    );
+    assert.equal(snapshot.terminals, undefined);
+    const { terminals } = await client.request("terminal.list");
+    assert.equal(terminals.length, count);
+    assert.ok(Buffer.byteLength(JSON.stringify(terminals)) > 512 * 1024);
   }));

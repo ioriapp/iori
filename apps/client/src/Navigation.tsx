@@ -14,13 +14,19 @@ import {
   Settings,
   Zap,
 } from "lucide-react";
-import type { FolderHistoryItem, HostInfo, Worktree } from "@iori/protocol";
+import type {
+  FolderHistoryItem,
+  HostInfo,
+  TerminalSummary,
+  Worktree,
+} from "@iori/protocol";
 import { cn } from "cn";
 import {
   useWorktreeRemovalFlow,
   locallyRemoving,
 } from "./worktree-removal-flow.ts";
 import ioriIcon from "./assets/iori-icon.svg";
+import { hostPathKey } from "./host-path.ts";
 import { MiddleEllipsis } from "./MiddleEllipsis.tsx";
 import { connection } from "./connection.ts";
 import { useForgeStatus, forgeKey } from "./forge-status.ts";
@@ -77,6 +83,31 @@ import {
 } from "./navigation/WorktreeItem.tsx";
 
 export { worktreesOf, type SidebarFolder };
+
+export function indexWorktreeSessions(
+  lists: Record<string, { terminals: TerminalSummary[] }>,
+  children: Record<string, { terminalIds: ReadonlySet<string> }>,
+): NavigationProps["sessionsFor"] {
+  const hosts = new Map<string, Map<string, TerminalSummary[]>>();
+  for (const [host, list] of Object.entries(lists)) {
+    const paths = new Map<string, TerminalSummary[]>();
+    hosts.set(host, paths);
+    const childIds = children[host]?.terminalIds;
+    for (const terminal of list.terminals) {
+      if (
+        terminal.teamPreviousParent ||
+        terminal.teamChild ||
+        childIds?.has(terminal.id)
+      )
+        continue;
+      const key = hostPathKey(terminal.worktreePath ?? terminal.cwd);
+      const sessions = paths.get(key);
+      if (sessions) sessions.push(terminal);
+      else paths.set(key, [terminal]);
+    }
+  }
+  return (host, path) => hosts.get(host)?.get(hostPathKey(path)) ?? [];
+}
 
 const REPO_HOVER_ACTION_CLASS =
   "[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:transition-opacity [@media(hover:hover)]:group-hover/repo:opacity-100 [@media(hover:hover)]:group-focus-within/repo:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100";

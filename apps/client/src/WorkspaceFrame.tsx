@@ -51,7 +51,11 @@ import { notices } from "./notices.ts";
 import { useWebBackDepth } from "./hooks/use-web-back.ts";
 import { useIsMobile } from "./hooks/use-mobile.ts";
 import { useMobileWorkspaceRestore } from "./hooks/use-mobile-workspace.ts";
-import { Navigation, worktreesOf } from "./Navigation.tsx";
+import {
+  Navigation,
+  worktreesOf,
+  indexWorktreeSessions,
+} from "./Navigation.tsx";
 import { RepeatedOutputContext } from "./RepeatedOutput.tsx";
 import { useWebPresenceTarget } from "./notifications.ts";
 import { webNotifications } from "./web-push.ts";
@@ -966,15 +970,8 @@ function WorkspaceFrameInner({
       !childDisplay[hostKey]?.parentCwds.has(hostPathKey(path)),
     [childDisplay],
   );
-  const sessionsForWorktree = useCallback(
-    (hostKey: string, path: string) =>
-      (terminalLists[hostKey]?.terminals ?? []).filter(
-        (terminal) =>
-          samePath(terminal.worktreePath ?? terminal.cwd, path) &&
-          !terminal.teamPreviousParent &&
-          !terminal.teamChild &&
-          !childDisplay[hostKey]?.terminalIds.has(terminal.id),
-      ),
+  const sessionsForWorktree = useMemo(
+    () => indexWorktreeSessions(terminalLists, childDisplay),
     [terminalLists, childDisplay],
   );
 
@@ -1584,7 +1581,13 @@ function WorkspaceFrameInner({
         currentHostKey={currentHostKey}
         cwd={target?.cwd}
         locale={language}
-        active={!teamsHost && !mobileDisconnected}
+        active={
+          !teamsHost &&
+          !mobileDisconnected &&
+          (!isMobile ||
+            !large ||
+            (!hasPendingTransition && startTabId === activeMobileTab?.id))
+        }
         hosts={hosts}
         dock={dock}
         shells={shells}

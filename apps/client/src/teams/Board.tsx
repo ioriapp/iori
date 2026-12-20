@@ -202,6 +202,8 @@ export function Board({
   }, [host, completedParentId, activeParent?.cliStatus?.since]);
 
   const teamId = conversation?.teamId;
+  // Board names can be conversation titles. Prefer the explicit Team name.
+  const knownName = activeParent?.teamName || conversation?.name;
   const [team, setTeam] = useState<{
     host: string;
     id: string;
@@ -209,7 +211,7 @@ export function Board({
   }>();
 
   useEffect(() => {
-    if (!visible || !teamId) return;
+    if (!visible || !teamId || knownName) return;
     let active = true;
     void connection
       .requestHost(host, "teams.read", { teamId })
@@ -228,9 +230,10 @@ export function Board({
     return () => {
       active = false;
     };
-  }, [host, teamId, visible]);
+  }, [host, teamId, visible, knownName]);
 
-  const teamName = team?.host === host && team.id === teamId ? team.name : "";
+  const teamName =
+    knownName || (team?.host === host && team.id === teamId ? team.name : "");
   const agents =
     data?.agents.filter((agent) => agent.conversation === conversation?.id) ??
     [];

@@ -140,28 +140,27 @@ export function CliLauncher({
   }, [hostKey, preloadedTeams]);
 
   useEffect(() => {
-    if (!hostKey) return;
+    if (!hostKey || !active) return;
     return subscribeTeamsList(hostKey, (value) => {
       setTeamList({ host: hostKey, value });
       setTeamError(false);
     });
-  }, [hostKey]);
+  }, [hostKey, active]);
 
   useEffect(() => {
-    if (preloadedTeams && teamReload === 0) return;
+    if (!active || !hostKey || (preloadedTeams && teamReload === 0)) return;
     let current = true;
     setTeamError(false);
-    if (hostKey && active)
-      void requestTeamsList(hostKey)
-        .then((response) => {
-          if (!current) return;
-          if (response?.ok)
-            setTeamList({ host: hostKey, value: response.result });
-          else setTeamError(true);
-        })
-        .catch(() => {
-          if (current) setTeamError(true);
-        });
+    void requestTeamsList(hostKey)
+      .then((response) => {
+        if (!current) return;
+        if (response?.ok)
+          setTeamList({ host: hostKey, value: response.result });
+        else setTeamError(true);
+      })
+      .catch(() => {
+        if (current) setTeamError(true);
+      });
     return () => {
       current = false;
     };

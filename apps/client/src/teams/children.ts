@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   childWorkState,
   type ChildSummary,
+  type Event as HostEvent,
   type CliStatus,
   type TerminalListResult,
 } from "@iori/protocol";
@@ -26,126 +27,129 @@ export function useTeamChildren(
   terminals: Record<string, TerminalListResult>,
 ) {
   const [lists, setLists] = useState<Record<string, ChildSummary[]>>({});
-  const scopes = connectedHosts.map((host) => ({
-    host,
-    conversations: [
-      ...new Set(
-        (terminals[host]?.terminals ?? []).flatMap((terminal) =>
-          terminal.teamConversation && !terminal.teamChild
-            ? [terminal.teamConversation]
-            : [],
-        ),
-      ),
-    ],
-    known: terminals[host] !== undefined,
-  }));
-  const scopeKey = JSON.stringify(
-    scopes.map(({ host, conversations, known }) => [
-      host,
-      conversations,
-      known,
-    ]),
+  const scopes = useMemo(
+    () =>
+      connectedHosts.map((host) => {
+        const list = terminals[host];
+        const conversations = new Set<string>();
+        for (const terminal of list?.terminals ?? []) {
+          if (terminal.teamConversation && !terminal.teamChild)
+            conversations.add(terminal.teamConversation);
+        }
+        return { host, conversations: [...conversations], known: !!list };
+      }),
+    [connectedHosts, terminals],
   );
+  const scopeKey = JSON.stringify(scopes);
   useEffect(() => {
     let active = true;
-    const updates = new Map<string, Map<string, ChildSummary>>();
-    const snapshots = new Map<string, Map<string, ChildSummary[]>>();
-    const pending = new Set<string>();
-    const show = (host: string) => {
-      const scope = scopes.find((scope) => scope.host === host)!;
-      const stored = snapshots.get(host);
-      const partial =
-        !scope.known || scope.conversations.some((id) => !stored?.has(id));
-      const children = new Map(
-        (stored ? [...stored.values()].flat() : []).map((child) => [
-          child.id,
-          child,
-        ]),
-      );
-      for (const child of updates.get(host)?.values() ?? [])
-        children.set(child.id, child);
-      setLists((current) => {
-        // Keep closed-conversation identities, so retained child terminals do
-        // not become ordinary parent rows or trigger fresh list requests.
-        const merged = new Map(
-          (current[host] ?? []).map((child) => [child.id, child]),
-        );
-        for (const child of children.values()) merged.set(child.id, child);
-        const list = [...merged.values()];
-        liveUpdates.set(
-          list,
-          new Set([
-            ...(liveUpdates.get(current[host]) ?? []),
-            ...(updates.get(host)?.keys() ?? []),
-          ]),
-        );
-        if (partial) partialLists.add(list);
-        return { ...current, [host]: list };
-      });
-    };
-    const fetchMissing = (host: string) => {
-      const scope = scopes.find((scope) => scope.host === host);
-      if (!scope?.known) return;
-      if (!snapshots.has(host)) snapshots.set(host, new Map());
-      for (const conversation of scope.conversations) {
-        const key = JSON.stringify([host, conversation]);
-        if (pending.has(key) || snapshots.get(host)!.has(conversation))
-          continue;
-        pending.add(key);
-        void connection
-          .requestHost(host, "teams.children", { conversation })
-          .then((result) => {
-            if (!active || !result?.ok) return;
-            snapshots.get(host)!.set(conversation, result.result.children);
-            // Events received while fetching win over the older snapshot.
-            show(host);
-          })
-          .catch(() => {})
-          .finally(() => pending.delete(key));
-      }
-    };
-    const stop = connection.subscribeHostEvents((host, event) => {
-      if (!scopes.some((scope) => scope.host === host)) return;
-      if (event.type === "teams.children.removed") {
-        const removed = new Set(event.ids);
-        for (const id of removed) updates.get(host)?.delete(id);
-        for (const [conversation, children] of snapshots.get(host) ?? [])
-          snapshots.get(host)!.set(
-            conversation,
-            children.filter((child) => !removed.has(child.id)),
-          );
+    const handlers = new Map<string, (event: HostEvent) => void>();
+    const stop = connection.subscribeHostEvents((host, event) =>
+      handlers.get(host)?.(event),
+    );
+    for (const { host, conversations, known } of scopes) {
+      const missing = new Set(conversations);
+      const changed = new Set<string>();
+      let pending = false;
+      let individual = conversations.length === 1;
+      const show = (
+        children: ChildSummary[],
+        live = false,
+        removed: string[] = [],
+      ) => {
+        const partial = !known || missing.size > 0;
         setLists((current) => {
-          const list = (current[host] ?? []).filter(
-            (child) => !removed.has(child.id),
+          // Retain closed-conversation identities until explicitly removed.
+          const merged = new Map(
+            (current[host] ?? []).map((child) => [child.id, child]),
           );
-          liveUpdates.set(
-            list,
-            new Set(
-              [...(liveUpdates.get(current[host]) ?? [])].filter(
-                (id) => !removed.has(id),
-              ),
-            ),
-          );
+          const ids = new Set(liveUpdates.get(current[host]));
+          for (const id of removed) {
+            merged.delete(id);
+            ids.delete(id);
+          }
+          for (const child of children) {
+            merged.set(child.id, child);
+            if (live) ids.add(child.id);
+          }
+          const list = [...merged.values()];
+          liveUpdates.set(list, ids);
+          if (partial) partialLists.add(list);
           return { ...current, [host]: list };
         });
-      }
-      if (
-        event.type === "teams.child.updated" ||
-        event.type === "teams.children"
-      ) {
-        if (!updates.has(host)) updates.set(host, new Map());
-        for (const child of event.type === "teams.child.updated"
-          ? [event.child]
-          : event.children)
-          updates.get(host)!.set(child.id, child);
-        show(host);
-      }
-      // A failed request is retried on a later event, never on a timer.
-      fetchMissing(host);
-    });
-    for (const { host, conversations } of scopes) {
-      fetchMissing(host);
-      if (!conversations.length) show(host);
+      };
+      const fetchMissing = async () => {
+        pending = true;
+        try {
+          if (!individual) {
+            const result = await connection.requestHost(
+              host,
+              "teams.children",
+              {},
+            );
+            if (!active) return;
+            if (result?.ok) {
+              const children = result.result.children.filter(
+                (child) =>
+                  missing.has(child.conversation) && !changed.has(child.id),
+              );
+              missing.clear();
+              show(children);
+              return;
+            }
+            if (result?.error.code !== "invalid_request") return;
+            // Older Hosts that require a conversation still publish one batch.
+            individual = true;
+          }
+          const results = await Promise.all(
+            [...missing].map(async (conversation) => {
+              const result = await connection
+                .requestHost(host, "teams.children", { conversation })
+                .catch(() => undefined);
+              return result?.ok
+                ? { conversation, children: result.result.children }
+                : undefined;
+            }),
+          );
+          if (!active) return;
+          const children: ChildSummary[] = [];
+          for (const result of results) {
+            if (!result) continue;
+            missing.delete(result.conversation);
+            for (const child of result.children)
+              if (!changed.has(child.id)) children.push(child);
+          }
+          if (children.length || !missing.size) show(children);
+        } finally {
+          pending = false;
+          if (!missing.size) changed.clear();
+        }
+      };
+      handlers.set(host, (event) => {
+        if (event.type === "teams.children.removed") {
+          if (missing.size) {
+            for (const id of event.ids) changed.add(id);
+          }
+          show([], false, event.ids);
+        } else if (
+          event.type === "teams.child.updated" ||
+          event.type === "teams.children"
+        ) {
+          const children =
+            event.type === "teams.child.updated"
+              ? [event.child]
+              : event.children;
+          // Updates and removals win over an older in-flight snapshot.
+          if (missing.size) {
+            for (const child of children) changed.add(child.id);
+          }
+          show(children, true);
+        }
+        // Retry a failed request on a later event, never on a timer.
+        if (missing.size && !pending) void fetchMissing().catch(() => {});
+      });
+      if (missing.size) void fetchMissing().catch(() => {});
+      else show([]);
     }
     return () => {
       active = false;

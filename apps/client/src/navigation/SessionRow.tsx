@@ -383,7 +383,7 @@ export function SessionRow({
               ]
                 .filter(Boolean)
                 .join(" · ")}
-              className="relative ml-auto min-h-[40px] max-w-[60%] shrink-0 rounded-md text-left text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="relative ml-auto min-h-[40px] touch-manipulation active:bg-primary/20 motion-safe:active:scale-[0.97] transition-transform motion-reduce:transition-none max-w-[60%] shrink-0 rounded-md text-left text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring"
               onClick={onBoard}
             >
               <span className="inline-flex max-w-full flex-wrap items-center gap-x-1 rounded-md border border-border px-1.5 py-1.5">

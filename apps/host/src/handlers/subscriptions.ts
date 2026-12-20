@@ -8,6 +8,8 @@ import {
   responseError,
 } from "../host-transport.ts";
 
+const MAX_INITIAL_SNAPSHOT_BYTES = 512 * 1024;
+
 export async function subscribe(
   host: HostServices,
   { session, stream }: RequestContext,
@@ -80,6 +82,7 @@ export async function subscribe(
     try {
       const snapshot = {
         ...store.snapshot(identity, currentAddresses(), session.publicKey),
+        instanceId: info.instanceId,
         host: {
           ...info,
           ...store.hostInfo(identity, currentAddresses()),
@@ -87,18 +90,17 @@ export async function subscribe(
           relay: host.relay,
         },
       };
-      const initial = {
-        ...snapshot,
-        instanceId: info.instanceId,
-        folders: host.workspaces.snapshot(),
-        terminals: host.terminalSnapshot(),
-      };
-      await events.send(
-        subscription,
-        Buffer.byteLength(JSON.stringify(initial)) <= 512 * 1024
-          ? initial
-          : snapshot,
-      );
+      snapshot.folders = host.workspaces.snapshot();
+      if (
+        Buffer.byteLength(JSON.stringify(snapshot)) > MAX_INITIAL_SNAPSHOT_BYTES
+      )
+        delete snapshot.folders;
+      snapshot.terminals = host.terminalSnapshot();
+      if (
+        Buffer.byteLength(JSON.stringify(snapshot)) > MAX_INITIAL_SNAPSHOT_BYTES
+      )
+        delete snapshot.terminals;
+      await events.send(subscription, snapshot);
       const expired = host.expiredInviteStatus();
       if (expired) await events.send(subscription, expired);
       await stream.stopped();

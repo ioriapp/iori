@@ -1,10 +1,10 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef } from "react";
+
+const segmenter = new Intl.Segmenter();
+let context: CanvasRenderingContext2D | null | undefined;
 
 function shorten(text: string, fits: (candidate: string) => boolean) {
-  const parts = Array.from(
-    new Intl.Segmenter().segment(text),
-    (part) => part.segment,
-  );
+  const parts = Array.from(segmenter.segment(text), (part) => part.segment);
   let low = 0;
   let high = parts.length;
   const candidate = (count: number) =>
@@ -28,54 +28,81 @@ export function MiddleEllipsis({
   twoLines?: boolean;
 }) {
   const element = useRef<HTMLSpanElement>(null);
-  const [fitted, setFitted] = useState(text);
+  const measurement = useRef<
+    | {
+        text: string;
+        width: number;
+        font: string;
+        lineHeight?: string;
+      }
+    | undefined
+  >(undefined);
   useLayoutEffect(() => {
     const node = element.current;
-    if (!node) return;
-    const context = twoLines
-      ? null
-      : document.createElement("canvas").getContext("2d");
+    const label = node?.firstChild as Text | null;
+    if (!node || !label) {
+      measurement.current = undefined;
+      return;
+    }
+    // React supplies the initial text. Keep that same node through every
+    // candidate so ancestor selectors never have to handle a child removal.
+    const write = (value: string) => {
+      if (label.data !== value) label.data = value;
+    };
     const update = () => {
-      if (twoLines) {
-        // Word boundaries and punctuation affect wrapping. Measure the actual
-        // lines in this span, whose contents are managed here in this mode.
-        const height = Math.round(
-          parseFloat(getComputedStyle(node).lineHeight) * 2,
-        );
+      const style = getComputedStyle(node);
+      const font = style.font;
+      const lineHeight = twoLines ? style.lineHeight : undefined;
+      const width = twoLines
+        ? node.clientWidth
+        : node.getBoundingClientRect().width;
+      // ResizeObserver also fires on mount and when only the height changes.
+      const previous = measurement.current;
+      if (
+        previous?.text === text &&
+        previous.width === width &&
+        previous.font === font &&
+        previous.lineHeight === lineHeight
+      )
+        return;
+      measurement.current = { text, width, font, lineHeight };
+      if (width <= 0) return;
+      if (lineHeight !== undefined) {
+        // Word boundaries and punctuation affect wrapping. Measure actual lines.
+        const height = Math.round(parseFloat(lineHeight) * 2);
         const fits = (value: string) => {
-          node.textContent = value;
-          return (
-            node.scrollHeight <= height && node.scrollWidth <= node.clientWidth
-          );
+          write(value);
+          return node.scrollHeight <= height && node.scrollWidth <= width;
         };
-        if (!fits(text) && node.clientWidth)
-          node.textContent = shorten(text, fits);
+        if (!fits(text)) write(shorten(text, fits));
         return;
       }
-      if (!context) return;
-      context.font = getComputedStyle(node).font;
+      if (context === undefined)
+        context = document.createElement("canvas").getContext("2d");
+      const canvas = context;
+      if (!canvas) return;
+      canvas.font = font;
       // A shrink-to-fit label can be a fraction of a pixel wider than clientWidth.
-      const width = node.getBoundingClientRect().width;
-      if (width <= 0 || context.measureText(text).width <= width + 0.5) {
-        setFitted(text);
-        return;
-      }
-      setFitted(
-        shorten(text, (value) => context.measureText(value).width <= width),
+      write(
+        canvas.measureText(text).width <= width + 0.5
+          ? text
+          : shorten(text, (value) => canvas.measureText(value).width <= width),
       );
+    };
+    // A web font can replace a fallback without changing the CSS font string.
+    const fontsLoaded = () => {
+      measurement.current = undefined;
+      update();
     };
     const observer = new ResizeObserver(update);
     observer.observe(node);
+    document.fonts.addEventListener("loadingdone", fontsLoaded);
     update();
-    let active = true;
-    void document.fonts.ready.then(() => {
-      if (active) update();
-    });
     return () => {
-      active = false;
+      document.fonts.removeEventListener("loadingdone", fontsLoaded);
       observer.disconnect();
     };
-  }, [text, twoLines]);
+  }, [text, twoLines, className]);
   return (
     <span
       ref={element}
@@ -88,7 +115,7 @@ export function MiddleEllipsis({
       title={twoLines ? text : undefined}
       data-iori-full-name={text}
     >
-      {twoLines ? null : fitted}
+      {text}
     </span>
   );
 }

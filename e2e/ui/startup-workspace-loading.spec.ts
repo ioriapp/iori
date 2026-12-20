@@ -2,7 +2,7 @@ import { mkdir } from "node:fs/promises";
 import { basename } from "node:path";
 import type { Page } from "@playwright/test";
 import { type App, test, expect, visibleTerminal } from "./fixtures/test.ts";
-import { launch, openPath } from "./fixtures/journeys.ts";
+import { createTeam, launch, openPath } from "./fixtures/journeys.ts";
 
 const phone = { tag: ["@phone", "@web-only"] };
 const desktop = { tag: ["@desktop", "@web-only"] };
@@ -206,5 +206,61 @@ test(
     await openPath(page, second.folder, second.hostKey);
     await launch(page, "Bash");
     await expect(visibleTerminal(page)).toBeVisible();
+  },
+);
+
+test(
+  "長い日本語の目標が20件ある一覧をスクロールし、Boardから元の行へ戻れる",
+  phone,
+  async ({ page, registeredApp: app }) => {
+    await app.request("folders.open", { path: app.folder });
+    const { id: teamId } = await createTeam(app, { name: "Release team" });
+    const goals = Array.from(
+      { length: 20 },
+      (_, i) =>
+        "公開前にインストール手順を読み直し、前回の安定版から設定や作業の履歴を引き継いで更新できることを各環境で確認し、問題があれば再現手順と一緒に報告してください。対象端末" +
+        (i + 1),
+    );
+    const parents = [];
+    for (const goal of goals) {
+      const { terminal } = await app.request("team.launch", {
+        cwd: app.folder,
+        teamId,
+      });
+      parents.push({ goal, terminal });
+    }
+    for (const { goal, terminal } of parents) {
+      const commands = [
+        ["plan", "goal", "--body", goal],
+        ["plan", "add", "--title", "更新を確認"],
+      ];
+      await app.input(
+        terminal.id,
+        commands
+          .map((command, id) => JSON.stringify({ id, command }) + "\r")
+          .join(""),
+      );
+    }
+    await app.open(page);
+    const list = mobileList(page);
+    await expect(
+      list.getByRole("button", { name: /^Board · 公開前/ }),
+    ).toHaveCount(goals.length);
+    await expect(list.getByTitle(goals[0], { exact: true })).toHaveText(
+      /^公開前.*….*端末1$/,
+    );
+    const goal = goals[goals.length - 1];
+    const title = list.getByTitle(goal, { exact: true });
+    const board = list.getByRole("button", { name: "Board · " + goal });
+    await board.scrollIntoViewIfNeeded();
+    await expect(title).toBeInViewport();
+    await expect(title).toHaveText(/^公開前.*….*端末20$/);
+    await board.tap();
+    await expect(
+      page.locator('[data-iori-view="board"]').getByText(goal, { exact: true }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Back to list", exact: true }).tap();
+    await expect(title).toBeInViewport();
+    await expect(title).toHaveText(/^公開前.*….*端末20$/);
   },
 );

@@ -25,7 +25,7 @@ export function MobileListBack({
       type="button"
       variant="ghost"
       size="icon-touch"
-      className="relative size-11 min-h-[44px] min-w-[44px] shrink-0 text-muted-foreground hover:text-foreground"
+      className="relative size-11 min-h-[44px] touch-manipulation active:bg-primary/20 motion-safe:active:scale-[0.97] transition-transform motion-reduce:transition-none motion-reduce:active:not-aria-[haspopup]:translate-y-0 min-w-[44px] shrink-0 text-muted-foreground hover:text-foreground"
       title={t("Back to list")}
       aria-label={t("Back to list")}
       data-iori-action="back-to-list"
