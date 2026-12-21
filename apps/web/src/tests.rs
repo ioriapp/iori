@@ -451,7 +451,7 @@ async fn static_scripts_and_styles_negotiate_precompressed_gzip() {
     }
 }
 
-mod zip {
+mod host_streams {
     use super::*;
     use iori_client_core::{encode_hex, read_frame, write_frame};
     use iroh::endpoint::{Builder, Connection, SendStream, presets};
@@ -513,6 +513,40 @@ mod zip {
             assert_eq!(download["filename"], "weekly.zip");
             format!("/api/downloads/{}", download["id"].as_str().unwrap())
         }
+    }
+
+    #[tokio::test]
+    async fn closing_a_tab_stops_its_preview_on_a_shared_host_connection() {
+        let app = App::start().await;
+        let cookie = app.register("browser").await;
+        let host = Host::new().await;
+        let (mut first, peer) = host.connect(&app, &cookie).await;
+        let _other = host.tab(&app, &cookie).await;
+        let request = json!({"kind":"browser-preview","worktreePath":"/repo","viewport":{"width":640,"height":480,"mobile":false,"deviceScaleFactor":1},"colorScheme":"light"});
+        let args = json!({"connectionId":first.connection,"streamId":42,"request":request});
+        let response = json!({"ok":true,"sessionId":"s","pageId":"p","title":"","url":"","canGoBack":false,"canGoForward":false,"reattached":false});
+        let (reply, (mut output, mut input)) =
+            tokio::join!(invoke(&mut first.ws, "browserPreviewOpen", args), async {
+                let (mut output, mut input) = peer.accept_bi().await.unwrap();
+                let open = read_frame(&mut input).await.unwrap().unwrap();
+                assert_eq!(serde_json::from_str::<Value>(&open).unwrap(), request);
+                write_frame(&mut output, response.to_string().as_bytes())
+                    .await
+                    .unwrap();
+                (output, input)
+            });
+        assert_eq!(reply, response);
+        let jpeg = [2, 0, 0, 0, 1, 0, 1, 0, 1, 0, 100, 0xff, 0xd8];
+        write_frame(&mut output, &jpeg).await.unwrap();
+        let Message::Binary(bytes) = first.ws.next().await.unwrap().unwrap() else {
+            panic!("expected JPEG");
+        };
+        assert_eq!(&bytes[..4], &42_u32.to_be_bytes());
+        assert_eq!(&bytes[4..], &jpeg[1..]);
+        first.close().await;
+        assert_eq!(read_frame(&mut input).await.unwrap(), None);
+        assert!(output.stopped().await.unwrap().is_some());
+        assert!(peer.close_reason().is_none());
     }
 
     #[tokio::test]

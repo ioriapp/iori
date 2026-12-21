@@ -75,7 +75,8 @@ export function managedCommandArguments(
       : ["-l", "-i", "-c", command];
 }
 
-import type { StoredCommand } from "../store/terminals.ts";
+import type { CliLaunch } from "../cli/cli-launch.ts";
+import type { StoredCli, StoredCommand } from "../store/terminals.ts";
 import type { workspacePaths } from "../worktree-ports.ts";
 import type {
   HostStore,
@@ -151,6 +152,18 @@ const RESTART_SEPARATOR_TEXT = "Host の再起動で前の shell は終了しま
 
 type FrameReader = () => Promise<unknown | undefined>;
 type Publish = (event: Event) => void;
+
+async function shellIdle(
+  pid: number,
+  shell: ShellDefinition,
+): Promise<boolean | undefined> {
+  if (!isWindowsHost()) return shellOwnsForeground(pid);
+  const activity = await shellActivity(pid, {
+    name: false,
+    shellExecutable: shell.executable,
+  });
+  return activity.unknown ? undefined : !activity.busy;
+}
 
 function success<T>(result: T): Response<T> {
   return { ok: true, result };
@@ -243,7 +256,14 @@ export class TerminalRuntime {
   #checkpointRunner?: Promise<void>;
   readonly #remote: RemotePtys;
   readonly #approvals: ApprovalBroker;
+  #hookPort = 0;
+  get managementPorts() {
+    return [this.#approvals.port, this.#hookPort];
+  }
   onDelivered?: (id: string) => void;
+  readonly #lostPendingDeliveries = new Set<string>();
+  onPendingDeliveriesLost?: (ids: Set<string>) => void;
+  onCliResumed?: (terminalId: string) => void;
   onRestoreTeamTerminal?: (id: string) => Promise<void>;
   onPreviousParentRemoved?: (conversationId: string) => void;
   onCliExit?: (
@@ -291,6 +311,10 @@ export class TerminalRuntime {
     saveCli: (session) => this.#saveCli(session),
     reportRuntimeError: (session) => this.#reportRuntimeError(session),
     delivered: (id) => this.onDelivered?.(id),
+    rejected: (id) => {
+      this.#lostPendingDeliveries.add(id);
+      this.flushLostDeliveries();
+    },
   });
   isCliRunning(id: string): boolean {
     const runtime = this.#runtimes.get(id);
@@ -364,6 +388,16 @@ export class TerminalRuntime {
       }
     }
   }
+  cancelPendingDelivery(terminalId: string, id: string) {
+    const runtime = this.#runtimes.get(terminalId);
+    if (!runtime) return;
+    const index = runtime.pendingLines.findIndex(
+      (line) => line.deliveryId === id,
+    );
+    if (index === -1) return;
+    runtime.pendingLines.splice(index, 1);
+    this.#saveCli(runtime);
+  }
   bindDelivery(id: string, delivered: () => void, terminalId?: string) {
     const sessions = terminalId
       ? [this.#runtimes.get(terminalId)]
@@ -418,8 +452,9 @@ export class TerminalRuntime {
         });
       }
       await this.#killAndWait(runtime);
+      const parent = this.#isTeamParent(runtime);
       this.#clearCli(runtime, false);
-      if (this.#store.teamConversationByTerminal(id)) {
+      if (parent) {
         const saved = this.#store.terminalCli(id);
         if (saved)
           this.#store.setTerminalCli(id, { ...saved, resumePending: true });
@@ -471,7 +506,7 @@ export class TerminalRuntime {
       (saved?.session
         ? definition?.resumeArguments?.(saved.session)
         : undefined);
-    if (!saved || !record || !args?.length) return false;
+    if (!saved || !record || (options.role && !args?.length)) return false;
     options.team.trustWorkspace = await trustTeamWorkspace(
       record.cwd,
       this.#store.sidebarOrder(),
@@ -503,45 +538,16 @@ export class TerminalRuntime {
     return runtime.runSerial(async () => {
       // A handoff may have completed while the resume command was prepared.
       if (runtime.stopped || this.#store.isPreviousParent(id)) return false;
-      runtime.persistGeneration++;
-      // A surviving shell can still carry an earlier command route. Pass the
-      // current parent environment only through a newly spawned PTY.
-      if (!options.role) {
-        await this.#killAndWait(runtime);
-      }
+      if (!options.role && !this.#store.terminalCli(id)?.resumePending)
+        return false;
       runtime.configureTeam(options);
-      runtime.cliExitNotified = false;
-      runtime.cli = saved.cli;
       runtime.initialArgumentDelivered = initialArgs
         ? options.initialDelivered
         : undefined;
       runtime.initialDeliveryIds =
         initialArgs || teamPrompt ? options.initialDeliveryIds : undefined;
-      runtime.hooks = saved.observed ? definition?.hooks : undefined;
-      this.#store.setTerminalCli(id, {
-        ...saved,
-        ...(launch ? { command: launch.storedCommand ?? launch.command } : {}),
-        resumePending: false,
-      });
-      try {
-        await this.#spawn(
-          runtime,
-          shell,
-          launch?.command ??
-            (await shellCommand(saved.command, args, shell, {
-              commandLine: true,
-            })),
-          launch?.env,
-        );
-      } catch (error) {
-        try {
-          await this.#killAndWait(runtime);
-        } finally {
-          this.#clearCli(runtime, false);
-          this.#store.setTerminalCli(id, saved);
-        }
-        throw error;
-      }
+      if (!(await this.#resumeProcess(runtime, saved, shell, launch, args)))
+        return false;
       if (teamPrompt && launch) {
         options.initialDelivered?.();
         runtime.initialDeliveryIds = undefined;
@@ -549,7 +555,7 @@ export class TerminalRuntime {
       }
       this.#publish({
         type: "terminal.updated",
-        terminal: this.#summary(record),
+        terminal: this.#summary(runtime.record),
       });
       return true;
     });
@@ -644,6 +650,7 @@ export class TerminalRuntime {
           managed ?? saved.runtime?.managed ?? Boolean(runtime.teamOptions),
         commandPath: runtime.commandPath,
         commandSession: runtime.commandSession,
+        ptyEnvironmentHashes: runtime.ptyEnvironmentHashes,
         pendingCommand: runtime.pendingCliCommand,
         initialInput: runtime.initialInput,
         initialDeliveryIds: runtime.initialDeliveryIds,
@@ -711,6 +718,7 @@ export class TerminalRuntime {
       this.#applyParserEvents(runtime, shell, screen.state.osc, true);
       runtime.commandPath = state?.commandPath;
       runtime.commandSession = state?.commandSession;
+      runtime.ptyEnvironmentHashes = state?.ptyEnvironmentHashes;
       runtime.initialInput = state?.initialInput;
       runtime.pendingLines = state?.pendingLines ?? [];
       runtime.initialDeliveryIds = state?.initialDeliveryIds;
@@ -726,7 +734,14 @@ export class TerminalRuntime {
         shell,
         state?.managed ?? !!this.#store.terminalCommand(record.id),
       );
-      await this.#registerCliHooks(runtime);
+      // Reattach legacy routes so they can be retired on replacement.
+      // A known retired hook must stay retired until a new PTY is spawned.
+      if (
+        !saved?.resumePending ||
+        !runtime.ptyEnvironmentHashes ||
+        runtime.ptyEnvironmentHashes.IORI_CLI_HOOK_URL
+      )
+        await this.#registerCliHooks(runtime);
       // Re-observe the actual foreground process after a gap in raw output.
       if (
         screen.live &&
@@ -735,9 +750,7 @@ export class TerminalRuntime {
         !state?.managed &&
         !runtime.pendingCliCommand
       ) {
-        const atShell = isWindowsHost()
-          ? !(await shellActivity(screen.pid, { name: false })).busy
-          : await shellOwnsForeground(screen.pid);
+        const atShell = await shellIdle(screen.pid, shell);
         if (atShell === true) this.#clearCli(runtime);
         if (atShell === false) runtime.cliEnteredForeground = true;
       }
@@ -748,6 +761,13 @@ export class TerminalRuntime {
       this.#store.putTerminal(record);
     }
     this.#stall.schedule();
+  }
+
+  flushLostDeliveries() {
+    if (!this.onPendingDeliveriesLost || !this.#lostPendingDeliveries.size)
+      return;
+    this.onPendingDeliveriesLost(new Set(this.#lostPendingDeliveries));
+    this.#lostPendingDeliveries.clear();
   }
 
   flushPending() {
@@ -1317,14 +1337,7 @@ export class TerminalRuntime {
       const saved = this.#store.terminalCli(terminalId);
       if (!saved?.resumePending || !(await this.#restoreParentOptions(runtime)))
         return failed("invalid_request");
-      if (
-        runtime.teamOptions &&
-        !runtime.teamOptions.role &&
-        (!runtime.pty ||
-          !runtime.commandSession ||
-          runtime.commandSession !==
-            runtime.teamOptions.env.IORI_COMMAND_SESSION)
-      ) {
+      if (runtime.teamOptions && !runtime.teamOptions.role) {
         try {
           if (
             !(await this.restartTeamTerminal(terminalId, runtime.teamOptions))
@@ -1350,9 +1363,9 @@ export class TerminalRuntime {
             runtime.record.cols,
             runtime.record.rows,
           );
-        if (!saved?.resumePending || !runtime.pty)
+        const shell = resolveShell(this.#shells, runtime.record.shell);
+        if (!saved?.resumePending || runtime.setup || !shell)
           return failed("invalid_request");
-        const shell = resolveShell(this.#shells, runtime.record.shell)!;
         const definition = cliDefinitions.find(
           (definition) => definition.id === saved.cli.id,
         );
@@ -1394,39 +1407,84 @@ export class TerminalRuntime {
             }),
           },
         );
-        const command =
-          launch?.command ??
-          (await shellCommand(saved.command, args ?? [], shell, {
-            commandLine: true,
-          }));
-        runtime.cliExitNotified = false;
-        runtime.cliEnteredForeground = false;
-        runtime.cli = saved.cli;
-        runtime.hooks = saved.observed ? definition?.hooks : undefined;
-        runtime.inputModeReady = false;
-        this.#store.setTerminalCli(terminalId, {
-          ...saved,
-          ...(launch
-            ? { command: launch.storedCommand ?? launch.command }
-            : {}),
-          resumePending: false,
-        });
-        await this.#registerCliHooks(runtime);
-        runtime.cliMarker = randomUUID();
-        const input = cliResumeCommand(
-          runtime.commandPath ? withCommandPath(command, shell) : command,
-          shell,
-          runtime.cliMarker,
-        );
-        if (runtime.lineEditorReady && !runtime.shellReady)
-          runtime.pendingCliCommand = input;
-        else await runtime.pty.write(input + "\r");
+        if (!(await this.#resumeProcess(runtime, saved, shell, launch, args)))
+          return failed("invalid_request");
         const result = { terminal: this.#summary(runtime.record) };
         this.#store.saveTerminalOperationResult(context, result);
         this.#publish({ type: "terminal.updated", terminal: result.terminal });
         return success(result);
       });
     });
+  }
+
+  // Called inside runSerial so that input cannot race the foreground check.
+  async #resumeProcess(
+    runtime: TerminalSession,
+    saved: StoredCli,
+    shell: ShellDefinition,
+    launch: CliLaunch | undefined,
+    args: readonly string[] = [],
+  ): Promise<boolean> {
+    const id = runtime.record.id;
+    const hooks = saved.observed
+      ? cliDefinitions.find((d) => d.id === saved.cli.id)?.hooks
+      : undefined;
+    const command =
+      launch?.command ??
+      (await shellCommand(saved.command, args, shell, { commandLine: true }));
+    if (runtime.pty && !runtime.teamOptions?.role) {
+      // buildCliLaunch includes the worktree environment. A removed
+      // definition still starts the saved command with those same keys.
+      const env =
+        launch?.env ?? (await this.#worktreeEnvironment(runtime.record));
+      const idle = await shellIdle(runtime.pty.pid, shell);
+      if (idle !== true) return false;
+      if (!runtime.canReuseShell(Boolean(hooks), env)) {
+        await this.#killAndWait(runtime);
+        runtime.retireHook();
+        if (saved.runtime) saved.runtime.ptyEnvironmentHashes = undefined;
+      }
+    }
+    runtime.persistGeneration++;
+    runtime.cliExitNotified = false;
+    runtime.cliEnteredForeground = false;
+    runtime.cli = saved.cli;
+    runtime.hooks = hooks;
+    runtime.cliReady = false;
+    runtime.inputModeReady = false;
+    this.#store.setTerminalCli(id, {
+      ...saved,
+      ...(launch ? { command: launch.storedCommand ?? launch.command } : {}),
+      resumePending: false,
+    });
+    if (!runtime.pty || runtime.teamOptions?.role) {
+      try {
+        await this.#spawn(runtime, shell, command, launch?.env);
+      } catch (error) {
+        try {
+          await this.#killAndWait(runtime);
+        } finally {
+          this.#clearCli(runtime, false);
+          this.#store.setTerminalCli(id, saved);
+        }
+        throw error;
+      }
+    } else {
+      await this.#registerCliHooks(runtime);
+      runtime.cliMarker = randomUUID();
+      const input = cliResumeCommand(
+        runtime.commandPath ? withCommandPath(command, shell) : command,
+        shell,
+        runtime.cliMarker,
+      );
+      if (runtime.lineEditorReady && !runtime.shellReady)
+        runtime.pendingCliCommand = input;
+      else await runtime.pty.write(input + "\r");
+      this.#saveCli(runtime);
+    }
+    if (runtime.teamOptions && !runtime.teamOptions.role)
+      this.onCliResumed?.(id);
+    return true;
   }
 
   async #removeImages(path: string): Promise<void> {
@@ -1482,7 +1540,12 @@ export class TerminalRuntime {
 
   async shellActivity(terminalId: string): Promise<ShellActivity> {
     const runtime = this.#runtimes.get(terminalId);
-    return runtime?.pty ? shellActivity(runtime.pty.pid) : { busy: false };
+    return runtime?.pty
+      ? shellActivity(runtime.pty.pid, {
+          shellExecutable: resolveShell(this.#shells, runtime.record.shell)
+            ?.executable,
+        })
+      : { busy: false };
   }
 
   // The owning transaction has committed. Invalidate pending writes before
@@ -1551,17 +1614,21 @@ export class TerminalRuntime {
       const runtime = this.#runtimes.get(terminalId);
       let confirmationRequired = false;
       let busyPid: number | undefined;
+      let command: string | undefined;
       if (runtime) {
         await runtime.runSerial(async () => {
           await runtime.ready;
           if (!this.#store.terminalSummary(terminalId)) return;
           if (!confirm && runtime.pty) {
             const activity = await shellActivity(runtime.pty.pid, {
-              name: false,
+              name: isWindowsHost(),
+              shellExecutable: resolveShell(this.#shells, record.shell)
+                ?.executable,
             });
             if (activity.busy) {
               confirmationRequired = true;
-              busyPid = runtime.pty.pid;
+              if (isWindowsHost()) command = activity.command;
+              else busyPid = runtime.pty.pid;
               return;
             }
           }
@@ -1575,10 +1642,8 @@ export class TerminalRuntime {
         await this.#removeTerminal(terminalId);
       }
       if (confirmationRequired) {
-        const command =
-          busyPid === undefined
-            ? undefined
-            : (await shellActivity(busyPid)).command;
+        if (busyPid !== undefined)
+          command = (await shellActivity(busyPid)).command;
         return success({
           terminalId,
           confirmationRequired: true,
@@ -1781,16 +1846,34 @@ export class TerminalRuntime {
       });
   }
 
+  // During restore, a parent can exit before TeamManager reattaches its
+  // options. During launch, the live options can precede the stored team.
+  #isTeamParent(runtime: TerminalSession): boolean {
+    return runtime.teamOptions
+      ? !runtime.teamOptions.role
+      : Boolean(this.#store.teamConversationByTerminal(runtime.record.id));
+  }
+
   #clearCli(runtime: TerminalSession, notifyExit = true): void {
     const team = runtime.teamOptions;
     const hadCli = Boolean(runtime.cli);
     this.#approvals.remove(runtime.record.id);
     this.#repeatedOutput.reset(runtime);
+    const parent = !this.#stopping && hadCli && this.#isTeamParent(runtime);
+    // CliInput removes a line immediately before writing it. A Host shutdown
+    // leaves the queue intact for reconnection to the same daemon.
+    if (!this.#stopping && runtime.pendingLines.length) {
+      for (const line of runtime.pendingLines)
+        if (line.deliveryId) this.#lostPendingDeliveries.add(line.deliveryId);
+      this.flushLostDeliveries();
+    }
     runtime.clearCli(!this.#stopping);
+    if (parent) this.#saveCli(runtime);
     if (!notifyExit || this.#stopping) return;
     this.onCliStallCleared?.(runtime.record.id);
-    if (hadCli && !team) this.#store.setTerminalCli(runtime.record.id);
-    if (hadCli && team && !team.role) {
+    if (hadCli && !team && !parent)
+      this.#store.setTerminalCli(runtime.record.id);
+    if (parent) {
       const saved = this.#store.terminalCli(runtime.record.id);
       if (saved)
         this.#store.setTerminalCli(runtime.record.id, {
@@ -2360,9 +2443,13 @@ export class TerminalRuntime {
             if (next?.state === "done")
               this.#refreshUsageAfterResponse(runtime);
             this.#input.sendInitialInput(runtime);
+            // SessionStart can signal readiness without changing the CLI state.
+            this.#input.sendPendingLines(runtime);
             this.#saveCli(runtime);
           }),
       );
+    if (runtime.hookRoute)
+      this.#hookPort = Number(new URL(runtime.hookRoute.url).port);
   }
 
   async #spawn(
@@ -2422,6 +2509,51 @@ export class TerminalRuntime {
       runtime.pendingCliCommand = command;
       runtime.lineEditorReady = new LineEditorReady();
     }
+    const worktreeEnvironment = launchEnvironment?.IORI_PORT
+      ? undefined
+      : await this.#worktreeEnvironment(
+          runtime.record,
+          runtime.setup?.rootPath ?? runCommand?.workspacePath,
+        );
+    const env = ptyEnvironment(
+      {
+        ...process.env,
+        ...worktreeEnvironment,
+        TERM: "xterm-256color",
+        IORI_CLI_HOOK_URL: runtime.hookRoute?.url ?? "",
+        IORI_CLI_HOOK_ENV_CONTEXT: "",
+        IORI_CLI_HOOK_ENV_CLI: "",
+        IORI_CLI_HOOK_ENV_FORMAT: "",
+        IORI_CLI_HOOK_ENV_EVENT: "",
+        IORI_CLI_HOOK_INSTRUCTION_FILE: "",
+        IORI_CLI_HOOK_INSTRUCTION_ONCE: "",
+        IORI_CLI_APPROVAL_FILE: runtime.approvalFile ?? "",
+        IORI_CLI_TRANSCRIPT_REVIEWER: "",
+        ...(dialect === "cmd"
+          ? { IORI_ESCAPE: "\u001b", IORI_BELL: "\u0007" }
+          : {}),
+        ...runtime.hooks?.env,
+        IORI_COMMAND_DIRECTORY: "",
+        IORI_COMMAND_AUTH: "",
+        IORI_COMMAND_SESSION: "",
+        IORI_TEAM_FILES_DIRECTORY: "",
+        ...commandEnvironment,
+        ...launchEnvironment,
+        ...runtime.teamOptions?.env,
+        ...integration?.env,
+        ...(runtime.teamOptions
+          ? cliDefinitions
+              .find(
+                (definition) =>
+                  definition.id ===
+                  (runtime.cli?.id ??
+                    this.#store.terminalCli(runtime.record.id)?.cli.id),
+              )
+              ?.teamEnvironment?.(runtime.teamOptions.team)
+          : {}),
+      },
+      (runtime.teamOptions?.env ?? commandEnvironment)?.IORI_COMMAND_BIN,
+    );
     const child = await this.#remote.spawn({
       id: runtime.record.id,
       executable: shell.executable,
@@ -2432,54 +2564,16 @@ export class TerminalRuntime {
         cols: runtime.record.cols,
         rows: runtime.record.rows,
         cwd: runtime.record.cwd,
-        env: ptyEnvironment(
-          {
-            ...process.env,
-            ...(!launchEnvironment?.IORI_PORT &&
-              (await this.#worktreeEnvironment(
-                runtime.record,
-                runtime.setup?.rootPath ?? runCommand?.workspacePath,
-              ))),
-            TERM: "xterm-256color",
-            IORI_CLI_HOOK_URL: runtime.hookRoute?.url ?? "",
-            IORI_CLI_HOOK_ENV_CONTEXT: "",
-            IORI_CLI_HOOK_ENV_CLI: "",
-            IORI_CLI_HOOK_ENV_FORMAT: "",
-            IORI_CLI_HOOK_ENV_EVENT: "",
-            IORI_CLI_HOOK_INSTRUCTION_FILE: "",
-            IORI_CLI_HOOK_INSTRUCTION_ONCE: "",
-            IORI_CLI_APPROVAL_FILE: runtime.approvalFile ?? "",
-            IORI_CLI_TRANSCRIPT_REVIEWER: "",
-            ...(dialect === "cmd"
-              ? { IORI_ESCAPE: "\u001b", IORI_BELL: "\u0007" }
-              : {}),
-            ...runtime.hooks?.env,
-            IORI_COMMAND_DIRECTORY: "",
-            IORI_COMMAND_AUTH: "",
-            IORI_COMMAND_SESSION: "",
-            IORI_TEAM_FILES_DIRECTORY: "",
-            ...commandEnvironment,
-            ...launchEnvironment,
-            ...runtime.teamOptions?.env,
-            ...integration?.env,
-            ...(runtime.teamOptions
-              ? cliDefinitions
-                  .find(
-                    (definition) =>
-                      definition.id ===
-                      (runtime.cli?.id ??
-                        this.#store.terminalCli(runtime.record.id)?.cli.id),
-                  )
-                  ?.teamEnvironment?.(runtime.teamOptions.team)
-              : {}),
-          },
-          (runtime.teamOptions?.env ?? commandEnvironment)?.IORI_COMMAND_BIN,
-        ),
+        env,
         encoding: "utf8",
         ...getWindowsPtySpawnOptions(),
       },
     });
     runtime.pty = child;
+    runtime.rememberPtyEnvironment(
+      env,
+      Object.keys({ ...worktreeEnvironment, ...launchEnvironment }),
+    );
     runtime.commandSession = (runtime.teamOptions?.env ?? commandEnvironment)
       ?.IORI_COMMAND_SESSION;
     runtime.submissionStateChanged?.();
@@ -2568,25 +2662,61 @@ export class TerminalRuntime {
     }
   }
 
+  #scheduleInputReady(runtime: TerminalSession) {
+    const { cli, pty } = runtime;
+    if (
+      !cli ||
+      !pty ||
+      runtime.setup ||
+      runtime.cliReady ||
+      runtime.pendingCliCommand ||
+      runtime.initialInputTimer ||
+      !runtime.initialInput ||
+      runtime.hooks?.isSessionStart ||
+      cliDefinitions.find((definition) => definition.id === cli.id)
+        ?.waitForBracketedPaste
+    )
+      return;
+    const timer = setTimeout(() => {
+      void runtime
+        .runSerial(() => {
+          // A later output chunk or disposal cancels even a callback
+          // already queued behind parsing. Never write into another CLI.
+          if (runtime.initialInputTimer !== timer) return;
+          runtime.initialInputTimer = undefined;
+          if (
+            runtime.stopped ||
+            this.#stopping ||
+            runtime.ptyExited ||
+            runtime.pty !== pty ||
+            runtime.cli !== cli
+          )
+            return;
+          runtime.cliReady = true;
+          this.#input.sendInitialInput(runtime);
+          this.#input.sendPendingLines(runtime);
+          this.#saveCli(runtime);
+        })
+        .catch(() => this.#reportRuntimeError(runtime));
+    }, INITIAL_INPUT_QUIET_MS);
+    runtime.initialInputTimer = timer;
+  }
+
   #observe(runtime: TerminalSession, shell: ShellDefinition, managed: boolean) {
     const child = runtime.pty!,
       dialect = shellDialect(shell);
     const hasLineEditor = !["sh", "dash"].includes(basename(shell.executable));
-    let initialInputTimer: NodeJS.Timeout | undefined;
-    const clearInitialInputTimer = () => {
-      if (initialInputTimer) clearTimeout(initialInputTimer);
-      initialInputTimer = undefined;
-    };
     const output = child.onData((batch) => {
       const { data } = batch;
-      clearInitialInputTimer();
+      runtime.clearInitialInputTimer();
       if (runtime.stopped || this.#stopping) return;
       if (data.length > 0) runtime.lastOutputAt = Date.now();
       // Bound pending parser work at the PTY's read boundary, without delaying other terminals.
       child.pause();
       return runtime
         .runSerial(async () => {
-          if (runtime.stopped || this.#stopping) return;
+          if (runtime.stopped || this.#stopping || runtime.pty !== child)
+            return;
           const previousCli = runtime.cli;
           const reported = runtime.cwdReported;
           const previousCwd = runtime.record.cwd,
@@ -2633,9 +2763,7 @@ export class TerminalRuntime {
             !runtime.pendingCliCommand &&
             (editorReady === "prompt" || useForeground)
           ) {
-            const ownsForeground = isWindowsHost()
-              ? !(await shellActivity(child.pid, { name: false })).busy
-              : await shellOwnsForeground(child.pid);
+            const ownsForeground = await shellIdle(child.pid, shell);
             // sh/dash and Bash 3.2 lack a recurring prompt notification.
             // Observe the child before treating shell output as CLI exit.
             if (useForeground && ownsForeground === false)
@@ -2675,42 +2803,7 @@ export class TerminalRuntime {
           }
           this.#saveCli(runtime);
           this.#markDirty(runtime);
-          if (
-            !runtime.setup &&
-            runtime.cli &&
-            runtime.initialInput &&
-            !runtime.cliReady &&
-            !runtime.pendingCliCommand &&
-            !runtime.hooks?.isSessionStart &&
-            !cliDefinitions.find(
-              (definition) => definition.id === runtime.cli?.id,
-            )?.waitForBracketedPaste
-          ) {
-            const cli = runtime.cli;
-            const timer = setTimeout(() => {
-              void runtime
-                .runSerial(() => {
-                  // A later output chunk or disposal cancels even a callback
-                  // already queued behind parsing. Never write into another CLI.
-                  if (initialInputTimer !== timer) return;
-                  initialInputTimer = undefined;
-                  if (
-                    runtime.stopped ||
-                    this.#stopping ||
-                    runtime.ptyExited ||
-                    runtime.pty !== child ||
-                    runtime.cli !== cli ||
-                    !runtime.initialInput
-                  )
-                    return;
-                  runtime.cliReady = true;
-                  this.#input.sendInitialInput(runtime);
-                  this.#saveCli(runtime);
-                })
-                .catch(() => this.#reportRuntimeError(runtime));
-            }, INITIAL_INPUT_QUIET_MS);
-            initialInputTimer = timer;
-          }
+          this.#scheduleInputReady(runtime);
         })
         .catch(() => this.#reportRuntimeError(runtime))
         .finally(() => {
@@ -2723,7 +2816,7 @@ export class TerminalRuntime {
     });
     runtime.dataDisposer = {
       dispose: () => {
-        clearInitialInputTimer();
+        runtime.clearInitialInputTimer();
         output.dispose();
       },
     };
@@ -2794,7 +2887,8 @@ export class TerminalRuntime {
             });
             return;
           }
-          const wasTeam = Boolean(runtime.teamOptions);
+          const wasTeam =
+            Boolean(runtime.teamOptions) || this.#isTeamParent(runtime);
           this.#clearCli(runtime);
           for (const subscriber of runtime.subscribers) {
             queueFrame(runtime, subscriber, {

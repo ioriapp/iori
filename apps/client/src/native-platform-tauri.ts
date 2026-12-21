@@ -1,5 +1,17 @@
+import {
+  BROWSER_PREVIEW_FRAME_JPEG,
+  BROWSER_PREVIEW_FRAME_JSON,
+  type BrowserPreviewOpenResponse,
+  type BrowserPreviewOpenStream,
+  decodeBrowserPreviewJpegFrame,
+  parseBrowserPreviewServerMessage,
+} from "@iori/protocol";
+import type {
+  BrowserPreviewOpenResult,
+  BrowserPreviewStreamHandlers,
+} from "./native.ts";
 import { onBackButtonPress } from "@tauri-apps/api/app";
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
@@ -64,4 +76,42 @@ export function onCurrentWindowCloseRequested(
     event.preventDefault();
     if (await handler()) await current.destroy();
   });
+}
+
+export async function openBrowserPreviewStream(
+  hostKey: string,
+  request: BrowserPreviewOpenStream,
+  handlers: BrowserPreviewStreamHandlers,
+): Promise<BrowserPreviewOpenResult> {
+  const decoder = new TextDecoder();
+  const channel = new Channel<ArrayBuffer | Uint8Array>((data) => {
+    const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+    const payload = bytes.subarray(1);
+    switch (bytes[0]) {
+      case BROWSER_PREVIEW_FRAME_JSON: {
+        const message = parseBrowserPreviewServerMessage(
+          JSON.parse(decoder.decode(payload)),
+        );
+        if (message) handlers.onMessage(message);
+        break;
+      }
+      case BROWSER_PREVIEW_FRAME_JPEG:
+        handlers.onFrame(decodeBrowserPreviewJpegFrame(payload));
+        break;
+      case 3:
+        handlers.onClosed(decoder.decode(payload) || undefined);
+        break;
+    }
+  });
+  const { response, streamId } = await invoke<{
+    response: BrowserPreviewOpenResponse;
+    streamId: string;
+  }>("browser_preview_open", { hostKey, request, channel });
+  if (!response.ok) return response;
+  return {
+    ...response,
+    send: (message) =>
+      invoke<void>("browser_preview_send", { streamId, message }),
+    close: () => invoke<void>("browser_preview_close", { streamId }),
+  };
 }

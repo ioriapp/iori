@@ -4,6 +4,7 @@ import {
 } from "./terminal-stream-controller.ts";
 import { terminalFontFamily } from "./terminal-font-family.ts";
 import {
+  localTerminalUrlAt,
   openFileUri,
   parseFileUri,
   terminalPathLinks,
@@ -137,6 +138,7 @@ type Props = {
    * nor claims the size; showing it claims the size like opening it. */
   visible: boolean;
   onOpenFile: (file: OpenFile) => void;
+  onOpenBrowserPreview?: (url: string) => void;
   terminal: TerminalSummary;
   windowsPty?: TerminalWindowsPty;
   onClosed: (terminalId: string) => void;
@@ -174,7 +176,12 @@ export type TerminalInputPreferences = {
 export type UpdateTerminalInputPreferences = (
   update: (current: TerminalInputPreferences) => TerminalInputPreferences,
 ) => void;
-type ContextPosition = { left: number; top: number; bufferRow: number };
+type ContextPosition = {
+  left: number;
+  top: number;
+  bufferRow: number;
+  previewUrl?: string;
+};
 type TerminalDimensions = { cols: number; rows: number };
 type TerminalViewRgb = [number, number, number];
 
@@ -294,6 +301,7 @@ export function TerminalPane({
   onRestartCommand,
   onCloseTerminal,
   onOpenFile,
+  onOpenBrowserPreview,
   terminal: summary,
   windowsPty,
   onClosed,
@@ -308,6 +316,8 @@ export function TerminalPane({
   onInputPreferences,
   t,
 }: Props) {
+  const openPreviewRef = useRef(onOpenBrowserPreview);
+  openPreviewRef.current = onOpenBrowserPreview;
   const openFileRef = useRef(onOpenFile);
   openFileRef.current = onOpenFile;
   const ignoredOscLinkRef = useRef<ReturnType<typeof hoveredLink>>(undefined);
@@ -1035,7 +1045,6 @@ export function TerminalPane({
     const openFile = (file: OpenFile) => openFileRef.current(file);
     const openUri = (uri: string) => openFileUri(uri, transport, cwd, openFile);
     const canPortForward = native.canPortForward();
-    const showLocalPort = () => setShowLocalPortNotice(true);
     const openLink = (uri: string) => {
       const state = connection.getSnapshot();
       const host =
@@ -1049,7 +1058,11 @@ export function TerminalPane({
       });
       const kind = terminalUrlKind(uri, mode === "notice");
       if (!kind) return;
-      if (kind === "local") return showLocalPort();
+      if (kind === "local") {
+        if (openPreviewRef.current) openPreviewRef.current(uri);
+        else setShowLocalPortNotice(true);
+        return;
+      }
       const parsed =
         mode === "direct" || mode === "forward" ? parseLocalhostUrl(uri) : null;
       if (mode === "forward" && parsed) {
@@ -1154,7 +1167,7 @@ export function TerminalPane({
     const pathLinks = terminalPathLinks(terminal, transport, cwd, openFile, {
       opens: opensLink,
       hover: hoverLink,
-      onLocalPort: canPortForward ? undefined : showLocalPort,
+      onLocalPort: canPortForward ? undefined : openLink,
     });
     terminal.registerLinkProvider({
       provideLinks: (y, callback) => {
@@ -1823,6 +1836,12 @@ export function TerminalPane({
       if (!host) return;
       const rect = host.getBoundingClientRect();
       setContextMenu({
+        previewUrl:
+          terminalRef.current &&
+          openPreviewRef.current &&
+          native.canPortForward()
+            ? localTerminalUrlAt(terminalRef.current, clientX, clientY)
+            : undefined,
         bufferRow:
           mobile && terminalRef.current
             ? terminalRowAtClientY(terminalRef.current, clientY)
@@ -2328,6 +2347,18 @@ export function TerminalPane({
               searchFieldRef.current?.focus({ preventScroll: true });
             }}
           >
+            {contextMenu?.previewUrl && onOpenBrowserPreview && (
+              <DropdownMenuItem
+                data-iori-action="terminal-open-browser-preview"
+                onSelect={() => {
+                  if (contextMenu.previewUrl)
+                    onOpenBrowserPreview(contextMenu.previewUrl);
+                  setContextMenu(undefined);
+                }}
+              >
+                {t("Open in Web Preview")}
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem
               disabled={!terminalRef.current?.hasSelection()}
               onSelect={() => {

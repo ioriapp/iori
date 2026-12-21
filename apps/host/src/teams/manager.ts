@@ -27,6 +27,7 @@ import {
   teamBackgroundWakeNotice,
   defaultBackgroundWakeMinutes,
   teamNotice,
+  teamPendingUpdatesNotice,
   teamPlanReminder,
   teamStallNotice,
   updateTeamCommandLocation,
@@ -151,7 +152,6 @@ export class TeamManager {
   readonly #closingChildren = new Set<string>();
   readonly #removingWorktrees = new Set<string>();
   readonly #handoffs = new Map<string, (() => void)[]>();
-  readonly #latestNotice = new WeakMap<TeamChild, symbol>();
   readonly #serials = new Map<string, Promise<void>>();
   #allocation = Promise.resolve();
   readonly #startups = new Map<TeamChild, Promise<void>>();
@@ -458,19 +458,68 @@ export class TeamManager {
       }
     };
     terminals.onCliProcessesChanged = () => manager.conditionsChanged();
-    terminals.onDelivered = (file) => {
+    terminals.onDelivered = (id) => {
+      for (const child of manager.#children.values()) {
+        if (child.parentNoticeDeliveryId === id)
+          manager.#clearParentNotice(child);
+        if (child.pendingMessageFiles?.includes(id))
+          manager.#delivered(child, id);
+      }
+    };
+    terminals.onPendingDeliveriesLost = (ids) => {
       for (const child of manager.#children.values())
-        if (child.pendingMessageFiles?.includes(file))
-          manager.#delivered(child, file);
+        if (
+          child.parentNoticeDeliveryId &&
+          ids.has(child.parentNoticeDeliveryId)
+        )
+          manager.#pendingNotice(child);
+    };
+    terminals.onCliResumed = (terminalId) => {
+      const conversation = [...manager.#conversations.values()].find(
+        (c) => c.terminalId === terminalId,
+      );
+      if (
+        !conversation ||
+        manager.#handoffs.has(conversation.id) ||
+        !terminals.isCliRunning(terminalId)
+      )
+        return;
+      const targets = manager
+        .#conversationMembers(conversation.id)
+        .filter(
+          (child) => child.parentNoticePending && child.parentNoticeNeedsResume,
+        );
+      if (targets.length)
+        void manager.#sendParentNotice(
+          conversation.id,
+          teamPendingUpdatesNotice(targets.length),
+          targets,
+          `parent-resume:${conversation.id}:${randomUUID()}`,
+        );
     };
     terminals.onUsageChanged = () => manager.conditionsChanged();
-    for (const child of manager.#children.values())
+    const bound = new Set<string>();
+    for (const child of manager.#children.values()) {
       for (const file of child.pendingMessageFiles ?? [])
         terminals.bindDelivery(
           file,
           () => manager.#delivered(child, file),
           child.terminalId,
         );
+      const id = child.parentNoticeDeliveryId;
+      if (id && !bound.has(id)) {
+        bound.add(id);
+        terminals.bindDelivery(
+          id,
+          () =>
+            manager.#noticeDelivered(
+              manager.#conversationMembers(child.conversation),
+              id,
+            ),
+          manager.#conversation(child.conversation).terminalId,
+        );
+      }
+    }
     // A continuing CLI can finish while Host is restarting, before team handlers
     // are attached. Reconcile the adapter's recovered failure once here.
     for (const child of manager.#children.values()) {
@@ -552,7 +601,21 @@ export class TeamManager {
     await this.#notice(child, "failed");
   }
   #markLostTerminals() {
+    // With no surviving daemon there is no live queue to clear. Only lines
+    // still in the saved queue are known not to have reached the PTY.
+    const checked = new Set<string>();
+    const lost = new Set<string>();
     for (const child of this.#children.values()) {
+      if (child.parentNoticeDeliveryId) {
+        if (!checked.has(child.conversation)) {
+          checked.add(child.conversation);
+          const parent = this.#conversation(child.conversation).terminalId;
+          const saved = this.store.terminalCli(parent);
+          for (const line of saved?.runtime?.pendingLines ?? [])
+            if (line.deliveryId) lost.add(line.deliveryId);
+        }
+        if (lost.has(child.parentNoticeDeliveryId)) this.#pendingNotice(child);
+      }
       if (child.terminalId && this.store.hasFinalScreen(child.terminalId))
         continue;
       if (child.terminalId && this.terminals.isCliRunning(child.terminalId))
@@ -1947,8 +2010,10 @@ export class TeamManager {
       // This response is the parent's acknowledgement of the pending notices.
       for (const child of children) {
         if (!child.parentNoticePending) continue;
-        delete child.parentNoticePending;
-        this.#saveChild(child);
+        const id = child.parentNoticeDeliveryId;
+        if (id?.startsWith("parent-resume:"))
+          this.terminals.cancelPendingDelivery(conversation.terminalId, id);
+        this.#clearParentNotice(child);
       }
       return ok(JSON.stringify(result, null, 2), result);
     }
@@ -2200,6 +2265,7 @@ export class TeamManager {
               runRemove,
             );
           this.store.releaseWorktreePort(child.cwd);
+          await this.store.onWorktreeRemoved?.(child.cwd);
           await this.store.workspaceIndex?.refresh(repository);
         } catch (error) {
           const remains = await lstat(child.cwd).then(
@@ -2472,11 +2538,14 @@ export class TeamManager {
             child.parentCandidateNoticeSent = true;
             // A terminal notice uses the same one-line delivery as child events.
             // OS notification integration is separate from the CLI's own hooks.
+            const id = `parent-notice:${child.id}:${randomUUID()}`;
+            this.#pendingNotice(child, id);
             await this.terminals
               .sendLine(
                 conversation.terminalId,
                 `[iori] No available candidate for this delegation. Edit the team, then run iori tasks.`,
-                this.#pendingNotice(child),
+                () => this.#noticeDelivered([child], id),
+                id,
               )
               .catch(() => {});
           }
@@ -2800,18 +2869,27 @@ export class TeamManager {
       delete child.startedAt;
     }
   }
-  #pendingNotice(child: TeamChild): () => void {
-    const notice = Symbol();
-    this.#latestNotice.set(child, notice);
+  #pendingNotice(child: TeamChild, deliveryId?: string): void {
     child.parentNoticePending = true;
+    if (deliveryId) {
+      child.parentNoticeDeliveryId = deliveryId;
+      delete child.parentNoticeNeedsResume;
+    } else {
+      delete child.parentNoticeDeliveryId;
+      child.parentNoticeNeedsResume = true;
+    }
     this.#saveChild(child);
-    return () => {
-      // A previous delivery can finish after a newer report or question.
-      if (this.#latestNotice.get(child) !== notice) return;
-      this.#latestNotice.delete(child);
-      delete child.parentNoticePending;
-      this.#saveChild(child);
-    };
+  }
+  #clearParentNotice(child: TeamChild): void {
+    delete child.parentNoticePending;
+    delete child.parentNoticeDeliveryId;
+    delete child.parentNoticeNeedsResume;
+    this.#saveChild(child);
+  }
+  #noticeDelivered(targets: TeamChild[], id: string): void {
+    // A previous delivery can finish after a newer report or question.
+    for (const child of targets)
+      if (child.parentNoticeDeliveryId === id) this.#clearParentNotice(child);
   }
   async #notice(
     child: TeamChild,
@@ -2826,24 +2904,35 @@ export class TeamManager {
         child.failure,
         child.cliError ? child.task : undefined,
       ),
-      this.#pendingNotice(child),
+      [child],
+      `parent-notice:${child.id}:${randomUUID()}`,
     );
   }
   async #sendParentNotice(
     conversationId: string,
     text: string,
-    delivered?: () => void,
+    targets: TeamChild[] = [],
+    deliveryId?: string,
   ): Promise<void> {
     const notices = this.#handoffs.get(conversationId);
     if (notices) {
       notices.push(
-        () => void this.#sendParentNotice(conversationId, text, delivered),
+        () =>
+          void this.#sendParentNotice(
+            conversationId,
+            text,
+            targets,
+            deliveryId,
+          ),
       );
       return;
     }
     const conversation = this.#conversations.get(conversationId);
-    if (!conversation || !this.terminals.isCliRunning(conversation.terminalId))
-      return;
+    const running =
+      conversation && this.terminals.isCliRunning(conversation.terminalId);
+    for (const child of targets)
+      this.#pendingNotice(child, running ? deliveryId : undefined);
+    if (!running) return;
     const revision = this.#planRevisions.get(conversationId) ?? 0;
     const previous = this.#lastNotice.get(conversationId);
     const plan = conversation.plan;
@@ -2857,9 +2946,14 @@ export class TeamManager {
         : "";
     this.#lastNotice.set(conversationId, { at: now, revision });
     await this.terminals
-      .sendLine(conversation.terminalId, text + reminder, () => {
-        delivered?.();
-      })
+      .sendLine(
+        conversation.terminalId,
+        text + reminder,
+        deliveryId
+          ? () => this.#noticeDelivered(targets, deliveryId)
+          : undefined,
+        deliveryId,
+      )
       .catch(() => {});
   }
   async #send(

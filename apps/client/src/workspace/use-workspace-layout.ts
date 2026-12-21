@@ -122,6 +122,29 @@ export function useWorkspaceLayout({
         ? ("save" as const)
         : undefined;
 
+  // Keep preview tabs for a return to this worktree only during this Client
+  // lifetime. Never mix their state into the pending writes or prefetch cache.
+  const previews = useRef(
+    new Map<
+      string,
+      {
+        tabs: WorkspaceTab[];
+        activeTabId?: string;
+        layout?: SerializedDockview;
+      }
+    >(),
+  );
+  // Closing the Host session can finish after switching worktrees.
+  const forgetRetainedPreview = useCallback(
+    (targetScope: string, id: string) => {
+      const retained = previews.current.get(targetScope);
+      if (!retained) return;
+      retained.tabs = retained.tabs.filter((tab) => tab.id !== id);
+      if (retained.activeTabId === id) retained.activeTabId = undefined;
+      if (!retained.tabs.length) previews.current.delete(targetScope);
+    },
+    [],
+  );
   const layoutScope = useRef("");
   const layoutGeneration = useRef(0);
   const layoutSaved = useRef(false);
@@ -185,6 +208,7 @@ export function useWorkspaceLayout({
           popoutSaved.scopeKey === targetScope &&
           !isPopoutOpenForRef.current?.(popoutSaved),
         );
+        const retained = previews.current.get(targetScope);
         const pending = layoutSaves.pending(targetScope) ?? read.pending;
         if (pending) {
           layoutSaved.current = true;
@@ -195,11 +219,18 @@ export function useWorkspaceLayout({
           );
           const nextState: WorkspaceState = {
             ...pending,
+            tabs: retained ? [...pending.tabs, ...retained.tabs] : pending.tabs,
+            layout: retained?.layout ?? pending.layout,
             mobileClosedTabs: pending.mobileClosedTabs ?? [],
             views: mergedViews,
             lastTerminalId: pending.lastTerminalId ?? "",
-            activeTabId: pending.activeTabId ?? pending.tabs[0]?.id ?? "",
+            activeTabId:
+              retained?.activeTabId ??
+              pending.activeTabId ??
+              pending.tabs[0]?.id ??
+              "",
           };
+          previews.current.delete(targetScope);
           workspace.update(() => nextState);
           if (mergedViews !== (pending.views ?? {}))
             saveLayout(targetScope, writeSavedLayout(nextState));
@@ -343,7 +374,10 @@ export function useWorkspaceLayout({
             }
           }
         }
-        const restoredTabs = saved?.tabs ?? initialTabs;
+        const restoredTabs = [
+          ...(saved?.tabs ?? initialTabs),
+          ...(retained?.tabs ?? []),
+        ];
         if (
           target &&
           restoredTabs.length === 0 &&
@@ -363,6 +397,7 @@ export function useWorkspaceLayout({
           popoutSaved,
           targetScope,
         );
+        previews.current.delete(targetScope);
         workspace.update(() => ({
           ...saved,
           mobileClosedTabs: saved?.mobileClosedTabs ?? [],
@@ -372,9 +407,13 @@ export function useWorkspaceLayout({
             saved?.tabs.filter((tab) => tab.kind === "terminal").at(-1)?.id ??
             "",
           tabs: restoredTabs,
-          layout: saved?.layout ?? templateLayout,
+          layout: retained?.layout ?? saved?.layout ?? templateLayout,
           activeTabId:
-            saved?.activeTabId || templateActive || restoredTabs[0]?.id || "",
+            retained?.activeTabId ||
+            saved?.activeTabId ||
+            templateActive ||
+            restoredTabs[0]?.id ||
+            "",
         }));
         if (shouldClearPopout)
           void native
@@ -393,6 +432,17 @@ export function useWorkspaceLayout({
   );
 
   useEffect(() => {
+    if (layoutScope.current && layoutSaved.current) {
+      const current = workspace.getSnapshot();
+      const tabs = current.tabs.filter((tab) => tab.kind === "preview");
+      if (tabs.length)
+        previews.current.set(layoutScope.current, {
+          tabs,
+          activeTabId: tabs.find((tab) => tab.id === current.activeTabId)?.id,
+          layout: current.layout,
+        });
+      else previews.current.delete(layoutScope.current);
+    }
     layoutScope.current = scope;
     layoutSaved.current = false;
     onScopeChangeRef.current();
@@ -618,6 +668,7 @@ export function useWorkspaceLayout({
   );
 
   return {
+    forgetRetainedPreview,
     layoutScope,
     initialMobileStart,
     layoutLoading,

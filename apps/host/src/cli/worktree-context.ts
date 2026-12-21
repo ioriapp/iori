@@ -19,7 +19,7 @@ export type WorktreeContext =
 
 export function portContext(port: number) {
   const range = [port, port + 9].join("-");
-  return `This worktree is allocated ports ${range} via the IORI_PORT environment variable (IORI_PORT=${port}). When starting development servers or test services, prefer ports in this range.`;
+  return `This worktree is allocated ports ${range} via the IORI_PORT environment variable (IORI_PORT=${port}). When starting development servers or test services, prefer ports in this range. When sharing a web page or mockup for the user to inspect, serve it on a port in this range and share the http://localhost:<port>/ URL instead of a file:// path.`;
 }
 
 export async function writeContextFile(directory: string, text: string) {

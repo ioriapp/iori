@@ -8,6 +8,7 @@ import {
   CircleDot,
   FileCode,
   GitBranch,
+  Globe,
   LayoutDashboard,
   MoreHorizontal,
   Plus,
@@ -45,7 +46,7 @@ import {
 import { useHorizontalWheelScroll } from "./components/ui/horizontal-tab-scroll.tsx";
 
 export type MobileViewTabKind =
-  "terminal" | "board" | "files" | "git" | "issues" | "ci";
+  "terminal" | "preview" | "board" | "files" | "git" | "issues" | "ci";
 
 export type MobileViewTab = {
   id: string;
@@ -85,6 +86,7 @@ export type MobileConversationSwitchItem = {
 
 const VIEW_TAB_ICONS: Record<MobileViewTabKind, typeof Terminal> = {
   terminal: Terminal,
+  preview: Globe,
   board: LayoutDashboard,
   files: FileCode,
   git: GitBranch,
@@ -447,6 +449,7 @@ export function MobileWorkspace({
                   className={cn(
                     "relative flex shrink-0 items-stretch",
                     tab.kind === "terminal" && "max-w-[min(8.5rem,38vw)]",
+                    tab.kind === "preview" && "max-w-full",
                     tab.active &&
                       "text-foreground after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-primary",
                   )}

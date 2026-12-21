@@ -52,6 +52,9 @@ export class TerminalManager {
   readonly #forgeCommand?: ForgeCommandRunner;
   #channel!: DaemonChannel;
   #runtime!: TerminalRuntime;
+  get managementPorts() {
+    return this.#runtime.managementPorts;
+  }
   #ready = Promise.resolve();
   #closing = false;
   #repeatedOutputEnabled = false;
@@ -72,6 +75,8 @@ export class TerminalManager {
   onCliStallCleared?: (id: string) => void;
   onCliProcessesChanged?: () => void;
   onDelivered?: (id: string) => void;
+  onPendingDeliveriesLost?: (ids: Set<string>) => void;
+  onCliResumed?: (terminalId: string) => void;
   onUsageChanged?: () => void;
   onTeamCommand?: (
     caller: Caller,
@@ -185,6 +190,8 @@ export class TerminalManager {
     this.#runtime.onCliStallCleared = (id) => this.onCliStallCleared?.(id);
     this.#runtime.onCliProcessesChanged = () => this.onCliProcessesChanged?.();
     this.#runtime.onDelivered = (id) => this.onDelivered?.(id);
+    this.#runtime.onPendingDeliveriesLost = this.onPendingDeliveriesLost;
+    this.#runtime.onCliResumed = (id) => this.onCliResumed?.(id);
     await this.#runtime.restore(screens);
     this.#runtime.setRepeatedOutputEnabled(this.#repeatedOutputEnabled);
     if (attached.continued) {
@@ -204,7 +211,7 @@ export class TerminalManager {
               this.refreshSummary(terminal.id);
             if (!this.continuedTerminals) this.onTerminalsLost?.();
             this.onCliProcessesChanged?.();
-            if (this.#eventsReady) await this.#channel.call("commandsReady");
+            if (this.#eventsReady) await this.activateTeamEvents();
           });
         void this.#ready.catch(() => {});
       }
@@ -221,12 +228,17 @@ export class TerminalManager {
   }
   async activateTeamEvents() {
     this.#eventsReady = true;
+    this.#runtime.onPendingDeliveriesLost = this.onPendingDeliveriesLost;
+    this.#runtime.flushLostDeliveries();
     await this.#channel.call("commandsReady");
     this.#runtime.flushPending();
   }
   async pauseTeamEvents() {
     this.#eventsReady = false;
     await this.#channel.call("pauseCommands").catch(() => {});
+  }
+  cancelPendingDelivery(terminalId: string, id: string) {
+    this.#runtime.cancelPendingDelivery(terminalId, id);
   }
   bindDelivery(id: string, delivered: () => void, terminalId?: string) {
     this.#runtime.bindDelivery(id, delivered, terminalId);

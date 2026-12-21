@@ -696,6 +696,8 @@ const japanese: Record<string, string> = {
   "Active account": "アクティブなアカウント",
   "gh was not found.": "ghが見つかりません。",
   Integrations: "連携",
+  "Web Preview": "Webプレビュー",
+  "Open in Web Preview": "Webプレビューで開く",
   "This Host uses its gh login.": "このHostのghのログイン情報を使います。",
   "Register a token for each site to also read private repositories and Issues.":
     "非公開のリポジトリとIssueを表示するには、サイトごとにトークンを登録してください。",

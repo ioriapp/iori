@@ -28,6 +28,8 @@ import { handleCli } from "./cli.ts";
 import { handleTerminal } from "./terminal.ts";
 import { handleForge } from "./forge.ts";
 import { handleWorkspaces } from "./worktrees-folders.ts";
+import { handleBrowserPreview } from "./browser-preview.ts";
+import { handlePreviewStream } from "../browser-preview/stream-handler.ts";
 import { handlePortForward } from "./port-forward.ts";
 
 const MAX_INVITE_ATTEMPTS_PER_CONNECTION = 6;
@@ -75,6 +77,8 @@ async function sendRequestResponse(
 
   if (inDomain(request, "automation"))
     return handleAutomations(host, context, request);
+  if (inDomain(request, "browserPreview"))
+    return handleBrowserPreview(host, context, request);
   if (
     request.method === "pair" ||
     request.method === "host.relay.set" ||
@@ -178,6 +182,13 @@ export async function handleStream(
     );
     return;
   }
+  if (
+    typeof frame === "object" &&
+    frame !== null &&
+    "kind" in frame &&
+    frame.kind === "browser-preview"
+  )
+    return handlePreviewStream(host, session, stream, frame, readFrame);
   if (isPortForwardFrame(frame)) {
     await handlePortForward(host, session, stream, frame);
     return;

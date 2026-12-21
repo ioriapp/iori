@@ -107,7 +107,7 @@ for (const [id, promptArgs, fileOption] of [
   });
 }
 
-test("Cursor と Muse Code は最初の依頼でチームの指示ファイルを読む", () => {
+test("Cursor と Muse Code は最初の依頼でチームの指示ファイルを読み、再開時は入力を待つ", () => {
   for (const id of ["cursor", "muse-code"]) {
     const definition = cliDefinitions.find((cli) => cli.id === id)!;
     const launch = team(id);
@@ -117,6 +117,12 @@ test("Cursor と Muse Code は最初の依頼でチームの指示ファイル�
         read + " Then review changes",
       ),
     );
+    const resumed = { ...launch, resume: true };
+    assert.deepEqual(
+      definition.teamArguments!(resumed),
+      definition.teamArguments!({ ...launch, instructionFile: "" }),
+    );
+    assert.equal(definition.teamInput?.(resumed), undefined);
   }
 });
 
@@ -180,7 +186,7 @@ test("追加の起動引数と設定はユーザーの指示とチームの指�
     else process.env.OPENCODE_CONFIG_CONTENT = config;
   });
   const text =
-    "This worktree is allocated ports 21560-21569 via the IORI_PORT environment variable (IORI_PORT=21560). When starting development servers or test services, prefer ports in this range.";
+    "This worktree is allocated ports 21560-21569 via the IORI_PORT environment variable (IORI_PORT=21560). When starting development servers or test services, prefer ports in this range. When sharing a web page or mockup for the user to inspect, serve it on a port in this range and share the http://localhost:<port>/ URL instead of a file:// path.";
   const shell = {
     id: "bash",
     label: "Bash",

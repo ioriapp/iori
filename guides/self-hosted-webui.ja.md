@@ -137,8 +137,12 @@ iOS・iPadOS では、[ホーム画面に追加した Web アプリでのみプ�
 
 ## WebUI の制限
 
-- **ポート転送** — ブラウザとサーバーで `localhost` が指すマシンが異なる場合があります。WebUI では Host のポートを転送できません。`localhost` のリンクは PC の iori Client で開いてください。
+- **ポート転送** — ブラウザとサーバーで `localhost` が指すマシンが異なる場合があります。WebUI では Host のポートを転送できません。転送には PC の iori Client を使ってください。
+
+  Webプレビューに対応する Host なら、ポートを転送せずにページを操作できます。Terminal の `localhost` リンクを押すと、Webプレビューのタブが開きます。既定ではオフなので、Host ごとに初回は「有効化して開く」または「インストールして開く」を選びます。ページは Host のブラウザで開きます。
+
 - **SSH による Host のインストール** — WebUI は SSH の認証情報を扱いません。PC の iori Client を使ってください。
+
 - **更新** — WebUI には Client の自己更新機能がありません。実行ファイルまたはコンテナーイメージを入れ替え、同じデータフォルダーを使って `iori-web` を再起動します。
 
 ## Nginx Proxy Manager・Caddy・nginx

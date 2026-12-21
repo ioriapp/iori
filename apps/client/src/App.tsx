@@ -1671,6 +1671,11 @@ function AppContent({
             setAdding(true);
           }}
           onMaintenanceClisReader={onMaintenanceClisReader}
+          colorScheme={resolvedTheme}
+          onOpenBrowserPreviewSettings={(hostKey) => {
+            void connection.selectHost(hostKey);
+            onSettings("browserPreview");
+          }}
           onOpenIntegrations={(hostKey) => {
             void connection.selectHost(hostKey);
             onSettings("integrations");

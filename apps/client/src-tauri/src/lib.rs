@@ -1,3 +1,4 @@
+mod browser_preview;
 mod file_saves;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod fonts;
@@ -22,7 +23,7 @@ pub fn run() {
     if host_setup::ssh::askpass::run() {
         return;
     }
-    let builder = tauri::Builder::default();
+    let builder = tauri::Builder::default().manage(browser_preview::Streams::default());
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     let builder = builder.manage(host_setup::ssh::State::default());
     #[cfg(target_os = "android")]
@@ -146,6 +147,9 @@ pub fn run() {
             port_forward::native_port_forward_stop,
             port_forward::native_port_forward_list,
             native::native_scan_qr,
+            browser_preview::browser_preview_open,
+            browser_preview::browser_preview_send,
+            browser_preview::browser_preview_close,
             terminal::native_terminal_open,
             terminal::native_terminal_write,
             terminal::native_terminal_acknowledge,
@@ -170,6 +174,9 @@ pub fn run() {
             native::native_show_keyboard
         ])
         .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                browser_preview::window_destroyed(window);
+            }
             #[cfg(desktop)]
             desktop_window_event(window, event);
             #[cfg(mobile)]

@@ -83,7 +83,12 @@ export async function handleDevices(
       response = mutation.response;
       mutationEvent = mutation.event;
       revokedPublicKey = mutation.revokedPublicKey;
-      if (revokedPublicKey) refreshRepeatedOutput(host);
+      if (revokedPublicKey) {
+        refreshRepeatedOutput(host);
+        await host.browserPreview.revoke(revokedPublicKey).catch(() => {
+          console.error("iori-host browser preview cleanup failed");
+        });
+      }
       break;
     }
     case "host.relay.set": {

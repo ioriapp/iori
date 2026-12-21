@@ -11,6 +11,7 @@ import {
 } from "../web-session.ts";
 import type { WorkspaceTarget } from "../workspace-panel.tsx";
 import {
+  savedActiveTabId,
   selectWorkspaceTab,
   type createWorkspaceStore,
 } from "../workspace-state.ts";
@@ -82,7 +83,7 @@ export function restoreMobileWorkspaceTab(
     workspace.update((current) => selectWorkspaceTab(current, restored.id));
   const shown =
     restored || tabs.find((tab) => tab.id === activeTabId) || tabs[0];
-  return shown?.id ?? "";
+  return savedActiveTabId(tabs, shown?.id ?? "");
 }
 
 // App outlives WorkspaceFrame when a Host is revoked or removed. Only the

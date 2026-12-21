@@ -1,3 +1,13 @@
+import {
+  type BrowserPreviewOpenResponse,
+  type BrowserPreviewOpenStream,
+  decodeBrowserPreviewJpegFrame,
+  parseBrowserPreviewServerMessage,
+} from "@iori/protocol";
+import type {
+  BrowserPreviewOpenResult,
+  BrowserPreviewStreamHandlers,
+} from "./native.ts";
 import release from "../../../release-version.json" with { type: "json" };
 import { translator } from "./i18n.ts";
 import { readWebClipboard } from "./terminal/terminal-clipboard.ts";
@@ -141,7 +151,9 @@ function bridgeError(opened: boolean) {
 
 function openBridge() {
   const ws = new WebSocket(bridgeUrl());
-  const connections = new Set<string>();
+  ws.binaryType = "arraybuffer";
+  const connections = new Map<string, string>();
+  const previews = new Map<number, BrowserPreviewStreamHandlers>();
   const pending = new Map<
     number,
     { resolve: (value: unknown) => void; reject: (error: Error) => void }
@@ -204,7 +216,10 @@ function openBridge() {
       if (opened) webNotifications.deferLookup();
       void checkSession();
     }
-    for (const connectionId of connections)
+    for (const handlers of previews.values())
+      handlers.onClosed("bridge_disconnected");
+    previews.clear();
+    for (const connectionId of connections.keys())
       deliver("native://disconnected", {
         connectionId,
         reason: "bridge_disconnected",
@@ -223,13 +238,26 @@ function openBridge() {
     ws.addEventListener("close", disconnect);
     ws.addEventListener("message", ({ data }) => {
       if (bridge?.ws !== ws) return;
+      if (data instanceof ArrayBuffer) {
+        if (!opened || data.byteLength < 4) return;
+        const streamId = new DataView(data).getUint32(0);
+        previews
+          .get(streamId)
+          ?.onFrame(decodeBrowserPreviewJpegFrame(new Uint8Array(data, 4)));
+        return;
+      }
       const message = JSON.parse(String(data)) as {
         type?: string;
         version?: string;
         protocolVersion?: number;
         id?: number;
         event?: string;
-        payload?: { connectionId?: string };
+        payload?: {
+          connectionId?: string;
+          streamId?: number;
+          json?: string;
+          reason?: string | null;
+        };
         result?: unknown;
         error?: string;
       };
@@ -258,6 +286,25 @@ function openBridge() {
       }
       if (!opened) return;
       if (message.event) {
+        const streamId = message.payload?.streamId;
+        if (typeof streamId === "number") {
+          const handlers = previews.get(streamId);
+          if (message.event === "browserPreviewClosed") {
+            previews.delete(streamId);
+            handlers?.onClosed(message.payload?.reason ?? undefined);
+            return;
+          }
+          if (
+            message.event === "browserPreviewMessage" &&
+            message.payload?.json
+          ) {
+            const control = parseBrowserPreviewServerMessage(
+              JSON.parse(message.payload.json),
+            );
+            if (control) handlers?.onMessage(control);
+            return;
+          }
+        }
         if (
           message.event === "native://disconnected" &&
           message.payload?.connectionId
@@ -294,6 +341,7 @@ function openBridge() {
     disconnect,
     pending,
     connections,
+    previews,
   };
 }
 
@@ -444,8 +492,9 @@ export async function invoke<T>(
     current.pending.set(id, {
       resolve(value) {
         if (isProductWeb && command === "native_connect")
-          current.connections.add(
+          current.connections.set(
             (value as { connectionId: string }).connectionId,
+            String(args.publicKey),
           );
         resolve(value as T);
       },
@@ -458,6 +507,45 @@ export async function invoke<T>(
       reject(error);
     }
   });
+}
+
+export async function openBrowserPreviewStream(
+  hostKey: string,
+  request: BrowserPreviewOpenStream,
+  handlers: BrowserPreviewStreamHandlers,
+): Promise<BrowserPreviewOpenResult> {
+  const current = bridge;
+  const connectionId =
+    current && [...current.connections].find(([, key]) => key === hostKey)?.[0];
+  if (!current || !connectionId) throw bridgeError(true);
+  let streamId = ++nextId >>> 0;
+  while (current.previews.has(streamId)) streamId = ++nextId >>> 0;
+  current.previews.set(streamId, handlers);
+  try {
+    const response = await invoke<BrowserPreviewOpenResponse>(
+      "browserPreviewOpen",
+      { connectionId, streamId, request },
+    );
+    if (!response.ok) {
+      current.previews.delete(streamId);
+      return response;
+    }
+    return {
+      ...response,
+      async send(message) {
+        if (current !== bridge || !current.previews.has(streamId))
+          throw bridgeError(true);
+        await invoke<void>("browserPreviewSend", { streamId, message });
+      },
+      async close() {
+        if (current === bridge && current.previews.has(streamId))
+          await invoke<void>("browserPreviewClose", { streamId });
+      },
+    };
+  } catch (error) {
+    current.previews.delete(streamId);
+    throw error;
+  }
 }
 
 export async function listen<T>(

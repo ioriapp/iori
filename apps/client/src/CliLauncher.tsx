@@ -39,6 +39,8 @@ import type { CommandsStatus } from "./workspace/use-workspace-commands.ts";
 
 export type ShellStatus = "loading" | "loaded" | "error";
 
+export type LauncherView = "files" | "git" | "ci" | "board" | "preview";
+
 type Props = {
   hostKey: string;
   cwd?: string;
@@ -64,8 +66,8 @@ type Props = {
   onOpen?: () => void;
   onRetry: () => void;
   onShell: (shell: TerminalShell) => void;
-  readingViews?: ("files" | "git" | "ci" | "board")[];
-  onView?: (kind: "files" | "git" | "ci" | "board") => void;
+  readingViews?: LauncherView[];
+  onView?: (kind: LauncherView) => void;
   commands?: WorkspaceCommand[];
   commandsStatus?: CommandsStatus;
   commandTerminals?: TerminalSummary[];
@@ -267,17 +269,22 @@ export function CliLauncher({
       (a, b) =>
         Number(b.id === defaultShellId) - Number(a.id === defaultShellId),
     );
-  const viewLabel = (kind: "files" | "git" | "ci" | "board") =>
-    kind === "files"
-      ? "Files"
-      : kind === "git"
-        ? "Git"
-        : kind === "ci"
-          ? "PR / CI"
-          : "Board";
-  const filteredViews = (readingViews ?? []).filter((kind) =>
-    `${viewLabel(kind)} ${kind}`.toLocaleLowerCase().includes(needle),
-  );
+  const viewLabels: Record<LauncherView, string> = {
+    preview: t("Web Preview"),
+    files: "Files",
+    git: "Git",
+    ci: "PR / CI",
+    board: "Board",
+  };
+  const filteredViews = (readingViews ?? []).filter((kind) => {
+    const keywords =
+      kind === "preview"
+        ? "localhost port ポート preview プレビュー web"
+        : kind;
+    return `${viewLabels[kind]} ${keywords}`
+      .toLocaleLowerCase()
+      .includes(needle);
+  });
 
   const hasCommandsSection = Boolean(onRunCommand || onEditCommands);
   const teamsLoading = !teamError && teamList?.host !== hostKey;
@@ -776,7 +783,7 @@ export function CliLauncher({
               onClick={() => onView?.(kind)}
             >
               <Icon size={16} aria-hidden="true" />
-              <span>{viewLabel(kind)}</span>
+              <span>{viewLabels[kind]}</span>
             </Button>
           );
         })}

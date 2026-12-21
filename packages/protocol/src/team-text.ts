@@ -321,6 +321,10 @@ export function teamNotice(
   return `[iori] ${teamChildLabel(role, title)} ${event}${event === "failed" && failure ? `: ${oneLine(failure).replace(/\.+$/u, "")}` : ""}. Run iori tasks and iori read to check.${event === "failed" && continueTask ? ` To continue with the next candidate, delegate again with --continue ${continueTask}. The new child starts without the previous conversation, so write a self-contained request.` : ""}`;
 }
 
+export function teamPendingUpdatesNotice(count: number): string {
+  return `[iori] ${count} ${count === 1 ? "child has" : "children have"} pending updates. Run iori tasks and iori read to check.`;
+}
+
 export function teamPlanReminder(
   updatedAt: number | undefined,
   now: number,

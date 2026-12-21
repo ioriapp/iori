@@ -7,11 +7,46 @@ import {
   listenCurrentWindow,
   onBack,
   onCurrentWindowCloseRequested,
+  openBrowserPreviewStream,
 } from "#native-platform";
 export { hasWindowChrome } from "#native-platform";
-import type { HostInfo as ProtocolHostInfo } from "@iori/protocol";
+import type {
+  BrowserPreviewClientMessage,
+  BrowserPreviewServerMessage,
+  HostInfo as ProtocolHostInfo,
+} from "@iori/protocol";
 import type { ClipboardContent } from "./terminal/terminal-clipboard.ts";
 import { timeStartupRequest } from "./startup-timing.ts";
+
+export type BrowserPreviewFrameData = {
+  frameId: number;
+  width: number;
+  height: number;
+  deviceScaleFactor: number;
+  jpegBytes: Uint8Array;
+};
+
+export type BrowserPreviewStreamHandle = {
+  sessionId: string;
+  pageId: string;
+  url: string;
+  title: string;
+  canGoBack: boolean;
+  canGoForward: boolean;
+  reattached: boolean;
+  send: (message: BrowserPreviewClientMessage) => Promise<void>;
+  close: () => Promise<void>;
+};
+
+export type BrowserPreviewStreamHandlers = {
+  onMessage: (message: BrowserPreviewServerMessage) => void;
+  onFrame: (frame: BrowserPreviewFrameData) => void;
+  onClosed: (reason?: string) => void;
+};
+
+export type BrowserPreviewOpenResult =
+  | ({ ok: true } & BrowserPreviewStreamHandle)
+  | { ok: false; code: string; error: string };
 
 export type HostInfo = ProtocolHostInfo & { sshDestination?: string };
 export type ClientOs = "windows" | "macos" | "linux";
@@ -61,6 +96,7 @@ export type UnifiedPushState = {
 let mobile = false;
 let canPortForward: boolean | undefined;
 export const native = {
+  openBrowserPreviewStream,
   isWebRuntime,
   isProductWeb,
   canPortForward: portForwardingSupported,

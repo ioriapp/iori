@@ -62,6 +62,7 @@ export async function launchRemoval(request) {
     bundle,
     join(storage, "terminal-daemon"),
     join(storage, "team-command-bin"),
+    join(storage, "browser-preview", "runtime"),
   ];
   const workerPath = receipt + ".ps1";
   const worker = `$ErrorActionPreference='Stop'

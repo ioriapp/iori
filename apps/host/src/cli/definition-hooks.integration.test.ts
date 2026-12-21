@@ -392,7 +392,7 @@ for (const id of ["pi", "omp"])
         },
       );
       const text =
-        "This worktree is allocated ports 31600-31609 via the IORI_PORT environment variable (IORI_PORT=31600). When starting development servers or test services, prefer ports in this range.";
+        "This worktree is allocated ports 31600-31609 via the IORI_PORT environment variable (IORI_PORT=31600). When starting development servers or test services, prefer ports in this range. When sharing a web page or mockup for the user to inspect, serve it on a port in this range and share the http://localhost:<port>/ URL instead of a file:// path.";
       assert.deepEqual(
         JSON.parse(output),
         id === "pi"

@@ -202,6 +202,8 @@ function WorkspaceFrameInner({
   onRegisterAgain,
   showConnection,
   onOpenIntegrations,
+  onOpenBrowserPreviewSettings,
+  colorScheme,
   onOpenWorkspaceSettings,
   language,
   theme,
@@ -489,6 +491,7 @@ function WorkspaceFrameInner({
   });
 
   const {
+    forgetRetainedPreview,
     layoutScope,
     initialMobileStart,
     layoutLoading,
@@ -571,6 +574,7 @@ function WorkspaceFrameInner({
     clearFocus,
     addTab,
     addPanel,
+    browserPreview,
     openTerminal,
     openFinalScreen,
     createTerminal,
@@ -779,10 +783,26 @@ function WorkspaceFrameInner({
   });
   popoutRef.current = popout;
 
+  const previewCloseHandlers = useRef(new Map<string, () => Promise<void>>());
+  const finishPreviewClose = useCallback(
+    (id: string) => {
+      if (layoutScope.current !== scope) forgetRetainedPreview(scope, id);
+      else if (workspace.getSnapshot().tabs.some((tab) => tab.id === id))
+        closeTab(id);
+    },
+    [layoutScope, scope, forgetRetainedPreview, workspace, closeTab],
+  );
   const handleCloseTab = useCallback(
     (id: string, panelId?: string, preservePane?: boolean) => {
       if (popout.isPoppedOutTab(id)) {
         popout.requestClosePopoutTab(id, panelId);
+        return;
+      }
+      const endPreview = previewCloseHandlers.current.get(id);
+      if (endPreview) {
+        void endPreview()
+          .catch(() => undefined)
+          .then(() => finishPreviewClose(id));
         return;
       }
       leaveFiles(() => closeTab(id, panelId, preservePane), {
@@ -790,7 +810,7 @@ function WorkspaceFrameInner({
         panelId,
       });
     },
-    [closeTab, popout, leaveFiles],
+    [closeTab, popout, leaveFiles, finishPreviewClose],
   );
 
   resetScopeRef.current = () => {
@@ -1603,7 +1623,15 @@ function WorkspaceFrameInner({
     statusOnEditCommands,
   ]);
 
+  const previewAvailable = Boolean(
+    (state.observedHosts[currentHostKey] ?? target?.host)
+      ?.browserPreviewAvailable,
+  );
+  const previewViews: DockContextValue["readingViews"] = previewAvailable
+    ? ["preview"]
+    : [];
   const readingViews: DockContextValue["readingViews"] = [
+    ...previewViews,
     "files",
     ...(targetFolder?.kind === "git" ? (["git", "ci"] as const) : []),
     ...(targetTerminals.some((terminal) => terminal.teamConversation)
@@ -1617,7 +1645,9 @@ function WorkspaceFrameInner({
     const controls = (
       <WorkspaceLauncher
         key={JSON.stringify([currentHostKey, target?.cwd, startTabId])}
-        readingViews={large && !isMobile ? readingViews : undefined}
+        readingViews={
+          isMobile ? previewViews : large ? readingViews : undefined
+        }
         onView={(kind) => addPanel(kind, undefined, "within", startTabId)}
         onEscape={
           startTabId && !isMobile ? () => cancelStartTab(startTabId) : undefined
@@ -1695,6 +1725,18 @@ function WorkspaceFrameInner({
   const mobileTerminalSearch = useRef<() => void>(null);
   const renderAll = createWorkspacePanelRenderer({
     startScreen,
+    colorScheme,
+    settingsOpen,
+    browserPreview: {
+      ...browserPreview,
+      available: previewAvailable,
+      close: finishPreviewClose,
+    },
+    onOpenBrowserPreviewSettings,
+    registerPreviewClose: (id, handler) => {
+      if (handler) previewCloseHandlers.current.set(id, handler);
+      else previewCloseHandlers.current.delete(id);
+    },
     isMobile,
     teamsHost,
     t,
@@ -2294,7 +2336,7 @@ function WorkspaceFrameInner({
                 layoutLoading={layoutLoading}
                 layoutReady={layoutReady}
                 pendingOpen={Boolean(boardToOpen)}
-                tabs={tabs}
+                tabs={displayTabs}
                 activeMobileTab={activeMobileTab}
                 openWorktrees={openWorktrees}
                 dataNotices={dataNotices}

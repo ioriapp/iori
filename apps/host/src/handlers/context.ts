@@ -22,6 +22,7 @@ import type { WorktreeRemover } from "../worktree-removal.ts";
 import type { WorktreeCreator } from "../worktree-creation.ts";
 import type { WorkspaceService } from "../workspace.ts";
 import type { MaintenanceManager } from "../maintenance/manager.ts";
+import type { BrowserPreviewManager } from "../browser-preview/session-manager.ts";
 import type { ConnectionScope } from "../connection-scope.ts";
 
 export type MethodRequest<M extends string> = Extract<Request, { method: M }>;
@@ -35,6 +36,7 @@ export interface RequestContext {
 
 export interface HostServices {
   store: HostStore;
+  browserPreview: BrowserPreviewManager;
   events: EventHub;
   identity: HostIdentity;
   root: string;

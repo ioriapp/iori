@@ -1102,24 +1102,19 @@ function UsageButtons({
     let active: UsageWindow | undefined;
     let warning: { cli: Cli; window: UsageWindow } | undefined;
     for (const candidate of clis) {
-      const lowest = selectUsageWindow(candidate.windows);
-      if (!lowest) continue;
+      const selected = selectUsageWindow(
+        candidate.windows,
+        selectedWindows[candidate.id],
+      );
+      if (!selected) continue;
       if (selectedCli && candidate !== selectedCli) {
         if (
-          lowest.remaining <= 20 &&
-          (!warning || lowest.remaining < warning.window.remaining)
+          selected.remaining <= 20 &&
+          (!warning || selected.remaining < warning.window.remaining)
         )
-          warning = { cli: candidate, window: lowest };
+          warning = { cli: candidate, window: selected };
         continue;
       }
-      // A warning takes precedence over a period pin within the same CLI.
-      const selected =
-        lowest.remaining <= 20
-          ? lowest
-          : (findSelectedWindow(
-              candidate.windows,
-              selectedWindows[candidate.id],
-            ) ?? lowest);
       if (!active || selected.remaining < active.remaining) {
         cli = candidate;
         active = selected;

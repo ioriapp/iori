@@ -1,5 +1,6 @@
 //! Client-side Host connections, Terminal streams and encrypted view storage.
 
+mod browser_preview;
 mod storage;
 mod terminal;
 mod transport;
@@ -15,6 +16,7 @@ use std::{
 };
 use tokio::sync::Mutex;
 
+pub use browser_preview::{BrowserPreviewOutput, BrowserPreviewStream};
 pub use storage::{ClientDatabase, DATABASE_FILE, ViewCipher};
 pub use transport::{
     ConnectionResponse, FrameReadError, MAX_FRAME_BYTES, SubscriptionResponse,

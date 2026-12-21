@@ -63,6 +63,12 @@ export const hostSections: {
     action: "open-integrations",
   },
   {
+    id: "browserPreview",
+    title: "Web Preview",
+    icon: Globe,
+    action: "open-browser-preview",
+  },
+  {
     id: "version",
     title: "Version",
     icon: Package,

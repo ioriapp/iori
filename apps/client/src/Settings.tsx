@@ -33,6 +33,10 @@ import type { SettingsEditor } from "./settings-save.ts";
 import { RepositoryGitSettings } from "./GitSettings.tsx";
 import { WorkspaceCommandsSettings } from "./WorkspaceCommandsSettings.tsx";
 import { WorkspaceFilesSettings } from "./WorkspaceFilesSettings.tsx";
+import {
+  HostBrowserPreviewSettings,
+  defaultBrowserPreviewStrings,
+} from "./preview/index.ts";
 import { IntegrationsSettings } from "./IntegrationsSettings.tsx";
 import { KeyboardSettings } from "./KeyboardSettings.tsx";
 import type { TerminalAccessoryLayout } from "./terminal/terminal-accessory-layout.ts";
@@ -701,6 +705,18 @@ export function SettingsDialog({
                     registerEditor={registerEditor}
                     onNestedBack={setChildBack}
                     t={t}
+                  />
+                )}
+
+                {current === "browserPreview" && host && (
+                  <HostBrowserPreviewSettings
+                    key={host.publicKey}
+                    hostKey={host.publicKey}
+                    hostName={host.hostName}
+                    hostConnected={state.connectedHosts.includes(
+                      host.publicKey,
+                    )}
+                    strings={defaultBrowserPreviewStrings(language)}
                   />
                 )}
 

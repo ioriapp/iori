@@ -69,6 +69,7 @@ export type SettingsSection =
   | "connection"
   | "devices"
   | "integrations"
+  | "browserPreview"
   | "commands"
   | "files"
   | "git"

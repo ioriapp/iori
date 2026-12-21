@@ -17,7 +17,7 @@ export const code: CliCode = {
   deliversInstructions: true,
   launchEnvironment: (launch): Record<string, string> => ({
     AGY_CLI_OSC7501: "on",
-    ...(!launch?.resume && launch?.instructionFile
+    ...(launch?.instructionFile
       ? {
           IORI_CLI_HOOK_INSTRUCTION_FILE: launch.instructionFile,
           IORI_CLI_HOOK_INSTRUCTION_CLI: "antigravity",

@@ -137,8 +137,12 @@ Depending on your browser, notifications travel through servers operated by Appl
 
 ## WebUI limitations
 
-- **Port forwarding** — `localhost` can refer to different machines in your browser and on the server. The WebUI cannot forward Host ports. Open `localhost` links in iori Client on a PC.
+- **Port forwarding** — `localhost` can refer to different machines in your browser and on the server. The WebUI cannot forward Host ports. For port forwarding, use iori Client on a PC.
+
+  If your Host supports Web Preview, you can interact with a page without forwarding a port. Select a `localhost` link in Terminal to open a Web Preview tab. Web Preview is off by default on each Host. The first time you use it, select **Enable and open** or **Install and open**. The page runs in a browser on the Host.
+
 - **Host installation over SSH** — Use iori Client on a PC. The WebUI does not handle SSH credentials.
+
 - **Updates** — The WebUI has no Client self-update. Replace the executable or container image and restart `iori-web` with the same data directory.
 
 ## Nginx Proxy Manager, Caddy or nginx

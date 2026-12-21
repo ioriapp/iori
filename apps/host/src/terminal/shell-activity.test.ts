@@ -1,7 +1,81 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parseMacosForeground } from "./linux-foreground.ts";
-import { parseMacosCommand } from "./shell-activity.ts";
+import {
+  needsWindowsProcesses,
+  parseMacosCommand,
+  windowsConsoleIds,
+  windowsProcessActivity,
+} from "./shell-activity.ts";
+
+const bash = {
+  ProcessId: 12,
+  ParentProcessId: 1,
+  Name: "bash.exe",
+  ExecutablePath: "C:\\Program Files\\Git\\bin\\bash.exe",
+};
+const shell = {
+  ProcessId: 34,
+  ParentProcessId: 12,
+  Name: "bash.exe",
+  ExecutablePath: "C:\\Program Files\\Git\\usr\\bin\\bash.exe",
+};
+const consoleIds = (...ids: number[]) =>
+  windowsConsoleIds(12, 56, { consoleProcessList: [12, 56, ...ids] });
+
+test("Git Bashの起動プログラムと直下のシェルだけなら再開できる", () => {
+  assert.deepEqual(windowsProcessActivity(12, consoleIds(34), [shell, bash]), {
+    busy: false,
+  });
+});
+
+test("Git Bashのシェルから入れ子でbashを起動中は再開しない", () => {
+  const parent = { ...bash, ExecutablePath: shell.ExecutablePath };
+  assert.deepEqual(
+    windowsProcessActivity(12, consoleIds(34), [shell, parent], false),
+    { busy: true },
+  );
+});
+
+test("Git Bashのシェルでコマンドを実行中は再開しない", () => {
+  const command = { ProcessId: 78, ParentProcessId: 34, Name: "node.exe" };
+  assert.deepEqual(
+    windowsProcessActivity(12, consoleIds(34, 78), [shell, bash, command]),
+    { busy: true, command: "node" },
+  );
+});
+
+test("PowerShellやcmdが単独ならプロセス名を取得せずに再開できる", () => {
+  assert.deepEqual(windowsProcessActivity(12, consoleIds()), { busy: false });
+});
+
+test("名前が不要ならGit Bashの起動プログラムの候補で子が1件の時だけCIMで調べる", () => {
+  for (const executable of [
+    "powershell.exe",
+    "pwsh.exe",
+    "cmd.exe",
+    shell.ExecutablePath,
+  ]) {
+    assert.equal(needsWindowsProcesses([34], false, executable), false);
+  }
+  assert.equal(needsWindowsProcesses([34], false, bash.ExecutablePath), true);
+  assert.equal(needsWindowsProcesses([34], false, "bash.exe"), true);
+  assert.equal(
+    needsWindowsProcesses([34, 78], false, bash.ExecutablePath),
+    false,
+  );
+});
+
+test("Windowsでコンソールやシェルの情報を取得できない時は未観測とする", () => {
+  for (const ids of [
+    windowsConsoleIds(12, 56, undefined),
+    windowsConsoleIds(12, 56, { consoleProcessList: [12] }),
+    windowsConsoleIds(12, 56, { consoleProcessList: [12, 56, "34"] }),
+    consoleIds(34),
+  ]) {
+    assert.equal(windowsProcessActivity(12, ids).unknown, true);
+  }
+});
 
 test("macOSのシェルと前面のプロセスグループが異なる", () => {
   assert.deepEqual(parseMacosForeground("  42   105 ttys001\n"), {

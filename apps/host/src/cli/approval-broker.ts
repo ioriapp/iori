@@ -48,6 +48,9 @@ export class ApprovalBroker {
     });
   });
   #port = 0;
+  get port() {
+    return this.#port;
+  }
   readonly directory: string;
   constructor(directory: string) {
     this.directory = directory;

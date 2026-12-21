@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import {
   appendFile,
   chmod,
+  mkdir,
   readFile,
   realpath,
   writeFile,
@@ -11,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import test from "node:test";
 import { stopTerminalDaemon } from "../../verification/terminal/daemon-process.mjs";
+import { linkGit, writeFakeCli } from "../../verification/host/environment.mjs";
 import { runHostTest } from "../../verification/host/process.mjs";
 import { registerScriptedCli } from "../../verification/host/scripted-definition.mjs";
 
@@ -591,3 +594,125 @@ test("AntigravityのOSC 7501でコマンド承認はAttentionに表示し、Appr
     },
     { environment: { AGY_CLI_OSC7501: "off" } },
   ));
+
+test("再開時に不要になったフックの環境変数を復旧シェルから引き継がない", (t) =>
+  runHostTest(t, async ({ client, dataRoot, stage }) => {
+    await writeFakeCli(
+      join(dataRoot, "bin"),
+      "grok",
+      `
+      if (process.argv.includes("--version")) console.log("grok 2.0.15 (example, public 1.0.106) [unified]");
+      else if (process.stdin.isTTY) {
+        console.log("CONTEXT:" + Boolean(process.env.IORI_CLI_HOOK_ENV_CONTEXT));
+        process.stdin.resume();
+      }`,
+    );
+    const cliId = "grok";
+    const setRules = (args) =>
+      client.request("cli.arguments.set", { cliId, arguments: args });
+    await setRules("--rules custom");
+    const events = await client.events();
+    await events.waitFor((event) => event.type === "snapshot");
+    const { terminal } = await client.request("cli.launch", {
+      cliId,
+      cwd: dataRoot,
+    });
+    await (await client.terminal(terminal.id)).output("CONTEXT:true");
+    stage("ユーザーの --rules がある状態で復旧シェルを開く");
+    await stopTerminalDaemon(join(dataRoot, "iori-host"));
+    await events.waitFor(
+      (event) =>
+        event.type === "terminal.updated" &&
+        event.terminal.id === terminal.id &&
+        event.terminal.cliResumePending,
+    );
+    const shell = await client.terminal(terminal.id);
+    await shell.input(
+      process.platform === "win32"
+        ? "if ($env:IORI_CLI_HOOK_ENV_CONTEXT) { [Console]::WriteLine('OLD_' + 'true') }\r"
+        : "test -n \"$IORI_CLI_HOOK_ENV_CONTEXT\" && printf '%s%s\\n' 'OLD_' 'true'\r",
+    );
+    const before = await shell.output("OLD_true");
+    stage(
+      "--rules を削除すると再開した CLI に以前のフックの環境変数が残らない",
+    );
+    await setRules("");
+    await client.request("cli.resume", { terminalId: terminal.id });
+    const { output } = await shell.waitFor(({ output }) =>
+      /CONTEXT:(true|false)/u.test(output.slice(before.length)),
+    );
+    assert.match(output.slice(before.length), /CONTEXT:false/u);
+  }));
+
+for (const changeWorkspace of [false, true]) {
+  test(
+    changeWorkspace
+      ? "復旧シェル起動後に作業フォルダーの環境が変わっても再開したCLIのフックが届く"
+      : "復旧シェルの別コマンドを保護し、終了後に再開したCLIのフックが届く",
+    (t) =>
+      runHostTest(t, async ({ client, dataRoot, stage }) => {
+        const cwd = join(dataRoot, "folder");
+        await mkdir(cwd);
+        if (changeWorkspace) await linkGit(join(dataRoot, "bin"));
+        const cliId = await registerScriptedCli(client, dataRoot, {
+          resumable: true,
+        });
+        const events = await client.events();
+        await events.waitFor((event) => event.type === "snapshot");
+        const { terminal } = await client.request("cli.launch", { cliId, cwd });
+        const initial = await client.terminal(terminal.id);
+        await initial.output("ACTOR_READY");
+        stage("専用のデーモンを停止して復旧シェルを開く");
+        await stopTerminalDaemon(join(dataRoot, "iori-host"));
+        await events.waitFor(
+          (event) =>
+            event.type === "terminal.updated" &&
+            event.terminal.id === terminal.id &&
+            event.terminal.cliResumePending,
+        );
+        const shell = await client.terminal(terminal.id);
+        const resume = () =>
+          client.request("cli.resume", { terminalId: terminal.id });
+        if (changeWorkspace) {
+          stage("親フォルダーでGitを初期化してworktreeの場所を変える");
+          execFileSync("git", ["init", "--quiet", dataRoot]);
+        } else {
+          stage("実行中の別コマンドへ再開コマンドを送らない");
+          await shell.input(
+            `node -e "console.log('BUSY_'+'READY'); process.stdin.once('data',()=>{console.log('BUSY_'+'DONE');process.exit()})"\r`,
+          );
+          await shell.output("BUSY_READY");
+          await assert.rejects(resume(), /invalid_request/u);
+          await shell.input("finish\r");
+          await shell.output("BUSY_DONE");
+        }
+        await shell.input(
+          process.platform === "win32"
+            ? "$env:IORI_TEST_SHELL_STATE='recovery'; [Console]::WriteLine('SHELL_' + 'READY')\r"
+            : "export IORI_TEST_SHELL_STATE=recovery; printf '%s%s\\n' 'SHELL_' 'READY'\r",
+        );
+        const before = await shell.output("SHELL_READY");
+        stage("再開したCLIのSessionStartとStopがHostへ届く");
+        const resumed = await client.events();
+        await resumed.waitFor((event) => event.type === "snapshot");
+        await resume();
+        const { output } = await shell.waitFor(({ output }) =>
+          /ACTOR_SHELL_STATE:[^\r\n]*\r?\n/u.test(output.slice(before.length)),
+        );
+        assert.equal(
+          output.slice(before.length).includes("ACTOR_SHELL_STATE:recovery"),
+          !changeWorkspace,
+        );
+        const status = (state) =>
+          resumed.waitFor(
+            (event) =>
+              event.type === "terminal.updated" &&
+              event.terminal.id === terminal.id &&
+              event.terminal.cliStatus?.state === state,
+          );
+        await status("idle");
+        await shell.input(JSON.stringify({ id: "stop", hook: "Stop" }) + "\r");
+        await status("done");
+      }),
+  );
+}

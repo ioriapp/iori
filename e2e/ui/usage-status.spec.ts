@@ -23,6 +23,10 @@ async function showMobileListAfterReload(page: Page, platform: ClientPlatform) {
   await page.setViewportSize({ width: 320, height: 640 });
 }
 
+function mobileUsageHeader(page: Page) {
+  return page.locator('header, [data-iori-view="mobile-list"]');
+}
+
 async function journey(page: Page, app: App, mobile: boolean) {
   await app.open(page);
   await openFolder(page, app, mobile);
@@ -33,9 +37,7 @@ async function journey(page: Page, app: App, mobile: boolean) {
     page.getByRole("button", { name: new RegExp(`${app.cliId} usage`) }),
   ).toHaveCount(0);
   const usage = (
-    mobile
-      ? page.locator('header, [data-iori-view="mobile-list"]')
-      : page.locator(".status-bar")
+    mobile ? mobileUsageHeader(page) : page.locator(".status-bar")
   ).getByRole("button", { name: /Usage test usage/ });
   await expect(usage).toHaveCount(0);
   const uploadId = randomUUID();
@@ -433,7 +435,11 @@ test(
       app,
       "usage-codex",
       "Codex",
-      `console.log(JSON.stringify({ windows: [{ remaining: 0, minutes: 300 }] }));`,
+      `console.log(JSON.stringify({ windows: [
+        { remaining: 0, minutes: 300 },
+        { remaining: 80, minutes: 10080 },
+        { remaining: 20, minutes: 43200 }
+      ] }));`,
     );
     await saveUsageDefinition(
       app,
@@ -442,7 +448,7 @@ test(
       `console.log(JSON.stringify({ windows: [{ remaining: 65, minutes: 300 }] }));`,
     );
     await page.reload();
-    const header = page.locator("header");
+    const header = mobileUsageHeader(page);
     const codex = header.getByRole("button", { name: /Codex usage/ });
     const antigravity = header.getByRole("button", {
       name: /Antigravity usage/,
@@ -455,13 +461,38 @@ test(
     await picker.tap();
     await page.getByRole("menuitemradio", { name: "Antigravity" }).tap();
     await expect(antigravity).toHaveText("35%");
+    const warning = antigravity.getByRole("img", {
+      includeHidden: true,
+      name: /Failed|Attention/,
+    });
+    await expect(warning).toBeVisible();
+    await expect(warning).toHaveAttribute("aria-label", "Failed");
     await expect(antigravity).toHaveAccessibleDescription(
-      /Codex usage.*100% used/,
+      "Codex usage 5h 100% used",
     );
     await expect(popup.getByText("100% used", { exact: true })).toBeVisible();
     await page.reload();
     await expect(antigravity).toHaveText("35%");
     await antigravity.tap();
+    const pin = popup.getByRole("button", { name: "Pin", exact: true });
+    const selectWindow = async (name: string) => {
+      await pin.tap();
+      const choice = page.getByRole("menuitemradio", { name, exact: true });
+      await choice.tap();
+      await expect(choice).toBeHidden();
+    };
+    await selectWindow("7d");
+    await expect(warning).toHaveCount(0);
+    await expect(antigravity).not.toHaveAttribute("aria-description");
+
+    await selectWindow("30d");
+    await expect(warning).toBeVisible();
+    await expect(warning).toHaveAttribute("aria-label", "Attention");
+    await expect(antigravity).toHaveAccessibleDescription(
+      "Codex usage 30d 80% used",
+    );
+
+    await selectWindow("Auto (lowest remaining)");
     await picker.tap();
     await page
       .getByRole("menuitemradio", { name: "Auto (lowest remaining)" })
@@ -471,7 +502,7 @@ test(
 );
 
 test(
-  "スマホの利用枠はピン留めを保ち、ほかの枠の残量が少ないときは警告を優先する",
+  "スマホで同じCLIの別の枠が残量0%になってもピン留めした枠を表示し、自動に戻すと残量が最少の枠を表示する",
   { tag: ["@phone", "@web-only"] },
   async ({ page, registeredApp: app }) => {
     await page.setViewportSize({ width: 360, height: 800 });
@@ -498,7 +529,7 @@ test(
       }));`,
     );
     await page.reload();
-    const header = page.locator('[data-iori-part="mobile-location"]');
+    const header = mobileUsageHeader(page);
     const usage = header.getByRole("button", { name: /Limits usage/ });
     await expect(usage).toHaveText("75%");
     await expect(usage).toBeInViewport({ ratio: 1 });
@@ -522,9 +553,15 @@ test(
     await expect(popup).toBeInViewport({ ratio: 1 });
     await writeFile(file, "0");
     await popup.getByRole("button", { name: "Refresh usage" }).tap();
-    await expect(usage).toHaveText("100%");
-    await expect(usage).toHaveAccessibleName(/5h 100% used/);
+    await expect(popup.getByText("100% used", { exact: true })).toBeVisible();
+    await expect(usage).toHaveText("20%");
+    await expect(usage).toHaveAccessibleName("Limits usage 7d 20% used");
     await pin.tap();
     await expect(week).toBeChecked();
+    await page
+      .getByRole("menuitemradio", { name: "Auto (lowest remaining)" })
+      .tap();
+    await expect(usage).toHaveText("100%");
+    await expect(usage).toHaveAccessibleName("Limits usage 5h 100% used");
   },
 );

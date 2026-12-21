@@ -1,3 +1,4 @@
+mod browser_preview;
 mod flow;
 mod hub;
 
@@ -16,6 +17,7 @@ use axum::{
     },
     response::Response,
 };
+use browser_preview::Preview;
 use flow::Flow;
 use futures_util::{SinkExt, StreamExt, stream::FuturesUnordered};
 pub use hub::{Hub, Lease, Link};
@@ -93,6 +95,16 @@ enum Command {
     Cancel { stream_id: String },
     #[serde(rename = "native_disconnect")]
     Disconnect { connection_id: String },
+    #[serde(rename = "browserPreviewOpen")]
+    PreviewOpen {
+        connection_id: String,
+        stream_id: u32,
+        request: Value,
+    },
+    #[serde(rename = "browserPreviewSend")]
+    PreviewSend { stream_id: u32, message: Value },
+    #[serde(rename = "browserPreviewClose")]
+    PreviewClose { stream_id: u32 },
     #[serde(rename = "native_terminal_open")]
     Open {
         connection_id: String,
@@ -112,7 +124,13 @@ enum Command {
 
 struct Resource {
     logical: String,
-    terminal: bool,
+    kind: ResourceKind,
+}
+
+enum ResourceKind {
+    Subscription,
+    Terminal,
+    Preview(Box<Preview>),
 }
 
 struct Peer {
@@ -122,6 +140,7 @@ struct Peer {
     tx: Sender,
     resources: Mutex<HashMap<String, Resource>>,
     flow: Mutex<Flow>,
+    preview_ready: Arc<tokio::sync::Notify>,
 }
 
 #[derive(Clone)]
@@ -200,8 +219,11 @@ impl Peer {
         format!("{}/{id}", self.id)
     }
 
-    fn track(&self, id: &str, logical: &str, terminal: bool) -> Result<String, String> {
-        let key = self.key(id);
+    fn track(&self, id: &str, logical: &str, kind: ResourceKind) -> Result<String, String> {
+        let key = match &kind {
+            ResourceKind::Preview(_) => format!("preview/{id}"),
+            _ => self.key(id),
+        };
         let mut resources = lock(&self.resources, "streams");
         if resources.contains_key(&key) {
             return Err("stream already open".to_owned());
@@ -210,7 +232,7 @@ impl Peer {
             key.clone(),
             Resource {
                 logical: logical.to_owned(),
-                terminal,
+                kind,
             },
         );
         Ok(key)
@@ -239,11 +261,25 @@ impl Peer {
     }
 
     async fn cleanup(&self, logical: Option<&str>) {
-        let streams: Vec<_> = lock(&self.resources, "streams")
-            .iter()
-            .filter(|(_, stream)| logical.is_none_or(|id| stream.logical == id))
-            .map(|(key, stream)| (key.clone(), stream.terminal))
-            .collect();
+        // Release previews before any asynchronous Terminal cleanup. A tab
+        // may share its Host connection with another tab or a download.
+        let streams: Vec<_> = {
+            let mut resources = lock(&self.resources, "streams");
+            resources.retain(|_, stream| {
+                if logical.is_none_or(|id| stream.logical == id)
+                    && let ResourceKind::Preview(preview) = &stream.kind
+                {
+                    self.stop_preview(preview);
+                    return false;
+                }
+                true
+            });
+            resources
+                .iter()
+                .filter(|(_, stream)| logical.is_none_or(|id| stream.logical == id))
+                .map(|(key, stream)| (key.clone(), matches!(stream.kind, ResourceKind::Terminal)))
+                .collect()
+        };
         for (key, terminal) in streams {
             if terminal {
                 if let Some((_, id)) = key.split_once('/') {
@@ -409,7 +445,7 @@ impl Peer {
             } => {
                 let link = self.web.hub.link(self.id, &connection_id)?;
                 let key = cancel_key
-                    .map(|id| self.track(&id, &connection_id, false))
+                    .map(|id| self.track(&id, &connection_id, ResourceKind::Subscription))
                     .transpose()?;
                 let result =
                     transfer::request(&self.web, &self.browser, self.id, link, &json, key.clone())
@@ -433,7 +469,7 @@ impl Peer {
                     return Err("invalid subscription".to_owned());
                 }
                 let id = cancel_key.unwrap_or_else(|| next_native_id("subscription"));
-                let key = self.track(&id, &connection_id, false)?;
+                let key = self.track(&id, &connection_id, ResourceKind::Subscription)?;
                 let events = Events {
                     peer: Arc::downgrade(self),
                     connection: connection_id,
@@ -454,6 +490,18 @@ impl Peer {
                 .await
                 .inspect_err(|error| host_error("cancel_stream", error))?,
             Command::Disconnect { connection_id } => self.cleanup(Some(&connection_id)).await,
+            Command::PreviewOpen {
+                connection_id,
+                stream_id,
+                request,
+            } => {
+                return self.open_preview(connection_id, stream_id, request).await;
+            }
+            Command::PreviewSend { stream_id, message } => {
+                let stream = self.preview_stream(stream_id)?;
+                core.send_browser_preview_message(&stream, message).await?;
+            }
+            Command::PreviewClose { stream_id } => self.close_preview(stream_id),
             Command::Open {
                 connection_id,
                 stream_id,
@@ -464,7 +512,7 @@ impl Peer {
                 if input["kind"] != "terminal" || input["action"] != "open" {
                     return Err("invalid Terminal".to_owned());
                 }
-                let key = self.track(&stream_id, &connection_id, true)?;
+                let key = self.track(&stream_id, &connection_id, ResourceKind::Terminal)?;
                 let events = Events {
                     peer: Arc::downgrade(self),
                     connection: connection_id,
@@ -510,6 +558,19 @@ impl Peer {
     }
 }
 
+async fn next_outgoing(
+    rx: &mut mpsc::UnboundedReceiver<String>,
+    ping: &mut tokio::time::Interval,
+    preview: impl Future<Output = Message>,
+) -> Option<Message> {
+    tokio::select! {
+        biased;
+        text = rx.recv() => text.map(|text| Message::Text(text.into())),
+        _ = ping.tick() => Some(Message::Ping(Bytes::new())),
+        message = preview => Some(message),
+    }
+}
+
 async fn run(web: Arc<Web>, browser: Browser, socket: WebSocket) {
     let (tx, mut rx) = mpsc::unbounded_channel();
     let peer = Arc::new(Peer {
@@ -519,6 +580,7 @@ async fn run(web: Arc<Web>, browser: Browser, socket: WebSocket) {
         id: next_native_sequence(),
         resources: Mutex::default(),
         flow: Mutex::default(),
+        preview_ready: Arc::default(),
     });
     let (mut sink, mut source) = socket.split();
     let _ = peer
@@ -528,14 +590,7 @@ async fn run(web: Arc<Web>, browser: Browser, socket: WebSocket) {
         // Keep idle WebSockets open through reverse proxies.
         let period = Duration::from_secs(30);
         let mut ping = interval_at(Instant::now() + period, period);
-        loop {
-            let message = tokio::select! {
-                message = rx.recv() => match message {
-                    Some(text) => Message::Text(text.into()),
-                    None => break,
-                },
-                _ = ping.tick() => Message::Ping(Bytes::new()),
-            };
+        while let Some(message) = next_outgoing(&mut rx, &mut ping, peer.next_preview()).await {
             if sink.send(message).await.is_err() {
                 break;
             }

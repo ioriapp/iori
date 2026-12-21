@@ -294,7 +294,7 @@ test("Codexの信頼解除でユーザーの設定とコメントを保ち、設
   }
 });
 
-test("チームの hook が対応するイベントで指示を返し、すべてのイベントを Host に届ける", async (t) => {
+test("チームの hook は起動時と再開時に指示を返し、すべてのイベントを Host に届ける", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "iori-instructions-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const file = join(dir, "instructions.md");
@@ -347,19 +347,12 @@ test("チームの hook が対応するイベントで指示を返し、すべ�
       teamFilesDirectory: dir,
     };
     const definition = cliDefinitions.find((cli) => cli.id === id)!;
-    const environment = definition.launchEnvironment?.(launch);
-    assert.equal(
-      {
-        ...definition.launchEnvironment?.({ ...launch, resume: true }),
-        ...definition.teamEnvironment?.(launch),
-      }.IORI_CLI_HOOK_INSTRUCTION_FILE,
-      undefined,
-    );
     const call = async (
+      environment: Record<string, string>,
       name: string,
       registeredId = id as string,
       hookUrl = url,
-      instructionFile = environment?.IORI_CLI_HOOK_INSTRUCTION_FILE,
+      instructionFile = environment.IORI_CLI_HOOK_INSTRUCTION_FILE,
     ) => {
       const reply =
         id === "antigravity" ? Buffer.from("{}").toString("base64url") : "-";
@@ -374,7 +367,6 @@ test("チームの hook が対応するイベントで指示を返し、すべ�
         ],
         {
           env: {
-            ...process.env,
             ...environment,
             IORI_CLI_HOOK_URL: hookUrl,
             IORI_CLI_HOOK_INSTRUCTION_FILE: instructionFile,
@@ -384,21 +376,25 @@ test("チームの hook が対応するイベントで指示を返し、すべ�
       result.child.stdin!.end(JSON.stringify({ hook_event_name: name }));
       return (await result).stdout;
     };
-    assert.equal(
-      await call(event),
-      (typeof expected === "string" ? expected : JSON.stringify(expected)) +
-        "\n",
-      id,
-    );
-    if (once) {
-      assert.equal(await call(event), "");
-      await rm(environment!.IORI_CLI_HOOK_INSTRUCTION_ONCE!);
-    }
-    if (id === "antigravity") {
-      assert.equal(await call(event, "another"), "{}\n");
-      assert.equal(await call(event, id, ""), "{}\n");
-      assert.equal(await call(event, id, url, join(dir, "missing")), "{}\n");
-      assert.equal(await call("PostToolUse"), "{}\n");
+    for (const resume of [false, true]) {
+      const env = definition.launchEnvironment!({ ...launch, resume });
+      assert.equal(env.IORI_CLI_HOOK_INSTRUCTION_FILE, file, id);
+      assert.equal(
+        await call(env, event),
+        (typeof expected === "string" ? expected : JSON.stringify(expected)) +
+          "\n",
+        id,
+      );
+      if (once) assert.equal(await call(env, event), "", id);
+      if (id === "antigravity" && !resume) {
+        assert.equal(await call(env, event, "another"), "{}\n");
+        assert.equal(await call(env, event, id, ""), "{}\n");
+        assert.equal(
+          await call(env, event, id, url, join(dir, "missing")),
+          "{}\n",
+        );
+        assert.equal(await call(env, "PostToolUse"), "{}\n");
+      }
     }
   }
   assert.deepEqual(events, expectedEvents);
@@ -465,7 +461,7 @@ test("Amp は最初の agent.start だけに非表示のチームの指示を返
     {
       message: {
         content:
-          "Team context\n\nThis worktree is allocated ports 16500-16509 via the IORI_PORT environment variable (IORI_PORT=16500). When starting development servers or test services, prefer ports in this range.",
+          "Team context\n\nThis worktree is allocated ports 16500-16509 via the IORI_PORT environment variable (IORI_PORT=16500). When starting development servers or test services, prefer ports in this range. When sharing a web page or mockup for the user to inspect, serve it on a port in this range and share the http://localhost:<port>/ URL instead of a file:// path.",
         display: false,
       },
     },
@@ -473,14 +469,14 @@ test("Amp は最初の agent.start だけに非表示のチームの指示を返
   ]);
 });
 
-test("割り当てたポートは各 CLI の hook で読み取れ、会話入力と役割の初回配布は独立する", async (t) => {
+test("各 CLI の hook は割り当てたポートを毎回返し、チームの指示は起動・再開ごとに一度だけ返す", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "iori-port-hooks-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const role = "Team instructions";
   const file = join(dir, "role.md");
   await writeFile(file, role);
   const text =
-    "This worktree is allocated ports 12340-12349 via the IORI_PORT environment variable (IORI_PORT=12340). When starting development servers or test services, prefer ports in this range.";
+    "This worktree is allocated ports 12340-12349 via the IORI_PORT environment variable (IORI_PORT=12340). When starting development servers or test services, prefer ports in this range. When sharing a web page or mockup for the user to inspect, serve it on a port in this range and share the http://localhost:<port>/ URL instead of a file:// path.";
   const shell = {
     id: "bash",
     label: "Bash",
@@ -587,8 +583,8 @@ test("割り当てたポートは各 CLI の hook で読み取れ、会話入力
         teamFilesDirectory: dir,
         trustWorkspace: false,
       };
-      const launched = await launch(team);
       if (id === "codex") {
+        const launched = await launch(team);
         for (const result of [
           launched,
           await launch({ ...team, resume: true }),
@@ -613,15 +609,13 @@ test("割り当てたポートは各 CLI の hook で読み取れ、会話入力
         assert.equal(read(await run(launched.env)), text, id);
         continue;
       }
-      if (user) assert.ok(launched.command.includes(user), id);
-      assert.equal(read(await run(launched.env)), role + "\n\n" + text, id);
-      assert.equal(read(await run(launched.env)), text, id);
-      assert.equal(
-        read(await run((await launch({ ...team, resume: true })).env)),
-        text,
-        id,
-      );
-      await rm(launched.env!.IORI_CLI_HOOK_INSTRUCTION_ONCE!);
+      for (const resume of [false, true]) {
+        const result = await launch({ ...team, resume });
+        if (user) assert.ok(result.command.includes(user), id);
+        assert.equal(result.initialInput, undefined, id);
+        assert.equal(read(await run(result.env)), role + "\n\n" + text, id);
+        assert.equal(read(await run(result.env)), text, id);
+      }
     }
   }
 });

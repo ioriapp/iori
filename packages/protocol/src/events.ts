@@ -1,4 +1,8 @@
 import {
+  type BrowserPreviewStatus,
+  parseBrowserPreviewStatus,
+} from "./browser-preview.ts";
+import {
   type MaintenanceStatus,
   parseMaintenanceStatus,
 } from "./maintenance.ts";
@@ -49,6 +53,7 @@ import {
 } from "./terminal-values.ts";
 export type Event =
   | { type: "automation.changed" }
+  | { type: "browserPreview.changed"; status: BrowserPreviewStatus }
   | { type: "host.maintenance.changed"; status: MaintenanceStatus }
   | ({ type: "team.handedOff" } & TeamHandoffResult)
   | { type: "teams.children.removed"; ids: string[] }
@@ -124,6 +129,11 @@ function parseEvent(value: unknown): Event | undefined {
   switch (input.type) {
     case "automation.changed":
       return { type: "automation.changed" };
+    case "browserPreview.changed": {
+      const status = parseBrowserPreviewStatus(input.status);
+      if (!status) return fail("Invalid browser preview status");
+      return { type: input.type, status };
+    }
     case "host.maintenance.changed":
       return {
         type: "host.maintenance.changed",

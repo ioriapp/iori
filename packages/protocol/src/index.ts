@@ -122,6 +122,7 @@ export {
   type ProtocolErrorCode,
 } from "./primitives.ts";
 export * from "./framing.ts";
+export * from "./browser-preview.ts";
 export {
   inviteToCode,
   inviteToText,

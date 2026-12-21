@@ -38,6 +38,11 @@ import {
 import { navigationSessionTitle } from "../navigation/quick-open-model.ts";
 import type { NumberedTitles } from "../terminal/terminal-disambiguation.ts";
 import { randomUuid } from "../random-uuid.ts";
+import {
+  BrowserPreviewPane,
+  defaultBrowserPreviewStrings,
+} from "../preview/index.ts";
+import type { useWorkspaceTabs } from "./use-workspace-tabs.ts";
 import { FinalScreenView } from "../terminal/FinalScreenView.tsx";
 import { Board } from "../teams/Board.tsx";
 import { childStatus } from "../teams/children.ts";
@@ -112,6 +117,11 @@ function PopoutFilesPlaceholder({
 
 export function createWorkspacePanelRenderer({
   startScreen,
+  browserPreview,
+  onOpenBrowserPreviewSettings,
+  registerPreviewClose,
+  colorScheme,
+  settingsOpen,
   isMobile,
   teamsHost,
   t,
@@ -154,6 +164,17 @@ export function createWorkspacePanelRenderer({
   onReturnPopout,
 }: {
   startScreen: (startTabId?: string) => ReactNode;
+  browserPreview: ReturnType<typeof useWorkspaceTabs>["browserPreview"] & {
+    available: boolean;
+    close: (id: string) => void;
+  };
+  onOpenBrowserPreviewSettings: (hostKey: string) => void;
+  registerPreviewClose: (
+    id: string,
+    handler: (() => Promise<void>) | undefined,
+  ) => void;
+  colorScheme: "light" | "dark";
+  settingsOpen: boolean;
   isMobile: boolean;
   teamsHost?: HostInfo;
   t: (key: string) => string;
@@ -209,6 +230,44 @@ export function createWorkspacePanelRenderer({
         />
       );
     if (props.kind === "start") return startScreen(props.tabId);
+    if (props.kind === "preview")
+      return (
+        <BrowserPreviewPane
+          key={props.tabId}
+          hostKey={props.host.publicKey}
+          hostName={props.host.hostName}
+          hostConnected={connectedHosts.includes(props.host.publicKey)}
+          worktreePath={props.worktreePath}
+          url={props.preview?.url}
+          sessionId={props.preview?.sessionId}
+          strings={defaultBrowserPreviewStrings(language)}
+          mobile={mobileInput}
+          colorScheme={colorScheme}
+          visible={
+            props.visible &&
+            !teamsHost &&
+            !settingsOpen &&
+            foreground &&
+            !openingNotification
+          }
+          onOpenUrl={(url) => browserPreview.openUrl(props.tabId, url)}
+          onOpenSettings={() =>
+            onOpenBrowserPreviewSettings(props.host.publicKey)
+          }
+          onOpenTerminal={browserPreview.openTerminal}
+          onRegisterBackHandler={props.onBackHandler}
+          onRegisterCloseHandler={(handler) =>
+            registerPreviewClose(props.tabId, handler)
+          }
+          onClose={() => browserPreview.close(props.tabId)}
+          onSessionChange={(sessionId) =>
+            browserPreview.update(props.tabId, { sessionId })
+          }
+          onPageChange={(url, pageTitle) =>
+            browserPreview.update(props.tabId, { url, pageTitle })
+          }
+        />
+      );
     if (props.kind === "board")
       return (
         <Board
@@ -294,6 +353,9 @@ export function createWorkspacePanelRenderer({
         viewId={viewId}
         hostKey={hostKey}
         onOpenFile={props.onOpenFile}
+        onOpenBrowserPreview={
+          browserPreview.available ? browserPreview.open : undefined
+        }
         onBackHandler={props.onBackHandler}
         onResume={async () => {
           try {
@@ -711,6 +773,15 @@ export function WorkspaceBody({
           }
         },
       },
+      ...tabs
+        .filter((tab) => tab.kind === "preview")
+        .map((tab) => ({
+          id: tab.id,
+          kind: "preview" as const,
+          label: tab.title,
+          active: activeMobileTab?.id === tab.id,
+          onSelect: () => dockContext.setActiveTab(tab.id),
+        })),
       ...(hasBoard
         ? [
             {

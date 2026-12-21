@@ -5,16 +5,31 @@ import { createServer } from "node:net";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { stopTerminalDaemon } from "../../apps/host/src/terminal/daemon/launch.ts";
-import { linkGit } from "../../verification/host/environment.mjs";
+import {
+  linkGit,
+  quoteShellWord,
+} from "../../verification/host/environment.mjs";
 import { runHostTest } from "../../verification/host/process.mjs";
-import { actorCommand } from "../../verification/host/scripted-definition.mjs";
+import {
+  actorCommand,
+  registerScriptedCli,
+} from "../../verification/host/scripted-definition.mjs";
 import { registerLifecycleCli } from "../../verification/host/lifecycle-definition.mjs";
 import { registerResponseCli } from "../../verification/host/response-definition.mjs";
 
-async function setup(client, dataRoot, actions, limit = "", cwd = dataRoot) {
-  const parentCli = await registerLifecycleCli(client, dataRoot, "parent");
+async function setup(
+  client,
+  dataRoot,
+  actions,
+  limit = "",
+  cwd = dataRoot,
+  parentCli,
+) {
+  const scripted = !!parentCli;
+  parentCli ??= await registerLifecycleCli(client, dataRoot, "parent");
   const candidates = [];
   for (const action of actions) {
     const cli =
@@ -64,8 +79,16 @@ async function setup(client, dataRoot, actions, limit = "", cwd = dataRoot) {
     cwd,
   });
   const parent = await client.terminal(terminal.id);
-  await parent.output("LIFECYCLE_READY:startup");
-  await parent.output("LIFECYCLE_PARENT_INPUT:");
+  if (scripted) {
+    const startup = await parent.output(/ACTOR_READY|NO_READY_SCREEN/u);
+    if (startup.includes("ACTOR_READY")) {
+      await parent.input("ENABLE_PASTE\r");
+      await parent.output('ACTOR_INPUT:"ENABLE_PASTE"');
+    }
+  } else {
+    await parent.output("LIFECYCLE_READY:startup");
+    await parent.output("LIFECYCLE_PARENT_INPUT:");
+  }
   return { parent, parentId: terminal.id, events };
 }
 
@@ -634,48 +657,365 @@ test("親が終了すると上限待ちを取り消し、動いている子は�
     );
   }));
 
-test("親が終了した後の子の報告を保留し再開後に読める", (t) =>
-  runHostTest(t, async ({ client, dataRoot, stage }) => {
-    const context = await setup(client, dataRoot, ["report-later"], "1");
-    const first = await delegate(context, "first", "AUTO_REPORT_COMPLETED");
-    const child = await childTerminal(client, context, first.child);
-    await child.output("LIFECYCLE_WORKING");
-    const queued = await delegate(context, "queued");
-    assert.equal(queued.waiting, "capacity");
-    stage("親CLIを終了後に子が報告する");
-    await context.parent.input("EXIT_NOW\r");
-    await context.events.waitFor(
-      (e) =>
-        e.type === "teams.child.updated" &&
-        e.child.id === queued.child &&
-        e.child.stoppedBy === "parent_exit",
+async function noticeTeam(client, dataRoot, readiness = "hook") {
+  const promptArgument = readiness !== "hook";
+  const cli = await registerScriptedCli(client, dataRoot, {
+    resumable: true,
+    waiting: true,
+    capturePrompts: true,
+    promptArgument,
+    noReady: promptArgument,
+  });
+  const definition = JSON.parse(
+    await readFile(
+      join(dataRoot, "iori-host", "cli-definitions", cli, "definition.json"),
+      "utf8",
+    ),
+  );
+  // The parent can exit while waiting for approval and signal input readiness
+  // separately from SessionStart on resume.
+  const actor = join(dataRoot, "parent.mjs");
+  const scripted = new URL(
+    "../../verification/host/scripted-cli.mjs",
+    import.meta.url,
+  );
+  await writeFile(
+    actor,
+    `
+    import { connect } from "node:net";
+    import { setTimeout as delay } from "node:timers/promises";
+    if (process.argv.includes("--no-ready") && !process.argv.includes("--prompt")) {
+      process.stdin.setRawMode(true);
+      const earlyInput = () => console.log("EARLY_INPUT");
+      process.stdin.on("data", earlyInput);
+      console.log("Loading...");
+      await delay(1500);
+      process.stdin.pause();
+      process.stdin.off("data", earlyInput);
+      console.log("PARENT_RESUMED");
+      if (${readiness === "paste"}) process.stdout.write("\\x1b[?2004h");
+    }
+    process.stdin.on("data", chunk => {
+      const exitPort = /^EXIT_ON_CLOSE:(\\d+)/.exec(chunk.toString());
+      if (exitPort) connect(Number(exitPort[1]), "127.0.0.1").on("end", () => process.exit(0));
+      if (chunk.toString().trim() === "EXIT_NOW") process.exit(0);
+      if (chunk.toString().trim() === "ENABLE_PASTE") process.stdout.write("\\x1b[?2004h");
+    });
+    if (process.argv.includes("--resume")) console.log("PARENT_RESUMED");
+    await import(${JSON.stringify(scripted.href)});
+  `,
+  );
+  definition.command.shell = [
+    process.execPath,
+    actor,
+    "--capture-prompts",
+    ...(promptArgument ? ["--no-ready"] : []),
+  ]
+    .map(quoteShellWord)
+    .join(" ");
+  if (!promptArgument) definition.launch.initialPrompt = { mode: "paste" };
+  await client.request("cli.definition.save", {
+    definition: JSON.stringify(definition),
+  });
+  return setup(client, dataRoot, ["response"], "", dataRoot, cli);
+}
+
+async function noticeWorker(client, context, title) {
+  const { child } = await delegate(context, title, "AUTO_INTERRUPT");
+  const terminal = await childTerminal(client, context, child);
+  await terminal.output("RESPONSE_ACTIVE");
+  return { child, terminal };
+}
+
+async function waitForApproval(parent, id) {
+  await parent.input(
+    JSON.stringify({
+      id,
+      hook: "PermissionRequest",
+      payload: { tool_name: "Bash" },
+    }) + "\r",
+  );
+  await parent.output(`ACTOR_HOOK:${id}`);
+}
+
+async function exitParent(client, context) {
+  const events = await client.events();
+  await events.waitFor((e) => e.type === "snapshot");
+  await context.parent.input("EXIT_NOW\r");
+  await events.waitFor(
+    (e) =>
+      e.type === "terminal.updated" &&
+      e.terminal.id === context.parentId &&
+      e.terminal.cliResumePending,
+  );
+}
+
+async function resumeParent(client, terminalId) {
+  await client.request("cli.resume", { terminalId });
+  const parent = await client.terminal(terminalId);
+  await parent.output(/PARENT_RESUMED[\s\S]*ACTOR_READY/u);
+  return parent;
+}
+
+async function assertSingleNotice(parent, result) {
+  const output = await parent.output(`ACTOR_RESULT:${result}:`);
+  assert.equal(
+    output
+      .split("PARENT_RESUMED")
+      .at(-1)
+      .match(/ACTOR_INPUT:.*\[iori\]/gu)?.length,
+    1,
+  );
+}
+
+test("親の停止中の報告と質問を再開時に一度だけまとめ、配送済みと旧形式の知らせを除く", (t) =>
+  runHostTest(t, async ({ client, dataRoot, stage, restart }) => {
+    const context = await noticeTeam(client, dataRoot);
+    const first = await noticeWorker(client, context, "first");
+    const second = await noticeWorker(client, context, "second");
+    const delivered = await noticeWorker(client, context, "delivered");
+    const legacy = await noticeWorker(client, context, "legacy");
+    await actorCommand(delivered.terminal, "before", [
+      "report",
+      "--body",
+      "Already delivered.",
+    ]);
+    await context.parent.output(/ACTOR_INPUT:.*delivered.*reported/u);
+    stage("親CLIを終了後に子が報告と質問を送る");
+    await exitParent(client, context);
+    await actorCommand(first.terminal, "report", [
+      "report",
+      "--body",
+      "Completed the work.",
+    ]);
+    await actorCommand(second.terminal, "ask", [
+      "ask",
+      "--body",
+      "May I finish?",
+    ]);
+    stage("未配送の記録だけがある旧形式の子を加え、Hostを再起動する");
+    const restarted = await restart({
+      whileStopped() {
+        const db = new DatabaseSync(join(dataRoot, "iori-host", "host.sqlite"));
+        try {
+          db.prepare(
+            "UPDATE team_children SET value_json = json_set(value_json, '$.parentNoticePending', json('true')) WHERE id = ?",
+          ).run(legacy.child);
+        } finally {
+          db.close();
+        }
+      },
+    });
+    stage("再開した親が未確認の子2件の知らせを1行で受け取る");
+    const parent = await resumeParent(restarted, context.parentId);
+    await parent.input("ENABLE_PASTE\r");
+    stage("2件のまとめ通知の受信");
+    await parent.output(
+      /ACTOR_INPUT:.*\[iori\] 2 children have pending updates\. Run iori tasks and iori read to check\./u,
     );
-    await writeFile(join(dataRoot, "release"), "done");
-    await context.events.waitFor(
-      (e) =>
-        e.type === "teams.child.updated" &&
-        e.child.id === first.child &&
-        e.child.state === "reported",
-    );
-    stage("親を再開して保留通知と報告本文を読む");
-    await client.request("cli.resume", { terminalId: context.parentId });
-    const parent = await client.terminal(context.parentId);
-    await parent.output("LIFECYCLE_READY:resume");
     const tasks = await actorCommand(parent, "tasks", ["tasks"]);
-    assert.equal(
-      tasks.data.children.find((entry) => entry.child === first.child)
-        .parentNoticePending,
-      true,
+    assert.deepEqual(
+      tasks.data.children
+        .filter((c) => c.parentNoticePending)
+        .map((c) => c.child),
+      [legacy.child],
     );
     const report = await actorCommand(parent, "read", ["read", first.child]);
     assert.match(JSON.stringify(report), /Completed the work\./u);
-    await delegate({ ...context, parent }, "after-resume");
+    const question = await actorCommand(parent, "question", [
+      "read",
+      second.child,
+    ]);
+    assert.match(JSON.stringify(question), /May I finish\?/u);
+    await delegate({ ...context, parent }, "after-resume", "AUTO_INTERRUPT");
     const acknowledged = await actorCommand(parent, "acknowledged", ["tasks"]);
-    assert.equal(
-      acknowledged.data.children.find((entry) => entry.child === first.child)
-        .parentNoticePending,
-      undefined,
+    assert.ok(acknowledged.data.children.every((c) => !c.parentNoticePending));
+    await assertSingleNotice(parent, "acknowledged");
+  }));
+
+for (const { title, recovery, readiness } of [
+  { title: "新しいPTY", recovery: false, readiness: "paste" },
+  { title: "復旧シェル", recovery: true, readiness: "paste" },
+  { title: "準備完了の合図なし", recovery: false, readiness: "none" },
+]) {
+  test(`起動通知のない親の再開時は貼り付けが可能になるまで知らせを保留する（${title}）`, (t) =>
+    runHostTest(t, async ({ client, dataRoot, stage, restart }) => {
+      const context = await noticeTeam(client, dataRoot, readiness);
+      const terminalId = context.parentId;
+      if (recovery) {
+        stage("復旧シェルで親を起動する");
+        client = await restart({
+          whileStopped: () => stopTerminalDaemon(join(dataRoot, "iori-host")),
+        });
+        context.parent = await client.terminal(terminalId);
+        await client.request("cli.resume", { terminalId });
+        await context.parent.output(/PARENT_RESUMED[\s\S]*NO_READY_SCREEN/u);
+        context.events = await client.events();
+        await context.events.waitFor((e) => e.type === "snapshot");
+      }
+      const worker = await noticeWorker(client, context, "first");
+      await exitParent(client, context);
+      await actorCommand(worker.terminal, "report", [
+        "report",
+        "--body",
+        "Done.",
+      ]);
+      stage(
+        "最初の依頼を引数で受け取る親を再開し、起動画面と入力の順序を確認する",
+      );
+      const before = recovery ? context.parent.values.at(-1).output : "";
+      await client.request("cli.resume", { terminalId });
+      const parent = recovery
+        ? context.parent
+        : await client.terminal(terminalId);
+      const { output } = await parent.waitFor(({ output }) =>
+        /Loading\.\.\.[\s\S]*PARENT_RESUMED[\s\S]*NO_READY_SCREEN/u.test(
+          output.slice(before.length),
+        ),
+      );
+      assert.doesNotMatch(
+        output.slice(before.length, output.lastIndexOf("NO_READY_SCREEN")),
+        /EARLY_INPUT|pending updates/u,
+      );
+      if (readiness === "paste") {
+        await parent.output(
+          /ACTOR_INPUT:.*\[iori\] 1 child has pending updates\./u,
+        );
+      }
+      const tasks = await actorCommand(parent, "tasks", ["tasks"]);
+      assert.equal(
+        tasks.data.children[0].parentNoticePending,
+        readiness === "paste" ? undefined : true,
+      );
+      if (readiness === "paste") await assertSingleNotice(parent, "tasks");
+    }));
+}
+
+test("Hostの停止中に親がシェルに戻っても再開時に未配送の報告が届く", (t) =>
+  runHostTest(t, async ({ client, dataRoot, stage, restart }) => {
+    const context = await noticeTeam(client, dataRoot);
+    stage("復旧したシェルで親を再開し、承認待ち中に子が報告する");
+    client = await restart({
+      whileStopped: () => stopTerminalDaemon(join(dataRoot, "iori-host")),
+    });
+    const parent = await client.terminal(context.parentId);
+    await client.request("cli.resume", { terminalId: context.parentId });
+    await parent.output(/PARENT_RESUMED[\s\S]*ACTOR_READY/u);
+    const events = await client.events();
+    await events.waitFor((e) => e.type === "snapshot");
+    const worker = await noticeWorker(client, { parent, events }, "first");
+    await waitForApproval(parent, "before");
+    await actorCommand(worker.terminal, "report", [
+      "report",
+      "--body",
+      "Done.",
+    ]);
+    stage("Hostだけを停止してから親CLIを終了する");
+    const server = createServer();
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    t.after(() => server.close());
+    const connected = once(server, "connection", { signal: t.signal });
+    await parent.input(`EXIT_ON_CLOSE:${server.address().port}\r`);
+    const [socket] = await connected;
+    t.after(() => socket.destroy());
+    const restarted = await restart({
+      whileStopped: async () => {
+        socket.end();
+        await once(socket, "close");
+      },
+    });
+    stage("親を再開して未配送だった報告の知らせを受け取る");
+    const resumed = await restarted.terminal(context.parentId);
+    const before = await resumed.output("");
+    await restarted.request("cli.resume", { terminalId: context.parentId });
+    await resumed.waitFor(({ output }) =>
+      output.slice(before.length).includes("ACTOR_READY"),
     );
+    await resumed.input("ENABLE_PASTE\r");
+    await resumed.output(
+      /ACTOR_INPUT:.*\[iori\] 1 child has pending updates\./u,
+    );
+    const tasks = await actorCommand(resumed, "tasks", ["tasks"]);
+    assert.equal(tasks.data.children[0].parentNoticePending, undefined);
+  }));
+
+test("親の承認待ち中にHostを再起動しても報告が届くと未配送の記録が消える", (t) =>
+  runHostTest(t, async ({ client, dataRoot, stage, restart }) => {
+    const context = await noticeTeam(client, dataRoot);
+    const worker = await noticeWorker(client, context, "first");
+    await waitForApproval(context.parent, "before");
+    await actorCommand(worker.terminal, "report", [
+      "report",
+      "--body",
+      "Done.",
+    ]);
+    stage("デーモンを残してHostを再起動し、親の承認待ちを解除する");
+    const parent = await (await restart()).terminal(context.parentId);
+    await parent.input('{"id":"approved","hook":"UserPromptSubmit"}\r');
+    await parent.output(/ACTOR_INPUT:.*first.*reported/u);
+    const tasks = await actorCommand(parent, "tasks", ["tasks"]);
+    assert.equal(tasks.data.children[0].parentNoticePending, undefined);
+  }));
+
+test("デーモン停止後に親を再開すると書き込み前の報告だけを一度知らせる", (t) =>
+  runHostTest(t, async ({ client, dataRoot, stage, restart }) => {
+    const context = await noticeTeam(client, dataRoot);
+    const delivered = await noticeWorker(client, context, "delivered");
+    const pending = await noticeWorker(client, context, "pending");
+    await actorCommand(delivered.terminal, "first", [
+      "report",
+      "--body",
+      "Delivered.",
+    ]);
+    await context.parent.output(/ACTOR_INPUT:.*delivered.*reported/u);
+    await waitForApproval(context.parent, "before");
+    await actorCommand(pending.terminal, "second", [
+      "report",
+      "--body",
+      "Pending.",
+    ]);
+    stage("親の承認待ち中にHostとデーモンを停止してから再開する");
+    const restarted = await restart({
+      whileStopped: () => stopTerminalDaemon(join(dataRoot, "iori-host")),
+    });
+    const parent = await resumeParent(restarted, context.parentId);
+    await parent.input("ENABLE_PASTE\r");
+    stage("書き込み前の子1件についてまとめた知らせを受け取る");
+    await parent.output(
+      /ACTOR_INPUT:.*\[iori\] 1 child has pending updates\./u,
+    );
+    const tasks = await actorCommand(parent, "tasks", ["tasks"]);
+    assert.ok(tasks.data.children.every((c) => !c.parentNoticePending));
+    await assertSingleNotice(parent, "tasks");
+  }));
+
+test("親の終了前に書き込めなかった報告は再開直後の承認待ちが終わるまで送らない", (t) =>
+  runHostTest(t, async ({ client, dataRoot, stage }) => {
+    const context = await noticeTeam(client, dataRoot);
+    const worker = await noticeWorker(client, context, "first");
+    await waitForApproval(context.parent, "before");
+    await actorCommand(worker.terminal, "report", [
+      "report",
+      "--body",
+      "Done.",
+    ]);
+    await exitParent(client, context);
+    stage("親を再開し、貼り付けの準備が整う前に承認待ちにする");
+    const parent = await resumeParent(client, context.parentId);
+    await waitForApproval(parent, "after");
+    await parent.input("ENABLE_PASTE\r");
+    const waiting = await parent.output(
+      /PARENT_RESUMED[\s\S]*ACTOR_INPUT:"ENABLE_PASTE"/u,
+    );
+    assert.doesNotMatch(waiting, /pending updates|first.*reported/u);
+    stage("承認待ち解除後にまとめた知らせを受け取る");
+    await parent.input('{"id":"approved","hook":"UserPromptSubmit"}\r');
+    await parent.output(
+      /ACTOR_INPUT:.*\[iori\] 1 child has pending updates\./u,
+    );
+    const tasks = await actorCommand(parent, "tasks", ["tasks"]);
+    assert.equal(tasks.data.children[0].parentNoticePending, undefined);
   }));
 
 test("承認待ちの回答は停止後も残り、再開時に届く", (t) =>

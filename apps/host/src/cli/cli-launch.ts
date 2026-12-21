@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { instructionOncePath } from "./definition-builder.ts";
 import {
   sessionContext,
   portContext,
@@ -221,16 +221,15 @@ export async function buildCliLaunch(
             }),
           }
         : {}),
-      ...(roleViaHook && channel && team?.instructionFile && !team.resume
+      ...(roleViaHook && channel && team?.instructionFile
         ? {
             IORI_CLI_HOOK_INSTRUCTION_FILE: team.instructionFile,
             ...(hook && {
               IORI_CLI_HOOK_INSTRUCTION_CLI: cli.id,
               IORI_CLI_HOOK_INSTRUCTION_EVENT: hook.event,
               IORI_CLI_HOOK_INSTRUCTION_FORMAT: hook.format,
-              IORI_CLI_HOOK_INSTRUCTION_ONCE: join(
+              IORI_CLI_HOOK_INSTRUCTION_ONCE: instructionOncePath(
                 team.teamFilesDirectory,
-                "instruction-delivered.flag",
               ),
             }),
           }

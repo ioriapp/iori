@@ -6,7 +6,8 @@ import { platform } from "node:os";
 import { promisify } from "node:util";
 import { macosForeground } from "./linux-foreground.ts";
 
-export type ShellActivity = { busy: boolean; command?: string };
+export type ShellActivity = { busy: boolean; command?: string; unknown?: true };
+const unknownActivity: ShellActivity = { busy: false, unknown: true };
 const require = createRequire(import.meta.url);
 const execFileAsync = promisify(execFile);
 
@@ -86,104 +87,161 @@ async function linuxActivity(
   }
 }
 
-async function windowsCommand(
+export function windowsConsoleIds(
   pid: number,
+  agent: number | undefined,
+  message: unknown,
+): number[] | undefined {
+  if (typeof message !== "object" || message === null) return undefined;
+  const list = (message as { consoleProcessList?: unknown }).consoleProcessList;
+  if (
+    !Array.isArray(list) ||
+    list.some((id) => !Number.isSafeInteger(id) || id <= 0)
+  )
+    return undefined;
+  const ids = new Set<number>(list);
+  // node-pty returns [pid] if attaching failed. A successful observation
+  // includes the agent itself as it joined the same console.
+  if (agent === undefined || !ids.delete(pid) || !ids.delete(agent))
+    return undefined;
+  return [...ids];
+}
+
+type WindowsProcess = {
+  ProcessId: number;
+  ParentProcessId: number;
+  Name: string;
+  ExecutablePath?: string | null;
+};
+
+function gitBashLauncherCandidate(executable: string) {
+  return (
+    /^(?:bash|sh)\.exe$/iu.test(win32.basename(executable)) &&
+    !/(?:^|[\\/])usr[\\/]bin[\\/]/iu.test(executable)
+  );
+}
+
+export function needsWindowsProcesses(
   ids: number[],
-): Promise<string | undefined> {
+  name: boolean,
+  shellExecutable?: string,
+): boolean {
+  return (
+    ids.length > 0 &&
+    (name ||
+      (ids.length === 1 && gitBashLauncherCandidate(shellExecutable ?? "")))
+  );
+}
+
+export function windowsProcessActivity(
+  pid: number,
+  ids: number[] | undefined,
+  processes?: WindowsProcess[],
+  name = true,
+): ShellActivity {
+  if (!ids) return unknownActivity;
+  if (!ids.length) return { busy: false };
+  // At most one direct child can be the Git Bash launcher's real shell.
+  if (!name && ids.length > 1) return { busy: true };
+  const parent = processes?.find((p) => p.ProcessId === pid);
+  const children = processes?.filter((p) => ids.includes(p.ProcessId));
+  if (!parent || !children || children.length !== ids.length)
+    // Keep the close confirmation for an observed extra process even if
+    // metadata lookup cannot distinguish it from a Git Bash shell.
+    return { busy: true, unknown: true };
+  const shell =
+    parent.ExecutablePath &&
+    gitBashLauncherCandidate(parent.ExecutablePath) &&
+    /\\bin\\[^\\]+$/iu.test(parent.ExecutablePath)
+      ? children.find(
+          (p) =>
+            p.ParentProcessId === pid &&
+            /\\usr\\bin\\(?:bash|sh)\.exe$/iu.test(p.ExecutablePath ?? ""),
+        )
+      : undefined;
+  if (shell && ids.length === 1) return { busy: false };
+  if (!name) return { busy: true };
+  const selected =
+    children.find((p) => p.ParentProcessId === (shell?.ProcessId ?? pid)) ??
+    children.find((p) => p !== shell);
+  const command =
+    selected && win32.basename(selected.Name).replace(/\.exe$/iu, "");
+  return command ? { busy: true, command } : { busy: true };
+}
+
+async function windowsProcesses(
+  ids: number[],
+): Promise<WindowsProcess[] | undefined> {
   try {
     // Query only process metadata: command lines may contain secrets.
     const filter = ids.map((id) => `ProcessId=${id}`).join(" OR ");
-    const script = `Get-CimInstance Win32_Process -Filter '${filter}' | Select-Object ProcessId,ParentProcessId,Name | ConvertTo-Json -Compress`;
+    const script = `Get-CimInstance Win32_Process -Filter '${filter}' | Select-Object ProcessId,ParentProcessId,Name,ExecutablePath | ConvertTo-Json -Compress`;
     const { stdout } = await execFileAsync(
       "powershell.exe",
       ["-NoProfile", "-NonInteractive", "-Command", script],
       { windowsHide: true, timeout: 3000 },
     );
     const parsed: unknown = JSON.parse(stdout);
-    const processes = (Array.isArray(parsed) ? parsed : [parsed]) as {
-      ProcessId: number;
-      ParentProcessId: number;
-      Name: string;
-    }[];
-    const selected =
-      processes.find((process) => process.ParentProcessId === pid) ??
-      processes[0];
-    if (typeof selected?.Name !== "string") return undefined;
-    return win32.basename(selected.Name).replace(/\.exe$/iu, "") || undefined;
+    const rows = Array.isArray(parsed) ? parsed : [parsed];
+    if (
+      rows.every(
+        (p) =>
+          Number.isSafeInteger(p?.ProcessId) &&
+          Number.isSafeInteger(p.ParentProcessId) &&
+          typeof p.Name === "string" &&
+          p.Name,
+      )
+    )
+      return rows;
+    return undefined;
   } catch {
     return undefined;
   }
 }
 
-function windowsActivity(pid: number, name: boolean): Promise<ShellActivity> {
-  let agentPath: string;
-  try {
-    agentPath = require.resolve("node-pty/lib/conpty_console_list_agent.js");
-  } catch {
-    return Promise.resolve({ busy: false });
-  }
+async function windowsActivity(
+  pid: number,
+  name: boolean,
+  shellExecutable?: string,
+): Promise<ShellActivity> {
   let child: ReturnType<typeof fork>;
   try {
+    const agentPath =
+      require.resolve("node-pty/lib/conpty_console_list_agent.js");
     child = fork(agentPath, [String(pid)], {
       silent: true,
       windowsHide: true,
     });
   } catch {
-    return Promise.resolve({ busy: false });
+    return unknownActivity;
   }
-  return new Promise((resolve) => {
-    let settled = false;
-    const finish = (result: ShellActivity) => {
-      if (settled) return;
-      settled = true;
-      child.removeListener("message", onMessage);
-      child.removeListener("error", onFailure);
-      child.removeListener("exit", onFailure);
-      child.removeListener("disconnect", onFailure);
-      resolve(result);
-    };
-    const onMessage = (message: unknown) => {
-      if (typeof message !== "object" || message === null)
-        return finish({ busy: false });
-      const list = (message as { consoleProcessList?: unknown })
-        .consoleProcessList;
-      if (
-        !Array.isArray(list) ||
-        list.some((id) => !Number.isSafeInteger(id) || id <= 0)
-      )
-        return finish({ busy: false });
-      const ids = new Set<number>(list as number[]);
-      if (!ids.has(pid) || child.pid === undefined)
-        return finish({ busy: false });
-      ids.delete(child.pid);
-      ids.delete(pid);
-      if (!ids.size) return finish({ busy: false });
-      if (!name) return finish({ busy: true });
-      // Mark settled before asynchronous metadata lookup; process exit is normal.
-      settled = true;
-      child.removeListener("error", onFailure);
-      child.removeListener("exit", onFailure);
-      child.removeListener("disconnect", onFailure);
-      void windowsCommand(pid, [...ids]).then((command) =>
-        resolve(command ? { busy: true, command } : { busy: true }),
-      );
-    };
-    const onFailure = () => finish({ busy: false });
-    child.once("message", onMessage);
+  const message = await new Promise<unknown>((resolve) => {
+    const onFailure = () => resolve(undefined);
+    child.once("message", resolve);
     child.once("error", onFailure);
     child.once("exit", onFailure);
     child.once("disconnect", onFailure);
   });
+  const ids = windowsConsoleIds(pid, child.pid, message);
+  if (!ids) return unknownActivity;
+  if (!needsWindowsProcesses(ids, name, shellExecutable))
+    return { busy: ids.length > 0 };
+  const processes = await windowsProcesses([pid, ...ids]);
+  return windowsProcessActivity(pid, ids, processes, name);
 }
 
 export async function shellActivity(
   pid: number,
-  options: { name?: boolean } = {},
+  options: { name?: boolean; shellExecutable?: string } = {},
 ): Promise<ShellActivity> {
   if (platform() === "linux") return linuxActivity(pid, options.name !== false);
   if (platform() === "darwin")
     return macosActivity(pid, options.name !== false);
   if (platform() === "win32")
-    return windowsActivity(pid, options.name !== false);
+    return windowsActivity(
+      pid,
+      options.name !== false,
+      options.shellExecutable,
+    );
   return { busy: false };
 }

@@ -103,7 +103,7 @@ type Fixtures = TestOptions & {
 
 async function withWebServer(
   app: Started,
-  mobile: boolean,
+  parallelIndex: number,
   use: (url: string) => Promise<void>,
 ) {
   const binary = resolve(
@@ -114,7 +114,11 @@ async function withWebServer(
   const data = ["--data-dir", join(app.folder, "..", "web")];
   const port = createServer();
   const basePort = Number(process.env.IORI_PORT);
-  port.listen(basePort ? basePort + Number(mobile) : 0, "127.0.0.1");
+  // Each parallel worker owns one of the worktree's ten ports.
+  port.listen(
+    basePort && parallelIndex < 10 ? basePort + parallelIndex : 0,
+    "127.0.0.1",
+  );
   await once(port, "listening");
   const address = port.address();
   if (!address || typeof address === "string") throw new Error("Missing port");
@@ -517,7 +521,7 @@ export const test = base.extend<Fixtures>({
       );
       bodyStarted = performance.now();
       if (selfHostedWeb)
-        await withWebServer(app, info.project.name === "phone", (url) =>
+        await withWebServer(app, info.parallelIndex, (url) =>
           use(makeApp({ ...app, url })),
         );
       else await use(makeApp(app));

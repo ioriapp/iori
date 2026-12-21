@@ -259,6 +259,7 @@ export interface HostInfo {
   maintenanceAvailable?: boolean;
   /** The Host accepts port-forwarding streams to its loopback ports. */
   portForwardingAvailable?: boolean;
+  browserPreviewAvailable?: boolean;
 }
 
 /** The first frame of a port-forwarding bi-stream. */
@@ -426,6 +427,9 @@ export function parseHostInfo(value: unknown): HostInfo {
             "portForwardingAvailable",
           ),
         }),
+    ...(typeof input.browserPreviewAvailable === "boolean"
+      ? { browserPreviewAvailable: input.browserPreviewAvailable }
+      : {}),
     addresses: socketAddressArray(input.addresses, "addresses"),
   };
 }

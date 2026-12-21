@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type {
@@ -36,8 +37,8 @@ export interface TeamLaunch {
   initial?: string;
   startupArguments?: string;
   startupShell?: import("../terminal/platform.ts").ShellDefinition;
-  /** The launch resumes a saved conversation, which already read its
-   * instructions; only an `initial` given for it is sent. */
+  /** A resumed conversation gets team instructions through separate channels.
+   * Only an explicit `initial` is sent as conversation input. */
   resume?: boolean;
 }
 export interface RawCliExternalSession {
@@ -165,6 +166,11 @@ export type CliCode = Omit<
   /** Features this CLI has no means for, which no definition can add. */
   unavailable?: readonly CliFeature[];
 };
+
+/** Resumes reuse the team directory, but only hooks from one launch share a flag. */
+export function instructionOncePath(teamFilesDirectory: string): string {
+  return join(teamFilesDirectory, `instruction-delivered-${randomUUID()}.flag`);
+}
 
 /** When the CLI has no separate instruction channel, the first prompt reads the file. */
 function firstInstruction(
@@ -364,16 +370,15 @@ export function cliDefinition(
     const environment = definition.launchEnvironment;
     definition.launchEnvironment = (launch, contextFile) => {
       const env = { ...environment?.(launch, contextFile) };
-      if (!launch?.instructionFile || launch.resume) return env;
+      if (!launch?.instructionFile) return env;
       env.IORI_CLI_HOOK_INSTRUCTION_FILE = launch.instructionFile;
       if (instruction !== true) {
         env.IORI_CLI_HOOK_INSTRUCTION_CLI = file.id;
         env.IORI_CLI_HOOK_INSTRUCTION_EVENT = instruction.event;
         env.IORI_CLI_HOOK_INSTRUCTION_FORMAT = instruction.format;
         if (instruction.once)
-          env.IORI_CLI_HOOK_INSTRUCTION_ONCE = join(
+          env.IORI_CLI_HOOK_INSTRUCTION_ONCE = instructionOncePath(
             launch.teamFilesDirectory,
-            "instruction-delivered.flag",
           );
       }
       return env;

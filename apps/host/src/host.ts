@@ -1,3 +1,4 @@
+import { BrowserPreviewManager } from "./browser-preview/session-manager.ts";
 import { PushNotifications } from "./push-notifications.ts";
 import {
   readConnectionScope,
@@ -194,6 +195,17 @@ export async function startHost(
     ),
   ) as { version: string };
   let uninstalling = false;
+  const browserPreview = new BrowserPreviewManager({
+    store,
+    root: storage.root,
+    managementPorts: () => [
+      localPort,
+      port,
+      ...terminalManager.managementPorts,
+    ],
+    publish: (status) =>
+      events.publish({ type: "browserPreview.changed", status }),
+  });
   const maintenance = new MaintenanceManager(
     storage.root,
     version,
@@ -212,6 +224,7 @@ export async function startHost(
       hostKey: identity.publicKey,
       stopTerminals: async () => {
         uninstalling = true;
+        await browserPreview.stop();
         await automationManager?.close();
         await teamManager?.close();
         await terminalManager.stopForUninstall();
@@ -269,6 +282,7 @@ export async function startHost(
       instanceId: maintenance.instanceId,
       terminalDaemonCanContinue: terminalManager?.preservesTerminals ?? false,
       maintenanceAvailable: Boolean(service),
+      browserPreviewAvailable: true,
     };
   }
   const worktreeCreator = new WorktreeCreator(store);
@@ -279,6 +293,12 @@ export async function startHost(
     (path) => workspaces.stopRepositoryWatches(path),
     (paths, removing) => workspaces.setRemoving(paths, removing),
   );
+  store.onWorktreeRemoved = async (path) => {
+    // Git has already removed the worktree. Finish archiving even on a disk error.
+    await browserPreview.clearData(path, "worktree_removed").catch(() => {
+      console.error("iori-host browser preview cleanup failed");
+    });
+  };
   // Each connection keeps the whole log of the done GitHub job it reads.
   const ciLogKeeps = new WeakMap<Session, CiLogKeep>();
   const ciLogKeep = (session: Session) => {
@@ -553,6 +573,7 @@ export async function startHost(
   }
 
   const services: HostServices = {
+    browserPreview,
     store,
     identity,
     events,
@@ -588,7 +609,7 @@ export async function startHost(
     unauthenticated,
     sessionsByKey,
     get uninstalling() {
-      return uninstalling;
+      return uninstalling || stopping;
     },
     get terminalManager() {
       return terminalManager;
@@ -622,6 +643,7 @@ export async function startHost(
     ciLogKeeps.delete(session);
     events.removeConnection(session.connection);
     terminalManager.detachConnection(session.connection);
+    browserPreview.detach(session.connection);
     const peerSessions = sessionsByKey.get(session.publicKey);
     peerSessions?.delete(session);
     if (peerSessions?.size === 0) {
@@ -892,6 +914,7 @@ export async function startHost(
       if (stopping) return;
       stopping = true;
       pushNotifications.close();
+      await browserPreview.stop();
       stopDiagnostics();
       maintenance.close();
       cancelRebindWait?.();

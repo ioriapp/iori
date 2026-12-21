@@ -46,6 +46,7 @@ interface InputEvents {
   saveCli(session: TerminalSession): void;
   reportRuntimeError(session: TerminalSession): void;
   delivered(id: string): void;
+  rejected(id: string): void;
 }
 export class CliInput {
   readonly #events: InputEvents;
@@ -112,8 +113,11 @@ export class CliInput {
     delivered?: () => void,
     deliveryId?: string,
   ): Promise<"queued" | "delivered"> {
-    if (!runtime?.pty || !runtime.cli)
-      throw new Error("CLI is stopped. Resume the parent conversation first.");
+    const stopped = () => {
+      if (deliveryId) this.#events.rejected(deliveryId);
+      return new Error("CLI is stopped. Resume the parent conversation first.");
+    };
+    if (!runtime?.pty || !runtime.cli) throw stopped();
     const target = runtime.pty;
     const cli = runtime.cli;
     let wasDelivered = false;
@@ -133,9 +137,7 @@ export class CliInput {
         runtime.stopped ||
         runtime.ptyExited
       )
-        throw new Error(
-          "CLI is stopped. Resume the parent conversation first.",
-        );
+        throw stopped();
       runtime.pendingLines.push(message);
       this.#events.saveCli(runtime);
       this.sendPendingLines(runtime);
@@ -304,6 +306,8 @@ export class CliInput {
     return !(
       runtime.setup ||
       runtime.cliStatus?.state === "waiting" ||
+      (!runtime.cliReady &&
+        runtime.pendingLines[0]?.deliveryId?.startsWith("parent-resume:")) ||
       (runtime.teamOptions &&
         ((waitForBracketedPaste &&
           (!runtime.inputModeReady ||

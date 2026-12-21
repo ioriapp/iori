@@ -90,7 +90,7 @@ export function pathCandidates(
   if (productWeb) {
     // Match a whole token. A port inside another URL or path is not a link.
     // Ask the Host about both the existing file:line candidate and the literal
-    // name before offering the notice as a fallback.
+    // name before treating it as a link to a local port.
     for (const match of text.matchAll(/\S+/gu)) {
       const raw = match[0];
       const token = raw.replace(
@@ -224,7 +224,7 @@ export function terminalPathLinks(
   pointer: {
     opens: (event: MouseEvent) => boolean;
     hover: (event: MouseEvent) => void;
-    onLocalPort?: () => void;
+    onLocalPort?: (uri: string) => void;
   },
 ) {
   // Only the most recently inspected logical line is kept. Tap and hover
@@ -257,8 +257,8 @@ export function terminalPathLinks(
               endLine: candidate.endLine,
               column: candidate.column,
             })
-        : candidate.localPort
-          ? pointer.onLocalPort
+        : candidate.localPort && pointer.onLocalPort
+          ? () => pointer.onLocalPort?.("http://" + candidate.text)
           : undefined;
       if (!openTarget) return [];
       found.add(candidate.start);
@@ -311,29 +311,28 @@ type OscTerminal = {
   };
 };
 
-/** Returns synchronously for URL/plain cells; only filesystem candidates need I/O. */
-export function tapTerminalLink(
+// Resolve the actual OSC 8 destination before considering the visible text.
+function terminalLinkAt(
   terminal: Terminal,
-  event: Event,
-  paths: ReturnType<typeof terminalPathLinks>,
-  openUrl: (url: string) => void,
-  openFileUri: (uri: string) => Promise<boolean>,
-  productWeb = false,
-): boolean | Promise<boolean> {
-  const point = event as Event & { pageX: number; pageY: number };
-  const bounds = terminal
-    .element!.querySelector(".xterm-screen")!
-    .getBoundingClientRect();
+  clientX: number,
+  clientY: number,
+  includeLocalPort: boolean,
+) {
+  const bounds = terminal.element
+    ?.querySelector(".xterm-screen")
+    ?.getBoundingClientRect();
+  if (
+    !bounds ||
+    clientX < bounds.left ||
+    clientX >= bounds.right ||
+    clientY < bounds.top ||
+    clientY >= bounds.bottom
+  )
+    return;
   const x =
-    Math.floor(
-      (point.pageX - window.scrollX - bounds.left) /
-        (bounds.width / terminal.cols),
-    ) + 1;
+    Math.floor((clientX - bounds.left) / (bounds.width / terminal.cols)) + 1;
   const y =
-    Math.floor(
-      (point.pageY - window.scrollY - bounds.top) /
-        (bounds.height / terminal.rows),
-    ) +
+    Math.floor((clientY - bounds.top) / (bounds.height / terminal.rows)) +
     terminal.buffer.active.viewportY +
     1;
   const contains = (link: Pick<ILink, "range">) =>
@@ -351,30 +350,63 @@ export function tapTerminalLink(
     const uri = (
       terminal as unknown as OscTerminal
     )._core?._oscLinkService?.getLinkData?.(urlId)?.uri;
-    if (uri) {
-      if (parseFileUri(uri)) return openFileUri(uri);
-      if (!/^https?:\/\//iu.test(uri) && !(productWeb && bareLocalPort(uri)))
-        return false;
-      openUrl(uri);
-      return true;
-    }
+    if (uri) return { uri };
   }
   const { text, cells } = logicalLine(terminal, y);
   let at = cells.length - 1;
   while (at >= 0 && (cells[at]!.y !== y || cells[at]!.x > x)) at--;
-  if (at < 0) return false;
+  if (at < 0) return;
   for (const match of text.matchAll(
     new RegExp(terminalUrlRegex.source, "gi"),
   )) {
     if (at >= match.index && at < match.index + match[0].length) {
-      openUrl(match[0]);
-      return true;
+      return { uri: match[0] };
     }
   }
-  const candidates = pathCandidates(text, productWeb).filter(
+  const candidates = pathCandidates(text, includeLocalPort).filter(
     (candidate) => at >= candidate.start && at < candidate.end,
   );
-  if (!candidates.length) return false;
+  if (candidates.length) return { y, contains, candidates };
+}
+
+export function localTerminalUrlAt(
+  terminal: Terminal,
+  clientX: number,
+  clientY: number,
+) {
+  const link = terminalLinkAt(terminal, clientX, clientY, true);
+  const uri =
+    link?.uri ??
+    link?.candidates?.find((candidate) => candidate.localPort)?.text;
+  return uri && terminalUrlKind(uri, true) === "local" ? uri : undefined;
+}
+
+/** Returns synchronously for URL/plain cells; only filesystem candidates need I/O. */
+export function tapTerminalLink(
+  terminal: Terminal,
+  event: Event,
+  paths: ReturnType<typeof terminalPathLinks>,
+  openUrl: (url: string) => void,
+  openFileUri: (uri: string) => Promise<boolean>,
+  productWeb = false,
+): boolean | Promise<boolean> {
+  const point = event as Event & { pageX: number; pageY: number };
+  const link = terminalLinkAt(
+    terminal,
+    point.pageX - window.scrollX,
+    point.pageY - window.scrollY,
+    productWeb,
+  );
+  if (!link) return false;
+  if (link.uri !== undefined) {
+    const { uri } = link;
+    if (parseFileUri(uri)) return openFileUri(uri);
+    if (!/^https?:\/\//iu.test(uri) && !(productWeb && bareLocalPort(uri)))
+      return false;
+    openUrl(uri);
+    return true;
+  }
+  const { candidates, contains, y } = link;
   const activate = (links: PathLink[]) => {
     const link = links.find(contains);
     if (!link) return false;

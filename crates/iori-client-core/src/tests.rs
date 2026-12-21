@@ -338,3 +338,56 @@ async fn a_stale_request_is_not_replayed_on_the_restarted_host() {
         _ = tokio::time::sleep(std::time::Duration::from_secs(5)) => panic!("stale connection was reused indefinitely"),
     }
 }
+
+#[tokio::test]
+async fn browser_preview_keeps_latest_binary_frame_and_rejects_oversized_payload() {
+    let device = TestDevice::new();
+    let core = device.open().await;
+    let (_host, peer, id) = connect(&core).await;
+    let stream = Arc::new(BrowserPreviewStream::default());
+    let ready = Arc::new(tokio::sync::Notify::new());
+    let request = json!({"kind":"browser-preview","worktreePath":"/repo","viewport":{"width":640,"height":480,"deviceScaleFactor":1,"mobile":false},"colorScheme":"light"});
+    let (opened, (mut send, mut recv)) = tokio::join!(
+        core.open_browser_preview_stream(
+            core.get_connection(&id).await.unwrap(),
+            stream.clone(),
+            request.clone(),
+            ready.clone()
+        ),
+        async {
+            let (mut send, mut recv) = peer.accept_bi().await.unwrap();
+            let input = read_frame(&mut recv).await.unwrap().unwrap();
+            assert_eq!(serde_json::from_str::<Value>(&input).unwrap(), request);
+            write_frame(&mut send, br#"{"ok":true,"sessionId":"s","pageId":"p","title":"","url":"","canGoBack":false,"canGoForward":false,"reattached":false}"#).await.unwrap();
+            (send, recv)
+        }
+    );
+    let mut output = opened.unwrap().1.unwrap();
+    let mut frame = vec![2, 0, 0, 0, 1, 0, 1, 0, 1, 0, 100, 0xff, 0xd8];
+    write_frame(&mut send, &frame).await.unwrap();
+    frame[4] = 2;
+    frame.resize(1 + 1_048_576, 0xff);
+    write_frame(&mut send, &frame).await.unwrap();
+    // The control is a barrier: both images have reached the slot.
+    let control = b"\x01{\"type\":\"focus\",\"pageId\":\"p\",\"editable\":true}";
+    write_frame(&mut send, control).await.unwrap();
+    loop {
+        ready.notified().await;
+        if let Some(data) = output.take_control() {
+            assert_eq!(data, control);
+            break;
+        }
+    }
+    assert_eq!(output.take_frame().unwrap(), frame);
+    assert!(output.take_frame().is_none());
+    send.write_all(&1_048_578_u32.to_be_bytes()).await.unwrap();
+    let end = loop {
+        ready.notified().await;
+        if let Some(data) = output.take_control() {
+            break data;
+        }
+    };
+    assert_eq!(end[0], 3);
+    assert!(String::from_utf8_lossy(&end).contains("1 MiB"));
+    assert_eq!(read_frame(&mut recv).await.unwrap(), None);
+}

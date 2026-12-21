@@ -96,6 +96,7 @@ export function WorktreeCreator({
   const [creationId, setCreationId] = useState<string>();
   const creationAttempt = useRef<string>(undefined);
   const [createdPath, setCreatedPath] = useState<string>();
+  const instructionInput = useRef<HTMLTextAreaElement>(null);
   const nameInput = useRef<HTMLInputElement>(null);
   const [loading, setLoading] = useState(true);
   const git = folder.kind === "git";
@@ -359,15 +360,15 @@ export function WorktreeCreator({
             }
           }}
           onOpenAutoFocus={(event) => {
-            // On a phone, focusing the name would scroll past the common fields.
+            // On phones, opening the keyboard would hide the buttons below.
             if (
               git &&
               !mobileStart &&
-              nameInput.current &&
-              !nameInput.current.disabled
+              instructionInput.current &&
+              !instructionInput.current.disabled
             ) {
               event.preventDefault();
-              nameInput.current.focus();
+              instructionInput.current.focus();
             }
           }}
           showCloseButton={false}
@@ -525,6 +526,7 @@ export function WorktreeCreator({
                 <label className="grid gap-2 text-sm font-medium text-foreground [&_textarea]:min-h-[5.25rem]">
                   {t("First instruction (optional)")}
                   <Textarea
+                    ref={instructionInput}
                     rows={3}
                     data-iori-field="worktree-instruction"
                     value={instruction}

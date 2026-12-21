@@ -103,6 +103,9 @@ export interface TeamChild {
   pendingMessageFiles?: string[];
   inputs?: { at: number; body: string }[];
   parentNoticePending?: boolean;
+  parentNoticeDeliveryId?: string;
+  // Legacy pending notices may already have been written to the parent.
+  parentNoticeNeedsResume?: boolean;
   parentCandidateNoticeSent?: boolean;
   // Startup idle is not a response; every delivered request waits for activity.
   parentResponse?: "pending" | "active" | "unreported";

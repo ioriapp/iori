@@ -899,6 +899,7 @@ export class WorktreeRemover {
       });
       if (removed) {
         this.store.releaseWorktreePort(item.path);
+        await this.store.onWorktreeRemoved?.(item.path);
         for (const publish of repositories.values()) publish([item.path]);
         await forgetWorktree?.(item.path);
       }

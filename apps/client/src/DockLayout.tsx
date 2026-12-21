@@ -45,7 +45,11 @@ import type {
   WorkspaceCommand,
 } from "@iori/protocol";
 import { CliIcon, CliIconHost } from "./CliIcon.tsx";
-import { CliLauncher, type ShellStatus } from "./CliLauncher.tsx";
+import {
+  CliLauncher,
+  type LauncherView,
+  type ShellStatus,
+} from "./CliLauncher.tsx";
 import {
   CliElapsed,
   CliStateDot,
@@ -172,11 +176,8 @@ export type DockContextValue = {
   tabs: WorkspaceTab[];
   addStartTab: (groupId: string) => void;
   saveNewWorktreeLayout?: () => void;
-  readingViews: ("files" | "git" | "ci" | "board")[];
-  openReadingView: (
-    kind: "files" | "git" | "ci" | "board",
-    groupId: string,
-  ) => void;
+  readingViews: LauncherView[];
+  openReadingView: (kind: LauncherView, groupId: string) => void;
   t: (key: string) => string;
   renderPanel?: WorkspacePanelRenderer;
   shells: TerminalShell[];

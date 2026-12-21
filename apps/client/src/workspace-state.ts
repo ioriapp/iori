@@ -1,3 +1,4 @@
+import { pruneLayout } from "./new-worktree-layout.ts";
 import { replaceStartTab } from "./workspace-launch-tabs.ts";
 import type { SerializedDockview } from "dockview-react";
 import type { ChildSummary } from "@iori/protocol";
@@ -118,15 +119,56 @@ function openViews(views: Record<string, unknown>, tabs: WorkspaceTab[]) {
   );
 }
 
+// A Start panel keeps its own ID after replacement. Inspect the logical tab
+// ID, including when the layout still contains a just-closed preview.
+function savedDockLayout(
+  layout: SerializedDockview | undefined,
+  previewIds: Set<string>,
+) {
+  if (!layout?.panels) return layout;
+  const panels = Object.values(layout.panels);
+  const kept = new Map<string, string>();
+  for (const panel of panels) {
+    const id = panel.params?.tabId;
+    if (
+      typeof id === "string" &&
+      (previewIds.has(id) || id.startsWith("preview:"))
+    )
+      continue;
+    kept.set(panel.id, panel.id);
+  }
+  if (kept.size === panels.length) return layout;
+  const saved = pruneLayout(layout, kept);
+  // pruneLayout builds portable placeholders. Preserve the real parameters
+  // for existing split panels, replaced Start tabs and empty panes.
+  if (saved)
+    for (const id of Object.keys(saved.panels))
+      saved.panels[id] = layout.panels[id]!;
+  return saved;
+}
+
+export function savedActiveTabId(tabs: WorkspaceTab[], activeTabId: string) {
+  return activeTabId.startsWith("preview:") ||
+    tabs.some((tab) => tab.id === activeTabId && tab.kind === "preview")
+    ? (tabs.find((tab) => tab.kind !== "preview")?.id ?? "")
+    : activeTabId;
+}
+
 /** Keep the existing workspace:{scopeKey} envelope and only open View states. */
 export function writeSavedLayout(state: WorkspaceState): SavedLayout {
+  const previewIds = new Set(
+    state.tabs.filter((tab) => tab.kind === "preview").map((tab) => tab.id),
+  );
+  const tabs = state.tabs.filter((tab) => tab.kind !== "preview");
   return {
-    layout: state.layout,
-    mobileClosedTabs: state.mobileClosedTabs,
-    tabs: state.tabs,
-    activeTabId: state.activeTabId,
+    layout: savedDockLayout(state.layout, previewIds),
+    mobileClosedTabs: state.mobileClosedTabs?.filter(
+      ({ id }) => !id.startsWith("preview:") && !previewIds.has(id),
+    ),
+    tabs,
+    activeTabId: savedActiveTabId(state.tabs, state.activeTabId),
     lastTerminalId: state.lastTerminalId,
-    views: openViews(state.views ?? {}, state.tabs),
+    views: openViews(state.views ?? {}, tabs),
   };
 }
 
@@ -291,6 +333,30 @@ export function createWorkspaceStore() {
       return () => {
         listeners.delete(listener);
       };
+    },
+    // Preview navigation updates the visible tab without scheduling a layout write.
+    updatePreview: (
+      id: string,
+      change: NonNullable<WorkspaceTab["preview"]>,
+    ) => {
+      const tab = state.tabs.find(
+        (tab) => tab.id === id && tab.kind === "preview",
+      );
+      if (!tab) return;
+      const preview = { ...tab.preview, ...change };
+      if (
+        preview.url === tab.preview?.url &&
+        preview.sessionId === tab.preview?.sessionId &&
+        preview.pageTitle === tab.preview?.pageTitle
+      )
+        return;
+      state = {
+        ...state,
+        tabs: state.tabs.map((item) =>
+          item === tab ? { ...tab, preview } : item,
+        ),
+      };
+      for (const listener of listeners) listener();
     },
     update: (change: (current: WorkspaceState) => WorkspaceState) => {
       const next = change(state);

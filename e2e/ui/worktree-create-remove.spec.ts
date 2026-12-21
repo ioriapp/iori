@@ -211,6 +211,21 @@ function cleanup(mobile: boolean) {
 }
 
 test(
+  "リポジトリの「＋」でworktreeの作成画面を開くと最初の指示欄にフォーカスが当たる",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    await app.open(page);
+    await openFolder(page, app);
+    await page.getByRole("button", { name: "New worktree" }).click();
+    const dialog = page.getByRole("dialog", { name: "New worktree" });
+    await expect(
+      dialog.locator('[data-iori-field="worktree-instruction"]'),
+    ).toBeFocused();
+  },
+);
+
+test(
   "worktreeを作って開き変更を確認して削除する",
   { tag: "@desktop" },
   worktreeJourney(false),

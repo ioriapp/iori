@@ -20,6 +20,7 @@ import type {
   TerminalSummary,
   WorkspaceCommand,
 } from "@iori/protocol";
+import { normalizeBrowserPreviewUrl } from "@iori/protocol";
 import type { ShellStatus } from "../CliLauncher.tsx";
 import { connection } from "../connection.ts";
 import type { DockContextValue, DropDirection } from "../DockLayout.tsx";
@@ -300,6 +301,51 @@ export function useWorkspaceTabs({
     [dock, workspace],
   );
 
+  const focusPreview = useCallback(
+    (url?: string) => {
+      const existing = workspace
+        .getSnapshot()
+        .tabs.find((tab) => tab.kind === "preview" && tab.preview?.url === url);
+      if (!existing) return;
+      showPanel(existing.id);
+      requestFocus(existing.id);
+      setShellPickerOpen(false);
+      return existing.id;
+    },
+    [workspace, showPanel, requestFocus, setShellPickerOpen],
+  );
+
+  const openPreview = useCallback(
+    (address?: string, groupId?: string, startTabId?: string) => {
+      if (!selectedTarget) return;
+      const normalized = address && normalizeBrowserPreviewUrl(address);
+      const url = normalized && normalized.ok ? normalized.url : undefined;
+      const existing = focusPreview(url);
+      if (existing) return existing;
+      const tab: WorkspaceTab = {
+        id: `preview:${randomUuid()}`,
+        kind: "preview",
+        target: selectedTarget,
+        title: initialTabTitle("preview"),
+        preview: { url },
+      };
+      if (startTabId) {
+        replaceStart(startTabId, tab);
+        showPanel(tab.id);
+        requestFocus(tab.id);
+      } else addTab(tab, groupId);
+      return tab.id;
+    },
+    [
+      selectedTarget,
+      focusPreview,
+      replaceStart,
+      showPanel,
+      requestFocus,
+      addTab,
+    ],
+  );
+
   const addPanel = useCallback(
     (
       kind: Exclude<WorkspaceViewKind, "terminal">,
@@ -308,6 +354,8 @@ export function useWorkspaceTabs({
       startTabId?: string,
     ) => {
       if (!selectedTarget) return;
+      if (kind === "preview")
+        return openPreview(undefined, groupId, startTabId);
       const existing = workspace
         .getSnapshot()
         .tabs.find((tab) => tab.kind === kind);
@@ -329,7 +377,15 @@ export function useWorkspaceTabs({
       }
       return tab.id;
     },
-    [addTab, replaceStart, requestFocus, selectedTarget, showPanel, workspace],
+    [
+      addTab,
+      openPreview,
+      replaceStart,
+      requestFocus,
+      selectedTarget,
+      showPanel,
+      workspace,
+    ],
   );
 
   const openFinalScreen = useCallback(
@@ -1046,6 +1102,14 @@ export function useWorkspaceTabs({
 
   // Terminal tabs carry the title the shell reports.
   const displayTabs = tabs.map((tab) => {
+    if (tab.kind === "preview") {
+      const url =
+        tab.preview?.url && normalizeBrowserPreviewUrl(tab.preview.url);
+      const address = url && url.ok ? new URL(url.url) : undefined;
+      const suffix = address?.port ? `:${address.port}` : address?.hostname;
+      const title = t("Web Preview");
+      return { ...tab, title: suffix ? `${title} · ${suffix}` : title };
+    }
     if (tab.kind !== "terminal") return tab;
     const summary = terminalList?.terminals.find(
       (terminal) => terminal.id === tab.terminalId,
@@ -1100,6 +1164,30 @@ export function useWorkspaceTabs({
     cancelStartTab,
     addTab,
     addPanel,
+    browserPreview: {
+      open: openPreview,
+      openUrl: (tabId: string, url: string) => {
+        if (focusPreview(url)) return true;
+        workspace.updatePreview(tabId, { url });
+        return false;
+      },
+      update: workspace.updatePreview,
+      openTerminal: () => {
+        const shells = targetTerminals.filter(
+          (item) =>
+            !item.cli &&
+            !item.teamChild &&
+            !item.runCommand &&
+            (!item.state || item.state === "running"),
+        );
+        const terminal =
+          shells.find(
+            (item) => item.id === workspace.getSnapshot().lastTerminalId,
+          ) ?? shells.at(-1);
+        if (terminal) openTerminal(terminal);
+        else void createTerminal();
+      },
+    },
     openTerminal,
     openFinalScreen,
     createTerminal,

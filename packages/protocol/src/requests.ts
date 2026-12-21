@@ -23,6 +23,7 @@ import {
 } from "./forge-integration.ts";
 import { coreMethods } from "./core-methods.ts";
 import { automationMethods } from "./automations.ts";
+import { browserPreviewMethods } from "./browser-preview.ts";
 import { cliDefinitionMethods } from "./cli-definitions.ts";
 import { gitWriteMethods } from "./git-write.ts";
 import { filesManageMethods } from "./files-manage.ts";
@@ -35,6 +36,7 @@ import { teamMethods } from "./team-methods.ts";
 const methods = {
   ...coreMethods,
   ...automationMethods,
+  ...browserPreviewMethods,
   ...cliDefinitionMethods,
   ...filesManageMethods,
   ...gitWriteMethods,

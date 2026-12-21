@@ -659,7 +659,7 @@ impl ClientCore {
         Ok(())
     }
 
-    pub(super) async fn get_connection(&self, connection_id: &str) -> Result<Connection, String> {
+    pub async fn get_connection(&self, connection_id: &str) -> Result<Connection, String> {
         Ok(self
             .connection_entry(connection_id)
             .await?
@@ -692,6 +692,17 @@ pub async fn write_frame(
 pub async fn read_frame(
     receive: &mut iroh::endpoint::RecvStream,
 ) -> Result<Option<String>, FrameReadError> {
+    read_raw_frame(receive, MAX_FRAME_BYTES)
+        .await?
+        .map(String::from_utf8)
+        .transpose()
+        .map_err(|error| FrameReadError::Other(error.to_string()))
+}
+
+pub(super) async fn read_raw_frame(
+    receive: &mut iroh::endpoint::RecvStream,
+    limit: usize,
+) -> Result<Option<Vec<u8>>, FrameReadError> {
     let mut length = [0_u8; 4];
     match receive.read_exact(&mut length).await {
         Ok(()) => {}
@@ -699,7 +710,7 @@ pub async fn read_frame(
         Err(error) => return Err(FrameReadError::Other(error.to_string())),
     }
     let length = u32::from_be_bytes(length) as usize;
-    if length > MAX_FRAME_BYTES {
+    if length > limit {
         return Err(FrameReadError::TooLarge);
     }
     let mut bytes = vec![0_u8; length];
@@ -707,9 +718,7 @@ pub async fn read_frame(
         .read_exact(&mut bytes)
         .await
         .map_err(|error| FrameReadError::Other(error.to_string()))?;
-    String::from_utf8(bytes)
-        .map(Some)
-        .map_err(|error| FrameReadError::Other(error.to_string()))
+    Ok(Some(bytes))
 }
 
 pub async fn resolve_addresses(

@@ -1,22 +1,46 @@
 import assert from "node:assert/strict";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { stopTerminalDaemon } from "../../apps/host/src/terminal/daemon/launch.ts";
+import { quoteShellWord } from "../../verification/host/environment.mjs";
 import { runHostTest } from "../../verification/host/process.mjs";
 import {
   actorCommand,
   registerScriptedCli,
 } from "../../verification/host/scripted-definition.mjs";
 
-async function launchParent(client, dataRoot) {
-  const cli = await registerScriptedCli(client, dataRoot, { resumable: true });
+async function launchParent(client, dataRoot, parentCli) {
+  const cli =
+    parentCli ??
+    (await registerScriptedCli(client, dataRoot, { resumable: true }));
+  const candidate = { id: "parent", cli, model: "", tools: [], minimum: "" };
   const team = await client.request("teams.create", {
     definition: {
       name: "Reconnect",
       description: "",
       instruction: "KEEP_TEAM_INSTRUCTIONS",
-      parent: { id: "parent", cli, model: "", tools: [], minimum: "" },
-      roles: [],
+      parent: candidate,
+      roles: parentCli
+        ? [
+            {
+              id: "worker",
+              name: "Worker",
+              when: "",
+              limit: "",
+              reuse: true,
+              split: false,
+              instruction: "",
+              request: "",
+              report: "",
+              candidates: {
+                high: [],
+                low: [],
+                medium: [{ ...candidate, id: "worker-cli" }],
+              },
+            },
+          ]
+        : [],
     },
   });
   await client.request("teams.settings", {
@@ -199,4 +223,144 @@ test("最初の指示を引数で受けるCLIの親は、再開の時に指示�
     await client.request("cli.resume", { terminalId: terminal.id });
     const resumed = await readyStartup(pty, startup);
     assert.equal(await argument(resumed), null);
+  }));
+
+async function exitResumedParent({ client, dataRoot, stage }, code) {
+  const actor = join(dataRoot, "resumed-parent.mjs");
+  const oldHook = join(dataRoot, "old-hook");
+  const scripted = new URL(
+    "../../verification/host/scripted-cli.mjs",
+    import.meta.url,
+  );
+  await writeFile(
+    actor,
+    `
+    import { writeFileSync } from "node:fs";
+    process.stdin.on("data", chunk => {
+      if (chunk.toString().trim() === "EXIT_NOW") {
+        writeFileSync(${JSON.stringify(oldHook)}, process.env.IORI_CLI_HOOK_URL, { mode: 0o600 });
+        process.exit(${code});
+      }
+    });
+    await import(${JSON.stringify(scripted.href)});
+  `,
+  );
+  const { cliId } = await client.request("cli.definition.save", {
+    definition: JSON.stringify({
+      schema: 1,
+      id: "resumed-parent",
+      name: "Resumed parent",
+      command: {
+        shell: [process.execPath, actor, "--capture-prompts"]
+          .map(quoteShellWord)
+          .join(" "),
+      },
+      launch: { instructionFile: ["--instruction", "{instructionFile}"] },
+      resume: { args: ["--resume", "{sessionId}"] },
+      hooks: {
+        format: "claude-settings",
+        file: join(dataRoot, "resumed-settings.json"),
+        sessionId: "session_id",
+        rules: [{ event: "SessionStart", state: "idle" }],
+      },
+    }),
+  });
+  const parent = await launchParent(client, dataRoot, cliId);
+  const pending = async () => {
+    const events = await client.events();
+    await events.waitFor((event) => event.type === "snapshot");
+    return () =>
+      events.waitFor(
+        (event) =>
+          event.type === "terminal.updated" &&
+          event.terminal.id === parent.id &&
+          event.terminal.cliResumePending,
+      );
+  };
+  stage("デーモンを停止し、親の画面を開いて再開する");
+  const disconnected = await pending();
+  await stopTerminalDaemon(join(dataRoot, "iori-host"));
+  await disconnected();
+  const pty = await client.terminal(parent.id);
+  const resume = () => client.request("cli.resume", { terminalId: parent.id });
+  await resume();
+  const first = await readyStartup(pty, parent.startup);
+  stage("親が子に委譲してシェルへ戻る");
+  const events = await client.events();
+  await events.waitFor((event) => event.type === "snapshot");
+  const { data } = await actorCommand(pty, "delegate", [
+    "delegate",
+    "--role",
+    "Worker",
+    "--difficulty",
+    "medium",
+    "--title",
+    "Package",
+    "--worktree",
+    "parent",
+    "--body",
+    "Check the files.",
+  ]);
+  const { child } = await events.waitFor(
+    (event) =>
+      event.type === "teams.child.updated" &&
+      event.child.id === data.child &&
+      event.child.state === "running",
+  );
+  const worker = await client.terminal(child.terminalId);
+  await worker.output("ACTOR_PROMPT:");
+  const exited = await pending();
+  await pty.input("EXIT_NOW\r");
+  await exited();
+  return { pty, worker, oldHook, resume, parent, first };
+}
+
+for (const code of [0, 1]) {
+  test(`親の終了後に再開すると新しいフックで子の報告を受け取る（終了コード ${code}）`, (t) =>
+    runHostTest(t, async (context) => {
+      const { pty, worker, oldHook, resume, parent, first } =
+        await exitResumedParent(context, code);
+      context.stage(
+        "2回目の再開で新しいSessionStartが届き、古いフックを拒否する",
+      );
+      await resume();
+      await pty.waitFor(({ output }) =>
+        [...output.matchAll(/ACTOR_START:([^\r\n]+)\r?\n/gu)].some(
+          ([, id]) => id !== first && id !== parent.startup,
+        ),
+      );
+      const old = await fetch(await readFile(oldHook, "utf8"), {
+        method: "POST",
+        body: JSON.stringify({ hook_event_name: "SessionStart" }),
+      });
+      assert.equal(old.status, 404);
+      await actorCommand(pty, "resumed", ["tasks"]);
+      const { terminals } = await context.client.request("terminal.list");
+      assert.equal(
+        terminals.find((item) => item.id === parent.id).cliStatus?.state,
+        "idle",
+      );
+      context.stage("再開後の親に子の新しい報告が届く");
+      await actorCommand(worker, "report", [
+        "report",
+        "--body",
+        "Package verified.",
+      ]);
+      await pty.output(/ACTOR_INPUT:.*Package.*reported\./u);
+    }));
+}
+
+test("親の終了後に別コマンドが動いているシェルを再開で停止しない", (t) =>
+  runHostTest(t, async (context) => {
+    const { pty, resume } = await exitResumedParent(context, 0);
+    context.stage(
+      "使用中のシェルで再開を拒否し、別コマンドへの入力を続けられる",
+    );
+    await pty.input(
+      `node -e "console.log('BUSY_'+'READY'); process.stdin.once('data',()=>{console.log('BUSY_'+'DONE');process.exit()})"\r`,
+    );
+    await pty.output("BUSY_READY");
+    await assert.rejects(resume(), /invalid_request/u);
+    await pty.input("finish\r");
+    await pty.output("BUSY_DONE");
   }));

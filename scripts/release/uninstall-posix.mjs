@@ -73,7 +73,7 @@ result=${quote(result("failed", "program"))}
 rm -f -- ${quote(join(homedir(), ".local/bin/iori-host"))} || exit
 ${removeRegistration}
 failed_paths=;separator=;listing_failed=false
-${removeFolders([bundle, join(storage, "terminal-daemon"), join(storage, "team-command-bin")])}
+${removeFolders([bundle, join(storage, "terminal-daemon"), join(storage, "team-command-bin"), join(storage, "browser-preview", "runtime")])}
 ${cleanupBackups}
 if [ -n "$failed_paths" ] || [ "$listing_failed" = true ]; then result=${failedResult("program")};exit 1;fi
 ${status.deleteData ? `result=${quote(result("failed", "data"))}\n${removeFolders([storage, ...backups])}\nif [ -n "$failed_paths" ]; then result=${failedResult("data")};exit 1;fi` : ""}

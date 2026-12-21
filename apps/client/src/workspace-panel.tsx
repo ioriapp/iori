@@ -8,6 +8,7 @@ import {
   File,
   Folder,
   GitBranch,
+  Globe,
   LayoutDashboard,
   Terminal as TerminalIcon,
   Workflow,
@@ -34,6 +35,7 @@ export type WorkspaceViewKind =
   | "file"
   | "files"
   | "git"
+  | "preview"
   | "terminal"
   | "finalScreen"
   | "board"
@@ -45,6 +47,7 @@ export function initialTabTitle(
 ): string {
   return {
     start: "Start",
+    preview: "Web Preview",
     finalScreen: "Final screen",
     files: "Files",
     git: "Git",
@@ -60,6 +63,7 @@ export function initialTabTitle(
  * repository worktrees; cwd is the selected worktree root or non-Git folder.
  */
 export type WorkspacePanelProps = {
+  preview?: WorkspaceTab["preview"];
   file?: OpenFile;
   fileOpenRequest?: FileOpenRequest;
   onFileOpened: (id: number) => void;
@@ -218,6 +222,8 @@ export type WorkspaceTab = {
   id: string;
   kind: WorkspaceViewKind;
   title: string;
+  /** In memory only, shared by the desktop and mobile renderers. */
+  preview?: { url?: string; sessionId?: string; pageTitle?: string };
   /** Only present on displayed tabs, never in the saved layout. */
   displayNumber?: number;
   cli?: CliSummary;
@@ -244,6 +250,7 @@ export const viewIcons = {
   files: Files,
   git: GitBranch,
   terminal: TerminalIcon,
+  preview: Globe,
   finalScreen: TerminalIcon,
   issues: CircleDot,
   ci: Workflow,
@@ -342,6 +349,7 @@ export function panelProps(
   const { path, reading } = readingTabTarget(tab, services?.worktrees ?? []);
   const stateKey = reading ? `${key}:reading:${path}` : key;
   return {
+    preview: tab.preview,
     file: tab.file,
     fileOpenRequest:
       services?.fileOpenRequest?.tabId === tab.id

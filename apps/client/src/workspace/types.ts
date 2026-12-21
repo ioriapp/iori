@@ -56,6 +56,8 @@ export type WorkspaceFrameProps = {
     repositoryPath?: string,
     section?: "commands" | "git",
   ) => void;
+  colorScheme: "light" | "dark";
+  onOpenBrowserPreviewSettings: (hostKey: string) => void;
   onOpenIntegrations?: (hostKey: string) => void;
   onOpenWorkspaceSettings?: (
     hostKey: string,

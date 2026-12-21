@@ -135,12 +135,22 @@ test("a rejected delivery releases its completion callback", async () => {
   class Delivery {
     complete() {}
   }
+  const id = "parent-notice:closed";
+  const lost: string[] = [];
+  terminals.onPendingDeliveriesLost = (ids) => lost.push(...ids);
+  await terminals.activateTeamEvents();
   const send = () => {
     const receipt = new Delivery();
-    return terminals.sendLine("closed", "line", receipt.complete.bind(receipt));
+    return terminals.sendLine(
+      "closed",
+      "line",
+      receipt.complete.bind(receipt),
+      id,
+    );
   };
   try {
     await assert.rejects(send(), /CLI is stopped/u);
+    assert.deepEqual(lost, [id]);
     await nextTurn();
     assert.equal(queryObjects(Delivery), 0);
   } finally {

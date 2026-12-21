@@ -20,8 +20,6 @@ import {
 } from "./fixtures/test.ts";
 
 test.use({ selfHostedWeb: true });
-// When a worktree has an assigned port, these servers share it.
-if (process.env.IORI_PORT) test.describe.configure({ mode: "default" });
 
 async function upload(page: Page, body: string) {
   const uploads = page.getByRole("treeitem", { name: "uploads", exact: true });
@@ -314,7 +312,7 @@ test(
 );
 
 test(
-  "Terminal の localhost と 127.0.0.1 のリンクは新しいタブを開かず、上端の案内を閉じられる",
+  "Terminal の localhost と 127.0.0.1 のリンクはブラウザのタブを増やさず Webプレビューの導入画面を開く",
   { tag: ["@desktop", "@web-only"] },
   async ({ app, page, context }) => {
     const expectOutput = observeWebTerminal(page);
@@ -323,9 +321,6 @@ test(
     await launch(page, "Bash");
     const terminal = visibleTerminal(page);
     const screen = terminal.locator(".xterm-screen");
-    const notice = terminal.getByRole("status").filter({
-      hasText: "The browser can't forward ports from the Host.",
-    });
     for (const link of ["http://localhost:3000", "127.0.0.1:8080"]) {
       // Print each link at the top left, away from the command echo.
       await sendLine(terminal, `printf '\\033[2J\\033[H%s\\n' '${link}'`);
@@ -336,11 +331,15 @@ test(
       await screen.hover({ position });
       await expect(screen).toHaveClass(/xterm-cursor-pointer/);
       await screen.click({ position });
-      await expect(notice).toHaveCount(1);
-      await expect(notice).toBeInViewport();
-      await notice.getByRole("button", { name: "Close" }).click();
-      await expect(notice).toBeHidden();
+      await expect(
+        page.getByRole("heading", { name: "Web Preview" }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: /^(Enable|Install) and open$/ }),
+      ).toBeVisible();
+      await expect(page.getByText(link + "/", { exact: false })).toBeVisible();
       expect(context.pages()).toHaveLength(1);
+      await page.getByRole("tab", { name: "Bash", exact: true }).click();
     }
   },
 );

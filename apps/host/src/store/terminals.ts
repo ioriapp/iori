@@ -33,6 +33,8 @@ export interface StoredCli {
     commandPath?: boolean;
     /** Non-secret command route passed when the surviving PTY was spawned. */
     commandSession?: string;
+    /** SHA-256 digests only. Never store the hook URL or launch values. */
+    ptyEnvironmentHashes?: Record<string, string>;
     pendingCommand?: string;
     initialInput?: string;
     pendingLines: { line: string; deliveryId?: string }[];

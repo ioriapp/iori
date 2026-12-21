@@ -370,6 +370,21 @@ export function createSettingsRepository({
   }
   return {
     ...worktreePorts(database),
+    browserPreviewConfig(): string | undefined {
+      const row = database
+        .prepare(
+          "SELECT value FROM host_settings WHERE key = 'browserPreview.config'",
+        )
+        .get();
+      return row ? Buffer.from(row.value as Uint8Array).toString() : undefined;
+    },
+    saveBrowserPreviewConfig(config: string) {
+      database
+        .prepare(
+          "INSERT INTO host_settings(key, value) VALUES ('browserPreview.config', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        )
+        .run(Buffer.from(config));
+    },
     worktreeRemoveCommand,
     workspaceCommands,
     saveWorkspaceCommands,

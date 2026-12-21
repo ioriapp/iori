@@ -54,6 +54,7 @@ function repositories(path: string) {
 type Repositories = ReturnType<typeof repositories>;
 export interface HostStore extends Repositories {}
 export class HostStore {
+  onWorktreeRemoved?: (path: string) => Promise<void>;
   workspaceIndex?: Pick<
     import("./workspace.ts").WorkspaceService,
     "known" | "refresh"
