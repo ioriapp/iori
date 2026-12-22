@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 export function initializeSchema(database: DatabaseSync) {
   database.exec(`
     CREATE TABLE IF NOT EXISTS automations (id TEXT PRIMARY KEY, value_json TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS snippets (id TEXT PRIMARY KEY, value_json TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS automation_webhook_tokens (
       automation_id TEXT PRIMARY KEY REFERENCES automations(id) ON DELETE CASCADE,
       token TEXT NOT NULL

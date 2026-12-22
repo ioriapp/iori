@@ -320,13 +320,14 @@ iori は Team の子の委譲の節目や、Board の集計時に Tokens を読�
       "minutes": 300,
       "resetsAt": 1893456000000,
       "name": "5 hours",
-      "modelPatterns": ["example-provider/*"]
+      "modelPatterns": ["example-provider/*"],
+      "modelLabels": ["Example Model"]
     }
   ]
 }
 ```
 
-`remaining` は残量の割合（0〜100）、`minutes` は枠の長さ（分）です。`resetsAt` は Unix epoch からのミリ秒で書く回復時刻で、省略できます。`name`・`modelPatterns` は名前付きの枠やモデルのグループを分ける時に使い、省略できます。取得できた値だけを返します。`credits` または `bankedResets` がある場合、`windows` は省略するか空配列にできます。追加できる2つのオブジェクトの項目は次のとおりです（`?` の付いた項目は省略できます）。
+`remaining` は残量の割合（0〜100）、`minutes` は枠の長さ（分）です。`resetsAt` は Unix epoch からのミリ秒で書く回復時刻で、省略できます。`name`・`modelPatterns` は名前付きの枠やモデルのグループを分ける時に使い、省略できます。`modelLabels` も省略でき、名前付きの枠に属するモデルの表示名一覧を返すとAI Agentsの同時実行の上限の副表示に使われます。取得できた値だけを返します。`credits` または `bankedResets` がある場合、`windows` は省略するか空配列にできます。追加できる2つのオブジェクトの項目は次のとおりです（`?` の付いた項目は省略できます）。
 
 - `credits`: `{ unit: "currency" | "credits", currency?: "USD", unlimited?: boolean, remaining?: number, used?: number, limit?: number, available?: boolean, resetsAt?: number }`。金額・クレジット数は指定した単位で、`resetsAt` はリセット時刻を Unix epoch からのミリ秒で返します。
 - `bankedResets`: `{ availableCount: number, nextExpiresAt?: number }`。利用可能なレート制限リセットの回数と、判明している最も近い期限切れ時刻を Unix epoch からのミリ秒で返します。

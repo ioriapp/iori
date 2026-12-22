@@ -320,13 +320,14 @@ Input is an empty JSON object, `{}`. Call the CLI's allowance command, parse its
       "minutes": 300,
       "resetsAt": 1893456000000,
       "name": "5 hours",
-      "modelPatterns": ["example-provider/*"]
+      "modelPatterns": ["example-provider/*"],
+      "modelLabels": ["Example Model"]
     }
   ]
 }
 ```
 
-`remaining` is a percentage from 0 to 100; `minutes` is the window length. `resetsAt` is the reset time in milliseconds since the Unix epoch and can be omitted. `name` and `modelPatterns` can be omitted; use them to distinguish named allowances or model groups. Return only values actually read. If `credits` or `bankedResets` is present, `windows` may be omitted or an empty array. The two optional objects have the following fields (a `?` marks an optional field):
+`remaining` is a percentage from 0 to 100; `minutes` is the window length. `resetsAt` is the reset time in milliseconds since the Unix epoch and can be omitted. `name` and `modelPatterns` can be omitted; use them to distinguish named allowances or model groups. `modelLabels` can also be omitted; when present on a named group, it lists human-readable model names shown under that usage group in AI Agents concurrency limits. Return only values actually read. If `credits` or `bankedResets` is present, `windows` may be omitted or an empty array. The two optional objects have the following fields (a `?` marks an optional field):
 
 - `credits`: `{ unit: "currency" | "credits", currency?: "USD", unlimited?: boolean, remaining?: number, used?: number, limit?: number, available?: boolean, resetsAt?: number }`. Amounts use the specified unit; `resetsAt` is the reset time in milliseconds since the Unix epoch.
 - `bankedResets`: `{ availableCount: number, nextExpiresAt?: number }`. Return the number of available rate limit resets and the earliest known expiration time in milliseconds since the Unix epoch.

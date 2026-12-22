@@ -351,3 +351,52 @@ test("KeyboardSettingsのキーを追加ジャンプボタンで有効な追加�
     { behavior: "smooth", block: "center" },
   ]);
 });
+
+test("キーボード設定で操作をキーの後ろへ移動し、非表示にできる", (t) => {
+  const container = new TestElement("div");
+  testDocument.body.appendChild(container);
+  const root = createRoot(container as unknown as HTMLElement);
+  t.after(() => {
+    flushSync(() => root.unmount());
+    testDocument.body.removeChild(container);
+  });
+
+  let layout = getDefaultTerminalAccessoryLayout();
+  const render = () =>
+    flushSync(() => {
+      root.render(
+        React.createElement(KeyboardSettings, {
+          t: (key: string) => key,
+          layout,
+          onChange: (next) => {
+            layout = next;
+          },
+        }),
+      );
+    });
+  render();
+  const click = (label: string) => {
+    const button = findElement(
+      container,
+      (el) => el.getAttribute("aria-label") === label,
+    );
+    assert.ok(button, label);
+    flushSync(() => dispatchDomEvent(button, "click"));
+    render();
+  };
+  assert.equal(
+    findElement(
+      container,
+      (el) => el.getAttribute("aria-label") === "Show button names",
+    )?.getAttribute("aria-checked"),
+    "false",
+  );
+  click("Image Move down");
+  assert.ok(
+    layout.orderedIds.indexOf("action:image") >
+      layout.orderedIds.indexOf("escape"),
+  );
+  click("Show “Image”");
+  assert.ok(!layout.visibleIds.includes("action:image"));
+  assert.ok(layout.visibleIds.includes("escape"));
+});

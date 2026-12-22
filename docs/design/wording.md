@@ -7,7 +7,9 @@
 - 語は、市場に流通するアプリの日本語の画面で使われている語にそろえる。基準にするのは、Visual Studio Code の日本語の言語パック、Apple（iOS・macOS）の用語集、Microsoft の用語集、Android（AOSP）の画面の文である。迷った時は、これらで多く使われている訳を採る。
 - 設計の文書の説明と画面の文を引く所、Release の本文（日本語）も、この文書の語で書く。
 - 画面は表示言語にそろえる。固有名詞（iori Host・Attention・Board・Files・Git・Terminal・Records・Automations・AI Agents・Teams・Team・Orchestrator・Plan・Agents・Agent・Task N など）と、CLI・Gitの専門用語（worktree・commit・push・PR・CI・sandbox・Effort など）はそのまま使う。
-- この文書に無い語を新しく使う時は、上の基準で訳を引き、ここに足してから使う。
+- 画面に語やラベル（ボタン・見出し・スイッチ・メニューなど）を追加する前に、基準製品の対訳資料で用例を確認し、この用語集にない語は追加する。
+- スイッチなどのラベルは設定や操作の名前を基本とし、「〜使わない」などの不要な用言止めを避ける。
+- 新しい概念を表す語で既存のアプリに先例がないものは、リリース前にすべて一覧にして Owner に提示し、承認を得る。`node scripts/wording/check-i18n.mjs --base <ref> --report` で、指定したコミットから追加・変更した日本語訳と英語キーを一覧にできる。
 - Microsoft の用語集の訳はカタカナの語の間に半角スペースを入れる（ラウンド トリップ）が、iori の文では入れない（ラウンドトリップ）。製品の正式な名前（この PC・OpenSSH クライアントなど）は除く。
 
 ## 語
@@ -113,6 +115,9 @@
 | 検索のオプション（Match Whole Word / Use Regular Expression）              | 単語単位で検索・正規表現を使用                                              | —                                                                                | VS Code 日本語言語パック（`Match Whole Word`→単語単位で検索、`Use Regular Expression`→正規表現を使用）                                                       |
 | 正規表現の構文エラー（Invalid regular expression）                         | 無効な正規表現                                                              | —                                                                                | VS Code 日本語言語パック（`Invalid regular expression`→無効な正規表現）                                                                                      |
 | 折りたたんだ副操作のメニュー（More Actions）                               | その他の操作                                                                | —                                                                                | VS Code 日本語言語パック（`More Actions...`→その他の操作...）                                                                                                |
+| 定型プロンプトやコマンドを名前で保存して再利用する機能（Snippets）         | スニペット                                                                  | 定型文・テンプレート（画面の名称として）                                         | VS Code（`Snippets`→スニペット）・Microsoft・Apple                                                                                                           |
+| スニペット本文の中で挿入時に値を入力する枠（Placeholder）                  | プレースホルダー                                                            | 引数（スニペットの枠として。CLI の起動時の引数は「引数」のまま）・プレースホルダ | VS Code（`Go to next placeholder...`→次のプレースホルダーに移動...）・Microsoft（`placeholder`→プレースホルダー）                                            |
+| 外部サービスやモデルの認証に使う API の鍵（API key）                       | APIキー                                                                     | API キー（半角スペース入り）                                                     | Microsoft（`API key`→API キー）・VS Code。iori では半角スペースを入れない                                                                                    |
 | 保存したシェルのコマンド（Run command）                                    | 実行コマンド・コマンド                                                      | —                                                                                | [Microsoft Learn: 実行コマンド](https://learn.microsoft.com/ja-jp/azure/virtual-machines/windows/run-command)                                                |
 | コマンドをもう一度実行する（Rerun）                                        | 再実行                                                                      | —                                                                                | [Microsoft Learn: コマンドを再実行](https://learn.microsoft.com/ja-jp/security-exposure-management/defender-cli)                                             |
 | 保存したコマンドを編集する（Edit commands）                                | コマンドを編集                                                              | —                                                                                | [Microsoft Learn: コマンド ウィンドウ](https://learn.microsoft.com/ja-jp/visualstudio/ide/command-window?view=visualstudio)                                  |

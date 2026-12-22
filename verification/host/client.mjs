@@ -126,10 +126,10 @@ export async function connectClient(dataRoot, secretKey) {
     if (finish) await stream.finish();
     return stream;
   };
-  const request = async (method, params = {}) => {
+  const request = async (method, params = {}, operationId = randomUUID()) => {
     const stream = await open({
       kind: "request",
-      operationId: randomUUID(),
+      operationId,
       method,
       params,
     });

@@ -21,6 +21,7 @@ import type { HostServices, RequestContext, MethodRequest } from "./context.ts";
 import { subscribe } from "./subscriptions.ts";
 import { handleFiles } from "./files.ts";
 import { handleAutomations } from "./automations.ts";
+import { handleSnippets } from "./snippets.ts";
 import { handleDevices } from "./devices.ts";
 import { handleMaintenance } from "./maintenance.ts";
 import { handleTeams } from "./teams.ts";
@@ -77,6 +78,8 @@ async function sendRequestResponse(
 
   if (inDomain(request, "automation"))
     return handleAutomations(host, context, request);
+  if (inDomain(request, "snippet"))
+    return handleSnippets(host, context, request);
   if (inDomain(request, "browserPreview"))
     return handleBrowserPreview(host, context, request);
   if (

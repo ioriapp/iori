@@ -50,6 +50,7 @@ export type Preferences = {
   panelWidths: Partial<Record<WorkspaceViewKind, number>>;
   panelFullWidth: Partial<Record<WorkspaceViewKind, boolean>>;
   hostOrder?: string[];
+  snippetUsage?: string[];
   sidebarCollapsed?: string[];
   sidebarPinned?: string[];
   sidebarArchived?: string[];

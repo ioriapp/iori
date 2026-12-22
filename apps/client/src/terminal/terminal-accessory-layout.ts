@@ -5,6 +5,23 @@ import {
   type TerminalShortcutModifier,
 } from "./terminal-accessory-keys.ts";
 
+export const TERMINAL_ACCESSORY_ACTION_IDS = [
+  "action:inputMode",
+  "action:widthMode",
+  "action:paste",
+  "action:snippets",
+  "action:image",
+] as const;
+
+export type TerminalAccessoryActionId =
+  (typeof TERMINAL_ACCESSORY_ACTION_IDS)[number];
+
+export function isTerminalAccessoryActionId(
+  id: string,
+): id is TerminalAccessoryActionId {
+  return TERMINAL_ACCESSORY_ACTION_IDS.some((action) => action === id);
+}
+
 /** A key the user added to the band: a modifier combination or a fixed text. */
 export type TerminalCustomKey =
   | {
@@ -16,8 +33,8 @@ export type TerminalCustomKey =
   | { id: string; kind: "text"; text: string; enter: boolean };
 
 /**
- * The band's keys in order. Built-in and added keys share one order and one
- * visibility list; added keys are kept in customKeys.
+ * Actions and keys share one order and one visibility list.
+ * Added keys are kept in customKeys.
  */
 export type TerminalAccessoryLayout = {
   showButtonNames: boolean;
@@ -29,19 +46,19 @@ export type TerminalAccessoryLayout = {
 
 const MODIFIERS: TerminalShortcutModifier[] = ["ctrl", "alt", "shift"];
 
-// The definitions list the built-in keys in the band's default order.
-function builtInIds() {
-  return TERMINAL_ACCESSORY_KEYS.map((key) => key.id);
-}
-
 export function getDefaultTerminalAccessoryLayout(): TerminalAccessoryLayout {
-  const ids = builtInIds();
   return {
-    showButtonNames: true,
-    orderedIds: ids,
-    visibleIds: TERMINAL_ACCESSORY_KEYS.filter((key) => !key.defaultHidden).map(
-      (key) => key.id,
-    ),
+    showButtonNames: false,
+    orderedIds: [
+      ...TERMINAL_ACCESSORY_ACTION_IDS,
+      ...TERMINAL_ACCESSORY_KEYS.map((key) => key.id),
+    ],
+    visibleIds: [
+      ...TERMINAL_ACCESSORY_ACTION_IDS,
+      ...TERMINAL_ACCESSORY_KEYS.filter((key) => !key.defaultHidden).map(
+        (key) => key.id,
+      ),
+    ],
     customKeys: [],
     swipeUp: {
       arrowUp: "pageUp",
@@ -130,21 +147,21 @@ export function normalizeTerminalAccessoryLayout(
     ...fallback.orderedIds,
     ...customKeys.map((key) => key.id),
   ]);
-  const ordered = Array.isArray(candidate.orderedIds)
-    ? [
-        ...new Set(
-          candidate.orderedIds.filter(
-            (id): id is string => typeof id === "string" && known.has(id),
-          ),
-        ),
-      ]
+  const saved = Array.isArray(candidate.orderedIds)
+    ? candidate.orderedIds.filter((id): id is string => typeof id === "string")
     : [];
-  for (const id of known) if (!ordered.includes(id)) ordered.push(id);
+  // Older layouts only stored keys. Their actions were always visible first.
+  const prefix = saved.some((id) => id.startsWith("action:"))
+    ? []
+    : TERMINAL_ACCESSORY_ACTION_IDS;
+  const ordered = [
+    ...new Set([...prefix, ...saved.filter((id) => known.has(id)), ...known]),
+  ];
   const visible = Array.isArray(candidate.visibleIds)
-    ? new Set(candidate.visibleIds.filter((id) => typeof id === "string"))
+    ? new Set([...prefix, ...candidate.visibleIds])
     : new Set(ordered);
   return {
-    showButtonNames: candidate.showButtonNames !== false,
+    showButtonNames: candidate.showButtonNames === true,
     orderedIds: ordered,
     visibleIds: ordered.filter((id) => visible.has(id)),
     customKeys,
@@ -155,18 +172,46 @@ export function normalizeTerminalAccessoryLayout(
   };
 }
 
-/** Every key of the layout in band order, with whether it is shown. */
-export function terminalAccessoryEntries(layout: TerminalAccessoryLayout) {
+type TerminalAccessoryBandItem =
+  | { kind: "action"; id: TerminalAccessoryActionId; visible: boolean }
+  | {
+      kind: "key";
+      id: string;
+      key: TerminalAccessoryKey;
+      visible: boolean;
+      custom: boolean;
+    };
+
+export function terminalAccessoryBandItems(layout: TerminalAccessoryLayout) {
   const builtIn = new Map(TERMINAL_ACCESSORY_KEYS.map((key) => [key.id, key]));
   const custom = new Map(layout.customKeys.map((key) => [key.id, key]));
   const visible = new Set(layout.visibleIds);
-  return layout.orderedIds.flatMap((id) => {
+  return layout.orderedIds.flatMap<TerminalAccessoryBandItem>((id) => {
+    if (isTerminalAccessoryActionId(id))
+      return [{ kind: "action", id, visible: visible.has(id) }];
     const added = custom.get(id);
     const key = added ? customAccessoryKey(added) : builtIn.get(id);
     return key
-      ? [{ key, visible: visible.has(id), custom: Boolean(added) }]
+      ? [
+          {
+            kind: "key",
+            id,
+            key,
+            visible: visible.has(id),
+            custom: Boolean(added),
+          },
+        ]
       : [];
   });
+}
+
+/** Only sendable keys can be assigned to upward swipes. */
+export function terminalAccessoryEntries(layout: TerminalAccessoryLayout) {
+  return terminalAccessoryBandItems(layout).flatMap((entry) =>
+    entry.kind === "key"
+      ? [{ key: entry.key, visible: entry.visible, custom: entry.custom }]
+      : [],
+  );
 }
 
 export function getVisibleTerminalAccessoryKeys(

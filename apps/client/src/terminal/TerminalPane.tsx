@@ -32,6 +32,7 @@ import { TerminalTextSheet } from "./TerminalTextSheet.tsx";
 import { sendTerminalImages } from "./terminal-images.ts";
 import { clipboardEventContent } from "./terminal-clipboard.ts";
 import { createTerminalPaste, type PasteState } from "./terminal-paste.ts";
+import { SnippetActions } from "../snippets/use-snippets.ts";
 import { pasteData } from "./terminal-paste-data.ts";
 import {
   MAX_TERMINAL_SNAPSHOT_LINES,
@@ -61,6 +62,8 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useContext,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -351,7 +354,7 @@ export function TerminalPane({
   const paneResizingRef = useRef(false);
   const searchRef = useRef<SearchAddon | undefined>(undefined);
   const searchFieldRef = useRef<HTMLInputElement>(null);
-  const focusSearchOnClose = useRef(false);
+  const focusAfterMenu = useRef<"search" | "snippets" | null>(null);
   const trackingSearch = useRef(false);
   const composingInput = useRef<EventTarget | null>(null);
   const claimSizeOnOpenRef = useRef(claimSizeOnOpen);
@@ -754,6 +757,65 @@ export function TerminalPane({
     sendInput,
   );
 
+  const snippetActions = useContext(SnippetActions);
+  const registerSnippetTarget = snippetActions?.register;
+  const snippetsDisabled =
+    !settingsReady ||
+    readOnly ||
+    terminalEnded ||
+    (!(mobile && !liveInput) && (!connected || !streamOpened || !streamReady));
+  const pasteExternal = useCallback(
+    (text: string) => {
+      // Without bracketed paste, raw CR/LF execute lines in shells.
+      return sendInput(
+        terminalRef.current?.modes.bracketedPasteMode
+          ? pasteData(text, true)
+          : text.replace(/\r\n|\r|\n/g, " "),
+      );
+    },
+    [sendInput],
+  );
+  useLayoutEffect(() => {
+    if (!visible || snippetsDisabled || !registerSnippetTarget) return;
+    const draft = () => mobileRef.current && !liveInputRef.current;
+    return registerSnippetTarget({
+      hostKey,
+      terminalId: summary.id,
+      draft: () => (draft() ? batchTextRef.current : undefined),
+      insert(text) {
+        if (
+          !visibleRef.current ||
+          !allowedInputRef.current ||
+          terminalEndedRef.current ||
+          !terminalRef.current
+        )
+          return false;
+        if (draft())
+          return mobileInputRef.current?.insertSnippet(text) ?? false;
+        const { opened, ready } = stream.snapshot();
+        return (
+          connectedRef.current &&
+          opened &&
+          ready &&
+          (!text || pasteExternal(text))
+        );
+      },
+      focus() {
+        if (!visibleRef.current) return;
+        if (draft()) mobileInputRef.current?.focusDraft();
+        else terminalRef.current?.focus();
+      },
+    });
+  }, [
+    visible,
+    snippetsDisabled,
+    registerSnippetTarget,
+    hostKey,
+    summary.id,
+    stream,
+    pasteExternal,
+  ]);
+
   useEffect(
     () =>
       registerTerminalInput(summary.id, (text, options) => {
@@ -767,25 +829,16 @@ export function TerminalPane({
           return true;
         }
         if (!connectedRef.current || !allowedInputRef.current) return false;
-        const deliver = () => {
-          if (!options?.paste) return sendInput(text);
-          const bracketed = Boolean(
-            terminalRef.current?.modes.bracketedPasteMode,
-          );
-          if (bracketed) return sendInput(pasteData(text, true));
-          // Without bracketed paste, raw CR/LF execute lines in shells.
-          return sendInput(text.replace(/\r\n|\r|\n/g, " "));
-        };
         if (
           visibleRef.current &&
           stream.snapshot().opened &&
           stream.snapshot().ready
         )
-          return deliver();
+          return options?.paste ? pasteExternal(text) : sendInput(text);
         pendingDroppedPathsRef.current.push({ text, options });
         return true;
       }),
-    [summary.id, sendInput],
+    [summary.id, sendInput, pasteExternal],
   );
 
   useEffect(() => {
@@ -793,20 +846,10 @@ export function TerminalPane({
     const pending = pendingDroppedPathsRef.current;
     pendingDroppedPathsRef.current = [];
     for (const item of pending) {
-      if (item.options?.paste) {
-        const bracketed = Boolean(
-          terminalRef.current?.modes.bracketedPasteMode,
-        );
-        sendInput(
-          bracketed
-            ? pasteData(item.text, true)
-            : item.text.replace(/\r\n|\r|\n/g, " "),
-        );
-      } else {
-        sendInput(item.text);
-      }
+      if (item.options?.paste) pasteExternal(item.text);
+      else sendInput(item.text);
     }
-  }, [visible, connected, streamOpened, streamReady, sendInput]);
+  }, [visible, connected, streamOpened, streamReady, sendInput, pasteExternal]);
 
   const runSearch = useCallback((action: SearchAction) => {
     const query = searchTextRef.current;
@@ -1963,6 +2006,9 @@ export function TerminalPane({
       .finally(() => setResumingOn(undefined));
   };
   const disabledInput = !connected || readOnly;
+  const openSnippets = snippetActions
+    ? () => snippetActions.open(hostKey, summary.id)
+    : undefined;
   const imagesDisabled = disabledInput || !settingsReady || !!pasteState.busy;
   const pasteNotice =
     native.isWebRuntime &&
@@ -2341,10 +2387,13 @@ export function TerminalPane({
             side="bottom"
             align="start"
             onCloseAutoFocus={(event) => {
-              if (!focusSearchOnClose.current) return;
-              focusSearchOnClose.current = false;
+              const destination = focusAfterMenu.current;
+              if (!destination) return;
+              focusAfterMenu.current = null;
               event.preventDefault();
-              searchFieldRef.current?.focus({ preventScroll: true });
+              // The menu traps focus until it closes, including during its exit animation.
+              if (destination === "snippets") openSnippets?.();
+              else searchFieldRef.current?.focus({ preventScroll: true });
             }}
           >
             {contextMenu?.previewUrl && onOpenBrowserPreview && (
@@ -2379,6 +2428,17 @@ export function TerminalPane({
             >
               {t("Paste")}
             </DropdownMenuItem>
+            {openSnippets && (
+              <DropdownMenuItem
+                disabled={snippetsDisabled}
+                onSelect={() => {
+                  focusAfterMenu.current = "snippets";
+                  setContextMenu(undefined);
+                }}
+              >
+                {t("Snippets")}
+              </DropdownMenuItem>
+            )}
             {native.isWebRuntime && !mobile && (
               <DropdownMenuItem
                 disabled={imagesDisabled}
@@ -2421,7 +2481,7 @@ export function TerminalPane({
             )}
             <DropdownMenuItem
               onSelect={() => {
-                focusSearchOnClose.current = true;
+                focusAfterMenu.current = "search";
                 setContextMenu(undefined);
                 openSearch();
               }}
@@ -2595,7 +2655,11 @@ export function TerminalPane({
             !settingsReady || !!pasteState.busy || (liveInput && disabledInput)
           }
           imagesDisabled={imagesDisabled}
-          pasteNotice={inputExpanded && pasteNotice}
+          layout={accessoryLayout}
+          onOpenSnippets={openSnippets}
+          snippetsDisabled={snippetsDisabled}
+          onOpenKeyboardSettings={snippetActions?.openKeyboardSettings}
+          pasteNotice={pasteNotice}
           batchText={batchText}
           onLive={setInputMode}
           onWidth={setWidthMode}

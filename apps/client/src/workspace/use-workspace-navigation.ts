@@ -404,6 +404,7 @@ export function useWorkspaceBackAndShortcuts({
   quickOpen,
   setQuickOpen,
   canQuickOpen,
+  openSnippets,
   quickOpenAll,
   setQuickOpenAll,
   onWorkspaceSearch,
@@ -439,6 +440,7 @@ export function useWorkspaceBackAndShortcuts({
   quickOpen: boolean;
   setQuickOpen: (open: boolean) => void;
   canQuickOpen: boolean;
+  openSnippets?: () => void;
   quickOpenAll: boolean;
   setQuickOpenAll: (open: boolean) => void;
   onWorkspaceSearch?: () => void;
@@ -594,11 +596,12 @@ export function useWorkspaceBackAndShortcuts({
 
   useEffect(() => {
     const captureKeydown = (event: KeyboardEvent) => {
+      const snippets = event.key.toLowerCase() === "e" && openSnippets;
       if (
         (event.ctrlKey || event.metaKey) &&
         event.shiftKey &&
         !event.altKey &&
-        event.key.toLowerCase() === "k" &&
+        (event.key.toLowerCase() === "k" || snippets) &&
         !event.isComposing &&
         event.keyCode !== 229
       ) {
@@ -607,19 +610,21 @@ export function useWorkspaceBackAndShortcuts({
         );
         if (
           openLayer &&
-          !openLayer.querySelector('[data-iori-view="quick-open-all"]')
+          (snippets ||
+            !openLayer.querySelector('[data-iori-view="quick-open-all"]'))
         ) {
           return;
         }
         event.preventDefault();
         event.stopPropagation();
         keySequence.current = false;
-        setQuickOpenAll(true);
+        if (snippets) snippets();
+        else setQuickOpenAll(true);
       }
     };
     window.addEventListener("keydown", captureKeydown, true);
     return () => window.removeEventListener("keydown", captureKeydown, true);
-  }, [setQuickOpenAll]);
+  }, [setQuickOpenAll, openSnippets]);
 
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {

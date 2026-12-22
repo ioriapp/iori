@@ -54,6 +54,7 @@ import {
 } from "./terminal-values.ts";
 export type Event =
   | { type: "automation.changed" }
+  | { type: "snippets.changed" }
   | { type: "browserPreview.changed"; status: BrowserPreviewStatus }
   | { type: "host.maintenance.changed"; status: MaintenanceStatus }
   | ({ type: "team.handedOff" } & TeamHandoffResult)
@@ -131,6 +132,8 @@ function parseEvent(value: unknown): Event | undefined {
   switch (input.type) {
     case "automation.changed":
       return { type: "automation.changed" };
+    case "snippets.changed":
+      return { type: "snippets.changed" };
     case "browserPreview.changed": {
       const status = parseBrowserPreviewStatus(input.status);
       if (!status) return fail("Invalid browser preview status");

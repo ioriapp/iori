@@ -47,6 +47,8 @@ PCのサイドバーとモバイル（PWAを含む）の最初の画面では、
 
 リポジトリ行の「＋」から、新しいworktreeを作って始めるか、主worktreeで始めるかを選べる。Gitでないフォルダーの「＋」はそのフォルダーで新しいタブを開く。既存のworktreeにもタブを追加できる。同じworktreeで複数の親の会話を開き、それぞれの子Agent・BoardやFiles、Git、Terminalをタブで見比べられる。
 
+[スニペット](design/snippets.md)では、よく使うプロンプトやコマンドを名前で検索し、CLIやシェルの入力に挿入して送信前に編集できる。
+
 [Webプレビュー](design/web-preview.md)では、Hostで起動した開発サーバーのページをPC・Android・WebUIからタブで確認・操作できる。Hostごとに必要なときだけ有効にする。WebUI・AndroidではTerminalの `localhost` リンクから、PCアプリではリンクの右クリックメニューから開ける。
 
 [Quick Open](design/workspace-layout.md#quick-open)では、Hostをまたいで作業を探せる。PCではサイドバーのボタンとキーボードショートカットのどちらでも、画面中央の上寄りに広く開き、長い目標や複数の候補を見比べられる。

@@ -1,7 +1,17 @@
 import { FieldRow, SettingsSection } from "./components/page-layout.tsx";
 import { useRef, useState } from "react";
 import type { PointerEvent } from "react";
-import { ArrowDown, ArrowUp, GripVertical, Trash2 } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  Bookmark,
+  ClipboardPaste,
+  GripVertical,
+  Image,
+  MessageSquareText,
+  Smartphone,
+  Trash2,
+} from "lucide-react";
 import { Button } from "./components/ui/button.tsx";
 import { Checkbox } from "./components/ui/checkbox.tsx";
 import { Input } from "./components/ui/input.tsx";
@@ -22,7 +32,7 @@ import {
 import {
   customAccessoryKey,
   getDefaultTerminalAccessoryLayout,
-  terminalAccessoryEntries,
+  terminalAccessoryBandItems,
   type TerminalAccessoryLayout,
   type TerminalCustomKey,
 } from "./terminal/terminal-accessory-layout.ts";
@@ -52,7 +62,25 @@ export function KeyboardSettings({
   const textInputRef = useRef<HTMLInputElement>(null);
   const layoutRef = useRef(layout);
   layoutRef.current = layout;
-  const entries = terminalAccessoryEntries(layout);
+  const actions = {
+    "action:inputMode": {
+      label: `${t("Batch")} / ${t("Live")}`,
+      Icon: MessageSquareText,
+    },
+    "action:widthMode": {
+      label: `${t("Phone")} / ${t("Desktop")}`,
+      Icon: Smartphone,
+    },
+    "action:paste": { label: t("Paste"), Icon: ClipboardPaste },
+    "action:snippets": { label: t("Snippets"), Icon: Bookmark },
+    "action:image": { label: t("Image"), Icon: Image },
+  };
+  const entries = terminalAccessoryBandItems(layout).map((item) =>
+    item.kind === "action"
+      ? { ...item, ...actions[item.id] }
+      : { ...item, label: item.key.label },
+  );
+  const swipeTargets = entries.filter((entry) => entry.kind === "key");
 
   const jumpToAddKey = () => {
     const target =
@@ -82,9 +110,9 @@ export function KeyboardSettings({
   };
 
   const moveKeyBy = (id: string, delta: -1 | 1) => {
-    const index = entries.findIndex((entry) => entry.key.id === id);
+    const index = entries.findIndex((entry) => entry.id === id);
     const target = entries[index + delta];
-    if (target) reorderKeys(id, target.key.id);
+    if (target) reorderKeys(id, target.id);
   };
 
   const dragStart = (id: string, event: PointerEvent<HTMLButtonElement>) => {
@@ -234,20 +262,20 @@ export function KeyboardSettings({
           role="list"
           aria-label={t("Key band")}
         >
-          {entries.map(({ key, visible, custom }, index) => (
+          {entries.map((row, index) => (
             <div
               className="flex min-h-10 flex-wrap items-center gap-2 py-2.5 @md/keys:flex-nowrap"
-              key={key.id}
+              key={row.id}
               role="listitem"
-              data-key-id={key.id}
-              data-iori-key-row={key.id}
+              data-key-id={row.id}
+              data-iori-key-row={row.id}
             >
               <button
                 type="button"
                 className="grid size-7 shrink-0 cursor-grab touch-none place-items-center rounded-md border-0 bg-transparent text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 active:cursor-grabbing pointer-coarse:min-h-[40px] pointer-coarse:min-w-[40px]"
-                aria-label={`${key.label} ${t("Drag to reorder")}`}
+                aria-label={`${row.label} ${t("Drag to reorder")}`}
                 title={t("Drag to reorder")}
-                onPointerDown={(event) => dragStart(key.id, event)}
+                onPointerDown={(event) => dragStart(row.id, event)}
                 onPointerMove={dragMove}
                 onPointerUp={dragEnd}
                 onPointerCancel={dragEnd}
@@ -257,28 +285,35 @@ export function KeyboardSettings({
                 onKeyDown={(event) => {
                   if (event.key === "ArrowUp") {
                     event.preventDefault();
-                    moveKeyBy(key.id, -1);
+                    moveKeyBy(row.id, -1);
                   } else if (event.key === "ArrowDown") {
                     event.preventDefault();
-                    moveKeyBy(key.id, 1);
+                    moveKeyBy(row.id, 1);
                   }
                 }}
               >
                 <GripVertical className="size-3.5" aria-hidden="true" />
               </button>
-              <code className="min-w-0 flex-1 font-mono text-sm text-foreground [overflow-wrap:anywhere]">
-                {key.label}
-              </code>
+              {row.kind === "action" ? (
+                <span className="flex min-w-0 flex-1 items-center gap-2 text-sm text-foreground [overflow-wrap:anywhere]">
+                  <row.Icon className="size-4 shrink-0" aria-hidden="true" />
+                  {row.label}
+                </span>
+              ) : (
+                <code className="min-w-0 flex-1 font-mono text-sm text-foreground [overflow-wrap:anywhere]">
+                  {row.label}
+                </code>
+              )}
               <div className="order-last flex min-w-0 basis-full items-center gap-0.5 @md/keys:order-none @md/keys:basis-auto">
                 <Button
                   type="button"
                   variant="ghost"
                   size="icon-xs"
                   disabled={index === 0}
-                  aria-label={`${key.label} ${t("Move up")}`}
+                  aria-label={`${row.label} ${t("Move up")}`}
                   title={t("Move up")}
                   data-iori-action="keyboard-key-move-up"
-                  onClick={() => moveKeyBy(key.id, -1)}
+                  onClick={() => moveKeyBy(row.id, -1)}
                 >
                   <ArrowUp className="size-3.5" aria-hidden="true" />
                 </Button>
@@ -287,22 +322,22 @@ export function KeyboardSettings({
                   variant="ghost"
                   size="icon-xs"
                   disabled={index === entries.length - 1}
-                  aria-label={`${key.label} ${t("Move down")}`}
+                  aria-label={`${row.label} ${t("Move down")}`}
                   title={t("Move down")}
                   data-iori-action="keyboard-key-move-down"
-                  onClick={() => moveKeyBy(key.id, 1)}
+                  onClick={() => moveKeyBy(row.id, 1)}
                 >
                   <ArrowDown className="size-3.5" aria-hidden="true" />
                 </Button>
-                {!custom && (
+                {row.kind === "key" && !row.custom && (
                   <Select
-                    value={layout.swipeUp[key.id] ?? "none"}
+                    value={layout.swipeUp[row.id] ?? "none"}
                     onValueChange={(value) =>
                       onChange({
                         ...layout,
                         swipeUp: {
                           ...layout.swipeUp,
-                          [key.id]: value === "none" ? null : value,
+                          [row.id]: value === "none" ? null : value,
                         },
                       })
                     }
@@ -310,14 +345,14 @@ export function KeyboardSettings({
                     <SelectTrigger
                       size="sm"
                       className="ml-1.5 min-w-0 flex-1 @md/keys:w-24 @md/keys:flex-none"
-                      aria-label={`${key.label} ${t("Swipe up")}`}
-                      data-iori-swipe-key={key.id}
+                      aria-label={`${row.label} ${t("Swipe up")}`}
+                      data-iori-swipe-key={row.id}
                     >
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="none">{t("None")}</SelectItem>
-                      {entries.map(({ key: target }) => (
+                      {swipeTargets.map((target) => (
                         <SelectItem key={target.id} value={target.id}>
                           {target.label}
                         </SelectItem>
@@ -325,25 +360,25 @@ export function KeyboardSettings({
                     </SelectContent>
                   </Select>
                 )}
-                {custom && (
+                {row.kind === "key" && row.custom && (
                   <Button
                     type="button"
                     variant="ghost"
                     size="icon-sm"
                     className="ml-auto @md/keys:ml-1.5"
-                    aria-label={`${key.label} ${t("Remove")}`}
+                    aria-label={`${row.label} ${t("Remove")}`}
                     title={t("Remove")}
                     data-iori-action="keyboard-key-remove"
-                    onClick={() => removeKey(key.id)}
+                    onClick={() => removeKey(row.id)}
                   >
                     <Trash2 className="size-3.5" aria-hidden="true" />
                   </Button>
                 )}
               </div>
               <Switch
-                checked={visible}
-                onCheckedChange={(value) => setVisible(key.id, value)}
-                aria-label={t("Show “{key}”").replace("{key}", () => key.label)}
+                checked={row.visible}
+                onCheckedChange={(value) => setVisible(row.id, value)}
+                aria-label={t("Show “{key}”").replace("{key}", () => row.label)}
               />
             </div>
           ))}

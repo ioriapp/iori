@@ -2,7 +2,7 @@ import {
   SPECIAL_KEY_LABELS,
   TERMINAL_ACCESSORY_KEY_DEFINITIONS,
   TERMINAL_SHORTCUT_SPECIAL_KEY_DEFINITIONS,
-} from "./terminal-key-definitions";
+} from "./terminal-key-definitions.ts";
 
 export type TerminalAccessoryKey = {
   id: string;

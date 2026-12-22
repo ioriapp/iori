@@ -80,6 +80,7 @@ import {
   DialogTitle,
 } from "./components/ui/dialog.tsx";
 import { normalizeTerminalAccessoryLayout } from "./terminal/terminal-accessory-layout.ts";
+import { useSnippetSync } from "./snippets/use-snippets.ts";
 import { useIsMobile } from "./hooks/use-mobile.ts";
 import { useWebViewport } from "./hooks/use-web-viewport.ts";
 import { useMobileWorkspaceSession } from "./hooks/use-mobile-workspace.ts";
@@ -236,6 +237,7 @@ function readPreferences(value: unknown): Preferences {
       value.popoutCloseBehavior === "close" ? "close" : "return",
     readingView: readReadingViewPreferences(value.readingView),
     hostOrder: value.hostOrder as string[] | undefined,
+    snippetUsage: stringArray(value.snippetUsage),
     sidebarCollapsed: stringArray(value.sidebarCollapsed),
     sidebarPinned: stringArray(value.sidebarPinned),
     sidebarArchived: stringArray(value.sidebarArchived),
@@ -374,6 +376,7 @@ function AppContent({
     connection.subscribe,
     connection.getSnapshot,
   );
+  useSnippetSync(state.connectedHosts);
   const uninstallFlows = useUninstallFlows();
   const [uninstallDetail, setUninstallDetail] = useState<UninstallFlow>();
   const notifiedUninstalls = useRef(
@@ -664,13 +667,16 @@ function AppContent({
           change.sidebarPinned,
           preferencesRef.current.sidebarArchived,
           change.sidebarArchived,
+          preferencesRef.current.snippetUsage,
+          change.snippetUsage,
         ]);
         if (attemptedSidebarCleanups.current.has(cleanup)) return;
         attemptedSidebarCleanups.current.add(cleanup);
       } else if (
         change.sidebarCollapsed ||
         change.sidebarPinned ||
-        change.sidebarArchived
+        change.sidebarArchived ||
+        change.snippetUsage
       ) {
         attemptedSidebarCleanups.current.clear();
       }
@@ -705,6 +711,16 @@ function AppContent({
     if (!preferencesLoaded || !state.initial) return;
     const hostKeys = state.initial.hosts.map(({ publicKey }) => publicKey);
     const nextChange: Partial<Preferences> = {};
+    if (preferences.snippetUsage?.length) {
+      const valid = hostKeys.filter(
+        (key) => state.hostConnectionPhase[key] !== "revoked",
+      );
+      const snippetUsage = preferences.snippetUsage.filter((id) =>
+        valid.some((key) => id.startsWith(`${key}:`)),
+      );
+      if (snippetUsage.length !== preferences.snippetUsage.length)
+        nextChange.snippetUsage = snippetUsage;
+    }
     if (preferences.sidebarCollapsed?.length) {
       const sidebarCollapsed = preferences.sidebarCollapsed.filter((id) =>
         hostKeys.some(
@@ -737,6 +753,8 @@ function AppContent({
   }, [
     preferencesLoaded,
     state.initial,
+    state.hostConnectionPhase,
+    preferences.snippetUsage,
     preferences.sidebarCollapsed,
     preferences.sidebarPinned,
     preferences.sidebarArchived,
@@ -1747,6 +1765,11 @@ function AppContent({
           onPanelFullWidthChange={(panelFullWidth) =>
             changePreferences({ panelFullWidth })
           }
+          snippetUsage={preferences.snippetUsage}
+          onSnippetUsageChange={(snippetUsage) =>
+            changePreferences({ snippetUsage })
+          }
+          onOpenKeyboardSettings={() => onSettings("keyboard")}
           hostOrder={preferences.hostOrder}
           onReorderHosts={(hostOrder) => changePreferences({ hostOrder })}
           sidebarWidth={preferences.sidebarWidth ?? DEFAULT_SIDEBAR_WIDTH}

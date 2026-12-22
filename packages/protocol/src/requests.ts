@@ -32,6 +32,7 @@ import { forgeCiMethods } from "./forge-ci.ts";
 import { forgePrMethods } from "./forge-pr.ts";
 import { forgeIssueMethods } from "./forge-issues.ts";
 import { maintenanceMethods } from "./maintenance.ts";
+import { snippetMethods } from "./snippets.ts";
 import { teamMethods } from "./team-methods.ts";
 const methods = {
   ...coreMethods,
@@ -47,6 +48,7 @@ const methods = {
   ...forgePrMethods,
   ...maintenanceMethods,
   ...readMethods,
+  ...snippetMethods,
   ...teamMethods,
 };
 export type RequestMethod = keyof typeof methods;

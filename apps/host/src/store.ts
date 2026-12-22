@@ -17,6 +17,7 @@ import { createDevicesRepository } from "./store/devices.ts";
 import { createFoldersRepository } from "./store/folders.ts";
 import { createForgeRepository } from "./store/forge.ts";
 import { createSettingsRepository } from "./store/settings.ts";
+import { createSnippetsRepository } from "./store/snippets.ts";
 import { createTeamsRepository } from "./store/teams.ts";
 import { createTerminalsRepository } from "./store/terminals.ts";
 
@@ -41,6 +42,7 @@ function repositories(path: string) {
     ...createFoldersRepository(connection),
     ...createForgeRepository(connection),
     ...createSettingsRepository(connection),
+    ...createSnippetsRepository(connection),
     ...teams,
     ...screens,
     ...createTerminalsRepository(

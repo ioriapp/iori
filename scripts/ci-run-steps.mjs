@@ -232,7 +232,12 @@ async function main() {
   if (install) return install;
 
   const docsChecks = [
-    bounded("wording", "node", "scripts/wording/check.mjs"),
+    bounded(
+      "wording",
+      "bash",
+      "-c",
+      "node scripts/wording/check.mjs && node scripts/wording/check-i18n.mjs --all",
+    ),
     bounded("docs", "pnpm", "check:docs"),
   ];
   let saveHash;

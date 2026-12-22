@@ -3,6 +3,7 @@ import {
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type Ref,
@@ -10,13 +11,20 @@ import {
 } from "react";
 import { cn } from "cn";
 import {
-  Activity,
-  Clipboard,
+  ArrowRight,
+  AudioWaveform,
+  Bookmark,
+  ClipboardPaste,
+  Ellipsis,
   Image,
+  type LucideIcon,
   Maximize2,
+  MessageSquareText,
   Monitor,
   Send,
+  Settings,
   Smartphone,
+  Undo2,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -30,6 +38,12 @@ import {
 } from "@/components/ui/sheet";
 import { registerLowerBand } from "../components/flow/lower-band-inset.ts";
 import { batchInputHeight } from "./mobile-input.ts";
+import {
+  TERMINAL_ACCESSORY_ACTION_IDS,
+  terminalAccessoryBandItems,
+  type TerminalAccessoryActionId,
+  type TerminalAccessoryLayout,
+} from "./terminal-accessory-layout.ts";
 
 import type {
   TerminalAccessoryKey,
@@ -38,6 +52,8 @@ import type {
 
 export type MobileInputHandle = {
   paste: (text: string) => void;
+  insertSnippet: (text: string) => boolean;
+  focusDraft: () => void;
   isDraft: (target: EventTarget) => boolean;
 };
 
@@ -48,6 +64,7 @@ type Props = {
   expanded: boolean;
   setExpanded: (value: boolean) => void;
   keys: TerminalAccessoryKey[];
+  layout?: TerminalAccessoryLayout;
   swipeKeys: Map<string, TerminalAccessoryKey>;
   modifiers: TerminalShortcutModifier[];
   attachInput: (input: HTMLTextAreaElement) => () => void;
@@ -67,8 +84,21 @@ type Props = {
   onBatchSend: () => boolean;
   onPaste: () => void;
   onImages: () => void;
+  onOpenSnippets?: () => void;
+  onOpenKeyboardSettings?: () => void;
+  snippetsDisabled?: boolean;
   onKey: (key: TerminalAccessoryKey) => void;
   t: (key: string) => string;
+};
+
+type BandAction = {
+  Icon: LucideIcon;
+  label: string;
+  target?: string;
+  pressed?: boolean;
+  disabled?: boolean;
+  onClick?: () => void;
+  marker?: string;
 };
 
 const toolbarButtonClass =
@@ -152,10 +182,11 @@ export function MobileInputControls({
   expanded,
   setExpanded,
   keys,
+  layout,
   swipeKeys,
   modifiers,
   attachInput,
-  showButtonNames,
+  showButtonNames: names,
   isCli = false,
   live,
   desktopWidth,
@@ -171,9 +202,26 @@ export function MobileInputControls({
   imagesDisabled,
   pasteNotice,
   onImages,
+  onOpenSnippets,
+  onOpenKeyboardSettings,
+  snippetsDisabled,
   onKey,
   t,
 }: Props) {
+  const showButtonNames = layout?.showButtonNames ?? names;
+  const items = useMemo(
+    () =>
+      layout
+        ? terminalAccessoryBandItems(layout).filter((item) => item.visible)
+        : [
+            ...TERMINAL_ACCESSORY_ACTION_IDS.map((id) => ({
+              kind: "action" as const,
+              id,
+            })),
+            ...keys.map((key) => ({ kind: "key" as const, id: key.id, key })),
+          ],
+    [layout, keys],
+  );
   const field = useRef<HTMLTextAreaElement>(null);
   const expandedField = useRef<HTMLTextAreaElement>(null);
   const keyStrip = useRef<HTMLDivElement>(null);
@@ -207,21 +255,53 @@ export function MobileInputControls({
     },
     [attachInput],
   );
+  const [undo, setUndo] = useState<{
+    before: string;
+    after: string;
+    selection: DraftSelection;
+  }>();
+  useEffect(() => {
+    if (undo && undo.after !== batchText) setUndo(undefined);
+  }, [batchText, undo]);
+  const pendingSelectionRef = useRef<DraftSelection | null>(null);
+  useLayoutEffect(() => {
+    const range = pendingSelectionRef.current;
+    if (!range) return;
+    pendingSelectionRef.current = null;
+    const input = expandedField.current ?? field.current;
+    if (!input) return;
+    input.setSelectionRange(...range);
+    revealDraftCaret(input);
+  }, [batchText]);
+  const insertText = (text: string, snippet = false) => {
+    const input = expandedField.current ?? field.current;
+    if (!input) return false;
+    const before = batchText;
+    const range = draftSelection(input);
+    const start = input.selectionStart;
+    const inserted = text.replace(/\r\n?/g, "\n");
+    const after =
+      before.slice(0, start) + inserted + before.slice(input.selectionEnd);
+    const caret = start + inserted.length;
+    if (after === before) {
+      input.setSelectionRange(caret, caret);
+      return true;
+    }
+    pendingSelectionRef.current = [caret, caret];
+    setUndo(snippet ? { before, after, selection: range } : undefined);
+    onBatchText(after);
+    return true;
+  };
   useImperativeHandle(handle, () => ({
+    insertSnippet: (text) => insertText(text, true),
+    focusDraft() {
+      const input = expandedField.current ?? field.current;
+      if (input) focusDraft(input, draftSelection(input));
+    },
     isDraft(target) {
       return target === field.current || target === expandedField.current;
     },
-    paste(text) {
-      const textarea = expandedField.current ?? field.current;
-      if (!textarea) return;
-      textarea.setRangeText(
-        text,
-        textarea.selectionStart,
-        textarea.selectionEnd,
-        "end",
-      );
-      onBatchText(textarea.value);
-    },
+    paste: insertText,
   }));
   const resizeField = useCallback(() => {
     const textarea = field.current;
@@ -261,13 +341,72 @@ export function MobileInputControls({
       observer.disconnect();
       strip.removeEventListener("scroll", update);
     };
-  }, [visible, keys]);
+  }, [visible, items]);
   const send = () => {
     if (!onBatchSend()) return;
     if (expanded) restoreFocus.current = true;
     setExpanded(false);
   };
   const inputPlaceholder = isCli ? t("Type a message…") : t("Type a command…");
+  const actions: Record<TerminalAccessoryActionId, BandAction> = {
+    "action:inputMode": {
+      Icon: live ? AudioWaveform : MessageSquareText,
+      label: live ? t("Live") : t("Batch"),
+      target: live ? t("Switch to batch input") : t("Switch to live input"),
+      pressed: live,
+      onClick: () => onLive(!live),
+      marker: live ? "terminal-input-live" : "terminal-input-batch",
+    },
+    "action:widthMode": {
+      Icon: desktopWidth ? Monitor : Smartphone,
+      label: desktopWidth ? t("Desktop") : t("Phone"),
+      target: desktopWidth ? t("Device width") : t("Desktop width"),
+      pressed: desktopWidth,
+      onClick: () => onWidth(!desktopWidth),
+      marker: "terminal-width-toggle",
+    },
+    "action:paste": {
+      Icon: ClipboardPaste,
+      label: t("Paste"),
+      disabled: pasteDisabled,
+      onClick: onPaste,
+      marker: "terminal-paste",
+    },
+    "action:snippets": {
+      Icon: Bookmark,
+      label: t("Snippets"),
+      disabled: snippetsDisabled || !onOpenSnippets,
+      onClick: onOpenSnippets,
+    },
+    "action:image": {
+      Icon: Image,
+      label: t("Image"),
+      disabled: imagesDisabled,
+      onClick: onImages,
+      marker: "terminal-images",
+    },
+  };
+  const undoButton = undo && undo.after === batchText && (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon-sm"
+      className="size-10 min-h-[40px] min-w-[40px] shrink-0"
+      aria-label={t("Undo")}
+      title={t("Undo")}
+      onPointerDown={(event) => event.preventDefault()}
+      onClick={() => {
+        const input = expandedField.current ?? field.current;
+        if (!input || input.value !== undo.after) return;
+        input.focus({ preventScroll: true });
+        pendingSelectionRef.current = undo.selection;
+        onBatchText(undo.before);
+        setUndo(undefined);
+      }}
+    >
+      <Undo2 />
+    </Button>
+  );
   const sendButton = (
     <Button
       type="button"
@@ -298,79 +437,63 @@ export function MobileInputControls({
           ref={keyStrip}
           className="no-scrollbar flex min-w-0 flex-1 touch-pan-x items-center gap-0.5 overflow-x-auto overflow-y-hidden pr-1 whitespace-nowrap data-[right=true]:[mask-image:linear-gradient(to_right,var(--foreground)_calc(100%-1.5rem),transparent)]"
         >
-          <Button
-            variant={live ? "secondary" : "ghost"}
-            size={showButtonNames ? "sm" : "icon-sm"}
-            className={toolbarButtonClass}
-            onPointerDown={(event) => event.preventDefault()}
-            onClick={() => onLive(!live)}
-            aria-pressed={live}
-            aria-label={
-              live ? t("Switch to batch input") : t("Switch to live input")
+          {items.map((item) => {
+            if (item.kind === "key") {
+              const { key } = item;
+              return (
+                <AccessoryButton
+                  key={key.id}
+                  accessory={key}
+                  swipeKey={swipeKeys.get(key.id)}
+                  pressed={
+                    key.modifier ? modifiers.includes(key.modifier) : undefined
+                  }
+                  disabled={disabled}
+                  onKey={onKey}
+                  t={t}
+                />
+              );
             }
-            title={
-              live ? t("Switch to batch input") : t("Switch to live input")
-            }
-            data-iori-action={
-              live ? "terminal-input-live" : "terminal-input-batch"
-            }
-          >
-            <Activity aria-hidden="true" />
-            {showButtonNames && t(live ? "Live" : "Batch")}
-          </Button>
-          <Button
-            variant="ghost"
-            size={showButtonNames ? "sm" : "icon-sm"}
-            className={toolbarButtonClass}
-            onPointerDown={(event) => event.preventDefault()}
-            onClick={() => onWidth(!desktopWidth)}
-            aria-label={desktopWidth ? t("Device width") : t("Desktop width")}
-            aria-pressed={desktopWidth}
-            data-iori-action="terminal-width-toggle"
-          >
-            {desktopWidth ? <Monitor /> : <Smartphone />}
-            {showButtonNames && t(desktopWidth ? "Desktop" : "Phone")}
-          </Button>
-          <Button
-            variant="ghost"
-            size={showButtonNames ? "sm" : "icon-sm"}
-            className={toolbarButtonClass}
-            onPointerDown={(event) => event.preventDefault()}
-            onClick={onPaste}
-            disabled={pasteDisabled}
-            aria-label={t("Paste")}
-            data-iori-action="terminal-paste"
-          >
-            <Clipboard />
-            {showButtonNames && t("Paste")}
-          </Button>
-          <Button
-            variant="ghost"
-            size={showButtonNames ? "sm" : "icon-sm"}
-            className={toolbarButtonClass}
-            onPointerDown={(event) => event.preventDefault()}
-            onClick={onImages}
-            disabled={imagesDisabled}
-            aria-label={t("Image")}
-            data-iori-action="terminal-images"
-          >
-            <Image />
-            {showButtonNames && t("Image")}
-          </Button>
-          {keys.map((key) => (
-            <AccessoryButton
-              key={key.id}
-              accessory={key}
-              swipeKey={swipeKeys.get(key.id)}
-              pressed={
-                key.modifier ? modifiers.includes(key.modifier) : undefined
-              }
-              disabled={disabled}
-              onKey={onKey}
-              t={t}
-            />
-          ))}
+            const {
+              Icon,
+              label,
+              target,
+              pressed,
+              disabled: unavailable,
+              onClick,
+              marker,
+            } = actions[item.id];
+            return (
+              <Button
+                key={item.id}
+                type="button"
+                variant={
+                  item.id === "action:inputMode" && live ? "secondary" : "ghost"
+                }
+                size={showButtonNames ? "sm" : "icon-sm"}
+                className={toolbarButtonClass}
+                onPointerDown={(event) => event.preventDefault()}
+                onClick={onClick}
+                disabled={unavailable}
+                aria-pressed={pressed}
+                aria-label={target ?? label}
+                title={item.id === "action:inputMode" ? target : undefined}
+                data-iori-action={marker}
+              >
+                <Icon className="size-4" aria-hidden="true" />
+                {showButtonNames && label}
+              </Button>
+            );
+          })}
         </div>
+        {visible && (
+          <KeyBandMenu
+            actions={actions}
+            onOpenKeyboardSettings={onOpenKeyboardSettings}
+            pasteNotice={pasteNotice}
+            t={t}
+          />
+        )}
       </div>
       {!live && (
         <Sheet
@@ -410,6 +533,7 @@ export function MobileInputControls({
                 <Maximize2 />
               </Button>
             </SheetTrigger>
+            {!expanded && undoButton}
             {sendButton}
           </div>
           <SheetContent
@@ -430,8 +554,21 @@ export function MobileInputControls({
               restoreFocus.current = false;
             }}
           >
-            <div className="flex shrink-0 items-center justify-between">
-              <SheetTitle>{t("Input")}</SheetTitle>
+            <div className="flex shrink-0 items-center gap-1">
+              <SheetTitle className="mr-auto">{t("Input")}</SheetTitle>
+              {onOpenSnippets && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="touch"
+                  disabled={snippetsDisabled}
+                  onPointerDown={(event) => event.preventDefault()}
+                  onClick={onOpenSnippets}
+                >
+                  <Bookmark aria-hidden="true" />
+                  {t("Snippets")}
+                </Button>
+              )}
               <SheetClose asChild>
                 <Button
                   variant="ghost"
@@ -463,12 +600,95 @@ export function MobileInputControls({
             />
             {pasteNotice}
             <div className="flex shrink-0 items-center justify-end">
+              {undoButton}
               {sendButton}
             </div>
           </SheetContent>
         </Sheet>
       )}
     </div>
+  );
+}
+
+function KeyBandMenu({
+  actions,
+  onOpenKeyboardSettings,
+  pasteNotice,
+  t,
+}: Pick<Props, "onOpenKeyboardSettings" | "pasteNotice" | "t"> & {
+  actions: Record<TerminalAccessoryActionId, BandAction>;
+}) {
+  return (
+    <Sheet>
+      <SheetTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-touch"
+          className="h-10 rounded-none border-0 border-l border-border"
+          aria-label={t("More actions")}
+          data-iori-action="terminal-key-band-more"
+          onPointerDown={(event) => event.preventDefault()}
+        >
+          <Ellipsis aria-hidden="true" />
+        </Button>
+      </SheetTrigger>
+      <SheetContent
+        side="bottom"
+        showCloseButton={false}
+        aria-describedby={undefined}
+      >
+        <div className="flex shrink-0 items-center gap-1 border-b border-border px-3 py-1">
+          <SheetTitle className="mr-auto">{t("More actions")}</SheetTitle>
+          {onOpenKeyboardSettings && (
+            <SheetClose asChild>
+              <Button
+                variant="ghost"
+                size="icon-touch"
+                aria-label={t("Settings")}
+                onClick={onOpenKeyboardSettings}
+              >
+                <Settings aria-hidden="true" />
+              </Button>
+            </SheetClose>
+          )}
+          <SheetClose asChild>
+            <Button variant="ghost" size="icon-touch" aria-label={t("Close")}>
+              <X aria-hidden="true" />
+            </Button>
+          </SheetClose>
+        </div>
+        <div className="min-h-0 overflow-y-auto p-2">
+          {TERMINAL_ACCESSORY_ACTION_IDS.map((id) => {
+            const { Icon, label, target, disabled, onClick } = actions[id];
+            return (
+              <SheetClose key={id} asChild>
+                <Button
+                  variant="ghost"
+                  size="touch"
+                  className="w-full justify-start px-3 py-2 text-left whitespace-normal"
+                  disabled={disabled}
+                  onClick={onClick}
+                >
+                  <Icon aria-hidden="true" />
+                  <span>{label}</span>
+                  {target && (
+                    <>
+                      <ArrowRight
+                        aria-hidden="true"
+                        className="size-3.5 text-muted-foreground"
+                      />
+                      <span className="text-muted-foreground">{target}</span>
+                    </>
+                  )}
+                </Button>
+              </SheetClose>
+            );
+          })}
+          {pasteNotice}
+        </div>
+      </SheetContent>
+    </Sheet>
   );
 }
 

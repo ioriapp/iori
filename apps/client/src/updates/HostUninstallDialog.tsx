@@ -367,7 +367,7 @@ export function HostUninstallDialog({
             </label>
             <Text muted>
               {t(
-                "Device registrations, work records, and Forgejo and Gitea tokens will be deleted. They will remain if this is not selected.",
+                "Device registrations, work records, snippets, and Forgejo and Gitea tokens will be deleted. They will remain if this is not selected.",
               )}
             </Text>
           </div>

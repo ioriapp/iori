@@ -18,6 +18,8 @@ import {
   type RequestMethod,
   type RequestParamsByMethod,
   type ResultByMethod,
+  type Snippet,
+  type SnippetParams,
   type Request,
 } from "@iori/protocol";
 import { native, type InitialState, type HostInfo } from "./native.ts";
@@ -119,6 +121,14 @@ type HostConnection = {
   disconnecting?: Promise<void>;
   snapshot?: HostSnapshot;
   earlyWorktrees?: Map<string, Worktree[]>;
+  // In memory only. Disconnecting preserves the last list, revocation does not.
+  snippets?: {
+    snippets: Snippet[];
+    loading?: boolean;
+    error?: string;
+    unsupported?: boolean;
+    stale?: boolean;
+  };
   clis?: CliListStore;
   teams?: SharedList<ResultByMethod["teams.list"]>;
   automations?: SharedList<ResultByMethod["automation.list"]>;
@@ -208,8 +218,12 @@ export class ConnectionController {
       record.snapshot = undefined;
       record.earlyWorktrees = undefined;
       record.clis?.disconnect();
-      if (record.revoked || this.connections.get(key) !== record)
+      if (record.revoked || this.connections.get(key) !== record) {
         record.clis = undefined;
+        record.snippets = undefined;
+      } else if (record.snippets) {
+        record.snippets = { snippets: record.snippets.snippets, stale: true };
+      }
       record.teams?.invalidate();
       record.automations?.invalidate();
     }
@@ -310,6 +324,8 @@ export class ConnectionController {
               record.automations = new SharedList();
             } else {
               record.clis?.change(event);
+              if (event.type === "snippets.changed")
+                void this.reloadSnippets(hostKey);
               if (event.type === "automation.changed") {
                 record.automations?.invalidate();
                 automationLists.refresh(hostKey);
@@ -648,6 +664,74 @@ export class ConnectionController {
       stopPortForwards(key),
       record && this.releaseConnection(record),
     ]);
+  }
+  snippetsOf = (key: string) => this.connections.get(key)?.snippets;
+  reloadSnippets = async (key: string) => {
+    const record = this.connections.get(key);
+    if (!record?.connected || !record.connectionId) return;
+    const read = { snippets: record.snippets?.snippets ?? [], loading: true };
+    record.snippets = read;
+    this.update({});
+    const result = await this.sendRequest(
+      record.connectionId,
+      "snippet.list",
+      {},
+    ).catch(() => undefined);
+    // Never restore an old list over a newer event, disconnect or revocation.
+    if (record.snippets !== read || this.connections.get(key) !== record)
+      return;
+    if (result?.ok) record.snippets = result.result;
+    else if (result?.error.code === "invalid_request")
+      record.snippets = { snippets: [], unsupported: true };
+    else
+      record.snippets = {
+        snippets: read.snippets,
+        error:
+          (result && errorCopy[result.error.code]) || "Could not read this.",
+      };
+    this.update({});
+  };
+  // A write is tied to the current connection. Do not reconnect to deliver it later.
+  async saveSnippet(key: string, params: SnippetParams["snippet.save"]) {
+    const record = this.connections.get(key);
+    if (!record?.connected || !record.connectionId) return;
+    const previous = record.snippets?.snippets;
+    const response = await this.sendRequest(
+      record.connectionId,
+      "snippet.save",
+      params,
+    );
+    // Reflect the confirmed write even if refreshing the list fails. A newer
+    // successful list has its own array and must not be overwritten.
+    if (
+      response?.ok &&
+      "snippet" in response.result &&
+      previous &&
+      record.snippets?.snippets === previous
+    ) {
+      const saved = response.result.snippet;
+      record.snippets.snippets = [
+        ...previous.filter((item) => item.id !== saved.id),
+        saved,
+      ];
+      this.update({});
+    }
+    return response;
+  }
+  async deleteSnippet(key: string, id: string) {
+    const record = this.connections.get(key);
+    if (!record?.connected || !record.connectionId) return;
+    const previous = record.snippets?.snippets;
+    const response = await this.sendRequest(
+      record.connectionId,
+      "snippet.delete",
+      { id },
+    );
+    if (response?.ok && previous && record.snippets?.snippets === previous) {
+      record.snippets.snippets = previous.filter((item) => item.id !== id);
+      this.update({});
+    }
+    return response;
   }
   cliListOf = (key: string) => this.connections.get(key)?.clis;
   takeHostSnapshot(key: string) {

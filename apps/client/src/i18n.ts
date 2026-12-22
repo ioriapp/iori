@@ -615,8 +615,8 @@ const japanese: Record<string, string> = {
     "このHostを使っているすべてのデバイスから接続できなくなります。",
   "The iori Host program and automatic startup registration will be removed, along with entries added by iori to CLI settings. Development files and CLI conversations, settings, and sign-ins will remain.":
     "iori Hostのプログラムを削除し、自動起動の登録を解除します。CLIの設定からioriが追加した項目を削除します。開発ファイルと、CLIの会話・設定・ログイン情報は残ります。",
-  "Device registrations, work records, and Forgejo and Gitea tokens will be deleted. They will remain if this is not selected.":
-    "デバイスの登録・作業記録・Forgejo・Giteaのトークンを削除します。選択しない場合は残ります。",
+  "Device registrations, work records, snippets, and Forgejo and Gitea tokens will be deleted. They will remain if this is not selected.":
+    "デバイスの登録・作業記録・スニペット・Forgejo・Giteaのトークンを削除します。選択しない場合は残ります。",
   "No work will be interrupted.": "中断される作業はありません。",
   "Could not load work that will be interrupted. Retry.":
     "中断される作業を読み込めませんでした。もう一度お試しください。",
@@ -2200,6 +2200,22 @@ const japanese: Record<string, string> = {
   Query: "クエリ",
   Headers: "ヘッダー",
   Body: "本文",
+  Snippets: "スニペット",
+  Insert: "挿入",
+  Placeholders: "プレースホルダー",
+  "Search snippets…": "スニペットを検索…",
+  "New snippet…": "新しいスニペット…",
+  "Create from draft…": "下書きから作成…",
+  "Insert placeholder…": "プレースホルダーを挿入…",
+  "Replace {{name}} in the body with values entered on insert.":
+    "本文の {{名前}} を、挿入時に入力した値へ置き換えます。",
+  "Shared with other devices connected to this Host. Don't save passwords, API keys, or tokens.":
+    "このHostに接続する他のデバイスと共有されます。パスワード、APIキー、トークンは保存しないでください。",
+  "This snippet has changed.": "このスニペットは変更されました。",
+  "This snippet was deleted.": "このスニペットは削除されました。",
+  "Save as new snippet": "新しいスニペットとして保存",
+  "It will also be removed from other devices connected to this Host.":
+    "このHostに接続する他のデバイスからも削除されます。",
   "Could not copy. Select the text and copy it.":
     "コピーできませんでした。文字を選んでコピーしてください。",
   Copied: "コピーしました",

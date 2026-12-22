@@ -13,6 +13,13 @@ import type {
   ReactNode,
 } from "react";
 import { cn } from "cn";
+import { Bookmark } from "lucide-react";
+import {
+  SnippetActions,
+  snippetHosts,
+  useSnippets,
+} from "./snippets/use-snippets.ts";
+import { SnippetsDialog } from "./snippets/SnippetsDialog.tsx";
 import type {
   ChildSummary,
   ForgeStatus,
@@ -174,11 +181,16 @@ type WorkspaceStatusCommandsState = {
   onStopCommand: (terminalId: string, report: (error: string) => void) => void;
   onShowTab: (terminal: TerminalSummary) => void;
   onEditCommands: () => void;
+  showSnippets: boolean;
+  openSnippets?: () => void;
 };
 
 type FrameProps = WorkspaceFrameProps &
   PopoutReadingViewProps & {
     onRegisterAgain: () => void;
+    snippetUsage?: string[];
+    onSnippetUsageChange: (usage: string[]) => void;
+    onOpenKeyboardSettings: () => void;
   };
 
 type WorkspaceCheck = {
@@ -247,6 +259,9 @@ function WorkspaceFrameInner({
   mobileUsage,
   onUsageHostChange,
   onStatusCommandsChange,
+  snippetUsage,
+  onSnippetUsageChange,
+  onOpenKeyboardSettings,
 }: FrameProps & {
   mobileUsage: ReactNode;
   onUsageHostChange: (hostKey: string) => void;
@@ -1373,7 +1388,22 @@ function WorkspaceFrameInner({
     activeTabId,
   });
 
+  const snippets = useSnippets(onOpenKeyboardSettings, state);
+  const activeHostKey = activeTab?.target.host.publicKey;
+  const openActiveSnippets = useCallback(() => {
+    if (activeHostKey && activeTerminalId)
+      snippets.actions.open(activeHostKey, activeTerminalId);
+  }, [activeHostKey, activeTerminalId, snippets.actions.open]);
+  const showSnippets = !!activeTerminalId && activeTab?.kind === "terminal";
+  const openSnippets =
+    showSnippets &&
+    activeHostKey &&
+    snippets.canOpen(activeHostKey, activeTerminalId)
+      ? openActiveSnippets
+      : undefined;
+
   useWorkspaceBackAndShortcuts({
+    openSnippets,
     isMobile,
     scope,
     tabs,
@@ -1610,6 +1640,8 @@ function WorkspaceFrameInner({
       onStopCommand: statusOnStopCommand,
       onShowTab: statusOnShowTab,
       onEditCommands: statusOnEditCommands,
+      showSnippets,
+      openSnippets,
     });
   }, [
     workspaceCommands,
@@ -1621,6 +1653,8 @@ function WorkspaceFrameInner({
     statusOnStopCommand,
     statusOnShowTab,
     statusOnEditCommands,
+    showSnippets,
+    openSnippets,
   ]);
 
   const previewAvailable = Boolean(
@@ -2523,7 +2557,20 @@ function WorkspaceFrameInner({
       onInputPreferences={onInputPreferences}
       display={{ ...screenDisplay, inputPreferences }}
     >
-      {content}
+      <SnippetActions.Provider value={snippets.actions}>
+        {content}
+      </SnippetActions.Provider>
+      {snippets.target && (
+        <SnippetsDialog
+          hosts={snippetHosts(navigationHosts, state)}
+          target={snippets.target}
+          usage={snippetUsage ?? []}
+          onUsageChange={onSnippetUsageChange}
+          mobile={isMobile}
+          t={t}
+          onClose={snippets.close}
+        />
+      )}
     </TeamSessions>
   );
 }
@@ -2613,6 +2660,19 @@ export function WorkspaceFrame(props: FrameProps) {
                     assignedPort={statusCommands?.assignedPort}
                     t={props.t}
                   />
+                )}
+                {statusCommands?.showSnippets && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-[1.125rem] gap-1.5 rounded-sm px-1.5 text-[length:inherit] font-normal text-muted-foreground"
+                    data-iori-action="open-snippets"
+                    disabled={!statusCommands.openSnippets}
+                    onClick={statusCommands.openSnippets}
+                  >
+                    <Bookmark size={14} aria-hidden="true" />
+                    {props.t("Snippets")}
+                  </Button>
                 )}
               </div>
             }

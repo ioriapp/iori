@@ -5,6 +5,94 @@ import {
   resizeTerminalKeyboard,
   trackTerminalTouch,
 } from "./mobile-input.ts";
+import { TERMINAL_ACCESSORY_KEYS } from "./terminal-accessory-keys.ts";
+import {
+  getDefaultTerminalAccessoryLayout,
+  getVisibleTerminalAccessoryKeys,
+  normalizeTerminalAccessoryLayout,
+  terminalAccessoryBandItems,
+  terminalAccessoryEntries,
+} from "./terminal-accessory-layout.ts";
+
+const actions = [
+  "action:inputMode",
+  "action:widthMode",
+  "action:paste",
+  "action:snippets",
+  "action:image",
+];
+
+test("キー帯の既定は名前を隠した5操作と従来の順のキー", () => {
+  const layout = getDefaultTerminalAccessoryLayout();
+  assert.equal(layout.showButtonNames, false);
+  assert.deepEqual(layout.orderedIds, [
+    ...actions,
+    ...TERMINAL_ACCESSORY_KEYS.map((key) => key.id),
+  ]);
+  assert.deepEqual(layout.visibleIds, [
+    ...actions,
+    ...TERMINAL_ACCESSORY_KEYS.filter((key) => !key.defaultHidden).map(
+      (key) => key.id,
+    ),
+  ]);
+  assert.deepEqual(normalizeTerminalAccessoryLayout(undefined), layout);
+  assert.deepEqual(normalizeTerminalAccessoryLayout(false), layout);
+});
+
+test("旧設定ではキーの順序・表示とボタン名の設定を保ち、先頭に5操作を表示する", () => {
+  const saved = {
+    orderedIds: ["enter", "custom-help", "escape", "home"],
+    visibleIds: ["enter", "custom-help", "home"],
+    customKeys: [
+      { id: "custom-help", kind: "text", text: "/help", enter: true },
+    ],
+    swipeUp: { enter: "escape" },
+  };
+  const layout = normalizeTerminalAccessoryLayout({
+    ...saved,
+    showButtonNames: true,
+  });
+  assert.equal(layout.showButtonNames, true);
+  assert.equal(normalizeTerminalAccessoryLayout(saved).showButtonNames, false);
+  assert.deepEqual(
+    layout.orderedIds.slice(0, actions.length + saved.orderedIds.length),
+    [...actions, ...saved.orderedIds],
+  );
+  assert.deepEqual(layout.visibleIds, [...actions, ...saved.visibleIds]);
+  assert.equal(layout.swipeUp.enter, "escape");
+  assert.deepEqual(
+    getVisibleTerminalAccessoryKeys(layout).map((key) => key.id),
+    saved.visibleIds,
+  );
+});
+
+test("操作とキーを混ぜた順序と非表示を復元し、操作はスワイプ先に含めない", () => {
+  const saved = {
+    orderedIds: ["escape", "action:image", "enter", "action:paste"],
+    visibleIds: ["escape", "enter", "action:paste"],
+    showButtonNames: true,
+  };
+  const layout = normalizeTerminalAccessoryLayout(saved);
+  assert.equal(layout.showButtonNames, true);
+  assert.deepEqual(layout.orderedIds.slice(0, 7), [
+    ...saved.orderedIds,
+    "action:inputMode",
+    "action:widthMode",
+    "action:snippets",
+  ]);
+  assert.deepEqual(
+    terminalAccessoryBandItems(layout)
+      .filter((entry) => entry.visible)
+      .map((entry) => entry.id),
+    saved.visibleIds,
+  );
+  assert.ok(
+    terminalAccessoryEntries(layout).every(
+      ({ key }) => !key.id.startsWith("action:"),
+    ),
+  );
+  assert.deepEqual(normalizeTerminalAccessoryLayout(layout), layout);
+});
 
 const viewport = {
   width: 360,
