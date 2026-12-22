@@ -8,6 +8,7 @@ import {
 } from "./maintenance.ts";
 import {
   parseCliUsage,
+  parseCliUsagePools,
   parseUsageMappingRules,
   type UsageMappingRule,
 } from "./cli.ts";
@@ -65,6 +66,7 @@ export type Event =
       type: "cli.usage";
       cliId: string;
       usage?: import("./cli.ts").CliUsage;
+      usagePools?: import("./cli.ts").CliUsagePool[];
       pending?: boolean;
     }
   | {
@@ -168,10 +170,12 @@ function parseEvent(value: unknown): Event | undefined {
       };
     case "cli.usage": {
       const usage = parseCliUsage(input.usage);
+      const usagePools = parseCliUsagePools(input.usagePools);
       return {
         type: "cli.usage",
         cliId: nonEmptyString(input.cliId, "cliId"),
         ...(usage ? { usage } : {}),
+        ...(usagePools ? { usagePools } : {}),
         ...(typeof input.pending === "boolean"
           ? { pending: input.pending }
           : {}),

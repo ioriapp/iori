@@ -76,10 +76,20 @@ export type CliUsage = {
     /** Adapter-owned model ID patterns. Only * is a wildcard. Named windows
      * without a matching pattern are display-only. */
     modelPatterns?: string[];
+    /** Human-readable model names belonging to this window's named group. */
+    modelLabels?: string[];
   }[];
   credits?: CliUsageCredits;
   bankedResets?: CliUsageBankedResets;
 };
+export interface CliUsagePool {
+  /** Empty string for the CLI's unnamed (shared) quota pool; otherwise the named group name. */
+  name: string;
+  /** Model ID wildcard patterns belonging to this named pool (omitted for unnamed pool). */
+  modelPatterns?: string[];
+  /** Human-readable model names belonging to this named pool, when provided by the CLI. */
+  modelLabels?: string[];
+}
 export type UsageSourceTarget = { cli: string; windowName?: string } | null;
 export type UsageMappingRule = {
   kind: "all" | "provider" | "model";
@@ -94,6 +104,8 @@ export type CliUsageSourceInfo = {
   pending?: boolean;
   namedGroups?: string[];
   namedGroupsOnly?: boolean;
+  /** Usage pools that models of this CLI can belong to. */
+  usagePools?: CliUsagePool[];
 };
 export type ResolvedUsageTarget = {
   target: UsageSourceTarget;
@@ -278,14 +290,21 @@ export function parseCliUsage(value: unknown): CliUsage | undefined {
         (!Array.isArray(window.modelPatterns) ||
           !window.modelPatterns.every(
             (pattern) => typeof pattern === "string",
-          )))
+          ))) ||
+      (window.modelLabels !== undefined &&
+        (!Array.isArray(window.modelLabels) ||
+          !window.modelLabels.every((label) => typeof label === "string")))
     )
       continue;
+    const modelLabels = Array.isArray(window.modelLabels)
+      ? (window.modelLabels as string[]).filter((label) => label.length > 0)
+      : [];
     windows.push({
       ...(typeof window.name === "string" ? { name: window.name } : {}),
       ...(Array.isArray(window.modelPatterns)
         ? { modelPatterns: window.modelPatterns as string[] }
         : {}),
+      ...(modelLabels.length ? { modelLabels } : {}),
       remaining: window.remaining,
       minutes: window.minutes,
       ...(typeof window.resetsAt === "number"
@@ -355,6 +374,41 @@ export function parseUsageMappingRules(value: unknown): UsageMappingRule[] {
     return rule ? [rule] : [];
   });
 }
+export function parseCliUsagePools(value: unknown): CliUsagePool[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const pools: CliUsagePool[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const input = item as Record<string, unknown>;
+    if (typeof input.name !== "string") continue;
+    if (
+      input.modelPatterns !== undefined &&
+      (!Array.isArray(input.modelPatterns) ||
+        !input.modelPatterns.every((pattern) => typeof pattern === "string"))
+    )
+      continue;
+    if (
+      input.modelLabels !== undefined &&
+      (!Array.isArray(input.modelLabels) ||
+        !input.modelLabels.every((label) => typeof label === "string"))
+    )
+      continue;
+    const modelPatterns = Array.isArray(input.modelPatterns)
+      ? (input.modelPatterns as string[]).filter(
+          (pattern) => pattern.length > 0,
+        )
+      : [];
+    const modelLabels = Array.isArray(input.modelLabels)
+      ? (input.modelLabels as string[]).filter((label) => label.length > 0)
+      : [];
+    pools.push({
+      name: input.name,
+      ...(modelPatterns.length ? { modelPatterns } : {}),
+      ...(modelLabels.length ? { modelLabels } : {}),
+    });
+  }
+  return pools;
+}
 export function parseCliUsageSourceInfo(
   value: unknown,
 ): CliUsageSourceInfo | undefined {
@@ -373,6 +427,7 @@ export function parseCliUsageSourceInfo(
         (group): group is string => typeof group === "string",
       )
     : undefined;
+  const usagePools = parseCliUsagePools(input.usagePools);
   return {
     cli: input.cli,
     name: input.name,
@@ -383,10 +438,11 @@ export function parseCliUsageSourceInfo(
     ...(typeof input.namedGroupsOnly === "boolean"
       ? { namedGroupsOnly: input.namedGroupsOnly }
       : {}),
+    ...(usagePools ? { usagePools } : {}),
   };
 }
 export function usageAppliesToModel(
-  window: CliUsage["windows"][number],
+  window: Pick<CliUsage["windows"][number], "name" | "modelPatterns">,
   model: string,
 ): boolean {
   if (!window.name) return true;
@@ -647,6 +703,91 @@ export function resolveUsageWindows({
       )
       .map(withoutUsageModelPatterns),
   );
+}
+export function extractUsagePoolsFromWindows(
+  windows: readonly CliUsage["windows"][number][],
+  namedGroupsOnly = false,
+): CliUsagePool[] {
+  const pools: CliUsagePool[] = namedGroupsOnly ? [] : [{ name: "" }];
+  const named = new Map<
+    string,
+    {
+      pool: CliUsagePool;
+      patterns: Set<string>;
+      labels: Set<string>;
+    }
+  >();
+  for (const window of windows) {
+    if (!window.name || !window.modelPatterns?.length) continue;
+    let entry = named.get(window.name);
+    if (!entry) {
+      entry = {
+        pool: { name: window.name, modelPatterns: [] },
+        patterns: new Set(),
+        labels: new Set(),
+      };
+      named.set(window.name, entry);
+      pools.push(entry.pool);
+    }
+    for (const pattern of window.modelPatterns) {
+      if (entry.patterns.has(pattern)) continue;
+      entry.patterns.add(pattern);
+      entry.pool.modelPatterns!.push(pattern);
+    }
+    for (const label of window.modelLabels ?? []) {
+      if (!label || entry.labels.has(label)) continue;
+      entry.labels.add(label);
+      (entry.pool.modelLabels ??= []).push(label);
+    }
+  }
+  return pools;
+}
+export function resolveModelUsagePools(input: {
+  cli: string;
+  model: string;
+  supportsOwnUsage: boolean;
+  defaultMappings?: readonly UsageMappingRule[];
+  userMappings?: readonly UsageMappingRule[];
+  poolsByCli: ReadonlyMap<string, readonly CliUsagePool[]>;
+}): { cli: string; name: string }[] {
+  const resolved = resolveUsageTarget({
+    cli: input.cli,
+    model: input.model,
+    supportsOwnUsage: input.supportsOwnUsage,
+    ...(input.defaultMappings
+      ? { defaultMappings: input.defaultMappings }
+      : {}),
+    ...(input.userMappings ? { userMappings: input.userMappings } : {}),
+  });
+  const target = resolved.target;
+  if (!target) return [];
+  if (target.windowName !== undefined)
+    return [{ cli: target.cli, name: target.windowName }];
+  const stripped =
+    target.cli !== input.cli
+      ? stripModelForCrossCliMatch(input.model)
+      : undefined;
+  const result: { cli: string; name: string }[] = [];
+  const seen = new Set<string>();
+  const add = (cli: string, name: string) => {
+    const key = JSON.stringify([cli, name]);
+    if (seen.has(key)) return;
+    seen.add(key);
+    result.push({ cli, name });
+  };
+  for (const pool of input.poolsByCli.get(target.cli) ?? []) {
+    if (pool.name === "") {
+      add(target.cli, "");
+      continue;
+    }
+    if (!pool.modelPatterns?.length) continue;
+    if (
+      usageAppliesToModel(pool, input.model) ||
+      (stripped !== undefined && usageAppliesToModel(pool, stripped))
+    )
+      add(target.cli, pool.name);
+  }
+  return result;
 }
 export function resolveModelUsage({
   cli,

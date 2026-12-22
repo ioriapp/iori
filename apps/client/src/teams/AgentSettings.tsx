@@ -22,6 +22,10 @@ import { useCliName, useI18n, useModelLabel } from "./context.tsx";
 import { LimitInput } from "./SettingsRow.tsx";
 import { Usage } from "./Usage.tsx";
 import {
+  visibleUsageLimitPools,
+  type UsageLimitPoolRow,
+} from "./usage-limits.ts";
+import {
   buildUsageSourceOptions,
   cliSupportsOwnUsage,
   decodeUsageSourceValue,
@@ -81,8 +85,15 @@ export function AgentSettings({
   onSaveFailed?: () => void;
   registerEditor?: RegisterSettingsEditor;
 }) {
-  const { t, clis, usageClis, usageSources, saveUsageMappings, cliNames } =
-    useI18n();
+  const {
+    t,
+    language,
+    clis,
+    usageClis,
+    usageSources,
+    saveUsageMappings,
+    cliNames,
+  } = useI18n();
   const [argumentsValue, setArguments] = useState(initialArguments ?? "");
   const argumentsBaseline = useRef(initialArguments ?? "");
   const argumentsDraft = useRef(argumentsValue);
@@ -322,12 +333,21 @@ export function AgentSettings({
     (defaultUsageMappings?.length ?? 0) > 0 ||
     usageMappings.length > 0;
   const focusUsageAfterClose = useRef<string | null>(null);
+  const usagePoolRows = visibleUsageLimitPools({
+    cli,
+    clis,
+    source: sources.get(cli),
+    limits,
+    editingEmpty,
+  });
+  const isJapanese = language.toLowerCase().startsWith("ja");
   const configured = Object.keys(limits)
     .filter((key) => {
       const target = limitTarget(key);
       return (
         target.cli === cli &&
         target.kind !== "cli" &&
+        target.kind !== "usage" &&
         (limits[key] !== "" || editingEmpty === key)
       );
     })
@@ -411,6 +431,142 @@ export function AgentSettings({
       </div>
     );
   };
+
+  const usagePoolRow = (pool: UsageLimitPoolRow) => {
+    const displayLabel =
+      pool.name === ""
+        ? t("Usage for {name}").replace("{name}", () => cliName(cli))
+        : pool.missing
+          ? t("{cli} (not found on this Host)").replace(
+              "{cli}",
+              () => pool.name,
+            )
+          : pool.name;
+    const modelLabelText =
+      !pool.missing && pool.modelLabels?.length
+        ? pool.modelLabels.join(isJapanese ? "・" : ", ")
+        : undefined;
+    return (
+      <div
+        key={pool.key}
+        data-iori-usage-limit-pool={pool.name}
+        className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 py-2 pl-2"
+      >
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5 pointer-coarse:basis-32">
+          <span className="min-w-0 text-xs text-foreground [overflow-wrap:anywhere]">
+            {displayLabel}
+          </span>
+          {modelLabelText && (
+            <span className="min-w-0 text-2xs text-muted-foreground [overflow-wrap:anywhere]">
+              {modelLabelText}
+            </span>
+          )}
+        </div>
+        <div className="ml-auto flex max-w-full shrink-0 items-center gap-1.5">
+          <LimitInput
+            id={inputId(pool.key)}
+            value={limits[pool.key] ?? ""}
+            label={`${cliName(cli)} ${displayLabel}`}
+            onChange={(value) => update(pool.key, value)}
+            onBlur={() => {
+              if (limits[pool.key] === "") remove(pool.key);
+            }}
+          />
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            tabIndex={-1}
+            className="text-muted-foreground hover:text-foreground"
+            aria-label={`${t("Remove limit")} ${cliName(cli)} › ${displayLabel}`}
+            disabled={!Object.hasOwn(limits, pool.key)}
+            onClick={() => remove(pool.key)}
+          >
+            <X className="size-3.5" aria-hidden="true" />
+          </Button>
+        </div>
+      </div>
+    );
+  };
+
+  const providerAndModelRows = (
+    <>
+      {Array.from(providerNames)
+        .sort((a, b) => a.localeCompare(b))
+        .map((provider) => (
+          <div key={provider} className="divide-y divide-border-subtle">
+            {configured.some(
+              (target) =>
+                target.kind === "provider" && target.name === provider,
+            ) ? (
+              row(provider, limitKey(cli, "provider", provider), "provider")
+            ) : (
+              <div className="py-1.5 pl-2 text-2xs font-medium text-muted-foreground">
+                {provider}
+              </div>
+            )}
+            {modelNames
+              .filter((model) => modelProvider(model) === provider)
+              .map((model) =>
+                row(model, limitKey(cli, "model", model), "nested-model"),
+              )}
+          </div>
+        ))}
+      {modelNames
+        .filter((model) => !modelProvider(model))
+        .map((model) => row(model, limitKey(cli, "model", model), "model"))}
+    </>
+  );
+  const hasProviderOrModelRows =
+    providerNames.size > 0 || modelNames.length > 0;
+  const addLimitButton = (
+    <div>
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="max-w-full whitespace-normal pointer-coarse:h-auto pointer-coarse:py-1"
+            aria-label={`${cliName(cli)} ${t("Add provider or model limit")}`}
+          >
+            <Plus className="size-3.5" aria-hidden="true" />
+            {t("Add provider or model limit")}
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent
+          className="w-[min(22rem,calc(100vw-2rem))] p-0"
+          align="start"
+          collisionPadding={16}
+          onEscapeKeyDown={(event) => {
+            if (event.isComposing) event.preventDefault();
+          }}
+          onCloseAutoFocus={(event) => {
+            if (!focusAfterClose.current) return;
+            event.preventDefault();
+            const key = focusAfterClose.current;
+            focusAfterClose.current = null;
+            requestAnimationFrame(() =>
+              document.getElementById(inputId(key))?.focus(),
+            );
+          }}
+        >
+          <ModelPicker
+            availableModels={{ [cli]: models }}
+            limits={limits}
+            onSelect={(target) => {
+              setStatus(undefined);
+              const key = limitKey(cli, target.kind, target.name);
+              setEditingEmpty(key);
+              onChange({ ...limits, [key]: "" });
+              focusAfterClose.current = key;
+              setOpen(false);
+            }}
+          />
+        </PopoverContent>
+      </Popover>
+    </div>
+  );
 
   const failed = status && status !== "saved";
 
@@ -669,77 +825,33 @@ export function AgentSettings({
         </div>
         <div className="divide-y divide-border-subtle border-y border-border-subtle">
           {row(t("All models"), limitKey(cli, "cli"))}
-          {Array.from(providerNames)
-            .sort((a, b) => a.localeCompare(b))
-            .map((provider) => (
-              <div key={provider} className="divide-y divide-border-subtle">
-                {configured.some(
-                  (target) =>
-                    target.kind === "provider" && target.name === provider,
-                ) ? (
-                  row(provider, limitKey(cli, "provider", provider), "provider")
-                ) : (
-                  <div className="py-1.5 pl-2 text-2xs font-medium text-muted-foreground">
-                    {provider}
-                  </div>
-                )}
-                {modelNames
-                  .filter((model) => modelProvider(model) === provider)
-                  .map((model) =>
-                    row(model, limitKey(cli, "model", model), "nested-model"),
-                  )}
+          {usagePoolRows.length === 0 && providerAndModelRows}
+        </div>
+        {usagePoolRows.length > 0 ? (
+          <>
+            <div className="flex flex-col gap-1">
+              <div className="pt-1 text-2xs font-medium text-muted-foreground">
+                {t("Usage")}
               </div>
-            ))}
-          {modelNames
-            .filter((model) => !modelProvider(model))
-            .map((model) => row(model, limitKey(cli, "model", model), "model"))}
-        </div>
-        <div>
-          <Popover open={open} onOpenChange={setOpen}>
-            <PopoverTrigger asChild>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="max-w-full whitespace-normal pointer-coarse:h-auto pointer-coarse:py-1"
-                aria-label={`${cliName(cli)} ${t("Add provider or model limit")}`}
-              >
-                <Plus className="size-3.5" aria-hidden="true" />
-                {t("Add provider or model limit")}
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent
-              className="w-[min(22rem,calc(100vw-2rem))] p-0"
-              align="start"
-              collisionPadding={16}
-              onEscapeKeyDown={(event) => {
-                if (event.isComposing) event.preventDefault();
-              }}
-              onCloseAutoFocus={(event) => {
-                if (!focusAfterClose.current) return;
-                event.preventDefault();
-                const key = focusAfterClose.current;
-                focusAfterClose.current = null;
-                requestAnimationFrame(() =>
-                  document.getElementById(inputId(key))?.focus(),
-                );
-              }}
-            >
-              <ModelPicker
-                availableModels={{ [cli]: models }}
-                limits={limits}
-                onSelect={(target) => {
-                  setStatus(undefined);
-                  const key = limitKey(cli, target.kind, target.name);
-                  setEditingEmpty(key);
-                  onChange({ ...limits, [key]: "" });
-                  focusAfterClose.current = key;
-                  setOpen(false);
-                }}
-              />
-            </PopoverContent>
-          </Popover>
-        </div>
+              <div className="divide-y divide-border-subtle border-y border-border-subtle">
+                {usagePoolRows.map(usagePoolRow)}
+              </div>
+            </div>
+            <div className="flex flex-col gap-2">
+              <div className="pt-1 text-2xs font-medium text-muted-foreground">
+                {t("Providers and models")}
+              </div>
+              {hasProviderOrModelRows && (
+                <div className="divide-y divide-border-subtle border-y border-border-subtle">
+                  {providerAndModelRows}
+                </div>
+              )}
+              {addLimitButton}
+            </div>
+          </>
+        ) : (
+          addLimitButton
+        )}
       </div>
       <div
         ref={saveRowRef}

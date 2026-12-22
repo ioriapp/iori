@@ -21,6 +21,7 @@ export interface TeamTerminalOptions {
   conversation: string;
   teamId?: string;
   role?: string;
+  child?: string;
 }
 
 export type TeamChildIdentity = { child: string; conversation: string };
@@ -185,8 +186,9 @@ export class TerminalSession {
   }
 
   configureTeam(options: TeamTerminalOptions) {
-    const { team, env, conversation, role, teamId } = options;
-    this.teamOptions = { team, env, conversation, role, teamId };
+    const { team, env, conversation, role, teamId, child } = options;
+    this.teamOptions = { team, env, conversation, role, teamId, child };
+    this.teamChild = child ? { child, conversation } : undefined;
     this.teamUnrestored = false;
   }
 

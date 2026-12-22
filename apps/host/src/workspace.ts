@@ -676,6 +676,7 @@ export class WorkspaceService {
   #closed = false;
   readonly #suspended = new Set<string>();
   readonly #removing = new Map<string, number>();
+  readonly #creating = new Map<string, number>();
 
   constructor(
     store: HostStore,
@@ -783,7 +784,10 @@ export class WorkspaceService {
   #visible(root: string) {
     const trees = this.#trees.get(root);
     if (!trees) return;
-    return publicWorktrees(trees, this.#removing).map((item) => ({
+    return publicWorktrees(
+      trees.filter((item) => !this.#creating.has(item.path)),
+      this.#removing,
+    ).map((item) => ({
       ...item,
       port: this.#store.assignedPort(item.path),
     }));
@@ -823,6 +827,18 @@ export class WorkspaceService {
       if (removing) this.#removing.set(path, count + 1);
       else if (count > 1) this.#removing.set(path, count - 1);
       else this.#removing.delete(path);
+    }
+    for (const [root, trees] of this.#trees)
+      if (trees.some((item) => paths.includes(item.path))) this.#publish(root);
+  }
+
+  /** Holds a worktree out of published lists until its owner links it. */
+  setCreating(paths: string[], creating: boolean): void {
+    for (const path of paths) {
+      const count = this.#creating.get(path) ?? 0;
+      if (creating) this.#creating.set(path, count + 1);
+      else if (count > 1) this.#creating.set(path, count - 1);
+      else this.#creating.delete(path);
     }
     for (const [root, trees] of this.#trees)
       if (trees.some((item) => paths.includes(item.path))) this.#publish(root);
@@ -936,7 +952,9 @@ export class WorkspaceService {
       } else if (result.response.ok) this.#watchFolder(inspected.folder.path);
       if (result.response.ok && inspected.workspace)
         result.response.result.folder.worktrees = publicWorktrees(
-          inspected.workspace.worktrees,
+          inspected.workspace.worktrees.filter(
+            (item) => !this.#creating.has(item.path),
+          ),
           this.#removing,
         );
       return result;

@@ -5,9 +5,10 @@ import {
   teamNotice,
   type Candidate,
   type CliUsage,
+  type CliUsagePool,
   type Role,
 } from "@iori/protocol";
-import { chooseCandidate } from "./assignment.ts";
+import { chooseCandidate, type RunningCli } from "./assignment.ts";
 import type { UsageResolutionContext } from "../cli/usage-context.ts";
 import {
   assignedCandidate,
@@ -47,6 +48,39 @@ const role: Role = {
   request: "",
   report: "",
 };
+const roleOf = (candidates: Candidate[], limit = "99"): Role => ({
+  ...role,
+  limit,
+  candidates: { high: [], medium: candidates, low: [] },
+});
+const usageContextFor = (
+  poolsByCli: ReadonlyMap<string, readonly CliUsagePool[]>,
+): UsageResolutionContext => ({
+  cli: (cli) => {
+    if (cli === "antigravity")
+      return { name: "Antigravity CLI", supportsOwnUsage: true };
+    if (cli === "claude")
+      return { name: "Claude Code", supportsOwnUsage: true };
+    if (cli === "codex") return { name: "Codex", supportsOwnUsage: true };
+    if (cli === "opencode") return { name: "OpenCode", supportsOwnUsage: true };
+    if (cli === "pi")
+      return {
+        name: "Pi",
+        supportsOwnUsage: false,
+        defaultMappings: [
+          { kind: "provider", name: "anthropic", target: { cli: "claude" } },
+          { kind: "provider", name: "openai-codex", target: { cli: "codex" } },
+          {
+            kind: "provider",
+            name: "opencode-go",
+            target: { cli: "opencode", windowName: "OpenCode Go" },
+          },
+        ],
+      };
+    return undefined;
+  },
+  pools: (cli) => poolsByCli.get(cli) ?? [],
+});
 test("candidate priority respects all concurrency scopes without crossing difficulty", () => {
   const available = new Set(["pi", "claude"]);
   const settings = {
@@ -325,4 +359,249 @@ test("参照先の利用枠で消費ペースを判定し、遅い候補を後�
   usage.set("opencode", { windows: [paceWindow(90)] });
   assert.equal(choose(), over);
   assert.equal(choose(new Set(["opencode"])), over);
+});
+
+test("どの利用枠にも一致しないモデルは利用枠の上限を理由に待たない", () => {
+  const unmatched = candidate("unmatched", "antigravity", "other-model");
+  const context = usageContextFor(
+    new Map<string, CliUsagePool[]>([
+      [
+        "antigravity",
+        [
+          {
+            name: "Claude and GPT models",
+            modelPatterns: ["*claude*opus*5*5*", "*claude*sonnet*5*5*"],
+          },
+        ],
+      ],
+    ]),
+  );
+  const result = chooseCandidate(
+    roleOf([unmatched]),
+    "medium",
+    new Set(["antigravity"]),
+    [
+      {
+        cli: "antigravity",
+        model: "claude-opus-5-5-high",
+        conversation: "other",
+        role: "worker",
+        isChild: true,
+      },
+    ],
+    {
+      defaultTeam: "",
+      limits: {
+        [limitKey("antigravity", "usage", "Claude and GPT models")]: "1",
+      },
+    },
+    "conversation",
+    new Map(),
+    new Set(),
+    new Set(),
+    undefined,
+    Date.now(),
+    context,
+  );
+  assert.equal(result.candidate, unmatched);
+});
+
+test("複数の利用枠とCLI・プロバイダー・モデル上限をANDで判定する", () => {
+  const fable = candidate("fable", "pi", "anthropic/claude-fable-4-5");
+  const haiku = candidate("haiku", "claude", "claude-haiku-4-5");
+  const context = usageContextFor(
+    new Map<string, CliUsagePool[]>([
+      [
+        "claude",
+        [
+          { name: "" },
+          { name: "Fable", modelPatterns: ["fable", "claude-fable-*"] },
+        ],
+      ],
+    ]),
+  );
+  const settings = {
+    defaultTeam: "",
+    limits: {
+      [limitKey("claude", "usage", "")]: "2",
+      [limitKey("claude", "usage", "Fable")]: "1",
+    },
+  };
+  const running: RunningCli[] = [
+    {
+      cli: "pi",
+      model: "anthropic/claude-fable-4-5",
+      conversation: "other",
+      role: "worker",
+      isChild: true,
+    },
+  ];
+  const choose = (candidates: Candidate[], limits = settings.limits) =>
+    chooseCandidate(
+      roleOf(candidates),
+      "medium",
+      new Set(["pi", "claude"]),
+      running,
+      { defaultTeam: "", limits },
+      "conversation",
+      new Map(),
+      new Set(),
+      new Set(),
+      undefined,
+      Date.now(),
+      context,
+    );
+  assert.equal(choose([fable, haiku]).candidate, haiku);
+  const onlyFable = choose([fable]);
+  assert.equal(onlyFable.candidate, undefined);
+  assert.deepEqual(onlyFable.capacityReasons, [
+    {
+      scope: "usage",
+      cli: "claude",
+      cliName: "Claude Code",
+      name: "Fable",
+      used: 1,
+      limit: "1",
+    },
+  ]);
+
+  const parentPi: RunningCli[] = [
+    { cli: "pi", model: "anthropic/claude-fable-4-5" },
+  ];
+  const chooseWith = (
+    candidates: Candidate[],
+    runningEntries: RunningCli[],
+    limits: Record<string, string>,
+  ) =>
+    chooseCandidate(
+      roleOf(candidates),
+      "medium",
+      new Set(["pi", "claude"]),
+      runningEntries,
+      { defaultTeam: "", limits },
+      "conversation",
+      new Map(),
+      new Set(),
+      new Set(),
+      undefined,
+      Date.now(),
+      context,
+    );
+  const existingBlocked = chooseWith([fable], parentPi, {
+    [limitKey("pi", "cli")]: "1",
+    [limitKey("pi", "provider", "anthropic")]: "1",
+    [limitKey("pi", "model", "anthropic/claude-fable-4-5")]: "1",
+  });
+  assert.deepEqual(existingBlocked.capacityReasons, [
+    { scope: "cli", cli: "pi", cliName: "Pi", used: 1, limit: "1" },
+    {
+      scope: "provider",
+      cli: "pi",
+      cliName: "Pi",
+      name: "anthropic",
+      used: 1,
+      limit: "1",
+    },
+    {
+      scope: "model",
+      cli: "pi",
+      cliName: "Pi",
+      name: "anthropic/claude-fable-4-5",
+      used: 1,
+      limit: "1",
+    },
+  ]);
+  const bothBlocked = chooseWith(
+    [fable],
+    [
+      ...parentPi,
+      {
+        cli: "pi",
+        model: "anthropic/claude-fable-4-5",
+        conversation: "other",
+        role: "worker",
+        isChild: true,
+      },
+    ],
+    {
+      [limitKey("pi", "cli")]: "1",
+      [limitKey("claude", "usage", "Fable")]: "1",
+    },
+  );
+  assert.deepEqual(bothBlocked.capacityReasons, [
+    { scope: "cli", cli: "pi", cliName: "Pi", used: 2, limit: "1" },
+    {
+      scope: "usage",
+      cli: "claude",
+      cliName: "Claude Code",
+      name: "Fable",
+      used: 1,
+      limit: "1",
+    },
+  ]);
+});
+
+test("名前付き利用枠のキャッシュ未作成かつ初回取得中は動的上限を素通りさせない", () => {
+  const claude = candidate("claude", "antigravity", "claude-opus-5-5-high");
+  const fallback = candidate("claude-code", "claude", "claude-haiku-4-5");
+  const context = usageContextFor(
+    new Map<string, CliUsagePool[]>([
+      ["antigravity", []],
+      ["claude", [{ name: "" }]],
+    ]),
+  );
+  const settings = {
+    defaultTeam: "",
+    limits: {
+      [limitKey("antigravity", "usage", "Claude and GPT models")]: "1",
+    },
+  };
+  const choose = (
+    candidates: Candidate[],
+    initialUsagePending: ReadonlySet<string>,
+    limits = settings.limits,
+  ) =>
+    chooseCandidate(
+      roleOf(candidates),
+      "medium",
+      new Set(["antigravity", "claude"]),
+      [],
+      { defaultTeam: "", limits },
+      "conversation",
+      new Map(),
+      new Set(),
+      initialUsagePending,
+      undefined,
+      Date.now(),
+      context,
+    );
+  assert.equal(
+    choose([claude, fallback], new Set(["antigravity"])).candidate,
+    fallback,
+  );
+  const onlyPending = choose([claude], new Set(["antigravity"]));
+  assert.equal(onlyPending.candidate, undefined);
+  assert.equal(onlyPending.waiting, "capacity");
+  assert.deepEqual(onlyPending.capacityReasons, []);
+  assert.equal(choose([claude], new Set()).candidate, claude);
+  assert.equal(
+    choose([claude], new Set(["antigravity"]), {}).candidate,
+    claude,
+  );
+});
+
+test("役割上限で待つときはroleのcapacityReasonを返す", () => {
+  const choice = chooseCandidate(
+    roleOf([candidate("claude", "claude", "haiku")], "1"),
+    "medium",
+    new Set(["claude"]),
+    [{ cli: "claude", conversation: "conversation", role: "worker" }],
+    { defaultTeam: "", limits: {} },
+    "conversation",
+  );
+  assert.equal(choice.candidate, undefined);
+  assert.equal(choice.waiting, "capacity");
+  assert.deepEqual(choice.capacityReasons, [
+    { scope: "role", name: "Worker", used: 1, limit: "1" },
+  ]);
 });

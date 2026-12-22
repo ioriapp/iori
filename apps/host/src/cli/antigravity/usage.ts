@@ -14,16 +14,22 @@ function windowMinutes(value: unknown): number | undefined {
   return Number.isSafeInteger(count) && count > 0 ? count * 60 : undefined;
 }
 
-function groupModelPatterns(description: unknown): string[] {
+function groupModelLabels(description: unknown): string[] {
   if (typeof description !== "string") return [];
-  const members =
+  return (
     /^Models within this group: (.+)$/u
       .exec(description)?.[1]
-      ?.split(/,\s*/u) ?? [];
+      ?.split(/,\s*/u)
+      .map((name) => name.trim())
+      .filter((name) => name.length > 0) ?? []
+  );
+}
+
+function groupModelPatterns(labels: readonly string[]): string[] {
   // The CLI describes families (Gemini 4 Neon), while IDs include versions
   // and provider prefixes (gemini-4-neon-high, gemini-pro-orchestrator-neon).
   // Match the name's alphanumeric terms in their CLI order anywhere in the ID.
-  return members.flatMap((name) => {
+  return labels.flatMap((name) => {
     const terms = name.toLowerCase().match(/[a-z0-9]+/gu) ?? [];
     return terms.length ? [`*${terms.join("*")}*`] : [];
   });
@@ -41,7 +47,9 @@ export function readUsage(value: unknown): CliUsage | undefined {
       !Array.isArray(group.buckets)
     )
       continue;
-    const modelPatterns = groupModelPatterns(group.description);
+    const labels = groupModelLabels(group.description);
+    const modelPatterns = groupModelPatterns(labels);
+    const modelLabels = modelPatterns.length ? labels : [];
     for (const value of group.buckets) {
       const bucket = object(value);
       const minutes = windowMinutes(bucket.window);
@@ -61,6 +69,7 @@ export function readUsage(value: unknown): CliUsage | undefined {
       windows.push({
         name: group.name,
         modelPatterns,
+        ...(modelLabels.length ? { modelLabels } : {}),
         minutes,
         remaining: remaining * 100,
         // An unused bucket's sentinel is the Unix epoch, not a reset time.

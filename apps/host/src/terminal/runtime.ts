@@ -353,6 +353,7 @@ export class TerminalRuntime {
               role: r.teamOptions.role,
             }
           : {}),
+        ...(r.teamChild || r.teamOptions?.role ? { isChild: true } : {}),
       }));
   }
   markTeamTerminalUnrestored(id: string): void {

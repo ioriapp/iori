@@ -18,6 +18,7 @@ import {
   belowResolvedUsageMinimum,
   limitKey,
   overResolvedUsagePace,
+  resolveModelUsagePools,
   type CliUsage,
   type UsageMappingRule,
   type UsageWindowSelection,
@@ -1123,21 +1124,79 @@ export function ExecutionRow({
       paceWindowOptions.push(savedWindowOption(saved));
   }
 
-  const relevantLimits = [
-    { key: limitKey(item.cli, "cli"), label: cliName(item.cli) },
+  const poolsByCli = new Map(
+    usageSources.flatMap((source) =>
+      source.usagePools ? [[source.cli, source.usagePools] as const] : [],
+    ),
+  );
+  type RelevantLimit = {
+    key: string;
+    label: string;
+    ownerCli: string;
+    isUsagePool: boolean;
+  };
+  const usagePoolLimits: RelevantLimit[] = item.cli
+    ? resolveModelUsagePools({
+        cli: item.cli,
+        model: item.model,
+        supportsOwnUsage: selfSupportsOwnUsage,
+        defaultMappings: cliEntry?.defaultUsageMappings,
+        userMappings: cliEntry?.usageMappings,
+        poolsByCli,
+      }).map((pool) => ({
+        key: limitKey(pool.cli, "usage", pool.name),
+        ownerCli: pool.cli,
+        isUsagePool: true,
+        label:
+          pool.name !== ""
+            ? pool.name
+            : t("Usage for {name}").replace(
+                "{name}",
+                () =>
+                  cliName(pool.cli) ||
+                  usageSourceCliName(
+                    pool.cli,
+                    usageSources,
+                    usageClis,
+                    cliNames,
+                  ),
+              ),
+      }))
+    : [];
+  const relevantLimits: RelevantLimit[] = [
+    {
+      key: limitKey(item.cli, "cli"),
+      label: cliName(item.cli),
+      ownerCli: item.cli,
+      isUsagePool: false,
+    },
+    ...usagePoolLimits,
     ...(item.model.includes("/")
       ? [
           {
             key: limitKey(item.cli, "provider", item.model.split("/")[0]),
             label: item.model.split("/")[0],
+            ownerCli: item.cli,
+            isUsagePool: false,
           },
         ]
       : []),
     {
       key: limitKey(item.cli, "model", item.model),
       label: modelLabel(item.cli, item.model),
+      ownerCli: item.cli,
+      isUsagePool: false,
     },
   ].filter((target) => limits[target.key]);
+  const limitGroups: { ownerCli: string; items: RelevantLimit[] }[] = [];
+  for (const entry of relevantLimits) {
+    let group = limitGroups.find((g) => g.ownerCli === entry.ownerCli);
+    if (!group) {
+      group = { ownerCli: entry.ownerCli, items: [] };
+      limitGroups.push(group);
+    }
+    group.items.push(entry);
+  }
 
   const model = catalogs[item.cli]?.models.find(
     (entry) => entry.name === item.model,
@@ -1427,28 +1486,46 @@ export function ExecutionRow({
                       : undefined
                   }
                 />
-                {relevantLimits.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => onLimits(item.cli)}
-                    aria-label={t("View Host limits")}
-                    className="ml-auto inline-flex min-w-0 max-w-1/2 shrink-0 cursor-pointer items-center gap-0.5 text-right text-muted-foreground underline decoration-border underline-offset-2 transition-colors hover:text-link hover:decoration-link [overflow-wrap:anywhere] mobile:min-h-10"
+                {limitGroups.length > 0 && (
+                  <div
+                    className={cn(
+                      "ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-0.5 text-right",
+                      applicableWindows.length > 0 ? "max-w-1/2" : "max-w-full",
+                    )}
                   >
-                    <span>
-                      {t("Host limits")}{" "}
-                      {relevantLimits
+                    {limitGroups.map((group) => {
+                      const summaryText = group.items
                         .map((target) =>
-                          relevantLimits.length === 1
+                          relevantLimits.length === 1 &&
+                          !target.isUsagePool &&
+                          target.ownerCli === item.cli
                             ? limits[target.key]
                             : `${target.label} ${limits[target.key]}`,
                         )
-                        .join(" · ")}
-                    </span>
-                    <ChevronRight
-                      className="size-3 shrink-0"
-                      aria-hidden="true"
-                    />
-                  </button>
+                        .join(" · ");
+                      return (
+                        <button
+                          key={group.ownerCli}
+                          type="button"
+                          onClick={() => onLimits(group.ownerCli)}
+                          aria-label={
+                            limitGroups.length > 1
+                              ? `${t("View Host limits")} ${summaryText}`
+                              : t("View Host limits")
+                          }
+                          className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-0.5 text-right text-muted-foreground underline decoration-border underline-offset-2 transition-colors hover:text-link hover:decoration-link [overflow-wrap:anywhere] mobile:min-h-10"
+                        >
+                          <span>
+                            {t("Host limits")} {summaryText}
+                          </span>
+                          <ChevronRight
+                            className="size-3 shrink-0"
+                            aria-hidden="true"
+                          />
+                        </button>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
             )}

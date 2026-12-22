@@ -159,6 +159,7 @@ export interface TeamChild {
   decidedAt?: number;
   tokens?: TokenUsage;
   waitingReasons?: import("@iori/protocol").CandidateWaitingReason[];
+  capacityReasons?: import("@iori/protocol").CapacityWaitingReason[];
   createdAt: number;
   startedAt?: number;
   elapsedMs?: number;

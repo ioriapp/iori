@@ -7,10 +7,12 @@ import { ModelCommandError } from "./models.ts";
 import { hookInstallContext } from "./hook-install.ts";
 import type { CliHooks } from "./hooks.ts";
 import {
+  extractUsagePoolsFromWindows,
   orderUsageWindows,
   resolveUsageTarget,
   type CliListResult,
   type CliSummary,
+  type CliUsagePool,
   type CliUsageSourceInfo,
   type ResolvedUsageTarget,
   type Response,
@@ -91,10 +93,12 @@ export class CliRegistry extends CliDefinitionEditor {
     super(store, definitionsRoot);
     this.#discovery = new CliDiscovery(this.#controller.signal, publish);
     this.#publish = publish;
+    this.#restoreUsagePools();
   }
 
   readonly usage = new Map<string, import("@iori/protocol").CliUsage>();
   readonly initialUsagePending = new Set<string>();
+  readonly #observedUsagePools = new Map<string, CliUsagePool[]>();
   readonly #usageMonitors = new Map<string, "active" | "ended">();
   readonly #usageRefresh = new Map<string, () => void | Promise<void>>();
   readonly #requestedRefresh = new Map<
@@ -102,6 +106,45 @@ export class CliRegistry extends CliDefinitionEditor {
     { started: number; pending?: Promise<void> }
   >();
   #missingCliIds = new Set<string>();
+
+  #restoreUsagePools(): void {
+    for (const definition of cliDefinitions)
+      if (!this.#observedUsagePools.has(definition.id))
+        this.#observedUsagePools.set(
+          definition.id,
+          this.store.cliUsageGroups(definition.id),
+        );
+  }
+  #observedPools(cliId: string): readonly CliUsagePool[] {
+    const observed = this.#observedUsagePools.get(cliId);
+    if (observed) return observed;
+    const stored = this.store.cliUsageGroups(cliId);
+    if (stored.length) this.#observedUsagePools.set(cliId, stored);
+    return stored;
+  }
+  usagePools(cliId: string): CliUsagePool[] {
+    const definition = cliDefinitions.find((cli) => cli.id === cliId);
+    if (definition?.supportsUsage !== true) return [];
+    const pools: CliUsagePool[] = definition.usageNamedGroupsOnly
+      ? []
+      : [{ name: "" }];
+    const observed = this.#observedPools(cliId);
+    for (const pool of observed)
+      pools.push({
+        name: pool.name,
+        ...(pool.modelPatterns
+          ? { modelPatterns: [...pool.modelPatterns] }
+          : {}),
+        ...(pool.modelLabels ? { modelLabels: [...pool.modelLabels] } : {}),
+      });
+    if (
+      // eslint-disable-next-line iori/no-cli-name-branch -- Owner-approved static OpenCode Go pool until the first usage fetch supplies it.
+      cliId === "opencode" &&
+      !observed.some((pool) => pool.name === "OpenCode Go")
+    )
+      pools.push({ name: "OpenCode Go", modelPatterns: ["opencode-go/*"] });
+    return pools;
+  }
 
   usageContext(): UsageResolutionContext {
     const definitions = new Map(
@@ -128,6 +171,7 @@ export class CliRegistry extends CliDefinitionEditor {
           userMappings: mappingsOf(cliId),
         };
       },
+      pools: (cliId) => this.usagePools(cliId),
     };
   }
   resolveUsageTargetFor(cliId: string, model: string): ResolvedUsageTarget {
@@ -147,10 +191,12 @@ export class CliRegistry extends CliDefinitionEditor {
       .filter((definition) => definition.supportsUsage === true)
       .map((definition) => {
         const windows = this.usage.get(definition.id)?.windows ?? [];
+        const pools = this.usagePools(definition.id);
         const namedGroups = [
           ...new Set([
             ...(definition.usageGroups ?? []),
             ...windows.flatMap((window) => (window.name ? [window.name] : [])),
+            ...pools.flatMap((pool) => (pool.name ? [pool.name] : [])),
           ]),
         ];
         return {
@@ -163,6 +209,7 @@ export class CliRegistry extends CliDefinitionEditor {
             : {}),
           ...(namedGroups.length ? { namedGroups } : {}),
           ...(definition.usageNamedGroupsOnly ? { namedGroupsOnly: true } : {}),
+          usagePools: pools,
         };
       });
   }
@@ -200,6 +247,7 @@ export class CliRegistry extends CliDefinitionEditor {
 
   async definitionIds(): Promise<Set<string>> {
     if (this.definitionsRoot) await loadCliDefinitions(this.definitionsRoot);
+    this.#restoreUsagePools();
     return new Set(cliDefinitions.map((definition) => definition.id));
   }
 
@@ -223,6 +271,7 @@ export class CliRegistry extends CliDefinitionEditor {
       this.#publish({
         type: "cli.usage",
         cliId: definition.id,
+        usagePools: this.usagePools(definition.id),
         pending: true,
       });
     }
@@ -235,25 +284,43 @@ export class CliRegistry extends CliDefinitionEditor {
           const wasPending = this.initialUsagePending.delete(definition.id);
           const previous = this.usage.get(definition.id);
           if (!wasPending && !usage && !previous) return;
+          const previousPools = this.usagePools(definition.id);
           if (usage)
             usage = {
               ...usage,
               windows: orderUsageWindows(usage.windows),
               observedAt: usage.observedAt ?? Date.now(),
             };
+          if (usage && usage.windows.length > 0) {
+            const namedPools = extractUsagePoolsFromWindows(
+              usage.windows,
+              true,
+            );
+            const observed = this.#observedUsagePools.get(definition.id);
+            if (
+              !this.#observedUsagePools.has(definition.id) ||
+              !isDeepStrictEqual(observed, namedPools)
+            ) {
+              this.#observedUsagePools.set(definition.id, namedPools);
+              this.store.setCliUsageGroups(definition.id, namedPools);
+            }
+          }
           if (usage) this.usage.set(definition.id, usage);
           else this.usage.delete(definition.id);
+          const usagePools = this.usagePools(definition.id);
           this.#publish({
             type: "cli.usage",
             cliId: definition.id,
             ...(usage ? { usage } : {}),
+            usagePools,
             ...(wasPending ? { pending: false } : {}),
           });
           // Keep the observation time fresh for Clients. Assignment only
           // depends on the initial result and the periodic usage windows.
           if (
             wasPending ||
-            !isDeepStrictEqual(previous?.windows, usage?.windows)
+            !isDeepStrictEqual(previous?.windows, usage?.windows) ||
+            !isDeepStrictEqual(previousPools, usagePools)
           )
             this.onUsageChanged?.();
         },
@@ -271,6 +338,7 @@ export class CliRegistry extends CliDefinitionEditor {
             type: "cli.usage",
             cliId: definition.id,
             ...(usage ? { usage } : {}),
+            usagePools: this.usagePools(definition.id),
             pending: false,
           });
           this.onUsageChanged?.();
@@ -285,6 +353,7 @@ export class CliRegistry extends CliDefinitionEditor {
   ): Promise<Response<CliListResult>> {
     if (isWindowsHost()) await refreshWindowsPath();
     if (this.definitionsRoot) await loadCliDefinitions(this.definitionsRoot);
+    this.#restoreUsagePools();
     const definitions = [...cliDefinitions];
     const commands = await this.#discovery.list(definitions, shell);
     this.#missingCliIds = new Set(
@@ -493,6 +562,7 @@ export class CliRegistry extends CliDefinitionEditor {
   ) {
     if (isWindowsHost()) await refreshWindowsPath();
     if (this.definitionsRoot) await loadCliDefinitions(this.definitionsRoot);
+    this.#restoreUsagePools();
     const signal = AbortSignal.any([requestSignal, this.#controller.signal]);
     const definitions = cliDefinitions.filter(
       (cli) => cli.listSessions && (!options.cliId || cli.id === options.cliId),

@@ -38,7 +38,7 @@
 - **CLI 自身の画面のまま、既存の環境を活かせる:** Claude Code・Codex・Pi・OpenCode・Cursor CLI・Antigravity CLI・Grok Build などの CLI を、実 PTY でそのまま動かせます。既存の契約、hooks、MCP サーバー、Skill、sandbox を維持でき、Claude Code と Codex の最近使ったフォルダーや過去の会話もすぐ再開できます。
 - **常時稼働する Host と暗号化直接接続:** プロジェクトのある Windows・Linux マシンで **iori Host** が動き、手元の Windows・Linux・Android から **iori Client** で接続します。Client を閉じても、PC と Android を切り替えても、Host を更新してもエージェントは動き続けます。LAN や VPN（または自前の Relay）でエンドツーエンド暗号化して直接接続し、アカウントも iori が運営するサーバーも不要です。
 - **利用枠まで見渡せるマルチ CLI の Team:** 役割と難易度ごとに異なる CLI やモデルを割り当てて連携できます。利用枠の残量下限や消費ペースに応じて自動で候補を切り替えられ、全 Team 横断のモデル一括置換や、**Records** による 1 回目受け入れ率とトークン量の比較にも対応しています。
-- **Terminal の周りに揃った開発環境:** worktree ごとの自動ポート割り当て、保存済み実行コマンド、リモート Host 上の `localhost` 自動ポート転送を備えています。自動保存エディターと Markdown 整形表示、エージェントへ送信できる Git 差分コメント、GitHub・Forgejo・Gitea の PR・CI 連携も 1 つのアプリにまとめています。
+- **Terminal の周りに揃った開発環境:** worktree ごとの自動ポート割り当て、保存済み実行コマンド、リモート Host 上の `localhost` 自動ポート転送、オプトインのリモート Webプレビューを備えています。自動保存エディターと Markdown 整形表示、エージェントへ送信できる Git 差分コメント、GitHub・Forgejo・Gitea の PR・CI 連携も 1 つのアプリにまとめています。
 
 ## できること
 
@@ -96,6 +96,7 @@
 - **Files と Markdown:** Git 変更状態バッジ付きファイルツリー、並べ替え、除外パターン、プロパティと下端の 1 行情報バーを備えています。外部変更の競合を保護する自動保存エディター、ファイル名移動（`Ctrl+P`）、全文検索（`Ctrl+Shift+F`）も使えます。Terminal の `docs/sign-in.md:13-19` や `src/app.ts:10-20` のようなリンクを押すと、Markdown は整形表示のまま該当ブロックを強調し、コードでは指定範囲を選択します。ファイルや画像のドラッグ＆ドロップ入力にも対応しています。
 - **保存済み実行コマンドと削除前フック:** ワークスペースごとに開発サーバーやテストの実行コマンドを登録し、ステータスバーから起動・再起動・停止できます。worktree 削除前の自動コマンド実行も設定できます。
 - **衝突しないポート枠とリモート `localhost` 転送:** worktree ごとに連続 10 ポート（`IORI_PORT`）を自動割り当てします。リモート Host の Terminal に出た `localhost` リンクをクリックすると、暗号化接続経由でポートを自動転送して手元のブラウザで開けます。
+- **オプトインのリモート Webプレビュー:** Host ごとに必要なときだけ隔離した Chromium 系ブラウザ（導入済みブラウザまたは Chrome for Testing）を有効にし、ポート転送や外部公開なしで PC・Android・セルフホスト WebUI のタブから Host 上の開発サーバーを確認・操作できます。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/files-markdown-dark.png">

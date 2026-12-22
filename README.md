@@ -38,7 +38,7 @@
 - **Real CLI terminals, zero lock-in:** Claude Code, Codex, Pi, OpenCode, Cursor CLI, Antigravity CLI, Grok Build and custom CLIs run in real PTYs rather than a custom chat wrapper. Your existing subscriptions, hooks, MCP servers, skills and sandboxes stay intact, and recent Claude Code and Codex conversations can be discovered and resumed directly.
 - **Always-on Host, direct encrypted connections:** **iori Host** runs on your Windows or Linux machines and **iori Client** connects from Windows, Linux or Android. Agents keep running when you close the Client, switch devices, or even update the Host. Devices connect directly over LAN or VPN (or a self-hosted Relay) with end-to-end encryption — no account and no iori-operated server.
 - **Multi-CLI Teams with budget awareness:** Coordinate an Orchestrator and specialist roles across different CLIs and models by difficulty. Fall back automatically when usage quotas or consumption pace tighten, replace models across teams in one step, and compare first-pass acceptance rates and tokens in **Records**.
-- **Complete workspace around the terminal:** Isolated Git worktrees with auto-allocated port blocks, saved run commands, automatic remote `localhost` port forwarding, an auto-saving code and Markdown editor, inline Git diff review comments sent straight to your agent, and GitHub, Forgejo and Gitea PR and CI integration.
+- **Complete workspace around the terminal:** Isolated Git worktrees with auto-allocated port blocks, saved run commands, automatic remote `localhost` port forwarding, opt-in remote Web Preview, an auto-saving code and Markdown editor, inline Git diff review comments sent straight to your agent, and GitHub, Forgejo and Gitea PR and CI integration.
 
 ## Features
 
@@ -96,6 +96,7 @@ Inspect, edit and test code right beside your agents without switching to a sepa
 - **Files and Markdown:** Browse the file tree with Git change badges, sort by name or modified time, inspect file properties and a bottom info bar, edit with auto-save and external-change conflict protection, and search across files (`Ctrl+P`, `Ctrl+Shift+F`). Clicking line or line-range links in a terminal (such as `docs/sign-in.md:13-19` or `src/app.ts:10-20`) highlights the matching blocks directly in rendered Markdown or selects the exact range in source view. Drag files or images straight into a CLI.
 - **Saved run commands and clean worktree teardown:** Define per-workspace commands (dev servers, tests, builds) to start, restart or stop from the status bar, plus optional pre-remove commands before deleting a worktree.
 - **Zero-collision ports and remote `localhost` forwarding:** Each worktree receives its own contiguous 10-port block (`IORI_PORT`). When working on a remote Host, clicking a `localhost` URL in the terminal automatically forwards the port over the encrypted connection and opens it locally.
+- **Opt-in remote Web Preview:** Enable an isolated Chromium browser per Host (using an existing system browser or downloading Chrome for Testing) to inspect and interact with Host development servers directly inside tabs on PC, Android and the self-hosted WebUI without forwarding ports or exposing servers.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/files-markdown-dark.png">

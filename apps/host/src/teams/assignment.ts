@@ -2,12 +2,15 @@ import { launchCandidate, type TeamChild } from "./records.ts";
 import {
   belowResolvedUsageMinimum,
   limitKey,
+  limitTarget,
   modelProvider,
   overResolvedUsagePace,
+  resolveModelUsagePools,
   resolveUsageTarget,
   resolveUsageWindows,
   type Candidate,
   type CandidateWaitingReason,
+  type CapacityWaitingReason,
   type CliUsage,
   type Difficulty,
   type Role,
@@ -20,6 +23,7 @@ export interface RunningCli {
   model?: string;
   conversation?: string;
   role?: string;
+  isChild?: boolean;
 }
 /** A resumed session retains the candidate and usage minimum of its original role. */
 export function assignmentRole(
@@ -88,6 +92,7 @@ export function chooseCandidate(
   candidate?: Candidate;
   waiting?: "capacity" | "candidates";
   waitingReasons?: CandidateWaitingReason[];
+  capacityReasons?: CapacityWaitingReason[];
 } {
   const under = (count: number, limit: string | undefined) =>
     !limit || BigInt(count) < BigInt(limit);
@@ -128,6 +133,24 @@ export function chooseCandidate(
         usages: usage,
       }),
     };
+  };
+  const poolsFor = (
+    cli: string,
+    model: string,
+    target: ReturnType<typeof resolveUsageTarget>["target"],
+  ): { cli: string; name: string }[] => {
+    if (!target) return [];
+    const policy = context.cli(cli);
+    return resolveModelUsagePools({
+      cli,
+      model,
+      supportsOwnUsage: !!policy?.supportsOwnUsage,
+      ...(policy?.defaultMappings
+        ? { defaultMappings: policy.defaultMappings }
+        : {}),
+      ...(policy?.userMappings ? { userMappings: policy.userMappings } : {}),
+      poolsByCli: new Map([[target.cli, context.pools?.(target.cli) ?? []]]),
+    });
   };
   const usageCliName = (target: { cli: string } | null): string =>
     target ? (context.cli(target.cli)?.name ?? target.cli) : "";
@@ -184,15 +207,22 @@ export function chooseCandidate(
       waitingReasons.push({ reason: "no_candidates" });
     return { waiting: "candidates", waitingReasons };
   }
-  if (
-    !under(
-      running.filter(
-        (c) => c.conversation === conversation && c.role === role.id,
-      ).length,
-      role.limit,
-    )
-  )
-    return { waiting: "capacity", waitingReasons };
+  const roleUsed = running.filter(
+    (c) => c.conversation === conversation && c.role === role.id,
+  ).length;
+  if (!under(roleUsed, role.limit))
+    return {
+      waiting: "capacity",
+      capacityReasons: [
+        {
+          scope: "role",
+          name: role.name,
+          used: roleUsed,
+          limit: role.limit,
+        },
+      ],
+      waitingReasons,
+    };
   const paced = candidates.map((candidate) => ({
     candidate,
     over: overResolvedUsagePace(
@@ -202,28 +232,131 @@ export function chooseCandidate(
       now,
     ).over,
   }));
-  const candidate = [
+  const childPools = running
+    .filter((entry) => entry.isChild === true)
+    .map((entry) => {
+      const policy = context.cli(entry.cli);
+      const model = entry.model ?? "";
+      const resolved = resolveUsageTarget({
+        cli: entry.cli,
+        model,
+        supportsOwnUsage: !!policy?.supportsOwnUsage,
+        ...(policy?.defaultMappings
+          ? { defaultMappings: policy.defaultMappings }
+          : {}),
+        ...(policy?.userMappings ? { userMappings: policy.userMappings } : {}),
+      });
+      return {
+        pools: poolsFor(entry.cli, model, resolved.target),
+      };
+    });
+  const namedUsageLimitClis = new Set(
+    Object.entries(settings.limits).flatMap(([key, value]) => {
+      if (!value) return [];
+      const scope = limitTarget(key);
+      return scope.kind === "usage" && scope.name !== "" ? [scope.cli] : [];
+    }),
+  );
+  const capacityReasons: CapacityWaitingReason[] = [];
+  let candidate: Candidate | undefined;
+  for (const { candidate: c } of [
     ...paced.filter(({ over }) => !over),
     ...paced.filter(({ over }) => over),
-  ]
-    .map(({ candidate }) => candidate)
-    .find((c) => {
-      const sameCli = running.filter((p) => p.cli === c.cli);
-      const provider = modelProvider(c.model);
-      return (
-        under(sameCli.length, settings.limits[limitKey(c.cli, "cli")]) &&
-        (!provider ||
-          under(
-            sameCli.filter(
-              (p) => p.model && modelProvider(p.model) === provider,
-            ).length,
-            settings.limits[limitKey(c.cli, "provider", provider)],
-          )) &&
-        under(
-          sameCli.filter((p) => p.model === c.model).length,
-          settings.limits[limitKey(c.cli, "model", c.model)],
-        )
-      );
-    });
-  return candidate ? { candidate } : { waiting: "capacity", waitingReasons };
+  ]) {
+    const { target } = resolvedUsages.get(c)!;
+    if (
+      target !== null &&
+      target.windowName === undefined &&
+      initialUsagePending.has(target.cli) &&
+      namedUsageLimitClis.has(target.cli) &&
+      !(context.pools?.(target.cli) ?? []).some((pool) => pool.name !== "")
+    )
+      continue;
+    const sameCli = running.filter((p) => p.cli === c.cli);
+    const provider = modelProvider(c.model);
+    const candidateCliName = context.cli(c.cli)?.name;
+    let fits = true;
+    const cliLimit = settings.limits[limitKey(c.cli, "cli")];
+    if (!under(sameCli.length, cliLimit)) {
+      fits = false;
+      capacityReasons.push({
+        scope: "cli",
+        cli: c.cli,
+        ...(candidateCliName ? { cliName: candidateCliName } : {}),
+        used: sameCli.length,
+        limit: cliLimit!,
+      });
+    }
+    if (provider) {
+      const used = sameCli.filter(
+        (p) => p.model && modelProvider(p.model) === provider,
+      ).length;
+      const limit = settings.limits[limitKey(c.cli, "provider", provider)];
+      if (!under(used, limit)) {
+        fits = false;
+        capacityReasons.push({
+          scope: "provider",
+          cli: c.cli,
+          ...(candidateCliName ? { cliName: candidateCliName } : {}),
+          name: provider,
+          used,
+          limit: limit!,
+        });
+      }
+    }
+    const modelUsed = sameCli.filter((p) => p.model === c.model).length;
+    const modelLimit = settings.limits[limitKey(c.cli, "model", c.model)];
+    if (!under(modelUsed, modelLimit)) {
+      fits = false;
+      capacityReasons.push({
+        scope: "model",
+        cli: c.cli,
+        ...(candidateCliName ? { cliName: candidateCliName } : {}),
+        name: c.model,
+        used: modelUsed,
+        limit: modelLimit!,
+      });
+    }
+    for (const pool of poolsFor(c.cli, c.model, target)) {
+      const limit = settings.limits[limitKey(pool.cli, "usage", pool.name)];
+      if (!limit) continue;
+      const used = childPools.filter(({ pools }) =>
+        pools.some(
+          (entry) => entry.cli === pool.cli && entry.name === pool.name,
+        ),
+      ).length;
+      if (!under(used, limit)) {
+        fits = false;
+        const poolCliName = context.cli(pool.cli)?.name;
+        capacityReasons.push({
+          scope: "usage",
+          cli: pool.cli,
+          ...(poolCliName ? { cliName: poolCliName } : {}),
+          name: pool.name,
+          used,
+          limit,
+        });
+      }
+    }
+    if (fits) {
+      candidate = c;
+      break;
+    }
+  }
+  if (candidate) return { candidate };
+  const uniqueReasons = capacityReasons.filter(
+    (reason, index) =>
+      capacityReasons.findIndex(
+        (other) =>
+          other.scope === reason.scope &&
+          other.cli === reason.cli &&
+          other.name === reason.name &&
+          other.limit === reason.limit,
+      ) === index,
+  );
+  return {
+    waiting: "capacity",
+    capacityReasons: uniqueReasons,
+    waitingReasons,
+  };
 }

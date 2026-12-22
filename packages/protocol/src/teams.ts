@@ -8,6 +8,14 @@ import {
   record,
 } from "./primitives.ts";
 import type { CliSummary, CliStatus } from "./cli.ts";
+export type CapacityWaitingReason = {
+  scope: "role" | "cli" | "usage" | "provider" | "model";
+  cli?: string;
+  cliName?: string;
+  name?: string;
+  used: number;
+  limit: string;
+};
 export type ChildSummary = {
   id: string;
   createdAt: number;
@@ -37,6 +45,7 @@ export type ChildSummary = {
     | "failed"
     | "finished";
   waiting?: "capacity" | "candidates";
+  capacityReasons?: CapacityWaitingReason[];
   stoppedBy?: "parent" | "user" | "host_restart" | "parent_exit";
   decision?: "accept" | "reject";
   reason?: string;
@@ -260,7 +269,11 @@ export type TeamDefinition = v.InferOutput<typeof teamDefinition>;
 export const parseTeamDefinition = schema(teamDefinition).parse;
 
 const concurrencyScope = schema(
-  v.tuple([identifier, v.picklist(["cli", "provider", "model"]), v.string()]),
+  v.tuple([
+    identifier,
+    v.picklist(["cli", "provider", "model", "usage"]),
+    v.string(),
+  ]),
 );
 const concurrencyLimit = schema(limit);
 function limits<T>(parse: (value: unknown) => T) {
@@ -268,7 +281,10 @@ function limits<T>(parse: (value: unknown) => T) {
     Object.fromEntries(
       Object.entries(record(value)).map(([key, maximum]) => {
         const [cli, kind, name] = concurrencyScope.parse(JSON.parse(key));
-        if (kind === "cli" ? name !== "" : !name)
+        if (
+          (kind === "cli" && name !== "") ||
+          ((kind === "provider" || kind === "model") && !name)
+        )
           return fail("Expected a concurrency scope");
         return [limitKey(cli, kind, name), parse(maximum)] as const;
       }),
@@ -311,7 +327,7 @@ export function groupModels(models: string[]): Record<string, string[]> {
 
 export type ConcurrencyLimitTarget = {
   cli: string;
-  kind: "cli" | "provider" | "model";
+  kind: "cli" | "provider" | "model" | "usage";
   name: string;
 };
 export function limitKey(

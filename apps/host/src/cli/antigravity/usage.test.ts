@@ -85,6 +85,65 @@ test("Antigravity's real groups keep their bucket names, lengths and model patte
   );
 });
 
+test("Antigravity's groups keep trimmed human-readable model labels alongside patterns", () => {
+  const usage = readUsage(output)!;
+  assert.deepEqual(
+    usage.windows.map(({ name, modelLabels }) => ({ name, modelLabels })),
+    [
+      {
+        name: "Gemini Models",
+        modelLabels: [
+          "Gemini 4 Neon",
+          "Gemini 4 Carbon",
+          "Gemini 4 Hydrogen",
+          "Orchestrator (Neon)",
+          "Orchestrator (Carbon)",
+          "Orchestrator (Argon)",
+        ],
+      },
+      {
+        name: "Gemini Models",
+        modelLabels: [
+          "Gemini 4 Neon",
+          "Gemini 4 Carbon",
+          "Gemini 4 Hydrogen",
+          "Orchestrator (Neon)",
+          "Orchestrator (Carbon)",
+          "Orchestrator (Argon)",
+        ],
+      },
+      {
+        name: "Claude and GPT models",
+        modelLabels: ["Claude Opus 5.5", "Claude Sonnet 5.5"],
+      },
+      {
+        name: "Claude and GPT models",
+        modelLabels: ["Claude Opus 5.5", "Claude Sonnet 5.5"],
+      },
+    ],
+  );
+  const trimmed = readUsage(
+    described(
+      "weekly",
+      "Models within this group:  Gemini 4 Neon ,  Claude Opus 5.5  ",
+    ),
+  )!;
+  assert.deepEqual(trimmed.windows[0]?.modelLabels, [
+    "Gemini 4 Neon",
+    "Claude Opus 5.5",
+  ]);
+  assert.equal(
+    "modelLabels" in readUsage(described("weekly"))!.windows[0]!,
+    false,
+  );
+  assert.equal(
+    "modelLabels" in
+      readUsage(described("weekly", "Models within this group: ---"))!
+        .windows[0]!,
+    false,
+  );
+});
+
 test("Antigravity's described groups apply to the real model IDs of that group", () => {
   const [gemini, , claude] = readUsage(output)!.windows;
   for (const model of [

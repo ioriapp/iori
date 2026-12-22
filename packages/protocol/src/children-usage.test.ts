@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { eventSchema, parseResponse } from "./index.ts";
+import {
+  ProtocolValidationError,
+  eventSchema,
+  limitKey,
+  limitTarget,
+  parseRequest,
+  parseResponse,
+  parseTeamSettings,
+} from "./index.ts";
 import { parseCliUsage } from "./cli.ts";
 const child = {
   id: "child",
@@ -264,5 +272,165 @@ test("CLI usage discards invalid saved resets without losing usable data", () =>
   assert.equal(
     parseCliUsage({ windows: null, bankedResets: { availableCount: 1 } }),
     undefined,
+  );
+});
+
+test("CLI usage windows preserve non-empty model labels", () => {
+  const window = {
+    name: "Claude and GPT models",
+    modelPatterns: ["*claude*opus*5*5*"],
+    modelLabels: ["Claude Opus 5.5", "", "Claude Sonnet 5.5"],
+    remaining: 50,
+    minutes: 300,
+  };
+  assert.deepEqual(parseCliUsage({ windows: [window] }), {
+    windows: [
+      {
+        name: "Claude and GPT models",
+        modelPatterns: ["*claude*opus*5*5*"],
+        modelLabels: ["Claude Opus 5.5", "Claude Sonnet 5.5"],
+        remaining: 50,
+        minutes: 300,
+      },
+    ],
+  });
+  assert.deepEqual(
+    parseCliUsage({
+      windows: [
+        { remaining: 50, minutes: 300, name: "Group", modelLabels: [] },
+      ],
+    }),
+    { windows: [{ name: "Group", remaining: 50, minutes: 300 }] },
+  );
+  assert.deepEqual(
+    parseCliUsage({
+      windows: [
+        {
+          remaining: 50,
+          minutes: 300,
+          name: "Group",
+          modelLabels: ["ok", 3],
+        },
+        { remaining: 50, minutes: 300 },
+      ],
+    }),
+    { windows: [{ remaining: 50, minutes: 300 }] },
+  );
+});
+
+test("同時実行の上限は利用枠の名前あり・名前なしスコープを受け付け、範囲外の組み合わせを拒否する", () => {
+  const limits = {
+    [limitKey("antigravity", "usage", "Claude and GPT models")]: "1",
+    [limitKey("codex", "usage", "")]: "2",
+    [limitKey("claude", "cli")]: "4",
+    [limitKey("pi", "provider", "openai")]: "1",
+    [limitKey("pi", "model", "openai/luna")]: "2",
+  };
+  assert.deepEqual(parseTeamSettings({ defaultTeam: "", limits }), {
+    defaultTeam: "",
+    limits,
+  });
+  assert.deepEqual(limitTarget(limitKey("codex", "usage", "")), {
+    cli: "codex",
+    kind: "usage",
+    name: "",
+  });
+  const patch = {
+    patch: {
+      limits: {
+        [limitKey("antigravity", "usage", "Claude and GPT models")]: "1",
+        [limitKey("codex", "usage", "")]: null,
+      },
+    },
+  };
+  assert.deepEqual(
+    parseRequest({
+      kind: "request",
+      operationId: "settings",
+      method: "teams.settings",
+      params: patch,
+    }),
+    {
+      kind: "request",
+      operationId: "settings",
+      method: "teams.settings",
+      params: patch,
+    },
+  );
+  for (const key of [
+    limitKey("claude", "cli", "named"),
+    limitKey("pi", "provider", ""),
+    limitKey("pi", "model", ""),
+  ]) {
+    assert.throws(
+      () => parseTeamSettings({ defaultTeam: "", limits: { [key]: "1" } }),
+      ProtocolValidationError,
+      key,
+    );
+    assert.throws(
+      () =>
+        parseRequest({
+          kind: "request",
+          operationId: "settings",
+          method: "teams.settings",
+          params: { patch: { limits: { [key]: "1" } } },
+        }),
+      ProtocolValidationError,
+      key,
+    );
+  }
+});
+
+test("child summaries preserve valid capacity reasons and discard malformed ones", () => {
+  const reasons = [
+    {
+      scope: "usage",
+      cli: "antigravity",
+      name: "Claude and GPT models",
+      used: 1,
+      limit: "1",
+    },
+    { scope: "role", name: "Worker", used: 2, limit: "2" },
+  ];
+  const withReasons = {
+    ...child,
+    state: "waiting",
+    waiting: "capacity",
+    capacityReasons: [
+      ...reasons,
+      { scope: "invented", used: 1, limit: "1" },
+      { scope: "cli", cli: "pi", used: -1, limit: "1" },
+      { scope: "cli", cli: "pi", used: 1.5, limit: "1" },
+      { scope: "cli", cli: "pi", used: Number.POSITIVE_INFINITY, limit: "1" },
+      { scope: "cli", cli: "pi", used: 1, limit: "" },
+      { scope: "cli", cli: 3, used: 1, limit: "1" },
+      null,
+    ],
+  };
+  const expected = {
+    ...child,
+    state: "waiting",
+    waiting: "capacity",
+    capacityReasons: reasons,
+  };
+  assert.deepEqual(
+    parseResponse("teams.children", {
+      ok: true,
+      result: { children: [withReasons] },
+    }),
+    { ok: true, result: { children: [expected] } },
+  );
+  assert.deepEqual(
+    eventSchema.parse({ type: "teams.child.updated", child: withReasons }),
+    { type: "teams.child.updated", child: expected },
+  );
+  assert.deepEqual(
+    parseResponse("teams.children", {
+      ok: true,
+      result: {
+        children: [{ ...child, capacityReasons: [{ scope: "role" }] }],
+      },
+    }),
+    { ok: true, result: { children: [{ ...child, capacityReasons: [] }] } },
   );
 });

@@ -17,6 +17,7 @@ registerHooks({
   },
 });
 const { ConnectionController } = await import("./connection.ts");
+const { updateCliList } = await import("./cli-list.ts");
 
 test("three CLI consumers share a scan, receive changes and rescan on reconnect", async (t) => {
   const controller = new ConnectionController();
@@ -98,4 +99,72 @@ test("three CLI consumers share a scan, receive changes and rescan on reconnect"
   assert.equal(displayed()?.clis[0]?.id, "a");
   await deliver({ type: "device.revoked", publicKey });
   assert.equal(displayed(), undefined);
+});
+
+test("cli.usage の usagePools 更新で対象ソースの usagePools と namedGroups を重複なくマージする", () => {
+  const initial = {
+    hostKey: "host",
+    error: false,
+    list: {
+      clis: [{ id: "antigravity", name: "Antigravity CLI", hidden: false }],
+      usageSources: [
+        {
+          cli: "antigravity",
+          name: "Antigravity CLI",
+          namedGroupsOnly: true,
+          namedGroups: ["Gemini Models"],
+          pending: true,
+        },
+        {
+          cli: "codex",
+          name: "Codex",
+          pending: false,
+        },
+      ],
+    },
+  };
+  const updated = updateCliList(initial, "host", {
+    type: "changed",
+    event: {
+      type: "cli.usage",
+      cliId: "antigravity",
+      usagePools: [
+        { name: "" },
+        { name: "Gemini Models", modelLabels: ["Gemini 4 Neon"] },
+        { name: "Claude and GPT models", modelLabels: ["Claude Opus 5.5"] },
+      ],
+      pending: false,
+    },
+  });
+  assert.deepEqual(updated.list.usageSources?.[0], {
+    cli: "antigravity",
+    name: "Antigravity CLI",
+    namedGroupsOnly: true,
+    namedGroups: ["Gemini Models", "Claude and GPT models"],
+    usagePools: [
+      { name: "" },
+      { name: "Gemini Models", modelLabels: ["Gemini 4 Neon"] },
+      { name: "Claude and GPT models", modelLabels: ["Claude Opus 5.5"] },
+    ],
+    pending: false,
+  });
+  assert.deepEqual(updated.list.usageSources?.[1], {
+    cli: "codex",
+    name: "Codex",
+    pending: false,
+  });
+
+  // 非空名が無い場合、namedGroups が未定義なら未定義のまま保つ
+  const unnamedOnly = updateCliList(initial, "host", {
+    type: "changed",
+    event: {
+      type: "cli.usage",
+      cliId: "codex",
+      usagePools: [{ name: "" }],
+    },
+  });
+  assert.equal(unnamedOnly.list.usageSources?.[1]?.namedGroups, undefined);
+  assert.deepEqual(unnamedOnly.list.usageSources?.[1]?.usagePools, [
+    { name: "" },
+  ]);
 });

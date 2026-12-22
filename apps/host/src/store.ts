@@ -57,7 +57,7 @@ export class HostStore {
   onWorktreeRemoved?: (path: string) => Promise<void>;
   workspaceIndex?: Pick<
     import("./workspace.ts").WorkspaceService,
-    "known" | "refresh"
+    "known" | "refresh" | "setCreating"
   >;
   constructor(path: string) {
     Object.assign(this, repositories(path));

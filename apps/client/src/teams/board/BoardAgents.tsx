@@ -23,6 +23,7 @@ import {
   endedSummary,
 } from "../board-i18n.ts";
 import { childStatus } from "../children.ts";
+import { formatCapacityReasons } from "../usage-limits.ts";
 import { useBoardActivity } from "../use-board-activity.ts";
 import {
   agentDuration,
@@ -61,7 +62,13 @@ function CurrentOperation({
   const detail =
     agent.state === "waiting"
       ? agent.waiting === "capacity"
-        ? `${t("Capacity")} (${agent.role})`
+        ? agent.capacityReasons?.length
+          ? formatCapacityReasons(
+              agent.capacityReasons,
+              t,
+              (id) => cliNames[id] ?? id,
+            )
+          : `${t("Capacity")} (${agent.role})`
         : waitingDescription(agent, language, cliNames)
       : agent.state === "reported"
         ? t("Awaiting orchestrator decision")

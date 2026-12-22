@@ -30,6 +30,7 @@ import { CliIcon } from "../CliIcon.tsx";
 import { RepeatedOutputLabel } from "../RepeatedOutput.tsx";
 import { MiddleEllipsis } from "../MiddleEllipsis.tsx";
 import { childRank, childStatus } from "./children.ts";
+import { formatCapacityReasons } from "./usage-limits.ts";
 import { isStalledCliStatus, useTick } from "../CliStatus.tsx";
 import { childFailure, elapsedTime, endedSummary } from "./board-i18n.ts";
 
@@ -106,8 +107,12 @@ export function ChildRows(props: ChildRowProps) {
   );
   const ended: ChildSummary[] = [];
   const live: ChildSummary[] = [];
-  for (const child of children)
+  const cliNames = new Map<string, string>();
+  for (const child of children) {
+    if (child.cli) cliNames.set(child.cli.id, child.cli.name);
     (["finished", "stopped"].includes(child.state) ? ended : live).push(child);
+  }
+  const cliName = (id: string) => cliNames.get(id) ?? id;
 
   const row = (child: ChildSummary) => {
     const removing = props.isRemoving?.(
@@ -115,6 +120,14 @@ export function ChildRows(props: ChildRowProps) {
     );
     const status = childStatus(child);
     const translatedStatusLabel = t(status.label);
+    const statusDescription =
+      child.state === "waiting" &&
+      child.waiting === "capacity" &&
+      child.capacityReasons?.length
+        ? formatCapacityReasons(child.capacityReasons, t, cliName)
+        : status.description
+          ? t(status.description)
+          : undefined;
     const elapsed =
       status.stalledSince !== undefined
         ? elapsedTime(now - status.stalledSince)
@@ -155,7 +168,7 @@ export function ChildRows(props: ChildRowProps) {
               child.model,
               translatedStatusLabel,
               elapsed,
-              status.description && t(status.description),
+              statusDescription,
               reason,
             ]
               .filter(Boolean)
@@ -224,7 +237,7 @@ export function ChildRows(props: ChildRowProps) {
                 <span className="nav-child-state max-w-[65%] min-w-0 shrink-0 truncate only:max-w-full">
                   {translatedStatusLabel}
                   {elapsed ? ` · ${elapsed}` : ""}
-                  {status.description && ` · ${t(status.description)}`}
+                  {statusDescription && ` · ${statusDescription}`}
                   {reason ? ` · ${reason}` : ""}
                 </span>
               </span>

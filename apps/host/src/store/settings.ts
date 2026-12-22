@@ -2,6 +2,7 @@ import { worktreePorts } from "../worktree-ports.ts";
 import {
   parseUsageMappingRules,
   parseWorkspaceFilesSettings,
+  type CliUsagePool,
   type UsageMappingRule,
   type WorkspaceFilesSettings,
 } from "@iori/protocol";
@@ -17,6 +18,42 @@ import {
   type StoreContext,
   succeeded,
 } from "./connection.ts";
+
+function normalizeUsageGroups(value: unknown): CliUsagePool[] {
+  if (!Array.isArray(value)) return [];
+  const pools: CliUsagePool[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const input = item as Record<string, unknown>;
+    if (typeof input.name !== "string" || input.name.length === 0) continue;
+    if (!Array.isArray(input.modelPatterns)) continue;
+    const modelPatterns = [
+      ...new Set(
+        input.modelPatterns.filter(
+          (pattern): pattern is string =>
+            typeof pattern === "string" && pattern.length > 0,
+        ),
+      ),
+    ];
+    if (!modelPatterns.length) continue;
+    const modelLabels = Array.isArray(input.modelLabels)
+      ? [
+          ...new Set(
+            input.modelLabels.filter(
+              (label): label is string =>
+                typeof label === "string" && label.length > 0,
+            ),
+          ),
+        ]
+      : [];
+    pools.push({
+      name: input.name,
+      modelPatterns,
+      ...(modelLabels.length ? { modelLabels } : {}),
+    });
+  }
+  return pools;
+}
 
 export function createSettingsRepository({
   database,
@@ -312,6 +349,31 @@ export function createSettingsRepository({
     return normalized;
   }
 
+  function cliUsageGroups(id: string): CliUsagePool[] {
+    const row = database
+      .prepare("SELECT value FROM terminal_settings WHERE key = ?")
+      .get(`cliUsageGroups:${id}`) as { value: string } | undefined;
+    if (!row) return [];
+    try {
+      return normalizeUsageGroups(JSON.parse(row.value));
+    } catch {
+      return [];
+    }
+  }
+
+  function setCliUsageGroups(id: string, pools: CliUsagePool[]): void {
+    const key = `cliUsageGroups:${id}`;
+    const normalized = normalizeUsageGroups(pools);
+    if (normalized.length === 0)
+      database.prepare("DELETE FROM terminal_settings WHERE key = ?").run(key);
+    else
+      database
+        .prepare(
+          "INSERT INTO terminal_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        )
+        .run(key, JSON.stringify(normalized));
+  }
+
   /** A deleted definition is no longer the CLI that the launcher selects. */
   function forgetLastUsedCli(): void {
     database
@@ -410,6 +472,8 @@ export function createSettingsRepository({
     saveCliStartupArguments,
     cliUsageMappings,
     setCliUsageMappings,
+    cliUsageGroups,
+    setCliUsageGroups,
     forgetLastUsedCli,
     lastUsedCli,
     setLastUsedCli,

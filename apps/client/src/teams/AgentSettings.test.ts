@@ -308,10 +308,31 @@ const { flushSync } = await import("react-dom");
 const { limitKey } = await import("@iori/protocol");
 const { AgentSettings } = await import("./AgentSettings.tsx");
 const { TeamContext } = await import("./context.tsx");
+const { translator } = await import("../i18n.ts");
+
+function collectText(node: TestNode): string {
+  if (node instanceof TestText) return node.nodeValue;
+  const textContent = (node as { textContent?: unknown }).textContent;
+  if (typeof textContent === "string" && node.childNodes.length === 0) {
+    return textContent;
+  }
+  return node.childNodes.map(collectText).join("");
+}
 
 function renderSettings(
   t: TestContext,
   options?: Partial<ComponentProps<typeof AgentSettings>>,
+  contextOverrides?: Partial<{
+    t: (key: string) => string;
+    language: string;
+    clis: { id: string; name: string; hidden: boolean }[];
+    usageSources: {
+      cli: string;
+      name: string;
+      usagePools?: { name: string; modelLabels?: string[] }[];
+    }[];
+    cliNames: Record<string, string>;
+  }>,
 ) {
   const container = new TestElement("div");
   testDocument.body.appendChild(container);
@@ -335,6 +356,7 @@ function renderSettings(
             loadingModels: {},
             hostName: "host",
             cliNames: { claude: "Claude" },
+            ...contextOverrides,
           },
         },
         React.createElement(AgentSettings, {
@@ -437,4 +459,127 @@ test("離脱時の保存に失敗した上限を再試行し、先に保存し�
   assert.equal(await editor.save(), true);
   assert.deepEqual(stored, { [claude]: "3", [codex]: "4" });
   assert.equal(editor(), false);
+});
+
+test("AgentSettingsは利用枠の同時実行上限行を表示し、削除で見つからない枠のみ行を消す", (t) => {
+  const activePoolKey = limitKey(
+    "antigravity",
+    "usage",
+    "Claude and GPT models",
+  );
+  const missingPoolKey = limitKey("antigravity", "usage", "Old Pool");
+  const modelKey = limitKey("antigravity", "model", "claude-opus");
+  const container = renderSettings(
+    t,
+    {
+      cli: "antigravity",
+      models: ["claude-opus"],
+      limits: {
+        [activePoolKey]: "1",
+        [missingPoolKey]: "2",
+        [modelKey]: "3",
+      },
+    },
+    {
+      t: translator("ja"),
+      language: "ja",
+      clis: [{ id: "antigravity", name: "Antigravity CLI", hidden: false }],
+      cliNames: { antigravity: "Antigravity CLI" },
+      usageSources: [
+        {
+          cli: "antigravity",
+          name: "Antigravity CLI",
+          usagePools: [
+            {
+              name: "Claude and GPT models",
+              modelLabels: ["Claude Opus 5.5", "Claude Sonnet 5.5"],
+            },
+          ],
+        },
+      ],
+    },
+  );
+  const poolRows = collectElements(
+    container,
+    (el) => el.getAttribute("data-iori-usage-limit-pool") !== null,
+  );
+  assert.deepEqual(
+    poolRows.map((el) => el.getAttribute("data-iori-usage-limit-pool")),
+    ["Claude and GPT models", "Old Pool"],
+  );
+  assert.match(
+    collectText(poolRows[0]),
+    /Claude Opus 5\.5・Claude Sonnet 5\.5/,
+  );
+  assert.match(
+    collectText(poolRows[1]),
+    /Old Pool（このHostに見つかりません）/,
+  );
+  const text = collectText(container);
+  assert.match(text, /プロバイダー・モデル/);
+
+  // 常設枠の × を押すと値は消えるが行は残る
+  const [activeRemove] = collectElements(
+    poolRows[0],
+    (el) => el.tagName === "BUTTON" && !el.getAttribute("data-iori-action"),
+  );
+  flushSync(() => dispatchDomEvent(activeRemove, "click"));
+  // 見つからない枠の × を押すと行ごと消える
+  const [missingRemove] = collectElements(
+    poolRows[1],
+    (el) => el.tagName === "BUTTON" && !el.getAttribute("data-iori-action"),
+  );
+  flushSync(() => dispatchDomEvent(missingRemove, "click"));
+
+  const remainingPoolRows = collectElements(
+    container,
+    (el) => el.getAttribute("data-iori-usage-limit-pool") !== null,
+  );
+  assert.deepEqual(
+    remainingPoolRows.map((el) =>
+      el.getAttribute("data-iori-usage-limit-pool"),
+    ),
+    ["Claude and GPT models"],
+  );
+  const [remainingInput] = collectElements(
+    remainingPoolRows[0],
+    (el) => el.tagName === "INPUT",
+  );
+  assert.equal(remainingInput.value, "");
+});
+
+test("AgentSettingsはusagePools未返却の古いHostで利用枠行とプロバイダー・モデル見出しを出さない", (t) => {
+  const container = renderSettings(
+    t,
+    {
+      limits: {
+        [limitKey("claude", "cli")]: "2",
+        [limitKey("claude", "usage", "Legacy")]: "1",
+      },
+    },
+    {
+      t: translator("ja"),
+      language: "ja",
+      usageSources: [{ cli: "claude", name: "Claude" }],
+    },
+  );
+  assert.equal(
+    collectElements(
+      container,
+      (el) => el.getAttribute("data-iori-usage-limit-pool") !== null,
+    ).length,
+    0,
+  );
+  assert.equal(
+    collectElements(
+      container,
+      (el) =>
+        el.tagName === "INPUT" && el.getAttribute("role") === "spinbutton",
+    ).length,
+    1,
+  );
+  assert.doesNotMatch(
+    collectText(container),
+    /プロバイダー・モデル(?!を追加|の上限を追加)/,
+  );
 });

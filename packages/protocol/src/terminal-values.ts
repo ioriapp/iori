@@ -202,6 +202,43 @@ function parseCliDefinitionFailure(value: unknown): CliDefinitionFailure {
     definition: string(input.definition, "definition"),
   };
 }
+function parseCapacityWaitingReason(
+  value: unknown,
+): import("./teams.ts").CapacityWaitingReason | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    return undefined;
+  const input = value as Record<string, unknown>;
+  if (
+    input.scope !== "role" &&
+    input.scope !== "cli" &&
+    input.scope !== "usage" &&
+    input.scope !== "provider" &&
+    input.scope !== "model"
+  )
+    return undefined;
+  if (
+    typeof input.used !== "number" ||
+    !Number.isSafeInteger(input.used) ||
+    input.used < 0 ||
+    typeof input.limit !== "string" ||
+    input.limit.length === 0
+  )
+    return undefined;
+  if (
+    (input.cli !== undefined && typeof input.cli !== "string") ||
+    (input.cliName !== undefined && typeof input.cliName !== "string") ||
+    (input.name !== undefined && typeof input.name !== "string")
+  )
+    return undefined;
+  return {
+    scope: input.scope,
+    ...(typeof input.cli === "string" ? { cli: input.cli } : {}),
+    ...(typeof input.cliName === "string" ? { cliName: input.cliName } : {}),
+    ...(typeof input.name === "string" ? { name: input.name } : {}),
+    used: input.used,
+    limit: input.limit,
+  };
+}
 export function parseChildSummary(
   value: unknown,
 ): import("./teams.ts").ChildSummary {
@@ -250,6 +287,12 @@ export function parseChildSummary(
       ? {}
       : { [field]: string(input[field], `child.${field}`) };
   const cliStatus = parseCliStatus(input.cliStatus);
+  const capacityReasons = Array.isArray(input.capacityReasons)
+    ? input.capacityReasons.flatMap((item) => {
+        const reason = parseCapacityWaitingReason(item);
+        return reason ? [reason] : [];
+      })
+    : undefined;
   return {
     id: nonEmptyString(input.id, "child.id"),
     createdAt: nonNegativeInteger(input.createdAt, "child.createdAt"),
@@ -303,6 +346,7 @@ export function parseChildSummary(
     ...optionalNumber("startedAt"),
     ...optionalNumber("elapsedMs"),
     ...(input.waiting === undefined ? {} : { waiting: input.waiting }),
+    ...(capacityReasons ? { capacityReasons } : {}),
     ...(input.stoppedBy === undefined ? {} : { stoppedBy: input.stoppedBy }),
     ...(input.decision === undefined ? {} : { decision: input.decision }),
     ...(input.notified === undefined

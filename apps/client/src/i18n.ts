@@ -1238,6 +1238,9 @@ const japanese: Record<string, string> = {
   "The orchestrator uses this to choose a role.":
     "Orchestratorが委譲先を選ぶ基準です。",
   "Concurrency limit": "同時実行の上限",
+  "Concurrency limit: {name} {used}/{limit}":
+    "同時実行の上限: {name} {used}/{limit}",
+  "Providers and models": "プロバイダー・モデル",
   Unlimited: "無制限",
   "Reuse child sessions": "子のセッションを再利用する",
   Reuse: "する",

@@ -122,6 +122,7 @@ test("利用枠の監視開始と初回応答でpendingを知らせ、一覧に�
       name: "Pending CLI",
       namedGroups: ["Group A", "Group B"],
       namedGroupsOnly: true,
+      usagePools: [],
     });
 
     await t.test(
@@ -147,6 +148,101 @@ test("利用枠の監視開始と初回応答でpendingを知らせ、一覧に�
         assert.equal(changes, 1);
       },
     );
+  } finally {
+    await registry.close();
+    store.close();
+  }
+});
+
+test("クレジットのみで周期枠が空の応答では保存済みの名前付き利用枠グループを消さない", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "iori-registry-groups-"));
+  const previousHome = process.env.HOME;
+  const previousPath = process.env.PATH;
+  const bin = join(root, "bin");
+  const folder = join(root, "cli-definitions", "groups-cli");
+  await mkdir(bin, { recursive: true });
+  await mkdir(folder, { recursive: true });
+  const executable = join(bin, "groups-cli");
+  await writeFile(executable, "#!/bin/sh\nexit 0\n");
+  await chmod(executable, 0o755);
+  await writeFile(
+    join(folder, "definition.json"),
+    JSON.stringify({
+      schema: 1,
+      id: "groups-cli",
+      name: "Groups CLI",
+      command: { shell: executable },
+      usage: { script: "usage.mjs" },
+      usageNamedGroupsOnly: true,
+    }),
+  );
+  const usageScript = join(folder, "usage.mjs");
+  await writeFile(
+    usageScript,
+    `console.log(JSON.stringify({ windows: [
+      { minutes: 300, remaining: 80, name: "Pool A", modelPatterns: ["model-a*"], modelLabels: ["Model A"] },
+      { minutes: 300, remaining: 60, name: "Display" }
+    ] }));\n`,
+  );
+  process.env.HOME = root;
+  process.env.PATH = `${bin}:/usr/bin:/bin`;
+  t.after(async () => {
+    process.env.HOME = previousHome;
+    process.env.PATH = previousPath;
+    await rm(root, { recursive: true, force: true });
+  });
+  const shell = {
+    id: "bash",
+    label: "Bash",
+    executable: "/bin/bash",
+    args: [],
+  };
+  const pools = [
+    { name: "Pool A", modelPatterns: ["model-a*"], modelLabels: ["Model A"] },
+  ];
+  const store = new HostStore(":memory:");
+  const listeners = new Set<
+    (event: Extract<Event, { type: "cli.usage" }>) => void
+  >();
+  const publish = (event: Event) => {
+    if (event.type !== "cli.usage" || event.cliId !== "groups-cli") return;
+    for (const listener of [...listeners]) listener(event);
+  };
+  const waitForUsage = (
+    predicate: (event: Extract<Event, { type: "cli.usage" }>) => boolean,
+  ) =>
+    new Promise<Extract<Event, { type: "cli.usage" }>>((resolve) => {
+      const listener = (event: Extract<Event, { type: "cli.usage" }>) => {
+        if (!predicate(event)) return;
+        listeners.delete(listener);
+        resolve(event);
+      };
+      listeners.add(listener);
+    });
+  const registry = new CliRegistry(store, publish, root);
+  try {
+    const firstUsage = waitForUsage(
+      (event) => event.pending === false && event.usage !== undefined,
+    );
+    const response = await registry.list(shell);
+    assert.ok(response.ok);
+    const event = await firstUsage;
+    assert.deepEqual(event.usagePools, pools);
+    assert.deepEqual(store.cliUsageGroups("groups-cli"), pools);
+
+    await writeFile(
+      usageScript,
+      `console.log(JSON.stringify({ windows: [], credits: { unit: "credits", remaining: 50 } }));\n`,
+    );
+    const creditsOnly = waitForUsage(
+      (event) =>
+        event.pending !== true && event.usage?.credits?.remaining === 50,
+    );
+    await registry.requestUsageRefresh("groups-cli");
+    const updated = await creditsOnly;
+    assert.deepEqual(updated.usagePools, pools);
+    assert.deepEqual(store.cliUsageGroups("groups-cli"), pools);
+    assert.deepEqual(registry.usagePools("groups-cli"), pools);
   } finally {
     await registry.close();
     store.close();

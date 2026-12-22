@@ -19,6 +19,7 @@ import type {
 } from "@iori/protocol";
 import type { ShellStatus } from "../CliLauncher.tsx";
 import { connection } from "../connection.ts";
+import { resolveChildParents } from "./child-parents.ts";
 import { readFolderHistory } from "./folder-history.ts";
 import { hostPathKey, samePath } from "../host-path.ts";
 import {
@@ -275,17 +276,11 @@ export function useHostData({
           const terminalIds = new Set<string>();
           const parentCwds = new Set<string>();
           const childCwds = new Set<string>();
-          const parentIds = new Map(
-            (terminalLists[host]?.terminals ?? []).flatMap((terminal) =>
-              terminal.teamConversation && !terminal.teamChild
-                ? [[terminal.teamConversation, terminal.id] as const]
-                : [],
-            ),
-          );
-          const displayed = children.map((child) => ({
+          const displayed = resolveChildParents(
+            children,
+            terminalLists[host]?.terminals ?? [],
+          ).map((child) => ({
             ...child,
-            parentTerminalId:
-              parentIds.get(child.conversation) ?? child.parentTerminalId,
             cliStatus: childTerminalStatuses[host]?.get(child.terminalId ?? ""),
           }));
           const parents = new Set(

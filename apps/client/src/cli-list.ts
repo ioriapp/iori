@@ -63,15 +63,30 @@ function applyChange(list: CliListResult, event: CliListEvent): CliListResult {
   }
   if (event.type === "cli.usage") {
     const updateUsage = event.usage !== undefined || !event.pending;
-    const usageSources = list.usageSources?.map((source) =>
-      source.cli !== event.cliId
-        ? source
-        : event.pending !== undefined
+    const usageSources = list.usageSources?.map((source) => {
+      if (source.cli !== event.cliId) return source;
+      let next: CliUsageSourceInfo =
+        event.pending !== undefined
           ? { ...source, pending: event.pending }
           : event.usage
             ? { ...source, pending: false }
-            : source,
-    );
+            : source;
+      if (event.usagePools !== undefined) {
+        const extraGroups = event.usagePools
+          .map((pool) => pool.name)
+          .filter((name) => name.length > 0);
+        const namedGroups =
+          extraGroups.length > 0
+            ? [...new Set([...(next.namedGroups ?? []), ...extraGroups])]
+            : next.namedGroups;
+        next = {
+          ...next,
+          usagePools: event.usagePools,
+          ...(namedGroups !== undefined ? { namedGroups } : {}),
+        };
+      }
+      return next;
+    });
     return {
       ...list,
       clis: updateUsage

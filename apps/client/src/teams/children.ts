@@ -195,7 +195,9 @@ export function childStatus(
       description:
         child.waiting === "capacity"
           ? "No free slot"
-          : "No available candidate",
+          : child.waiting === "candidates"
+            ? "No available candidate"
+            : undefined,
     };
   const work = childWorkState(child);
   if (work === "approval" || work === "question")

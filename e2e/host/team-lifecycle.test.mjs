@@ -275,6 +275,154 @@ test("別のリポジトリへの委譲は指定先にworktreeを作る", (t) =>
     assert.equal(resolve(main), join(repositories[1], ".git"));
   }));
 
+test("委譲時の最初のterminal.createdと再開時のterminal.updatedに子の識別が入る", (t) =>
+  runHostTest(t, async ({ client, dataRoot, stage }) => {
+    const context = await setup(client, dataRoot, ["report-later"]);
+    const events = await client.events();
+    await events.waitFor((event) => event.type === "snapshot");
+    stage("新規委譲時の最初のterminal.createdに子のIDが入る");
+    const task = await delegate(context, "identified");
+    const started = await events.waitFor(
+      (event) =>
+        event.type === "teams.child.updated" &&
+        event.child.id === task.child &&
+        event.child.terminalId,
+    );
+    const terminalId = started.child.terminalId;
+    const created = events.values.find(
+      (event) =>
+        event.type === "terminal.created" && event.terminal.id === terminalId,
+    );
+    assert.ok(created, "子のterminal.createdがある");
+    assert.equal(created.terminal.teamChild, task.child);
+    const child = await client.terminal(terminalId);
+    await child.output("LIFECYCLE_WORKING");
+
+    stage("停止後にsendで再開したときのterminal.updatedにも子のIDが入る");
+    await actorCommand(context.parent, "stop", ["stop", task.child]);
+    const resumedEvents = await client.events();
+    await resumedEvents.waitFor((event) => event.type === "snapshot");
+    await actorCommand(context.parent, "resume", [
+      "send",
+      task.child,
+      "--kind",
+      "request",
+      "--body",
+      "Resume the work.",
+    ]);
+    await resumedEvents.waitFor(
+      (event) =>
+        event.type === "teams.child.updated" &&
+        event.child.id === task.child &&
+        event.child.state === "running",
+    );
+    const updates = resumedEvents.values.filter(
+      (event) =>
+        event.type === "terminal.updated" && event.terminal.id === terminalId,
+    );
+    assert.ok(updates.length > 0, "再開時のterminal.updatedがある");
+    for (const update of updates)
+      assert.equal(update.terminal.teamChild, task.child);
+  }));
+
+test("子のworktree作成中は独立したworktreeを公開せず、保存後に公開する", (t) =>
+  runHostTest(t, async ({ client, dataRoot, stage }) => {
+    await linkGit(join(dataRoot, "bin"));
+    const repo = join(dataRoot, "repo");
+    const existing = join(dataRoot, "existing");
+    await mkdir(repo);
+    const git = (...args) =>
+      execFileSync("git", ["-C", repo, ...args], { stdio: "pipe" });
+    git("init", "-b", "main");
+    git("config", "user.name", "Worktree E2E");
+    git("config", "user.email", "worktree@localhost");
+    await writeFile(join(repo, "source.txt"), "initial");
+    git("add", ".");
+    git("commit", "-m", "initial");
+    git("worktree", "add", "-b", "existing", existing);
+    const watcherEvents = await client.events();
+    await watcherEvents.waitFor((event) => event.type === "snapshot");
+    await client.request("folders.open", { path: repo });
+    // 既存worktreeの比較結果が届いた時点で監視の開始が終わっている。
+    await watcherEvents.waitFor(
+      (event) =>
+        event.type === "worktrees.changed" &&
+        event.worktrees.length === 2 &&
+        event.worktrees.some(
+          (worktree) => !worktree.primary && worktree.merged !== undefined,
+        ),
+    );
+    const context = await setup(client, dataRoot, ["report-later"], "", repo);
+    const events = await client.events();
+    await events.waitFor((event) => event.type === "snapshot");
+    const server = createServer();
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    let socket;
+    try {
+      await writeFile(
+        join(repo, ".git", "hooks", "post-checkout"),
+        `#!${process.execPath}
+require("node:net").connect(${server.address().port}, "127.0.0.1").resume();
+`,
+        { mode: 0o755 },
+      );
+      const connected = once(server, "connection", { signal: t.signal });
+      stage(
+        "子のworktree作成中に監視の走査が届いても新しいworktreeを一覧へ出さない",
+      );
+      const task = await delegate(context, "created", "Do the work.", "new");
+      [socket] = await connected;
+      t.signal.addEventListener("abort", () => socket.destroy(), {
+        once: true,
+      });
+      const visible = await events.waitFor(
+        (event) => event.type === "worktrees.changed",
+      );
+      assert.deepEqual(
+        visible.worktrees.map((worktree) => worktree.path).sort(),
+        [existing, repo].sort(),
+      );
+      socket.end();
+      const saved = await events.waitFor(
+        (event) =>
+          event.type === "teams.child.updated" &&
+          event.child.id === task.child &&
+          event.child.cwd !== undefined,
+      );
+      const cwd = saved.child.cwd;
+      assert.ok(cwd);
+      const beforeSave = events.values.slice(0, events.values.indexOf(saved));
+      assert.equal(
+        beforeSave.some(
+          (event) =>
+            event.type === "worktrees.changed" &&
+            event.worktrees.some((worktree) => worktree.path === cwd),
+        ),
+        false,
+        "子の保存前に新しいworktreeを一覧へ出さない",
+      );
+      await events.waitFor(
+        (event) =>
+          event.type === "teams.child.updated" &&
+          event.child.id === task.child &&
+          event.child.terminalId !== undefined,
+      );
+      assert.equal(
+        events.values.some(
+          (event) =>
+            event.type === "worktrees.changed" &&
+            event.worktrees.some((worktree) => worktree.path === cwd),
+        ),
+        true,
+        "保存後に新しいworktreeを一覧へ出す",
+      );
+    } finally {
+      socket?.end();
+      server.close();
+    }
+  }));
+
 test("委譲で子のために作成したworktreeだけをteams.childrenで区別できる", (t) =>
   runHostTest(t, async ({ client, dataRoot }) => {
     await linkGit(join(dataRoot, "bin"));

@@ -124,6 +124,7 @@ export class TeamQueries {
       cliStatus: terminal?.cliStatus,
       state: replyState(child),
       waiting: child.waiting,
+      capacityReasons: child.capacityReasons,
       stoppedBy: child.stoppedBy,
       decision: child.decision,
       reason: child.reason,

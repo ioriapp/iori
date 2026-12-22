@@ -1,4 +1,4 @@
-import type { UsageMappingRule } from "@iori/protocol";
+import type { CliUsagePool, UsageMappingRule } from "@iori/protocol";
 
 /** The CLI definition and user settings that resolve a model's usage source. */
 export interface CliUsagePolicy {
@@ -9,4 +9,5 @@ export interface CliUsagePolicy {
 }
 export interface UsageResolutionContext {
   cli(cliId: string): CliUsagePolicy | undefined;
+  pools?(cli: string): readonly CliUsagePool[];
 }

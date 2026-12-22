@@ -5,7 +5,9 @@ import {
   belowResolvedUsageMinimum,
   defaultUsageTargetForScope,
   eventSchema,
+  extractUsagePoolsFromWindows,
   overResolvedUsagePace,
+  parseCliUsagePools,
   parseCliUsageSourceInfo,
   parseRequest,
   parseResponse,
@@ -13,11 +15,13 @@ import {
   parseUsageMappingRules,
   parseUsageSourceTarget,
   resolveModelUsage,
+  resolveModelUsagePools,
   resolveUsageTarget,
   resolveUsageWindows,
   sameUsageTarget,
   stripModelForCrossCliMatch,
   type CliUsage,
+  type CliUsagePool,
   type CliUsageSourceInfo,
   type UsageMappingRule,
 } from "./index.ts";
@@ -111,6 +115,175 @@ test("利用枠の参照先・対応規則・情報のパーサーは有効な�
     { cli: 1, name: "A" },
   ])
     assert.equal(parseCliUsageSourceInfo(value), undefined);
+});
+
+test("利用枠プールを名前ごとに重複なくまとめ、モデルの所属するすべての枠を解決する", () => {
+  const windows: CliUsage["windows"] = [
+    {
+      name: "Gemini Models",
+      modelPatterns: ["*gemini*4*neon*"],
+      modelLabels: ["Gemini 4 Neon"],
+      remaining: 90,
+      minutes: 10080,
+    },
+    {
+      name: "Gemini Models",
+      modelPatterns: ["*orchestrator*neon*"],
+      modelLabels: ["Orchestrator (Neon)", "Gemini 4 Neon"],
+      remaining: 80,
+      minutes: 300,
+    },
+    {
+      name: "Claude and GPT models",
+      modelPatterns: ["*claude*opus*5*5*", "*claude*sonnet*5*5*"],
+      modelLabels: ["Claude Opus 5.5", "Claude Sonnet 5.5"],
+      remaining: 70,
+      minutes: 10080,
+    },
+    {
+      name: "Claude and GPT models",
+      modelPatterns: ["*claude*sonnet*5*5*"],
+      modelLabels: ["Claude Sonnet 5.5"],
+      remaining: 60,
+      minutes: 300,
+    },
+    { name: "Display only", remaining: 50, minutes: 300 },
+  ];
+  const namedOnly: CliUsagePool[] = [
+    {
+      name: "Gemini Models",
+      modelPatterns: ["*gemini*4*neon*", "*orchestrator*neon*"],
+      modelLabels: ["Gemini 4 Neon", "Orchestrator (Neon)"],
+    },
+    {
+      name: "Claude and GPT models",
+      modelPatterns: ["*claude*opus*5*5*", "*claude*sonnet*5*5*"],
+      modelLabels: ["Claude Opus 5.5", "Claude Sonnet 5.5"],
+    },
+  ];
+  assert.deepEqual(extractUsagePoolsFromWindows(windows), [
+    { name: "" },
+    ...namedOnly,
+  ]);
+  assert.deepEqual(extractUsagePoolsFromWindows(windows, true), namedOnly);
+
+  const poolsByCli = new Map<string, CliUsagePool[]>([
+    ["antigravity", namedOnly],
+    ["opencode", [{ name: "OpenCode Go", modelPatterns: ["opencode-go/*"] }]],
+    ["codex", [{ name: "" }]],
+    [
+      "claude",
+      [
+        { name: "" },
+        { name: "Fable", modelPatterns: ["fable", "claude-fable-*"] },
+      ],
+    ],
+  ]);
+  const antigravity = {
+    cli: "antigravity",
+    supportsOwnUsage: true,
+    poolsByCli,
+  };
+  for (const model of [
+    "claude-opus-5-5-high",
+    "claude-opus-5-5-medium",
+    "claude-opus-5-5-low",
+  ])
+    assert.deepEqual(
+      resolveModelUsagePools({ ...antigravity, model }),
+      [{ cli: "antigravity", name: "Claude and GPT models" }],
+      model,
+    );
+  for (const model of ["gemini-4-neon-high", "gemini-pro-orchestrator-neon"])
+    assert.deepEqual(
+      resolveModelUsagePools({ ...antigravity, model }),
+      [{ cli: "antigravity", name: "Gemini Models" }],
+      model,
+    );
+  assert.deepEqual(
+    resolveModelUsagePools({ ...antigravity, model: "unmatched-model" }),
+    [],
+  );
+
+  const piDefaults: UsageMappingRule[] = [
+    {
+      kind: "provider",
+      name: "opencode-go",
+      target: { cli: "opencode", windowName: "OpenCode Go" },
+    },
+    {
+      kind: "provider",
+      name: "openai-codex",
+      target: { cli: "codex" },
+    },
+  ];
+  const pi = {
+    cli: "pi",
+    supportsOwnUsage: false,
+    defaultMappings: piDefaults,
+    poolsByCli,
+  };
+  assert.deepEqual(
+    resolveModelUsagePools({ ...pi, model: "opencode-go/glm-5" }),
+    [{ cli: "opencode", name: "OpenCode Go" }],
+  );
+  assert.deepEqual(
+    resolveModelUsagePools({ ...pi, model: "openai-codex/gpt-5.4" }),
+    [{ cli: "codex", name: "" }],
+  );
+  assert.deepEqual(
+    resolveModelUsagePools({
+      cli: "claude",
+      model: "claude-fable-4-5#high",
+      supportsOwnUsage: true,
+      poolsByCli,
+    }),
+    [
+      { cli: "claude", name: "" },
+      { cli: "claude", name: "Fable" },
+    ],
+  );
+  assert.deepEqual(
+    resolveModelUsagePools({
+      ...pi,
+      model: "opencode-go/glm-5",
+      userMappings: [{ kind: "provider", name: "opencode-go", target: null }],
+    }),
+    [],
+  );
+  assert.deepEqual(
+    resolveModelUsagePools({
+      cli: "claude",
+      model: "claude-fable-4-5",
+      supportsOwnUsage: true,
+      poolsByCli: new Map(),
+    }),
+    [],
+  );
+
+  const source = {
+    cli: "antigravity",
+    name: "Antigravity CLI",
+    namedGroups: ["Claude and GPT models"],
+    usagePools: namedOnly,
+  };
+  assert.deepEqual(parseCliUsageSourceInfo(source), source);
+  assert.deepEqual(
+    parseCliUsagePools([
+      { name: "", modelPatterns: [], modelLabels: ["", "A"] },
+      { name: "Bad", modelPatterns: "x" },
+      { name: 1 },
+    ]),
+    [{ name: "", modelLabels: ["A"] }],
+  );
+  assert.deepEqual(
+    eventSchema.parse({
+      type: "cli.usage",
+      cliId: "antigravity",
+      usagePools: namedOnly,
+    }),
+    { type: "cli.usage", cliId: "antigravity", usagePools: namedOnly },
+  );
 });
 
 test("CLI一覧・イベント・メソッドで利用枠の対応規則と取得状態を読む", () => {

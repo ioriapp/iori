@@ -2,9 +2,24 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { ChildSummary } from "@iori/protocol";
 import { React, flushSync, testRoot } from "../navigation-test-support.ts";
-const { useTeamChildren, isLiveChildUpdate, isPartialChildList } =
+const { useTeamChildren, isLiveChildUpdate, isPartialChildList, childStatus } =
   await import("./children.ts");
 const { connection } = await import("../connection.ts");
+
+test("waitingの理由が決まるまで説明を出さず、決まった理由だけを表示する", () => {
+  assert.equal(
+    childStatus({ state: "waiting", waiting: undefined }).description,
+    undefined,
+  );
+  assert.equal(
+    childStatus({ state: "waiting", waiting: "capacity" }).description,
+    "No free slot",
+  );
+  assert.equal(
+    childStatus({ state: "waiting", waiting: "candidates" }).description,
+    "No available candidate",
+  );
+});
 
 test("同一Hostの親を一括取得し、取得中の子の更新・削除を応答で巻き戻さない", async (t) => {
   const { root } = testRoot(t);

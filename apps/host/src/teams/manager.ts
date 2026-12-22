@@ -272,6 +272,7 @@ export class TeamManager {
       if (child.state === "waiting") {
         child.state = "stopped";
         child.stoppedBy = "host_restart";
+        delete child.capacityReasons;
       }
       await manager.#recoverChildWorktree(child);
       manager.#saveChild(child);
@@ -317,6 +318,7 @@ export class TeamManager {
                 queued.state = "stopped";
                 queued.stoppedBy = "parent_exit";
                 delete queued.waiting;
+                delete queued.capacityReasons;
                 manager.#saveChild(queued);
               }
             }
@@ -366,6 +368,7 @@ export class TeamManager {
           if (!child || childHasEnded(child.state)) return;
           child.state = "failed";
           child.failure = `Setup command failed (exit ${exitCode})`;
+          delete child.capacityReasons;
           manager.#elapsed(child);
           manager.#dispose(child.id);
           manager.#saveChild(child);
@@ -627,6 +630,7 @@ export class TeamManager {
         child.state = "stopped";
         child.stoppedBy = "host_restart";
         delete child.waiting;
+        delete child.capacityReasons;
         // A crash gives no CLI exit time. Do not count Host downtime as work
         // or let a later successful resume fill the missing measurement.
         delete child.startedAt;
@@ -704,6 +708,8 @@ export class TeamManager {
     else this.#workStarted.delete(child.id);
   }
   #storeChild(child: TeamChild): void {
+    if (child.state !== "waiting" || child.waiting !== "capacity")
+      delete child.capacityReasons;
     this.#measureWork(child);
     this.#indexChild(child);
     const stored = JSON.stringify(child);
@@ -901,6 +907,7 @@ export class TeamManager {
           child.stoppedBy = "user";
           delete child.waiting;
           delete child.waitingReasons;
+          delete child.capacityReasons;
           this.#saveChild(child);
           this.#dispose(child.id);
         }
@@ -1027,6 +1034,10 @@ export class TeamManager {
     for (const path of this.#removingWorktrees)
       if (relative(path, cwd) === "")
         throw new Error(`Worktree "${basename(cwd)}" is being removed.`);
+  }
+
+  #setWorktreeCreating(path: string, creating: boolean): void {
+    this.store.workspaceIndex?.setCreating([path], creating);
   }
 
   async stopWorktrees(paths: string[]) {
@@ -1265,6 +1276,7 @@ export class TeamManager {
       },
       env: route.env,
       conversation: caller.conversation,
+      ...(caller.child ? { child: caller.child } : {}),
       ...(role ? { role } : {}),
     };
   }
@@ -1976,7 +1988,13 @@ export class TeamManager {
         ...(c.state === "running" && c.parentResponse === "unreported"
           ? { waiting: "report", waitingReasons: [{ reason: "no_report" }] }
           : c.waiting
-            ? { waiting: c.waiting, waitingReasons: c.waitingReasons }
+            ? {
+                waiting: c.waiting,
+                waitingReasons: c.waitingReasons,
+                ...(c.waiting === "capacity" && c.capacityReasons
+                  ? { capacityReasons: c.capacityReasons }
+                  : {}),
+              }
             : {}),
         ...(c.stoppedBy ? { stoppedBy: c.stoppedBy } : {}),
         ...(c.candidate ? { candidate: c.candidate } : {}),
@@ -2323,6 +2341,7 @@ export class TeamManager {
         reason: command.reason,
         decidedAt: Date.now(),
       };
+      delete finished.capacityReasons;
       const decided = { ...task };
       if (task.currentChild === child.id) {
         decided.decision = finished.decision;
@@ -2381,6 +2400,7 @@ export class TeamManager {
     if (!alreadyStopped) child.stoppedBy = stoppedBy;
     delete child.waiting;
     delete child.waitingReasons;
+    delete child.capacityReasons;
     await this.#measureChild(child);
     this.#elapsed(child);
     this.#saveChild(child);
@@ -2456,6 +2476,7 @@ export class TeamManager {
         child.state = "stopped";
         child.stoppedBy = "parent_exit";
         delete child.waiting;
+        delete child.capacityReasons;
         this.#saveChild(child);
         continue;
       }
@@ -2479,6 +2500,7 @@ export class TeamManager {
             model: starting.candidate.model,
             conversation: starting.conversation,
             role: starting.roleId,
+            isChild: true,
           });
         }
       }
@@ -2530,6 +2552,9 @@ export class TeamManager {
       if (!allocation.candidate || !role || !team) {
         child.waiting = allocation.waiting;
         child.waitingReasons = allocation.waitingReasons ?? [];
+        if (child.waiting === "capacity")
+          child.capacityReasons = allocation.capacityReasons ?? [];
+        else delete child.capacityReasons;
         if (child.waiting === "candidates") {
           const alreadySentToParent =
             child.parentCandidateNoticeSent ?? child.notified === true;
@@ -2560,6 +2585,7 @@ export class TeamManager {
       }
       delete child.waiting;
       delete child.waitingReasons;
+      delete child.capacityReasons;
       this.#cliStates.delete(child.id);
       this.#storeChild(child);
       // Reserve before publishing or starting IO. Only the allocation pass is serial.
@@ -2608,6 +2634,13 @@ export class TeamManager {
     if (this.#closed || child.state !== "waiting") return;
     const conversation = this.#conversation(child.conversation);
     const task = this.#tasks.get(child.task)!;
+    let hiddenWorktree: string | undefined;
+    const revealWorktree = () => {
+      if (hiddenWorktree === undefined) return;
+      const path = hiddenWorktree;
+      hiddenWorktree = undefined;
+      this.#setWorktreeCreating(path, false);
+    };
     try {
       if (child.resumeFile) {
         await this.#resumeChild(child);
@@ -2622,6 +2655,8 @@ export class TeamManager {
           child.title,
           child.repository?.mainPath,
           (plan) => {
+            this.#setWorktreeCreating(plan.path, true);
+            hiddenWorktree = plan.path;
             child.pendingWorktree = plan;
             this.#saveChild(child);
           },
@@ -2634,6 +2669,7 @@ export class TeamManager {
           child.createdBranch = child.pendingWorktree.branch;
           delete child.pendingWorktree;
           this.#saveChild(child);
+          revealWorktree();
           await this.store.workspaceIndex?.refresh(
             child.repository?.mainPath ?? conversation.cwd,
           );
@@ -2850,10 +2886,13 @@ export class TeamManager {
       child.state = "failed";
       child.failure =
         error instanceof Error ? error.message : "Child startup failed.";
+      delete child.capacityReasons;
       this.#dispose(child.id);
       this.#saveChild(child);
+      revealWorktree();
       await this.#notice(child, "failed");
     } finally {
+      revealWorktree();
       if (
         this.#creatingTerminals.delete(child) &&
         !this.#creatingTerminals.size
@@ -3036,6 +3075,7 @@ export class TeamManager {
       child.resumeFile = file;
       child.state = "waiting";
       delete child.waiting;
+      delete child.capacityReasons;
       this.#saveChild(child);
       this.conditionsChanged();
       await this.#allocation;

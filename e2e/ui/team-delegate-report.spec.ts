@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { createTeam } from "./fixtures/journeys.ts";
 import {
   test,
@@ -101,5 +102,84 @@ test(
       childTerminalId,
     );
     await app.terminalText(childTerminalId, "ACTOR_RESULT:report:");
+  },
+);
+
+test(
+  "フックを送らない子へ委譲した直後も子の行が親の下に実行中のまま残る",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    const script = fileURLToPath(
+      new URL("../../verification/host/scripted-cli.mjs", import.meta.url),
+    );
+    const noReadyCli = "scripted-no-ready";
+    const saved = await app.request("cli.definition.save", {
+      definition: JSON.stringify({
+        schema: 1,
+        id: noReadyCli,
+        name: noReadyCli,
+        command: {
+          shell: `'${process.execPath}' '${script}' --no-ready`,
+        },
+      }),
+    });
+    expect(saved).toHaveProperty("cliId", noReadyCli);
+    await createTeam(app, {
+      name: "No hooks team",
+      roles: [{ name: "Worker", candidate: { cli: noReadyCli } }],
+    });
+    await app.open(page);
+    await openFolder(page, app);
+    await page.getByRole("button", { name: "New tab", exact: true }).click();
+    await page
+      .locator('[data-iori-view="workspace-start"]')
+      .getByRole("button", { name: "No hooks team", exact: true })
+      .click();
+    const parentId = await terminalId(visibleTerminal(page));
+    await app.terminalText(parentId, "ACTOR_PROMPT:");
+    await sendLine(
+      visibleTerminal(page),
+      JSON.stringify({
+        id: "delegate",
+        command: [
+          "delegate",
+          "--role",
+          "Worker",
+          "--difficulty",
+          "medium",
+          "--title",
+          "No hooks child",
+          "--worktree",
+          "parent",
+          "--body",
+          "Work without hooks.",
+        ],
+      }),
+    );
+    const delegation = await app.terminalText(
+      parentId,
+      /ACTOR_RESULT:delegate:.*\r?\n/,
+    );
+    expect(delegation).toContain('"ok":true');
+    const childRow = page
+      .locator("[data-iori-child-id]")
+      .filter({ hasText: "No hooks child" });
+    await expect(childRow).toBeVisible();
+    await expect(childRow).toHaveAttribute("data-iori-child-state", "running");
+    await expect(childRow).toContainText("Running");
+    const parentItem = page
+      .locator(`[data-iori-terminal-row="${parentId}"]`)
+      .locator("xpath=ancestor::li[1]");
+    const childInParent = parentItem
+      .locator("[data-iori-child-id]")
+      .filter({ hasText: "No hooks child" });
+    await expect(childInParent).toBeVisible();
+    await childRow.click();
+    const childTerminalId = await terminalId(visibleTerminal(page));
+    await app.terminalText(childTerminalId, "NO_READY_SCREEN");
+    await app.terminalText(childTerminalId, "INITIAL_REQUEST_RECEIVED:");
+    await expect(childRow).toBeVisible();
+    await expect(childRow).toHaveAttribute("data-iori-child-state", "running");
+    await expect(childRow).toContainText("Running");
   },
 );
