@@ -1757,6 +1757,16 @@ function WorkspaceFrameInner({
     rightClick: terminalRightClick,
   };
   const mobileTerminalSearch = useRef<() => void>(null);
+  const openView = (
+    kind: Exclude<WorkspaceViewKind, "terminal">,
+    conversation?: string,
+  ) => {
+    const id = addPanel(kind);
+    if (id && kind === "board" && conversation)
+      workspace.update((current) =>
+        setWorkspaceViewState(current, id, conversation),
+      );
+  };
   const renderAll = createWorkspacePanelRenderer({
     startScreen,
     colorScheme,
@@ -1779,6 +1789,7 @@ function WorkspaceFrameInner({
     dataNotices,
     openAttention,
     openFinalScreen,
+    onOpenBoard: (conversation) => openView("board", conversation),
     openGit,
     openTeams,
     setTeamToOpen,
@@ -2345,6 +2356,7 @@ function WorkspaceFrameInner({
               <TerminalWaiting t={t} />
             ) : (
               <WorkspaceBody
+                panels={workspaceState.layout?.panels}
                 mobileUsage={mobileUsage}
                 target={isMobile && listPicker ? undefined : target}
                 readingPath={
@@ -2412,13 +2424,7 @@ function WorkspaceFrameInner({
                         setShellPickerOpen(true);
                       }
                 }
-                onOpenView={(kind, conversation) => {
-                  const id = addPanel(kind);
-                  if (id && kind === "board" && conversation)
-                    workspace.update((current) =>
-                      setWorkspaceViewState(current, id, conversation),
-                    );
-                }}
+                onOpenView={openView}
                 onOpenTerminalSession={(terminal) => openTerminal(terminal)}
                 onSearchTerminal={() => mobileTerminalSearch.current?.()}
                 onCloseTab={(tabId) => handleCloseTab(tabId)}

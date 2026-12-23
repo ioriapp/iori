@@ -97,6 +97,39 @@ test(
 );
 
 test(
+  "Terminalのフォント名が完全一致してもカンマの後ろで別の候補を選べる",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    const url = new URL(app.url).searchParams.get("iori-bridge")!;
+    await page.routeWebSocket(url, (socket) => {
+      const bridge = socket.connectToServer();
+      socket.onMessage((message) => {
+        const { id, command } = JSON.parse(String(message)) as {
+          id: number;
+          command: string;
+        };
+        if (command === "native_font_families") {
+          socket.send(
+            JSON.stringify({ id, result: ["Noto Sans", "Noto Sans JP"] }),
+          );
+        } else bridge.send(message);
+      });
+    });
+    await app.open(page);
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page.getByRole("button", { name: "Display", exact: true }).click();
+    const font = page.getByRole("combobox", { name: "Font name" });
+    await font.fill("JetBrains Mono, Noto Sans");
+    await expect(font).toHaveAttribute("aria-expanded", "true");
+    const japanese = page.getByRole("option", { name: "Noto Sans JP" });
+    await expect(japanese).toBeVisible();
+    await japanese.click();
+    await expect(font).toHaveValue("JetBrains Mono, Noto Sans JP");
+    await expect(japanese).toBeHidden();
+  },
+);
+
+test(
   "スマホの表示設定では縦向きでも横向きでもタブのダブルクリック設定を表示しない",
   { tag: ["@phone", "@web-only"] },
   async ({ page, registeredApp: app }) => {

@@ -250,10 +250,9 @@ await save(name+'-ready.json',true);
           },
         );
         activeStreams.push({ stream, task });
-        const key = (data: string) =>
-          stream.write(
-            Buffer.from(encodeFrame({ kind: "terminal.input", data })),
-          );
+        // These control bytes drive the fixture, not the user's draft.
+        const key = (sequence: string) =>
+          terminals!.sendCliInput(id, { sequence });
         if (!definition.waitForBracketedPaste) {
           await key("\x1e");
           await key("\x1f");

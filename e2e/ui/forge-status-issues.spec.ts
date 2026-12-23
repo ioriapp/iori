@@ -1,4 +1,11 @@
-import { test, expect, visibleTerminal, terminalId } from "./fixtures/test.ts";
+import type { Page } from "@playwright/test";
+import {
+  test,
+  expect,
+  visibleTerminal,
+  terminalId,
+  type App,
+} from "./fixtures/test.ts";
 import { git } from "./support/reading.ts";
 import { openPath } from "./fixtures/journeys.ts";
 
@@ -241,24 +248,52 @@ test(
   },
 );
 
+async function openPrForm(page: Page, app: App) {
+  const forge = await app.host.forge({ pr: "create" });
+  await app.open(page);
+  await openPath(page, forge.repository, app.hostKey);
+
+  // Select the unpushed feature worktree and open PR / CI from the New tab menu.
+  await page.getByRole("button", { name: "feature", exact: true }).click();
+  await expect(
+    page.locator("[data-iori-current-worktree-path]"),
+  ).toHaveAttribute("data-iori-current-worktree-path", forge.worktree);
+  await page.locator('[data-iori-action="workspace-add-tab"]').click();
+  await page.locator('[data-iori-action="workspace-open-ci"]').click();
+  await page.locator('[data-iori-action="ci-section-pr"]').click();
+
+  return page.locator('[data-iori-part="pr-create-form"]');
+}
+
+test(
+  "画面サイズ変更後もPR作成フォームのタイトルと本文を保持する",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    const form = await openPrForm(page, app);
+    const title = form.getByRole("textbox", { name: "Title" });
+    const body = form.getByRole("textbox", { name: "Body" });
+    await title.fill("Add PR UI");
+    await body.fill("Summary\nAdd the creation form.");
+    const check = async () => {
+      await expect(title).toHaveValue("Add PR UI");
+      await expect(body).toHaveValue("Summary\nAdd the creation form.");
+    };
+    await page.setViewportSize({ width: 700, height: 900 });
+    await expect(
+      page.getByRole("navigation", { name: "Workspace" }),
+    ).toBeVisible();
+    await check();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(page.getByRole("tab", { name: "PR / CI" })).toBeVisible();
+    await check();
+  },
+);
+
 test(
   "開いているPRが無いブランチでは既定DraftオンのPR作成フォームからPRを作成して詳細を表示できる",
   { tag: "@desktop" },
   async ({ page, registeredApp: app }) => {
-    const forge = await app.host.forge({ pr: "create" });
-    await app.open(page);
-    await openPath(page, forge.repository, app.hostKey);
-
-    // Select the unpushed feature worktree and open PR / CI from the New tab menu.
-    await page.getByRole("button", { name: "feature", exact: true }).click();
-    await expect(
-      page.locator("[data-iori-current-worktree-path]"),
-    ).toHaveAttribute("data-iori-current-worktree-path", forge.worktree);
-    await page.locator('[data-iori-action="workspace-add-tab"]').click();
-    await page.locator('[data-iori-action="workspace-open-ci"]').click();
-    await page.locator('[data-iori-action="ci-section-pr"]').click();
-
-    const createForm = page.locator('[data-iori-part="pr-create-form"]');
+    const createForm = await openPrForm(page, app);
     await expect(createForm).toBeVisible();
     await expect(
       createForm.locator('[data-iori-action="pr-create-draft"]'),

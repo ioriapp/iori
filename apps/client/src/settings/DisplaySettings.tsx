@@ -27,6 +27,7 @@ import {
   SelectValue,
 } from "../components/ui/select.tsx";
 import { Switch } from "../components/ui/switch.tsx";
+import { autocompleteMatches } from "../lib/autocomplete.ts";
 import { native } from "../native.ts";
 import { NewWorktreeLayoutSettings } from "../NewWorktreeLayoutSettings.tsx";
 import type { RegisterSettingsEditor } from "../settings-save.ts";
@@ -125,15 +126,9 @@ function TerminalFontSettings({
     save,
   );
 
-  const fragment = value
-    .slice(value.lastIndexOf(",") + 1)
-    .trim()
-    .toLowerCase();
-  const matches = families.filter((name) =>
-    name.toLowerCase().includes(fragment),
-  );
-  const completed = families.some((name) => name.toLowerCase() === fragment);
-  const shown = !mobile && suggestionsOpen && matches.length > 0 && !completed;
+  const fragment = value.slice(value.lastIndexOf(",") + 1);
+  const { matches, shouldShow } = autocompleteMatches(families, fragment);
+  const shown = !mobile && suggestionsOpen && shouldShow;
   const clearSelection = () => {
     selectingFont.current = false;
     setSelectedFont("");

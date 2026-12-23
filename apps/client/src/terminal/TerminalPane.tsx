@@ -35,6 +35,7 @@ import {
 } from "./terminal-touch-coordinates.ts";
 import { terminalText, type TerminalText } from "./terminal-text.ts";
 import { TerminalTextSheet } from "./TerminalTextSheet.tsx";
+import { PendingNotificationsDialog } from "./PendingNotificationsDialog.tsx";
 import { sendTerminalImages } from "./terminal-images.ts";
 import { clipboardEventContent } from "./terminal-clipboard.ts";
 import { createTerminalPaste, type PasteState } from "./terminal-paste.ts";
@@ -149,6 +150,7 @@ type Props = {
    * nor claims the size; showing it claims the size like opening it. */
   visible: boolean;
   onOpenFile: (file: OpenFile) => void;
+  onOpenBoard?: (conversation: string) => void;
   onOpenBrowserPreview?: (url: string) => void;
   terminal: TerminalSummary;
   windowsPty?: TerminalWindowsPty;
@@ -314,6 +316,7 @@ export function TerminalPane({
   onRestartCommand,
   onCloseTerminal,
   onOpenFile,
+  onOpenBoard,
   onOpenBrowserPreview,
   terminal: summary,
   windowsPty,
@@ -637,6 +640,11 @@ export function TerminalPane({
     ready: streamReady,
   } = useSyncExternalStore(stream.subscribe, stream.snapshot);
   const sendMessage = stream.send;
+  const compositionPending = useRef(false);
+  useEffect(() => {
+    if (streamReady && compositionPending.current)
+      sendMessage({ kind: "terminal.composition", active: true });
+  }, [streamReady, streamId, sendMessage]);
 
   const focusTerminal = useCallback(
     (forceClaim = false) => {
@@ -696,7 +704,22 @@ export function TerminalPane({
         terminal.resize(size.cols, size.rows);
         applyingHostSizeRef.current = false;
       } else {
+        // xterm shifts the viewport when rows are added or removed below it.
+        // Keep the same top line while reading history across a bar resize.
+        const buffer = terminal.buffer.active;
+        const top =
+          terminal.cols === proposed.cols &&
+          terminal.rows !== proposed.rows &&
+          buffer.viewportY < buffer.baseY
+            ? terminal.registerMarker(
+                buffer.viewportY - buffer.baseY - buffer.cursorY,
+              )
+            : undefined;
         terminal.resize(proposed.cols, proposed.rows);
+        if (top && !top.isDisposed) {
+          terminal.scrollToLine(top.line);
+          top.dispose();
+        }
         // A local change can match the restored grid. Claim it here even
         // when xterm has no resize event to emit.
         if (opened && !stream.ownsSize && !applyingHostSizeRef.current)
@@ -1371,19 +1394,39 @@ export function TerminalPane({
       }
       return true;
     });
+    let compositionTimer: ReturnType<typeof setTimeout> | undefined;
+    const finishComposition = () => {
+      clearTimeout(compositionTimer);
+      compositionTimer = undefined;
+      compositionPending.current = false;
+      sendMessage({ kind: "terminal.composition", active: false });
+    };
     const onCompositionStart = () => {
+      clearTimeout(compositionTimer);
+      compositionTimer = undefined;
       compositionActive = true;
+      compositionPending.current = true;
+      sendMessage({ kind: "terminal.composition", active: true });
     };
     const onCompositionEnd = () => {
       compositionActive = false;
+      // xterm may emit the commit asynchronously. Cancellation emits no data.
+      clearTimeout(compositionTimer);
+      compositionTimer = setTimeout(finishComposition, 100);
     };
     terminal.element?.addEventListener("compositionstart", onCompositionStart);
     terminal.element?.addEventListener("compositionend", onCompositionEnd);
     const onData = subscribeToTerminalInputData(
       terminal,
       (data, wasUserInput, origin) => {
-        if (wasUserInput && connectedRef.current)
-          sendInput(modifyInput(data), origin);
+        if (!wasUserInput || !connectedRef.current) return;
+        // Both frames use the same ordered stream, including deferred writes.
+        if (
+          sendInput(modifyInput(data), origin) &&
+          !origin &&
+          compositionTimer !== undefined
+        )
+          finishComposition();
       },
     );
     const onResize = terminal.onResize(({ cols, rows }) => {
@@ -1536,6 +1579,8 @@ export function TerminalPane({
       onScroll.dispose();
       clipboardPolicy.dispose();
       onData.dispose();
+      clearTimeout(compositionTimer);
+      compositionPending.current = false;
       onResize.dispose();
       terminal.attachCustomKeyEventHandler(() => true);
       textarea?.removeEventListener("focus", onFocus);
@@ -2736,6 +2781,21 @@ export function TerminalPane({
         }}
       />
       {!(mobile && !liveInput && inputExpanded) && pasteNotice}
+      {!summary.teamPreviousParent &&
+        !!summary.pendingNotifications?.items.length && (
+          <PendingNotificationsDialog
+            hostKey={hostKey}
+            terminalId={summary.id}
+            notifications={summary.pendingNotifications}
+            connected={connected}
+            onOpenBoard={
+              summary.teamConversation && !summary.teamChild && onOpenBoard
+                ? () => onOpenBoard(summary.teamConversation!)
+                : undefined
+            }
+            t={t}
+          />
+        )}
       {mobile && !summary.teamPreviousParent && (
         <MobileInputControls
           handle={mobileInputRef}

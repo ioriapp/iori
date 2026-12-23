@@ -253,6 +253,10 @@ export async function connectClient(dataRoot, secretKey) {
           stream.write(
             Buffer.from(encodeFrame({ kind: "terminal.focus", cols, rows })),
           ),
+        composition: (active) =>
+          stream.write(
+            Buffer.from(encodeFrame({ kind: "terminal.composition", active })),
+          ),
         input: (data) =>
           stream.write(
             Buffer.from(encodeFrame({ kind: "terminal.input", data })),

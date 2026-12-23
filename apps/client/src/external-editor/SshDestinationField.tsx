@@ -7,6 +7,7 @@ import {
   PopoverAnchor,
   PopoverContent,
 } from "../components/ui/popover.tsx";
+import { autocompleteMatches } from "../lib/autocomplete.ts";
 import { native } from "../native.ts";
 import { ErrorMessage, type Translate } from "../settings/shared.tsx";
 import {
@@ -71,17 +72,14 @@ export function SshDestinationField({
   const label = t("SSH destination (this device only)");
   const result = validateSshDestination(value);
   const invalid = result === "password" || result === "invalid";
-  const filter = value.trim().toLowerCase();
-  const matches = [
+  const destinations = [
     ...new Set([
       ...(installerDestination ? [installerDestination] : []),
       ...candidates,
     ]),
-  ].filter((name) => name.toLowerCase().includes(filter));
-  const shown =
-    open &&
-    !!matches.length &&
-    !matches.some((name) => name.toLowerCase() === filter);
+  ];
+  const { matches, shouldShow } = autocompleteMatches(destinations, value);
+  const shown = open && shouldShow;
   const select = (name: string) => {
     onChange(name);
     setOpen(false);

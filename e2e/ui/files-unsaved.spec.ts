@@ -25,6 +25,109 @@ async function failSave(page: Page, app: App) {
   ).toBeVisible();
 }
 
+async function switchLayouts(
+  page: Page,
+  check: () => Promise<void>,
+  mobile = { width: 700, height: 900 },
+) {
+  await page.setViewportSize(mobile);
+  await expect(
+    page.getByRole("navigation", { name: "Workspace" }),
+  ).toBeVisible();
+  await check();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(
+    page.getByRole("tab", { name: "Files", exact: true }),
+  ).toBeVisible();
+  await check();
+}
+
+test(
+  "画面サイズ変更後も保存失敗と編集内容を保持し再試行できる",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    const content = await openNote(page, app);
+    await failSave(page, app);
+    const error = page.locator('[data-iori-part="file-save-error"]');
+    const check = async () => {
+      await expect(content).toHaveText("Original changed");
+      await expect(error).toBeVisible();
+      await expect(error).toContainText("Could not save.");
+    };
+    await switchLayouts(page, check);
+    await switchLayouts(page, check, { width: 820, height: 480 });
+    await app.faults.clear();
+    await error.getByRole("button", { name: "Retry" }).click();
+    await expect(error).toBeHidden();
+    await expect(
+      page.locator('[data-iori-part="file-edit-status"]'),
+    ).toBeHidden();
+    expect(await readFile(join(app.folder, "note.txt"), "utf8")).toBe(
+      "Original changed",
+    );
+  },
+);
+
+test(
+  "画面サイズ変更後も競合中の編集内容を保ち外部変更を上書きしない",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    const content = await openNote(page, app);
+    await failSave(page, app);
+    await app.files({ "note.txt": "External" });
+    const conflict = page.locator('[data-iori-part="file-conflict-bar"]');
+    await expect(conflict).toBeVisible();
+    await app.faults.clear();
+    await switchLayouts(page, async () => {
+      await expect(content).toHaveText("Original changed");
+      await expect(conflict).toBeVisible();
+    });
+    expect(await readFile(join(app.folder, "note.txt"), "utf8")).toBe(
+      "External",
+    );
+  },
+);
+
+test(
+  "画面サイズ変更を挟んでも保存中の追加入力を保存する",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    const content = await openNote(page, app);
+    const saving = page.locator('[data-iori-part="file-edit-status"]');
+    await app.faults.hold("files.write");
+    await page.keyboard.insertText(" A");
+    await expect(saving).toBeVisible();
+    await page.keyboard.insertText(" B");
+    await switchLayouts(page, async () => {
+      await expect(content).toHaveText("Original A B");
+      await expect(saving).toBeVisible();
+    });
+    await app.faults.clear();
+    await expect(saving).toBeHidden();
+    await expect(content).toHaveText("Original A B");
+    expect(await readFile(join(app.folder, "note.txt"), "utf8")).toBe(
+      "Original A B",
+    );
+  },
+);
+
+test(
+  "画面サイズ変更後も非表示のFilesタブの保存失敗と編集内容を保持する",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    const content = await openNote(page, app);
+    await failSave(page, app);
+    await page.getByRole("button", { name: "New tab", exact: true }).click();
+    await expect(content).toBeHidden();
+    await switchLayouts(page, () => expect(content).toBeHidden());
+    await page.getByRole("tab", { name: "Files", exact: true }).click();
+    await expect(content).toHaveText("Original changed");
+    await expect(
+      page.locator('[data-iori-part="file-save-error"]'),
+    ).toBeVisible();
+  },
+);
+
 async function closeFiles(page: Page, mobile: boolean) {
   if (mobile) {
     await page
@@ -36,6 +139,30 @@ async function closeFiles(page: Page, mobile: boolean) {
     await page.getByRole("button", { name: "Files Close" }).click();
   }
 }
+
+test(
+  "幅700pxで未保存の変更を確認するときに全ボタンがダイアログ内に収まり押せる",
+  { tag: ["@phone", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    await page.setViewportSize({ width: 700, height: 900 });
+    await openNote(page, app, true);
+    await failSave(page, app);
+    await closeFiles(page, true);
+    const dialog = page.getByRole("dialog", { name: "Save changes?" });
+    await expect(dialog).toBeVisible();
+    const frame = (await dialog.boundingBox())!;
+    for (const name of ["Cancel", "Don't save", "Save"]) {
+      const button = dialog.getByRole("button", { name, exact: true });
+      await expect(button).toBeInViewport({ ratio: 1 });
+      const box = (await button.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(frame.x);
+      expect(box.y).toBeGreaterThanOrEqual(frame.y);
+      expect(box.x + box.width).toBeLessThanOrEqual(frame.x + frame.width);
+      expect(box.y + box.height).toBeLessThanOrEqual(frame.y + frame.height);
+      await button.click({ trial: true });
+    }
+  },
+);
 
 for (const mobile of [false, true]) {
   test(

@@ -326,7 +326,7 @@ test("作業中の子の止まりを親へ1回だけ知らせ、同時停止は1
       await parent.output("WATCH_READY:startup");
       const parentControl = await extractControlFile(parent);
 
-      stage("親をactiveかつ入力欄に書きかけにしても止まりの知らせが届く");
+      stage("親が入力中は応答なしの通知を保留し、Enter の後に届ける");
       const alpha = await delegateChild(parent, client, events, "del-alpha", {
         title: "Alpha",
         body: "BEHAVIOR_SILENT_STALL",
@@ -343,6 +343,15 @@ test("作業中の子の止まりを親へ1回だけ知らせ、同時停止は1
           event.terminal.cliStatus?.state === "active",
       );
       await parent.input("drafting");
+      await nextEvent(
+        (event) =>
+          event.type === "terminal.updated" &&
+          event.terminal.id === launched.id &&
+          event.terminal.pendingNotifications?.items.some(
+            (item) => item.kind === "unresponsive",
+          ),
+      );
+      await parent.input("\r");
 
       const expectedAlpha = `NOTICE_RECEIVED:[iori] Worker "Alpha" is not responding (no output for 2m). Read its screen with iori screen ${alpha.childId}, act once, and do not check it again.`;
       const firstOutput = await parent.output(expectedAlpha);

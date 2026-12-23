@@ -12,7 +12,8 @@ import {
   SquareArrowOutUpRight,
 } from "lucide-react";
 import { cn } from "cn";
-import type { DockviewApi } from "dockview-react";
+import { PanelSlot, RetainedPanels } from "./panel-portal.tsx";
+import type { DockviewApi, SerializedDockview } from "dockview-react";
 import type {
   ChildSummary,
   HostInfo,
@@ -54,7 +55,6 @@ import {
 import type { TerminalLinkOpen } from "../terminal/link-click.ts";
 import type { TerminalAccessoryLayout } from "../terminal/terminal-accessory-layout.ts";
 import {
-  PanelView,
   type WorkspacePanelProps,
   type WorkspacePanelRenderer,
   type WorkspaceTab,
@@ -130,6 +130,7 @@ export function createWorkspacePanelRenderer({
   dataNotices,
   openAttention,
   openFinalScreen,
+  onOpenBoard,
   openGit,
   openTeams,
   setTeamToOpen,
@@ -183,6 +184,7 @@ export function createWorkspacePanelRenderer({
   dataNotices: HostDataNotice[];
   openAttention: (item?: AttentionRequest) => Promise<void>;
   openFinalScreen: (terminalId: string, child?: ChildSummary) => void;
+  onOpenBoard: (conversation: string) => void;
   openGit: (cwd: string) => void;
   openTeams: (host: HostInfo, page?: "agents" | "teams") => void;
   setTeamToOpen: (value: TeamToOpen | undefined) => void;
@@ -353,6 +355,7 @@ export function createWorkspacePanelRenderer({
         viewId={viewId}
         hostKey={hostKey}
         onOpenFile={props.onOpenFile}
+        onOpenBoard={onOpenBoard}
         onOpenBrowserPreview={
           browserPreview.available ? browserPreview.open : undefined
         }
@@ -455,6 +458,7 @@ export function WorkspaceBody({
   layoutReady,
   pendingOpen,
   tabs,
+  panels,
   activeMobileTab,
   openWorktrees,
   dataNotices,
@@ -499,6 +503,7 @@ export function WorkspaceBody({
   layoutReady: boolean;
   pendingOpen: boolean;
   tabs: WorkspaceTab[];
+  panels?: SerializedDockview["panels"];
   activeMobileTab?: WorkspaceTab;
   openWorktrees: OpenWorktree[];
   dataNotices: HostDataNotice[];
@@ -588,6 +593,18 @@ export function WorkspaceBody({
   }
 
   if (!layoutReady || pendingOpen) return null;
+
+  const withPanels = (layout: ReactNode) => (
+    <RetainedPanels
+      key={scope}
+      tabs={tabs}
+      panels={panels}
+      renderPanel={renderAll}
+      t={t}
+    >
+      {layout}
+    </RetainedPanels>
+  );
 
   if (isMobile) {
     const worktreeTerminals = sessionsFor(currentHostKey, target.worktree.path);
@@ -834,7 +851,7 @@ export function WorkspaceBody({
           ]
         : []),
     ];
-    return (
+    return withPanels(
       <MobileWorkspace
         usage={mobileUsage}
         location={location}
@@ -879,7 +896,7 @@ export function WorkspaceBody({
                 data-iori-mobile-view-kind={tab.kind}
                 data-iori-workspace-panel={tab.id}
               >
-                <PanelView
+                <PanelSlot
                   tab={tab}
                   panelId={`mobile:${tab.id}`}
                   renderPanel={renderAll}
@@ -888,11 +905,11 @@ export function WorkspaceBody({
                 />
               </div>
             ))}
-      </MobileWorkspace>
+      </MobileWorkspace>,
     );
   }
 
-  return (
+  return withPanels(
     <div
       ref={dockRoot}
       className={cn(
@@ -908,7 +925,7 @@ export function WorkspaceBody({
           aria-label={t("Restore pane")}
         />
       )}
-      <DockLayout key={scope} context={dockContext} onReady={onDockReady} />
+      <DockLayout context={dockContext} onReady={onDockReady} />
       {maximizedDockGroup &&
         createPortal(
           <>
@@ -929,6 +946,6 @@ export function WorkspaceBody({
           </>,
           dockGroupElement(maximizedDockGroup),
         )}
-    </div>
+    </div>,
   );
 }

@@ -24,6 +24,7 @@ import {
   type TerminalViewAttributeResponder,
 } from "./terminal-view-attribute-responder.ts";
 import { installDeviceAttributesResponder } from "./startup-device-attributes-responder.ts";
+import type { DaemonScreenState } from "./protocol.ts";
 import type { TerminalSnapshot, TerminalModes } from "./types.ts";
 import type { TerminalOscLinkRange } from "../shared/terminal-osc-link-ranges.ts";
 
@@ -249,6 +250,16 @@ export class HeadlessEmulator {
     };
     this.cachedSnapshot = { rows: opts.scrollbackRows, value: snapshot };
     return snapshot;
+  }
+
+  getScreenState(): DaemonScreenState {
+    const { cursorX, cursorY } = this.terminal.buffer.active;
+    return {
+      cursorX,
+      cursorY,
+      showCursor: this.showCursor,
+      visibleLines: this.getVisibleLines(),
+    };
   }
 
   getVisibleLines(): string[] {

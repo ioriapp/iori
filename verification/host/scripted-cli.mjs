@@ -1,6 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { watch } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { join } from "node:path";
@@ -81,7 +82,99 @@ if (process.argv.includes("--version") || process.argv.includes("--help")) {
     }
     if (line.startsWith("{")) {
       const step = JSON.parse(line);
-      if (step.hook) {
+      if (step.edit) {
+        let draft = "";
+        let menuOpen = false;
+        let approval = step.approval;
+        let questions = 0;
+        async function requestApproval() {
+          approval = "open";
+          await hook("PermissionRequest", { ...payload, tool_name: "Bash" });
+          console.log("APPROVAL_OPEN");
+        }
+        process.stdin.on("data", async (chunk) => {
+          const data = chunk.toString().replace(/\u001b\[\d+;\d+:3u/gu, "");
+          if (questions && /^1+$/u.test(data)) {
+            questions -= data.length;
+            if (!questions) {
+              await hook("Stop", payload);
+              console.log("QUESTIONS_DONE");
+            }
+            return;
+          }
+          if (menuOpen && data === "\x1b") {
+            menuOpen = false;
+            process.stdout.write("\r\x1b[2K");
+            return;
+          }
+          if (approval === "open" && ["1", "p", "\x1b"].includes(data)) {
+            approval = undefined;
+            if (step.approval === "tool" || step.approval === "draft") {
+              // No new hook until the approved tool finishes.
+              const watcher = watch(process.cwd(), async (_event, name) => {
+                if (name !== "tool-done") return;
+                watcher.close();
+                await hook("Stop", payload);
+                console.log("TOOL_DONE");
+              });
+            } else await hook("UserPromptSubmit", payload);
+            console.log(data === "\x1b" ? "DENIED" : "APPROVED");
+            return;
+          }
+          if (data === "\x1b[A") {
+            draft = "previous prompt";
+            process.stdout.write(draft);
+            return;
+          }
+          if (
+            data === "\x15" ||
+            data === "\x1b[117;5u" ||
+            data === "\x1b[99;5u"
+          ) {
+            draft = "";
+            process.stdout.write("\r\x1b[2K");
+            return;
+          }
+          // Echo before Enter so a test can type during the Host's redraw wait.
+          for (const key of data.replaceAll("\x1b\r", "\n")) {
+            if (key === "\r") {
+              if (draft === "/model") {
+                menuOpen = true;
+                process.stdout.write("\r\x1b[2KSelect model");
+              } else console.log(`SUBMITTED:${draft}`);
+              draft = "";
+            } else if (key === "\x7f") {
+              draft = draft.slice(0, -1);
+              process.stdout.write("\b \b");
+            } else {
+              draft += key;
+              process.stdout.write(key);
+            }
+          }
+          if (
+            (approval === "during" && draft.startsWith("[iori]")) ||
+            (approval === "draft" && draft === "draft")
+          )
+            await requestApproval();
+        });
+        if (step.edit === "kitty") process.stdout.write("\x1b[>3u");
+        console.log("EDITOR_READY");
+        // Keep the raw listener as the only line editor from now on.
+        input.close();
+        process.stdin.resume();
+        if (approval === "question") {
+          questions = 3;
+          await hook("PreToolUse", {
+            ...payload,
+            iori: 1,
+            state: "waiting",
+            attention: { kind: "question", tool: "AskUserQuestion" },
+          });
+          console.log("QUESTIONS_OPEN");
+        } else if (approval === "before" || approval === "tool")
+          await requestApproval();
+        await once(process.stdin, "end");
+      } else if (step.hook) {
         await hook(step.hook, { ...payload, ...step.payload });
         console.log(`ACTOR_HOOK:${step.id}`);
         if (step.repeatOutput) {

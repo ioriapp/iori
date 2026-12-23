@@ -32,7 +32,7 @@ fn inspect(found: &mut Installations, app: &Path) -> Option<()> {
     let bundle = CFBundle::new(CFURL::from_path(app, true)?)?;
     let info = bundle.info_dictionary();
     let id = info
-        .find(&CFString::new("CFBundleIdentifier"))?
+        .find(CFString::new("CFBundleIdentifier"))?
         .downcast::<CFString>()?;
     let id = id.to_string().to_ascii_lowercase();
     let (kind, executable) = executable(&id)?;

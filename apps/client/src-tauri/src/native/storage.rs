@@ -121,7 +121,7 @@ impl NativeContext {
         {
             let secret_key =
                 load_or_create_windows_identity(&_app_data_dir.join("client-key.dpapi"))?;
-            return Ok(PlatformIdentity {
+            Ok(PlatformIdentity {
                 secret_key,
                 device_name: std::env::var("COMPUTERNAME")
                     .ok()
@@ -129,7 +129,7 @@ impl NativeContext {
                     .unwrap_or_else(|| "Windows".to_owned()),
                 language: sys_locale::get_locale().unwrap_or_else(|| "en-US".to_owned()),
                 can_scan_qr: false,
-            });
+            })
         }
 
         #[cfg(target_os = "android")]

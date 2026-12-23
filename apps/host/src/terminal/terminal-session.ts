@@ -3,6 +3,7 @@ import {
   type CliStatus,
   type CliSummary,
   type TerminalViewAttributes,
+  type TerminalPendingNotification,
 } from "@iori/protocol";
 import { createHash } from "node:crypto";
 import type { IDisposable } from "node-pty";
@@ -12,6 +13,7 @@ import type { PtyState } from "./daemon/protocol.ts";
 import type { TerminalModes } from "./daemon/types.ts";
 import type { LineEditorReady } from "./line-editor-ready.ts";
 import type { TerminalSubscriber } from "./output-pump.ts";
+import { UserInputGuard } from "./user-input-guard.ts";
 import type { RemotePty, RemotePtys } from "./remote-pty.ts";
 export interface TeamTerminalOptions {
   initialDelivered?: () => void;
@@ -49,7 +51,17 @@ export class TerminalSession {
   initialArgumentDelivered?: () => void;
   initialReceipts?: Map<string, () => void>;
   initialDeliveryIds?: string[];
+  inputGuard = new UserInputGuard();
+  awaitingApprovalAnswer = false;
+  composingSubscribers = new Set<TerminalSubscriber>();
+  automaticDeliveryActive = false;
+  automaticDeliveryResult?: "aborted" | "submitted";
+  wakeAutomatic?: () => void;
+  bufferedUserInput: { data: string; subscriber: TerminalSubscriber }[] = [];
+  baselineTimer?: NodeJS.Timeout;
+  baselineSequence?: number;
   delivery?: Promise<void>;
+  deliveryHeld?: PromiseWithResolvers<void>;
   submission?: Promise<boolean>;
   submissionStateChanged?: () => void;
   cli?: CliSummary;
@@ -69,6 +81,8 @@ export class TerminalSession {
     line: string;
     delivered?: () => void;
     deliveryId?: string;
+    notification?: TerminalPendingNotification;
+    started?: PromiseWithResolvers<boolean>;
   }[] = [];
   cliReady = false;
   inputModeReady = false;
@@ -248,7 +262,36 @@ export class TerminalSession {
     delete this.ptyEnvironmentHashes?.IORI_CLI_HOOK_URL;
   }
 
+  resetInput() {
+    this.inputGuard = new UserInputGuard();
+    this.awaitingApprovalAnswer = false;
+    this.composingSubscribers.clear();
+    this.automaticDeliveryActive = false;
+    this.automaticDeliveryResult = undefined;
+    this.wakeAutomatic?.();
+    this.wakeAutomatic = undefined;
+    this.bufferedUserInput = [];
+    clearTimeout(this.baselineTimer);
+    this.baselineTimer = undefined;
+    this.baselineSequence = undefined;
+    this.submissionStateChanged?.();
+  }
+
+  get canSendNow() {
+    return (
+      this.cliStatus?.state !== "waiting" && !this.composingSubscribers.size
+    );
+  }
+  get pendingNotifications() {
+    if (!this.cli || this.stopped || this.ptyExited || !this.pty) return;
+    const items = this.pendingLines.flatMap((line) =>
+      line.notification ? [line.notification] : [],
+    );
+    if (items.length) return { items, canSendNow: this.canSendNow };
+  }
+
   clearCli(retireHook: boolean) {
+    this.resetInput();
     this.teamOptions = undefined;
     this.teamChild = undefined;
     this.teamUnrestored = false;
@@ -266,7 +309,6 @@ export class TerminalSession {
     this.cliStatus = undefined;
     this.resetStallTracking();
     this.lastOutputAt = undefined;
-    this.submissionStateChanged?.();
     this.pendingLines = [];
     this.clearInitialInputTimer();
     this.initialInput = undefined;

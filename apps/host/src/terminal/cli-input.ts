@@ -1,10 +1,17 @@
-import type { CliSummary } from "@iori/protocol";
+import { randomUUID } from "node:crypto";
+import type { CliSummary, TerminalPendingNotification } from "@iori/protocol";
 import type * as pty from "node-pty";
 import { cliDefinitions, definitionInfo } from "../cli/definitions.ts";
 import type { HookState } from "../cli/hooks.ts";
 import type { TeamInputKey } from "../teams/commands.ts";
 import type { TerminalSession } from "./terminal-session.ts";
 import { terminalSubmitPaste } from "./terminal-submit.ts";
+import {
+  isApprovalAnswer,
+  isInterruptKey,
+  plainKey,
+  pressedKeys,
+} from "./user-input-guard.ts";
 // Idle text-only Claude/Codex samples redraw in <=49ms; allow margin for output gaps.
 const SUBMIT_QUIET_MS = 100;
 const SUBMIT_NO_OUTPUT_MS = 300;
@@ -29,6 +36,16 @@ function terminalInputKeySequence(
       return "\u0003";
   }
 }
+export function noteApprovalInput(runtime: TerminalSession, key: string) {
+  if (!runtime.awaitingApprovalAnswer) return;
+  // A single question hook can cover several answers. An approval, however,
+  // can stay in "waiting" while the tool runs and the user writes a draft.
+  const answered =
+    runtime.cliStatus?.attention?.kind === "question"
+      ? isInterruptKey(key)
+      : isApprovalAnswer(key);
+  if (answered) runtime.awaitingApprovalAnswer = false;
+}
 export function initialPromptReadyWhen(runtime: TerminalSession) {
   const definition = cliDefinitions.find((item) => item.id === runtime.cli?.id);
   const prompt =
@@ -44,6 +61,8 @@ interface InputEvents {
   ): void;
   updateCliState(session: TerminalSession, state?: HookState): void;
   saveCli(session: TerminalSession): void;
+  pendingChanged(session: TerminalSession): void;
+  flushInput(session: TerminalSession): Promise<void>;
   reportRuntimeError(session: TerminalSession): void;
   delivered(id: string): void;
   rejected(id: string): void;
@@ -98,10 +117,12 @@ export class CliInput {
               ? terminalSubmitPaste(input.text, runtime.modes.bracketedPaste)
               : input.text;
       await runtime.pty.write(data);
+      const pressed = plainKey(pressedKeys(data));
+      noteApprovalInput(runtime, pressed);
       this.#events.noteCliInput(runtime);
       this.#events.updateCliState(
         runtime,
-        runtime.hooks?.onInput?.(data, runtime.cliStatus),
+        runtime.hooks?.onInput?.(pressed, runtime.cliStatus),
       );
       return true;
     });
@@ -112,6 +133,7 @@ export class CliInput {
     line: string,
     delivered?: () => void,
     deliveryId?: string,
+    notification?: Omit<TerminalPendingNotification, "id">,
   ): Promise<"queued" | "delivered"> {
     const stopped = () => {
       if (deliveryId) this.#events.rejected(deliveryId);
@@ -123,13 +145,16 @@ export class CliInput {
     let wasDelivered = false;
     const message = {
       line,
+      notification: notification
+        ? { ...notification, id: randomUUID() }
+        : undefined,
       delivered: () => {
         wasDelivered = true;
         delivered?.();
       },
       deliveryId,
     };
-    await runtime.runSerial(async () => {
+    const ready = await runtime.runSerial(async () => {
       await runtime.ready;
       if (
         runtime.pty !== target ||
@@ -139,16 +164,54 @@ export class CliInput {
       )
         throw stopped();
       runtime.pendingLines.push(message);
-      this.#events.saveCli(runtime);
+      this.#events.pendingChanged(runtime);
+      if (!this.#readyToDeliver(runtime)) return false;
       this.sendPendingLines(runtime);
+      return {
+        delivery: runtime.delivery!,
+        held: runtime.deliveryHeld!.promise,
+      };
     });
+    if (!ready) return "queued";
     // Output parsing shares the serial queue, so delivery must wait outside it.
-    await runtime.delivery;
+    const held = await Promise.race([
+      ready.held.then(() => true),
+      ready.delivery.then(() => false),
+    ]);
     if (wasDelivered) return "delivered";
-    if (runtime.pendingLines.includes(message)) return "queued";
+    if (held || runtime.pendingLines.includes(message)) return "queued";
     throw new Error(
       "Input delivery was interrupted. Check the CLI screen before continuing.",
     );
+  }
+
+  async sendNotifications(runtime?: TerminalSession) {
+    const remaining = () => runtime?.pendingNotifications?.items.length ?? 0;
+    if (!runtime) return { sent: false, remaining: 0 };
+    const attempt = await runtime.runSerial(() => {
+      const first = runtime.pendingLines.find((line) => line.notification);
+      if (!first || !runtime.pendingNotifications || !runtime.canSendNow)
+        return;
+      runtime.inputGuard.clear();
+      this.#events.saveCli(runtime);
+      runtime.submissionStateChanged?.();
+      if (!this.#readyToDeliver(runtime)) return;
+      const started = (first.started ??= Promise.withResolvers<boolean>());
+      this.sendPendingLines(runtime);
+      return {
+        started: started.promise,
+        delivery: runtime.delivery!,
+        held: runtime.deliveryHeld!.promise,
+      };
+    });
+    if (!attempt) return { sent: false, remaining: remaining() };
+    // Never wait for a later approval or for the rest of the queue.
+    const sent = await Promise.race([
+      attempt.started,
+      attempt.delivery.then(() => false),
+      attempt.held.then(() => false),
+    ]);
+    return { sent, remaining: remaining() };
   }
 
   submit(
@@ -214,6 +277,11 @@ export class CliInput {
               settle();
               runtime.submissionStateChanged?.();
             });
+            if (automatic) {
+              runtime.automaticDeliveryActive = true;
+              runtime.automaticDeliveryResult = undefined;
+              runtime.wakeAutomatic = settle;
+            }
             beforeWrite?.();
             writtenWhileWaiting =
               !automatic && runtime.cliStatus?.state === "waiting";
@@ -223,7 +291,13 @@ export class CliInput {
               options?.rawSingleLine && !/[\r\n]/u.test(text)
                 ? text
                 : terminalSubmitPaste(text, runtime.modes.bracketedPaste);
-            await child.write(payload);
+            try {
+              await child.write(payload);
+              automatic?.started?.resolve(true);
+            } catch (error) {
+              automatic?.started?.reject(error);
+              throw error;
+            }
             this.#events.noteCliInput(
               runtime,
               options?.preserveBackgroundTasks,
@@ -250,11 +324,20 @@ export class CliInput {
                 (writtenCli && !runtime.cli)
               )
                 return false;
+              if (automatic && runtime.automaticDeliveryResult)
+                return runtime.automaticDeliveryResult === "submitted";
               if (
                 holdOnWait &&
                 !writtenWhileWaiting &&
-                runtime.cliStatus?.state === "waiting"
+                (automatic
+                  ? !runtime.canSendNow || runtime.inputGuard.blocksDelivery
+                  : runtime.cliStatus?.state === "waiting")
               ) {
+                // Release callers even if an approval opens during redraw.
+                if (runtime.deliveryHeld) {
+                  runtime.deliveryHeld.resolve();
+                  runtime.deliveryHeld = Promise.withResolvers<void>();
+                }
                 // Hooks and lifecycle changes wake this wait outside the serial queue.
                 changed = new Promise<void>((resolve) => {
                   runtime.submissionStateChanged = resolve;
@@ -262,6 +345,11 @@ export class CliInput {
                 return undefined;
               }
               await child.write("\r");
+              if (runtime.awaitingApprovalAnswer)
+                noteApprovalInput(runtime, "\r");
+              else runtime.inputGuard.submitted();
+              if (automatic && !runtime.bufferedUserInput.length)
+                runtime.automaticDeliveryActive = false;
               this.#events.noteCliInput(
                 runtime,
                 options?.preserveBackgroundTasks,
@@ -272,7 +360,16 @@ export class CliInput {
               );
               return true;
             });
-            if (sent !== undefined) return sent;
+            if (sent !== undefined) {
+              if (sent && automatic && runtime.bufferedUserInput.length) {
+                const settled = Promise.withResolvers<void>();
+                runtime.wakeAutomatic = settled.resolve;
+                output = child.onData(() => settled.resolve());
+                timer = setTimeout(settled.resolve, 60);
+                await settled.promise;
+              }
+              return sent;
+            }
             await changed;
           }
         } finally {
@@ -281,6 +378,14 @@ export class CliInput {
           output?.dispose();
           exit?.dispose();
           runtime.submissionStateChanged = undefined;
+          if (automatic && runtime.automaticDeliveryActive) {
+            await runtime.runSerial(async () => {
+              if (runtime.cli !== cli || runtime.pty !== child) return;
+              runtime.automaticDeliveryActive = false;
+              await this.#events.flushInput(runtime);
+            });
+          }
+          if (automatic) runtime.wakeAutomatic = undefined;
         }
       });
     runtime.submission = submission;
@@ -305,7 +410,9 @@ export class CliInput {
     )?.waitForBracketedPaste;
     return !(
       runtime.setup ||
-      runtime.cliStatus?.state === "waiting" ||
+      !runtime.canSendNow ||
+      runtime.inputGuard.blocksDelivery ||
+      runtime.automaticDeliveryActive ||
       (!runtime.cliReady &&
         runtime.pendingLines[0]?.deliveryId?.startsWith("parent-resume:")) ||
       (runtime.teamOptions &&
@@ -330,9 +437,9 @@ export class CliInput {
       !this.#readyToDeliver(runtime)
     )
       return;
-    let deferred = false;
+    runtime.deliveryHeld = Promise.withResolvers<void>();
     runtime.delivery = (async () => {
-      while (runtime.pendingLines.length) {
+      while (runtime.pendingLines.length && this.#readyToDeliver(runtime)) {
         const message = runtime.pendingLines[0]!;
         if (
           !(await this.submit(
@@ -341,7 +448,7 @@ export class CliInput {
             () => {
               // Once writing starts, an interrupted delivery must never be replayed.
               runtime.pendingLines.shift();
-              this.#events.saveCli(runtime);
+              this.#events.pendingChanged(runtime);
             },
             undefined,
             {
@@ -352,7 +459,6 @@ export class CliInput {
             },
           ))
         ) {
-          deferred = runtime.pendingLines.includes(message);
           return;
         }
         message.delivered?.();
@@ -364,7 +470,8 @@ export class CliInput {
       .finally(() => {
         runtime.delivery = undefined;
         // A hook can clear the wait before this delivery has released the queue.
-        if (deferred) this.sendPendingLines(runtime);
+        runtime.deliveryHeld = undefined;
+        this.sendPendingLines(runtime);
       });
   }
 }

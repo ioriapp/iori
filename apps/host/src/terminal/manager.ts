@@ -8,6 +8,7 @@ import type {
   TerminalCreatedResult,
   TerminalListResult,
   TerminalSummary,
+  TerminalPendingNotification,
 } from "@iori/protocol";
 import type { HostStore, StoreContext } from "../store.ts";
 import type { NativeBiStream, NativeConnection } from "../native.ts";
@@ -237,8 +238,12 @@ export class TerminalManager {
     this.#eventsReady = false;
     await this.#channel.call("pauseCommands").catch(() => {});
   }
-  cancelPendingDelivery(terminalId: string, id: string) {
-    this.#runtime.cancelPendingDelivery(terminalId, id);
+  async sendNotifications(id: string) {
+    await this.#ready;
+    return this.#runtime.sendNotifications(id);
+  }
+  cancelParentNotices(terminalId: string) {
+    this.#runtime.cancelParentNotices(terminalId);
   }
   bindDelivery(id: string, delivered: () => void, terminalId?: string) {
     this.#runtime.bindDelivery(id, delivered, terminalId);
@@ -428,9 +433,10 @@ export class TerminalManager {
     line: string,
     delivered?: () => void,
     deliveryId?: string,
+    notification?: Omit<TerminalPendingNotification, "id">,
   ): Promise<"queued" | "delivered"> {
     const delivery = delivered ? (deliveryId ?? randomUUID()) : undefined;
-    return this.#runtime.sendLine(id, line, delivered, delivery);
+    return this.#runtime.sendLine(id, line, delivered, delivery, notification);
   }
   async sessionTokens(
     id: string,

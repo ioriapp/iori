@@ -10,7 +10,13 @@ import type {
 import type { TerminalModes } from "./types.ts";
 import type { TerminalSnapshot } from "./types.ts";
 import type { IPtyForkOptions, IWindowsPtyForkOptions } from "node-pty";
-export const DAEMON_PROTOCOL = 21;
+export const DAEMON_PROTOCOL = 22;
+export interface DaemonScreenState {
+  cursorX: number;
+  cursorY: number;
+  showCursor: boolean;
+  visibleLines: string[];
+}
 export interface DaemonHello {
   version: number;
   pid: number;
@@ -83,6 +89,7 @@ export type DaemonRpc = {
     links?: TerminalSnapshot["oscLinks"],
   ) => PtyState;
   snapshot: (id: string, scrollbackRows?: number) => TerminalSnapshot;
+  screenState: (id: string) => DaemonScreenState | undefined;
   visibleLines: (id: string) => string[] | undefined;
   visibleLinesFromSnapshot: (snapshot: SavedSnapshot) => string[];
   screenWrite: (id: string, data: string) => PtyState;

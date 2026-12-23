@@ -13,6 +13,7 @@ import {
   type ValueSchema,
 } from "./primitives.ts";
 import {
+  pendingNotificationKinds,
   type TerminalState,
   type TerminalSize,
   type TerminalSummary,
@@ -49,6 +50,20 @@ import {
 } from "./cli-definitions.ts";
 import { candidate } from "./teams.ts";
 
+const pendingNotifications = schema(
+  v.object({
+    items: v.array(
+      v.object({
+        id: identifier,
+        kind: v.picklist(pendingNotificationKinds),
+        roleName: v.optional(v.string()),
+        title: v.optional(v.string()),
+        createdAt: integer(0),
+      }),
+    ),
+    canSendNow: v.boolean(),
+  }),
+);
 const candidateSchema = schema(candidate);
 const displayNumberSchema = schema(integer(1));
 
@@ -459,6 +474,13 @@ export function parseTerminalSummary(value: unknown): TerminalSummary {
       ? {}
       : { cli: readable(parseCliSummary, input.cli) }),
     ...(cliStatus ? { cliStatus } : {}),
+    ...(input.pendingNotifications === undefined
+      ? {}
+      : {
+          pendingNotifications: pendingNotifications.parse(
+            input.pendingNotifications,
+          ),
+        }),
     ...(input.runCommand === undefined
       ? {}
       : { runCommand: parseRunCommand(input.runCommand) }),

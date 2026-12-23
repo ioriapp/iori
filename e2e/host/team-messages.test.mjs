@@ -3,6 +3,7 @@ import { watch } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
+import { connectClient } from "../../verification/host/client.mjs";
 import { runHostTest } from "../../verification/host/process.mjs";
 import {
   actorCommand,
@@ -23,10 +24,11 @@ async function launchChild(
   client,
   dataRoot,
   body = "Do the work.",
-  { muse = false, tokensScript } = {},
+  { muse = false, tokensScript, waiting = false } = {},
 ) {
   const parentCli = await registerScriptedCli(client, dataRoot, {
-    noReady: true,
+    noReady: !waiting,
+    waiting,
   });
   const cli =
     muse || tokensScript
@@ -92,8 +94,8 @@ async function launchChild(
     cwd: dataRoot,
   });
   const parent = await client.terminal(terminal.id);
-  await parent.output("NO_READY_SCREEN");
-  await parent.output("INITIAL_REQUEST_RECEIVED:");
+  await parent.output(waiting ? "ACTOR_READY" : "NO_READY_SCREEN");
+  await parent.output(waiting ? "ACTOR_PROMPT:" : "INITIAL_REQUEST_RECEIVED:");
   const delegated = await actorCommand(parent, "delegate", [
     "delegate",
     "--role",
@@ -126,6 +128,7 @@ async function launchChild(
     childId,
     events,
     delegated,
+    parentId: terminal.id,
     terminalId: started.child.terminalId,
   };
 }
@@ -726,7 +729,9 @@ test("利用者が子の応答を中断した時は未報告の知らせを増�
       "AUTO_INTERRUPT",
     ]);
     await child.output("RESPONSE_ACTIVE");
-    await child.input("\x1b\r");
+    // Separate Esc from the line terminator consumed by the scripted CLI.
+    await child.input("\x1b");
+    await child.input("\r");
     await child.output("RESPONSE_TURN_DONE:2");
     stage("親が次の報告を受け取るまで追加の未報告通知がない");
     await actorCommand(parent, "after-interrupt", [
@@ -747,4 +752,369 @@ test("即時委譲の応答は起動開始を示す", (t) =>
     stage("親から子へ委譲し応答を読む");
     const { delegated } = await launchChild(client, dataRoot);
     assert.ok(["starting", "running"].includes(delegated.data.state));
+  }));
+
+async function notificationTeam(client, dataRoot, edit = false, approval) {
+  const context = await launchChild(client, dataRoot, "Do the work.", {
+    muse: true,
+    waiting: !!approval,
+  });
+  const { parent, child, parentId } = context;
+  if (edit) {
+    await parent.input(JSON.stringify({ id: "edit", edit, approval }) + "\r");
+    await parent.output("EDITOR_READY");
+  }
+  return {
+    ...context,
+    report: () =>
+      actorCommand(child, "report", ["report", "--body", "Completed"]),
+    ask: () => actorCommand(child, "ask", ["ask", "--body", "How?"]),
+    pending: async (id = parentId) =>
+      (await client.request("terminal.list", {})).terminals.find(
+        (t) => t.id === id,
+      )?.pendingNotifications,
+    send: (terminalId = parentId) =>
+      client.request("terminal.notifications.send", { terminalId }),
+  };
+}
+
+test("複数の質問に 1 で続けて回答した後も子の報告が届く", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const { parent, report, pending } = await notificationTeam(
+      client,
+      dataRoot,
+      true,
+      "question",
+    );
+    await parent.output("QUESTIONS_OPEN");
+    await parent.input("1");
+    await parent.input("1");
+    await parent.input("1");
+    await parent.output("QUESTIONS_DONE");
+    await report();
+    assert.equal(await pending(), undefined);
+    await parent.output(/SUBMITTED:\[iori\].+reported/u);
+  }));
+
+test("承認に 1 で回答した後も子の報告が届く", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const { parent, report, pending } = await notificationTeam(
+      client,
+      dataRoot,
+      true,
+      "before",
+    );
+    await parent.output("APPROVAL_OPEN");
+    await parent.input("1");
+    await parent.output("APPROVED");
+    await report();
+    assert.equal(await pending(), undefined);
+    await parent.output(/SUBMITTED:\[iori\].+reported/u);
+  }));
+
+for (const [answer, beforeApproval] of [
+  ["1", false],
+  ["p", false],
+  ["1", true],
+])
+  test(`${answer} で承認後のツール実行中に下書きを${beforeApproval ? "送信すると完了後に報告が届く" : "書くと完了後も報告を保留する"}`, (t) =>
+    runHostTest(t, async ({ client, dataRoot }) => {
+      const { parent, report, pending } = await notificationTeam(
+        client,
+        dataRoot,
+        true,
+        beforeApproval ? "draft" : "tool",
+      );
+      if (beforeApproval) await parent.input("draft");
+      await parent.output("APPROVAL_OPEN");
+      await parent.input(answer);
+      await parent.output("APPROVED");
+      if (beforeApproval) {
+        await parent.input("\r");
+        await parent.output("SUBMITTED:draft");
+      } else {
+        await parent.input("draft");
+        await parent.output(/APPROVED\r?\ndraft/u);
+      }
+      await report();
+      assert.equal((await pending())?.canSendNow, false);
+      await writeFile(join(dataRoot, "tool-done"), "");
+      await parent.output("TOOL_DONE");
+      if (!beforeApproval) {
+        assert.equal((await pending())?.items.length, 1);
+        await parent.input("\r");
+      }
+      const output = await parent.output(/SUBMITTED:\[iori\].+reported/u);
+      assert.match(
+        output,
+        /SUBMITTED:draft\r?\n.*SUBMITTED:\[iori\].+reported/su,
+      );
+      assert.equal(await pending(), undefined);
+    }));
+
+test("/model のメニューを Esc で閉じると子の報告が届く", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const { parent, report, pending } = await notificationTeam(
+      client,
+      dataRoot,
+      true,
+    );
+    await parent.input("/model");
+    await parent.input("\r");
+    await parent.output("Select model");
+    await parent.input("\x1b");
+    await parent.output("Select model\r\x1b[2K");
+    await report();
+    await parent.output(/SUBMITTED:\[iori\].+reported/u);
+    assert.equal(await pending(), undefined);
+  }));
+
+test("空欄で Esc と Ctrl+T を押した後も子の報告が届く", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const { parent, report, pending } = await notificationTeam(
+      client,
+      dataRoot,
+      true,
+    );
+    await parent.input("\x1b");
+    await parent.input("\x14");
+    await parent.output("\x1b\x14");
+    await report();
+    await parent.output(/SUBMITTED:.*\[iori\].+reported/u);
+    assert.equal(await pending(), undefined);
+  }));
+
+for (const [name, key] of [
+  ["1", "1"],
+  ["Esc", "\x1b"],
+])
+  test(`通知本文の入力中に開いた承認に ${name} で回答すると通知を送信する`, (t) =>
+    runHostTest(t, async ({ client, dataRoot }) => {
+      const { parent, report } = await notificationTeam(
+        client,
+        dataRoot,
+        true,
+        "during",
+      );
+      await report();
+      assert.doesNotMatch(await parent.output("APPROVAL_OPEN"), /SUBMITTED:/u);
+      await parent.input(key);
+      await parent.output(/APPROVAL_OPEN.*SUBMITTED:\[iori\].+reported/su);
+    }));
+
+test("承認解除後に通知を手動で送信すると空の Enter を追加しない", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const { parent, ask, report } = await notificationTeam(
+      client,
+      dataRoot,
+      true,
+      "during",
+    );
+    await ask();
+    await parent.output("APPROVAL_OPEN");
+    // Keep the automatic Enter on hold after the approval closes.
+    await parent.composition(true);
+    await parent.input("1");
+    await parent.output("APPROVED");
+    await parent.input("\r");
+    await parent.output(/SUBMITTED:\[iori\].+asked a question/u);
+    await parent.composition(false);
+    await report();
+    const output = await parent.output(/SUBMITTED:\[iori\].+reported/u);
+    assert.doesNotMatch(output, /SUBMITTED:\r?\n/u);
+  }));
+
+for (const [name, key] of [
+  ["Ctrl+J", "\n"],
+  ["Alt+Enter", "\x1b\r"],
+])
+  test(`${name} で改行しても最後の Enter まで報告を保留する`, (t) =>
+    runHostTest(t, async ({ client, dataRoot }) => {
+      const { parent, report, pending } = await notificationTeam(
+        client,
+        dataRoot,
+        true,
+      );
+      await parent.input("line1");
+      await parent.input(key);
+      await parent.output("line1\r\n");
+      await report();
+      assert.equal((await pending())?.items.length, 1);
+      await parent.input("\r");
+      await parent.output(
+        /SUBMITTED:line1\r?\n\r?\n.*SUBMITTED:\[iori\].+reported/su,
+      );
+    }));
+
+test("入力中の親への報告は子の応答を止めず、親の Enter の後に届く", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const { parent, report, pending } = await notificationTeam(
+      client,
+      dataRoot,
+      true,
+    );
+    await parent.input("draft");
+    await parent.output("draft");
+    await report();
+    const state = await pending();
+    assert.deepEqual(
+      state?.items.map(({ kind, roleName, title }) => ({
+        kind,
+        roleName,
+        title,
+      })),
+      [{ kind: "report", roleName: "Worker", title: "Messages" }],
+    );
+    assert.equal(state.canSendNow, true);
+    await parent.input("\r");
+    const output = await parent.output(/SUBMITTED:\[iori\].+reported/u);
+    assert.match(
+      output,
+      /SUBMITTED:draft\r?\n.*SUBMITTED:\[iori\].+reported/su,
+    );
+    assert.equal(await pending(), undefined);
+  }));
+
+test("kitty の Ctrl+C で全消去してキーを離すと保留していた報告が届く", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const { parent, report, pending } = await notificationTeam(
+      client,
+      dataRoot,
+      "kitty",
+    );
+    await parent.input("draft");
+    await parent.output("EDITOR_READY\r\ndraft");
+    await report();
+    assert.equal((await pending())?.items.length, 1);
+    await parent.input("\x1b[99;5u");
+    await parent.output("\x1b[2K");
+    await parent.input("\x1b[99;5:3u");
+    await parent.output(/SUBMITTED:\[iori\].+reported/u);
+    assert.equal(await pending(), undefined);
+  }));
+
+test("↑ で履歴を呼び出すと Enter まで報告を保留する", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const { parent, report, pending } = await notificationTeam(
+      client,
+      dataRoot,
+      true,
+    );
+    await parent.input("\x1b[A");
+    await parent.output("previous prompt");
+    await report();
+    assert.equal((await pending())?.items.length, 1);
+    await parent.input("\r");
+    await parent.output(
+      /SUBMITTED:previous prompt\r?\n.*SUBMITTED:\[iori\].+reported/su,
+    );
+  }));
+
+for (const disconnect of [false, true])
+  test(`IME 変換中の通知は${disconnect ? "切断" : "変換終了"}で再開する`, (t) =>
+    runHostTest(t, async ({ client, dataRoot }) => {
+      const { parent, parentId, report, pending, send } =
+        await notificationTeam(client, dataRoot);
+      let other = await connectClient(dataRoot);
+      try {
+        const view = await other.terminal(parentId);
+        await view.composition(true);
+        await actorCommand(view, "ime", ["tasks"]);
+        await report();
+        assert.equal((await pending())?.canSendNow, false);
+        assert.deepEqual(await send(), { sent: false, remaining: 1 });
+        if (disconnect) {
+          await other.close();
+          other = undefined;
+        } else await view.composition(false);
+        await parent.output("reported");
+        assert.equal(await pending(), undefined);
+      } finally {
+        await other?.close();
+      }
+    }));
+
+test("通知本文の描画中のキーは Enter の後に届き、次の通知は保留される", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const { parent, ask, report, pending } = await notificationTeam(
+      client,
+      dataRoot,
+      true,
+    );
+    const first = ask();
+    await parent.output("[iori] Worker");
+    await parent.input("next");
+    await first;
+    await report();
+    assert.equal((await pending())?.items[0]?.kind, "report");
+    await parent.output(
+      /SUBMITTED:\[iori\][^\r\n]+asked a question[^\r\n]*\r?\nnext/u,
+    );
+    await parent.input("\r");
+    await parent.output(/SUBMITTED:next\r?\n.*SUBMITTED:\[iori\].+reported/su);
+  }));
+
+test("親が iori tasks で確認すると同じ子からの未送信の質問と報告が消える", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const { parent, ask, report, pending } = await notificationTeam(
+      client,
+      dataRoot,
+    );
+    await parent.composition(true);
+    await actorCommand(parent, "ime", ["tasks"]);
+    await ask();
+    await report();
+    assert.deepEqual(
+      (await pending())?.items.map((item) => item.kind),
+      ["question", "report"],
+    );
+    await actorCommand(parent, "read-tasks", ["tasks"]);
+    assert.equal(await pending(), undefined);
+    assert.equal(
+      (await actorCommand(parent, "read-again", ["tasks"])).data.children[0]
+        .parentNoticePending,
+      undefined,
+    );
+  }));
+
+test("保留した報告を明示的に送信でき、再度の送信は何もしない", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const { parent, report, send } = await notificationTeam(
+      client,
+      dataRoot,
+      true,
+    );
+    await parent.input("draft");
+    await parent.output("draft");
+    await report();
+    assert.deepEqual(await send(), { sent: true, remaining: 0 });
+    await parent.output(/SUBMITTED:draft\[iori\].+reported/u);
+    assert.deepEqual(await send(), { sent: false, remaining: 0 });
+  }));
+
+test("CLI 停止で保留した回答が画面から消え、送信操作でも再送しない", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const { child, parent, childId, terminalId, events, send, pending } =
+      await notificationTeam(client, dataRoot);
+    await child.composition(true);
+    await child.input('{"id":"ime","hook":"SessionStart"}\r');
+    await child.output("ACTOR_HOOK:ime");
+    await actorCommand(parent, "answer", [
+      "send",
+      childId,
+      "--kind",
+      "answer",
+      "--body",
+      "Go",
+    ]);
+    assert.equal((await pending(terminalId))?.items[0]?.kind, "answer");
+    await actorCommand(parent, "stop", ["stop", childId]);
+    await events.waitFor(
+      (e) =>
+        e.type === "teams.child.updated" &&
+        e.child.id === childId &&
+        e.child.state === "stopped",
+    );
+    assert.equal(await pending(terminalId), undefined);
+    assert.deepEqual(await send(terminalId), { sent: false, remaining: 0 });
   }));

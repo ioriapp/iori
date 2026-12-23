@@ -52,6 +52,7 @@ export interface TerminalSubscriber {
   writing: boolean;
   finishWhenDrained: boolean;
   detached: boolean;
+  onDetach?: (subscriber: TerminalSubscriber) => void;
   sizeSuperseded: boolean;
 }
 
@@ -184,6 +185,7 @@ async function flush(
     if (subscriber.finishWhenDrained && !subscriber.detached) {
       subscriber.detached = true;
       runtime.subscribers.delete(subscriber);
+      subscriber.onDetach?.(subscriber);
       await subscriber.stream.finish().catch(() => undefined);
       await subscriber.stream.stop(0).catch(() => undefined);
     }
@@ -204,6 +206,7 @@ export function detachSubscriber(
   subscriber.queuedBytes = 0;
   subscriber.queuedOutputBytes = 0;
   runtime.subscribers.delete(subscriber);
+  subscriber.onDetach?.(subscriber);
   resumeIfCaughtUp(runtime);
   if (preserveInput) {
     subscriber.sizeSuperseded = true;

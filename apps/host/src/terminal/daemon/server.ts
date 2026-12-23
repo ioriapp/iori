@@ -320,6 +320,12 @@ export async function runTerminalDaemon(root: string, endpoint: string) {
           scrollbackRows,
         });
       },
+      async screenState(id) {
+        const session = sessions.get(id);
+        if (!session?.child) return undefined;
+        await session.parsed;
+        return session.emulator.getScreenState();
+      },
       async visibleLines(id) {
         const session = sessions.get(id);
         if (!session?.child) return undefined;
@@ -443,7 +449,10 @@ export async function runTerminalDaemon(root: string, endpoint: string) {
         return { pid: child.pid };
       },
       write(id, data) {
-        sessions.get(id)?.child?.write(data);
+        const session = sessions.get(id);
+        if (!session?.child || session.exit || session.stopping)
+          throw new Error("Terminal is stopped");
+        session.child.write(data);
       },
       resize(id, cols, rows) {
         const s = sessions.get(id);

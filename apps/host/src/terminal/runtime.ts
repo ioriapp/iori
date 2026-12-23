@@ -22,12 +22,21 @@ import {
   type NativeConnection,
 } from "./output-pump.ts";
 import { ApprovalBroker } from "../cli/approval-broker.ts";
-import { CliInput, initialPromptReadyWhen } from "./cli-input.ts";
+import {
+  CliInput,
+  initialPromptReadyWhen,
+  noteApprovalInput,
+} from "./cli-input.ts";
 import { commitAtomicFile } from "../fs/atomic-write.ts";
 import { restoreIssueSetups } from "../automations/issue-setup.ts";
 import { copyDeliveryFile } from "../fs/delivery-file.ts";
 import { filterKittyKeyReleases } from "./kitty-key-release.ts";
-import { isNonKeyTerminalInput } from "./non-key-input.ts";
+import {
+  plainKey,
+  isInterruptKey,
+  isUserKey,
+  pressedKeys,
+} from "./user-input-guard.ts";
 import { CliRepeatedOutputMonitor } from "./cli-repeated-output-monitor.ts";
 import { CliStallMonitor } from "./cli-stall-monitor.ts";
 import type { TeamInputKey } from "../teams/commands.ts";
@@ -58,6 +67,7 @@ import {
   type TerminalServerMessage,
   type TerminalSnapshot as WireSnapshot,
   type TerminalSummary,
+  type TerminalPendingNotification,
   type TerminalViewAttributes,
   type TerminalWindowsPty,
 } from "@iori/protocol";
@@ -309,6 +319,8 @@ export class TerminalRuntime {
     noteCliInput: (session, preserve) => this.#noteCliInput(session, preserve),
     updateCliState: (session, state) => this.#updateCliState(session, state),
     saveCli: (session) => this.#saveCli(session),
+    pendingChanged: (session) => this.#pendingChanged(session),
+    flushInput: (session) => this.#flushInput(session),
     reportRuntimeError: (session) => this.#reportRuntimeError(session),
     delivered: (id) => this.onDelivered?.(id),
     rejected: (id) => {
@@ -389,15 +401,31 @@ export class TerminalRuntime {
       }
     }
   }
-  cancelPendingDelivery(terminalId: string, id: string) {
+  sendNotifications(id: string) {
+    return this.#input.sendNotifications(this.#runtimes.get(id));
+  }
+  #pendingChanged(runtime: TerminalSession) {
+    this.#saveCli(runtime);
+    this.#publish({
+      type: "terminal.updated",
+      terminal: this.#summary(runtime.record),
+    });
+  }
+  cancelParentNotices(terminalId: string) {
     const runtime = this.#runtimes.get(terminalId);
     if (!runtime) return;
-    const index = runtime.pendingLines.findIndex(
-      (line) => line.deliveryId === id,
-    );
-    if (index === -1) return;
-    runtime.pendingLines.splice(index, 1);
-    this.#saveCli(runtime);
+    const lines = runtime.pendingLines.filter((line) => {
+      if (
+        !line.deliveryId?.startsWith("parent-notice:") &&
+        !line.deliveryId?.startsWith("parent-resume:")
+      )
+        return true;
+      line.started?.resolve(false);
+      return false;
+    });
+    if (lines.length === runtime.pendingLines.length) return;
+    runtime.pendingLines = lines;
+    this.#pendingChanged(runtime);
   }
   bindDelivery(id: string, delivered: () => void, terminalId?: string) {
     const sessions = terminalId
@@ -428,12 +456,14 @@ export class TerminalRuntime {
     line: string,
     delivered?: () => void,
     deliveryId?: string,
+    notification?: Omit<TerminalPendingNotification, "id">,
   ): Promise<"queued" | "delivered"> {
     return this.#input.sendLine(
       this.#runtimes.get(id),
       line,
       delivered,
       deliveryId,
+      notification,
     );
   }
   async saveStoppedScreen(id: string) {
@@ -655,10 +685,15 @@ export class TerminalRuntime {
         pendingCommand: runtime.pendingCliCommand,
         initialInput: runtime.initialInput,
         initialDeliveryIds: runtime.initialDeliveryIds,
-        pendingLines: runtime.pendingLines.map(({ line, deliveryId }) => ({
-          line,
-          deliveryId,
-        })),
+        userTyping: runtime.inputGuard.userTyping || undefined,
+        pasting: runtime.inputGuard.pasting || undefined,
+        pendingLines: runtime.pendingLines.map(
+          ({ line, deliveryId, notification }) => ({
+            line,
+            deliveryId,
+            notification,
+          }),
+        ),
       },
     };
     if (JSON.stringify(saved.runtime) !== JSON.stringify(next.runtime))
@@ -706,6 +741,7 @@ export class TerminalRuntime {
           ?.waitForInputCursor ||
           runtime.showCursor);
       runtime.cliStatus = state?.status;
+      runtime.awaitingApprovalAnswer = runtime.cliStatus?.state === "waiting";
       if (runtime.cliStatus?.attention?.approval)
         delete runtime.cliStatus.attention.approval;
       if (
@@ -722,6 +758,8 @@ export class TerminalRuntime {
       runtime.ptyEnvironmentHashes = state?.ptyEnvironmentHashes;
       runtime.initialInput = state?.initialInput;
       runtime.pendingLines = state?.pendingLines ?? [];
+      runtime.inputGuard.userTyping = state?.userTyping ?? false;
+      runtime.inputGuard.pasting = state?.pasting ?? false;
       runtime.initialDeliveryIds = state?.initialDeliveryIds;
       runtime.shellReady = state?.shellReady || runtime.modes.bracketedPaste;
       if (shellDialect(shell) === "posix") {
@@ -1239,6 +1277,7 @@ export class TerminalRuntime {
           this.#store.saveTerminalSetup(id, runtime.setup);
           if (saved) {
             runtime.cliExitNotified = false;
+            runtime.resetInput();
             runtime.cli = saved.cli;
             runtime.initialInput = launch
               ? launch.initialInput
@@ -1449,6 +1488,7 @@ export class TerminalRuntime {
     runtime.persistGeneration++;
     runtime.cliExitNotified = false;
     runtime.cliEnteredForeground = false;
+    runtime.resetInput();
     runtime.cli = saved.cli;
     runtime.hooks = hooks;
     runtime.cliReady = false;
@@ -1736,6 +1776,7 @@ export class TerminalRuntime {
             finishWhenDrained: false,
             detached: false,
             sizeSuperseded: false,
+            onDetach: (view) => this.#composition(runtime, view, false),
           };
           // A replacement stream keeps this view's identity while accepted
           // input can still be draining on its predecessor. Deliver that input,
@@ -1961,6 +2002,7 @@ export class TerminalRuntime {
       ? this.#store.readTeamCurrent(teamId)?.saved.name
       : undefined;
     const teamGoal = conversation?.plan?.goal?.trim() || undefined;
+    const pendingNotifications = runtime?.pendingNotifications;
     return {
       ...toSummary(record, runtime?.cwdReported ?? false),
       ...(storedCommand
@@ -2008,6 +2050,7 @@ export class TerminalRuntime {
           }
         : {}),
       ...(runtime?.cli ? { cli: withCurrentCliIcon(runtime.cli) } : {}),
+      ...(pendingNotifications ? { pendingNotifications } : {}),
       ...(runtime?.cli && presentedStatus
         ? { cliStatus: presentedStatus }
         : {}),
@@ -2084,6 +2127,11 @@ export class TerminalRuntime {
     if (!next || !runtime.cli || runtime.stopped || this.#stopping) return;
     if (next.state !== "active" || runtime.cliStatus?.state !== "active")
       this.#repeatedOutput.reset(runtime);
+    // A CLI may stay in "waiting" throughout tool execution. A new request
+    // can also have exactly the same summary as the one just answered.
+    if (next.state !== "waiting") runtime.awaitingApprovalAnswer = false;
+    else if (runtime.cliStatus?.state !== "waiting" || next.attention)
+      runtime.awaitingApprovalAnswer = true;
     const pending = runtime.cliStatus?.attention?.approval;
     if (pending && !next.attention?.approval) {
       if (next.state === "waiting" && next.attention?.kind === "approval") {
@@ -2159,6 +2207,15 @@ export class TerminalRuntime {
     if (hadStall) {
       runtime.notifications = runtime.notifications
         .then(() => this.onCliStallCleared?.(runtime.record.id))
+        .catch(() => this.#reportRuntimeError(runtime));
+    }
+    if (next.state === "waiting" && runtime.automaticDeliveryActive) {
+      runtime.wakeAutomatic?.();
+      void runtime
+        .runSerial(async () => {
+          runtime.automaticDeliveryActive = false;
+          await this.#flushInput(runtime);
+        })
         .catch(() => this.#reportRuntimeError(runtime));
     }
     runtime.submissionStateChanged?.();
@@ -2440,6 +2497,12 @@ export class TerminalRuntime {
               payload.hook_event_name !== "SessionEnd"
             )
               runtime.userInputSinceActivity = false;
+            if (
+              next &&
+              (payload.hook_event_name === "UserPromptSubmit" ||
+                next.state === "done")
+            )
+              runtime.inputGuard.confirmed();
             this.#updateCliState(runtime, next);
             if (next?.state === "done")
               this.#refreshUsageAfterResponse(runtime);
@@ -3095,6 +3158,7 @@ export class TerminalRuntime {
     }
     if (sizeChanged) {
       runtime.persistGeneration++;
+      if (runtime.record.cols !== cols) runtime.inputGuard.resized();
       runtime.record.cols = cols;
       runtime.record.rows = rows;
       runtime.pty?.resize(cols, rows);
@@ -3168,6 +3232,10 @@ export class TerminalRuntime {
         }
         if (runtime.stopped || this.#store.isPreviousParent(runtime.record.id))
           return;
+        if (message.kind === "terminal.composition") {
+          this.#composition(runtime, subscriber, message.active);
+          return;
+        }
         if (message.kind === "terminal.theme") {
           subscriber.viewAttributes = message.viewAttributes;
           if (runtime.sizeOwnerViewId === subscriber.viewId) {
@@ -3253,28 +3321,162 @@ export class TerminalRuntime {
             });
           return;
         }
-        try {
-          if (!runtime.pty) throw new Error("CLI is stopped");
-          await runtime.pty.write(data);
-        } catch {
-          queueFrame(runtime, subscriber, {
-            kind: "terminal.error",
-            message:
-              "Input could not be sent. Check the connection before continuing.",
-          });
+        const key = isUserKey(data, message.origin);
+        // A lone Enter submits the notification. After buffered text it
+        // belongs to the user's next line and must stay behind that text.
+        const pressed = pressedKeys(data);
+        const manualEnter =
+          plainKey(pressed) === "\r" && !runtime.bufferedUserInput.length;
+        // Esc while answering an approval rejects the tool, not the pending notification.
+        const interrupt = isInterruptKey(pressed);
+        if (
+          key &&
+          !runtime.awaitingApprovalAnswer &&
+          ((runtime.automaticDeliveryActive && !manualEnter) ||
+            (interrupt && runtime.wakeAutomatic))
+        ) {
+          runtime.bufferedUserInput.push({ data: pressed, subscriber });
+          if (interrupt) {
+            runtime.automaticDeliveryResult ??= "aborted";
+            runtime.wakeAutomatic?.();
+            runtime.submissionStateChanged?.();
+            runtime.automaticDeliveryActive = false;
+            await this.#flushInput(runtime);
+          }
           return;
         }
-        if (message.origin !== "scroll" && !isNonKeyTerminalInput(data)) {
-          runtime.userInputSinceActivity = true;
-          this.#noteCliInput(runtime);
-          this.onCliInput?.(runtime.record.id);
-        }
-        this.#updateCliState(
-          runtime,
-          runtime.hooks?.onInput?.(data, runtime.cliStatus),
-        );
+        await this.#writeInput(runtime, subscriber, data, key);
       });
     }
+  }
+
+  #composition(
+    runtime: TerminalSession,
+    subscriber: TerminalSubscriber,
+    active: boolean,
+  ) {
+    const subscribers = runtime.composingSubscribers;
+    if (active) {
+      if (subscriber.detached || !runtime.cli || subscribers.has(subscriber))
+        return;
+      subscribers.add(subscriber);
+    } else if (!subscribers.delete(subscriber)) return;
+    runtime.submissionStateChanged?.();
+    this.#input.sendPendingLines(runtime);
+    if (runtime.pendingNotifications)
+      this.#publish({
+        type: "terminal.updated",
+        terminal: this.#summary(runtime.record),
+      });
+  }
+
+  async #flushInput(runtime: TerminalSession) {
+    for (const { data, subscriber } of runtime.bufferedUserInput.splice(0))
+      await this.#writeInput(runtime, subscriber, data, true);
+  }
+
+  async #writeInput(
+    runtime: TerminalSession,
+    subscriber: TerminalSubscriber,
+    data: string,
+    key: boolean,
+  ) {
+    const guard = runtime.inputGuard;
+    const typing = guard.userTyping;
+    const pasting = guard.pasting;
+    let checkScreen = false;
+    const pressed = plainKey(pressedKeys(data));
+    try {
+      if (!runtime.pty || runtime.ptyExited) throw new Error("CLI is stopped");
+      if (key && runtime.cli && runtime.awaitingApprovalAnswer) {
+        await runtime.pty.write(data);
+        noteApprovalInput(runtime, pressed);
+      } else if (key && runtime.cli) {
+        const before =
+          !guard.blocksDelivery && pressed !== "\r"
+            ? await this.#remote.channel
+                .call("screenState", runtime.record.id)
+                .catch(() => undefined)
+            : undefined;
+        await runtime.pty.write(data);
+        clearTimeout(runtime.baselineTimer);
+        checkScreen = guard.input(data, before);
+        if (!checkScreen) runtime.baselineSequence = undefined;
+        // A manual Enter can finish an already written notification. An
+        // approval answer or pasted carriage return never submits its text.
+        if (pressed === "\r" && !pasting && runtime.wakeAutomatic) {
+          runtime.automaticDeliveryResult ??= "submitted";
+          runtime.wakeAutomatic();
+        }
+      } else await runtime.pty.write(data);
+    } catch {
+      queueFrame(runtime, subscriber, {
+        kind: "terminal.error",
+        message:
+          "Input could not be sent. Check the connection before continuing.",
+      });
+      return;
+    }
+    if (key) {
+      runtime.userInputSinceActivity = true;
+      this.#noteCliInput(runtime);
+      this.onCliInput?.(runtime.record.id);
+      if (typing !== guard.userTyping || pasting !== guard.pasting)
+        this.#saveCli(runtime);
+      if (checkScreen) this.#checkBaseline(runtime);
+      if (!guard.blocksDelivery) {
+        runtime.submissionStateChanged?.();
+        this.#input.sendPendingLines(runtime);
+      }
+    }
+    this.#updateCliState(
+      runtime,
+      runtime.hooks?.onInput?.(pressed, runtime.cliStatus),
+    );
+  }
+
+  #checkBaseline(runtime: TerminalSession) {
+    const guard = runtime.inputGuard;
+    const generation = guard.generation;
+    const outputSequence = (runtime.baselineSequence ??= runtime.sequence);
+    const started = Date.now();
+    const check = () => {
+      void runtime
+        .runSerial(async () => {
+          if (
+            runtime.inputGuard !== guard ||
+            guard.generation !== generation ||
+            runtime.stopped ||
+            this.#stopping
+          )
+            return;
+          const now = Date.now();
+          const delay = Math.min(
+            400 - (now - started),
+            150 - (now - (runtime.lastOutputAt ?? started)),
+          );
+          if (delay > 0) {
+            runtime.baselineTimer = setTimeout(check, delay);
+            return;
+          }
+          runtime.baselineSequence = undefined;
+          runtime.baselineTimer = undefined;
+          const state =
+            runtime.sequence === outputSequence
+              ? undefined
+              : await this.#remote.channel
+                  .call("screenState", runtime.record.id)
+                  .catch(() => undefined);
+          const typing = guard.userTyping;
+          guard.screenSettled(state);
+          if (typing !== guard.userTyping) this.#saveCli(runtime);
+          if (guard.blocksDelivery) return;
+          runtime.submissionStateChanged?.();
+          this.#input.sendPendingLines(runtime);
+        })
+        .catch(() => this.#reportRuntimeError(runtime));
+    };
+    runtime.baselineTimer = setTimeout(check, 150);
   }
 
   #markDirty(runtime: TerminalSession): void {

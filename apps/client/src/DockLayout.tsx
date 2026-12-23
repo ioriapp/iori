@@ -81,7 +81,6 @@ import { TerminalNumber } from "./terminal/TerminalNumber.tsx";
 import { withTerminalNumber } from "./terminal/terminal-disambiguation.ts";
 import {
   focusAfterDockLayout,
-  PanelView,
   tabIcon,
   tabTitle,
   type WorkspacePanelRenderer,
@@ -105,6 +104,7 @@ import {
 import { tabActivationTakesFocus } from "./workspace/tab-focus.ts";
 import { ParentSessionMenuItems } from "./teams/ParentSessionMenuItems.tsx";
 import { keepDialogFocus } from "./teams/editor/EditorPrimitives.tsx";
+import { PanelSlot } from "./workspace/panel-portal.tsx";
 import "./dock.css";
 
 export type { DockGroup };
@@ -330,7 +330,7 @@ function DockPanel(panel: IDockviewPanelProps<{ tabId: string }>) {
         dropSidebarView(payload, panel.api.group, dropDirection(event));
       }}
     >
-      <PanelView
+      <PanelSlot
         tab={tab}
         panelId={panel.api.id}
         renderPanel={renderPanel}

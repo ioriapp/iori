@@ -6,6 +6,7 @@ import type {
   CliSession,
   CliStatus,
   TerminalModes,
+  TerminalPendingNotification,
   TerminalOscLinkRange,
   TerminalRunCommand,
   TerminalSummary,
@@ -37,7 +38,13 @@ export interface StoredCli {
     ptyEnvironmentHashes?: Record<string, string>;
     pendingCommand?: string;
     initialInput?: string;
-    pendingLines: { line: string; deliveryId?: string }[];
+    userTyping?: boolean;
+    pasting?: boolean;
+    pendingLines: {
+      line: string;
+      deliveryId?: string;
+      notification?: TerminalPendingNotification;
+    }[];
     initialDeliveryIds?: string[];
   };
 }

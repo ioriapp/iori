@@ -1,5 +1,6 @@
 import * as v from "valibot";
 import {
+  schema,
   record,
   fail,
   boolean,
@@ -256,6 +257,10 @@ export const coreMethods = {
     {
       parse: (value) => ({ path: string(record(value).path, "path") }),
     },
+  ),
+  "terminal.notifications.send": method(
+    v.object({ terminalId: identifier }),
+    schema(v.object({ sent: v.boolean(), remaining: integer(0) })),
   ),
   "terminal.approval.respond": method(
     v.object({

@@ -159,6 +159,14 @@ export async function handleTerminal(
     case "terminal.finalScreen":
       response = await finalScreen(store, request.params);
       break;
+    case "terminal.notifications.send":
+      response = {
+        ok: true,
+        result: await host.terminalManager.sendNotifications(
+          request.params.terminalId,
+        ),
+      };
+      break;
     case "terminal.seen":
       response = {
         ok: true,

@@ -17,6 +17,7 @@ import { lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import {
   type CliStatus,
+  type TerminalPendingNotificationKind,
   type RecordsFilter,
   childTeamText,
   childRequestText,
@@ -453,6 +454,7 @@ export class TeamManager {
             await manager.#sendParentNotice(
               conversationId,
               teamStallNotice(pending),
+              "unresponsive",
             );
           }, `stall-notice:${conversationId}`)
           .catch(() => {
@@ -496,6 +498,7 @@ export class TeamManager {
         void manager.#sendParentNotice(
           conversation.id,
           teamPendingUpdatesNotice(targets.length),
+          "resume",
           targets,
           `parent-resume:${conversation.id}:${randomUUID()}`,
         );
@@ -1381,6 +1384,7 @@ export class TeamManager {
             this.#saveChild(child);
           },
           `background-wake:${child.id}:${current.since}:${now}`,
+          { kind: "background_wake", createdAt: now },
         );
       }, child.id).catch(() => {
         current.pending = false;
@@ -1472,6 +1476,7 @@ export class TeamManager {
         await this.#sendParentNotice(
           conversationId,
           teamCheckInNotice(pending),
+          "check",
         );
       }, `check-in:${conversationId}`).catch(() => {
         console.error("Team CLI check-in notification failed");
@@ -2026,12 +2031,9 @@ export class TeamManager {
         children: data,
       };
       // This response is the parent's acknowledgement of the pending notices.
+      this.terminals.cancelParentNotices(conversation.terminalId);
       for (const child of children) {
-        if (!child.parentNoticePending) continue;
-        const id = child.parentNoticeDeliveryId;
-        if (id?.startsWith("parent-resume:"))
-          this.terminals.cancelPendingDelivery(conversation.terminalId, id);
-        this.#clearParentNotice(child);
+        if (child.parentNoticePending) this.#clearParentNotice(child);
       }
       return ok(JSON.stringify(result, null, 2), result);
     }
@@ -2212,6 +2214,9 @@ export class TeamManager {
             await this.terminals.sendLine(
               child.terminalId,
               `[iori] ${message}`,
+              undefined,
+              undefined,
+              { kind: "request", createdAt: Date.now() },
             );
         }
         for (const terminal of otherTerminals) {
@@ -2571,6 +2576,12 @@ export class TeamManager {
                 `[iori] No available candidate for this delegation. Edit the team, then run iori tasks.`,
                 () => this.#noticeDelivered([child], id),
                 id,
+                {
+                  kind: "no_candidate",
+                  roleName: child.role?.name ?? child.roleName,
+                  title: child.title,
+                  createdAt: Date.now(),
+                },
               )
               .catch(() => {});
           }
@@ -2943,6 +2954,14 @@ export class TeamManager {
         child.failure,
         child.cliError ? child.task : undefined,
       ),
+      (
+        {
+          reported: "report",
+          "asked a question": "question",
+          failed: "failed",
+          "is idle without a report or question": "no_report",
+        } as const
+      )[event],
       [child],
       `parent-notice:${child.id}:${randomUUID()}`,
     );
@@ -2950,8 +2969,9 @@ export class TeamManager {
   async #sendParentNotice(
     conversationId: string,
     text: string,
+    kind: TerminalPendingNotificationKind,
     targets: TeamChild[] = [],
-    deliveryId?: string,
+    deliveryId = `parent-notice:${conversationId}:${randomUUID()}`,
   ): Promise<void> {
     const notices = this.#handoffs.get(conversationId);
     if (notices) {
@@ -2960,6 +2980,7 @@ export class TeamManager {
           void this.#sendParentNotice(
             conversationId,
             text,
+            kind,
             targets,
             deliveryId,
           ),
@@ -2988,10 +3009,18 @@ export class TeamManager {
       .sendLine(
         conversation.terminalId,
         text + reminder,
-        deliveryId
-          ? () => this.#noticeDelivered(targets, deliveryId)
-          : undefined,
+        () => this.#noticeDelivered(targets, deliveryId),
         deliveryId,
+        {
+          kind,
+          createdAt: now,
+          ...(targets.length === 1
+            ? {
+                roleName: targets[0]!.role?.name ?? targets[0]!.roleName,
+                title: targets[0]!.title,
+              }
+            : {}),
+        },
       )
       .catch(() => {});
   }
@@ -3101,9 +3130,17 @@ export class TeamManager {
   async #deliverMessage(
     child: TeamChild,
     file: string,
-    type = "message",
+    type: "message" | "answer" | "request" | "revise" = "message",
     prefix = "",
   ): Promise<"queued" | "delivered"> {
+    const kind =
+      type === "message"
+        ? basename(file).startsWith("answer-")
+          ? "answer"
+          : basename(file).startsWith("revise-")
+            ? "revise"
+            : "request"
+        : type;
     const deliveredFile = await copyDeliveryFile(
       file,
       this.#childDeliveries.get(child.id)!,
@@ -3113,6 +3150,7 @@ export class TeamManager {
       `${prefix}[iori] Parent ${type}: Open the file ${deliveredFile} with your file-reading tool (it is a normal file, not an iori command) and follow the message.`,
       () => this.#delivered(child, file),
       file,
+      { kind, createdAt: Date.now() },
     );
   }
   #delivered(child: TeamChild, file: string) {

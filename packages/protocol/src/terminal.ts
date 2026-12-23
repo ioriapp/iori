@@ -27,7 +27,36 @@ export interface TerminalRunCommand {
   state: "running" | "exited";
   exitCode?: number;
 }
+export const pendingNotificationKinds = [
+  "report",
+  "question",
+  "no_report",
+  "failed",
+  "unresponsive",
+  "check",
+  "no_candidate",
+  "resume",
+  "answer",
+  "request",
+  "revise",
+  "background_wake",
+] as const;
+export type TerminalPendingNotificationKind =
+  (typeof pendingNotificationKinds)[number];
+export interface TerminalPendingNotification {
+  id: string;
+  kind: TerminalPendingNotificationKind;
+  roleName?: string;
+  title?: string;
+  createdAt: number;
+}
+export interface TerminalPendingNotificationsState {
+  items: TerminalPendingNotification[];
+  /** False while the CLI awaits approval or a subscriber is composing text. */
+  canSendNow: boolean;
+}
 export interface TerminalSummary {
+  pendingNotifications?: TerminalPendingNotificationsState;
   runCommand?: TerminalRunCommand;
   id: string;
   /** Stable within the worktree. Child and previous parent sessions have none. */
@@ -209,6 +238,7 @@ export type TerminalOpenStream = v.InferOutput<typeof openStream>;
 export const terminalOpenStreamSchema = schema(openStream);
 const clientMessages = v.variant("kind", [
   v.object({ kind: v.literal("terminal.seen") }),
+  v.object({ kind: v.literal("terminal.composition"), active: v.boolean() }),
   v.pipe(
     v.object({
       kind: v.literal("terminal.input"),

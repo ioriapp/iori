@@ -98,7 +98,9 @@ async function desktopEditors(
           }),
         );
       } else if (command === "native_ssh_candidates") {
-        socket.send(JSON.stringify({ id, result: ["build-alias"] }));
+        socket.send(
+          JSON.stringify({ id, result: ["build-alias", "build-alias-dev"] }),
+        );
       } else {
         if (command === "native_initial_state") initial = id;
         bridge.send(message);
@@ -322,11 +324,16 @@ test(
     await expect(saveOpen).toBeDisabled();
     await ssh.fill("build-");
     await expect(
-      page.getByRole("option", { name: "build-alias" }),
+      page.getByRole("option", { name: "build-alias", exact: true }),
     ).toBeVisible();
+    await ssh.fill("BUILD-ALIAS");
+    await expect(ssh).toHaveAttribute("aria-expanded", "true");
+    const otherAlias = page.getByRole("option", { name: "build-alias-dev" });
+    await expect(otherAlias).toBeVisible();
     await ssh.press("ArrowDown");
     await ssh.press("Enter");
     await expect(ssh).toHaveValue("build-alias");
+    await expect(otherAlias).toBeHidden();
     await saveOpen.click();
     expect(await requests.next()).toMatchObject({
       mode: "ssh",
