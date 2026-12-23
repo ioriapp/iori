@@ -139,6 +139,8 @@ export type CodeEditorHandle = {
   reload(): Promise<void>;
   isDirty(): boolean;
   hasPendingChanges(): boolean;
+  waitForPendingSave(): Promise<boolean>;
+  editorPosition(): { line: number; column?: number } | undefined;
   markConflict(): void;
   hasConflict(): boolean;
   hasSaveError(): boolean;
@@ -511,6 +513,7 @@ export function CodeEditorSurface({
   const [docLineCount, setDocLineCount] = useState(1);
   const [contextSnapshot, setContextSnapshot] = useState<{
     hasText: boolean;
+    editorPosition?: { line: number; column?: number };
     lines?: { start: number; end: number };
     hasLineSelection: boolean;
   }>({ hasText: false, hasLineSelection: false });
@@ -623,6 +626,28 @@ export function CodeEditorSurface({
       savingRef.current ||
       conflictRef.current ||
       Boolean(saveErrorRef.current),
+    [],
+  );
+  const editorPosition = useCallback(
+    (point?: { y: number; gutter: boolean }) => {
+      const view = viewRef.current;
+      if (!view?.state.doc.length || !loadedRef.current) return;
+      const { doc, selection } = view.state;
+      const range = latestPositionRef.current.selection;
+      const offset = selection.main.from;
+      const line = doc.lineAt(offset);
+      if (point) {
+        const clicked = view.lineBlockAtHeight(point.y - view.documentTop);
+        const number = doc.lineAt(clicked.from).number;
+        if (
+          point.gutter ||
+          (number !== line.number && selection.main.empty && !range)
+        )
+          return { line: number };
+      }
+      if (range) return { line: Math.min(range.start, range.end) + 1 };
+      return { line: line.number, column: offset - line.from + 1 };
+    },
     [],
   );
   const markConflict = useCallback(() => {
@@ -1143,6 +1168,11 @@ export function CodeEditorSurface({
       save: (force?: boolean) => performSave(Boolean(force)),
       reload,
       hasPendingChanges,
+      editorPosition,
+      waitForPendingSave: async () => {
+        while (inFlightSaveRef.current) await inFlightSaveRef.current;
+        return hasPendingChanges();
+      },
       markConflict,
       isDirty: () => dirtyRef.current,
       hasConflict: () => conflictRef.current,
@@ -1153,6 +1183,7 @@ export function CodeEditorSurface({
     }),
     [
       goToLine,
+      editorPosition,
       hasPendingChanges,
       markConflict,
       reload,
@@ -1575,7 +1606,15 @@ export function CodeEditorSurface({
     }
   }, [goToOpen]);
 
-  const captureContextSnapshot = () => {
+  const captureContextSnapshot = (event: React.MouseEvent) => {
+    const location = editorPosition(
+      event.button === 2
+        ? {
+            y: event.clientY,
+            gutter: !!(event.target as Element).closest(".cm-gutters"),
+          }
+        : undefined,
+    );
     const view = viewRef.current;
     if (!view) {
       setContextSnapshot({ hasText: false, hasLineSelection: false });
@@ -1589,6 +1628,7 @@ export function CodeEditorSurface({
       const end = Math.max(lineSelection.start, lineSelection.end) + 1;
       setContextSnapshot({
         hasText,
+        editorPosition: location,
         lines: { start, end },
         hasLineSelection: true,
       });
@@ -1598,6 +1638,7 @@ export function CodeEditorSurface({
     const endLine = view.state.doc.lineAt(sel.to).number;
     setContextSnapshot({
       hasText,
+      editorPosition: location,
       lines: { start: startLine, end: endLine },
       hasLineSelection: false,
     });
@@ -1914,6 +1955,7 @@ export function CodeEditorSurface({
         path={info.absolutePath}
         relativePath={info.path}
         lines={contextSnapshot.lines}
+        editorPosition={contextSnapshot.editorPosition}
         leadingActions={leadingActions}
         actions={menuActions}
         locale={locale}

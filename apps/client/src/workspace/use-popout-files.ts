@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -7,6 +8,8 @@ import {
   type RefObject,
 } from "react";
 import type { FolderHistoryItem, HostInfo, Worktree } from "@iori/protocol";
+import { ExternalEditorContext } from "../external-editor/menu-actions.tsx";
+import { externalEditorStore } from "../external-editor/store.ts";
 import { connection } from "../connection.ts";
 import type { FilesFlush } from "../files/FilesPane.tsx";
 import type { AgentTarget } from "../forge/AgentTargetPicker.tsx";
@@ -207,6 +210,17 @@ export function usePopoutFiles({
   targetWorktreesRef.current = targetWorktrees;
   const agentTargetsRef = useRef(agentTargets);
   agentTargetsRef.current = agentTargets;
+  const { defaultEditorId, saveDefault, hosts } = useContext(
+    ExternalEditorContext,
+  );
+  useEffect(
+    () =>
+      externalEditorStore.onDestinationSaved((hostKey) => {
+        if (activePopoutRef.current?.hostKey === hostKey)
+          void emitToPopout({ kind: "external-editor-ssh-changed", hostKey });
+      }),
+    [],
+  );
   const preferences = useMemo(
     () => ({
       theme,
@@ -214,8 +228,16 @@ export function usePopoutFiles({
       locale: language,
       closeBehavior: popoutCloseBehavior,
       readingView: readingViewPreferences,
+      externalEditor: defaultEditorId,
     }),
-    [theme, uiFontSize, language, popoutCloseBehavior, readingViewPreferences],
+    [
+      theme,
+      uiFontSize,
+      language,
+      popoutCloseBehavior,
+      readingViewPreferences,
+      defaultEditorId,
+    ],
   );
   const preferencesRef = useRef(preferences);
   preferencesRef.current = preferences;
@@ -302,6 +324,11 @@ export function usePopoutFiles({
         dockPanelId,
         hostKey,
         hostLabel,
+        isLocalHost: localHostKey !== undefined && localHostKey === hostKey,
+        hostOs: host.os,
+        installerSshDestination: initial?.hosts.find(
+          (item) => item.publicKey === hostKey,
+        )?.sshDestination,
         connectionId: connection.connectionIdOf(hostKey) ?? "",
         folderPath: tab.target.folderPath,
         workspacePath: tab.target.folder.workspacePath,
@@ -594,11 +621,21 @@ export function usePopoutFiles({
   // Device preferences apply even when the windows show different worktrees.
   useEffect(() => {
     if (!activePopout) return;
-    const serialized = JSON.stringify(preferences);
+    const { hostKey } = activePopout;
+    const host = hosts.get(hostKey);
+    const message: MainToPopoutMessage = {
+      kind: "preferences",
+      ...preferences,
+      hostKey,
+      isLocalHost: host?.isLocalHost,
+      hostOs: host?.hostOs,
+      installerSshDestination: host?.installerSshDestination,
+    };
+    const serialized = JSON.stringify(message);
     if (serialized === lastPreferencesRef.current) return;
     lastPreferencesRef.current = serialized;
-    void emitToPopout({ kind: "preferences", ...preferences });
-  }, [activePopout, preferences]);
+    void emitToPopout(message);
+  }, [activePopout, preferences, hosts]);
 
   // Sync worktree list changes while viewing the popped-out tab's workspace.
   useEffect(() => {
@@ -666,6 +703,23 @@ export function usePopoutFiles({
         void updateScopeLayout(scopeKey, (state) =>
           selectWorkspaceReadingWorktree(state, tabId, worktreePath),
         );
+      return;
+    }
+    if (message.kind === "external-editor-settings") {
+      externalEditorStore.openSettings(message.target);
+      return;
+    }
+    if (message.kind === "external-editor-default") {
+      void (saveDefault?.(message.editorId) ?? Promise.resolve(false)).then(
+        (ok) =>
+          emitToPopout({ kind: "external-editor-saved", id: message.id, ok }),
+      );
+      return;
+    }
+    if (message.kind === "external-editor-ssh-changed") {
+      if (hosts.has(message.hostKey))
+        void externalEditorStore.loadHostSshDestination(message.hostKey, true);
+      else void externalEditorStore.clearHostSshDestination(message.hostKey);
       return;
     }
     if (message.kind === "reading-view-preferences") {

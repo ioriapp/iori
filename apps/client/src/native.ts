@@ -15,6 +15,15 @@ import type {
   BrowserPreviewServerMessage,
   HostInfo as ProtocolHostInfo,
 } from "@iori/protocol";
+import type {
+  ExternalEditor,
+  ExternalEditorOpenRequest,
+} from "./external-editor/types.ts";
+export type {
+  ExternalEditor,
+  ExternalEditorId,
+  ExternalEditorOpenRequest,
+} from "./external-editor/types.ts";
 import type { ClipboardContent } from "./terminal/terminal-clipboard.ts";
 import { timeStartupRequest } from "./startup-timing.ts";
 
@@ -121,6 +130,10 @@ export const native = {
       receiptPath,
       remove,
     }),
+  externalEditorsList: () =>
+    invoke<ExternalEditor[]>("native_external_editors_list"),
+  openInExternalEditor: (request: ExternalEditorOpenRequest) =>
+    invoke<void>("native_external_editor_open", { request }),
   sshClient: () => invoke<{ available: boolean }>("native_ssh_client"),
   sshCandidates: () => invoke<string[]>("native_ssh_candidates"),
   sshConnect: (

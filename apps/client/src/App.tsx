@@ -1,4 +1,10 @@
 import { closedAppMode, useUnifiedPush } from "./unified-push.ts";
+import { ExternalEditorContext } from "./external-editor/menu-actions.tsx";
+import {
+  externalEditorStore,
+  type ExternalEditorSettingsTarget,
+} from "./external-editor/store.ts";
+import { ExternalEditorDialog } from "./external-editor/ExternalEditorDialog.tsx";
 import { UsagePreferences } from "./usage/preferences.tsx";
 import { ClientInitialization } from "./ClientInitialization.tsx";
 import { ConnectedHostUpdates } from "./updates/ConnectedHostUpdates.tsx";
@@ -201,6 +207,9 @@ function readPreferences(value: unknown): Preferences {
     ...(typeof value.unifiedPushDistributor === "string" &&
     value.unifiedPushDistributor
       ? { unifiedPushDistributor: value.unifiedPushDistributor }
+      : {}),
+    ...(typeof value.externalEditor === "string" && value.externalEditor
+      ? { externalEditor: value.externalEditor }
       : {}),
     language: ["system", "en", "ja"].includes(value.language as string)
       ? (value.language as Preferences["language"])
@@ -412,6 +421,11 @@ function AppContent({
     native.isProductWeb && !!state.initial,
     settingsOpen || !!notification,
   );
+  const [editorSettings, setEditorSettings] =
+    useState<ExternalEditorSettingsTarget>();
+  useEffect(() => {
+    if (!settingsOpen) setEditorSettings(undefined);
+  }, [settingsOpen]);
   const [settingsInitialDetail, setSettingsInitialDetail] = useState(false);
   const [settingsRepository, setSettingsRepository] = useState<string>();
   const [terminalToOpen, setTerminalToOpen] = useState<{
@@ -433,11 +447,42 @@ function AppContent({
   preferencesRef.current = preferences;
   const preferencesReady = useRef(false);
   const pendingPreferences = useRef(new Map<string, PreferenceChange>());
+  const failedEditorChoice = useRef<PreferenceChange | undefined>(undefined);
   const rolledBack = useRef(false);
   const preferencesQueue = useRef<Promise<void>>(Promise.resolve());
   const attemptedSidebarCleanups = useRef(new Set<string>());
   const [preferencesError, setPreferencesError] = useState<"load" | "save">();
   const [preferencesLoaded, setPreferencesLoaded] = useState(false);
+  const clientOs = state.initial?.clientOs;
+  const registeredHosts = state.initial?.hosts;
+  useEffect(() => {
+    void externalEditorStore.initialize(clientOs);
+    for (const host of registeredHosts ?? []) {
+      if (host.publicKey !== state.localHostKey)
+        void externalEditorStore.loadHostSshDestination(host.publicKey);
+    }
+  }, [clientOs, registeredHosts, state.localHostKey]);
+  const editorHosts = useMemo(
+    () =>
+      new Map(
+        (registeredHosts ?? []).map((host) => {
+          const observed = state.observedHosts[host.publicKey];
+          return [
+            host.publicKey,
+            {
+              hostLabel: observed?.hostName ?? host.hostName,
+              hostOs: observed?.os ?? host.os,
+              installerSshDestination:
+                host.sshDestination ?? observed?.sshDestination,
+              isLocalHost:
+                state.localHostKey !== undefined &&
+                state.localHostKey === host.publicKey,
+            },
+          ];
+        }),
+      ),
+    [registeredHosts, state.observedHosts, state.localHostKey],
+  );
   const nativePreferencesLoaded = preferencesLoaded && !native.isProductWeb;
   useEffect(() => {
     if (nativePreferencesLoaded)
@@ -615,13 +660,23 @@ function AppContent({
 
   const savePreferences = useCallback((changes: PreferenceChange[] = []) => {
     const pending = pendingPreferences.current;
+    // An editor choice belongs to this request. Never retry it as part of a later edit.
+    const editorChoice = changes.find(
+      (change) => change.path[0] === "externalEditor",
+    );
     for (const change of changes)
-      pending.set(JSON.stringify(change.path), change);
+      if (change !== editorChoice)
+        pending.set(JSON.stringify(change.path), change);
     if (!preferencesReady.current) return Promise.resolve(false);
     let saved = true;
     preferencesQueue.current = preferencesQueue.current.then(async () => {
-      if (!pending.size || pending !== pendingPreferences.current) return;
+      if (pending !== pendingPreferences.current) {
+        saved = false;
+        return;
+      }
+      if (!pending.size && !editorChoice) return;
       const batch = [...pending.values()];
+      if (editorChoice) batch.push(editorChoice);
       const next = applyPreferences(savedPreferences.current, batch);
       try {
         await native.saveClientPreferences(
@@ -638,10 +693,13 @@ function AppContent({
           preferencesRef.current = next;
           setPreferences(next);
         }
+        failedEditorChoice.current = undefined;
         setPreferencesError(undefined);
       } catch {
         if (pending !== pendingPreferences.current) return;
         saved = false;
+        // Keep this choice only for an explicit retry of this failed save.
+        failedEditorChoice.current = editorChoice;
         rolledBack.current = true;
         // Keep the edits for retry even when controls roll back. The current
         // draft must also remain available when its pane is reopened.
@@ -659,6 +717,8 @@ function AppContent({
 
   const changePreferences = useCallback(
     (change: Partial<Preferences>, automatic = false) => {
+      if ("externalEditor" in change && !preferencesReady.current)
+        return Promise.resolve(false);
       if (automatic) {
         const cleanup = JSON.stringify([
           preferencesRef.current.sidebarCollapsed,
@@ -696,6 +756,20 @@ function AppContent({
     [savePreferences],
   );
 
+  const saveDefault = useCallback(
+    async (externalEditor: string) => {
+      return (await changePreferences({ externalEditor })) === true;
+    },
+    [changePreferences],
+  );
+  const editorContext = useMemo(
+    () => ({
+      hosts: editorHosts,
+      defaultEditorId: preferences.externalEditor,
+      saveDefault,
+    }),
+    [editorHosts, preferences.externalEditor, saveDefault],
+  );
   const changeReadingViewPreferences = useCallback(
     (patch: Partial<ReadingViewPreferences>) => {
       const current =
@@ -909,6 +983,24 @@ function AppContent({
   const setSettingsClose = useCallback((close?: CloseSettings) => {
     settingsCloseRef.current = close;
   }, []);
+  useEffect(
+    () =>
+      externalEditorStore.setOpenSettings((target) => {
+        const show = () => {
+          if (target.section === "connection")
+            void connection.selectHost(target.hostKey);
+          setSettingsInitialDetail(true);
+          setSettingsSection(target.section);
+          setEditorSettings(target);
+          setSettingsOpen(true);
+        };
+        // A popout can request a different section while a draft is open.
+        if (settingsOpenRef.current && settingsCloseRef.current)
+          settingsCloseRef.current(show);
+        else show();
+      }),
+    [],
+  );
   const notificationActions = useMemo(
     () => ({
       setTarget: setWebPresence,
@@ -1054,7 +1146,8 @@ function AppContent({
 
   const retryPreferences = () => {
     if (preferencesError === "save") {
-      void savePreferences();
+      const editor = failedEditorChoice.current;
+      void savePreferences(editor ? [editor] : []);
       return;
     }
     void loadPreferences();
@@ -1598,6 +1691,7 @@ function AppContent({
           onReset={async () => {
             preferencesReady.current = false;
             pendingPreferences.current = new Map();
+            failedEditorChoice.current = undefined;
             rolledBack.current = false;
             savedPreferences.current = defaultPreferences;
             preferencesRef.current = defaultPreferences;
@@ -1970,7 +2064,9 @@ function AppContent({
           setTerminalToOpen({ hostKey, terminalId, nonce: Date.now() });
         }}
       />
+      <ExternalEditorDialog t={t} onDefaultEditorChange={saveDefault} />
       <SettingsDialog
+        editorSettings={editorSettings}
         uninstallActions={uninstallActions}
         onUninstallClose={() => setUninstallDetail(undefined)}
         repositoryPath={settingsRepository}
@@ -2029,26 +2125,28 @@ function AppContent({
     </div>
   );
   return (
-    <UsagePreferences.Provider value={usagePreferences}>
-      <ReadingViewPreferencesProvider
-        value={preferences.readingView}
-        onChange={changeReadingViewPreferences}
-      >
-        <WebBackDepth.Provider value={webDepth}>
-          <WebNotifications.Provider value={notificationActions}>
-            <MobileList.Provider value={mobileList}>
-              {content}
-            </MobileList.Provider>
-            {notification &&
-              createPortal(
-                <div className="pointer-events-auto fixed inset-0 z-(--z-modal) flex bg-background">
-                  <TerminalWaiting t={t} immediate />
-                </div>,
-                document.body,
-              )}
-          </WebNotifications.Provider>
-        </WebBackDepth.Provider>
-      </ReadingViewPreferencesProvider>
-    </UsagePreferences.Provider>
+    <ExternalEditorContext.Provider value={editorContext}>
+      <UsagePreferences.Provider value={usagePreferences}>
+        <ReadingViewPreferencesProvider
+          value={preferences.readingView}
+          onChange={changeReadingViewPreferences}
+        >
+          <WebBackDepth.Provider value={webDepth}>
+            <WebNotifications.Provider value={notificationActions}>
+              <MobileList.Provider value={mobileList}>
+                {content}
+              </MobileList.Provider>
+              {notification &&
+                createPortal(
+                  <div className="pointer-events-auto fixed inset-0 z-(--z-modal) flex bg-background">
+                    <TerminalWaiting t={t} immediate />
+                  </div>,
+                  document.body,
+                )}
+            </WebNotifications.Provider>
+          </WebBackDepth.Provider>
+        </ReadingViewPreferencesProvider>
+      </UsagePreferences.Provider>
+    </ExternalEditorContext.Provider>
   );
 }

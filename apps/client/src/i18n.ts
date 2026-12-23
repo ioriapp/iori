@@ -1,4 +1,47 @@
 const japanese: Record<string, string> = {
+  "External editor": "外部エディター",
+  "Default editor": "既定のエディター",
+  "Automatic ({editor})": "自動（{editor}）",
+  "Automatic (ask every time)": "自動（毎回確認）",
+  "Open in External Editor…": "外部エディターで開く…",
+  "Open in External Editor": "外部エディターで開く",
+  "Open in {editor}": "{editor}で開く",
+  "Open in {editor}…": "{editor}で開く…",
+  "Open in Another Editor…": "別のエディターで開く…",
+  "Set as Default": "既定値として設定",
+  "Open Settings": "設定を開く",
+  "No supported editors were found.": "対応するエディターが見つかりません。",
+  "Could not load the list of editors.":
+    "エディターの一覧を読み込めませんでした。",
+  "{editor} was not found.": "{editor}が見つかりません。",
+  "Could not start {editor}.": "{editor}を起動できませんでした。",
+  "Could not open in {editor}.": "{editor}で開けませんでした。",
+  "Unsaved changes in Files won’t appear in {editor}.":
+    "Filesの未保存の変更は{editor}に反映されません。",
+  "SSH destination (this device only)": "SSHの接続先（このデバイスのみ）",
+  "This destination was used to install iori Host.":
+    "iori Hostのインストールに使った接続先です。",
+  "Save destination and open": "接続先を保存して開く",
+  "{editor} requires the {extension} extension.":
+    "{editor}には拡張機能「{extension}」が必要です。",
+  "No editor with SSH support was found on this device. Install one of the following editors: {editors}.":
+    "このデバイスでSSH接続に対応するエディターが見つかりませんでした。{editors}のいずれかをインストールしてください。",
+  "Enter an alias from ~/.ssh/config, user@host, or user@host:port.":
+    "~/.ssh/configの別名、user@host、user@host:portのいずれかを入力してください。",
+  "Enter the destination without a password.":
+    "パスワードを含めずに入力してください。",
+  "For IPv6 or a nonstandard port, we recommend an alias from ~/.ssh/config.":
+    "IPv6や標準以外のポートを使う場合は、~/.ssh/configの別名をおすすめします。",
+  "Could not load the SSH destination.": "SSHの接続先を読み込めませんでした。",
+  "Could not save the SSH destination. Try again.":
+    "SSHの接続先を保存できませんでした。もう一度お試しください。",
+  "The SSH destination was saved, but {editor} could not be started.":
+    "SSHの接続先は保存しましたが、{editor}を起動できませんでした。",
+  "Change SSH destination…": "SSHの接続先を変更…",
+  "The SSH destination for external editors will be removed. Other connection information and the Host’s device registrations, data, and programs will remain.":
+    "外部エディター用のSSHの接続先を削除します。ほかの接続情報と、Host側のデバイス登録・データ・プログラムは残ります。",
+  SSH: "SSH",
+  Editor: "エディター",
   "files.Rename": "名前の変更",
   "Open files": "開いているファイル一覧",
   "Move…": "移動…",

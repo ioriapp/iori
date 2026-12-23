@@ -1,3 +1,4 @@
+import { externalEditorStore } from "./external-editor/store.ts";
 import {
   hostReconnectPaused,
   loadHostRemovals,
@@ -658,6 +659,10 @@ export class ConnectionController {
       connectedHosts: this.state.connectedHosts.filter((item) => item !== key),
     });
     return Promise.all([
+      externalEditorStore.getSnapshot().enabled &&
+        externalEditorStore.clearHostSshDestination(key).then((ok) => {
+          if (!ok) this.update({ storageError: true });
+        }),
       clearCachedWorkspaceCatalog(key).catch(() =>
         this.update({ storageError: true }),
       ),

@@ -253,6 +253,7 @@ export function MarkdownSurface({
   const [findOpen, setFindOpen] = useState(Boolean(position.query));
   const [findFocus, setFindFocus] = useState(0);
   const [status, setStatus] = useState<string>();
+  const [editorLine, setEditorLine] = useState<number>();
   const [selectedText, setSelectedText] = useState("");
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -605,6 +606,7 @@ export function MarkdownSurface({
         selectable
         path={info.absolutePath}
         lines={{ start: position.line, end: position.line }}
+        editorPosition={{ line: editorLine }}
         actions={[
           ...(selectedText
             ? [
@@ -626,7 +628,13 @@ export function MarkdownSurface({
           className="min-h-0 flex-1 overflow-auto outline-none peer-data-[centered]/error:hidden"
           data-iori-scroll="file-markdown"
           tabIndex={0}
-          onContextMenuCapture={() => {
+          onContextMenuCapture={(event) => {
+            const block = (event.target as Element).closest<HTMLElement>(
+              blockSelector,
+            );
+            setEditorLine(
+              block ? Number(block.dataset.ioriMarkdownLine) : undefined,
+            );
             const selection = window.getSelection();
             setSelectedText(
               selection?.anchorNode &&

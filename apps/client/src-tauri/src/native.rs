@@ -92,6 +92,24 @@ pub(crate) struct NativeContext {
 }
 
 impl NativeContext {
+    pub(crate) async fn has_registered_host(&self, key: &str) -> Result<bool, String> {
+        Ok(self
+            .native_state()
+            .await?
+            .core
+            .hosts()
+            .await?
+            .iter()
+            .any(|host| host.metadata.public_key == key))
+    }
+
+    pub(crate) async fn external_editor_ssh(&self, key: &str) -> Result<Option<String>, String> {
+        let value = self
+            .load_view(&format!("view:external-editor-ssh:{key}"))
+            .await?;
+        Ok(value.and_then(|v| v.as_str().map(String::from)))
+    }
+
     #[cfg(target_os = "android")]
     pub(crate) fn is_saved_document_empty(&self, uri: &str) -> bool {
         self.android_plugin.as_ref().is_ok_and(|plugin| {

@@ -31,11 +31,17 @@ import {
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuTrigger,
 } from "../components/ui/dropdown-menu";
 import { TextRows, type TextPosition } from "../reading/TextRows.tsx";
 import { readErrorCopy, type ReadingTransport } from "../reading/transport.ts";
-import type { MenuAction } from "../reading/PathMenu.tsx";
+import {
+  EditorMenuItems,
+  preserveEditorDialogFocus,
+  useExternalEditorActions,
+} from "../external-editor/menu-actions.tsx";
+import { PathMenu, type MenuAction } from "../reading/PathMenu.tsx";
 import { DiffDocument } from "./DiffDocument.ts";
 import { ReadingError } from "../reading/ReadingError.tsx";
 import { ReadingLoading } from "../reading/ReadingStates.tsx";
@@ -60,6 +66,7 @@ export function isCompactDiffHeader(
 }
 
 export type DiffHeaderProps = {
+  editorActions?: MenuAction[];
   headerRef?: (element: HTMLDivElement | null) => void;
   lead?: ReactNode;
   title: ReactNode;
@@ -83,6 +90,7 @@ export type DiffHeaderProps = {
 };
 
 export function DiffHeader({
+  editorActions = [],
   headerRef,
   lead,
   title,
@@ -105,7 +113,16 @@ export function DiffHeader({
   onFileHistory,
 }: DiffHeaderProps) {
   const t = translator(locale);
+  const editorItems = editorActions.length > 0 && (
+    <>
+      {editorActions[0]?.groupLabel && (
+        <DropdownMenuLabel>{editorActions[0].groupLabel}</DropdownMenuLabel>
+      )}
+      <EditorMenuItems actions={editorActions} dropdown />
+    </>
+  );
   const hasCompactMoreActions = Boolean(
+    editorActions.length ||
     onToggleViewed ||
     (!isImage && !narrow && onSplitChange) ||
     onOpenInFiles ||
@@ -170,7 +187,10 @@ export function DiffHeader({
                   <MoreHorizontal />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
+              <DropdownMenuContent
+                align="end"
+                onCloseAutoFocus={preserveEditorDialogFocus}
+              >
                 {onToggleViewed && (
                   <DropdownMenuCheckboxItem
                     checked={Boolean(viewed)}
@@ -203,6 +223,7 @@ export function DiffHeader({
                     <span>{t("Open in Files")}</span>
                   </DropdownMenuItem>
                 )}
+                {editorItems}
                 {!isImage && (
                   <DropdownMenuCheckboxItem
                     checked={wrap}
@@ -269,6 +290,27 @@ export function DiffHeader({
             >
               <FileCode2 />
             </Button>
+          )}
+          {editorItems && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  data-iori-action="git-diff-more"
+                  aria-label={t("More actions")}
+                  title={t("More actions")}
+                >
+                  <MoreHorizontal />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="end"
+                onCloseAutoFocus={preserveEditorDialogFocus}
+              >
+                {editorItems}
+              </DropdownMenuContent>
+            </DropdownMenu>
           )}
           {!isImage && (
             <Button
@@ -339,6 +381,7 @@ export function DiffHeader({
 
 /** One file's diff: a header line, short notes when needed, and the rows. */
 export function DiffViewer({
+  editorHostKey,
   transport,
   root,
   source,
@@ -374,6 +417,7 @@ export function DiffViewer({
   hunkBusy = false,
   onBackHandler,
 }: {
+  editorHostKey?: string;
   transport: ReadingTransport;
   root: string;
   source: GitDiffSource;
@@ -547,6 +591,23 @@ export function DiffViewer({
     position.selection !== undefined
       ? document.lineOf(position.selection.start)
       : document.firstChangedLine();
+  const editorActions = useExternalEditorActions(editorHostKey ?? "", t);
+  const workingTree =
+    source.kind === "branch" ||
+    (source.kind === "change" && source.area !== "staged");
+  const selected = position.selection;
+  const rightLine =
+    workingTree && !isImage
+      ? document.row(
+          selected
+            ? Math.min(selected.start, selected.end)
+            : (shownHunks[0] ?? 0),
+        )?.newLine
+      : undefined;
+  const externalActions =
+    editorHostKey && !info?.directory
+      ? editorActions(absolutePath, "file", { line: rightLine }, !workingTree)
+      : [];
   const actions: MenuAction[] = [
     ...(onOpenInFiles
       ? [
@@ -558,6 +619,7 @@ export function DiffViewer({
           },
         ]
       : []),
+    ...externalActions,
     ...(onFileHistory
       ? [
           {
@@ -675,7 +737,21 @@ export function DiffViewer({
       <DiffHeader
         headerRef={setHeaderEl}
         lead={lead}
-        title={title}
+        editorActions={externalActions}
+        title={
+          source.kind !== "commit" || externalActions.length ? (
+            <PathMenu
+              path={absolutePath}
+              relativePath={relativePath}
+              locale={locale}
+              actions={externalActions.length ? actions : []}
+            >
+              {title}
+            </PathMenu>
+          ) : (
+            title
+          )
+        }
         comparison={comparison}
         compactHeader={compactHeader}
         narrow={narrow}

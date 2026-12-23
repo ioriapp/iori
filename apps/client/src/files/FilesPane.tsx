@@ -95,6 +95,12 @@ import {
   joinHostPath,
   type RevealInFileManager,
 } from "../reading/local-file-manager.ts";
+import {
+  EditorMenuItems,
+  preserveEditorDialogFocus,
+  useEditorBuffer,
+  useExternalEditorActions,
+} from "../external-editor/menu-actions.tsx";
 import { PathMenu, type MenuAction } from "../reading/PathMenu.tsx";
 import { BreadcrumbPath, FileName } from "../reading/PathEllipsis.tsx";
 import {
@@ -1210,8 +1216,35 @@ function FilesWorkspace({
       : undefined;
   const textual =
     current?.kind === "text" && (canEditText || (current.lineCount ?? 0) > 0);
+  const editorActions = useExternalEditorActions(hostKey, t);
+  useEditorBuffer(
+    hostKey,
+    canEditText ? current?.absolutePath : undefined,
+    editorRef,
+  );
+  const currentPosition = () => {
+    if (current?.kind !== "text") return;
+    if (canEditText) return editorRef.current?.editorPosition();
+    if (!current.lineCount || !position) return;
+    if (rendered) return { line: position.markdown.line };
+    const selected = position.selection;
+    return {
+      line:
+        (selected ? Math.min(selected.start, selected.end) : position.top) + 1,
+    };
+  };
+  const fileActions = (path: string) =>
+    editorActions(
+      current?.path === path
+        ? current.absolutePath
+        : (standalone?.absolutePath ?? joinHostPath(root, path)),
+      current?.path === path && current.kind === "directory"
+        ? "folder"
+        : "file",
+      path === active ? currentPosition : undefined,
+    );
   const menuActions: MenuAction[] = [
-    ...(active ? [saveAction(active)] : []),
+    ...(active ? [saveAction(active), ...fileActions(active)] : []),
     ...(onFileHistory && current
       ? [
           {
@@ -1630,6 +1663,7 @@ function FilesWorkspace({
           <DropdownMenuContent
             align="end"
             onCloseAutoFocus={(event) => {
+              preserveEditorDialogFocus(event);
               const open = openAfterMenu.current;
               if (!open) return;
               openAfterMenu.current = undefined;
@@ -1665,6 +1699,7 @@ function FilesWorkspace({
               ))}
             {menuItem("collapse")}
             {!direct.has("collapse") && <DropdownMenuSeparator />}
+            <EditorMenuItems actions={editorActions(root, "folder")} dropdown />
             {uploads.folderActions("", true).map((item) => (
               <DropdownMenuItem
                 key={item.action}
@@ -1825,6 +1860,7 @@ function FilesWorkspace({
         locale={locale}
         actions={[
           ...(standalone ? openTabAction(active) : []),
+          ...fileActions(active),
           ...revealAction(
             current?.absolutePath ??
               standalone?.absolutePath ??
@@ -2222,7 +2258,20 @@ function FilesWorkspace({
           }
         }}
       >
-        {body}
+        {current &&
+        current.kind !== "text" &&
+        current.kind !== "symlink" &&
+        fileActions(current.path).length ? (
+          <PathMenu
+            locale={locale}
+            path={current.absolutePath}
+            actions={menuActions}
+          >
+            <div className="flex min-h-0 flex-1 flex-col">{body}</div>
+          </PathMenu>
+        ) : (
+          body
+        )}
       </div>
       {showInfoBar && (
         <div
@@ -2392,6 +2441,7 @@ function FilesWorkspace({
                             tree.current?.reveal(path);
                           },
                         },
+                        ...fileActions(path),
                         ...revealAction(
                           info?.path === path
                             ? info.absolutePath

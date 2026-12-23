@@ -1,3 +1,4 @@
+import { ExternalEditorGeneralSettings } from "../external-editor/ExternalEditorGeneralSettings.tsx";
 import type { ReactNode } from "react";
 import { SettingsSection as Section } from "../components/page-layout.tsx";
 import { Switch } from "../components/ui/switch.tsx";
@@ -39,6 +40,14 @@ export function GeneralSettings({
           </SwitchRow>
         </Section>
       )}
+      <ExternalEditorGeneralSettings
+        defaultEditorId={preferences.externalEditor}
+        onDefaultEditorChange={(externalEditor) =>
+          onPreferencesChange({ externalEditor })
+        }
+        preferenceError={preferenceError}
+        t={t}
+      />
       <UpdateSettings
         t={t}
         receiveDevelopmentVersions={

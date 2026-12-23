@@ -1,4 +1,5 @@
 mod browser_preview;
+mod external_editor;
 mod file_saves;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod fonts;
@@ -87,6 +88,8 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
+            external_editor::native_external_editors_list,
+            external_editor::native_external_editor_open,
             #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             fonts::native_font_families,
             #[cfg(any(windows, target_os = "linux", target_os = "macos"))]

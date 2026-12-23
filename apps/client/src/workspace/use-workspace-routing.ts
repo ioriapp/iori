@@ -776,6 +776,7 @@ export function useWorkspaceRouting({
               kind: "file",
               line: file.line,
               endLine: file.endLine,
+              column: file.column,
             };
         const normalize = (path: string) =>
           path.replaceAll("\\", "/").replace(/\/$/, "");

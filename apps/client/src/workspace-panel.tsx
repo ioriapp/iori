@@ -146,7 +146,7 @@ export type OpenFile = {
 };
 export type FileOpenTarget = Pick<
   OpenFile,
-  "path" | "kind" | "line" | "endLine"
+  "path" | "kind" | "line" | "endLine" | "column"
 >;
 export type FileOpenRequest = FileOpenTarget & {
   tabId: string;

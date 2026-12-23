@@ -1,3 +1,4 @@
+import type { ExternalEditorSettingsTarget } from "./external-editor/store.ts";
 import {
   useCallback,
   useEffect,
@@ -95,6 +96,7 @@ export function SettingsDialog({
   onRepositoryChange,
   state,
   open,
+  editorSettings,
   section,
   initialDetail = false,
   onOpenChange,
@@ -123,6 +125,7 @@ export function SettingsDialog({
   state: ReturnType<typeof connection.getSnapshot>;
   onOpenTerminal: (hostKey: string, terminalId: string) => void;
   open: boolean;
+  editorSettings?: ExternalEditorSettingsTarget;
   section: SettingsSection;
   initialDetail?: boolean;
   onOpenChange: (open: boolean) => void;
@@ -404,6 +407,24 @@ export function SettingsDialog({
     if (contentRef.current) contentRef.current.scrollTop = 0;
   }, [current, host?.publicKey]);
 
+  const focusEditorSettings = useCallback(() => {
+    if (
+      !editorSettings ||
+      editorSettings.section !== current ||
+      (editorSettings.section === "connection" &&
+        editorSettings.hostKey !== host?.publicKey)
+    )
+      return;
+    const section = contentRef.current?.querySelector<HTMLElement>(
+      `#${editorSettings.focus}`,
+    );
+    section?.scrollIntoView({ block: "start" });
+    section?.focus({ preventScroll: true });
+    return !!section;
+  }, [current, editorSettings, host?.publicKey]);
+  useLayoutEffect(() => {
+    if (open) focusEditorSettings();
+  }, [open, focusEditorSettings]);
   const hostSection = hostSections.find((item) => item.id === current);
   const title =
     current === "commands"
@@ -472,6 +493,9 @@ export function SettingsDialog({
           "rounded-lg border border-border bg-popover shadow-lg",
           "mobile:bg-background",
         )}
+        onOpenAutoFocus={(event) => {
+          if (focusEditorSettings()) event.preventDefault();
+        }}
         data-iori-view="settings"
         showCloseButton={false}
       >
@@ -698,6 +722,7 @@ export function SettingsDialog({
 
                 {current === "connection" && host && (
                   <ConnectionSettings
+                    defaultEditorId={preferences.externalEditor}
                     host={host}
                     state={state}
                     disconnectedSeconds={disconnectedSeconds}

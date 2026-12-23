@@ -192,6 +192,15 @@ pub(crate) fn native_popout_get_payload(
     Ok(state.payload(&label))
 }
 
+fn reveals_main(message: &str) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Event {
+        kind: String,
+    }
+    serde_json::from_str::<Event>(message)
+        .is_ok_and(|event| event.kind == "external-editor-settings")
+}
+
 #[tauri::command]
 pub(crate) fn native_popout_emit(
     app: AppHandle,
@@ -201,12 +210,17 @@ pub(crate) fn native_popout_emit(
 ) -> Result<(), String> {
     check_emit_target(&target_label)?;
     check_emit_event(&event)?;
-    if target_label == MAIN_LABEL
-        && event == POPOUT_TO_MAIN_EVENT
-        && let Some(window) = app.get_webview_window(FILES_LABEL)
-        && let Some(title) = app.state::<PopoutState>().shown(&payload)
-    {
-        let _ = window.set_title(&title);
+    if target_label == MAIN_LABEL && event == POPOUT_TO_MAIN_EVENT {
+        if let Some(window) = app.get_webview_window(FILES_LABEL)
+            && let Some(title) = app.state::<PopoutState>().shown(&payload)
+        {
+            let _ = window.set_title(&title);
+        }
+        if reveals_main(&payload)
+            && let Some(window) = app.get_webview_window(MAIN_LABEL)
+        {
+            reveal(&window);
+        }
     }
     app.emit_to(EventTarget::webview_window(&target_label), &event, payload)
         .map_err(|error| error.to_string())
@@ -292,5 +306,14 @@ mod tests {
         assert_eq!(state.payload(FILES_LABEL), Some(payload.to_string()));
         state.clear(FILES_LABEL);
         assert_eq!(state.payload(FILES_LABEL), None);
+    }
+
+    #[test]
+    fn reveals_main_only_for_external_editor_settings_message() {
+        assert!(reveals_main(
+            r#"{"kind":"external-editor-settings","target":{"section":"general"}}"#
+        ));
+        assert!(!reveals_main(r#"{"kind":"shown","payload":{}}"#));
+        assert!(!reveals_main("not-json"));
     }
 }

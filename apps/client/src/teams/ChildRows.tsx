@@ -1,3 +1,7 @@
+import {
+  EditorFolderMenu,
+  useExternalEditorActions,
+} from "../external-editor/menu-actions.tsx";
 import { Spinner } from "../components/ui/spinner.tsx";
 import { creationOrder, worktreeOrder } from "@iori/protocol";
 import { useEffect, useState } from "react";
@@ -101,6 +105,7 @@ export function ChildRows(props: ChildRowProps) {
     errors,
     branches,
   } = props;
+  const editorActions = useExternalEditorActions(props.hostKey, t);
   const [expanded, setExpanded] = useState(false);
   const now = useTick(
     children.some((child) => isStalledCliStatus(child.cliStatus)),
@@ -332,28 +337,35 @@ export function ChildRows(props: ChildRowProps) {
                 aria-label={pendingLabel}
                 data-iori-worktree-removing={removing ? "true" : undefined}
               >
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={removing}
-                  className={cn(
-                    "nav-child-branch h-auto min-h-5.5 w-full justify-start gap-1.5 border-0 py-0 pr-2 pl-2 text-xs font-normal text-sidebar-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground [@media(pointer:coarse)]:min-h-9",
-                    removing &&
-                      "is-deleting pointer-events-none cursor-default text-muted-foreground opacity-100",
-                  )}
-                  onClick={() => onBranch(own[0])}
-                  title={removing ? undefined : path}
+                <EditorFolderMenu
+                  actions={removing ? [] : editorActions(path, "folder")}
                 >
-                  {removing ? (
-                    <Spinner aria-hidden="true" />
-                  ) : (
-                    <GitBranch className="size-3 shrink-0" aria-hidden="true" />
-                  )}
-                  <MiddleEllipsis
-                    className="nav-child-branch-name min-w-0 flex-1 overflow-hidden text-left whitespace-nowrap"
-                    text={label}
-                  />
-                </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={removing}
+                    className={cn(
+                      "nav-child-branch h-auto min-h-5.5 w-full justify-start gap-1.5 border-0 py-0 pr-2 pl-2 text-xs font-normal text-sidebar-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground [@media(pointer:coarse)]:min-h-9",
+                      removing &&
+                        "is-deleting pointer-events-none cursor-default text-muted-foreground opacity-100",
+                    )}
+                    onClick={() => onBranch(own[0])}
+                    title={removing ? undefined : path}
+                  >
+                    {removing ? (
+                      <Spinner aria-hidden="true" />
+                    ) : (
+                      <GitBranch
+                        className="size-3 shrink-0"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <MiddleEllipsis
+                      className="nav-child-branch-name min-w-0 flex-1 overflow-hidden text-left whitespace-nowrap"
+                      text={label}
+                    />
+                  </Button>
+                </EditorFolderMenu>
               </div>
             )}
             {own

@@ -56,6 +56,8 @@ PCのサイドバーとモバイル（PWAを含む）の最初の画面では、
 
 ファイルの一覧・表示・編集・参照を変える時は[Files View](design/files-view.md)、差分・履歴・Gitの書き込み操作とサイドバーのPR・CIのアイコンを変える時は[Git View](design/git-view.md)、ForgeのPR・CI統合画面とIssueの画面、Hostの設定の「連携」、Issueから始める操作、Agent向けのForgeコマンドを変える時は[Forgeとの連携](design/forge.md)、シェル・入力・終了を変える時は[Terminal](design/terminal.md)、スマホでの入力欄・キーの帯・画像・選択・文字の大きさを変える時は[スマホでのTerminalとCLIの画面](design/mobile-terminal.md)を読む。Filesでは開いたフォルダー内でファイル・フォルダーの作成・名前の変更・複製・削除・移動、テキストファイルの編集・自動保存、アップロード・ダウンロードができる。Gitでは作業ツリーとベースブランチ全体の差分レビュー・行コメントのAgent送信に加え、日常的な書き込み操作（stage・unstage・変更の破棄・commit・fetch・pull・push）ができる。Forge連携ではPR・CI統合画面からPRの概要・変更ファイル・レビューコメントの確認とPR作成、CIログ検索・再実行・キャンセル、失敗やレビューコメントのAgent（チーム時は親のみ）への送信ができる。
 
+PCアプリでは、サイドバー・Files・Git・Terminalからファイルやフォルダーを[外部エディターで開ける](design/files-view.md#外部エディターで開く)。このPCで自動検出した対応エディターから選び、同じPCのHostなら直接、リモートHostならエディターのSSH接続で開く。[既定のエディターとHostごとのSSHの接続先](design/settings.md#外部エディター)はこのPCに保存する。WebUIとモバイルではこの操作と設定を表示しない。
+
 CLIの一覧・追加・同時実行の上限と、チームの入口を変える時は[AI Agents/Teams](design/agents-and-teams.md)、正式対応でないCLIを定義ファイルで足す仕組みを変える時は[CLIの定義ファイル](design/cli-definitions.md)を読む。
 
 部品を選ぶ時は[UIの定義](design/ui.md)、配色・書体・文字の段・状態のインジケーター・動き・画面の言葉を変える時は[画面の見た目と言葉](design/visual-style.md)、画面の文の語を選ぶ時は[画面の文の語と言い回し](design/wording.md)、設定項目を変える時は[設定](design/settings.md)、重ね表示を変える時は[ダイアログとポップアップ](design/dialogs.md)を読む。

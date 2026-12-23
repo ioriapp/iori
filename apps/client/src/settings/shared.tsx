@@ -31,6 +31,7 @@ export type Preferences = {
   backgroundConnection: boolean;
   unifiedPushDistributor?: string;
   notificationPrompted: boolean;
+  externalEditor?: string;
   closeToExit: boolean;
   receiveDevelopmentVersions?: boolean;
   language: "system" | "en" | "ja";

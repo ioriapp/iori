@@ -51,6 +51,9 @@ import {
   mergeReadingViewPreferences,
   type ReadingViewPreferences,
 } from "./reading/view-preferences.ts";
+import { ExternalEditorContext } from "./external-editor/menu-actions.tsx";
+import { externalEditorStore } from "./external-editor/store.ts";
+import { ExternalEditorDialog } from "./external-editor/ExternalEditorDialog.tsx";
 import { ReadingViewPreferencesProvider } from "./reading/view-preferences-context.tsx";
 import {
   createReadingTransport,
@@ -288,6 +291,42 @@ export function PopoutFilesApp() {
     uiFontSize: 16,
     locale: navigator.language,
   }));
+  const [defaultEditorId, setDefaultEditorId] = useState<string>();
+  const editorSave = useRef<
+    { id: number; finish: (ok: boolean) => void } | undefined
+  >(undefined);
+  const editorSequence = useRef(0);
+  const saveDefault = (editorId: string) =>
+    new Promise<boolean>((finish) => {
+      const id = ++editorSequence.current;
+      editorSave.current = { id, finish };
+      void native
+        .popoutEmit(
+          MAIN_WINDOW_LABEL,
+          "native://popout-to-main",
+          JSON.stringify({
+            kind: "external-editor-default",
+            editorId,
+            id,
+          } satisfies PopoutToMainMessage),
+        )
+        .catch(() => finish(false));
+    });
+  useEffect(
+    () =>
+      externalEditorStore.setOpenSettings(
+        (target) => void send({ kind: "external-editor-settings", target }),
+      ),
+    [],
+  );
+  useEffect(
+    () =>
+      externalEditorStore.onDestinationSaved(
+        (hostKey) =>
+          void send({ kind: "external-editor-ssh-changed", hostKey }),
+      ),
+    [],
+  );
   const [readingView, setReadingView] = useState(
     DEFAULT_READING_VIEW_PREFERENCES,
   );
@@ -368,6 +407,11 @@ export function PopoutFilesApp() {
       setShown(initial ? "missingHost" : "unavailable");
       return;
     }
+    externalEditorStore.closeDialog();
+    void externalEditorStore.initialize(initial.clientOs);
+    if (!payload.isLocalHost)
+      void externalEditorStore.loadHostSshDestination(payload.hostKey, true);
+    setDefaultEditorId(payload.externalEditor);
     live.current = id;
     viewStateRef.current = payload.initialViewState;
     closeBehaviorRef.current = payload.closeBehavior ?? "return";
@@ -469,7 +513,45 @@ export function PopoutFilesApp() {
   const onMain = (raw: string) => {
     const message = parseMainToPopoutMessage(raw);
     if (!message) return;
+    if (message.kind === "external-editor-saved") {
+      if (editorSave.current?.id === message.id) {
+        editorSave.current.finish(message.ok);
+        editorSave.current = undefined;
+      }
+      return;
+    }
+    if (message.kind === "external-editor-ssh-changed") {
+      void externalEditorStore.loadHostSshDestination(message.hostKey, true);
+      return;
+    }
     if (message.kind === "preferences") {
+      setDefaultEditorId(message.externalEditor);
+      const current = shownRef.current;
+      if (
+        typeof current === "object" &&
+        current.payload.hostKey === message.hostKey
+      ) {
+        const { isLocalHost, hostOs, installerSshDestination } = message;
+        // An absent Host has been removed in the main window.
+        void externalEditorStore.initialize(
+          isLocalHost === undefined ? undefined : current.clientOs,
+        );
+        if (isLocalHost === false)
+          void externalEditorStore.loadHostSshDestination(message.hostKey);
+        setShown((session) =>
+          typeof session === "object" && session.id === current.id
+            ? {
+                ...session,
+                payload: {
+                  ...session.payload,
+                  isLocalHost,
+                  hostOs,
+                  installerSshDestination,
+                },
+              }
+            : session,
+        );
+      }
       if (message.readingView) setReadingView(message.readingView);
       if (message.closeBehavior) {
         closeBehaviorRef.current = message.closeBehavior;
@@ -590,66 +672,74 @@ export function PopoutFilesApp() {
     >
       <WindowChrome t={t} />
       {typeof shown === "object" && !closing && (
-        <ReadingViewPreferencesProvider
-          value={readingView}
-          onChange={changeReadingViewPreferences}
+        <ExternalEditorContext.Provider
+          value={{
+            hosts: new Map([[shown.payload.hostKey, shown.payload]]),
+            defaultEditorId,
+          }}
         >
-          <header
-            className={cn(
-              "relative z-[1] flex h-[var(--window-caption-height,35px)] flex-none items-center gap-2 border-b border-border bg-sidebar pl-3",
-              hasWindowChrome
-                ? "pr-[var(--window-controls-width,138px)]"
-                : "pr-1.5",
-            )}
-            data-tauri-drag-region={hasWindowChrome ? true : undefined}
-            data-iori-part="popout-header"
+          <ExternalEditorDialog t={t} onDefaultEditorChange={saveDefault} />
+          <ReadingViewPreferencesProvider
+            value={readingView}
+            onChange={changeReadingViewPreferences}
           >
-            <span
-              className="flex min-w-0 flex-1 items-baseline gap-2 text-xs"
-              title={`${shown.payload.hostLabel} · ${shown.payload.label}`}
+            <header
+              className={cn(
+                "relative z-[1] flex h-[var(--window-caption-height,35px)] flex-none items-center gap-2 border-b border-border bg-sidebar pl-3",
+                hasWindowChrome
+                  ? "pr-[var(--window-controls-width,138px)]"
+                  : "pr-1.5",
+              )}
               data-tauri-drag-region={hasWindowChrome ? true : undefined}
+              data-iori-part="popout-header"
             >
-              <span className="pointer-events-none min-w-0 truncate font-medium text-foreground">
-                {shown.payload.label}
+              <span
+                className="flex min-w-0 flex-1 items-baseline gap-2 text-xs"
+                title={`${shown.payload.hostLabel} · ${shown.payload.label}`}
+                data-tauri-drag-region={hasWindowChrome ? true : undefined}
+              >
+                <span className="pointer-events-none min-w-0 truncate font-medium text-foreground">
+                  {shown.payload.label}
+                </span>
+                <span className="pointer-events-none min-w-0 truncate text-muted-foreground">
+                  {shown.payload.hostLabel}
+                </span>
               </span>
-              <span className="pointer-events-none min-w-0 truncate text-muted-foreground">
-                {shown.payload.hostLabel}
-              </span>
-            </span>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 flex-none gap-1.5 px-2 text-xs"
-              data-iori-action="popout-return-to-main"
-              onClick={() => void closeWindow(false)}
-            >
-              <SquareArrowOutDownLeft aria-hidden="true" />
-              {t("Move to Main Window")}
-            </Button>
-          </header>
-          {connectionError && (
-            <p
-              className="border-b border-status-failed-border bg-status-failed-bg/35 px-3 py-1.5 text-xs"
-              role="alert"
-            >
-              {t(connectionError)}
-            </p>
-          )}
-          <div className="flex min-h-0 flex-1 flex-col">
-            <PopoutFilesView
-              key={shown.id}
-              session={shown}
-              locale={appearance.locale}
-              connections={connections}
-              viewState={viewStateRef.current}
-              onViewState={reportViewState}
-              registerFlush={registerFlush}
-              onRequestShown={requestShown}
-              onNavigateFiles={navigateFiles}
-            />
-          </div>
-          <FileTransferDialogs />
-        </ReadingViewPreferencesProvider>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 flex-none gap-1.5 px-2 text-xs"
+                data-iori-action="popout-return-to-main"
+                onClick={() => void closeWindow(false)}
+              >
+                <SquareArrowOutDownLeft aria-hidden="true" />
+                {t("Move to Main Window")}
+              </Button>
+            </header>
+            {connectionError && (
+              <p
+                className="border-b border-status-failed-border bg-status-failed-bg/35 px-3 py-1.5 text-xs"
+                role="alert"
+              >
+                {t(connectionError)}
+              </p>
+            )}
+            <div className="flex min-h-0 flex-1 flex-col">
+              <PopoutFilesView
+                key={shown.id}
+                session={shown}
+                locale={appearance.locale}
+                connections={connections}
+                viewState={viewStateRef.current}
+                onViewState={reportViewState}
+                registerFlush={registerFlush}
+                onRequestShown={requestShown}
+                onNavigateFiles={navigateFiles}
+              />
+            </div>
+            <FileTransferDialogs />
+          </ReadingViewPreferencesProvider>
+        </ExternalEditorContext.Provider>
       )}
       {(shown === "unavailable" || shown === "missingHost") && (
         <main className="grid min-h-0 flex-1 place-items-center p-6">

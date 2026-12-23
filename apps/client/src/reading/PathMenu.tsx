@@ -1,10 +1,18 @@
+import { preserveEditorDialogFocus } from "../external-editor/menu-actions.tsx";
 import { translator } from "../i18n.ts";
-import { Fragment, useRef, useState, type ReactNode } from "react";
+import {
+  Fragment,
+  isValidElement,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   ContextMenu,
   ContextMenuTrigger,
   ContextMenuContent,
   ContextMenuItem,
+  ContextMenuLabel,
   ContextMenuSeparator,
   ContextMenuShortcut,
 } from "../components/ui/context-menu";
@@ -16,6 +24,11 @@ import { native } from "../native.ts";
 
 export type MenuAction = {
   label: string;
+  groupLabel?: string;
+  openInEditor?: (
+    position?: { line?: number; column?: number },
+    returnFocus?: HTMLElement | null,
+  ) => void;
   icon?: ReactNode;
   shortcut?: string;
   disabled?: boolean;
@@ -36,6 +49,8 @@ export function PathMenu({
   path,
   relativePath,
   lines,
+  editorPosition,
+  editorGroupLabel,
   actions = [],
   leadingActions = [],
   separateActions = true,
@@ -50,6 +65,8 @@ export function PathMenu({
   relativePath?: string;
   /** 1-based line or line range for "Copy path with line"; omitted for a whole file. */
   lines?: { start: number; end: number };
+  editorPosition?: { line?: number; column?: number };
+  editorGroupLabel?: string;
   actions?: MenuAction[];
   leadingActions?: MenuAction[];
   separateActions?: boolean;
@@ -64,6 +81,14 @@ export function PathMenu({
   const [open, setOpen] = useState(false);
   const [touch, setTouch] = useState(false);
   const skipCloseAutoFocus = useRef(false);
+  const focusBeforeMenu = () => {
+    const active = document.activeElement;
+    return active instanceof HTMLElement && active !== document.body
+      ? active
+      : triggerRef.current;
+  };
+  const editorFocus = useRef<HTMLElement | null>(null);
+  const openingEditor = useRef(false);
   const t = translator(locale);
   const leading = leadingActions.filter((item) => !item.destructive);
   const trailing = actions.filter((item) => !item.destructive);
@@ -91,16 +116,29 @@ export function PathMenu({
   const copyPath = (value: string) =>
     run(() => native.clipboardWrite(value), { copy: true });
   const renderAction = (item: MenuAction, index: number) => {
+    const groupLabel =
+      item.groupLabel ??
+      (item.action === "open-in-external-editor"
+        ? editorGroupLabel
+        : undefined);
     const shortcut = item.shortcut && formatShortcut(item.shortcut);
     return (
       <Fragment key={item.action}>
         {item.separatorBefore && index > 0 && <ContextMenuSeparator />}
+        {groupLabel && <ContextMenuLabel>{groupLabel}</ContextMenuLabel>}
         <ContextMenuItem
           data-iori-action={item.action}
           disabled={item.disabled}
           variant={item.destructive ? "destructive" : "default"}
           onSelect={(event) => {
             event.preventDefault();
+            if (item.openInEditor) {
+              openingEditor.current = true;
+              setOpen(false);
+              setError(undefined);
+              item.openInEditor(editorPosition, editorFocus.current);
+              return;
+            }
             void run(item.run, {
               transfersFocus: item.transfersFocus,
               copy: item.action.startsWith("copy-"),
@@ -119,17 +157,20 @@ export function PathMenu({
       open={open}
       onOpenChange={(value) => {
         setOpen(value);
-        if (value) skipCloseAutoFocus.current = false;
-        else setError(undefined);
+        if (value) {
+          skipCloseAutoFocus.current = false;
+          editorFocus.current ??= focusBeforeMenu();
+        } else setError(undefined);
       }}
     >
       <ContextMenuTrigger
         ref={triggerRef}
-        asChild
+        asChild={isValidElement(children)}
         selectable={selectable}
         disabled={selectable && touch}
         style={selectable ? { WebkitTouchCallout: "default" } : undefined}
         onPointerDownCapture={(event) => {
+          if (event.button === 2) editorFocus.current = focusBeforeMenu();
           if (!selectable) return;
           const nativeSelection =
             event.pointerType !== "mouse" &&
@@ -150,6 +191,17 @@ export function PathMenu({
         collisionPadding={8}
         className="max-w-(--radix-context-menu-content-available-width)"
         onCloseAutoFocus={(event) => {
+          const returnFocus = editorFocus.current;
+          editorFocus.current = null;
+          if (openingEditor.current) {
+            openingEditor.current = false;
+            preserveEditorDialogFocus(event);
+            if (!event.defaultPrevented && returnFocus?.isConnected) {
+              event.preventDefault();
+              returnFocus.focus({ preventScroll: true });
+            }
+            return;
+          }
           if (!skipCloseAutoFocus.current) return;
           skipCloseAutoFocus.current = false;
           event.preventDefault();

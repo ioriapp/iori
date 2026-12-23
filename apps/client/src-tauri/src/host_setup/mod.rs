@@ -9,6 +9,82 @@ pub mod ssh;
 #[cfg(windows)]
 mod windows;
 
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "A stale control.json can point to a silent listener. Bound local I/O so setup and opening an editor can return."
+)]
+fn local_exchange(method: &str) -> Result<serde_json::Value, String> {
+    use serde::Deserialize;
+    use serde_json::{Value, json};
+    use std::{
+        io::{Read, Write},
+        net::{Ipv4Addr, TcpStream},
+        time::Duration,
+    };
+
+    #[cfg(windows)]
+    let root = windows::local_root()?;
+    #[cfg(target_os = "linux")]
+    let root = posix::data_root(".local/share")?;
+    #[cfg(target_os = "macos")]
+    let root = posix::data_root("Library/Application Support")?;
+
+    let file = root.join("iori-host/control.json");
+    let bytes = std::fs::read(file).map_err(|_| "local")?;
+    #[derive(Deserialize)]
+    struct Control {
+        port: u16,
+        token: String,
+    }
+    let control: Control = serde_json::from_slice(&bytes).map_err(|_| "local")?;
+    let address = (Ipv4Addr::LOCALHOST, control.port).into();
+    let timeout = Duration::from_secs(3);
+    let mut socket = TcpStream::connect_timeout(&address, timeout).map_err(|_| "local")?;
+    socket
+        .set_read_timeout(Some(timeout))
+        .map_err(|_| "local")?;
+    socket
+        .set_write_timeout(Some(timeout))
+        .map_err(|_| "local")?;
+    let request = serde_json::to_vec(&json!({"token": control.token, "operationId": format!("setup-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|_| "local")?.as_nanos()), "method": method, "params": {}})).map_err(|_| "local")?;
+    socket
+        .write_all(&(request.len() as u32).to_be_bytes())
+        .and_then(|_| socket.write_all(&request))
+        .map_err(|_| "local")?;
+    // Local control accepts exactly one frame and checks it when the sender
+    // finishes writing. Keep the read half open for the response.
+    socket
+        .shutdown(std::net::Shutdown::Write)
+        .map_err(|_| "local")?;
+    let mut header = [0u8; 4];
+    socket.read_exact(&mut header).map_err(|_| "local")?;
+    let length = u32::from_be_bytes(header) as usize;
+    if length > iori_client_core::MAX_FRAME_BYTES {
+        return Err("local".into());
+    }
+    let mut body = vec![0; length];
+    socket.read_exact(&mut body).map_err(|_| "local")?;
+    let response: Value = serde_json::from_slice(&body).map_err(|_| "local")?;
+    Ok(response)
+}
+
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+fn local_request(method: &str) -> Result<serde_json::Value, String> {
+    let response = local_exchange(method)?;
+    if response["ok"] != true {
+        return Err("local".into());
+    }
+    Ok(response["result"].clone())
+}
+
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+pub(crate) fn local_public_key() -> Option<String> {
+    local_request("host.info").ok()?["publicKey"]
+        .as_str()
+        .map(String::from)
+}
+
 #[tauri::command]
 pub async fn native_host_setup_status() -> Result<serde_json::Value, String> {
     #[cfg(windows)]
@@ -48,7 +124,7 @@ pub async fn native_host_setup_install(
 #[tauri::command]
 pub async fn native_host_setup_invite() -> Result<serde_json::Value, String> {
     #[cfg(windows)]
-    return tauri::async_runtime::spawn_blocking(|| windows::local_request("invite.create"))
+    return tauri::async_runtime::spawn_blocking(|| local_request("invite.create"))
         .await
         .map_err(|e| e.to_string())?;
     #[cfg(target_os = "linux")]

@@ -1,3 +1,4 @@
+import type { ExternalEditorSettingsTarget } from "./external-editor/controller.ts";
 import type { AgentTarget } from "./forge/AgentTargetPicker.tsx";
 import {
   readReadingViewPreferences,
@@ -36,6 +37,10 @@ export type PopoutFilesPayload = {
   selectWorktree?: boolean;
   hostKey: string;
   hostLabel: string;
+  isLocalHost?: boolean;
+  hostOs?: string;
+  installerSshDestination?: string;
+  externalEditor?: string;
   /** The main window's connection to the Host; empty when it had none. */
   connectionId: string;
   folderPath: string;
@@ -74,10 +79,17 @@ export function samePopoutTarget(a: PopoutTarget, b: PopoutTarget) {
 }
 
 export type MainToPopoutMessage =
+  | { kind: "external-editor-saved"; id: number; ok: boolean }
+  | { kind: "external-editor-ssh-changed"; hostKey: string }
   | { kind: "open-file"; request: FileOpenRequest }
   | { kind: "workspace-search"; request: WorkspaceSearchRequest }
   | {
       kind: "preferences";
+      externalEditor?: string;
+      hostKey?: string;
+      isLocalHost?: boolean;
+      hostOs?: string;
+      installerSshDestination?: string;
       theme: string;
       uiFontSize: number;
       locale: string;
@@ -92,6 +104,9 @@ export type MainToPopoutMessage =
   | ({ kind: "close-tab" } & PopoutTarget);
 
 export type PopoutToMainMessage =
+  | { kind: "external-editor-settings"; target: ExternalEditorSettingsTarget }
+  | { kind: "external-editor-default"; id: number; editorId: string }
+  | { kind: "external-editor-ssh-changed"; hostKey: string }
   | { kind: "shown"; payload: PopoutFilesPayload }
   | { kind: "reading-view-preferences"; patch: Partial<ReadingViewPreferences> }
   | {
@@ -267,17 +282,18 @@ function readOpenFile(value: unknown): OpenFile | undefined {
 
 function readOpenRequest(value: unknown): FileOpenRequest | undefined {
   if (!isFields(value)) return undefined;
-  const { tabId, path, kind, line, endLine, id } = value;
+  const { tabId, path, kind, line, endLine, column, id } = value;
   if (
     !isText(tabId) ||
     !isText(path) ||
     !isNumber(id) ||
     !absentOr(kind, isKind) ||
     !absentOr(line, isNumber) ||
-    !absentOr(endLine, isNumber)
+    !absentOr(endLine, isNumber) ||
+    !absentOr(column, isNumber)
   )
     return undefined;
-  return present({ tabId, path, kind, line, endLine, id });
+  return present({ tabId, path, kind, line, endLine, column, id });
 }
 
 function readAgentTargets(value: unknown): AgentTarget[] | undefined {
@@ -348,6 +364,10 @@ function readPayload(value: unknown): PopoutFilesPayload | null {
     selectWorktree,
     hostKey,
     hostLabel,
+    isLocalHost,
+    hostOs,
+    installerSshDestination,
+    externalEditor,
     connectionId,
     folderPath,
     workspacePath,
@@ -389,6 +409,10 @@ function readPayload(value: unknown): PopoutFilesPayload | null {
     !absentOr(selectWorktree, isFlag) ||
     !isText(hostKey) ||
     !isText(hostLabel) ||
+    !absentOr(isLocalHost, isFlag) ||
+    !absentOr(hostOs, isText) ||
+    !absentOr(installerSshDestination, isText) ||
+    !absentOr(externalEditor, isText) ||
     !isText(connectionId) ||
     !isText(folderPath) ||
     !isText(workspacePath) ||
@@ -418,6 +442,10 @@ function readPayload(value: unknown): PopoutFilesPayload | null {
     selectWorktree,
     hostKey,
     hostLabel,
+    isLocalHost,
+    hostOs,
+    installerSshDestination,
+    externalEditor,
     connectionId,
     folderPath,
     workspacePath,
@@ -450,6 +478,12 @@ export function parseMainToPopoutMessage(
   if (!isFields(value)) return null;
   const kind = value.kind;
   switch (kind) {
+    case "external-editor-saved":
+      return isNumber(value.id) && isFlag(value.ok)
+        ? { kind, id: value.id, ok: value.ok }
+        : null;
+    case "external-editor-ssh-changed":
+      return isText(value.hostKey) ? { kind, hostKey: value.hostKey } : null;
     case "open-file": {
       const request = readOpenRequest(value.request);
       return request ? { kind, request } : null;
@@ -459,10 +493,25 @@ export function parseMainToPopoutMessage(
       return request ? { kind: "workspace-search", request } : null;
     }
     case "preferences": {
-      const { theme, uiFontSize, locale, closeBehavior } = value;
+      const {
+        theme,
+        uiFontSize,
+        locale,
+        closeBehavior,
+        externalEditor,
+        hostKey,
+        isLocalHost,
+        hostOs,
+        installerSshDestination,
+      } = value;
       return isText(theme) &&
         isNumber(uiFontSize) &&
         isText(locale) &&
+        absentOr(hostKey, isText) &&
+        absentOr(isLocalHost, isFlag) &&
+        absentOr(hostOs, isText) &&
+        absentOr(installerSshDestination, isText) &&
+        absentOr(externalEditor, isText) &&
         absentOr(closeBehavior, isCloseBehavior)
         ? present({
             kind,
@@ -470,6 +519,11 @@ export function parseMainToPopoutMessage(
             uiFontSize,
             locale,
             closeBehavior,
+            externalEditor,
+            hostKey,
+            isLocalHost,
+            hostOs,
+            installerSshDestination,
             readingView: readOptionalReadingView(value.readingView),
           })
         : null;
@@ -509,6 +563,26 @@ export function parsePopoutToMainMessage(
   const value = parseJson(raw);
   if (!isFields(value)) return null;
   const kind = value.kind;
+  if (kind === "external-editor-settings") {
+    const { target } = value;
+    if (!isFields(target)) return null;
+    const { section, focus, hostKey } = target;
+    if (section === "general" && focus === "external-editor")
+      return { kind, target: { section, focus } };
+    if (
+      section === "connection" &&
+      focus === "external-editor-ssh" &&
+      isText(hostKey)
+    )
+      return { kind, target: { section, focus, hostKey } };
+    return null;
+  }
+  if (kind === "external-editor-default")
+    return isNumber(value.id) && isText(value.editorId)
+      ? { kind, id: value.id, editorId: value.editorId }
+      : null;
+  if (kind === "external-editor-ssh-changed")
+    return isText(value.hostKey) ? { kind, hostKey: value.hostKey } : null;
   if (kind === "shown") {
     const payload = readPayload(value.payload);
     return payload ? { kind, payload } : null;

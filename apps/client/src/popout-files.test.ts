@@ -77,6 +77,10 @@ const payload: PopoutFilesPayload = {
   dockPanelId: "dock-1",
   hostKey: "host-a",
   hostLabel: "Build machine",
+  isLocalHost: false,
+  hostOs: "linux",
+  installerSshDestination: "dev@build",
+  externalEditor: "code",
   connectionId: "connection-1",
   folderPath: "/work/app",
   workspacePath: "/work/app",
@@ -241,6 +245,7 @@ test("each message the main window sends to the pop-out is read back as sent", (
         path: "src/a.ts",
         kind: "file",
         line: 3,
+        column: 7,
         id: 7,
       },
     },
@@ -253,7 +258,19 @@ test("each message the main window sends to the pop-out is read back as sent", (
       request: { tabId: "tab-1", folder: "src", id: 2 },
     },
     { kind: "workspace-search", request: { tabId: "tab-1", id: 3 } },
-    { kind: "preferences", theme: "light", uiFontSize: 18, locale: "en" },
+    {
+      kind: "preferences",
+      theme: "light",
+      uiFontSize: 18,
+      locale: "en",
+      externalEditor: "code",
+      hostKey: "host-a",
+      isLocalHost: false,
+      hostOs: "Linux",
+      installerSshDestination: "dev@build",
+    },
+    { kind: "external-editor-saved", id: 1, ok: false },
+    { kind: "external-editor-ssh-changed", hostKey: "host-a" },
     {
       kind: "preferences",
       theme: "light",
@@ -314,6 +331,20 @@ test("a message from the main window that the pop-out cannot act on is ignored",
 
 test("each message the pop-out sends to the main window is read back as sent", () => {
   const messages: PopoutToMainMessage[] = [
+    {
+      kind: "external-editor-settings",
+      target: { section: "general", focus: "external-editor" },
+    },
+    {
+      kind: "external-editor-settings",
+      target: {
+        section: "connection",
+        hostKey: "host-a",
+        focus: "external-editor-ssh",
+      },
+    },
+    { kind: "external-editor-default", editorId: "code", id: 1 },
+    { kind: "external-editor-ssh-changed", hostKey: "host-a" },
     {
       kind: "view-state",
       scopeKey: "host-a:/work/app",

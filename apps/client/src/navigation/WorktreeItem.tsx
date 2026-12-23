@@ -1,3 +1,8 @@
+import {
+  EditorMenuItems,
+  preserveEditorDialogFocus,
+  useExternalEditorActions,
+} from "../external-editor/menu-actions.tsx";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ComponentProps, ReactNode } from "react";
 import { creationOrder, definitionOrder } from "@iori/protocol";
@@ -267,6 +272,8 @@ export function WorktreeContextMenuContent({
   onDeleteWorktree: NavigationProps["onDeleteWorktree"];
   onRemoveFolder: NavigationProps["onRemoveFolder"];
 }) {
+  const editorActions = useExternalEditorActions(host.publicKey, t);
+  const openInEditor = item ? editorActions(item.path, "folder") : [];
   const hasSettings = !item || folder.kind !== "git";
   const hasPin = Boolean(item && !archived && onTogglePin);
   const hasArchive = Boolean(
@@ -278,7 +285,7 @@ export function WorktreeContextMenuContent({
   const hasDestructive = hasDelete || hasRemove;
 
   return (
-    <ContextMenuContent>
+    <ContextMenuContent onCloseAutoFocus={preserveEditorDialogFocus}>
       {item && (
         <ContextMenuLabel className="nav-folder-menu-name max-w-[22rem] [overflow-wrap:anywhere]">
           {basename(item.path)}
@@ -329,9 +336,9 @@ export function WorktreeContextMenuContent({
           {t(archived ? "Unarchive" : "Archive")}
         </ContextMenuItem>
       )}
-      {hasPrimaryActions && (onCloseAll || hasDestructive) && (
-        <ContextMenuSeparator />
-      )}
+      <EditorMenuItems actions={openInEditor} />
+      {(hasPrimaryActions || openInEditor.length > 0) &&
+        (onCloseAll || hasDestructive) && <ContextMenuSeparator />}
       {onCloseAll && (
         <ContextMenuItem
           data-iori-action="terminals-close-all"
@@ -464,6 +471,10 @@ export function WorktreeItem({
   onRemoveFolder: NavigationProps["onRemoveFolder"];
   onSettings: NavigationProps["onSettings"];
 }) {
+  const openInEditor = useExternalEditorActions(host.publicKey, t)(
+    item.path,
+    "folder",
+  );
   const plain = folder.kind !== "git";
   const newTab = () => onNewTab(host, folder, item);
   const starts = isMobile
@@ -664,7 +675,10 @@ export function WorktreeItem({
           <MoreHorizontal className="size-3.5" aria-hidden="true" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
+      <DropdownMenuContent
+        align="end"
+        onCloseAutoFocus={preserveEditorDialogFocus}
+      >
         <DropdownMenuLabel className="nav-folder-menu-name max-w-[22rem] [overflow-wrap:anywhere]">
           {folderName}
         </DropdownMenuLabel>
@@ -735,7 +749,8 @@ export function WorktreeItem({
             {t(archived ? "Unarchive" : "Archive")}
           </DropdownMenuItem>
         )}
-        {(plain || hasPin || hasArchive) &&
+        <EditorMenuItems actions={openInEditor} dropdown />
+        {(plain || hasPin || hasArchive || openInEditor.length > 0) &&
           (closeAll || hasDelete || hasRemove) && <DropdownMenuSeparator />}
         {closeAll && (
           <DropdownMenuItem

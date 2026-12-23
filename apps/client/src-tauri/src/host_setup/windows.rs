@@ -1,17 +1,12 @@
+use super::{local_exchange, local_request};
 use crate::updates::{distribution, http, release};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{
-    io::{Read, Write},
-    net::TcpStream,
-    os::windows::process::CommandExt,
-    path::PathBuf,
-    process::Command,
-};
+use std::{io::Write, os::windows::process::CommandExt, path::PathBuf, process::Command};
 use tauri::{Emitter, Manager};
 
-fn local_root() -> Result<PathBuf, String> {
+pub(super) fn local_root() -> Result<PathBuf, String> {
     std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .ok_or("install".into())
@@ -70,45 +65,6 @@ fn powershell(script: &str, firewall_query: Option<bool>) -> Result<String, Stri
         return Err("install".into());
     }
     Ok(String::from_utf8_lossy(&output.stdout).trim().into())
-}
-fn local_exchange(method: &str) -> Result<Value, String> {
-    let file = local_root()?.join("iori-host").join("control.json");
-    let bytes = std::fs::read(file).map_err(|_| "local")?;
-    #[derive(Deserialize)]
-    struct Control {
-        port: u16,
-        token: String,
-    }
-    let control: Control = serde_json::from_slice(&bytes).map_err(|_| "local")?;
-    let mut socket =
-        TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, control.port)).map_err(|_| "local")?;
-    let request = serde_json::to_vec(&json!({"token": control.token, "operationId": format!("setup-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|_| "local")?.as_nanos()), "method": method, "params": {}})).map_err(|_| "local")?;
-    socket
-        .write_all(&(request.len() as u32).to_be_bytes())
-        .and_then(|_| socket.write_all(&request))
-        .map_err(|_| "local")?;
-    // Local control accepts exactly one frame and checks it when the sender
-    // finishes writing. Keep the read half open for the response.
-    socket
-        .shutdown(std::net::Shutdown::Write)
-        .map_err(|_| "local")?;
-    let mut header = [0u8; 4];
-    socket.read_exact(&mut header).map_err(|_| "local")?;
-    let length = u32::from_be_bytes(header) as usize;
-    if length > iori_client_core::MAX_FRAME_BYTES {
-        return Err("local".into());
-    }
-    let mut body = vec![0; length];
-    socket.read_exact(&mut body).map_err(|_| "local")?;
-    let response: Value = serde_json::from_slice(&body).map_err(|_| "local")?;
-    Ok(response)
-}
-pub fn local_request(method: &str) -> Result<Value, String> {
-    let response = local_exchange(method)?;
-    if response["ok"] != true {
-        return Err("local".into());
-    }
-    Ok(response["result"].clone())
 }
 pub fn status() -> Result<Value, String> {
     let bundle = bundle()?;

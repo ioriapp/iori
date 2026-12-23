@@ -1,3 +1,5 @@
+import { ExternalEditorSshSettings } from "../external-editor/ExternalEditorSshSettings.tsx";
+import { useExternalEditorStore } from "../external-editor/store.ts";
 import {
   useCallback,
   useEffect,
@@ -522,7 +524,28 @@ function DefaultShellSettings({
   );
 }
 
+function removalDescription(t: Translate, removeSsh: boolean) {
+  if (native.isProductWeb)
+    return t(
+      "Only this browser will disconnect from the Host and remove it from its list. Saved connection information stays in iori-web. Device registrations, data and programs on the Host stay unchanged. To use this Host again, connect with an invitation.",
+    );
+  const description = t(
+    "This removes the Host from this device’s list and ends the connection. Saved connection information stays on this device. Device registrations, data and programs on the Host stay unchanged. To use this Host again, connect with an invitation.",
+  );
+  if (!removeSsh) return description;
+  // Both translations start with disconnection and end with re-invitation.
+  const sentences = description.split(/(?<=。)|(?<=\.) /);
+  return [
+    sentences[0],
+    t(
+      "The SSH destination for external editors will be removed. Other connection information and the Host’s device registrations, data, and programs will remain.",
+    ),
+    sentences.at(-1),
+  ].join(description.includes("。") ? "" : " ");
+}
+
 export function ConnectionSettings({
+  defaultEditorId,
   host,
   state,
   disconnectedSeconds,
@@ -532,6 +555,7 @@ export function ConnectionSettings({
   t,
 }: {
   host: HostInfo;
+  defaultEditorId?: string;
   state: ReturnType<typeof connection.getSnapshot>;
   disconnectedSeconds: number;
   onDefaultShellChange: (hostKey: string) => void;
@@ -540,6 +564,9 @@ export function ConnectionSettings({
   t: Translate;
 }) {
   const [forgettingHost, setForgettingHost] = useState<HostInfo>();
+  const editors = useExternalEditorStore();
+  const destination =
+    forgettingHost && editors.destinations.get(forgettingHost.publicKey);
   const [forgetBusy, setForgetBusy] = useState(false);
   const [forgetError, setForgetError] = useState(false);
   const closeDialog = useCallback(() => {
@@ -611,6 +638,13 @@ export function ConnectionSettings({
           t={t}
         />
       )}
+      <ExternalEditorSshSettings
+        host={host}
+        localHostKey={state.localHostKey}
+        defaultEditorId={defaultEditorId}
+        registerEditor={registerEditor}
+        t={t}
+      />
       <div className="mt-7 flex flex-wrap items-center gap-2 border-t border-border pt-4">
         <Button
           variant="outline"
@@ -639,10 +673,11 @@ export function ConnectionSettings({
               )}
             </DialogTitle>
             <DialogDescription>
-              {t(
-                native.isProductWeb
-                  ? "Only this browser will disconnect from the Host and remove it from its list. Saved connection information stays in iori-web. Device registrations, data and programs on the Host stay unchanged. To use this Host again, connect with an invitation."
-                  : "This removes the Host from this device’s list and ends the connection. Saved connection information stays on this device. Device registrations, data and programs on the Host stay unchanged. To use this Host again, connect with an invitation.",
+              {removalDescription(
+                t,
+                editors.enabled &&
+                  destination?.status === "ready" &&
+                  !!destination.value,
               )}
             </DialogDescription>
           </DialogHeader>

@@ -14,6 +14,7 @@ import { cn } from "cn";
 import type { GitChangeEntry } from "@iori/protocol";
 import { translator } from "../i18n.ts";
 import { Checkbox } from "../components/ui/checkbox";
+import { useExternalEditorActions } from "../external-editor/menu-actions.tsx";
 import { PathMenu, type MenuAction } from "../reading/PathMenu.tsx";
 import { NameEllipsis } from "../reading/PathEllipsis.tsx";
 import { GitListRows, type ListScroll } from "./GitListRows.tsx";
@@ -36,6 +37,7 @@ type ChangeRowProps = {
   repositoryRoot: string;
   onSelect: (entry: GitChangeEntry) => void;
   onToggleViewed: (path: string) => void;
+  missingPaths: ReadonlySet<string>;
   onOpenInFiles?: (entry: GitChangeEntry) => void;
   onFileHistory?: (entry: GitChangeEntry) => void;
   onStageEntry?: (entry: GitChangeEntry) => void;
@@ -175,6 +177,7 @@ export function ChangeRow({
   repositoryRoot,
   onSelect,
   onToggleViewed,
+  missingPaths,
   onOpenInFiles,
   onFileHistory,
   onStageEntry,
@@ -200,6 +203,7 @@ export function ChangeRow({
   const canDiscard =
     (entry.area === "unstaged" || entry.area === "untracked") &&
     Boolean(onDiscardEntry);
+  const editorActions = useExternalEditorActions(hostKey, t);
   const actions: MenuAction[] = [
     ...(canStage
       ? [
@@ -245,6 +249,14 @@ export function ChangeRow({
           },
         ]
       : []),
+    ...(entry.kind === "deleted" || missingPaths.has(entry.path)
+      ? []
+      : editorActions(
+          entry.absolutePath,
+          "file",
+          undefined,
+          entry.area === "staged" || entry.area === "conflict",
+        )),
     ...(onFileHistory
       ? [
           {

@@ -9,7 +9,7 @@
     "apps/web/Cargo.toml": "62eba8cfaadbf8b3e8af982476c407faee1bfa6201643eb6463395b7a5b53ae5",
     "apps/web/Cargo.lock": "583fdfcfc565a278a990392d0aea1ec58b414875a0983d807b30158bce894fdf",
     "apps/client/src-tauri/Cargo.lock": "4b063f63f31049960319f80771b783bcf12a98e4b3a36735d0f7835afe9d4279",
-    "apps/client/src-tauri/Cargo.toml": "78a154c83d5b2fc474ba08779e3b0a1d8149135bf83fd3a9b807e8a995fd2987",
+    "apps/client/src-tauri/Cargo.toml": "c17239eaed5dd8c4d0ccf0208f2b75cc0c45e06d77c4c2cd050f586533365a26",
     "apps/client/src-tauri/plugins/apk-installer/Cargo.toml": "d536a9b615c6e7e7fbfc88bae0dc5691ddbf4843bfd844e951102596798ced00",
     "apps/client/src-tauri/plugins/clipboard-image/Cargo.toml": "3cf0e502966548836bc7299feb678528463a17469d1b03ffae911ab02440dc98"
   },

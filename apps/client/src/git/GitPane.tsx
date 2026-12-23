@@ -43,7 +43,6 @@ import {
   type WorktreeChoice,
 } from "../reading/WorktreePicker.tsx";
 import { GitListRows, useGitListScroll } from "./GitListRows.tsx";
-import { PathMenu } from "../reading/PathMenu.tsx";
 import { MiddleEllipsis } from "../MiddleEllipsis.tsx";
 import { usePagedList } from "../reading/paged.ts";
 import {
@@ -1298,7 +1297,21 @@ function GitWorkspace({
     </>
   );
 
+  const missingPaths = new Set(
+    workingLoadedEntries.flatMap((entry) =>
+      entry.area === "staged"
+        ? []
+        : entry.kind === "deleted"
+          ? [entry.path]
+          : entry.kind === "renamed" && entry.oldPath
+            ? [entry.oldPath]
+            : [],
+    ),
+  );
+  if (writeBusy === "delete" && discardRequest)
+    missingPaths.add(discardRequest.target.label);
   const commonRow = {
+    missingPaths,
     mode: listLayout,
     viewedPaths,
     locale,
@@ -1709,6 +1722,16 @@ function GitWorkspace({
     commit && commitFile
       ? (parent: string | null | undefined) => (
           <DiffViewer
+            editorHostKey={
+              commitFile.kind !== "deleted" &&
+              !missingPaths.has(commitFile.path) &&
+              workingLoadedEntries.some(
+                (entry) =>
+                  entry.path === commitFile.path && entry.kind !== "deleted",
+              )
+                ? hostKey
+                : undefined
+            }
             key={`${commit}:${view.parent ?? ""}:${commitFile.path}`}
             transport={transport}
             onBackHandler={setImageBack}
@@ -1774,6 +1797,11 @@ function GitWorkspace({
     view.mode === "changes" ? (
       change && changeSource ? (
         <DiffViewer
+          editorHostKey={
+            change.kind !== "deleted" && !missingPaths.has(change.path)
+              ? hostKey
+              : undefined
+          }
           key={`${change.branchScope ? `branch:${effectiveBase}` : change.area}:${change.path}:${conflictStage ?? ""}`}
           transport={transport}
           onBackHandler={setImageBack}
@@ -1840,24 +1868,18 @@ function GitWorkspace({
           locale={locale}
           lead={listToggle}
           title={
-            <PathMenu
-              path={change.absolutePath}
-              relativePath={change.path}
-              locale={locale}
+            <span
+              className="flex min-w-0 items-center gap-1.5 px-1 text-xs text-foreground"
+              data-iori-action="git-detail-path"
+              title={
+                change.oldPath
+                  ? `${change.oldPath} → ${change.path}`
+                  : change.path
+              }
             >
-              <span
-                className="flex min-w-0 items-center gap-1.5 px-1 text-xs text-foreground"
-                data-iori-action="git-detail-path"
-                title={
-                  change.oldPath
-                    ? `${change.oldPath} → ${change.path}`
-                    : change.path
-                }
-              >
-                <ChangeIcon kind={change.kind} ja={ja} />
-                <DiffPath path={change.path} oldPath={change.oldPath} />
-              </span>
-            </PathMenu>
+              <ChangeIcon kind={change.kind} ja={ja} />
+              <DiffPath path={change.path} oldPath={change.oldPath} />
+            </span>
           }
           comparison={
             <span

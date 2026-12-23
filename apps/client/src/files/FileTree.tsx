@@ -55,6 +55,7 @@ import {
   type TreeAnchor,
 } from "./tree-anchor.ts";
 import type { RevealInFileManager } from "../reading/local-file-manager.ts";
+import { useExternalEditorActions } from "../external-editor/menu-actions.tsx";
 import { PathMenu, type MenuAction } from "../reading/PathMenu.tsx";
 import { FileName } from "../reading/PathEllipsis.tsx";
 import { canMoveToFolder, duplicateNames, isDirectory } from "./file-entry.ts";
@@ -226,6 +227,7 @@ export function FileTree({
         ]
       : []),
   ];
+  const editorActions = useExternalEditorActions(hostKey, t);
   const revealAction = (path: string, openDirectory: boolean): MenuAction[] =>
     revealInFileManager
       ? [
@@ -268,6 +270,7 @@ export function FileTree({
           },
         ]
       : []),
+    ...editorActions(absoluteFolder, "folder"),
     ...revealAction(absoluteFolder, folder === ""),
     ...(folder !== "" && onFindInFolder
       ? [
@@ -1262,6 +1265,8 @@ export function FileTree({
                 const actions: MenuAction[] = [];
                 appendMenuGroup(actions, sendPath);
                 if (!directory) {
+                  if (downloadable)
+                    actions.push(...editorActions(entry.absolutePath, "file"));
                   actions.push(...revealAction(entry.absolutePath, false));
                 }
                 if (onExcludeFromList) {

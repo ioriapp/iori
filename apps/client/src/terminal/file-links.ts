@@ -214,7 +214,7 @@ function logicalLine(terminal: Terminal, y: number) {
 }
 
 /** A path link; a finger tap calls open() directly instead of activate. */
-export type PathLink = ILink & { open: () => void };
+export type PathLink = ILink & { open: () => void; file?: OpenFile };
 
 export function terminalPathLinks(
   terminal: Terminal,
@@ -249,14 +249,16 @@ export function terminalPathLinks(
     return candidates.flatMap((candidate, index): PathLink[] => {
       const target = results[index];
       if (found.has(candidate.start)) return [];
-      const openTarget = target?.found
-        ? () =>
-            open({
-              ...target,
-              line: candidate.line,
-              endLine: candidate.endLine,
-              column: candidate.column,
-            })
+      const file = target?.found
+        ? {
+            ...target,
+            line: candidate.line,
+            endLine: candidate.endLine,
+            column: candidate.column,
+          }
+        : undefined;
+      const openTarget = file
+        ? () => open(file)
         : candidate.localPort && pointer.onLocalPort
           ? () => pointer.onLocalPort?.("http://" + candidate.text)
           : undefined;
@@ -264,6 +266,7 @@ export function terminalPathLinks(
       found.add(candidate.start);
       return [
         {
+          file,
           text: candidate.text,
           range: {
             start: cells[candidate.start]!,
@@ -367,6 +370,27 @@ function terminalLinkAt(
     (candidate) => at >= candidate.start && at < candidate.end,
   );
   if (candidates.length) return { y, contains, candidates };
+}
+
+/** Reuse the hover provider's resolved line. OSC 8 destinations override their label. */
+export function terminalFileAt(
+  terminal: Terminal,
+  clientX: number,
+  clientY: number,
+  paths: ReturnType<typeof terminalPathLinks>,
+  transport: ReadingTransport,
+  cwd: () => string,
+) {
+  const link = terminalLinkAt(terminal, clientX, clientY, false);
+  if (!link) return;
+  if (link.uri !== undefined) {
+    if (!parseFileUri(link.uri)) return;
+    let target: OpenFile | undefined;
+    return openFileUri(link.uri, transport, cwd, (file) => {
+      target = file;
+    }).then(() => target);
+  }
+  return paths(link.y).then((items) => items.find(link.contains)?.file);
 }
 
 export function localTerminalUrlAt(

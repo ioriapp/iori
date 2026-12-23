@@ -5,6 +5,7 @@ import {
 import { terminalFontFamily } from "./terminal-font-family.ts";
 import {
   localTerminalUrlAt,
+  terminalFileAt,
   openFileUri,
   parseFileUri,
   terminalPathLinks,
@@ -19,6 +20,11 @@ import {
   type LinkPress,
   type TerminalLinkOpen,
 } from "./link-click.ts";
+import {
+  EditorMenuItems,
+  useExternalEditorActions,
+} from "../external-editor/menu-actions.tsx";
+import { externalEditorStore } from "../external-editor/store.ts";
 import { createReadingTransport } from "../reading/transport.ts";
 import { useSeeRepeatedOutput } from "../RepeatedOutput.tsx";
 import type { OpenFile } from "../workspace-panel.tsx";
@@ -77,6 +83,8 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
@@ -180,6 +188,8 @@ export type UpdateTerminalInputPreferences = (
   update: (current: TerminalInputPreferences) => TerminalInputPreferences,
 ) => void;
 type ContextPosition = {
+  side: "top" | "bottom";
+  file?: OpenFile;
   left: number;
   top: number;
   bufferRow: number;
@@ -354,7 +364,7 @@ export function TerminalPane({
   const paneResizingRef = useRef(false);
   const searchRef = useRef<SearchAddon | undefined>(undefined);
   const searchFieldRef = useRef<HTMLInputElement>(null);
-  const focusAfterMenu = useRef<"search" | "snippets" | null>(null);
+  const focusAfterMenu = useRef<"search" | "snippets" | "editor" | null>(null);
   const trackingSearch = useRef(false);
   const composingInput = useRef<EventTarget | null>(null);
   const claimSizeOnOpenRef = useRef(claimSizeOnOpen);
@@ -432,6 +442,28 @@ export function TerminalPane({
     if (!mobileRef.current) terminalRef.current?.focus();
   }, [resetSearchResults]);
   const [contextMenu, setContextMenu] = useState<ContextPosition>();
+  const fileAt = useRef<
+    ((x: number, y: number) => ReturnType<typeof terminalFileAt>) | undefined
+  >(undefined);
+  const pressedFile = useRef<
+    | {
+        x: number;
+        y: number;
+        result: ReturnType<typeof terminalFileAt>;
+      }
+    | undefined
+  >(undefined);
+  const editorActions = useExternalEditorActions(hostKey, t);
+  const contextFile = contextMenu?.file;
+  const openInEditor = contextFile
+    ? editorActions(
+        contextFile.absolutePath,
+        contextFile.kind === "directory" ? "folder" : "file",
+        contextFile.kind === "directory"
+          ? undefined
+          : { line: contextFile.line, column: contextFile.column },
+      )
+    : [];
   const [selectedText, setSelectedText] = useState<TerminalText>();
   const savedInput = inputPreferences?.terminals?.[hostKey]?.[summary.id];
   const liveInput = savedInput?.live ?? !summary.cli;
@@ -1212,6 +1244,8 @@ export function TerminalPane({
       hover: hoverLink,
       onLocalPort: canPortForward ? undefined : openLink,
     });
+    fileAt.current = (x, y) =>
+      terminalFileAt(terminal, x, y, pathLinks, transport, cwd);
     terminal.registerLinkProvider({
       provideLinks: (y, callback) => {
         void pathLinks(y).then(callback);
@@ -1518,6 +1552,7 @@ export function TerminalPane({
       mount.removeEventListener("copy", onNativeCopy, true);
       detachTouchCoordinates();
       terminal.dispose();
+      fileAt.current = undefined;
       terminalRef.current = undefined;
       ignoredOscLinkRef.current = undefined;
       fitRef.current = undefined;
@@ -1878,7 +1913,12 @@ export function TerminalPane({
       const host = displayRef.current;
       if (!host) return;
       const rect = host.getBoundingClientRect();
-      setContextMenu({
+      const pressed = pressedFile.current;
+      pressedFile.current = undefined;
+      const menu: ContextPosition = {
+        // Give late file actions the larger side of the viewport. Radix may
+        // otherwise constrain a growing menu to its initial placement.
+        side: !mobile && clientY > window.innerHeight / 2 ? "top" : "bottom",
         previewUrl:
           terminalRef.current &&
           openPreviewRef.current &&
@@ -1890,8 +1930,28 @@ export function TerminalPane({
             ? terminalRowAtClientY(terminalRef.current, clientY)
             : 0,
         left: Math.max(8, Math.min(clientX - rect.left, rect.width - 190)),
-        top: Math.max(8, Math.min(clientY - rect.top, rect.height - 150)),
-      });
+        top: mobile
+          ? Math.max(8, Math.min(clientY - rect.top, rect.height - 150))
+          : clientY - rect.top,
+      };
+      setContextMenu(menu);
+      // Copy/paste is available immediately. Append only to the original menu.
+      if (
+        !mobile &&
+        !menu.previewUrl &&
+        externalEditorStore.getSnapshot().enabled
+      ) {
+        const result =
+          pressed && pressed.x === clientX && pressed.y === clientY
+            ? pressed.result
+            : fileAt.current?.(clientX, clientY);
+        void result?.then((file) => {
+          if (file)
+            setContextMenu((current) =>
+              current === menu ? { ...menu, file } : current,
+            );
+        });
+      }
     },
     [mobile],
   );
@@ -2297,6 +2357,24 @@ export function TerminalPane({
         data-iori-part="terminal-viewport"
         data-iori-mobile={mobile ? "true" : undefined}
         onClick={() => setContextMenu(undefined)}
+        onPointerDownCapture={(event) => {
+          pressedFile.current = undefined;
+          if (
+            mobile ||
+            event.button !== 2 ||
+            !externalEditorStore.getSnapshot().enabled
+          )
+            return;
+          if (
+            !event.ctrlKey &&
+            (rightClick === "copyPaste" ||
+              (!event.shiftKey &&
+                terminalRef.current?.modes.mouseTrackingMode !== "none"))
+          )
+            return;
+          const { clientX: x, clientY: y } = event;
+          pressedFile.current = { x, y, result: fileAt.current?.(x, y) };
+        }}
         onMouseDownCapture={(event) => {
           if (event.button === 0) pressLink(event.nativeEvent);
           if (!mobile && event.button === 0) focusTerminal();
@@ -2383,8 +2461,8 @@ export function TerminalPane({
             />
           </DropdownMenuTrigger>
           <DropdownMenuContent
-            className="min-w-36"
-            side="bottom"
+            className="max-h-(--radix-dropdown-menu-content-available-height) min-w-36 overflow-y-auto"
+            side={contextMenu?.side}
             align="start"
             onCloseAutoFocus={(event) => {
               const destination = focusAfterMenu.current;
@@ -2392,7 +2470,10 @@ export function TerminalPane({
               focusAfterMenu.current = null;
               event.preventDefault();
               // The menu traps focus until it closes, including during its exit animation.
-              if (destination === "snippets") openSnippets?.();
+              if (destination === "editor") {
+                if (!externalEditorStore.getSnapshot().dialog)
+                  terminalRef.current?.focus();
+              } else if (destination === "snippets") openSnippets?.();
               else searchFieldRef.current?.focus({ preventScroll: true });
             }}
           >
@@ -2489,6 +2570,25 @@ export function TerminalPane({
             >
               {t("Search")}
             </DropdownMenuItem>
+            {contextFile && openInEditor.length > 0 && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuLabel className="max-w-[min(24rem,80vw)] font-mono [overflow-wrap:anywhere]">
+                  {contextFile.absolutePath}
+                  {contextFile.line &&
+                    `:${contextFile.line}${contextFile.column ? `:${contextFile.column}` : ""}`}
+                </DropdownMenuLabel>
+                <EditorMenuItems
+                  actions={openInEditor}
+                  showIcons={false}
+                  returnFocus={terminalRef.current?.textarea}
+                  dropdown
+                  onSelect={() => {
+                    focusAfterMenu.current = "editor";
+                  }}
+                />
+              </>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
       </div>

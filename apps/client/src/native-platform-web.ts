@@ -5,6 +5,8 @@ import {
   parseBrowserPreviewServerMessage,
 } from "@iori/protocol";
 import type {
+  ExternalEditor,
+  ExternalEditorOpenRequest,
   BrowserPreviewOpenResult,
   BrowserPreviewStreamHandlers,
 } from "./native.ts";
@@ -40,6 +42,10 @@ let nextId = 0;
 const fileSaves = new Map<string, FileSystemWritableFileStream>();
 declare global {
   interface Window {
+    __ioriExternalEditorsTest?: {
+      list?: () => ExternalEditor[] | Promise<ExternalEditor[]>;
+      open?: (request: ExternalEditorOpenRequest) => void | Promise<void>;
+    };
     showSaveFilePicker: (options: {
       suggestedName: string;
     }) => Promise<FileSystemFileHandle>;
@@ -349,6 +355,20 @@ export async function invoke<T>(
   command: string,
   args: Record<string, unknown> = {},
 ): Promise<T> {
+  if (
+    command === "native_external_editors_list" ||
+    command === "native_external_editor_open"
+  ) {
+    if (isProductWeb)
+      throw new Error(
+        JSON.stringify({ code: "unsupported", message: "unsupported" }),
+      );
+    const hook = window.__ioriExternalEditorsTest;
+    if (command === "native_external_editors_list")
+      return ((await hook?.list?.()) ?? []) as T;
+    await hook?.open?.(args.request as ExternalEditorOpenRequest);
+    return undefined as T;
+  }
   if (command === "native_file_save_begin") {
     try {
       const target = await window.showSaveFilePicker({

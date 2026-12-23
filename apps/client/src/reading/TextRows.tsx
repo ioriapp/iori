@@ -287,6 +287,7 @@ export function TextRows({
     retry: () => Promise<void>;
   }>();
   const [failure, setFailure] = useState<string>();
+  const [editorLine, setEditorLine] = useState<number>();
   const [startingRow, setStartingRow] = useState<number>();
   const captureSelection = useRef<() => void>(() => {});
   const [characters, setCharacters] = useState<CharacterSelection>();
@@ -1034,6 +1035,10 @@ export function TextRows({
         selectable
         path={path}
         lines={menuLines}
+        editorPosition={{ line: editorLine }}
+        editorGroupLabel={
+          source.twoColumns && !editorLine ? t("Working tree") : undefined
+        }
         leadingActions={commentMenu.actions}
         actions={actions}
         locale={locale}
@@ -1041,7 +1046,16 @@ export function TextRows({
         <div
           className="@container flex min-h-0 flex-1 peer-data-[centered]/error:hidden"
           data-wrap={effectiveWrap}
-          onContextMenuCapture={() => captureSelection.current()}
+          onContextMenuCapture={(event) => {
+            captureSelection.current();
+            const row = (event.target as Element).closest<HTMLElement>(
+              "[data-iori-row]",
+            );
+            const line = source.twoColumns
+              ? row?.dataset.ioriNewLine
+              : row?.dataset.ioriLine;
+            setEditorLine(line ? Number(line) : undefined);
+          }}
           onPointerDownCapture={(event) => {
             commentMenu.clear();
             const target = event.target as Element;

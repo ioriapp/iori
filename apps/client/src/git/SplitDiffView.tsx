@@ -241,6 +241,7 @@ export function SplitDiffView({
   }, [scrollTargetId, scrollTargetRow]);
 
   const gutterDigits = Math.max(3, String(source.count + 1).length);
+  const [editorLine, setEditorLine] = useState<number>();
   const menuLines =
     activeLine === undefined
       ? undefined
@@ -421,6 +422,8 @@ export function SplitDiffView({
         path={path}
         relativePath={relativePath}
         lines={menuLines}
+        editorPosition={{ line: editorLine }}
+        editorGroupLabel={!editorLine ? t("Working tree") : undefined}
         leadingActions={commentMenu.actions}
         actions={extraActions}
         locale={locale}
@@ -428,6 +431,12 @@ export function SplitDiffView({
         <div
           ref={scrollerRef}
           onPointerDownCapture={commentMenu.clear}
+          onContextMenuCapture={(event) => {
+            const line = (event.target as Element).closest<HTMLElement>(
+              "[data-iori-new-line]",
+            )?.dataset.ioriNewLine;
+            setEditorLine(line ? Number(line) : undefined);
+          }}
           className="reading-virtual min-h-0 min-w-0 flex-1 overflow-auto bg-background font-mono text-[0.8125rem] leading-[1.375rem] [overflow-anchor:none] outline-none"
           data-iori-scroll="git-diff-split"
           data-iori-row-count={displayItems.length}
