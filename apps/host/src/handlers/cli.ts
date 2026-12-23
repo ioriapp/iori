@@ -17,7 +17,7 @@ export async function handleCli(
     case "cli.sessions.list": {
       const limit = request.params.limit ?? 30;
       const result = await host.terminalManager.externalSessions(
-        { ...request.params, limit },
+        { ...request.params, limit, requireResume: true },
         context.signal,
       );
       response = {

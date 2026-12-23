@@ -314,7 +314,7 @@ export class TerminalManager {
     return this.#shells.find((shell) => shell.id === id)!;
   }
   externalSessions(
-    options: { cliId?: string; cwd?: string; limit: number },
+    options: Parameters<CliRegistry["externalSessions"]>[1],
     signal: AbortSignal,
   ) {
     return this.#clis.externalSessions(this.#shell(), options, signal);

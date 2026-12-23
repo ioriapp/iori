@@ -72,6 +72,7 @@ export async function buildCliLaunch(
     session: _session,
     prepareSession: _prepareSession,
     listSessions: _listSessions,
+    listSessionsNeedsVersion: _listSessionsNeedsVersion,
     resumeArguments: _resumeArguments,
     resumeWithTeamPrompt: _resumeWithTeamPrompt,
     command: _command,

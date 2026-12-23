@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import {
   collectExternalSessions,
+  resolveExternalSession,
   storedCliSessions,
 } from "./external-sessions.ts";
 import { ModelCommandError } from "./models.ts";
@@ -11,6 +12,7 @@ import {
   orderUsageWindows,
   resolveUsageTarget,
   type CliListResult,
+  type CliSession,
   type CliSummary,
   type CliUsagePool,
   type CliUsageSourceInfo,
@@ -404,6 +406,7 @@ export class CliRegistry extends CliDefinitionEditor {
           usageMonitor: _usageMonitor,
           modelCatalog: _modelCatalog,
           session: _session,
+          listSessionsNeedsVersion: _listSessionsNeedsVersion,
           resumeWithInputArguments: _resumeWithInputArguments,
           resumeWithTeamPrompt: _resumeWithTeamPrompt,
           resumeArguments: _resumeArguments,
@@ -557,7 +560,12 @@ export class CliRegistry extends CliDefinitionEditor {
 
   async externalSessions(
     shell: ShellDefinition,
-    options: { cliId?: string; cwd?: string; limit: number },
+    options: {
+      cliId?: string;
+      cwd?: string;
+      limit: number;
+      requireResume?: boolean;
+    },
     requestSignal: AbortSignal,
   ) {
     if (isWindowsHost()) await refreshWindowsPath();
@@ -565,7 +573,11 @@ export class CliRegistry extends CliDefinitionEditor {
     this.#restoreUsagePools();
     const signal = AbortSignal.any([requestSignal, this.#controller.signal]);
     const definitions = cliDefinitions.filter(
-      (cli) => cli.listSessions && (!options.cliId || cli.id === options.cliId),
+      (cli) =>
+        cli.listSessions &&
+        (!options.cliId || cli.id === options.cliId) &&
+        (!options.requireResume || cli.resumeArguments) &&
+        !this.store.cliHidden(cli.id),
     );
     const sources = definitions.map((cli) => ({
       cliId: cli.id,
@@ -573,9 +585,14 @@ export class CliRegistry extends CliDefinitionEditor {
       list: async () => {
         const resolved = await this.#discovery.resolve(cli, shell, true);
         if (!resolved) return undefined;
+        const probe = cli.listSessionsNeedsVersion
+          ? await this.#discovery.probeVersion(cli.id, shell, resolved)
+          : undefined;
+        await probe?.pending;
         return cli.listSessions!({
           shell,
           command: this.#invocation(cli, resolved, shell),
+          version: probe?.version,
           cwd: options.cwd,
           limit: options.limit,
           signal,
@@ -607,24 +624,53 @@ export class CliRegistry extends CliDefinitionEditor {
     id: string,
     shell: ShellDefinition,
     team?: import("./definitions.ts").TeamLaunch,
-    options?: LaunchOptions & { sessionId?: string },
+    options?: LaunchOptions & {
+      externalSessionId?: string;
+      savedSession?: CliSession;
+    },
   ): Promise<CliLaunch | undefined> {
     const definition = cliDefinitions.find((cli) => cli.id === id);
     if (!definition) return undefined;
-    const session = options?.sessionId ? { id: options.sessionId } : undefined;
+    const resolved = await this.#discovery.resolve(definition, shell, true);
+    if (!resolved) return undefined;
+    let probe =
+      options?.externalSessionId === undefined ||
+      definition.listSessionsNeedsVersion
+        ? await this.#discovery.probeVersion(id, shell, resolved)
+        : undefined;
+    let session = options?.savedSession;
+    if (!session && options?.externalSessionId !== undefined) {
+      if (!definition.listSessions) return undefined;
+      try {
+        await probe?.pending;
+        const rows = await definition.listSessions({
+          shell,
+          command: this.#invocation(definition, resolved, shell),
+          version: probe?.version,
+          cwd: options.cwd,
+          limit: 100,
+          signal: this.#controller.signal,
+        });
+        session = await resolveExternalSession(
+          rows,
+          options.externalSessionId,
+          options.cwd,
+        );
+      } catch {
+        return undefined;
+      }
+      if (!session) return undefined;
+    }
     if (session) {
       const args = definition.resumeArguments?.(session);
       if (!args?.length) return undefined;
       options = { ...options, prepareSession: false, arguments: args };
     }
-    const resolved = await this.#discovery.resolve(definition, shell, true);
-    if (!resolved) return undefined;
     // A command line from the name and command has no startup arguments.
     const savedArguments = definition.commandLine
       ? ""
       : this.store.cliStartupArguments(id);
     const installation = this.#prepareHooks(id, shell, resolved, true);
-    const probe = await this.#discovery.probeVersion(id, shell, resolved);
     if (
       team ||
       options?.execution ||
@@ -632,15 +678,17 @@ export class CliRegistry extends CliDefinitionEditor {
       definition.launchEnvironment ||
       definition.launchArguments ||
       definition.supportsHooks
-    )
+    ) {
+      probe ??= await this.#discovery.probeVersion(id, shell, resolved);
       await probe.pending;
+    }
     await installation?.pending;
     const launch = await buildCliLaunch(
       definition,
       resolved,
       shell,
       savedArguments,
-      probe.version,
+      probe?.version,
       !!installation?.ready,
       team,
       options,
@@ -659,7 +707,7 @@ export class CliRegistry extends CliDefinitionEditor {
         command: resolved,
         commandLine: definition.commandLine,
         cwd: options.cwd,
-        version: probe.version,
+        version: probe?.version,
         candidate: execution.candidate,
         savedArguments,
         env: launch.env,
@@ -674,7 +722,7 @@ export class CliRegistry extends CliDefinitionEditor {
               resolved,
               shell,
               savedArguments,
-              probe.version,
+              probe?.version,
               !!installation?.ready,
               team,
               { ...options, arguments: args },

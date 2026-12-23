@@ -9,9 +9,10 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import type { Event } from "@iori/protocol";
 import { HostStore } from "../store.ts";
+import { cliDefinitions } from "./definitions.ts";
 import { CliRegistry } from "./registry.ts";
 
 test("利用枠の監視開始と初回応答でpendingを知らせ、一覧に定義と取得中の枠群を載せる", async (t) => {
@@ -247,4 +248,93 @@ test("クレジットのみで周期枠が空の応答では保存済みの名�
     await registry.close();
     store.close();
   }
+});
+
+async function sessionFixture(t: TestContext, cliId: string) {
+  const root = await mkdtemp(join(tmpdir(), "iori-registry-sessions-"));
+  const env = {
+    HOME: root,
+    CLAUDE_CONFIG_DIR: root,
+    PI_CODING_AGENT_DIR: root,
+    PI_CODING_AGENT_SESSION_DIR: join(root, "sessions"),
+    OPENCODE_DB: ":memory:",
+  };
+  const previous = Object.keys(env).map(
+    (key) => [key, process.env[key]] as const,
+  );
+  Object.assign(process.env, env);
+  const events: Event[] = [];
+  const store = new HostStore(":memory:");
+  const registry = new CliRegistry(store, (event) => events.push(event), root);
+  t.after(async () => {
+    await registry.close();
+    store.close();
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await rm(root, { recursive: true, force: true });
+  });
+  const folder = join(root, "cli-definitions", cliId);
+  await mkdir(folder, { recursive: true });
+  const executable = join(root, "cli");
+  await writeFile(executable, "#!/bin/sh\necho '2.1.0'\n", { mode: 0o755 });
+  await writeFile(
+    join(folder, "definition.json"),
+    JSON.stringify({
+      schema: 1,
+      id: cliId,
+      name: cliId,
+      command: { shell: executable },
+      version: { args: ["--version"] },
+    }),
+  );
+  await registry.definitionIds();
+  const shell = {
+    id: "bash",
+    label: "Bash",
+    executable: "/bin/bash",
+    args: [],
+  };
+  const list = (requireResume: boolean) =>
+    registry.externalSessions(
+      shell,
+      { cliId, limit: 100, requireResume },
+      t.signal,
+    );
+  return { root, registry, shell, list, events };
+}
+
+test("保存済みの Pi の会話は一覧が空でも照合せず保存済みのファイルで再開する", async (t) => {
+  const { root, registry, shell } = await sessionFixture(t, "pi");
+  const pi = cliDefinitions.find((cli) => cli.id === "pi")!;
+  const list = t.mock.method(pi, "listSessions", {});
+  const savedSession = { id: "saved", file: join(root, "saved.jsonl") };
+  const launch = await registry.launch("pi", shell, undefined, {
+    cwd: root,
+    savedSession,
+  });
+  assert.equal(list.mock.callCount(), 0);
+  assert.deepEqual(launch?.session, savedSession);
+  assert.ok(launch.command.endsWith(`'--session' '${savedSession.file}'`));
+});
+
+test("再開設定がない CLI は会話一覧から除外し、フォルダー候補の取得ではバージョンを調べない", async (t) => {
+  const { list, events } = await sessionFixture(t, "claude");
+  assert.equal((await list(true)).supported, false);
+  assert.equal((await list(false)).supported, true);
+  assert.equal(
+    events.some((event) => event.type === "cli.version"),
+    false,
+  );
+});
+
+test("OpenCode の会話一覧には取得したバージョンを渡す", async (t) => {
+  const { list, events } = await sessionFixture(t, "opencode");
+  assert.deepEqual(await list(false), { supported: true, sessions: [] });
+  assert.ok(
+    events.some(
+      (event) => event.type === "cli.version" && event.version === "2.1.0",
+    ),
+  );
 });

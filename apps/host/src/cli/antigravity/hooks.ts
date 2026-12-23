@@ -13,6 +13,7 @@ import {
   type CliHooks,
   type CliObserver,
   type HookInstallContext,
+  type HookPayload,
   type HookState,
 } from "../hooks.ts";
 // PreToolUse has no neutral decision. "ask" forces confirmation for Step_Generic
@@ -162,12 +163,23 @@ function observeOsc7501(): CliObserver {
   };
 }
 
+export function isSubagent(payload: HookPayload): boolean {
+  return [payload.rootConversationId, payload.root_conversation_id].some(
+    (root) =>
+      typeof root === "string" &&
+      root.trim() &&
+      root !== payload.conversationId,
+  );
+}
+
 export const hooks: CliHooks = {
   observe: observeOsc7501,
-  isSessionStart: (payload) => payload.hook_event_name === "SessionStart",
+  isSessionStart: (payload) =>
+    !isSubagent(payload) && payload.hook_event_name === "SessionStart",
   install: (ctx) => edit(ctx, true),
   remove: (ctx) => edit(ctx, false),
   normalize(payload, previous) {
+    if (isSubagent(payload)) return undefined;
     const event = payload.hook_event_name;
     const tool = object(payload.toolCall);
     if (

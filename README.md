@@ -35,7 +35,7 @@
 
 ## Why iori
 
-- **Real CLI terminals, zero lock-in:** Claude Code, Codex, Pi, OpenCode, Cursor CLI, Antigravity CLI, Grok Build and custom CLIs run in real PTYs rather than a custom chat wrapper. Your existing subscriptions, hooks, MCP servers, skills and sandboxes stay intact, and recent Claude Code and Codex conversations can be discovered and resumed directly.
+- **Real CLI terminals, zero lock-in:** Run CLIs in real PTYs and keep your existing subscriptions, hooks, MCP servers, skills and sandboxes. With Claude Code, Codex, Pi, OpenCode and Grok Build, you can open recent folders and pick up past conversations from a list. You can also run Cursor CLI, Antigravity CLI and custom CLIs.
 - **Always-on Host, direct encrypted connections:** **iori Host** runs on your Windows or Linux machines and **iori Client** connects from Windows, Linux or Android. Agents keep running when you close the Client, switch devices, or even update the Host. Devices connect directly over LAN or VPN (or a self-hosted Relay) with end-to-end encryption — no account and no iori-operated server.
 - **Multi-CLI Teams with budget awareness:** Coordinate an Orchestrator and specialist roles across different CLIs and models by difficulty. Fall back automatically when usage quotas or consumption pace tighten, replace models across teams in one step, and compare first-pass acceptance rates and tokens in **Records**.
 - **Complete workspace around the terminal:** Isolated Git worktrees with auto-allocated port blocks, saved run commands, automatic remote `localhost` port forwarding, opt-in remote Web Preview, an auto-saving code and Markdown editor, inline Git diff review comments sent straight to your agent, and GitHub, Forgejo and Gitea PR and CI integration.
@@ -48,6 +48,7 @@ Connect one Client to as many Windows and Linux Hosts as you need and keep all a
 
 - **Real PTY terminals with split panes and detachable windows:** Run multiple CLIs and shells side by side, and pop **Files** or **Git** tabs out into separate desktop windows while staying linked to the workspace.
 - **Quick Open across everything:** Press `Ctrl+Shift+K` (`Cmd+Shift+K`) to jump to any Host, worktree, agent, terminal or pull request, even while focused inside a terminal or editor.
+- **Snippets across CLIs and Hosts:** Save reusable prompts and commands with `{{placeholders}}` on each Host, search across every connected Host (`Ctrl+Shift+E` / `Cmd+Shift+E` on desktop, or from the key band on mobile), and edit before sending.
 - **Stay organized at scale:** Pin important worktrees, archive finished ones without stopping running processes, filter the sidebar to active work, and review running terminals before closing them together.
 - **Live usage quotas and credits:** Track periodic quotas, consumption pace against ideal usage, pay-as-you-go credits and banked rate-limit resets right in the status bar.
 
@@ -139,11 +140,11 @@ The seven CLIs below are tested directly with iori. Definitions for several addi
 | ------------------- | ----------------------------- | ------------------------------------------------------ | --------------------- | ------------------------------------ |
 | **Claude Code**     | Status, approvals & questions | Quotas & pay-as-you-go credits                         | Model, effort & speed | Resume & discover past conversations |
 | **Codex**           | Status, approvals & questions | Quotas, credits & rate-limit resets                    | Model, effort & speed | Resume & discover past conversations |
-| **Pi**              | Status                        | —                                                      | Model & effort        | Resume sessions                      |
-| **OpenCode**        | Status, approvals & questions | OpenCode Go quotas ([guide](guides/opencode-usage.md)) | Model & effort        | Resume sessions                      |
+| **Pi**              | Status                        | —                                                      | Model & effort        | Resume & discover past conversations |
+| **OpenCode**        | Status, approvals & questions | OpenCode Go quotas ([guide](guides/opencode-usage.md)) | Model & effort        | Resume & discover past conversations |
 | **Cursor CLI**      | Status                        | —                                                      | Model                 | Resume sessions                      |
 | **Antigravity CLI** | Status & questions            | Quotas & credits                                       | Model & effort        | Resume sessions                      |
-| **Grok Build**      | Status & approvals            | Quotas                                                 | Model & effort        | Resume sessions                      |
+| **Grok Build**      | Status & approvals            | Quotas                                                 | Model & effort        | Resume & discover past conversations |
 
 > **Security note:** Read any third-party CLI definition before adding it. A definition runs commands and scripts on the Host as your user and can write hooks to the CLI's configuration.
 

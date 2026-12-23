@@ -1,4 +1,5 @@
 import { sessionTokens } from "./session-tokens.ts";
+import { listPiSessions } from "./sessions.ts";
 import { models } from "./models.ts";
 // Launch/detection definition derived from Orca tui-agent-config.ts.
 // Copyright (c) 2026 Lovecast Inc.; MIT license: ../ORCA-LICENSE.txt.
@@ -14,6 +15,7 @@ export const code: CliCode = {
   worktreeContext: { hook: "plugin" },
   waitForBracketedPaste: true,
   modelCatalog: models,
+  listSessions: listPiSessions,
   sessionTokens,
   observedModel: (payload) =>
     typeof payload.model === "string" ? payload.model : undefined,

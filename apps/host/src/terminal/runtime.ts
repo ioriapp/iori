@@ -1109,7 +1109,7 @@ export class TerminalRuntime {
               ),
               contextDirectory: teamFilesDirectory,
               prepareSession: !sessionId,
-              sessionId,
+              externalSessionId: sessionId,
               execution: execution
                 ? {
                     candidate: execution.candidate,
@@ -2242,7 +2242,7 @@ export class TerminalRuntime {
           runtime.record,
           runtime.setup?.rootPath,
         ),
-        ...(automation && { sessionId: saved?.session?.id }),
+        ...(automation && saved?.session && { savedSession: saved.session }),
         ...(route && {
           ...(automation && { commandDirectory: route.IORI_COMMAND_DIRECTORY }),
           contextDirectory: route.IORI_TEAM_FILES_DIRECTORY,

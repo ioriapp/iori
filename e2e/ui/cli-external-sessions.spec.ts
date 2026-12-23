@@ -1,6 +1,7 @@
 import { mkdir, mkdtempDisposable, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import {
   expect,
   openFolder,
@@ -18,7 +19,10 @@ const test = base.extend<{ claudeConfigDir: string }>({
     await use(config.path);
   },
   hostEnvironment: async ({ claudeConfigDir }, use) => {
-    await use({ CLAUDE_CONFIG_DIR: claudeConfigDir });
+    await use({
+      CLAUDE_CONFIG_DIR: claudeConfigDir,
+      OPENCODE_DB: join(claudeConfigDir, "opencode.db"),
+    });
   },
 });
 
@@ -46,13 +50,13 @@ const mainTitle = "Review the release checklist";
 const linkedTitle = "Review the search changes";
 const linkedSession = "search-review";
 
-test.beforeEach(async ({ registeredApp: app, claudeConfigDir }) => {
+async function installCli(folder: string, command: string, version: string) {
   await writeFile(
-    join(dirname(app.folder), "bin", "claude"),
+    join(dirname(folder), "bin", command),
     `#!/usr/bin/env node
 const args = process.argv.slice(2);
 if (args.includes("--version")) {
-  console.log("2.1.0 (Claude Code)");
+  console.log(${JSON.stringify(version)});
 } else if (process.stdin.isTTY && !args.includes("-p")) {
   console.log(args.join(" "));
   process.stdin.resume();
@@ -60,8 +64,45 @@ if (args.includes("--version")) {
 `,
     { mode: 0o755 },
   );
+}
+
+test.beforeEach(async ({ registeredApp: app, claudeConfigDir }) => {
+  await installCli(app.folder, "claude", "2.1.0 (Claude Code)");
   await writeSession(claudeConfigDir, app.folder, "release-review", mainTitle);
 });
+
+test(
+  "最近使ったフォルダーの同じ行に Claude Code と OpenCode のアイコンと読み上げ用の名前を表示し、OpenCode の会話を再開できる",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app, claudeConfigDir }) => {
+    await installCli(app.folder, "opencode", "2.4.4");
+    using db = new DatabaseSync(join(claudeConfigDir, "opencode.db"));
+    db.exec(`CREATE TABLE session_v2 (
+      id TEXT PRIMARY KEY, directory TEXT, title TEXT, time_updated INTEGER,
+      time_created INTEGER, parent_id TEXT, time_archived INTEGER, workspace_id TEXT
+    )`);
+    const title = "Review the migration";
+    db.prepare(
+      "INSERT INTO session_v2 (id, directory, title, time_updated) VALUES (?, ?, ?, ?)",
+    ).run("migration-review", app.folder, title, Date.now());
+
+    await app.open(page);
+    await page.getByRole("button", { name: "Add folder", exact: true }).click();
+    const picker = page.getByRole("dialog", { name: "Add folder" });
+    const row = picker.getByRole("button", { name: app.folder });
+    await expect(row).toHaveAccessibleName(/Claude Code/);
+    await expect(row).toHaveAccessibleName(/OpenCode/);
+    for (const name of ["Claude Code", "OpenCode"]) {
+      const icon = row.getByTitle(name, { exact: true }).locator("img");
+      await expect(icon.filter({ visible: true })).toBeVisible();
+    }
+    await row.click();
+    const start = page.locator('[data-iori-view="workspace-start"]');
+    await start.getByText(title, { exact: true }).click();
+    const id = await terminalId(visibleTerminal(page));
+    await app.terminalText(id, "--standalone --session migration-review");
+  },
+);
 
 test(
   "最近の CLI フォルダーから linked worktree の会話を再開し、同じ会話を選ぶと既存タブへ戻る",

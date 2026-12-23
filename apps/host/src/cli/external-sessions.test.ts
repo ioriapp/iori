@@ -15,6 +15,7 @@ import { HostStore } from "../store.ts";
 import {
   collectExternalSessions,
   projectSuggestions,
+  resolveExternalSession,
   storedCliSessions,
 } from "./external-sessions.ts";
 
@@ -125,7 +126,12 @@ test("会話のパス・ID・秘密を検査し、既存 Terminal とサイド�
     session: { id: "saved" },
     resumePending: true,
   });
-  const row = { sessionId: "saved", cwd: alias, updatedAt: 5 };
+  const row = {
+    sessionId: "saved",
+    cwd: alias,
+    updatedAt: 5,
+    sessionFile: file,
+  };
   const claude = {
     cliId: cli.id,
     cliName: cli.name,
@@ -238,4 +244,49 @@ test("会話のパス・ID・秘密を検査し、既存 Terminal とサイド�
       cliIds: ["codex", "claude"],
     },
   ]);
+});
+
+test("外部の会話の再開時に ID と実際のフォルダーを照合し、ファイルを特定する", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "iori-cli-resume-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const cwd = join(dir, "worktree");
+  await mkdir(cwd);
+  const alias = join(dir, "alias");
+  await symlink(cwd, alias, "junction");
+  const id = "saved";
+  const row = { sessionId: id, cwd: alias, updatedAt: 1 };
+  const file = join(cwd, "session.jsonl");
+  const saved = { ...row, sessionFile: file };
+  const other = { ...row, cwd: tmpdir() };
+  assert.deepEqual(await resolveExternalSession([row], id, cwd), { id });
+  assert.deepEqual(
+    await resolveExternalSession(
+      [saved, other, { ...saved, updatedAt: 2 }],
+      id,
+      cwd,
+    ),
+    { id, file },
+  );
+  assert.equal(await resolveExternalSession([other], id, cwd), undefined);
+  assert.equal(
+    await resolveExternalSession([saved], "missing", cwd),
+    undefined,
+  );
+  assert.equal(
+    await resolveExternalSession(
+      [{ ...row, sessionId: "-option" }],
+      "-option",
+      cwd,
+    ),
+    undefined,
+  );
+  for (const conflict of [row, { ...row, sessionFile: file + ".old" }])
+    assert.equal(
+      await resolveExternalSession(
+        [saved, { ...conflict, updatedAt: 3 }],
+        id,
+        cwd,
+      ),
+      undefined,
+    );
 });

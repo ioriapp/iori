@@ -3,7 +3,7 @@ import { models } from "./models.ts";
 // Copyright (c) 2026 Lovecast Inc.; MIT license: ../ORCA-LICENSE.txt.
 // Official icon provenance: apps/client/third-party/cli-icons/README.md.
 import type { CliCode } from "../definitions.ts";
-import { hooks } from "./hooks.ts";
+import { hooks, isSubagent } from "./hooks.ts";
 import { monitorUsage } from "./usage.ts";
 // Session extraction and resume argv adapted from Orca agent-session-resume.ts
 // and agent-resume-argv.ts; MIT license: ../ORCA-LICENSE.txt.
@@ -30,7 +30,9 @@ export const code: CliCode = {
   supportsUsage: true,
   usageMonitor: monitorUsage,
   session: (payload) =>
-    typeof payload.conversationId === "string" && payload.conversationId.trim()
+    !isSubagent(payload) &&
+    typeof payload.conversationId === "string" &&
+    payload.conversationId.trim()
       ? { id: payload.conversationId }
       : undefined,
   hooks,

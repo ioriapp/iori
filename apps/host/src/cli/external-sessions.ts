@@ -5,6 +5,7 @@ import {
   notificationText,
   type CliExternalSession,
   type CliProjectCandidate,
+  type CliSession,
   type CliSessionsListResult,
   type FolderHistoryItem,
   type FoldersSuggestionsResult,
@@ -74,6 +75,31 @@ export interface SessionSource {
   cliId: string;
   cliName: string;
   list: () => Promise<readonly RawCliExternalSession[] | undefined>;
+}
+
+export async function resolveExternalSession(
+  rows: readonly RawCliExternalSession[] | undefined,
+  sessionId: string,
+  cwd: string | undefined,
+): Promise<CliSession | undefined> {
+  if (!rows || !isExternalSessionId(sessionId) || !cwd) return undefined;
+  const resolve = directoryResolver();
+  const target = await resolve(cwd);
+  if (!target) return undefined;
+  let match: RawCliExternalSession | undefined;
+  for (const row of rows) {
+    if (row.sessionId !== sessionId) continue;
+    const directory = await resolve(row.cwd);
+    if (!directory || directoryKey(directory) !== directoryKey(target))
+      continue;
+    if (match && match.sessionFile !== row.sessionFile) return undefined;
+    if (!match || row.updatedAt > match.updatedAt) match = row;
+  }
+  if (!match) return undefined;
+  return {
+    id: match.sessionId,
+    ...(match.sessionFile ? { file: match.sessionFile } : {}),
+  };
 }
 
 export async function collectExternalSessions(

@@ -43,6 +43,8 @@ export interface TeamLaunch {
 }
 export interface RawCliExternalSession {
   sessionId: string;
+  /** Host-only resume path, never included in the Client's session list. */
+  sessionFile?: string;
   cwd: string;
   title?: string;
   branch?: string;
@@ -52,6 +54,7 @@ export interface RawCliExternalSession {
 export interface CliSessionListContext {
   shell: import("../terminal/platform.ts").ShellDefinition;
   command: string;
+  version?: string;
   cwd?: string;
   limit: number;
   signal?: AbortSignal;
@@ -102,9 +105,10 @@ export interface CliDefinition extends CliSummary {
     session: import("@iori/protocol").CliSession,
     initial: string,
   ) => readonly string[] | undefined;
+  listSessionsNeedsVersion?: true;
   listSessions?: (
     context: CliSessionListContext,
-  ) => Promise<readonly RawCliExternalSession[]>;
+  ) => Promise<readonly RawCliExternalSession[] | undefined>;
   prepareSession?: (context: {
     shell: import("../terminal/platform.ts").ShellDefinition;
     command: string;

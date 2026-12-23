@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, utimes, writeFile } from "node:fs/promises";
+import { mkdir, readFile, utimes, writeFile } from "node:fs/promises";
 import { devNull } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { piAgentDirectory } from "../../verification/cli/home.mjs";
 import { linkGit, writeFakeCli } from "../../verification/host/environment.mjs";
 import {
   actorCommand,
@@ -248,6 +250,225 @@ test("外部の会話を同じ Terminal で開き、Host 再起動後もタブ�
       await expectClaudeResume(restarted, terminal.id, 2);
     },
     { prepareEnvironment: prepareClaude },
+  ));
+
+async function installResumeCli(root, command, version, agent = "") {
+  await writeFakeCli(
+    join(root, "bin"),
+    command,
+    `import { appendFile, readFile } from "node:fs/promises";
+import { createInterface } from "node:readline";
+const args = process.argv.slice(2);
+if (args[0] === "--version") {
+  console.log(${JSON.stringify(version)});
+} else if (process.stdin.isTTY) {
+  const log = ${JSON.stringify(join(root, "launches.jsonl"))};
+  await appendFile(log, JSON.stringify(args) + "\\n");
+  const count = (await readFile(log, "utf8")).trim().split("\\n").length;
+  console.log("RUN_" + count + "=" + args.join(" "));
+  process.stdin.resume();
+} else {
+  ${agent}
+}
+`,
+  );
+}
+
+async function expectResume(client, root, params, expected, count = 1) {
+  const { terminal } = await client.request("cli.launch", params);
+  const stream = await client.terminal(terminal.id);
+  await stream.output(`RUN_${count}=`);
+  const log = await readFile(join(root, "launches.jsonl"), "utf8");
+  const args = JSON.parse(log.trim().split("\n")[count - 1]);
+  const start = args.indexOf(expected[0]);
+  assert.deepEqual(args.slice(start, start + expected.length), expected);
+  return terminal.id;
+}
+
+async function expectHistory(client, cwd, cliId, conversations) {
+  const { folders } = await client.request("folders.suggestions");
+  assert.deepEqual(
+    folders.map(({ path, cliIds }) => [path, cliIds]),
+    [[cwd, [cliId]]],
+  );
+  const { sessions } = await client.request("cli.sessions.list", { cwd });
+  assert.deepEqual(
+    sessions.map(({ cliId, sessionId, title }) => [cliId, sessionId, title]),
+    conversations.map(([id, title]) => [cliId, id, title]),
+  );
+}
+
+const piHome = (root) => piAgentDirectory(join(root, "cli-home"));
+
+test("Pi の最近の会話を履歴ファイルで開き、Host 再起動後も同じファイルで再開する", (t) =>
+  runHostTest(
+    t,
+    async ({ client, dataRoot, restart, stage }) => {
+      const cwd = join(dataRoot, "project");
+      await mkdir(cwd);
+      const directory = join(piHome(dataRoot), "sessions", "--project--");
+      await mkdir(directory, { recursive: true });
+      const file = join(directory, "review.jsonl");
+      const params = { cliId: "pi", sessionId: "pi-review", cwd };
+      const title = "Release review";
+      const rows = [
+        { type: "session", version: 3, id: params.sessionId, cwd },
+        {
+          type: "message",
+          message: { role: "user", content: "Check the changes" },
+        },
+        { type: "session_info", name: title },
+      ];
+      await writeFile(
+        file,
+        rows.map((row) => JSON.stringify(row)).join("\n") + "\n",
+      );
+      stage("Pi のフォルダー候補と会話を取得して再開する");
+      await expectHistory(client, cwd, "pi", [[params.sessionId, title]]);
+      const args = ["--session", file];
+      const id = await expectResume(client, dataRoot, params, args);
+
+      stage("Terminal デーモンを停止し、Host の再起動後に再開待ちの会話を開く");
+      const restarted = await restart({
+        whileStopped: () => stopTerminalDaemon(join(dataRoot, "iori-host")),
+      });
+      const { sessions } = await restarted.request("cli.sessions.list", {
+        cwd,
+      });
+      const pending = sessions.find(
+        (row) => row.sessionId === params.sessionId,
+      );
+      assert.equal(pending.openTerminalId, id);
+      assert.equal(pending.resumePending, true);
+      assert.equal(
+        await expectResume(restarted, dataRoot, params, args, 2),
+        id,
+      );
+    },
+    {
+      async prepareEnvironment(root) {
+        await installResumeCli(root, "pi", "1.7.0");
+        return {
+          PI_CODING_AGENT_DIR: piHome(root),
+          PI_CODING_AGENT_SESSION_DIR: "",
+        };
+      },
+    },
+  ));
+
+test("OpenCode 2 のローカルの親会話だけを表示して再開し、一覧取得後に削除した会話は起動しない", (t) =>
+  runHostTest(
+    t,
+    async ({ client, dataRoot, stage }) => {
+      const cwd = join(dataRoot, "project");
+      await mkdir(cwd);
+      using db = new DatabaseSync(join(dataRoot, "opencode.db"));
+      db.exec(`CREATE TABLE session_v2 (
+        id TEXT PRIMARY KEY, directory TEXT, title TEXT, time_updated INTEGER,
+        time_created INTEGER, parent_id TEXT, time_archived INTEGER, workspace_id TEXT
+      )`);
+      db.prepare(
+        `INSERT INTO session_v2 VALUES
+        ('parent', ?, 'Search changes', 20, 10, NULL, NULL, NULL),
+        ('stale', ?, 'Old task', 15, 10, NULL, NULL, NULL),
+        ('child', ?, 'Child', 30, 10, 'parent', NULL, NULL),
+        ('archived', ?, 'Archived', 40, 10, NULL, 50, NULL),
+        ('remote', ?, 'Remote', 50, 10, NULL, NULL, 'workspace')
+      `,
+      ).run(cwd, cwd, cwd, cwd, cwd);
+
+      stage("一覧からローカルの親会話を選んで再開する");
+      await expectHistory(client, cwd, "opencode", [
+        ["parent", "Search changes"],
+        ["stale", "Old task"],
+      ]);
+      await expectResume(
+        client,
+        dataRoot,
+        { cliId: "opencode", cwd, sessionId: "parent" },
+        ["--standalone", "--session", "parent"],
+      );
+
+      stage("未起動の会話を削除してから一覧にあった ID を指定する");
+      db.exec("DELETE FROM session_v2 WHERE id = 'stale'");
+      await assert.rejects(
+        client.request("cli.launch", {
+          cliId: "opencode",
+          cwd,
+          sessionId: "stale",
+        }),
+        /invalid_request/u,
+      );
+    },
+    {
+      async prepareEnvironment(root) {
+        await installResumeCli(root, "opencode", "2.4.4");
+        return { OPENCODE_DB: join(root, "opencode.db") };
+      },
+    },
+  ));
+
+test("Grok Build の最近の会話を再開でき、非表示中はフォルダー候補と会話の取得で Grok Build を起動しない", (t) =>
+  runHostTest(
+    t,
+    async ({ client, dataRoot, stage }) => {
+      const cwd = join(dataRoot, "project");
+      await mkdir(cwd);
+      const cliId = "grok";
+      const conversations = [["grok-review", "Review changes"]];
+      stage("Grok Build のフォルダー候補と会話を取得する");
+      await expectHistory(client, cwd, cliId, conversations);
+      const log = join(dataRoot, "grok-agent.log");
+      const before = await readFile(log, "utf8");
+
+      stage("非表示中は一覧から除外し、ACP での問い合わせも行わない");
+      await client.request("cli.hidden.set", { cliId, hidden: true });
+      assert.deepEqual(
+        (await client.request("folders.suggestions")).folders,
+        [],
+      );
+      assert.deepEqual(
+        (await client.request("cli.sessions.list", { cwd })).sessions,
+        [],
+      );
+      assert.equal(await readFile(log, "utf8"), before);
+
+      stage("再表示した会話を Grok Build で再開する");
+      await client.request("cli.hidden.set", { cliId, hidden: false });
+      await expectHistory(client, cwd, cliId, conversations);
+      await expectResume(
+        client,
+        dataRoot,
+        { cliId, cwd, sessionId: "grok-review" },
+        ["--resume", "grok-review"],
+      );
+    },
+    {
+      async prepareEnvironment(root) {
+        const session = {
+          sessionId: "grok-review",
+          cwd: join(root, "project"),
+          title: "Review changes",
+          updatedAt: "2026-12-23T00:00:00Z",
+        };
+        await installResumeCli(
+          root,
+          "grok",
+          "grok 2.0.15 [unified]",
+          `if (args.join(" ") === "agent --no-leader stdio") {
+    await appendFile(${JSON.stringify(join(root, "grok-agent.log"))}, "agent\\n");
+    for await (const line of createInterface({ input: process.stdin })) {
+      const { id, method } = JSON.parse(line);
+      if (id === undefined) continue;
+      const result = method === "initialize"
+        ? { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { list: {} } } }
+        : method === "session/list" ? { sessions: [${JSON.stringify(session)}] } : {};
+      console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
+    }
+  }`,
+        );
+      },
+    },
   ));
 
 test("終了した子のClaude Codeの会話は外部会話に表示せず単独でも再開しない", (t) =>

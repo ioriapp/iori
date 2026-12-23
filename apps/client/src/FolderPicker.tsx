@@ -94,6 +94,42 @@ export function FolderPicker(props: FolderPickerProps) {
   );
 }
 
+function FolderClis({
+  cliIds,
+  clis,
+  hostKey,
+}: {
+  cliIds: string[];
+  clis: CliSummary[];
+  hostKey: string;
+}) {
+  const folderClis = cliIds
+    .map((id) => clis.find((cli) => cli.id === id))
+    .filter((cli) => cli !== undefined);
+  if (folderClis.length === 0) return null;
+
+  const single = folderClis.length === 1;
+  return (
+    <span
+      className={cn(
+        "flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground",
+        single && "max-w-1/3",
+      )}
+    >
+      {folderClis.map((cli) => (
+        <span
+          key={cli.id}
+          title={cli.name}
+          className="flex min-w-0 items-center gap-1"
+        >
+          <CliIcon cli={cli} hostKey={hostKey} size={14} />
+          <span className={single ? "truncate" : "sr-only"}>{cli.name}</span>
+        </span>
+      ))}
+    </span>
+  );
+}
+
 function FolderPickerContent({
   t,
   hosts,
@@ -621,22 +657,11 @@ function FolderPickerContent({
                     {folder.path}
                   </span>
                 </span>
-                <span className="flex max-w-1/3 shrink-0 flex-col items-end text-2xs text-muted-foreground">
-                  {folder.cliIds.map((id) => {
-                    const cli = resolvedClis.find((entry) => entry.id === id);
-                    if (!cli) return null;
-                    return (
-                      <span
-                        key={id}
-                        title={cli.name}
-                        className="flex max-w-full items-center gap-1"
-                      >
-                        <CliIcon cli={cli} hostKey={hostKey} size={14} />
-                        <span className="truncate">{cli.name}</span>
-                      </span>
-                    );
-                  })}
-                </span>
+                <FolderClis
+                  cliIds={folder.cliIds}
+                  clis={resolvedClis}
+                  hostKey={hostKey}
+                />
               </Button>
             ))}
           </div>
