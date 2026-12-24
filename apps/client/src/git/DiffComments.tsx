@@ -1,21 +1,32 @@
+import { areaName } from "./changes.tsx";
 import { translator } from "../i18n.ts";
 import { formatShortcut } from "../reading/format.ts";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { Copy, MessageSquare, Pencil, Trash2 } from "lucide-react";
+import { native } from "../native.ts";
 import {
-  ChevronDown,
-  ChevronRight,
-  MessageSquare,
-  Pencil,
-  Trash2,
-} from "lucide-react";
-import { cn } from "cn";
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogTitle,
+} from "../components/ui/dialog";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "../components/ui/popover";
+import { Spinner } from "../components/ui/spinner";
 import { Button } from "../components/ui/button";
 import { Textarea } from "../components/ui/textarea";
 import {
   AgentTargetPicker,
   type AgentTarget,
 } from "../forge/AgentTargetPicker.tsx";
-import { formatDiffCommentsForAgent, type DiffComment } from "./diff-review.ts";
+import {
+  canClearSentComments,
+  formatDiffCommentsForAgent,
+  type DiffComment,
+} from "./diff-review.ts";
 
 export { formatDiffCommentsForAgent, type DiffComment };
 
@@ -29,6 +40,9 @@ export function DiffCommentComposer({
   startLine,
   endLine,
   initialBody = "",
+  requestFocus,
+  draftValue,
+  onDraftChange,
   locale,
   onSubmit,
   onCancel,
@@ -38,18 +52,53 @@ export function DiffCommentComposer({
   startLine: number;
   endLine: number;
   initialBody?: string;
+  requestFocus?: () => boolean;
+  draftValue?: string;
+  onDraftChange?: (value: string) => void;
   locale: string;
   onSubmit: (body: string) => void;
   onCancel: () => void;
 }) {
   const t = translator(locale);
   const isEditing = initialBody.length > 0;
-  const [body, setBody] = useState(initialBody);
+  const [localBody, setBody] = useState(initialBody);
+  const body = draftValue ?? localBody;
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const revealPending = useRef(false);
 
-  useEffect(() => {
-    inputRef.current?.focus();
-  }, []);
+  useLayoutEffect(() => {
+    if (requestFocus ? !requestFocus() : draftValue !== undefined) return;
+    inputRef.current?.focus({ preventScroll: true });
+    revealPending.current = true;
+  }, [requestFocus]);
+
+  useLayoutEffect(() => {
+    if (!revealPending.current) return;
+    revealPending.current = false;
+    const input = inputRef.current;
+    if (!input || document.activeElement !== input) return;
+    const container = input.closest<HTMLElement>(
+      '[data-iori-scroll="git-diff"]',
+    );
+    if (!container) return;
+    const viewport = container.getBoundingClientRect();
+    const field = input.getBoundingClientRect();
+    if (field.top < viewport.top) {
+      container.scrollTop += Math.floor(field.top - viewport.top);
+    } else if (field.bottom > viewport.bottom) {
+      const target =
+        container.scrollTop +
+        Math.min(
+          Math.ceil(field.bottom - viewport.bottom),
+          Math.floor(field.top - viewport.top),
+        );
+      // The virtual rows may still have their pre-comment heights. Finish
+      // revealing the field when their measurements update the list.
+      revealPending.current =
+        target > container.scrollHeight - container.clientHeight;
+      container.scrollTop = target;
+    }
+  });
 
   const submit = () => {
     const trimmed = body.trim();
@@ -58,13 +107,14 @@ export function DiffCommentComposer({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.nativeEvent.isComposing) return;
     if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
       event.preventDefault();
       submit();
     } else if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
-      onCancel();
+      if (!body || body === initialBody) onCancel();
     }
   };
 
@@ -89,7 +139,10 @@ export function DiffCommentComposer({
       <Textarea
         ref={inputRef}
         value={body}
-        onChange={(event) => setBody(event.target.value)}
+        onChange={(event) => {
+          setBody(event.target.value);
+          onDraftChange?.(event.target.value);
+        }}
         onKeyDown={onKeyDown}
         placeholder={t("Write a comment…")}
         aria-label={t("Comment")}
@@ -126,21 +179,49 @@ export function DiffCommentComposer({
   );
 }
 
+/** Keep edits with the list while virtual rows or the popover unmount. */
+export function useCommentEdits() {
+  const [drafts, setDrafts] = useState(() => new Map<string, string>());
+  return (id: string) => ({
+    draftValue: drafts.get(id),
+    onDraftChange: (value: string | undefined) => {
+      setDrafts((previous) => {
+        const next = new Map(previous);
+        if (value === undefined) next.delete(id);
+        else next.set(id, value);
+        return next;
+      });
+    },
+  });
+}
+
 export function DiffCommentCard({
   comment,
   locale,
+  draftValue,
+  onDraftChange,
+  allowCopy,
   onEdit,
   onDelete,
 }: {
   comment: DiffComment;
   locale: string;
-  onEdit: (id: string, body: string) => void;
+  draftValue?: string;
+  onDraftChange?: (value: string | undefined) => void;
+  allowCopy?: boolean;
+  onEdit?: (id: string, body: string) => void;
   onDelete: (id: string) => void;
 }) {
   const t = translator(locale);
   const [editing, setEditing] = useState(false);
 
-  if (editing) {
+  const [copyFailed, setCopyFailed] = useState(false);
+  const finishEditing = () => {
+    setEditing(false);
+    onDraftChange?.(undefined);
+  };
+
+  if (editing || draftValue !== undefined) {
     return (
       <DiffCommentComposer
         path={comment.path}
@@ -148,12 +229,14 @@ export function DiffCommentCard({
         startLine={comment.startLine}
         endLine={comment.endLine}
         initialBody={comment.body}
+        draftValue={draftValue}
+        onDraftChange={onDraftChange}
         locale={locale}
         onSubmit={(body) => {
-          onEdit(comment.id, body);
-          setEditing(false);
+          onEdit?.(comment.id, body);
+          finishEditing();
         }}
-        onCancel={() => setEditing(false)}
+        onCancel={finishEditing}
       />
     );
   }
@@ -172,17 +255,37 @@ export function DiffCommentCard({
           {t(comment.side === "old" ? "Before" : "After")}
         </span>
         <span className="flex-1" />
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          data-iori-action="diff-comment-edit"
-          aria-label={t("Edit")}
-          title={t("Edit")}
-          onClick={() => setEditing(true)}
-        >
-          <Pencil />
-        </Button>
+        {allowCopy && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            data-iori-action="diff-comment-copy"
+            aria-label={t("Copy")}
+            title={t("Copy")}
+            onClick={() => {
+              setCopyFailed(false);
+              void native
+                .clipboardWrite(comment.body)
+                .catch(() => setCopyFailed(true));
+            }}
+          >
+            <Copy />
+          </Button>
+        )}
+        {onEdit && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            data-iori-action="diff-comment-edit"
+            aria-label={t("Edit")}
+            title={t("Edit")}
+            onClick={() => setEditing(true)}
+          >
+            <Pencil />
+          </Button>
+        )}
         <Button
           type="button"
           variant="ghost"
@@ -195,23 +298,19 @@ export function DiffCommentCard({
           <Trash2 />
         </Button>
       </div>
-      <p className="m-0 text-xs whitespace-pre-wrap break-words text-foreground">
+      {copyFailed && (
+        <p role="alert" className="text-xs text-status-failed-text">
+          {t("Could not copy.")}
+        </p>
+      )}
+      <p className="m-0 text-xs whitespace-pre-wrap [overflow-wrap:anywhere] text-foreground">
         {comment.body}
       </p>
     </div>
   );
 }
 
-export function DiffCommentsBar({
-  comments,
-  locale,
-  targets,
-  canSend,
-  onSelectComment,
-  onDeleteComment,
-  onClearAll,
-  onSendToAgent,
-}: {
+type CommentActions = {
   comments: DiffComment[];
   locale: string;
   targets?: AgentTarget[];
@@ -219,114 +318,220 @@ export function DiffCommentsBar({
   onSelectComment: (comment: DiffComment) => void;
   onDeleteComment: (id: string) => void;
   onClearAll: () => void;
-  onSendToAgent: (terminalId?: string) => void;
-}) {
-  const t = translator(locale);
-  const [expanded, setExpanded] = useState(false);
+  onSent: () => void;
+  hasSendable: boolean;
+};
 
-  if (comments.length === 0) return null;
+function targetLabel(comment: DiffComment, locale: string) {
+  const t = translator(locale);
+  const stages = { 1: "Base", 2: "Ours", 3: "Theirs" };
+  return [
+    comment.scope === "branch" && (comment.baseBranch || t("Branch diff")),
+    comment.area
+      ? areaName(comment.area, locale.startsWith("ja"))
+      : comment.scope !== "branch" && t("Working tree"),
+    comment.area === "conflict" && comment.stage && t(stages[comment.stage]),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+type DiffCommentsControlsProps = CommentActions & {
+  edits?: ReturnType<typeof useCommentEdits>;
+  compact?: boolean;
+  onEditComment?: (id: string, body: string) => void;
+  onSend: (terminalId?: string) => Promise<boolean> | boolean;
+};
+
+export function DiffCommentsControls(props: DiffCommentsControlsProps) {
+  if (!props.comments.length) return null;
+  return <CommentActionsWithList {...props} />;
+}
+
+function CommentActionsWithList({
+  comments,
+  locale,
+  targets,
+  canSend,
+  onSelectComment,
+  onDeleteComment,
+  onEditComment,
+  onClearAll,
+  onSent,
+  hasSendable,
+  onSend,
+  compact,
+  edits,
+}: DiffCommentsControlsProps) {
+  const t = translator(locale);
+  const [open, setOpen] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [sending, setSending] = useState(false);
+  const localEdits = useCommentEdits();
+  const editProps = edits ?? localEdits;
+  const latest = useRef(comments);
+  useLayoutEffect(() => {
+    latest.current = comments;
+    return () => {
+      latest.current = [];
+    };
+  }, [comments]);
 
   const countLabel = t(
     comments.length === 1 ? "{value1} comment" : "{value1} comments",
   ).replace("{value1}", comments.length.toLocaleString(locale));
-  const resolvedTargets: AgentTarget[] =
-    targets ??
-    (canSend
-      ? [
-          {
-            terminalId: "",
-            worktreePath: "",
-            label: "",
-            isTeamParent: false,
-          },
-        ]
-      : []);
+  const destinations = targets ?? [
+    { terminalId: "", worktreePath: "", label: "", isTeamParent: false },
+  ];
+
+  const send = async (terminalId?: string) => {
+    if (sending || !hasSendable) return;
+    setSending(true);
+    try {
+      const sent = await onSend(terminalId || undefined);
+      if (canClearSentComments(sent, comments, latest.current)) onSent();
+    } catch {
+      // The destination reports the failure. Keep the draft for retry.
+    } finally {
+      setSending(false);
+    }
+  };
 
   return (
     <div
-      className="flex-none border-t border-border bg-muted/40 font-sans"
+      className="inline-flex shrink-0 items-center gap-1 font-sans"
       data-iori-part="diff-comments-bar"
     >
-      <div className="flex min-h-9 flex-wrap items-center gap-1.5 px-2 py-1">
-        <button
-          type="button"
-          className="inline-flex cursor-pointer items-center gap-1 rounded-sm border-0 bg-transparent px-1.5 py-1 text-xs font-medium text-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/40 pointer-coarse:min-h-[40px]"
-          aria-expanded={expanded}
-          data-iori-action="diff-comments-toggle"
-          onClick={() => setExpanded((value) => !value)}
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-label={countLabel}
+            title={countLabel}
+            data-iori-action="diff-comments-toggle"
+          >
+            <MessageSquare />
+            <span className="tabular-nums">
+              {comments.length.toLocaleString(locale)}
+            </span>
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent
+          align="end"
+          aria-label={countLabel}
+          className="w-[min(26rem,calc(100vw-2rem))] gap-1 p-2"
         >
-          {expanded ? (
-            <ChevronDown className="size-3.5 text-muted-foreground" />
-          ) : (
-            <ChevronRight className="size-3.5 text-muted-foreground" />
-          )}
-          <MessageSquare className="size-3.5 text-primary" />
-          <span>{countLabel}</span>
-        </button>
-        <span className="flex-1" />
-        <Button
-          type="button"
-          variant="ghost"
-          size="xs"
-          data-iori-action="diff-comments-clear"
-          onClick={onClearAll}
+          <ul
+            className="m-0 list-none divide-y divide-border-subtle p-0"
+            data-iori-part="diff-comments-list"
+          >
+            {comments.map((comment) => (
+              <li key={comment.id} className="min-w-0 pt-1">
+                <button
+                  type="button"
+                  className="flex w-full flex-col gap-1 rounded-sm p-1 text-left [overflow-wrap:anywhere] enabled:cursor-pointer enabled:hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/40"
+                  data-iori-action="diff-comments-select"
+                  disabled={comment.unresolved}
+                  onClick={() => {
+                    setOpen(false);
+                    onSelectComment(comment);
+                  }}
+                >
+                  <span className="text-muted-foreground">
+                    {targetLabel(comment, locale)}
+                  </span>
+                  <span className="font-mono">
+                    {comment.oldPath && <>{comment.oldPath} → </>}
+                    {comment.path}
+                  </span>
+                  {comment.codeExcerpt && (
+                    <code className="whitespace-pre-wrap text-muted-foreground">
+                      {comment.codeExcerpt}
+                    </code>
+                  )}
+                </button>
+                <DiffCommentCard
+                  {...editProps(comment.id)}
+                  comment={comment}
+                  locale={locale}
+                  onEdit={onEditComment}
+                  onDelete={onDeleteComment}
+                  allowCopy
+                />
+              </li>
+            ))}
+          </ul>
+          <div className="flex justify-end border-t border-border-subtle pt-2">
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              disabled={sending}
+              data-iori-action="diff-comments-clear"
+              onClick={() => {
+                setOpen(false);
+                setConfirming(true);
+              }}
+            >
+              <Trash2 />
+              {t("Delete all")}
+            </Button>
+          </div>
+        </PopoverContent>
+      </Popover>
+      <Dialog open={confirming} onOpenChange={setConfirming}>
+        <DialogContent
+          showCloseButton={false}
+          aria-describedby={undefined}
+          data-iori-dialog="diff-comments-clear"
         >
-          {t("Clear")}
-        </Button>
+          <DialogTitle>
+            {t("Delete {name}?").replace("{name}", countLabel)}
+          </DialogTitle>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              autoFocus
+              className="max-md:min-h-11"
+              onClick={() => setConfirming(false)}
+            >
+              {t("Cancel")}
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              className="max-md:min-h-11"
+              data-iori-action="diff-comments-clear-confirm"
+              onClick={() => {
+                setConfirming(false);
+                onClearAll();
+              }}
+            >
+              {t("Delete all")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <div className="relative inline-flex" aria-busy={sending}>
         <AgentTargetPicker
-          targets={canSend ? resolvedTargets : []}
+          compact={compact}
+          targets={canSend ? destinations : []}
           locale={locale}
           label={t("Send comments to Agent")}
           actionId="diff-comments-send"
-          size="xs"
+          size="sm"
           variant="default"
-          onSend={(terminalId) => onSendToAgent(terminalId || undefined)}
+          disabled={sending || !hasSendable}
+          className={sending ? "[&>*]:invisible" : undefined}
+          onSend={send}
         />
+        {sending && (
+          <Spinner className="pointer-events-none absolute inset-0 m-auto text-primary-foreground" />
+        )}
       </div>
-      {expanded && (
-        <ul
-          className="m-0 max-h-48 list-none overflow-y-auto border-t border-border-subtle bg-background p-1"
-          data-iori-part="diff-comments-list"
-        >
-          {comments.map((comment) => (
-            <li
-              key={comment.id}
-              className="flex items-center gap-1 rounded-sm hover:bg-muted/70"
-            >
-              <button
-                type="button"
-                className={cn(
-                  "flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 border-0 bg-transparent px-2 py-1 text-left text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/40 pointer-coarse:min-h-[40px]",
-                )}
-                data-iori-action="diff-comments-select"
-                onClick={() => onSelectComment(comment)}
-              >
-                <span className="flex-none font-mono text-2xs text-primary">
-                  {lineRangeLabel(comment.startLine, comment.endLine)}
-                </span>
-                <span className="flex-none truncate text-muted-foreground pointer-coarse:flex-1">
-                  {comment.path}
-                </span>
-                <span className="min-w-0 flex-1 truncate text-foreground">
-                  {comment.body}
-                </span>
-              </button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                className="flex-none"
-                data-iori-action="diff-comment-delete"
-                aria-label={t("Delete")}
-                title={t("Delete")}
-                onClick={() => onDeleteComment(comment.id)}
-              >
-                <Trash2 />
-              </Button>
-            </li>
-          ))}
-        </ul>
-      )}
     </div>
   );
 }

@@ -267,12 +267,15 @@ test(
     await app.files({ "notes.md": "First\nSecond\n" });
     await unlink(join(app.folder, "image.png"));
     await openReading(page, app, false, "git");
-    await page.getByRole("button", { name: /image\.png/ }).click(right);
+    const list = page.locator('[data-iori-scroll="git-changes"]');
+    await list.getByRole("button", { name: /image\.png/ }).click(right);
     await expect(menu(page, "Open in Files")).toBeVisible();
     await expect(menu(page, direct)).toHaveCount(0);
     await page.keyboard.press("Escape");
-    await page.getByRole("button", { name: /notes\.md/ }).click();
-    const diff = page.locator('[data-iori-scroll="git-diff"]');
+    await list.getByRole("button", { name: /notes\.md/ }).click();
+    const diff = page.locator(
+      '[data-iori-part="git-diff-file"][data-path="notes.md"]',
+    );
     await diff.getByText("Second", { exact: true }).click(right);
     await menu(page, direct).click();
     expect(await requests.next()).toMatchObject({

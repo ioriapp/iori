@@ -79,6 +79,7 @@ export function samePopoutTarget(a: PopoutTarget, b: PopoutTarget) {
 }
 
 export type MainToPopoutMessage =
+  | { kind: "terminal-text-result"; id: string; ok: boolean }
   | { kind: "external-editor-saved"; id: number; ok: boolean }
   | { kind: "external-editor-ssh-changed"; hostKey: string }
   | { kind: "open-file"; request: FileOpenRequest }
@@ -158,6 +159,7 @@ export type PopoutToMainMessage =
     }
   | {
       kind: "send-text-to-terminal";
+      id?: string;
       scopeKey: string;
       text: string;
       terminalId?: string;
@@ -478,6 +480,10 @@ export function parseMainToPopoutMessage(
   if (!isFields(value)) return null;
   const kind = value.kind;
   switch (kind) {
+    case "terminal-text-result":
+      return isText(value.id) && isFlag(value.ok)
+        ? { kind, id: value.id, ok: value.ok }
+        : null;
     case "external-editor-saved":
       return isNumber(value.id) && isFlag(value.ok)
         ? { kind, id: value.id, ok: value.ok }
@@ -634,9 +640,12 @@ export function parsePopoutToMainMessage(
         : null;
     }
     case "send-text-to-terminal": {
-      const { text, terminalId } = value;
-      return isText(text) && text !== "" && absentOr(terminalId, isText)
-        ? present({ kind, scopeKey, text, terminalId })
+      const { id, text, terminalId } = value;
+      return absentOr(id, isText) &&
+        isText(text) &&
+        text !== "" &&
+        absentOr(terminalId, isText)
+        ? present({ kind, scopeKey, id, text, terminalId })
         : null;
     }
     default:

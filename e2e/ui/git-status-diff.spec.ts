@@ -1,9 +1,10 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import type { App } from "./fixtures/test.ts";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test, expect } from "./fixtures/test.ts";
+import { test, expect, visibleTerminal, sendLine } from "./fixtures/test.ts";
+import { longPress } from "./fixtures/browser.ts";
 import { git, openReading, repository } from "./support/reading.ts";
 
 type Args = { page: Page; registeredApp: App };
@@ -22,6 +23,31 @@ async function gitRemoteActions(page: Page) {
   return button;
 }
 
+function change(page: Page, path: string) {
+  return page.locator(
+    `[data-iori-action="git-change-select"][data-path="${path}"]`,
+  );
+}
+
+function diffFile(page: Page, path: string, area?: "staged" | "unstaged") {
+  return page.locator(
+    `[data-iori-part="git-diff-file"][data-path="${path}"]${area ? `[data-area="${area}"]` : ""}`,
+  );
+}
+
+async function addComment(file: Locator, body: string) {
+  const add = file
+    .locator('[data-iori-action="diff-add-comment"][data-side="new"]')
+    .first();
+  await add.hover();
+  await add.click();
+  await file.locator('[data-iori-field="diff-comment-input"]').fill(body);
+  await file.locator('[data-iori-action="diff-comment-save"]').click();
+  await expect(
+    file.locator('[data-iori-part="diff-comment-card"]'),
+  ).toContainText(body);
+}
+
 function gitJourney(mobile: boolean) {
   return async ({ page, registeredApp: app }: Args) => {
     await repository(app.folder);
@@ -34,42 +60,65 @@ function gitJourney(mobile: boolean) {
       ),
     );
     await openReading(page, app, mobile, "git");
-    const changed = page.getByRole("button", { name: /notes\.md/ });
-    await expect(changed.getByRole("img", { name: "Modified" })).toBeVisible();
-    await changed.click();
-    await expect(page.locator('[data-iori-scroll="git-diff"]')).toContainText(
-      "Changed notes",
-    );
+    const image = change(page, "image.png");
+    const notes = change(page, "notes.md");
+    const stream = page.locator('[data-iori-scroll="git-diff"]');
+    await expect(notes.getByRole("img", { name: "Modified" })).toBeVisible();
+    if (mobile) {
+      await expect(stream).toBeHidden();
+      await image.tap();
+      await expect(notes).toBeHidden();
+    } else {
+      await expect(image).toHaveAttribute("aria-current", "true");
+    }
+    await expect(
+      stream.getByRole("img", { name: "Before image.png" }),
+    ).toBeInViewport();
+    await expect(
+      stream.getByRole("img", { name: "After image.png" }),
+    ).toBeInViewport();
+    const text = diffFile(page, "notes.md").getByText(/Changed notes/);
+    await text.scrollIntoViewIfNeeded();
+    await expect(text).toBeInViewport();
     if (mobile) {
       await page.getByRole("button", { name: "Back to changes" }).tap();
-      await expect(changed).toBeVisible();
+      await notes.tap();
+      await expect(text).toBeInViewport();
+      await app.back(page);
     }
-    await page.getByRole("button", { name: /image\.png/ }).click();
-    await expect(
-      page.getByRole("img", { name: "Before image.png" }),
-    ).toBeVisible();
-    await expect(
-      page.getByRole("img", { name: "After image.png" }),
-    ).toBeVisible();
-    if (mobile) await app.back(page);
     await page.getByRole("tab", { name: "History" }).click();
-    await page.getByRole("button", { name: /Initial notes/ }).click();
+    const commit = page.getByRole("button", { name: /Initial notes/ });
+    await commit.click();
     await expect(
-      page.locator('[data-iori-part="commit-header"]'),
+      stream.locator('[data-iori-part="commit-header"]'),
     ).toContainText("Initial notes");
+    await expect(
+      stream.locator('[data-iori-part="commit-detail"]'),
+    ).toContainText("UI Test");
+    const toggle = stream.getByRole("button", { name: "Changed files 2" });
+    const entry = stream.locator(
+      '[data-iori-action="git-commit-file-select"][data-path="notes.md"]',
+    );
+    await expect(entry).toBeVisible();
+    await toggle.click();
+    await expect(entry).toBeHidden();
+    await toggle.click();
+    await expect(
+      diffFile(page, "image.png").getByRole("img", { name: "After image.png" }),
+    ).toBeVisible();
+    const initial = diffFile(page, "notes.md").getByText(/Initial notes/);
+    await expect(initial).toBeVisible();
+    await page.getByRole("button", { name: "Collapse all" }).click();
+    await expect(initial).toBeHidden();
+    await entry.click();
+    await expect(initial).toBeInViewport();
+    await expect(diffFile(page, "notes.md")).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
     if (mobile) {
-      await page.getByRole("button", { name: /notes\.md/ }).tap();
-      await expect(page.locator('[data-iori-scroll="git-diff"]')).toContainText(
-        "Initial notes",
-      );
-      await page.getByRole("button", { name: "Back to the commit" }).tap();
-      await expect(
-        page.locator('[data-iori-part="commit-header"]'),
-      ).toBeVisible();
       await page.getByRole("button", { name: "Back to history" }).tap();
-      await expect(
-        page.getByRole("button", { name: /Initial notes/ }),
-      ).toBeVisible();
+      await expect(commit).toBeVisible();
     }
   };
 }
@@ -102,60 +151,39 @@ test(
 
     await openReading(page, app, false, "git");
     await page.locator('[data-iori-action="git-scope-branch"]').click();
-    await expect(
-      page.locator(
-        '[data-iori-action="git-change-select"][data-path="src/app.ts"]',
-      ),
-    ).toBeVisible();
-    await expect(
-      page.locator(
-        '[data-iori-action="git-change-select"][data-path="notes.md"]',
-      ),
-    ).toBeVisible();
+    await expect(change(page, "src/app.ts")).toBeVisible();
+    await expect(change(page, "notes.md")).toBeVisible();
 
     await page.locator('[data-iori-action="git-changes-layout"]').click();
     await expect(
       page.locator('[data-iori-action="git-tree-folder"]', { hasText: "src" }),
     ).toBeVisible();
 
-    await page
-      .locator('[data-iori-action="git-change-select"][data-path="src/app.ts"]')
-      .click();
-    const unifiedDiff = page.locator('[data-iori-scroll="git-diff"]');
-    await expect(unifiedDiff).toContainText("answer");
-    await expect(unifiedDiff.locator("[data-syntax]").first()).toBeVisible();
+    await change(page, "src/app.ts").click();
+    const file = diffFile(page, "src/app.ts");
+    await expect(file).toContainText("answer");
+    await expect(file.locator("[data-syntax]").first()).toBeVisible();
 
-    await page.locator('[data-iori-action="git-diff-viewed"]').click();
-    await expect(
-      page.locator('[data-iori-action="git-diff-viewed"]'),
-    ).toHaveAttribute("aria-pressed", "true");
+    const viewed = file.getByRole("checkbox", { name: "Viewed" });
+    await viewed.click();
+    await expect(viewed).toBeChecked();
+    await expect(file).not.toContainText("answer");
     await expect(
       page.locator('[data-iori-part="git-viewed-count"]'),
-    ).toHaveText("1/2");
+    ).toHaveText("Viewed 1/2");
+    await viewed.click();
+    await expect(file).toContainText("answer");
 
-    await page.locator('[data-iori-action="git-diff-split"]').click();
-    const splitDiff = page.locator('[data-iori-view="git-diff-split"]');
-    await expect(splitDiff).toBeVisible();
+    await page.getByRole("button", { name: "Side by side" }).click();
+    const splitDiff = file.locator('[data-iori-scroll="git-diff-split"]');
     await expect(splitDiff).toContainText("answer");
-
-    const addComment = splitDiff
-      .locator('[data-iori-action="diff-add-comment"]')
-      .first();
-    await addComment.hover();
-    await addComment.click();
-    await page
-      .locator('[data-iori-field="diff-comment-input"]')
-      .fill("Rename answer to result");
-    await page.locator('[data-iori-action="diff-comment-save"]').click();
+    await addComment(file, "Rename answer to result");
     await expect(
       page.locator('[data-iori-part="diff-comments-bar"]'),
     ).toBeVisible();
 
-    await page
-      .locator(
-        '[data-iori-part="diff-header"] [data-iori-action="git-open-in-files"]',
-      )
-      .click();
+    await file.getByRole("button", { name: "More actions" }).click();
+    await page.getByRole("menuitem", { name: "Open in Files" }).click();
     await expect(page.locator('[data-iori-view="files"]')).toBeVisible();
     await expect(page.locator('[data-iori-tab="src/app.ts"]')).toBeVisible();
   },
@@ -174,49 +202,32 @@ test(
     const viewedCheckbox = page.locator(
       '[data-iori-action="git-toggle-viewed"][data-path="notes.md"]',
     );
-    await expect(viewedCheckbox).toBeVisible();
+    await expect(diffFile(page, "notes.md")).toContainText("Updated notes");
     await viewedCheckbox.click();
-    await expect(viewedCheckbox).toHaveAttribute("data-state", "checked");
+    await expect(viewedCheckbox).toBeChecked();
     await expect(
       page.locator('[data-iori-part="git-viewed-count"]'),
-    ).toHaveText("1/2");
+    ).toHaveText("Viewed 1/2");
 
     await page.locator('[data-iori-action="git-changes-layout"]').click();
     await expect(
       page.locator('[data-iori-action="git-tree-folder"]', { hasText: "src" }),
     ).toBeVisible();
-    await expect(
-      page.locator(
-        '[data-iori-action="git-change-select"][data-path="src/one.ts"]',
-      ),
-    ).toBeVisible();
+    await expect(change(page, "src/one.ts")).toBeVisible();
 
     await page.locator('[data-iori-field="git-changes-filter"]').fill("notes");
-    await expect(
-      page.locator(
-        '[data-iori-action="git-change-select"][data-path="notes.md"]',
-      ),
-    ).toBeVisible();
-    await expect(
-      page.locator(
-        '[data-iori-action="git-change-select"][data-path="src/one.ts"]',
-      ),
-    ).toHaveCount(0);
+    await expect(change(page, "notes.md")).toBeVisible();
+    await expect(change(page, "src/one.ts")).toHaveCount(0);
     await page.locator('[data-iori-field="git-changes-filter"]').fill("");
 
     await app.files({ "src/one.ts": "export const a = 2;\n" });
-    await expect(
-      page.locator(
-        '[data-iori-action="git-toggle-viewed"][data-path="notes.md"]',
-      ),
-    ).toHaveAttribute("data-state", "checked");
+    await expect(diffFile(page, "src/one.ts")).toContainText(
+      "export const a = 2;",
+    );
+    await expect(viewedCheckbox).toBeChecked();
 
     await app.files({ "notes.md": "# Changed again\nline 2\n" });
-    await expect(
-      page.locator(
-        '[data-iori-action="git-toggle-viewed"][data-path="notes.md"]',
-      ),
-    ).toHaveAttribute("data-state", "unchecked");
+    await expect(viewedCheckbox).not.toBeChecked();
   },
 );
 
@@ -234,10 +245,10 @@ test(
     await openReading(page, app, false, "git");
 
     const filter = page.getByRole("textbox", { name: "Filter files…" });
-    const notes = page.getByRole("button", { name: /notes\.md/ });
-    const draft = page.getByRole("button", { name: /draft\.md/ });
-    const old = page.getByRole("button", { name: /old\.md/ });
-    const image = page.getByRole("button", { name: /image\.png/ });
+    const notes = change(page, "notes.md");
+    const draft = change(page, "draft.md");
+    const old = change(page, "old.md");
+    const image = change(page, "image.png");
     const stageAll = page.locator('[data-iori-action="git-stage-all"]');
     await expect(image.getByRole("img", { name: "Deleted" })).toBeVisible();
     await filter.fill(".md");
@@ -281,20 +292,22 @@ test(
 
     await page.locator('[data-iori-action="git-changes-layout"]').click();
     const filter = page.getByRole("textbox", { name: "Filter files…" });
-    const notes = page.getByRole("button", { name: /notes\.md/ });
-    const banner = page.getByRole("button", { name: /banner\.png/ });
+    const notes = change(page, "notes.md");
+    const banner = change(page, "banner.png");
     const unstageAll = page.locator('[data-iori-action="git-unstage-all"]');
     await expect(notes).toHaveAttribute("data-area", "staged");
     await filter.fill("IMAGE");
     await expect(notes).toBeHidden();
     await expect(banner.getByRole("img", { name: "Renamed" })).toBeVisible();
     await unstageAll.click();
-    await expect(
-      page.getByRole("button", { name: /image\.png/ }),
-    ).toHaveAttribute("data-area", "unstaged");
-    await expect(
-      page.getByRole("button", { name: /image\.txt/ }),
-    ).toHaveAttribute("data-area", "untracked");
+    await expect(change(page, "image.png")).toHaveAttribute(
+      "data-area",
+      "unstaged",
+    );
+    await expect(change(page, "image.txt")).toHaveAttribute(
+      "data-area",
+      "untracked",
+    );
     await expect(unstageAll).toBeHidden();
     await filter.clear();
     await expect(banner).toHaveAttribute("data-area", "untracked");
@@ -344,6 +357,11 @@ test(
         '[data-iori-action="git-commit-submit"]',
       );
       await commitInput.fill("Should stay disabled");
+      await expect(commitSubmit).toBeVisible();
+      const message = (await commitInput.boundingBox())!;
+      expect((await commitSubmit.boundingBox())!.y).toBeGreaterThanOrEqual(
+        message.y + message.height,
+      );
       await expect(commitSubmit).toBeDisabled();
 
       // Stage only the first hunk of multi.txt; also check Split diff divider resize.
@@ -353,7 +371,8 @@ test(
         )
         .click();
       await page.locator('[data-iori-action="git-diff-split"]').click();
-      const splitResize = page.locator(
+      const multi = diffFile(page, "multi.txt", "unstaged");
+      const splitResize = multi.locator(
         '[data-iori-action="git-split-diff-resize"]',
       );
       await expect(splitResize).toBeVisible();
@@ -363,7 +382,7 @@ test(
       await splitResize.dblclick();
       await expect(splitResize).toHaveAttribute("aria-valuenow", "50");
       await page.locator('[data-iori-action="git-diff-split"]').click();
-      const stageHunk = page
+      const stageHunk = multi
         .locator('[data-iori-action="git-hunk-stage"]')
         .first();
       await expect(stageHunk).toBeVisible();
@@ -380,9 +399,7 @@ test(
       ).toBeVisible();
 
       // Discard untracked scratch.txt via confirmation dialog (Cancel focused first).
-      const scratchRow = page.locator(
-        '[data-iori-action="git-change-select"][data-path="scratch.txt"]',
-      );
+      const scratchRow = change(page, "scratch.txt");
       await scratchRow.hover();
       await page
         .locator(
@@ -537,5 +554,567 @@ test(
     await expect(commit).not.toBeInViewport();
     await list.press("Home");
     await expect(commit).toBeInViewport();
+  },
+);
+
+test(
+  "PCでGitの幅を狭めると一覧から連続差分へ移り、一覧に戻れる",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    await app.files({ "a.txt": "First change\n", "b.txt": "Second change\n" });
+    await openReading(page, app, false, "git");
+    const first = change(page, "a.txt");
+    const diff = page.locator('[data-iori-scroll="git-diff"]');
+    await expect(diff).toContainText("First change");
+    await page.setViewportSize({ width: 900, height: 800 });
+    await expect(first).toBeVisible();
+    await expect(diff).toBeHidden();
+    await first.click();
+    await expect(first).toBeHidden();
+    await expect(diff.getByText("First change")).toBeInViewport();
+    await expect(diff.getByText("Second change")).toBeInViewport();
+    await page.getByRole("button", { name: "Back to changes" }).click();
+    await expect(first).toBeVisible();
+    await expect(first).not.toHaveAttribute("aria-current", "true");
+  },
+);
+
+test(
+  "同じパスのステージ済み・未ステージ・ブランチ全体で確認済みとコメントを区別し、行数が変わらない編集を検出する",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    git(app.folder, "checkout", "-b", "feature");
+    await app.files({ "notes.md": "Staged version\n" });
+    git(app.folder, "add", "notes.md");
+    await app.files({ "notes.md": "Pending version\n" });
+    await openReading(page, app, false, "git");
+    const staged = diffFile(page, "notes.md", "staged");
+    const pending = diffFile(page, "notes.md", "unstaged");
+    const stagedCheck = staged.getByRole("checkbox");
+    const pendingCheck = pending.getByRole("checkbox");
+    const count = page.locator('[data-iori-part="git-viewed-count"]');
+    await expect(staged).toContainText("Staged version");
+    await expect(pending).toContainText("Pending version");
+    await expect(count).toHaveText("Viewed 0/2");
+    await addComment(staged, "Review index");
+    await addComment(pending, "Review pending");
+    await expect(pending).not.toContainText("Review index");
+    await expect(staged).not.toContainText("Review pending");
+    await stagedCheck.click();
+    await expect(stagedCheck).toBeChecked();
+    await expect(pendingCheck).not.toBeChecked();
+    await expect(count).toHaveText("Viewed 1/2");
+    await pendingCheck.click();
+    await expect(count).toHaveText("Viewed 2/2");
+    await page.getByRole("button", { name: "Branch diff" }).click();
+    const branch = diffFile(page, "notes.md");
+    await expect(branch).toContainText("Pending version");
+    await expect(branch.getByRole("checkbox")).not.toBeChecked();
+    await expect(
+      branch.locator('[data-iori-part="diff-comment-card"]'),
+    ).toHaveCount(0);
+    await page
+      .getByRole("button", { name: "Working tree", exact: true })
+      .click();
+    await expect(count).toHaveText("Viewed 2/2");
+    await app.files({ "notes.md": "Revised version\n" });
+    await expect(pending).toContainText("Revised version");
+    await expect(pendingCheck).not.toBeChecked();
+    await expect(stagedCheck).toBeChecked();
+    await expect(count).toHaveText("Viewed 1/2");
+  },
+);
+
+test(
+  "コメント追加でツールバーが動かず、一覧からの全件削除は確認して取り消せる",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    await app.files({ "a.txt": "First\n", "b.txt": "Second\n" });
+    await openReading(page, app, false, "git");
+    const first = diffFile(page, "a.txt");
+    const second = diffFile(page, "b.txt");
+    await expect(first).toContainText("First");
+    const find = page.getByRole("button", { name: "Find in diff" });
+    const position = await find.boundingBox();
+    await addComment(first, "First review");
+    await expect(page.getByRole("button", { name: "1 comment" })).toBeVisible();
+    expect(await find.boundingBox()).toEqual(position);
+    await addComment(second, "Second review");
+    const comments = page.getByRole("button", { name: "2 comments" });
+    const clear = page
+      .getByRole("dialog", { name: "2 comments" })
+      .getByRole("button", { name: "Delete all" });
+    const confirm = page.getByRole("dialog", { name: "Delete 2 comments?" });
+    await comments.click();
+    await clear.click();
+    await confirm.getByRole("button", { name: "Cancel" }).click();
+    await expect(first).toContainText("First review");
+    await expect(second).toContainText("Second review");
+    await comments.click();
+    await clear.click();
+    await confirm.getByRole("button", { name: "Delete all" }).click();
+    await expect(confirm).toBeHidden();
+    await expect(
+      page.locator('[data-iori-part="diff-comments-bar"]'),
+    ).toBeHidden();
+    await expect(first).not.toContainText("First review");
+    await expect(second).not.toContainText("Second review");
+  },
+);
+
+test(
+  "複数ファイルのレビューコメントをAgentにまとめて挿入し、送信前に追記できる",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    await app.files({ "a.txt": "First\n", "b.txt": "Second\n" });
+    const { terminal } = await app.request("cli.launch", {
+      cwd: app.folder,
+      cliId: app.cliId,
+    });
+    await openReading(page, app, false, "git");
+    await addComment(diffFile(page, "a.txt"), "Edit first");
+    await addComment(diffFile(page, "b.txt"), "Edit second");
+    await page.getByRole("button", { name: "Send comments to Agent" }).click();
+    await expect(visibleTerminal(page)).toHaveAttribute(
+      "data-iori-stream-state",
+      "ready",
+    );
+    // If the insertion submitted Enter, this suffix would reach the CLI on a separate line.
+    await sendLine(visibleTerminal(page), " please");
+    const output = await app.terminalText(
+      terminal.id,
+      /ACTOR_INPUT:.*Edit second please/u,
+    );
+    expect(output).toContain("a.txt:L1");
+    expect(output).toContain("Edit first");
+    expect(output).toContain("b.txt:L1");
+  },
+);
+
+test(
+  "大きい差分の途中で確認済みにしても次のファイルの先頭を読み、並べて表示で検索した位置に復帰できる",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    await app.files({
+      "a.txt": Array.from({ length: 500 }, (_, i) => `line-${i + 1}\n`).join(
+        "",
+      ),
+      "b.txt":
+        "Beginning of next file\n" +
+        "more\n".repeat(100) +
+        "End of next file\n",
+    });
+    git(app.folder, "add", "a.txt", "b.txt");
+    await openReading(page, app, false, "git");
+    const first = diffFile(page, "a.txt");
+    const next = diffFile(page, "b.txt");
+    const header = first.locator('[data-iori-part="diff-header"]');
+    const toggle = header.locator('[data-iori-action="git-diff-toggle"]');
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await first.getByRole("button", { name: "Show diff" }).click();
+    await expect(first.getByText("line-1", { exact: true })).toBeInViewport();
+    await page.getByRole("button", { name: "Side by side" }).click();
+    await page.getByRole("button", { name: "Find in diff" }).click();
+    const query = page.getByRole("textbox", { name: "Find", exact: true });
+    await query.fill("line-425");
+    await query.press("Enter");
+    const hit = first.locator(
+      '[data-iori-scroll="git-diff-split"] [data-iori-part="search-current"]',
+    );
+    await expect(hit).toHaveText("line-425");
+    await expect(hit).toBeInViewport();
+    await query.press("Escape");
+    const line = first.getByText("line-425", { exact: true });
+    await expect(line).toBeInViewport();
+    await page.reload();
+    await expect(
+      first
+        .locator('[data-iori-scroll="git-diff-split"]')
+        .getByText("line-425", { exact: true }),
+    ).toBeInViewport();
+    await expect(header).toBeInViewport({ ratio: 1 });
+    await header.getByRole("checkbox").click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(header).toBeInViewport({ ratio: 1 });
+    await expect(next.getByText("Beginning of next file")).toBeInViewport();
+    await expect(next.getByText("End of next file")).not.toBeInViewport();
+    await change(page, "a.txt").click();
+    await expect(first.getByText("line-1", { exact: true })).toBeInViewport();
+    await first.getByText("line-1", { exact: true }).hover();
+    await page.mouse.wheel(0, 2400);
+    await expect(
+      first.getByText("line-1", { exact: true }),
+    ).not.toBeInViewport();
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(next.getByText("Beginning of next file")).toBeInViewport();
+    const stream = page.locator('[data-iori-scroll="git-diff"]');
+    expect((await header.boundingBox())!.y).toBeCloseTo(
+      (await stream.boundingBox())!.y,
+      0,
+    );
+  },
+);
+
+test(
+  "変更ファイルが512件を超えても最後の差分を開き、Ctrl+Enterでコミットして履歴からも読める",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    await app.files(
+      Object.fromEntries(
+        Array.from({ length: 513 }, (_, i) => [
+          `entry-${1000 + i}.txt`,
+          `Content ${i}\n`,
+        ]),
+      ),
+    );
+    git(app.folder, "add", ".");
+    await openReading(page, app, false, "git");
+    await expect(
+      page.locator('[data-iori-part="git-viewed-count"]'),
+    ).toHaveText("Viewed 0/513");
+    const path = "entry-1512.txt";
+    const last = diffFile(page, path).getByText("Content 512");
+    await page.locator('[data-iori-scroll="git-changes"]').press("End");
+    await change(page, path).click();
+    await expect(last).toBeInViewport();
+    const message = page.getByRole("textbox", {
+      name: "Commit message",
+      exact: true,
+    });
+    await message.fill("Add many files\n\nAll entries");
+    await message.press("Control+Enter");
+    await expect(message).toHaveValue("");
+    await page.getByRole("tab", { name: "History" }).click();
+    await page.getByRole("button", { name: /Add many files/ }).click();
+    await expect(
+      page.locator('[data-iori-part="commit-message"]'),
+    ).toContainText("All entries");
+    await expect(
+      page.getByRole("button", { name: "Changed files 513" }),
+    ).toBeVisible();
+    const files = page.locator('[data-iori-scroll="git-commit-files"]');
+    await files.press("End");
+    await files.getByRole("button", { name: /entry-1512/ }).click();
+    await expect(last).toBeInViewport();
+  },
+);
+
+async function openGitWithFiles(page: Page, app: App) {
+  await openReading(page, app, false, "files");
+  await page.getByRole("button", { name: "New tab", exact: true }).click();
+  await page.locator('[data-iori-action="workspace-open-git"]').click();
+  return {
+    files: page.getByRole("tab", { name: "Files", exact: true }),
+    git: page.getByRole("tab", { name: "Git", exact: true }),
+  };
+}
+
+test(
+  "切断中にFilesからGitへ戻っても確認済みを保持し、再接続で変更を再確認する",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    await app.files({ "notes.md": "Review me\n" });
+    const tabs = await openGitWithFiles(page, app);
+    const count = page.locator('[data-iori-part="git-viewed-count"]');
+    await diffFile(page, "notes.md").getByRole("checkbox").click();
+    await expect(count).toHaveText("Viewed 1/1");
+    await app.setOffline(true);
+    await tabs.files.click();
+    await tabs.git.click();
+    await expect(count).toHaveText("Viewed 1/1");
+    await app.files({ "other.txt": "other\n" });
+    await app.setOffline(false);
+    await expect(count).toHaveText("Viewed 1/2");
+    await app.files({ "notes.md": "Changed\n" });
+    await expect(count).toHaveText("Viewed 0/2");
+  },
+);
+
+test(
+  "確認済みの要求中に変更通知が届いてもクリックが取り消されない",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    await app.files(
+      Object.fromEntries(
+        Array.from({ length: 50 }, (_, i) => [
+          "item-" + (100 + i) + ".txt",
+          "new\n",
+        ]),
+      ),
+    );
+    await openReading(page, app, false, "git");
+    await page.locator('[data-iori-scroll="git-changes"]').press("End");
+    const check = page.locator(
+      '[data-iori-action="git-toggle-viewed"][data-path="item-149.txt"]',
+    );
+    await app.faults.hold("git.changeFingerprints");
+    await check.click();
+    await app.files({ "item-150.txt": "another\n" });
+    await expect(
+      page.locator('[data-iori-part="git-viewed-count"]'),
+    ).toHaveText("Viewed 0/51");
+    await app.faults.clear();
+    await expect(check).toBeChecked();
+  },
+);
+
+test(
+  "横向きタブレットでキーボードが開いてもコミットメッセージを入力し続けられる",
+  { tag: ["@phone", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    await app.files({ "notes.md": "edited\n" });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await openReading(page, app, false, "git");
+    await change(page, "notes.md").click();
+    const input = page.getByRole("textbox", {
+      name: "Commit message",
+      exact: true,
+    });
+    await input.fill("first");
+    await page.setViewportSize({ width: 1280, height: 440 });
+    await expect(input).toBeInViewport();
+    await page.keyboard.type(" second");
+    await expect(input).toHaveValue("first second");
+  },
+);
+
+test(
+  "編集中のコメントと未保存の入力を残し、ほかのコメントだけを送信する",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    await app.files({ "a.txt": "First\n", "b.txt": "Second\n" });
+    const { terminal } = await app.request("cli.launch", {
+      cwd: app.folder,
+      cliId: app.cliId,
+    });
+    await openReading(page, app, false, "git");
+    const file = diffFile(page, "a.txt");
+    await addComment(file, "Before editing");
+    await addComment(diffFile(page, "b.txt"), "Ready");
+    await file.getByRole("button", { name: "Edit", exact: true }).click();
+    const editor = file.locator('[data-iori-field="diff-comment-input"]');
+    await editor.fill("Still editing");
+    const send = page.getByRole("button", { name: "Send comments to Agent" });
+    await send.click();
+    await expect(visibleTerminal(page)).toHaveAttribute(
+      "data-iori-stream-state",
+      "ready",
+    );
+    await sendLine(visibleTerminal(page), " please");
+    const output = await app.terminalText(
+      terminal.id,
+      /ACTOR_INPUT:.*Ready please/u,
+    );
+    expect(output).not.toContain("Before editing");
+    expect(output).not.toContain("Still editing");
+    await page.getByRole("tab", { name: "Git", exact: true }).click();
+    await expect(editor).toHaveValue("Still editing");
+    await expect(send).toBeDisabled();
+    await expect(page.getByRole("button", { name: "1 comment" })).toBeVisible();
+  },
+);
+
+async function enableDiffWrap(page: Page) {
+  const wrap = page.getByRole("button", { name: "Wrap lines" });
+  if ((await wrap.getAttribute("aria-pressed")) !== "true") await wrap.click();
+  await expect(wrap).toHaveAttribute("aria-pressed", "true");
+}
+
+async function expectStart(page: Page, path: string) {
+  const file = diffFile(page, path);
+  const header = file.locator('[data-iori-part="diff-header"]');
+  const stream = page.locator('[data-iori-scroll="git-diff"]');
+  const first = file.getByText("First " + path, { exact: true });
+  await expect(first).toBeInViewport({ ratio: 1 });
+  await expect(file).toHaveAttribute("aria-current", "true");
+  await expect(header).toBeInViewport({ ratio: 1 });
+  const box = (await header.boundingBox())!;
+  const top = (await stream.boundingBox())!.y;
+  expect(box.y).toBeCloseTo(top, 0);
+  expect((await file.boundingBox())!.y).toBeCloseTo(top, 0);
+  expect((await first.boundingBox())!.y).toBeGreaterThanOrEqual(
+    box.y + box.height,
+  );
+}
+
+test(
+  "スマホで長い差分の末尾付近を選ぶと変更と履歴の両方で見出しと先頭行を読める",
+  { tag: "@phone" },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    await app.files(
+      Object.fromEntries(
+        Array.from({ length: 45 }, (_, i) => {
+          const path = "long-" + (100 + i) + ".txt";
+          return [path, "First " + path + "\n" + "more\n".repeat(300)];
+        }),
+      ),
+    );
+    git(app.folder, "add", ".");
+    await openReading(page, app, true, "git");
+    const path = "long-143.txt";
+    await page.locator('[data-iori-scroll="git-changes"]').press("End");
+    await change(page, path).tap();
+    await expectStart(page, path);
+    await page.getByRole("button", { name: "Back to changes" }).tap();
+    git(app.folder, "commit", "-m", "Long files");
+    await expect(change(page, path)).toBeHidden();
+    await page.getByRole("tab", { name: "History" }).tap();
+    await page.getByRole("button", { name: /Long files/ }).tap();
+    const files = page.locator('[data-iori-scroll="git-commit-files"]');
+    await files.press("End");
+    await files.getByRole("button", { name: /long-143/ }).tap();
+    await expectStart(page, path);
+  },
+);
+
+test(
+  "折り返した差分でFilesとGitを繰り返し切り替えても表示行がずれない",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    await app.files({
+      "long.txt": Array.from(
+        { length: 350 },
+        (_, i) => "line-" + i + " " + "text ".repeat(45) + "\n",
+      ).join(""),
+    });
+    const tabs = await openGitWithFiles(page, app);
+    await enableDiffWrap(page);
+    const file = diffFile(page, "long.txt");
+    await expect(file.getByText(/^line-0 /)).toBeInViewport();
+    const stream = page.locator('[data-iori-scroll="git-diff"]');
+    await stream.hover();
+    await page.mouse.wheel(0, 2400);
+    await expect(file.getByText(/^line-0 /)).not.toBeInViewport();
+    const rows = file.locator("[data-iori-new-line]");
+    const middle = rows.nth(Math.floor((await rows.count()) / 2));
+    await expect(middle).toBeInViewport();
+    const line = await middle.getAttribute("data-iori-new-line");
+    const target = file.locator('[data-iori-new-line="' + line + '"]');
+    const original = (await target.boundingBox())!.y;
+    for (let i = 0; i < 2; i++) {
+      await tabs.files.click();
+      await tabs.git.click();
+      await expect(target).toBeInViewport();
+      expect((await target.boundingBox())!.y).toBeCloseTo(original, 0);
+    }
+  },
+);
+
+test(
+  "Filesからの復帰とcommit後も差分の構文色分けが残る",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    await app.files({
+      "notes.md": "New\n",
+      "code.ts": "export const value = 1;\n",
+      "other.ts": "export const test = 2;\n",
+    });
+    git(app.folder, "add", "notes.md");
+    const tabs = await openGitWithFiles(page, app);
+    const highlighted = async () => {
+      for (const path of ["code.ts", "other.ts"])
+        await expect(
+          diffFile(page, path).locator("[data-syntax]").first(),
+        ).toBeVisible();
+    };
+    await highlighted();
+    await tabs.files.click();
+    await tabs.git.click();
+    await highlighted();
+    const input = page.getByRole("textbox", {
+      name: "Commit message",
+      exact: true,
+    });
+    await input.fill("Notes");
+    await input.press("Control+Enter");
+    await expect(change(page, "notes.md")).toBeHidden();
+    await expect(input).toHaveValue("");
+    await highlighted();
+    // Wait for a replacement revision with the same number of visible rows.
+    await app.files({ "code.ts": "export const updated = 3;\n" });
+    await expect(diffFile(page, "code.ts")).toContainText("updated");
+    await highlighted();
+  },
+);
+
+test(
+  "PCで差分の下の行にコメントを追加してもFilesとGitのタブが隠れない",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    await app.files({ "a.txt": "row\n".repeat(30) });
+    const tabs = await openGitWithFiles(page, app);
+    const file = diffFile(page, "a.txt");
+    const add = file.locator(
+      '[data-iori-action="diff-add-comment"][data-line="30"]',
+    );
+    await add.hover();
+    const top = (await tabs.git.boundingBox())!.y;
+    await add.click();
+    const input = file.getByRole("textbox", { name: "Comment", exact: true });
+    await expect(input).toBeFocused();
+    await expect(input).toBeInViewport({ ratio: 1 });
+    await expect(tabs.files).toBeInViewport({ ratio: 1 });
+    await expect(tabs.git).toBeInViewport({ ratio: 1 });
+    expect((await tabs.git.boundingBox())!.y).toBe(top);
+  },
+);
+
+test(
+  "スマホで行番号を長押ししてコメントを追加すると入力欄にフォーカスが移る",
+  { tag: "@phone" },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    await app.files({ "a.txt": "First\n" });
+    await openReading(page, app, true, "git");
+    await change(page, "a.txt").tap();
+    const file = diffFile(page, "a.txt");
+    await longPress(file.locator('[data-iori-new-line="1"] .reading-gutter'));
+    const add = page.getByRole("menuitem", { name: /Add comment/ });
+    await add.tap();
+    await expect(add).toBeHidden();
+    await expect(
+      file.getByRole("textbox", { name: "Comment", exact: true }),
+    ).toBeFocused();
+  },
+);
+
+test(
+  "短い差分の末尾から少し上にスクロールしても操作した分だけ移動する",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    await app.files({
+      "a.txt": "First\n",
+      "b.txt": "Second\n",
+      "c.txt": "Third\n",
+    });
+    await openReading(page, app, false, "git");
+    await change(page, "c.txt").click();
+    const last = diffFile(page, "c.txt");
+    await expect(last.getByText("Third")).toBeInViewport();
+    await expect(last).toHaveAttribute("aria-current", "true");
+    const stream = page.locator('[data-iori-scroll="git-diff"]');
+    const top = (await stream.boundingBox())!.y;
+    expect((await last.boundingBox())!.y).toBeCloseTo(top, 0);
+    await stream.hover();
+    const distance = 30;
+    await page.mouse.wheel(0, -distance);
+    await expect(change(page, "b.txt")).toHaveAttribute("aria-current", "true");
+    expect((await last.boundingBox())!.y).toBeCloseTo(top + distance, 0);
   },
 );

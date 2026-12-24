@@ -76,21 +76,31 @@ test(
     await prepareWorktrees(app);
     await openReading(page, app, false, "git");
     await page.getByRole("button", { name: "View as tree" }).click();
-    await page.getByRole("button", { name: /one\.txt/u }).click();
+    await page
+      .locator('[data-iori-action="git-change-select"][data-path="one.txt"]')
+      .click();
     await page.getByRole("button", { name: "Side by side" }).click();
     const wrap = await enableWrap(page);
     const expectWrappedSplit = async (text: string) => {
       await expect(
-        page.locator('[data-iori-view="git-diff-split"]'),
+        page.locator(
+          '[data-iori-part="git-diff-file"][aria-current="true"] [data-iori-scroll="git-diff-split"]',
+        ),
       ).toContainText(text);
       await expect(wrap).toHaveAttribute("aria-pressed", "true");
     };
-    await page.getByRole("button", { name: /two\.txt/u }).click();
+    await page
+      .locator('[data-iori-action="git-change-select"][data-path="two.txt"]')
+      .click();
     await expectWrappedSplit("Second file");
 
     await page.getByRole("tab", { name: "History" }).click();
     await page.getByRole("button", { name: /Initial notes/u }).click();
-    await page.getByRole("button", { name: /notes\.md/u }).click();
+    await page
+      .locator(
+        '[data-iori-action="git-commit-file-select"][data-path="notes.md"]',
+      )
+      .click();
     await expectWrappedSplit("Initial notes");
 
     await openFeatureView(page, "Git");
@@ -98,7 +108,11 @@ test(
       name: "View as list",
       pressed: true,
     });
-    await page.getByRole("button", { name: /feature\.txt/u }).click();
+    await page
+      .locator(
+        '[data-iori-action="git-change-select"][data-path="feature.txt"]',
+      )
+      .click();
     await expectWrappedSplit("Feature file");
     await expect(tree).toBeVisible();
     await page.reload();

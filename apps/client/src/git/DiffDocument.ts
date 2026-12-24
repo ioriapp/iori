@@ -40,6 +40,7 @@ export class DiffDocument implements TextSource {
   #wantedPages: number[] = [];
   #running?: AbortController;
   #opening?: AbortController;
+  #locating?: AbortController;
   #syntaxRunning = new Map<number, AbortController>();
   #plainRevision?: string;
   #failed?: number;
@@ -47,6 +48,9 @@ export class DiffDocument implements TextSource {
   #paused = false;
   #expanded = new Set<number>();
   revision: string | undefined;
+  contentFingerprint?: string;
+  /** Changes when rows, omissions or syntax change within the same revision. */
+  rowVersion = 0;
   totalRows = 0;
   collapsed: Array<[number, number]> = [];
   hunks: number[] = [];
@@ -91,7 +95,11 @@ export class DiffDocument implements TextSource {
             const wanted = this.#pagesFor(result.totalRows, result.collapsed);
             const page = wanted.find((key) => !pages.has(key));
             if (page === undefined) break;
-            const data = await this.#readPage(page, controller.signal);
+            const data = await this.#readPage(
+              page,
+              controller.signal,
+              result.revision,
+            );
             if (controller.signal.aborted) return;
             if (data.revision !== result.revision) {
               this.open(false);
@@ -102,6 +110,9 @@ export class DiffDocument implements TextSource {
           this.#pages = pages;
         }
         this.#apply(result);
+        // The viewport can stay identical across a refresh. Its range
+        // callback won't run again for the replacement pages in that case.
+        this.ensure(this.#wanted.first, this.#wanted.last);
         this.error = undefined;
         this.#failed = undefined;
         this.#refreshFailed = false;
@@ -127,10 +138,16 @@ export class DiffDocument implements TextSource {
   #apply(result: ReadResultByMethod["git.diffOpen"]) {
     if (result.revision !== this.revision) {
       this.#expanded.clear();
+      this.#locating?.abort();
       for (const controller of this.#syntaxRunning.values()) controller.abort();
       this.#syntaxRunning.clear();
     }
     this.revision = result.revision;
+    this.contentFingerprint =
+      "contentFingerprint" in result &&
+      typeof result.contentFingerprint === "string"
+        ? result.contentFingerprint
+        : undefined;
     this.totalRows = result.totalRows;
     this.info = result.info;
     this.collapsed = result.collapsed;
@@ -179,8 +196,69 @@ export class DiffDocument implements TextSource {
     return undefined;
   }
 
+  /** Search monotonically increasing file line numbers without loading all intervening pages. */
+  async locateLine(
+    side: "old" | "new",
+    line: number,
+    signal?: AbortSignal,
+  ): Promise<number | undefined> {
+    this.#locating?.abort();
+    const revision = this.revision;
+    if (!revision || this.#paused || line < 1 || line > this.totalRows) return;
+    const controller = new AbortController();
+    this.#locating = controller;
+    const request = signal
+      ? AbortSignal.any([controller.signal, signal])
+      : controller.signal;
+    const field = side === "old" ? "oldLine" : "newLine";
+    let first = Math.floor((line - 1) / PAGE_ROWS);
+    let last = Math.ceil(this.totalRows / PAGE_ROWS) - 1;
+    let probe = first;
+    let page = probe;
+    try {
+      while (first <= last) {
+        request.throwIfAborted();
+        const data =
+          this.#pages.get(page) ?? (await this.#readPage(page, request));
+        this.#checkRevision(revision, data.revision, request);
+        const match = data.rows.find((row) => row[field] === line);
+        if (match) {
+          if (!this.#pages.has(page)) this.#storePage(page, data);
+          const run = this.#runOf(match.row);
+          if (run !== undefined) {
+            this.#expanded.add(run);
+            this.#layout();
+          }
+          this.#changed();
+          return this.#shownIndex(match.row);
+        }
+        const numbered = data.rows.find((row) => row[field] !== undefined);
+        if (!numbered) {
+          // A page can consist entirely of changes on the opposite side.
+          if (page < last) {
+            page += 1;
+            continue;
+          }
+          last = probe - 1;
+        } else if (numbered[field]! > line) {
+          last = probe - 1;
+        } else {
+          first = page + 1;
+        }
+        probe = Math.floor((first + last) / 2);
+        page = probe;
+      }
+    } catch (error) {
+      if (!isAbort(error) && !request.aborted) throw error;
+    } finally {
+      if (this.#locating === controller) this.#locating = undefined;
+    }
+    return undefined;
+  }
+
   /** Each collapsed run that is not expanded takes one shown row. */
   #layout() {
+    this.rowVersion++;
     let hidden = 0;
     this.collapsed.forEach(([, length], run) => {
       if (!this.#expanded.has(run)) hidden += length - 1;
@@ -346,6 +424,7 @@ export class DiffDocument implements TextSource {
     this.#paused = true;
     this.#running?.abort();
     this.#opening?.abort();
+    this.#locating?.abort();
     for (const controller of this.#syntaxRunning.values()) controller.abort();
     this.#syntaxRunning.clear();
   }
@@ -368,29 +447,14 @@ export class DiffDocument implements TextSource {
     const controller = new AbortController();
     this.#running = controller;
     void this.#readPage(page, controller.signal)
-      .then(({ revision, rows }) => {
+      .then((stored) => {
         if (controller.signal.aborted) return;
-        if (revision !== this.revision) {
+        if (stored.revision !== this.revision) {
           // The Host diffed again for another view; take its new shape.
           this.open(false);
           return;
         }
-        const stored: Page = {
-          revision,
-          rows,
-          syntax: new Map(),
-          syntaxDone: false,
-        };
-        this.#syntaxRunning.get(page)?.abort();
-        this.#syntaxRunning.delete(page);
-        this.#pages.set(page, stored);
-        if (this.#wantedPages.includes(page)) this.#readSyntax(page, stored);
-        for (const key of this.#pages.keys())
-          if (
-            !wanted.includes(key) &&
-            this.#pages.size > wanted.length + CACHE_PAGES
-          )
-            this.#pages.delete(key);
+        this.#storePage(page, stored);
       })
       .catch((error: unknown) => {
         if (
@@ -407,6 +471,21 @@ export class DiffDocument implements TextSource {
         if (!controller.signal.aborted) this.#changed();
         if (!this.error) this.#kick();
       });
+  }
+
+  #storePage(page: number, stored: Page) {
+    this.#syntaxRunning.get(page)?.abort();
+    this.#syntaxRunning.delete(page);
+    this.#pages.set(page, stored);
+    this.rowVersion++;
+    const wanted = this.#wantedPages;
+    if (wanted.includes(page)) this.#readSyntax(page, stored);
+    for (const key of this.#pages.keys())
+      if (
+        !wanted.includes(key) &&
+        this.#pages.size > wanted.length + CACHE_PAGES
+      )
+        this.#pages.delete(key);
   }
 
   #readSyntax(page: number, stored: Page) {
@@ -448,6 +527,7 @@ export class DiffDocument implements TextSource {
           return;
         }
         for (const item of result.rows) stored.syntax.set(item.row, item.spans);
+        this.rowVersion++;
         this.#changed();
         if (result.endRow <= startRow) break;
         startRow = result.endRow;
@@ -455,8 +535,9 @@ export class DiffDocument implements TextSource {
       stored.syntaxDone = true;
     };
     void read()
-      .catch(() => {
-        stored.syntaxDone = !controller.signal.aborted;
+      .catch((error) => {
+        stored.syntaxDone =
+          !controller.signal.aborted && !(error instanceof ReadConnectionLost);
       })
       .finally(() => {
         if (this.#syntaxRunning.get(page) === controller)
@@ -464,7 +545,11 @@ export class DiffDocument implements TextSource {
       });
   }
 
-  async #readPage(page: number, signal: AbortSignal): Promise<Page> {
+  async #readPage(
+    page: number,
+    signal: AbortSignal,
+    expected = this.revision,
+  ): Promise<Page> {
     const start = page * PAGE_ROWS;
     const read = (startRow: number) =>
       this.#transport.request(
@@ -481,6 +566,7 @@ export class DiffDocument implements TextSource {
     const result = await read(start);
     const rows = [...result.rows];
     while (
+      result.revision === expected &&
       rows.length > 0 &&
       rows.length < PAGE_ROWS &&
       start + rows.length < result.totalRows
@@ -489,7 +575,7 @@ export class DiffDocument implements TextSource {
       if (more.revision !== result.revision)
         return {
           revision: more.revision,
-          rows: more.rows,
+          rows: [],
           syntax: new Map(),
           syntaxDone: false,
         };
@@ -504,7 +590,21 @@ export class DiffDocument implements TextSource {
     };
   }
 
+  #checkRevision(
+    expected: string | undefined,
+    received: string,
+    signal: AbortSignal,
+  ) {
+    signal.throwIfAborted();
+    if (!this.#paused && this.revision === expected) {
+      if (received === expected) return;
+      if (!this.#opening) this.open(false);
+    }
+    throw new DOMException("Diff changed", "AbortError");
+  }
+
   search: TextSource["search"] = async (query, from, direction, signal) => {
+    const revision = this.revision;
     const shown = this.#shown(from.row);
     const row = "row" in shown ? shown.row : this.collapsed[shown.run]![0];
     const result = await this.#transport.request(
@@ -519,6 +619,7 @@ export class DiffDocument implements TextSource {
       },
       signal,
     );
+    this.#checkRevision(revision, result.revision, signal);
     if (!result.match) return { wrapped: result.wrapped };
     // A match inside an omission opens it.
     const run = this.#runOf(result.match.row);
@@ -534,15 +635,18 @@ export class DiffDocument implements TextSource {
   };
 
   read: TextSource["read"] = async (offset, length, signal) => {
+    const revision = this.revision;
     const result = await this.#transport.request(
       "git.diffRead",
       { root: this.#root, source: this.#source, offset, length },
       signal,
     );
+    this.#checkRevision(revision, result.revision, signal);
     return decodeBytes(result.bytesBase64);
   };
 
   rowEnd: TextSource["rowEnd"] = async (index, signal) => {
+    const revision = this.revision;
     const shown = this.#shown(index);
     const row = "row" in shown ? shown.row : 0;
     const known = this.#rowData(row);
@@ -558,11 +662,13 @@ export class DiffDocument implements TextSource {
       },
       signal,
     );
+    this.#checkRevision(revision, result.revision, signal);
     const data = result.rows[0];
     return data?.lineEnd ?? data?.nextByteOffset ?? 0;
   };
 
   copy: TextSource["copy"] = async (first, last, signal) => {
+    const revision = this.revision;
     const from = this.#shown(first);
     const to = this.#shown(last);
     const end = "row" in to ? to.row : this.collapsed[to.run]![0] - 1;
@@ -592,6 +698,7 @@ export class DiffDocument implements TextSource {
         },
         signal,
       );
+      this.#checkRevision(revision, result.revision, signal);
       if (!result.rows.length) break;
       for (const chunk of result.rows) {
         if (this.#runOf(chunk.row) !== undefined) continue;

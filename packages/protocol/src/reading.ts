@@ -204,6 +204,8 @@ export interface GitChangeEntry {
   addedLines?: number;
   removedLines?: number;
   binary?: boolean;
+  fingerprint?: string;
+  directory?: boolean;
   error?: GitReadIssue;
 }
 
@@ -219,6 +221,9 @@ export interface GitCommitFile {
   absolutePath: string;
   oldPath?: string;
   kind: GitChangeKind;
+  addedLines?: number;
+  removedLines?: number;
+  binary?: boolean;
 }
 
 export type GitDiffSource = v.InferOutput<typeof source>;
@@ -621,11 +626,18 @@ export const readMethods = {
       total: "number",
     }),
   ),
+  "git.changeFingerprints": method(
+    v.object({ root, items: v.pipe(v.array(source), v.maxLength(64)) }),
+    shaped<{ fingerprints: Array<string | null> }>("git.changeFingerprints", {
+      fingerprints: "array",
+    }),
+  ),
   "git.diffOpen": method(
     v.object({ root, source, refresh: v.optional(v.boolean()) }),
     shaped<{
       revision: string;
       totalRows: number;
+      contentFingerprint?: string;
       hunks?: number[];
       /** Start rows of Git patch hunks, in git.applyHunk index order. */
       patchHunks?: { row: number; fingerprint: string }[];

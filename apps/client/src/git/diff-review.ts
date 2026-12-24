@@ -1,8 +1,60 @@
-import type { GitChangeEntry } from "@iori/protocol";
+import type { GitChangeArea, GitChangeEntry } from "@iori/protocol";
 import type { TextRow } from "../reading/TextRows.tsx";
 
-export type DiffComment = {
+export type GitTargetIdentity = {
+  scope: "working" | "branch";
+  baseBranch?: string;
+  area: GitChangeArea;
+  stage?: 1 | 2 | 3;
+  path: string;
+  oldPath?: string;
+};
+
+// Git paths are relative. A leading slash separates saved keys from all legacy paths.
+const TARGET_PREFIX = "/git/";
+
+export function gitTargetKey(target: GitTargetIdentity): string {
+  return (
+    TARGET_PREFIX +
+    JSON.stringify([
+      target.scope,
+      target.scope === "branch" ? target.baseBranch : undefined,
+      target.area,
+      target.area === "conflict" ? target.stage : undefined,
+      target.oldPath ?? "",
+      target.path,
+    ])
+  );
+}
+
+export function changeEntryTargetKey(
+  entry: Pick<GitChangeEntry, "area" | "path" | "oldPath">,
+  scope: GitTargetIdentity["scope"],
+  baseBranch?: string,
+  stage?: 1 | 2 | 3,
+): string {
+  return gitTargetKey({ ...entry, scope, baseBranch, stage });
+}
+
+export function commitFileTargetKey(
+  hash: string,
+  parent: string | undefined,
+  file: { path: string; oldPath?: string },
+): string {
+  return (
+    TARGET_PREFIX +
+    JSON.stringify(["commit", hash, parent, file.oldPath ?? "", file.path])
+  );
+}
+
+export function isLegacyViewedKey(key: string): boolean {
+  return !key.startsWith(TARGET_PREFIX);
+}
+
+export type DiffComment = Partial<GitTargetIdentity> & {
   id: string;
+  targetKey?: string;
+  unresolved?: boolean;
   path: string;
   absolutePath: string;
   side: "old" | "new";
@@ -11,6 +63,71 @@ export type DiffComment = {
   codeExcerpt: string;
   body: string;
 };
+
+type CommentDraft = Pick<DiffComment, "id" | "body">;
+
+export function hasUnsavedEdit(
+  comment: CommentDraft,
+  edits?: Record<string, string>,
+) {
+  const draft = edits?.[comment.id];
+  return draft !== undefined && draft !== comment.body;
+}
+
+export function canClearSentComments(
+  sent: boolean,
+  submitted: readonly CommentDraft[],
+  latest: readonly CommentDraft[],
+): boolean {
+  return (
+    sent &&
+    latest.length === submitted.length &&
+    submitted.every(({ id, body }, index) => {
+      const current = latest[index];
+      return current?.id === id && current.body === body;
+    })
+  );
+}
+
+export function commentMatchesTarget(
+  comment: DiffComment,
+  target: GitTargetIdentity,
+): boolean {
+  return comment.targetKey !== undefined
+    ? comment.targetKey === gitTargetKey(target)
+    : target.scope === "working" && comment.path === target.path;
+}
+
+export const LARGE_DIFF_LINE_THRESHOLD = 500;
+
+export function isInitiallyCollapsedLargeDiff(entry: {
+  addedLines?: number;
+  removedLines?: number;
+  binary?: boolean;
+}): boolean {
+  return (
+    !entry.binary &&
+    (entry.addedLines ?? 0) + (entry.removedLines ?? 0) >=
+      LARGE_DIFF_LINE_THRESHOLD
+  );
+}
+
+export function collapseAnchorScrollTop(
+  currentScrollTop: number,
+  fileTop: number,
+): number {
+  return Math.min(currentScrollTop, fileTop);
+}
+
+export function nextAnchorKeyAfterRemoval(
+  orderedKeys: readonly string[],
+  removedKey: string,
+): string | undefined {
+  const index = orderedKeys.indexOf(removedKey);
+  return index < 0
+    ? undefined
+    : (orderedKeys[index + 1] ?? orderedKeys[index - 1]);
+}
 
 export type SplitPair =
   | { kind: "omission"; sourceIndex: number; omitted: number }
@@ -57,6 +174,19 @@ function formatLineRef(comment: DiffComment): string {
   return `${comment.path}:${line}`;
 }
 
+function commentTargetLabel(comment: DiffComment): string {
+  return [
+    comment.scope === "branch"
+      ? `branch ${comment.baseBranch ?? ""}`.trim()
+      : "working",
+    comment.area,
+    comment.area === "conflict" && comment.stage && `stage ${comment.stage}`,
+    comment.oldPath && `from ${comment.oldPath}`,
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
+
 export function formatDiffCommentsForAgent(comments: DiffComment[]): string {
   if (comments.length === 0) return "";
 
@@ -76,9 +206,11 @@ export function formatDiffCommentsForAgent(comments: DiffComment[]): string {
       return 0;
     });
 
+    const multipleTargets = new Set(sorted.map(commentTargetLabel)).size > 1;
     const items = sorted.map((comment) => {
+      const target = multipleTargets ? `, ${commentTargetLabel(comment)}` : "";
       const lines: string[] = [
-        `- \`${formatLineRef(comment)}\` (${comment.side}):`,
+        `- \`${formatLineRef(comment)}\` (${comment.side}${target}):`,
       ];
       const excerpt = comment.codeExcerpt.replace(/\r?\n$/u, "");
       if (excerpt.trim().length > 0) {

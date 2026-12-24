@@ -110,6 +110,7 @@ export function FindBar({
             else onNext();
           } else if (event.key === "Escape") {
             event.preventDefault();
+            event.stopPropagation();
             onClose();
           }
         }}

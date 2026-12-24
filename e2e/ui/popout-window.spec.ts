@@ -34,7 +34,10 @@ test(
   { tag: ["@desktop", "@windows-only"] },
   async ({ page, registeredApp: app }) => {
     await repository(app.folder);
-    await app.files({ "notes.md": "# Changed notes\n" });
+    await app.files({
+      "notes.md": "# Changed notes\n",
+      "draft.txt": "Second diff\n",
+    });
     await app.open(page);
     // Reload the saved Host from SQLite instead of using the invitation in memory.
     await page.reload();
@@ -53,13 +56,14 @@ test(
     ).toBeVisible();
 
     const git = await openInNewWindow(page, "Git");
-    await git.getByRole("button", { name: /notes\.md/u }).click();
-    await expect(git.locator('[data-iori-scroll="git-diff"]')).toContainText(
-      "Changed notes",
-    );
+    const draft =
+      '[data-iori-action="git-change-select"][data-path="draft.txt"]';
+    const selected =
+      '[data-iori-part="git-diff-file"][data-path="draft.txt"][aria-current="true"]';
+    await git.locator(draft).click();
+    await expect(git.locator(selected)).toContainText("Second diff");
     await returnToMain(git);
-    await expect(
-      page.getByRole("button", { name: /notes\.md/u }),
-    ).toBeVisible();
+    await expect(page.locator(draft)).toHaveAttribute("aria-current", "true");
+    await expect(page.locator(selected)).toContainText("Second diff");
   },
 );

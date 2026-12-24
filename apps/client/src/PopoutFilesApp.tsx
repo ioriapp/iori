@@ -295,6 +295,28 @@ export function PopoutFilesApp() {
   const editorSave = useRef<
     { id: number; finish: (ok: boolean) => void } | undefined
   >(undefined);
+  const insertions = useRef(new Map<string, (ok: boolean) => void>());
+  const sendComments = (scopeKey: string, text: string, terminalId?: string) =>
+    new Promise<boolean>((finish) => {
+      const id = randomUuid();
+      insertions.current.set(id, finish);
+      void native
+        .popoutEmit(
+          MAIN_WINDOW_LABEL,
+          "native://popout-to-main",
+          JSON.stringify({
+            kind: "send-text-to-terminal",
+            id,
+            scopeKey,
+            text,
+            terminalId,
+          } satisfies PopoutToMainMessage),
+        )
+        .catch(() => {
+          insertions.current.delete(id);
+          finish(false);
+        });
+    });
   const editorSequence = useRef(0);
   const saveDefault = (editorId: string) =>
     new Promise<boolean>((finish) => {
@@ -475,6 +497,8 @@ export function PopoutFilesApp() {
         fileTransfers.cancelAll();
       }
       live.current = 0;
+      for (const finish of insertions.current.values()) finish(false);
+      insertions.current.clear();
       const { scopeKey, tabId, panelId } = current.payload;
       const saved: SavedPopoutFilesState = {
         scopeKey,
@@ -513,6 +537,11 @@ export function PopoutFilesApp() {
   const onMain = (raw: string) => {
     const message = parseMainToPopoutMessage(raw);
     if (!message) return;
+    if (message.kind === "terminal-text-result") {
+      insertions.current.get(message.id)?.(message.ok);
+      insertions.current.delete(message.id);
+      return;
+    }
     if (message.kind === "external-editor-saved") {
       if (editorSave.current?.id === message.id) {
         editorSave.current.finish(message.ok);
@@ -733,6 +762,7 @@ export function PopoutFilesApp() {
                 viewState={viewStateRef.current}
                 onViewState={reportViewState}
                 registerFlush={registerFlush}
+                sendComments={sendComments}
                 onRequestShown={requestShown}
                 onNavigateFiles={navigateFiles}
               />
@@ -844,6 +874,7 @@ function PopoutFilesView({
   viewState,
   onViewState,
   registerFlush,
+  sendComments,
   onRequestShown,
   onNavigateFiles,
 }: {
@@ -852,6 +883,11 @@ function PopoutFilesView({
   connections: HostConnections;
   viewState: unknown;
   onViewState: (id: number, state: unknown) => void;
+  sendComments: (
+    scopeKey: string,
+    text: string,
+    terminalId?: string,
+  ) => Promise<boolean>;
   registerFlush: (flush: FilesFlush | undefined) => void;
   onRequestShown: (name: RequestName, id: number) => void;
   onNavigateFiles: (path?: string) => void;
@@ -885,6 +921,7 @@ function PopoutFilesView({
   if (viewKind === "git")
     return (
       <GitPane
+        registerFlush={registerFlush}
         transport={transport}
         hostKey={hostKey}
         root={payload.cwd}
@@ -903,15 +940,7 @@ function PopoutFilesView({
         agentTargets={session.agentTargets}
         onSendTextToTerminal={
           session.agentTargets.length > 0
-            ? (text, terminalId) => {
-                void send({
-                  kind: "send-text-to-terminal",
-                  scopeKey,
-                  text,
-                  terminalId,
-                });
-                return true;
-              }
+            ? (text, terminalId) => sendComments(scopeKey, text, terminalId)
             : undefined
         }
       />

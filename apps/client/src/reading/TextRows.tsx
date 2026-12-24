@@ -21,7 +21,11 @@ import { Button } from "../components/ui/button";
 import { cn } from "cn";
 import { copyErrorKey } from "./clipboard.ts";
 import { native } from "../native.ts";
-import { VirtualRows, type ScrollRequest } from "./VirtualRows.tsx";
+import {
+  VirtualRows,
+  type SharedRows,
+  type ScrollRequest,
+} from "./VirtualRows.tsx";
 import { LongLine, type LongLineRead } from "./LongLine.tsx";
 import { FindBar, GoToLineBar } from "./FindBar.tsx";
 import { PathMenu, type MenuAction } from "./PathMenu.tsx";
@@ -205,7 +209,7 @@ export function useRowCommentMenu(label: string) {
           label: `${label} · ${line}`,
           icon: <Plus />,
           action: "diff-add-comment",
-          transfersFocus: true,
+          transfersFocus: "after-close",
           run,
         });
       };
@@ -219,6 +223,9 @@ export function useRowCommentMenu(label: string) {
  * reached with Ctrl+G; nothing sits permanently above the text.
  */
 export function TextRows({
+  onRowsLayout,
+  scrollElement,
+  scrollMargin,
   source,
   path,
   lineOf,
@@ -240,6 +247,9 @@ export function TextRows({
   renderRowAfter,
   hasInlineSlots = false,
 }: {
+  onRowsLayout?: (rows: SharedRows) => void;
+  scrollElement?: HTMLElement;
+  scrollMargin?: number;
   source: TextSource;
   /** The absolute path for the menu's copy actions. */
   path: string;
@@ -275,7 +285,9 @@ export function TextRows({
   const effectiveRowHeight = rowHeight ?? codeRow.height;
   const latest = useRef(position);
   latest.current = position;
-  const [findOpen, setFindOpen] = useState(Boolean(position.query));
+  const [findOpen, setFindOpen] = useState(
+    !scrollElement && Boolean(position.query),
+  );
   const [findFocus, setFindFocus] = useState(0);
   const [findClearance, setFindClearance] = useState(0);
   const [goToOpen, setGoToOpen] = useState(false);
@@ -641,6 +653,11 @@ export function TextRows({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (
+      scrollElement &&
+      (event.target as Element).closest("input,textarea,[contenteditable=true]")
+    )
+      return;
     const command = event.ctrlKey || event.metaKey;
     // Only the rows' scroller receives this; the find and go-to fields sit beside it.
     if (command && event.key.toLowerCase() === "a") {
@@ -853,7 +870,11 @@ export function TextRows({
       >
         <span
           className="reading-gutter sticky left-0 z-[1] flex flex-none cursor-pointer bg-inherit text-xs text-muted-foreground select-none"
-          onPointerDown={commentMenu.gutter(commentLine, addComment)}
+          onPointerDown={(event) => {
+            if (event.pointerType !== "mouse" && addComment)
+              select(index, false);
+            commentMenu.gutter(commentLine, addComment)?.(event);
+          }}
           onMouseDown={(event) => {
             if (event.button !== 0) return;
             if ((event.target as Element).closest("button")) return;
@@ -967,24 +988,30 @@ export function TextRows({
         aria-hidden="true"
       />
       {findOpen && (
-        <FindBar
-          query={position.query}
-          onQuery={(query) => {
-            searching.current?.abort();
-            setStatus(undefined);
-            update({ query, match: undefined });
-          }}
-          onNext={() => void find("forward")}
-          onPrevious={() => void find("backward")}
-          onClose={() => {
-            setFindOpen(false);
-            focusRows();
-          }}
-          status={status}
-          locale={locale}
-          focusKey={findFocus}
-          onClearanceChange={setFindClearance}
-        />
+        <div
+          className={
+            scrollElement ? "sticky top-(--diff-heading) z-20 h-0" : "contents"
+          }
+        >
+          <FindBar
+            query={position.query}
+            onQuery={(query) => {
+              searching.current?.abort();
+              setStatus(undefined);
+              update({ query, match: undefined });
+            }}
+            onNext={() => void find("forward")}
+            onPrevious={() => void find("backward")}
+            onClose={() => {
+              setFindOpen(false);
+              focusRows();
+            }}
+            status={status}
+            locale={locale}
+            focusKey={findFocus}
+            onClearanceChange={setFindClearance}
+          />
+        </div>
       )}
       {goToOpen && goTo && (
         <GoToLineBar
@@ -1101,6 +1128,9 @@ export function TextRows({
           }
         >
           <VirtualRows
+            onRowsLayout={onRowsLayout}
+            scrollElement={scrollElement}
+            scrollMargin={scrollMargin}
             key={effectiveWrap || hasInlineSlots ? "wrap" : "fixed"}
             count={source.count}
             retained={[

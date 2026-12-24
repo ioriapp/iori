@@ -11,6 +11,7 @@ import type { FolderHistoryItem, HostInfo, Worktree } from "@iori/protocol";
 import { ExternalEditorContext } from "../external-editor/menu-actions.tsx";
 import { externalEditorStore } from "../external-editor/store.ts";
 import { connection } from "../connection.ts";
+import type { LeaveGuard } from "../teams/TeamEditor.tsx";
 import type { FilesFlush } from "../files/FilesPane.tsx";
 import type { AgentTarget } from "../forge/AgentTargetPicker.tsx";
 import { samePath } from "../host-path.ts";
@@ -53,6 +54,7 @@ import {
   type createWorkspaceStore,
   type WorkspaceState,
 } from "../workspace-state.ts";
+import type { useWorkspaceSelection } from "./use-workspace-navigation.ts";
 import { scopeKey as buildScopeKey } from "./types.ts";
 
 export type ActivePopout = {
@@ -67,6 +69,7 @@ export type ActivePopout = {
 };
 
 type PendingPopoutAction = {
+  controller: AbortController;
   scopeKey: string;
   message: Extract<
     PopoutToMainMessage,
@@ -161,13 +164,9 @@ export function usePopoutFiles({
   loadedLayoutScope: string;
   observedHosts: Record<string, HostInfo>;
   allFolders: { host: HostInfo; folder: FolderHistoryItem }[];
-  leaveTeams: (action: () => void) => void;
+  leaveTeams: LeaveGuard;
   setTeamsHost: (host?: HostInfo) => void;
-  openTarget: (
-    host: HostInfo,
-    folder: FolderHistoryItem,
-    worktree?: Worktree,
-  ) => void;
+  openTarget: ReturnType<typeof useWorkspaceSelection>["openTarget"];
   workspace: ReturnType<typeof createWorkspaceStore>;
   targetWorktrees: WorktreeChoice[];
   agentTargets: AgentTarget[];
@@ -188,6 +187,20 @@ export function usePopoutFiles({
   activePopoutRef.current = activePopout;
 
   const [pendingAction, setPendingAction] = useState<PendingPopoutAction>();
+  const pendingRef = useRef<PendingPopoutAction>(undefined);
+  const cancelAction = (action: PendingPopoutAction) => {
+    if (pendingRef.current !== action) return;
+    pendingRef.current = undefined;
+    setPendingAction(undefined);
+    action.controller.abort();
+    const { message } = action;
+    if (message.kind === "send-text-to-terminal" && message.id)
+      void emitToPopout({
+        kind: "terminal-text-result",
+        id: message.id,
+        ok: false,
+      });
+  };
   const flushMapRef = useRef(new Map<string, FilesFlush>());
   const pendingClosePanelRef = useRef(new Map<string, string | undefined>());
   const poppingOutRef = useRef(false);
@@ -599,9 +612,22 @@ export function usePopoutFiles({
         );
       else if (message.kind === "open-file-in-main")
         services.openFile(message.file, message.standalone);
-      else if (message.kind === "send-text-to-terminal")
-        services.sendTextToTerminal?.(message.text, message.terminalId);
-      else services.openTerminalInFolder(message.absolutePath);
+      else if (message.kind === "send-text-to-terminal") {
+        let ok = false;
+        try {
+          ok =
+            services.sendTextToTerminal?.(message.text, message.terminalId) ===
+            true;
+        } catch {
+          // A failed insertion keeps the review in the other window.
+        }
+        if (message.id)
+          void emitToPopout({
+            kind: "terminal-text-result",
+            id: message.id,
+            ok,
+          });
+      } else services.openTerminalInFolder(message.absolutePath);
     },
     [viewServicesRef],
   );
@@ -609,11 +635,13 @@ export function usePopoutFiles({
   useEffect(() => {
     if (
       !pendingAction ||
+      pendingRef.current !== pendingAction ||
       pendingAction.scopeKey !== scope ||
       layoutLoading ||
       loadedLayoutScope !== scope
     )
       return;
+    pendingRef.current = undefined;
     setPendingAction(undefined);
     runAction(pendingAction.message);
   }, [loadedLayoutScope, layoutLoading, pendingAction, runAction, scope]);
@@ -727,7 +755,12 @@ export function usePopoutFiles({
       return;
     }
     if (message.kind === "view-state") {
-      if (message.scopeKey !== layoutScope.current) return;
+      if (
+        message.scopeKey !== layoutScope.current ||
+        !activePopoutRef.current ||
+        !samePopoutTarget(activePopoutRef.current, message)
+      )
+        return;
       workspace.update((current) =>
         current.tabs.some((tab) => tab.id === message.tabId)
           ? setWorkspaceViewState(current, message.panelId, message.state)
@@ -790,27 +823,39 @@ export function usePopoutFiles({
       void showPopoutWorktree(current, message.path).catch(noop);
       return;
     }
-    if (
-      message.scopeKey === layoutScope.current &&
-      !layoutLoadingRef.current &&
-      loadedLayoutScopeRef.current === message.scopeKey
-    ) {
-      leaveTeams(() => {
+    if (pendingRef.current) cancelAction(pendingRef.current);
+    const action = {
+      scopeKey: message.scopeKey,
+      message,
+      controller: new AbortController(),
+    };
+    pendingRef.current = action;
+    leaveTeams(
+      () => {
+        if (pendingRef.current !== action) return;
         setTeamsHost(undefined);
-        runAction(message);
-      });
-      return;
-    }
-    const target = findTargetByScopeKey(
-      allFoldersRef.current,
-      message.scopeKey,
+        if (
+          message.scopeKey === layoutScope.current &&
+          !layoutLoadingRef.current &&
+          loadedLayoutScopeRef.current === message.scopeKey
+        ) {
+          pendingRef.current = undefined;
+          runAction(message);
+          return;
+        }
+        const target = findTargetByScopeKey(
+          allFoldersRef.current,
+          message.scopeKey,
+        );
+        if (!target) return cancelAction(action);
+        openTarget(target.host, target.folder, target.worktree, true, {
+          signal: action.controller.signal,
+          onOpen: () => setPendingAction(action),
+          onCancel: () => cancelAction(action),
+        });
+      },
+      () => cancelAction(action),
     );
-    if (!target) return;
-    setPendingAction({ scopeKey: message.scopeKey, message });
-    leaveTeams(() => {
-      setTeamsHost(undefined);
-      openTarget(target.host, target.folder, target.worktree);
-    });
   };
 
   const onClosedRef = useRef<(label: string) => void>(noop);

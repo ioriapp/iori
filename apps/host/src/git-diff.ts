@@ -1,5 +1,14 @@
 import { createHash, randomUUID, type Hash } from "node:crypto";
-import { lstat, mkdir, mkdtemp, open, realpath, rm } from "node:fs/promises";
+import { constants } from "node:fs";
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  open,
+  readlink,
+  realpath,
+  rm,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { MAX_PAGE_RESPONSE_BYTES, type SyntaxLine } from "@iori/protocol";
@@ -21,6 +30,7 @@ import {
   toFailure,
 } from "./reading-failure.ts";
 import {
+  NulReader,
   collectGit,
   finishGit,
   gitFailure,
@@ -93,6 +103,7 @@ type NewSideSource =
  */
 type DiffDocument = {
   revision: string;
+  contentFingerprint?: string;
   file?: string;
   size: number;
   scratchBytes: number;
@@ -194,7 +205,7 @@ export const gitPatchOptions = [
 async function worktreeTarget(
   repository: Repository,
   path: string,
-  tracked = false,
+  linkAsLeaf = false,
 ) {
   if (process.platform === "win32" && path.includes("\\")) {
     throw new ReadingFailure(
@@ -220,47 +231,212 @@ async function worktreeTarget(
   } catch (error) {
     throw toFailure(error);
   }
-  if (info.isSymbolicLink()) {
-    if (tracked) return { absolute, directory: false, file: false };
+  let directory = info.isDirectory();
+  if (info.isSymbolicLink() && !linkAsLeaf) {
     const target = await realpath(absolute).catch(() => undefined);
     if (target && !isWithin(repository.root, target))
       throw new ReadingFailure(
         "path_outside_root",
         "Link points outside the Git repository",
       );
-    if (target && (await lstat(target)).isDirectory())
-      return { absolute, directory: true, file: false };
+    if (target) directory = (await lstat(target)).isDirectory();
   }
   return {
     absolute,
-    directory: info.isDirectory(),
+    directory,
     file: info.isFile(),
+    link: info.isSymbolicLink(),
+    mode: info.isSymbolicLink()
+      ? "120000"
+      : info.mode & 0o100n
+        ? "100755"
+        : "100644",
     revision: revisionFor(info),
   };
 }
+
+type WorktreeTarget = Awaited<ReturnType<typeof worktreeTarget>>;
+type RawChange = {
+  kind: string;
+  oldMode: string;
+  newMode: string;
+  oldOid: string;
+  newOid: string;
+};
+
+/** Same fields in porcelain v2, --raw with a patch and --raw alone. */
+export function changeFingerprint({
+  kind,
+  oldMode,
+  newMode,
+  oldOid,
+  newOid,
+}: RawChange): string {
+  return createHash("sha256")
+    .update([kind, oldMode, newMode, oldOid, newOid].join(":"))
+    .digest("hex");
+}
+
+function rawChange(line: string): RawChange | undefined {
+  const match = /^:(\d+) (\d+) ([0-9a-f]+) ([0-9a-f]+) ([ACDMRT])/u.exec(line);
+  if (!match) return;
+  return {
+    oldMode: match[1]!,
+    newMode: match[2]!,
+    oldOid: match[3]!,
+    newOid: match[4]!,
+    kind: match[5]!,
+  };
+}
+
+/** Hash the actual bytes, including edits that Git's clean filters might normalize. */
+async function worktreeHash(target: WorktreeTarget, signal?: Signal) {
+  throwIfAborted(signal);
+  const hash = createHash("sha256");
+  if (target.link) {
+    hash.update(await readlink(target.absolute, { encoding: "buffer" }));
+  } else {
+    if (!target.file) return;
+    const file = await open(
+      target.absolute,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+    try {
+      const info = await file.stat({ bigint: true });
+      if (!info.isFile() || revisionFor(info) !== target.revision) return;
+      const size = Number(info.size);
+      for (let at = 0; at < size;) {
+        throwIfAborted(signal);
+        const chunk = await readAt(
+          file,
+          at,
+          Math.min(WRITE_BUFFER_BYTES, size - at),
+        );
+        if (!chunk.length) return;
+        hash.update(chunk);
+        at += chunk.length;
+      }
+    } finally {
+      await file.close();
+    }
+  }
+  if (
+    revisionFor(await lstat(target.absolute, { bigint: true })) !==
+    target.revision
+  )
+    return;
+  return hash.digest("hex");
+}
+
+async function fingerprintFor(
+  change: RawChange | undefined,
+  target: WorktreeTarget | undefined,
+  signal?: Signal,
+) {
+  if (!change) return;
+  const { kind, newOid } = change;
+  let current: string | undefined = newOid;
+  if (target && kind !== "D") {
+    if (change.newMode === "160000" && target.directory) {
+      // Git reports zeroes for the worktree side of a raw diff. Read
+      // the checked-out commit without walking up to the parent repo.
+      if (/^0+$/u.test(newOid)) {
+        const { stdout } = await collectGit(
+          target.absolute,
+          ["--git-dir=.git", "rev-parse", "--verify", "HEAD"],
+          signal,
+        );
+        current = stdout.toString("ascii").trim();
+      }
+    } else current = await worktreeHash(target, signal);
+  }
+  if (!current || (kind !== "D" && /^0+$/u.test(current))) return;
+  return changeFingerprint({ ...change, newOid: current });
+}
+
+async function stageEntry(
+  repository: Repository,
+  source: Extract<GitDiffSource, { kind: "stage" }>,
+  signal?: Signal,
+) {
+  const git = startGit(
+    repository.root,
+    ["ls-files", "--unmerged", "-z", "--", source.path],
+    signal,
+  );
+  const reader = new NulReader(git.child.stdout);
+  try {
+    for (;;) {
+      const field = await reader.next();
+      if (!field) break;
+      const tab = field.indexOf(9);
+      if (!field.subarray(tab + 1).equals(Buffer.from(source.path))) break;
+      const [mode, oid, stage] = field.toString("ascii", 0, tab).split(" ");
+      if (stage === String(source.stage) && oid && mode)
+        return {
+          oid,
+          fingerprint: changeFingerprint({
+            kind: "U" + stage,
+            oldMode: "000000",
+            newMode: mode,
+            oldOid: "",
+            newOid: oid,
+          }),
+        };
+    }
+  } finally {
+    await stopGit(git);
+    throwIfAborted(signal);
+  }
+}
+
+type DiffCommand = {
+  args: string[];
+  plain: boolean;
+  accepted: number[];
+  newSide?: NewSideSource;
+  target?: WorktreeTarget;
+  untracked?: RawChange;
+  stageFingerprint?: string;
+  mergeBase?: string;
+};
 
 async function commandFor(
   repository: Repository,
   source: GitDiffSource,
   signal?: Signal,
-): Promise<
-  | {
-      args: string[];
-      plain: boolean;
-      accepted: number[];
-      newSide?: NewSideSource;
-      worktreeRevision?: string;
-      mergeBase?: string;
-    }
-  | { directory: true }
-> {
-  const paths = source.kind === "stage" ? [] : [source.oldPath, source.path];
-  const pathspec = ["--", ...paths.filter((path) => path !== undefined)];
+  rawOnly?: { mergeBases: Map<string, Promise<string>> },
+): Promise<DiffCommand | { directory: true }> {
+  if (source.kind === "stage") {
+    const stage = await stageEntry(repository, source, signal);
+    return {
+      args: [
+        "cat-file",
+        "blob",
+        stage?.oid ?? `:${source.stage}:${source.path}`,
+      ],
+      stageFingerprint: stage?.fingerprint,
+      plain: true,
+      accepted: [0],
+    };
+  }
+  const pathspec = [
+    "--",
+    ...(source.oldPath ? [source.oldPath] : []),
+    source.path,
+  ];
+  const options = [
+    "--raw",
+    "--no-abbrev",
+    ...(rawOnly
+      ? ["-z", "--full-index", "--no-ext-diff", "--no-textconv"]
+      : ["-p", ...gitPatchOptions]),
+  ];
   if (
     (source.kind === "branch" && source.untracked) ||
     (source.kind === "change" && source.area === "untracked")
   ) {
-    const target = await worktreeTarget(repository, source.path);
+    const target = await worktreeTarget(repository, source.path, !!rawOnly);
     if (target.directory) return { directory: true };
     return {
       args: [
@@ -273,17 +449,28 @@ async function commandFor(
       ],
       plain: false,
       accepted: [0, 1],
-      worktreeRevision: target.file ? target.revision : undefined,
+      target,
+      untracked: {
+        kind: "?",
+        oldMode: "000000",
+        newMode: target.mode,
+        oldOid: "",
+        newOid: "",
+      },
     };
   }
   if (
     source.kind === "branch" ||
     (source.kind === "change" && source.area === "unstaged")
   ) {
-    const mergeBase =
-      source.kind === "branch"
-        ? await branchMergeBase(repository, source.base, signal)
-        : undefined;
+    let mergeBase: string | undefined;
+    if (source.kind === "branch") {
+      const base =
+        rawOnly?.mergeBases.get(source.base) ??
+        branchMergeBase(repository, source.base, signal);
+      rawOnly?.mergeBases.set(source.base, base);
+      mergeBase = await base;
+    }
     const target = await worktreeTarget(repository, source.path, true).catch(
       (error: unknown) => {
         if (error instanceof ReadingFailure && error.code === "path_not_found")
@@ -295,7 +482,7 @@ async function commandFor(
       args: [
         "diff",
         ...(mergeBase ? ["-M"] : []),
-        ...gitPatchOptions,
+        ...options,
         ...(mergeBase ? ["--end-of-options", mergeBase] : []),
         ...pathspec,
       ],
@@ -303,22 +490,16 @@ async function commandFor(
       accepted: [0],
       mergeBase,
       newSide: target?.file ? { kind: "file", path: source.path } : undefined,
-      worktreeRevision: target?.file ? target.revision : undefined,
+      target,
     };
   }
   switch (source.kind) {
     case "change":
       return {
-        args: ["diff", "--cached", "-M", ...gitPatchOptions, ...pathspec],
+        args: ["diff", "--cached", "-M", ...options, ...pathspec],
         plain: false,
         accepted: [0],
         newSide: { kind: "blob", spec: `:0:${source.path}` },
-      };
-    case "stage":
-      return {
-        args: ["cat-file", "blob", `:${source.stage}:${source.path}`],
-        plain: true,
-        accepted: [0],
       };
     case "commit":
       return {
@@ -326,7 +507,7 @@ async function commandFor(
           ? [
               "diff",
               "-M",
-              ...gitPatchOptions,
+              ...options,
               "--end-of-options",
               source.parent,
               source.hash,
@@ -334,11 +515,11 @@ async function commandFor(
             ]
           : [
               "diff-tree",
-              "-p",
+              "-r",
               "--root",
               "--no-commit-id",
               "-M",
-              ...gitPatchOptions,
+              ...options,
               "--end-of-options",
               source.hash,
               ...pathspec,
@@ -348,6 +529,44 @@ async function commandFor(
         newSide: { kind: "blob", spec: `${source.hash}:${source.path}` },
       };
   }
+}
+
+async function readRawChange(
+  repository: Repository,
+  source: GitDiffSource,
+  command: DiffCommand,
+  signal?: Signal,
+) {
+  if (command.untracked) return command.untracked;
+  const git = startGit(repository.root, command.args, signal);
+  const reader = new NulReader(git.child.stdout);
+  try {
+    const change = rawChange((await reader.next())?.toString("ascii") ?? "");
+    if (!change) return;
+    if (change.kind === "R" || change.kind === "C") await reader.next();
+    const path = await reader.next();
+    if (!path?.equals(Buffer.from(source.path)) || (await reader.next()))
+      return;
+    await finishGit(git, signal);
+    return change;
+  } finally {
+    await stopGit(git);
+    throwIfAborted(signal);
+  }
+}
+
+/** Look up one comparison without generating a patch or populating the diff cache. */
+export async function readChangeFingerprint(
+  repository: Repository,
+  source: GitDiffSource,
+  mergeBases: Map<string, Promise<string>>,
+  signal?: Signal,
+) {
+  const command = await commandFor(repository, source, signal, { mergeBases });
+  if ("directory" in command) return;
+  if (command.plain) return command.stageFingerprint;
+  const change = await readRawChange(repository, source, command, signal);
+  return fingerprintFor(change, command.target, signal);
 }
 
 /** Reads a header line; returns the mode of the new side when the line has it. */
@@ -508,7 +727,11 @@ async function generate(
     return document;
   }
   document.mergeBase = command.mergeBase;
-  document.worktreeRevision = command.worktreeRevision;
+  document.worktreeRevision = command.target?.file
+    ? command.target.revision
+    : undefined;
+  let change = command.untracked;
+  let rawRecords = 0;
   const file = join(await directory(), `${document.revision}.diff`);
   const output = await open(file, "w", 0o600);
   let git: ReturnType<typeof startGit> | undefined;
@@ -603,6 +826,9 @@ async function generate(
       .toString("utf8")
       .replace(/\r?\n$/u, "");
     if (lineType === "header") {
+      // A stale rename can now resolve to two separate changes.
+      if (text.startsWith(":"))
+        change = ++rawRecords === 1 ? rawChange(text) : undefined;
       newMode = parseHeader(text, document.info) ?? newMode;
       const blobs = /^index ([0-9a-f]+)\.\.([0-9a-f]+)/u.exec(text);
       if (blobs) {
@@ -686,6 +912,12 @@ async function generate(
     if (!atLineStart && lineType === "row") await write(Buffer.of(10));
     if (document.info.binary && command.plain) await stopGit(git);
     else await finishGit(git, signal, command.accepted);
+    document.contentFingerprint =
+      command.stageFingerprint ??
+      (await fingerprintFor(change, command.target, signal).catch(() => {
+        throwIfAborted(signal);
+        return undefined;
+      }));
     if (bufferedBytes)
       await output.write(Buffer.concat(buffered, bufferedBytes));
     document.index.lines = document.lines;
@@ -872,6 +1104,7 @@ export async function handleDiffRead<M extends ReadMethod>(
         ({
           revision: document.revision,
           totalRows: document.rows,
+          contentFingerprint: document.contentFingerprint,
           info: document.info,
           collapsed: document.collapsed,
           hunks: document.hunks,

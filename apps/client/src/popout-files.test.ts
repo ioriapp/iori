@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import test from "node:test";
 import ts from "typescript";
+import { canClearSentComments } from "./git/diff-review.ts";
 import { DEFAULT_READING_VIEW_PREFERENCES } from "./reading/view-preferences.ts";
 import type {
   MainToPopoutMessage,
@@ -308,6 +309,38 @@ test("each message the main window sends to the pop-out is read back as sent", (
       parseMainToPopoutMessage(JSON.stringify(message)),
       message,
     );
+});
+
+test("別ウィンドウからの挿入要求と結果のIDを読み取り、成功時に送信前と本文が同じなら削除可能と判定する", () => {
+  const submitted = [{ id: "a", body: "Rename" }];
+  const request = parsePopoutToMainMessage(
+    JSON.stringify({
+      kind: "send-text-to-terminal",
+      scopeKey: payload.scopeKey,
+      id: "send-1",
+      text: "Rename",
+    }),
+  );
+  assert.ok(request?.kind === "send-text-to-terminal");
+  assert.equal(request.id, "send-1");
+  for (const ok of [false, true]) {
+    const result = parseMainToPopoutMessage(
+      JSON.stringify({
+        kind: "terminal-text-result",
+        id: request.id,
+        ok,
+      }),
+    );
+    assert.ok(result?.kind === "terminal-text-result");
+    assert.equal(result.id, request.id);
+    assert.equal(canClearSentComments(result.ok, submitted, submitted), ok);
+    assert.equal(
+      canClearSentComments(result.ok, submitted, [
+        { id: "a", body: "Rename this" },
+      ]),
+      false,
+    );
+  }
 });
 
 test("a message from the main window that the pop-out cannot act on is ignored", () => {

@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { translator } from "../i18n.ts";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
@@ -124,6 +125,7 @@ function ImageSide({
 
 export function GitImageDiff({
   images,
+  overlay,
   active,
   single,
   locale,
@@ -131,6 +133,7 @@ export function GitImageDiff({
   onBackHandler,
 }: {
   images: Record<GitImageSide, GitImage>;
+  overlay?: HTMLElement;
   active: boolean;
   single: boolean;
   locale: string;
@@ -244,12 +247,16 @@ export function GitImageDiff({
       element.removeEventListener("scroll", update);
     };
   }, []);
+  const expand = (node: React.ReactNode) =>
+    overlay ? createPortal(node, overlay) : node;
   return (
     <div ref={containerRef} className="relative flex min-h-0 flex-1 flex-col">
       <div
         ref={scrollRef}
         className="reading-body relative block min-h-0 flex-1 overflow-auto data-[overflow=true]:[mask-image:linear-gradient(to_bottom,var(--foreground)_calc(100%-2rem),transparent)] [&[hidden]]:hidden"
-        hidden={Boolean(opened)}
+        hidden={!overlay && Boolean(opened)}
+        inert={Boolean(opened)}
+        style={overlay ? { overflow: "visible" } : undefined}
       >
         <div
           ref={columnsRef}
@@ -281,66 +288,71 @@ export function GitImageDiff({
           ))}
         </div>
       </div>
-      {opened && (
-        <div
-          className="flex min-h-0 flex-1 flex-col"
-          data-iori-part="git-image-expanded"
-        >
-          <div className="flex min-h-9 min-w-0 flex-none items-center gap-1 border-b border-border px-1.5 pointer-coarse:min-h-11">
-            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1">
-              {sides.length > 1 && (
-                <ToggleGroup
-                  type="single"
-                  value={opened}
-                  size="sm"
-                  onValueChange={(value) => {
-                    if (value) setOpened(value as GitImageSide);
-                  }}
-                >
-                  <ToggleGroupItem
-                    value="old"
-                    className="[@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:px-3"
-                    data-iori-action="git-image-before"
-                  >
-                    {t("Before")}
-                  </ToggleGroupItem>
-                  <ToggleGroupItem
-                    value="new"
-                    className="[@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:px-3"
-                    data-iori-action="git-image-after"
-                  >
-                    {t("After")}
-                  </ToggleGroupItem>
-                </ToggleGroup>
-              )}
-              <div ref={setImageTools} className="ml-auto max-w-full" />
-            </div>
-            <Button
-              ref={closeRef}
-              variant="ghost"
-              size="icon-sm"
-              className="[@media(pointer:coarse)]:size-11"
-              data-iori-action="git-image-close"
-              aria-label={t("Close")}
-              title={t("Close")}
-              onClick={close}
-            >
-              <X />
-            </Button>
-          </div>
-          <ImageViewport
-            image={content(opened)}
-            toolsContainer={imageTools}
-            locale={locale}
-            canvasSize={{ width: largestWidth, height: largestHeight }}
-            alt={
-              single
-                ? images[opened].path
-                : `${opened === "old" ? t("Before") : t("After")} ${images[opened].path}`
+      {opened &&
+        expand(
+          <div
+            className={
+              overlay
+                ? "absolute inset-0 z-30 flex min-h-0 flex-col bg-background"
+                : "flex min-h-0 flex-1 flex-col"
             }
-          />
-        </div>
-      )}
+            data-iori-part="git-image-expanded"
+          >
+            <div className="flex min-h-9 min-w-0 flex-none items-center gap-1 border-b border-border px-1.5 pointer-coarse:min-h-11">
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1">
+                {sides.length > 1 && (
+                  <ToggleGroup
+                    type="single"
+                    value={opened}
+                    size="sm"
+                    onValueChange={(value) => {
+                      if (value) setOpened(value as GitImageSide);
+                    }}
+                  >
+                    <ToggleGroupItem
+                      value="old"
+                      className="[@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:px-3"
+                      data-iori-action="git-image-before"
+                    >
+                      {t("Before")}
+                    </ToggleGroupItem>
+                    <ToggleGroupItem
+                      value="new"
+                      className="[@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:px-3"
+                      data-iori-action="git-image-after"
+                    >
+                      {t("After")}
+                    </ToggleGroupItem>
+                  </ToggleGroup>
+                )}
+                <div ref={setImageTools} className="ml-auto max-w-full" />
+              </div>
+              <Button
+                ref={closeRef}
+                variant="ghost"
+                size="icon-sm"
+                className="[@media(pointer:coarse)]:size-11"
+                data-iori-action="git-image-close"
+                aria-label={t("Close")}
+                title={t("Close")}
+                onClick={close}
+              >
+                <X />
+              </Button>
+            </div>
+            <ImageViewport
+              image={content(opened)}
+              toolsContainer={imageTools}
+              locale={locale}
+              canvasSize={{ width: largestWidth, height: largestHeight }}
+              alt={
+                single
+                  ? images[opened].path
+                  : `${opened === "old" ? t("Before") : t("After")} ${images[opened].path}`
+              }
+            />
+          </div>,
+        )}
     </div>
   );
 }

@@ -1,10 +1,17 @@
+import { useIsMobile } from "../hooks/use-mobile.ts";
 import { translator } from "../i18n.ts";
 import { randomUuid } from "../random-uuid.ts";
 import { useNarrowBack } from "../reading/useNarrowBack.ts";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useMemo,
+  useLayoutEffect,
+} from "react";
 import { cn } from "cn";
 import {
-  ArrowLeft,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -43,7 +50,7 @@ import {
   type WorktreeChoice,
 } from "../reading/WorktreePicker.tsx";
 import { GitListRows, useGitListScroll } from "./GitListRows.tsx";
-import { MiddleEllipsis } from "../MiddleEllipsis.tsx";
+
 import { usePagedList } from "../reading/paged.ts";
 import {
   ReadError,
@@ -53,9 +60,26 @@ import {
 } from "../reading/transport.ts";
 import { formatDate } from "../reading/format.ts";
 import { LIST_ROW_PROBE_CLASS, useRowHeight } from "../reading/rowHeight.ts";
-import { DiffViewer } from "./DiffViewer.tsx";
+import type { FilesFlush } from "../files/FilesPane.tsx";
+import {
+  MultiDiffStream,
+  readGitPages,
+  type ReviewPosition,
+  type DiffItem,
+  type StreamOptions,
+} from "./MultiDiffStream.tsx";
+import type { ComposingTarget } from "./SplitDiffView.tsx";
+import type { DiffCommand } from "./DiffViewer.tsx";
+import {
+  changeEntryTargetKey,
+  commentMatchesTarget,
+  isLegacyViewedKey,
+  hasUnsavedEdit,
+  nextAnchorKeyAfterRemoval,
+  type GitTargetIdentity,
+} from "./diff-review.ts";
 import { CommitDetail } from "./CommitDetail.tsx";
-import { ChangeIcon, areaName, areaOrder, kindName } from "./changes.tsx";
+import { areaName, areaOrder } from "./changes.tsx";
 import { ReadingError } from "../reading/ReadingError.tsx";
 import { ReadingEmpty, ReadingLoading } from "../reading/ReadingStates.tsx";
 import {
@@ -65,7 +89,7 @@ import {
   type ChangesTreeNode,
 } from "./ChangesTree.tsx";
 import {
-  DiffCommentsBar,
+  DiffCommentsControls,
   formatDiffCommentsForAgent,
   type DiffComment,
 } from "./DiffComments.tsx";
@@ -117,14 +141,25 @@ export type GitPaneProps = {
   /** Eligible non-child Agent/Terminal destinations. */
   agentTargets?: AgentTarget[];
   /** Sends formatted diff review comments into an eligible Agent/Terminal input without Enter. */
-  onSendTextToTerminal?: (text: string, terminalId?: string) => boolean;
+  registerFlush?: (flush: FilesFlush | undefined) => void;
+  onSendTextToTerminal?: (
+    text: string,
+    terminalId?: string,
+  ) => boolean | Promise<boolean>;
 };
 
 type Selected = Pick<
   GitChangeEntry,
   "area" | "path" | "oldPath" | "kind" | "stages" | "absolutePath"
 > & { branchScope?: boolean };
-export type GitViewState = {
+export type GitViewState = ReviewPosition & {
+  changesFilter?: string;
+  folders?: string[];
+  commitPosition?: ReviewPosition;
+  filesClosed?: boolean;
+  composers?: Record<string, ComposingTarget>;
+  edits?: Record<string, string>;
+  stages?: Record<string, 1 | 2 | 3>;
   mode: "changes" | "history";
   scope?: "working" | "branch";
   baseBranch?: string;
@@ -175,39 +210,33 @@ function filteredChangePaths(rows: ChangesTreeNode[]) {
   return { stage, unstage };
 }
 
-function DiffPath({ path, oldPath }: { path: string; oldPath?: string }) {
-  const name = (value: string) => {
-    const slash = value.lastIndexOf("/") + 1;
-    return (
-      <span className="flex min-w-0">
-        {slash > 0 && (
-          <span className="min-w-0 shrink-[1000] truncate text-muted-foreground">
-            {value.slice(0, slash)}
-          </span>
-        )}
-        <span className="grid min-w-0 grid-cols-[minmax(0,1fr)]">
-          <span
-            aria-hidden="true"
-            className="invisible col-start-1 row-start-1 overflow-hidden"
-          >
-            {value.slice(slash)}
-          </span>
-          <MiddleEllipsis
-            text={value.slice(slash)}
-            className="col-start-1 row-start-1 min-w-0 overflow-hidden whitespace-nowrap"
-          />
-        </span>
-      </span>
-    );
-  };
-  return (
-    <>
-      {oldPath && <>{name(oldPath)} → </>}
-      {name(path)}
-    </>
-  );
+const noEntries: GitChangeEntry[] = [];
+const noFolders: string[] = [];
+function initialStage(entry: Selected) {
+  return entry.area === "conflict"
+    ? entry.stages?.includes(2)
+      ? 2
+      : (entry.stages?.[0] ?? 2)
+    : undefined;
 }
-
+function changeSource(
+  entry: Selected,
+  scope: GitTargetIdentity["scope"],
+  base?: string,
+  stage?: 1 | 2 | 3,
+): GitDiffSource {
+  const { path, oldPath, area } = entry;
+  if (scope === "branch" && base)
+    return {
+      kind: "branch",
+      base,
+      path,
+      oldPath,
+      ...(area === "untracked" ? { untracked: true } : {}),
+    };
+  if (area === "conflict") return { kind: "stage", path, stage: stage ?? 2 };
+  return { kind: "change", area, path, oldPath };
+}
 function readDiffPosition(saved?: Partial<TextPosition>): TextPosition {
   const { top = 0, query = "", selection, match } = saved ?? {};
   return { top, query, selection, match };
@@ -219,6 +248,31 @@ function readViewState(value: unknown): ViewState {
   const saved: Partial<ViewState> =
     value && typeof value === "object" ? { ...value } : {};
   return {
+    activeTargetKey:
+      saved.activeTargetKey ??
+      (saved.change
+        ? changeEntryTargetKey(
+            saved.change,
+            saved.change.branchScope ? "branch" : "working",
+            saved.baseBranch,
+            saved.stage,
+          )
+        : undefined),
+    changesFilter:
+      typeof saved.changesFilter === "string" ? saved.changesFilter : "",
+    anchorOffset: saved.anchorOffset,
+    anchorRow: saved.anchorRow,
+    collapsed: saved.collapsed,
+    commitPosition: saved.commitPosition,
+    filesClosed: saved.filesClosed,
+    composers: saved.composers,
+    edits: saved.edits,
+    stages:
+      saved.stages ??
+      (saved.stage && saved.change
+        ? { [saved.change.path]: saved.stage }
+        : undefined),
+    folders: Array.isArray(saved.folders) ? saved.folders : [],
     mode: saved.mode === "history" ? "history" : "changes",
     scope: saved.scope === "branch" ? "branch" : "working",
     baseBranch:
@@ -233,13 +287,19 @@ function readViewState(value: unknown): ViewState {
     filter: saved.filter,
     closed: Array.isArray(saved.closed) ? saved.closed : [],
     listOpen: saved.listOpen !== false,
-    detailOpen: saved.detailOpen === true,
+    detailOpen:
+      saved.detailOpen === true ||
+      (saved.detailOpen === undefined && Boolean(saved.change || saved.commit)),
     diff: readDiffPosition(saved.diff),
     ratio: saved.ratio,
     comments: Array.isArray(saved.comments) ? saved.comments : [],
     viewedFingerprints:
       saved.viewedFingerprints && typeof saved.viewedFingerprints === "object"
-        ? saved.viewedFingerprints
+        ? Object.fromEntries(
+            Object.entries(saved.viewedFingerprints).filter(
+              ([key]) => !isLegacyViewedKey(key),
+            ),
+          )
         : {},
     commitMessage:
       typeof saved.commitMessage === "string" ? saved.commitMessage : "",
@@ -255,6 +315,42 @@ export function GitPane(props: GitPaneProps) {
       {...props}
     />
   );
+}
+
+// GitWorkspace is keyed by Host and root. A notification while a read is
+// running queues one read of the latest state without cancelling the first.
+function useGitRead(
+  transport: ReadingTransport,
+  scope: string | undefined,
+  base: string | undefined,
+  enabled: boolean,
+  refresh: unknown,
+  read: (signal: AbortSignal) => Promise<void>,
+) {
+  const latest = useRef<typeof read>(undefined);
+  latest.current = enabled ? read : undefined;
+  const trigger = useRef<() => void>(undefined);
+  useEffect(() => {
+    const controller = new AbortController();
+    let running = false;
+    let again = false;
+    trigger.current = async () => {
+      if (running) {
+        again = true;
+        return;
+      }
+      running = true;
+      do {
+        again = false;
+        await latest.current?.(controller.signal);
+      } while (again && !controller.signal.aborted);
+      running = false;
+    };
+    return () => controller.abort();
+  }, [transport, scope, base]);
+  useEffect(() => {
+    if (enabled) trigger.current?.();
+  }, [transport, scope, base, enabled, refresh]);
 }
 
 function GitWorkspace({
@@ -276,17 +372,42 @@ function GitWorkspace({
   onOpenFile,
   agentTargets,
   onSendTextToTerminal,
+  registerFlush,
 }: GitPaneProps) {
   const ja = locale.startsWith("ja");
   const t = translator(locale);
   const { preferences, update: updatePreferences } =
     useReadingViewPreferences();
   const [view, setView] = useState(() => readViewState(viewState));
-  const [narrow, setNarrow] = useState(false);
+  const [paneNarrow, setNarrow] = useState(true);
+  const mobile = useIsMobile();
+  const narrow = paneNarrow || mobile;
+  const snapshot = useRef<StreamOptions["snapshot"]["current"]>(undefined);
+  const [diffRefresh, setDiffRefresh] = useState(0);
+  const [jump, setJump] = useState<DiffCommand>();
+  const openedFingerprints = useMemo(
+    () => new Map<string, string | undefined>(),
+    [diffRefresh, transport],
+  );
+  const [workingLoadedEntries, setWorkingEntries] =
+    useState<GitChangeEntry[]>(noEntries);
+  const [statusError, setStatusError] = useState<unknown>();
+  const [loadedBase, setLoadedBase] = useState<string>();
+  const [verified, setVerified] = useState<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    if (!visible) setVerified(new Set());
+  }, [visible]);
+  const [pendingHunk, setPendingHunk] = useState<{
+    key: string;
+    index: number;
+    entries: GitChangeEntry[];
+    order: string[];
+  }>();
+
   const [repository, setRepository] = useState<GitRepositoryStatus>();
   const [isRepository, setIsRepository] = useState<boolean>();
   const [counts, setCounts] = useState<Counts>();
-  const [diffRefresh, setDiffRefresh] = useState(0);
+
   const [commitRefresh, setCommitRefresh] = useState(0);
   const [watchError, setWatchError] = useState<string>();
   const [watchRetry, setWatchRetry] = useState(0);
@@ -298,17 +419,12 @@ function GitWorkspace({
     error?: unknown;
   }>({ branches: [], loaded: false });
   const [branchRefresh, setBranchRefresh] = useState(0);
-  const [branchEntries, setBranchEntries] = useState<GitChangeEntry[]>([]);
+  const [branchData, setBranchEntries] = useState<GitChangeEntry[]>([]);
   const [branchLoading, setBranchLoading] = useState(false);
   const [branchError, setBranchError] = useState<unknown>();
-  const [changesFilter, setChangesFilter] = useState("");
+  const changesFilter = view.changesFilter ?? "";
+  const setChangesFilter = (value: string) => update({ changesFilter: value });
   const filterInput = useRef<HTMLInputElement>(null);
-  const [commentJump, setCommentJump] = useState<{
-    id: number;
-    path: string;
-    side: "old" | "new";
-    line: number;
-  }>();
   const [writeBusy, setWriteBusy] = useState<NonNullable<
     GitRemoteBarProps["busy"]
   > | null>(null);
@@ -330,16 +446,6 @@ function GitWorkspace({
       ...current,
       comments: change(current.comments ?? []),
     }));
-  const setViewedFingerprints = (
-    change: (current: Record<string, string>) => Record<string, string>,
-  ) =>
-    setView((current) => {
-      const previous = current.viewedFingerprints ?? {};
-      const next = change(previous);
-      return next === previous
-        ? current
-        : { ...current, viewedFingerprints: next };
-    });
   const row = useRowHeight();
   const { viewport, header, scroll } = useGitListScroll(row.height);
 
@@ -358,118 +464,23 @@ function GitWorkspace({
     shown.current?.(fileHistoryRequest.id);
   }, [fileHistoryRequest]);
 
-  // A file's diff asked for by Files or PR Changed Files is opened once in the Changes tab.
   const diffOpened = useRef(onDiffOpened);
   diffOpened.current = onDiffOpened;
+  const [pathRequest, setPathRequest] =
+    useState<GitPaneProps["diffOpenRequest"]>();
   useEffect(() => {
     if (!diffOpenRequest) return;
-    const targetPath = diffOpenRequest.path;
-    const requestedBase = diffOpenRequest.baseBranch;
-    const matches = (entry?: GitChangeEntry) =>
-      entry && (entry.path === targetPath || entry.absolutePath === targetPath);
-
-    if (requestedBase) {
-      const controller = new AbortController();
-      const applyBranch = (resolvedBase: string, entry?: GitChangeEntry) => {
-        if (entry) {
-          update({
-            mode: "changes",
-            scope: "branch",
-            baseBranch: resolvedBase,
-            change: {
-              area: entry.area,
-              path: entry.path,
-              oldPath: entry.oldPath,
-              kind: entry.kind,
-              stages: entry.stages,
-              absolutePath: entry.absolutePath,
-              branchScope: true,
-            },
-            stage: undefined,
-            detailOpen: true,
-            diff: readDiffPosition(),
-          });
-        } else {
-          update({
-            mode: "changes",
-            scope: "branch",
-            baseBranch: resolvedBase,
-          });
-        }
-        diffOpened.current?.(diffOpenRequest.id);
-      };
-      const loadBranchDiff = async () => {
-        // Prefer the remote tracking branch (e.g. origin/main) over a potentially stale local base.
-        const candidates = requestedBase.includes("/")
-          ? [requestedBase]
-          : [`origin/${requestedBase}`, requestedBase];
-        for (const base of candidates) {
-          try {
-            const result = await transport.request(
-              "git.branchChanges",
-              { root, base, start: 0, count: 512 },
-              controller.signal,
-            );
-            if (controller.signal.aborted) return;
-            setBranchEntries(result.entries);
-            applyBranch(
-              base,
-              result.entries.find((entry) => matches(entry)),
-            );
-            return;
-          } catch {
-            if (controller.signal.aborted) return;
-          }
-        }
-        applyBranch(requestedBase, undefined);
-      };
-      void loadBranchDiff();
-      return () => controller.abort();
-    }
-
-    const apply = (entry?: GitChangeEntry) => {
-      if (entry) {
-        update({
-          mode: "changes",
-          scope: "working",
-          change: {
-            area: entry.area,
-            path: entry.path,
-            oldPath: entry.oldPath,
-            kind: entry.kind,
-            stages: entry.stages,
-            absolutePath: entry.absolutePath,
-          },
-          stage: entry.stages?.includes(2) ? 2 : entry.stages?.[0],
-          detailOpen: true,
-          diff: readDiffPosition(),
-        });
-      } else {
-        update({ mode: "changes", scope: "working" });
-      }
-      diffOpened.current?.(diffOpenRequest.id);
-    };
-    const loadedStatus = lists.current.status;
-    for (let index = 0; index < loadedStatus.count; index += 1) {
-      const entry = loadedStatus.get(index);
-      if (matches(entry)) {
-        apply(entry);
-        return;
-      }
-    }
-    const controller = new AbortController();
-    void transport
-      .request("git.status", { root, start: 0, count: 512 }, controller.signal)
-      .then((result) => {
-        if (controller.signal.aborted) return;
-        apply(result.entries.find((entry) => matches(entry)));
-      })
-      .catch(() => {
-        if (controller.signal.aborted) return;
-        apply(undefined);
-      });
-    return () => controller.abort();
-  }, [diffOpenRequest, transport, root]);
+    setPathRequest(diffOpenRequest);
+    update({
+      mode: "changes",
+      scope: diffOpenRequest.baseBranch ? "branch" : "working",
+      changesFilter: "",
+      detailOpen: true,
+      change: undefined,
+      activeTargetKey: undefined,
+      anchorOffset: undefined,
+    });
+  }, [diffOpenRequest]);
   // The view is saved with the workspace layout shortly after it changes, and
   // at once when the View closes.
   const saveRatio = useSavedViewState(view, onViewState);
@@ -481,6 +492,23 @@ function GitWorkspace({
     },
     [saveRatio],
   );
+  const latest = useRef(view);
+  latest.current = view;
+  useLayoutEffect(() => {
+    registerFlush?.(async () => {
+      const current = latest.current;
+      const anchor = snapshot.current?.();
+      const position =
+        current.mode === "history"
+          ? { commitPosition: { ...current.commitPosition, ...anchor } }
+          : anchor;
+      return {
+        ok: true,
+        viewState: { ...current, ...position, ratio: listRatio.current },
+      };
+    });
+    return () => registerFlush?.(undefined);
+  }, [registerFlush]);
   // Drafts are saved at once: a move to or from another window hands over the
   // last saved state, which a delayed save may not have reached yet.
   const savedDrafts = useRef(view);
@@ -488,6 +516,15 @@ function GitWorkspace({
     const previous = savedDrafts.current;
     savedDrafts.current = view;
     if (
+      previous.mode !== view.mode ||
+      previous.scope !== view.scope ||
+      previous.baseBranch !== view.baseBranch ||
+      previous.activeTargetKey !== view.activeTargetKey ||
+      previous.commit !== view.commit ||
+      previous.commitPosition?.activeTargetKey !==
+        view.commitPosition?.activeTargetKey ||
+      previous.parent !== view.parent ||
+      previous.detailOpen !== view.detailOpen ||
       previous.comments !== view.comments ||
       previous.viewedFingerprints !== view.viewedFingerprints ||
       previous.commitMessage !== view.commitMessage ||
@@ -496,45 +533,55 @@ function GitWorkspace({
       onViewState?.({ ...view, ratio: listRatio.current });
   }, [view]);
 
-  // On a narrow screen, going back leaves a commit's file for the commit, and
-  // the detail for the list.
+  const [imageOpen, setImageOpen] = useState(false);
   const imageBack = useRef<(() => boolean) | undefined>(undefined);
   const setImageBack = useCallback((handler: (() => boolean) | undefined) => {
     imageBack.current = handler;
+    setImageOpen(!!handler);
   }, []);
-  const inCommitFile = view.mode === "history" && Boolean(view.commitFile);
   const showsDetail = narrow && view.detailOpen;
   useNarrowBack(
     onBackHandler,
     showsDetail,
     () => {
       if (imageBack.current?.()) return true;
-      setView((value) =>
-        value.mode === "history" && value.commitFile
-          ? { ...value, commitFile: undefined }
-          : { ...value, detailOpen: false },
-      );
+      update({ detailOpen: false });
       return true;
     },
-    inCommitFile,
+    imageOpen,
   );
-
-  const status = usePagedList<GitChangeEntry>(
-    `status:${root}`,
-    async (start, count, signal) => {
-      const result = await transport.request(
-        "git.status",
-        { root, start, count },
-        signal,
-      );
-      setIsRepository(result.isRepository);
-      setRepository(result.repository);
-      setCounts(result.counts);
-      const total = areaOrder.reduce(
-        (sum, area) => sum + result.counts[area],
-        0,
-      );
-      return { items: result.entries, total };
+  useGitRead(
+    transport,
+    undefined,
+    undefined,
+    visible,
+    branchRefresh,
+    async (signal) => {
+      let metadata: ReadResultByMethod["git.status"];
+      await readGitPages(async (start) => {
+        const page = await transport.request(
+          "git.status",
+          { root, start, count: 512 },
+          signal,
+        );
+        metadata = page;
+        return {
+          items: page.entries,
+          total: areaOrder.reduce((n, a) => n + page.counts[a], 0),
+        };
+      }, signal)
+        .then((entries) => {
+          if (signal.aborted) return;
+          setIsRepository(metadata.isRepository);
+          setRepository(metadata.repository);
+          setCounts(metadata.counts);
+          setWorkingEntries(entries);
+          setStatusError(undefined);
+        })
+        .catch((error) => {
+          if (!signal.aborted && !(error instanceof ReadConnectionLost))
+            setStatusError(error);
+        });
     },
   );
   const history = usePagedList<GitHistoryEntry>(
@@ -559,103 +606,103 @@ function GitWorkspace({
           (branch) => branch === `origin/${view.baseBranch}`,
         )
     : undefined;
+  useEffect(() => {
+    if (view.mode === "history" || !view.detailOpen) setJump(undefined);
+  }, [view.mode, view.detailOpen]);
+  const requestedBase = pathRequest?.baseBranch;
+  const remoteBase =
+    requestedBase &&
+    !requestedBase.includes("/") &&
+    branchesState.branches.includes("origin/" + requestedBase)
+      ? "origin/" + requestedBase
+      : requestedBase;
   const effectiveBase =
+    remoteBase ??
     matchedBase ??
     (!branchesState.loaded && view.baseBranch
       ? view.baseBranch
       : branchesState.defaultBase);
 
-  useEffect(() => {
-    if (!visible || isRepository === false) return;
-    const controller = new AbortController();
-    setBranchesState((prev) => ({
-      ...prev,
-      loaded: Boolean(prev.defaultBase),
-      error: undefined,
-    }));
-    void transport
-      .request("git.branches", { root }, controller.signal)
-      .then((result) => {
-        if (controller.signal.aborted) return;
-        setBranchesState({
-          current: result.current,
-          defaultBase: result.defaultBase,
-          branches: result.branches,
-          loaded: true,
-        });
-      })
-      .catch((error) => {
-        if (controller.signal.aborted) return;
-        setBranchesState((prev) => ({
-          ...prev,
-          loaded: true,
-          error,
-        }));
-      });
-    return () => controller.abort();
-  }, [transport, root, visible, isRepository, branchRefresh]);
-
-  useEffect(() => {
-    if (
-      !visible ||
-      view.mode !== "changes" ||
-      scope !== "branch" ||
-      !effectiveBase
-    ) {
-      setBranchLoading(false);
-      return;
-    }
-    const controller = new AbortController();
-    setBranchLoading(true);
-    setBranchError(undefined);
-    void transport
-      .request(
-        "git.branchChanges",
-        { root, base: effectiveBase, start: 0, count: 512 },
-        controller.signal,
-      )
-      .then((result) => {
-        if (controller.signal.aborted) return;
-        setBranchEntries(result.entries);
-        setBranchLoading(false);
-      })
-      .catch((error) => {
-        if (controller.signal.aborted) return;
-        setBranchError(error);
-        setBranchLoading(false);
-      });
-    return () => controller.abort();
-  }, [
+  const branchEntries = loadedBase === effectiveBase ? branchData : noEntries;
+  useGitRead(
     transport,
-    root,
-    visible,
-    view.mode,
+    undefined,
+    undefined,
+    visible && isRepository !== false,
+    branchRefresh,
+    async (signal) => {
+      setBranchesState((prev) => ({
+        ...prev,
+        loaded: Boolean(prev.defaultBase),
+        error: undefined,
+      }));
+      await transport
+        .request("git.branches", { root }, signal)
+        .then((result) => {
+          if (signal.aborted) return;
+          setBranchesState({
+            current: result.current,
+            defaultBase: result.defaultBase,
+            branches: result.branches,
+            loaded: true,
+          });
+        })
+        .catch((error) => {
+          if (signal.aborted || error instanceof ReadConnectionLost) return;
+          setBranchesState((prev) => ({
+            ...prev,
+            loaded: true,
+            error,
+          }));
+        });
+    },
+  );
+
+  const readBranch =
+    visible &&
+    view.mode === "changes" &&
+    scope === "branch" &&
+    Boolean(effectiveBase) &&
+    (!requestedBase || branchesState.loaded);
+  useEffect(() => {
+    if (!readBranch) setBranchLoading(false);
+  }, [readBranch]);
+  useGitRead(
+    transport,
     scope,
     effectiveBase,
+    readBranch,
     branchRefresh,
-  ]);
+    async (signal) => {
+      if (!effectiveBase) return;
+      setBranchLoading(true);
+      setBranchError(undefined);
+      await readGitPages(async (start) => {
+        const page = await transport.request(
+          "git.branchChanges",
+          { root, base: effectiveBase, start, count: 512 },
+          signal,
+        );
+        return { items: page.entries, total: page.total };
+      }, signal)
+        .then((entries) => {
+          if (signal.aborted) return;
+          setLoadedBase(effectiveBase);
+          setBranchEntries(entries);
+          setBranchLoading(false);
+        })
+        .catch((error) => {
+          if (signal.aborted) return;
+          if (!(error instanceof ReadConnectionLost)) setBranchError(error);
+          setBranchLoading(false);
+        });
+    },
+  );
 
-  // The first page tells how many changes each section has.
-  useEffect(() => {
-    if (visible && !counts) status.ensure(0, 0);
-  }, [status, visible, counts]);
-
-  const totalWorkingChanges = counts
-    ? areaOrder.reduce((sum, area) => sum + counts[area], 0)
-    : 0;
   const needsAllWorking =
     scope === "working" && (listLayout === "tree" || changesFilter.length > 0);
-  useEffect(() => {
-    if (visible && needsAllWorking && totalWorkingChanges > 0) {
-      status.ensure(0, Math.min(totalWorkingChanges - 1, 511));
-    }
-  }, [visible, needsAllWorking, totalWorkingChanges, status]);
-
-  // The list and the shown diff follow changes; a hidden view does not watch.
-  const selected = useRef(view.change);
-  selected.current = view.change;
-  const lists = useRef({ status, history });
-  lists.current = { status, history };
+  const lists = useRef({ history });
+  lists.current = { history };
   useEffect(() => {
     if (!visible) return;
     return transport.watch(
@@ -663,38 +710,16 @@ function GitWorkspace({
       "git",
       ({ paths }) => {
         setWatchError(undefined);
-        lists.current.status.refresh();
         setBranchRefresh((value) => value + 1);
-        if (paths && paths.length > 0) {
-          setViewedFingerprints((prev) => {
-            let changed = false;
-            const next = { ...prev };
-            for (const path of paths) {
-              if (path in next) {
-                delete next[path];
-                changed = true;
-              }
-            }
-            return changed ? next : prev;
-          });
-        }
+        setDiffRefresh((value) => value + 1);
         if (!paths) {
           lists.current.history.refresh();
           setCommitRefresh((value) => value + 1);
         }
-        const change = selected.current;
-        if (
-          change &&
-          (!paths ||
-            paths.includes(change.path) ||
-            (change.oldPath && paths.includes(change.oldPath)))
-        )
-          setDiffRefresh((value) => value + 1);
       },
       (error) => setWatchError(readErrorCopy(error, locale)),
     );
   }, [transport, root, visible, watchRetry, locale]);
-
   // Changes are listed in sections; a closed section shows only its heading.
   const areaStart: Partial<Record<GitChangeArea, number>> = {};
   if (counts) {
@@ -729,52 +754,253 @@ function GitWorkspace({
       )
     : 0;
 
-  const entryFingerprint = (entry: GitChangeEntry) =>
-    `${entry.area}:${entry.kind}:${entry.oldPath ?? ""}:${entry.addedLines ?? ""}:${entry.removedLines ?? ""}`;
-
-  // `status` is a stable PagedList reference whose items populate via re-renders.
-  const workingLoadedEntries: GitChangeEntry[] = [];
-  for (let i = 0; i < Math.min(status.count, 512); i += 1) {
-    const item = status.get(i);
-    if (item) workingLoadedEntries.push(item);
-  }
-
   const activeEntries =
     scope === "branch" ? branchEntries : workingLoadedEntries;
+  const folders = {
+    closed: view.folders ?? noFolders,
+    update: (folders: string[]) => update({ folders }),
+  };
   const workingTree = useChangesTree(
-    needsAllWorking ? workingLoadedEntries : [],
+    scope === "working" ? workingLoadedEntries : noEntries,
     listLayout,
     changesFilter,
+    true,
+    folders,
   );
   const branchTree = useChangesTree(
-    scope === "branch" ? branchEntries : [],
+    branchEntries,
     listLayout,
     changesFilter,
+    false,
+    folders,
   );
+  const tree = scope === "branch" ? branchTree : workingTree;
   const filteredPaths = changesFilter
-    ? filteredChangePaths(workingTree.rows)
+    ? filteredChangePaths(workingTree.ordered)
     : undefined;
-  const fingerprintByPath = new Map<string, string>();
-  for (const item of activeEntries) {
-    fingerprintByPath.set(item.path, entryFingerprint(item));
-  }
+  const orderedEntries = useMemo(
+    () =>
+      tree.ordered.flatMap((node) =>
+        node.kind === "file" ? [node.entry] : [],
+      ),
+    [tree.ordered],
+  );
+  const base = scope === "branch" ? effectiveBase : undefined;
+  const stageFor = useCallback(
+    (entry: GitChangeEntry) => {
+      if (entry.area !== "conflict") return undefined;
+      const stage = view.stages?.[entry.path];
+      return stage && entry.stages?.includes(stage)
+        ? stage
+        : initialStage(entry);
+    },
+    [view.stages],
+  );
+  const identity = (entry: GitChangeEntry): GitTargetIdentity => ({
+    scope,
+    baseBranch: base,
+    area: entry.area,
+    stage: stageFor(entry),
+    path: entry.path,
+    oldPath: entry.oldPath,
+  });
+  const getEntryKey = useCallback(
+    (entry: GitChangeEntry) =>
+      changeEntryTargetKey(entry, scope, base, stageFor(entry)),
+    [scope, base, stageFor],
+  );
+  const targets = useMemo(
+    () => new Map(activeEntries.map((entry) => [getEntryKey(entry), entry])),
+    [activeEntries, getEntryKey],
+  );
+  const [unavailable, setUnavailable] = useState<ReadonlySet<string>>(
+    new Set(),
+  );
+  const excluded = useMemo(
+    () =>
+      new Set(
+        [...targets]
+          .filter(
+            ([key, entry]) =>
+              entry.error || entry.directory || unavailable.has(key),
+          )
+          .map(([key]) => key),
+      ),
+    [targets, unavailable],
+  );
+  // Keep the saved count while disconnected. Only a verified mark can
+  // collapse the diff when the view becomes visible again.
+  const markedCount = useMemo(
+    () =>
+      Object.keys(viewedFingerprints).filter(
+        (key) => targets.has(key) && !excluded.has(key),
+      ).length,
+    [targets, excluded, viewedFingerprints],
+  );
+  const viewedPaths = useMemo(
+    () =>
+      new Set(
+        [...verified].filter(
+          (key) =>
+            targets.has(key) && !excluded.has(key) && viewedFingerprints[key],
+        ),
+      ),
+    [verified, targets, excluded, viewedFingerprints],
+  );
+  const pendingMarks = useRef(new Map<string, AbortController>());
+  // An old saved path or an unverified fingerprint cannot collapse a file.
+  const previousTargets = useRef<{
+    scope: string;
+    base?: string;
+    entries: Map<string, GitChangeEntry>;
+  }>({ scope, base, entries: new Map() });
+  useEffect(
+    () => () => {
+      for (const request of pendingMarks.current.values()) request.abort();
+      pendingMarks.current.clear();
+    },
+    [transport, scope, base],
+  );
+  useEffect(() => {
+    setUnavailable((current) => (current.size ? new Set() : current));
+  }, [targets]);
+  useGitRead(
+    transport,
+    scope,
+    base,
+    visible &&
+      !!counts &&
+      (scope !== "branch" || (!!base && loadedBase === base)),
+    targets,
+    async (signal) => {
+      const previous = previousTargets.current;
+      if (previous.scope !== scope || previous.base !== base)
+        setVerified(new Set());
+      previousTargets.current = { scope, base, entries: targets };
+      const marked = [...targets].filter(([key]) => viewedFingerprints[key]);
+      const removed =
+        previous.scope === scope && previous.base === base
+          ? [...previous.entries].flatMap(([key, entry]) =>
+              !targets.has(key) &&
+              viewedFingerprints[key] &&
+              !(
+                entry.area === "conflict" &&
+                activeEntries.some(
+                  (current) =>
+                    current.area === "conflict" && current.path === entry.path,
+                )
+              )
+                ? [key]
+                : [],
+            )
+          : [];
+      const apply = (keys: string[], valid?: ReadonlySet<string>) => {
+        if (signal.aborted) return;
+        setVerified((current) => {
+          const next = new Set(current);
+          for (const key of keys)
+            if (valid?.has(key)) next.add(key);
+            else next.delete(key);
+          return next;
+        });
+        if (!valid) return;
+        setView((current) => {
+          const values = { ...current.viewedFingerprints };
+          let changed = false;
+          for (const key of keys)
+            if (!valid.has(key) && values[key] === viewedFingerprints[key]) {
+              delete values[key];
+              changed = true;
+            }
+          return changed ? { ...current, viewedFingerprints: values } : current;
+        });
+      };
+      if (removed.length) apply(removed, new Set());
 
-  const viewedPaths = new Set<string>();
-  for (const [path, fp] of Object.entries(viewedFingerprints)) {
-    const currentFp = fingerprintByPath.get(path);
-    if (currentFp && currentFp === fp) viewedPaths.add(path);
-  }
-
-  const toggleViewed = (path: string) => {
-    const currentFp = fingerprintByPath.get(path);
-    if (!currentFp) return;
-    setViewedFingerprints((prev) => {
-      if (prev[path] === currentFp) {
-        const next = { ...prev };
-        delete next[path];
-        return next;
+      for (let start = 0; start < marked.length; start += 64) {
+        const batch = marked.slice(start, start + 64);
+        const result = await transport
+          .request(
+            "git.changeFingerprints",
+            {
+              root,
+              items: batch.map(([, entry]) =>
+                changeSource(entry, scope, base, stageFor(entry)),
+              ),
+            },
+            signal,
+          )
+          .catch(() => undefined);
+        if (signal.aborted) return;
+        const keys = batch.map(([key]) => key);
+        if (!result) {
+          apply(keys);
+          continue;
+        }
+        const missing = keys.filter((_, i) => result.fingerprints[i] === null);
+        if (missing.length)
+          setUnavailable((current) => new Set([...current, ...missing]));
+        apply(
+          keys,
+          new Set(
+            keys.filter(
+              (key, i) => result.fingerprints[i] === viewedFingerprints[key],
+            ),
+          ),
+        );
       }
-      return { ...prev, [path]: currentFp };
+    },
+  );
+  const toggleViewed = async (
+    entry: GitChangeEntry,
+    contentFingerprint?: string,
+  ) => {
+    const key = getEntryKey(entry);
+    const pending = pendingMarks.current.get(key);
+    if (pending) {
+      pending.abort();
+      pendingMarks.current.delete(key);
+      return;
+    }
+    const checked = !viewedPaths.has(key);
+    let fp =
+      contentFingerprint ?? openedFingerprints.get(key) ?? entry.fingerprint;
+    if (checked && !fp) {
+      const controller = new AbortController();
+      pendingMarks.current.set(key, controller);
+      const result = await transport
+        .request(
+          "git.changeFingerprints",
+          { root, items: [changeSource(entry, scope, base, stageFor(entry))] },
+          controller.signal,
+        )
+        .catch(() => undefined);
+      if (controller.signal.aborted) return;
+      pendingMarks.current.delete(key);
+      fp = result?.fingerprints[0] ?? undefined;
+      if (!fp) {
+        if (result?.fingerprints[0] === null)
+          setUnavailable((current) => new Set(current).add(key));
+        return;
+      }
+    }
+    setVerified((current) => {
+      const next = new Set(current);
+      if (checked) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+    setView((current) => {
+      const viewedFingerprints = { ...current.viewedFingerprints };
+      const collapsed = { ...current.collapsed };
+      if (checked && fp) {
+        viewedFingerprints[key] = fp;
+        delete collapsed[key];
+      } else {
+        delete viewedFingerprints[key];
+        collapsed[key] = false;
+      }
+      return { ...current, viewedFingerprints, collapsed };
     });
   };
 
@@ -792,27 +1018,127 @@ function GitWorkspace({
     [onOpenFile, repository?.root, root],
   );
 
-  const selectEntry = useCallback(
-    (entry: GitChangeEntry, branchScope: boolean) => {
-      update({
-        mode: "changes",
-        change: {
-          area: entry.area,
-          path: entry.path,
-          oldPath: entry.oldPath,
-          kind: entry.kind,
-          stages: entry.stages,
-          absolutePath: entry.absolutePath,
-          branchScope,
-        },
-        stage: entry.stages?.includes(2) ? 2 : entry.stages?.[0],
-        detailOpen: true,
-        diff: readDiffPosition(),
+  const branchFailure =
+    branchesState.error ?? (effectiveBase ? branchError : undefined);
+  const selectEntry = (entry: GitChangeEntry, comment?: DiffComment) => {
+    const targetKey = getEntryKey(entry);
+    setJump({ targetKey, id: Date.now(), comment });
+    update({
+      mode: "changes",
+      change: { ...entry, branchScope: scope === "branch" },
+      stage: stageFor(entry),
+      detailOpen: true,
+      activeTargetKey: targetKey,
+      anchorOffset: 0,
+      anchorRow: undefined,
+      diff: readDiffPosition(),
+      collapsed: { ...view.collapsed, [targetKey]: false },
+    });
+  };
+  useEffect(() => {
+    if (!pathRequest) return;
+    if (
+      scope === "branch"
+        ? !branchFailure &&
+          (!branchesState.loaded || loadedBase !== effectiveBase)
+        : !counts && !statusError
+    )
+      return;
+    const entry = activeEntries.find(
+      (entry) =>
+        entry.path === pathRequest.path ||
+        entry.absolutePath === pathRequest.path,
+    );
+    if (scope === "branch") update({ baseBranch: effectiveBase });
+    if (entry) selectEntry(entry);
+    else update({ detailOpen: false });
+    diffOpened.current?.(pathRequest.id);
+    setPathRequest(undefined);
+  }, [
+    pathRequest,
+    activeEntries,
+    scope,
+    effectiveBase,
+    branchesState.loaded,
+    loadedBase,
+    branchError,
+    statusError,
+    counts,
+  ]);
+  useEffect(() => {
+    if (
+      !pendingHunk ||
+      pendingHunk.entries === workingLoadedEntries ||
+      scope !== "working"
+    )
+      return;
+    setPendingHunk(undefined);
+    const { key, index, order } = pendingHunk;
+    const targetKey = targets.has(key)
+      ? key
+      : nextAnchorKeyAfterRemoval(
+          order.filter((k) => k === key || targets.has(k)),
+          key,
+        );
+    if (targetKey)
+      setJump({
+        targetKey,
+        id: Date.now(),
+        hunkIndex: key === targetKey ? index : undefined,
       });
-    },
-    [],
-  );
-
+  }, [pendingHunk, workingLoadedEntries, scope, targets]);
+  const selectedKey =
+    narrow && !view.detailOpen
+      ? undefined
+      : view.activeTargetKey && targets.has(view.activeTargetKey)
+        ? view.activeTargetKey
+        : orderedEntries[0]
+          ? getEntryKey(orderedEntries[0])
+          : undefined;
+  useLayoutEffect(() => {
+    const list = viewport.current;
+    if (
+      !selectedKey ||
+      !list ||
+      narrow ||
+      view.mode !== "changes" ||
+      list.matches(":hover") ||
+      list.contains(document.activeElement)
+    )
+      return;
+    const host =
+      scroll?.element ?? list.querySelector<HTMLElement>("[data-iori-scroll]");
+    if (!host) return;
+    const index =
+      needsAllWorking || scope === "branch"
+        ? tree.rows.findIndex(
+            (node) =>
+              node.kind === "file" && getEntryKey(node.entry) === selectedKey,
+          )
+        : (() => {
+            const entry = targets.get(selectedKey);
+            if (!entry || view.closed.includes(entry.area)) return -1;
+            let index = 0;
+            for (const area of areaOrder) {
+              const count = counts?.[area] ?? 0;
+              if (!count) continue;
+              index++;
+              if (area === entry.area)
+                return (
+                  index +
+                  workingLoadedEntries.indexOf(entry) -
+                  (areaStart[area] ?? 0)
+                );
+              if (!view.closed.includes(area)) index += count;
+            }
+            return -1;
+          })();
+    if (index < 0) return;
+    const top = (scroll?.margin ?? 0) + index * row.height;
+    if (top < host.scrollTop) host.scrollTop = top;
+    else if (top + row.height > host.scrollTop + host.clientHeight)
+      host.scrollTop = top + row.height - host.clientHeight;
+  }, [selectedKey]);
   const openHistory = (path: string) =>
     update({
       mode: "history",
@@ -825,10 +1151,6 @@ function GitWorkspace({
   const runWrite = async (
     kind: NonNullable<GitRemoteBarProps["busy"]>,
     operation: () => Promise<GitWriteResult>,
-    options?: {
-      clearSelectedAreas?: GitChangeArea[];
-      clearSelectedPaths?: string[];
-    },
   ): Promise<boolean> => {
     if (writeBusyRef.current) return false;
     writeBusyRef.current = kind;
@@ -855,21 +1177,11 @@ function GitWorkspace({
         setWriteError(reason ? `${failed}\n${reason}` : failed);
         return false;
       }
-      lists.current.status.refresh();
+
       lists.current.history.refresh();
       setBranchRefresh((value) => value + 1);
       setCommitRefresh((value) => value + 1);
       setDiffRefresh((value) => value + 1);
-      const current = selected.current;
-      if (current && !current.branchScope && options) {
-        const areaMatch = options.clearSelectedAreas?.includes(current.area);
-        const pathMatch =
-          options.clearSelectedPaths === undefined ||
-          options.clearSelectedPaths.includes(current.path);
-        if (areaMatch && pathMatch) {
-          update({ change: undefined, detailOpen: false });
-        }
-      }
       return true;
     } catch (error) {
       const reason =
@@ -896,20 +1208,11 @@ function GitWorkspace({
 
   const changeStage = (action: "stage" | "unstage", paths?: string[]) => {
     if (paths?.length === 0) return;
-    void runWrite(
-      action,
-      () =>
-        transport.request(
-          action === "stage" ? "git.stage" : "git.unstage",
-          paths ? { root, paths } : { root, all: true },
-        ),
-      {
-        clearSelectedAreas:
-          action === "stage"
-            ? ["unstaged", "untracked", "conflict"]
-            : ["staged"],
-        clearSelectedPaths: paths,
-      },
+    void runWrite(action, () =>
+      transport.request(
+        action === "stage" ? "git.stage" : "git.unstage",
+        paths ? { root, paths } : { root, all: true },
+      ),
     );
   };
   const bulkStageButton = (
@@ -962,62 +1265,26 @@ function GitWorkspace({
     setDiscardRequest({
       target: { label: entry.path, untracked },
       run: async () => {
-        await runWrite(
-          untracked ? "delete" : "discard",
-          () =>
-            transport.request("git.discard", {
-              root,
-              paths: [entry.path],
-              ...(untracked ? { untracked: true } : {}),
-            }),
-          {
-            clearSelectedAreas: ["unstaged", "untracked"],
-            clearSelectedPaths: [entry.path],
-          },
+        await runWrite(untracked ? "delete" : "discard", () =>
+          transport.request("git.discard", {
+            root,
+            paths: [entry.path],
+            ...(untracked ? { untracked: true } : {}),
+          }),
         );
         setDiscardRequest(undefined);
       },
     });
   };
   const handleHunkAction = (
-    path: string,
+    item: DiffItem,
     action: "stage" | "unstage" | "discard",
     hunkIndex: number,
     expectedFingerprint: string,
-    isLastHunk = false,
   ) => {
-    const clearOptions = isLastHunk
-      ? {
-          clearSelectedAreas: [
-            action === "unstage" ? ("staged" as const) : ("unstaged" as const),
-          ],
-          clearSelectedPaths: [path],
-        }
-      : undefined;
-    if (action === "discard") {
-      setDiscardRequest({
-        target: { label: path, untracked: false, hunk: true },
-        run: async () => {
-          await runWrite(
-            "discard",
-            () =>
-              transport.request("git.applyHunk", {
-                root,
-                action: "discard",
-                path,
-                hunkIndex,
-                expectedFingerprint,
-              }),
-            clearOptions,
-          );
-          setDiscardRequest(undefined);
-        },
-      });
-      return;
-    }
-    void runWrite(
-      action,
-      () =>
+    const { path } = item.file;
+    const run = async () => {
+      const ok = await runWrite(action, () =>
         transport.request("git.applyHunk", {
           root,
           action,
@@ -1025,8 +1292,22 @@ function GitWorkspace({
           hunkIndex,
           expectedFingerprint,
         }),
-      clearOptions,
-    );
+      );
+      if (ok)
+        setPendingHunk({
+          key: item.targetKey,
+          index: hunkIndex,
+          entries: workingLoadedEntries,
+          order: orderedEntries.map(getEntryKey),
+        });
+      if (action === "discard") setDiscardRequest(undefined);
+    };
+    if (action === "discard")
+      setDiscardRequest({
+        target: { label: path, untracked: false, hunk: true },
+        run,
+      });
+    else void run();
   };
   const loadLastCommitMessage = useCallback(async (): Promise<
     string | undefined
@@ -1060,15 +1341,12 @@ function GitWorkspace({
     }
   }, [transport, root]);
   const handleCommit = (message: string, amend: boolean) =>
-    runWrite(
-      "commit",
-      () =>
-        transport.request("git.createCommit", {
-          root,
-          message,
-          ...(amend ? { amend: true } : {}),
-        }),
-      { clearSelectedAreas: ["staged"] },
+    runWrite("commit", () =>
+      transport.request("git.createCommit", {
+        root,
+        message,
+        ...(amend ? { amend: true } : {}),
+      }),
     );
   const handleFetch = () => {
     void runWrite("fetch", () => transport.request("git.fetch", { root }));
@@ -1094,8 +1372,6 @@ function GitWorkspace({
       aria-pressed={narrow ? undefined : view.listOpen}
       onClick={() => {
         if (!narrow) update({ listOpen: !view.listOpen });
-        else if (view.mode === "history" && view.commitFile)
-          update({ commitFile: undefined });
         else update({ detailOpen: false });
       }}
     >
@@ -1128,7 +1404,9 @@ function GitWorkspace({
       <div className="flex min-w-0 flex-1 items-stretch @lg/git-list:flex-none">
         <Tabs
           value={view.mode}
-          onValueChange={(mode) => update({ mode: mode as ViewState["mode"] })}
+          onValueChange={(mode) =>
+            update({ mode: mode as ViewState["mode"], detailOpen: false })
+          }
           className="shrink-0"
         >
           <TabsList
@@ -1180,7 +1458,16 @@ function GitWorkspace({
                       ? "border-border bg-background text-foreground"
                       : "border-transparent text-muted-foreground hover:text-foreground",
                   )}
-                  onClick={() => update({ scope: value, change: undefined })}
+                  onClick={() =>
+                    update({
+                      scope: value,
+                      change: undefined,
+                      activeTargetKey: undefined,
+                      anchorOffset: undefined,
+                      detailOpen: false,
+                      diff: readDiffPosition(),
+                    })
+                  }
                 >
                   {value === "branch" && (
                     <GitCompareArrows
@@ -1265,7 +1552,14 @@ function GitWorkspace({
               data-iori-field="git-base-branch"
               value={effectiveBase ?? ""}
               onChange={(event) =>
-                update({ baseBranch: event.target.value, change: undefined })
+                update({
+                  baseBranch: event.target.value,
+                  change: undefined,
+                  activeTargetKey: undefined,
+                  anchorOffset: undefined,
+                  detailOpen: false,
+                  diff: readDiffPosition(),
+                })
               }
               className="h-6 min-w-0 flex-1 rounded-sm border border-input bg-background px-1.5 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/40 mobile:h-10 [@media(pointer:coarse)]:h-10"
             >
@@ -1297,23 +1591,29 @@ function GitWorkspace({
     </>
   );
 
-  const missingPaths = new Set(
-    workingLoadedEntries.flatMap((entry) =>
-      entry.area === "staged"
-        ? []
-        : entry.kind === "deleted"
-          ? [entry.path]
-          : entry.kind === "renamed" && entry.oldPath
-            ? [entry.oldPath]
-            : [],
-    ),
-  );
-  if (writeBusy === "delete" && discardRequest)
-    missingPaths.add(discardRequest.target.label);
+  const missingPaths = useMemo(() => {
+    const missingPaths = new Set(
+      workingLoadedEntries.flatMap((entry) =>
+        entry.area === "staged"
+          ? []
+          : entry.kind === "deleted"
+            ? [entry.path]
+            : entry.kind === "renamed" && entry.oldPath
+              ? [entry.oldPath]
+              : [],
+      ),
+    );
+    if (writeBusy === "delete" && discardRequest)
+      missingPaths.add(discardRequest.target.label);
+    return missingPaths;
+  }, [workingLoadedEntries, writeBusy, discardRequest]);
   const commonRow = {
     missingPaths,
     mode: listLayout,
     viewedPaths,
+    excluded,
+    getEntryKey,
+    selectedKey,
     locale,
     hostKey,
     repositoryRoot: repository?.root ?? root,
@@ -1325,11 +1625,7 @@ function GitWorkspace({
   };
   const workingRow = {
     ...commonRow,
-    selectedKey:
-      view.change && !view.change.branchScope
-        ? `${view.change.area}:${view.change.path}`
-        : undefined,
-    onSelect: (entry: GitChangeEntry) => selectEntry(entry, false),
+    onSelect: (entry: GitChangeEntry) => selectEntry(entry),
     onStageEntry: (entry: GitChangeEntry) =>
       changeStage("stage", changePaths(entry)),
     onUnstageEntry: (entry: GitChangeEntry) =>
@@ -1338,11 +1634,9 @@ function GitWorkspace({
     writeBusy: Boolean(writeBusy),
   };
 
-  const branchFailure =
-    branchesState.error ?? (effectiveBase ? branchError : undefined);
   const changesList = (
     <>
-      {!counts && !status.error && (
+      {!counts && !statusError && (
         <ReadingLoading compact label={t("Loading")} rows={5} />
       )}
       {isRepository === false && (
@@ -1369,12 +1663,7 @@ function GitWorkspace({
               scroll={scroll}
               rowHeight={row.height}
               tree={branchTree}
-              selectedKey={
-                view.change?.branchScope
-                  ? `${view.change.area}:${view.change.path}`
-                  : undefined
-              }
-              onSelect={(entry) => selectEntry(entry, true)}
+              onSelect={(entry) => selectEntry(entry)}
             />
           )}
         </>
@@ -1403,15 +1692,6 @@ function GitWorkspace({
             rowHeight={row.height}
             dataId="git-changes"
             label={t("Changes")}
-            onRange={(first, last) => {
-              const a = rowAt(first);
-              const b = rowAt(last);
-              const from =
-                a && "index" in a ? a.index : a ? areaStart[a.section]! : 0;
-              const to =
-                b && "index" in b ? b.index : b ? areaStart[b.section]! : 0;
-              status.ensure(from, Math.max(from, to));
-            }}
             renderRow={(index) => {
               const shown = rowAt(index);
               if (!shown) return null;
@@ -1451,7 +1731,7 @@ function GitWorkspace({
                   </div>
                 );
               }
-              const entry = status.get(shown.index);
+              const entry = workingLoadedEntries[shown.index];
               if (!entry) return <div className="h-full" data-loading="true" />;
               return <ChangeRow {...workingRow} entry={entry} />;
             }}
@@ -1491,12 +1771,16 @@ function GitWorkspace({
                 <button
                   type="button"
                   className="flex h-full w-full cursor-pointer flex-col justify-center border-0 bg-transparent px-2.5 py-1 text-left text-xs text-foreground outline-none group-data-[narrow=false]/split:aria-[current=true]:bg-accent group-data-[narrow=false]/split:aria-[current=true]:text-accent-foreground group-data-[narrow=false]/split:aria-[current=true]:shadow-[inset_2px_0_0_var(--primary)] focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:ring-inset [@media(hover:hover)]:hover:bg-muted/70"
-                  aria-current={view.commit === commit.hash || undefined}
+                  aria-current={
+                    (!narrow && view.commit === commit.hash) || undefined
+                  }
                   data-iori-action="git-commit-select"
                   data-hash={commit.hash}
                   onClick={() =>
                     update({
                       commit: commit.hash,
+                      commitPosition: undefined,
+                      filesClosed: false,
                       commitFile: undefined,
                       parent: undefined,
                       detailOpen: true,
@@ -1528,7 +1812,7 @@ function GitWorkspace({
     view.mode === "changes"
       ? scope === "branch"
         ? branchFailure
-        : status.error
+        : statusError
       : history.error;
   const writeFailure = writeError && (
     <div
@@ -1588,15 +1872,6 @@ function GitWorkspace({
               field="git-worktree"
             />
           </div>
-          {showChanges && viewedPaths.size > 0 && (
-            <span
-              className="shrink-0 text-2xs text-muted-foreground tabular-nums"
-              data-iori-part="git-viewed-count"
-              title={t("Viewed")}
-            >
-              {viewedPaths.size}/{activeEntries.length}
-            </span>
-          )}
           {layoutToggle}
           {isRepository && (
             <GitRemoteBar
@@ -1620,15 +1895,11 @@ function GitWorkspace({
             action="git-list-retry"
             onRetry={() =>
               view.mode === "changes"
-                ? scope === "branch"
-                  ? setBranchRefresh((value) => value + 1)
-                  : status.retry()
+                ? setBranchRefresh((value) => value + 1)
                 : history.retry()
             }
           >
-            {failure instanceof ReadConnectionLost
-              ? t("Disconnected")
-              : readErrorCopy(failure, locale)}
+            {readErrorCopy(failure, locale)}
           </ReadingError>
         )}
         {showChanges && changesHeader}
@@ -1683,309 +1954,284 @@ function GitWorkspace({
     </div>
   );
 
-  const change = view.change;
-  const conflictStage = change?.area === "conflict" ? view.stage : undefined;
-  const changeSource: GitDiffSource | undefined = change
-    ? change.branchScope && effectiveBase
-      ? {
-          kind: "branch",
-          base: effectiveBase,
-          path: change.path,
-          ...(change.oldPath ? { oldPath: change.oldPath } : {}),
-          ...(change.area === "untracked" ? { untracked: true } : {}),
-        }
-      : change.area === "conflict"
-        ? { kind: "stage", path: change.path, stage: conflictStage ?? 2 }
-        : {
-            kind: "change",
-            area: change.area,
-            path: change.path,
-            ...(change.oldPath ? { oldPath: change.oldPath } : {}),
-          }
-    : undefined;
-  const activeComments = change
-    ? comments.filter((comment) => comment.path === change.path)
-    : [];
-  const diffDisplay = {
-    split: preferences.gitSplitDiff,
-    onSplitChange: (gitSplitDiff: boolean) =>
-      updatePreferences({ gitSplitDiff }),
-    splitRatio: view.splitDiffRatio,
-    onSplitRatio: (splitDiffRatio?: number) => update({ splitDiffRatio }),
-    wrap: preferences.gitDiffWrap,
-    onWrapChange: (gitDiffWrap: boolean) => updatePreferences({ gitDiffWrap }),
-    position: view.diff,
-    onPosition: (diff: TextPosition) => update({ diff }),
-  };
-  const { commit, commitFile } = view;
-  const commitDiff =
-    commit && commitFile
-      ? (parent: string | null | undefined) => (
-          <DiffViewer
-            editorHostKey={
-              commitFile.kind !== "deleted" &&
-              !missingPaths.has(commitFile.path) &&
-              workingLoadedEntries.some(
-                (entry) =>
-                  entry.path === commitFile.path && entry.kind !== "deleted",
-              )
-                ? hostKey
-                : undefined
-            }
-            key={`${commit}:${view.parent ?? ""}:${commitFile.path}`}
-            transport={transport}
-            onBackHandler={setImageBack}
-            active={visible && (!narrow || view.detailOpen)}
-            narrow={narrow}
-            {...diffDisplay}
-            onOpenInFiles={
-              onOpenFile && commitFile.kind !== "deleted"
-                ? (line) =>
-                    openInFiles(commitFile.path, commitFile.absolutePath, line)
-                : undefined
-            }
-            root={root}
-            source={{
-              kind: "commit",
-              hash: commit,
-              ...(view.parent ? { parent: view.parent } : {}),
-              path: commitFile.path,
-              ...(commitFile.oldPath ? { oldPath: commitFile.oldPath } : {}),
-            }}
-            absolutePath={commitFile.absolutePath}
-            relativePath={commitFile.path}
-            refreshKey={0}
-            locale={locale}
-            lead={
-              <>
-                {!narrow && listToggle}
-                <Button
-                  variant="ghost"
-                  size={narrow ? "icon-touch" : "icon"}
-                  data-iori-action={narrow ? "reading-back" : "git-commit-back"}
-                  aria-label={t("Back to the commit")}
-                  title={narrow ? t("Back to the commit") : undefined}
-                  onClick={() => update({ commitFile: undefined })}
-                >
-                  {narrow ? <ChevronLeft /> : <ArrowLeft />}
-                </Button>
-              </>
-            }
-            title={
-              <span
-                className="flex min-w-0 items-center gap-1.5 px-1 text-xs text-foreground"
-                data-iori-action="git-commit-diff-path"
-                title={commitFile.path}
+  const items = useMemo(() => {
+    const totals = new Map<GitChangeArea, number>();
+    for (const entry of orderedEntries)
+      totals.set(entry.area, (totals.get(entry.area) ?? 0) + 1);
+    return orderedEntries.map((entry, index): DiffItem => {
+      const { area } = entry;
+      const stage = stageFor(entry);
+      const source = changeSource(entry, scope, base, stage);
+      const targetKey = getEntryKey(entry);
+      const areaLabel = areaName(area, ja);
+      const comparison =
+        area === "untracked"
+          ? areaLabel + " · ∅ → " + t("Working tree")
+          : source.kind === "branch"
+            ? "merge-base " + source.base + " → " + t("Working tree")
+            : area === "staged"
+              ? areaLabel +
+                " · " +
+                (repository && !repository.head ? "∅" : "HEAD") +
+                " → index"
+              : area === "unstaged"
+                ? areaLabel + " · index → " + t("Working tree")
+                : areaLabel;
+      const section =
+        scope === "working" && area !== orderedEntries[index - 1]?.area
+          ? areaLabel + " " + totals.get(area)
+          : undefined;
+      return {
+        targetKey,
+        file: entry,
+        source,
+        comparison,
+        section,
+        stages: source.kind === "stage" && (
+          <div
+            className="flex items-center gap-1 px-2 pb-1"
+            role="group"
+            aria-label={t("Conflict stage")}
+          >
+            {entry.stages?.map((value) => (
+              <Button
+                key={value}
+                size="sm"
+                variant={value === stage ? "secondary" : "ghost"}
+                className="px-1.5 text-2xs mobile:min-h-10 pointer-coarse:min-h-10"
+                data-iori-action="git-conflict-stage"
+                data-stage={value}
+                onClick={() => {
+                  const next = changeEntryTargetKey(entry, scope, base, value);
+                  update({
+                    stages: { ...view.stages, [entry.path]: value },
+                    stage: value,
+                    change: entry,
+                    activeTargetKey: next,
+                    diff: readDiffPosition(),
+                  });
+                  setJump({ id: Date.now(), targetKey: next });
+                }}
               >
-                <ChangeIcon kind={commitFile.kind} ja={ja} />
-                <DiffPath path={commitFile.path} oldPath={commitFile.oldPath} />
-              </span>
-            }
-            comparison={
-              <code className="font-mono">
-                {parent === undefined
-                  ? ""
-                  : `${parent === null ? "∅" : parent.slice(0, 7)} → `}
-                {commit.slice(0, 7)}
-              </code>
-            }
-            onFileHistory={() => openHistory(commitFile.path)}
-          />
-        )
-      : undefined;
+                {value === 1
+                  ? t("Base")
+                  : value === 2
+                    ? t("Ours")
+                    : t("Theirs")}
+              </Button>
+            ))}
+          </div>
+        ),
+      };
+    });
+  }, [
+    orderedEntries,
+    scope,
+    base,
+    stageFor,
+    getEntryKey,
+    locale,
+    repository,
+    view.stages,
+  ]);
+  const resolveComment = (c: DiffComment) =>
+    c.targetKey
+      ? targets.get(c.targetKey)
+      : activeEntries.find((entry) => commentMatchesTarget(c, identity(entry)));
+  const shownComments = comments.map((c) =>
+    resolveComment(c) ? c : { ...c, unresolved: true },
+  );
+  const edit = (id: string, body: string) =>
+    setComments((current) =>
+      current.map((c) => (c.id === id ? { ...c, body } : c)),
+    );
+  const remove = (id: string) =>
+    setComments((current) => current.filter((c) => c.id !== id));
+  const edits = (id: string) => ({
+    draftValue: view.edits?.[id],
+    onDraftChange: (value?: string) =>
+      setView((current) => {
+        const next = { ...current.edits };
+        if (value === undefined) delete next[id];
+        else next[id] = value;
+        return { ...current, edits: next };
+      }),
+  });
+  const sendable = comments.filter((c) => !hasUnsavedEdit(c, view.edits));
+  const controls = (compact: boolean) => (
+    <DiffCommentsControls
+      comments={shownComments}
+      locale={locale}
+      targets={agentTargets}
+      compact={compact}
+      edits={edits}
+      canSend={Boolean(onSendTextToTerminal)}
+      onSelectComment={(comment) => {
+        const entry = resolveComment(comment);
+        if (!entry) return;
+        if (!orderedEntries.includes(entry)) setChangesFilter("");
+        selectEntry(entry, comment);
+      }}
+      onEditComment={edit}
+      onDeleteComment={remove}
+      onClearAll={() => update({ comments: [], edits: {} })}
+      hasSendable={sendable.length > 0}
+      onSent={() => {
+        const ids = new Set(sendable.map((c) => c.id));
+        setView((current) => {
+          const edits = { ...current.edits };
+          const comments = current.comments?.filter((c) => {
+            if (!ids.has(c.id) || hasUnsavedEdit(c, edits)) return true;
+            delete edits[c.id];
+            return false;
+          });
+          return { ...current, comments, edits };
+        });
+      }}
+      onSend={(terminalId) =>
+        onSendTextToTerminal?.(
+          formatDiffCommentsForAgent(sendable),
+          terminalId,
+        ) ?? false
+      }
+    />
+  );
+  const stream: StreamOptions = {
+    hostKey,
+    transport,
+    root,
+    locale,
+    narrow,
+    missingPaths,
+    lead: listToggle,
+    snapshot,
+    active: visible && (!narrow || view.detailOpen),
+    refreshKey: diffRefresh,
+    onOpenFile: onOpenFile
+      ? (file, line) => openInFiles(file.path, file.absolutePath, line)
+      : undefined,
+    onHistory: openHistory,
+    onBackHandler: setImageBack,
+    split: !narrow && preferences.gitSplitDiff,
+    onSplitChange: (gitSplitDiff) => updatePreferences({ gitSplitDiff }),
+    wrap: preferences.gitDiffWrap,
+    onWrapChange: (gitDiffWrap) => updatePreferences({ gitDiffWrap }),
+    splitRatio: view.splitDiffRatio,
+    onSplitRatio: (splitDiffRatio) => update({ splitDiffRatio }),
+    position: view,
+    onPosition: (change) => update(change),
+  };
   const detail =
     view.mode === "changes" ? (
-      change && changeSource ? (
-        <DiffViewer
-          editorHostKey={
-            change.kind !== "deleted" && !missingPaths.has(change.path)
-              ? hostKey
-              : undefined
-          }
-          key={`${change.branchScope ? `branch:${effectiveBase}` : change.area}:${change.path}:${conflictStage ?? ""}`}
-          transport={transport}
-          onBackHandler={setImageBack}
-          active={visible && (!narrow || view.detailOpen)}
-          narrow={narrow}
-          {...diffDisplay}
-          viewed={viewedPaths.has(change.path)}
-          onToggleViewed={() => toggleViewed(change.path)}
-          onOpenInFiles={
-            onOpenFile && change.kind !== "deleted"
-              ? (line) => openInFiles(change.path, change.absolutePath, line)
-              : undefined
-          }
-          onHunkAction={
-            !change.branchScope &&
-            (change.area === "staged" || change.area === "unstaged")
-              ? (action, hunkIndex, fingerprint, isLastHunk) =>
-                  handleHunkAction(
-                    change.path,
-                    action,
-                    hunkIndex,
-                    fingerprint,
-                    isLastHunk,
+      <MultiDiffStream
+        key={JSON.stringify([scope, base])}
+        {...stream}
+        items={items}
+        jump={jump}
+        review={{
+          controls,
+          openedFingerprints,
+          viewed: viewedPaths,
+          excluded,
+          onUnavailable: (key) =>
+            setUnavailable((current) =>
+              current.has(key) ? current : new Set(current).add(key),
+            ),
+          marked: markedCount,
+          total: targets.size - excluded.size,
+          toggle: (item, fp) =>
+            void toggleViewed(targets.get(item.targetKey)!, fp),
+          stage:
+            scope === "working"
+              ? (item) =>
+                  changeStage(
+                    item.source.kind === "change" &&
+                      item.source.area === "staged"
+                      ? "unstage"
+                      : "stage",
+                    changePaths(targets.get(item.targetKey)!),
                   )
-              : undefined
-          }
-          hunkBusy={Boolean(writeBusy)}
-          comments={activeComments}
-          onAddComment={(draft) =>
-            setComments((current) => [
-              ...current,
-              {
-                id: randomUuid(),
-                path: change.path,
-                absolutePath: change.absolutePath,
-                ...draft,
+              : undefined,
+          discard:
+            scope === "working"
+              ? (item) => handleDiscardEntry(targets.get(item.targetKey)!)
+              : undefined,
+          actions: (item) => {
+            const key = item.targetKey;
+            const entry = targets.get(key)!;
+            return {
+              comments: comments.filter((c) => resolveComment(c) === entry),
+              composer: {
+                value: view.composers?.[key],
+                change: (value) =>
+                  setView((current) => {
+                    const composers = { ...current.composers };
+                    const active = composers[key];
+                    if (!value) delete composers[key];
+                    else if (value.draft !== undefined) composers[key] = value;
+                    else {
+                      const lineKey = (target: ComposingTarget) =>
+                        JSON.stringify([key, target.side, target.line]);
+                      if (active?.draft) composers[lineKey(active)] = active;
+                      const id = lineKey(value);
+                      composers[key] = composers[id] ?? value;
+                      delete composers[id];
+                    }
+                    return { ...current, composers };
+                  }),
               },
-            ])
-          }
-          onEditComment={(id, body) =>
-            setComments((current) =>
-              current.map((item) =>
-                item.id === id ? { ...item, body } : item,
-              ),
-            )
-          }
-          onDeleteComment={(id) =>
-            setComments((current) => current.filter((item) => item.id !== id))
-          }
-          commentJump={
-            commentJump && commentJump.path === change.path
-              ? {
-                  id: commentJump.id,
-                  side: commentJump.side,
-                  line: commentJump.line,
-                }
-              : undefined
-          }
-          root={root}
-          source={changeSource}
-          absolutePath={change.absolutePath}
-          relativePath={change.path}
-          refreshKey={diffRefresh}
-          locale={locale}
-          lead={listToggle}
-          title={
-            <span
-              className="flex min-w-0 items-center gap-1.5 px-1 text-xs text-foreground"
-              data-iori-action="git-detail-path"
-              title={
-                change.oldPath
-                  ? `${change.oldPath} → ${change.path}`
-                  : change.path
-              }
-            >
-              <ChangeIcon kind={change.kind} ja={ja} />
-              <DiffPath path={change.path} oldPath={change.oldPath} />
-            </span>
-          }
-          comparison={
-            <span
-              className="flex min-w-0 items-center gap-1"
-              data-iori-part="git-detail-area"
-            >
-              {change.area === "untracked" ? (
-                <>
-                  {t("Untracked")} · ∅ → {t("Working tree")}
-                </>
-              ) : changeSource.kind === "branch" ? (
-                <>
-                  <span className="shrink-0">merge-base</span>
-                  <span className="min-w-0 truncate" title={changeSource.base}>
-                    {changeSource.base}
-                  </span>
-                  <span className="shrink-0">→ {t("Working tree")}</span>
-                </>
-              ) : change.area === "staged" ? (
-                <>
-                  {t("Staged")} ·{" "}
-                  {repository && !repository.head ? "∅" : "HEAD"} → index
-                </>
-              ) : change.area === "unstaged" ? (
-                <>
-                  {t("Unstaged")} · index → {t("Working tree")}
-                </>
-              ) : (
-                <span className="min-w-0 truncate">
-                  {areaName(change.area, ja)}
-                </span>
-              )}
-              {change.kind !== "modified" &&
-                change.kind !== "conflict" &&
-                change.kind !== "untracked" && (
-                  <span className="min-w-0 truncate">
-                    · {kindName(change.kind, ja)}
-                  </span>
-                )}
-              {change.area === "conflict" && (
-                <span
-                  className="flex flex-none gap-0.5"
-                  role="group"
-                  aria-label={t("Conflict stage")}
-                >
-                  {(change.stages ?? []).map((stage) => (
-                    <Button
-                      key={stage}
-                      variant={conflictStage === stage ? "secondary" : "ghost"}
-                      size="sm"
-                      className="px-1.5 text-2xs mobile:min-h-10 [@media(pointer:coarse)]:min-h-10"
-                      data-iori-action="git-conflict-stage"
-                      data-stage={stage}
-                      onClick={() =>
-                        update({ stage, diff: readDiffPosition() })
-                      }
-                    >
-                      {stage === 1
-                        ? t("Base")
-                        : stage === 2
-                          ? t("Ours")
-                          : t("Theirs")}
-                    </Button>
-                  ))}
-                </span>
-              )}
-            </span>
-          }
-          notes={
-            change.area === "untracked"
-              ? [
-                  t(
-                    "Git does not track this file yet; all of it shows as added.",
-                  ),
-                ]
-              : []
-          }
-          onFileHistory={() => openHistory(change.path)}
-        />
-      ) : (
-        <>
-          <div className="flex min-h-9 min-w-0 flex-none items-center gap-1 border-b border-border px-1.5">
-            {listToggle}
-          </div>
-          <ReadingEmpty title={t("Select a change to see its diff")} />
-        </>
-      )
+              edits,
+              onAddComment: (draft) =>
+                setComments((current) => [
+                  ...current,
+                  {
+                    ...draft,
+                    ...identity(entry),
+                    targetKey: key,
+                    id: randomUuid(),
+                    absolutePath: entry.absolutePath,
+                  },
+                ]),
+              onEditComment: edit,
+              onDeleteComment: remove,
+              onUnresolved: (id, unresolved) =>
+                setComments((current) =>
+                  current.map((c) => (c.id === id ? { ...c, unresolved } : c)),
+                ),
+              onHunkAction:
+                scope === "working"
+                  ? (action, index, fp) =>
+                      handleHunkAction(item, action, index, fp)
+                  : undefined,
+              hunkBusy: Boolean(writeBusy),
+            };
+          },
+        }}
+      />
     ) : view.commit ? (
       <CommitDetail
         key={view.commit}
-        fileDiff={commitDiff}
-        transport={transport}
-        root={root}
+        stream={{
+          ...stream,
+          refreshKey: commitRefresh,
+          position: view.commitPosition ?? {},
+          onPosition: (change) =>
+            setView((current) => ({
+              ...current,
+              commitPosition: { ...current.commitPosition, ...change },
+            })),
+        }}
         repositoryRoot={repository?.root ?? root}
-        hostKey={hostKey}
         hash={view.commit}
-        refreshKey={commitRefresh}
         parent={view.parent}
-        onParent={(parent) => update({ parent })}
-        onOpenFile={(commitFile) =>
-          update({ commitFile, diff: readDiffPosition() })
+        onParent={(parent) =>
+          update({ parent, commitPosition: undefined, commitFile: undefined })
         }
+        initialFile={view.commitFile}
+        filesClosed={Boolean(view.filesClosed)}
+        onFilesClosed={(filesClosed) => update({ filesClosed })}
         detailHeight={view.commitDetailHeight}
         onDetailHeight={(commitDetailHeight) => update({ commitDetailHeight })}
-        locale={locale}
-        lead={listToggle}
       />
     ) : (
       <>
@@ -1995,11 +2241,15 @@ function GitWorkspace({
         <ReadingEmpty title={t("Select a commit to see its details")} />
       </>
     );
-
   const onNarrow = useCallback((value: boolean) => setNarrow(value), []);
   return (
     <div
-      className="git-pane flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-sm [&[hidden]]:hidden"
+      className={cn(
+        "git-pane flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-sm [&[hidden]]:hidden",
+        mobile &&
+          !view.detailOpen &&
+          "[&_.reading-list]:w-full! [&_.reading-detail]:hidden [&_.reading-divider]:hidden",
+      )}
       data-iori-view="git"
       hidden={!visible}
     >
@@ -2018,46 +2268,19 @@ function GitWorkspace({
         </ReadingError>
       )}
       {showsDetail && writeFailure}
-      {comments.length > 0 && (
-        <DiffCommentsBar
-          comments={comments}
-          locale={locale}
-          targets={agentTargets}
-          canSend={Boolean(onSendTextToTerminal)}
-          onSelectComment={(comment) => {
-            const match = activeEntries.find(
-              (entry) => entry.path === comment.path,
-            );
-            if (match) selectEntry(match, scope === "branch");
-            setCommentJump((prev) => ({
-              id: (prev?.id ?? 0) + 1,
-              path: comment.path,
-              side: comment.side,
-              line: comment.startLine,
-            }));
-          }}
-          onDeleteComment={(id) =>
-            setComments((current) => current.filter((item) => item.id !== id))
-          }
-          onClearAll={() => setComments(() => [])}
-          onSendToAgent={(terminalId) => {
-            if (!onSendTextToTerminal || comments.length === 0) return;
-            if (
-              onSendTextToTerminal(
-                formatDiffCommentsForAgent(comments),
-                terminalId,
-              )
-            ) {
-              setComments(() => []);
-            }
-          }}
-        />
-      )}
+      {narrow &&
+        !view.detailOpen &&
+        view.mode === "changes" &&
+        comments.length > 0 && (
+          <div className="flex flex-none justify-end border-b border-border p-1">
+            {controls(true)}
+          </div>
+        )}
       <SplitPane
         list={list}
         minListWidth={320}
         detailOpen={view.detailOpen}
-        listOpen={view.listOpen}
+        listOpen={mobile ? !view.detailOpen : view.listOpen}
         onNarrow={onNarrow}
         locale={locale}
         ratio={view.ratio}

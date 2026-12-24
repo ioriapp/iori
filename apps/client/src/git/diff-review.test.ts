@@ -4,7 +4,14 @@ import type { GitChangeEntry } from "@iori/protocol";
 import type { TextRow } from "../reading/TextRows.tsx";
 import {
   buildChangesTreeRows,
+  changeEntryTargetKey,
+  collapseAnchorScrollTop,
+  commentMatchesTarget,
   formatDiffCommentsForAgent,
+  gitTargetKey,
+  isInitiallyCollapsedLargeDiff,
+  isLegacyViewedKey,
+  nextAnchorKeyAfterRemoval,
   pairDiffRows,
   type DiffComment,
 } from "./diff-review.ts";
@@ -35,6 +42,108 @@ function makeEntry(
     ...overrides,
   };
 }
+
+test("Git target keys separate scope, base, area, conflict stage and rename", () => {
+  const entry = makeEntry("src/a:b.ts");
+  const key = changeEntryTargetKey(entry, "working");
+  assert.equal(key, gitTargetKey({ ...entry, scope: "working" }));
+  assert.equal(key, changeEntryTargetKey(entry, "working", "ignored", 1));
+  assert.equal(isLegacyViewedKey(entry.path), true);
+  assert.equal(isLegacyViewedKey(key), false);
+  const keys = [
+    key,
+    changeEntryTargetKey({ ...entry, area: "staged" }, "working"),
+    changeEntryTargetKey(entry, "branch"),
+    changeEntryTargetKey(entry, "branch", "main"),
+    changeEntryTargetKey(entry, "branch", "release"),
+    ...([1, 2, 3] as const).map((stage) =>
+      changeEntryTargetKey(
+        { ...entry, area: "conflict" },
+        "working",
+        undefined,
+        stage,
+      ),
+    ),
+    changeEntryTargetKey({ ...entry, oldPath: "old" }, "working"),
+    changeEntryTargetKey(
+      { ...entry, oldPath: "old:src/a", path: "b.ts" },
+      "working",
+    ),
+  ];
+  assert.equal(new Set(keys).size, keys.length);
+});
+
+const comment: DiffComment = {
+  id: "c1",
+  path: "a.ts",
+  absolutePath: "/repo/a.ts",
+  side: "new",
+  startLine: 2,
+  endLine: 2,
+  codeExcerpt: "run();",
+  body: "Rename.",
+};
+
+test("commentMatchesTarget limits legacy path matches to working changes and respects exact keys", () => {
+  const working = { ...makeEntry("a.ts"), scope: "working" as const };
+  const branch = { ...working, scope: "branch" as const };
+  assert.equal(commentMatchesTarget(comment, working), true);
+  assert.equal(
+    commentMatchesTarget(comment, { ...working, path: "b.ts" }),
+    false,
+  );
+  assert.equal(commentMatchesTarget(comment, branch), false);
+  const keyed = { ...comment, targetKey: gitTargetKey(working) };
+  assert.equal(commentMatchesTarget(keyed, working), true);
+  assert.equal(
+    commentMatchesTarget(keyed, { ...working, area: "staged" }),
+    false,
+  );
+  assert.equal(commentMatchesTarget(keyed, branch), false);
+});
+
+test("formatDiffCommentsForAgent labels only ambiguous targets on the same path", () => {
+  const staged = { ...comment, area: "staged" as const };
+  assert.equal(
+    formatDiffCommentsForAgent([staged]),
+    formatDiffCommentsForAgent([comment]),
+  );
+  const output = formatDiffCommentsForAgent([
+    staged,
+    { ...comment, id: "c2", area: "unstaged", body: "Remove." },
+  ]);
+  const [, first, second] = output.split("\n- ");
+  assert.match(first!, /\bstaged\b.*Rename\./s);
+  assert.match(second!, /\bunstaged\b.*Remove\./s);
+});
+
+test("isInitiallyCollapsedLargeDiff uses known line totals and leaves binary or unknown sizes open", () => {
+  assert.equal(isInitiallyCollapsedLargeDiff({}), false);
+  assert.equal(isInitiallyCollapsedLargeDiff({ addedLines: 499 }), false);
+  assert.equal(
+    isInitiallyCollapsedLargeDiff({ addedLines: 250, removedLines: 250 }),
+    true,
+  );
+  assert.equal(isInitiallyCollapsedLargeDiff({ removedLines: 501 }), true);
+  assert.equal(
+    isInitiallyCollapsedLargeDiff({ binary: true, addedLines: 500 }),
+    false,
+  );
+});
+
+test("collapseAnchorScrollTop restores a pinned header and keeps a visible header still", () => {
+  assert.equal(collapseAnchorScrollTop(240, 100), 100);
+  assert.equal(collapseAnchorScrollTop(100, 100), 100);
+  assert.equal(collapseAnchorScrollTop(40, 100), 40);
+});
+
+test("nextAnchorKeyAfterRemoval prefers the next file, then the previous file", () => {
+  const files = ["a", "b", "c"];
+  assert.equal(nextAnchorKeyAfterRemoval(files, "b"), "c");
+  assert.equal(nextAnchorKeyAfterRemoval(files, "c"), "b");
+  assert.equal(nextAnchorKeyAfterRemoval(["a"], "a"), undefined);
+  assert.equal(nextAnchorKeyAfterRemoval(files, "gone"), undefined);
+});
 
 test("formatDiffCommentsForAgent returns empty string when there are no comments", () => {
   assert.equal(formatDiffCommentsForAgent([]), "");

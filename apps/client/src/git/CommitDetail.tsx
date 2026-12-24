@@ -1,5 +1,5 @@
 import { translator } from "../i18n.ts";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, useMemo } from "react";
 import type { GitCommitFile, ReadResultByMethod } from "@iori/protocol";
 import {
   Select,
@@ -11,12 +11,20 @@ import {
 import { VirtualRows } from "../reading/VirtualRows.tsx";
 import { PathMenu } from "../reading/PathMenu.tsx";
 import { writePathDrag } from "../path-drag.ts";
-import { usePagedList } from "../reading/paged.ts";
+import { ChevronDown, ChevronRight, FileCode2 } from "lucide-react";
+import {
+  MultiDiffStream,
+  LineCounts,
+  readGitPages,
+  type StreamOptions,
+  type DiffItem,
+} from "./MultiDiffStream.tsx";
+import { commitFileTargetKey } from "./diff-review.ts";
+import type { DiffCommand } from "./DiffViewer.tsx";
 import {
   ReadConnectionLost,
   isAbort,
   readErrorCopy,
-  type ReadingTransport,
 } from "../reading/transport.ts";
 import { formatDate } from "../reading/format.ts";
 import { LIST_ROW_PROBE_CLASS, useRowHeight } from "../reading/rowHeight.ts";
@@ -29,37 +37,29 @@ type Commit = ReadResultByMethod["git.commit"];
 
 /** A commit's full message, author, parents and changed files. */
 export function CommitDetail({
-  transport,
-  root,
+  stream,
   repositoryRoot,
-  hostKey,
   hash,
-  refreshKey,
   parent,
   onParent,
-  onOpenFile,
-  locale,
-  lead,
-  fileDiff,
+  initialFile,
+  filesClosed,
+  onFilesClosed,
   detailHeight,
   onDetailHeight,
 }: {
-  transport: ReadingTransport;
-  root: string;
+  stream: StreamOptions;
   repositoryRoot: string;
-  hostKey: string;
   hash: string;
-  /** A new watch subscription reads again after reconnecting or showing the View. */
-  refreshKey: number;
   parent?: string;
   onParent: (parent: string) => void;
-  onOpenFile: (file: GitCommitFile) => void;
-  locale: string;
-  lead?: ReactNode;
-  fileDiff?: (parent: string | null | undefined) => ReactNode;
+  initialFile?: GitCommitFile;
+  filesClosed: boolean;
+  onFilesClosed: (closed: boolean) => void;
   detailHeight?: number;
-  onDetailHeight?: (height: number | undefined) => void;
+  onDetailHeight: (height?: number) => void;
 }) {
+  const { transport, root, hostKey, locale, refreshKey, onOpenFile } = stream;
   const ja = locale.startsWith("ja");
   const t = translator(locale);
   const [commit, setCommit] = useState<Commit>();
@@ -106,19 +106,61 @@ export function CommitDetail({
   const merge = (commit?.parents.length ?? 0) > 1;
   const compared = merge ? parent : undefined;
   const ready = commit && (!merge || compared);
-  const files = usePagedList<GitCommitFile>(
-    JSON.stringify([root, hash, compared ?? "", Boolean(ready)]),
-    async (start, count, signal) => {
-      if (!ready) return { items: [], total: 0 };
+  const [loaded, setLoaded] = useState<{
+    parent?: string;
+    files: GitCommitFile[];
+  }>();
+  const [filesError, setFilesError] = useState<unknown>();
+  const [jump, setJump] = useState<DiffCommand>();
+  useEffect(() => {
+    if (!ready) return;
+    const controller = new AbortController();
+    setFilesError(undefined);
+    void readGitPages(async (start) => {
       const result = await transport.request(
         "git.commitFiles",
-        { root, hash, ...(compared ? { parent: compared } : {}), start, count },
-        signal,
+        { root, hash, parent: compared, start, count: 512 },
+        controller.signal,
       );
       return { items: result.files, total: result.total };
-    },
+    }, controller.signal)
+      .then((files) => {
+        if (!controller.signal.aborted) setLoaded({ parent: compared, files });
+      })
+      .catch((error) => {
+        if (
+          !controller.signal.aborted &&
+          !(error instanceof ReadConnectionLost)
+        )
+          setFilesError(error);
+      });
+    return () => controller.abort();
+  }, [ready, transport, root, hash, compared, refreshKey, retry]);
+  const files = loaded?.parent === compared ? loaded?.files : undefined;
+  const from = compared ?? commit?.parents[0];
+  const items = useMemo<DiffItem[]>(
+    () =>
+      files?.map((file) => ({
+        file,
+        targetKey: commitFileTargetKey(hash, from, file),
+        source: {
+          kind: "commit",
+          hash,
+          parent: compared,
+          path: file.path,
+          oldPath: file.oldPath,
+        },
+        comparison: (from?.slice(0, 7) ?? "∅") + " → " + hash.slice(0, 7),
+      })) ?? [],
+    [files, hash, from, compared],
   );
-  useEffect(() => files.refresh(), [files, refreshKey]);
+  useEffect(() => {
+    if (!initialFile || stream.position.activeTargetKey || !files) return;
+    setJump({
+      targetKey: commitFileTargetKey(hash, from, initialFile),
+      id: Date.now(),
+    });
+  }, [files, initialFile]);
   const [subject, ...body] = (commit?.message ?? "").split("\n");
   const row = useRowHeight();
 
@@ -133,14 +175,13 @@ export function CommitDetail({
         className="flex min-h-9 min-w-0 flex-none items-center gap-1.5 border-b border-border px-1.5"
         data-iori-part="commit-header"
       >
-        {!fileDiff && lead}
         <code
           className="shrink-0 font-mono text-xs text-muted-foreground"
           title={hash}
         >
           {hash.slice(0, 10)}
         </code>
-        <span className="min-w-0 truncate px-1 text-xs font-semibold text-foreground">
+        <span className="min-w-0 whitespace-pre-wrap px-1 text-xs font-semibold text-foreground [overflow-wrap:anywhere]">
           {subject}
         </span>
       </div>
@@ -159,8 +200,8 @@ export function CommitDetail({
           ref={detailRef}
           className={
             activeHeight === undefined
-              ? "max-h-[45%] flex-none overflow-auto px-3 py-2.5"
-              : "max-h-[75%] flex-none overflow-auto px-3 py-2.5"
+              ? "max-h-[45vh] flex-none overflow-auto px-3 py-2.5"
+              : "max-h-[75vh] flex-none overflow-auto px-3 py-2.5"
           }
           style={
             activeHeight !== undefined
@@ -289,77 +330,118 @@ export function CommitDetail({
         <ReadingEmpty title={t("Choose a parent to see the changes.")} />
       )}
       {ready && (
-        <div className="flex min-h-0 flex-1 flex-col">
-          <div
-            className="git-section-heading flex h-7 flex-none items-center gap-1.5 border-b border-border-subtle px-2.5 text-xs font-semibold text-muted-foreground [@media(pointer:coarse)]:h-10"
+        <div className="flex flex-none flex-col">
+          <button
+            type="button"
+            data-iori-action="git-commit-files-toggle"
+            aria-expanded={!filesClosed}
+            onClick={() => onFilesClosed(!filesClosed)}
+            className="git-section-heading cursor-pointer flex h-7 flex-none items-center gap-1.5 border-b border-border-subtle px-2.5 text-xs font-semibold text-muted-foreground [@media(pointer:coarse)]:h-10"
             data-static="true"
           >
+            {filesClosed ? (
+              <ChevronRight className="size-3.5" />
+            ) : (
+              <ChevronDown className="size-3.5" />
+            )}
             <span>{t("Changed files")}</span>
-            {files.total !== undefined && (
+            {files !== undefined && (
               <span className="git-count ml-auto rounded-full bg-muted px-1.5 text-2xs font-medium text-muted-foreground tabular-nums">
-                {files.total}
+                {files.length}
               </span>
             )}
-          </div>
-          {Boolean(files.error) && (
-            <ReadingError retryLabel={t("Retry")} onRetry={() => files.retry()}>
-              {readErrorCopy(files.error, locale)}
+          </button>
+          {Boolean(filesError) && (
+            <ReadingError
+              retryLabel={t("Retry")}
+              onRetry={() => setRetry((value) => value + 1)}
+            >
+              {readErrorCopy(filesError, locale)}
             </ReadingError>
           )}
-          <VirtualRows
-            count={files.count}
-            rowHeight={row.height}
-            dataId="git-commit-files"
-            className="py-0.5 [&_.reading-virtual-row]:w-full"
-            label={t("Files in the commit")}
-            onRange={(first, last) => files.ensure(first, last)}
-            renderRow={(index) => {
-              const file = files.get(index);
-              if (!file) return <div className="h-full" data-loading="true" />;
-              const name = file.path.slice(file.path.lastIndexOf("/") + 1);
-              return (
-                <PathMenu path={file.absolutePath} locale={locale}>
-                  <button
-                    type="button"
-                    className="flex h-full w-full cursor-pointer items-center gap-1.5 border-0 bg-transparent pr-2.5 pl-5 text-left text-xs whitespace-nowrap text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:ring-inset [@media(hover:hover)]:hover:bg-muted/70"
-                    data-iori-action="git-commit-file-select"
-                    data-path={file.path}
-                    title={`${file.oldPath ? `${file.oldPath} → ` : ""}${file.path} · ${kindName(file.kind, ja)}`}
-                    draggable
-                    onDragStart={(event) =>
-                      writePathDrag(event.dataTransfer, {
-                        hostKey,
-                        root: repositoryRoot,
-                        path: file.path,
-                        absolutePath: file.absolutePath,
-                      })
-                    }
-                    onClick={() => onOpenFile(file)}
-                  >
-                    <ChangeIcon kind={file.kind} ja={ja} />
-                    <FileName name={name} parent={parentDirectory(file.path)} />
-                  </button>
-                </PathMenu>
-              );
-            }}
-          />
+          {!filesClosed && files && (
+            <div
+              className="flex max-h-[30vh] flex-col"
+              style={{ height: files.length * row.height + 4 }}
+            >
+              <VirtualRows
+                count={files.length}
+                rowHeight={row.height}
+                dataId="git-commit-files"
+                className="py-0.5 [&_.reading-virtual-row]:w-full"
+                label={t("Files in the commit")}
+
+                renderRow={(index) => {
+                  const file = files[index];
+                  if (!file)
+                    return <div className="h-full" data-loading="true" />;
+                  const name = file.path.slice(file.path.lastIndexOf("/") + 1);
+                  return (
+                    <PathMenu
+                      path={file.absolutePath}
+                      relativePath={file.path}
+                      locale={locale}
+                      actions={
+                        onOpenFile &&
+                        file.kind !== "deleted" &&
+                        !stream.missingPaths.has(file.path)
+                          ? [
+                              {
+                                label: t("Open in Files"),
+                                icon: <FileCode2 />,
+                                action: "git-open-in-files",
+                                run: () => onOpenFile(file),
+                              },
+                            ]
+                          : []
+                      }
+                    >
+                      <button
+                        type="button"
+                        className="flex h-full w-full cursor-pointer items-center gap-1.5 border-0 bg-transparent pr-2.5 pl-5 text-left text-xs whitespace-nowrap text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:ring-inset [@media(hover:hover)]:hover:bg-muted/70"
+                        data-iori-action="git-commit-file-select"
+                        data-path={file.path}
+                        title={`${file.oldPath ? `${file.oldPath} → ` : ""}${file.path} · ${kindName(file.kind, ja)}`}
+                        draggable
+                        onDragStart={(event) =>
+                          writePathDrag(event.dataTransfer, {
+                            hostKey,
+                            root: repositoryRoot,
+                            path: file.path,
+                            absolutePath: file.absolutePath,
+                          })
+                        }
+                        onClick={() =>
+                          setJump({
+                            targetKey: items[index].targetKey,
+                            id: Date.now(),
+                          })
+                        }
+                      >
+                        <ChangeIcon kind={file.kind} ja={ja} />
+                        <FileName
+                          name={name}
+                          parent={parentDirectory(file.path)}
+                        />
+                        <LineCounts file={file} />
+                      </button>
+                    </PathMenu>
+                  );
+                }}
+              />
+            </div>
+          )}
         </div>
       )}
     </>
   );
-
-  // Retain the message and file list at their scroll positions behind the diff.
   return (
-    <>
-      <div
-        hidden={Boolean(fileDiff)}
-        className="flex min-h-0 flex-1 flex-col [&[hidden]]:hidden"
-      >
-        {overview}
-      </div>
-      {fileDiff?.(
-        compared ?? (commit ? (commit.parents[0] ?? null) : undefined),
-      )}
-    </>
+    <MultiDiffStream
+      {...stream}
+      key={compared ?? ""}
+      items={items}
+      overview={overview}
+      jump={jump}
+    />
   );
 }

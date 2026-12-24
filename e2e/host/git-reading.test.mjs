@@ -59,7 +59,8 @@ test("履歴とコミットの変更ファイルを読める", (t) =>
   runHostTest(t, async ({ client, dataRoot }) => {
     const { root, git } = await repository(dataRoot);
     await writeFile(join(root, "sample.txt"), "履歴の本文\n");
-    git("add", "sample.txt");
+    await writeFile(join(root, "image.png"), pngBytes(8, 6));
+    git("add", ".");
     git("commit", "-m", "履歴の変更");
     const history = await client.request("git.history", {
       root,
@@ -81,7 +82,29 @@ test("履歴とコミットの変更ファイルを読める", (t) =>
       start: 0,
       count: 20,
     });
-    assert.ok(files.files.some((entry) => entry.path === "sample.txt"));
+    assert.deepEqual(
+      files.files.map(({ path, addedLines, removedLines, binary }) => [
+        path,
+        addedLines,
+        removedLines,
+        binary,
+      ]),
+      [
+        ["image.png", undefined, undefined, true],
+        ["sample.txt", 1, 0, undefined],
+      ],
+    );
+    await writeFile(join(root, "sample.txt"), "one\ntwo\n");
+    git("commit", "-am", "edit");
+    const next = await client.request("git.commitFiles", {
+      root,
+      hash: git("rev-parse", "HEAD"),
+      parent: commit.hash,
+      start: 0,
+      count: 20,
+    });
+    assert.equal(next.files[0].addedLines, 2);
+    assert.equal(next.files[0].removedLines, 1);
   }));
 
 test("Gitの変更通知を受けた後は一覧の途中から最新の変更を読める", (t) =>
@@ -440,4 +463,94 @@ test("上流の設定、取得、fast-forward と分岐した履歴の保護", (
     git("config", "remote.upstream.mirror", "true");
     assert.equal((await request("git.push")).ok, false);
     assert.equal(git("--git-dir=" + remote, "rev-parse", "main"), remoteHead);
+  }));
+
+test("行数が変わらない外部編集で作業ツリーの識別子だけが変わり、ステージ済みの識別子は変わらない", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const { root, git } = await repository(dataRoot);
+    const path = "sample.ts";
+    const write = (name, n) => writeFile(join(root, name), `let a = ${n};\n`);
+    await write(path, 0);
+    git("add", ".");
+    git("commit", "-m", "base");
+    const hash = git("rev-parse", "HEAD");
+    await write(path, 1);
+    git("add", ".");
+    const items = [
+      { kind: "change", area: "staged", path },
+      { kind: "change", area: "unstaged", path },
+      { kind: "branch", base: "main", path },
+      { kind: "change", area: "untracked", path: "draft" },
+      { kind: "commit", hash, path },
+    ];
+    const read = async (n) => {
+      await write(path, n);
+      await write("draft", n);
+      const { fingerprints } = await client.request("git.changeFingerprints", {
+        root,
+        items,
+      });
+      const status = await client.request("git.status", {
+        root,
+        start: 0,
+        count: 20,
+      });
+      assert.equal(
+        status.entries.find((entry) => entry.area === "staged").fingerprint,
+        fingerprints[0],
+      );
+      for (const [i, source] of items.entries()) {
+        const opened = await client.request("git.diffOpen", {
+          root,
+          source,
+          refresh: true,
+        });
+        assert.ok(opened.contentFingerprint);
+        assert.equal(opened.contentFingerprint, fingerprints[i]);
+      }
+      return fingerprints;
+    };
+    const before = await read(2);
+    const after = await read(3);
+    assert.notEqual(before[0], before[1]);
+    assert.equal(after[0], before[0]);
+    for (const i of [1, 2, 3]) assert.notEqual(after[i], before[i]);
+    assert.equal(after[4], before[4]);
+  }));
+
+test("ブランチの変更を512件の続きから取得し、書き込み後は一覧を更新する", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const { root, git } = await repository(dataRoot);
+    git("commit", "--allow-empty", "-m", "base");
+    const paths = Array.from({ length: 513 }, (_, i) =>
+      String(i).padStart(3, "0"),
+    );
+    await Promise.all(
+      paths.map((path) => writeFile(join(root, path), "added\n")),
+    );
+    git("add", ".");
+    const read = (start) =>
+      client.request("git.branchChanges", {
+        root,
+        base: "main",
+        start,
+        count: 512,
+      });
+    const first = await read(0);
+    await writeFile(join(root, paths.at(-1)), "one\ntwo\n");
+    const next = await read(first.entries.length);
+    assert.equal(first.total, paths.length);
+    assert.deepEqual(
+      [...first.entries, ...next.entries].map((entry) => entry.path),
+      paths,
+    );
+    assert.equal(next.entries[0].addedLines, 1);
+    git("add", ".");
+    assert.ok(
+      (await client.request("git.createCommit", { root, message: "add files" }))
+        .ok,
+    );
+    const updated = await read(first.entries.length);
+    assert.equal(updated.total, 0);
+    assert.deepEqual(updated.entries, []);
   }));

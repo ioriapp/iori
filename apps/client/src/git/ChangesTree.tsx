@@ -19,7 +19,12 @@ import { PathMenu, type MenuAction } from "../reading/PathMenu.tsx";
 import { NameEllipsis } from "../reading/PathEllipsis.tsx";
 import { GitListRows, type ListScroll } from "./GitListRows.tsx";
 import { writePathDrag } from "../path-drag.ts";
-import { ChangeIcon, kindName, parentDirectory } from "./changes.tsx";
+import {
+  ChangeIcon,
+  kindName,
+  parentDirectory,
+  areaOrder,
+} from "./changes.tsx";
 import { buildChangesTreeRows, type ChangesTreeNode } from "./diff-review.ts";
 
 export { buildChangesTreeRows, type ChangesTreeNode };
@@ -32,11 +37,12 @@ type ChangeRowProps = {
   mode: "tree" | "flat";
   selectedKey?: string;
   viewedPaths: ReadonlySet<string>;
+  excluded: ReadonlySet<string>;
   locale: string;
   hostKey: string;
   repositoryRoot: string;
   onSelect: (entry: GitChangeEntry) => void;
-  onToggleViewed: (path: string) => void;
+  onToggleViewed: (entry: GitChangeEntry) => void;
   missingPaths: ReadonlySet<string>;
   onOpenInFiles?: (entry: GitChangeEntry) => void;
   onFileHistory?: (entry: GitChangeEntry) => void;
@@ -51,23 +57,36 @@ export function useChangesTree(
   entries: GitChangeEntry[],
   mode: ChangeRowProps["mode"],
   filter: string,
+  grouped = false,
+  folders?: { closed: string[]; update: (value: string[]) => void },
 ) {
-  const [collapsedFolders, setCollapsedFolders] = useState<ReadonlySet<string>>(
+  const [localFolders, setCollapsedFolders] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
 
+  const collapsedFolders = useMemo(
+    () => (folders ? new Set(folders.closed) : localFolders),
+    [folders?.closed, localFolders],
+  );
   const toggleFolder = (folderPath: string) => {
-    setCollapsedFolders((current) => {
-      const next = new Set(current);
-      if (next.has(folderPath)) next.delete(folderPath);
-      else next.add(folderPath);
-      return next;
-    });
+    const next = new Set(collapsedFolders);
+    if (!next.delete(folderPath)) next.add(folderPath);
+    if (folders) folders.update([...next]);
+    else setCollapsedFolders(next);
   };
-
+  const treeRows = (collapsed: ReadonlySet<string>) =>
+    grouped
+      ? areaOrder.flatMap((area) =>
+          buildChangesTreeRows(
+            entries.filter((e) => e.area === area),
+            collapsed,
+            filter,
+          ),
+        )
+      : buildChangesTreeRows(entries, collapsed, filter);
   const rows: ChangesTreeNode[] = useMemo(() => {
     if (mode === "tree") {
-      return buildChangesTreeRows(entries, collapsedFolders, filter);
+      return treeRows(collapsedFolders);
     }
     const needle = filter.trim().toLowerCase();
     return entries
@@ -86,9 +105,14 @@ export function useChangesTree(
           name: slash < 0 ? entry.path : entry.path.slice(slash + 1),
         };
       });
-  }, [entries, mode, collapsedFolders, filter]);
+  }, [entries, mode, collapsedFolders, filter, grouped]);
 
-  return { rows, collapsedFolders, toggleFolder };
+  const ordered = useMemo(
+    () =>
+      mode === "tree" && collapsedFolders.size ? treeRows(new Set()) : rows,
+    [rows],
+  );
+  return { rows, ordered, collapsedFolders, toggleFolder };
 }
 
 export function ChangesTreeList({
@@ -112,7 +136,7 @@ export function ChangesTreeList({
       rowKey={(index) => {
         const node = rows[index];
         return node.kind === "folder"
-          ? `folder:${node.path}`
+          ? `folder:${index}:${node.path}`
           : `file:${getEntryKey(node.entry)}`;
       }}
       dataId="git-changes-tree"
@@ -172,6 +196,7 @@ export function ChangeRow({
   mode,
   selectedKey,
   viewedPaths,
+  excluded,
   locale,
   hostKey,
   repositoryRoot,
@@ -196,7 +221,7 @@ export function ChangeRow({
   const parent = mode === "flat" ? parentDirectory(entry.path) : undefined;
   const entryKey = getEntryKey(entry);
   const active = selectedKey === entryKey;
-  const viewed = viewedPaths.has(entry.path);
+  const viewed = viewedPaths.has(entryKey);
   const issue = entry.error ? t("Unreadable") : undefined;
   const canStage = entry.area !== "staged" && Boolean(onStageEntry);
   const canUnstage = entry.area === "staged" && Boolean(onUnstageEntry);
@@ -290,17 +315,19 @@ export function ChangeRow({
         data-path={entry.path}
         data-viewed={viewed ? "true" : undefined}
       >
-        <label className="flex h-full w-7 shrink-0 cursor-pointer items-center justify-center mobile:w-10 [@media(pointer:coarse)]:w-10">
-          <Checkbox
-            checked={viewed}
-            onCheckedChange={() => onToggleViewed(entry.path)}
-            data-iori-action="git-toggle-viewed"
-            data-path={entry.path}
-            aria-label={t("Viewed")}
-            title={t("Viewed")}
-            className="size-3.5 cursor-pointer after:hidden"
-          />
-        </label>
+        {!excluded.has(entryKey) && (
+          <label className="flex h-full w-7 shrink-0 cursor-pointer items-center justify-center mobile:w-10 [@media(pointer:coarse)]:w-10">
+            <Checkbox
+              checked={viewed}
+              onCheckedChange={() => onToggleViewed(entry)}
+              data-iori-action="git-toggle-viewed"
+              data-path={entry.path}
+              aria-label={t("Viewed")}
+              title={t("Viewed")}
+              className="size-3.5 cursor-pointer after:hidden"
+            />
+          </label>
+        )}
         <button
           type="button"
           className={cn(

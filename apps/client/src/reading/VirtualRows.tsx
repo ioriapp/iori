@@ -28,7 +28,15 @@ export type ScrollAnchor = {
   logicalTop: number;
 };
 
+export type SharedRows = Pick<
+  ReturnType<typeof useVirtualizer>,
+  "measurementsCache" | "getVirtualItemForOffset"
+>;
 type Props = {
+  onRowsLayout?: (rows: SharedRows) => void;
+  /** An outer document can own vertical scrolling while the rows scroll horizontally. */
+  scrollElement?: HTMLElement;
+  scrollMargin?: number;
   count: number;
   /** Keep native selection endpoints mounted outside the visible window. */
   retained?: number[];
@@ -65,7 +73,11 @@ function adjustOffsetForTopPadding(
 
 /** Only the rows in view (and a few around them) are in the DOM. */
 export function VirtualRows(props: Props) {
-  return props.wrap ? <MeasuredRows {...props} /> : <FixedRows {...props} />;
+  return props.wrap || props.scrollElement ? (
+    <MeasuredRows {...props} />
+  ) : (
+    <FixedRows {...props} />
+  );
 }
 
 function useViewportHeight(ref: React.RefObject<HTMLDivElement | null>) {
@@ -329,6 +341,9 @@ function FixedRows({
 
 /** Wrapped rows of different heights, measured as they are shown. */
 function MeasuredRows({
+  onRowsLayout,
+  scrollElement,
+  scrollMargin = 0,
   count,
   retained = [],
   rowHeight,
@@ -350,7 +365,8 @@ function MeasuredRows({
   const virtual = useVirtualizer({
     count,
     getItemKey: rowKey,
-    getScrollElement: () => ref.current,
+    getScrollElement: () => scrollElement ?? ref.current,
+    scrollMargin,
     estimateSize: () => rowHeight,
     overscan: OVERSCAN,
     paddingStart: safeTopPadding,
@@ -359,8 +375,11 @@ function MeasuredRows({
       [...new Set([...defaultRangeExtractor(range), ...retained])].sort(
         (a, b) => a - b,
       ),
-    initialOffset:
-      initialIndex > 0 ? safeTopPadding + initialIndex * rowHeight : 0,
+    initialOffset: scrollElement
+      ? () => scrollElement.scrollTop
+      : initialIndex > 0
+        ? safeTopPadding + initialIndex * rowHeight
+        : 0,
   });
   const prevTopPadding = useRef(safeTopPadding);
   useLayoutEffect(() => {
@@ -368,7 +387,7 @@ function MeasuredRows({
     if (prev === safeTopPadding) return;
     prevTopPadding.current = safeTopPadding;
     const element = ref.current;
-    if (element && element.scrollTop > 0) {
+    if (!scrollElement && element && element.scrollTop > 0) {
       element.scrollTop = adjustOffsetForTopPadding(
         element.scrollTop,
         prev,
@@ -376,7 +395,31 @@ function MeasuredRows({
       );
     }
   }, [safeTopPadding]);
+  // A neighbouring diff shares the scroll element, but the outer file
+  // virtualizer already compensates for changes to that file's height.
+  if (scrollElement)
+    virtual.shouldAdjustScrollPositionOnItemSizeChange = (
+      item,
+      _,
+      instance,
+    ) => {
+      const top = instance.scrollOffset ?? 0;
+      return item.end <= top && top < scrollMargin + instance.getTotalSize();
+    };
   const items = virtual.getVirtualItems();
+  useLayoutEffect(() => {
+    onRowsLayout?.(virtual);
+  });
+  const top = virtual.range?.startIndex;
+  useEffect(() => {
+    if (!scrollElement || top === undefined) return;
+    const offset = virtual.scrollOffset ?? 0;
+    if (
+      offset >= scrollMargin &&
+      offset < scrollMargin + virtual.getTotalSize()
+    )
+      onPosition?.(top);
+  }, [top, scrollElement, scrollMargin, virtual, onPosition]);
   const first = Math.max(0, (virtual.range?.startIndex ?? 0) - OVERSCAN);
   const last = Math.min(count - 1, (virtual.range?.endIndex ?? 0) + OVERSCAN);
   useEffect(() => {
@@ -396,6 +439,7 @@ function MeasuredRows({
       ref={ref}
       className={cn(
         "reading-virtual group/virtual min-h-0 min-w-0 flex-1 overflow-auto [overflow-anchor:none] outline-none",
+        scrollElement && "overflow-x-auto overflow-y-hidden",
         className,
       )}
       aria-label={label}
@@ -405,7 +449,7 @@ function MeasuredRows({
       tabIndex={0}
       onKeyDown={onKeyDown}
       onScroll={(event) => {
-        if (event.currentTarget.clientHeight === 0) return;
+        if (scrollElement || event.currentTarget.clientHeight === 0) return;
         const top = event.currentTarget.scrollTop;
         const item = items.find((value) => value.end > top);
         if (item) onPosition?.(item.index);
@@ -421,7 +465,7 @@ function MeasuredRows({
             data-index={item.index}
             ref={virtual.measureElement}
             className="reading-virtual-row absolute left-0 w-full min-w-full"
-            style={{ top: item.start, minHeight: rowHeight }}
+            style={{ top: item.start - scrollMargin, minHeight: rowHeight }}
           >
             {renderRow(item.index)}
           </div>

@@ -580,8 +580,10 @@ export function TeamEditor({
       [...editors.current].some((checkDirty) => checkDirty())
     ) {
       // During a save conflict, keep the conflict dialog and update only its destination.
-      if (!pendingLeave.current) setConfirmLeave(true);
+      const previous = pendingLeave.current;
+      if (!previous) setConfirmLeave(true);
       pendingLeave.current = { action, onCancel };
+      previous?.onCancel?.();
     } else action();
   };
 

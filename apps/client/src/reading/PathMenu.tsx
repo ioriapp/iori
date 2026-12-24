@@ -35,7 +35,7 @@ export type MenuAction = {
   destructive?: boolean;
   separatorBefore?: boolean;
   /** Skip Radix's focus restoration on menu close when the action moves focus elsewhere. */
-  transfersFocus?: boolean;
+  transfersFocus?: boolean | "after-close";
   action: string;
   run: () => void | Promise<void>;
 };
@@ -81,6 +81,7 @@ export function PathMenu({
   const [open, setOpen] = useState(false);
   const [touch, setTouch] = useState(false);
   const skipCloseAutoFocus = useRef(false);
+  const afterClose = useRef<MenuAction["run"]>(undefined);
   const focusBeforeMenu = () => {
     const active = document.activeElement;
     return active instanceof HTMLElement && active !== document.body
@@ -139,6 +140,12 @@ export function PathMenu({
               item.openInEditor(editorPosition, editorFocus.current);
               return;
             }
+            if (item.transfersFocus === "after-close") {
+              // Wait until Radix has released the menu's focus trap.
+              afterClose.current = item.run;
+              setOpen(false);
+              return;
+            }
             void run(item.run, {
               transfersFocus: item.transfersFocus,
               copy: item.action.startsWith("copy-"),
@@ -193,6 +200,13 @@ export function PathMenu({
         onCloseAutoFocus={(event) => {
           const returnFocus = editorFocus.current;
           editorFocus.current = null;
+          const task = afterClose.current;
+          if (task) {
+            afterClose.current = undefined;
+            event.preventDefault();
+            void run(task, {});
+            return;
+          }
           if (openingEditor.current) {
             openingEditor.current = false;
             preserveEditorDialogFocus(event);

@@ -207,9 +207,14 @@ test(
       .locator('[data-iori-action="pr-file-open"][data-path="base.txt"]')
       .click();
     await expect(page.locator('[data-iori-view="git"]')).toBeVisible();
-    await expect(page.locator('[data-iori-view="git"]')).toContainText(
-      "feature change",
-    );
+    await expect(
+      page.getByRole("button", { name: "Branch diff", pressed: true }),
+    ).toBeVisible();
+    await expect(
+      page.locator(
+        '[data-iori-part="git-diff-file"][data-path="base.txt"][aria-current="true"]',
+      ),
+    ).toContainText("feature change");
 
     // Return to PR detail via sidebar mark and send inline review comment to Agent without Enter.
     await prButton.click();

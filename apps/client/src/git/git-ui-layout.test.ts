@@ -44,9 +44,8 @@ const clientRoot = path.resolve(import.meta.dirname, "../..");
 
 let server: ViteDevServer;
 let GitRemoteBar: typeof import("./GitWriteControls.tsx").GitRemoteBar;
-let DiffViewer: typeof import("./DiffViewer.tsx").DiffViewer;
-let DiffHeader: typeof import("./DiffViewer.tsx").DiffHeader;
-let isCompactDiffHeader: typeof import("./DiffViewer.tsx").isCompactDiffHeader;
+let ReviewToolbar: typeof import("./MultiDiffStream.tsx").ReviewToolbar;
+let isCompactDiffHeader: typeof import("./MultiDiffStream.tsx").isCompactDiffHeader;
 
 before(async () => {
   installDomStubs();
@@ -59,8 +58,8 @@ before(async () => {
   ({ GitRemoteBar } = await server.ssrLoadModule(
     "/src/git/GitWriteControls.tsx",
   ));
-  ({ DiffViewer, DiffHeader, isCompactDiffHeader } = await server.ssrLoadModule(
-    "/src/git/DiffViewer.tsx",
+  ({ ReviewToolbar, isCompactDiffHeader } = await server.ssrLoadModule(
+    "/src/git/MultiDiffStream.tsx",
   ));
 });
 
@@ -125,118 +124,48 @@ test("isCompactDiffHeader switches below 480px or when narrow is true", () => {
   assert.equal(isCompactDiffHeader(false, 0), false);
 });
 
-test("DiffViewer renders direct actions on wide screens and consolidates secondary actions into More menu when narrow", () => {
-  const baseProps = {
-    transport: { request: async () => ({}) } as never,
-    root: "/repo",
-    source: {
-      kind: "change" as const,
-      area: "unstaged" as const,
-      path: "src/app.ts",
-    },
-    absolutePath: "/repo/src/app.ts",
-    refreshKey: 0,
-    position: { top: 0, query: "" },
-    onPosition: () => {},
-    wrap: false,
-    onWrapChange: () => {},
-    locale: "en",
-    title: "src/very/long/path/to/component/File.tsx",
-    onToggleViewed: () => {},
-    onOpenInFiles: () => {},
-    onFileHistory: () => {},
-    onSplitChange: () => {},
-  };
-
-  const wideHtml = renderToStaticMarkup(
-    React.createElement(DiffViewer, { ...baseProps, narrow: false }),
-  );
-  for (const action of [
-    "git-diff-split",
-    "git-diff-viewed",
-    "git-open-in-files",
-    "git-diff-wrap",
-    "git-file-history",
-  ]) {
-    assert.ok(
-      wideHtml.includes(`data-iori-action="${action}"`),
-      `wide diff header should expose ${action}`,
-    );
-  }
-  assert.ok(!wideHtml.includes('data-iori-action="git-diff-more"'));
-  // The initial DiffViewer has no text rows to search.
-  assert.ok(!wideHtml.includes('data-iori-action="open-find"'));
-
-  const narrowHtml = renderToStaticMarkup(
-    React.createElement(DiffViewer, { ...baseProps, narrow: true }),
-  );
-  assert.ok(narrowHtml.includes('data-iori-action="git-diff-more"'));
-  assert.ok(narrowHtml.includes('aria-label="More actions"'));
-  assert.ok(!narrowHtml.includes('data-iori-action="open-find"'));
-  assert.match(narrowHtml, /min-w-0 flex-1 truncate/);
-  for (const action of [
-    "git-diff-viewed",
-    "git-open-in-files",
-    "git-diff-wrap",
-    "git-file-history",
-    "git-diff-split",
-  ]) {
-    assert.ok(
-      !narrowHtml.includes(`data-iori-action="${action}"`),
-      `narrow diff header should not render ${action} directly`,
-    );
-  }
-
+test("Review toolbar keeps split on desktop and provides file navigation in the compact menu", () => {
   const triggered: string[] = [];
-  const compactTree = DiffHeader({
-    title: "src/app.ts",
-    compactHeader: true,
-    narrow: false,
-    isImage: false,
-    hasHunks: true,
-    effectiveSplit: false,
-    split: false,
-    viewed: true,
-    wrap: false,
+  const props = {
     locale: "en",
-    onJumpHunk: (dir) => triggered.push(`hunk:${dir}`),
-    onOpenFind: () => triggered.push("find"),
+    lead: null,
+    split: false,
+    wrap: false,
+    narrow: false,
+    width: 900,
     onSplitChange: () => triggered.push("split"),
-    onToggleViewed: () => triggered.push("viewed"),
-    onOpenInFiles: () => triggered.push("files"),
-    onToggleWrap: () => triggered.push("wrap"),
-    onFileHistory: () => triggered.push("history"),
-  });
-
-  for (const action of [
+    onWrapChange: () => triggered.push("wrap"),
+    allClosed: false,
+    onToggleAll: () => triggered.push("collapse"),
+    disabled: false,
+    moveHunk: (direction: string) => triggered.push(direction),
+    moveFile: (step: number) => triggered.push(String(step)),
+    find: () => triggered.push("find"),
+  };
+  const wide = renderToStaticMarkup(React.createElement(ReviewToolbar, props));
+  for (const id of [
     "git-diff-prev-hunk",
     "git-diff-next-hunk",
-    "open-find",
-    "git-diff-more",
-    "git-diff-viewed",
     "git-diff-split",
-    "git-open-in-files",
     "git-diff-wrap",
-    "git-file-history",
+    "open-find",
+    "git-diff-prev-file",
+    "git-diff-next-file",
   ]) {
-    assert.equal(
-      collectElements(compactTree, (el) => el["data-iori-action"] === action)
-        .length,
-      1,
-      `compact DiffHeader tree should contain ${action}`,
-    );
+    assert.ok(wide.includes(`data-iori-action="${id}"`));
   }
-
-  const viewedItem = collectElements(
-    compactTree,
-    (el) => el["data-iori-action"] === "git-diff-viewed",
-  )[0]!;
-  assert.equal(viewedItem.checked, true);
-  (viewedItem.onCheckedChange as () => void)();
-  const openFilesItem = collectElements(
-    compactTree,
-    (el) => el["data-iori-action"] === "git-open-in-files",
-  )[0]!;
-  (openFilesItem.onSelect as () => void)();
-  assert.deepEqual(triggered, ["viewed", "files"]);
+  const narrow = { ...props, narrow: true, width: 390 };
+  const html = renderToStaticMarkup(React.createElement(ReviewToolbar, narrow));
+  assert.match(html, /data-iori-action="git-review-more"/);
+  assert.doesNotMatch(html, /data-iori-action="git-diff-split"/);
+  const tree = ReviewToolbar(narrow);
+  for (const id of ["git-diff-prev-file", "git-diff-next-file"]) {
+    const buttons = collectElements(
+      tree,
+      (el) => el["data-iori-action"] === id,
+    );
+    assert.equal(buttons.length, 1);
+    (buttons[0]!.onSelect as () => void)();
+  }
+  assert.deepEqual(triggered, ["-1", "1"]);
 });

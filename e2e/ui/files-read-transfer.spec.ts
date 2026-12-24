@@ -940,7 +940,9 @@ test(
     await page.locator('[data-iori-action="files-open-diff"]').click();
     await expect(page.locator('[data-iori-view="git"]')).toBeVisible();
     await expect(
-      page.locator('[data-iori-action="git-detail-path"]'),
+      page.locator(
+        '[data-iori-part="git-diff-file"][aria-current="true"] [data-iori-action="git-detail-path"]',
+      ),
     ).toContainText("notes.md");
   },
 );

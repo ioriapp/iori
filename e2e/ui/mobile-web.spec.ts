@@ -251,10 +251,22 @@ test.describe("モバイルブラウザ", { tag: ["@phone", "@web-only"] }, () =
       await settings.getByRole("button", { name: "Close", exact: true }).tap();
       await page.getByRole("button", { name: "main", exact: true }).tap();
       await page.getByRole("button", { name: "Git", exact: true }).tap();
-      await page.getByRole("button", { name: /notes\.md/ }).tap();
+      const notes = page.locator(
+        '[data-iori-action="git-change-select"][data-path="notes.md"]',
+      );
       const diff = page.locator('[data-iori-scroll="git-diff"]');
-      await expect(diff).toBeVisible();
+      await expect(notes).toBeVisible();
+      await expect(diff).toBeHidden();
+      await notes.tap();
+      await expect(notes).toBeHidden();
+      await expect(
+        page.locator('[data-iori-action="git-diff-split"]'),
+      ).toBeHidden();
       await expect(diff).toContainText("Changed notes");
+      await expect(
+        diff.locator('[data-iori-scroll="git-diff-body"]'),
+      ).toBeVisible();
+      await page.getByRole("button", { name: "Back to changes" }).tap();
       await expect(page.getByRole("tab", { name: "History" })).toBeVisible();
     });
 

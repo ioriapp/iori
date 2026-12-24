@@ -113,6 +113,7 @@ export function ReadingPanel({
   if (props.kind === "git")
     return (
       <GitPane
+        registerFlush={registerFilesFlush}
         transport={transport}
         hostKey={hostKey}
         root={props.cwd}

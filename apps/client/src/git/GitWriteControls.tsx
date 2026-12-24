@@ -239,61 +239,62 @@ export function GitCommitBox({
   };
 
   return (
-    <div className="flex flex-col gap-2" data-iori-part="git-commit-box">
-      <div className="flex min-w-0 items-start gap-1">
-        <Textarea
-          rows={message.split("\n").length}
-          value={message}
-          disabled={submitting}
-          onChange={(event) => {
-            setEdited(true);
-            onMessageChange(event.target.value);
-          }}
-          onKeyDown={onKeyDown}
-          placeholder={t("Commit message…")}
-          aria-label={t("Commit message")}
-          data-iori-field="git-commit-message"
-          className="min-h-8 min-w-0 flex-1 resize-none px-2 py-1.5 text-xs leading-[1.125rem] placeholder-shown:field-sizing-fixed placeholder:truncate mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
-        />
-        <div className="flex shrink-0">
-          <Button
-            type="button"
-            size="sm"
-            pending={busy === "commit" || localBusy}
-            disabled={!canCommit}
-            title={!stagedCount && !amend ? t("No staged changes") : undefined}
-            data-iori-action="git-commit-submit"
-            className="h-8 rounded-r-none px-2 mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
-            onClick={() => void submit()}
-          >
-            {amend ? "amend" : "commit"}
-          </Button>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                type="button"
-                size="icon"
-                disabled={submitting}
-                aria-label={t("Amend last commit")}
-                title={t("Amend last commit")}
-                className="rounded-l-none border-l-primary-foreground/40 mobile:size-11"
-              >
-                <ChevronDown />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuCheckboxItem
-                checked={amend}
-                disabled={submitting}
-                data-iori-action="git-commit-amend"
-                className="mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
-                onCheckedChange={toggleAmend}
-              >
-                {t("Amend last commit")}
-              </DropdownMenuCheckboxItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
+    <div
+      className="flex min-w-0 flex-col gap-2"
+      data-iori-part="git-commit-box"
+    >
+      <Textarea
+        rows={message.split("\n").length}
+        value={message}
+        disabled={submitting}
+        onChange={(event) => {
+          setEdited(true);
+          onMessageChange(event.target.value);
+        }}
+        onKeyDown={onKeyDown}
+        placeholder={t("Commit message…")}
+        aria-label={t("Commit message")}
+        data-iori-field="git-commit-message"
+        className="min-h-8 w-full min-w-0 resize-none px-2 py-1.5 text-xs leading-[1.125rem] placeholder-shown:field-sizing-fixed placeholder:truncate mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
+      />
+      <div className="flex shrink-0">
+        <Button
+          type="button"
+          size="sm"
+          pending={busy === "commit" || localBusy}
+          disabled={!canCommit}
+          title={!stagedCount && !amend ? t("No staged changes") : undefined}
+          data-iori-action="git-commit-submit"
+          className="h-8 flex-1 rounded-r-none px-2 mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
+          onClick={() => void submit()}
+        >
+          {amend ? "amend" : "commit"}
+        </Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              type="button"
+              size="icon"
+              disabled={submitting}
+              aria-label={t("Amend last commit")}
+              title={t("Amend last commit")}
+              className="rounded-l-none border-l-primary-foreground/40 mobile:size-11 [@media(pointer:coarse)]:size-11"
+            >
+              <ChevronDown />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuCheckboxItem
+              checked={amend}
+              disabled={submitting}
+              data-iori-action="git-commit-amend"
+              className="mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
+              onCheckedChange={toggleAmend}
+            >
+              {t("Amend last commit")}
+            </DropdownMenuCheckboxItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
       {amend && (
         <div

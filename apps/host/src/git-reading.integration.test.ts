@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -96,4 +96,37 @@ test("worktree の起点を指すブランチを優先し、ブランチが残�
   const fallback = await branches();
   assert.equal(fallback.defaultBase, base);
   assert.ok(fallback.branches.includes(base));
+});
+
+test("内容の識別にはリンク先の本文を使わず、外部ディレクトリ内のファイルを読まない", async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "iori-review-links-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const root = join(home, "repo");
+  execFileSync("git", ["init", "-q", root]);
+  const outside = join(home, "outside");
+  const link = join(root, "link");
+  await writeFile(outside, "before");
+  await symlink(outside, link, "file");
+  await symlink(home, join(root, "parent"), "junction");
+  const read = async () =>
+    (
+      await handleGitRead("git.changeFingerprints", {
+        root,
+        items: ["link", "parent/outside", "missing"].map((path) => ({
+          kind: "change",
+          area: "untracked",
+          path,
+        })),
+      })
+    ).fingerprints;
+  const before = await read();
+  assert.ok(before[0]);
+  assert.deepEqual(before.slice(1), [null, null]);
+  await writeFile(outside, "after");
+  assert.deepEqual(await read(), before);
+  await unlink(link);
+  await symlink(join(home, "other"), link, "file");
+  const after = await read();
+  assert.ok(after[0]);
+  assert.notEqual(after[0], before[0]);
 });

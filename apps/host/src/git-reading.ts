@@ -28,7 +28,11 @@ import {
   startGit,
   stopGit,
 } from "./git-process.ts";
-import { handleDiffRead } from "./git-diff.ts";
+import {
+  changeFingerprint,
+  readChangeFingerprint,
+  handleDiffRead,
+} from "./git-diff.ts";
 import { readAt, utf8Boundary } from "./text-lines.ts";
 
 type Signal = AbortSignal | undefined;
@@ -54,10 +58,11 @@ type StatusSnapshot = {
   counts: ReadResultByMethod["git.status"]["counts"];
   ordered: GitChangeEntry[];
 };
-const statusSnapshots = new Map<
-  string,
-  { snapshot?: StatusSnapshot; expires?: number; timer?: NodeJS.Timeout }
->();
+const statusSnapshots = snapshotCache<StatusSnapshot>();
+const branchSnapshots = snapshotCache<{
+  mergeBase: string;
+  ordered: GitChangeEntry[];
+}>();
 
 type StatusRead = {
   controller: AbortController;
@@ -112,53 +117,68 @@ async function sharedStatus(
 
 export function invalidateGitStatus(root: string): void {
   pendingStatuses.delete(root);
-  clearSnapshot(root);
-}
-function clearSnapshot(root: string) {
-  clearTimeout(statusSnapshots.get(root)?.timer);
-  statusSnapshots.delete(root);
+  statusSnapshots.invalidate(root);
+  branchSnapshots.invalidate(root);
 }
 
-async function statusSnapshot(
-  repository: Repository,
-  start: number,
-  signal?: Signal,
-): Promise<StatusSnapshot> {
-  const { root } = repository;
-  const cached = statusSnapshots.get(root);
-  if (start !== 0 && cached?.snapshot && cached.expires! > performance.now())
-    return cached.snapshot;
-
-  clearSnapshot(root);
-  if (statusSnapshots.size >= MAX_STATUS_SNAPSHOTS)
-    clearSnapshot(statusSnapshots.keys().next().value!);
-  const entry: NonNullable<ReturnType<typeof statusSnapshots.get>> = {};
-  statusSnapshots.set(root, entry);
-  try {
-    const snapshot = await readStatus(repository, signal);
-    // An invalidation or a newer read might have superseded this one.
-    if (statusSnapshots.get(root) === entry) {
-      let bytes = 0;
-      if (
-        snapshot.ordered.length <= MAX_STATUS_SNAPSHOT_ENTRIES &&
-        snapshot.ordered.every((change) => {
-          bytes += Buffer.byteLength(JSON.stringify(change), "utf8");
-          return bytes <= MAX_STATUS_SNAPSHOT_BYTES;
-        })
-      ) {
-        entry.snapshot = snapshot;
-        entry.expires = performance.now() + STATUS_SNAPSHOT_MS;
-        entry.timer = setTimeout(
-          () => clearSnapshot(root),
-          STATUS_SNAPSHOT_MS,
-        ).unref();
-      } else clearSnapshot(root);
-    }
-    return snapshot;
-  } catch (error) {
-    if (statusSnapshots.get(root) === entry) clearSnapshot(root);
-    throw error;
+/** Only continuation pages reuse a snapshot. A fresh first page supersedes it. */
+function snapshotCache<T extends { ordered: GitChangeEntry[] }>() {
+  type Entry = {
+    root: string;
+    snapshot?: T;
+    expires?: number;
+    timer?: NodeJS.Timeout;
+  };
+  const snapshots = new Map<string, Entry>();
+  function clear(key: string) {
+    clearTimeout(snapshots.get(key)?.timer);
+    snapshots.delete(key);
   }
+  function invalidate(root: string) {
+    for (const [key, entry] of snapshots) if (entry.root === root) clear(key);
+  }
+  async function read(
+    root: string,
+    base: string,
+    start: number,
+    load: () => Promise<T>,
+  ): Promise<T> {
+    const key = JSON.stringify([root, base]);
+    const cached = snapshots.get(key);
+    if (start !== 0 && cached?.snapshot && cached.expires! > performance.now())
+      return cached.snapshot;
+    clear(key);
+    if (snapshots.size >= MAX_STATUS_SNAPSHOTS)
+      clear(snapshots.keys().next().value!);
+    const entry: Entry = { root };
+    snapshots.set(key, entry);
+    try {
+      const snapshot = await load();
+      // A write, watch event or newer read may have superseded this one.
+      if (snapshots.get(key) === entry) {
+        let bytes = 0;
+        if (
+          snapshot.ordered.length <= MAX_STATUS_SNAPSHOT_ENTRIES &&
+          snapshot.ordered.every((change) => {
+            bytes += Buffer.byteLength(JSON.stringify(change), "utf8");
+            return bytes <= MAX_STATUS_SNAPSHOT_BYTES;
+          })
+        ) {
+          entry.snapshot = snapshot;
+          entry.expires = performance.now() + STATUS_SNAPSHOT_MS;
+          entry.timer = setTimeout(
+            () => clear(key),
+            STATUS_SNAPSHOT_MS,
+          ).unref();
+        } else clear(key);
+      }
+      return snapshot;
+    } catch (error) {
+      if (snapshots.get(key) === entry) clear(key);
+      throw error;
+    }
+  }
+  return { read, invalidate };
 }
 
 export async function discoverRepository(
@@ -314,7 +334,13 @@ function untrackedReader(repository: Repository) {
   const links = new Map<string, boolean>();
   const seen = new Set<string>();
   return async (path: Buffer): Promise<GitChangeEntry | undefined> => {
-    const entry = entryFor(repository, "untracked", "untracked", path);
+    const entry = entryFor(
+      repository,
+      "untracked",
+      "untracked",
+      path,
+      path.at(-1) === 47 ? { directory: true } : {},
+    );
     if (fileUploadTemporaries.has(entry.absolutePath)) return undefined;
     if (process.platform !== "win32") return entry;
     const parts = entry.path.split("/");
@@ -350,6 +376,31 @@ export function parseNumstatField(value: string): {
   return { added, removed, path: path.join("\t") };
 }
 
+async function applyNumstat(
+  field: Buffer,
+  reader: NulReader,
+  byPath: Map<string, GitCommitFile>,
+) {
+  const {
+    added,
+    removed,
+    path: inline,
+  } = parseNumstatField(field.toString("utf8"));
+  let path: string | undefined = inline;
+  if (!path) {
+    // A rename is "added\tremoved\t" followed by the old and new paths.
+    await reader.next();
+    path = (await reader.next())?.toString("utf8");
+  }
+  const entry = path === undefined ? undefined : byPath.get(path);
+  if (!entry) return;
+  if (added === "-" && removed === "-") entry.binary = true;
+  else {
+    entry.addedLines = Number(added);
+    entry.removedLines = Number(removed);
+  }
+}
+
 async function fillNumstat(
   repository: Repository,
   byPath: Map<string, GitChangeEntry>,
@@ -366,24 +417,7 @@ async function fillNumstat(
     for (;;) {
       const field = await reader.next();
       if (field === undefined) break;
-      const {
-        added,
-        removed,
-        path: inline,
-      } = parseNumstatField(field.toString("utf8"));
-      let path: string | undefined = inline;
-      if (!path) {
-        // A rename is "added\tremoved\t" followed by the old and new paths.
-        await reader.next();
-        path = (await reader.next())?.toString("utf8");
-      }
-      const entry = path === undefined ? undefined : byPath.get(path);
-      if (!entry) continue;
-      if (added === "-" && removed === "-") entry.binary = true;
-      else {
-        entry.addedLines = Number(added);
-        entry.removedLines = Number(removed);
-      }
+      await applyNumstat(field, reader, byPath);
     }
     await finishGit(git, signal);
   } catch {
@@ -486,13 +520,16 @@ async function readStatus(
         const renamed = oldPath ? { oldPath } : {};
         if (xy[0] !== ".")
           byArea.staged.push(
-            entryFor(
-              repository,
-              "staged",
-              changeKind(xy[0]!),
-              split.path,
-              renamed,
-            ),
+            entryFor(repository, "staged", changeKind(xy[0]!), split.path, {
+              ...renamed,
+              fingerprint: changeFingerprint({
+                kind: xy[0]!,
+                oldMode: split.fields[3]!,
+                newMode: split.fields[4]!,
+                oldOid: split.fields[6]!,
+                newOid: split.fields[7]!,
+              }),
+            }),
           );
         if (xy[1] !== ".")
           byArea.unstaged.push(
@@ -520,18 +557,7 @@ async function readStatus(
   };
 }
 
-async function gitStatus(
-  repository: Repository,
-  start: number,
-  count: number,
-  signal?: Signal,
-): Promise<ReadResultByMethod["git.status"]> {
-  const { branch, counts, ordered } = await statusSnapshot(
-    repository,
-    start,
-    signal,
-  );
-  throwIfAborted(signal);
+function changePage(ordered: GitChangeEntry[], start: number, count: number) {
   const entries: GitChangeEntry[] = [];
   let bytes = 0;
   for (const entry of ordered.slice(start, start + count)) {
@@ -539,6 +565,23 @@ async function gitStatus(
     if (entries.length > 0 && bytes > MAX_PAGE_RESPONSE_BYTES) break;
     entries.push({ ...entry });
   }
+  return entries;
+}
+
+async function gitStatus(
+  repository: Repository,
+  start: number,
+  count: number,
+  signal?: Signal,
+): Promise<ReadResultByMethod["git.status"]> {
+  const { branch, counts, ordered } = await statusSnapshots.read(
+    repository.root,
+    "",
+    start,
+    () => readStatus(repository, signal),
+  );
+  throwIfAborted(signal);
+  const entries = changePage(ordered, start, count);
   for (const area of ["staged", "unstaged"] as const) {
     const listed = entries.filter(
       (entry) => entry.area === area && !entry.error,
@@ -669,44 +712,37 @@ async function gitBranchChanges(
   params: ReadParamsByMethod["git.branchChanges"],
   signal?: Signal,
 ): Promise<ReadResultByMethod["git.branchChanges"]> {
-  const mergeBase = await branchMergeBase(repository, params.base, signal);
-  const seen = new Set<string>();
-  const entries: GitChangeEntry[] = [];
-  let bytes = 0;
-  const visit = (entry: GitChangeEntry) => {
-    if (seen.has(entry.path)) return;
-    seen.add(entry.path);
-    if (seen.size <= params.start || entries.length >= params.count) return;
-    bytes += Buffer.byteLength(JSON.stringify(entry)) + 64;
-    if (!entries.length || bytes <= MAX_PAGE_RESPONSE_BYTES)
-      entries.push(entry);
+  const { mergeBase, ordered } = await branchSnapshots.read(
+    repository.root,
+    params.base,
+    params.start,
+    () => readBranchChanges(repository, params.base, signal),
+  );
+  throwIfAborted(signal);
+  return {
+    base: params.base,
+    mergeBase,
+    total: ordered.length,
+    entries: changePage(ordered, params.start, params.count),
   };
-  await readNameStatus(
+}
+
+async function readBranchChanges(
+  repository: Repository,
+  base: string,
+  signal?: Signal,
+) {
+  const mergeBase = await branchMergeBase(repository, base, signal);
+  const changes = new Map<string, GitChangeEntry>();
+  await readChangesWithStats(
     repository,
-    [
-      "diff",
-      "-M",
-      "--name-status",
-      "-z",
-      "--no-ext-diff",
-      "--no-textconv",
-      "--end-of-options",
-      mergeBase,
-      "--",
-    ],
-    visit,
+    ["diff", "-M", "--end-of-options", mergeBase, "--"],
+    (entry) => {
+      changes.set(entry.path, entry);
+      return entry;
+    },
     signal,
   );
-  const tracked = new Map(
-    entries.filter((entry) => !entry.error).map((entry) => [entry.path, entry]),
-  );
-  if (tracked.size)
-    await fillNumstat(
-      repository,
-      tracked,
-      ["-M", "--end-of-options", mergeBase, "--"],
-      signal,
-    );
   const git = startGit(
     repository.root,
     ["ls-files", "--others", "--exclude-standard", "-z"],
@@ -719,14 +755,14 @@ async function gitBranchChanges(
       const path = await reader.next();
       if (!path) break;
       const entry = await readUntracked(path);
-      if (entry) visit(entry);
+      if (entry && !changes.has(entry.path)) changes.set(entry.path, entry);
     }
     await finishGit(git, signal);
   } catch (error) {
     await stopGit(git);
     throw gitFailure(error);
   }
-  return { base: params.base, mergeBase, total: seen.size, entries };
+  return { mergeBase, ordered: [...changes.values()] };
 }
 
 export async function hasHead(root: string, signal?: Signal): Promise<boolean> {
@@ -878,26 +914,44 @@ async function gitCommitMessage(
   return messageSlice(stdout, offset);
 }
 
-async function readNameStatus(
+/** Git emits all raw records first, followed by the line counts in the same stream. */
+async function readChangesWithStats(
   repository: Repository,
-  args: string[],
-  visit: (entry: GitChangeEntry) => void,
+  [command, ...args]: [string, ...string[]],
+  visit: (entry: GitChangeEntry) => GitCommitFile | undefined,
   signal?: Signal,
 ) {
-  const git = startGit(repository.root, args, signal);
+  const byPath = new Map<string, GitCommitFile>();
+  const git = startGit(
+    repository.root,
+    [
+      command,
+      "--no-ext-diff",
+      "--no-textconv",
+      "--raw",
+      "--numstat",
+      "-z",
+      ...args,
+    ],
+    signal,
+  );
   const reader = new NulReader(git.child.stdout);
   try {
     for (;;) {
       const status = await reader.next();
       if (status === undefined) break;
+      if (status[0] !== 0x3a) {
+        await applyNumstat(status, reader, byPath);
+        continue;
+      }
       const code = status.toString("latin1");
-      const kind = changeKind(code[0] ?? "M");
+      const kind = changeKind(code[code.lastIndexOf(" ") + 1] ?? "M");
       const first = (await reader.next()) ?? Buffer.alloc(0);
       const second =
         kind === "renamed" || kind === "copied"
           ? await reader.next()
           : undefined;
-      visit(
+      const entry = visit(
         entryFor(
           repository,
           "unstaged",
@@ -906,6 +960,7 @@ async function readNameStatus(
           second ? { oldPath: decodeField(first).text } : {},
         ),
       );
+      if (entry) byPath.set(entry.path, entry);
     }
     await finishGit(git, signal);
   } catch (error) {
@@ -921,31 +976,57 @@ async function gitCommitFiles(
 ): Promise<ReadResultByMethod["git.commitFiles"]> {
   const files: GitCommitFile[] = [];
   let total = 0;
-  await readNameStatus(
+  await readChangesWithStats(
     repository,
     [
       "diff-tree",
       "-r",
       "-M",
       "-C",
-      "-z",
-      "--name-status",
       ...(params.parent
         ? ["--end-of-options", params.parent, params.hash]
         : ["--root", "--no-commit-id", "--end-of-options", params.hash]),
     ],
     ({ path, absolutePath, oldPath, kind }) => {
-      if (total++ >= params.start && files.length < params.count)
-        files.push({
-          path,
-          absolutePath,
-          ...(oldPath ? { oldPath } : {}),
-          kind,
-        });
+      if (total++ < params.start || files.length >= params.count) return;
+      const file = {
+        path,
+        absolutePath,
+        ...(oldPath ? { oldPath } : {}),
+        kind,
+      };
+      files.push(file);
+      return file;
     },
     signal,
   );
   return { files, total };
+}
+
+async function gitChangeFingerprints(
+  repository: Repository,
+  items: ReadParamsByMethod["git.changeFingerprints"]["items"],
+  signal?: Signal,
+): Promise<ReadResultByMethod["git.changeFingerprints"]> {
+  const fingerprints: Array<string | null> = [];
+  const mergeBases = new Map<string, Promise<string>>();
+  for (const source of items) {
+    throwIfAborted(signal);
+    try {
+      const value = await readChangeFingerprint(
+        repository,
+        source,
+        mergeBases,
+        signal,
+      );
+      fingerprints.push(value ?? null);
+    } catch {
+      throwIfAborted(signal);
+      fingerprints.push(null);
+    }
+  }
+  throwIfAborted(signal);
+  return { fingerprints };
 }
 
 export async function handleGitRead<M extends ReadMethod>(
@@ -1014,6 +1095,12 @@ export async function handleGitRead<M extends ReadMethod>(
       return (await gitCommitFiles(
         repository,
         params as ReadParamsByMethod["git.commitFiles"],
+        signal,
+      )) as ReadResultByMethod[M];
+    case "git.changeFingerprints":
+      return (await gitChangeFingerprints(
+        repository,
+        (params as ReadParamsByMethod["git.changeFingerprints"]).items,
         signal,
       )) as ReadResultByMethod[M];
     case "git.diffOpen":

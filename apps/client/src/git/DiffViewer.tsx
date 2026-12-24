@@ -1,516 +1,160 @@
-import { shortcutTitle } from "../reading/format.ts";
+import type { SharedRows } from "../reading/VirtualRows.tsx";
 import { translator } from "../i18n.ts";
-import {
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useReducer,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
-import {
-  Check,
-  ChevronDown,
-  ChevronUp,
-  Columns2,
-  FileCode2,
-  History,
-  Minus,
-  MoreHorizontal,
-  Plus,
-  Rows2,
-  Search,
-  Undo2,
-  WrapText,
-} from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Minus, Plus, Undo2 } from "lucide-react";
 import type { GitDiffSource } from "@iori/protocol";
 import { Button } from "../components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuCheckboxItem,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuTrigger,
-} from "../components/ui/dropdown-menu";
 import { TextRows, type TextPosition } from "../reading/TextRows.tsx";
-import { readErrorCopy, type ReadingTransport } from "../reading/transport.ts";
-import {
-  EditorMenuItems,
-  preserveEditorDialogFocus,
-  useExternalEditorActions,
-} from "../external-editor/menu-actions.tsx";
-import { PathMenu, type MenuAction } from "../reading/PathMenu.tsx";
-import { DiffDocument } from "./DiffDocument.ts";
-import { ReadingError } from "../reading/ReadingError.tsx";
+import { type ReadingTransport } from "../reading/transport.ts";
+import type { MenuAction } from "../reading/PathMenu.tsx";
+import type { DiffDocument } from "./DiffDocument.ts";
+
 import { ReadingLoading } from "../reading/ReadingStates.tsx";
 import { useGitImages } from "./image-source.ts";
 import { GitImageDiff } from "./GitImageDiff.tsx";
-import { SplitDiffView } from "./SplitDiffView.tsx";
+import { SplitDiffView, type ComposingTarget } from "./SplitDiffView.tsx";
 import {
   DiffCommentCard,
   DiffCommentComposer,
   type DiffComment,
+  type useCommentEdits,
 } from "./DiffComments.tsx";
 
-export const COMPACT_DIFF_HEADER_WIDTH = 480;
-
-export function isCompactDiffHeader(
-  narrow: boolean,
-  containerWidth: number,
-): boolean {
-  return (
-    narrow || (containerWidth > 0 && containerWidth < COMPACT_DIFF_HEADER_WIDTH)
-  );
-}
-
-export type DiffHeaderProps = {
-  editorActions?: MenuAction[];
-  headerRef?: (element: HTMLDivElement | null) => void;
-  lead?: ReactNode;
-  title: ReactNode;
-  comparison?: ReactNode;
-  compactHeader: boolean;
-  narrow: boolean;
-  isImage: boolean;
-  hasHunks: boolean;
-  effectiveSplit: boolean;
-  split: boolean;
-  viewed?: boolean;
-  wrap: boolean;
-  locale: string;
-  onJumpHunk: (direction: "prev" | "next") => void;
-  onOpenFind?: () => void;
-  onSplitChange?: (split: boolean) => void;
-  onToggleViewed?: () => void;
-  onOpenInFiles?: () => void;
-  onToggleWrap: () => void;
-  onFileHistory?: () => void;
+export type DiffCommand = {
+  id: number;
+  targetKey: string;
+  find?: boolean;
+  direction?: "next" | "prev";
+  hunkIndex?: number;
+  comment?: DiffComment;
+  row?: number;
 };
-
-export function DiffHeader({
-  editorActions = [],
-  headerRef,
-  lead,
-  title,
-  comparison,
-  compactHeader,
-  narrow,
-  isImage,
-  hasHunks,
-  effectiveSplit,
-  split,
-  viewed,
-  wrap,
-  locale,
-  onJumpHunk,
-  onOpenFind,
-  onSplitChange,
-  onToggleViewed,
-  onOpenInFiles,
-  onToggleWrap,
-  onFileHistory,
-}: DiffHeaderProps) {
-  const t = translator(locale);
-  const editorItems = editorActions.length > 0 && (
-    <>
-      {editorActions[0]?.groupLabel && (
-        <DropdownMenuLabel>{editorActions[0].groupLabel}</DropdownMenuLabel>
-      )}
-      <EditorMenuItems actions={editorActions} dropdown />
-    </>
-  );
-  const hasCompactMoreActions = Boolean(
-    editorActions.length ||
-    onToggleViewed ||
-    (!isImage && !narrow && onSplitChange) ||
-    onOpenInFiles ||
-    !isImage ||
-    onFileHistory,
-  );
-
-  const actions = (
-    <>
-      {!isImage && hasHunks && (
-        <>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="mobile:size-10 [@media(pointer:coarse)]:size-10"
-            data-iori-action="git-diff-prev-hunk"
-            aria-label={t("Previous change")}
-            title={t("Previous change")}
-            onClick={() => onJumpHunk("prev")}
-          >
-            <ChevronUp />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="mobile:size-10 [@media(pointer:coarse)]:size-10"
-            data-iori-action="git-diff-next-hunk"
-            aria-label={t("Next change")}
-            title={t("Next change")}
-            onClick={() => onJumpHunk("next")}
-          >
-            <ChevronDown />
-          </Button>
-        </>
-      )}
-      {compactHeader ? (
-        <>
-          {!isImage && !effectiveSplit && onOpenFind && (
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="mobile:size-10 [@media(pointer:coarse)]:size-10"
-              data-iori-action="open-find"
-              aria-label={t("Find in diff")}
-              title={shortcutTitle(t, t("Find in diff"), "Ctrl+F")}
-              onClick={onOpenFind}
-            >
-              <Search />
-            </Button>
-          )}
-          {hasCompactMoreActions && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  className="shrink-0 mobile:size-10 [@media(pointer:coarse)]:size-10"
-                  data-iori-action="git-diff-more"
-                  aria-label={t("More actions")}
-                  title={t("More actions")}
-                >
-                  <MoreHorizontal />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                align="end"
-                onCloseAutoFocus={preserveEditorDialogFocus}
-              >
-                {onToggleViewed && (
-                  <DropdownMenuCheckboxItem
-                    checked={Boolean(viewed)}
-                    data-iori-action="git-diff-viewed"
-                    className="[@media(pointer:coarse)]:min-h-11"
-                    onCheckedChange={() => onToggleViewed()}
-                  >
-                    {t("Viewed")}
-                  </DropdownMenuCheckboxItem>
-                )}
-                {!isImage && !narrow && onSplitChange && (
-                  <DropdownMenuItem
-                    data-iori-action="git-diff-split"
-                    className="[@media(pointer:coarse)]:min-h-11"
-                    onSelect={() => onSplitChange(!split)}
-                  >
-                    {effectiveSplit ? <Rows2 /> : <Columns2 />}
-                    <span>
-                      {effectiveSplit ? t("Inline diff") : t("Side by side")}
-                    </span>
-                  </DropdownMenuItem>
-                )}
-                {onOpenInFiles && (
-                  <DropdownMenuItem
-                    data-iori-action="git-open-in-files"
-                    className="[@media(pointer:coarse)]:min-h-11"
-                    onSelect={onOpenInFiles}
-                  >
-                    <FileCode2 />
-                    <span>{t("Open in Files")}</span>
-                  </DropdownMenuItem>
-                )}
-                {editorItems}
-                {!isImage && (
-                  <DropdownMenuCheckboxItem
-                    checked={wrap}
-                    data-iori-action="git-diff-wrap"
-                    className="[@media(pointer:coarse)]:min-h-11"
-                    onCheckedChange={() => onToggleWrap()}
-                  >
-                    <WrapText />
-                    <span>{t("Wrap lines")}</span>
-                  </DropdownMenuCheckboxItem>
-                )}
-                {onFileHistory && (
-                  <DropdownMenuItem
-                    data-iori-action="git-file-history"
-                    className="[@media(pointer:coarse)]:min-h-11"
-                    onSelect={onFileHistory}
-                  >
-                    <History />
-                    <span>{t("File history")}</span>
-                  </DropdownMenuItem>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
-        </>
-      ) : (
-        <>
-          {!isImage && !narrow && onSplitChange && (
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="aria-pressed:bg-accent aria-pressed:text-accent-foreground mobile:size-10 [@media(pointer:coarse)]:size-10"
-              data-iori-action="git-diff-split"
-              aria-pressed={effectiveSplit}
-              aria-label={effectiveSplit ? t("Inline diff") : t("Side by side")}
-              title={effectiveSplit ? t("Inline diff") : t("Side by side")}
-              onClick={() => onSplitChange(!split)}
-            >
-              {effectiveSplit ? <Rows2 /> : <Columns2 />}
-            </Button>
-          )}
-          {onToggleViewed && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 gap-1 px-2 text-xs aria-pressed:bg-accent aria-pressed:text-accent-foreground [@media(pointer:coarse)]:min-h-11"
-              data-iori-action="git-diff-viewed"
-              aria-pressed={Boolean(viewed)}
-              onClick={onToggleViewed}
-            >
-              <Check className="size-3.5" aria-hidden="true" />
-              <span>{t("Viewed")}</span>
-            </Button>
-          )}
-          {onOpenInFiles && (
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="mobile:size-10 [@media(pointer:coarse)]:size-10"
-              data-iori-action="git-open-in-files"
-              aria-label={t("Open in Files")}
-              title={t("Open in Files")}
-              onClick={onOpenInFiles}
-            >
-              <FileCode2 />
-            </Button>
-          )}
-          {editorItems && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  data-iori-action="git-diff-more"
-                  aria-label={t("More actions")}
-                  title={t("More actions")}
-                >
-                  <MoreHorizontal />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                align="end"
-                onCloseAutoFocus={preserveEditorDialogFocus}
-              >
-                {editorItems}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
-          {!isImage && (
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="aria-pressed:bg-accent aria-pressed:text-accent-foreground mobile:size-10 [@media(pointer:coarse)]:size-10"
-              data-iori-action="git-diff-wrap"
-              aria-pressed={wrap}
-              aria-label={t("Wrap lines")}
-              title={t("Wrap lines")}
-              onClick={onToggleWrap}
-            >
-              <WrapText />
-            </Button>
-          )}
-          {onFileHistory && (
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="mobile:size-10 [@media(pointer:coarse)]:size-10"
-              data-iori-action="git-file-history"
-              aria-label={t("File history")}
-              title={t("File history")}
-              onClick={onFileHistory}
-            >
-              <History />
-            </Button>
-          )}
-          {!isImage && !effectiveSplit && onOpenFind && (
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="mobile:size-10 [@media(pointer:coarse)]:size-10"
-              data-iori-action="open-find"
-              aria-label={t("Find in diff")}
-              title={shortcutTitle(t, t("Find in diff"), "Ctrl+F")}
-              onClick={onOpenFind}
-            >
-              <Search />
-            </Button>
-          )}
-        </>
-      )}
-    </>
-  );
-
-  return (
-    <div
-      ref={headerRef}
-      className="@container/diff grid min-h-9 min-w-0 flex-none grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-1 border-b border-border px-1.5"
-      data-iori-part="diff-header"
-    >
-      <div className="col-start-1 row-start-1 row-end-3 flex items-center @max-lg/diff:row-end-2">
-        {lead}
-      </div>
-      <div className="min-w-0 flex-1 truncate col-start-2 row-start-1 self-end @max-lg/diff:col-end-4 @max-lg/diff:self-center">
-        {title}
-      </div>
-      <div className="col-start-2 row-start-2 min-w-0 self-start px-1 text-2xs text-muted-foreground @max-lg/diff:col-start-1 @max-lg/diff:col-end-3 @max-lg/diff:self-center">
-        {comparison}
-      </div>
-      <div className="col-start-3 row-start-1 row-end-3 flex items-center gap-1 @max-lg/diff:row-start-2 @max-lg/diff:gap-0">
-        {actions}
-      </div>
-    </div>
-  );
-}
-
-/** One file's diff: a header line, short notes when needed, and the rows. */
-export function DiffViewer({
-  editorHostKey,
-  transport,
-  root,
-  source,
-  absolutePath,
-  relativePath,
-  refreshKey,
-  position,
-  onPosition,
-  locale,
-  lead,
-  title,
-  comparison,
-  onFileHistory,
-  onOpenInFiles,
-  notes = [],
-  active = true,
-  narrow = false,
-  split = false,
-  onSplitChange,
-  wrap,
-  onWrapChange,
-  splitRatio,
-  onSplitRatio,
-  viewed,
-  onToggleViewed,
-  comments = [],
-  onAddComment,
-  onEditComment,
-  onDeleteComment,
-  commentJump,
-  onRevision,
-  onHunkAction,
-  hunkBusy = false,
-  onBackHandler,
-}: {
-  editorHostKey?: string;
+export type DiffOptions = {
   transport: ReadingTransport;
   root: string;
-  source: GitDiffSource;
-  absolutePath: string;
-  relativePath?: string;
-  /** Increments when the Host may have a different diff for this source. */
   refreshKey: number;
-  position: TextPosition;
-  onPosition: (value: TextPosition) => void;
   locale: string;
-  lead?: ReactNode;
-  title: ReactNode;
-  comparison?: ReactNode;
-  onFileHistory?: () => void;
-  onOpenInFiles?: (line?: number) => void;
-  notes?: string[];
-  active?: boolean;
-  narrow?: boolean;
-  split?: boolean;
-  onSplitChange?: (split: boolean) => void;
+  split: boolean;
   wrap: boolean;
-  onWrapChange: (wrap: boolean) => void;
   splitRatio?: number;
-  onSplitRatio?: (ratio: number | undefined) => void;
-  viewed?: boolean;
-  onToggleViewed?: () => void;
-  comments?: DiffComment[];
-  onAddComment?: (
+  onSplitRatio?: (ratio?: number) => void;
+  onBackHandler?: (handler: (() => boolean) | undefined) => void;
+};
+export type DiffReviewActions = {
+  comments: DiffComment[];
+  composer: {
+    value?: ComposingTarget;
+    change: (value?: ComposingTarget) => void;
+  };
+  edits: ReturnType<typeof useCommentEdits>;
+  onAddComment: (
     comment: Omit<DiffComment, "id" | "path" | "absolutePath">,
   ) => void;
-  onEditComment?: (id: string, body: string) => void;
-  onDeleteComment?: (id: string) => void;
-  commentJump?: { id: number; side: "old" | "new"; line: number };
-  onRevision?: (revision: string) => void;
+  onEditComment: (id: string, body: string) => void;
+  onDeleteComment: (id: string) => void;
+  onUnresolved: (id: string, unresolved: boolean) => void;
   onHunkAction?: (
     action: "stage" | "unstage" | "discard",
     hunkIndex: number,
     fingerprint: string,
-    isLastHunk: boolean,
   ) => void;
-  hunkBusy?: boolean;
-  onBackHandler?: (handler: (() => boolean) | undefined) => void;
+  hunkBusy: boolean;
+};
+
+/** The opened body shares vertical scrolling with all files in the review. */
+export function DiffViewer({
+  onRowsLayout,
+  transport,
+  root,
+  refreshKey,
+  locale,
+  split,
+  wrap,
+  splitRatio,
+  onSplitRatio,
+  onBackHandler,
+  document,
+  source,
+  absolutePath,
+  position,
+  onPosition,
+  actions,
+  scrollElement,
+  overlay,
+  fileTop,
+  command,
+  review,
+}: DiffOptions & {
+  document: DiffDocument;
+  source: GitDiffSource;
+  absolutePath: string;
+  position: TextPosition;
+  onPosition: (value: TextPosition) => void;
+  actions: MenuAction[];
+  onRowsLayout?: (rows: SharedRows, commentRow?: number) => void;
+  scrollElement: HTMLElement;
+  overlay: HTMLElement;
+  fileTop: number;
+  command?: DiffCommand;
+  review?: DiffReviewActions;
 }) {
   const t = translator(locale);
-  const [, render] = useReducer((value: number) => value + 1, 0);
-  const [headerEl, setHeaderEl] = useState<HTMLDivElement | null>(null);
-  const [containerNarrow, setContainerNarrow] = useState(false);
-  const [findRequest, setFindRequest] = useState(0);
+  const {
+    comments = [],
+    onAddComment,
+    onDeleteComment,
+    onEditComment,
+    onHunkAction,
+    hunkBusy,
+  } = review ?? {};
+  const composing = review?.composer.value;
+  const focusComposer = useRef(false);
+  const setComposing = (value?: ComposingTarget) => {
+    focusComposer.current = !!value && value.draft === undefined;
+    review?.composer.change(value);
+  };
+  const requestFocus = () => {
+    const requested = focusComposer.current;
+    focusComposer.current = false;
+    return requested;
+  };
   const [scrollToRow, setScrollToRow] = useState<{ id: number; row: number }>();
-  const lastManualTopRef = useRef(position.top);
+  const [findRequest, setFindRequest] = useState(0);
   const lastHunkRowRef = useRef<number | undefined>(undefined);
-  if (position.top !== lastManualTopRef.current) {
-    lastManualTopRef.current = position.top;
-    lastHunkRowRef.current = undefined;
-  }
-  const [composing, setComposing] = useState<{
-    side: "old" | "new";
-    line: number;
-    codeExcerpt: string;
-  }>();
   const key = JSON.stringify(source);
-  const document = useMemo(
-    () => new DiffDocument(transport, root, source, render),
-    [transport, root, key],
-  );
+  const body = useRef<HTMLDivElement>(null);
+  const [offset, setOffset] = useState(0);
   useLayoutEffect(() => {
-    if (!headerEl) return;
-    const measure = () => {
-      const width = headerEl.clientWidth;
-      if (width > 0) {
-        setContainerNarrow(width < COMPACT_DIFF_HEADER_WIDTH);
-      }
-    };
+    const node = body.current;
+    if (!node) return;
+    const measure = () => setOffset(node.offsetTop);
     measure();
-    if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
-    observer.observe(headerEl);
+    observer.observe(node.parentElement!);
     return () => observer.disconnect();
-  }, [headerEl]);
-  useEffect(() => {
-    // Changes in the worktree are diffed again; a commit's diff never changes.
-    document.open(source.kind !== "commit" || refreshKey !== 0);
-    return () => document.dispose();
-  }, [document, refreshKey]);
-  useEffect(() => {
-    if (document.revision) onRevision?.(document.revision);
-  }, [document.revision, onRevision]);
-  useEffect(() => {
-    if (!commentJump || !document.revision) return;
-    const row = document.rowIndexForLine(commentJump.side, commentJump.line);
-    if (row !== undefined) setScrollToRow({ id: commentJump.id, row });
-  }, [commentJump, document, document.revision]);
-
+  }, [document.revision, fileTop]);
+  const [located, setLocated] = useState<{ id: number; row: number }>();
+  const commentRow =
+    command?.comment && located?.id === command.id ? located.row : undefined;
+  const embedded = {
+    onRowsLayout: (
+      rows: SharedRows,
+      displayIndex?: (index: number) => number,
+    ) =>
+      onRowsLayout?.(
+        rows,
+        commentRow !== undefined && displayIndex
+          ? displayIndex(commentRow)
+          : commentRow,
+      ),
+    scrollElement,
+    scrollMargin: fileTop + offset,
+  };
+  const notes =
+    (source.kind === "change" && source.area === "untracked") ||
+    (source.kind === "branch" && source.untracked)
+      ? [t("Git does not track this file yet; all of it shows as added.")]
+      : [];
   const info = document.info;
   const singleImage = Boolean(
     document.revision &&
@@ -525,7 +169,7 @@ export function DiffViewer({
     transport,
     root,
     source,
-    imageCandidate && active,
+    imageCandidate,
     singleImage,
     refreshKey,
     locale,
@@ -566,6 +210,9 @@ export function DiffViewer({
     !info?.directory
   )
     shown.push(t("There are no content changes."));
+  useEffect(() => {
+    lastHunkRowRef.current = undefined;
+  }, [document.revision]);
   const shownHunks = document.shownHunks();
   const jumpHunk = (direction: "prev" | "next") => {
     if (shownHunks.length === 0) return;
@@ -584,55 +231,62 @@ export function DiffViewer({
     }
     if (target !== undefined) {
       lastHunkRowRef.current = target;
-      setScrollToRow((prev) => ({ id: (prev?.id ?? 0) + 1, row: target! }));
+      setScrollToRow((prev) => ({
+        id: Math.max(Date.now(), (prev?.id ?? 0) + 1),
+        row: target!,
+      }));
     }
   };
-  const openLine =
-    position.selection !== undefined
-      ? document.lineOf(position.selection.start)
-      : document.firstChangedLine();
-  const editorActions = useExternalEditorActions(editorHostKey ?? "", t);
-  const workingTree =
-    source.kind === "branch" ||
-    (source.kind === "change" && source.area !== "staged");
-  const selected = position.selection;
-  const rightLine =
-    workingTree && !isImage
-      ? document.row(
-          selected
-            ? Math.min(selected.start, selected.end)
-            : (shownHunks[0] ?? 0),
-        )?.newLine
-      : undefined;
-  const externalActions =
-    editorHostKey && !info?.directory
-      ? editorActions(absolutePath, "file", { line: rightLine }, !workingTree)
-      : [];
-  const actions: MenuAction[] = [
-    ...(onOpenInFiles
-      ? [
-          {
-            label: t("Open in Files"),
-            icon: <FileCode2 />,
-            action: "git-open-in-files",
-            run: () => onOpenInFiles(openLine),
-          },
-        ]
-      : []),
-    ...externalActions,
-    ...(onFileHistory
-      ? [
-          {
-            label: t("File history"),
-            icon: <History />,
-            action: "file-history",
-            run: onFileHistory,
-          },
-        ]
-      : []),
-  ];
-  const effectiveSplit = Boolean(split && !narrow && !isImage);
-  const displayPath = relativePath ?? source.path;
+  // A command belongs to one file and runs only once its revision is ready.
+  const handledCommand = useRef<DiffCommand>(undefined);
+  useEffect(() => {
+    if (!command || !document.revision || handledCommand.current === command)
+      return;
+    handledCommand.current = command;
+    if (command.find) setFindRequest(command.id);
+    if (command.direction) jumpHunk(command.direction);
+    const hunks = document.shownPatchHunks();
+    const row =
+      command.hunkIndex === undefined
+        ? command.row
+        : (hunks[command.hunkIndex] ?? hunks.at(-1))?.shownRow;
+    if (row !== undefined) setScrollToRow({ id: command.id, row });
+  }, [command?.id, document.revision]);
+  const commentKey = JSON.stringify(comments.map((c) => c.id));
+  useEffect(() => {
+    if (!review || !document.revision || !comments.length) return;
+    const controller = new AbortController();
+    void (async () => {
+      for (const c of comments) {
+        const row = await document.locateLine(
+          c.side,
+          c.endLine,
+          controller.signal,
+        );
+        if (controller.signal.aborted) return;
+        const unresolved =
+          row === undefined ||
+          (c.startLine === c.endLine &&
+            document.row(row)?.text !== c.codeExcerpt);
+        if (Boolean(c.unresolved) !== unresolved)
+          review.onUnresolved(c.id, unresolved);
+        if (!unresolved && row !== undefined && command?.comment?.id === c.id)
+          setLocated({ id: command.id, row });
+      }
+    })().catch(() => {
+      if (!controller.signal.aborted && command?.comment)
+        review.onUnresolved(command.comment.id, true);
+    });
+    return () => controller.abort();
+  }, [
+    document,
+    document.revision,
+    command?.comment?.id,
+    command?.id,
+    commentKey,
+  ]);
+  const effectiveSplit = split && !isImage;
+  const displayPath = source.path;
   const hunkArea =
     source.kind === "change" &&
     (source.area === "staged" || source.area === "unstaged")
@@ -654,7 +308,7 @@ export function DiffViewer({
     if (!onHunkAction || !hunkArea) return null;
     const hunk = patchHunksByShownRow.get(shownRow);
     if (!hunk) return null;
-    const isLastHunk = document.patchHunks.length === 1;
+
     return (
       <div
         className="flex items-center justify-end gap-1 border-y border-border-subtle bg-muted/50 px-2 py-0.5 font-sans text-2xs"
@@ -672,12 +326,7 @@ export function DiffViewer({
               data-iori-action="git-hunk-stage"
               data-hunk-index={hunk.hunkIndex}
               onClick={() =>
-                onHunkAction(
-                  "stage",
-                  hunk.hunkIndex,
-                  hunk.fingerprint,
-                  isLastHunk,
-                )
+                onHunkAction("stage", hunk.hunkIndex, hunk.fingerprint)
               }
             >
               <Plus className="size-3" aria-hidden="true" />
@@ -692,12 +341,7 @@ export function DiffViewer({
               data-iori-action="git-hunk-discard"
               data-hunk-index={hunk.hunkIndex}
               onClick={() =>
-                onHunkAction(
-                  "discard",
-                  hunk.hunkIndex,
-                  hunk.fingerprint,
-                  isLastHunk,
-                )
+                onHunkAction("discard", hunk.hunkIndex, hunk.fingerprint)
               }
             >
               <Undo2 className="size-3" aria-hidden="true" />
@@ -714,12 +358,7 @@ export function DiffViewer({
             data-iori-action="git-hunk-unstage"
             data-hunk-index={hunk.hunkIndex}
             onClick={() =>
-              onHunkAction(
-                "unstage",
-                hunk.hunkIndex,
-                hunk.fingerprint,
-                isLastHunk,
-              )
+              onHunkAction("unstage", hunk.hunkIndex, hunk.fingerprint)
             }
           >
             <Minus className="size-3" aria-hidden="true" />
@@ -730,52 +369,8 @@ export function DiffViewer({
     );
   };
 
-  const compactHeader = narrow || containerNarrow;
-
   return (
     <>
-      <DiffHeader
-        headerRef={setHeaderEl}
-        lead={lead}
-        editorActions={externalActions}
-        title={
-          source.kind !== "commit" || externalActions.length ? (
-            <PathMenu
-              path={absolutePath}
-              relativePath={relativePath}
-              locale={locale}
-              actions={externalActions.length ? actions : []}
-            >
-              {title}
-            </PathMenu>
-          ) : (
-            title
-          )
-        }
-        comparison={comparison}
-        compactHeader={compactHeader}
-        narrow={narrow}
-        isImage={isImage}
-        hasHunks={shownHunks.length > 0}
-        effectiveSplit={effectiveSplit}
-        split={split}
-        viewed={viewed}
-        wrap={wrap}
-        locale={locale}
-        onJumpHunk={jumpHunk}
-        onOpenFind={
-          document.totalRows > 0
-            ? () => setFindRequest((value) => value + 1)
-            : undefined
-        }
-        onSplitChange={onSplitChange}
-        onToggleViewed={onToggleViewed}
-        onOpenInFiles={
-          onOpenInFiles ? () => onOpenInFiles(openLine) : undefined
-        }
-        onToggleWrap={() => onWrapChange(!wrap)}
-        onFileHistory={onFileHistory}
-      />
       {shown.length > 0 && (
         <div
           className="flex-none border-b border-border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground [&_p]:my-0.5"
@@ -786,18 +381,11 @@ export function DiffViewer({
           ))}
         </div>
       )}
-      {!document.revision && document.error ? (
-        <ReadingError
-          centered
-          retryLabel={t("Retry")}
-          onRetry={() => document.retry()}
-        >
-          {readErrorCopy(document.error, locale)}
-        </ReadingError>
-      ) : isImage || (probingImage && !singleImage) ? (
+      {isImage || (probingImage && !singleImage) ? (
         <GitImageDiff
           images={images}
-          active={active}
+          active
+          overlay={overlay}
           single={singleImage}
           locale={locale}
           retry={retryImage}
@@ -805,18 +393,8 @@ export function DiffViewer({
         />
       ) : (
         <div
-          className="reading-body relative flex min-h-0 flex-1 flex-col"
-          onKeyDown={(event) => {
-            if (event.altKey && !event.ctrlKey && !event.metaKey) {
-              if (event.key === "ArrowDown") {
-                event.preventDefault();
-                jumpHunk("next");
-              } else if (event.key === "ArrowUp") {
-                event.preventDefault();
-                jumpHunk("prev");
-              }
-            }
-          }}
+          ref={body}
+          className="reading-body relative flex min-h-0 min-w-0 flex-col"
         >
           {!document.revision ? (
             <ReadingLoading label={t("Loading")} rows={6} />
@@ -824,6 +402,19 @@ export function DiffViewer({
             document.totalRows > 0 &&
             (effectiveSplit ? (
               <SplitDiffView
+                {...embedded}
+                embedded
+                position={position}
+                onPosition={onPosition}
+                findRequest={findRequest}
+                composer={
+                  review && {
+                    value: composing,
+                    change: setComposing,
+                    requestFocus,
+                  }
+                }
+                edits={review?.edits}
                 key={key}
                 source={document}
                 path={absolutePath}
@@ -845,6 +436,7 @@ export function DiffViewer({
               />
             ) : (
               <TextRows
+                {...embedded}
                 key={key}
                 source={document}
                 path={absolutePath}
@@ -853,7 +445,7 @@ export function DiffViewer({
                 onPosition={onPosition}
                 wrap={wrap}
                 locale={locale}
-                dataId="git-diff"
+                dataId="git-diff-body"
                 findRequest={findRequest}
                 scrollToRow={scrollToRow}
                 onExpand={(index) => document.expand(index)}
@@ -879,10 +471,11 @@ export function DiffViewer({
                     ? ({ row }) => {
                         const rowComments = comments.filter(
                           (comment) =>
-                            (comment.side === "old" &&
+                            !comment.unresolved &&
+                            ((comment.side === "old" &&
                               row.oldLine === comment.endLine) ||
-                            (comment.side === "new" &&
-                              row.newLine === comment.endLine),
+                              (comment.side === "new" &&
+                                row.newLine === comment.endLine)),
                         );
                         const showComposer =
                           composing &&
@@ -897,6 +490,7 @@ export function DiffViewer({
                             {rowComments.map((comment) => (
                               <DiffCommentCard
                                 key={comment.id}
+                                {...review?.edits(comment.id)}
                                 comment={comment}
                                 locale={locale}
                                 onEdit={(id, body) => onEditComment?.(id, body)}
@@ -905,6 +499,11 @@ export function DiffViewer({
                             ))}
                             {showComposer && (
                               <DiffCommentComposer
+                                requestFocus={requestFocus}
+                                draftValue={composing.draft}
+                                onDraftChange={(draft) =>
+                                  setComposing({ ...composing, draft })
+                                }
                                 path={displayPath}
                                 side={composing.side}
                                 startLine={composing.line}
