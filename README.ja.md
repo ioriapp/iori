@@ -98,7 +98,7 @@
 - **外部エディターで開く** — PC アプリのサイドバー、Files、Git、Terminal から、同じ PC 上のファイルやフォルダーを VS Code などで開けます。リモート Host の場合は、SSH 対応のエディターを選び、初回に SSH の接続先を指定します。
 - **保存済み実行コマンドと削除前フック:** ワークスペースごとに開発サーバーやテストの実行コマンドを登録し、ステータスバーから起動・再起動・停止できます。worktree 削除前の自動コマンド実行も設定できます。
 - **衝突しないポート枠とリモート `localhost` 転送:** worktree ごとに連続 10 ポート（`IORI_PORT`）を自動割り当てします。リモート Host の Terminal に出た `localhost` リンクをクリックすると、暗号化接続経由でポートを自動転送して手元のブラウザで開けます。
-- **オプトインのリモート Webプレビュー:** Host ごとに必要なときだけ隔離した Chromium 系ブラウザ（導入済みブラウザまたは Chrome for Testing）を有効にし、ポート転送や外部公開なしで PC・Android・セルフホスト WebUI のタブから Host 上の開発サーバーを確認・操作できます。
+- **オプトインのリモート Webプレビュー:** Host ごとに必要なときだけ隔離した Chromium 系ブラウザ（導入済みブラウザまたは Chrome for Testing）を有効にし、ポート転送や外部公開なしで PC・Android・セルフホスト WebUI のタブから Host 上の開発サーバーを確認・操作できます。確認中のタブは同じ worktree で実行中の Agent と「表示のみ」または「表示と操作」の権限で時限共有でき、ユーザー操作で即座に共有を停止できます。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/files-markdown-dark.png">

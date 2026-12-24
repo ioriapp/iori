@@ -14,6 +14,7 @@ export const code: CliCode = {
   worktreeContext: { hook: { event: "SessionStart", format: "inject-steps" } },
   // Later team input is pasted once the prompt enables bracketed paste.
   waitForBracketedPaste: true,
+  resumeSkipsSessionStart: true,
   deliversInstructions: true,
   launchEnvironment: (launch): Record<string, string> => ({
     AGY_CLI_OSC7501: "on",

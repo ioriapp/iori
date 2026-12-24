@@ -82,6 +82,8 @@ export interface CliDefinition extends CliSummary {
   waitForBracketedPaste?: boolean;
   /** The CLI shows its input cursor only after mounting the prompt. */
   waitForInputCursor?: boolean;
+  /** Resuming an existing session does not emit a SessionStart hook. */
+  resumeSkipsSessionStart?: boolean;
   teamEnvironment?: (launch: TeamLaunch) => Record<string, string>;
   /** Configuration for this launch, including its version and resume state.
    * teamEnvironment is also applied when spawning a shell outside this launch. */

@@ -188,10 +188,26 @@ test(
     await page.keyboard.insertText("変換");
     await app.terminalText(parent, "変換");
     await expect(send).toBeEnabled();
+
+    // The other device starts composing again before the Host receives Send now.
+    await viewer.app.faults.hold("terminal.notifications.send");
+    await send.click();
+    await expect(send).toBeDisabled();
+    await ime.send("Input.imeSetComposition", {
+      text: "ちゅう",
+      selectionStart: 3,
+      selectionEnd: 3,
+    });
+    await expect(send).toHaveCount(0);
+    await viewer.app.faults.clear();
+    await expect(dialog.getByRole("alert")).toHaveText("Could not send.");
+    await expect(dialog).toBeVisible();
+    await page.keyboard.insertText("中");
+    await app.terminalText(parent, "変換中");
     await page.keyboard.press("Enter");
     await app.terminalText(
       parent,
-      /SUBMITTED:変換\r?\n.*SUBMITTED:\[iori\].+reported/s,
+      /SUBMITTED:変換中\r?\n.*SUBMITTED:\[iori\].+reported/s,
     );
     await expect(bar).toHaveCount(0);
     await expect(dialog).toBeHidden();

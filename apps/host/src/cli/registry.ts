@@ -425,6 +425,7 @@ export class CliRegistry extends CliDefinitionEditor {
           teamInput: _teamInput,
           waitForBracketedPaste: _waitForBracketedPaste,
           waitForInputCursor: _waitForInputCursor,
+          resumeSkipsSessionStart: _resumeSkipsSessionStart,
           teamCommandDirectory: _teamCommandDirectory,
           commandPathArguments: _commandPathArguments,
           commandDirectoryArguments: _commandDirectoryArguments,

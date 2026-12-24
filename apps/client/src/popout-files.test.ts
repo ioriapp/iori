@@ -135,6 +135,9 @@ test("one file's state is keyed by its panel; Files, Git and outside folders add
 
 test("a pop-out payload is read back from its JSON text as it was given", () => {
   assert.deepEqual(parsePopoutFilesPayload(JSON.stringify(payload)), payload);
+  const invited = { ...payload };
+  delete invited.installerSshDestination;
+  assert.deepEqual(parsePopoutFilesPayload(JSON.stringify(invited)), invited);
   const outside = { ...payload, externalFolder: true, file: folder };
   assert.deepEqual(parsePopoutFilesPayload(JSON.stringify(outside)), outside);
   // A Host the main window had no connection to still opens; the window reconnects.

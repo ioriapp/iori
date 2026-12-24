@@ -62,9 +62,12 @@ export function PendingNotificationsDialog({
         "terminal.notifications.send",
         { terminalId },
       );
-      if (!response?.ok) setFailed(true);
-      else if (response.result.sent || response.result.remaining === 0)
+      if (
+        response?.ok &&
+        (response.result.sent || response.result.remaining === 0)
+      )
         setOpen(false);
+      else setFailed(true);
     } catch {
       setFailed(true);
     } finally {

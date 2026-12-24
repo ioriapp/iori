@@ -40,7 +40,7 @@ pub struct HostMetadata {
     pub connection_scope: Option<String>,
     pub public_key: String,
     pub host_name: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ssh_destination: Option<String>,
     pub addresses: Vec<String>,
 }

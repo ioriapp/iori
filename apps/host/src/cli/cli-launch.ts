@@ -89,6 +89,7 @@ export async function buildCliLaunch(
     teamInput,
     waitForBracketedPaste: _waitForBracketedPaste,
     waitForInputCursor: _waitForInputCursor,
+    resumeSkipsSessionStart: _resumeSkipsSessionStart,
     teamCommandDirectory: _teamCommandDirectory,
     commandPathArguments,
     commandDirectoryArguments,

@@ -190,12 +190,15 @@ export class CliInput {
     if (!runtime) return { sent: false, remaining: 0 };
     const attempt = await runtime.runSerial(() => {
       const first = runtime.pendingLines.find((line) => line.notification);
-      if (!first || !runtime.pendingNotifications || !runtime.canSendNow)
+      if (
+        !first ||
+        !runtime.pendingNotifications ||
+        !this.#readyToDeliver(runtime, { ignoreInputGuard: true })
+      )
         return;
       runtime.inputGuard.clear();
       this.#events.saveCli(runtime);
       runtime.submissionStateChanged?.();
-      if (!this.#readyToDeliver(runtime)) return;
       const started = (first.started ??= Promise.withResolvers<boolean>());
       this.sendPendingLines(runtime);
       return {
@@ -404,14 +407,17 @@ export class CliInput {
     this.sendPendingLines(runtime);
   }
 
-  #readyToDeliver(runtime: TerminalSession): boolean {
+  #readyToDeliver(
+    runtime: TerminalSession,
+    options?: { ignoreInputGuard?: boolean },
+  ): boolean {
     const waitForBracketedPaste = cliDefinitions.find(
       (definition) => definition.id === runtime.cli?.id,
     )?.waitForBracketedPaste;
     return !(
       runtime.setup ||
       !runtime.canSendNow ||
-      runtime.inputGuard.blocksDelivery ||
+      (!options?.ignoreInputGuard && runtime.inputGuard.blocksDelivery) ||
       runtime.automaticDeliveryActive ||
       (!runtime.cliReady &&
         runtime.pendingLines[0]?.deliveryId?.startsWith("parent-resume:")) ||

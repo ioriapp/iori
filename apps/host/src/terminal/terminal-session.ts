@@ -81,6 +81,8 @@ export class TerminalSession {
     started?: PromiseWithResolvers<boolean>;
   }[] = [];
   cliReady = false;
+  resumedSession = false;
+  resumePromptReady = false;
   inputModeReady = false;
   initialPromptWorking?: boolean;
   initialPromptSignaled?: boolean;
@@ -221,6 +223,8 @@ export class TerminalSession {
   }
 
   resetInput() {
+    this.resumedSession = false;
+    this.resumePromptReady = false;
     this.inputGuard = new UserInputGuard();
     this.awaitingApprovalAnswer = false;
     this.composingSubscribers.clear();

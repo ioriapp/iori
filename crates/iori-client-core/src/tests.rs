@@ -64,13 +64,8 @@ async fn reopening_restores_registrations_selection_and_encrypted_views() {
         .unwrap();
     host.metadata.ssh_destination = None;
     core.save_host(host, false, &TestCipher).await.unwrap();
-    core.save_host(
-        serde_json::from_value(second.clone()).unwrap(),
-        false,
-        &TestCipher,
-    )
-    .await
-    .unwrap();
+    let second: HostInfo = serde_json::from_value(second).unwrap();
+    core.save_host(second, false, &TestCipher).await.unwrap();
     let draft = json!({ "draft": "保存した下書き" });
     core.save_view("view:editor", draft.clone(), &TestCipher)
         .await
@@ -93,7 +88,10 @@ async fn reopening_restores_registrations_selection_and_encrypted_views() {
     assert_eq!(restored.active_host_key().unwrap().as_deref(), Some("a"));
     assert_eq!(
         serde_json::to_value(restored.hosts().await.unwrap()).unwrap(),
-        json!([first, second])
+        json!([first, {
+            "publicKey": "b", "hostName": "second", "addresses": ["127.0.0.1:2"],
+            "connectionScope": "loopback", "relay": null
+        }])
     );
     assert_eq!(
         restored

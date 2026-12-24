@@ -101,6 +101,7 @@ import type {
 
 import type { TerminalSnapshot } from "./daemon/types.ts";
 import type {
+  OscEvent,
   ParserEvent,
   ParserSubscriptions,
 } from "./daemon/parser-events.ts";
@@ -184,6 +185,24 @@ function success<T>(result: T): Response<T> {
 
 function failed(code: "invalid_request" | "internal_error"): Response<never> {
   return { ok: false, error: { code } };
+}
+
+// Some CLIs enable paste on startup dialogs before SessionStart. Only skip
+// that hook on a known resume path with no initial request to acknowledge.
+function canResumeWithoutSessionStart(runtime: TerminalSession): boolean {
+  return (
+    !runtime.initialInput &&
+    !runtime.initialDeliveryIds?.length &&
+    cliDefinitions.find((d) => d.id === runtime.cli?.id)
+      ?.resumeSkipsSessionStart === true
+  );
+}
+
+function osc7501ResumeState(event: OscEvent, cliId: string | undefined) {
+  if (event.number !== 7501) return;
+  const fields = osc7501Fields(event.data);
+  const app = fields?.get("app");
+  if (app === undefined || app === cliId) return fields?.get("state");
 }
 
 function toSummary(
@@ -915,6 +934,38 @@ export class TerminalRuntime {
         if (atShell === true) this.#clearCli(runtime);
         if (atShell === false) runtime.cliEnteredForeground = true;
       }
+      // Older Hosts could persist ready=false after resuming without
+      // SessionStart. A fresh launch can enable paste before it is ready.
+      if (
+        screen.live &&
+        runtime.cli &&
+        !runtime.setup &&
+        !runtime.pendingCliCommand &&
+        !runtime.cliReady &&
+        !initialPromptReadyWhen(runtime) &&
+        Boolean(saved?.session) &&
+        canResumeWithoutSessionStart(runtime)
+      ) {
+        // Keep listening if the Host restarted on a sign-in screen.
+        runtime.resumedSession = true;
+        const cliId = runtime.cli.id;
+        const resumeState = screen.state.osc
+          .map((event) => osc7501ResumeState(event, cliId))
+          .findLast((value) => value !== undefined);
+        runtime.resumePromptReady =
+          resumeState === "idle" || resumeState === "done";
+        if (
+          runtime.inputModeReady &&
+          runtime.modes.bracketedPaste &&
+          (runtime.resumePromptReady ||
+            (resumeState === undefined &&
+              runtime.cliStatus !== undefined &&
+              runtime.cliStatus.state !== "waiting"))
+        ) {
+          runtime.cliReady = true;
+          this.#saveCli(runtime);
+        }
+      }
       if (runtime.pendingCliCommand && runtime.shellReady) {
         await runtime.pty.write(runtime.pendingCliCommand + "\r");
         runtime.pendingCliCommand = undefined;
@@ -1589,8 +1640,10 @@ export class TerminalRuntime {
     args: readonly string[] = [],
   ): Promise<boolean> {
     const id = runtime.record.id;
-    const hooks = saved.observed
-      ? cliDefinitions.find((d) => d.id === saved.cli.id)?.hooks
+    const observed = launch ? Boolean(launch.hooks) : saved.observed;
+    const hooks = observed
+      ? (launch?.hooks ??
+        cliDefinitions.find((d) => d.id === saved.cli.id)?.hooks)
       : undefined;
     const command =
       launch?.command ??
@@ -1623,12 +1676,14 @@ export class TerminalRuntime {
     runtime.cliExitNotified = false;
     runtime.cliEnteredForeground = false;
     runtime.resetInput();
+    runtime.resumedSession = Boolean(saved.session);
     runtime.cli = saved.cli;
     runtime.hooks = hooks;
     runtime.cliReady = false;
     runtime.inputModeReady = false;
     this.#store.setTerminalCli(id, {
       ...saved,
+      observed,
       ...(launch ? { command: launch.storedCommand ?? launch.command } : {}),
       resumePending: false,
     });
@@ -2627,12 +2682,27 @@ export class TerminalRuntime {
                     runtime.record.cwd,
                   ));
             if (applyState !== false) this.#endBackgroundWait(runtime);
-            if (
-              next &&
-              ["active", "done"].includes(next.state) &&
-              payload.hook_event_name !== "SessionEnd"
-            )
-              runtime.userInputSinceActivity = false;
+            // A resumed CLI may skip SessionStart. A main conversation event
+            // proves it is running, but does not acknowledge initial arguments.
+            const sessionEnd = [
+              payload.hook_event_name,
+              payload.hookEventName,
+              payload.event,
+            ].some(
+              (event) =>
+                event === "SessionEnd" ||
+                event === "session_shutdown" ||
+                event === "session_end",
+            );
+            if (next && !sessionEnd) {
+              if (
+                runtime.hooks?.isSessionStart &&
+                !initialPromptReadyWhen(runtime)
+              )
+                runtime.cliReady = true;
+              if (["active", "done"].includes(next.state))
+                runtime.userInputSinceActivity = false;
+            }
             if (
               next &&
               (payload.hook_event_name === "UserPromptSubmit" ||
@@ -2820,13 +2890,20 @@ export class TerminalRuntime {
         if (
           !historical &&
           !runtime.pendingCliCommand &&
-          event.number === 7501 &&
-          initialPromptReadyWhen(runtime) === "osc7501-idle"
+          event.number === 7501
         ) {
-          const state = osc7501Fields(event.data)?.get("state");
-          if (state === "working") runtime.initialPromptWorking = true;
-          if (state === "idle" && runtime.initialPromptWorking)
-            runtime.initialPromptSignaled = true;
+          if (canResumeWithoutSessionStart(runtime)) {
+            const state = osc7501ResumeState(event, runtime.cli?.id);
+            if (state === "idle" || state === "done")
+              runtime.resumePromptReady = true;
+            else if (state === "blocked") runtime.resumePromptReady = false;
+          }
+          if (initialPromptReadyWhen(runtime) === "osc7501-idle") {
+            const state = osc7501Fields(event.data)?.get("state");
+            if (state === "working") runtime.initialPromptWorking = true;
+            if (state === "idle" && runtime.initialPromptWorking)
+              runtime.initialPromptSignaled = true;
+          }
         }
         if (
           applyTerminalMetadata(
@@ -2927,18 +3004,22 @@ export class TerminalRuntime {
             runtime.showCursor = batch.modes.showCursor;
           }
           this.#applyParserEvents(runtime, shell, batch.events);
-          // A session-start hook remains authoritative. Otherwise paste mode
-          // announces readiness immediately; plain-input CLIs can also settle.
           if (
+            !runtime.cliReady &&
             !runtime.setup &&
-            (!runtime.hooks?.isSessionStart ||
-              !!initialPromptReadyWhen(runtime)) &&
             !runtime.pendingCliCommand &&
             runtime.inputModeReady &&
-            runtime.modes.bracketedPaste &&
-            (!initialPromptReadyWhen(runtime) || runtime.initialPromptSignaled)
-          )
-            runtime.cliReady = true;
+            runtime.modes.bracketedPaste
+          ) {
+            if (initialPromptReadyWhen(runtime))
+              runtime.cliReady = Boolean(runtime.initialPromptSignaled);
+            else if (
+              runtime.resumedSession &&
+              canResumeWithoutSessionStart(runtime)
+            )
+              runtime.cliReady = runtime.resumePromptReady;
+            else runtime.cliReady = !runtime.hooks?.isSessionStart;
+          }
           this.#input.sendInitialInput(runtime);
           this.#input.sendPendingLines(runtime);
           runtime.sequence += 1;

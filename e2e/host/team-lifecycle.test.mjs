@@ -11,6 +11,7 @@ import { stopTerminalDaemon } from "../../apps/host/src/terminal/daemon/launch.t
 import {
   linkGit,
   quoteShellWord,
+  writeFakeCli,
 } from "../../verification/host/environment.mjs";
 import { runHostTest } from "../../verification/host/process.mjs";
 import {
@@ -868,6 +869,59 @@ async function noticeTeam(client, dataRoot, readiness = "hook") {
   return setup(client, dataRoot, ["response"], "", dataRoot, cli);
 }
 
+async function antigravityTeam(
+  client,
+  dataRoot,
+  { login = false, osc = true } = {},
+) {
+  const scripted = new URL(
+    "../../verification/host/scripted-cli.mjs",
+    import.meta.url,
+  );
+  const hooks = new URL(
+    "../../verification/host/send-hook.mjs",
+    import.meta.url,
+  );
+  await writeFakeCli(
+    join(dataRoot, "bin"),
+    "agy",
+    `
+    if (process.argv.includes("--version") || process.argv.includes("models")) {
+      console.log("agy 1.0.0");
+      process.exit(0);
+    }
+    const index = process.argv.indexOf("--conversation");
+    const idle = ${osc} ? "\\x1b]7501;state=idle:app=antigravity\\x07" : "";
+    if (index === -1) {
+      const { hook } = await import(${JSON.stringify(hooks.href)});
+      await hook("SessionStart", { conversationId: "parent-session" });
+    } else {
+      console.log("RESUMED:" + process.argv[index + 1]);
+      process.stdout.write("\\x1b[?2004h");
+      if (${login}) {
+        process.stdin.setRawMode(true);
+        console.log("\\x1b]7501;state=blocked:kind=auth\\x07Select login method:");
+        let answer = "";
+        for await (const chunk of process.stdin.iterator({ destroyOnReturn: false })) {
+          answer += chunk;
+          if (answer.endsWith("1\\r")) break;
+        }
+        console.log("LOGIN_INPUT:" + JSON.stringify(answer));
+      }
+      process.stdout.write(idle);
+    }
+    process.stdin.on("data", chunk => {
+      if (chunk.toString() === "\\x1b[I") console.log("\\x1b[?2004h" + idle + "PASTE_READY");
+      if (chunk.toString().trim() === "APPROVAL")
+        process.stdout.write("\\x1b]7501;state=blocked:kind=permission:app=antigravity\\x07");
+    });
+    process.argv.push("--no-ready", "--capture-prompts");
+    await import(${JSON.stringify(scripted.href)});
+    `,
+  );
+  return setup(client, dataRoot, ["response"], "", dataRoot, "antigravity");
+}
+
 async function noticeWorker(client, context, title) {
   const { child } = await delegate(context, title, "AUTO_INTERRUPT");
   const terminal = await childTerminal(client, context, child);
@@ -1136,6 +1190,280 @@ test("デーモン停止後に親を再開すると書き込み前の報告だ�
     const tasks = await actorCommand(parent, "tasks", ["tasks"]);
     assert.ok(tasks.data.children.every((c) => !c.parentNoticePending));
     await assertSingleNotice(parent, "tasks");
+  }));
+
+test("Claude Codeの親を再開すると確認画面には入力せずSessionStart後に報告を一度だけ届ける", (t) =>
+  runHostTest(t, async ({ client, dataRoot, stage, restart }) => {
+    const scripted = new URL(
+      "../../verification/host/scripted-cli.mjs",
+      import.meta.url,
+    );
+    await writeFakeCli(
+      join(dataRoot, "bin"),
+      "claude",
+      `
+      if (process.argv.includes("--resume")) {
+        process.stdin.setRawMode(true);
+        console.log("\\x1b[?2004hPARENT_RESUMED:Trust this folder?");
+        let answer = "";
+        for await (const chunk of process.stdin.iterator({ destroyOnReturn: false })) {
+          answer += chunk;
+          if (answer.endsWith("y\\r")) break;
+        }
+        console.log("TRUST_INPUT:" + JSON.stringify(answer));
+      }
+      process.argv.push("--capture-prompts");
+      await import(${JSON.stringify(scripted.href)});
+      `,
+    );
+    const context = await setup(
+      client,
+      dataRoot,
+      ["response"],
+      "",
+      dataRoot,
+      "claude",
+    );
+    const worker = await noticeWorker(client, context, "pending");
+    await waitForApproval(context.parent, "before");
+    await actorCommand(worker.terminal, "report", [
+      "report",
+      "--body",
+      "Done.",
+    ]);
+
+    stage("未配送の報告を残してデーモンを停止し、親を再開する");
+    const restarted = await restart({
+      whileStopped: () => stopTerminalDaemon(join(dataRoot, "iori-host")),
+    });
+    const terminalId = context.parentId;
+    await restarted.request("cli.resume", { terminalId });
+    const parent = await restarted.terminal(terminalId);
+    await parent.output("Trust this folder?");
+    const { terminals } = await restarted.request("terminal.list", {});
+    assert.equal(
+      terminals.find((t) => t.id === terminalId).pendingNotifications?.items
+        .length,
+      1,
+    );
+
+    stage("確認画面にはユーザーの回答だけが届き、会話開始後に報告が届く");
+    await parent.input("y\r");
+    const output = await parent.output(/TRUST_INPUT:.*\r?\n/u);
+    assert.match(output, /TRUST_INPUT:"y\\r"/u);
+    await parent.output(
+      /ACTOR_INPUT:.*\[iori\] 1 child has pending updates\./u,
+    );
+    await actorCommand(parent, "tasks", ["tasks"]);
+    await assertSingleNotice(parent, "tasks");
+  }));
+
+async function assertPendingNotice(client, terminalId) {
+  const { terminals } = await client.request("terminal.list", {});
+  const parent = terminals.find((terminal) => terminal.id === terminalId);
+  assert.equal(parent.pendingNotifications?.items.length, 1);
+}
+
+function saveLegacyAntigravity(dataRoot, terminalId, status) {
+  const db = new DatabaseSync(join(dataRoot, "iori-host", "host.sqlite"));
+  try {
+    const saved = JSON.parse(
+      db
+        .prepare("SELECT value FROM terminal_clis WHERE terminal_id = ?")
+        .get(terminalId).value,
+    );
+    saved.runtime.ready = false;
+    saved.runtime.status = status && { state: status };
+    delete saved.runtime.userInputSinceActivity;
+    db.prepare("UPDATE terminal_clis SET value = ? WHERE terminal_id = ?").run(
+      JSON.stringify(saved),
+      terminalId,
+    );
+  } finally {
+    db.close();
+  }
+}
+
+for (const restartDuringLogin of [false, true]) {
+  test(`Antigravityの親を再開するとサインイン画面には入力せず完了後に報告を一度だけ届ける${restartDuringLogin ? "（サインイン中にHostを再起動）" : ""}`, (t) =>
+    runHostTest(t, async ({ client, dataRoot, stage, restart }) => {
+      const context = await antigravityTeam(client, dataRoot, { login: true });
+      const worker = await noticeWorker(client, context, "pending");
+      await actorCommand(worker.terminal, "report", [
+        "report",
+        "--body",
+        "Done.",
+      ]);
+      stage("未配送の報告がある親を再開し、サインイン中は1件保留する");
+      let restarted = await restart({
+        whileStopped: () => stopTerminalDaemon(join(dataRoot, "iori-host")),
+      });
+      const terminalId = context.parentId;
+      await restarted.request("cli.resume", { terminalId });
+      let parent = await restarted.terminal(terminalId);
+      await parent.output("Select login method:");
+      if (restartDuringLogin) {
+        stage("サインイン待ちのまま古いidle状態でHostを再起動する");
+        restarted = await restart({
+          whileStopped: () =>
+            saveLegacyAntigravity(dataRoot, terminalId, "idle"),
+        });
+        parent = await restarted.terminal(terminalId);
+      }
+      await assertPendingNotice(restarted, terminalId);
+      stage("サインイン画面にはユーザーの入力だけが届き、完了後に報告が届く");
+      await parent.input("1\r");
+      const output = await parent.output(/LOGIN_INPUT:.*\r?\n/u);
+      assert.match(output, /LOGIN_INPUT:"1\\r"/u);
+      await parent.output(
+        /ACTOR_INPUT:.*\[iori\] 1 child has pending updates\./u,
+      );
+      await actorCommand(parent, "tasks", ["tasks"]);
+      await assertSingleNotice(parent, "tasks");
+    }));
+}
+
+for (const { osc, status, source } of [
+  {
+    osc: true,
+    status: undefined,
+    source: "OSC 7501がidle・状態未設定・未入力",
+  },
+  { osc: false, status: "idle", source: "OSC 7501なし・保存状態がidle" },
+]) {
+  test(`Host再起動時に旧版が準備未完了で保存したAntigravityの親へ保留中の報告を届ける（${source}）`, (t) =>
+    runHostTest(t, async ({ client, dataRoot, stage, restart }) => {
+      const context = await antigravityTeam(client, dataRoot, { osc });
+      const worker = await noticeWorker(client, context, "pending");
+      await context.parent.input("\x1b[I");
+      await context.parent.output("PASTE_READY");
+      // Hold the report without replacing the daemon's latest OSC 7501.
+      await context.parent.input(
+        JSON.stringify({
+          id: "hold",
+          hook: "PreToolUse",
+          payload: { toolCall: { name: "ask_permission" } },
+        }) + "\r",
+      );
+      await context.parent.output("ACTOR_HOOK:hold");
+      await actorCommand(worker.terminal, "report", [
+        "report",
+        "--body",
+        "Done.",
+      ]);
+      stage(
+        "デーモンを残し、保留中の報告がある旧版の保存状態でHostを再起動する",
+      );
+      await assertPendingNotice(client, context.parentId);
+      const restarted = await restart({
+        whileStopped: () =>
+          saveLegacyAntigravity(dataRoot, context.parentId, status),
+      });
+      stage("入力やフックを待たずに報告が届く");
+      const parent = await restarted.terminal(context.parentId);
+      await parent.output(/ACTOR_INPUT:.*pending.*reported/u);
+    }));
+}
+
+test("Antigravityの親を復旧シェルから再開するとSessionStartなしでも承認待ちと入力中は保留して順に届ける", (t) =>
+  runHostTest(t, async ({ client, dataRoot, stage, restart }) => {
+    const { parentId } = await antigravityTeam(client, dataRoot);
+    client = await restart({
+      whileStopped: () => stopTerminalDaemon(join(dataRoot, "iori-host")),
+    });
+    const parent = await client.terminal(parentId);
+    await client.request("cli.resume", { terminalId: parentId });
+    await parent.output(/RESUMED:parent-session[\s\S]*NO_READY_SCREEN/u);
+    const events = await client.events();
+    await events.waitFor((e) => e.type === "snapshot");
+    const first = await noticeWorker(client, { parent, events }, "first");
+    const second = await noticeWorker(client, { parent, events }, "second");
+    stage("承認待ちの報告を主会話の処理再開後に受け取る");
+    await parent.input("APPROVAL\r");
+    await parent.output('ACTOR_INPUT:"APPROVAL"');
+    await actorCommand(first.terminal, "report", ["report", "--body", "One."]);
+    await events.waitFor(
+      (e) =>
+        e.type === "terminal.updated" &&
+        e.terminal.id === parentId &&
+        e.terminal.pendingNotifications?.canSendNow === false,
+    );
+    for (const hook of ["PreInvocation", "Stop"]) {
+      await parent.input(
+        JSON.stringify({
+          id: hook,
+          hook,
+          payload: { conversationId: "parent-session" },
+        }) + "\r",
+      );
+      await parent.output(`ACTOR_HOOK:${hook}`);
+    }
+    await parent.output(/ACTOR_INPUT:.*first.*reported/u);
+    stage("入力中の報告はEnter後に受け取り、順序と重複がないことを確認する");
+    await parent.input("draft");
+    await actorCommand(second.terminal, "report", ["report", "--body", "Two."]);
+    await parent.input("\r");
+    const output = await parent.output(/ACTOR_INPUT:.*second.*reported/u);
+    assert.deepEqual(
+      [...output.matchAll(/ACTOR_INPUT:.*(first|second|draft)/gu)].map(
+        (match) => match[1],
+      ),
+      ["first", "draft", "second"],
+    );
+  }));
+
+test("今すぐ送信が貼り付け準備前に失敗しても書きかけの入力を保護する", (t) =>
+  runHostTest(t, async ({ client, dataRoot, stage }) => {
+    const context = await antigravityTeam(client, dataRoot);
+    const { parent, parentId } = context;
+    const worker = await noticeWorker(client, context, "pending");
+    await parent.input("draft");
+    await actorCommand(worker.terminal, "report", [
+      "report",
+      "--body",
+      "Done.",
+    ]);
+    assert.deepEqual(
+      await client.request("terminal.notifications.send", {
+        terminalId: parentId,
+      }),
+      { sent: false, remaining: 1 },
+    );
+    stage("フォーカス復帰で貼り付けが有効になっても書きかけの送信を待つ");
+    await parent.input("\x1b[I");
+    await parent.output("PASTE_READY");
+    const { terminals } = await client.request("terminal.list", {});
+    assert.equal(
+      terminals.find((t) => t.id === parentId).pendingNotifications?.items
+        .length,
+      1,
+    );
+    await parent.input("\r");
+    await parent.output(
+      /ACTOR_INPUT:"draft.*\r?\n[\s\S]*ACTOR_INPUT:.*pending.*reported/u,
+    );
+  }));
+
+test("Antigravityの親を直接再開するとSessionStartなしで未配送の報告をまとめて知らせる", (t) =>
+  runHostTest(t, async ({ client, dataRoot, stage, restart }) => {
+    const context = await antigravityTeam(client, dataRoot);
+    const worker = await noticeWorker(client, context, "pending");
+    await actorCommand(worker.terminal, "report", [
+      "report",
+      "--body",
+      "Done.",
+    ]);
+    stage("貼り付けが有効になる前にデーモンを停止し、シェルを開かずに再開する");
+    const restarted = await restart({
+      whileStopped: () => stopTerminalDaemon(join(dataRoot, "iori-host")),
+    });
+    await restarted.request("cli.resume", { terminalId: context.parentId });
+    const parent = await restarted.terminal(context.parentId);
+    await parent.output("RESUMED:parent-session");
+    stage("貼り付けが有効になるとまとめ通知が届く");
+    await parent.output(
+      /ACTOR_INPUT:.*\[iori\] 1 child has pending updates\./u,
+    );
   }));
 
 test("親の終了前に書き込めなかった報告は再開直後の承認待ちが終わるまで送らない", (t) =>
