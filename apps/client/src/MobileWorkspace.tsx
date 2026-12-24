@@ -1,8 +1,10 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import type { CliStatus, CliSummary } from "@iori/protocol";
 import type { childStatus } from "./teams/children.ts";
+import { usePreviewShares } from "./preview/BrowserPreviewShareBar.tsx";
 import { cn } from "cn";
 import {
+  Bot,
   Check,
   ChevronDown,
   CircleDot,
@@ -319,6 +321,7 @@ export function MobileWorkspace({
   children: ReactNode;
 }) {
   const { host, folder, worktree } = location;
+  const shares = usePreviewShares()?.shares;
   const project = basename(folder.workspacePath);
   const branch =
     folder.kind === "git"
@@ -467,6 +470,16 @@ export function MobileWorkspace({
                     )}
                   >
                     <Icon className="size-3.5 shrink-0" aria-hidden="true" />
+                    {tab.kind === "preview" &&
+                      shares?.some((share) => share.tabId === tab.id) && (
+                        <>
+                          <Bot
+                            className="size-3.5 shrink-0 text-status-running"
+                            aria-hidden
+                          />
+                          <span className="sr-only">{t("Sharing")}</span>
+                        </>
+                      )}
                     <span className="min-w-0 truncate">{tab.label}</span>
                     {tab.badge !== undefined && tab.badge > 0 && (
                       <span className="inline-flex min-w-4 shrink-0 items-center justify-center rounded-sm bg-muted px-1 text-2xs tabular-nums">

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import {
   ChevronDown,
   ChevronLeft,
@@ -22,6 +22,11 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "../components/ui/dropdown-menu.tsx";
+import { useUiTranslation } from "../components/use-ui-translation.ts";
+import {
+  copyPreviewPrompt,
+  usePreviewShares,
+} from "./BrowserPreviewShareBar.tsx";
 import { compactPreviewAddress } from "./browser-preview-helpers.ts";
 import {
   viewportWidths,
@@ -32,6 +37,8 @@ import {
 
 export type BrowserPreviewToolbarProps = {
   strings: BrowserPreviewStrings;
+  tabId: string;
+  onShare: (trigger: HTMLButtonElement | null) => void;
   mobile: boolean;
   disabled: boolean;
   url: string;
@@ -52,6 +59,8 @@ export type BrowserPreviewToolbarProps = {
 
 export function BrowserPreviewToolbar({
   strings: s,
+  tabId,
+  onShare,
   mobile,
   disabled,
   url,
@@ -69,6 +78,11 @@ export function BrowserPreviewToolbar({
   onClear,
   onClose,
 }: BrowserPreviewToolbarProps) {
+  const t = useUiTranslation();
+  const shares = usePreviewShares();
+  const share = shares?.shares.find((item) => item.tabId === tabId);
+  const more = useRef<HTMLButtonElement>(null);
+  const openingShare = useRef(false);
   const [draft, setDraft] = useState<string>();
   const address = normalizeBrowserPreviewUrl(draft ?? url);
   const invalid = draft !== undefined && !address.ok;
@@ -212,6 +226,7 @@ export function BrowserPreviewToolbar({
             <Button
               variant="ghost"
               size="icon-sm"
+              ref={more}
               aria-label={s.more}
               className={mobile ? "min-h-[40px] min-w-[40px]" : undefined}
             >
@@ -220,8 +235,43 @@ export function BrowserPreviewToolbar({
           </DropdownMenuTrigger>
           <DropdownMenuContent
             align="end"
+            onCloseAutoFocus={(event) => {
+              if (!openingShare.current) return;
+              event.preventDefault();
+              openingShare.current = false;
+              onShare(more.current);
+            }}
             className={mobile ? "[&_[role=menuitem]]:min-h-[40px]" : undefined}
           >
+            {share ? (
+              <>
+                <DropdownMenuItem
+                  disabled={shares?.stops[share.shareId] === "pending"}
+                  onSelect={() =>
+                    void shares?.stop(share.hostKey, share.shareId)
+                  }
+                >
+                  {t(
+                    shares?.stops[share.shareId] === "pending"
+                      ? "Stopping"
+                      : "Stop sharing",
+                  )}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void copyPreviewPrompt(t)}>
+                  {t("Copy prompt")}
+                </DropdownMenuItem>
+              </>
+            ) : (
+              <DropdownMenuItem
+                disabled={disabled}
+                onSelect={() => {
+                  openingShare.current = true;
+                }}
+              >
+                {t("Share with Agent…")}
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuSeparator />
             {mobile && (
               <>
                 <DropdownMenuItem

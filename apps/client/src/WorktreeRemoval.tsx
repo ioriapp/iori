@@ -803,7 +803,7 @@ export function WorktreeRemoval({
             )}
           </DialogBody>
         )}
-        <DialogFooter className="flex-col sm:flex-col">
+        <DialogFooter className="flex-col md:flex-col">
           {multiple && !loading && changed.length > 0 && (
             <p
               role="alert"
@@ -816,7 +816,7 @@ export function WorktreeRemoval({
               )}
             </p>
           )}
-          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:flex-wrap sm:justify-end">
+          <div className="flex flex-col-reverse gap-2 md:flex-row md:flex-wrap md:justify-end">
             <Button ref={cancel} variant="outline" onClick={onClose}>
               {t("Cancel")}
             </Button>

@@ -199,7 +199,7 @@ export class TeamManager {
       workStarted: this.#workStarted,
       replyState: (child) => this.#replyState(child),
     });
-    terminals.onTeamCommand = (caller, command) => {
+    terminals.onTeamCommand = (caller, command, commandSessionId) => {
       const child = caller.child
         ? this.#children.get(caller.child)
         : "child" in command
@@ -213,7 +213,8 @@ export class TeamManager {
       const session = caller.child
         ? this.#childDeliveries.get(caller.child)
         : undefined;
-      const execute = () => this.#execute(caller, command, session);
+      const execute = () =>
+        this.#execute(caller, command, session, commandSessionId);
       // Startup can register a Terminal after the finish command arrives.
       // Let it complete outside the child queue used for replaying CLI hooks.
       if (command.kind === "finish" && child && key === child.id) {
@@ -293,7 +294,7 @@ export class TeamManager {
           if (child && child.startedAt !== undefined) {
             await manager.#measureChild(child);
             manager.#elapsed(child);
-            manager.#dispose(child.id);
+            manager.#dispose(child.id, false);
             manager.#saveChild(child);
           }
           const transition = child && childAfterExit(child.state, reason);
@@ -301,7 +302,7 @@ export class TeamManager {
             Object.assign(child, transition);
             if (transition.state === "failed")
               await manager.#notice(child, "failed");
-            manager.#dispose(child.id);
+            manager.#dispose(child.id, false);
             manager.#saveChild(child);
           }
           if (!child) {
@@ -309,7 +310,6 @@ export class TeamManager {
               (c) => c.terminalId === id,
             );
             if (parent && !manager.#handoffs.has(parent.id)) {
-              // Keep the command route for reopening this parent conversation.
               for (const queued of manager.#children.values()) {
                 if (
                   queued.conversation !== parent.id ||
@@ -1192,7 +1192,8 @@ export class TeamManager {
           c.instructionFile,
           instructions,
           undefined,
-          Boolean(terminalId) || running,
+          !terminalId,
+          !running || Boolean(this.store.terminalSetup(c.terminalId)),
         );
         if (configure)
           this.terminals.configureTeamTerminal(c.terminalId, options);
@@ -1220,6 +1221,7 @@ export class TeamManager {
             instructions,
             undefined,
             true,
+            Boolean(this.store.terminalSetup(child.terminalId)),
           ),
         );
       } catch {
@@ -1234,12 +1236,14 @@ export class TeamManager {
     instructions: string | ((directory: string) => string),
     initial?: (directory: string, instruction: string) => Promise<string>,
     preserveRoute = false,
+    prepareOnly = !preserveRoute,
   ): Promise<TeamTerminalOptions> {
     const key = commandKey(caller);
-    if (!preserveRoute) this.#dispose(key);
+    if (!preserveRoute) this.#dispose(key, false);
     const route = await this.terminals.registerCommand(
       caller,
       this.terminals.teamCommandDirectory(candidate.cli),
+      { rotate: !preserveRoute, prepareOnly },
     );
     const commandDirectory = route.env.IORI_COMMAND_BIN!;
     const deliveryDirectory = route.env.IORI_TEAM_FILES_DIRECTORY!;
@@ -1279,6 +1283,7 @@ export class TeamManager {
       },
       env: route.env,
       conversation: caller.conversation,
+      parentRouteId: caller.parentRouteId,
       ...(caller.child ? { child: caller.child } : {}),
       ...(role ? { role } : {}),
     };
@@ -1483,7 +1488,7 @@ export class TeamManager {
       });
     }
   }
-  #dispose(key: string): void {
+  #dispose(key: string, retire = true): void {
     this.#cliFailures.delete(key);
     this.#notifiedStalls.delete(key);
     this.#checkBaselines.delete(key);
@@ -1491,7 +1496,7 @@ export class TeamManager {
     const child = this.#children.get(key);
     if (child?.terminalId)
       void this.terminals.releaseSessionTokens(child.terminalId);
-    void this.terminals.retireCommand(key);
+    if (retire) void this.terminals.retireCommand(key);
     this.#childDeliveries.delete(key);
   }
   async #file(directory: string, name: string, text: string): Promise<string> {
@@ -1718,6 +1723,7 @@ export class TeamManager {
         });
         Object.assign(conversation, next);
         committed = true;
+        this.terminals.commandSessionEnded(previousTerminalId, "replaced");
         // Clients must swap tabs before the old Terminal becomes read-only.
         this.publish({ type: "team.handedOff", ...result });
         this.publish({
@@ -1766,9 +1772,15 @@ export class TeamManager {
     caller: Caller,
     command: TeamCommand,
     session?: string,
+    commandSessionId?: string,
   ): Promise<CommandResult> {
     if (this.#closed) throw new Error("Host is stopping.");
     const conversation = this.#conversation(caller.conversation);
+    const active =
+      commandSessionId &&
+      this.terminals.resolveCommandSession(commandSessionId);
+    if (commandSessionId && !active)
+      throw new Error("The CLI that called iori has ended.");
     if (
       !caller.child &&
       (this.#closing.has(conversation.id) ||
@@ -1804,8 +1816,16 @@ export class TeamManager {
       delete child.parentResponse;
       child.state = command.kind === "report" ? "reported" : "question";
       const now = Date.now();
-      if (command.kind === "report") child.reportedAt = now;
-      else child.questionedAt = now;
+      if (command.kind === "report") {
+        child.reportedAt = now;
+        const terminalId = active ? active.terminalId : child.terminalId;
+        if (terminalId)
+          this.terminals.commandSessionEnded(
+            terminalId,
+            "reported",
+            commandSessionId,
+          );
+      } else child.questionedAt = now;
       if (this.#checkBaselines.has(child.id)) {
         this.#checkBaselines.set(child.id, now);
         this.#scheduleCheckIn();

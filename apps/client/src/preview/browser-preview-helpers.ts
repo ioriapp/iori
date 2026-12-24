@@ -1,7 +1,11 @@
 import type {
+  BrowserPreviewAgentActionKind,
+  BrowserPreviewAgentPermission,
+  TerminalSummary,
   BrowserPreviewDiagnostics,
   BrowserPreviewOpenResponse,
 } from "@iori/protocol";
+import { samePath } from "../host-path.ts";
 import type { BrowserPreviewStrings } from "./types.ts";
 
 export type Size = { width: number; height: number };
@@ -89,5 +93,68 @@ export function previewTextInput(
   return {
     state: { composing: false },
     insert: text && text !== state.committed ? text : undefined,
+  };
+}
+
+export const previewPermissions = {
+  view: "View only",
+  control: "View and control",
+} satisfies Record<BrowserPreviewAgentPermission, string>;
+
+export const previewActionLabels = {
+  inspect: "Page inspection",
+  click: "Click",
+  fill: "Input",
+  press: "Key input",
+  scroll: "Scroll",
+  reload: "Reload",
+  viewport: "Viewport width",
+  errors: "Errors",
+  screenshot: "Screenshot",
+} satisfies Record<BrowserPreviewAgentActionKind, string>;
+
+export function previewTimeLeft(
+  expiresAt: number,
+  now: number,
+  t: (key: string) => string,
+) {
+  const minutes = Math.max(0, Math.ceil((expiresAt - now) / 60_000));
+  return t("{minutes}m left").replace("{minutes}", String(minutes));
+}
+
+export function previewAgents(
+  terminals: TerminalSummary[],
+  worktreePath: string,
+) {
+  return terminals.filter(
+    (terminal) =>
+      terminal.cli &&
+      terminal.state === "running" &&
+      !terminal.cliResumePending &&
+      !terminal.teamPreviousParent &&
+      !terminal.setup &&
+      !!terminal.worktreePath &&
+      samePath(terminal.worktreePath, worktreePath),
+  );
+}
+
+// 共有中は最初の指を保留し、ピンチ後に残った指やドラッグの続きもページへ送らない。
+export type PreviewGesture = "pending" | "pinch" | "pan" | "consumed";
+export function sharedTouch(
+  current: PreviewGesture | undefined,
+  action: "down" | "move" | "up" | "cancel",
+  fingers: number,
+  zoom = 1,
+): { gesture?: PreviewGesture; takeover: boolean } {
+  const gesture = fingers > 1 ? "pinch" : (current ?? "pending");
+  if (gesture === "pending" && action === "move" && zoom > 1)
+    return { gesture: "pan", takeover: false };
+  const released = action === "up" || action === "cancel";
+  const takeover =
+    gesture === "pending" && (action === "up" || action === "move");
+  return {
+    gesture:
+      released && fingers === 1 ? undefined : takeover ? "consumed" : gesture,
+    takeover,
   };
 }

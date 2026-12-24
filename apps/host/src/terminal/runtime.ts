@@ -47,7 +47,11 @@ import { realpath, stat, mkdir, open, rm } from "node:fs/promises";
 import { basename, isAbsolute, join } from "node:path";
 import { RemotePtys } from "./remote-pty.ts";
 import type { PtyScreen } from "./daemon/protocol.ts";
-import type { CliCaller } from "../teams/local-command.ts";
+import {
+  commandKey,
+  type CommandCaller,
+  type CliCaller,
+} from "../teams/local-command.ts";
 import {
   encodeFrame,
   notificationText,
@@ -138,7 +142,6 @@ export type RuntimeCli = Pick<
 import {
   withCommandPath,
   cliStartup,
-  cliResumeCommand,
   resolveShellCommand,
   shellCommand,
   shellDialect,
@@ -248,7 +251,122 @@ function toWireSnapshot(snapshot: TerminalSnapshot): WireSnapshot {
   };
 }
 
+type SessionEndReason =
+  "exited" | "stopped" | "resumed" | "replaced" | "reported";
+
 export class TerminalRuntime {
+  readonly #commandSessions = new Map<
+    string,
+    { terminalId: string; worktreePath: string; caller: CommandCaller }
+  >();
+  onCliCommandSessionEnded?: (info: {
+    terminalId: string;
+    commandSessionId: string;
+    reason: SessionEndReason;
+  }) => void;
+  browserPreviewReady?: () => boolean;
+
+  #caller(runtime: TerminalSession): CommandCaller {
+    const team = runtime.teamOptions;
+    if (!team) {
+      // A restored PTY can exit before TeamManager reattaches its options.
+      const id = runtime.record.id;
+      const parent = this.#store.teamConversationByTerminal(id);
+      if (parent)
+        return { conversation: parent.id, parentRouteId: parent.parentRouteId };
+      return this.#store.teamChildIdentityByTerminal(id) ?? { terminal: id };
+    }
+    return {
+      conversation: team.conversation,
+      ...(team.child && { child: team.child }),
+      ...(team.parentRouteId && { parentRouteId: team.parentRouteId }),
+    };
+  }
+
+  #bindCommandSession(runtime: TerminalSession) {
+    const commandSessionId = runtime.commandSession;
+    if (
+      !commandSessionId ||
+      !runtime.cli ||
+      runtime.setup ||
+      !runtime.pty ||
+      runtime.ptyExited ||
+      runtime.stopped
+    )
+      return;
+    const terminalId = runtime.record.id;
+    const worktreePath = this.#store.terminalWorktree(terminalId);
+    if (worktreePath)
+      this.#commandSessions.set(commandSessionId, {
+        terminalId,
+        worktreePath,
+        caller: this.#caller(runtime),
+      });
+  }
+
+  resolveCommandSession(commandSessionId: string) {
+    const session = this.#commandSessions.get(commandSessionId);
+    if (!session || this.#stopping) return;
+    const runtime = this.#runtimes.get(session.terminalId);
+    if (
+      runtime?.cli &&
+      runtime.commandSession === commandSessionId &&
+      !runtime.pendingCliCommand &&
+      runtime.pty &&
+      !runtime.ptyExited &&
+      !runtime.stopped &&
+      !runtime.setup
+    )
+      return session;
+  }
+
+  listShareableAgents(worktreePath: string) {
+    return [...this.#commandSessions.keys()].flatMap((commandSessionId) => {
+      const session = this.resolveCommandSession(commandSessionId);
+      if (!session || session.worktreePath !== worktreePath) return [];
+      const { terminalId } = session;
+      const cli = this.#runtimes.get(terminalId)!.cli!;
+      return [
+        {
+          terminalId,
+          commandSessionId,
+          worktreePath,
+          cliId: cli.id,
+          cliName: cli.name,
+        },
+      ];
+    });
+  }
+
+  commandSessionEnded(
+    terminalId: string,
+    reason: SessionEndReason,
+    expectedSession?: string,
+  ) {
+    const runtime = this.#runtimes.get(terminalId);
+    const commandSessionId = runtime?.commandSession;
+    if (
+      !runtime ||
+      !commandSessionId ||
+      (expectedSession && commandSessionId !== expectedSession)
+    )
+      return;
+    // Reporting revokes shares, but the same child can still receive more work.
+    if (reason !== "reported") {
+      this.#commandSessions.delete(commandSessionId);
+      runtime.commandSession = undefined;
+      if (!this.#stopping) {
+        const caller = this.#caller(runtime);
+        this.#remote.send(
+          "retireRoute",
+          "terminal" in caller ? terminalId : commandKey(caller),
+          commandSessionId,
+        );
+      }
+    }
+    this.onCliCommandSessionEnded?.({ terminalId, commandSessionId, reason });
+  }
+
   readonly #store: HostStore;
   readonly #imagesRoot: string;
   readonly #shellIntegration: ShellIntegration;
@@ -376,6 +494,8 @@ export class TerminalRuntime {
     const runtime = this.#storedSession(id);
     if (runtime) {
       runtime.configureTeam(options);
+      if (options.env.IORI_COMMAND_SESSION === runtime.commandSession)
+        this.#bindCommandSession(runtime);
       if (options.role && !runtime.teamChild) {
         runtime.teamChild = this.#store.teamChildIdentityByTerminal(id);
       }
@@ -522,6 +642,15 @@ export class TerminalRuntime {
     id: string,
     options: TeamTerminalOptions,
   ): Promise<boolean> {
+    const runtime = this.#storedSession(id);
+    if (!runtime) return false;
+    return runtime.runSerial(() => this.#restartTeamTerminal(runtime, options));
+  }
+  async #restartTeamTerminal(
+    runtime: TerminalSession,
+    options: TeamTerminalOptions,
+  ) {
+    const id = runtime.record.id;
     const saved = this.#store.terminalCli(id);
     const record = this.#store.terminal(id);
     const definition = cliDefinitions.find((d) => d.id === saved?.cli.id);
@@ -542,8 +671,6 @@ export class TerminalRuntime {
       record.cwd,
       this.#store.sidebarOrder(),
     );
-    const runtime = this.#runtimeForStored(record);
-    if (!runtime) return false;
     const shell = resolveShell(this.#shells, record.shell)!;
     const teamPrompt =
       !!options.team.initial &&
@@ -561,35 +688,34 @@ export class TerminalRuntime {
       },
       {
         cwd: record.cwd,
+        browserPreviewReady: this.browserPreviewReady?.(),
         worktreeEnvironment: await this.#worktreeEnvironment(record),
         waitForVersion: true,
         arguments: args,
       },
     );
-    return runtime.runSerial(async () => {
-      // A handoff may have completed while the resume command was prepared.
-      if (runtime.stopped || this.#store.isPreviousParent(id)) return false;
-      if (!options.role && !this.#store.terminalCli(id)?.resumePending)
-        return false;
-      runtime.configureTeam(options);
-      runtime.initialArgumentDelivered = initialArgs
-        ? options.initialDelivered
-        : undefined;
-      runtime.initialDeliveryIds =
-        initialArgs || teamPrompt ? options.initialDeliveryIds : undefined;
-      if (!(await this.#resumeProcess(runtime, saved, shell, launch, args)))
-        return false;
-      if (teamPrompt && launch) {
-        options.initialDelivered?.();
-        runtime.initialDeliveryIds = undefined;
-        this.#saveCli(runtime);
-      }
-      this.#publish({
-        type: "terminal.updated",
-        terminal: this.#summary(runtime.record),
-      });
-      return true;
+    // A handoff may have completed while the resume command was prepared.
+    if (runtime.stopped || this.#store.isPreviousParent(id)) return false;
+    if (!options.role && !this.#store.terminalCli(id)?.resumePending)
+      return false;
+    runtime.configureTeam(options);
+    runtime.initialArgumentDelivered = initialArgs
+      ? options.initialDelivered
+      : undefined;
+    runtime.initialDeliveryIds =
+      initialArgs || teamPrompt ? options.initialDeliveryIds : undefined;
+    if (!(await this.#resumeProcess(runtime, saved, shell, launch, args)))
+      return false;
+    if (teamPrompt && launch) {
+      options.initialDelivered?.();
+      runtime.initialDeliveryIds = undefined;
+      this.#saveCli(runtime);
+    }
+    this.#publish({
+      type: "terminal.updated",
+      terminal: this.#summary(runtime.record),
     });
+    return true;
   }
 
   private constructor(
@@ -679,9 +805,9 @@ export class TerminalRuntime {
         status: runtime.cliStatus,
         managed:
           managed ?? saved.runtime?.managed ?? Boolean(runtime.teamOptions),
-        commandPath: runtime.commandPath,
-        commandSession: runtime.commandSession,
-        ptyEnvironmentHashes: runtime.ptyEnvironmentHashes,
+        // Keep the previous non-secret ID for the resume notification.
+        // Only a live PTY can reattach it to the command index.
+        commandSession: runtime.commandSession ?? saved.runtime?.commandSession,
         pendingCommand: runtime.pendingCliCommand,
         initialInput: runtime.initialInput,
         initialDeliveryIds: runtime.initialDeliveryIds,
@@ -726,6 +852,7 @@ export class TerminalRuntime {
         continue;
       }
       runtime.pty = this.#remote.attach(screen);
+      runtime.ptyExited = !screen.live;
       runtime.cliMarker = state?.marker;
       runtime.observedModel = state?.observedModel;
       runtime.userInputSinceActivity = state?.userInputSinceActivity;
@@ -753,9 +880,11 @@ export class TerminalRuntime {
         this.#deferWaitingPresentation(runtime);
       runtime.pendingCliCommand = state?.pendingCommand;
       this.#applyParserEvents(runtime, shell, screen.state.osc, true);
-      runtime.commandPath = state?.commandPath;
-      runtime.commandSession = state?.commandSession;
-      runtime.ptyEnvironmentHashes = state?.ptyEnvironmentHashes;
+      runtime.commandSession =
+        runtime.cli && !runtime.setup ? state?.commandSession : undefined;
+      // Team callers are reattached by configureTeamTerminal.
+      if (!state?.managed && !this.#store.teamConversationByTerminal(record.id))
+        this.#bindCommandSession(runtime);
       runtime.initialInput = state?.initialInput;
       runtime.pendingLines = state?.pendingLines ?? [];
       runtime.inputGuard.userTyping = state?.userTyping ?? false;
@@ -773,14 +902,7 @@ export class TerminalRuntime {
         shell,
         state?.managed ?? !!this.#store.terminalCommand(record.id),
       );
-      // Reattach legacy routes so they can be retired on replacement.
-      // A known retired hook must stay retired until a new PTY is spawned.
-      if (
-        !saved?.resumePending ||
-        !runtime.ptyEnvironmentHashes ||
-        runtime.ptyEnvironmentHashes.IORI_CLI_HOOK_URL
-      )
-        await this.#registerCliHooks(runtime);
+      if (runtime.cli && !runtime.setup) await this.#registerCliHooks(runtime);
       // Re-observe the actual foreground process after a gap in raw output.
       if (
         screen.live &&
@@ -1122,7 +1244,9 @@ export class TerminalRuntime {
         if (cliId && !teamOptions) {
           // Every CLI gets the team's session directory lifecycle; its route
           // reads the Forge, and only a team's routes use the team commands.
-          const route = await this.#commandRoute(record.id, cliId);
+          const route = await this.#commandRoute(record.id, cliId, {
+            prepareOnly: true,
+          });
           commandDirectory = route.IORI_COMMAND_DIRECTORY;
           teamFilesDirectory = route.IORI_TEAM_FILES_DIRECTORY!;
           if (execution) {
@@ -1141,6 +1265,7 @@ export class TerminalRuntime {
         const launch = cliId
           ? await this.#clis.launch(cliId, shell, teamOptions?.team, {
               cwd: directory,
+              browserPreviewReady: this.browserPreviewReady?.(),
               worktreeEnvironment: await this.#worktreeEnvironment(
                 record,
                 setup?.rootPath,
@@ -1213,7 +1338,7 @@ export class TerminalRuntime {
             runtime,
             shell,
             runCommand?.command ?? setup?.command ?? launch?.command,
-            launch?.env,
+            setup ? undefined : launch?.env,
           ),
         );
         if (!teamOptions?.handoff)
@@ -1266,7 +1391,7 @@ export class TerminalRuntime {
           // The daemon may have retired the original delivery directory. Rebuild
           // both argument-based and interactive prompts on the current route.
           const launch = setup.automation
-            ? await this.#cliLaunch(runtime, shell, false, setup.automation)
+            ? await this.#cliLaunch(runtime, shell, setup.automation)
             : undefined;
           if (setup.automation && !launch) return failed("invalid_request");
           const cliCommand = launch?.command ?? setup.cliCommand;
@@ -1293,11 +1418,9 @@ export class TerminalRuntime {
             runtime,
             shell,
             action === "retry" ? setup.command : cliCommand,
-            launch
-              ? launch.env
-              : action === "skip"
-                ? await this.#launchEnvironment(runtime, shell)
-                : undefined,
+            action === "skip"
+              ? (launch?.env ?? (await this.#launchEnvironment(runtime, shell)))
+              : undefined,
           );
         } catch {
           // A post-spawn write can fail after the daemon allocated the PTY.
@@ -1352,10 +1475,7 @@ export class TerminalRuntime {
   }
 
   async #restoreParentOptions(runtime: TerminalSession) {
-    if (
-      !runtime.teamOptions &&
-      this.#store.teamConversationByTerminal(runtime.record.id)
-    ) {
+    if (this.#store.teamConversationByTerminal(runtime.record.id)) {
       await this.onRestoreTeamTerminal?.(runtime.record.id);
       return Boolean(runtime.teamOptions) && !runtime.teamUnrestored;
     }
@@ -1374,38 +1494,37 @@ export class TerminalRuntime {
         return failed("invalid_request");
       const runtime = this.#storedSession(terminalId);
       if (!runtime) return failed("invalid_request");
-      const saved = this.#store.terminalCli(terminalId);
-      if (!saved?.resumePending || !(await this.#restoreParentOptions(runtime)))
-        return failed("invalid_request");
-      if (runtime.teamOptions && !runtime.teamOptions.role) {
-        try {
-          if (
-            !(await this.restartTeamTerminal(terminalId, runtime.teamOptions))
-          )
-            return failed("invalid_request");
-        } finally {
-          if (!runtime.pty) runtime.clearCli(true);
-        }
-        const result = { terminal: this.#summary(runtime.record) };
-        this.#store.saveTerminalOperationResult(context, result);
-        return success(result);
-      }
       return runtime.runSerial(async () => {
         const saved = this.#store.terminalCli(terminalId);
         if (
-          saved?.resumePending &&
-          runtime.record.restartPending &&
-          !runtime.pty &&
-          !runtime.setup
+          runtime.stopped ||
+          runtime.setup ||
+          !saved?.resumePending ||
+          !(await this.#restoreParentOptions(runtime))
         )
+          return failed("invalid_request");
+        if (runtime.teamOptions && !runtime.teamOptions.role) {
+          try {
+            if (
+              !(await this.#restartTeamTerminal(runtime, runtime.teamOptions))
+            )
+              return failed("invalid_request");
+          } finally {
+            if (!runtime.pty) runtime.clearCli(true);
+          }
+          const result = { terminal: this.#summary(runtime.record) };
+          this.#store.saveTerminalOperationResult(context, result);
+          return success(result);
+        }
+        if (runtime.record.restartPending && !runtime.pty)
           await this.#startAfterHostRestart(
             runtime,
             runtime.record.cols,
             runtime.record.rows,
+            false,
           );
         const shell = resolveShell(this.#shells, runtime.record.shell);
-        if (!saved?.resumePending || runtime.setup || !shell)
-          return failed("invalid_request");
+        if (!shell) return failed("invalid_request");
         const definition = cliDefinitions.find(
           (definition) => definition.id === saved.cli.id,
         );
@@ -1420,7 +1539,10 @@ export class TerminalRuntime {
           );
         const route =
           !runtime.teamOptions &&
-          (await this.#commandRoute(terminalId, saved.cli.id));
+          (await this.#commandRoute(terminalId, saved.cli.id, {
+            rotate: true,
+            prepareOnly: true,
+          }));
         const launch = await this.#clis.launch(
           saved.cli.id,
           shell,
@@ -1433,6 +1555,7 @@ export class TerminalRuntime {
             : undefined,
           {
             cwd: runtime.record.cwd,
+            browserPreviewReady: this.browserPreviewReady?.(),
             worktreeEnvironment: await this.#worktreeEnvironment(
               runtime.record,
             ),
@@ -1472,18 +1595,29 @@ export class TerminalRuntime {
     const command =
       launch?.command ??
       (await shellCommand(saved.command, args, shell, { commandLine: true }));
-    if (runtime.pty && !runtime.teamOptions?.role) {
-      // buildCliLaunch includes the worktree environment. A removed
-      // definition still starts the saved command with those same keys.
-      const env =
-        launch?.env ?? (await this.#worktreeEnvironment(runtime.record));
-      const idle = await shellIdle(runtime.pty.pid, shell);
-      if (idle !== true) return false;
-      if (!runtime.canReuseShell(Boolean(hooks), env)) {
-        await this.#killAndWait(runtime);
-        runtime.retireHook();
-        if (saved.runtime) saved.runtime.ptyEnvironmentHashes = undefined;
-      }
+    // The new credentials belong in a fresh PTY, never in shell input.
+    // A recovery shell may already be running the user's own command.
+    if (
+      runtime.pty &&
+      !runtime.teamOptions?.role &&
+      (await shellIdle(runtime.pty.pid, shell)) !== true
+    )
+      return false;
+    // A parent resumed from a recovery shell should still return to a
+    // prompt on exit, even though the shell itself must be replaced.
+    const interactiveParent = Boolean(
+      runtime.pty && runtime.teamOptions && !runtime.teamOptions.role,
+    );
+    if (runtime.commandSession) this.commandSessionEnded(id, "resumed");
+    else if (saved.runtime?.commandSession)
+      this.onCliCommandSessionEnded?.({
+        terminalId: id,
+        commandSessionId: saved.runtime.commandSession,
+        reason: "resumed",
+      });
+    if (runtime.pty) {
+      await this.#killAndWait(runtime);
+      runtime.retireHook();
     }
     runtime.persistGeneration++;
     runtime.cliExitNotified = false;
@@ -1498,30 +1632,22 @@ export class TerminalRuntime {
       ...(launch ? { command: launch.storedCommand ?? launch.command } : {}),
       resumePending: false,
     });
-    if (!runtime.pty || runtime.teamOptions?.role) {
-      try {
-        await this.#spawn(runtime, shell, command, launch?.env);
-      } catch (error) {
-        try {
-          await this.#killAndWait(runtime);
-        } finally {
-          this.#clearCli(runtime, false);
-          this.#store.setTerminalCli(id, saved);
-        }
-        throw error;
-      }
-    } else {
-      await this.#registerCliHooks(runtime);
-      runtime.cliMarker = randomUUID();
-      const input = cliResumeCommand(
-        runtime.commandPath ? withCommandPath(command, shell) : command,
+    try {
+      await this.#spawn(
+        runtime,
         shell,
-        runtime.cliMarker,
+        command,
+        launch?.env,
+        interactiveParent,
       );
-      if (runtime.lineEditorReady && !runtime.shellReady)
-        runtime.pendingCliCommand = input;
-      else await runtime.pty.write(input + "\r");
-      this.#saveCli(runtime);
+    } catch (error) {
+      try {
+        await this.#killAndWait(runtime);
+      } finally {
+        this.#clearCli(runtime, false);
+        this.#store.setTerminalCli(id, saved);
+      }
+      throw error;
     }
     if (runtime.teamOptions && !runtime.teamOptions.role)
       this.onCliResumed?.(id);
@@ -1897,6 +2023,10 @@ export class TerminalRuntime {
   }
 
   #clearCli(runtime: TerminalSession, notifyExit = true): void {
+    this.commandSessionEnded(
+      runtime.record.id,
+      notifyExit ? "exited" : "stopped",
+    );
     const team = runtime.teamOptions;
     const hadCli = Boolean(runtime.cli);
     this.#approvals.remove(runtime.record.id);
@@ -2229,7 +2359,11 @@ export class TerminalRuntime {
   }
 
   /** A CLI outside a team has its own route; the Host lets it read the Forge only. */
-  #commandRoute(id: string, cliId: string): Promise<Record<string, string>> {
+  #commandRoute(
+    id: string,
+    cliId: string,
+    options?: { rotate?: boolean; prepareOnly?: boolean },
+  ): Promise<Record<string, string>> {
     return this.#remote.channel.call(
       "commandRoute",
       id,
@@ -2237,6 +2371,7 @@ export class TerminalRuntime {
       cliDefinitions
         .find((definition) => definition.id === cliId)
         ?.teamCommandDirectory?.(),
+      options,
     );
   }
 
@@ -2250,15 +2385,13 @@ export class TerminalRuntime {
   async #launchEnvironment(
     runtime: TerminalSession,
     shell: ShellDefinition,
-    resume = false,
   ): Promise<Record<string, string> | undefined> {
-    return (await this.#cliLaunch(runtime, shell, resume))?.env;
+    return (await this.#cliLaunch(runtime, shell))?.env;
   }
 
   async #cliLaunch(
     runtime: TerminalSession,
     shell: ShellDefinition,
-    resume: boolean,
     automation?: WorktreeSetup["automation"],
   ) {
     const saved = this.#store.terminalCli(runtime.record.id);
@@ -2271,7 +2404,9 @@ export class TerminalRuntime {
       );
     const route =
       !runtime.teamOptions &&
-      (await this.#commandRoute(runtime.record.id, cliId));
+      (await this.#commandRoute(runtime.record.id, cliId, {
+        prepareOnly: true,
+      }));
     let initial: string | undefined;
     if (automation) {
       const directory =
@@ -2291,10 +2426,11 @@ export class TerminalRuntime {
       cliId,
       shell,
       runtime.teamOptions
-        ? { ...runtime.teamOptions.team, resume, ...(initial && { initial }) }
+        ? { ...runtime.teamOptions.team, ...(initial && { initial }) }
         : undefined,
       {
         cwd: runtime.record.cwd,
+        browserPreviewReady: this.browserPreviewReady?.(),
         worktreeEnvironment: await this.#worktreeEnvironment(
           runtime.record,
           runtime.setup?.rootPath,
@@ -2521,36 +2657,46 @@ export class TerminalRuntime {
     shell: ShellDefinition,
     command?: string,
     launchEnvironment?: Record<string, string>,
+    interactiveParent = false,
   ): Promise<void> {
     runtime.persistGeneration++;
     await runtime.ready;
-    await this.#registerCliHooks(runtime);
+    const setup = runtime.setup?.state === "running";
+    const cliId = !setup && command ? runtime.cli?.id : undefined;
+    if (cliId) await this.#registerCliHooks(runtime);
     const marker = randomUUID();
     runtime.cliMarker = marker;
     const dialect = shellDialect(shell);
-    const cliId =
-      runtime.cli?.id ?? this.#store.terminalCli(runtime.record.id)?.cli.id;
-    const commandEnvironment =
-      cliId && !runtime.teamOptions
-        ? await this.#commandRoute(runtime.record.id, cliId)
-        : undefined;
-    const setup = runtime.setup?.state === "running";
+    const team = cliId ? runtime.teamOptions : undefined;
+    let commandEnvironment: Record<string, string> | undefined;
+    if (cliId) {
+      const caller = this.#caller(runtime);
+      commandEnvironment =
+        "terminal" in caller
+          ? await this.#commandRoute(runtime.record.id, cliId)
+          : {
+              ...team?.env,
+              ...(await this.#remote.channel.call(
+                "commandRoute",
+                commandKey(caller),
+                caller,
+              )),
+            };
+    }
     const runCommand = this.#store.terminalCommand(runtime.record.id);
     const managed =
-      setup || !!runCommand || Boolean(command && runtime.teamOptions);
+      setup || !!runCommand || Boolean(team && !interactiveParent);
     const integration =
-      !managed && (commandEnvironment || runtime.teamOptions)
+      !managed && commandEnvironment
         ? await this.#shellIntegration.prepare(shell, process.env)
         : undefined;
     // Supported interactive shells restore PATH after reading user profiles,
     // before the line editor starts. Managed commands and other shells keep
     // their existing prefix; none of these prefixes enter the stored command.
-    runtime.commandPath = Boolean(
-      !integration &&
-      (runtime.teamOptions || (commandEnvironment && dialect === "posix")),
+    const commandPath = Boolean(
+      !integration && (team || (commandEnvironment && dialect === "posix")),
     );
-    if (command && runtime.commandPath)
-      command = withCommandPath(command, shell);
+    if (command && commandPath) command = withCommandPath(command, shell);
     runtime.inputModeReady = false;
     runtime.initialPromptWorking = false;
     runtime.initialPromptSignaled = false;
@@ -2596,27 +2742,22 @@ export class TerminalRuntime {
         ...(dialect === "cmd"
           ? { IORI_ESCAPE: "\u001b", IORI_BELL: "\u0007" }
           : {}),
-        ...runtime.hooks?.env,
+        ...(cliId && runtime.hooks?.env),
+        IORI_COMMAND_BIN: "",
         IORI_COMMAND_DIRECTORY: "",
         IORI_COMMAND_AUTH: "",
         IORI_COMMAND_SESSION: "",
         IORI_TEAM_FILES_DIRECTORY: "",
-        ...commandEnvironment,
         ...launchEnvironment,
-        ...runtime.teamOptions?.env,
+        ...commandEnvironment,
         ...integration?.env,
-        ...(runtime.teamOptions
+        ...(team
           ? cliDefinitions
-              .find(
-                (definition) =>
-                  definition.id ===
-                  (runtime.cli?.id ??
-                    this.#store.terminalCli(runtime.record.id)?.cli.id),
-              )
-              ?.teamEnvironment?.(runtime.teamOptions.team)
+              .find((definition) => definition.id === cliId)
+              ?.teamEnvironment?.(team.team)
           : {}),
       },
-      (runtime.teamOptions?.env ?? commandEnvironment)?.IORI_COMMAND_BIN,
+      commandEnvironment?.IORI_COMMAND_BIN,
     );
     const child = await this.#remote.spawn({
       id: runtime.record.id,
@@ -2634,14 +2775,10 @@ export class TerminalRuntime {
       },
     });
     runtime.pty = child;
-    runtime.rememberPtyEnvironment(
-      env,
-      Object.keys({ ...worktreeEnvironment, ...launchEnvironment }),
-    );
-    runtime.commandSession = (runtime.teamOptions?.env ?? commandEnvironment)
-      ?.IORI_COMMAND_SESSION;
+    runtime.commandSession = commandEnvironment?.IORI_COMMAND_SESSION;
     runtime.submissionStateChanged?.();
     runtime.ptyExited = false;
+    this.#bindCommandSession(runtime);
     runtime.userInputSinceActivity = false;
     runtime.cliReady = false;
     this.onCliProcessesChanged?.();
@@ -2887,6 +3024,7 @@ export class TerminalRuntime {
     runtime.exitDisposer = child.onExit(({ exitCode, signal }) => {
       if (runtime.pty === child) {
         runtime.ptyExited = true;
+        this.commandSessionEnded(runtime.record.id, "exited");
         this.#repeatedOutput.reset(runtime);
         runtime.persistGeneration++;
       }
@@ -3003,6 +3141,7 @@ export class TerminalRuntime {
     runtime: TerminalSession,
     cols: number,
     rows: number,
+    startShell = true,
   ): Promise<void> {
     runtime.persistGeneration++;
     await runtime.ready;
@@ -3060,21 +3199,10 @@ export class TerminalRuntime {
         ),
       );
     }
-    const recovery = this.#store.terminalCli(runtime.record.id);
-    // The recovery shell must inherit the same team route as the resumed CLI.
-    if (recovery?.resumePending) await this.#restoreParentOptions(runtime);
-    if (recovery?.resumePending && recovery.observed)
-      runtime.hooks = cliDefinitions.find(
-        (definition) => definition.id === recovery.cli.id,
-      )?.hooks;
-    await this.#spawn(
-      runtime,
-      shell,
-      undefined,
-      recovery?.resumePending
-        ? await this.#launchEnvironment(runtime, shell, true)
-        : undefined,
-    );
+    // Direct resume starts its own PTY after restoring the screen.
+    if (!startShell) return;
+    // Recovery shells do not inherit credentials for a future CLI.
+    await this.#spawn(runtime, shell);
     runtime.record.restartPending = false;
     await this.#persist(runtime);
     this.#publish({
@@ -3580,6 +3708,7 @@ export class TerminalRuntime {
 
   async #killAndWait(runtime: TerminalSession): Promise<number | undefined> {
     if (!runtime.pty) return;
+    this.commandSessionEnded(runtime.record.id, "stopped");
     runtime.detachPtyObservers();
     const exit = await this.#remote.kill(runtime.record.id);
     runtime.ptyExited = true;

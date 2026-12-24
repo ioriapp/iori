@@ -3,6 +3,8 @@ import test from "node:test";
 import {
   BROWSER_PREVIEW_JPEG_HEADER_BYTES,
   BROWSER_PREVIEW_MAX_FRAME_BYTES,
+  type BrowserPreviewErrorSummary,
+  type BrowserPreviewShareSummary,
   type BrowserPreviewStatus,
   FrameError,
   ProtocolValidationError,
@@ -13,6 +15,8 @@ import {
   parseBrowserPreviewClientMessage,
   parseBrowserPreviewServerMessage,
   parseBrowserPreviewStatus,
+  parseRequest,
+  parseResult,
 } from "./index.ts";
 import { parseHostInfo } from "./host-values.ts";
 
@@ -228,6 +232,159 @@ test("Web プレビューの状態は未知の項目を読み捨て、必須項�
   }
 });
 
+const share: BrowserPreviewShareSummary = {
+  shareId: "share",
+  displaySessionId: "display",
+  worktreePath: "/repo",
+  origin: "http://localhost:5173",
+  terminalId: "terminal",
+  agentLabel: "Agent",
+  permission: "control",
+  status: "acting",
+  lastAction: "click",
+  expiresAt: 60_000,
+  includesPriorErrors: false,
+};
+
+test("旧 Host の状態を読み取り、不正な共有項目だけを無視する", () => {
+  assert.deepEqual(parseBrowserPreviewStatus(status), status);
+  const parsed = parseBrowserPreviewStatus({
+    ...status,
+    defaultAgentPermission: "other",
+    activeShares: [{ ...share, terminalId: "" }],
+  });
+  assert.equal(parsed?.state, status.state);
+  assert.equal(parsed?.defaultAgentPermission, undefined);
+  assert.equal(parsed?.activeShares, undefined);
+});
+
+const request = { kind: "request", operationId: "op" };
+
+test("既定の共有権限を設定し、共有一覧には表示用のセッション ID だけを残す", () => {
+  const method = "browserPreview.setDefaultAgentPermission";
+  const input = { ...request, method, params: { permission: "view" } };
+  assert.deepEqual(parseRequest(input), input);
+  assert.throws(
+    () => parseRequest({ ...input, params: { permission: "other" } }),
+    ProtocolValidationError,
+  );
+  const result = {
+    ...status,
+    defaultAgentPermission: "view",
+    activeShares: [share],
+  };
+  assert.deepEqual(
+    parseResult(method, {
+      ...result,
+      activeShares: [{ ...share, sessionId: "reconnect" }],
+    }),
+    result,
+  );
+});
+
+test("共有可否と過去のエラーを読み取り、未確定のオリジンを許容する", () => {
+  const method = "browserPreview.shareInfo";
+  const input = { ...request, method, params: { sessionId: "session" } };
+  assert.deepEqual(parseRequest(input), input);
+  assert.throws(
+    () => parseRequest({ ...input, params: { sessionId: "" } }),
+    ProtocolValidationError,
+  );
+  const pending = {
+    origin: "",
+    pageGeneration: 0,
+    canShare: false,
+    reason: "no_origin",
+    priorErrors: [],
+  };
+  assert.deepEqual(parseResult(method, pending), pending);
+  const error: BrowserPreviewErrorSummary = {
+    id: 1,
+    at: 0,
+    kind: "http_error",
+    message: "Not Found",
+    status: 404,
+    method: "GET",
+    url: "/missing",
+    source: "app.js",
+  };
+  const info = {
+    ...pending,
+    origin: share.origin,
+    reason: "already_shared",
+    priorErrors: [error],
+    activeShare: share,
+  };
+  assert.deepEqual(parseResult(method, info), info);
+  for (const fields of [
+    { pageGeneration: -1 },
+    { reason: "other" },
+    { priorErrors: [{ ...error, id: 0 }] },
+    { priorErrors: [{ ...error, kind: "other" }] },
+  ]) {
+    assert.throws(
+      () => parseResult(method, { ...info, ...fields }),
+      ProtocolValidationError,
+    );
+  }
+  for (const status of [99, 600]) {
+    const result = parseResult(method, {
+      ...info,
+      priorErrors: [{ ...error, status }],
+    });
+    assert.equal(result.priorErrors[0]?.status, undefined);
+    assert.equal(result.priorErrors[0]?.message, error.message);
+  }
+});
+
+test("共有開始には対象ページと権限、過去のエラーを含めるかの指定を求める", () => {
+  const method = "browserPreview.startShare";
+  const params = {
+    sessionId: "session",
+    terminalId: share.terminalId,
+    permission: share.permission,
+    includePriorErrors: false,
+    expectedOrigin: share.origin,
+    expectedPageGeneration: 0,
+  };
+  const input = { ...request, method, params };
+  assert.deepEqual(parseRequest(input), input);
+  for (const fields of [
+    { sessionId: "" },
+    { terminalId: "" },
+    { permission: "other" },
+    { includePriorErrors: undefined },
+    { expectedOrigin: "" },
+    { expectedPageGeneration: -1 },
+  ]) {
+    assert.throws(
+      () =>
+        parseRequest({ ...request, method, params: { ...params, ...fields } }),
+      ProtocolValidationError,
+    );
+  }
+  assert.deepEqual(parseResult(method, { share }), { share });
+  assert.throws(
+    () => parseResult(method, { share: { ...share, permission: "other" } }),
+    ProtocolValidationError,
+  );
+});
+
+test("共有停止には共有 ID と成功の応答を求める", () => {
+  const method = "browserPreview.stopShare";
+  const input = { ...request, method, params: { shareId: share.shareId } };
+  assert.deepEqual(parseRequest(input), input);
+  assert.deepEqual(parseResult(method, { ok: true }), { ok: true });
+  assert.throws(
+    () => parseRequest({ ...input, params: { shareId: "" } }),
+    ProtocolValidationError,
+  );
+  assert.throws(
+    () => parseResult(method, { ok: false }),
+    ProtocolValidationError,
+  );
+});
+
 test("Web プレビューの変更通知で状態を復元し、壊れた状態を拒否する", () => {
   const event = { type: "browserPreview.changed", status };
   assert.deepEqual(eventSchema.parse({ ...event, extra: true }), event);
@@ -281,6 +438,50 @@ test("Client の操作は対象ページと入力を検証し、セッション�
     { type: "unknown" },
   ])
     assert.equal(parseBrowserPreviewClientMessage(invalid), null);
+});
+
+test("ユーザーが操作を引き継ぐページと共有の開始・停止通知を検証する", () => {
+  const takeover = { type: "takeover", pageId: "p" };
+  assert.deepEqual(parseBrowserPreviewClientMessage(takeover), takeover);
+  assert.equal(parseBrowserPreviewClientMessage({ type: "takeover" }), null);
+  const event = { type: "share", pageId: "p" };
+  for (const message of [
+    { ...event, share },
+    { ...event, stoppedReason: "user_took_over" },
+    { ...event, stoppedReason: "navigation" },
+  ]) {
+    assert.deepEqual(parseBrowserPreviewServerMessage(message), message);
+  }
+  for (const invalid of [
+    { ...event, share: { ...share, displaySessionId: "" } },
+    { ...event, stoppedReason: "other" },
+    { ...event, pageId: "" },
+  ]) {
+    assert.equal(parseBrowserPreviewServerMessage(invalid), null);
+  }
+});
+
+test("エージェントが変更した表示モードと画面サイズを検証する", () => {
+  const event = {
+    type: "agentViewport",
+    pageId: "p",
+    mode: "mobile",
+    width: 390,
+    height: 844,
+    mobile: true,
+  };
+  assert.deepEqual(parseBrowserPreviewServerMessage(event), event);
+  for (const fields of [
+    { mode: "other" },
+    { width: 0 },
+    { height: 1.5 },
+    { mobile: "true" },
+  ]) {
+    assert.equal(
+      parseBrowserPreviewServerMessage({ ...event, ...fields }),
+      null,
+    );
+  }
 });
 
 test("Host の選択肢とセッション失効を復元し、不正な通知を拒否する", () => {

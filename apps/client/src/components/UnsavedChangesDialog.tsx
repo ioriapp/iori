@@ -74,7 +74,7 @@ export function UnsavedChangesDialog({
         {/* DOM order puts Cancel first (initial focus on open per dialogs.md).
             PC renders Cancel / Don't save / Save left-to-right; Mobile stacks
             flex-col-reverse with Save on top, each at 44px touch height. */}
-        <DialogFooter className="mt-1 sm:flex-col-reverse md:flex-row">
+        <DialogFooter className="mt-1">
           <Button
             type="button"
             variant="outline"

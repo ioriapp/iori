@@ -1,9 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { TerminalSummary } from "@iori/protocol";
+import { translator } from "../i18n.ts";
 import {
   compactPreviewAddress,
   previewErrorMessage,
   previewLayout,
+  previewActionLabels,
+  previewAgents,
+  previewTimeLeft,
+  sharedTouch,
   previewPoint,
   previewTextInput,
 } from "./browser-preview-helpers.ts";
@@ -108,4 +114,104 @@ test("IME の変換中と確定直後の input を抑止し、次の同じ文字
     previewTextInput(again.state, "compositionend", "").insert,
     undefined,
   );
+});
+
+test("共有の残り時間は分未満を切り上げ、期限後は負にしない", () => {
+  const end = Date.UTC(2026, 0, 1, 12, 15);
+  assert.equal(
+    previewTimeLeft(end, end - 899999, translator("en")),
+    "15m left",
+  );
+  assert.equal(
+    previewTimeLeft(end, end - 840000, translator("ja")),
+    "残り14分",
+  );
+  assert.equal(previewTimeLeft(end, end + 1, translator("ja")), "残り0分");
+});
+
+test("共有中の操作と確認を日英のラベルで区別する", () => {
+  assert.equal(translator("ja")(previewActionLabels.inspect), "画面確認");
+  assert.equal(translator("ja")(previewActionLabels.fill), "入力");
+  assert.equal(translator("en")(previewActionLabels.press), "Key input");
+  assert.equal(translator("ja")(previewActionLabels.viewport), "表示幅");
+});
+
+test("共有先は Host 内で起動した worktree が一致する稼働中の CLI に限る", () => {
+  const size = { cols: 80, rows: 24 };
+  const agent: TerminalSummary = {
+    id: "agent",
+    createdAt: 1,
+    shell: "bash",
+    title: "Codex",
+    cwd: "/project/src",
+    worktreePath: "/project",
+    ...size,
+    lastDesktopSize: size,
+    cli: { id: "codex", name: "Codex" },
+    state: "running",
+  };
+  const terminals: TerminalSummary[] = [
+    agent,
+    { ...agent, id: "other", worktreePath: "/other", cwd: "/project" },
+    { ...agent, id: "shell", cli: undefined },
+    { ...agent, id: "resume", cliResumePending: true },
+    { ...agent, id: "ended", state: "exited" },
+    { ...agent, id: "child", teamChild: "developer" },
+  ];
+  assert.deepEqual(
+    previewAgents(terminals, "/project").map((item) => item.id),
+    ["agent", "child"],
+  );
+});
+
+test("共有中のピンチは最初の指を保留し、片方の指を離した後もページの操作にしない", () => {
+  const start = sharedTouch(undefined, "down", 1);
+  assert.equal(start.takeover, false);
+  const pinch = sharedTouch(start.gesture, "down", 2);
+  assert.equal(pinch.takeover, false);
+  const zoom = sharedTouch(pinch.gesture, "move", 2);
+  assert.equal(zoom.takeover, false);
+  const release = sharedTouch(zoom.gesture, "up", 2);
+  assert.equal(release.takeover, false);
+  const move = sharedTouch(release.gesture, "move", 1);
+  assert.equal(move.takeover, false);
+  assert.deepEqual(sharedTouch(move.gesture, "up", 1), {
+    gesture: undefined,
+    takeover: false,
+  });
+});
+
+test("共有中の単指タップとドラッグは一度だけ割り込み、キャンセルは無視する", () => {
+  const start = sharedTouch(undefined, "down", 1);
+  assert.deepEqual(sharedTouch(start.gesture, "up", 1), {
+    gesture: undefined,
+    takeover: true,
+  });
+  assert.deepEqual(sharedTouch(start.gesture, "cancel", 1), {
+    gesture: undefined,
+    takeover: false,
+  });
+  const drag = sharedTouch(start.gesture, "move", 1);
+  assert.equal(drag.takeover, true);
+  const more = sharedTouch(drag.gesture, "move", 1);
+  assert.equal(more.takeover, false);
+  assert.deepEqual(sharedTouch(more.gesture, "up", 1), {
+    gesture: undefined,
+    takeover: false,
+  });
+});
+
+test("共有中に拡大した画面を1本指で移動しても共有を維持し、タップで停止する", () => {
+  const zoom = 2;
+  const start = sharedTouch(undefined, "down", 1, zoom);
+  const drag = sharedTouch(start.gesture, "move", 1, zoom);
+  assert.deepEqual(drag, { gesture: "pan", takeover: false });
+  assert.deepEqual(sharedTouch(drag.gesture, "up", 1, zoom), {
+    gesture: undefined,
+    takeover: false,
+  });
+  assert.deepEqual(sharedTouch(start.gesture, "up", 1, zoom), {
+    gesture: undefined,
+    takeover: true,
+  });
 });

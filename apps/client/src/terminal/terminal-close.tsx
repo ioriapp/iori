@@ -215,7 +215,7 @@ export function useTerminalClose({
             </p>
           )}
         </DialogBody>
-        <DialogFooter className="mt-1 flex shrink-0 flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+        <DialogFooter className="mt-1 shrink-0">
           <Button
             ref={cancelButton}
             variant="outline"

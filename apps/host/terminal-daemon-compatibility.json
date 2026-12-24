@@ -1,6 +1,6 @@
 {
-  "version": 22,
-  "sha256": "1c071695536ef1d0a93e54ce9347820bc7ad57f936eb2caf8c14c3ab3e2f23ed",
+  "version": 23,
+  "sha256": "d67d4e11d7650c49ddfd09846d6b1cb263f09519d57dbda6ffa734da7c4d571a",
   "packages": {
     "@iori/protocol": "workspace",
     "@iori/terminal-native": "0.1.0",

@@ -4,14 +4,19 @@ import type { Page } from "@playwright/test";
 import { expect, test, type App } from "./fixtures/test.ts";
 import { git, openReading, repository } from "./support/reading.ts";
 
-async function openNote(page: Page, app: App, mobile = false) {
+async function viewNote(page: Page, app: App, mobile: boolean) {
   await app.files({ "note.txt": "Original" });
   await openReading(page, app, mobile, "files");
   await page.getByRole("treeitem", { name: "note.txt", exact: true }).click();
-  if (mobile)
-    await page.getByRole("button", { name: "Edit", exact: true }).tap();
   const content = page.locator('[data-iori-view="file-editor"] .cm-content');
   await expect(content).toHaveText("Original");
+  return content;
+}
+
+async function openNote(page: Page, app: App, mobile = false) {
+  const content = await viewNote(page, app, mobile);
+  if (mobile)
+    await page.getByRole("button", { name: "Edit", exact: true }).tap();
   await content.click();
   await page.keyboard.press("End");
   return content;
@@ -27,20 +32,72 @@ async function failSave(page: Page, app: App) {
 
 async function switchLayouts(
   page: Page,
-  check: () => Promise<void>,
+  check: (layout: "mobile" | "desktop") => Promise<void>,
   mobile = { width: 700, height: 900 },
 ) {
   await page.setViewportSize(mobile);
   await expect(
     page.getByRole("navigation", { name: "Workspace" }),
   ).toBeVisible();
-  await check();
+  await check("mobile");
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(
     page.getByRole("tab", { name: "Files", exact: true }),
   ).toBeVisible();
-  await check();
+  await check("desktop");
 }
+
+test(
+  "PCとモバイルの表示を切り替えても本文と検索欄で入力を続けられる",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    const content = await openNote(page, app);
+    await page.keyboard.type(" A");
+    await expect(content).toHaveText("Original A");
+    await switchLayouts(page, async (layout) => {
+      await expect(content).toBeFocused();
+      await page.keyboard.type(layout === "mobile" ? " B" : " C");
+      await expect(content).toHaveText(
+        layout === "mobile" ? "Original A B" : "Original A B C",
+      );
+    });
+    await page.keyboard.press("Control+f");
+    const find = page.locator('[data-iori-field="editor-find-query"]');
+    await expect(find).toBeFocused();
+    await switchLayouts(page, () => expect(find).toBeFocused());
+  },
+);
+
+test(
+  "スマホで未フォーカスまたはフォーカスを外した本文に画面回転でフォーカスしない",
+  { tag: ["@phone", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    const portrait = { width: 390, height: 844 };
+    await page.setViewportSize(portrait);
+    const content = await viewNote(page, app, true);
+    const rotate = async () => {
+      await expect(content).not.toBeFocused();
+      await page.setViewportSize({ width: 844, height: 600 });
+      await expect(
+        page.getByRole("tab", { name: "Files", exact: true }),
+      ).toBeVisible();
+      await expect(content).toBeVisible();
+      await expect(content).not.toBeFocused();
+      await page.setViewportSize(portrait);
+      await expect(
+        page.getByRole("navigation", { name: "Workspace" }),
+      ).toBeVisible();
+      await expect(content).toBeVisible();
+      await expect(content).not.toBeFocused();
+    };
+    await rotate();
+    await page.getByRole("button", { name: "Edit", exact: true }).tap();
+    await content.tap();
+    await expect(content).toBeFocused();
+    await content.blur();
+    await rotate();
+  },
+);
 
 test(
   "画面サイズ変更後も保存失敗と編集内容を保持し再試行できる",
@@ -62,6 +119,36 @@ test(
     await expect(
       page.locator('[data-iori-part="file-edit-status"]'),
     ).toBeHidden();
+    expect(await readFile(join(app.folder, "note.txt"), "utf8")).toBe(
+      "Original changed",
+    );
+  },
+);
+
+test(
+  "競合中の上書き失敗を表示し、再び上書きして保存できる",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    await openNote(page, app);
+    await failSave(page, app);
+    await app.files({ "note.txt": "External" });
+    const conflict = page.locator('[data-iori-part="file-conflict-bar"]');
+    const error = page.locator('[data-iori-part="file-save-error"]');
+    const overwrite = conflict.getByRole("button", { name: "Overwrite" });
+    await expect(conflict).toBeVisible();
+    await expect(error).toBeHidden();
+    await overwrite.click();
+    await expect(error).toContainText("Could not save.");
+    await expect(error).toBeVisible();
+    await expect(error.getByRole("button", { name: "Retry" })).toBeHidden();
+    await expect(
+      conflict.getByRole("button", { name: "Reload" }),
+    ).toBeVisible();
+    await expect(overwrite).toBeVisible();
+    await app.faults.clear();
+    await overwrite.click();
+    await expect(conflict).toBeHidden();
+    await expect(error).toBeHidden();
     expect(await readFile(join(app.folder, "note.txt"), "utf8")).toBe(
       "Original changed",
     );

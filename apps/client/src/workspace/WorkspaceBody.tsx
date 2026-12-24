@@ -236,6 +236,9 @@ export function createWorkspacePanelRenderer({
       return (
         <BrowserPreviewPane
           key={props.tabId}
+          tabId={props.tabId}
+          terminals={terminalLists[props.host.publicKey]?.terminals ?? []}
+          childrenOnHost={childrenByHost[props.host.publicKey] ?? []}
           hostKey={props.host.publicKey}
           hostName={props.host.hostName}
           hostConnected={connectedHosts.includes(props.host.publicKey)}

@@ -17,6 +17,15 @@
 | 意味                                                                       | 使う語                                                                      | 使わない語                                                                       | 基準                                                                                                                                                         |
 | -------------------------------------------------------------------------- | --------------------------------------------------------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | HostのWebページを確認するビューと、そのビューで開く操作                    | Webプレビュー・Webプレビューで開く                                          | —                                                                                | Microsoft（web preview → Web プレビュー）・VS Code（Open in Browser → ブラウザーで開く）                                                                     |
+| Webプレビューの共有（Share with Agent… / Share / Stop sharing）            | Agentと共有…・共有・共有を停止                                              | —                                                                                | VS Code（Share with Agent → エージェントと共有、Stop Sharing with Agent → エージェントとの共有を停止する）・Android（Share → 共有）                          |
+| 共有停止の通知（Sharing stopped）                                          | 共有を停止しました                                                          | —                                                                                | 共有を停止したときの完了表現                                                                                                                                 |
+| 共有の確認（Share this tab with an Agent?）                                | このタブをAgentと共有しますか？                                             | —                                                                                | VS Code（Share with Agent? → エージェントと共有しますか?）                                                                                                   |
+| 共有時の権限（Permission / Default Agent share permission）                | 権限・Agent共有時の既定の権限                                               | —                                                                                | Microsoft（permission → 権限、default → 既定値）                                                                                                             |
+| 共有の範囲（View only / View and control）                                 | 表示のみ・表示と操作                                                        | —                                                                                | VS Code（View → 表示）・Microsoft（operation → 操作）                                                                                                        |
+| 共有するエラー（Include recent errors before sharing ({count})）           | 共有前の直近エラー（{count}件）を含める                                     | —                                                                                | Microsoft（error → エラー）と件数の表記に合わせる                                                                                                            |
+| Agentに送る文をコピー（Copy prompt）                                       | 指示をコピー                                                                | —                                                                                | Microsoft・Android（Copy → コピー）。Agentに送る依頼を「指示」と呼ぶ                                                                                         |
+| プレビューの操作（Page inspection / Click / Input / Key input / Scroll）   | 画面確認・クリック・入力・キー入力・スクロール                              | —                                                                                | Microsoft（click → クリック、input → 入力、scroll → スクロール）                                                                                             |
+| 表示と取得（Viewport width / Errors / Screenshot）                         | 表示幅・エラー・スクリーンショット                                          | —                                                                                | Webプレビューの表示幅の選択に合わせる。Microsoft（error → エラー、screenshot → スクリーンショット）                                                          |
 | 接続する・接続が切れる                                                     | 接続・切断・再接続                                                          | つながる・つなぐ・つなぎ直す・切れる                                             | VS Code・Apple・Microsoft                                                                                                                                    |
 | 一覧などから取り除く                                                       | 削除                                                                        | 外す・消す                                                                       | 全て                                                                                                                                                         |
 | 登録・設定を取り消す                                                       | 解除（登録の解除・自動起動の解除）                                          | 外す                                                                             | Apple・Microsoft                                                                                                                                             |
@@ -243,30 +252,34 @@
 
 状態、件数、難易度、バージョンは表示言語に合わせる。ラベル、読み上げ名、行の補足、通知で同じ状態語を使う。
 
-| 意味                           | 日本語        | 英語                            |
-| ------------------------------ | ------------- | ------------------------------- |
-| 内容を取得中                   | 読み込み中    | Loading                         |
-| Agentが作業中                  | 実行中        | Running                         |
-| CLIの許可を待っている          | 承認待ち      | Approval / Waiting for approval |
-| 許可の回答を送信した           | 許可しました  | Allowed                         |
-| 拒否の回答を送信した           | 拒否しました  | Denied                          |
-| Orchestratorの判定を待っている | 判定待ち      | Pending                         |
-| 応答・作業が終わった           | 完了          | Done / Finished                 |
-| 操作・作業が失敗した           | 失敗          | Failed                          |
-| 作業が停止した                 | 停止          | Stopped                         |
-| 作業の開始を待っている         | 待機中        | Waiting                         |
-| 作業を待つ状態に戻った         | 待機中        | Idle                            |
-| 開始したAgentが応答していない  | 応答なし      | Not responding                  |
-| Hostに接続中                   | 接続中        | Connecting                      |
-| Hostに接続済み                 | 接続済み      | Connected                       |
-| Hostに未接続                   | 未接続        | Disconnected                    |
-| 保存が済んだ                   | 保存済み      | Saved                           |
-| 作業の難しさ                   | 難易度        | Difficulty                      |
-| 難易度の段階                   | 高・中・低    | High / Medium / Low             |
-| 定義・製品のバージョン         | バージョン    | Version                         |
-| 通知の件数                     | 通知 1件      | 1 notification                  |
-| 完了の件数                     | 完了 3件      | 3 finished                      |
-| 使用トークン量                 | トークン 412k | 412k tokens                     |
+| 意味                           | 日本語          | 英語                            |
+| ------------------------------ | --------------- | ------------------------------- |
+| 内容を取得中                   | 読み込み中      | Loading                         |
+| Agentが作業中                  | 実行中          | Running                         |
+| WebプレビューをAgentと共有中   | 共有中          | Sharing                         |
+| Agentがページを操作中          | 操作中          | Interacting                     |
+| 共有を停止中                   | 停止中          | Stopping                        |
+| 共有の残り時間                 | 残り{minutes}分 | {minutes}m left                 |
+| CLIの許可を待っている          | 承認待ち        | Approval / Waiting for approval |
+| 許可の回答を送信した           | 許可しました    | Allowed                         |
+| 拒否の回答を送信した           | 拒否しました    | Denied                          |
+| Orchestratorの判定を待っている | 判定待ち        | Pending                         |
+| 応答・作業が終わった           | 完了            | Done / Finished                 |
+| 操作・作業が失敗した           | 失敗            | Failed                          |
+| 作業が停止した                 | 停止            | Stopped                         |
+| 作業の開始を待っている         | 待機中          | Waiting                         |
+| 作業を待つ状態に戻った         | 待機中          | Idle                            |
+| 開始したAgentが応答していない  | 応答なし        | Not responding                  |
+| Hostに接続中                   | 接続中          | Connecting                      |
+| Hostに接続済み                 | 接続済み        | Connected                       |
+| Hostに未接続                   | 未接続          | Disconnected                    |
+| 保存が済んだ                   | 保存済み        | Saved                           |
+| 作業の難しさ                   | 難易度          | Difficulty                      |
+| 難易度の段階                   | 高・中・低      | High / Medium / Low             |
+| 定義・製品のバージョン         | バージョン      | Version                         |
+| 通知の件数                     | 通知 1件        | 1 notification                  |
+| 完了の件数                     | 完了 3件        | 3 finished                      |
+| 使用トークン量                 | トークン 412k   | 412k tokens                     |
 
 ## 表記
 

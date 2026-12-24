@@ -10,6 +10,7 @@ import {
   type BrowserPreviewColorScheme as Scheme,
 } from "@iori/protocol";
 import type { CdpClient } from "./cdp-client.ts";
+import { PageErrors } from "./page-errors.ts";
 import type { PreviewProxy } from "./proxy.ts";
 
 type History = {
@@ -92,8 +93,56 @@ export class PreviewPage {
   #latest?: { bytes: Buffer; metadata: FrameMetadata };
   #metadata?: FrameMetadata;
   #tapStart?: Point;
-  #dialog?: string;
   #select?: string;
+  #dialog?: Dialog;
+  #navigation?: PromiseWithResolvers<void>;
+  readonly errors = new PageErrors();
+  pageGeneration = 0;
+  committedOrigin = "";
+  errorPage = false;
+  share?: {
+    origin: string;
+    committed: () => void;
+    blocked: () => void;
+    dialog: () => void;
+  };
+  get viewport() {
+    return this.#viewport;
+  }
+  get mainFrame() {
+    return this.#main;
+  }
+  get dialogOpen() {
+    return !!this.#dialog;
+  }
+  get navigation() {
+    return this.#navigation?.promise;
+  }
+  agentSend<T>(method: string, params: object = {}) {
+    return this.#send<T>(method, params);
+  }
+  #blockedNavigation(url: URL | null) {
+    if (!this.share) return false;
+    if (
+      url &&
+      (url.protocol === "http:" || url.protocol === "https:") &&
+      url.origin === this.share.origin
+    )
+      return false;
+    this.emit({
+      type: "blocked",
+      pageId: this.pageId,
+      origin: url?.origin ?? "",
+      kind: "forbidden",
+      canAllow: false,
+    });
+    this.share.blocked();
+    return true;
+  }
+  #finishNavigation() {
+    this.#navigation?.resolve();
+    this.#navigation = undefined;
+  }
   constructor(
     client: CdpClient,
     proxy: PreviewProxy,
@@ -134,6 +183,11 @@ export class PreviewPage {
       this.#send("Fetch.enable", {
         patterns: [{ requestStage: "Request" }],
       }),
+      this.#send("Network.enable", {
+        maxTotalBufferSize: 1_048_576,
+        maxResourceBufferSize: 65_536,
+        maxPostDataSize: 0,
+      }),
       this.#send("Runtime.enable"),
       this.#send("Runtime.addBinding", {
         name: "ioriTitle",
@@ -153,11 +207,18 @@ export class PreviewPage {
         behavior: "deny",
         eventsEnabled: true,
       }),
-      this.client.send("Target.setDiscoverTargets", { discover: true }),
+      // Pause new pages before their first request, including window.open.
+      this.client.send("Target.setAutoAttach", {
+        autoAttach: true,
+        waitForDebuggerOnStart: true,
+        flatten: true,
+        filter: [{ type: "page" }],
+      }),
     ]);
   }
   #subscribe() {
     const { events } = this.client;
+    this.errors.subscribe(events, () => this.#main);
     const pageId = this.pageId;
     const notice = (kind: Extract<ServerMessage, { type: "notice" }>["kind"]) =>
       this.emit({ type: "notice", pageId, kind });
@@ -166,11 +227,16 @@ export class PreviewPage {
       ({ requestId, frameId, request, resourceType }) => {
         const url = URL.parse(request.url);
         let blocked = false;
-        if (frameId === this.#main && resourceType === "Document" && url) {
+        if (frameId === this.#main && resourceType === "Document") {
           this.#blockedDocument = undefined;
           this.#refused = undefined;
-          this.#document = url;
-          blocked = !this.proxy.document(url);
+          if (this.#blockedNavigation(url) || !url) {
+            blocked = true;
+            this.proxy.document();
+          } else {
+            this.#document = url;
+            blocked = !this.proxy.document(url);
+          }
         } else if (url) blocked = this.proxy.blocksResource(url);
         if (blocked) {
           const fail = this.#send("Fetch.failRequest", {
@@ -203,12 +269,8 @@ export class PreviewPage {
         url: string;
         defaultPrompt?: string;
       }) => {
-        const dialogId = (this.#dialog = randomUUID());
-        if (!this.#active) {
-          this.#dismiss();
-          return;
-        }
-        this.emit({
+        const dialogId = randomUUID();
+        this.#dialog = {
           type: "dialog",
           pageId,
           dialogId,
@@ -216,7 +278,10 @@ export class PreviewPage {
           message,
           defaultPrompt,
           origin: URL.parse(url)?.origin ?? "",
-        });
+        };
+        this.share?.dialog();
+        if (this.#active) this.emit(this.#dialog);
+        else if (!this.share) this.#dismiss();
       },
     );
     events.on("Page.javascriptDialogClosed", () => {
@@ -233,12 +298,13 @@ export class PreviewPage {
       }).catch(() => undefined);
     });
     events.on("Page.windowOpen", ({ url }) => {
+      if (this.#blockedNavigation(URL.parse(url))) return;
       const target = normalizeBrowserPreviewUrl(url);
       if (target.ok)
         void this.navigate(target.url, false).catch(() => undefined);
       else notice("popup_blocked");
     });
-    events.on("Target.targetCreated", ({ targetInfo }) => {
+    events.on("Target.attachedToTarget", ({ targetInfo }) => {
       if (targetInfo.type === "page" && targetInfo.targetId !== this.#target)
         void this.client
           .send("Target.closeTarget", { targetId: targetInfo.targetId })
@@ -250,6 +316,10 @@ export class PreviewPage {
         this.#publish();
       }
     });
+    events.on("Page.frameStartedNavigating", ({ frameId }) => {
+      if (frameId === this.#main)
+        this.#navigation ??= Promise.withResolvers<void>();
+    });
     events.on("Page.frameStartedLoading", ({ frameId }) => {
       if (frameId === this.#main) {
         this.state.loading = true;
@@ -257,27 +327,57 @@ export class PreviewPage {
         this.#publish();
       }
     });
-    events.on("Page.frameNavigated", ({ frame }) => {
+    const committed = ({
+      frame,
+    }: {
+      frame: {
+        id: string;
+        parentId?: string;
+        url: string;
+        urlFragment?: string;
+        unreachableUrl?: string;
+        securityOrigin: string;
+        loaderId: string;
+      };
+    }) => {
       if (frame.parentId) return;
       this.#main = frame.id;
       this.#select = undefined;
       const url = URL.parse(frame.url + (frame.urlFragment ?? ""));
       this.#document = undefined;
+      this.#finishNavigation();
+      this.pageGeneration++;
+      this.errorPage =
+        !!frame.unreachableUrl ||
+        url?.protocol === "chrome-error:" ||
+        !!this.#refused;
+      this.committedOrigin =
+        !this.errorPage &&
+        (url?.protocol === "http:" || url?.protocol === "https:") &&
+        frame.securityOrigin === url.origin
+          ? url.origin
+          : "";
+      this.share?.committed();
+      this.errors.commit(frame.loaderId);
       if (url) this.proxy.top(url);
       if (url?.protocol === "http:" || url?.protocol === "https:") {
         this.#blockedDocument = undefined;
         this.state.url = url.href;
       }
       this.#refresh();
-    });
+    };
+    events.on("Page.frameNavigated", committed);
+    events.on("Page.documentOpened", committed);
     events.on("Page.navigatedWithinDocument", ({ frameId, url }) => {
       if (frameId === this.#main) {
+        this.#finishNavigation();
         this.state.url = url;
         this.#refresh();
       }
     });
     events.on("Page.frameStoppedLoading", ({ frameId }) => {
       if (frameId === this.#main) {
+        this.#finishNavigation();
         this.state.loading = false;
         if (this.#refused) {
           this.state.error = this.#refused;
@@ -377,6 +477,7 @@ export class PreviewPage {
     event: Omit<Extract<ServerMessage, { type: "blocked" }>, "pageId">,
     document?: URL,
   ) {
+    if (document && this.#blockedNavigation(document)) return;
     if (document && event.canAllow) this.#blockedDocument = document;
     this.emit({ ...event, pageId: this.pageId });
   }
@@ -441,6 +542,8 @@ export class PreviewPage {
       this.#publish();
       return;
     }
+    if (!user && this.#blockedNavigation(new URL(url.url))) return;
+    this.#navigation ??= Promise.withResolvers<void>();
     if (user) {
       this.state.url = url.url;
       this.proxy.grant(new URL(url.url));
@@ -473,10 +576,12 @@ export class PreviewPage {
       deviceScaleFactor,
       mobile,
     });
+    if (this.#viewport !== viewport) return;
     await this.#send("Emulation.setTouchEmulationEnabled", { enabled: mobile });
     const version = await this.client.send<{ product: string }>(
       "Browser.getVersion",
     );
+    if (this.#viewport !== viewport) return;
     await this.#send("Emulation.setUserAgentOverride", {
       userAgent: mobile
         ? `Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${version.product.split("/")[1]} Mobile Safari/537.36`
@@ -509,12 +614,13 @@ export class PreviewPage {
     this.#dialog = undefined;
   }
   async active(value: boolean) {
-    if (!value) this.#dismiss();
+    if (!value && !this.share) this.#dismiss();
     if (this.#active === value) return;
     this.#active = value;
     this.#waiting = undefined;
     this.#latest = undefined;
     if (value) {
+      if (this.#dialog) this.emit(this.#dialog);
       this.#publish();
       await this.#startScreencast();
     } else await this.#send("Page.stopScreencast");
@@ -696,7 +802,7 @@ export class PreviewPage {
         return;
       }
       case "dialogResponse":
-        if (this.#dialog === m.dialogId)
+        if (this.#dialog?.dialogId === m.dialogId)
           return this.#send("Page.handleJavaScriptDialog", {
             accept: m.accept,
             promptText: m.promptText,

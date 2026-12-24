@@ -10,7 +10,7 @@ import type {
 import type { TerminalModes } from "./types.ts";
 import type { TerminalSnapshot } from "./types.ts";
 import type { IPtyForkOptions, IWindowsPtyForkOptions } from "node-pty";
-export const DAEMON_PROTOCOL = 22;
+export const DAEMON_PROTOCOL = 23;
 export interface DaemonScreenState {
   cursorX: number;
   cursorY: number;
@@ -77,8 +77,9 @@ export type DaemonRpc = {
     key: string,
     caller: CommandCaller,
     base?: string,
+    options?: { rotate?: boolean; prepareOnly?: boolean },
   ) => Record<string, string>;
-  retireRoute: (key: string) => void;
+  retireRoute: (key: string, expectedSession?: string) => void;
   hookRoute: (id: string) => string;
   retireHook: (id: string) => void;
   screen: (
@@ -108,5 +109,9 @@ export type DaemonRpc = {
 export type HostRpc = {
   data: (pid: number, data: PtyOutput) => void;
   event: (event: PtyEvent) => void;
-  command: (caller: CommandCaller, argv: unknown) => CommandResult;
+  command: (
+    caller: CommandCaller,
+    argv: unknown,
+    commandSessionId: string,
+  ) => CommandResult;
 };

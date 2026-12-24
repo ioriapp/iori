@@ -236,6 +236,7 @@ export function NoticeStack({
       className={cn(
         "fixed right-4 bottom-4 z-(--z-toast) grid max-w-[min(26.25rem,calc(100vw-2rem))] gap-2",
         "max-[700px]:right-2 max-[700px]:bottom-2 max-[700px]:left-2 max-[700px]:max-w-none",
+        "[body:has([data-iori-part=preview-share-bar])_&]:bottom-[calc(var(--removal-lower-bands-height,1.375rem)+0.5rem)]",
         "has-[>[data-iori-removal-failure=true]]:bottom-[calc(var(--removal-lower-bands-height,1.375rem)+1rem)]",
         "max-md:has-[>[data-iori-removal-failure=true]]:bottom-[calc(var(--removal-lower-bands-height,1.375rem)+0.5rem)]",
       )}

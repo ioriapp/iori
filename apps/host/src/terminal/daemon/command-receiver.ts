@@ -46,6 +46,7 @@ async function commandBase(base?: string): Promise<string> {
   }
 }
 interface CommandRoute<C> {
+  session: string;
   secret: Buffer;
   caller: C;
   directory: string;
@@ -62,18 +63,20 @@ export class CommandReceiver<C = Caller> {
   readonly #routes = new Map<string, CommandRoute<C>>();
   readonly #cleanup = new Set<Promise<void>>();
   #commands?: CommandDirectories;
-  readonly execute: (caller: C, argv: unknown) => Promise<CommandResult>;
-  constructor(execute: (caller: C, argv: unknown) => Promise<CommandResult>) {
+  readonly execute: (
+    caller: C,
+    argv: unknown,
+    commandSessionId: string,
+  ) => Promise<CommandResult>;
+  constructor(execute: CommandReceiver<C>["execute"]) {
     this.execute = execute;
   }
   async listen(root: string): Promise<void> {
     this.#commands = new CommandDirectories(root);
     await this.#commands.initialize();
   }
-  async register(
-    caller: C,
-    base?: string,
-  ): Promise<{ env: Record<string, string>; dispose: () => void }> {
+  /** Prepare paths for CLI arguments and instructions without authorizing setup. */
+  async prepare(base?: string) {
     const directory = await mkdtemp(
       join(await commandBase(base), "iori-team-"),
     );
@@ -85,10 +88,27 @@ export class CommandReceiver<C = Caller> {
       process.platform === "win32"
         ? directory
         : dirname(fileURLToPath(import.meta.resolve("@iori/terminal-native")));
+    const path = process.env.PATH ?? process.env.Path ?? "";
+    const env: Record<string, string> = {
+      IORI_COMMAND_BIN: bin,
+      PATH: bin + delimiter + path,
+      IORI_COMMAND_DIRECTORY: directory,
+      IORI_TEAM_FILES_DIRECTORY: this.#commands!.deliveryDirectory(directory),
+    };
+    return { env, dispose: () => this.#commands!.remove(directory) };
+  }
+  async register(
+    caller: C,
+    base?: string,
+    prepared?: Awaited<ReturnType<CommandReceiver<C>["prepare"]>>,
+  ) {
+    const { env } = prepared ?? (await this.prepare(base));
+    const directory = env.IORI_COMMAND_DIRECTORY!;
     const session = randomUUID();
     const secret = randomBytes(32);
     const route: CommandRoute<C> = {
       caller,
+      session,
       secret,
       directory,
       watcher: watch(directory, () => void this.#scan(route)),
@@ -99,22 +119,23 @@ export class CommandReceiver<C = Caller> {
     };
     route.watcher.on("error", () => {});
     this.#routes.set(session, route);
-    const path = process.env.PATH ?? process.env.Path ?? "";
+    const authorized: Record<string, string> = {
+      ...env,
+      IORI_COMMAND_SESSION: session,
+      IORI_COMMAND_AUTH: secret.toString("hex"),
+    };
     return {
-      env: {
-        IORI_COMMAND_BIN: bin,
-        PATH: bin + delimiter + path,
-        IORI_COMMAND_DIRECTORY: directory,
-        IORI_TEAM_FILES_DIRECTORY: this.#commands!.deliveryDirectory(directory),
-        IORI_COMMAND_SESSION: session,
-        IORI_COMMAND_AUTH: secret.toString("hex"),
-      },
+      session,
+      env: authorized,
       dispose: () => {
         this.#routes.delete(session);
         secret.fill(0);
         this.#retire(route);
       },
     };
+  }
+  hasSession(session: string) {
+    return this.#routes.has(session);
   }
   #scan(route: CommandRoute<C>): Promise<void> {
     route.changed = true;
@@ -170,7 +191,7 @@ export class CommandReceiver<C = Caller> {
     try {
       if ((await file.stat()).isFile()) {
         const credentials = await commandCredentials(file);
-        authenticated = this.#authenticatedRoute(credentials) !== undefined;
+        authenticated = this.#authenticatedRoute(credentials) === route;
       }
     } finally {
       await file.close();
@@ -201,7 +222,7 @@ export class CommandReceiver<C = Caller> {
       const info = await lstat(request);
       if (!info.isFile() || info.isSymbolicLink()) return;
       const input = await readFile(request, "utf8");
-      const result = await this.#handle(input);
+      const result = await this.#handle(route, input);
       await this.#writeResponse(request, result);
     } catch {
       // Never dump the request envelope or overwrite a pre-existing temp file.
@@ -214,17 +235,17 @@ export class CommandReceiver<C = Caller> {
       );
     }
   }
-  async #handle(input: string): Promise<CommandResult> {
+  async #handle(route: CommandRoute<C>, input: string): Promise<CommandResult> {
     let envelope: { session?: unknown; auth?: unknown; argv?: unknown };
     try {
       envelope = JSON.parse(input);
     } catch {
       return { ok: false, text: "Unauthorized iori call." };
     }
-    const route = this.#authenticatedRoute(envelope);
-    if (!route) return { ok: false, text: "Unauthorized iori call." };
+    if (this.#authenticatedRoute(envelope) !== route)
+      return { ok: false, text: "Unauthorized iori call." };
     try {
-      return await this.execute(route.caller, envelope.argv);
+      return await this.execute(route.caller, envelope.argv, route.session);
     } catch (error) {
       return commandFailure(error);
     }

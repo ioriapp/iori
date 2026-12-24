@@ -143,7 +143,7 @@ export function FileCreateDialog({
               </p>
             )}
           </div>
-          <DialogFooter className="mt-1 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <DialogFooter className="mt-1">
             <Button
               type="button"
               variant="outline"
@@ -270,7 +270,7 @@ export function FileRenameDialog({
               </p>
             )}
           </div>
-          <DialogFooter className="mt-1 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <DialogFooter className="mt-1">
             <Button
               type="button"
               variant="outline"
@@ -551,7 +551,7 @@ export function FileDeleteDialog({
             {error}
           </p>
         )}
-        <DialogFooter className="mt-1 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+        <DialogFooter className="mt-1">
           <Button
             type="button"
             variant="outline"

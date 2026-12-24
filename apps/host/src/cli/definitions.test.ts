@@ -279,6 +279,21 @@ test("追加の起動引数と設定はユーザーの指示とチームの指�
         "Review my changes",
       ]);
       assert.equal(launch.env!.IORI_CLI_HOOK_ENV_CONTEXT, text);
+      const ready = await buildCliLaunch(
+        definition,
+        id,
+        shell,
+        '-- "Review my changes"',
+        "2.4.4",
+        true,
+        undefined,
+        { ...options, browserPreviewReady: true },
+      );
+      assert.equal(
+        ready.env!.IORI_CLI_HOOK_ENV_CONTEXT,
+        text +
+          "\nWhen the user explicitly shares a Web Preview tab with you, use `iori preview --help` to inspect or interact with it.",
+      );
     }
   }
 });

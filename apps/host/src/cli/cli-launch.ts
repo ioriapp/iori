@@ -16,6 +16,7 @@ import type { CliDefinition, TeamLaunch } from "./definitions.ts";
 import { shellCommand, formatShellCommand } from "./shell-command.ts";
 
 export interface LaunchOptions {
+  browserPreviewReady?: boolean;
   cwd?: string;
   contextDirectory?: string;
   worktreeEnvironment?: Awaited<
@@ -117,15 +118,19 @@ export async function buildCliLaunch(
       : [];
   const activeHooks =
     hooksReady && (supportsHooks?.(version) ?? true) ? hooks : undefined;
-  const text =
-    options?.worktreeEnvironment && worktreeContext
-      ? portContext(Number(options.worktreeEnvironment.IORI_PORT))
-      : undefined;
   const ruleOption = { names: ["--rules"] };
   const rulesViaHook =
     worktreeContext === "rules" &&
     (startupArgumentsSet(savedArguments, shell, ruleOption) ||
       savedWords?.some((word) => word.value === "--"));
+  const text =
+    options?.worktreeEnvironment && worktreeContext
+      ? portContext(Number(options.worktreeEnvironment.IORI_PORT)) +
+        (options.browserPreviewReady
+          ? (worktreeContext === "rules" && !rulesViaHook ? " " : "\n") +
+            "When the user explicitly shares a Web Preview tab with you, use `iori preview --help` to inspect or interact with it."
+          : "")
+      : undefined;
   const channel =
     typeof worktreeContext === "object"
       ? worktreeContext

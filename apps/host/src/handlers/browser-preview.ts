@@ -34,6 +34,21 @@ export async function handleBrowserPreview(
       manager.allow(context.session.publicKey, sessionId, origin, scope);
       return respond({ ok: true });
     }
+    case "browserPreview.setDefaultAgentPermission":
+      return respond(
+        installation.setDefaultAgentPermission(request.params.permission),
+      );
+    case "browserPreview.shareInfo":
+      return respond(
+        manager.shareInfo(context.session.publicKey, request.params.sessionId),
+      );
+    case "browserPreview.startShare":
+      return respond(
+        manager.startShare(context.session.publicKey, request.params),
+      );
+    case "browserPreview.stopShare":
+      manager.stopShare(request.params.shareId, "user_stopped");
+      return respond({ ok: true });
     default:
       return request satisfies never;
   }

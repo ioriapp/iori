@@ -5,7 +5,6 @@ import {
   type TerminalViewAttributes,
   type TerminalPendingNotification,
 } from "@iori/protocol";
-import { createHash } from "node:crypto";
 import type { IDisposable } from "node-pty";
 import type { StoredTerminal, StoredWorktreeSetup } from "../store.ts";
 import type { CliHooks, ToolActivity } from "../cli/hooks.ts";
@@ -21,16 +20,13 @@ export interface TeamTerminalOptions {
   team: import("../cli/definitions.ts").TeamLaunch;
   env: Record<string, string>;
   conversation: string;
+  parentRouteId?: string;
   teamId?: string;
   role?: string;
   child?: string;
 }
 
 export type TeamChildIdentity = { child: string; conversation: string };
-
-function environmentHash(value: string): string {
-  return createHash("sha256").update(value).digest("base64");
-}
 
 export class TerminalSession {
   setup?: StoredWorktreeSetup;
@@ -92,11 +88,8 @@ export class TerminalSession {
   hooks?: CliHooks;
   approvalFile?: string;
   hookRoute?: { url: string; dispose: () => void };
-  /** A CLI typed in this shell puts the `iori` command's location on PATH. */
-  commandPath?: boolean;
   /** The non-secret command route inherited by this PTY. */
   commandSession?: string;
-  ptyEnvironmentHashes?: Record<string, string>;
   hookObserver?: ReturnType<NonNullable<CliHooks["observe"]>>;
   pendingCliCommand?: string;
   lineEditorReady?: LineEditorReady;
@@ -200,8 +193,17 @@ export class TerminalSession {
   }
 
   configureTeam(options: TeamTerminalOptions) {
-    const { team, env, conversation, role, teamId, child } = options;
-    this.teamOptions = { team, env, conversation, role, teamId, child };
+    const { team, env, conversation, role, teamId, child, parentRouteId } =
+      options;
+    this.teamOptions = {
+      team,
+      env,
+      conversation,
+      role,
+      teamId,
+      child,
+      parentRouteId,
+    };
     this.teamChild = child ? { child, conversation } : undefined;
     this.teamUnrestored = false;
   }
@@ -213,53 +215,9 @@ export class TerminalSession {
     this.exitDisposer = undefined;
   }
 
-  rememberPtyEnvironment(
-    env: Record<string, string | undefined>,
-    launchKeys: string[],
-  ) {
-    // Only compare CLI launch values, never snapshot the Host's environment.
-    const hashes: Record<string, string> = {};
-    for (const key of launchKeys) {
-      const value = env[key];
-      if (value !== undefined) hashes[key] = environmentHash(value);
-    }
-    if (env.IORI_CLI_HOOK_URL)
-      hashes.IORI_CLI_HOOK_URL = environmentHash(env.IORI_CLI_HOOK_URL);
-    this.ptyEnvironmentHashes = hashes;
-  }
-
-  canReuseShell(observed: boolean, env: Record<string, string> = {}) {
-    const hashes = this.ptyEnvironmentHashes;
-    if (!this.pty || !hashes) return false;
-    if (
-      this.teamOptions &&
-      !this.teamOptions.role &&
-      (!this.commandSession ||
-        this.commandSession !== this.teamOptions.env.IORI_COMMAND_SESSION)
-    )
-      return false;
-    if (
-      observed &&
-      (!this.hookRoute ||
-        hashes.IORI_CLI_HOOK_URL !== environmentHash(this.hookRoute.url))
-    )
-      return false;
-    const launchKeys = Object.keys(hashes).filter(
-      (key) => key !== "IORI_CLI_HOOK_URL",
-    );
-    return (
-      launchKeys.length === Object.keys(env).length &&
-      launchKeys.every(
-        (key) =>
-          Object.hasOwn(env, key) && hashes[key] === environmentHash(env[key]!),
-      )
-    );
-  }
-
   retireHook() {
     this.hookRoute?.dispose();
     this.hookRoute = undefined;
-    delete this.ptyEnvironmentHashes?.IORI_CLI_HOOK_URL;
   }
 
   resetInput() {

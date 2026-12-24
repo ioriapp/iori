@@ -141,6 +141,38 @@ test("同一性が一致しないプロセスを終わらせない", async (t) =
   assert.equal(isPidDead(pid), false);
 });
 
+test("準備中は認証情報を発行せず、古い経路の破棄は再発行後の経路に影響しない", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "iori-route-"));
+  const { channel } = await attachTerminalDaemon(root);
+  t.after(async () => {
+    channel.close();
+    await stopTerminalDaemon(root);
+    await rm(root, { recursive: true, force: true });
+  });
+  await channel.call("attach", { osc: [], csi: [] });
+  const caller = { conversation: "parent", child: "worker" };
+  const route = (options?: { rotate?: boolean; prepareOnly?: boolean }) =>
+    channel.call("commandRoute", caller.child, caller, root, options);
+  const prepared = await route({ prepareOnly: true });
+  assert.ok(!prepared.IORI_COMMAND_SESSION && !prepared.IORI_COMMAND_AUTH);
+  const first = await route();
+  assert.equal(first.IORI_COMMAND_DIRECTORY, prepared.IORI_COMMAND_DIRECTORY);
+  assert.ok(first.IORI_COMMAND_SESSION && first.IORI_COMMAND_AUTH);
+  const current = await route({ rotate: true });
+  assert.ok(current.IORI_COMMAND_SESSION && current.IORI_COMMAND_AUTH);
+  assert.notEqual(current.IORI_COMMAND_SESSION, first.IORI_COMMAND_SESSION);
+  await channel.call("retireRoute", caller.child, first.IORI_COMMAND_SESSION);
+  assert.equal(
+    (await route()).IORI_COMMAND_SESSION,
+    current.IORI_COMMAND_SESSION,
+  );
+  await channel.call("retireRoute", caller.child, current.IORI_COMMAND_SESSION);
+  assert.notEqual(
+    (await route()).IORI_COMMAND_SESSION,
+    current.IORI_COMMAND_SESSION,
+  );
+});
+
 // Restoring or resizing a screen does not advance its PTY output sequence.
 test("PTYの出力がなくても復元とサイズ変更が次の保存画面に反映される", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "iori-snapshot-"));

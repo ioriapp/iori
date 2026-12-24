@@ -51,6 +51,7 @@ export function useBrowserPreviewStream({
   const address = useRef(initialUrl);
   const handle = useRef<BrowserPreviewStreamHandle>(undefined);
   const closing = useRef(false);
+  const takingOver = useRef(false);
   const [attached, setAttached] = useState(false);
   const [failure, setFailure] = useState<PreviewFailure>();
   const [attempt, retry] = useState(0);
@@ -60,6 +61,10 @@ export function useBrowserPreviewStream({
     (command) => {
       const stream = handle.current;
       if (!stream || closing.current) return;
+      if (command.type === "takeover") {
+        if (takingOver.current) return;
+        takingOver.current = true;
+      }
       void stream.send({ ...command, pageId: stream.pageId }).catch(() => {
         if (stream === handle.current) fail();
       });
@@ -143,6 +148,8 @@ export function useBrowserPreviewStream({
               }
               if (message.pageId !== stream?.pageId) return;
               if (message.type === "state") address.current = message.url;
+              if (message.type === "share" && !message.share)
+                takingOver.current = false;
               receive(message);
             }),
           onFrame: (data) =>
@@ -176,6 +183,7 @@ export function useBrowserPreviewStream({
         await response.close().catch(() => undefined);
         return;
       }
+      takingOver.current = false;
       sentViewport.current = initial.viewport;
       handle.current = stream = response;
       session.current = stream.sessionId;

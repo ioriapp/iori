@@ -32,6 +32,7 @@ import {
   executeRawCommand,
   type Caller,
   type CommandCaller,
+  type CommandHandlers,
   type CommandResult,
 } from "../teams/local-command.ts";
 import type { TeamCommand, TeamInputKey } from "../teams/commands.ts";
@@ -63,6 +64,7 @@ export class TerminalManager {
   readonly #operationChains = new Map<string, Promise<void>>();
   continuedTerminals = false;
   onTerminalsLost?: () => void;
+  onDaemonReconnected?: () => void;
   onRestoreTeamTerminals?: (terminalId?: string) => Promise<void>;
   onPreviousParentRemoved?: (conversationId: string) => void;
   onCliExit?: (id: string, reason: "exit" | "user") => void | Promise<void>;
@@ -77,11 +79,15 @@ export class TerminalManager {
   onCliProcessesChanged?: () => void;
   onDelivered?: (id: string) => void;
   onPendingDeliveriesLost?: (ids: Set<string>) => void;
+  onCliCommandSessionEnded?: TerminalRuntime["onCliCommandSessionEnded"];
+  onPreviewCommand?: CommandHandlers["preview"];
+  browserPreviewReady?: () => boolean;
   onCliResumed?: (terminalId: string) => void;
   onUsageChanged?: () => void;
   onTeamCommand?: (
     caller: Caller,
     command: TeamCommand,
+    commandSessionId?: string,
   ) => Promise<CommandResult>;
   /** The Terminal of a team's parent or child, for its Forge commands. */
   onTeamTerminal?: (caller: Caller) => string | undefined;
@@ -140,18 +146,20 @@ export class TerminalManager {
           console.error("Terminal event processing failed");
         }
       },
-      command: (caller, argv) =>
+      command: (caller, argv, commandSessionId) =>
         executeRawCommand(
           {
-            team: (caller, command) => {
+            preview: this.onPreviewCommand,
+            team: (caller, command, session) => {
               if (!this.onTeamCommand)
                 throw new Error("Team command handler unavailable");
-              return this.onTeamCommand(caller, command);
+              return this.onTeamCommand(caller, command, session);
             },
             forge: (caller, command) => this.#readForge(caller, command),
           },
           caller,
           argv,
+          commandSessionId,
         ),
     } satisfies Handlers<HostRpc>;
     const screens = await this.#channel.call(
@@ -192,6 +200,10 @@ export class TerminalManager {
     this.#runtime.onCliProcessesChanged = () => this.onCliProcessesChanged?.();
     this.#runtime.onDelivered = (id) => this.onDelivered?.(id);
     this.#runtime.onPendingDeliveriesLost = this.onPendingDeliveriesLost;
+    this.#runtime.browserPreviewReady = () =>
+      this.browserPreviewReady?.() ?? false;
+    this.#runtime.onCliCommandSessionEnded = (info) =>
+      this.onCliCommandSessionEnded?.(info);
     this.#runtime.onCliResumed = (id) => this.onCliResumed?.(id);
     await this.#runtime.restore(screens);
     this.#runtime.setRepeatedOutputEnabled(this.#repeatedOutputEnabled);
@@ -211,6 +223,7 @@ export class TerminalManager {
             for (const terminal of this.#store.listTerminals())
               this.refreshSummary(terminal.id);
             if (!this.continuedTerminals) this.onTerminalsLost?.();
+            this.onDaemonReconnected?.();
             this.onCliProcessesChanged?.();
             if (this.#eventsReady) await this.activateTeamEvents();
           });
@@ -248,8 +261,23 @@ export class TerminalManager {
   bindDelivery(id: string, delivered: () => void, terminalId?: string) {
     this.#runtime.bindDelivery(id, delivered, terminalId);
   }
-  retireCommand(key: string) {
-    return this.#channel.call("retireRoute", key).catch(() => {});
+  retireCommand(key: string, expectedSession?: string) {
+    return this.#channel
+      .call("retireRoute", key, expectedSession)
+      .catch(() => {});
+  }
+  listShareableAgents(worktreePath: string) {
+    return this.#runtime.listShareableAgents(worktreePath);
+  }
+  resolveCommandSession(commandSessionId: string) {
+    return this.#runtime.resolveCommandSession(commandSessionId);
+  }
+  commandSessionEnded(
+    id: string,
+    reason: "reported" | "replaced",
+    expectedSession?: string,
+  ) {
+    this.#runtime.commandSessionEnded(id, reason, expectedSession);
   }
   get preservesTerminals() {
     return !this.#channel.socket.destroyed;
@@ -412,10 +440,21 @@ export class TerminalManager {
   teamCommandDirectory(id: string) {
     return cliDefinitions.find((d) => d.id === id)?.teamCommandDirectory?.();
   }
-  async registerCommand(caller: Caller, base?: string) {
+  async registerCommand(
+    caller: Caller,
+    base?: string,
+    options?: { rotate?: boolean; prepareOnly?: boolean },
+  ) {
     const key = commandKey(caller);
-    const env = await this.#channel.call("commandRoute", key, caller, base);
-    return { env, dispose: () => this.retireCommand(key) };
+    const env = await this.#channel.call(
+      "commandRoute",
+      key,
+      caller,
+      base,
+      options,
+    );
+    const session = env.IORI_COMMAND_SESSION;
+    return { env, session, dispose: () => this.retireCommand(key, session) };
   }
   markTeamTerminalUnrestored(id: string) {
     this.#runtime.markTeamTerminalUnrestored(id);

@@ -138,7 +138,7 @@ test("繋ぎ直し後のシェルが残っていてもHost再起動後に親を�
     );
   }));
 
-test("チームの経路が同じなら親の再開で既存シェルの状態を保つ", (t) =>
+test("親の再開時に復旧シェルの状態を引き継がず新しい経路でチームコマンドを実行できる", (t) =>
   runHostTest(t, async ({ client, dataRoot, stage }) => {
     stage("チームの親からiori tasksを実行する");
     const parent = await launchParent(client, dataRoot);
@@ -160,12 +160,13 @@ test("チームの経路が同じなら親の再開で既存シェルの状態�
         : "export IORI_TEST_SHELL_STATE=preserved; printf '%s%s\\n' 'SHELL_' 'PREPARED'\r",
     );
     await pty.output("SHELL_PREPARED");
-    stage("同じ経路で親を再開する");
+    stage("新しい経路で親を再開する");
     await client.request("cli.resume", { terminalId: parent.id });
     await readyStartup(pty, parent.startup);
-    await actorCommand(pty, "same-route", ["tasks"]);
-    const output = await pty.output("ACTOR_RESULT:same-route:");
-    assert.ok(output.includes("ACTOR_SHELL_STATE:preserved"));
+    await actorCommand(pty, "new-route", ["tasks"]);
+    const output = await pty.output("ACTOR_RESULT:new-route:");
+    assert.match(output, /ACTOR_SHELL_STATE:\r?\n/u);
+    assert.ok(!output.includes("ACTOR_SHELL_STATE:preserved"));
   }));
 
 test("最初の指示を引数で受けるCLIの親は、再開の時に指示を受け直さない", (t) =>

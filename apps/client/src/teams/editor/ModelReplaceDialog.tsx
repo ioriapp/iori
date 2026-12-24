@@ -1089,7 +1089,7 @@ export function ModelReplaceDialog({
               </div>
             </div>
           )}
-          <DialogFooter className="shrink-0 sm:flex-col-reverse md:flex-row md:justify-end short-landscape:max-w-[55%] short-landscape:flex-row">
+          <DialogFooter className="shrink-0 short-landscape:max-w-[55%] short-landscape:flex-row">
             <Button
               type="button"
               variant="outline"

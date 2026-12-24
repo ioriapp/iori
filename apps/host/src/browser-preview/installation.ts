@@ -19,6 +19,13 @@ export interface BrowserPreviewManagerOptions {
   >;
   managementPorts: () => number[];
   publish: (status: Status) => void;
+  shareableAgent?: (
+    worktreePath: string,
+    terminalId: string,
+  ) => { commandSessionId: string; cliName: string } | undefined;
+  resolveCommandSession?: (
+    id: string,
+  ) => { terminalId: string; worktreePath: string } | undefined;
   browserPath?: string;
   manifest?: Manifest;
   fetcher?: Fetcher;
@@ -27,6 +34,7 @@ type Config = Pick<
   Status,
   "source" | "browserPath" | "browserName" | "browserVersion" | "allowNoSandbox"
 > & {
+  defaultAgentPermission?: Status["defaultAgentPermission"];
   allowedWorktreeOrigins: Record<string, string[]>;
   verified?: boolean;
   diagnostics?: Status["diagnostics"];
@@ -50,6 +58,7 @@ export class Installation {
   readonly options: BrowserPreviewManagerOptions;
   readonly manifest?: Manifest;
   readonly sessions: () => Status["activeSessions"];
+  readonly shares: () => Status["activeShares"];
   config: Config;
   fontConfig?: string;
   #state: Status["state"];
@@ -63,11 +72,13 @@ export class Installation {
   constructor(
     options: BrowserPreviewManagerOptions,
     sessions: () => Status["activeSessions"],
+    shares: () => Status["activeShares"],
   ) {
     this.options = options;
     this.root = join(options.root, "browser-preview");
     this.manifest = options.manifest ?? release;
     this.sessions = sessions;
+    this.shares = shares;
     const stored = options.store.browserPreviewConfig();
     this.config = stored ? JSON.parse(stored) : empty();
     this.#state = !this.config.source
@@ -99,6 +110,8 @@ export class Installation {
       diskUsageBytes: this.#runtimeBytes,
       profileDataBytes: this.#profileBytes,
       activeSessions: this.sessions(),
+      defaultAgentPermission: this.config.defaultAgentPermission ?? "view",
+      activeShares: this.shares(),
       maxSessions: 4,
     };
   }
@@ -134,6 +147,14 @@ export class Installation {
       this.changed();
     }
     return this.#task ?? Promise.resolve(this.status);
+  }
+  setDefaultAgentPermission(
+    permission: NonNullable<Status["defaultAgentPermission"]>,
+  ) {
+    this.config.defaultAgentPermission = permission;
+    this.save();
+    this.changed();
+    return this.status;
   }
   async setAllow(allow: boolean) {
     if (process.platform !== "linux")
@@ -225,6 +246,7 @@ export class Installation {
       );
       signal.throwIfAborted();
       next.allowedWorktreeOrigins = this.config.allowedWorktreeOrigins;
+      next.defaultAgentPermission = this.config.defaultAgentPermission;
       next.verified = result.ready;
       next.diagnostics = result.diagnostics;
       this.config = next;

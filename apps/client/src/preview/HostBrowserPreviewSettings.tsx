@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { useUiTranslation } from "../components/use-ui-translation.ts";
+import { PreviewStopButton } from "./BrowserPreviewShareBar.tsx";
 import {
   FieldRow,
   PageBody,
@@ -31,6 +33,7 @@ import {
 import {
   compactPreviewAddress,
   previewCapacity,
+  previewPermissions,
 } from "./browser-preview-helpers.ts";
 import {
   useBrowserPreviewStatus,
@@ -75,6 +78,7 @@ function SettingsBody({
   strings: BrowserPreviewStrings;
 }) {
   const { connected, pending } = preview;
+  const t = useUiTranslation();
   const status = preview.status!;
   const [source, setSource] = useState<string>();
   const [confirm, setConfirm] = useState<"clear" | "uninstall">();
@@ -176,6 +180,52 @@ function SettingsBody({
                 {previewCapacity(status.diskUsageBytes)}
               </FieldRow>
             )}
+          <FieldRow label={t("Default Agent share permission")}>
+            <Select
+              disabled={disabled}
+              value={status.defaultAgentPermission ?? "view"}
+              onValueChange={(value) =>
+                void preview.setDefaultAgentPermission(
+                  value === "control" ? "control" : "view",
+                )
+              }
+            >
+              <SelectTrigger
+                aria-label={t("Default Agent share permission")}
+                className="max-w-full"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {Object.entries(previewPermissions).map(([key, label]) => (
+                  <SelectItem key={key} value={key}>
+                    {t(label)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </FieldRow>
+          {status.activeShares?.map((share) => (
+            <FieldRow
+              key={share.shareId}
+              label={
+                <span className="[overflow-wrap:anywhere]">
+                  <Badge variant="running">{t("Sharing")}</Badge> {share.origin}
+                </span>
+              }
+              description={[
+                share.worktreePath,
+                share.agentLabel,
+                t(previewPermissions[share.permission]),
+              ].join(" · ")}
+            >
+              <PreviewStopButton
+                hostKey={preview.hostKey!}
+                shareId={share.shareId}
+                disabled={!connected}
+              />
+            </FieldRow>
+          ))}
           <FieldRow label={s.data} description={s.clearScope}>
             <Button
               variant="outline"

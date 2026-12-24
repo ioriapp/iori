@@ -3,13 +3,18 @@ import {
   useCallback,
   useContext,
   useLayoutEffect,
+  useRef,
   useState,
   type ComponentProps,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
 import type { SerializedDockview } from "dockview-react";
-import { PanelView, type WorkspaceTab } from "../workspace-panel.tsx";
+import {
+  focusAfterDockLayout,
+  PanelView,
+  type WorkspaceTab,
+} from "../workspace-panel.tsx";
 
 // PR creation lives in CI. Terminals keep their own mount, focus and size
 // handling in each layout.
@@ -17,7 +22,11 @@ function retainsEditor(tab: WorkspaceTab) {
   return tab.kind === "files" || tab.kind === "file" || tab.kind === "ci";
 }
 
-type Slot = { element: HTMLDivElement; visible: boolean };
+type Slot = {
+  element: HTMLDivElement;
+  visible: boolean;
+  signal: AbortSignal;
+};
 type RegisterSlot = (id: string, slot: Slot) => () => void;
 const PanelSlots = createContext<RegisterSlot | null>(null);
 
@@ -26,7 +35,18 @@ export function PanelSlot(props: ComponentProps<typeof PanelView>) {
   const { panelId, visible } = props;
   const attach = useCallback(
     (element: HTMLDivElement | null) => {
-      if (element) return register?.(panelId, { element, visible });
+      if (!element || !register) return;
+      const controller = new AbortController();
+      const unregister = register(panelId, {
+        element,
+        visible,
+        signal: controller.signal,
+      });
+      return () => {
+        // Chromium can fire focusout while the old slot is still connected.
+        controller.abort();
+        unregister();
+      };
     },
     [register, panelId, visible],
   );
@@ -39,10 +59,36 @@ export function PanelSlot(props: ComponentProps<typeof PanelView>) {
 
 function PanelPortal({
   slot,
+  switchingLayout,
   ...props
-}: Omit<ComponentProps<typeof PanelView>, "visible"> & { slot?: Slot }) {
+}: Omit<ComponentProps<typeof PanelView>, "visible"> & {
+  slot?: Slot;
+  switchingLayout: boolean;
+}) {
   const [container] = useState(() => document.createElement("div"));
   const [mounted, setMounted] = useState(false);
+  const focused = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (!slot?.visible) return;
+    const focusIn = (event: FocusEvent) => {
+      if (event.target instanceof HTMLElement) focused.current = event.target;
+    };
+    const focusOut = ({ relatedTarget }: FocusEvent) => {
+      if (
+        container.isConnected &&
+        !(relatedTarget instanceof Node && container.contains(relatedTarget))
+      ) {
+        focused.current = null;
+      }
+    };
+    container.addEventListener("focusin", focusIn, { signal: slot.signal });
+    container.addEventListener("focusout", focusOut, { signal: slot.signal });
+    return () => {
+      container.removeEventListener("focusin", focusIn);
+      container.removeEventListener("focusout", focusOut);
+    };
+  }, [container, slot]);
+
   const element = slot?.element;
   useLayoutEffect(() => {
     if (!element) return;
@@ -53,6 +99,40 @@ function PanelPortal({
     setMounted(true);
     return () => container.remove();
   }, [element, container]);
+  useLayoutEffect(() => {
+    const target = focused.current;
+    if (!target || !mounted || switchingLayout) return;
+    if (!slot?.visible) {
+      focused.current = null;
+      return;
+    }
+    if (document.activeElement === target) return;
+    const canRestore = () =>
+      (!document.activeElement || document.activeElement === document.body) &&
+      target.isConnected &&
+      container.contains(target) &&
+      !target.matches(":disabled");
+    if (!canRestore()) {
+      focused.current = null;
+      return;
+    }
+    // Dockview's overlay starts with visibility:hidden even when its
+    // contents already have client rects.
+    const visible = () =>
+      target.getClientRects().length > 0 &&
+      getComputedStyle(target).visibility === "visible";
+    if (visible()) {
+      target.focus({ preventScroll: true });
+      return;
+    }
+    return focusAfterDockLayout(target, (takeFocus) => {
+      if (focused.current !== target || document.activeElement === target)
+        return;
+      focused.current = null;
+      if (takeFocus && canRestore() && visible())
+        target.focus({ preventScroll: true });
+    });
+  }, [container, mounted, slot, switchingLayout]);
   return mounted
     ? createPortal(
         <PanelView {...props} visible={slot?.visible ?? false} />,
@@ -98,23 +178,24 @@ export function RetainedPanels({
   return (
     <PanelSlots.Provider value={register}>
       {children}
-      {tabs
-        .filter(retainsEditor)
-        .flatMap((tab) =>
-          (byTab.get(tab.id) ?? [tab.id]).map((panelId, index) => (
-            <PanelPortal
-              key={panelId}
-              tab={tab}
-              panelId={panelId}
-              slot={
-                slots.get(panelId) ??
-                (index === 0 ? slots.get(`mobile:${tab.id}`) : undefined)
-              }
-              renderPanel={renderPanel}
-              t={t}
-            />
-          )),
-        )}
+      {tabs.filter(retainsEditor).flatMap((tab) =>
+        (byTab.get(tab.id) ?? [tab.id]).map((panelId, index) => (
+          <PanelPortal
+            key={panelId}
+            tab={tab}
+            panelId={panelId}
+            // Dockview registers its panels after the mobile slots unmount.
+            // Tab switches retain slots and change their visibility.
+            switchingLayout={slots.size === 0}
+            slot={
+              slots.get(panelId) ??
+              (index === 0 ? slots.get(`mobile:${tab.id}`) : undefined)
+            }
+            renderPanel={renderPanel}
+            t={t}
+          />
+        )),
+      )}
     </PanelSlots.Provider>
   );
 }

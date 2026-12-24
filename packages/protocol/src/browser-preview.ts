@@ -215,6 +215,57 @@ const activeSession = v.object({
   title: optionalField(v.string()),
   clientLabel: optionalField(v.string()),
 });
+const agentPermission = v.picklist(["view", "control"]);
+const agentActionKind = v.picklist([
+  "inspect",
+  "click",
+  "fill",
+  "press",
+  "scroll",
+  "reload",
+  "viewport",
+  "errors",
+  "screenshot",
+]);
+const shareStopReason = v.picklist([
+  "user_stopped",
+  "user_took_over",
+  "expired",
+  "navigation",
+  "agent_exited",
+  "agent_stopped",
+  "session_closed",
+  "page_error",
+]);
+const shareSummary = v.object({
+  shareId: identifier,
+  // activeSessions と同じ表示用 ID を使い、再接続用の ID は含めない。
+  displaySessionId: identifier,
+  worktreePath: identifier,
+  origin: identifier,
+  terminalId: identifier,
+  agentLabel: v.string(),
+  permission: agentPermission,
+  status: v.picklist(["idle", "acting"]),
+  lastAction: optionalField(agentActionKind),
+  expiresAt: integer(0),
+  includesPriorErrors: v.boolean(),
+});
+const errorSummary = v.object({
+  id: integer(1),
+  at: integer(0),
+  kind: v.picklist([
+    "console_error",
+    "exception",
+    "request_failed",
+    "http_error",
+  ]),
+  message: v.string(),
+  status: optionalField(integer(100, 599)),
+  method: optionalField(v.string()),
+  url: optionalField(v.string()),
+  source: optionalField(v.string()),
+});
 const bytes = optionalField(integer(0));
 const status = v.object({
   state,
@@ -238,6 +289,9 @@ const status = v.object({
   ),
   diagnostics: optionalField(diagnostics),
   activeSessions: v.array(activeSession),
+  // 旧 Host で省略された場合は閲覧のみとして扱う。
+  defaultAgentPermission: optionalField(agentPermission),
+  activeShares: optionalField(v.array(shareSummary)),
   maxSessions: integer(1),
   profileDataBytes: bytes,
   fontBundleInstalled: optionalField(v.boolean()),
@@ -252,6 +306,17 @@ export type BrowserPreviewDiagnostics = v.InferOutput<typeof diagnostics>;
 export type BrowserPreviewActiveSessionSummary = v.InferOutput<
   typeof activeSession
 >;
+export type BrowserPreviewAgentPermission = v.InferOutput<
+  typeof agentPermission
+>;
+export type BrowserPreviewAgentActionKind = v.InferOutput<
+  typeof agentActionKind
+>;
+export type BrowserPreviewShareStopReason = v.InferOutput<
+  typeof shareStopReason
+>;
+export type BrowserPreviewShareSummary = v.InferOutput<typeof shareSummary>;
+export type BrowserPreviewErrorSummary = v.InferOutput<typeof errorSummary>;
 export type BrowserPreviewStatus = v.InferOutput<typeof status>;
 
 export function parseBrowserPreviewStatus(
@@ -297,6 +362,46 @@ export const browserPreviewMethods = {
   ),
   "browserPreview.allowOrigin": method(
     v.object({ sessionId: identifier, ...originPermission }),
+    schema(v.object({ ok: v.literal(true) })),
+  ),
+  "browserPreview.setDefaultAgentPermission": method(
+    v.object({ permission: agentPermission }),
+    statusResult,
+  ),
+  "browserPreview.shareInfo": method(
+    v.object({ sessionId: identifier }),
+    schema(
+      v.object({
+        origin: v.string(),
+        pageGeneration: integer(0),
+        canShare: v.boolean(),
+        reason: v.optional(
+          v.picklist([
+            "not_ready",
+            "no_origin",
+            "already_shared",
+            "error_page",
+            "worktree_already_shared",
+          ]),
+        ),
+        priorErrors: v.array(errorSummary),
+        activeShare: v.optional(shareSummary),
+      }),
+    ),
+  ),
+  "browserPreview.startShare": method(
+    v.object({
+      sessionId: identifier,
+      terminalId: identifier,
+      permission: agentPermission,
+      includePriorErrors: v.boolean(),
+      expectedOrigin: identifier,
+      expectedPageGeneration: integer(0),
+    }),
+    schema(v.object({ share: shareSummary })),
+  ),
+  "browserPreview.stopShare": method(
+    v.object({ shareId: identifier }),
     schema(v.object({ ok: v.literal(true) })),
   ),
 };
@@ -422,6 +527,7 @@ const clientMessage = v.variant("type", [
   }),
   v.object({ type: v.literal("dismissSelect"), pageId, selectId: identifier }),
   v.object({ type: v.literal("allowOrigin"), pageId, ...originPermission }),
+  v.object({ type: v.literal("takeover"), pageId }),
   v.object({
     type: v.literal("frameAck"),
     pageId,
@@ -440,6 +546,20 @@ const rect = v.optional(
   v.object({ ...coordinates, width: finite, height: finite }),
 );
 const serverMessage = v.variant("type", [
+  v.object({
+    type: v.literal("share"),
+    pageId,
+    share: v.optional(shareSummary),
+    stoppedReason: v.optional(shareStopReason),
+  }),
+  v.object({
+    type: v.literal("agentViewport"),
+    pageId,
+    mode: v.picklist(["auto", "desktop", "mobile"]),
+    width: viewport.entries.width,
+    height: viewport.entries.height,
+    mobile: viewport.entries.mobile,
+  }),
   v.object({
     type: v.literal("state"),
     pageId,

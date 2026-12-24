@@ -26,7 +26,16 @@ export type CliCaller = { terminal: string };
 /** The CLI that called `iori`. The Host gave it this identity with its route. */
 export type CommandCaller = Caller | CliCaller;
 export type CommandHandlers = {
-  team: (caller: Caller, command: TeamCommand) => Promise<CommandResult>;
+  preview?: (
+    caller: CommandCaller,
+    argv: string[],
+    commandSessionId: string,
+  ) => Promise<CommandResult>;
+  team: (
+    caller: Caller,
+    command: TeamCommand,
+    commandSessionId: string,
+  ) => Promise<CommandResult>;
   forge: (
     caller: CommandCaller,
     command: ForgeCommand,
@@ -37,9 +46,20 @@ export function executeRawCommand(
   handlers: CommandHandlers,
   caller: CommandCaller,
   argv: unknown,
+  commandSessionId: string,
 ): Promise<CommandResult> {
-  const team = "conversation" in caller;
   try {
+    if (Array.isArray(argv) && argv[0] === "preview") {
+      if (!handlers.preview || !argv.every((arg) => typeof arg === "string"))
+        return Promise.resolve({
+          ok: false,
+          text: "Web Preview is not available.",
+        });
+      return handlers
+        .preview(caller, argv, commandSessionId)
+        .catch(commandFailure);
+    }
+    const team = "conversation" in caller;
     if (Array.isArray(argv) && (!argv.length || argv.includes("--help")))
       return Promise.resolve({
         ok: true,
@@ -55,7 +75,9 @@ export function executeRawCommand(
             ? `Only a CLI in an iori team conversation can use iori ${String(argv[0])}.\n${forgeCommandHelp}`
             : forgeCommandHelp,
       });
-    return handlers.team(caller, parseCommand(argv)).catch(commandFailure);
+    return handlers
+      .team(caller, parseCommand(argv), commandSessionId)
+      .catch(commandFailure);
   } catch (error) {
     return Promise.resolve(commandFailure(error));
   }
@@ -64,7 +86,7 @@ export class LocalTeamCommand extends CommandReceiver {
   constructor(
     execute: (caller: Caller, command: TeamCommand) => Promise<CommandResult>,
   ) {
-    super((caller, argv) =>
+    super((caller, argv, session) =>
       executeRawCommand(
         {
           team: execute,
@@ -73,6 +95,7 @@ export class LocalTeamCommand extends CommandReceiver {
         },
         caller,
         argv,
+        session,
       ),
     );
   }

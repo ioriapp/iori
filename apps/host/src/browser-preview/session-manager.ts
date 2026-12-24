@@ -5,6 +5,9 @@ import { connect } from "node:net";
 import { applyEdits, modify } from "jsonc-parser";
 import {
   normalizeBrowserPreviewUrl,
+  type ResultByMethod,
+  type RequestParamsByMethod,
+  type BrowserPreviewShareStopReason as StopReason,
   type BrowserPreviewOpenStream as Open,
   type BrowserPreviewOpenResponse as Response,
   type BrowserPreviewClientMessage as Message,
@@ -19,6 +22,8 @@ import {
 import { PreviewProxy, loopback } from "./proxy.ts";
 import { fontSettings } from "./diagnostics.ts";
 import { CdpClient } from "./cdp-client.ts";
+import { previewHelp } from "../preview-commands.ts";
+import { AgentBridge, noShare } from "./agent-bridge.ts";
 import { PreviewPage } from "./page.ts";
 
 type Reason = Extract<Event, { type: "expired" }>["reason"];
@@ -35,6 +40,7 @@ type Session = {
   key: string;
   page: PreviewPage;
   channel?: Channel;
+  share?: AgentBridge;
   temporary?: string;
   timer?: NodeJS.Timeout;
 };
@@ -88,17 +94,165 @@ export class BrowserPreviewManager {
   #nextId = 0;
   #pending: Promise<void>;
   constructor(options: BrowserPreviewManagerOptions) {
-    this.installation = new Installation(options, () =>
-      Array.from(this.#sessions.values(), (s) => ({
-        sessionId: s.displayId,
-        worktreePath: s.worktreePath,
-        url: s.page.state.url.split(/[?#]/u, 1)[0]!,
-        title: s.page.state.title,
-      })),
+    this.installation = new Installation(
+      options,
+      () =>
+        Array.from(this.#sessions.values(), (s) => ({
+          sessionId: s.displayId,
+          worktreePath: s.worktreePath,
+          url: s.page.state.url.split(/[?#]/u, 1)[0]!,
+          title: s.page.state.title,
+        })),
+      () => this.activeShares(),
     );
-    this.#pending = this.#cleanupTemporary().catch(() =>
-      console.error("iori-host temporary preview profile cleanup failed"),
+    this.#pending = Promise.all([
+      this.#cleanupTemporary().catch(() =>
+        console.error("iori-host temporary preview profile cleanup failed"),
+      ),
+      rm(join(this.installation.root, "share-shots"), remove).catch(() =>
+        console.error("iori-host preview screenshot cleanup failed"),
+      ),
+    ]).then(() => undefined);
+  }
+  #owned(key: string, id: string) {
+    const session = this.#sessions.get(id);
+    if (!session || session.key !== key)
+      throw new ReadingFailure("invalid_request", "Unknown preview session");
+    return session;
+  }
+  activeShares() {
+    return [...this.#sessions.values()].flatMap((s) =>
+      s.share ? [s.share.summary] : [],
     );
+  }
+  reconcileShares() {
+    for (const { share } of this.#sessions.values()) share?.valid();
+  }
+  shareInfo(
+    key: string,
+    id: string,
+  ): ResultByMethod["browserPreview.shareInfo"] {
+    const session = this.#owned(key, id);
+    const { page, worktreePath } = session;
+    const { committedOrigin: origin, pageGeneration } = page;
+    const activeShare = session.share?.summary;
+    const reason = activeShare
+      ? "already_shared"
+      : [...this.#sessions.values()].some(
+            (s) => s.share && s.worktreePath === worktreePath,
+          )
+        ? "worktree_already_shared"
+        : page.errorPage
+          ? "error_page"
+          : !pageGeneration || page.navigation
+            ? "not_ready"
+            : !origin
+              ? "no_origin"
+              : undefined;
+    return {
+      origin,
+      pageGeneration,
+      canShare: !reason,
+      reason,
+      priorErrors: page.errors.entries,
+      activeShare,
+    };
+  }
+  #publishShare(session: Session, stoppedReason?: StopReason) {
+    session.channel?.send({
+      type: "share",
+      pageId: session.page.pageId,
+      share: session.share?.summary,
+      stoppedReason,
+    });
+    this.installation.changed();
+  }
+  startShare(
+    key: string,
+    params: RequestParamsByMethod["browserPreview.startShare"],
+  ) {
+    const {
+      sessionId,
+      terminalId,
+      expectedOrigin,
+      expectedPageGeneration,
+      permission,
+      includePriorErrors,
+    } = params;
+    const session = this.#owned(key, sessionId);
+    const { page, worktreePath } = session;
+    const { options, root } = this.installation;
+    const { canShare, origin, pageGeneration } = this.shareInfo(key, sessionId);
+    // The confirmation is for the exact document the user saw. The request
+    // may arrive after a redirect or even a same-origin reload.
+    const confirmedDocument =
+      expectedOrigin === origin && expectedPageGeneration === pageGeneration;
+    if (
+      !canShare ||
+      !confirmedDocument ||
+      [...this.#sessions.values()].some(
+        (s) => s.share?.summary.terminalId === terminalId,
+      )
+    )
+      throw new ReadingFailure("invalid_request", "Cannot share this preview");
+    const agent = options.shareableAgent?.(worktreePath, terminalId);
+    const current = () => {
+      const resolved =
+        agent && options.resolveCommandSession?.(agent.commandSessionId);
+      return (
+        resolved?.terminalId === terminalId &&
+        resolved.worktreePath === worktreePath
+      );
+    };
+    if (!agent?.commandSessionId || !current())
+      throw new ReadingFailure("invalid_request", "Agent unavailable");
+    const shareId = randomUUID();
+    const bridge = new AgentBridge({
+      page,
+      root,
+      current,
+      commandSessionId: agent.commandSessionId,
+      summary: {
+        shareId,
+        displaySessionId: session.displayId,
+        worktreePath,
+        terminalId,
+        agentLabel: agent.cliName,
+        origin,
+        permission,
+        includesPriorErrors: includePriorErrors,
+        status: "idle",
+        expiresAt: Date.now() + 15 * 60_000,
+      },
+      changed: () => this.#publishShare(session),
+      stop: (reason) => this.stopShare(shareId, reason),
+    });
+    session.share = bridge;
+    if (!session.channel) this.#scheduleIdleClose(session);
+    this.#publishShare(session);
+    return { share: bridge.summary };
+  }
+  stopShare(shareId: string, reason: StopReason) {
+    for (const session of this.#sessions.values()) {
+      const { share } = session;
+      if (share?.summary.shareId !== shareId) continue;
+      session.share = undefined;
+      share.close();
+      this.#publishShare(session, reason);
+      return;
+    }
+  }
+  commandSessionEnded(id: string) {
+    for (const { share } of this.#sessions.values())
+      if (share?.commandSessionId === id)
+        this.stopShare(share.summary.shareId, "agent_exited");
+  }
+  command(id: string, argv: string[]) {
+    if (argv[1] === "--help")
+      return Promise.resolve({ ok: true, text: previewHelp });
+    for (const { share } of this.#sessions.values())
+      if (share?.commandSessionId === id) return share.command(argv);
+    return Promise.resolve(noShare);
   }
   async #cleanupTemporary(path?: string) {
     const { root } = this.installation;
@@ -182,6 +336,7 @@ export class BrowserPreviewManager {
       assignedPort: () => options.store.assignedPort(worktreePath),
       allowed: () =>
         this.installation.config.allowedWorktreeOrigins[worktreePath] ?? [],
+      sharedOrigin: () => page?.share?.origin,
       blocked: (event, document) => page.blocked(event, document),
       failed: (document) => page.failed(document),
     });
@@ -264,9 +419,9 @@ export class BrowserPreviewManager {
           const same = (s: Session) =>
             s.key === channel.key && s.worktreePath === open.worktreePath;
           for (const s of [...this.#detached])
-            if (same(s)) await this.#close(s, "closed");
+            if (same(s) && !s.share) await this.#close(s, "closed");
           if (this.#sessions.size >= maxSessions) {
-            const oldest = this.#detached.values().next().value;
+            const oldest = [...this.#detached].find((s) => !s.share);
             if (!oldest) return failure("session_limit");
             await this.#close(oldest, "idle");
           }
@@ -291,7 +446,16 @@ export class BrowserPreviewManager {
         // Return the stream immediately so closeSession works even if the
         // renderer is stalled. Dispatch in order before new input can arrive.
         void page.active(false).catch(() => undefined);
-        void page.resize(open.viewport).catch(() => undefined);
+        if (!session.share?.overridesViewport)
+          void page.resize(open.viewport).catch(() => undefined);
+        if (session.share?.valid()) {
+          channel.send({
+            type: "share",
+            pageId: page.pageId,
+            share: session.share.summary,
+          });
+          session.share.syncViewport();
+        }
         void page.color(open.colorScheme).catch(() => undefined);
         void page.active(true).catch(() => undefined);
       } else {
@@ -323,6 +487,12 @@ export class BrowserPreviewManager {
     if (!session || session.channel !== channel) return;
     if (m.type === "closeSession") return this.#close(session, "closed");
     if (m.pageId !== session.page.pageId) return;
+    if (
+      session.share &&
+      ["takeover", "navigate", "reload", "goBack", "goForward"].includes(m.type)
+    )
+      this.stopShare(session.share.summary.shareId, "user_took_over");
+    if (m.type === "takeover") return;
     if (m.type === "allowOrigin")
       this.allow(channel.key, id, m.origin, m.scope);
     else await session.page.handle(m);
@@ -337,15 +507,28 @@ export class BrowserPreviewManager {
       session.channel = undefined;
       this.#detached.add(session);
       void session.page.active(false).catch(() => undefined);
-      session.timer = setTimeout(
-        () => {
-          if (!session.channel) void this.#close(session, "idle");
-        },
-        15 * 60 * 1000,
-      ).unref();
+      this.#scheduleIdleClose(session);
     }
   }
+  #scheduleIdleClose(session: Session) {
+    clearTimeout(session.timer);
+    session.timer = setTimeout(
+      () => {
+        if (session.channel) return;
+        session.share?.valid();
+        if (!session.share) void this.#close(session, "idle");
+        else this.#scheduleIdleClose(session);
+      },
+      Math.max(
+        15 * 60 * 1000,
+        (session.share?.summary.expiresAt ?? 0) - Date.now(),
+      ),
+    ).unref();
+  }
   #close(session: Session, reason: Reason, force = false) {
+    if (session.share)
+      this.stopShare(session.share.summary.shareId, "session_closed");
+    session.page.errors.clear();
     if (!this.#sessions.delete(session.id)) return this.#closing.get(session);
     this.#detached.delete(session);
     clearTimeout(session.timer);

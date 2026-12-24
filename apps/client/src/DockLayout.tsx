@@ -11,6 +11,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import {
+  Bot,
   ChevronDown,
   Columns2,
   Expand,
@@ -26,6 +27,7 @@ import {
   SquareArrowOutUpRight,
   X,
 } from "lucide-react";
+import { usePreviewShares } from "./preview/BrowserPreviewShareBar.tsx";
 import { cn } from "cn";
 import {
   DockviewReact,
@@ -367,6 +369,9 @@ function DockTabHeader(panel: IDockviewPanelHeaderProps<{ tabId: string }>) {
     returnPopout,
   } = useDock();
   const tab = tabs.find((item) => item.id === panel.params.tabId);
+  const sharing = usePreviewShares()?.shares.some(
+    (share) => share.tabId === panel.params.tabId,
+  );
   const header = useRef<HTMLDivElement>(null);
   const pointerType = useRef("");
   const [menuOpen, setMenuOpen] = useState(false);
@@ -484,7 +489,9 @@ function DockTabHeader(panel: IDockviewPanelHeaderProps<{ tabId: string }>) {
             data-iori-tab-cli={tab.cli?.id}
             data-iori-tab-command={tab.runCommand?.commandId}
             title={tab.file?.absolutePath ?? accessibleTitle}
-            aria-label={accessibleTitle}
+            aria-label={
+              sharing ? accessibleTitle + " · " + t("Sharing") : accessibleTitle
+            }
             className={cn(
               "flex h-full min-w-0 max-w-[13.75rem] flex-initial cursor-pointer items-center gap-1.5 overflow-hidden border-0 bg-transparent py-0 pr-2 pl-3 text-left text-xs font-medium whitespace-nowrap outline-none focus-visible:outline-none",
               "data-[state=active]:text-foreground",
@@ -534,6 +541,9 @@ function DockTabHeader(panel: IDockviewPanelHeaderProps<{ tabId: string }>) {
                   <CliStateDot status={tab.cliStatus} t={t} />
                 )}
               </span>
+              {sharing && (
+                <Bot size={14} className="text-status-running" aria-hidden />
+              )}
               {tab.cli ? (
                 <CliIcon cli={tab.cli} size={14} />
               ) : (

@@ -51,7 +51,7 @@ PCのサイドバーとモバイル（PWAを含む）の最初の画面では、
 
 [スニペット](design/snippets.md)では、よく使うプロンプトやコマンドを名前で検索し、CLIやシェルの入力に挿入して送信前に編集できる。
 
-[Webプレビュー](design/web-preview.md)では、Hostで起動した開発サーバーのページをPC・Android・WebUIからタブで確認・操作できる。Hostごとに必要なときだけ有効にする。WebUI・AndroidではTerminalの `localhost` リンクから、PCアプリではリンクの右クリックメニューから開ける。
+[Webプレビュー](design/web-preview.md)では、Hostで起動した開発サーバーのページをPC・Android・WebUIからタブで確認・操作できる。Hostごとに必要なときだけ有効にする。WebUI・AndroidではTerminalの `localhost` リンクから、PCアプリではリンクの右クリックメニューから開ける。既定ではAgentと共有しない。ユーザーは同じworktreeで起動中のAgentを1つ選び、「表示のみ」か「表示と操作」を指定して[タブを共有](design/web-preview.md#agentと共有)できる。共有は別タブからも停止でき、開始から15分で自動終了する。
 
 [Quick Open](design/workspace-layout.md#quick-open)では、Hostをまたいで作業を探せる。PCではサイドバーのボタンとキーボードショートカットのどちらでも、画面中央の上寄りに広く開き、長い目標や複数の候補を見比べられる。
 画面構造・配置・最大化・Mobileの移動を変える時は[画面の構成と移動](design/workspace-layout.md)、worktreeの作成・削除を変える時は[worktreeとフォルダー](design/worktrees.md)を読む。

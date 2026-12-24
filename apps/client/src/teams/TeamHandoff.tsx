@@ -419,7 +419,7 @@ function HandoffDialog({
             {t("The handoff will continue if you close this dialog.")}
           </p>
         )}
-        <DialogFooter className="shrink-0 max-md:flex-col-reverse">
+        <DialogFooter className="shrink-0">
           <Button ref={cancel} variant="outline" type="button" onClick={close}>
             {t(pending || replaced ? "Close" : "Cancel")}
           </Button>

@@ -603,6 +603,7 @@ test("再開時に不要になったフックの環境変数を復旧シェル�
       `
       if (process.argv.includes("--version")) console.log("grok 2.0.15 (example, public 1.0.106) [unified]");
       else if (process.stdin.isTTY) {
+        console.log("COMMAND_SESSION:" + process.env.IORI_COMMAND_SESSION);
         console.log("CONTEXT:" + Boolean(process.env.IORI_CLI_HOOK_ENV_CONTEXT));
         process.stdin.resume();
       }`,
@@ -617,7 +618,12 @@ test("再開時に不要になったフックの環境変数を復旧シェル�
       cliId,
       cwd: dataRoot,
     });
-    await (await client.terminal(terminal.id)).output("CONTEXT:true");
+    const initial = await (
+      await client.terminal(terminal.id)
+    ).output("CONTEXT:true");
+    const session = /COMMAND_SESSION:([a-f0-9-]+)/u;
+    const previous = initial.match(session)?.[1];
+    assert.ok(previous);
     stage("ユーザーの --rules がある状態で復旧シェルを開く");
     await stopTerminalDaemon(join(dataRoot, "iori-host"));
     await events.waitFor(
@@ -628,11 +634,10 @@ test("再開時に不要になったフックの環境変数を復旧シェル�
     );
     const shell = await client.terminal(terminal.id);
     await shell.input(
-      process.platform === "win32"
-        ? "if ($env:IORI_CLI_HOOK_ENV_CONTEXT) { [Console]::WriteLine('OLD_' + 'true') }\r"
-        : "test -n \"$IORI_CLI_HOOK_ENV_CONTEXT\" && printf '%s%s\\n' 'OLD_' 'true'\r",
+      `node -e "const env = process.env; console.log('CLI_'+'ENV:'+Boolean(env.IORI_COMMAND_SESSION || env.IORI_COMMAND_AUTH || env.IORI_CLI_HOOK_ENV_CONTEXT || env.IORI_CLI_HOOK_URL))"\r`,
     );
-    const before = await shell.output("OLD_true");
+    const before = await shell.output(/CLI_ENV:(true|false)/u);
+    assert.match(before, /CLI_ENV:false/u);
     stage(
       "--rules を削除すると再開した CLI に以前のフックの環境変数が残らない",
     );
@@ -641,6 +646,9 @@ test("再開時に不要になったフックの環境変数を復旧シェル�
     const { output } = await shell.waitFor(({ output }) =>
       /CONTEXT:(true|false)/u.test(output.slice(before.length)),
     );
+    const current = output.slice(before.length).match(session)?.[1];
+    assert.ok(current);
+    assert.notEqual(current, previous);
     assert.match(output.slice(before.length), /CONTEXT:false/u);
   }));
 
@@ -701,7 +709,7 @@ for (const changeWorkspace of [false, true]) {
         );
         assert.equal(
           output.slice(before.length).includes("ACTOR_SHELL_STATE:recovery"),
-          !changeWorkspace,
+          false,
         );
         const status = (state) =>
           resumed.waitFor(

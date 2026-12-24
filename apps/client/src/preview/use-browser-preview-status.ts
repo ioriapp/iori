@@ -1,15 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
+  BrowserPreviewAgentPermission,
   BrowserPreviewSource,
   BrowserPreviewStatus,
   RequestParamsByMethod,
+  ResultByMethod,
 } from "@iori/protocol";
 import { connection } from "../connection.ts";
 
-type Method = Exclude<
-  Extract<keyof RequestParamsByMethod, `browserPreview.${string}`>,
-  "browserPreview.probePorts" | "browserPreview.allowOrigin"
->;
+type PreviewMethod = Extract<keyof ResultByMethod, `browserPreview.${string}`>;
+type Method = {
+  [M in PreviewMethod]: ResultByMethod[M] extends
+    BrowserPreviewStatus | { status: BrowserPreviewStatus }
+    ? M
+    : never;
+}[PreviewMethod];
 type Snapshot = {
   hostKey?: string;
   status?: BrowserPreviewStatus;
@@ -92,6 +97,7 @@ export function useBrowserPreviewStatus(
   );
 
   return {
+    hostKey,
     connected,
     status,
     loading: connected && !status && error === undefined,
@@ -105,6 +111,8 @@ export function useBrowserPreviewStatus(
     uninstall: (force = false) =>
       request("browserPreview.uninstall", { force }),
     recheck: () => request("browserPreview.recheck", {}),
+    setDefaultAgentPermission: (permission: BrowserPreviewAgentPermission) =>
+      request("browserPreview.setDefaultAgentPermission", { permission }),
     setAllowNoSandbox: (allow: boolean) =>
       request("browserPreview.setAllowNoSandbox", { allow }),
     clearData: (worktreePath?: string) =>

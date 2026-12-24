@@ -20,6 +20,7 @@ type ProxyOptions = {
   managementPorts: () => number[];
   assignedPort: () => number | undefined;
   allowed: () => string[];
+  sharedOrigin?: () => string | undefined;
   blocked: (event: Blocked, document?: URL) => void;
   failed?: (document: URL) => void;
   resolve?: (host: string) => Promise<{ address: string }[]>;
@@ -330,6 +331,26 @@ export class PreviewProxy {
     const input = req.url ?? "";
     const url = URL.parse(tunnel ? "https://" + input : input);
     if (!url) return;
+    // Secondary page targets can issue their own requests. Do not treat
+    // top-level HTTP navigations as permitted subresources or OAuth returns.
+    const shared = this.#options.sharedOrigin?.();
+    if (
+      shared &&
+      !tunnel &&
+      req.headers["sec-fetch-dest"] === "document" &&
+      url.origin !== shared
+    ) {
+      this.#options.blocked(
+        {
+          type: "blocked",
+          origin: url.origin,
+          kind: "forbidden",
+          canAllow: false,
+        },
+        url,
+      );
+      return;
+    }
     const pending = this.#consumed ? undefined : this.#document;
     // Insecure LAN HTTP may omit Fetch Metadata. Still require the exact
     // pending main-frame URL and never accept conflicting metadata.

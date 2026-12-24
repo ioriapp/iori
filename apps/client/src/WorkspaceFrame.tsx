@@ -12,6 +12,12 @@ import type {
   DragEvent as ReactDragEvent,
   ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
+import {
+  BrowserPreviewShares,
+  BrowserPreviewShareBar,
+  type PreviewShare,
+} from "./preview/BrowserPreviewShareBar.tsx";
 import { cn } from "cn";
 import { Bookmark } from "lucide-react";
 import {
@@ -257,6 +263,7 @@ function WorkspaceFrameInner({
   defaultShellChange,
   onMaintenanceClisReader,
   mobileUsage,
+  shareBar,
   onUsageHostChange,
   onStatusCommandsChange,
   snippetUsage,
@@ -264,6 +271,7 @@ function WorkspaceFrameInner({
   onOpenKeyboardSettings,
 }: FrameProps & {
   mobileUsage: ReactNode;
+  shareBar: HTMLDivElement | null;
   onUsageHostChange: (hostKey: string) => void;
   onStatusCommandsChange: (state: WorkspaceStatusCommandsState) => void;
 }) {
@@ -1472,6 +1480,52 @@ function WorkspaceFrameInner({
       ),
   );
 
+  const [sharedTab, setSharedTab] = useState<{ scope: string; id: string }>();
+  useLayoutEffect(() => {
+    if (!sharedTab) return;
+    if (scope === sharedTab.scope) {
+      if (layoutLoading || loadedLayoutScope !== scope) return;
+      if (tabs.some((tab) => tab.id === sharedTab.id)) {
+        closeMaximize();
+        activateTab(sharedTab.id);
+        dock.select(sharedTab.id);
+      }
+    }
+    setSharedTab(undefined);
+  }, [
+    sharedTab,
+    scope,
+    layoutLoading,
+    loadedLayoutScope,
+    tabs,
+    closeMaximize,
+    activateTab,
+    dock,
+  ]);
+
+  function openSharedPreview({ hostKey, worktreePath, tabId }: PreviewShare) {
+    if (!tabId) return;
+    const target = openWorktrees.find(
+      (entry) =>
+        entry.host.publicKey === hostKey &&
+        samePath(entry.worktree.path, worktreePath),
+    );
+    if (!target) return;
+    chooseWorkspace(
+      target.host,
+      target.folder,
+      target.worktree,
+      (folder, tree) =>
+        openTarget(target.host, folder, tree, true, {
+          onOpen: () =>
+            setSharedTab({
+              scope: scopeKey(hostKey, folder.workspacePath, tree.path),
+              id: tabId,
+            }),
+        }),
+    );
+  }
+
   const openChildScreen = (hostKey: string, child: ChildSummary) => {
     const terminalId = child.terminalId;
     if (!terminalId) return;
@@ -2564,7 +2618,39 @@ function WorkspaceFrameInner({
       display={{ ...screenDisplay, inputPreferences }}
     >
       <SnippetActions.Provider value={snippets.actions}>
-        {content}
+        <BrowserPreviewShares
+          hosts={navigationHosts.map(
+            (host) => state.observedHosts[host.publicKey] ?? host,
+          )}
+          connectedHosts={state.connectedHosts}
+        >
+          {content}
+          {shareBar &&
+            createPortal(
+              <BrowserPreviewShareBar
+                hosts={navigationHosts}
+                numberedTitlesByHost={numberedTitlesByHost}
+                mobile={isMobile}
+                overlay={
+                  isMobile &&
+                  !listVisible &&
+                  !teamsHost &&
+                  activeMobileTab?.kind === "preview"
+                }
+                onPreview={openSharedPreview}
+                onTerminal={({ hostKey, terminalId }) => {
+                  const host = navigationHosts.find(
+                    (item) => item.publicKey === hostKey,
+                  );
+                  const terminal = terminalLists[hostKey]?.terminals.find(
+                    (item) => item.id === terminalId,
+                  );
+                  if (host && terminal) void openAttention({ host, terminal });
+                }}
+              />,
+              shareBar,
+            )}
+        </BrowserPreviewShares>
       </SnippetActions.Provider>
       {snippets.target && (
         <SnippetsDialog
@@ -2583,6 +2669,7 @@ function WorkspaceFrameInner({
 
 export function WorkspaceFrame(props: FrameProps) {
   const isMobile = useIsMobile();
+  const [shareBar, setShareBar] = useState<HTMLDivElement | null>(null);
   const [usageHost, setUsageHost] = useState(props.state.host?.publicKey ?? "");
   const [statusCommands, setStatusCommands] =
     useState<WorkspaceStatusCommandsState>();
@@ -2634,55 +2721,64 @@ export function WorkspaceFrame(props: FrameProps) {
         >
           <WorkspaceFrameInner
             {...props}
+            shareBar={shareBar}
             mobileUsage={isMobile && usage}
             onUsageHostChange={setUsageHost}
             onStatusCommandsChange={setStatusCommands}
           />
         </SidebarProvider>
-        {!isMobile && (
-          <StatusBar
-            {...props}
-            usage={usage}
-            accessory={
-              <div className="ms-auto flex min-w-0 shrink-0 items-center gap-0.5 empty:hidden lg:gap-1">
-                {statusCommands && (
-                  <WorkspaceCommandsPopover
-                    commands={statusCommands.commands}
-                    commandTerminals={statusCommands.commandTerminals}
-                    assignedPort={statusCommands.assignedPort?.port}
-                    onRunCommand={statusCommands.onRunCommand}
-                    onRestartCommand={statusCommands.onRestartCommand}
-                    onStopCommand={statusCommands.onStopCommand}
-                    onShowTab={statusCommands.onShowTab}
-                    onEditCommands={statusCommands.onEditCommands}
-                    t={props.t}
-                  />
-                )}
-                {native.canPortForward() && (
-                  <PortForwardPopover
-                    hosts={statusHosts}
-                    connectedHosts={props.state.connectedHosts}
-                    localHostKey={props.state.localHostKey}
-                    assignedPort={statusCommands?.assignedPort}
-                    t={props.t}
-                  />
-                )}
-                {statusCommands?.showSnippets && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-[1.125rem] gap-1.5 rounded-sm px-1.5 text-[length:inherit] font-normal text-muted-foreground"
-                    data-iori-action="open-snippets"
-                    disabled={!statusCommands.openSnippets}
-                    onClick={statusCommands.openSnippets}
-                  >
-                    <Bookmark size={14} aria-hidden="true" />
-                    {props.t("Snippets")}
-                  </Button>
-                )}
-              </div>
-            }
-          />
+        {isMobile ? (
+          <div className="shrink-0 empty:hidden" ref={setShareBar} />
+        ) : (
+          <div className="flex min-w-0 shrink-0 bg-sidebar [&>.status-bar]:flex-1 [&>.status-bar]:overflow-x-auto [&>.status-bar]:[scrollbar-width:none]">
+            <div
+              ref={setShareBar}
+              className="w-fit min-w-0 max-w-[65%] shrink-0 empty:hidden"
+            />
+            <StatusBar
+              {...props}
+              usage={usage}
+              accessory={
+                <div className="ms-auto flex min-w-0 shrink-0 items-center gap-0.5 empty:hidden lg:gap-1">
+                  {statusCommands && (
+                    <WorkspaceCommandsPopover
+                      commands={statusCommands.commands}
+                      commandTerminals={statusCommands.commandTerminals}
+                      assignedPort={statusCommands.assignedPort?.port}
+                      onRunCommand={statusCommands.onRunCommand}
+                      onRestartCommand={statusCommands.onRestartCommand}
+                      onStopCommand={statusCommands.onStopCommand}
+                      onShowTab={statusCommands.onShowTab}
+                      onEditCommands={statusCommands.onEditCommands}
+                      t={props.t}
+                    />
+                  )}
+                  {native.canPortForward() && (
+                    <PortForwardPopover
+                      hosts={statusHosts}
+                      connectedHosts={props.state.connectedHosts}
+                      localHostKey={props.state.localHostKey}
+                      assignedPort={statusCommands?.assignedPort}
+                      t={props.t}
+                    />
+                  )}
+                  {statusCommands?.showSnippets && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-[1.125rem] gap-1.5 rounded-sm px-1.5 text-[length:inherit] font-normal text-muted-foreground"
+                      data-iori-action="open-snippets"
+                      disabled={!statusCommands.openSnippets}
+                      onClick={statusCommands.openSnippets}
+                    >
+                      <Bookmark size={14} aria-hidden="true" />
+                      {props.t("Snippets")}
+                    </Button>
+                  )}
+                </div>
+              }
+            />
+          </div>
         )}
       </div>
     </TooltipProvider>

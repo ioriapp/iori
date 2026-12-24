@@ -202,7 +202,7 @@ export function SaveConflictDialog(props: SaveConflictProps) {
           </p>
         )}
 
-        <DialogFooter className="flex flex-col-reverse gap-2 md:flex-row md:justify-end">
+        <DialogFooter>
           <Button
             type="button"
             variant="outline"
@@ -327,7 +327,7 @@ export function DeleteConfirmDialog({
             {t(error)}
           </p>
         )}
-        <DialogFooter className="flex flex-col-reverse gap-2 md:flex-row md:justify-end">
+        <DialogFooter>
           <Button
             type="button"
             variant="outline"

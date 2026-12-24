@@ -10,6 +10,8 @@ import {
   normalizeBrowserPreviewUrl,
   type BrowserPreviewColorScheme,
   type BrowserPreviewServerMessage,
+  type ChildSummary,
+  type TerminalSummary,
 } from "@iori/protocol";
 import { AsyncState } from "../components/AsyncState.tsx";
 import { Button } from "../components/ui/button.tsx";
@@ -22,6 +24,10 @@ import {
 } from "../components/ui/dialog.tsx";
 import { Input } from "../components/ui/input.tsx";
 import { useWebBackDepth } from "../hooks/use-web-back.ts";
+import { notices } from "../notices.ts";
+import { useUiTranslation } from "../components/use-ui-translation.ts";
+import { usePreviewShares } from "./BrowserPreviewShareBar.tsx";
+import { BrowserPreviewShareDialog } from "./BrowserPreviewShareDialog.tsx";
 import { native } from "../native.ts";
 import { randomUuid } from "../random-uuid.ts";
 import { BrowserPreviewCanvas } from "./BrowserPreviewCanvas.tsx";
@@ -40,7 +46,7 @@ import {
   PreviewSelect,
   type PreviewFailure,
 } from "./BrowserPreviewOverlays.tsx";
-import { compactPreviewAddress, type Size } from "./browser-preview-helpers.ts";
+import { compactPreviewAddress } from "./browser-preview-helpers.ts";
 import {
   viewportWidths,
   type BrowserPreviewStrings,
@@ -55,6 +61,9 @@ import {
 import { useBrowserPreviewStream } from "./use-browser-preview-stream.ts";
 
 export type BrowserPreviewPaneProps = {
+  tabId: string;
+  terminals: TerminalSummary[];
+  childrenOnHost: ChildSummary[];
   hostKey: string;
   hostName: string;
   hostConnected: boolean;
@@ -146,6 +155,9 @@ function PreviewTab(props: BrowserPreviewPaneProps) {
 
 function LivePreview({
   preview,
+  tabId,
+  terminals,
+  childrenOnHost,
   hostKey,
   hostName,
   worktreePath,
@@ -165,10 +177,19 @@ function LivePreview({
   preview: BrowserPreviewController;
   initialUrl?: string;
 }) {
+  const t = useUiTranslation();
+  const shares = usePreviewShares()!;
+  const sharing = shares.shares.some((item) => item.tabId === tabId);
+  const [shareTrigger, setShareTrigger] = useState<HTMLButtonElement | null>(
+    null,
+  );
   const canvas = useRef<HTMLCanvasElement>(null);
   const areaRef = useRef<HTMLDivElement>(null);
-  const [area, setArea] = useState<Size>({ width: 0, height: 0 });
+  const [area, setArea] = useState({ width: 0, height: 0 });
   const [mode, setMode] = useState<BrowserPreviewViewportMode>("auto");
+  const preAgentMode = useRef<BrowserPreviewViewportMode | undefined>(
+    undefined,
+  );
   const [zoom, setZoom] = useState(1);
   const [page, setPage] = useState({
     url: initialUrl ?? "",
@@ -199,16 +220,17 @@ function LivePreview({
     return () => observer.disconnect();
   }, []);
   const touch = mode === "mobile" || (mode === "auto" && mobile);
+  const { width: areaWidth, height: areaHeight } = area;
   const viewport = useMemo(() => {
-    if (!area.width || !area.height) return;
-    const width = mode === "auto" ? area.width : viewportWidths[mode];
+    if (!areaWidth || !areaHeight) return;
+    const width = mode === "auto" ? areaWidth : viewportWidths[mode];
     return {
       width,
-      height: Math.round(area.height * Math.max(1, width / area.width)),
+      height: Math.round(areaHeight * Math.max(1, width / areaWidth)),
       mobile: touch,
       deviceScaleFactor: Math.min(2, window.devicePixelRatio || 1),
     };
-  }, [mode, area, touch]);
+  }, [mode, areaWidth, areaHeight, touch]);
 
   function writeClipboard(text: string) {
     if (!text) return;
@@ -216,7 +238,31 @@ function LivePreview({
   }
   function message(event: BrowserPreviewServerMessage) {
     switch (event.type) {
+      case "share":
+        shares.updateTab(hostKey, tabId, event.share);
+        if (!event.share && preAgentMode.current !== undefined) {
+          setMode(preAgentMode.current);
+          preAgentMode.current = undefined;
+        }
+        if (event.stoppedReason) {
+          setBackRequested(false);
+          notices.show({
+            key: "preview-stop-" + tabId,
+            text: t(
+              event.stoppedReason === "user_took_over"
+                ? "Sharing stopped. Check the page."
+                : "Sharing stopped",
+            ),
+          });
+        }
+        break;
+      case "agentViewport":
+        if (preAgentMode.current === undefined) preAgentMode.current = mode;
+        setMode(event.mode);
+        setZoom(1);
+        break;
       case "expired":
+        shares.updateTab(hostKey, tabId);
         if (event.reason !== "idle") void preview.refresh();
         break;
       case "state": {
@@ -256,7 +302,7 @@ function LivePreview({
         break;
       case "focus":
         setFocus(event);
-        setKeyboard(event.editable && mobile);
+        setKeyboard(event.editable && mobile && !sharing);
         break;
       case "crashed":
         setPageFailure({ kind: "crashed" });
@@ -292,6 +338,7 @@ function LivePreview({
       onPageChange?.(handle.url, handle.title);
       setPageFailure(undefined);
       if (!handle.reattached) {
+        shares.updateTab(hostKey, tabId);
         setBlocked(undefined);
         setDialog(undefined);
         setSelect(undefined);
@@ -324,9 +371,16 @@ function LivePreview({
   const sendAction: SendPreview = (command) => {
     if (!active) return;
     if (command.type === "dialogResponse") setDialog(undefined);
-    if (command.type === "chooseSelect" || command.type === "dismissSelect") {
+    else if (
+      command.type === "chooseSelect" ||
+      command.type === "dismissSelect"
+    ) {
       setSelect(undefined);
       restorePreviewFocus();
+    } else if (sharing && command.type !== "copySelection") {
+      if (command.type !== "mouse" || command.action === "down")
+        send({ type: "takeover" });
+      return;
     }
     if (
       command.type === "navigate" ||
@@ -372,7 +426,7 @@ function LivePreview({
     else if (page.canGoBack) {
       // The Host exposes canGoBack, not the number of pages. Consume one
       // browser history entry now, then restore it if another page remains.
-      setBackRequested(true);
+      if (!sharing) setBackRequested(true);
       sendAction({ type: "goBack" });
     } else return false;
     return true;
@@ -398,7 +452,7 @@ function LivePreview({
     pasteTarget.current = {};
     setPasteFallback(false);
     copyRequest.current = undefined;
-  }, [page.url, active, modal]);
+  }, [page.url, active, modal, sharing]);
   function paste() {
     const target = pasteTarget.current;
     void native.clipboardRead().then(
@@ -415,7 +469,24 @@ function LivePreview({
     !preview.connected || (!stream.attached && !!frame && !stream.failure);
   return (
     <div className="relative isolate flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-background text-foreground">
+      {shareTrigger && sessionId && visible && (
+        <BrowserPreviewShareDialog
+          key={sessionId}
+          hostKey={hostKey}
+          hostName={hostName}
+          worktreePath={worktreePath}
+          sessionId={sessionId}
+          terminals={terminals}
+          childrenOnHost={childrenOnHost}
+          defaultPermission={preview.status?.defaultAgentPermission}
+          trigger={shareTrigger}
+          onShare={(share) => shares.updateTab(hostKey, tabId, share)}
+          onClose={() => setShareTrigger(null)}
+        />
+      )}
       <BrowserPreviewToolbar
+        tabId={tabId}
+        onShare={setShareTrigger}
         strings={s}
         mobile={mobile}
         disabled={!active || modal}
@@ -474,6 +545,7 @@ function LivePreview({
             mobile={mobile}
             focusPoint={focus?.editable ? focus.rect : undefined}
             touch={touch}
+            sharing={sharing}
             disabled={!active || !!failure || modal}
             send={sendAction}
             label={s.title}

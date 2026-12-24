@@ -161,6 +161,8 @@ for await (const line of input) {
     assert.deepEqual(old.teamParentCandidate, created.result.saved.parent);
     const conversation = old.teamConversation!;
     const target = { conversationId: conversation, expectedTerminalId: old.id };
+    const ended: { commandSessionId: string; reason: string }[] = [];
+    terminals.onCliCommandSessionEnded = (info) => ended.push(info);
     const command = terminals.onTeamCommand!;
     const goal = "Fix the token refresh bug";
     await command(
@@ -241,8 +243,23 @@ for await (const line of input) {
     );
     await exited.promise;
     const caller = { conversation, child: worker.id };
+    const [agent] = terminals.listShareableAgents(root);
+    assert.equal(agent?.terminalId, worker.terminalId);
+    assert.deepEqual(
+      terminals.resolveCommandSession(agent!.commandSessionId)?.caller,
+      caller,
+    );
     await command(caller, { kind: "ask", body: "First question" });
-    await command(caller, { kind: "report", body: "Latest report" });
+    await command(
+      caller,
+      { kind: "report", body: "Latest report" },
+      agent!.commandSessionId,
+    );
+    assert.deepEqual(ended.at(-1), {
+      terminalId: worker.terminalId,
+      commandSessionId: agent!.commandSessionId,
+      reason: "reported",
+    });
     await writeFile(join(root, "release"), "");
     const response = await pending;
     assert.ok(response.ok);
@@ -325,11 +342,31 @@ for await (const line of input) {
       ...store.terminalCli(terminal.id)!,
       session: { id: "previous-session" },
     });
+    const previousAgent = terminals
+      .listShareableAgents(root)
+      .find((a) => a.terminalId === terminal.id)!;
+    assert.deepEqual(
+      terminals.resolveCommandSession(previousAgent.commandSessionId)?.caller,
+      {
+        conversation,
+        parentRouteId: store.teamConversation(conversation)!.parentRouteId,
+      },
+    );
+    terminals.onCliCommandSessionEnded = (info) => ended.push(info);
     const again = await teams.handoff(context(), {
       conversationId: conversation,
       expectedTerminalId: terminal.id,
     });
     assert.ok(again.ok);
+    assert.equal(
+      terminals.resolveCommandSession(previousAgent.commandSessionId),
+      undefined,
+    );
+    assert.deepEqual(ended.at(-1), {
+      terminalId: terminal.id,
+      commandSessionId: previousAgent.commandSessionId,
+      reason: "replaced",
+    });
     assert.equal(terminals.isCliRunning(terminal.id), false);
     assert.deepEqual(
       again.result.terminal.teamParentCandidate,
@@ -368,6 +405,22 @@ for await (const line of input) {
     );
     const latest = fromExit.result.terminal.id;
     assert.equal(fromExit.result.terminal.displayNumber, old.displayNumber);
+    const currentSession = () =>
+      terminals.listShareableAgents(root).find((a) => a.terminalId === latest)
+        ?.commandSessionId;
+    const previousSession = currentSession();
+    assert.ok(previousSession);
+    await terminals.stopTeamTerminal(latest);
+    assert.equal(terminals.resolveCommandSession(previousSession), undefined);
+    assert.ok((await terminals.resumeCli(context(), latest)).ok);
+    assert.deepEqual(ended.at(-1), {
+      terminalId: latest,
+      commandSessionId: previousSession,
+      reason: "resumed",
+    });
+    assert.ok(currentSession());
+    assert.notEqual(currentSession(), previousSession);
+    assert.equal(terminals.resolveCommandSession(previousSession), undefined);
     const extra = await terminals.createTerminal(context(), root);
     assert.ok(extra.ok);
     assert.equal(extra.result.terminal.displayNumber, 2);

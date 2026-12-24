@@ -198,6 +198,11 @@ export async function startHost(
   const browserPreview = new BrowserPreviewManager({
     store,
     root: storage.root,
+    shareableAgent: (path, id) =>
+      terminalManager
+        .listShareableAgents(path)
+        .find((agent) => agent.terminalId === id),
+    resolveCommandSession: (id) => terminalManager.resolveCommandSession(id),
     managementPorts: () => [
       localPort,
       port,
@@ -342,6 +347,14 @@ export async function startHost(
   );
   const terminalSummaries = new Map<string, TerminalSummary>();
   function configureNotifications() {
+    terminalManager.onPreviewCommand = (_caller, argv, id) =>
+      browserPreview.command(id, argv);
+    terminalManager.onCliCommandSessionEnded = ({ commandSessionId }) =>
+      browserPreview.commandSessionEnded(commandSessionId);
+    terminalManager.onDaemonReconnected = () =>
+      browserPreview.reconcileShares();
+    terminalManager.browserPreviewReady = () =>
+      browserPreview.installation.status.state === "ready";
     terminalSummaries.clear();
     const list = terminalManager.publicList();
     if (list.ok)

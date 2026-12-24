@@ -11,11 +11,30 @@ import {
   previewLayout,
   previewPoint,
   previewTextInput,
+  sharedTouch,
+  type PreviewGesture,
   type CompositionState,
   type Point,
   type Size,
 } from "./browser-preview-helpers.ts";
 import type { SendPreview } from "./types.ts";
+
+const modifierKeys = new Set([
+  "Alt",
+  "AltGraph",
+  "CapsLock",
+  "Control",
+  "Fn",
+  "FnLock",
+  "Meta",
+  "NumLock",
+  "ScrollLock",
+  "Shift",
+  "Symbol",
+  "SymbolLock",
+  "Hyper",
+  "Super",
+]);
 
 function modifiers(event: {
   altKey: boolean;
@@ -49,6 +68,7 @@ export function BrowserPreviewCanvas({
   mobile,
   focusPoint,
   touch,
+  sharing,
   disabled,
   send,
   label,
@@ -63,6 +83,7 @@ export function BrowserPreviewCanvas({
   mobile: boolean;
   focusPoint?: Point;
   touch: boolean;
+  sharing: boolean;
   disabled: boolean;
   send: SendPreview;
   label: string;
@@ -73,6 +94,8 @@ export function BrowserPreviewCanvas({
   const input = useRef<HTMLTextAreaElement>(null);
   const composition = useRef<CompositionState>({ composing: false });
   const pressed = useRef(new Set<string>());
+  const touchGesture = useRef<PreviewGesture>(undefined);
+  const consumedMouse = useRef(false);
   const points = useRef(new Map<number, Point>());
   const pinch = useRef<
     | { initial: ReturnType<typeof gesture>; anchor: Point; zoom: number }
@@ -116,6 +139,8 @@ export function BrowserPreviewCanvas({
   useEffect(() => {
     if (disabled) {
       points.current.clear();
+      touchGesture.current = undefined;
+      consumedMouse.current = false;
       pinch.current = undefined;
     }
   }, [disabled]);
@@ -123,6 +148,13 @@ export function BrowserPreviewCanvas({
     const target = canvas.current;
     if (!target || !frame || disabled) return;
     function wheel(e: WheelEvent) {
+      if (sharing) {
+        e.preventDefault();
+        // トラックパッドのピンチは Ctrl + wheel として届く。
+        if (e.ctrlKey) onZoom(e.deltaY < 0 ? zoom * 1.2 : zoom / 1.2);
+        else send({ type: "takeover" });
+        return;
+      }
       // 拡大した画像の端までは手元でスクロールし、端から先はページへ送る。
       const box = scroller.current!;
       const dx = e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX;
@@ -158,7 +190,16 @@ export function BrowserPreviewCanvas({
     action: "down" | "move" | "up",
     position = relative({ x: e.clientX, y: e.clientY }),
   ) {
-    if (disabled || touch || !layout || !frame) return;
+    if (disabled || !layout || !frame) return;
+    if (action === "down") consumedMouse.current = sharing;
+    if (action === "move" && !e.buttons) consumedMouse.current = false;
+    if (sharing || consumedMouse.current) {
+      e.preventDefault();
+      if (action === "down") send({ type: "takeover" });
+      if (action === "up") consumedMouse.current = false;
+      return;
+    }
+    if (touch) return;
     e.preventDefault();
     send({
       type: "mouse",
@@ -186,6 +227,13 @@ export function BrowserPreviewCanvas({
       positionInput(position.x + box.scrollLeft, position.y + box.scrollTop);
       (input.current ?? target).focus({ preventScroll: true });
       target.setPointerCapture(e.pointerId);
+      if (sharing && e.pointerType !== "touch") {
+        e.preventDefault();
+        consumedMouse.current = true;
+        send({ type: "takeover" });
+        return;
+      }
+      if (e.pointerType !== "touch") consumedMouse.current = false;
     }
     // pointerdown の detail は 0。キャンセルせず、クリック数を持つ mousedown / mouseup を使う。
     if (e.pointerType !== "touch" && !touch) {
@@ -195,12 +243,24 @@ export function BrowserPreviewCanvas({
     }
     e.preventDefault();
     const active = points.current;
-    if (action !== "down" && !active.has(e.pointerId)) return;
+    const previous = active.get(e.pointerId);
+    if (action !== "down" && !previous) return;
     active.set(e.pointerId, position);
+    const local = sharing || !!touchGesture.current;
+    if (local) {
+      const next = sharedTouch(touchGesture.current, action, active.size, zoom);
+      touchGesture.current = next.gesture;
+      if (next.gesture === "pan" && previous) {
+        const box = scroller.current!;
+        box.scrollLeft += previous.x - position.x;
+        box.scrollTop += previous.y - position.y;
+      }
+      if (sharing && next.takeover) send({ type: "takeover" });
+    }
     if (active.size === 2) {
       const current = gesture(active);
       if (!pinch.current) {
-        send({ type: "touch", action: "cancel", points: [] });
+        if (!local) send({ type: "touch", action: "cancel", points: [] });
         pinch.current = { initial: current, anchor: page(current), zoom };
       } else if (action === "move") {
         const { initial, anchor, zoom: start } = pinch.current;
@@ -227,6 +287,7 @@ export function BrowserPreviewCanvas({
       if (!active.size) pinch.current = undefined;
       return;
     }
+    if (local) return;
     send({
       type: "touch",
       action: action === "down" ? "start" : action === "up" ? "end" : action,
@@ -258,8 +319,22 @@ export function BrowserPreviewCanvas({
       return;
     // 変換確定の keyup は compositionend の後にも届く。
     if (action === "up" && !pressed.current.delete(e.code)) return;
+    if (sharing) {
+      if (
+        action === "up" ||
+        modifierKeys.has(e.key) ||
+        (e.key === "Tab" && (e.altKey || e.metaKey))
+      )
+        return;
+      e.preventDefault();
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c") {
+        if (!e.repeat) onCopy();
+      } else send({ type: "takeover" });
+      return;
+    }
     e.preventDefault();
     if (action === "down") {
+      if (e.repeat && !pressed.current.has(e.code)) return;
       pressed.current.add(e.code);
       composition.current = { composing: false };
     }

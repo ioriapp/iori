@@ -653,6 +653,10 @@ export function CodeEditorSurface({
   const markConflict = useCallback(() => {
     readAbortRef.current?.abort();
     clearAutosaveTimer();
+    if (!conflictRef.current) {
+      saveErrorRef.current = undefined;
+      setSaveError(undefined);
+    }
     conflictRef.current = true;
     setConflict(true);
   }, [clearAutosaveTimer]);
@@ -783,10 +787,9 @@ export function CodeEditorSurface({
         } catch (error) {
           if (error instanceof ReadError && error.code === "file_conflict") {
             markConflict();
-            saveErrorRef.current = undefined;
-            setSaveError(undefined);
             return false;
           }
+          if (!force && conflictRef.current) return false;
           const translate = translator(localeRef.current);
           const message =
             error instanceof ReadError && error.code === "permission_denied"
@@ -1758,7 +1761,7 @@ export function CodeEditorSurface({
         </div>
       )}
 
-      {!conflict && saveError && (
+      {saveError && (
         <div
           className="flex flex-none flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b border-status-failed-border bg-status-failed-bg/35 px-3 py-1.5 text-xs text-foreground"
           role="alert"
@@ -1771,16 +1774,18 @@ export function CodeEditorSurface({
           <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
             {saveError}
           </span>
-          <Button
-            variant="outline"
-            size="sm"
-            pending={saving}
-            className="[@media(pointer:coarse)]:min-h-11"
-            data-iori-action="file-save-retry"
-            onClick={() => void performSave(false)}
-          >
-            {t("Retry")}
-          </Button>
+          {!conflict && (
+            <Button
+              variant="outline"
+              size="sm"
+              pending={saving}
+              className="[@media(pointer:coarse)]:min-h-11"
+              data-iori-action="file-save-retry"
+              onClick={() => void performSave(false)}
+            >
+              {t("Retry")}
+            </Button>
+          )}
         </div>
       )}
 

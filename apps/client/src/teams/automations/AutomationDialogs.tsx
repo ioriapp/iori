@@ -68,7 +68,7 @@ export function AutomationDialogs({
               message={regenerateError ? t(regenerateError) : undefined}
             />
           </DialogHeader>
-          <DialogFooter className="flex flex-col-reverse gap-2 md:flex-row md:justify-end">
+          <DialogFooter>
             <Button
               type="button"
               variant="outline"
@@ -171,7 +171,7 @@ export function AutomationDialogs({
               />
             )}
           </DialogHeader>
-          <DialogFooter className="flex flex-col-reverse gap-2 md:flex-row md:justify-end">
+          <DialogFooter>
             <Button
               type="button"
               variant="outline"

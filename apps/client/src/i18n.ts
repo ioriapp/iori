@@ -1,4 +1,47 @@
 const japanese: Record<string, string> = {
+  "Default Agent share permission": "Agent共有時の既定の権限",
+  "View only": "表示のみ",
+  "View and control": "表示と操作",
+  "Share with Agent…": "Agentと共有…",
+  Share: "共有",
+  Sharing: "共有中",
+  "Stop sharing": "共有を停止",
+  Stopping: "停止中",
+  "Copy prompt": "指示をコピー",
+  "Inspect the shared Web Preview with iori preview snapshot.":
+    "共有したWebプレビューを iori preview snapshot で確認してください。",
+  "Share this tab with an Agent?": "このタブをAgentと共有しますか？",
+  Agent: "Agent",
+  Permission: "権限",
+  "Start an agent in this worktree.": "このworktreeでAgentを起動してください。",
+  "Include recent errors before sharing ({count})":
+    "共有前の直近エラー（{count}件）を含める",
+  "Ends automatically after 15 minutes. Interacting with the page stops sharing.":
+    "15分後に自動終了します。ページを操作すると共有を停止します。",
+  "The agent can act on this site using your signed-in account. Page contents (including off-screen and embedded content) and shared errors may be sent to the AI service. Share only pages you trust.":
+    "Agentはログイン中のアカウントでこのサイトを操作できます。ページの内容（表示範囲外や埋め込み内容を含む）や共有したエラーがAIサービスに送信される場合があります。信頼できるページだけを共有してください。",
+  "The agent can inspect this site using your signed-in account. Page contents (including off-screen and embedded content) and shared errors may be sent to the AI service. Share only pages you trust.":
+    "Agentはログイン中のアカウントでこのサイトを参照できます。ページの内容（表示範囲外や埋め込み内容を含む）や共有したエラーがAIサービスに送信される場合があります。信頼できるページだけを共有してください。",
+  "The page is not ready.": "ページの準備ができていません。",
+  "You can’t share this site.": "このサイトは共有できません。",
+  "This tab is already shared.": "このタブは既に共有中です。",
+  "Another tab in this worktree is already shared.":
+    "このworktreeでは別のタブを共有中です。",
+  "Error pages can’t be shared.": "エラーページは共有できません。",
+  "Could not start sharing.": "共有を開始できませんでした。",
+  "Could not confirm that sharing stopped.":
+    "共有の停止を確認できませんでした。",
+  "Sharing stopped. Check the page.":
+    "共有を停止しました。ページを確認してください。",
+  "Sharing stopped": "共有を停止しました",
+  "{minutes}m left": "残り{minutes}分",
+  Interacting: "操作中",
+  "Page inspection": "画面確認",
+  "Key input": "キー入力",
+  Scroll: "スクロール",
+  "Viewport width": "表示幅",
+  Errors: "エラー",
+  Screenshot: "スクリーンショット",
   "External editor": "外部エディター",
   "Default editor": "既定のエディター",
   "Automatic ({editor})": "自動（{editor}）",

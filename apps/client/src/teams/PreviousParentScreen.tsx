@@ -7,6 +7,7 @@ import { Button } from "../components/ui/button.tsx";
 import {
   Dialog,
   DialogContent,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "../components/ui/dialog.tsx";
@@ -69,7 +70,7 @@ export function FinalScreenDialog({
           visible
           dialog
         />
-        <div className="flex shrink-0 justify-end">
+        <DialogFooter className="shrink-0">
           <Button
             type="button"
             variant="outline"
@@ -78,7 +79,7 @@ export function FinalScreenDialog({
           >
             {t("Close")}
           </Button>
-        </div>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

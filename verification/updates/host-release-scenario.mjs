@@ -80,7 +80,10 @@ export async function runReleaseScenario({
         await waitFor(async () => {
           if (cliId === "claude") {
             const words = screen.text.replaceAll(/\s+/gu, "");
-            const trust = words.lastIndexOf("Yes,Itrustthisfolder");
+            const trust = Math.max(
+              words.lastIndexOf("Yes,Itrustthisfolder"),
+              words.lastIndexOf("Yes,Itrustthisrepositoryandmyhomefolder"),
+            );
             const ready = Math.max(
               words.lastIndexOf("forshortcuts"),
               words.lastIndexOf('Try"'),
@@ -88,7 +91,10 @@ export async function runReleaseScenario({
             if (trust >= 0 && trust > ready) {
               if (Date.now() - pressedAt >= 500) {
                 const no = words.lastIndexOf("❯No,exit");
-                const yes = words.lastIndexOf("❯Yes,Itrustthisfolder");
+                const yes = Math.max(
+                  words.lastIndexOf("❯Yes,Itrustthisfolder"),
+                  words.lastIndexOf("❯Yes,Itrustthisrepositoryandmyhomefolder"),
+                );
                 if (Math.max(no, yes) >= 0) {
                   await screen.input(no > yes ? "\u001b[B" : "\r");
                   pressedAt = Date.now();

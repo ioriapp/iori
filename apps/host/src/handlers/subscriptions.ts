@@ -101,6 +101,11 @@ export async function subscribe(
       )
         delete snapshot.terminals;
       await events.send(subscription, snapshot);
+      if (host.browserPreview.activeShares().length > 0)
+        await events.send(subscription, {
+          type: "browserPreview.changed",
+          status: host.browserPreview.installation.status,
+        });
       const expired = host.expiredInviteStatus();
       if (expired) await events.send(subscription, expired);
       await stream.stopped();

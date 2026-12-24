@@ -52,10 +52,25 @@ export async function runTerminalDaemon(root: string, endpoint: string) {
   const peers = new Set<DaemonChannel<HostRpc, DaemonRpc>>();
   const hooks = new HookReceiver();
   const hookRoutes = new Map<string, ReturnType<HookReceiver["register"]>>();
-  const routes = new Map<
-    string,
-    Awaited<ReturnType<CommandReceiver["register"]>>
-  >();
+  type Route = Awaited<ReturnType<CommandReceiver["prepare" | "register"]>>;
+  const routes = new Map<string, Route>();
+  // RPC handlers can overlap while a directory is being created.
+  const routeChanges = new Map<string, Promise<void>>();
+  async function changeRoute<T>(
+    key: string,
+    change: (route?: Route) => Promise<T>,
+  ) {
+    const previous = routeChanges.get(key);
+    const next = Promise.withResolvers<void>();
+    routeChanges.set(key, next.promise);
+    try {
+      await previous;
+      return await change(routes.get(key));
+    } finally {
+      next.resolve();
+      if (routeChanges.get(key) === next.promise) routeChanges.delete(key);
+    }
+  }
   const events = new EventQueue();
   const draining = new Set<string>();
   let host: DaemonChannel<HostRpc, DaemonRpc> | undefined,
@@ -92,21 +107,24 @@ export async function runTerminalDaemon(root: string, endpoint: string) {
       if (host && host !== recipient && eventsReady) drain();
     }
   }
-  const commands = new CommandReceiver<CommandCaller>(async (caller, argv) => {
-    while (!host || !eventsReady) {
-      if (ending) throw new Error("Terminal daemon stopped");
-      await new Promise<void>((resolve) => waiters.add(resolve));
-    }
-    // A call already handed to the Host is never repeated after a disconnect.
-    try {
-      return await host.call("command", caller, argv);
-    } catch {
-      return {
-        ok: false,
-        text: "結果は分かりません。`iori tasks` で状態を確かめてから、必要なら実行し直してください。\n",
-      };
-    }
-  });
+  const commands: CommandReceiver<CommandCaller> =
+    new CommandReceiver<CommandCaller>(async (caller, argv, session) => {
+      while (!host || !eventsReady) {
+        if (ending) throw new Error("Terminal daemon stopped");
+        await new Promise<void>((resolve) => waiters.add(resolve));
+      }
+      if (!commands.hasSession(session))
+        throw new Error("Command session ended");
+      // A call already handed to the Host is never repeated after a disconnect.
+      try {
+        return await host.call("command", caller, argv, session);
+      } catch {
+        return {
+          ok: false,
+          text: "結果は分かりません。`iori tasks` で状態を確かめてから、必要なら実行し直してください。\n",
+        };
+      }
+    });
   await commands.listen(root);
   await hooks.listen();
   const modes = (s: Session): PtyModes => ({
@@ -212,6 +230,9 @@ export async function runTerminalDaemon(root: string, endpoint: string) {
         await Promise.all([...sessions.values()].map(stop));
         for (const s of sessions.values()) s.emulator.dispose();
         await hooks.close();
+        await Promise.all(routeChanges.values());
+        for (const route of routes.values())
+          if (!("session" in route)) await route.dispose();
         await commands.close();
         await rm(descriptorPath, { force: true });
         if (process.platform !== "win32")
@@ -254,17 +275,41 @@ export async function runTerminalDaemon(root: string, endpoint: string) {
         eventsReady = false;
         events.trim();
       },
-      async commandRoute(key, caller, base) {
-        let route = routes.get(key);
-        if (!route) {
-          route = await commands.register(caller, base);
+      commandRoute(key, caller, base, options) {
+        return changeRoute(key, async (route) => {
+          if (route && options?.rotate) {
+            routes.delete(key);
+            await route.dispose();
+            route = undefined;
+          }
+          if (options?.prepareOnly) {
+            route ??= await commands.prepare(base);
+            if ("session" in route) {
+              const {
+                IORI_COMMAND_AUTH: _auth,
+                IORI_COMMAND_SESSION: _session,
+                ...paths
+              } = route.env;
+              return paths;
+            }
+          } else if (!route || !("session" in route)) {
+            route = await commands.register(caller, base, route);
+          }
           routes.set(key, route);
-        }
-        return route.env;
+          return route.env;
+        });
       },
-      retireRoute(id) {
-        routes.get(id)?.dispose();
-        routes.delete(id);
+      retireRoute(key, expectedSession) {
+        return changeRoute(key, async (route) => {
+          if (
+            !route ||
+            (expectedSession != null &&
+              route.env.IORI_COMMAND_SESSION !== expectedSession)
+          )
+            return;
+          routes.delete(key);
+          await route.dispose();
+        });
       },
       hookRoute(id) {
         let route = hookRoutes.get(id);

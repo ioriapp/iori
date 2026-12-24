@@ -432,4 +432,213 @@ test.describe("セルフホストWebUIのWebプレビュー", { tag: "@web-only"
       }
     },
   );
+
+  function sharingServer() {
+    return createServer((_, res) => {
+      res.setHeader("Content-Type", "text/html");
+      res.end(`<button style="position:fixed;inset:0" onclick="history.pushState(null,'','/click-'+(++clicks))">Count</button>
+      <script>
+        let clicks = 0;
+        console.error("Preview error");
+        history.replaceState(null, "", "/ready");
+      </script>`);
+    });
+  }
+
+  async function openPreviewWithAgent(page: Page, app: App, origin: string) {
+    await launch(page, app.cliId);
+    await expect(visibleTerminal(page)).toBeVisible();
+    await launch(page, "Web Preview");
+    const address = page.getByRole("textbox", { name: "URL or port number" });
+    await address.fill(origin);
+    await address.press("Enter");
+    const bar = page.getByRole("textbox", { name: "URL", exact: true });
+    await expect(bar).toHaveValue(origin + "/ready");
+    return bar;
+  }
+
+  async function shareDialog(page: Page, action: "click" | "tap") {
+    await page.getByRole("button", { name: "More", exact: true })[action]();
+    await page.getByRole("menuitem", { name: "Share with Agent…" })[action]();
+    return page.getByRole("dialog", { name: "Share this tab with an Agent?" });
+  }
+
+  test(
+    "共有中にページの確認ダイアログでOKを1回押すと、ページに応答が届き共有が続く",
+    { tag: "@desktop" },
+    async ({ page, app }) => {
+      await enablePreview(app);
+      let showConfirm!: () => void;
+      const shared = new Promise<void>((resolve) => {
+        showConfirm = resolve;
+      });
+      await using server = createServer(async (req, res) => {
+        if (req.url === "/prompt") {
+          await shared;
+          res.end();
+          return;
+        }
+        res.setHeader("Content-Type", "text/html");
+        res.end(`<script>
+          history.replaceState(null, "", "/ready");
+          fetch("/prompt").then(() => {
+            if (confirm("Continue?")) history.pushState(null, "", "/accepted");
+          });
+        </script>`);
+      });
+      const origin = "http://localhost:" + (await listen(server));
+      const stop = page.getByRole("button", { name: "Stop sharing" });
+      await registerWebHost(page, app);
+      await openFolder(page, app);
+      const url = await openPreviewWithAgent(page, app, origin);
+      try {
+        const dialog = await shareDialog(page, "click");
+        await dialog
+          .getByRole("button", { name: "Share", exact: true })
+          .click();
+        await expect(stop).toBeVisible();
+      } finally {
+        showConfirm();
+      }
+      const prompt = page.getByRole("dialog", { name: origin });
+      await prompt.getByRole("button", { name: "OK" }).click();
+      await expect(url).toHaveValue(origin + "/accepted");
+      await expect(stop).toBeVisible();
+    },
+  );
+
+  test(
+    "PCでWebプレビューの共有権限と共有先を選び、別タブからの停止とページ操作での停止を確認する",
+    { tag: "@desktop" },
+    async ({ page, app }) => {
+      await enablePreview(app);
+      await using server = sharingServer();
+      const origin = "http://localhost:" + (await listen(server));
+      await registerWebHost(page, app);
+      await page.getByRole("button", { name: "Settings", exact: true }).click();
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      await settings
+        .getByRole("button", { name: "Web Preview", exact: true })
+        .click();
+      const permission = settings.getByRole("combobox", {
+        name: "Default Agent share permission",
+      });
+      await expect(permission).toHaveText("View only");
+      await permission.click();
+      await page.getByRole("option", { name: "View and control" }).click();
+      await expect(permission).toHaveText("View and control");
+      await page.keyboard.press("Escape");
+
+      // 同じworktreeに選択候補をもう一つ用意する。
+      await openFolder(page, app);
+      await launch(page, app.cliId);
+      await expect(visibleTerminal(page)).toBeVisible();
+      const url = await openPreviewWithAgent(page, app, origin);
+      const stop = page.getByRole("button", { name: "Stop sharing" });
+      const start = async () => {
+        const dialog = await shareDialog(page, "click");
+        await expect(dialog.getByText(origin, { exact: true })).toBeVisible();
+        await expect(
+          dialog.getByRole("radio", { name: "View and control" }),
+        ).toBeChecked();
+        const agents = dialog.getByRole("radio", { name: app.cliId });
+        await expect(agents).toHaveCount(2);
+        const share = dialog.getByRole("button", {
+          name: "Share",
+          exact: true,
+        });
+        await expect(share).toBeDisabled();
+        await agents.first().check();
+        await expect(dialog.getByRole("listitem")).toContainText(
+          "Preview error",
+        );
+        const errors = dialog.getByRole("checkbox", {
+          name: /Include recent errors before sharing/,
+        });
+        await expect(errors).not.toBeChecked();
+        await errors.click();
+        await expect(errors).toBeChecked();
+        await share.click();
+        await expect(dialog).toBeHidden();
+        await expect(stop).toBeVisible();
+      };
+      await start();
+      await page.getByRole("tab", { name: app.cliId }).first().click();
+      await expect(visibleTerminal(page)).toBeVisible();
+      await expect(stop).toBeVisible();
+      await app.files({ "note.txt": "hello" });
+      await page.getByRole("tab", { name: "Files", exact: true }).click();
+      await expect(page.getByRole("tree", { name: "Files" })).toBeVisible();
+      await stop.click();
+      await expect(stop).toBeHidden();
+
+      await page.getByRole("tab", { name: /Web Preview/ }).click();
+      await start();
+      const canvas = page.locator('canvas[aria-label="Web Preview"]');
+      await canvas.click();
+      await expect(
+        page.getByText("Sharing stopped. Check the page.", { exact: true }),
+      ).toBeVisible();
+      await expect(stop).toBeHidden();
+      await expect(url).toHaveValue(origin + "/ready");
+      await canvas.click();
+      await expect(url).toHaveValue(origin + "/click-1");
+    },
+  );
+
+  test(
+    "スマホで共有を停止してもWebプレビューの位置と大きさが変わらず、別タブと一覧からも1タップで停止できる",
+    { tag: "@phone" },
+    async ({ page, app }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await enablePreview(app);
+      await using server = sharingServer();
+      const origin = "http://localhost:" + (await listen(server));
+      await registerWebHost(page, app);
+      await openFolder(page, app, true);
+      await openPreviewWithAgent(page, app, origin);
+      const stop = page.getByRole("button", { name: "Stop sharing" });
+      const start = async () => {
+        const dialog = await shareDialog(page, "tap");
+        await expect(
+          dialog.getByRole("radio", { name: app.cliId }),
+        ).toBeChecked();
+        await expect(
+          dialog.getByRole("radio", { name: "View only" }),
+        ).toBeChecked();
+        await dialog.getByRole("button", { name: "Share", exact: true }).tap();
+        await expect(dialog).toBeHidden();
+        await expect(stop).toBeInViewport({ ratio: 1 });
+      };
+      const stopSharing = async (content: Locator) => {
+        await expect(stop).toBeInViewport({ ratio: 1 });
+        const box = (await stop.boundingBox())!;
+        expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+        const bounds = (await content.boundingBox())!;
+        expect(bounds.y + bounds.height).toBeLessThanOrEqual(box.y);
+        await stop.tap();
+        await expect(stop).toBeHidden();
+      };
+      const tabs = page.getByRole("navigation", { name: "Workspace" });
+      await start();
+      const canvas = page.locator('canvas[aria-label="Web Preview"]');
+      await expect(canvas).toBeVisible();
+      const shared = (await canvas.boundingBox())!;
+      await canvas.tap();
+      await expect(stop).toBeHidden();
+      expect(await canvas.boundingBox()).toEqual(shared);
+
+      await start();
+      const files = tabs.getByRole("button", { name: "Files", exact: true });
+      await files.tap();
+      await expect(files).toHaveAttribute("aria-current", "page");
+      await stopSharing(tabs);
+      await tabs.getByRole("button", { name: /Web Preview/ }).tap();
+      await start();
+      await page.getByRole("button", { name: "Back to list" }).tap();
+      const list = page.locator('[data-iori-view="mobile-list"]');
+      await expect(list).toBeVisible();
+      await stopSharing(list);
+    },
+  );
 });
