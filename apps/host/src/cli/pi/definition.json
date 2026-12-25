@@ -20,9 +20,18 @@
   "launch": {
     "model": ["--model", "{model}"],
     "effort": ["--thinking", "{effort}"],
+    "options": {
+      "mcp": {
+        "label": "MCP",
+        "values": {
+          "disabled": { "label": "Disabled", "args": ["--no-mcp"] }
+        }
+      }
+    },
     "instructionFile": ["--append-system-prompt", "{instructionFile}"],
     "initialPrompt": { "mode": "argument", "args": ["{prompt}"] },
     "managedArguments": [
+      { "names": ["--no-mcp"], "arity": "none" },
       { "names": ["--model"] },
       { "names": ["--thinking"] },
       { "names": ["--tools", "-t"] }

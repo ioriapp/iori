@@ -385,6 +385,18 @@ function ChangeNotes({
           "{from}",
           () => serviceTierLabel(item.before, catalogs) ?? note.from,
         );
+      case "option-cleared": {
+        const field = catalogs[item.before.cli]?.options?.find(
+          ({ key }) => key === note.key,
+        );
+        const choice = field?.values.find(({ id }) => id === note.from);
+        const label = field ? t(field.label) : note.key;
+        const from = choice ? t(choice.label) : note.from;
+        return t("{label}: {from} → Not specified").replace(
+          /\{label\}|\{from\}/gu,
+          (key) => (key === "{label}" ? label : from),
+        );
+      }
       case "usage-windows-reset":
         return t("Usage window → Auto");
       case "usage-cleared":
@@ -420,7 +432,14 @@ function ChangeNotes({
       ];
     }
     return [
-      <span key={note.kind} className="text-2xs text-muted-foreground">
+      <span
+        key={
+          note.kind === "option-cleared"
+            ? JSON.stringify([note.key, note.from])
+            : note.kind
+        }
+        className="text-2xs text-muted-foreground"
+      >
         {noteText(note)}
       </span>,
     ];
@@ -472,15 +491,37 @@ function TeamPreview({
           t(DIFFICULTY_LABELS[item.difficulty!]),
           t("#{position}").replace("{position}", String(item.position)),
         ].join(" › ");
-  const row = (item: TeamReplacementItem) => (
-    <>
-      <span>
-        {location(item)}
-        {item.splitOff && ` ${t("(Separate by difficulty is off)")}`}
-      </span>
-      <ChangeNotes item={item} />
-    </>
-  );
+  const savedItems = new Map(group.saved?.items.map((item) => [item.id, item]));
+  const row = (item: TeamReplacementItem) => {
+    // Replacing across teams also changes saved options already edited in the draft.
+    const savedNotes = savedItems
+      .get(item.id)
+      ?.notes.filter(
+        (note) =>
+          note.kind === "option-cleared" &&
+          !item.notes.some(
+            (draft) =>
+              draft.kind === "option-cleared" &&
+              draft.key === note.key &&
+              draft.from === note.from,
+          ),
+      );
+    return (
+      <>
+        <span>
+          {location(item)}
+          {item.splitOff && ` ${t("(Separate by difficulty is off)")}`}
+        </span>
+        <ChangeNotes
+          item={
+            savedNotes?.length
+              ? { before: item.before, notes: [...item.notes, ...savedNotes] }
+              : item
+          }
+        />
+      </>
+    );
+  };
   return (
     <div className="py-1">
       <SelectionRow
@@ -696,10 +737,11 @@ export function ModelReplaceDialog({
   const selectedIds = new Set(plan?.defaultSelectedIds);
   for (const [id, checked] of selection) if (!checked) selectedIds.delete(id);
   for (const group of plan?.teams ?? []) {
-    if (group.hidden)
-      for (const item of group.items)
-        if (selection.get(item.id)) selectedIds.add(item.id);
+    for (const item of group.items)
+      if (selection.get(item.id)) selectedIds.add(item.id);
   }
+  for (const item of plan?.automations ?? [])
+    if (selection.get(item.id)) selectedIds.add(item.id);
   const deleted = new Set(
     data.teams.filter((team) => team.deleted).map((team) => team.saved.id),
   );

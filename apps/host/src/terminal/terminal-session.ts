@@ -68,6 +68,13 @@ export class TerminalSession {
   stallResetAt?: number;
   stallGeneration = 0;
   initialCliStall?: boolean;
+  stallReason?: import("@iori/protocol").TeamStallReason;
+  officialNotifyMode?: import("../cli/cli-launch.ts").CliLaunch["officialNotifyMode"];
+  officialNotifyConnected = false;
+  officialNotifyReadyHint = false;
+  officialNotifyDisabled = false;
+  officialNotifySessionId?: string;
+  officialWakePending = false;
   stoppedDescendantSince?: Map<number, number>;
   waitPresentation?: {
     timer: NodeJS.Timeout;
@@ -77,6 +84,9 @@ export class TerminalSession {
     line: string;
     delivered?: () => void;
     deliveryId?: string;
+    officialBatchId?: string;
+    officialState?: "in_flight" | "dispatched" | "uncertain";
+    manual?: boolean;
     notification?: TerminalPendingNotification;
     started?: PromiseWithResolvers<boolean>;
   }[] = [];
@@ -254,6 +264,12 @@ export class TerminalSession {
 
   clearCli(retireHook: boolean) {
     this.resetInput();
+    this.officialNotifyMode = undefined;
+    this.officialNotifySessionId = undefined;
+    this.officialNotifyConnected = false;
+    this.officialNotifyReadyHint = false;
+    this.officialNotifyDisabled = false;
+    this.officialWakePending = false;
     this.teamOptions = undefined;
     this.teamChild = undefined;
     this.teamUnrestored = false;

@@ -1,3 +1,4 @@
+import { normalizeCandidateOptions } from "@iori/protocol";
 import type { Candidate, TeamDefinition, TeamChange } from "@iori/protocol";
 const same = (before: unknown, after: unknown) =>
   JSON.stringify(before) === JSON.stringify(after);
@@ -7,6 +8,7 @@ const execution = ({
   model,
   effort,
   serviceTier,
+  options,
   permission,
   sandbox,
   tools,
@@ -19,6 +21,7 @@ const execution = ({
   model,
   effort,
   serviceTier,
+  options: normalizeCandidateOptions(options),
   permission,
   sandbox,
   tools,

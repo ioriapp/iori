@@ -16,6 +16,7 @@ import { useSortable } from "@dnd-kit/sortable";
 import { cn } from "cn";
 import {
   belowResolvedUsageMinimum,
+  candidateServiceTiers,
   limitKey,
   overResolvedUsagePace,
   resolveModelUsagePools,
@@ -76,10 +77,17 @@ import {
 import {
   DIFFICULTY_LABELS,
   DIFFICULTY_LEVELS,
+  candidateOptionFields,
+  candidateOptionValue,
+  formatOptionsButtonSummary,
   hasEffortOption,
+  hasOptionControls,
+  optionChoices,
+  optionEntriesSummary,
   permissionStatus,
   serviceTierLabel,
   serviceTierOptions,
+  updateCandidateOption,
 } from "./types.ts";
 
 const fieldButton =
@@ -196,7 +204,7 @@ export function CliModelSearch({
                   : undefined,
                 serviceTier:
                   model === item.model ||
-                  selectedModel?.serviceTiers?.some(
+                  candidateServiceTiers(model, catalogs[cli]).some(
                     (tier) => tier.id === item.serviceTier,
                   )
                     ? item.serviceTier
@@ -217,6 +225,7 @@ export function CliModelSearch({
                 model,
                 effort: undefined,
                 serviceTier: undefined,
+                options: undefined,
                 permission: undefined,
                 sandbox: undefined,
                 minimum: sameUsagePool ? item.minimum : "",
@@ -307,6 +316,7 @@ export function PermissionsPopover({
       <PopoverContent
         className="w-[min(300px,calc(100vw-2rem))] gap-3 p-3.5 [overflow-wrap:anywhere]"
         align="start"
+        collisionPadding={12}
       >
         <PopoverHeader>
           <PopoverTitle className="flex items-center gap-1.5 text-xs font-semibold">
@@ -384,6 +394,83 @@ export function PermissionsPopover({
             {t("Retry")}
           </Button>
         )}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function CandidateOptions({
+  item,
+  entries,
+  onChange,
+}: {
+  item: Candidate;
+  entries: ReturnType<typeof optionEntriesSummary>;
+  onChange: (changes: Partial<Candidate>) => void;
+}) {
+  const { t, catalogs } = useI18n();
+  const cliName = useCliName();
+  const fields = candidateOptionFields(item, catalogs);
+  if (!fields.length) return null;
+  const controls = fields.map((field) => {
+    const value = candidateOptionValue(item, field.key);
+    return (
+      <ShortSelect
+        key={field.key}
+        label={field.label}
+        labelClassName="min-w-0 text-muted-foreground"
+        value={value}
+        options={optionChoices(field, value, t)}
+        onChange={(next) =>
+          onChange({
+            options: updateCandidateOption(item.options, field.key, next),
+          })
+        }
+      />
+    );
+  });
+  if (fields.length === 1) return controls[0];
+
+  const summary = formatOptionsButtonSummary(entries, t);
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          aria-label={`${t("Options")}: ${summary}`}
+          title={
+            entries.length
+              ? entries.map((e) => `${e.label}: ${e.valueLabel}`).join(" / ")
+              : summary
+          }
+          className={fieldButton}
+        >
+          <span className={fieldLabel}>
+            {t("Options")}
+            <span className="hidden @xl/execution:inline">:</span>
+          </span>
+          <span className={cn(fieldValue, "@xl/execution:truncate")}>
+            {summary}
+          </span>
+          <ChevronDown
+            className="size-3 shrink-0 text-muted-foreground"
+            aria-hidden="true"
+          />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        className="w-[min(300px,calc(100vw-2rem))] gap-3 p-3.5 [overflow-wrap:anywhere]"
+        align="end"
+        collisionPadding={12}
+      >
+        <PopoverHeader>
+          <PopoverTitle className="text-xs font-semibold">
+            {cliName(item.cli) || item.cliName || item.cli} · {t("Options")}
+          </PopoverTitle>
+        </PopoverHeader>
+        {controls}
       </PopoverContent>
     </Popover>
   );
@@ -927,6 +1014,7 @@ export function ExecutionRow({
   parent = false,
   initiallyExpanded = false,
   showServiceTier = false,
+  showOptions: optionsVisible,
   showPermissions = true,
   showEffort: effortVisible,
   onChange,
@@ -948,6 +1036,7 @@ export function ExecutionRow({
   parent?: boolean;
   initiallyExpanded?: boolean;
   showServiceTier?: boolean;
+  showOptions?: boolean;
   showPermissions?: boolean;
   showEffort?: boolean;
   onChange: (changes: Partial<Candidate>) => void;
@@ -1216,12 +1305,17 @@ export function ExecutionRow({
   const isLast =
     index !== undefined && total !== undefined && index >= total - 1;
   const showSpeed = showServiceTier && tierOptions.length > 0;
+  const showOptions = optionsVisible ?? hasOptionControls(item, catalogs);
+  const reserveUsageColumn =
+    showOptions && !parent && (showUsageControl || usageSources.length > 0);
+  const entries = optionEntriesSummary(item, catalogs, t);
   const summary = [
     showEffort && item.effort && `Effort: ${item.effort}`,
     showSpeed && serviceTierLabel(item, catalogs),
     showPermissions && permissions,
     showUsageControl &&
       usageSummary(item, windowOptions, paceWindowOptions, t, true),
+    ...entries.map(({ label, valueLabel }) => `${label} ${valueLabel}`),
   ]
     .filter(Boolean)
     .join(" · ");
@@ -1429,11 +1523,14 @@ export function ExecutionRow({
               )}
             </div>
           )}
-          {(showPermissions || showUsageControl) && (
+          {(showPermissions || showUsageControl || showOptions) && (
             <div
               className={cn(
                 detailColumns,
-                "grid grid-cols-1 gap-1.5 @xl/execution:grid-cols-2 @xl/execution:gap-2",
+                "grid grid-cols-1 items-start gap-1.5 @xl/execution:gap-2",
+                reserveUsageColumn
+                  ? "@xl/execution:grid-cols-3"
+                  : "@xl/execution:grid-cols-2",
               )}
             >
               {showPermissions && (
@@ -1455,6 +1552,16 @@ export function ExecutionRow({
                   paceOptions={paceWindowOptions}
                   showMinimumWindows={showWindowSelector}
                   showPaceWindows={showPaceWindowSelector}
+                  onChange={onChange}
+                />
+              )}
+              {reserveUsageColumn && !showUsageControl && (
+                <div className="hidden @xl/execution:block" />
+              )}
+              {showOptions && (
+                <CandidateOptions
+                  item={item}
+                  entries={entries}
                   onChange={onChange}
                 />
               )}

@@ -30,6 +30,7 @@ export const code: CliCode = {
   usageMonitor: monitorUsage,
   launchEffortForVersion: isV2,
   resumeWithTeamPrompt: isV2,
+  officialTeamNotify: (version) => (isV2(version) ? "poll" : undefined),
   prepareSession,
   listSessionsNeedsVersion: true,
   listSessions: listOpenCodeSessions,
@@ -38,6 +39,8 @@ export const code: CliCode = {
     ...file.permission,
     ...(isV2(launch.version) ? [] : file.model),
     ...(isV2(launch.version) ? [] : file.effort),
+    ...file.serviceTier,
+    ...file.options,
     ...file.instructionFile,
     ...file.directories,
     ...file.prompt,
@@ -47,18 +50,23 @@ export const code: CliCode = {
   }),
   launchEnvironment: (launch, contextFile): Record<string, string> => {
     const files = [launch?.instructionFile, contextFile].filter(Boolean);
-    const model = isV2(launch?.version) && launch?.candidate.model;
+    const v2 = isV2(launch?.version);
+    const model = v2 && launch?.candidate.model;
+    const disableSearch =
+      v2 && launch?.candidate.options?.webSearch === "disabled";
     const effort = launch?.candidate.effort;
-    if (!files.length && !model) return {};
+    if (!files.length && !model && !disableSearch) return {};
     const existing = existingConfig();
     // Keep the CLI's error for an invalid user config on a standalone launch.
-    if (!existing && !launch?.instructionFile && !model) return {};
+    if (!existing && !launch?.instructionFile && !model && !disableSearch)
+      return {};
     const config = existing ?? {};
     if (files.length)
       config.instructions = [
         ...(Array.isArray(config.instructions) ? config.instructions : []),
         ...files,
       ];
+    if (disableSearch) config.websearch = false;
     if (model) config.model = effort ? `${model}#${effort}` : model;
     return { OPENCODE_CONFIG_CONTENT: JSON.stringify(config) };
   },

@@ -733,3 +733,113 @@ test("同じCLIでCLI全体と名前付き枠をまたぐ場合は対象枠に�
   assert.deepEqual(wide.next, { ...before, ...targetModel });
   assert.deepEqual(wide.notes, []);
 });
+
+test("モデル一覧がなくても既定と任意のモデルには CLI 全体の速度候補を使う", () => {
+  const catalog = {
+    models: [],
+    permissions: [],
+    serviceTiers: [{ id: "priority", name: "Fast" }],
+  };
+  for (const model of ["", "custom"]) {
+    const change = replaceCandidateModel(configured, {
+      ...options,
+      target: { ...target, model },
+      targetCatalog: catalog,
+    });
+    assert.equal(change.next.serviceTier, "priority");
+    assert.equal(change.next.effort, model ? "high" : undefined);
+  }
+  const cleared = replaceCandidateModel(configured, {
+    ...options,
+    targetCatalog: { ...catalog, serviceTiers: [{ id: "auto", name: "Auto" }] },
+  });
+  assert.equal(cleared.next.effort, "high");
+  assert.equal(cleared.next.serviceTier, undefined);
+  assert.deepEqual(cleared.notes, [
+    { kind: "speed-cleared", from: "priority" },
+  ]);
+});
+
+test("モデル固有の速度候補は空配列でも CLI 全体の候補より優先する", () => {
+  const before = candidate("worker", { serviceTier: "priority" });
+  const catalog = {
+    models: [
+      { name: "custom", efforts: [] },
+      { name: "restricted", efforts: [], serviceTiers: [] },
+      {
+        name: "other",
+        efforts: [],
+        serviceTiers: [{ id: "auto", name: "Auto" }],
+      },
+    ],
+    serviceTiers: [{ id: "priority", name: "Fast" }],
+    permissions: [],
+  };
+  const replace = (model: string) =>
+    replaceCandidateModel(before, {
+      ...options,
+      target: { ...target, model },
+      targetCatalog: catalog,
+    });
+  assert.equal(replace("custom").next.serviceTier, "priority");
+  for (const model of ["restricted", "other"]) {
+    assert.deepEqual(replace(model).notes, [
+      { kind: "speed-cleared", from: "priority" },
+    ]);
+  }
+});
+
+test("同じ CLI でのモデル置換は CLI 設定を保持し、設定が違う候補を残す", () => {
+  const first = candidate("first", { options: { webSearch: "disabled" } });
+  const second = candidate("second", {
+    ...target,
+    options: { webSearch: "live" },
+  });
+  const team = definition([first, second]);
+  const plan = buildModelReplacementPlan({
+    ...options,
+    teams: [{ id: "one", version: 1, definition: team }],
+  });
+  const result = applyModelReplacementToTeam(
+    team,
+    plan.teams[0]!,
+    new Set(plan.defaultSelectedIds),
+  );
+  assert.deepEqual(result.definition.roles[0]!.candidates.medium, [
+    { ...first, ...target },
+    second,
+  ]);
+  assert.deepEqual(
+    replaceCandidateModel(first, {
+      ...options,
+      target: { ...target, model: "" },
+    }).next.options,
+    first.options,
+  );
+});
+
+test("別の CLI への置換で設定を解除する親・候補・単独の自動化は注記し、初期選択から外す", () => {
+  const fields = { options: { webSearch: "disabled", subagents: "disabled" } };
+  const team = definition([candidate("first", fields), candidate("plain")]);
+  team.parent = candidate("parent", fields);
+  const plan = buildModelReplacementPlan({
+    ...options,
+    target: { ...target, cli: "other" },
+    teams: [{ id: "one", version: 1, definition: team }],
+    automations: [
+      {
+        ...automation,
+        target: { kind: "cli", candidate: candidate("run", fields) },
+      },
+    ],
+  });
+  const [parent, first, plain] = plan.teams[0]!.items;
+  assert.deepEqual(plan.defaultSelectedIds, [plain!.id]);
+  for (const item of [parent!, first!, plan.automations[0]!]) {
+    assert.equal(item.after.options, undefined);
+    assert.deepEqual(item.notes, [
+      { kind: "option-cleared", key: "subagents", from: "disabled" },
+      { kind: "option-cleared", key: "webSearch", from: "disabled" },
+    ]);
+  }
+});

@@ -1,6 +1,11 @@
+import {
+  candidateServiceTiers,
+  normalizeCandidateOptions,
+} from "@iori/protocol";
 import type {
   Candidate,
   CliModels,
+  CliOptionField,
   CliSummary,
   Difficulty,
   RecordedCandidate,
@@ -115,11 +120,7 @@ function modelServiceTiers(
   item: RecordedCandidate,
   catalogs: Record<string, CliModels>,
 ) {
-  if (!item.model) return [];
-  return (
-    catalogs[item.cli]?.models.find((model) => model.name === item.model)
-      ?.serviceTiers ?? []
-  );
+  return candidateServiceTiers(item.model ?? "", catalogs[item.cli]);
 }
 
 export function serviceTierOptions(
@@ -157,4 +158,96 @@ export function serviceTierLabel(
     modelServiceTiers(item, catalogs).find(({ id }) => id === item.serviceTier)
       ?.name ?? (item.serviceTier === "default" ? "Standard" : item.serviceTier)
   );
+}
+
+export function candidateOptionFields(
+  item: RecordedCandidate,
+  catalogs: Record<string, CliModels>,
+): CliOptionField[] {
+  const fields = catalogs[item.cli]?.options ?? [];
+  if (!item.options) return fields;
+  const known = new Set(fields.map(({ key }) => key));
+  return [
+    ...fields,
+    ...Object.keys(item.options)
+      .sort()
+      .filter((key) => !known.has(key))
+      .map((key) => ({ key, label: key, values: [] })),
+  ];
+}
+
+export function hasOptionControls(
+  item: Candidate,
+  catalogs: Record<string, CliModels>,
+): boolean {
+  return candidateOptionFields(item, catalogs).length > 0;
+}
+
+export function optionChoices(
+  field: CliOptionField,
+  value: string | undefined,
+  translate: (text: string) => string,
+): ShortSelectOption[] {
+  const choices: ShortSelectOption[] = field.values.map(
+    ({ id, label, description }) => ({
+      value: id,
+      label: translate(label),
+      description,
+    }),
+  );
+  if (value !== undefined && !choices.some((choice) => choice.value === value))
+    choices.push({ value, label: translate(value) });
+  return choices;
+}
+
+export function candidateOptionValue(item: RecordedCandidate, key: string) {
+  return item.options && Object.hasOwn(item.options, key)
+    ? item.options[key]
+    : undefined;
+}
+
+export function optionEntriesSummary(
+  item: RecordedCandidate,
+  catalogs: Record<string, CliModels>,
+  translate: (text: string) => string,
+) {
+  if (!item.options) return [];
+  return candidateOptionFields(item, catalogs).flatMap((field) => {
+    const value = candidateOptionValue(item, field.key);
+    if (value === undefined) return [];
+    const choice = field.values.find(({ id }) => id === value);
+    return [
+      {
+        key: field.key,
+        label: translate(field.label),
+        valueLabel: translate(choice?.label ?? value),
+      },
+    ];
+  });
+}
+
+export function formatOptionsButtonSummary(
+  entries: ReturnType<typeof optionEntriesSummary>,
+  t: (text: string) => string,
+) {
+  const [first, ...rest] = entries;
+  if (!first) return t("Not specified");
+  const text = `${first.label} ${first.valueLabel}`;
+  return rest.length
+    ? t("{first} · +{count} more").replace(/\{first\}|\{count\}/gu, (key) =>
+        key === "{first}" ? text : String(rest.length),
+      )
+    : text;
+}
+
+export function updateCandidateOption(
+  current: Record<string, string> | undefined,
+  key: string,
+  value: string | undefined,
+) {
+  if (value !== undefined)
+    return normalizeCandidateOptions({ ...current, [key]: value });
+  const next = { ...current };
+  delete next[key];
+  return normalizeCandidateOptions(next);
 }

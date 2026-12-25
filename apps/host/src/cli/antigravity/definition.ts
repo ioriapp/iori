@@ -43,6 +43,8 @@ export const code: CliCode = {
   teamArguments: (launch, file) => [
     ...file.model,
     ...file.effort,
+    ...file.serviceTier,
+    ...file.options,
     ...file.permission,
     ...file.directories,
     ...file.instructionFile,

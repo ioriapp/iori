@@ -13,7 +13,7 @@ import { EventQueue } from "./event-queue.ts";
 import { HeadlessEmulator } from "./headless-emulator.ts";
 import { HookReceiver } from "./hook-receiver.ts";
 import { CommandReceiver } from "./command-receiver.ts";
-import { killPty } from "./pty-kill.ts";
+import { capturePtyIdentity, closePtyMaster, killPty } from "./pty-kill.ts";
 import { getWindowsPtyCompatibility } from "../platform.ts";
 import { DaemonChannel, type Handlers } from "./channel.ts";
 import {
@@ -32,6 +32,7 @@ import type { TerminalViewAttributes } from "../shared/terminal-view-attributes.
 interface Session {
   id: string;
   child?: pty.IPty;
+  identity?: ReturnType<typeof capturePtyIdentity>;
   conptyDll?: boolean;
   emulator: HeadlessEmulator;
   serial: Promise<void>;
@@ -163,9 +164,14 @@ export async function runTerminalDaemon(root: string, endpoint: string) {
           s.frozen = false;
           wake();
           child.resume();
-          if (!s.exit) killPty(child);
-          else if (s.conptyDll) child.kill();
-          await s.exited;
+          if (!s.exit) {
+            await killPty(child, s.identity, s.exited);
+            // No exit notification: detach without inventing an exit status.
+            if (!s.exit) {
+              closePtyMaster(child);
+              s.child = undefined;
+            }
+          } else if (s.conptyDll) child.kill();
         })
         .catch((error: unknown) => {
           if (s.stopping === stopping) s.stopping = undefined;
@@ -419,6 +425,8 @@ export async function runTerminalDaemon(root: string, endpoint: string) {
       async spawn(request) {
         const session = sessions.get(request.id)!;
         await stop(session);
+        if (ending || sessions.get(request.id) !== session)
+          throw new Error("Terminal is stopped");
         const emulator = session.emulator;
         const child = pty.spawn(
           request.executable,
@@ -427,6 +435,7 @@ export async function runTerminalDaemon(root: string, endpoint: string) {
         );
         let exited!: () => void;
         session.child = child;
+        session.identity = capturePtyIdentity(child.pid);
         session.conptyDll =
           process.platform === "win32" &&
           "useConptyDll" in request.options &&
@@ -437,7 +446,7 @@ export async function runTerminalDaemon(root: string, endpoint: string) {
           exited = resolve;
         });
         child.onData((data) => {
-          if (session.stopping) return;
+          if (session.stopping || session.child !== child) return;
           child.pause();
           session.serial = session.serial
             .then(async () => {
@@ -447,7 +456,7 @@ export async function runTerminalDaemon(root: string, endpoint: string) {
                 !session.stopping
               )
                 await new Promise<void>((resolve) => waiters.add(resolve));
-              if (session.stopping) return;
+              if (session.stopping || session.child !== child) return;
               emulator.parserEvents.take();
               session.parsed = emulator.write(data, {
                 forwardQueryReplies: true,
@@ -457,7 +466,12 @@ export async function runTerminalDaemon(root: string, endpoint: string) {
               const events = emulator.parserEvents.take();
               const currentModes = modes(session);
               const encodedModes = JSON.stringify(currentModes);
-              if (host && active && !session.stopping) {
+              if (
+                host &&
+                active &&
+                !session.stopping &&
+                session.child === child
+              ) {
                 await host
                   .call("data", child.pid, {
                     sequence: session.sequence,
@@ -480,6 +494,7 @@ export async function runTerminalDaemon(root: string, endpoint: string) {
             });
         });
         child.onExit((value) => {
+          if (session.child !== child) return;
           session.exit = value;
           exited();
           session.serial = session.serial.then(() => {

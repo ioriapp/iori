@@ -8,8 +8,11 @@ import {
 } from "./cli.ts";
 import type { TeamParamsByMethod } from "./team-methods.ts";
 import {
+  candidateServiceTiers,
   limitKey,
   limitTarget,
+  normalizeCandidateOptions,
+  sameCandidateOptions,
   type Candidate,
   type CliModels,
   type Difficulty,
@@ -112,6 +115,7 @@ export function extractUsedModels({
 export type CandidateReplacementNote =
   | { kind: "effort-cleared"; from: string }
   | { kind: "speed-cleared"; from: string }
+  | { kind: "option-cleared"; key: string; from: string }
   | { kind: "usage-windows-reset" }
   | { kind: "usage-cleared" }
   | {
@@ -293,9 +297,18 @@ export function replaceCandidateModel(
       notes.push({ kind: "effort-cleared", from: before.effort });
       delete next.effort;
     }
+  }
+  if (
+    !sameCli ||
+    !target.model ||
+    targetCatalog?.models.length ||
+    targetCatalog?.serviceTiers?.length
+  ) {
     if (
       before.serviceTier !== undefined &&
-      !model?.serviceTiers?.some((tier) => tier.id === before.serviceTier)
+      !candidateServiceTiers(target.model, targetCatalog).some(
+        (tier) => tier.id === before.serviceTier,
+      )
     ) {
       notes.push({ kind: "speed-cleared", from: before.serviceTier });
       delete next.serviceTier;
@@ -303,6 +316,11 @@ export function replaceCandidateModel(
   }
 
   if (!sameCli) {
+    for (const [key, from] of Object.entries(
+      normalizeCandidateOptions(before.options) ?? {},
+    ))
+      notes.push({ kind: "option-cleared", key, from });
+    delete next.options;
     const key = permissionValueKey(before);
     const to = permissionValue(permissionMap?.[key] ?? { tools: [] });
     delete next.permission;
@@ -411,6 +429,7 @@ export function isCandidateDuplicate(a: Candidate, b: Candidate): boolean {
     a.model === b.model &&
     a.effort === b.effort &&
     a.serviceTier === b.serviceTier &&
+    sameCandidateOptions(a.options, b.options) &&
     a.permission === b.permission &&
     a.sandbox === b.sandbox &&
     JSON.stringify([...a.tools].sort()) ===
@@ -585,6 +604,9 @@ export function buildModelReplacementPlan(
     defaultSelectedIds: [],
   };
   if (sameModel(source, target)) return plan;
+  function clearsOption(item: ReplacementItem) {
+    return item.notes.some((note) => note.kind === "option-cleared");
+  }
   function replacement(before: Candidate) {
     const { next, notes } = replaceCandidateModel(before, input);
     return { before, after: next, notes };
@@ -634,6 +656,9 @@ export function buildModelReplacementPlan(
       };
     }
     if (!hidden) {
+      // One selection applies to both the draft and its saved counterpart.
+      for (const item of [...items, ...(group.saved?.items ?? [])])
+        if (clearsOption(item)) ids.delete(item.id);
       group.items = evaluateTeamSelection(group, ids).items;
       plan.defaultSelectedIds.push(...ids);
     }
@@ -648,7 +673,7 @@ export function buildModelReplacementPlan(
       )
         continue;
       const id = `automation:${automation.id}`;
-      plan.automations.push({
+      const item = {
         id,
         automationId: automation.id,
         automationName: automation.name,
@@ -656,8 +681,9 @@ export function buildModelReplacementPlan(
           ? { baseVersion: automation.version }
           : {}),
         ...replacement(automation.target.candidate),
-      });
-      plan.defaultSelectedIds.push(id);
+      };
+      plan.automations.push(item);
+      if (!clearsOption(item)) plan.defaultSelectedIds.push(id);
     }
   }
   plan.distinctPermissions = modelReplacementPermissions(plan);

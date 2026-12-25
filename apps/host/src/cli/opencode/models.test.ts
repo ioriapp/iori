@@ -34,7 +34,7 @@ const noWait = async () => {};
 test("v2 は --standalone を付けずにモデル一覧を取得し、空の応答を再度問い合わせる", async () => {
   const { commands, run } = scriptedRun(["2.3.0", empty, listed]);
   let waits = 0;
-  const models = await loadModels(
+  const { models } = await loadModels(
     "opencode",
     run,
     async () => {
@@ -55,7 +55,7 @@ test("v2 は --standalone を付けずにモデル一覧を取得し、空の応
 
 test("v2 で空の応答が続く時は opencode models の一覧へ切り替える", async () => {
   const commands: string[] = [];
-  const models = await loadModels(
+  const { models } = await loadModels(
     "opencode",
     async (command) => {
       commands.push(command);
@@ -96,7 +96,7 @@ test("待機中に中断されたら再問い合わせも切り替えもせず�
 
 test("v2 でない版は opencode models をそのまま読む", async () => {
   const { commands, run } = scriptedRun(["1.4.2", "opencode/a\n"]);
-  const models = await loadModels(
+  const { models } = await loadModels(
     "opencode",
     run,
     noWait,

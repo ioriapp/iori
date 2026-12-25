@@ -7,8 +7,28 @@
   "version": { "args": ["--version"] },
   "launch": {
     "model": ["--model", "{model}"],
+    "serviceTier": ["-c", "service_tier={serviceTier:json}"],
+    "options": {
+      "webSearch": {
+        "label": "Web search",
+        "values": {
+          "disabled": {
+            "label": "Disabled",
+            "args": ["-c", "web_search=\"disabled\""]
+          },
+          "cached": ["-c", "web_search=\"cached\""],
+          "indexed": ["-c", "web_search=\"indexed\""],
+          "live": ["-c", "web_search=\"live\""]
+        }
+      }
+    },
     "initialPrompt": { "mode": "argument", "args": ["{prompt}"] },
     "managedArguments": [
+      {
+        "names": ["-c", "--config"],
+        "keys": ["web_search"],
+        "alsoRemove": [{ "names": ["--search"], "arity": "none" }]
+      },
       { "names": ["--no-daemon"], "arity": "none" },
       { "names": ["--model", "-m"] },
       {

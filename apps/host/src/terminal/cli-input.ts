@@ -1,5 +1,13 @@
 import { randomUUID } from "node:crypto";
-import type { CliSummary, TerminalPendingNotification } from "@iori/protocol";
+import type {
+  TeamNotifyAck,
+  TeamNotifyBatch,
+} from "../cli/team-notify-broker.ts";
+import {
+  teamOfficialNotice,
+  type CliSummary,
+  type TerminalPendingNotification,
+} from "@iori/protocol";
 import type * as pty from "node-pty";
 import { cliDefinitions, definitionInfo } from "../cli/definitions.ts";
 import type { HookState } from "../cli/hooks.ts";
@@ -53,7 +61,16 @@ export function initialPromptReadyWhen(runtime: TerminalSession) {
   return prompt?.mode === "paste" ? prompt.readyWhen : undefined;
 }
 
+type PendingLine = TerminalSession["pendingLines"][number];
+export function isParentNotice(line?: PendingLine) {
+  return (
+    line?.deliveryId?.startsWith("parent-notice:") ||
+    line?.deliveryId?.startsWith("parent-resume:")
+  );
+}
+
 interface InputEvents {
+  notifyAvailable(session: TerminalSession): void;
   stopping(): boolean;
   noteCliInput(
     session: TerminalSession,
@@ -164,9 +181,10 @@ export class CliInput {
       )
         throw stopped();
       runtime.pendingLines.push(message);
+      if (isParentNotice(message)) runtime.officialWakePending = false;
       this.#events.pendingChanged(runtime);
-      if (!this.#readyToDeliver(runtime)) return false;
       this.sendPendingLines(runtime);
+      if (!runtime.delivery || !this.#readyToDeliver(runtime)) return false;
       return {
         delivery: runtime.delivery!,
         held: runtime.deliveryHeld!.promise,
@@ -192,10 +210,24 @@ export class CliInput {
       const first = runtime.pendingLines.find((line) => line.notification);
       if (
         !first ||
+        runtime.pendingLines.some(
+          (line) => line.officialState === "in_flight",
+        ) ||
         !runtime.pendingNotifications ||
         !this.#readyToDeliver(runtime, { ignoreInputGuard: true })
       )
         return;
+      if (isParentNotice(first) && runtime.officialNotifyMode) {
+        const batchId = first.officialBatchId;
+        for (const line of runtime.pendingLines) {
+          if (line !== first && (!batchId || line.officialBatchId !== batchId))
+            continue;
+          line.manual = true;
+          line.officialState = undefined;
+          line.officialBatchId = undefined;
+        }
+        runtime.officialWakePending = false;
+      }
       runtime.inputGuard.clear();
       this.#events.saveCli(runtime);
       runtime.submissionStateChanged?.();
@@ -407,10 +439,121 @@ export class CliInput {
     this.sendPendingLines(runtime);
   }
 
+  readyForOfficialNotify(runtime: TerminalSession) {
+    const first = runtime.pendingLines.find(
+      (line) => line.officialState !== "uncertain",
+    );
+    return !!(
+      runtime.officialNotifyMode &&
+      runtime.officialNotifyConnected &&
+      !runtime.officialNotifyDisabled &&
+      runtime.teamOptions &&
+      !runtime.teamOptions.role &&
+      !runtime.teamChild &&
+      !runtime.teamUnrestored &&
+      runtime.cli &&
+      runtime.pty &&
+      !runtime.ptyExited &&
+      !runtime.stopped &&
+      !this.#events.stopping() &&
+      !runtime.setup &&
+      runtime.cliReady &&
+      !runtime.initialInput &&
+      runtime.canSendNow &&
+      !runtime.automaticDeliveryActive &&
+      isParentNotice(first) &&
+      !first?.manual &&
+      !first?.officialState &&
+      !runtime.pendingLines.some(
+        (line) =>
+          line.officialState === "in_flight" ||
+          line.officialState === "dispatched",
+      )
+    );
+  }
+
+  // All batch mutations run in the same serial queue as the final PTY write check.
+  takeOfficial(runtime: TerminalSession): TeamNotifyBatch | undefined {
+    runtime.officialWakePending = false;
+    if (!this.readyForOfficialNotify(runtime)) return;
+    const batchId = randomUUID();
+    let count = 0;
+    let hasHealthCheck = false;
+    let contiguous = true;
+    for (const line of runtime.pendingLines) {
+      if (!isParentNotice(line) || line.manual) {
+        contiguous = false;
+        continue;
+      }
+      // The summary covers all outstanding notices, but only new ones are sent.
+      const kind = line.notification?.kind;
+      hasHealthCheck ||= kind === "unresponsive" || kind === "check";
+      count++;
+      if (!contiguous || line.officialState) continue;
+      line.officialBatchId = batchId;
+      line.officialState =
+        runtime.officialNotifyMode === "poll" ? "in_flight" : "dispatched";
+    }
+    this.#events.saveCli(runtime);
+    return {
+      batchId,
+      count,
+      hasHealthCheck,
+      text: teamOfficialNotice(count, { hasHealthCheck }),
+    };
+  }
+
+  disconnectOfficial(runtime: TerminalSession, batchId: string) {
+    this.acknowledgeOfficial(runtime, { batchId, status: "uncertain" });
+  }
+
+  acknowledgeOfficial(runtime: TerminalSession, ack: TeamNotifyAck) {
+    const batch = runtime.pendingLines.filter(
+      (line) => line.officialBatchId === ack.batchId,
+    );
+    if (!batch.length) return;
+    if (ack.status === "uncertain") {
+      if (!batch.some((line) => line.officialState === "in_flight")) return;
+      for (const line of batch) line.officialState = "uncertain";
+    } else if (ack.status === "accepted") {
+      runtime.pendingLines = runtime.pendingLines.filter(
+        (line) => line.officialBatchId !== ack.batchId,
+      );
+      for (const line of batch) {
+        line.delivered?.();
+        if (line.deliveryId) this.#events.delivered(line.deliveryId);
+      }
+    } else {
+      for (const line of batch) {
+        line.officialBatchId = undefined;
+        line.officialState = undefined;
+      }
+      if (ack.reason === "unsupported") runtime.officialNotifyDisabled = true;
+    }
+    this.#events.pendingChanged(runtime);
+    this.sendPendingLines(runtime);
+  }
+
   #readyToDeliver(
     runtime: TerminalSession,
     options?: { ignoreInputGuard?: boolean },
   ): boolean {
+    const head = runtime.pendingLines[0];
+    // Poll clients start listening before session_start. CLI readiness is the
+    // fallback boundary for launches without a plugin, never a wall-clock delay.
+    if (
+      isParentNotice(head) &&
+      !options?.ignoreInputGuard &&
+      !head?.manual &&
+      (head?.officialState ||
+        (runtime.officialNotifyMode &&
+          !runtime.officialNotifyDisabled &&
+          (runtime.officialNotifyConnected ||
+            runtime.officialNotifyReadyHint ||
+            !runtime.cliReady ||
+            runtime.initialInput)))
+    )
+      return false;
     const waitForBracketedPaste = cliDefinitions.find(
       (definition) => definition.id === runtime.cli?.id,
     )?.waitForBracketedPaste;
@@ -437,6 +580,10 @@ export class CliInput {
   }
 
   sendPendingLines(runtime: TerminalSession): void {
+    if (this.readyForOfficialNotify(runtime)) {
+      this.#events.notifyAvailable(runtime);
+      return;
+    }
     if (
       runtime.delivery ||
       !runtime.pendingLines.length ||

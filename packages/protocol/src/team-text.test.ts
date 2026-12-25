@@ -3,8 +3,20 @@ import test from "node:test";
 import {
   parentHandoffText,
   teamCheckInNotice,
+  teamOfficialNotice,
   teamStallNotice,
 } from "./team-text.ts";
+
+test("公式経路で親へ渡す通知は件数と子の確認の有無だけで決まる", () => {
+  assert.equal(
+    teamOfficialNotice(0),
+    "[iori] 1 team update arrived. Run iori tasks and iori read to check.",
+  );
+  assert.equal(
+    teamOfficialNotice(2.5, { hasHealthCheck: true }),
+    "[iori] 2 team updates arrived (including child health check). Run iori tasks and iori read to check.",
+  );
+});
 
 test("新しい親に現在のPlanと確認手順を渡し、過去の目標を省いてユーザーのメモを分ける", () => {
   const text = parentHandoffText({

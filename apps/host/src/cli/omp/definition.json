@@ -40,6 +40,16 @@
   "launch": {
     "model": ["--model", "{model}"],
     "effort": ["--thinking", "{effort}"],
+    "serviceTiers": {
+      "none": ["--service-tier", "none"],
+      "auto": ["--service-tier", "auto"],
+      "default": ["--service-tier", "default"],
+      "flex": ["--service-tier", "flex"],
+      "scale": ["--service-tier", "scale"],
+      "priority": ["--service-tier", "priority"],
+      "ultrafast": ["--service-tier", "ultrafast"]
+    },
+    "serviceTierProviders": ["openai", "openai-codex"],
     "permissions": {
       "always-ask": ["--approval-mode", "always-ask"],
       "always-ask-cached": ["--approval-mode", "always-ask-cached"],
@@ -53,6 +63,7 @@
     "managedArguments": [
       { "names": ["--model"] },
       { "names": ["--thinking"] },
+      { "names": ["--service-tier"] },
       {
         "names": ["--yolo"],
         "arity": "none",

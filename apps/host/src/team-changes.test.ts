@@ -214,3 +214,21 @@ test("role order changes only when retained roles move relative to one another",
     { item: "Role order", action: "changed" },
   ]);
 });
+
+test("親と役割の CLI 設定は順序だけの違いを無視し、値の変更を記録する", () => {
+  const before = parseTeamDefinition(templates.development);
+  const role = before.roles[0]!;
+  before.parent.options = { webSearch: "disabled", subagents: "disabled" };
+  role.candidates.medium = [
+    { ...before.parent, id: "worker-candidate", cli: "grok" },
+  ];
+  const after = structuredClone(before);
+  after.parent.options = { subagents: "disabled", webSearch: "disabled" };
+  after.roles[0]!.candidates.medium[0]!.options = after.parent.options;
+  assert.deepEqual(teamChanges(before, parseTeamDefinition(after)), []);
+  delete after.parent.options.webSearch;
+  assert.deepEqual(teamChanges(before, parseTeamDefinition(after)), [
+    { item: "Execution settings", name: "Parent", action: "changed" },
+    { item: "Candidates", name: role.name, action: "changed" },
+  ]);
+});

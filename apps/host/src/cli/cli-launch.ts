@@ -34,6 +34,9 @@ export interface LaunchOptions {
   commandDirectory?: string;
 }
 export interface CliLaunch {
+  officialNotifyMode?: ReturnType<
+    NonNullable<CliDefinition["officialTeamNotify"]>
+  >;
   cli: CliSummary;
   command: string;
   hooks?: CliHooks;
@@ -52,6 +55,19 @@ export async function buildCliLaunch(
   team?: TeamLaunch,
   options?: LaunchOptions,
 ): Promise<CliLaunch> {
+  // Only options that reach the CLI can override the generated role settings.
+  const savedWords = startupArgumentWords(savedArguments, shell);
+  if ((team || options?.execution) && !savedWords) savedArguments = "";
+  const officialNotifyMode =
+    team?.isParent && hooksReady
+      ? definition.officialTeamNotify?.(version, {
+          ...team,
+          startupArguments: savedArguments,
+          startupShell: shell,
+        })
+      : undefined;
+  if (team?.notifyHookCommand && officialNotifyMode !== "claude-file-changed")
+    team = { ...team, notifyHookCommand: undefined };
   const execution =
     team ??
     (options?.execution
@@ -65,13 +81,11 @@ export async function buildCliLaunch(
           instructions: "",
         }
       : undefined);
-  // Only options that reach the CLI can override the generated role settings.
-  const savedWords = startupArgumentWords(savedArguments, shell);
-  if (execution && !savedWords) savedArguments = "";
   const {
     modelCatalog: _modelCatalog,
     session: _session,
     prepareSession: _prepareSession,
+    officialTeamNotify: _officialTeamNotify,
     listSessions: _listSessions,
     listSessionsNeedsVersion: _listSessionsNeedsVersion,
     resumeArguments: _resumeArguments,
@@ -211,6 +225,7 @@ export async function buildCliLaunch(
   const hook = channel?.hook === "plugin" ? undefined : channel?.hook;
   return {
     cli,
+    ...(officialNotifyMode && { officialNotifyMode }),
     env: {
       ...options?.worktreeEnvironment,
       ...(execution ? teamEnvironment?.(execution) : {}),

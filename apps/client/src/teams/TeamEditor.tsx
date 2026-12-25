@@ -1057,6 +1057,7 @@ export function TeamEditor({
   const renderExecution = (
     item: Candidate,
     showServiceTier: boolean,
+    showOptions?: boolean,
     index?: number,
     total?: number,
   ) => (
@@ -1068,6 +1069,7 @@ export function TeamEditor({
       parent={index === undefined}
       initiallyExpanded={item.id === addedCandidateId}
       showServiceTier={showServiceTier}
+      showOptions={showOptions}
       onReplaceModel={() => {
         if (team)
           setReplacement({

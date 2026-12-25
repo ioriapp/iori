@@ -721,3 +721,144 @@ test("消費ペースを超えた候補を後回しにし、全候補が超え�
     ).output("RESPONSE_ACTIVE");
     assert.equal(await assigned(second.data.child), "paced");
   }));
+
+test("ユーザー定義 CLI の速度候補を取得し、子の起動時に共通の速度指定を置き換える", (t) =>
+  runHostTest(t, async ({ client, dataRoot, stage }) => {
+    const context = await setup(client, dataRoot);
+    const priority = [{ id: "priority", name: "priority" }];
+    for (const model of ["", "openai-codex/gpt"]) {
+      stage(model ? "プロバイダーを限定した CLI" : "モデル一覧のない CLI");
+      const cliId = model ? "provider-speed" : "global-speed";
+      await writeFakeCli(
+        join(dataRoot, "bin"),
+        cliId,
+        'console.log("SPEED_ARGS:" + JSON.stringify(process.argv.slice(2))); process.stdin.resume();',
+      );
+      await client.request("cli.definition.save", {
+        definition: JSON.stringify({
+          schema: 1,
+          id: cliId,
+          name: cliId,
+          command: cliId,
+          models: model
+            ? { candidates: [model, "anthropic/sonnet"] }
+            : undefined,
+          launch: {
+            model: ["--model", "{model}"],
+            serviceTiers: { priority: ["--service-tier", "priority"] },
+            serviceTierProviders: model ? ["openai-codex"] : undefined,
+            managedArguments: [{ names: ["--service-tier"] }],
+          },
+        }),
+      });
+      const catalog = await client.request("cli.models", { cliId });
+      assert.deepEqual(
+        catalog,
+        model
+          ? {
+              models: [
+                { name: model, efforts: [], serviceTiers: priority },
+                { name: "anthropic/sonnet", efforts: [] },
+              ],
+              permissions: [],
+            }
+          : { models: [], permissions: [], serviceTiers: priority },
+      );
+      await client.request("cli.arguments.set", {
+        cliId,
+        arguments: "--service-tier=flex --service-tier auto",
+      });
+      context.definition.roles[0].candidates.medium = [
+        { ...context.worker, cli: cliId, model, serviceTier: "priority" },
+      ];
+      await client.request("teams.save", {
+        teamId: context.teamId,
+        definition: context.definition,
+      });
+      const { data } = await delegate(context.parent, cliId, cliId);
+      const started = await context.events.waitFor(
+        (event) =>
+          event.type === "teams.child.updated" &&
+          event.child.id === data.child &&
+          event.child.terminalId,
+      );
+      const child = await client.terminal(started.child.terminalId);
+      const line = /SPEED_ARGS:(\[[^\r\n]*\])\r?\n/u;
+      const output = await child.output(line);
+      assert.deepEqual(JSON.parse(output.match(line)[1]), [
+        ...(model ? ["--model", model] : []),
+        "--service-tier",
+        "priority",
+      ]);
+      await actorCommand(context.parent, "stop-" + cliId, ["stop", data.child]);
+    }
+  }));
+
+test("ユーザー定義 CLI の設定を取得し、子の起動引数の重複を除いて記録に残す", (t) =>
+  runHostTest(t, async ({ client, dataRoot, stage }) => {
+    const context = await setup(client, dataRoot);
+    const cliId = "custom-search";
+    await writeFakeCli(
+      join(dataRoot, "bin"),
+      cliId,
+      'console.log("SEARCH_ARGS:" + JSON.stringify(process.argv.slice(2))); process.stdin.resume();',
+    );
+    stage("CLI の定義から検索の選択肢を取得する");
+    await client.request("cli.definition.save", {
+      definition: JSON.stringify({
+        schema: 1,
+        id: cliId,
+        name: cliId,
+        command: cliId,
+        launch: {
+          options: {
+            webSearch: {
+              label: "Web search",
+              values: {
+                disabled: { label: "Disabled", args: ["--search", "off"] },
+              },
+            },
+          },
+          managedArguments: [{ names: ["--search"] }],
+        },
+      }),
+    });
+    const { options } = await client.request("cli.models", { cliId });
+    assert.deepEqual(options, [
+      {
+        key: "webSearch",
+        label: "Web search",
+        values: [{ id: "disabled", label: "Disabled" }],
+      },
+    ]);
+    await client.request("cli.arguments.set", {
+      cliId,
+      arguments: "--search=live --search cached",
+    });
+    const selection = { [options[0].key]: options[0].values[0].id };
+    context.definition.roles[0].candidates.medium = [
+      { ...context.worker, cli: cliId, options: selection },
+    ];
+    await client.request("teams.save", {
+      teamId: context.teamId,
+      definition: context.definition,
+    });
+    stage("指定した検索の設定で起動し、割り当て時の値を記録する");
+    const { data } = await delegate(context.parent, cliId, cliId);
+    const started = await context.events.waitFor(
+      (event) =>
+        event.type === "teams.child.updated" &&
+        event.child.id === data.child &&
+        event.child.terminalId,
+    );
+    const child = await client.terminal(started.child.terminalId);
+    const line = /SEARCH_ARGS:(\[[^\r\n]*\])\r?\n/u;
+    const output = await child.output(line);
+    assert.deepEqual(JSON.parse(output.match(line)[1]), ["--search", "off"]);
+    const records = await client.request("teams.records", {});
+    const task = records.tasks.find((item) => item.id === data.task);
+    assert.deepEqual(
+      task.agents.find((agent) => agent.id === data.child).candidate.options,
+      selection,
+    );
+  }));

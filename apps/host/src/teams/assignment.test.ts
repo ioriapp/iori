@@ -605,3 +605,26 @@ test("役割上限で待つときはroleのcapacityReasonを返す", () => {
     { scope: "role", name: "Worker", used: 1, limit: "1" },
   ]);
 });
+
+test("再割り当てでは前回の CLI 設定を保持し、順序が違う場合は同じ候補、値が違う場合は別の候補とする", () => {
+  const worker = candidate("worker", "grok", "model");
+  const options = { webSearch: "disabled", subagents: "disabled" };
+  const saved = assignedCandidate({ ...worker, options });
+  assert.deepEqual(launchCandidate(saved).options, options);
+  assert.deepEqual(Object.keys(saved.options!), ["subagents", "webSearch"]);
+  assert.equal(sameAssignment(saved, { ...saved, options }), true);
+  assert.equal(
+    sameAssignment(
+      saved,
+      assignedCandidate({ ...worker, options: { webSearch: "disabled" } }),
+    ),
+    false,
+  );
+  assert.equal(
+    sameAssignment(assignedCandidate(worker), {
+      ...assignedCandidate(worker),
+      options: {},
+    }),
+    true,
+  );
+});

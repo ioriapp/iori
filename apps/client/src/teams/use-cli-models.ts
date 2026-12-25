@@ -35,6 +35,10 @@ export function useCliModels(
             ...current,
             [id]: {
               models: current[id]?.models ?? [],
+              ...(current[id]?.serviceTiers
+                ? { serviceTiers: current[id]?.serviceTiers }
+                : {}),
+              ...(current[id]?.options ? { options: current[id].options } : {}),
               permissions: current[id]?.permissions ?? [],
               requestFailed: true,
             },

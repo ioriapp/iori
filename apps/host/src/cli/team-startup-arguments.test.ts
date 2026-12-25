@@ -432,3 +432,23 @@ test("Claude grants iori directories without replacing the user's settings", () 
     }
   }
 });
+
+test("omp removes both spellings of --service-tier only for a role with a speed", () => {
+  const omp = cliDefinitions.find((entry) => entry.id === "omp")!;
+  const source = "--service-tier=flex --service-tier priority --verbose";
+  for (const serviceTier of [undefined, "", "none", "priority"]) {
+    const args = omp.teamArguments!({
+      ...launch,
+      candidate: { ...launch.candidate, cli: "omp", serviceTier },
+    });
+    assert.equal(
+      teamStartupArguments(
+        source,
+        shell("bash"),
+        omp.managedTeamArguments!,
+        args,
+      ),
+      serviceTier ? "--verbose" : source,
+    );
+  }
+});

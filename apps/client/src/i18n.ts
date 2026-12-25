@@ -1347,6 +1347,12 @@ const japanese: Record<string, string> = {
   "Not specified": "指定なし",
   Speed: "速度",
   Permissions: "許可",
+  "Web search": "Web検索",
+  "Web search and fetch": "Web検索とページ取得",
+  Subagents: "サブエージェント",
+  MCP: "MCP",
+  Options: "オプション",
+  "{first} · +{count} more": "{first}・ほか{count}件",
   "Not found on this Host": "このHostにCLIが見つかりません",
   "Not found in this CLI's model list": "このCLIのモデル一覧に見つかりません",
   "Host limits": "Hostの上限",
@@ -1386,6 +1392,7 @@ const japanese: Record<string, string> = {
   "Removed as duplicate": "重複のため削除",
   "Effort: {from} → Not specified": "Effort: {from} → 指定なし",
   "Speed: {from} → Not specified": "速度: {from} → 指定なし",
+  "{label}: {from} → Not specified": "{label}: {from} → 指定なし",
   "Usage window → Auto": "対象の利用枠 → 自動",
   "Usage windows → Auto": "対象の利用枠 → 自動",
   "Usage settings → None": "利用枠の設定 → なし",
@@ -2853,10 +2860,11 @@ const english: Record<string, string> = {
   host_uninstalling: "iori Host is being uninstalled. Wait for it to finish.",
 };
 export function translator(language: string) {
-  return (key: string) =>
-    language.toLowerCase().startsWith("ja")
-      ? (japanese[key] ?? english[key] ?? key)
-      : (english[key] ?? key);
+  const isJapanese = language.toLowerCase().startsWith("ja");
+  return (key: string) => {
+    if (isJapanese && Object.hasOwn(japanese, key)) return japanese[key];
+    return Object.hasOwn(english, key) ? english[key] : key;
+  };
 }
 export function registeredMessage(language: string, name: string) {
   return language.toLowerCase().startsWith("ja")

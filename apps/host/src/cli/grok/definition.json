@@ -9,6 +9,20 @@
   "launch": {
     "model": ["--model", "{model}"],
     "effort": ["--reasoning-effort", "{effort}"],
+    "options": {
+      "webSearch": {
+        "label": "Web search and fetch",
+        "values": {
+          "disabled": { "label": "Disabled", "args": ["--disable-web-search"] }
+        }
+      },
+      "subagents": {
+        "label": "Subagents",
+        "values": {
+          "disabled": { "label": "Disabled", "args": ["--no-subagents"] }
+        }
+      }
+    },
     "permissions": {
       "default": ["--permission-mode", "default"],
       "acceptEdits": ["--permission-mode", "acceptEdits"],
@@ -25,6 +39,8 @@
     "interrupt": "ctrl-c",
     "initialPrompt": { "mode": "argument", "args": ["{prompt}"] },
     "managedArguments": [
+      { "names": ["--disable-web-search"], "arity": "none" },
+      { "names": ["--no-subagents"], "arity": "none" },
       { "names": ["--model", "-m"] },
       { "names": ["--reasoning-effort", "--effort"] },
       {

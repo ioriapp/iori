@@ -29,7 +29,9 @@
 
 役割の候補が空のとき（難易度で分ける役割では、委譲の難易度の一覧が空のとき）は、Teamに保存した親のCLI・モデル・Effort・速度・許可で子を動かす。[親の引き継ぎ](linked-agents.md#親を新しいセッションに引き継ぐ)で一時的に変更した設定は子に適用しない。親も未設定なら委譲は待機し、使える候補がないことを一度通知する。記録には実際に割り当てた子の設定を書く（[記録](#記録)）。
 
-速度は対応するCLIとモデルで選べる。親と子の起動時、Codexには選んだ値を `-c service_tier=...` で渡す。Claude Codeでは `--settings` の `fastMode` を、`fast` なら `true`、`default` なら `false` にする（ユーザーの起動時の引数にインラインJSONの `--settings` がある時は、ほかのキーを保ったまま `fastMode` と必要な追加フォルダーを統合し、ファイルパスの `--settings` は役割の `--settings` で置き換える）。速度を指定しなければ、どちらのCLIにも速度の引数を追加しない。
+速度は対応するCLIとモデルで選べる。モデル固有の速度候補があればそれを優先し、無ければCLI定義ファイル全体の速度候補（`launch.serviceTiers`）を使う。親と子の起動時、定義ファイルに速度の引数（`launch.serviceTiers`・`launch.serviceTier`）を持つCLIにはその定義どおりに渡す（Codexは `-c service_tier=...`、ompはOpenAI系プロバイダー `openai`・`openai-codex` のモデルで `--service-tier` の7値 `none`・`auto`・`default`・`flex`・`scale`・`priority`・`ultrafast`）。Claude Codeでは `--settings` の `fastMode` を、`fast` なら `true`、`default` なら `false` にする（ユーザーの起動時の引数にインラインJSONの `--settings` がある時は、ほかのキーを保ったまま `fastMode` と必要な追加フォルダー・親通知フックを統合し、ファイルパスの `--settings` は役割の `--settings` で置き換える）。速度を指定しなければ、どのCLIにも速度の引数を追加しない。
+
+CLI固有の動作設定（オプション）も候補・親・単独CLIのAutomationごとに選べる。CodexはWeb検索の4値（`-c web_search="disabled"|"cached"|"indexed"|"live"`、既存の `--search` と `-c web_search` を重複除去）、Claude CodeはWeb検索の無効化（`--disallowedTools WebSearch` を追加し、ユーザーの既存 `--disallowedTools` は合算のため保持）、OpenCode V2はWeb検索の無効化（`OPENCODE_CONFIG_CONTENT` へ `websearch: false` を統合）、Grok BuildはWeb検索とページ取得の無効化（`--disable-web-search`）およびサブエージェントの無効化（`--no-subagents`）、PiはMCPの無効化（`--no-mcp`）に対応する。ユーザー定義ファイルも `launch.options` で同種の選択肢を追加できる。いずれも「指定なし」のときは追加せず、CLI既定およびユーザーの起動引数をそのまま使う。
 
 許可はCLIが公開する名前のまま選び、既定は「指定なし」（CLI自身の設定のまま）にする。ioriはCLIの動きを上書きして止めない。CLIが自分の機能として承認を求めた時は、ioriが検知してAttentionと通知でユーザーへ届け、ユーザーが答える。親は子の承認に答えない。承認で止めたくない時は、ユーザーがチームの候補でそのCLIの全許可のモードを選ぶ。
 

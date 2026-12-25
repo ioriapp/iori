@@ -6,6 +6,8 @@ export const code: CliCode = {
     ...(launch.trustWorkspace ? ["--trust"] : []),
     ...file.model,
     ...file.effort,
+    ...file.serviceTier,
+    ...file.options,
     ...file.permission,
     ...file.directories,
     ...file.instructionFile,

@@ -1,6 +1,15 @@
 import type { ConversationPlan } from "./board.ts";
 import type { Role, TeamDefinition } from "./teams.ts";
 
+/** Never pass child-controlled text through a CLI's prompt API. */
+export function teamOfficialNotice(
+  count: number,
+  options?: { hasHealthCheck?: boolean },
+): string {
+  const n = Math.max(1, Math.floor(count));
+  return `[iori] ${n} ${n === 1 ? "team update" : "team updates"} arrived${options?.hasHealthCheck ? " (including child health check)" : ""}. Run iori tasks and iori read to check.`;
+}
+
 function commandForms(executable: string, powershell: boolean): string[] {
   const bare = powershell
     ? /^[A-Za-z0-9_./:@%+=,\\-]+$/u.test(executable)

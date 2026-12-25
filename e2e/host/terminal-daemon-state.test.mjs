@@ -12,6 +12,170 @@ import { pathToFileURL } from "node:url";
 import { quoteShellWord } from "../../verification/host/environment.mjs";
 import { registerLifecycleCli } from "../../verification/host/lifecycle-definition.mjs";
 import { runHostTest } from "../../verification/host/process.mjs";
+import { stopTerminalDaemon } from "../../apps/host/src/terminal/daemon/launch.ts";
+
+for (const [action, signal] of [
+  ["terminal.close", "SIGHUP"],
+  ["workspace.commands.stop", "SIGTERM"],
+  ["workspace.commands.restart", "SIGHUP"],
+]) {
+  test(
+    `${action}はコマンドが${signal}を受けて保存を終えるまで待つ`,
+    { skip: process.platform !== "linux" },
+    (t) =>
+      runHostTest(t, async ({ client, dataRoot, stage }) => {
+        await writeFile(
+          join(dataRoot, "save-on-exit.mjs"),
+          `
+          import { writeFileSync } from "node:fs";
+          import { setTimeout } from "node:timers/promises";
+          const signal = process.argv[2];
+          if (signal === "SIGTERM") process.on("SIGHUP", () => {});
+          process.once(signal, async () => {
+            await setTimeout(1000);
+            writeFileSync("saved", String(process.pid));
+            process.exit();
+          });
+          process.stdin.resume();
+          console.log("READY:" + process.pid);
+        `,
+        );
+        const command = `exec node save-on-exit.mjs ${signal}`;
+        await client.request("workspace.commands.set", {
+          path: dataRoot,
+          commands: [{ id: "save", name: "Save", command }],
+        });
+        const { terminal } = await client.request("workspace.commands.run", {
+          cwd: dataRoot,
+          commandId: "save",
+        });
+        const stream = await client.terminal(terminal.id);
+        const output = await stream.output(/READY:(\d+)\r?\n/u);
+        const pid = output.match(/READY:(\d+)/u)[1];
+        stage(`${action}の完了時点で元のコマンドの保存結果を読む`);
+        await client.request(action, {
+          terminalId: terminal.id,
+          ...(action === "terminal.close" ? { confirm: true } : {}),
+        });
+        assert.equal(await readFile(join(dataRoot, "saved"), "utf8"), pid);
+      }),
+  );
+}
+
+for (const action of ["close", "restart", "shutdown"]) {
+  test(
+    action === "close"
+      ? "グループ全体にSIGTERMを送り、リーダーの終了後にcloseを完了する"
+      : `SIGHUPを無視するコマンドを残さずに${action}を完了する`,
+    { skip: process.platform !== "linux" },
+    (t) =>
+      runHostTest(t, async ({ client, dataRoot, restart, stop, stage }) => {
+        await writeFile(
+          join(dataRoot, "ignore-hup.mjs"),
+          `
+          import { appendFileSync, watch } from "node:fs";
+          import { spawn } from "node:child_process";
+          watch(".", (_, file) => { if (file === "cleanup") process.exit(); });
+          if (process.argv[2] === "holder") {
+            process.on("SIGHUP", () => {});
+            process.on("SIGTERM", () => appendFileSync("holder", "TERM"));
+            process.send("ready");
+          } else {
+            process.on("SIGHUP", () => appendFileSync("signals", "HUP\\n"));
+            process.on("SIGTERM", () => {
+              appendFileSync("signals", "TERM\\n");
+              if (process.argv[2] === "close") process.exit();
+            });
+            if (process.argv[2] === "close") {
+              // Keep the slave open in the same group after its leader exits.
+              const child = spawn(process.execPath, [process.argv[1], "holder"], {
+                stdio: ["inherit", "inherit", "inherit", "ipc"]
+              });
+              await new Promise(resolve => child.once("message", resolve));
+            }
+            console.log("READY:" + process.pid);
+          }
+        `,
+        );
+        t.signal.addEventListener("abort", () => {
+          void writeFile(join(dataRoot, "cleanup"), "").catch(() => {});
+        });
+        const configure = (command) =>
+          client.request("workspace.commands.set", {
+            path: dataRoot,
+            commands: [
+              { id: "slow", name: "Slow", command },
+              { id: "other", name: "Other", command: "echo OTHER_READY" },
+            ],
+          });
+        await configure(`exec node ignore-hup.mjs ${action}`);
+        const run = (commandId) =>
+          client.request("workspace.commands.run", {
+            cwd: dataRoot,
+            commandId,
+          });
+        const {
+          terminal: { id: terminalId },
+        } = await run("slow");
+        const terminal = await client.terminal(terminalId);
+        const output = await terminal.output(/READY:(\d+)\r?\n/u);
+        const pid = Number(output.match(/READY:(\d+)/u)[1]);
+        stage(`SIGHUPを無視する端末の${action}`);
+        if (action === "shutdown") {
+          await stop();
+          const saved = await stopTerminalDaemon(join(dataRoot, "iori-host"));
+          assert.ok(saved.some((screen) => screen.pid === pid));
+        } else if (action === "close") {
+          try {
+            await client.request("terminal.close", {
+              terminalId,
+              confirm: true,
+            });
+            assert.equal(
+              await readFile(join(dataRoot, "holder"), "utf8"),
+              "TERM",
+            );
+          } finally {
+            await writeFile(join(dataRoot, "cleanup"), "");
+          }
+        } else {
+          let proxy;
+          client = await restart({
+            whileStopped: async () => {
+              proxy = await daemonProxy(dataRoot);
+            },
+          });
+          t.after(() => proxy.close());
+          t.signal.addEventListener("abort", () => proxy.release());
+          await configure("echo RESTARTED; read -r line");
+          const held = proxy.hold("kill");
+          const restarting = client.request("workspace.commands.restart", {
+            terminalId,
+          });
+          try {
+            await held;
+            stage("終了応答を保留したまま別のコマンドを実行する");
+            const other = await run("other");
+            await (
+              await client.terminal(other.terminal.id)
+            ).output("OTHER_READY");
+          } finally {
+            proxy.release();
+          }
+          const result = await restarting;
+          assert.equal(result.terminal.id, terminalId);
+          assert.equal(result.terminal.runCommand.state, "running");
+          const reopened = await client.terminal(terminalId);
+          await reopened.output("RESTARTED");
+        }
+        assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+        assert.equal(
+          await readFile(join(dataRoot, "signals"), "utf8"),
+          "HUP\nTERM\n",
+        );
+      }),
+  );
+}
 
 async function completeTurn(client, dataRoot, action) {
   const cliId = await registerLifecycleCli(client, dataRoot, action);

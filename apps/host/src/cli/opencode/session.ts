@@ -41,7 +41,7 @@ export const prepareSession: NonNullable<
 }) => {
   if (
     !isV2(version) ||
-    !candidate.model.trim() ||
+    !candidate.model?.trim() ||
     !candidate.effort?.trim() ||
     startupArgumentsSet(savedArguments, shell, { names: ["--session", "-s"] })
   )

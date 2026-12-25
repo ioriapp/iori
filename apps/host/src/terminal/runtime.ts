@@ -21,10 +21,13 @@ import {
   type NativeBiStream,
   type NativeConnection,
 } from "./output-pump.ts";
+import { hookInstallContext } from "../cli/hook-install.ts";
+import { TeamNotifyBroker } from "../cli/team-notify-broker.ts";
 import { ApprovalBroker } from "../cli/approval-broker.ts";
 import {
   CliInput,
   initialPromptReadyWhen,
+  isParentNotice,
   noteApprovalInput,
 } from "./cli-input.ts";
 import { commitAtomicFile } from "../fs/atomic-write.ts";
@@ -372,6 +375,7 @@ export class TerminalRuntime {
       return;
     // Reporting revokes shares, but the same child can still receive more work.
     if (reason !== "reported") {
+      this.revokeOfficialNotify(terminalId);
       this.#commandSessions.delete(commandSessionId);
       runtime.commandSession = undefined;
       if (!this.#stopping) {
@@ -396,16 +400,16 @@ export class TerminalRuntime {
   readonly #windowsPty: TerminalWindowsPty | undefined;
   readonly #runtimes = new Map<string, TerminalSession>();
   readonly #operationChains = new Map<string, Promise<void>>();
-  #workspaceCommandQueue: Promise<unknown> = Promise.resolve();
   #stopping = false;
   readonly #checkpointQueue = new Set<TerminalSession>();
   #checkpointActive?: TerminalSession;
   #checkpointRunner?: Promise<void>;
   readonly #remote: RemotePtys;
   readonly #approvals: ApprovalBroker;
+  readonly #teamNotify: TeamNotifyBroker;
   #hookPort = 0;
   get managementPorts() {
-    return [this.#approvals.port, this.#hookPort];
+    return [this.#approvals.port, this.#hookPort, this.#teamNotify.port];
   }
   onDelivered?: (id: string) => void;
   readonly #lostPendingDeliveries = new Set<string>();
@@ -457,6 +461,14 @@ export class TerminalRuntime {
     updateCliState: (session, state) => this.#updateCliState(session, state),
     saveCli: (session) => this.#saveCli(session),
     pendingChanged: (session) => this.#pendingChanged(session),
+    notifyAvailable: (session) => {
+      if (session.officialNotifyMode === "poll") {
+        this.#teamNotify.notifyAvailable(session.record.id);
+      } else if (!session.officialWakePending) {
+        this.#teamNotify.touchWake(session.record.id);
+        session.officialWakePending = true;
+      }
+    },
     flushInput: (session) => this.#flushInput(session),
     reportRuntimeError: (session) => this.#reportRuntimeError(session),
     delivered: (id) => this.onDelivered?.(id),
@@ -465,6 +477,23 @@ export class TerminalRuntime {
       this.flushLostDeliveries();
     },
   });
+  stalledInfo(
+    terminalId: string,
+  ): { since: number; reason: TeamStallReason } | undefined {
+    const runtime = this.#runtimes.get(terminalId);
+    const since = runtime?.cliStatus?.stalledSince;
+    if (
+      runtime?.stallReason &&
+      since !== undefined &&
+      this.isCliRunning(terminalId)
+    )
+      return { since, reason: runtime.stallReason };
+  }
+
+  revokeOfficialNotify(terminalId: string) {
+    this.#teamNotify.remove(terminalId);
+  }
+
   isCliRunning(id: string): boolean {
     const runtime = this.#runtimes.get(id);
     return Boolean(runtime?.pty && runtime.cli && !runtime.stopped);
@@ -508,13 +537,25 @@ export class TerminalRuntime {
   markTeamTerminalUnrestored(id: string): void {
     const runtime = this.#storedSession(id);
     if (runtime) runtime.teamUnrestored = true;
+    this.revokeOfficialNotify(id);
   }
   configureTeamTerminal(id: string, options: TeamTerminalOptions): void {
     const runtime = this.#storedSession(id);
     if (runtime) {
       runtime.configureTeam(options);
-      if (options.env.IORI_COMMAND_SESSION === runtime.commandSession)
+      if (
+        runtime.commandSession &&
+        options.env.IORI_COMMAND_SESSION === runtime.commandSession
+      ) {
         this.#bindCommandSession(runtime);
+        if (
+          runtime.pty &&
+          !runtime.ptyExited &&
+          !runtime.stopped &&
+          !runtime.setup
+        )
+          this.#registerOfficialNotify(runtime, runtime.commandSession);
+      }
       if (options.role && !runtime.teamChild) {
         runtime.teamChild = this.#store.teamChildIdentityByTerminal(id);
       }
@@ -554,17 +595,15 @@ export class TerminalRuntime {
     const runtime = this.#runtimes.get(terminalId);
     if (!runtime) return;
     const lines = runtime.pendingLines.filter((line) => {
-      if (
-        !line.deliveryId?.startsWith("parent-notice:") &&
-        !line.deliveryId?.startsWith("parent-resume:")
-      )
-        return true;
+      if (!isParentNotice(line)) return true;
       line.started?.resolve(false);
       return false;
     });
     if (lines.length === runtime.pendingLines.length) return;
     runtime.pendingLines = lines;
+    runtime.officialWakePending = false;
     this.#pendingChanged(runtime);
+    this.#input.sendPendingLines(runtime);
   }
   bindDelivery(id: string, delivered: () => void, terminalId?: string) {
     const sessions = terminalId
@@ -698,7 +737,7 @@ export class TerminalRuntime {
       saved.cli.id,
       shell,
       {
-        ...options.team,
+        ...(await this.#teamLaunch(options, shell, saved.cli.id)),
         resume: true,
         initial: teamPrompt
           ? // One line: cmd /c stops reading its command at a line break.
@@ -748,7 +787,9 @@ export class TerminalRuntime {
     clis: RuntimeCli,
     remote: RemotePtys,
     approvals: ApprovalBroker,
+    teamNotify: TeamNotifyBroker,
   ) {
+    this.#teamNotify = teamNotify;
     this.#approvals = approvals;
     this.#remote = remote;
     this.#imagesRoot = imagesRoot;
@@ -775,7 +816,16 @@ export class TerminalRuntime {
       resolveShell(discovered.shells, stored)?.id ?? discovered.preferred;
     if (defaultShell) store.setDefaultTerminalShell(defaultShell);
     const approvals = new ApprovalBroker(join(storageRoot, "cli-approvals"));
-    await approvals.start();
+    const teamNotify = new TeamNotifyBroker(
+      join(storageRoot, "cli-notifications"),
+    );
+    await teamNotify.start();
+    try {
+      await approvals.start();
+    } catch (error) {
+      await teamNotify.close();
+      throw error;
+    }
     const manager = new TerminalRuntime(
       store,
       publish,
@@ -787,6 +837,7 @@ export class TerminalRuntime {
       clis,
       remote,
       approvals,
+      teamNotify,
     );
     await restoreIssueSetups(store, storageRoot);
     if (!preserveImages) {
@@ -822,6 +873,14 @@ export class TerminalRuntime {
         ready: runtime.cliReady,
         shellReady: runtime.shellReady,
         status: runtime.cliStatus,
+        stallReason:
+          runtime.cliStatus?.stalledSince === undefined
+            ? undefined
+            : runtime.stallReason,
+        officialNotifyMode: runtime.officialNotifyMode,
+        officialNotifyConnected: runtime.officialNotifyConnected || undefined,
+        officialNotifyDisabled: runtime.officialNotifyDisabled || undefined,
+        officialNotifySessionId: runtime.officialNotifySessionId,
         managed:
           managed ?? saved.runtime?.managed ?? Boolean(runtime.teamOptions),
         // Keep the previous non-secret ID for the resume notification.
@@ -833,7 +892,15 @@ export class TerminalRuntime {
         userTyping: runtime.inputGuard.userTyping || undefined,
         pasting: runtime.inputGuard.pasting || undefined,
         pendingLines: runtime.pendingLines.map(
-          ({ line, deliveryId, notification }) => ({
+          ({
+            line,
+            deliveryId,
+            notification,
+            officialBatchId,
+            officialState,
+          }) => ({
+            officialBatchId,
+            officialState,
             line,
             deliveryId,
             notification,
@@ -887,6 +954,14 @@ export class TerminalRuntime {
           ?.waitForInputCursor ||
           runtime.showCursor);
       runtime.cliStatus = state?.status;
+      runtime.stallReason = state?.stallReason;
+      runtime.officialNotifyMode = state?.officialNotifyMode;
+      runtime.officialNotifyConnected =
+        runtime.officialNotifyMode === "claude-file-changed" &&
+        !!state?.officialNotifyConnected;
+      runtime.officialNotifyReadyHint = false;
+      runtime.officialNotifyDisabled = !!state?.officialNotifyDisabled;
+      runtime.officialNotifySessionId = state?.officialNotifySessionId;
       runtime.awaitingApprovalAnswer = runtime.cliStatus?.state === "waiting";
       if (runtime.cliStatus?.attention?.approval)
         delete runtime.cliStatus.attention.approval;
@@ -906,6 +981,9 @@ export class TerminalRuntime {
         this.#bindCommandSession(runtime);
       runtime.initialInput = state?.initialInput;
       runtime.pendingLines = state?.pendingLines ?? [];
+      for (const line of runtime.pendingLines)
+        if (line.officialState === "in_flight")
+          line.officialState = "uncertain";
       runtime.inputGuard.userTyping = state?.userTyping ?? false;
       runtime.inputGuard.pasting = state?.pasting ?? false;
       runtime.initialDeliveryIds = state?.initialDeliveryIds;
@@ -1049,17 +1127,24 @@ export class TerminalRuntime {
     });
   }
 
-  #serializeCommand<T>(action: () => Promise<T>): Promise<T> {
-    const next = this.#workspaceCommandQueue.then(action, action);
-    this.#workspaceCommandQueue = next;
-    return next;
+  #serializeCommand<T>(
+    worktree: string,
+    commandId: string,
+    action: () => Promise<T>,
+  ): Promise<T> {
+    // Match commandTerminal's uniqueness boundary. Waiting for one PTY to
+    // stop must not queue unrelated commands behind it.
+    return this.#serialize(
+      `command:${JSON.stringify([worktree, commandId])}`,
+      action,
+    );
   }
   async runWorkspaceCommand(
     context: StoreContext,
     paths: Awaited<ReturnType<typeof workspacePaths>>,
     commandId: string,
   ): Promise<Response<TerminalCreatedResult>> {
-    return this.#serializeCommand(async () => {
+    return this.#serializeCommand(paths.worktreePath, commandId, async () => {
       const previous =
         this.#store.terminalOperationResult<TerminalCreatedResult>(context);
       if (previous) return success(previous);
@@ -1099,7 +1184,12 @@ export class TerminalRuntime {
     id: string,
     restart: boolean,
   ): Promise<Response<TerminalCreatedResult>> {
-    return this.#serializeCommand(() =>
+    const saved = this.#store.terminalCommand(id);
+    if (!saved) return this.#changeWorkspaceCommand(context, id, restart);
+    const cwd =
+      this.#store.terminalWorktree(id) ?? this.#store.terminalSummary(id)?.cwd;
+    if (!cwd) return this.#changeWorkspaceCommand(context, id, restart);
+    return this.#serializeCommand(cwd, saved.commandId, () =>
       this.#changeWorkspaceCommand(context, id, restart),
     );
   }
@@ -1314,25 +1404,31 @@ export class TerminalRuntime {
             this.#store.sidebarOrder(),
           );
         const launch = cliId
-          ? await this.#clis.launch(cliId, shell, teamOptions?.team, {
-              cwd: directory,
-              browserPreviewReady: this.browserPreviewReady?.(),
-              worktreeEnvironment: await this.#worktreeEnvironment(
-                record,
-                setup?.rootPath,
-              ),
-              contextDirectory: teamFilesDirectory,
-              prepareSession: !sessionId,
-              externalSessionId: sessionId,
-              execution: execution
-                ? {
-                    candidate: execution.candidate,
-                    initial,
-                    teamFilesDirectory,
-                  }
-                : undefined,
-              commandDirectory,
-            })
+          ? await this.#clis.launch(
+              cliId,
+              shell,
+              teamOptions &&
+                (await this.#teamLaunch(teamOptions, shell, cliId)),
+              {
+                cwd: directory,
+                browserPreviewReady: this.browserPreviewReady?.(),
+                worktreeEnvironment: await this.#worktreeEnvironment(
+                  record,
+                  setup?.rootPath,
+                ),
+                contextDirectory: teamFilesDirectory,
+                prepareSession: !sessionId,
+                externalSessionId: sessionId,
+                execution: execution
+                  ? {
+                      candidate: execution.candidate,
+                      initial,
+                      teamFilesDirectory,
+                    }
+                  : undefined,
+                commandDirectory,
+              },
+            )
           : undefined;
         if (cliId && !launch) {
           await this.#remote.channel.call("retireRoute", record.id);
@@ -1365,6 +1461,9 @@ export class TerminalRuntime {
             ...(execution ? { candidate: execution.candidate } : {}),
           });
           runtime.cli = launch.cli;
+          runtime.officialNotifyMode = launch.officialNotifyMode;
+          if (launch.officialNotifyMode === "poll")
+            runtime.officialNotifySessionId = launch.session?.id;
           runtime.hooks = launch.hooks;
           runtime.record.title = launch.cli.name;
           try {
@@ -1455,6 +1554,11 @@ export class TerminalRuntime {
             runtime.cliExitNotified = false;
             runtime.resetInput();
             runtime.cli = saved.cli;
+            if (launch) runtime.officialNotifyMode = launch.officialNotifyMode;
+            runtime.officialNotifySessionId =
+              runtime.officialNotifyMode === "poll"
+                ? saved.session?.id
+                : undefined;
             runtime.initialInput = launch
               ? launch.initialInput
               : (runtime.initialInput ?? saved.runtime?.initialInput);
@@ -1599,7 +1703,11 @@ export class TerminalRuntime {
           shell,
           runtime.teamOptions
             ? {
-                ...runtime.teamOptions.team,
+                ...(await this.#teamLaunch(
+                  runtime.teamOptions,
+                  shell,
+                  saved.cli.id,
+                )),
                 initial: undefined,
                 resume: true,
               }
@@ -1678,6 +1786,11 @@ export class TerminalRuntime {
     runtime.resetInput();
     runtime.resumedSession = Boolean(saved.session);
     runtime.cli = saved.cli;
+    runtime.officialNotifyMode = launch?.officialNotifyMode;
+    runtime.officialNotifySessionId =
+      runtime.officialNotifyMode === "poll" && args.length
+        ? saved.session?.id
+        : undefined;
     runtime.hooks = hooks;
     runtime.cliReady = false;
     runtime.inputModeReady = false;
@@ -2028,7 +2141,10 @@ export class TerminalRuntime {
     this.#stopping = true;
     this.#repeatedOutput.setEnabled(false);
     this.#checkpointQueue.clear();
-    const closed = this.#approvals.close();
+    const closed = Promise.all([
+      this.#approvals.close(),
+      this.#teamNotify.close(),
+    ]);
     void this.#stall.close();
     for (const runtime of this.#runtimes.values()) {
       this.#disposeTerminal(runtime);
@@ -2041,7 +2157,7 @@ export class TerminalRuntime {
     this.#repeatedOutput.setEnabled(false);
     this.#checkpointQueue.clear();
     for (const runtime of this.#runtimes.values()) runtime.clearPersistTimer();
-    await this.#approvals.close();
+    await Promise.all([this.#approvals.close(), this.#teamNotify.close()]);
     await this.#stall.close();
     try {
       for (const runtime of this.#runtimes.values()) {
@@ -2085,6 +2201,7 @@ export class TerminalRuntime {
     const team = runtime.teamOptions;
     const hadCli = Boolean(runtime.cli);
     this.#approvals.remove(runtime.record.id);
+    this.revokeOfficialNotify(runtime.record.id);
     this.#repeatedOutput.reset(runtime);
     const parent = !this.#stopping && hadCli && this.#isTeamParent(runtime);
     // CliInput removes a line immediately before writing it. A Host shutdown
@@ -2437,11 +2554,28 @@ export class TerminalRuntime {
     );
   }
 
+  async #teamLaunch(
+    options: TeamTerminalOptions,
+    shell: ShellDefinition,
+    cliId: string,
+  ) {
+    if (!options.role && !options.child) {
+      options.team.isParent = true;
+      if (cliDefinitions.find((d) => d.id === cliId)?.officialTeamNotify) {
+        const context = await hookInstallContext(shell, cliId, "", false);
+        options.team.notifyHookCommand = context.commandForEvent("FileChanged");
+      }
+    }
+    return options.team;
+  }
+
   async #launchEnvironment(
     runtime: TerminalSession,
     shell: ShellDefinition,
   ): Promise<Record<string, string> | undefined> {
-    return (await this.#cliLaunch(runtime, shell))?.env;
+    const launch = await this.#cliLaunch(runtime, shell);
+    runtime.officialNotifyMode = launch?.officialNotifyMode;
+    return launch?.env;
   }
 
   async #cliLaunch(
@@ -2481,7 +2615,10 @@ export class TerminalRuntime {
       cliId,
       shell,
       runtime.teamOptions
-        ? { ...runtime.teamOptions.team, ...(initial && { initial }) }
+        ? {
+            ...(await this.#teamLaunch(runtime.teamOptions, shell, cliId)),
+            ...(initial && { initial }),
+          }
         : undefined,
       {
         cwd: runtime.record.cwd,
@@ -2617,6 +2754,18 @@ export class TerminalRuntime {
             // hook without an id, written before hooks carried one, is this
             // Terminal's CLI's.
             if (payload.iori_cli && payload.iori_cli !== runtime.cli.id) return;
+            // Nested Claude commands inherit the hook URL. Ignore their entire
+            // lifecycle before it can change the parent transcript or status.
+            if (
+              runtime.officialNotifyMode === "claude-file-changed" &&
+              runtime.officialNotifySessionId &&
+              typeof payload.session_id === "string" &&
+              runtime.officialNotifySessionId !== payload.session_id &&
+              (payload.hook_event_name !== "SessionStart" ||
+                payload.source === "startup" ||
+                payload.iori_cli_entrypoint === "sdk-cli")
+            )
+              return;
             const applyState = await runtime.hookObserver?.onHook(payload);
             // A CLI's own plugin sends the common shape; the values come from
             // outside iori and are read for their form.
@@ -2657,7 +2806,45 @@ export class TerminalRuntime {
                   usage: common.tokens,
                 };
             }
-            if (runtime.hooks?.isSessionStart?.(payload)) {
+            const sessionStart = runtime.hooks?.isSessionStart?.(payload);
+            let dispatchedBatch: string | undefined;
+            if (
+              runtime.officialNotifyMode === "poll" &&
+              applyState !== false &&
+              payload.iori_notify_ready === true
+            )
+              runtime.officialNotifyReadyHint = true;
+            if (
+              runtime.officialNotifyMode === "claude-file-changed" &&
+              applyState !== false
+            ) {
+              const sessionId =
+                typeof payload.session_id === "string"
+                  ? payload.session_id
+                  : undefined;
+              if (sessionStart) {
+                if (runtime.officialNotifySessionId !== sessionId) {
+                  for (const line of runtime.pendingLines)
+                    if (line.officialState === "dispatched")
+                      line.officialState = "uncertain";
+                }
+                runtime.officialNotifyConnected =
+                  payload.iori_notify_watch_registered === true && !!sessionId;
+                runtime.officialNotifySessionId = sessionId;
+                runtime.officialWakePending = false;
+              } else if (
+                sessionId &&
+                sessionId === runtime.officialNotifySessionId &&
+                ["UserPromptSubmit", "PreToolUse", "Stop"].includes(
+                  String(payload.hook_event_name),
+                )
+              ) {
+                dispatchedBatch = runtime.pendingLines.find(
+                  (line) => line.officialState === "dispatched",
+                )?.officialBatchId;
+              }
+            }
+            if (sessionStart) {
               if (!initialPromptReadyWhen(runtime)) runtime.cliReady = true;
               runtime.initialArgumentDelivered?.();
               if (runtime.initialReceipts) {
@@ -2704,12 +2891,18 @@ export class TerminalRuntime {
                 runtime.userInputSinceActivity = false;
             }
             if (
+              !dispatchedBatch &&
               next &&
               (payload.hook_event_name === "UserPromptSubmit" ||
                 next.state === "done")
             )
               runtime.inputGuard.confirmed();
             this.#updateCliState(runtime, next);
+            if (dispatchedBatch)
+              this.#input.acknowledgeOfficial(runtime, {
+                batchId: dispatchedBatch,
+                status: "accepted",
+              });
             if (next?.state === "done")
               this.#refreshUsageAfterResponse(runtime);
             this.#input.sendInitialInput(runtime);
@@ -2720,6 +2913,55 @@ export class TerminalRuntime {
       );
     if (runtime.hookRoute)
       this.#hookPort = Number(new URL(runtime.hookRoute.url).port);
+  }
+
+  #registerOfficialNotify(runtime: TerminalSession, commandSession: string) {
+    const mode = runtime.officialNotifyMode;
+    const cli = runtime.cli?.id;
+    if (
+      !cli ||
+      !mode ||
+      !runtime.teamOptions ||
+      runtime.teamOptions.role ||
+      runtime.teamChild ||
+      runtime.teamUnrestored ||
+      runtime.officialNotifyDisabled
+    )
+      return;
+    const id = runtime.record.id;
+    const { file, wake } = this.#teamNotify.register(id, {
+      mode,
+      cli,
+      commandSession,
+      serial: (action) => runtime.runSerial(action),
+      valid: () =>
+        !!runtime.teamOptions &&
+        !runtime.teamOptions.role &&
+        !runtime.teamChild &&
+        !runtime.teamUnrestored &&
+        !runtime.officialNotifyDisabled &&
+        runtime.cli?.id === cli &&
+        runtime.commandSession === commandSession &&
+        this.resolveCommandSession(commandSession)?.terminalId === id,
+      connected: () => {
+        if (runtime.officialNotifyConnected) return;
+        runtime.officialNotifyConnected = true;
+        this.#saveCli(runtime);
+      },
+      sessionId: () => runtime.officialNotifySessionId,
+      claimMissed: () => {
+        runtime.officialWakePending = false;
+      },
+      take: () => this.#input.takeOfficial(runtime),
+      ack: (ack) => this.#input.acknowledgeOfficial(runtime, ack),
+      disconnected: (batchId) =>
+        this.#input.disconnectOfficial(runtime, batchId),
+    });
+    return {
+      file,
+      wake,
+      sessionId: mode === "poll" ? runtime.officialNotifySessionId : undefined,
+    };
   }
 
   async #spawn(
@@ -2795,6 +3037,12 @@ export class TerminalRuntime {
           runtime.record,
           runtime.setup?.rootPath ?? runCommand?.workspacePath,
         );
+    const notify = commandEnvironment?.IORI_COMMAND_SESSION
+      ? this.#registerOfficialNotify(
+          runtime,
+          commandEnvironment.IORI_COMMAND_SESSION,
+        )
+      : undefined;
     const env = ptyEnvironment(
       {
         ...process.env,
@@ -2808,6 +3056,10 @@ export class TerminalRuntime {
         IORI_CLI_HOOK_INSTRUCTION_FILE: "",
         IORI_CLI_HOOK_INSTRUCTION_ONCE: "",
         IORI_CLI_APPROVAL_FILE: runtime.approvalFile ?? "",
+        IORI_CLI_NOTIFY_FILE: notify?.file ?? "",
+        IORI_CLI_NOTIFY_WATCH_PATH: notify?.wake ?? "",
+        IORI_CLI_NOTIFY_WATCH_CLI: "",
+        IORI_CLI_NOTIFY_SESSION_ID: notify?.sessionId ?? "",
         IORI_CLI_TRANSCRIPT_REVIEWER: "",
         ...(dialect === "cmd"
           ? { IORI_ESCAPE: "\u001b", IORI_BELL: "\u0007" }
@@ -3788,7 +4040,10 @@ export class TerminalRuntime {
   }
 
   async #killAndWait(runtime: TerminalSession): Promise<number | undefined> {
-    if (!runtime.pty) return;
+    if (!runtime.pty) {
+      this.revokeOfficialNotify(runtime.record.id);
+      return;
+    }
     this.commandSessionEnded(runtime.record.id, "stopped");
     runtime.detachPtyObservers();
     const exit = await this.#remote.kill(runtime.record.id);
@@ -3828,7 +4083,13 @@ export class TerminalRuntime {
     context: StoreContext,
     action: () => Promise<T>,
   ): Promise<T> {
-    const key = `${context.clientPublicKey}:${context.operationId}`;
+    return this.#serialize(
+      `${context.clientPublicKey}:${context.operationId}`,
+      action,
+    );
+  }
+
+  async #serialize<T>(key: string, action: () => Promise<T>): Promise<T> {
     const previous = this.#operationChains.get(key) ?? Promise.resolve();
     let release!: () => void;
     const current = new Promise<void>((resolve) => {

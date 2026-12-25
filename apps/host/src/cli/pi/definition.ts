@@ -12,6 +12,7 @@ import { hooks } from "./hooks.ts";
 // by session file, which a definition's resume cannot name.
 export const code: CliCode = {
   id: "pi",
+  officialTeamNotify: () => "poll",
   worktreeContext: { hook: "plugin" },
   waitForBracketedPaste: true,
   modelCatalog: models,
@@ -23,6 +24,8 @@ export const code: CliCode = {
     ...(trustWorkspace ? ["--approve"] : []),
     ...file.model,
     ...file.effort,
+    ...file.serviceTier,
+    ...file.options,
     ...(c.tools.length ? ["--tools", c.tools.join(",")] : []),
     ...file.instructionFile,
     ...file.prompt,

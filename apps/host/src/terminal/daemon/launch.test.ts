@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,6 +12,7 @@ import {
   terminateVerifiedDaemonProcess,
 } from "./launch.ts";
 import { DAEMON_PROTOCOL } from "./protocol.ts";
+import { capturePtyIdentity, signalPty } from "./pty-kill.ts";
 
 function daemonScript() {
   return `
@@ -140,6 +142,55 @@ test("同一性が一致しないプロセスを終わらせない", async (t) =
   );
   assert.equal(isPidDead(pid), false);
 });
+
+test(
+  "PIDが再利用された場合や所有していないグループにPTYの停止信号を送らない",
+  {
+    skip: process.platform !== "linux",
+  },
+  async (t) => {
+    // Both are real session leaders. Only the first is our direct child.
+    const child = spawn(
+      process.execPath,
+      [
+        "-e",
+        `
+    const other = require("node:child_process").spawn(
+      process.execPath, ["-e", "process.stdin.resume()"],
+      { detached: true, stdio: "inherit" },
+    );
+    console.log(other.pid);
+  `,
+      ],
+      { detached: true },
+    );
+    t.after(() => {
+      child.stdin.end();
+    });
+    const [line] = await once(child.stdout, "data");
+    const other = Number(line);
+    assert.ok(child.pid);
+    const identity = capturePtyIdentity(child.pid);
+    assert.ok(identity);
+    assert.equal(
+      signalPty(
+        child.pid,
+        { ...identity, start: identity.start + "0" },
+        "SIGTERM",
+      ),
+      false,
+    );
+    assert.equal(isPidDead(child.pid), false);
+    assert.equal(capturePtyIdentity(other), undefined);
+    const foreign = await captureDaemonProcessIdentity(other);
+    assert.ok(foreign);
+    assert.equal(
+      signalPty(other, { pid: other, start: foreign.start }, "SIGKILL"),
+      false,
+    );
+    assert.equal(isPidDead(other), false);
+  },
+);
 
 test("準備中は認証情報を発行せず、古い経路の破棄は再発行後の経路に影響しない", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "iori-route-"));

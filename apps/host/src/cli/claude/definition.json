@@ -18,6 +18,17 @@
     },
     "instructionFile": ["--append-system-prompt-file", "{instructionFile}"],
     "directories": ["--add-dir", "{directory}"],
+    "options": {
+      "webSearch": {
+        "label": "Web search",
+        "values": {
+          "disabled": {
+            "label": "Disabled",
+            "args": ["--disallowedTools", "WebSearch"]
+          }
+        }
+      }
+    },
     "initialPrompt": { "mode": "argument", "args": ["--", "{prompt}"] },
     "managedArguments": [
       { "names": ["--model"] },

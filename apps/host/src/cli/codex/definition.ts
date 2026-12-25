@@ -102,9 +102,8 @@ export const code: CliCode = {
       ...(c.effort
         ? ["-c", `model_reasoning_effort=${JSON.stringify(c.effort)}`]
         : []),
-      ...(c.serviceTier
-        ? ["-c", `service_tier=${JSON.stringify(c.serviceTier)}`]
-        : []),
+      ...file.serviceTier,
+      ...file.options,
       ...(c.permission
         ? ["-c", `approval_policy=${JSON.stringify(c.permission)}`]
         : []),

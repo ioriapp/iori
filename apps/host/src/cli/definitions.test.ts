@@ -1,3 +1,6 @@
+import { readDefinition } from "./definition-file.ts";
+import { cliDefinition } from "./definition-builder.ts";
+import { formatShellCommand } from "./shell-command.ts";
 import { buildCliLaunch } from "./cli-launch.ts";
 import { startupArgumentWords } from "./team-startup-arguments.ts";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -5,7 +8,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { cliDefinitions, type TeamLaunch } from "./definitions.ts";
+import {
+  cliDefinitions,
+  bundledDefinition,
+  definitionInfo,
+  saveUserDefinition,
+  removeUserDefinition,
+  type TeamLaunch,
+  type CliDefinition,
+} from "./definitions.ts";
 
 function team(cli: string): TeamLaunch {
   return {
@@ -294,6 +305,564 @@ test("追加の起動引数と設定はユーザーの指示とチームの指�
         text +
           "\nWhen the user explicitly shares a Web Preview tab with you, use `iori preview --help` to inspect or interact with it.",
       );
+    }
+  }
+});
+
+const customCli = { id: "custom", name: "Custom", command: "custom" };
+
+function customDefinition(fields: object) {
+  const file = { ...customCli, ...fields };
+  const result = readDefinition(file, file.id);
+  assert.ok("definition" in result);
+  return cliDefinition(result.definition, JSON.stringify(file), "user", "");
+}
+
+function modelCatalog(definition: CliDefinition, output?: object) {
+  const shell =
+    process.platform === "win32"
+      ? { id: "cmd", label: "cmd", executable: "cmd.exe", args: [] }
+      : { id: "bash", label: "Bash", executable: "/bin/bash", args: [] };
+  const command = output
+    ? formatShellCommand(
+        process.execPath,
+        ["-e", "console.log(process.argv[1])", JSON.stringify(output)],
+        shell,
+      )
+    : definition.command;
+  return definition.modelCatalog!(shell, command, new AbortController().signal);
+}
+
+test("速度ごとの引数をテンプレートより優先し、定義順で一度だけ渡す", async () => {
+  const definition = customDefinition({
+    launch: {
+      serviceTier: ["--speed", "{serviceTier}", "speed={serviceTier:json}"],
+      model: ["--model", "{model}"],
+      serviceTiers: {
+        auto: [],
+        flex: ["--flex"],
+        priority: {
+          args: ["--tier={serviceTier}"],
+          name: "Fast",
+          description: "Low latency",
+        },
+      },
+    },
+    models: {
+      candidates: [
+        {
+          name: "custom",
+          serviceTiers: [
+            "flex",
+            { id: "auto" },
+            { id: "priority", name: "Quick", description: "Faster" },
+          ],
+        },
+        { name: "slow", serviceTiers: [] },
+      ],
+    },
+  });
+  assert.deepEqual(await modelCatalog(definition), {
+    models: [
+      {
+        name: "custom",
+        efforts: [],
+        serviceTiers: [
+          { id: "flex", name: "flex" },
+          { id: "auto", name: "auto" },
+          { id: "priority", name: "Quick", description: "Faster" },
+        ],
+      },
+      { name: "slow", efforts: [], serviceTiers: [] },
+    ],
+    serviceTiers: [
+      { id: "auto", name: "auto" },
+      { id: "flex", name: "flex" },
+      { id: "priority", name: "Fast", description: "Low latency" },
+    ],
+    permissions: [],
+  });
+  const args = (tier?: string) => {
+    const launch = team(definition.id);
+    launch.candidate.model = "custom";
+    launch.candidate.serviceTier = tier;
+    return definition.teamArguments!(launch);
+  };
+  for (const tier of [undefined, "", "auto"])
+    assert.deepEqual(args(tier), ["--model", "custom"]);
+  assert.deepEqual(args("flex"), ["--flex", "--model", "custom"]);
+  assert.deepEqual(args("priority"), ["--tier=priority", "--model", "custom"]);
+  const tier = 'a"b\\c';
+  assert.deepEqual(args(tier), [
+    "--speed",
+    tier,
+    "speed=" + JSON.stringify(tier),
+    "--model",
+    "custom",
+  ]);
+});
+
+test("モデル一覧の JSON から有効な速度候補を読み、対象プロバイダーの未指定モデルだけ補完する", async () => {
+  const definition = customDefinition({
+    launch: {
+      serviceTiers: { auto: ["--auto"] },
+      serviceTierProviders: ["openai"],
+    },
+    models: {
+      list: {
+        args: [],
+        format: "json",
+        items: "$[*]",
+        name: "id",
+        serviceTiers: "tiers",
+      },
+    },
+  });
+  const catalog = await modelCatalog(definition, [
+    {
+      id: "openai/first",
+      tiers: [
+        "priority",
+        null,
+        "",
+        { id: " " },
+        { id: 1 },
+        { id: "flex", name: " ", description: 3 },
+        { id: "default", name: "Standard", description: "Normal" },
+      ],
+    },
+    { id: "openai/second", tiers: [] },
+    { id: "openai/vendor/third" },
+    { id: "openai" },
+  ]);
+  assert.deepEqual(catalog.models, [
+    {
+      name: "openai/first",
+      efforts: [],
+      serviceTiers: [
+        { id: "priority", name: "priority" },
+        { id: "flex", name: "flex" },
+        { id: "default", name: "Standard", description: "Normal" },
+      ],
+    },
+    { name: "openai/second", efforts: [], serviceTiers: [] },
+    {
+      name: "openai/vendor/third",
+      efforts: [],
+      serviceTiers: [{ id: "auto", name: "auto" }],
+    },
+    { name: "openai", efforts: [] },
+  ]);
+  assert.equal(catalog.serviceTiers, undefined);
+});
+
+test("速度の定義の形式が不正な場合は該当する項目を返す", () => {
+  const check = (fields: object, field: string, type?: string) => {
+    assert.deepEqual(
+      readDefinition({ ...customCli, ...fields }, customCli.id),
+      {
+        reason: type
+          ? { kind: "type", field, type }
+          : { kind: "missing", field },
+      },
+    );
+  };
+  check({ launch: { serviceTier: "fast" } }, "launch.serviceTier", "strings");
+  check({ launch: { serviceTiers: [] } }, "launch.serviceTiers", "object");
+  check({ launch: { serviceTiers: { " ": [] } } }, "launch.serviceTiers");
+  check(
+    { launch: { serviceTiers: { fast: [false] } } },
+    "launch.serviceTiers.fast",
+    "strings",
+  );
+  check(
+    { launch: { serviceTiers: { fast: {} } } },
+    "launch.serviceTiers.fast.args",
+  );
+  check(
+    { launch: { serviceTiers: { fast: { args: [], name: " " } } } },
+    "launch.serviceTiers.fast.name",
+  );
+  check(
+    { launch: { serviceTierProviders: ["openai", " "] } },
+    "launch.serviceTierProviders[1]",
+  );
+  check(
+    { models: { candidates: [{ name: "m", serviceTiers: [{}] }] } },
+    "models.candidates[0].serviceTiers[0].id",
+  );
+  check(
+    {
+      models: {
+        list: {
+          args: [],
+          format: "json",
+          items: "$[*]",
+          name: "id",
+          serviceTiers: 1,
+        },
+      },
+    },
+    "models.list.serviceTiers",
+    "string",
+  );
+});
+
+test("Codex は以前の上書き定義に同梱の速度引数を引き継ぎ、空配列による無効化を尊重する", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "iori-codex-"));
+  t.after(async () => {
+    await removeUserDefinition(root, "codex");
+    await rm(root, { recursive: true, force: true });
+  });
+  const file = JSON.parse(definitionInfo(bundledDefinition("codex")!)!.text);
+  assert.deepEqual(file.launch.serviceTier, [
+    "-c",
+    "service_tier={serviceTier:json}",
+  ]);
+  const member = team("codex");
+  member.candidate.serviceTier = "priority";
+  const overrides = async () => {
+    await saveUserDefinition(root, "codex", JSON.stringify(file));
+    const definition = cliDefinitions.find((cli) => cli.id === "codex")!;
+    assert.equal(definitionInfo(definition)?.source, "override");
+    return definition.teamArguments!(member).filter((arg) =>
+      arg.startsWith("service_tier="),
+    );
+  };
+  delete file.launch.serviceTier;
+  assert.deepEqual(await overrides(), ['service_tier="priority"']);
+  file.launch.serviceTiers = { flex: ["-c", 'service_tier="flex"'] };
+  assert.deepEqual(await overrides(), ['service_tier="priority"']);
+  file.launch.serviceTier = [];
+  assert.deepEqual(await overrides(), []);
+});
+
+test("omp は OpenAI のモデルだけに 7 種の速度を提示し、選択時だけ起動引数を渡す", async () => {
+  const omp = bundledDefinition("omp")!;
+  const selectors = [
+    "openai-codex/gpt",
+    "openai/gpt",
+    "anthropic/sonnet",
+    "opencode-go/glm",
+  ];
+  const catalog = await modelCatalog(omp, {
+    models: selectors.map((selector) => ({ selector })),
+  });
+  const serviceTiers = [
+    "none",
+    "auto",
+    "default",
+    "flex",
+    "scale",
+    "priority",
+    "ultrafast",
+  ].map((id) => ({ id, name: id }));
+  assert.equal(catalog.serviceTiers, undefined);
+  assert.deepEqual(
+    catalog.models,
+    selectors.map((name, index) => ({
+      name,
+      efforts: [],
+      ...(index < 2 ? { serviceTiers } : {}),
+    })),
+  );
+  const member = team("omp");
+  member.candidate.model = "openai/gpt";
+  for (const tier of ["priority", "none", undefined]) {
+    member.candidate.serviceTier = tier;
+    const args = omp.teamArguments!(member);
+    assert.deepEqual(args.slice(0, args.indexOf("--append-system-prompt")), [
+      "--model",
+      "openai/gpt",
+      ...(tier ? ["--service-tier", tier] : []),
+    ]);
+  }
+});
+
+test("CLI 設定は定義順で引数を補い、一覧には選択肢の情報だけを返す", async () => {
+  const definition = customDefinition({
+    launch: {
+      options: {
+        webSearch: {
+          label: "Web search",
+          values: {
+            disabled: {
+              args: ["--no-search"],
+              label: "Disabled",
+              description: "Disable web search",
+            },
+            live: ["--search={model}"],
+          },
+        },
+        extra: { values: { on: { args: ["--extra"] } } },
+      },
+      model: ["--model", "{model}"],
+    },
+  });
+  assert.deepEqual((await modelCatalog(definition)).options, [
+    {
+      key: "webSearch",
+      label: "Web search",
+      values: [
+        {
+          id: "disabled",
+          label: "Disabled",
+          description: "Disable web search",
+        },
+        { id: "live", label: "live" },
+      ],
+    },
+    { key: "extra", label: "extra", values: [{ id: "on", label: "on" }] },
+  ]);
+  const member = team("custom");
+  member.candidate.model = "example";
+  member.candidate.options = { extra: "on", webSearch: "live" };
+  assert.deepEqual(definition.teamArguments!(member), [
+    "--search=example",
+    "--extra",
+    "--model",
+    "example",
+  ]);
+});
+
+test("CLI 設定は __proto__ や constructor を継承した項目と区別する", () => {
+  const definition = customDefinition({
+    launch: {
+      options: {
+        ["__proto__"]: { values: { constructor: ["--first"] } },
+        constructor: { values: { ["__proto__"]: ["--second"] } },
+        extra: { values: { on: ["--extra"] } },
+      },
+    },
+  });
+  const member = team("custom");
+  member.candidate.options = {
+    ["__proto__"]: "constructor",
+    constructor: "__proto__",
+  };
+  Object.setPrototypeOf(member.candidate.options, { extra: "on" });
+  assert.deepEqual(definition.teamArguments!(member), ["--first", "--second"]);
+  for (const extra of ["__proto__", "constructor"]) {
+    member.candidate.options = { extra };
+    assert.deepEqual(definition.teamArguments!(member), []);
+  }
+});
+
+test("CLI 設定の定義が不正な場合は該当する項目を返す", () => {
+  const check = (options: unknown, field: string, type?: string) => {
+    assert.deepEqual(
+      readDefinition({ ...customCli, launch: { options } }, customCli.id),
+      {
+        reason: type
+          ? { kind: "type", field, type }
+          : { kind: "missing", field },
+      },
+    );
+  };
+  check([], "launch.options", "object");
+  check({ " ": { values: {} } }, "launch.options");
+  check({ x: [] }, "launch.options.x", "object");
+  check({ x: { label: " ", values: {} } }, "launch.options.x.label");
+  check({ x: {} }, "launch.options.x.values");
+  check({ x: { values: [] } }, "launch.options.x.values", "object");
+  check({ x: { values: { " ": [] } } }, "launch.options.x.values");
+  const choice = (y: unknown, suffix: string, type?: string) =>
+    check({ x: { values: { y } } }, "launch.options.x.values.y" + suffix, type);
+  choice([false], "", "strings");
+  choice({}, ".args");
+  choice({ args: "bad" }, ".args", "strings");
+  choice({ args: [], label: 1 }, ".label", "string");
+  choice({ args: [], description: " " }, ".description");
+});
+
+const bash = { id: "bash", label: "Bash", executable: "/bin/bash", args: [] };
+const argv = (command: string) =>
+  startupArgumentWords(command, bash)!.map(({ value }) => value);
+
+test("Codex の Web 検索は 4 種類を指定でき、指定時のみ --search と既存の web_search を置き換える", async () => {
+  const codex = bundledDefinition("codex")!;
+  const member = team("codex");
+  const saved =
+    "--search -c web_search=live --config=web_search=cached -c tui.theme=dark";
+  for (const mode of ["disabled", "cached", "indexed", "live", undefined]) {
+    member.candidate.options = mode ? { webSearch: mode } : undefined;
+    const launch = await buildCliLaunch(
+      codex,
+      "codex",
+      bash,
+      saved,
+      undefined,
+      false,
+      member,
+    );
+    const args = argv(launch.command);
+    assert.deepEqual(
+      args.filter((arg) => arg === "--search" || arg.includes("web_search=")),
+      mode
+        ? [`web_search="${mode}"`]
+        : ["--search", "web_search=live", "--config=web_search=cached"],
+    );
+    assert.ok(args.includes("tui.theme=dark"));
+  }
+});
+
+test("Grok Build の Web 検索・サブエージェントと Pi の MCP の無効化は起動引数に一度だけ指定する", async () => {
+  for (const [id, options, flags] of [
+    [
+      "grok",
+      { subagents: "disabled", webSearch: "disabled" },
+      ["--disable-web-search", "--no-subagents"],
+    ],
+    ["pi", { mcp: "disabled" }, ["--no-mcp"]],
+  ] as const) {
+    const definition = bundledDefinition(id)!;
+    const member = team(id);
+    member.candidate.options = options;
+    const launch = await buildCliLaunch(
+      definition,
+      id,
+      bash,
+      flags.join(" "),
+      undefined,
+      false,
+      member,
+    );
+    assert.deepEqual(
+      argv(launch.command).filter((arg) => flags.some((flag) => flag === arg)),
+      flags,
+    );
+    assert.deepEqual(
+      definition.teamArguments!(member).slice(0, flags.length),
+      flags,
+    );
+  }
+});
+
+test("OpenCode V2 だけが Web 検索の設定を返し、モデルや指示がなくても既存の設定に反映する", async () => {
+  const definition = bundledDefinition("opencode")!;
+  const saved = process.env.OPENCODE_CONFIG_CONTENT;
+  try {
+    const existing = {
+      model: "existing",
+      websearch: true,
+      theme: "dark",
+      instructions: ["mine.md"],
+    };
+    process.env.OPENCODE_CONFIG_CONTENT = JSON.stringify(existing);
+    for (const version of ["1.4.2", "2.3.0"]) {
+      const shell =
+        process.platform === "win32"
+          ? { id: "cmd", label: "cmd", executable: "cmd.exe", args: [] }
+          : bash;
+      const command = formatShellCommand(
+        process.execPath,
+        [
+          "-e",
+          "console.log(process.argv.includes('--version') ? process.argv[1] : process.argv[2])",
+          version,
+          JSON.stringify({ data: [{ id: "m", providerID: "p" }] }),
+        ],
+        shell,
+      );
+      const catalog = await definition.modelCatalog!(
+        shell,
+        command,
+        new AbortController().signal,
+      );
+      const v2 = version.startsWith("2.");
+      assert.deepEqual(
+        catalog.options,
+        v2
+          ? [
+              {
+                key: "webSearch",
+                label: "Web search",
+                values: [{ id: "disabled", label: "Disabled" }],
+              },
+            ]
+          : undefined,
+      );
+      const member = { ...team("opencode"), version };
+      member.candidate.options = { webSearch: "disabled" };
+      const env = definition.launchEnvironment!({
+        ...member,
+        instructionFile: "",
+      });
+      if (v2)
+        assert.deepEqual(JSON.parse(env.OPENCODE_CONFIG_CONTENT!), {
+          ...existing,
+          websearch: false,
+        });
+      else assert.deepEqual(env, {});
+      member.candidate.model = "provider/model";
+      const config = JSON.parse(
+        definition.launchEnvironment!(member).OPENCODE_CONFIG_CONTENT!,
+      );
+      assert.deepEqual(config, {
+        ...existing,
+        instructions: ["mine.md", member.instructionFile],
+        ...(v2 ? { model: "provider/model", websearch: false } : {}),
+      });
+    }
+  } finally {
+    if (saved === undefined) delete process.env.OPENCODE_CONFIG_CONTENT;
+    else process.env.OPENCODE_CONFIG_CONTENT = saved;
+  }
+});
+
+test("Claude Code のチーム起動・単独の自動化・再開で禁止ツールの引用を保ち、Web 検索を無効にしたときだけ WebSearch を追加する", async () => {
+  const claude = bundledDefinition("claude")!;
+  const catalog = await modelCatalog(claude, {
+    type: "control_response",
+    response: {
+      request_id: "iori-models",
+      subtype: "success",
+      response: { models: [{ value: "opus", displayName: "Opus" }] },
+    },
+  });
+  assert.deepEqual(catalog.options, [
+    {
+      key: "webSearch",
+      label: "Web search",
+      values: [{ id: "disabled", label: "Disabled" }],
+    },
+  ]);
+  const member = { ...team("claude"), initial };
+  member.candidate.options = { webSearch: "disabled" };
+  assert.deepEqual(claude.teamArguments!(member).slice(-4), [
+    "--disallowedTools",
+    "WebSearch",
+    "--",
+    initial,
+  ]);
+  const tools = '--disallowedTools "Read($HOME/.ssh/**)"';
+  const saved = tools + " --add-dir /user";
+  for (const disabled of [true, false]) {
+    member.candidate.options = disabled ? { webSearch: "disabled" } : undefined;
+    for (const mode of ["team", "resume", "automation"]) {
+      const automation = mode === "automation";
+      const launch = await buildCliLaunch(
+        claude,
+        "claude",
+        bash,
+        saved,
+        undefined,
+        false,
+        automation ? undefined : { ...member, resume: mode === "resume" },
+        automation ? { execution: member } : undefined,
+      );
+      for (const command of automation
+        ? [launch.command, launch.storedCommand!]
+        : [launch.command]) {
+        const args = argv(command);
+        assert.ok(command.includes(automation ? saved : tools), command);
+        assert.deepEqual(
+          args.filter((_, i) => args[i - 1] === "--disallowedTools"),
+          disabled
+            ? ["Read($HOME/.ssh/**)", "WebSearch"]
+            : ["Read($HOME/.ssh/**)"],
+        );
+      }
     }
   }
 });

@@ -26,6 +26,7 @@ const path = (home: string) =>
   );
 const source = `// Copyright (c) 2026 Lovecast Inc.; MIT license accompanies iori Host (cli/ORCA-LICENSE.txt).
 import { request } from 'node:http';
+import { setTimeout as delay } from 'node:timers/promises';
 import { approvalRequest } from APPROVAL_CLIENT;
 const sender = (waiting = new Set()) => {
   const url = process.env.IORI_CLI_HOOK_URL;
@@ -41,7 +42,7 @@ const sender = (waiting = new Set()) => {
     })).catch(()=>{});
   };
 };
-const v1 = async (waiting = new Set()) => {
+const v1 = async (waiting, notify = false) => {
   const url = process.env.IORI_CLI_HOOK_URL;
   const roots = new Map();
   const errors = new Map();
@@ -70,7 +71,7 @@ const v1 = async (waiting = new Set()) => {
     },
     'tool.execute.after': async input => { post('tool.execute.after', {callID:input.callID}); },
     event: ({event}) => {
-    if (!url) return;
+    if (!url && !notify) return;
     const p = event.properties || {};
     const e = event.type;
     if (e === 'session.created' || e === 'session.updated') {
@@ -106,26 +107,39 @@ const v1 = async (waiting = new Set()) => {
 
 export default {
   id: 'iori-status',
-  server: v1,
+  server: async () => v1(new Set()),
   async setup(ctx) {
+    const key = Symbol.for('iori.opencode.notify');
+    if (process.env.IORI_CLI_NOTIFY_FILE) {
+      globalThis[key] = {file:process.env.IORI_CLI_NOTIFY_FILE, sessionId:process.env.IORI_CLI_NOTIFY_SESSION_ID};
+    }
+    delete process.env.IORI_CLI_NOTIFY_FILE;
+    delete process.env.IORI_CLI_NOTIFY_SESSION_ID;
+    const notifyFile = globalThis[key]?.file;
+    let activeSessionId = globalThis[key]?.sessionId || undefined;
     const directory = process.env.IORI_TEAM_FILES_DIRECTORY;
-    if (directory) {
-      // Session rules take precedence over agent/global defaults in V2.
-      const resource = directory.replaceAll(String.fromCharCode(92), '/') + '/**';
-      const configured = new Set();
-      await ctx.session.hook('prompt', async ({sessionID}) => {
-        if (configured.has(sessionID)) return;
-        const session = await ctx.session.get({sessionID});
+    // Synthetic messages skip the prompt hook. Share any in-progress update.
+    const configured = new Map();
+    const ensureTeamFilesPermission = async (sessionID, current) => {
+      if (!directory) return;
+      if (configured.has(sessionID)) return configured.get(sessionID);
+      const update = (async () => {
+        const resource = directory.replaceAll(String.fromCharCode(92), '/') + '/**';
+        const session = current ?? await ctx.session.get({sessionID});
         await ctx.session.update({sessionID, permissions:[
           ...(session.permissions ?? []),
           {action:'external_directory', resource, effect:'allow'},
         ]});
-        configured.add(sessionID);
-      });
-    }
-    if (!process.env.IORI_CLI_HOOK_URL) return;
+      })();
+      configured.set(sessionID, update);
+      try { await update; }
+      catch (error) { configured.delete(sessionID); throw error; }
+    };
+    if (directory) await ctx.session.hook('prompt', ({sessionID}) => ensureTeamFilesPermission(sessionID));
+    const notify = !!notifyFile;
+    if (!process.env.IORI_CLI_HOOK_URL && !notify) return;
     const waiting = new Set();
-    const legacy = await v1(waiting);
+    const legacy = await v1(waiting, notify);
     const post = sender();
     const roots = new Map();
     const tools = new Map();
@@ -135,13 +149,78 @@ export default {
     const approvals = new Map();
     let nextApproval = Promise.resolve();
     const controller = new AbortController();
+    const { signal } = controller;
     const emit = (type, properties) => legacy.event({event:{type, properties}});
+    let startPolling;
+    if (notify) {
+      const { notifyPoll, notifyAck } = await import(NOTIFY_CLIENT);
+      const busy = () => waiting.size > 0 || questions.size > 0;
+      const pause = () => delay(500, undefined, { signal });
+      let polling = false;
+      startPolling = async () => {
+        if (polling) return;
+        polling = true;
+        while (!signal.aborted && activeSessionId) {
+          const batch = await notifyPoll({cli:'opencode', sessionId:activeSessionId}, signal, notifyFile);
+          if (signal.aborted || batch?.kind === 'revoked') return;
+          if (batch?.kind === 'noop') continue;
+          if (batch?.kind !== 'deliver') { await pause(); continue; }
+          // A new root may have been created while the long poll was pending.
+          const sessionId = activeSessionId;
+          const { batchId, text } = batch;
+          const reject = reason => notifyAck({ batchId, status:'rejected', reason, sessionId }, signal, notifyFile);
+          if (typeof ctx.session?.synthetic !== 'function') {
+            await reject('unsupported');
+            return;
+          }
+          if (!busy()) {
+            // Check even if permissions were cached before the session was deleted.
+            try {
+              const session = await ctx.session.get({sessionID:sessionId});
+              if (!session || session.parentID) throw new Error();
+              await ensureTeamFilesPermission(sessionId, session);
+            } catch {
+              if (sessionId === activeSessionId) activeSessionId = undefined;
+              await reject('session_unavailable');
+              continue;
+            }
+          }
+          if (signal.aborted) return;
+          if (sessionId !== activeSessionId) {
+            await reject('session_unavailable');
+            continue;
+          }
+          if (busy()) {
+            await reject('busy_ui');
+            await pause();
+            continue;
+          }
+          const id = 'msg_' + String(batchId).replace(/[^A-Za-z0-9]/g, '');
+          try {
+            await ctx.session.synthetic({
+              sessionID:sessionId, id, text, description:text, delivery:'queue', resume:true,
+            });
+          } catch {
+            // Submission may have succeeded. Never trigger a second delivery.
+            await notifyAck({ batchId, status:'uncertain', sessionId }, signal, notifyFile);
+            continue;
+          }
+          if (!await notifyAck({ batchId, status:'accepted', sessionId }, signal, notifyFile)) await pause();
+        }
+        polling = false;
+      };
+      if (activeSessionId) void startPolling().catch(() => {});
+    }
     void (async () => {
       for await (const event of ctx.event.subscribe({signal:controller.signal})) {
         const p = event.data || {};
         const e = event.type;
         if (e === 'session.created') {
           roots.set(p.sessionID, !p.parentID);
+          if (startPolling && !p.parentID && p.sessionID) {
+            activeSessionId = p.sessionID;
+            void startPolling().catch(() => {});
+          }
           emit('session.created', {info:{id:p.sessionID, parentID:p.parentID}});
         }
         const sessionID = p.sessionID ?? p.form?.sessionID;
@@ -226,12 +305,20 @@ export const hooks: CliHooks = {
     writeOwnedPluginFile(
       ctx,
       path(ctx.home),
-      source.replace(
-        "APPROVAL_CLIENT",
-        JSON.stringify(
-          pathToFileURL(join(dirname(ctx.script), "approval-client.mjs")).href,
+      source
+        .replace(
+          "APPROVAL_CLIENT",
+          JSON.stringify(
+            pathToFileURL(join(dirname(ctx.script), "approval-client.mjs"))
+              .href,
+          ),
+        )
+        .replace(
+          "NOTIFY_CLIENT",
+          JSON.stringify(
+            pathToFileURL(join(dirname(ctx.script), "notify-client.mjs")).href,
+          ),
         ),
-      ),
     ),
   remove: (ctx) => removeOwnedPluginFile(ctx, path(ctx.home)),
   normalize(payload, previous, cwd) {

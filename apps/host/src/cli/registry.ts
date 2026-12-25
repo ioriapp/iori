@@ -403,6 +403,7 @@ export class CliRegistry extends CliDefinitionEditor {
         if (this.store.openedClis().includes(definition.id))
           this.#prepareHooks(definition.id, shell, command);
         const {
+          officialTeamNotify: _officialTeamNotify,
           usageMonitor: _usageMonitor,
           modelCatalog: _modelCatalog,
           session: _session,

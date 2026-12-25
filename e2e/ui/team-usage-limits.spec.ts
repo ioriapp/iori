@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import type { Page } from "@playwright/test";
@@ -151,6 +152,74 @@ const namedModels = [
   "claude-opus-5-5-medium",
   "gemini-4-neon-high",
 ];
+
+test(
+  "Teamの履歴で選んだバージョンの残量の下限と消費ペースを役割の候補だけに表示する",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    const weekly = { name: "Weekly", minutes: 10080 };
+    const { id } = await createTeam(app, {
+      name: "Usage history",
+      makeDefault: false,
+      roles: [{ name: "Worker", candidate: { model: "atlas" } }],
+    });
+    const { saved } = await app.request("teams.read", { teamId: id });
+    const candidates = saved.roles[0].candidates;
+    const [atlasDefault] = candidates.medium;
+    candidates.medium = [
+      {
+        ...atlasDefault,
+        minimum: "20",
+        minimumWindow: weekly,
+        paceMargin: "10",
+        paceWindows: [{ minutes: 300 }, weekly],
+      },
+      {
+        ...atlasDefault,
+        id: "second",
+        model: "nova",
+        minimum: "30",
+        paceMargin: "0",
+      },
+    ];
+    const configured = await app.request("teams.save", {
+      teamId: id,
+      baseVersion: saved.version,
+      definition: saved,
+    });
+    assert("saved" in configured);
+    candidates.medium[0] = atlasDefault;
+    await app.request("teams.save", {
+      teamId: id,
+      baseVersion: configured.saved.version,
+      definition: saved,
+    });
+
+    await app.open(page);
+    await page
+      .getByRole("button", { name: "AI Agents/Teams", exact: true })
+      .click();
+    await page.getByRole("button", { name: "Teams", exact: true }).click();
+    await page
+      .getByRole("button", { name: /Usage history バージョン/ })
+      .click();
+    await page.getByRole("button", { name: "履歴", exact: true }).click();
+    const history = page.getByRole("dialog", { name: "Teamの履歴" });
+    const atlas = history.getByRole("paragraph").filter({ hasText: "› atlas" });
+    await history.getByRole("button", { name: /^バージョン2\b/ }).click();
+    await expect(atlas).toContainText(
+      "許可: 指定なし・残量の下限: 20% (Weekly 7d)・消費ペース: +10% (5h・Weekly 7d)",
+    );
+    await expect(
+      history.getByRole("paragraph").filter({ hasText: "› nova" }),
+    ).toHaveText(/残量の下限: 30%・消費ペース: \+0%$/);
+    const parent = history.getByRole("paragraph").filter({ hasText: "› 既定" });
+    await expect(parent).toBeVisible();
+    await expect(parent).not.toContainText(/残量の下限|消費ペース/);
+    await history.getByRole("button", { name: /^バージョン3\b/ }).click();
+    await expect(atlas).toContainText("残量の下限: なし・消費ペース: なし");
+  },
+);
 
 test(
   "AI Agentsで利用枠の同時実行上限を保存し、再読み込み後も保持し、×で無制限に戻しても枠行を残す。名前なし枠を参照するCLIの行には所有CLIの名前を示す",

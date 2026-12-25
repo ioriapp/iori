@@ -127,6 +127,7 @@ export class CliStallMonitor {
       const outputStall = now - outputBaseline >= stallMs;
       if (!stoppedStall && !outputStall) continue;
       const reason: TeamStallReason = stoppedStall ? "stopped" : "output";
+      runtime.stallReason = reason;
       runtime.initialCliStall = !runtime.cliStatus;
       runtime.cliStatus = {
         ...(runtime.cliStatus ?? {

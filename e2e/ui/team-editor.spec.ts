@@ -2,9 +2,11 @@ import { randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { limitKey } from "../../packages/protocol/src/index.ts";
+import type { Page } from "@playwright/test";
+import { type Candidate, limitKey } from "../../packages/protocol/src/index.ts";
 import { createTeam } from "./fixtures/journeys.ts";
 import {
+  type App,
   test,
   expect,
   openFolder,
@@ -409,6 +411,199 @@ test(
   },
 );
 
+type WorkerCandidate = Pick<Candidate, "cli" | "model" | "options">;
+
+async function openWorkerCandidate(
+  page: Page,
+  app: App,
+  candidate: WorkerCandidate,
+) {
+  await createTeam(app, {
+    name: "Candidate team",
+    roles: [{ name: "Worker", candidate }],
+    makeDefault: false,
+  });
+  const openWorker = async () => {
+    await page
+      .getByRole("button", { name: "AI Agents/Teams", exact: true })
+      .click();
+    await page.getByRole("button", { name: "Teams", exact: true }).click();
+    await page.getByRole("button", { name: /Candidate team Version/ }).click();
+    await page.getByRole("button", { name: "Worker", exact: true }).click();
+  };
+  const model = page.getByRole("combobox", { name: /^CLI and model:/ });
+  const saveAndReload = async () => {
+    const save = page.getByRole("button", { name: "Save", exact: true });
+    await save.click();
+    await expect(save).toBeDisabled();
+    await page.reload();
+    await openWorker();
+  };
+  const speed = page.getByRole("combobox", { name: "Speed", exact: true });
+  const saveSpeed = async (option: string) => {
+    await speed.click();
+    await page.getByRole("option", { name: option, exact: true }).click();
+    await saveAndReload();
+    await expect(speed).toContainText(option);
+  };
+  await app.open(page);
+  await openWorker();
+  return { model, speed, saveSpeed, saveAndReload };
+}
+
+async function installOptionClis(app: App) {
+  const bin = join(dirname(app.folder), "bin");
+  await writeFile(
+    join(bin, "codex"),
+    `#!/usr/bin/env node
+import { createInterface } from "node:readline";
+if (process.argv.includes("--version")) console.log("codex-cli 0.100.0");
+else if (process.argv.includes("app-server")) {
+  for await (const line of createInterface({ input: process.stdin })) {
+    const { id, method } = JSON.parse(line);
+    if (id == null) continue;
+    const data = ["gpt-5", "gpt-5.1"].map(model => ({ model, supportedReasoningEfforts: [] }));
+    console.log(JSON.stringify({ id, result: method === "model/list" ? { data } : {} }));
+  }
+}`,
+    { mode: 0o755 },
+  );
+  await writeFile(
+    join(bin, "grok"),
+    `#!/usr/bin/env node
+if (process.argv.includes("--version")) console.log("grok 2.0");
+else if (process.argv.includes("models")) console.log("Available models:\\n  - grok-4.7");`,
+    { mode: 0o755 },
+  );
+}
+
+test(
+  "候補のWeb検索を同じCLIのモデル変更後も保ち、別のCLIの複数のオプションを保存して解除できる",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await installOptionClis(app);
+    const { model, saveAndReload } = await openWorkerCandidate(page, app, {
+      cli: "codex",
+      model: "gpt-5",
+    });
+    const select = async (name: string, value: string) => {
+      await page.getByRole("combobox", { name, exact: true }).click();
+      await page.getByRole("option", { name: value, exact: true }).click();
+    };
+    const search = page.getByRole("combobox", {
+      name: "Web search",
+      exact: true,
+    });
+    await select("Web search", "live");
+    await saveAndReload();
+    await expect(search).toContainText("live");
+    await model.click();
+    await page
+      .getByRole("option", { name: "Codex › gpt-5.1", exact: true })
+      .click();
+    await expect(model).toContainText("gpt-5.1");
+    await expect(search).toContainText("live");
+    await model.click();
+    await page
+      .getByRole("option", { name: "Grok Build › grok-4.7", exact: true })
+      .click();
+    const options = page.getByRole("button", { name: /^Options:/ });
+    await expect(options).toHaveAccessibleName("Options: Not specified");
+    await options.click();
+    await expect(
+      page.getByText("Grok Build · Options", { exact: true }),
+    ).toBeVisible();
+    await select("Web search and fetch", "Disabled");
+    await select("Subagents", "Disabled");
+    await page.keyboard.press("Escape");
+    const summary = "Options: Web search and fetch Disabled · +1 more";
+    await expect(options).toHaveAccessibleName(summary);
+    await saveAndReload();
+    await expect(options).toHaveAccessibleName(summary);
+    await options.click();
+    for (const name of ["Web search and fetch", "Subagents"]) {
+      await expect(page.getByRole("combobox", { name })).toContainText(
+        "Disabled",
+      );
+      await select(name, "Not specified");
+    }
+    await page.keyboard.press("Escape");
+    await expect(options).toHaveAccessibleName("Options: Not specified");
+    await saveAndReload();
+    await expect(options).toHaveAccessibleName("Options: Not specified");
+  },
+);
+
+test(
+  "別のCLIへの一括置換でWeb検索の解除を表示し、手動で選んだ候補を置換できる",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await installOptionClis(app);
+    const { model } = await openWorkerCandidate(page, app, {
+      cli: "codex",
+      model: "gpt-5",
+      options: { webSearch: "disabled" },
+    });
+    await expect(
+      page.getByRole("combobox", { name: "Web search" }),
+    ).toContainText("Disabled");
+    await page.getByRole("button", { name: "Candidate actions" }).click();
+    await page.getByRole("menuitem", { name: "Replace model" }).click();
+    const dialog = page.getByRole("dialog", {
+      name: "Replace model",
+      exact: true,
+    });
+    await dialog.getByRole("combobox", { name: "To", exact: true }).click();
+    await page
+      .getByRole("option", { name: "Grok Build › grok-4.7", exact: true })
+      .click();
+    const note = "Web search: Disabled → Not specified";
+    await expect(dialog.getByText(note, { exact: true })).toBeVisible();
+    const row = dialog.getByRole("checkbox", { name: note });
+    await expect(row).not.toBeChecked();
+    await row.check();
+    await dialog
+      .getByRole("button", { name: "Replace 1 (apply to draft)" })
+      .click();
+    await expect(model).toHaveText("Grok Build › grok-4.7");
+    await expect(
+      page.getByRole("button", { name: "Options: Not specified" }),
+    ).toBeVisible();
+  },
+);
+
+test(
+  "スマホの折りたたんだ候補には指定したCLIオプションだけを表示する",
+  { tag: "@phone" },
+  async ({ page, registeredApp: app }) => {
+    await installOptionClis(app);
+    const candidate: WorkerCandidate = {
+      cli: "grok",
+      model: "grok-4.7",
+      options: { subagents: "disabled" },
+    };
+    await createTeam(app, {
+      name: "Mobile team",
+      roles: [{ name: "Worker", candidate }],
+    });
+    await app.open(page);
+    await page
+      .getByRole("button", { name: "AI Agents/Teams", exact: true })
+      .tap();
+    await page.getByRole("button", { name: "Mobile team", exact: true }).tap();
+    await page.getByRole("button", { name: "Worker", exact: true }).tap();
+    const collapsed = page.getByRole("button", {
+      name: "Grok Build › grok-4.7",
+    });
+    await expect(collapsed).toContainText("Subagents Disabled");
+    await expect(collapsed).not.toContainText("Web search and fetch");
+    await collapsed.tap();
+    await expect(
+      page.getByRole("button", { name: "Options: Subagents Disabled" }),
+    ).toBeVisible();
+  },
+);
+
 test(
   "候補の速度を保存して再読み込みし、非対応モデルへ切り替えると速度が解除される",
   { tag: "@desktop" },
@@ -433,22 +628,8 @@ else if (process.argv.includes("--input-format")) {
 }`,
       { mode: 0o755 },
     );
-    await createTeam(app, {
-      name: "Speed team",
-      roles: [
-        { name: "Worker", candidate: { cli: "claude", model: "sonnet" } },
-      ],
-      makeDefault: false,
-    });
-    const openWorker = async () => {
-      await page
-        .getByRole("button", { name: "AI Agents/Teams", exact: true })
-        .click();
-      await page.getByRole("button", { name: "Teams", exact: true }).click();
-      await page.getByRole("button", { name: /Speed team Version/ }).click();
-      await page.getByRole("button", { name: "Worker", exact: true }).click();
-    };
-    const model = page.getByRole("combobox", { name: /^CLI and model:/ });
+    const { model, speed, saveSpeed, saveAndReload } =
+      await openWorkerCandidate(page, app, { cli: "claude", model: "sonnet" });
     const chooseModel = async (name: string) => {
       await model.click();
       await page
@@ -456,34 +637,109 @@ else if (process.argv.includes("--input-format")) {
         .getByRole("option", { name: `Claude Code › ${name}`, exact: true })
         .click();
     };
-    const saveAndReload = async () => {
-      const save = page.getByRole("button", { name: "Save", exact: true });
-      await save.click();
-      await expect(save).toBeDisabled();
-      await page.reload();
-      await openWorker();
-    };
     const heading = page.getByText("Speed", { exact: true });
-    const speed = page.getByRole("combobox", { name: "Speed", exact: true });
-    await app.open(page);
-    await openWorker();
     await expect(model).toContainText("Sonnet");
     await expect(heading).toBeHidden();
     await chooseModel("Opus");
     await expect(heading).toBeVisible();
     await expect(speed).toContainText("Not specified");
-    for (const option of ["Fast", "Standard"]) {
-      await speed.click();
-      await page.getByRole("option", { name: option, exact: true }).click();
-      await saveAndReload();
-      await expect(speed).toContainText(option);
-    }
+    await saveSpeed("Fast");
+    await saveSpeed("Standard");
     await chooseModel("Sonnet");
     await expect(speed).toBeHidden();
     await expect(heading).toBeHidden();
     await saveAndReload();
     await expect(model).toContainText("Sonnet");
     await chooseModel("Opus");
+    await expect(speed).toContainText("Not specified");
+  },
+);
+
+test(
+  "CLI 全体の速度を持つユーザー定義 CLI で既定とモデル切替の速度を保つ",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    const script = fileURLToPath(
+      new URL("../../verification/host/scripted-cli.mjs", import.meta.url),
+    );
+    await app.request("cli.definition.save", {
+      definition: JSON.stringify({
+        schema: 1,
+        id: "global-speed",
+        name: "global-speed",
+        command: { shell: `'${process.execPath}' '${script}'` },
+        models: { candidates: ["model-a", "model-b"] },
+        launch: {
+          serviceTiers: {
+            priority: {
+              name: "Priority",
+              args: ["--service-tier", "priority"],
+            },
+          },
+        },
+      }),
+    });
+    const { model, speed, saveSpeed, saveAndReload } =
+      await openWorkerCandidate(page, app, {
+        cli: "global-speed",
+        model: "",
+      });
+    const chooseModel = async (name: string) => {
+      await model.click();
+      await page
+        .getByRole("group", { name: "global-speed", exact: true })
+        .getByRole("option", { name: `global-speed › ${name}`, exact: true })
+        .click();
+    };
+    await expect(model).toContainText("global-speed › Default");
+    await expect(speed).toContainText("Not specified");
+    await saveSpeed("Priority");
+    await chooseModel("model-a");
+    await expect(speed).toContainText("Priority");
+    await chooseModel("model-b");
+    await expect(speed).toContainText("Priority");
+    await saveAndReload();
+    await expect(model).toContainText("model-b");
+    await expect(speed).toContainText("Priority");
+  },
+);
+
+test(
+  "omp で OpenAI の速度を保存し、Anthropic に切り替えると速度が解除される",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await writeFile(
+      join(dirname(app.folder), "bin", "omp"),
+      `#!/usr/bin/env node
+if (process.argv.includes("--version")) console.log("omp 1.0.0");
+else if (process.argv.slice(2).join(" ") === "models --json") {
+  console.log(JSON.stringify({ models: [
+    { selector: "openai-codex/gpt-6.3-astra", name: "GPT-6.3 Astra" },
+    { selector: "anthropic/claude-opus-4-6", name: "Claude Opus 4.6" },
+  ] }));
+}`,
+      { mode: 0o755 },
+    );
+    const { model, speed, saveSpeed, saveAndReload } =
+      await openWorkerCandidate(page, app, { cli: "omp", model: "" });
+    const chooseModel = async (provider: string, name: string) => {
+      await model.click();
+      const omp = page.getByRole("group", { name: "omp", exact: true });
+      await omp
+        .getByRole("button", { name: `Expand provider omp › ${provider}` })
+        .click();
+      await omp.getByRole("option", { name, exact: true }).click();
+    };
+    await expect(speed).toBeHidden();
+    await chooseModel("openai-codex", "GPT-6.3 Astra");
+    await expect(speed).toContainText("Not specified");
+    await saveSpeed("priority");
+    await chooseModel("anthropic", "Claude Opus 4.6");
+    await expect(speed).toBeHidden();
+    await saveAndReload();
+    await expect(model).toContainText("Claude Opus 4.6");
+    await expect(speed).toBeHidden();
+    await chooseModel("openai-codex", "GPT-6.3 Astra");
     await expect(speed).toContainText("Not specified");
   },
 );

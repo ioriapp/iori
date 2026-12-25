@@ -32,6 +32,7 @@ const events = [
 const path = (home: string) =>
   join(process.env.CLAUDE_CONFIG_DIR ?? join(home, ".claude"), "settings.json");
 export const hooks: CliHooks = {
+  env: { IORI_CLI_NOTIFY_WATCH_CLI: "claude" },
   approval: (payload, id) =>
     payload.hook_event_name === "PermissionRequest" &&
     payload.tool_name !== "AskUserQuestion"
@@ -147,7 +148,8 @@ export const hooks: CliHooks = {
         payload.error_details,
         payload.error,
       );
-    if (event === "Stop" && !object(payload).stop_hook_active) {
+    // A turn started by asyncRewake can end with stop_hook_active set.
+    if (event === "Stop") {
       // The response ended, but the CLI can wake itself when this work
       // completes. Teams use that distinction when checking for a report.
       // https://code.claude.com/docs/en/hooks#stop-input

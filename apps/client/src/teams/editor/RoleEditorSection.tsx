@@ -33,6 +33,7 @@ import { ChildText, Field, GrowingText } from "./EditorPrimitives.tsx";
 import {
   DIFFICULTY_LABELS,
   DIFFICULTY_LEVELS,
+  hasOptionControls,
   hasServiceTierOption,
 } from "./types.ts";
 
@@ -64,6 +65,7 @@ export function RoleEditorSection({
   renderCandidateRow: (
     item: Candidate,
     showServiceTier: boolean,
+    showOptions: boolean,
     index: number,
     total: number,
   ) => ReactNode;
@@ -77,6 +79,10 @@ export function RoleEditorSection({
   const candidateRows = role.candidates[actualDifficulty];
   const showServiceTier = candidateRows.some((item) =>
     hasServiceTierOption(item, catalogs),
+  );
+
+  const showOptions = candidateRows.some((item) =>
+    hasOptionControls(item, catalogs),
   );
 
   const parentLabel = team.parent.cli
@@ -260,6 +266,7 @@ export function RoleEditorSection({
                   renderCandidateRow(
                     c,
                     showServiceTier,
+                    showOptions,
                     index,
                     candidateRows.length,
                   ),

@@ -1,4 +1,4 @@
-import type { CliModel } from "@iori/protocol";
+import type { CliModel, CliModels } from "@iori/protocol";
 import type { ModelAdapter } from "../models.ts";
 import { modelCommand, plainModels } from "../models.ts";
 export const isV2 = (version?: string) =>
@@ -33,34 +33,46 @@ export async function loadModels(
   run: RunModelCommand,
   wait: RetryWait,
   signal: AbortSignal,
-): Promise<CliModel[]> {
+): Promise<Pick<CliModels, "models" | "options">> {
   const version = await run(command + " --version", signal);
-  if (!isV2(version))
-    return plainModels(await run(command + " models", signal)).map((name) => ({
-      name,
-      efforts: [],
-    }));
-  for (let attempt = 1; attempt <= V2_MODEL_ATTEMPTS; attempt += 1) {
-    const found = parseV2Models(await run(command + " api model.list", signal));
-    if (found.length > 0) return found;
-    if (attempt < V2_MODEL_ATTEMPTS) {
-      await wait(V2_MODEL_RETRY_DELAY, signal);
-      signal.throwIfAborted();
+  const v2 = isV2(version);
+  const options = v2
+    ? [
+        {
+          key: "webSearch",
+          label: "Web search",
+          values: [{ id: "disabled", label: "Disabled" }],
+        },
+      ]
+    : undefined;
+  if (v2) {
+    for (let attempt = 1; attempt <= V2_MODEL_ATTEMPTS; attempt += 1) {
+      const found = parseV2Models(
+        await run(command + " api model.list", signal),
+      );
+      if (found.length > 0) return { models: found, options };
+      if (attempt < V2_MODEL_ATTEMPTS) {
+        await wait(V2_MODEL_RETRY_DELAY, signal);
+        signal.throwIfAborted();
+      }
     }
   }
   // Without variants the plain listing still names every model.
-  return plainModels(await run(command + " models", signal)).map((name) => ({
-    name,
-    efforts: [],
-  }));
+  return {
+    ...(options ? { options } : {}),
+    models: plainModels(await run(command + " models", signal)).map((name) => ({
+      name,
+      efforts: [],
+    })),
+  };
 }
 export const models: ModelAdapter = async (shell, command, signal) => ({
-  models: await loadModels(
+  ...(await loadModels(
     command,
     (script, abort) => modelCommand(shell, script, abort),
     retryDelay,
     signal,
-  ),
+  )),
   permissions: [
     {
       key: "permission",

@@ -1,6 +1,8 @@
 import { isAbsolute, join, posix, win32 } from "node:path";
 import type {
   CliDefinitionReason,
+  CliOptionChoice,
+  CliServiceTier,
   UsageMappingRule,
   UsageSourceTarget,
 } from "@iori/protocol";
@@ -15,7 +17,14 @@ export interface DefinitionModel {
   name: string;
   label?: string;
   efforts?: string[];
+  serviceTiers?: CliServiceTier[];
 }
+type DefinitionServiceTier = CliServiceTier & { args: string[] };
+type DefinitionOption = {
+  key: string;
+  label: string;
+  values: Record<string, CliOptionChoice & { args: string[] }>;
+};
 type Primitive = string | number | boolean | null;
 /** The first rule matching an event decides the state it maps to. */
 export interface DefinitionRule {
@@ -87,6 +96,9 @@ export type DefinitionScript = { script: string } | { args: readonly string[] };
 const launchItems = [
   "model",
   "effort",
+  "serviceTier",
+  "serviceTiers",
+  "options",
   "permissions",
   "instructionFile",
   "directories",
@@ -118,6 +130,7 @@ export interface DefinitionFile {
         name: string;
         label?: string;
         efforts?: string;
+        serviceTiers?: string;
       })
     | { candidates: DefinitionModel[] };
   launch: {
@@ -125,6 +138,10 @@ export interface DefinitionFile {
     order: LaunchItem[];
     model?: string[];
     effort?: string[];
+    serviceTier?: string[];
+    serviceTiers: Record<string, DefinitionServiceTier>;
+    options: Record<string, DefinitionOption>;
+    serviceTierProviders?: string[];
     permissions: Record<string, string[]>;
     instructionFile?: string[];
     directories?: string[];
@@ -506,6 +523,88 @@ function script(value: unknown, field: string): DefinitionScript | undefined {
     ? undefined
     : { args: argumentsOf(input.command, `${field}.command`) };
 }
+function serviceTier(
+  id: string,
+  input: Record<string, unknown>,
+  field: string,
+): CliServiceTier {
+  return {
+    id,
+    name: input.name === undefined ? id : name(input.name, `${field}.name`),
+    ...(input.description === undefined
+      ? {}
+      : { description: name(input.description, `${field}.description`) }),
+  };
+}
+function modelServiceTier(value: unknown, field: string): CliServiceTier {
+  if (typeof value === "string") return { id: name(value, field), name: value };
+  const input = fields(value, field);
+  return serviceTier(name(input.id, `${field}.id`), input, field);
+}
+function launchServiceTiers(
+  value: unknown,
+): Record<string, DefinitionServiceTier> {
+  if (value === undefined) return {};
+  return Object.fromEntries(
+    Object.entries(fields(value, "launch.serviceTiers")).map(([id, value]) => {
+      const field = `launch.serviceTiers.${id}`;
+      name(id, "launch.serviceTiers");
+      if (Array.isArray(value))
+        return [id, { id, name: id, args: words(value, field) }];
+      const input = fields(value, field);
+      return [
+        id,
+        {
+          ...serviceTier(id, input, field),
+          args: words(input.args, `${field}.args`),
+        },
+      ];
+    }),
+  );
+}
+function optionChoice(
+  id: string,
+  value: unknown,
+  field: string,
+): CliOptionChoice & { args: string[] } {
+  if (Array.isArray(value)) return { id, label: id, args: words(value, field) };
+  const input = fields(value, field);
+  return {
+    id,
+    label: input.label === undefined ? id : name(input.label, `${field}.label`),
+    ...(input.description === undefined
+      ? {}
+      : { description: name(input.description, `${field}.description`) }),
+    args: words(input.args, `${field}.args`),
+  };
+}
+function launchOptions(value: unknown): Record<string, DefinitionOption> {
+  if (value === undefined) return {};
+  return Object.fromEntries(
+    Object.entries(fields(value, "launch.options")).map(([key, value]) => {
+      name(key, "launch.options");
+      const field = `launch.options.${key}`;
+      const input = fields(value, field);
+      const values = fields(input.values, `${field}.values`);
+      return [
+        key,
+        {
+          key,
+          label:
+            input.label === undefined
+              ? key
+              : name(input.label, `${field}.label`),
+          values: Object.fromEntries(
+            Object.entries(values).map(([id, choice]) => {
+              name(id, `${field}.values`);
+              return [id, optionChoice(id, choice, `${field}.values.${id}`)];
+            }),
+          ),
+        },
+      ];
+    }),
+  );
+}
 function model(value: unknown, field: string): DefinitionModel {
   if (typeof value === "string") return { name: name(value, field) };
   const input = fields(value, field);
@@ -517,6 +616,14 @@ function model(value: unknown, field: string): DefinitionModel {
     ...(input.efforts === undefined
       ? {}
       : { efforts: words(input.efforts, `${field}.efforts`) }),
+    ...(input.serviceTiers === undefined
+      ? {}
+      : {
+          serviceTiers: list(input.serviceTiers, `${field}.serviceTiers`).map(
+            (tier, index) =>
+              modelServiceTier(tier, `${field}.serviceTiers[${index}]`),
+          ),
+        }),
   };
 }
 function usageTarget(
@@ -612,6 +719,7 @@ function models(value: unknown): DefinitionFile["models"] {
     name: name(listed.name, "models.list.name"),
     ...optional("label"),
     ...optional("efforts"),
+    ...optional("serviceTiers"),
   };
 }
 function launch(value: unknown): DefinitionFile["launch"] {
@@ -674,6 +782,19 @@ function launch(value: unknown): DefinitionFile["launch"] {
     ),
     ...optional("model"),
     ...optional("effort"),
+    ...optional("serviceTier"),
+    serviceTiers: launchServiceTiers(input.serviceTiers),
+    options: launchOptions(input.options),
+    ...(input.serviceTierProviders === undefined
+      ? {}
+      : {
+          serviceTierProviders: list(
+            input.serviceTierProviders,
+            "launch.serviceTierProviders",
+          ).map((item, index) =>
+            name(item, `launch.serviceTierProviders[${index}]`),
+          ),
+        }),
     permissions,
     ...optional("instructionFile"),
     ...optional("directories"),
@@ -806,6 +927,7 @@ export function fillArguments(
     Record<
       | "model"
       | "effort"
+      | "serviceTier"
       | "prompt"
       | "sessionId"
       | "instructionFile"
@@ -817,8 +939,11 @@ export function fillArguments(
 ): string[] {
   return args.map((arg) =>
     arg.replace(
-      /\{(model|effort|prompt|sessionId|instructionFile|directory|plugin)\}/gu,
-      (_match, key: keyof typeof values) => values[key] ?? "",
+      /\{(model|effort|serviceTier(?::json)?|prompt|sessionId|instructionFile|directory|plugin)\}/gu,
+      (_match, key: keyof typeof values | "serviceTier:json") =>
+        key === "serviceTier:json"
+          ? JSON.stringify(values.serviceTier ?? "")
+          : (values[key] ?? ""),
     ),
   );
 }

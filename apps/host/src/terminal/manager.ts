@@ -255,6 +255,12 @@ export class TerminalManager {
     await this.#ready;
     return this.#runtime.sendNotifications(id);
   }
+  stalledInfo(terminalId: string) {
+    return this.#runtime.stalledInfo(terminalId);
+  }
+  revokeOfficialNotify(terminalId: string) {
+    this.#runtime.revokeOfficialNotify(terminalId);
+  }
   cancelParentNotices(terminalId: string) {
     this.#runtime.cancelParentNotices(terminalId);
   }
@@ -474,7 +480,7 @@ export class TerminalManager {
     deliveryId?: string,
     notification?: Omit<TerminalPendingNotification, "id">,
   ): Promise<"queued" | "delivered"> {
-    const delivery = delivered ? (deliveryId ?? randomUUID()) : undefined;
+    const delivery = deliveryId ?? (delivered ? randomUUID() : undefined);
     return this.#runtime.sendLine(id, line, delivered, delivery, notification);
   }
   async sessionTokens(

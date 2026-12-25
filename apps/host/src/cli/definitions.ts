@@ -213,6 +213,13 @@ async function readUserDefinitions(directory: string): Promise<boolean> {
       continue;
     }
     changed = true;
+    const builtin = bundledDefinition(folder);
+    const { launch } = result.definition;
+    // Older overrides predate the move of the speed argument from code to JSON.
+    const serviceTier =
+      builtin && definitionInfo(builtin)?.file.launch.serviceTier;
+    if (serviceTier && launch.serviceTier === undefined)
+      launch.serviceTier = serviceTier;
     const definition = cliDefinition(
       result.definition,
       text,
@@ -220,8 +227,7 @@ async function readUserDefinitions(directory: string): Promise<boolean> {
       folderPath,
       bundledCode(folder),
     );
-    const builtin = bundledDefinition(folder);
-    if (builtin && result.definition.launch.interrupt === undefined)
+    if (builtin && launch.interrupt === undefined)
       definition.interrupt = builtin.interrupt;
     const original = bundledIconHashes.get(folder);
     const sameBundledIcon =

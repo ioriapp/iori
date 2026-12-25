@@ -19,6 +19,7 @@ import {
   type TeamDefinition,
   type TeamHistorySummary,
   type TeamVersionReadResult,
+  type UsageWindowSelection,
 } from "@iori/protocol";
 import { AsyncState } from "../../components/AsyncState.tsx";
 import { UnsavedChangesDialog } from "../../components/UnsavedChangesDialog.tsx";
@@ -56,6 +57,7 @@ import {
   SheetTitle,
 } from "../../components/ui/sheet.tsx";
 import { connection } from "../../connection.ts";
+import { formatUsageLength } from "../../usage-format.ts";
 import { useCliName, useI18n, useModelLabel } from "../context.tsx";
 import { MiddleEllipsis } from "../../MiddleEllipsis.tsx";
 import { useIsMobile } from "../../hooks/use-mobile.ts";
@@ -72,6 +74,7 @@ import {
   DIFFICULTY_LABELS,
   DIFFICULTY_LEVELS,
   hasServiceTierOption,
+  optionEntriesSummary,
   serviceTierLabel,
   type ConfirmationState,
   type EditableTeamRecord,
@@ -789,6 +792,10 @@ function useVersionPreview(host: string, teamId?: string, version?: number) {
   return { preview, failed, retry: () => setAttempt((value) => value + 1) };
 }
 
+function formatUsageWindow(selection: UsageWindowSelection) {
+  return `${selection.name ? `${selection.name} ` : ""}${formatUsageLength(selection.minutes)}`;
+}
+
 export function TeamHistorySheet({
   host,
   teams,
@@ -843,7 +850,7 @@ export function TeamHistorySheet({
           String(minutes),
         )
       : t("Disabled");
-  const candidateSummary = (item: Candidate) => {
+  const executionSummary = (item: Candidate) => {
     const permissions = [item.permission, item.sandbox, ...item.tools]
       .filter(Boolean)
       .join(", ");
@@ -852,6 +859,22 @@ export function TeamHistorySheet({
       `Effort: ${item.effort ?? t("Not specified")}`,
       `${t("Speed")}: ${serviceTierLabel(item, catalogs) ?? t("Not specified")}`,
       `${t("Permissions")}: ${permissions || t("Not specified")}`,
+      ...optionEntriesSummary(item, catalogs, t).map(
+        ({ label, valueLabel }) => `${label}: ${valueLabel}`,
+      ),
+    ].join(t(" · "));
+  };
+  const candidateSummary = (item: Candidate) => {
+    let minimum = item.minimum ? `${item.minimum}%` : t("None");
+    if (item.minimum && item.minimumWindow)
+      minimum += ` (${formatUsageWindow(item.minimumWindow)})`;
+    let pace = item.paceMargin ? `+${item.paceMargin}%` : t("None");
+    if (item.paceMargin && item.paceWindows?.length)
+      pace += ` (${item.paceWindows.map(formatUsageWindow).join(t(" · "))})`;
+    return [
+      executionSummary(item),
+      `${t("Minimum remaining")}: ${minimum}`,
+      `${t("Consumption pace")}: ${pace}`,
     ].join(t(" · "));
   };
   const [memoDrafts, setMemoDrafts] = useState<
@@ -1081,7 +1104,7 @@ export function TeamHistorySheet({
                     </h3>
                     <p className="text-muted-foreground">
                       {currentHistory.team.parent.cli
-                        ? candidateSummary(currentHistory.team.parent)
+                        ? executionSummary(currentHistory.team.parent)
                         : t("Not set")}
                     </p>
                     <p className="text-muted-foreground">

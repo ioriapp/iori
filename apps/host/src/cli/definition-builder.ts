@@ -5,6 +5,7 @@ import type {
   CliDefinitionSource,
   CliFeature,
   CliModel,
+  CliServiceTier,
   CliSummary,
   CliSupport,
 } from "@iori/protocol";
@@ -25,6 +26,8 @@ import { modelCommand, plainModels, type ModelAdapter } from "./models.ts";
 import { shellCommand } from "./shell-command.ts";
 
 export interface TeamLaunch {
+  isParent?: boolean;
+  notifyHookCommand?: string;
   cwd?: string;
   candidate: import("@iori/protocol").Candidate;
   version?: string;
@@ -61,6 +64,10 @@ export interface CliSessionListContext {
 }
 
 export interface CliDefinition extends CliSummary {
+  officialTeamNotify?: (
+    version?: string,
+    launch?: TeamLaunch,
+  ) => "poll" | "claude-file-changed" | undefined;
   interrupt: InterruptMode;
   worktreeContext?: import("./worktree-context.ts").WorktreeContext;
   /** Other command names to try when `command` is absent or does not match. */
@@ -150,6 +157,8 @@ export interface CliDefinition extends CliSummary {
 export interface DefinitionArguments {
   model: readonly string[];
   effort: readonly string[];
+  serviceTier: readonly string[];
+  options: readonly string[];
   permission: readonly string[];
   instructionFile: readonly string[];
   directories: readonly string[];
@@ -207,6 +216,7 @@ function definitionArguments(
   const values = {
     model: c.model,
     effort: c.effort,
+    serviceTier: c.serviceTier,
     instructionFile,
     directory,
     prompt,
@@ -216,6 +226,17 @@ function definitionArguments(
   return {
     model: fill(items.model, c.model),
     effort: fill(items.effort, c.effort),
+    serviceTier:
+      c.serviceTier && Object.hasOwn(items.serviceTiers, c.serviceTier)
+        ? fillArguments(items.serviceTiers[c.serviceTier]!.args, values)
+        : fill(items.serviceTier, c.serviceTier),
+    options: Object.entries(items.options).flatMap(([key, field]) => {
+      if (!c.options || !Object.hasOwn(c.options, key)) return [];
+      const selected = c.options[key]!;
+      return Object.hasOwn(field.values, selected)
+        ? fillArguments(field.values[selected]!.args, values)
+        : [];
+    }),
     permission:
       c.permission && Object.hasOwn(items.permissions, c.permission)
         ? fillArguments(items.permissions[c.permission]!, values)
@@ -240,13 +261,17 @@ function inDefinitionOrder(
   file: DefinitionFile,
   args: DefinitionArguments,
 ): string[] {
-  return file.launch.order.flatMap((item) =>
-    item === "permissions"
-      ? args.permission
-      : item === "initialPrompt"
-        ? args.prompt
-        : args[item],
-  );
+  let includedTier = false;
+  return file.launch.order.flatMap((item) => {
+    if (item === "serviceTier" || item === "serviceTiers") {
+      if (includedTier) return [];
+      includedTier = true;
+      return args.serviceTier;
+    }
+    if (item === "permissions") return args.permission;
+    if (item === "initialPrompt") return args.prompt;
+    return args[item];
+  });
 }
 function select(value: unknown, path: string): unknown[] {
   let found = [value];
@@ -264,23 +289,34 @@ function select(value: unknown, path: string): unknown[] {
     );
   return found;
 }
-function definitionModels({ models, launch }: DefinitionFile): ModelAdapter {
-  const options = Object.keys(launch.permissions);
-  const permissions = options.length
-    ? [{ key: "permission" as const, label: "Permissions", options }]
-    : [];
+function listedServiceTier(value: unknown): CliServiceTier[] {
+  const text = (item: unknown) =>
+    typeof item === "string" && item.trim() ? item : undefined;
+  if (typeof value === "string")
+    return text(value) ? [{ id: value, name: value }] : [];
+  if (!value || typeof value !== "object") return [];
+  const entry = value as Record<string, unknown>;
+  const id = text(entry.id);
+  if (!id) return [];
+  const description = text(entry.description);
+  return [
+    {
+      id,
+      name: text(entry.name) ?? id,
+      ...(description ? { description } : {}),
+    },
+  ];
+}
+function fileModels(models: DefinitionFile["models"]): ModelAdapter {
   return async (shell, command, signal) => {
-    // A definition without a model list has no models, as a CLI added by
-    // its name and command without candidates.
-    if (!models) return { models: [], permissions };
+    if (!models) return { models: [], permissions: [] };
     if ("candidates" in models)
       return {
         models: models.candidates.map((model) => ({
-          name: model.name,
-          ...(model.label ? { label: model.label } : {}),
+          ...model,
           efforts: model.efforts ?? [],
         })),
-        permissions,
+        permissions: [],
       };
     const output = await modelCommand(
       shell,
@@ -294,13 +330,13 @@ function definitionModels({ models, launch }: DefinitionFile): ModelAdapter {
     if (models.format === "lines")
       return {
         models: plainModels(output).map((name) => ({ name, efforts: [] })),
-        permissions,
+        permissions: [],
       };
     let parsed: unknown;
     try {
       parsed = JSON.parse(output);
     } catch {
-      return { models: [], permissions };
+      return { models: [], permissions: [] };
     }
     return {
       models: select(parsed, models.items).flatMap((item): CliModel[] => {
@@ -311,11 +347,17 @@ function definitionModels({ models, launch }: DefinitionFile): ModelAdapter {
         const name = entry[models.name];
         const label = models.label ? entry[models.label] : undefined;
         const efforts = models.efforts ? entry[models.efforts] : undefined;
+        const tiers = models.serviceTiers
+          ? entry[models.serviceTiers]
+          : undefined;
         return typeof name === "string" && name
           ? [
               {
                 name,
                 ...(typeof label === "string" ? { label } : {}),
+                ...(Array.isArray(tiers)
+                  ? { serviceTiers: tiers.flatMap(listedServiceTier) }
+                  : {}),
                 efforts: Array.isArray(efforts)
                   ? efforts.filter((effort) => typeof effort === "string")
                   : [],
@@ -323,7 +365,68 @@ function definitionModels({ models, launch }: DefinitionFile): ModelAdapter {
             ]
           : [];
       }),
-      permissions,
+      permissions: [],
+    };
+  };
+}
+
+// Fill gaps in both file and official catalogs. Explicit model lists, even
+// empty ones, take precedence over the launch definition.
+function definitionModels(
+  { models, launch }: DefinitionFile,
+  catalog = fileModels(models),
+): ModelAdapter {
+  const permissions = Object.keys(launch.permissions);
+  const fields = Object.values(launch.options).map(
+    ({ key, label, values }) => ({
+      key,
+      label,
+      values: Object.values(values).map(({ args: _args, ...choice }) => choice),
+    }),
+  );
+  const serviceTiers = Object.values(launch.serviceTiers).map(
+    ({ args: _args, ...tier }) => tier,
+  );
+  const providers = launch.serviceTierProviders;
+  return async (shell, command, signal) => {
+    const { options: provided = [], ...result } = await catalog(
+      shell,
+      command,
+      signal,
+    );
+    const options = [
+      ...provided,
+      ...fields.filter(
+        (field) => !provided.some(({ key }) => key === field.key),
+      ),
+    ];
+    const filled = {
+      ...result,
+      ...(options.length ? { options } : {}),
+      permissions:
+        result.permissions.length || !permissions.length
+          ? result.permissions
+          : [
+              {
+                key: "permission" as const,
+                label: "Permissions",
+                options: permissions,
+              },
+            ],
+    };
+    if (!serviceTiers.length) return filled;
+    if (!providers)
+      return { ...filled, serviceTiers: result.serviceTiers ?? serviceTiers };
+    return {
+      ...filled,
+      models: result.models.map((model) => {
+        const slash = model.name.indexOf("/");
+        return model.serviceTiers === undefined &&
+          slash > 0 &&
+          providers.includes(model.name.slice(0, slash))
+          ? { ...model, serviceTiers }
+          : model;
+      }),
     };
   };
 }
@@ -440,7 +543,7 @@ function codedDefinition(
         file,
         definitionArguments(file, launch, deliversInstructions),
       ),
-    modelCatalog: definitionModels(file),
+    modelCatalog: definitionModels(file, code?.modelCatalog),
     ...(file.resume
       ? {
           resumeArguments: (session) =>
@@ -473,6 +576,7 @@ function codedDefinition(
   // its bundled one; only the file's part is replaced.
   const {
     teamArguments,
+    modelCatalog: _modelCatalog,
     unavailable: _unavailable,
     deliversInstructions: _deliversInstructions,
     ...rest
@@ -480,22 +584,6 @@ function codedDefinition(
   const definition: CliDefinition = {
     ...built,
     ...rest,
-    ...(code.modelCatalog
-      ? {
-          modelCatalog: async (shell, command, signal) => {
-            const result = await code.modelCatalog!(shell, command, signal);
-            const options = Object.keys(file.launch.permissions);
-            return result.permissions.length || !options.length
-              ? result
-              : {
-                  ...result,
-                  permissions: [
-                    { key: "permission", label: "Permissions", options },
-                  ],
-                };
-          },
-        }
-      : {}),
     ...(teamArguments
       ? {
           teamArguments: (launch) =>

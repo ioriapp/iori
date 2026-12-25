@@ -157,8 +157,10 @@ export class RemotePtys {
   async kill(id: string) {
     const child = this.processes.get(id);
     const result = await this.channel.call("kill", id);
-    if (result && child && this.processes.get(id) === child)
-      await this.#exit(child, result);
+    if (child && this.processes.get(id) === child) {
+      if (result) await this.#exit(child, result);
+      else this.#forget(id);
+    }
     return result;
   }
   async remove(id: string) {

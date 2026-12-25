@@ -50,7 +50,7 @@ test("作成したセッションの有効なIDだけを受け取る", () => {
 });
 
 test(
-  "V2でモデルとEffortを指定し既存セッションを選んでいない時だけセッションを事前作成する",
+  "V2の新規セッションはモデルとEffortを指定した時だけ事前作成する",
   { skip: process.platform === "win32" },
   async (t) => {
     const cwd = await mkdtemp(join(tmpdir(), "iori-opencode-session-"));
@@ -60,7 +60,7 @@ test(
     await writeFile(
       script,
       `import { appendFileSync } from "node:fs";
-appendFileSync(${JSON.stringify(log)}, "called\\n");
+appendFileSync(${JSON.stringify(log)}, process.argv.at(-1) + "\\n");
 if (process.env.SESSION_TEST_MODE === "exit") {
   console.log('{"data":{"id":"ses_test_max"}}');
   process.exit(1);
@@ -93,8 +93,10 @@ console.log(process.env.SESSION_TEST_MODE === "invalid" ? "invalid" : '{"data":{
       savedArguments: "",
     };
     const prepare = code.prepareSession!;
+    const defaults = { ...context.candidate, model: "", effort: undefined };
     for (const overrides of [
       { version: "1.4.2" },
+      { candidate: defaults },
       { candidate: { ...context.candidate, effort: undefined } },
       { candidate: { ...context.candidate, model: "" } },
       { candidate: { ...context.candidate, model: "invalid" } },
@@ -114,6 +116,13 @@ console.log(process.env.SESSION_TEST_MODE === "invalid" ? "invalid" : '{"data":{
       await prepare({ ...context, cwd: join(cwd, "missing") }),
       undefined,
     );
-    assert.equal(await readFile(log, "utf8"), "called\ncalled\ncalled\n");
+    const data = JSON.stringify({
+      model: {
+        providerID: "opencode-go",
+        id: "deepseek-v4.1-flash",
+        variant: "max",
+      },
+    });
+    assert.equal(await readFile(log, "utf8"), `${data}\n${data}\n${data}\n`);
   },
 );

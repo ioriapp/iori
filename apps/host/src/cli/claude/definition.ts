@@ -12,31 +12,47 @@ import { models } from "./models.ts";
 import type { CliCode, TeamLaunch } from "../definitions.ts";
 import { hooks } from "./hooks.ts";
 import { object } from "../hooks.ts";
-import {
-  startupArgumentWords,
-  startupArgumentsSet,
-} from "../team-startup-arguments.ts";
+import { startupArgumentWords } from "../team-startup-arguments.ts";
 
+function supportsFileChangedRewake(version?: string): boolean {
+  const match = /^(\d+)\.(\d+)\.(\d+)(?:\s|$)/u.exec(version ?? "");
+  if (!match) return false;
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  if (major !== 2) return major > 2;
+  if (minor !== 1) return minor > 1;
+  return Number(match[3]) >= 83;
+}
+
+function roleFastMode({ candidate }: TeamLaunch) {
+  if (candidate.serviceTier === "fast") return true;
+  if (candidate.serviceTier === "default") return false;
+  return undefined;
+}
+
+// undefined: no --settings. null: a file path or other non-mergeable value.
 function inlineSettings({
   startupArguments,
   startupShell,
-}: TeamLaunch): Record<string, unknown> {
-  if (!startupArguments || !startupShell) return {};
-  const words = startupArgumentWords(startupArguments, startupShell) ?? [];
+}: TeamLaunch): Record<string, unknown> | null | undefined {
+  if (!startupArguments) return undefined;
+  if (!startupShell) return null;
+  const words = startupArgumentWords(startupArguments, startupShell);
+  if (!words) return null;
   let value: string | undefined;
   for (let i = 0; i < words.length; i++) {
     const word = words[i]!.value;
     if (word === "--") break;
-    if (word === "--settings") value = words[i + 1]?.value;
+    if (word === "--settings") value = words[i + 1]?.value ?? "";
     else if (word.startsWith("--settings="))
       value = word.slice("--settings=".length);
   }
-  if (!value) return {};
+  if (value === undefined) return undefined;
+  if (!value.trimStart().startsWith("{")) return null;
   try {
     return object(JSON.parse(value));
   } catch {
-    // A file path supplies no inline settings to merge.
-    return {};
+    return null;
   }
 }
 
@@ -44,13 +60,7 @@ function settingsArguments(
   launch: TeamLaunch,
   directoryArguments: readonly string[],
 ): readonly string[] {
-  const {
-    candidate,
-    commandMailboxDirectory,
-    teamFilesDirectory,
-    startupArguments,
-    startupShell,
-  } = launch;
+  const { commandMailboxDirectory, teamFilesDirectory } = launch;
   const directories = [
     ...new Set([
       commandMailboxDirectory || teamFilesDirectory,
@@ -65,24 +75,29 @@ function settingsArguments(
     directories.length > 0 &&
     directoryArguments.length === defaultArguments.length &&
     directoryArguments.every((arg, index) => arg === defaultArguments[index]);
-  const fastMode =
-    candidate.serviceTier === "fast"
-      ? true
-      : candidate.serviceTier === "default"
-        ? false
-        : undefined;
-  if (
-    fastMode === undefined &&
-    (!useDirectoriesInSettings ||
-      (startupArguments &&
-        (!startupShell ||
-          startupArgumentsSet(startupArguments, startupShell, {
-            names: ["--settings"],
-          }))))
-  )
-    return directoryArguments;
-  const settings: Record<string, unknown> =
-    fastMode === undefined ? {} : { ...inlineSettings(launch), fastMode };
+  const fastMode = roleFastMode(launch);
+  const notify = launch.isParent && launch.notifyHookCommand;
+  const inline = inlineSettings(launch);
+  if (fastMode === undefined) {
+    if (inline === null) return directoryArguments;
+    if (!notify && (!useDirectoriesInSettings || inline !== undefined))
+      return directoryArguments;
+  }
+  const settings = inline ?? {};
+  if (fastMode !== undefined) settings.fastMode = fastMode;
+  if (notify) {
+    const hooks = object(settings.hooks);
+    const existing = hooks.FileChanged;
+    hooks.FileChanged = [
+      ...(Array.isArray(existing) ? existing : []),
+      {
+        hooks: [
+          { type: "command", command: notify, asyncRewake: true, timeout: 30 },
+        ],
+      },
+    ];
+    settings.hooks = hooks;
+  }
   if (useDirectoriesInSettings) {
     const permissions = object(settings.permissions);
     const existing = permissions.additionalDirectories;
@@ -111,6 +126,18 @@ function settingsArguments(
 // role's tools and directories authoritative until it is.
 export const code: CliCode = {
   id: "claude",
+  // With an explicit speed, role settings already replace a file path.
+  // Otherwise keep the user's file and don't register a watcher without a hook.
+  officialTeamNotify(version, launch) {
+    if (!supportsFileChangedRewake(version)) return undefined;
+    if (
+      launch &&
+      roleFastMode(launch) === undefined &&
+      inlineSettings(launch) === null
+    )
+      return undefined;
+    return "claude-file-changed";
+  },
   listSessions: listClaudeSessions,
   worktreeContext: {
     hook: sessionContext,
@@ -146,6 +173,7 @@ export const code: CliCode = {
           ]
         : []),
       ...settingsArguments(launch, file.directories),
+      ...file.options,
       // Variadic options must end before a prompt; resume flags remain options.
       ...file.prompt,
     ];

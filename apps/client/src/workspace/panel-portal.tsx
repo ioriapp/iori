@@ -30,6 +30,66 @@ type Slot = {
 type RegisterSlot = (id: string, slot: Slot) => () => void;
 const PanelSlots = createContext<RegisterSlot | null>(null);
 
+const fileScroller =
+  '[data-iori-view="file-editor"] .cm-scroller, [data-iori-scroll="file-text"], [data-iori-scroll="file-markdown"]';
+
+// Dockview's overlay starts with visibility:hidden even when its contents
+// already have client rects.
+function visibleInSlot(target: HTMLElement) {
+  return (
+    target.getClientRects().length > 0 &&
+    getComputedStyle(target).visibility === "visible"
+  );
+}
+
+function useFileScroll(container: HTMLElement, slot?: Slot) {
+  // Dockview can remove the old slot before React runs its cleanup. Track
+  // the live offsets by DOM identity so a different file never inherits them.
+  const positions = useRef(new WeakMap<HTMLElement, ScrollToOptions>());
+  useLayoutEffect(() => {
+    if (!slot?.visible) return;
+    const saved = positions.current;
+    const remember = (target: HTMLElement) => {
+      if (target.clientHeight && visibleInSlot(target)) {
+        saved.set(target, { top: target.scrollTop, left: target.scrollLeft });
+      }
+    };
+    const onScroll = ({ target }: Event) => {
+      if (target instanceof HTMLElement && target.matches(fileScroller))
+        remember(target);
+    };
+    container.addEventListener("scroll", onScroll, {
+      capture: true,
+      signal: slot.signal,
+    });
+    // Include any movement whose scroll event hasn't fired yet.
+    slot.signal.addEventListener("abort", () => {
+      const target = slot.element.querySelector<HTMLElement>(fileScroller);
+      if (target) remember(target);
+    });
+    const target = container.querySelector<HTMLElement>(fileScroller);
+    const position = target && saved.get(target);
+    if (!target || !position || (!position.top && !position.left)) return;
+    // A jump or a scroll after reattachment takes precedence.
+    const restore = () => {
+      if (
+        !slot.signal.aborted &&
+        container.contains(target) &&
+        saved.get(target) === position &&
+        !target.scrollTop &&
+        !target.scrollLeft
+      ) {
+        target.scrollTo(position);
+      }
+    };
+    if (visibleInSlot(target)) restore();
+    else
+      return focusAfterDockLayout(target, () => {
+        if (visibleInSlot(target)) restore();
+      });
+  }, [container, slot]);
+}
+
 export function PanelSlot(props: ComponentProps<typeof PanelView>) {
   const register = useContext(PanelSlots);
   const { panelId, visible } = props;
@@ -99,6 +159,7 @@ function PanelPortal({
     setMounted(true);
     return () => container.remove();
   }, [element, container]);
+  useFileScroll(container, props.tab.kind === "ci" ? undefined : slot);
   useLayoutEffect(() => {
     const target = focused.current;
     if (!target || !mounted || switchingLayout) return;
@@ -116,12 +177,7 @@ function PanelPortal({
       focused.current = null;
       return;
     }
-    // Dockview's overlay starts with visibility:hidden even when its
-    // contents already have client rects.
-    const visible = () =>
-      target.getClientRects().length > 0 &&
-      getComputedStyle(target).visibility === "visible";
-    if (visible()) {
+    if (visibleInSlot(target)) {
       target.focus({ preventScroll: true });
       return;
     }
@@ -129,7 +185,7 @@ function PanelPortal({
       if (focused.current !== target || document.activeElement === target)
         return;
       focused.current = null;
-      if (takeFocus && canRestore() && visible())
+      if (takeFocus && canRestore() && visibleInSlot(target))
         target.focus({ preventScroll: true });
     });
   }, [container, mounted, slot, switchingLayout]);

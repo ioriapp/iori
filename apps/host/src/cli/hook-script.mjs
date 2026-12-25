@@ -1,8 +1,10 @@
 // Lifecycle delivery follows Orca's managed hook scripts, without spool/retry.
 // Copyright (c) 2026 Lovecast Inc.; MIT license: ./ORCA-LICENSE.txt.
 import { open, readFile, unlink } from "node:fs/promises";
+import { resolve as resolvePath } from "node:path";
 import { request } from "node:http";
 import { approvalRequest } from "./approval-client.mjs";
+import { notifyClaim } from "./notify-client.mjs";
 
 // The event when the CLI does not name it in the payload, a reply that the
 // CLI requires, and the `id` of the CLI whose settings hold this hook. An
@@ -14,7 +16,10 @@ const [eventArgument, replyArgument, cli] = process.argv.slice(2);
 const event = eventArgument === "-" ? undefined : eventArgument;
 const reply = replyArgument === "-" ? undefined : replyArgument;
 const {
+  CLAUDE_CODE_ENTRYPOINT: entrypoint,
   IORI_CLI_HOOK_URL: url,
+  IORI_CLI_NOTIFY_WATCH_CLI: watchCli,
+  IORI_CLI_NOTIFY_WATCH_PATH: watchPath,
   IORI_CLI_HOOK_ENV_CONTEXT: contextText,
   IORI_CLI_HOOK_ENV_CLI: contextCli,
   IORI_CLI_HOOK_ENV_EVENT: contextEvent,
@@ -45,10 +50,11 @@ const responses = {
   "inject-steps": (text) => ({
     injectSteps: [{ systemMessage: { systemMessage: text } }],
   }),
-  "additional-context": (text) => ({
+  "additional-context": (text, path) => ({
     hookSpecificOutput: {
       hookEventName: "SessionStart",
-      additionalContext: text,
+      ...(text && { additionalContext: text }),
+      ...(path && { watchPaths: [path] }),
     },
   }),
   message: (text) => ({ message: text }),
@@ -81,10 +87,16 @@ async function readRole() {
 if (!mayDeliver && defaultReply) process.stdout.write(defaultReply + "\n");
 // Windows callers can leave stdin open outside iori. POSIX callers close it;
 // consume the whole pipe there so a large payload cannot fail with EPIPE.
-if (process.platform === "win32" && !url) process.exit(0);
+function normalizedPath(path) {
+  const absolute = resolvePath(path);
+  return process.platform === "win32" ? absolute.toLowerCase() : absolute;
+}
+const watch = watchCli && cli === watchCli;
+const active = url || (watch && watchPath);
+if (process.platform === "win32" && !active) process.exit(0);
 let input = "";
 for await (const chunk of process.stdin) input += chunk;
-if (!url) process.exit(0);
+if (!active) process.exit(0);
 let payload;
 try {
   payload = JSON.parse(input || "{}");
@@ -93,8 +105,35 @@ try {
   process.exit(0);
 }
 try {
-  if (mayDeliver) {
-    const name = event ?? payload?.hook_event_name;
+  const name = event ?? payload?.hook_event_name;
+  if (watch && name === "FileChanged") {
+    if (
+      process.env.IORI_CLI_NOTIFY_FILE &&
+      watchPath &&
+      typeof payload?.file_path === "string" &&
+      normalizedPath(payload.file_path) === normalizedPath(watchPath)
+    ) {
+      const result = await notifyClaim({
+        cli,
+        sessionId: payload.session_id,
+        filePath: payload.file_path,
+      });
+      if (
+        result?.wake === true &&
+        typeof result.text === "string" &&
+        result.text.length
+      ) {
+        await new Promise((resolve) =>
+          process.stderr.write(result.text + "\n", resolve),
+        );
+        process.exit(2);
+      }
+    }
+    process.exit(0);
+  }
+  const register =
+    watch && watchPath && name === "SessionStart" && entrypoint !== "sdk-cli";
+  if (mayDeliver || register) {
     const role =
       mayDeliverRole && name === instructionEvent
         ? await readRole()
@@ -102,8 +141,9 @@ try {
     const environment =
       mayDeliverContext && name === contextEvent ? contextText : undefined;
     const content = [role, environment].filter(Boolean).join("\n\n");
-    const response =
-      content && responses[role ? format : contextFormat]?.(content);
+    const response = register
+      ? responses["additional-context"](content, watchPath)
+      : content && responses[role ? format : contextFormat]?.(content);
     const output = response
       ? typeof response === "string"
         ? response
@@ -111,6 +151,9 @@ try {
       : defaultReply;
     if (output) process.stdout.write(output + "\n");
   }
+  if (!url) process.exit(0);
+  if (watch && entrypoint) payload.iori_cli_entrypoint = entrypoint;
+  if (register) payload.iori_notify_watch_registered = true;
   if (event) payload.hook_event_name = event;
   // A Terminal takes only its own CLI's hooks: a CLI can also run the hooks
   // that iori wrote for another CLI (Grok reads Claude Code's settings).

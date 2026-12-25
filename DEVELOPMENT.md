@@ -167,7 +167,7 @@ main へマージする前に `bash scripts/ci.sh` を実行する。実機の�
 
 `node scripts/terminal-daemon-compatibility.mjs` は配布物をbuildし、デーモンとioriコマンドの入口から変換後JSの実行時importをたどって、複写するJS・依存の資材を `apps/host/terminal-daemon-compatibility.json` のhashと照合する。先に `pnpm --filter @iori/host build:native` を行う。CIも同じ順で検査する。配布script自体・HostだけのCLI定義・チーム処理・irohは範囲に含めない。
 
-nativeとNode本体のbytesはOS・build機械で変わるため、例外として入力で確認する。Windows権限用addonのソース・Cargoの該当する依存のlock・toolchain・workspaceの言語設定、node-ptyを含むデーモンの依存の固定版とpatch、Nodeの固定版を対象にする。OS別のbuild結果の記録は持たない。
+nativeとNode本体のbytesはOS・build機械で変わるため、例外として入力で確認する。Windows権限用addonのソース・Cargoの該当する依存のlock・toolchain・workspaceの言語設定、node-ptyを含むデーモンの依存の固定版とpatch、Nodeの固定版を対象にする。OS別のbuild結果の記録は持たない。なお `apps/host/src/terminal/daemon/pty-kill.ts` はWindowsのジョブ終了とLinuxの未終了時マスターFD解放で `node-pty` の内部プロパティ（`_agent._ptyNative.terminateJob`・`_close`・`_socket.destroy`・`_writeStream.dispose`）を参照しているため、`node-pty` のバージョンを更新する際は内部実装と `destroy()` の未検証 `SIGHUP` 送信有無を再確認する。
 
 デーモンに読み込まれる実装を変えたら `apps/host/src/terminal/daemon/protocol.ts` の `DAEMON_PROTOCOL` を上げ、`node scripts/terminal-daemon-compatibility.mjs --update` で記録を更新する。同じバージョンの記録の上書きはしない。デーモンのバージョンを上げる更新は、動作中のTerminalとAgentを止めて既存の再開経路へ戻すため、変更をデーモンへ入れる必要があるか先に確かめる。検査は直前のcommit（`HEAD^`）の記録とも比べるので、別々のbranchで同じバージョンへ上げた変更を取り込む時は、各commitから `protocol.ts` と記録の変更を外し、mainの記録へ戻してから最後の1つのcommitでバージョンを上げて `--update` する。 `DAEMON_PROTOCOL` を上げたバージョンを公開する前に、Windows Hostで公開済みの前のバージョンから作ったバージョンへの更新を `verification/updates/host-windows.mjs` の `--previous-zip`・`--target-zip`（[verification](verification/README.md)）で1回通す。Linux Hostでも `verification/updates/host-linux.mjs` の `--previous-archive`・`--target-archive`・`--running-clis` で同じ更新を1回通す。更新の時に止めるのは前のバージョンのデーモンのコードなので、新しいデーモンの修正だけでは更新時の停止は防げない。
 

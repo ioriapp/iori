@@ -39,10 +39,11 @@ export async function hookInstallContext(
       script,
       await readFile(new URL("./hook-script.mjs", import.meta.url), "utf8"),
     );
-    await writeText(
-      join(directory, "approval-client.mjs"),
-      await readFile(new URL("./approval-client.mjs", import.meta.url), "utf8"),
-    );
+    for (const file of ["approval-client.mjs", "notify-client.mjs"])
+      await writeText(
+        join(directory, file),
+        await readFile(new URL(file, import.meta.url), "utf8"),
+      );
     await writeText(
       join(directory, "ORCA-LICENSE.txt"),
       await readFile(new URL("./ORCA-LICENSE.txt", import.meta.url), "utf8"),
@@ -130,6 +131,7 @@ export async function removeCliHooks(
     "iori-cli-hook.mjs",
     "iori-cli-hook.cmd",
     "approval-client.mjs",
+    "notify-client.mjs",
     "ORCA-LICENSE.txt",
   ])
     await removeHookFile(join(directory, file));

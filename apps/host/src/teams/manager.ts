@@ -164,6 +164,7 @@ export class TeamManager {
   readonly #cliFailures = new Set<string>();
   readonly #cliStates = new Map<string, CliStatus["state"]>();
   readonly #notifiedStalls = new Map<string, number>();
+  readonly #checkIns = new Map<string, { minutes: number; at: number }>();
   readonly #checkBaselines = new Map<string, number>();
   readonly #planRevisions = new Map<string, number>();
   readonly #lastNotice = new Map<string, { at: number; revision: number }>();
@@ -714,6 +715,7 @@ export class TeamManager {
     if (child.state !== "waiting" || child.waiting !== "capacity")
       delete child.capacityReasons;
     this.#measureWork(child);
+    if (child.state !== "running") this.#checkIns.delete(child.id);
     this.#indexChild(child);
     const stored = JSON.stringify(child);
     if (this.#storedChildren.get(child.id) !== stored) {
@@ -1478,6 +1480,8 @@ export class TeamManager {
         if (pending.length === 0) return;
         const parent = this.#conversation(conversationId).terminalId;
         if (!this.terminals.isCliRunning(parent)) return;
+        for (const { childId, minutes, sentAt } of pending)
+          this.#checkIns.set(childId, { minutes, at: sentAt });
         await this.#sendParentNotice(
           conversationId,
           teamCheckInNotice(pending),
@@ -1491,6 +1495,7 @@ export class TeamManager {
   #dispose(key: string, retire = true): void {
     this.#cliFailures.delete(key);
     this.#notifiedStalls.delete(key);
+    this.#checkIns.delete(key);
     this.#checkBaselines.delete(key);
     this.#backgroundWakes.delete(key);
     const child = this.#children.get(key);
@@ -1723,6 +1728,7 @@ export class TeamManager {
         });
         Object.assign(conversation, next);
         committed = true;
+        this.terminals.revokeOfficialNotify(previousTerminalId);
         this.terminals.commandSessionEnded(previousTerminalId, "replaced");
         // Clients must swap tabs before the old Terminal becomes read-only.
         this.publish({ type: "team.handedOff", ...result });
@@ -2001,45 +2007,54 @@ export class TeamManager {
       const children = [
         ...(this.#conversationChildren.get(caller.conversation) ?? []),
       ].map((id) => this.#children.get(id)!);
-      const data = children.map((c) => ({
-        child: c.id,
-        task: c.task,
-        ...(this.#tasks.get(c.task)?.plan === undefined
-          ? {}
-          : { plan: this.#tasks.get(c.task)!.plan }),
-        title: c.title,
-        role: c.role?.name ?? c.roleId,
-        state: this.#replyState(c),
-        ...(c.state === "running" && c.parentResponse === "unreported"
-          ? { waiting: "report", waitingReasons: [{ reason: "no_report" }] }
-          : c.waiting
+      const data = children.map((c) => {
+        const stalled =
+          c.terminalId && this.terminals.stalledInfo(c.terminalId);
+        const checkIn = this.#checkIns.get(c.id);
+        return {
+          child: c.id,
+          task: c.task,
+          ...(this.#tasks.get(c.task)?.plan === undefined
+            ? {}
+            : { plan: this.#tasks.get(c.task)!.plan }),
+          title: c.title,
+          role: c.role?.name ?? c.roleId,
+          state: this.#replyState(c),
+          ...(c.state === "running" && c.parentResponse === "unreported"
+            ? { waiting: "report", waitingReasons: [{ reason: "no_report" }] }
+            : c.waiting
+              ? {
+                  waiting: c.waiting,
+                  waitingReasons: c.waitingReasons,
+                  ...(c.waiting === "capacity" && c.capacityReasons
+                    ? { capacityReasons: c.capacityReasons }
+                    : {}),
+                }
+              : {}),
+          ...(c.stoppedBy ? { stoppedBy: c.stoppedBy } : {}),
+          ...(c.candidate ? { candidate: c.candidate } : {}),
+          ...(c.cwd ? { cwd: c.cwd } : {}),
+          ...(c.terminalId ? { terminal: c.terminalId } : {}),
+          ...(c.terminalId &&
+          this.terminals.summary(c.terminalId)?.cliStatus?.backgroundTasks
+            ?.length
             ? {
-                waiting: c.waiting,
-                waitingReasons: c.waitingReasons,
-                ...(c.waiting === "capacity" && c.capacityReasons
-                  ? { capacityReasons: c.capacityReasons }
-                  : {}),
+                backgroundTasks: this.terminals.summary(c.terminalId)!
+                  .cliStatus!.backgroundTasks,
               }
             : {}),
-        ...(c.stoppedBy ? { stoppedBy: c.stoppedBy } : {}),
-        ...(c.candidate ? { candidate: c.candidate } : {}),
-        ...(c.cwd ? { cwd: c.cwd } : {}),
-        ...(c.terminalId ? { terminal: c.terminalId } : {}),
-        ...(c.terminalId &&
-        this.terminals.summary(c.terminalId)?.cliStatus?.backgroundTasks?.length
-          ? {
-              backgroundTasks: this.terminals.summary(c.terminalId)!.cliStatus!
-                .backgroundTasks,
-            }
-          : {}),
-        ...(c.failure ? { failure: c.failure } : {}),
-        ...(c.userInput ? { userInput: true } : {}),
-        ...(c.pendingMessageFiles?.length
-          ? { pendingMessages: c.pendingMessageFiles.length }
-          : {}),
-        ...(c.parentNoticePending ? { parentNoticePending: true } : {}),
-        record: this.#tasks.get(c.task),
-      }));
+          ...(c.state === "failed" && c.cliError && { cliError: true }),
+          ...(stalled && { stalled }),
+          ...(checkIn && { checkIn }),
+          ...(c.failure ? { failure: c.failure } : {}),
+          ...(c.userInput ? { userInput: true } : {}),
+          ...(c.pendingMessageFiles?.length
+            ? { pendingMessages: c.pendingMessageFiles.length }
+            : {}),
+          ...(c.parentNoticePending ? { parentNoticePending: true } : {}),
+          record: this.#tasks.get(c.task),
+        };
+      });
       const team = this.store.readTeamCurrent(conversation.teamId)?.saved;
       const result = {
         roles:
@@ -2053,6 +2068,7 @@ export class TeamManager {
       // This response is the parent's acknowledgement of the pending notices.
       this.terminals.cancelParentNotices(conversation.terminalId);
       for (const child of children) {
+        this.#checkIns.delete(child.id);
         if (child.parentNoticePending) this.#clearParentNotice(child);
       }
       return ok(JSON.stringify(result, null, 2), result);

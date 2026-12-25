@@ -1,14 +1,17 @@
 import type { RecordedCandidate, TaskRecord } from "./board.ts";
+import { normalizeCandidateOptions } from "./teams.ts";
 export function candidateKey(
   role: string | undefined,
   candidate: RecordedCandidate,
 ): string {
+  const options = normalizeCandidateOptions(candidate.options);
   return JSON.stringify([
     role,
     candidate.cli,
     candidate.model ?? "",
     candidate.effort ?? "",
     ...(candidate.serviceTier ? [candidate.serviceTier] : []),
+    ...(options ? [Object.entries(options)] : []),
   ]);
 }
 export function median(values: number[]): number | undefined {

@@ -210,3 +210,44 @@ test("Recordsの時間は作業時間を使い、記録前の子だけ経過時�
   assert.equal(taskWorkTime(task("legacy", [], { elapsedMs: 100 })), 100);
   assert.equal(taskWorkTime(task("unknown", [])), undefined);
 });
+
+test("記録の集計では CLI 設定の順序を問わず、異なる設定を分けて未設定時のキーを保つ", () => {
+  const configured = (id: string, options?: Record<string, string>) =>
+    agent(id, { candidate: { ...candidate, options } });
+  const rows = summarizeRecords([
+    task("options", [
+      configured("legacy"),
+      configured("empty", { webSearch: "" }),
+      configured("first", { webSearch: "disabled", subagents: "disabled" }),
+      configured("same", { subagents: "disabled", webSearch: "disabled" }),
+      configured("different", { webSearch: "live", subagents: "disabled" }),
+    ]),
+  ]);
+  const base = ["Worker", candidate.cli, candidate.model, candidate.effort];
+  assert.deepEqual(
+    rows.map((row) => [JSON.parse(row.key), row.agents]),
+    [
+      [base, 2],
+      [
+        [
+          ...base,
+          [
+            ["subagents", "disabled"],
+            ["webSearch", "disabled"],
+          ],
+        ],
+        2,
+      ],
+      [
+        [
+          ...base,
+          [
+            ["subagents", "disabled"],
+            ["webSearch", "live"],
+          ],
+        ],
+        1,
+      ],
+    ],
+  );
+});

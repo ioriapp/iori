@@ -1,3 +1,7 @@
+import {
+  normalizeCandidateOptions,
+  sameCandidateOptions,
+} from "@iori/protocol";
 import type {
   Candidate,
   Difficulty,
@@ -13,13 +17,16 @@ export type AssignedCandidate = {
   model?: string;
   effort?: string;
   serviceTier?: string;
+  options?: Record<string, string>;
   permission?: string;
   sandbox?: string;
   tools?: string[];
 };
 export function assignedCandidate(candidate: Candidate): AssignedCandidate {
+  const options = normalizeCandidateOptions(candidate.options);
   return {
     id: candidate.id,
+    ...(options ? { options } : {}),
     cli: candidate.cli,
     ...(candidate.model ? { model: candidate.model } : {}),
     ...(candidate.effort ? { effort: candidate.effort } : {}),
@@ -34,14 +41,16 @@ export function sameAssignment(
   a: AssignedCandidate,
   b: AssignedCandidate,
 ): boolean {
-  return [...new Set([...Object.keys(a), ...Object.keys(b)])].every(
-    (key) =>
-      key === "cliName" ||
-      (key === "serviceTier"
-        ? (a.serviceTier ?? "") === (b.serviceTier ?? "")
-        : JSON.stringify(a[key as keyof AssignedCandidate]) ===
-          JSON.stringify(b[key as keyof AssignedCandidate])),
-  );
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])].every((key) => {
+    if (key === "cliName") return true;
+    if (key === "options") return sameCandidateOptions(a.options, b.options);
+    if (key === "serviceTier")
+      return (a.serviceTier ?? "") === (b.serviceTier ?? "");
+    return (
+      JSON.stringify(a[key as keyof AssignedCandidate]) ===
+      JSON.stringify(b[key as keyof AssignedCandidate])
+    );
+  });
 }
 export function launchCandidate(candidate: AssignedCandidate): Candidate {
   return {

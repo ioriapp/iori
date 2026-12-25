@@ -10,7 +10,7 @@ import type {
 import type { TerminalModes } from "./types.ts";
 import type { TerminalSnapshot } from "./types.ts";
 import type { IPtyForkOptions, IWindowsPtyForkOptions } from "node-pty";
-export const DAEMON_PROTOCOL = 23;
+export const DAEMON_PROTOCOL = 24;
 export interface DaemonScreenState {
   cursorX: number;
   cursorY: number;

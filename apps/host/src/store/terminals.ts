@@ -6,6 +6,7 @@ import type {
   CliSession,
   CliStatus,
   TerminalModes,
+  TeamStallReason,
   TerminalPendingNotification,
   TerminalOscLinkRange,
   TerminalRunCommand,
@@ -29,6 +30,11 @@ export interface StoredCli {
     ready: boolean;
     shellReady?: boolean;
     status?: CliStatus;
+    stallReason?: TeamStallReason;
+    officialNotifyMode?: "poll" | "claude-file-changed";
+    officialNotifyConnected?: boolean;
+    officialNotifyDisabled?: boolean;
+    officialNotifySessionId?: string;
     managed: boolean;
     /** A CLI typed in this shell puts the `iori` command's location on PATH. */
     commandPath?: boolean;
@@ -43,6 +49,8 @@ export interface StoredCli {
     pendingLines: {
       line: string;
       deliveryId?: string;
+      officialBatchId?: string;
+      officialState?: "in_flight" | "dispatched" | "uncertain";
       notification?: TerminalPendingNotification;
     }[];
     initialDeliveryIds?: string[];

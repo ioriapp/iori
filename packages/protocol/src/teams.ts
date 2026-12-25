@@ -171,13 +171,59 @@ export type PermissionField = {
   options: string[];
   multiple?: boolean;
 };
+export type CliOptionChoice = {
+  id: string;
+  label: string;
+  description?: string;
+};
+export type CliOptionField = {
+  key: string;
+  label: string;
+  values: CliOptionChoice[];
+};
 export type CliModels = {
+  options?: CliOptionField[];
   models: CliModel[];
+  serviceTiers?: CliServiceTier[];
   permissions: PermissionField[];
   permissionNote?: string;
   errorDetail?: string;
   error?: "command_failed" | "unsupported" | "invalid_output" | "not_found";
 };
+
+export function candidateServiceTiers(
+  model: string,
+  catalog: CliModels | undefined,
+): CliServiceTier[] {
+  if (!catalog) return [];
+  if (model) {
+    const entry = catalog.models.find((item) => item.name === model);
+    if (entry?.serviceTiers !== undefined) return entry.serviceTiers;
+  }
+  return catalog.serviceTiers ?? [];
+}
+
+export function normalizeCandidateOptions(
+  options: Record<string, string> | undefined,
+): Record<string, string> | undefined {
+  if (!options) return undefined;
+  const keys = Object.keys(options)
+    .filter((key) => options[key])
+    .sort();
+  return keys.length
+    ? Object.fromEntries(keys.map((key) => [key, options[key]!]))
+    : undefined;
+}
+
+export function sameCandidateOptions(
+  a: Record<string, string> | undefined,
+  b: Record<string, string> | undefined,
+): boolean {
+  return (
+    JSON.stringify(normalizeCandidateOptions(a)) ===
+    JSON.stringify(normalizeCandidateOptions(b))
+  );
+}
 
 const usagePercentage = v.pipe(
   v.string(),
@@ -201,6 +247,7 @@ const candidateFields = {
   model: v.string(),
   effort: v.optional(v.string()),
   serviceTier: v.optional(v.string()),
+  options: v.optional(v.record(identifier, identifier)),
   permission: v.optional(v.string()),
   sandbox: v.optional(v.string()),
   tools: v.array(v.string()),

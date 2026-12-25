@@ -47,6 +47,118 @@ async function switchLayouts(
   await check("desktop");
 }
 
+const longNoteModes = [
+  "編集可能",
+  "未保存",
+  "スマホで閲覧",
+  "閲覧専用",
+] as const;
+
+async function openLongNote(
+  page: Page,
+  app: App,
+  mode: (typeof longNoteModes)[number],
+) {
+  const streaming = mode === "閲覧専用";
+  const lines = Array.from({ length: 300 }, (_, i) => `Line ${i + 1}`);
+  if (streaming) lines.push("x".repeat(20_001));
+  await app.files({ "note.txt": lines.join("\n") });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openReading(page, app, false, "files");
+  await page.getByRole("treeitem", { name: "note.txt", exact: true }).click();
+  const scroller = page.locator(
+    streaming
+      ? '[data-iori-scroll="file-text"]'
+      : '[data-iori-view="file-editor"] .cm-scroller',
+  );
+  const content = streaming ? scroller : scroller.locator(".cm-content");
+  const first = scroller.locator('[data-iori-line="1"]');
+  await expect(first).toBeInViewport();
+  if (mode === "未保存") {
+    await first.click();
+    await page.keyboard.press("End");
+    await failSave(page, app);
+    await content.blur();
+  }
+  const rowHeight = (await first.boundingBox())!.height;
+  return { scroller, content, rowHeight };
+}
+
+for (const mode of longNoteModes) {
+  const phone = mode === "スマホで閲覧";
+
+  test(
+    `本文にフォーカスせずPCとモバイルを往復しても読み位置を保つ（${mode}）`,
+    { tag: [phone ? "@phone" : "@desktop", "@web-only"] },
+    async ({ page, registeredApp: app }) => {
+      const { scroller, content, rowHeight } = await openLongNote(
+        page,
+        app,
+        mode,
+      );
+      const checkPosition = async (top: number) => {
+        await expect(scroller).toBeVisible();
+        await expect(content).not.toBeFocused();
+        await expect(scroller).toHaveJSProperty("scrollTop", top);
+        const line = Math.floor(top / rowHeight) + 2;
+        await expect(
+          scroller.locator(`[data-iori-line="${line}"]`),
+        ).toBeInViewport();
+      };
+      await scroller.hover();
+      await page.mouse.wheel(0, 1500);
+      await checkPosition(1500);
+      await switchLayouts(
+        page,
+        async (layout) => {
+          await checkPosition(layout === "mobile" ? 1500 : 2500);
+          if (layout === "mobile") {
+            await scroller.hover();
+            await page.mouse.wheel(0, 1000);
+            await checkPosition(2500);
+          }
+        },
+        phone ? { width: 390, height: 844 } : undefined,
+      );
+    },
+  );
+}
+
+test(
+  "Markdownの整形表示にフォーカスせずPCとモバイルを往復しても読み位置を保つ",
+  { tag: ["@desktop", "@phone", "@web-only"] },
+  async ({ page, registeredApp: app, isMobile }) => {
+    const sections = Array.from(
+      { length: 100 },
+      (_, i) => `## Section ${i + 1}`,
+    );
+    await app.files({ "notes.md": sections.join("\n\n") });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openReading(page, app, false, "files");
+    await page.getByRole("treeitem", { name: "notes.md" }).click();
+    const preview = page.locator('[data-iori-scroll="file-markdown"]');
+    const section = (number: number) =>
+      preview.getByRole("heading", { name: `Section ${number}`, exact: true });
+    const checkPosition = async (number: number) => {
+      await expect(section(number)).toBeInViewport();
+      await expect(preview).not.toBeFocused();
+    };
+    await section(40).scrollIntoViewIfNeeded();
+    await checkPosition(40);
+    await switchLayouts(
+      page,
+      async (layout) => {
+        await checkPosition(layout === "mobile" ? 40 : 70);
+        if (layout === "mobile") {
+          await section(70).scrollIntoViewIfNeeded();
+          await checkPosition(70);
+        }
+      },
+      isMobile ? { width: 390, height: 844 } : undefined,
+    );
+  },
+);
+
 test(
   "PCとモバイルの表示を切り替えても本文と検索欄で入力を続けられる",
   { tag: ["@desktop", "@web-only"] },
