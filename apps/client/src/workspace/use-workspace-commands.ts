@@ -1,101 +1,114 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { WorkspaceCommand } from "@iori/protocol";
 import { connection } from "../connection.ts";
-import { samePath } from "../host-path.ts";
+import { hostPathKey } from "../host-path.ts";
 
 export type CommandsStatus = "loading" | "loaded" | "error";
 
 const EMPTY_COMMANDS: WorkspaceCommand[] = [];
+const commandKey = (hostKey: string, path: string) =>
+  JSON.stringify([hostKey, hostPathKey(path)]);
 
 export function useWorkspaceCommands(
   hostKey: string,
   workspacePath: string | undefined,
   connected: boolean,
 ) {
-  const [state, setState] = useState<{
-    key: string;
-    commands: WorkspaceCommand[];
-    status: CommandsStatus;
-  }>({ key: "", commands: [], status: "loading" });
+  const [cache, setCache] = useState(
+    () => new Map<string, { hostKey: string; commands: WorkspaceCommand[] }>(),
+  );
+  const [failedKey, setFailedKey] = useState<string>();
   const revisionRef = useRef(0);
   const scopeKey =
-    hostKey && workspacePath ? `${hostKey}:${workspacePath}` : "";
+    hostKey && workspacePath ? commandKey(hostKey, workspacePath) : "";
 
   const reload = useCallback(async () => {
-    if (!hostKey || !workspacePath) return;
-    const targetKey = `${hostKey}:${workspacePath}`;
+    if (!scopeKey || !workspacePath) return;
     const revision = ++revisionRef.current;
-    try {
-      const response = await connection.requestHost(
-        hostKey,
-        "workspace.commands.get",
-        { path: workspacePath },
-      );
-      if (revision !== revisionRef.current) return;
-      if (!response?.ok) {
-        setState((current) => ({
-          key: targetKey,
-          commands: current.key === targetKey ? current.commands : [],
-          status: "error",
-        }));
-        return;
-      }
-      setState({
-        key: targetKey,
-        commands: response.result.commands,
-        status: "loaded",
-      });
-    } catch {
-      if (revision === revisionRef.current) {
-        setState((current) => ({
-          key: targetKey,
-          commands: current.key === targetKey ? current.commands : [],
-          status: "error",
-        }));
-      }
+    const response = await connection
+      .requestHost(hostKey, "workspace.commands.get", { path: workspacePath })
+      .catch(() => undefined);
+    if (revision !== revisionRef.current) return;
+    if (!response?.ok) {
+      setFailedKey(scopeKey);
+      return;
     }
-  }, [hostKey, workspacePath]);
+    setCache((current) =>
+      new Map(current).set(scopeKey, {
+        hostKey,
+        commands: response.result.commands,
+      }),
+    );
+    setFailedKey(undefined);
+  }, [hostKey, workspacePath, scopeKey]);
 
   useEffect(() => {
-    if (!hostKey || !workspacePath || !connected) return;
+    setFailedKey(undefined);
+    if (!connected) return;
     void reload();
-  }, [hostKey, workspacePath, connected, reload]);
+    return () => {
+      revisionRef.current++;
+    };
+  }, [connected, reload]);
 
   useEffect(() => {
-    if (!hostKey || !workspacePath) return;
-    const targetKey = `${hostKey}:${workspacePath}`;
     const unsubscribe = connection.subscribeHostEvents(
       (eventHostKey, event) => {
-        if (eventHostKey !== hostKey) return;
-        if (
-          event.type === "workspace.commands.changed" &&
-          samePath(event.workspacePath, workspacePath)
-        ) {
+        if (event.type !== "workspace.commands.changed") return;
+        const key = commandKey(eventHostKey, event.workspacePath);
+        if (key === scopeKey) {
           revisionRef.current++;
-          setState({
-            key: targetKey,
-            commands: event.settings.commands,
-            status: "loaded",
-          });
+          setFailedKey(undefined);
         }
+        // Keep previously visited workspaces current while another is selected.
+        setCache((current) =>
+          key === scopeKey || current.has(key)
+            ? new Map(current).set(key, {
+                hostKey: eventHostKey,
+                commands: event.settings.commands,
+              })
+            : current,
+        );
       },
     );
     return () => {
       unsubscribe();
     };
-  }, [hostKey, workspacePath]);
+  }, [scopeKey]);
 
-  if (!scopeKey) {
-    return {
-      commands: EMPTY_COMMANDS,
-      status: "loaded" as CommandsStatus,
-      reload,
-    };
-  }
+  useEffect(() => {
+    let previous = connection.getSnapshot();
+    return connection.subscribe(() => {
+      const state = connection.getSnapshot();
+      if (
+        previous.initial?.hosts === state.initial?.hosts &&
+        previous.hostConnectionPhase === state.hostConnectionPhase
+      )
+        return;
+      previous = state;
+      const registered = new Set(
+        state.initial?.hosts
+          .map((host) => host.publicKey)
+          .filter((key) => !connection.isRevoked(key)),
+      );
+      setCache((current) => {
+        let next = current;
+        for (const [key, entry] of current) {
+          if (registered.has(entry.hostKey)) continue;
+          if (next === current) next = new Map(current);
+          next.delete(key);
+        }
+        return next;
+      });
+    });
+  }, []);
 
-  return {
-    commands: state.key === scopeKey ? state.commands : EMPTY_COMMANDS,
-    status: state.key === scopeKey ? state.status : ("loading" as const),
-    reload,
-  };
+  const cached = cache.get(scopeKey);
+  const status: CommandsStatus =
+    failedKey === scopeKey
+      ? "error"
+      : !scopeKey || cached
+        ? "loaded"
+        : "loading";
+  return { commands: cached?.commands ?? EMPTY_COMMANDS, status, reload };
 }

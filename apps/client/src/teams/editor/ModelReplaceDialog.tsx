@@ -884,7 +884,7 @@ export function ModelReplaceDialog({
       }}
     >
       <DialogContent
-        className="dialog-full-screen flex max-h-[min(85dvh,720px)] flex-col overflow-hidden sm:max-w-2xl short-landscape:gap-2 short-landscape:py-3"
+        className="dialog-top [--dialog-min-height:22rem] dialog-full-screen flex max-h-[min(85dvh,720px)] flex-col overflow-hidden sm:max-w-2xl short-landscape:gap-2 short-landscape:py-3"
         showCloseButton={false}
         onCloseAutoFocus={(event) => {
           if (returnFocus && returnFocus.isConnected) {

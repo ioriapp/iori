@@ -58,7 +58,7 @@ Connect one Client to as many Windows and Linux Hosts as you need and keep all a
 
 For larger tasks, delegate to a **Team** of agents. An **Orchestrator** discusses the goal with you, writes a plan, and delegates subtasks to roles such as Worker, Reviewer, Scout or Advisor.
 
-- **Mix CLIs and models per role and difficulty:** Assign different CLIs, models, effort levels and speeds (`Standard` / `Fast`) for high, medium and low difficulty tasks. Start from built-in templates for development, research and writing, or customize your own.
+- **Mix CLIs and models per role and difficulty:** Assign different CLIs, models, effort levels, speeds (`Standard` / `Fast`, etc.), and CLI-specific options (Web search, MCP, subagents) for high, medium and low difficulty tasks. Start from built-in templates for development, research and writing, or customize your own.
 - **Quota-aware fallback and bulk updates:** Set minimum remaining quota thresholds and pace tolerances per candidate so work falls back cleanly when a limit gets tight. Update a model across every team (or a single team draft) in one operation, with version history to roll back anytime.
 - **Live Board:** Opens beside the Orchestrator to track the plan, running and finished child agents, line diffs and token usage.
 
@@ -68,7 +68,7 @@ For larger tasks, delegate to a **Team** of agents. An **Orchestrator** discusse
   <img alt="The Board showing a four-task plan, a running Worker and a reported Reviewer with token and diff totals" src="docs/images/team-board-dark.png">
 </picture>
 
-- **Records:** Compare each CLI, model, effort and speed per role by first-pass acceptance rate, revisions, elapsed time, token usage and cache hit rate so you can tune role assignments from real runs.
+- **Records:** Compare each CLI, model, effort, speed and option per role by first-pass acceptance rate, revisions, elapsed time, token usage and cache hit rate so you can tune role assignments from real runs.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/records-dark.png">

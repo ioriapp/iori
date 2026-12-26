@@ -359,7 +359,7 @@ export function WorktreeRemoval({
       }}
     >
       <DialogContent
-        className="max-h-[calc(100dvh-1.5rem)] w-[min(35rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-lg border border-border bg-popover shadow-md sm:max-w-[35rem] [&>*]:min-w-0 [&_[data-slot=dialog-body]]:flex-[0_1_auto] [&_[data-slot=dialog-description]]:[overflow-wrap:anywhere] [&_[data-slot=dialog-footer]]:flex-none [&_[data-slot=dialog-header]]:min-w-0 [&_[data-slot=dialog-header]]:flex-none [&_[data-slot=dialog-header]]:pr-7"
+        className="dialog-top max-h-[calc(100dvh-1.5rem)] w-[min(35rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-lg border border-border bg-popover shadow-md sm:max-w-[35rem] [&>*]:min-w-0 [&_[data-slot=dialog-body]]:flex-[0_1_auto] [&_[data-slot=dialog-description]]:[overflow-wrap:anywhere] [&_[data-slot=dialog-footer]]:flex-none [&_[data-slot=dialog-header]]:min-w-0 [&_[data-slot=dialog-header]]:flex-none [&_[data-slot=dialog-header]]:pr-7"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           cancel.current?.focus();
@@ -447,7 +447,12 @@ export function WorktreeRemoval({
               </p>
             )}
             {loading ? (
-              <p className="m-0 text-sm text-muted-foreground">
+              <p
+                className={cn(
+                  "m-0 text-sm text-muted-foreground",
+                  multiple ? "desktop:min-h-24" : "desktop:min-h-8",
+                )}
+              >
                 {t(
                   cleanup && !failures
                     ? "Fetching and checking worktrees…"

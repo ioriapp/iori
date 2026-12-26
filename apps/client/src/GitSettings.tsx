@@ -120,12 +120,12 @@ export function GitHubSettings({ hostKey, t }: Props) {
       description={withCode(t("This Host uses its gh login."), ["gh"])}
       data-iori-view="github-settings"
     >
-      <div data-section-flush="">
+      <div data-section-flush="" className="min-h-28">
         <AsyncState
           mode={mode}
           t={t}
           compact
-          skeletonRows={2}
+          skeletonRows={1}
           emptyTitle=""
           errorTitle={t("Could not load settings. Retry.")}
           retryLabel={t("Retry")}

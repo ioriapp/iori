@@ -65,7 +65,9 @@ export function SnippetList({
   onSelect,
   t,
 }: Props) {
-  const selected = useRef<HTMLButtonElement>(null);
+  const selected = useRef<HTMLDivElement>(null);
+  const anchor = useRef<{ row: HTMLElement; top: number }>(null);
+  const [interacted, setInteracted] = useState(false);
   const [deleting, setDeleting] = useState<SnippetEntry>();
   const rows = visibleSnippets(hosts, activeHost, usage, query);
   const index = Math.max(
@@ -73,9 +75,31 @@ export function SnippetList({
     rows.findIndex((row) => snippetKey(row) === selection),
   );
   const activeKey = rows[index] && snippetKey(rows[index]);
+  const rememberRow = (row: HTMLElement) => {
+    anchor.current = { row, top: row.offsetTop };
+  };
   useLayoutEffect(() => {
-    selected.current?.scrollIntoView({ block: "nearest" });
-  }, [activeKey, index]);
+    // Only an untouched list follows the first item as Hosts finish loading.
+    if (interacted && activeKey && !selection) onSelection(activeKey);
+  }, [interacted, activeKey, selection, onSelection]);
+  useLayoutEffect(() => {
+    const row = selected.current;
+    const list = row?.parentElement;
+    if (!row || !list) return;
+    row.scrollIntoView({ block: "nearest" });
+    rememberRow(row);
+    return () => {
+      anchor.current = null;
+    };
+  }, [activeKey, query]);
+  useLayoutEffect(() => {
+    const previous = anchor.current;
+    const list = previous?.row.parentElement;
+    if (!previous || !list) return;
+    const delta = previous.row.offsetTop - previous.top;
+    if (delta > 0) list.scrollTop += delta;
+    rememberRow(previous.row);
+  }, [index, rows.length]);
   const writable = hosts.filter((host) => host.connected);
   const destination = writable.length
     ? (hosts.find((host) => host.hostKey === activeHost) ?? writable[0])
@@ -94,7 +118,7 @@ export function SnippetList({
       <DialogHeader>
         <DialogTitle
           aria-label={t("Snippets")}
-          className="flex min-h-8 min-w-0 items-center gap-2"
+          className="flex min-h-8 min-w-0 items-center gap-2 pointer-coarse:min-h-11"
         >
           <span className="mr-auto">{t("Snippets")}</span>
           {draft && (
@@ -133,7 +157,10 @@ export function SnippetList({
         autoFocus={!mobile}
         autoComplete="off"
         value={query}
-        onChange={(event) => onQuery(event.target.value)}
+        onChange={(event) => {
+          setInteracted(true);
+          onQuery(event.target.value);
+        }}
         onKeyDown={(event) => {
           if (
             event.nativeEvent.isComposing ||
@@ -158,7 +185,30 @@ export function SnippetList({
           {error}
         </p>
       )}
-      <DialogBody className="grid-cols-1 content-start gap-1">
+      <DialogBody
+        className="relative grid-cols-1 content-start gap-1 [overflow-anchor:none]"
+        onPointerMove={interacted ? undefined : () => setInteracted(true)}
+        onPointerDown={() => setInteracted(true)}
+        onFocus={() => setInteracted(true)}
+        onScroll={({ currentTarget: list }) => {
+          setInteracted(true);
+          // Track the first visible row even when the selection is offscreen.
+          const top = list.scrollTop;
+          let row = anchor.current?.row ?? selected.current;
+          if (row?.parentElement !== list) return;
+          while (
+            row.offsetTop > top &&
+            row.previousElementSibling instanceof HTMLElement
+          )
+            row = row.previousElementSibling;
+          while (
+            row.offsetTop + row.offsetHeight <= top &&
+            row.nextElementSibling instanceof HTMLElement
+          )
+            row = row.nextElementSibling;
+          rememberRow(row);
+        }}
+      >
         {hosts.map(
           (host) =>
             host.error && (
@@ -214,11 +264,11 @@ export function SnippetList({
           return (
             <div
               key={snippetKey(row)}
+              ref={i === index ? selected : undefined}
               className="flex min-w-0 items-center gap-1 border-b border-border-subtle last:border-b-0"
             >
               <Button
                 variant="ghost"
-                ref={i === index ? selected : undefined}
                 className="grid h-auto min-w-0 flex-1 grid-cols-1 justify-stretch gap-1 px-2 py-2 text-left aria-[current=true]:bg-primary/15"
                 aria-current={i === index}
                 aria-label={

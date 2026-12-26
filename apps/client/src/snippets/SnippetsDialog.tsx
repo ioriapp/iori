@@ -84,7 +84,7 @@ export function SnippetsDialog({
       <DialogContent
         ref={dialog}
         aria-describedby={undefined}
-        className="dialog-full-screen gap-3 overflow-hidden pt-3 sm:max-w-xl [&>[data-slot=dialog-close]]:size-8"
+        className="dialog-full-screen gap-3 overflow-hidden pt-3 sm:max-w-xl desktop:top-[calc(var(--iori-viewport-top,0px)+min(8dvh,4rem))]! desktop:max-h-[calc(var(--iori-viewport-height,100dvh)-min(8dvh,4rem)-1rem)]! desktop:translate-y-0 [&>[data-slot=dialog-close]]:size-8"
         onOpenAutoFocus={focusList}
         onCloseAutoFocus={(event) => {
           event.preventDefault();

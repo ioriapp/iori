@@ -26,7 +26,10 @@ export class SharedList<T> {
   }
 }
 
-function subscriptions<T>(read: (key: string) => Promise<HostResponse<T>>) {
+function subscriptions<T>(
+  read: (key: string) => Promise<HostResponse<T>>,
+  cache?: Map<string, T>,
+) {
   const listeners = new Map<string, Set<(value: T) => void>>();
   return {
     subscribe(hostKey: string, listener: (value: T) => void) {
@@ -42,10 +45,12 @@ function subscriptions<T>(read: (key: string) => Promise<HostResponse<T>>) {
       };
     },
     publish(hostKey: string, value: T) {
+      cache?.set(hostKey, value);
       for (const listener of listeners.get(hostKey) ?? []) listener(value);
     },
     refresh(hostKey: string) {
       if (listeners.has(hostKey)) void read(hostKey).catch(() => undefined);
+      else cache?.delete(hostKey);
     },
   };
 }
@@ -58,7 +63,15 @@ export function requestTeamsList(hostKey: string): Promise<TeamsListResponse> {
 export function requestAutomationList(hostKey: string) {
   return connection.requestHost(hostKey, "automation.list", {});
 }
-export const teamLists = subscriptions<TeamList>(requestTeamsList);
+// SharedList publishes only current responses, including refreshes after edits.
+const cachedTeams = new Map<string, TeamList>();
+export function getCachedTeamsList(hostKey: string) {
+  return cachedTeams.get(hostKey);
+}
+export function clearCachedTeamsList(hostKey: string) {
+  cachedTeams.delete(hostKey);
+}
+export const teamLists = subscriptions(requestTeamsList, cachedTeams);
 export const automationLists = subscriptions<Automations>(
   requestAutomationList,
 );

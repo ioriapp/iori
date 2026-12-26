@@ -15,7 +15,11 @@ import type {
 } from "@iori/protocol";
 import { connection } from "./connection.ts";
 import { randomUuid } from "./random-uuid.ts";
-import { CliLauncher } from "./CliLauncher.tsx";
+import {
+  CliLauncher,
+  LauncherLoading,
+  launcherDialogClass,
+} from "./CliLauncher.tsx";
 import { MiddleEllipsis } from "./MiddleEllipsis.tsx";
 import { useIsMobile } from "./hooks/use-mobile.ts";
 import { basename } from "./workspace-panel.tsx";
@@ -101,7 +105,8 @@ export function WorktreeCreator({
   const [loading, setLoading] = useState(true);
   const git = folder.kind === "git";
   const newWorktree = git && !createdPath;
-  const mobileStart = useIsMobile() && newWorktree;
+  const mobile = useIsMobile();
+  const mobileStart = mobile && newWorktree;
   const repository = `${host.hostName} › ${basename(folder.workspacePath)}`;
   const mainBranch = folder.worktrees?.find((item) => item.primary)?.branch;
   const mainLocation = mainBranch
@@ -154,7 +159,7 @@ export function WorktreeCreator({
       .then(([cli, team, opts, terminal]) => {
         if (!current) return;
         if (!git) {
-          setTerminals(terminal?.ok ? terminal.result : undefined);
+          if (terminal?.ok) setTerminals(terminal.result);
           setTerminalStatus(terminal?.ok ? "loaded" : "error");
         }
         if (!cli?.ok || !team?.ok || (git && !opts?.ok)) {
@@ -343,6 +348,7 @@ export function WorktreeCreator({
         <DialogContent
           className={cn(
             "dialog-full-screen max-h-[calc(100dvh-1.5rem)] w-[min(35rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-lg border border-border bg-popover shadow-md short-landscape:gap-2 short-landscape:py-2 sm:max-w-[35rem]",
+            !mobile && (git ? "dialog-top" : launcherDialogClass),
             mobileStart && "gap-2.5",
           )}
           onKeyDown={(event) => {
@@ -459,10 +465,11 @@ export function WorktreeCreator({
           <DialogBody
             className={cn(
               "grid-cols-1 auto-rows-max content-start py-1 mobile:[&_input]:min-h-10",
+              !git && "[scrollbar-gutter:stable]",
+              !mobileStart && "flex-1",
               git && "gap-3",
-              mobileStart
-                ? "gap-2.5 [&_label]:gap-1 [&_[data-slot=select-trigger]]:min-h-11 [&_[data-slot=select-trigger]]:text-sm"
-                : "mobile:flex-1",
+              mobileStart &&
+                "gap-2.5 [&_label]:gap-1 [&_[data-slot=select-trigger]]:min-h-11 [&_[data-slot=select-trigger]]:text-sm",
             )}
           >
             {git ? (
@@ -607,10 +614,11 @@ export function WorktreeCreator({
                   )}
                 </label>
               </>
-            ) : loading ? (
-              <p role="status" className="m-0 text-xs text-muted-foreground">
-                {t("Loading")}
-              </p>
+            ) : loading && !clis ? (
+              <LauncherLoading
+                label={t("Loading")}
+                className="m-0 text-xs text-muted-foreground"
+              />
             ) : (
               clis && (
                 <CliLauncher
@@ -645,7 +653,7 @@ export function WorktreeCreator({
               className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-status-failed-border bg-status-failed-bg/35 px-3 py-2 text-xs text-status-failed-text [overflow-wrap:anywhere]"
             >
               <span>{t(alert)}</span>
-              {error && !clis && (
+              {error === "Could not load choices. Retry." && (
                 <Button
                   variant="outline"
                   size="sm"

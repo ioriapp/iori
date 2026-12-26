@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Play,
   Plus,
@@ -30,12 +30,44 @@ import {
 import { StatusDot } from "./components/StatusDot.tsx";
 import { pickerTeams } from "./teams/team-data.ts";
 import {
+  getCachedTeamsList,
   requestTeamsList,
   subscribeTeamsList,
 } from "./teams/teams-list-cache.ts";
 import { viewIcons } from "./workspace-panel.tsx";
 import { CliIcon } from "./CliIcon.tsx";
 import type { CommandsStatus } from "./workspace/use-workspace-commands.ts";
+
+// Anchor to the usable viewport, including the Windows caption area. The
+// height must not depend on how many choices or warnings have arrived.
+export const launcherDialogClass =
+  "[--launcher-inset:min(8dvh,4rem)] in-[body:has(.has-window-chrome)]:[--launcher-inset:max(var(--window-caption-height),min(8dvh,4rem))] top-[calc(var(--iori-safe-top)+var(--launcher-inset))]! h-[calc(var(--iori-safe-height)-var(--launcher-inset)-1rem)] translate-y-0 overflow-hidden";
+
+// Only the indicator is delayed. The result replaces it as soon as it arrives.
+export function LauncherLoading({
+  label,
+  className,
+}: {
+  label: string;
+  className: string;
+}) {
+  return (
+    <DelayedLoading>
+      <p className={className} role="status">
+        {label}
+      </p>
+    </DelayedLoading>
+  );
+}
+
+function DelayedLoading({ children }: { children: ReactNode }) {
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setVisible(true), 400);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return visible ? children : null;
+}
 
 export type ShellStatus = "loading" | "loaded" | "error";
 
@@ -128,9 +160,10 @@ export function CliLauncher({
 
   const [teamList, setTeamList] = useState<
     { host: string; value: TeamList } | undefined
-  >(() =>
-    preloadedTeams ? { host: hostKey, value: preloadedTeams } : undefined,
-  );
+  >(() => {
+    const value = preloadedTeams ?? getCachedTeamsList(hostKey);
+    return value ? { host: hostKey, value } : undefined;
+  });
   const [teamError, setTeamError] = useState(false);
   const [teamReload, setTeamReload] = useState(0);
 
@@ -197,6 +230,7 @@ export function CliLauncher({
     revision: number;
     limit: number;
     result?: CliSessionsListResult;
+    failed: boolean;
   }>();
   const canListSessions = active && Boolean(onResumeSession);
   useEffect(() => {
@@ -207,14 +241,22 @@ export function CliLauncher({
     if (!hostKey || !cwd || !canListSessions) return;
     const controller = new AbortController();
     const receive = (result?: CliSessionsListResult) => {
-      if (!controller.signal.aborted)
-        setSessionList({
-          hostKey,
-          cwd,
-          revision: sessionReload,
-          limit: requestLimit,
-          result,
-        });
+      if (controller.signal.aborted) return;
+      const failed = !result || !!result.failed;
+      setSessionList((previous) => ({
+        hostKey,
+        cwd,
+        revision: sessionReload,
+        limit: requestLimit,
+        failed,
+        result:
+          failed &&
+          previous?.hostKey === hostKey &&
+          previous.cwd === cwd &&
+          previous.result?.supported
+            ? previous.result
+            : result,
+      }));
     };
     void connection
       .requestHost(
@@ -234,8 +276,12 @@ export function CliLauncher({
       ? sessionList
       : undefined;
   const sessions = listed?.result?.sessions ?? [];
-  const sessionsLoading =
-    listed?.revision !== sessionReload || listed.limit !== requestLimit;
+  const sessionsLoading = Boolean(
+    canListSessions &&
+    hostKey &&
+    cwd &&
+    (listed?.revision !== sessionReload || listed.limit !== requestLimit),
+  );
   const filteredSessions = sessions.filter((session) =>
     [session.title, session.cliName, session.branch, session.sessionId].some(
       (field) => field?.toLocaleLowerCase().includes(needle),
@@ -246,10 +292,7 @@ export function CliLauncher({
     needle || showAllSessions
       ? filteredSessions
       : filteredSessions.slice(0, sessionsLimit);
-  const sessionsInRightColumn = large && !needle;
-
-  const sessionsFailed =
-    listed && (!listed.result || listed.result.failed) && !sessions.length;
+  const sessionsFailed = listed?.failed;
   const reloadSessions = () => setSessionReload((revision) => revision + 1);
 
   const filteredClis = clis.filter((cli) =>
@@ -289,14 +332,23 @@ export function CliLauncher({
   const hasCommandsSection = Boolean(onRunCommand || onEditCommands);
   const teamsLoading = !teamError && teamList?.host !== hostKey;
   const showEmptyTeams = !needle && !teamError && teams.length === 0;
+  const clisPending = cliLoading && !clis.length;
+  const leftPending = clisPending || teamsLoading;
+  const commandsPending =
+    hasCommandsSection && commandsStatus === "loading" && !commands.length;
+  const shellsPending = status === "loading" && !shells.length;
   const waitingForResults =
-    cliLoading ||
-    teamsLoading ||
-    status === "loading" ||
-    (hasCommandsSection && commandsStatus === "loading") ||
-    (canListSessions && cwd && sessionsLoading);
+    leftPending || commandsPending || shellsPending || sessionsLoading;
+  const hasError =
+    cliError ||
+    teamError ||
+    sessionsFailed ||
+    status === "error" ||
+    (hasCommandsSection && commandsStatus === "error");
   const searchEmpty =
     needle &&
+    !waitingForResults &&
+    !hasError &&
     !filteredClis.length &&
     !filteredTeams.length &&
     !visibleSessions.length &&
@@ -326,11 +378,6 @@ export function CliLauncher({
     "m-0 text-muted-foreground",
     large ? "p-0 text-sm" : "px-2.5 py-1 text-xs",
   );
-  const footerActionClass = cn(
-    "mt-1.5 h-[2.125rem] justify-start gap-2.5 px-2.5 text-xs font-normal text-muted-foreground hover:bg-accent hover:text-foreground [@media(pointer:coarse)]:min-h-11",
-    large ? "mt-4.5 w-auto" : "w-full",
-  );
-
   const runningTerminalFor = (commandId: string) =>
     commandTerminals.find(
       (terminal) =>
@@ -339,11 +386,9 @@ export function CliLauncher({
     );
 
   const loading = (
-    <p className={emptyClass} role="status">
-      {t("Loading")}
-    </p>
+    <LauncherLoading label={t("Loading")} className={emptyClass} />
   );
-  const cliSection = (!needle || filteredClis.length > 0) && (
+  const cliSection = (!needle || cliError || filteredClis.length > 0) && (
     <section className={sectionClass}>
       <div className={headingRowClass}>
         <span>CLI</span>
@@ -388,51 +433,84 @@ export function CliLauncher({
           ))}
         </div>
       )}
+      {cliError && !cliLoading && (
+        <div className={recoveryClass} role="alert">
+          <span className="text-status-failed-text">
+            {t("Could not load CLIs. Retry.")}
+          </span>
+          <Button
+            variant="outline"
+            size="sm"
+            className="[@media(pointer:coarse)]:min-h-10"
+            onClick={onRetry}
+          >
+            {t("Retry")}
+          </Button>
+        </div>
+      )}
     </section>
   );
 
+  const sessionSectionClass = large ? sectionClass : dividerSectionClass;
+  const sessionActionClass = cn(
+    headingActionClass,
+    "[@media(pointer:coarse)]:min-h-11",
+  );
   const sessionsSection = canListSessions &&
     hostKey &&
     cwd &&
     onResumeSession &&
     listed?.result?.supported !== false &&
     (sessionsFailed || visibleSessions.length > 0) && (
-      <section className={large ? sectionClass : dividerSectionClass}>
-        <div className={headingRowClass}>
+      <section className={sessionSectionClass}>
+        <div className={cn(headingRowClass, "flex-wrap")}>
           <span>{t("Recent conversations")}</span>
           {sessions.length > 0 && (
-            <Button
-              variant="ghost"
-              size="xs"
-              className={cn(
-                headingActionClass,
-                "[@media(pointer:coarse)]:min-h-11",
+            <div className="ml-auto flex items-center gap-1">
+              {!needle && sessions.length > sessionsLimit && (
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  className={cn(sessionActionClass, "grid")}
+                  aria-expanded={showAllSessions}
+                  onClick={() => {
+                    setRequestLimit(100);
+                    setShowAllSessions((shown) => !shown);
+                  }}
+                >
+                  <span
+                    className={cn(
+                      "col-start-1 row-start-1",
+                      showAllSessions && "invisible",
+                    )}
+                  >
+                    {t("Show all")}
+                  </span>
+                  <span
+                    className={cn(
+                      "col-start-1 row-start-1",
+                      !showAllSessions && "invisible",
+                    )}
+                  >
+                    {t("Show less")}
+                  </span>
+                </Button>
               )}
-              data-iori-action="reload-cli-sessions"
-              pending={sessionsLoading}
-              onClick={reloadSessions}
-            >
-              <RefreshCw size={12} aria-hidden="true" />
-              {t("Reload")}
-            </Button>
+              <Button
+                variant="ghost"
+                size="xs"
+                className={sessionActionClass}
+                data-iori-action="reload-cli-sessions"
+                pending={sessionsLoading}
+                onClick={reloadSessions}
+              >
+                <RefreshCw size={12} aria-hidden="true" />
+                {t("Reload")}
+              </Button>
+            </div>
           )}
         </div>
-        {sessionsFailed ? (
-          <div className={recoveryClass} role="alert">
-            <span className="text-status-failed-text">
-              {t("Could not load conversations. Retry.")}
-            </span>
-            <Button
-              variant="outline"
-              size="sm"
-              className="[@media(pointer:coarse)]:min-h-11"
-              pending={sessionsLoading}
-              onClick={reloadSessions}
-            >
-              {t("Retry")}
-            </Button>
-          </div>
-        ) : (
+        {visibleSessions.length > 0 && (
           <div className={optionsClass}>
             {visibleSessions.map((session) => {
               const key = `${session.cliId}:${session.sessionId}`;
@@ -499,26 +577,30 @@ export function CliLauncher({
                 </Button>
               );
             })}
-            {!needle && sessions.length > sessionsLimit && (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="justify-self-start font-normal text-muted-foreground [@media(pointer:coarse)]:min-h-11"
-                aria-expanded={showAllSessions}
-                onClick={() => {
-                  setRequestLimit(100);
-                  setShowAllSessions((shown) => !shown);
-                }}
-              >
-                {t(showAllSessions ? "Show less" : "Show all")}
-              </Button>
-            )}
+          </div>
+        )}
+        {sessionsFailed && (
+          <div className={recoveryClass} role="alert">
+            <span className="text-status-failed-text">
+              {t("Could not load conversations. Retry.")}
+            </span>
+            <Button
+              variant="outline"
+              size="sm"
+              className="[@media(pointer:coarse)]:min-h-11"
+              pending={sessionsLoading}
+              onClick={reloadSessions}
+            >
+              {t("Retry")}
+            </Button>
           </div>
         )}
       </section>
     );
 
-  const teamsSection = (showEmptyTeams || filteredTeams.length > 0) && (
+  const teamsSection = (teamError ||
+    showEmptyTeams ||
+    filteredTeams.length > 0) && (
     <section className={large ? sectionClass : dividerSectionClass}>
       <div className={headingRowClass}>
         <span>{t("Teams")}</span>
@@ -572,6 +654,21 @@ export function CliLauncher({
           </Button>
         ))}
       </div>
+      {teamError && (
+        <div className={recoveryClass} role="alert">
+          <span className="text-status-failed-text">
+            {t("Could not load teams. Retry.")}
+          </span>
+          <Button
+            variant="outline"
+            size="sm"
+            className="[@media(pointer:coarse)]:min-h-10"
+            onClick={() => setTeamReload((v) => v + 1)}
+          >
+            {t("Retry")}
+          </Button>
+        </div>
+      )}
     </section>
   );
 
@@ -601,22 +698,7 @@ export function CliLauncher({
             </Button>
           )}
         </div>
-        {commandsStatus === "error" && (
-          <div className={recoveryClass} role="alert">
-            <span className="text-status-failed-text">
-              {t("Could not load commands. Retry.")}
-            </span>
-            <Button
-              variant="outline"
-              size="sm"
-              className="[@media(pointer:coarse)]:min-h-10"
-              onClick={onRetry}
-            >
-              {t("Retry")}
-            </Button>
-          </div>
-        )}
-        {commandsStatus === "loading" && !commands.length ? (
+        {commandsPending ? (
           loading
         ) : commandsStatus === "loaded" && commands.length === 0 && !needle ? (
           onEditCommands ? (
@@ -707,6 +789,21 @@ export function CliLauncher({
             })}
           </div>
         )}
+        {commandsStatus === "error" && (
+          <div className={recoveryClass} role="alert">
+            <span className="text-status-failed-text">
+              {t("Could not load commands. Retry.")}
+            </span>
+            <Button
+              variant="outline"
+              size="sm"
+              className="[@media(pointer:coarse)]:min-h-10"
+              onClick={onRetry}
+            >
+              {t("Retry")}
+            </Button>
+          </div>
+        )}
       </section>
     );
 
@@ -725,21 +822,7 @@ export function CliLauncher({
       <div className={headingRowClass}>
         <span>{t("Terminal")}</span>
       </div>
-      {status === "error" ? (
-        <div className={recoveryClass} role="alert">
-          <span className="text-status-failed-text">
-            {t("Could not load shells. Retry.")}
-          </span>
-          <Button
-            variant="outline"
-            size="sm"
-            className="[@media(pointer:coarse)]:min-h-10"
-            onClick={onRetry}
-          >
-            {t("Retry")}
-          </Button>
-        </div>
-      ) : status === "loading" && !matches.length ? (
+      {shellsPending ? (
         loading
       ) : status === "loaded" && matches.length === 0 ? (
         <p className={emptyClass}>
@@ -763,6 +846,21 @@ export function CliLauncher({
               <span className="min-w-0 truncate">{shell.label}</span>
             </Button>
           ))}
+        </div>
+      )}
+      {status === "error" && (
+        <div className={recoveryClass} role="alert">
+          <span className="text-status-failed-text">
+            {t("Could not load shells. Retry.")}
+          </span>
+          <Button
+            variant="outline"
+            size="sm"
+            className="[@media(pointer:coarse)]:min-h-10"
+            onClick={onRetry}
+          >
+            {t("Retry")}
+          </Button>
         </div>
       )}
     </section>
@@ -817,83 +915,56 @@ export function CliLauncher({
       )}
       data-iori-teams-loaded={teamList?.host === hostKey ? "true" : "false"}
     >
-      <InputGroup
-        className={cn(
-          "cli-launcher-search flex items-center gap-1.5 px-0 text-muted-foreground",
-          large ? "mb-4 h-10 rounded-md bg-muted" : "mb-2",
+      <div className={cn("flex items-center gap-2", large ? "mb-4" : "mb-2")}>
+        <InputGroup
+          className={cn(
+            "cli-launcher-search flex flex-1 items-center gap-1.5 px-0 text-muted-foreground",
+            large && "h-10 rounded-md bg-muted",
+          )}
+        >
+          <InputGroupAddon>
+            <Search size={14} aria-hidden="true" />
+          </InputGroupAddon>
+          <InputGroupInput
+            className="h-7 min-w-0 border-0 bg-transparent px-2 text-xs shadow-none"
+            value={query}
+            ref={search}
+            onChange={(event) => {
+              const value = event.target.value;
+              setQuery(value);
+              if (value.trim()) setRequestLimit(100);
+            }}
+            onKeyDown={(event) => {
+              if (
+                event.key !== "Enter" ||
+                !needle ||
+                event.nativeEvent.isComposing ||
+                event.nativeEvent.keyCode === 229
+              )
+                return;
+              event.preventDefault();
+              launcher.current
+                ?.querySelector<HTMLButtonElement>(
+                  "[data-iori-launcher-result]",
+                )
+                ?.click();
+            }}
+            placeholder={t("Search")}
+            aria-label={t("Search")}
+          />
+        </InputGroup>
+        {onClosePane && (
+          <Button
+            variant="ghost"
+            className="h-10 gap-2 px-2.5 font-normal text-muted-foreground hover:text-foreground"
+            data-iori-action="workspace-close-pane"
+            onClick={onClosePane}
+          >
+            <X size={15} aria-hidden="true" />
+            {t("Close pane")}
+          </Button>
         )}
-      >
-        <InputGroupAddon>
-          <Search size={14} aria-hidden="true" />
-        </InputGroupAddon>
-        <InputGroupInput
-          className="h-7 min-w-0 border-0 bg-transparent px-2 text-xs shadow-none"
-          value={query}
-          ref={search}
-          onChange={(event) => {
-            const value = event.target.value;
-            setQuery(value);
-            if (value.trim()) setRequestLimit(100);
-          }}
-          onKeyDown={(event) => {
-            if (
-              event.key !== "Enter" ||
-              !needle ||
-              event.nativeEvent.isComposing ||
-              event.nativeEvent.keyCode === 229
-            )
-              return;
-            event.preventDefault();
-            launcher.current
-              ?.querySelector<HTMLButtonElement>("[data-iori-launcher-result]")
-              ?.click();
-          }}
-          placeholder={t("Search")}
-          aria-label={t("Search")}
-        />
-      </InputGroup>
-      {teamError && (
-        <div className={recoveryClass} role="alert">
-          <span className="text-status-failed-text">
-            {t("Could not load teams. Retry.")}
-          </span>
-          <Button
-            variant="outline"
-            size="sm"
-            className="[@media(pointer:coarse)]:min-h-10"
-            onClick={() => setTeamReload((v) => v + 1)}
-          >
-            {t("Retry")}
-          </Button>
-        </div>
-      )}
-      {cliError && !cliLoading && (
-        <div className={recoveryClass} role="alert">
-          <span className="text-status-failed-text">
-            {t("Could not load CLIs. Retry.")}
-          </span>
-          <Button
-            variant="outline"
-            size="sm"
-            className="[@media(pointer:coarse)]:min-h-10"
-            onClick={onRetry}
-          >
-            {t("Retry")}
-          </Button>
-        </div>
-      )}
-      {searchEmpty &&
-        (waitingForResults
-          ? loading
-          : !teamError &&
-            !cliError &&
-            !sessionsFailed &&
-            status !== "error" &&
-            commandsStatus !== "error" && (
-              <p className={emptyClass} role="status">
-                {t("No matches")}
-              </p>
-            ))}
+      </div>
       <div
         className={cn(
           "grid grid-cols-1 gap-x-6",
@@ -903,26 +974,45 @@ export function CliLauncher({
       >
         <div className="flex min-w-0 flex-col empty:hidden">
           {cliSection}
-          {teamsSection}
-          {!sessionsInRightColumn && sessionsSection}
+          {(needle || !clisPending) && teamsSection}
         </div>
-        <div className="flex min-w-0 flex-col empty:hidden">
-          {commandsSection}
-          {terminalSection}
-          {viewsSection}
-          {sessionsInRightColumn && sessionsSection}
-        </div>
+        {/* Use the grid's own breakpoint so narrow split panes wait only for
+            earlier sections in their column. Searches always have one column. */}
+        {(needle || !leftPending || large) && (
+          <div
+            className={cn(
+              "min-w-0 flex-col empty:hidden",
+              !needle && leftPending ? "hidden @[40rem]:flex" : "flex",
+            )}
+          >
+            {commandsSection}
+            {(needle || !commandsPending) && terminalSection}
+            {(needle || (!commandsPending && !shellsPending)) && (
+              <>
+                {viewsSection}
+                {sessionsSection}
+                {!needle && sessionsLoading && !listed && (
+                  <DelayedLoading>
+                    <section className={sessionSectionClass}>
+                      <div className={headingRowClass}>
+                        {t("Recent conversations")}
+                      </div>
+                      <p className={emptyClass} role="status">
+                        {t("Loading")}
+                      </p>
+                    </section>
+                  </DelayedLoading>
+                )}
+              </>
+            )}
+          </div>
+        )}
       </div>
-      {onClosePane && (
-        <Button
-          variant="ghost"
-          className={footerActionClass}
-          data-iori-action="workspace-close-pane"
-          onClick={onClosePane}
-        >
-          <X size={15} aria-hidden="true" />
-          {t("Close pane")}
-        </Button>
+      {needle && waitingForResults && loading}
+      {searchEmpty && (
+        <p className={emptyClass} role="status">
+          {t("No matches")}
+        </p>
       )}
     </div>
   );

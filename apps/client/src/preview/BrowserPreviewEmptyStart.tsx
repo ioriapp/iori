@@ -49,10 +49,9 @@ export function BrowserPreviewEmptyStart({
   const address = normalizeBrowserPreviewUrl(value);
   const invalid = !!value && !address.ok;
   return (
-    <div className="flex h-full min-w-0 overflow-auto p-4">
-      <div className="m-auto flex w-full max-w-sm flex-col gap-3 text-sm">
+    <div className="h-full min-w-0 overflow-auto p-4">
+      <div className="mx-auto flex w-full max-w-sm flex-col gap-3 pt-6 text-sm sm:pt-10">
         <h2 className="font-semibold">{s.title}</h2>
-        <StatusFeedback strings={s} preview={preview} />
         <form
           className="flex items-center gap-2"
           onSubmit={(e) => {
@@ -78,6 +77,7 @@ export function BrowserPreviewEmptyStart({
           </Button>
         </form>
         <ErrorMessage message={invalid ? s.invalid : undefined} />
+        <StatusFeedback strings={s} preview={preview} />
         {failed && connected && (
           <LoadRecovery
             message={s.failed}

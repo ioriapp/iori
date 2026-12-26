@@ -114,6 +114,7 @@ export function PendingNotificationsDialog({
         </DialogTrigger>
       </div>
       <DialogContent
+        className="dialog-top"
         showCloseButton={false}
         aria-describedby={undefined}
         onOpenAutoFocus={(event) => {
@@ -128,7 +129,7 @@ export function PendingNotificationsDialog({
         <DialogHeader className="pr-0">
           <DialogTitle>{t("Pending notifications")}</DialogTitle>
         </DialogHeader>
-        <DialogBody className="min-w-0 grid-cols-1">
+        <DialogBody className="h-28 min-w-0 grid-cols-1 content-start">
           <ul className="divide-y divide-border-subtle">
             {items.map(({ id, kind, roleName, title }) => (
               <li
@@ -147,16 +148,14 @@ export function PendingNotificationsDialog({
             {t("Could not send.")}
           </p>
         )}
-        {canSendNow && (
-          <p className="text-xs text-status-waiting-text">
-            {t("Unsent input will be sent too.")}
-          </p>
-        )}
+        <p className="min-h-4 text-xs text-status-waiting-text">
+          {canSendNow && t("Unsent input will be sent too.")}
+        </p>
         <DialogFooter>
           {onOpenBoard && (
             <Button
               variant="outline"
-              className="sm:mr-auto"
+              className="md:mr-auto"
               onClick={() => {
                 previousFocus.current = null;
                 setOpen(false);
@@ -171,11 +170,16 @@ export function PendingNotificationsDialog({
               {t("Close")}
             </Button>
           </DialogClose>
-          {canSendNow && (
-            <Button disabled={!connected} pending={sending} onClick={sendNow}>
-              {t("Send now")}
-            </Button>
-          )}
+          <Button
+            className={canSendNow ? undefined : "invisible"}
+            aria-hidden={!canSendNow}
+            tabIndex={canSendNow ? undefined : -1}
+            disabled={!canSendNow || !connected}
+            pending={sending}
+            onClick={sendNow}
+          >
+            {t("Send now")}
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

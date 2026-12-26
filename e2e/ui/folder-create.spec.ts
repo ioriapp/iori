@@ -5,6 +5,7 @@ import { expect, test } from "./fixtures/test.ts";
 test.beforeEach(async ({ page, registeredApp: app }) => {
   await app.open(page);
   await page.getByRole("button", { name: "Add folder", exact: true }).click();
+  await page.getByRole("tab", { name: "Browse", exact: true }).click();
 });
 
 test(

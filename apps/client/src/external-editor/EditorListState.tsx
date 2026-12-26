@@ -21,6 +21,7 @@ export function EditorListState({
   return (
     <AsyncState
       compact
+      skeletonRows={0}
       mode={
         status === "ready"
           ? empty

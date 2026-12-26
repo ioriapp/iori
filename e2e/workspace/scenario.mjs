@@ -50,6 +50,7 @@ export async function openFolder(screen, path, mobile, hostName, hostKey) {
     action("sidebar-add-folder") +
       (hostName ? attr("data-iori-host-name", hostName) : ""),
   );
+  await screen.click('[data-iori-folder-tab="browse"]');
   if (hostKey) {
     await selectFolderHost(screen, hostKey);
   }
@@ -432,6 +433,7 @@ export async function folderConnectionScenario({
   await screen.click(action("sidebar-add-folder"));
   const dialog = '[data-iori-view="folder-picker"]';
   await screen.wait(dialog);
+  await screen.click('[data-iori-folder-tab="browse"]');
   await waitFor(() => screen.value('[data-iori-field="folder-path"]'), Boolean);
   await pictures("B1");
   await selectFolderHost(screen, offlineKey);

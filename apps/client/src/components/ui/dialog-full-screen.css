@@ -1,3 +1,20 @@
+/* Keep the title still as details arrive. Mobile owns its safe-area insets. */
+html:not([data-iori-mobile="true"]) .dialog-top[data-slot="dialog-content"] {
+  --dialog-offset: min(8dvh, 4rem);
+  --dialog-available: calc(
+    var(--iori-viewport-height, 100dvh) - var(--dialog-offset) - 1rem
+  );
+  top: calc(var(--iori-viewport-top, 0px) + var(--dialog-offset));
+  translate: -50% 0;
+  max-height: var(--dialog-available);
+  min-height: min(var(--dialog-min-height, 0px), var(--dialog-available));
+
+  > [data-slot="dialog-body"] {
+    flex-grow: 1;
+    align-content: start;
+  }
+}
+
 /* A dialog shown in full on a phone is the screen itself: it has no frame,
    rounded corners or shadow (dialogs.md). */
 html[data-iori-mobile="true"] {

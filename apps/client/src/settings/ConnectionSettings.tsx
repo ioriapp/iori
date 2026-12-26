@@ -465,12 +465,12 @@ function DefaultShellSettings({
           : "ready";
 
   return (
-    <div data-section-flush="">
+    <div data-section-flush="" className="min-h-15 max-sm:min-h-22">
       <AsyncState
         mode={mode}
         t={t}
         compact
-        skeletonRows={1}
+        skeletonRows={0}
         loadingLabel={t("Loading available shells")}
         emptyIcon={<Terminal className="size-4" aria-hidden="true" />}
         emptyTitle={t("No available shells were found on this Host.")}

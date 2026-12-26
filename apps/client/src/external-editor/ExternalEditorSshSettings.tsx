@@ -52,11 +52,13 @@ export function ExternalEditorSshSettings({
     <Section
       title={t("External editor")}
       id="external-editor-ssh"
+      className="[&>.section-body]:min-h-40"
       tabIndex={-1}
     >
       <AsyncState
         compact
         mode={saved?.status ?? "loading"}
+        skeletonRows={2}
         t={t}
         emptyTitle=""
         errorTitle={t("Could not load the SSH destination.")}

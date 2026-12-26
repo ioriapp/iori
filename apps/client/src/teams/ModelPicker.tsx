@@ -1,7 +1,7 @@
 import { definitionOrder, limitKey } from "@iori/protocol";
 import { cn } from "cn";
-import { useRef, useState } from "react";
-import type { KeyboardEvent } from "react";
+import { Component, createRef, useRef, useState } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
 import { Check, ChevronDown, ChevronRight } from "lucide-react";
 import { Button } from "../components/ui/button.tsx";
 import {
@@ -31,6 +31,86 @@ type Props = {
 };
 const token = (target: Target) =>
   JSON.stringify([target.cli, target.kind, target.name]);
+
+type ModelListProps = {
+  active: string;
+  search: string;
+  expanded: Record<string, boolean>;
+  multiple: boolean;
+  children: ReactNode;
+};
+
+type Anchor = { value: string; offset: number };
+
+// Read the old rows immediately before React inserts another CLI's models.
+// A keyboard selection may be outside the rows the user scrolled to.
+class ModelList extends Component<ModelListProps> {
+  private list = createRef<HTMLDivElement>();
+
+  getSnapshotBeforeUpdate(previous: ModelListProps): Anchor | null {
+    const list = this.list.current;
+    if (
+      !list ||
+      !this.props.multiple ||
+      previous.search !== this.props.search ||
+      previous.expanded !== this.props.expanded ||
+      previous.active !== this.props.active
+    )
+      return null;
+    let first: Anchor | null = null;
+    for (const row of list.querySelectorAll<HTMLElement>("[cmdk-item]")) {
+      const offset = row.offsetTop - list.scrollTop;
+      if (offset >= list.clientHeight) break;
+      const value = row.dataset.value;
+      if (!value || offset + row.offsetHeight <= 0) continue;
+      if (value === previous.active) return { value, offset };
+      first ??= { value, offset };
+    }
+    return first;
+  }
+
+  componentDidUpdate(
+    previous: ModelListProps,
+    _state: unknown,
+    anchor: Anchor | null,
+  ) {
+    const list = this.list.current;
+    if (!list) return;
+    if (
+      previous.search !== this.props.search ||
+      previous.expanded !== this.props.expanded
+    )
+      list.style.paddingBottom = "";
+    if (!anchor) return;
+    const row = list.querySelector<HTMLElement>(
+      `[cmdk-item][data-value="${CSS.escape(anchor.value)}"]`,
+    );
+    if (!row) return;
+    const top = row.offsetTop - anchor.offset;
+    // A short list needs room below the last row to keep the same offset.
+    const content = list.querySelector<HTMLElement>("[cmdk-list-sizer]");
+    if (content) {
+      const space =
+        top + list.clientHeight - content.offsetTop - content.offsetHeight;
+      list.style.paddingBottom = space > content.offsetTop ? `${space}px` : "";
+    }
+    list.scrollTop = top;
+  }
+
+  render() {
+    return (
+      <CommandList
+        ref={this.list}
+        className={cn(
+          "relative max-h-72 overflow-x-hidden overflow-y-auto py-1 [overflow-anchor:none] [overflow-wrap:anywhere] mobile:[&_[cmdk-item]]:min-h-10",
+          this.props.multiple && "h-72",
+        )}
+      >
+        {this.props.children}
+      </CommandList>
+    );
+  }
+}
 
 export function ModelPicker({
   availableModels,
@@ -255,7 +335,12 @@ export function ModelPicker({
           setActive("");
         }}
       />
-      <CommandList className="max-h-72 overflow-x-hidden overflow-y-auto py-1 [overflow-wrap:anywhere] mobile:[&_[cmdk-item]]:min-h-10">
+      <ModelList
+        active={active}
+        search={search}
+        expanded={expanded}
+        multiple={(cliOrder.length > 1 && !limits) || catalogs.length > 1}
+      >
         <CommandEmpty className="px-3 py-6 text-center text-xs text-muted-foreground">
           {t(
             catalogs.length
@@ -287,7 +372,7 @@ export function ModelPicker({
             {recent.map(({ cli, model }) => modelItem(cli, model, "recent:"))}
           </CommandGroup>
         )}
-        {catalogs.map(([cli, values]) => {
+        {catalogs.flatMap(([cli, values]) => {
           const groups = groupModels(values);
           if (searching) {
             const defaultMatches = !limits && matches(cli, "");
@@ -346,7 +431,7 @@ export function ModelPicker({
             </CommandGroup>
           );
         })}
-      </CommandList>
+      </ModelList>
     </Command>
   );
 }

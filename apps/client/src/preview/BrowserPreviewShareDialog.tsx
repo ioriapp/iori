@@ -121,6 +121,7 @@ export function BrowserPreviewShareDialog({
       }}
     >
       <DialogContent
+        className="dialog-top [--dialog-min-height:30rem]"
         aria-describedby={undefined}
         showCloseButton={false}
         onCloseAutoFocus={(event) => {

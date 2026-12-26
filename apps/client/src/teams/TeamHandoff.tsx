@@ -282,7 +282,7 @@ function HandoffDialog({
     >
       <DialogContent
         data-iori-view="team-handoff"
-        className="overflow-hidden sm:max-w-[680px]"
+        className="dialog-top [--dialog-min-height:32rem] overflow-hidden sm:max-w-[680px]"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           cancel.current?.focus({ preventScroll: true });

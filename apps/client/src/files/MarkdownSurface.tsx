@@ -9,6 +9,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { flushSync } from "react-dom";
 import { Streamdown, defaultRehypePlugins, type Components } from "streamdown";
 import { ClipboardCopy } from "lucide-react";
 import GithubSlugger from "github-slugger";
@@ -37,6 +38,7 @@ import { matchMarkdownLines } from "./markdown-line-match.ts";
 import { useConnectionRetry } from "../reading/useConnectionRetry.ts";
 
 const RefreshContext = createContext(0);
+const imageSizes = new Map<string, { width: number; height: number }>();
 
 /** Relative Markdown targets stay in the open folder and pass through the Host path boundary. */
 export function markdownPath(base: string, target: string): string | undefined {
@@ -116,6 +118,8 @@ function useDocumentTheme(): "dark" | "light" {
 }
 
 function LocalImage({
+  hostKey,
+  onReveal,
   transport,
   root,
   path,
@@ -124,6 +128,8 @@ function LocalImage({
   locale,
   standalone,
 }: {
+  hostKey?: string;
+  onReveal: (slot: HTMLElement, reveal: () => void) => void;
   standalone?: boolean;
   transport: ReadingTransport;
   root: string;
@@ -133,7 +139,12 @@ function LocalImage({
   locale: string;
 }) {
   const refresh = useContext(RefreshContext);
-  const [info, setInfo] = useState<FileInfo>();
+  const cacheKey = hostKey && JSON.stringify([hostKey, root, path]);
+  const [size] = useState(() =>
+    cacheKey ? imageSizes.get(cacheKey) : undefined,
+  );
+  const [loaded, setLoaded] = useState(false);
+  const [info, setInfo] = useState<FileInfo | null>();
   const [imageRoot, setImageRoot] = useState(root);
   const { attempt, begin } = useConnectionRetry(refresh);
   useEffect(() => {
@@ -150,7 +161,7 @@ function LocalImage({
           ).results[0]
         : { root, path, found: true, kind: "file" as const };
       if (!target?.found || target.kind === "directory") {
-        setInfo(undefined);
+        setInfo(null);
         return;
       }
       const info = await transport.request(
@@ -161,23 +172,58 @@ function LocalImage({
       setImageRoot(target.root);
       setInfo(info);
     })().catch((cause: unknown) => {
-      if (!controller.signal.aborted && cause instanceof ReadConnectionLost)
-        lost();
+      if (controller.signal.aborted) return;
+      if (cause instanceof ReadConnectionLost) lost();
+      else setInfo((current) => current ?? null);
     });
     return () => controller.abort();
   }, [transport, root, path, standalone, attempt, begin]);
-  return info?.kind === "image" ? (
-    <InlineImage
-      transport={transport}
-      root={imageRoot}
-      info={info}
-      alt={alt}
-      width={width}
-      locale={locale}
-      refresh={refresh}
-    />
-  ) : (
-    <span className="text-xs text-muted-foreground">{alt}</span>
+  if (info !== undefined && info?.kind !== "image")
+    return <span className="text-xs text-muted-foreground">{alt}</span>;
+  return (
+    <span
+      className={
+        loaded
+          ? "contents"
+          : width
+            ? "mr-2 mb-2 inline-block max-w-full align-top [&>img]:hidden"
+            : "block max-w-full [&>img]:hidden"
+      }
+      style={
+        !loaded
+          ? {
+              width: Number(width) || size?.width,
+              aspectRatio: size ? `${size.width} / ${size.height}` : undefined,
+              minHeight: size ? undefined : "1lh",
+            }
+          : undefined
+      }
+      onLoadCapture={(event) => {
+        const image = event.target;
+        if (!(image instanceof HTMLImageElement)) return;
+        if (cacheKey && image.naturalWidth && image.naturalHeight)
+          imageSizes.set(cacheKey, {
+            width: image.naturalWidth,
+            height: image.naturalHeight,
+          });
+        if (!loaded) onReveal(event.currentTarget, () => setLoaded(true));
+      }}
+      onErrorCapture={() => setLoaded(true)}
+    >
+      {info ? (
+        <InlineImage
+          transport={transport}
+          root={imageRoot}
+          info={info}
+          alt={alt}
+          width={width}
+          locale={locale}
+          refresh={refresh}
+        />
+      ) : (
+        <span className="text-xs text-muted-foreground">{alt}</span>
+      )}
+    </span>
   );
 }
 
@@ -215,6 +261,7 @@ export type MarkdownPosition = { line: number; query: string; match?: number };
  * on an explicit click, and remote images are never fetched.
  */
 export function MarkdownSurface({
+  hostKey,
   transport,
   root,
   info,
@@ -230,6 +277,7 @@ export function MarkdownSurface({
   extraActions,
   refresh,
 }: {
+  hostKey?: string;
   transport: ReadingTransport;
   root: string;
   info: FileInfo;
@@ -411,6 +459,25 @@ export function MarkdownSurface({
   );
   const rendered = useMemo(() => {
     if (text === undefined) return null;
+    // Reveal one image at a time. The content's bottom moves only by the
+    // distance the browser hasn't already compensated with scroll anchoring.
+    const revealImage = (slot: HTMLElement, reveal: () => void) => {
+      const box = scroller.current;
+      const documentBody = content.current;
+      if (!box || !documentBody || !box.clientHeight) return reveal();
+      const linked = box.scrollTop === jumpTop.current;
+      const target = linked
+        ? documentBody.querySelector<HTMLElement>(
+            "[data-iori-markdown-highlight]",
+          )
+        : undefined;
+      const boundary = (target ?? box).getBoundingClientRect().top;
+      if (slot.getBoundingClientRect().bottom > boundary) return reveal();
+      const before = documentBody.getBoundingClientRect().bottom;
+      flushSync(reveal);
+      box.scrollTop += documentBody.getBoundingClientRect().bottom - before;
+      if (linked) jumpTop.current = box.scrollTop;
+    };
     // Headings get GitHub's anchors once, in document order; renders reuse them.
     const slugger = new GithubSlugger();
     const anchors = new Map<number, string>();
@@ -508,6 +575,8 @@ export function MarkdownSurface({
           <span className="text-xs text-muted-foreground">{alt}</span>
         ) : (
           <LocalImage
+            hostKey={hostKey}
+            onReveal={revealImage}
             standalone={standalone}
             transport={transport}
             root={root}
@@ -536,7 +605,16 @@ export function MarkdownSurface({
         {text}
       </Streamdown>
     );
-  }, [text, transport, root, info.path, locale, remarkPlugins, standalone]);
+  }, [
+    text,
+    hostKey,
+    transport,
+    root,
+    info.path,
+    locale,
+    remarkPlugins,
+    standalone,
+  ]);
 
   useLayoutEffect(() => {
     const box = scroller.current;

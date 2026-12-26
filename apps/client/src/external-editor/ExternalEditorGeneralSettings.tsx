@@ -38,7 +38,12 @@ export function ExternalEditorGeneralSettings({
       : t("Automatic (ask every time)");
   const label = t("Default editor");
   return (
-    <Section title={t("External editor")} id="external-editor" tabIndex={-1}>
+    <Section
+      title={t("External editor")}
+      id="external-editor"
+      className="[&>.section-body]:min-h-14"
+      tabIndex={-1}
+    >
       <EditorListState status={editorsStatus} empty={!choices.length} t={t}>
         <FieldRow label={label} error={preferenceError("externalEditor")}>
           <Select

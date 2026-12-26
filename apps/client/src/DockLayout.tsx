@@ -496,7 +496,7 @@ function DockTabHeader(panel: IDockviewPanelHeaderProps<{ tabId: string }>) {
               "flex h-full min-w-0 max-w-[13.75rem] flex-initial cursor-pointer items-center gap-1.5 overflow-hidden border-0 bg-transparent py-0 pr-2 pl-3 text-left text-xs font-medium whitespace-nowrap outline-none focus-visible:outline-none",
               "data-[state=active]:text-foreground",
               "data-[state=inactive]:text-muted-foreground hover:text-foreground",
-              "[&_.cli-elapsed]:ml-1 [&_.cli-elapsed]:shrink-0 [&_.cli-elapsed]:whitespace-nowrap [&_.cli-elapsed]:text-2xs [&_.cli-elapsed]:tabular-nums [&_.cli-elapsed]:text-muted-foreground",
+              "[&_.cli-elapsed]:ml-1 [&_.cli-elapsed]:min-w-[4ch] [&_.cli-elapsed]:shrink-0 [&_.cli-elapsed]:text-right [&_.cli-elapsed]:whitespace-nowrap [&_.cli-elapsed]:text-2xs [&_.cli-elapsed]:tabular-nums [&_.cli-elapsed]:text-muted-foreground",
             )}
             onPointerDown={(event) => {
               pointerType.current = event.pointerType;
@@ -968,7 +968,7 @@ function EmptyPane(panel: IDockviewPanelProps) {
   );
   return (
     <div
-      className="grid h-full grid-cols-[minmax(0,1fr)] place-items-center overflow-auto p-6"
+      className="flex h-full flex-col items-center overflow-y-auto p-6 [scrollbar-gutter:stable] [&>*]:shrink-0"
       ref={content}
       data-iori-view="empty-pane"
       data-iori-empty-group={panel.api.group.id}

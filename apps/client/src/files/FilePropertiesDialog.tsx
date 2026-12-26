@@ -309,7 +309,7 @@ export function FilePropertiesDialog({
           returnFocus.focus({ preventScroll: true });
         }}
         showCloseButton={false}
-        className="overflow-hidden sm:max-w-lg"
+        className="dialog-top [--dialog-min-height:30rem] overflow-hidden sm:max-w-lg"
       >
         <DialogHeader>
           <DialogTitle>{t("Properties")}</DialogTitle>

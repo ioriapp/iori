@@ -2040,6 +2040,7 @@ function FilesWorkspace({
   else if (rendered && MarkdownSurface)
     body = (
       <MarkdownSurface
+        hostKey={hostKey}
         transport={transport}
         root={root}
         info={current}

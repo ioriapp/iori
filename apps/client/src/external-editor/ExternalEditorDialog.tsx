@@ -134,7 +134,7 @@ function OpenDialog({
       }}
     >
       <DialogContent
-        className="overflow-hidden sm:max-w-lg"
+        className="dialog-top [--dialog-min-height:20rem] overflow-hidden sm:max-w-lg"
         showCloseButton={!locked}
         onCloseAutoFocus={(event) => {
           event.preventDefault();

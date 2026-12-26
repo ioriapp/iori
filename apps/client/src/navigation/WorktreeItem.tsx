@@ -835,25 +835,6 @@ export function WorktreeItem({
                   onOpenCi={() => onOpenCi(host, folder, item, "ci")}
                 />
               )}
-              {plain && (
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={t(isMobile ? "New tab" : "Start CLI or team")}
-                  title={t(isMobile ? "New tab" : "Start CLI or team")}
-                  disabled={disconnected || removing}
-                  className={cn(
-                    "nav-folder-start size-6.5 mobile:size-[40px] pointer-coarse:size-[40px] text-muted-foreground hover:text-foreground",
-                    !isMobile &&
-                      "[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:transition-opacity [@media(hover:hover)]:group-hover/worktree:opacity-100 [@media(hover:hover)]:group-focus-within/worktree:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100",
-                  )}
-                  data-iori-action="folder-start-cli"
-                  data-iori-folder-path={folder.path}
-                  onClick={isMobile ? newTab : () => onCreate(host, folder)}
-                >
-                  <Plus className="size-3.5" aria-hidden="true" />
-                </Button>
-              )}
               {hasRows && (
                 <CollapsibleTrigger asChild>
                   <Button
@@ -873,6 +854,25 @@ export function WorktreeItem({
                     )}
                   </Button>
                 </CollapsibleTrigger>
+              )}
+              {plain && (
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={t(isMobile ? "New tab" : "Start CLI or team")}
+                  title={t(isMobile ? "New tab" : "Start CLI or team")}
+                  disabled={disconnected || removing}
+                  className={cn(
+                    "nav-folder-start size-6.5 mobile:size-[40px] pointer-coarse:size-[40px] text-muted-foreground hover:text-foreground",
+                    !isMobile &&
+                      "[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:transition-opacity [@media(hover:hover)]:group-hover/worktree:opacity-100 [@media(hover:hover)]:group-focus-within/worktree:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100",
+                  )}
+                  data-iori-action="folder-start-cli"
+                  data-iori-folder-path={folder.path}
+                  onClick={isMobile ? newTab : () => onCreate(host, folder)}
+                >
+                  <Plus className="size-3.5" aria-hidden="true" />
+                </Button>
               )}
               {overflowMenu}
             </>

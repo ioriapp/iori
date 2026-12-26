@@ -77,7 +77,7 @@ export type App = Started & {
   ): Promise<number>;
   faults: {
     fail(method: string): Promise<void>;
-    hold(method: string): Promise<void>;
+    hold(method: string, options?: { hostKey: string }): Promise<void>;
     holdNative(command: string): Promise<void>;
     clear(): Promise<void>;
   };
@@ -417,11 +417,11 @@ export const test = base.extend<Fixtures>({
                   action: "fail",
                   args: [method],
                 }),
-              hold: (method) =>
+              hold: (...args) =>
                 call("fault", {
                   deviceId: descriptor.deviceId,
                   action: "hold",
-                  args: [method],
+                  args,
                 }),
               holdNative: (command) =>
                 call("fault", {
@@ -613,25 +613,14 @@ export async function openFolder(page: Page, app: App, mobile = false) {
     await expect(page.locator('[data-iori-view="mobile-list"]')).toBeVisible();
   await page.getByRole("button", { name: "Add folder", exact: true }).click();
   const picker = page.locator('[data-iori-view="folder-picker"]');
-  // The search box can turn into Browse when suggestions arrive. In Browse,
-  // Add becomes enabled when the initial home path has been filled in.
-  const add = picker.locator('[data-iori-action="folder-open"]');
-  const recent = picker.getByRole("tab", {
-    name: "Recent folders",
+  await picker.getByRole("tab", { name: "Browse", exact: true }).click();
+  const input = picker.getByRole("combobox", {
+    name: "Folder path",
     exact: true,
-    selected: true,
   });
-  await expect(add.or(recent)).toBeEnabled();
-  await picker
-    .getByRole("combobox", { name: "Folder path", exact: true })
-    .or(
-      picker.getByRole("searchbox", {
-        name: "Search recent folders",
-        exact: true,
-      }),
-    )
-    .fill(app.folder);
-  await add.click();
+  await expect(input).toHaveValue(/.+/);
+  await input.fill(app.folder);
+  await picker.locator('[data-iori-action="folder-open"]').click();
   await expect(
     page.locator("[data-iori-current-worktree-path]"),
   ).toHaveAttribute("data-iori-current-worktree-path", app.folder);

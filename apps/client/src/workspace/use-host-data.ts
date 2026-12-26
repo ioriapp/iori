@@ -29,6 +29,7 @@ import {
 } from "./workspace-cache.ts";
 import { webNotifications } from "../web-push.ts";
 import { startupTiming } from "../startup-timing.ts";
+import { clearCachedTeamsList } from "../teams/teams-list-cache.ts";
 import { useTeamChildren } from "../teams/children.ts";
 import type {
   TerminalInputPreferences,
@@ -95,7 +96,7 @@ export function useHostData({
   onFolderOpened: (host: HostInfo, folder: FolderHistoryItem) => void;
 }) {
   const [terminalLists, setTerminalLists] = useState<
-    Record<string, TerminalListResult>
+    Record<string, TerminalListResult & { shellsPending?: boolean }>
   >({});
   const [terminalStatus, setTerminalStatus] = useState<
     Record<string, ShellStatus>
@@ -641,6 +642,7 @@ export function useHostData({
       );
       for (const [key, history] of registrations.current) {
         if (!registered.has(key)) {
+          clearCachedTeamsList(key);
           history.dispose();
           registrations.current.delete(key);
           activeConnections.current.delete(key);
@@ -698,6 +700,7 @@ export function useHostData({
             ...current,
             [key]: {
               ...(current[key] ?? {
+                shellsPending: true,
                 shells: [],
                 defaultShell: "",
                 homeDirectory: "",

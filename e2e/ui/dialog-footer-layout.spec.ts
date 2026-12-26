@@ -23,16 +23,17 @@ async function checkFooter(dialog: Locator, mobile: boolean, names: string[]) {
     await dialog
       .page()
       .setViewportSize({ width, height: width === 390 ? 844 : 900 });
-    const frame = (await dialog.boundingBox())!;
     for (const name of names) {
       const button = footer.getByRole("button", { name, exact: true });
       await expect(button).toBeInViewport({ ratio: 1 });
+      // Check actionability before measuring both boxes at the new viewport size.
+      await button.click({ trial: true });
+      const frame = (await dialog.boundingBox())!;
       const box = (await button.boundingBox())!;
       expect(box.x).toBeGreaterThanOrEqual(frame.x);
       expect(box.y).toBeGreaterThanOrEqual(frame.y);
       expect(box.x + box.width).toBeLessThanOrEqual(frame.x + frame.width);
       expect(box.y + box.height).toBeLessThanOrEqual(frame.y + frame.height);
-      await button.click({ trial: true });
     }
   }
 }

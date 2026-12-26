@@ -14,10 +14,14 @@ import type {
 } from "@iori/protocol";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "../components/ui/dialog.tsx";
+import { launcherDialogClass } from "../CliLauncher.tsx";
+import { Button } from "../components/ui/button.tsx";
 import { connection } from "../connection.ts";
 import { FolderPicker } from "../FolderPicker.tsx";
 import { samePath } from "../host-path.ts";
@@ -145,6 +149,7 @@ export function WorkspaceDialogs({
   openAttention,
   leaveTeams,
   openFolder,
+  shellPickerAlert,
   shellPickerContent,
 }: {
   terminalCloseDialog: ReactNode;
@@ -180,6 +185,7 @@ export function WorkspaceDialogs({
   openAttention: (item?: AttentionRequest) => Promise<void>;
   leaveTeams: (action: () => void) => void;
   openFolder: (hostKey: string, path: string) => Promise<string | undefined>;
+  shellPickerAlert: ReactNode;
   shellPickerContent: ReactNode;
 }) {
   return (
@@ -284,7 +290,7 @@ export function WorkspaceDialogs({
       />
       <Dialog open={shellPickerOpen} onOpenChange={setShellPickerOpen}>
         <DialogContent
-          className="folder-dialog w-[min(35rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] border border-border bg-popover shadow-md"
+          className={`${launcherDialogClass} folder-dialog w-[min(35rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] border border-border bg-popover shadow-md short-landscape:gap-2 short-landscape:py-2`}
           data-iori-view="shell-picker"
           onOpenAutoFocus={(event) => {
             if (matchMedia("(pointer: coarse)").matches) {
@@ -307,10 +313,23 @@ export function WorkspaceDialogs({
           }}
           aria-describedby={undefined}
         >
-          <DialogHeader>
+          <DialogHeader className="shrink-0">
             <DialogTitle>{t("New tab")}</DialogTitle>
           </DialogHeader>
-          {shellPickerContent}
+          <DialogBody className="flex-1 grid-cols-1 auto-rows-max content-start [scrollbar-gutter:stable]">
+            {shellPickerContent}
+          </DialogBody>
+          {shellPickerAlert}
+          <DialogFooter className="shrink-0">
+            <Button
+              type="button"
+              size="touch"
+              variant="outline"
+              onClick={() => setShellPickerOpen(false)}
+            >
+              {t("Cancel")}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </>

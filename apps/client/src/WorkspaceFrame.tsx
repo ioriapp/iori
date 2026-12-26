@@ -36,7 +36,7 @@ import type {
   WorkspaceCommand,
 } from "@iori/protocol";
 import { sidebarOrder } from "@iori/protocol";
-import type { ShellStatus } from "./CliLauncher.tsx";
+import { LauncherLoading, type ShellStatus } from "./CliLauncher.tsx";
 import { useCliList } from "./cli-list.ts";
 import { useTick } from "./CliStatus.tsx";
 import { Button } from "./components/ui/button.tsx";
@@ -567,7 +567,12 @@ function WorkspaceFrameInner({
     currentHostKey,
     `${clisRevision}:${defaultShellChange?.revision ?? 0}:${state.connectedHosts.join(",")}`,
   );
-  const shellStatus: ShellStatus = terminalStatus[currentHostKey] ?? "loading";
+  const listStatus = terminalStatus[currentHostKey] ?? "loading";
+  // The fast snapshot contains open terminals but no shell choices.
+  const shellStatus: ShellStatus =
+    listStatus === "loaded" && terminalLists[currentHostKey]?.shellsPending
+      ? "loading"
+      : listStatus;
   const numberedTitlesByHost = useMemo(
     () =>
       Object.fromEntries(
@@ -1086,7 +1091,7 @@ function WorkspaceFrameInner({
       initialMobileStart.current = undefined;
       return;
     }
-    if (shellStatus === "loading") return;
+    if (listStatus === "loading") return;
     initialMobileStart.current = undefined;
     const agent = sessionsForWorktree(currentHostKey, selectedTarget.cwd)
       .filter((session) => session.cli)
@@ -1106,7 +1111,7 @@ function WorkspaceFrameInner({
     scope,
     selectedTarget,
     sessionsForWorktree,
-    shellStatus,
+    listStatus,
   ]);
   useEffect(() => {
     if (listPicker || startingFromList || !listStart.current) return;
@@ -2379,31 +2384,35 @@ function WorkspaceFrameInner({
           data-iori-layout-scope={scope}
           data-iori-current-worktree-path={target?.worktree.path}
         >
-          {target && !isMobile && !sidebarOpen && (
-            <div className="mx-3 shrink-0 empty:hidden">
-              <HostDataNotices
-                notices={dataNotices.filter(
-                  ({ source, phase }) =>
-                    source === "folders" || phase === "revoked",
-                )}
-                t={t}
-              />
-            </div>
-          )}
-          {target && layoutError === "save" && (
-            <WorkspaceInlineAlert>
-              <p>{t("Could not save this workspace layout. Retry saving.")}</p>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => retryLayoutSave(scope)}
-                data-iori-action="workspace-layout-retry-save"
-              >
-                {t("Retry saving")}
-              </Button>
-            </WorkspaceInlineAlert>
-          )}
-          {!shellPickerOpen && terminalAlert}
+          <div className="flex shrink-0 flex-col empty:hidden in-[.workspace-content:has(.cli-launcher)]:order-last">
+            {target && !isMobile && !sidebarOpen && (
+              <div className="mx-3 shrink-0 empty:hidden">
+                <HostDataNotices
+                  notices={dataNotices.filter(
+                    ({ source, phase }) =>
+                      source === "folders" || phase === "revoked",
+                  )}
+                  t={t}
+                />
+              </div>
+            )}
+            {target && layoutError === "save" && (
+              <WorkspaceInlineAlert>
+                <p>
+                  {t("Could not save this workspace layout. Retry saving.")}
+                </p>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => retryLayoutSave(scope)}
+                  data-iori-action="workspace-layout-retry-save"
+                >
+                  {t("Retry saving")}
+                </Button>
+              </WorkspaceInlineAlert>
+            )}
+            {!shellPickerOpen && terminalAlert}
+          </div>
           <WorkspaceViewServicesContext.Provider value={viewServices}>
             {isMobile &&
             (startingFromList || (!selectedTarget && openingNotification)) ? (
@@ -2522,6 +2531,7 @@ function WorkspaceFrameInner({
         openAttention={openAttention}
         leaveTeams={leaveTeams}
         openFolder={openFolder}
+        shellPickerAlert={terminalAlert}
         shellPickerContent={
           target && (
             <>
@@ -2533,7 +2543,6 @@ function WorkspaceFrameInner({
                   {target.host.hostName} · {target.cwd}
                 </p>
               </div>
-              {terminalAlert}
               {layoutReady ? (
                 launcher(false)
               ) : layoutError === "load" ? (
@@ -2549,16 +2558,11 @@ function WorkspaceFrameInner({
                   </Button>
                 </WorkspaceInlineAlert>
               ) : (
-                <TerminalWaiting t={t} />
+                <LauncherLoading
+                  label={t("Loading")}
+                  className="m-0 text-xs text-muted-foreground"
+                />
               )}
-              <Button
-                type="button"
-                size="touch"
-                variant="outline"
-                onClick={() => closePicker(false)}
-              >
-                {t("Cancel")}
-              </Button>
             </>
           )
         }

@@ -85,6 +85,7 @@ export async function openPath(
   });
   await host.getByRole("button", { name: "Add folder", exact: true }).click();
   const picker = page.locator('[data-iori-view="folder-picker"]');
+  await picker.getByRole("tab", { name: "Browse", exact: true }).click();
   const input = picker.getByRole("combobox", {
     name: "Folder path",
     exact: true,

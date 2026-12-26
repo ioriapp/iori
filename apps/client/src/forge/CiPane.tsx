@@ -873,18 +873,6 @@ function CiWorkspace({
         </span>
       )}
       <span className="ml-auto flex shrink-0 items-center gap-0.5">
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className="mobile:size-11 [@media(pointer:coarse)]:size-11"
-          aria-label={t("Reload")}
-          title={t("Reload")}
-          pending={activeSection === "pr" ? prLoading : loading}
-          data-iori-action="ci-reload"
-          onClick={reread}
-        >
-          <RotateCw />
-        </Button>
         {activeSection === "ci" && hasCi && ci?.url && (
           <Button
             variant="ghost"
@@ -899,6 +887,18 @@ function CiWorkspace({
             <span className="@max-2xl:hidden">{t("Open in browser")}</span>
           </Button>
         )}
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className="mobile:size-11 [@media(pointer:coarse)]:size-11"
+          aria-label={t("Reload")}
+          title={t("Reload")}
+          pending={activeSection === "pr" ? prLoading : loading}
+          data-iori-action="ci-reload"
+          onClick={reread}
+        >
+          <RotateCw />
+        </Button>
       </span>
     </div>
   );

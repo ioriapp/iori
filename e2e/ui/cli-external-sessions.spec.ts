@@ -1,70 +1,17 @@
-import { mkdir, mkdtempDisposable, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
   expect,
   openFolder,
   terminalId,
-  test as base,
   visibleTerminal,
 } from "./fixtures/test.ts";
+import { test, installCli, writeSession } from "./support/cli-sessions.ts";
 import { git, repository } from "./support/reading.ts";
-
-const test = base.extend<{ claudeConfigDir: string }>({
-  claudeConfigDir: async ({}, use) => {
-    await using config = await mkdtempDisposable(
-      join(tmpdir(), "iori-ui-claude-"),
-    );
-    await use(config.path);
-  },
-  hostEnvironment: async ({ claudeConfigDir }, use) => {
-    await use({
-      CLAUDE_CONFIG_DIR: claudeConfigDir,
-      OPENCODE_DB: join(claudeConfigDir, "opencode.db"),
-    });
-  },
-});
-
-async function writeSession(
-  config: string,
-  cwd: string,
-  sessionId: string,
-  title: string,
-) {
-  const project = join(config, "projects", cwd.replace(/[^a-zA-Z0-9-]/gu, "-"));
-  await mkdir(project, { recursive: true });
-  const record = {
-    type: "user",
-    sessionId,
-    cwd,
-    message: { role: "user", content: title },
-  };
-  await writeFile(
-    join(project, sessionId + ".jsonl"),
-    JSON.stringify(record) + "\n",
-  );
-}
 
 const mainTitle = "Review the release checklist";
 const linkedTitle = "Review the search changes";
 const linkedSession = "search-review";
-
-async function installCli(folder: string, command: string, version: string) {
-  await writeFile(
-    join(dirname(folder), "bin", command),
-    `#!/usr/bin/env node
-const args = process.argv.slice(2);
-if (args.includes("--version")) {
-  console.log(${JSON.stringify(version)});
-} else if (process.stdin.isTTY && !args.includes("-p")) {
-  console.log(args.join(" "));
-  process.stdin.resume();
-}
-`,
-    { mode: 0o755 },
-  );
-}
 
 test.beforeEach(async ({ registeredApp: app, claudeConfigDir }) => {
   await installCli(app.folder, "claude", "2.1.0 (Claude Code)");
