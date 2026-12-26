@@ -1,17 +1,14 @@
-// Install this independent package with: npm ci --prefix verification/readme-demo --workspaces=false
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
+import { render } from "./render.mjs";
 
 const base = resolve(".local/evidence/readme-demo-v2");
 const renderOnly = process.argv
   .find((arg) => arg.startsWith("--render-only="))
   ?.slice(14);
 if (renderOnly) {
-  // Author interaction-edit.json beside capture.json with original frame
-  // references, observed hit rectangles and cuts before rendering an edit.
-  const { render } = await import("./render.mjs");
   await render(resolve(renderOnly));
 } else {
   assert.ok(
@@ -77,6 +74,8 @@ if (renderOnly) {
       env: {
         ...environment,
         IORI_DEMO_OUTPUT: directory,
+        IORI_DEMO_PAUSE: process.env.IORI_DEMO_PAUSE,
+        IORI_PORT: process.env.IORI_PORT,
         FONTCONFIG_FILE: fontConfig,
       },
     },
@@ -87,4 +86,5 @@ if (renderOnly) {
   });
   assert.equal(code, 0, `Recording failed; evidence: ${directory}`);
   console.log(`Recording: ${directory}`);
+  await render(directory);
 }

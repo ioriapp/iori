@@ -1,14 +1,18 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
+import { stripVTControlCharacters } from "node:util";
+import { registerCleanup } from "../lifecycle.mjs";
 
 export const prompt = "Add a dark mode toggle to settings. Have it reviewed.";
 export const instruction = `Work in English. Keep progress messages concise.
 Use iori plan to record a short plan before delegating implementation to Worker.
 Use the parent worktree for this small change. The app uses Vite and React; settings are in src/App.jsx and styles are in src/style.css.
 Use three short plan items: implement, review, and accept. Link each delegation to its plan item and update progress as the work completes.
+Have Worker add a clearly labelled, accessible dark mode control to Appearance, initially off, switching the entire page. Ask Worker to change src/App.jsx and src/style.css and run npm run build.
 Only after Worker reports, ask Reviewer to review the actual change. Do not start Reviewer alongside Worker.
-Worker should leave the changes uncommitted so the user can inspect the diff. After Reviewer reports, read the actual changes, accept both agents with iori finish if the result is sound, and complete the plan. Leave the diff uncommitted.
+Worker should leave the changes uncommitted so the user can inspect the diff. If changes are needed, use iori send to revise and re-review with the same agents. After Reviewer reports, read the actual changes, accept both agents with iori finish if the result is sound, and complete the plan. Leave the diff uncommitted.
 Do not implement the change yourself. Do not publish, push, or use external services.`;
 
 export async function createSample(folder) {
@@ -75,4 +79,57 @@ section { border: 1px solid; border-radius: .5rem; padding: 1.5rem; }
     "-qm",
     "Create settings sample",
   ]);
+}
+
+// Run Vite in its own process group. npm also starts a shell and Node.
+export async function startSample(folder) {
+  const child = spawn(
+    "npm",
+    [
+      "run",
+      "dev",
+      "--",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      process.env.IORI_PORT ? String(Number(process.env.IORI_PORT) + 5) : "0",
+    ],
+    { cwd: folder, detached: true, stdio: ["ignore", "pipe", "inherit"] },
+  );
+  const closed = once(child, "close");
+  const stop = registerCleanup(async () => {
+    if (child.pid) {
+      try {
+        process.kill(-child.pid, "SIGTERM");
+      } catch (error) {
+        if (error.code !== "ESRCH") throw error;
+      }
+    }
+    await closed;
+  });
+  try {
+    const url = await Promise.race([
+      new Promise((resolve) => {
+        let startup = "";
+        function onData(chunk) {
+          startup += chunk;
+          const address = stripVTControlCharacters(startup).match(
+            /http:\/\/127\.0\.0\.1:\d+\//u,
+          );
+          if (address) {
+            child.stdout.off("data", onData);
+            resolve(address[0]);
+          }
+        }
+        child.stdout.on("data", onData);
+      }),
+      closed.then(() => {
+        throw new Error("Vite exited before serving acme-web");
+      }),
+    ]);
+    return { url, stop };
+  } catch (error) {
+    await stop();
+    throw error;
+  }
 }

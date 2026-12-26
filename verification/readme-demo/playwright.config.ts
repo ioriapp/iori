@@ -19,7 +19,7 @@ export default defineConfig({
   ],
   use: {
     launchOptions: { args: ["--force-device-scale-factor=2"] },
-    viewport: { width: 1920, height: 800 },
+    viewport: { width: 1600, height: 900 },
     deviceScaleFactor: 2,
     locale: "en-US",
     colorScheme: "dark",

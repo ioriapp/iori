@@ -114,19 +114,19 @@ Windows Hostのプロセス停止とフォルダー削除は `node scripts/run-b
 
 ## README のスクリーンショット
 
-[開発環境の準備](../DEVELOPMENT.md)を済ませ、Node 24 でリポジトリのルートから `pnpm readme:screenshots` を実行する。専用の一時 Host と HOME、台本の CLI、サンプルプロジェクト `acme-web` を使い、英語の画面をライトとダークで計 16 枚、`docs/images/` に上書きする。
+[開発環境の準備](../DEVELOPMENT.md)を済ませ、Node 24 でリポジトリのルートから `pnpm readme:screenshots` を実行する。専用の一時 Host と HOME、台本の CLI、サンプルプロジェクト `acme-web` を使い、README 用の英語画面 6 場面（ライト・ダーク各 6 枚）と、セットアップガイド用の 4 場面（英語・日本語 × ライト・ダーク各 8 枚）の計 28 枚を `docs/images/` に上書きする。`web-preview-share` を含める場合は、事前に `pnpm --filter @iori/client build:web` と `cargo build --manifest-path apps/web/Cargo.toml --features embed-web --locked` で `iori-web` をビルドしておく。
 
-- `--only` には画面名をカンマで区切って指定する。対象は `hero`、`files-markdown`、`team-board`、`records`、`worktrees-git`、`automations`、`mobile-attention`、`mobile-terminal`。各画面のファイル名は `画面名-dark.png` と `画面名-light.png`。
-- `--theme=dark` または `--theme=light` で片方だけを指定できる。`pnpm readme:screenshots --only=hero,files-markdown --theme=light` なら 2 枚、`pnpm readme:screenshots --only=hero --theme=dark` なら 1 枚を更新する。
+- `--only` には画面名をカンマで区切って指定する。対象は `hero-pc`、`hero-mobile`、`team-board`、`team-quota`、`web-preview-share`、`workspace-split`、`getting-started-setup`、`getting-started-folder`、`getting-started-start`、`getting-started-invite`。ファイル名は通常 `画面名-dark.png` と `画面名-light.png`、セットアップガイドの日本語画面は `画面名-ja-dark.png` と `画面名-ja-light.png`。
+- `--theme=dark` または `--theme=light` でテーマを、`--locale=en` または `--locale=ja` でセットアップガイドの言語を絞り込める。`pnpm readme:screenshots --only=hero-pc,hero-mobile --theme=light` なら 2 枚、`pnpm readme:screenshots --only=getting-started-setup --locale=ja --theme=dark` なら 1 枚を更新する。
 
 機械名は `workstation` に置き換える。`~/.config/iori/publish.json` がある場合は、保存直前に画面のテキスト、入力欄、Terminal の表示を `forbidden` の各文字列と照合する。一致すると値を表示せずにエラーで終了する。実行後にファイル名・バイト数・照合結果を確認し、画像を開いて表示の崩れや個人情報の混入がないか確かめる。
 
 ## README の動画
 
-README の「Delegate to a team」の GIF（`docs/images/team-delegation-dark.gif`）は `verification/readme-demo/` で撮り直す。独立の npm のパッケージ（Remotion）で、workspace に入れていない。録画専用の Host・HOME・公開のサンプルのプロジェクト（acme-web）を使い、本物の Claude Code（試験用のトークン）と Codex（Owner のログイン。宣伝の録画だけの例外で、`CLAUDE.md` の決まりに従う）で、親 → Worker → 報告 → Reviewer → 親の受け入れを撮る。
+README のチーム実演の Animated WebP（`docs/images/team-workflow-dark.webp`）は `verification/readme-demo/` で撮り直す。録画専用の Host・HOME・公開のサンプルプロジェクト（`acme-web`）を使い、本物の Claude Code（試験用のトークン）と Codex（Owner のログイン。宣伝の録画だけの例外で、`CLAUDE.md` の決まりに従う）で、依頼 → Worker（Codex）実装 → Reviewer（Claude Code）確認 → 親の受け入れ・Board 確認 → Web プレビューでダークモード動作確認までを 5 段階で撮る。
 
-- 録画: `env -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT node scripts/run-bounded-check.mjs --memory-max=8G node verification/readme-demo/run.mjs --real-models`。Agent のツールの呼び出しの中で前面に実行すると途中で止まることがあったので、背景のプロセスとして起動して終わりを待つ。
-- 編集と書き出し: 同じ入口に `--render-only=<録画の証拠のフォルダー>` を付ける。mp4 と README 用の GIF（幅1100・毎秒15コマ）を書き出す。
+- 録画と書き出し: `env -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT node scripts/run-bounded-check.mjs --memory-max=8G node verification/readme-demo/run.mjs --real-models`。Agent のツールの呼び出しの中で前面に実行すると途中で止まることがあったので、背景のプロセスとして起動して終わりを待つ。録画完了後、可逆 PNG フレームから上端ステータス帯とネイティブポインターを RGB 合成し、Animated WebP（`team-workflow-dark.webp`）・確認用静止画（`stills/`）・`timeline.json` を書き出す。
+- 再書き出しのみ: 同じ入口に `--render-only=<録画の証拠のフォルダー>` を付ける。
 - 映してはいけない値（機械名・個人のパスなど）は、録画中に全フレームで照らし、結果を証拠の `capture.json` に残す。公開の前に `safe` を確かめる。
 
 ## SSHでWindows Hostを導入する

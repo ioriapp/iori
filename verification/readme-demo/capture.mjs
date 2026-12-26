@@ -2,119 +2,86 @@ import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { homedir } from "node:os";
-import { createRequire } from "node:module";
 import { clientTerminal } from "./terminals.mjs";
-
-const requireClient = createRequire(
-  new URL("../../apps/client/package.json", import.meta.url),
-);
-const { createElement } = requireClient("react");
-const { renderToStaticMarkup } = requireClient("react-dom/server");
-const { MousePointer2 } = requireClient("lucide-react");
 
 export async function captureScenes(page, output) {
   const { forbidden } = JSON.parse(
     await readFile(join(homedir(), ".config/iori/publish.json"), "utf8"),
   );
   assert.ok(Array.isArray(forbidden) && forbidden.length);
-  const cursorSvg = renderToStaticMarkup(
-    createElement(MousePointer2, {
-      size: 25,
-      fill: "var(--foreground)",
-      stroke: "var(--background)",
-      strokeWidth: 1.6,
-    }),
-  );
-  await page.evaluate(
-    ({ forbidden, cursorSvg }) => {
-      const observation = {
-        frames: 0,
-        terminalFrames: 0,
-        safe: true,
-        missingTerminal: false,
-        frame: 0,
-      };
-      const normalize = (value) => value.toLowerCase().replace(/\s+/gu, "");
-      // Read the already mounted Terminal ref. Nothing in React or xterm is
-      // replaced or assigned. Unlike the removed web-only fixture property,
-      // this reads the actual renderer buffer, including cursor overwrites.
-      const renderer = (element) => {
-        for (let owner = element; owner; owner = owner.parentElement) {
-          const key = Object.keys(owner).find((key) =>
-            key.startsWith("__reactFiber$"),
-          );
-          for (let fiber = key && owner[key]; fiber; fiber = fiber.return) {
-            for (
-              let hook = fiber.memoizedState;
-              hook && typeof hook === "object";
-              hook = hook.next
-            ) {
-              const current = hook.memoizedState?.current;
-              if (current?.element === element && current.buffer?.active)
-                return current;
-            }
-          }
-        }
-      };
-      const check = () => {
-        let text = document.body.innerText;
-        for (const element of document.querySelectorAll("input,textarea"))
-          if (element.checkVisibility()) text += "\n" + element.value;
-        let terminals = 0;
-        for (const element of document.querySelectorAll(
-          '[data-iori-view="terminal"][data-iori-displayed="true"] .xterm',
-        )) {
-          if (!element.checkVisibility()) continue;
-          const terminal = renderer(element);
-          if (!terminal) {
-            observation.missingTerminal = true;
-            observation.safe = false;
-            continue;
-          }
-          terminals++;
-          const buffer = terminal.buffer.active;
+  await page.evaluate((forbidden) => {
+    const observation = {
+      frames: 0,
+      terminalFrames: 0,
+      safe: true,
+      missingTerminal: false,
+      frame: 0,
+    };
+    const normalize = (value) => value.toLowerCase().replace(/\s+/gu, "");
+    // Read the already mounted Terminal ref. Nothing in React or xterm is
+    // replaced or assigned. Unlike the removed web-only fixture property,
+    // this reads the actual renderer buffer, including cursor overwrites.
+    const renderer = (element) => {
+      for (let owner = element; owner; owner = owner.parentElement) {
+        const key = Object.keys(owner).find((key) =>
+          key.startsWith("__reactFiber$"),
+        );
+        for (let fiber = key && owner[key]; fiber; fiber = fiber.return) {
           for (
-            let row = buffer.viewportY;
-            row < buffer.viewportY + terminal.rows;
-            row++
-          )
-            text += "\n" + (buffer.getLine(row)?.translateToString() ?? "");
+            let hook = fiber.memoizedState;
+            hook && typeof hook === "object";
+            hook = hook.next
+          ) {
+            const current = hook.memoizedState?.current;
+            if (current?.element === element && current.buffer?.active)
+              return current;
+          }
         }
-        const normalized = normalize(text);
-        if (
-          forbidden.some(
-            (value) =>
-              normalize(value) && normalized.includes(normalize(value)),
-          )
-        )
+      }
+    };
+    const check = () => {
+      let text = document.body.innerText;
+      for (const element of document.querySelectorAll("input,textarea"))
+        if (element.checkVisibility()) text += "\n" + element.value;
+      let terminals = 0;
+      for (const element of document.querySelectorAll(
+        '[data-iori-view="terminal"][data-iori-displayed="true"] .xterm',
+      )) {
+        if (!element.checkVisibility()) continue;
+        const terminal = renderer(element);
+        if (!terminal) {
+          observation.missingTerminal = true;
           observation.safe = false;
-        observation.frames++;
-        if (terminals) observation.terminalFrames++;
-        observation.frame = requestAnimationFrame(check);
-      };
-      // A recording-only cursor uses the same Lucide component and tokens as
-      // the product. It has no handlers and never intercepts an operation.
-      const cursor = document.createElement("div");
-      cursor.innerHTML = cursorSvg;
-      cursor.style.cssText =
-        "position:fixed;left:0;top:0;z-index:2147483647;pointer-events:none;width:25px;height:25px;transform:translate(-50px,-50px)";
-      document.body.append(cursor);
-      const move = (event) => {
-        cursor.style.transform = `translate(${event.clientX}px,${event.clientY}px)`;
-      };
-      document.addEventListener("mousemove", move);
-      window.__ioriDemoCapture = {
-        observation,
-        stop() {
-          cancelAnimationFrame(observation.frame);
-          document.removeEventListener("mousemove", move);
-          cursor.remove();
-        },
-      };
-      check();
-    },
-    { forbidden, cursorSvg },
-  );
+          continue;
+        }
+        terminals++;
+        const buffer = terminal.buffer.active;
+        for (
+          let row = buffer.viewportY;
+          row < buffer.viewportY + terminal.rows;
+          row++
+        )
+          text += "\n" + (buffer.getLine(row)?.translateToString() ?? "");
+      }
+      const normalized = normalize(text);
+      if (
+        forbidden.some(
+          (value) => normalize(value) && normalized.includes(normalize(value)),
+        )
+      )
+        observation.safe = false;
+      observation.frames++;
+      if (terminals) observation.terminalFrames++;
+      observation.frame = requestAnimationFrame(check);
+    };
+    window.__ioriDemoCapture = {
+      observation,
+      stop() {
+        cancelAnimationFrame(observation.frame);
+      },
+    };
+    check();
+  }, forbidden);
   const colors = await page.evaluate(() => {
     const token = (name) => {
       const probe = document.createElement("span");
@@ -141,60 +108,85 @@ export async function captureScenes(page, output) {
     };
   });
   const scenes = [];
+  const clickTargets = {};
   let current;
   let failure;
+  let stopping = false;
   let number = 0;
   await mkdir(join(output, "frames"), { recursive: true });
   const session = await page.context().newCDPSession(page);
   await session.send("Page.enable");
   let pending = Promise.resolve();
-  session.on("Page.screencastFrame", (frame) => {
-    const scene = current;
-    pending = pending.then(async () => {
-      try {
-        if (scene) {
-          const path = join(
-            output,
-            "frames",
-            `frame-${String(number++).padStart(6, "0")}.jpg`,
-          );
-          await writeFile(path, Buffer.from(frame.data, "base64"));
-          scene.frames.push({
-            path,
-            time: frame.metadata.timestamp * 1000,
-            text: (await clientTerminal(page)).text,
-          });
-        }
-      } catch (error) {
+  function saveFrame(scene, png, time, checkpoint) {
+    const path = join(
+      output,
+      "frames",
+      `frame-${String(number++).padStart(6, "0")}.png`,
+    );
+    pending = pending
+      .then(async () => {
+        await writeFile(path, png);
+        const text = (await clientTerminal(page)).text;
+        if (checkpoint) scene.checkpoints[checkpoint] = scene.frames.length;
+        scene.frames.push({ path, time, text });
+      })
+      .catch((error) => {
         failure = error;
-      } finally {
-        await session.send("Page.screencastFrameAck", {
-          sessionId: frame.sessionId,
-        });
-      }
-    });
+      });
+    return pending;
+  }
+  session.on("Page.screencastFrame", (frame) => {
+    if (stopping) return;
+    if (current)
+      saveFrame(
+        current,
+        Buffer.from(frame.data, "base64"),
+        frame.metadata.timestamp ? frame.metadata.timestamp * 1000 : Date.now(),
+      );
+    pending = pending
+      .then(() =>
+        stopping
+          ? undefined
+          : session.send("Page.screencastFrameAck", {
+              sessionId: frame.sessionId,
+            }),
+      )
+      .catch((error) => {
+        if (!stopping) failure = error;
+      });
   });
+  // A static page may not emit a compositor frame at a cut. Save that
+  // precise state so both sides of each interaction are always available.
+  async function checkpoint(name) {
+    const png = await page.screenshot({ scale: "device", type: "png" });
+    await saveFrame(current, png, Date.now(), name);
+    assert.ifError(failure);
+  }
   // Record actual compositor frames at physical DPR 2. Acknowledging after
   // persistence provides back pressure without repeated PNG screenshots.
   const viewport = page.viewportSize();
   const dpr = await page.evaluate(() => window.devicePixelRatio);
   await session.send("Page.startScreencast", {
-    format: "jpeg",
-    quality: 95,
+    format: "png",
     maxWidth: viewport.width * dpr,
     maxHeight: viewport.height * dpr,
     everyNthFrame: 1,
   });
   return {
-    checkpoint(name, terminal) {
-      if (current) {
-        (current.checkpoints ??= {})[name] = current.frames.length;
-        if (terminal) current.reading = terminal;
-      }
+    checkpoint,
+    /** @param {{x:number,y:number}|null} [position] */
+    async click(name, locator, position = null) {
+      await locator.scrollIntoViewIfNeeded();
+      const box = await locator.boundingBox();
+      assert.ok(box, `Missing target: ${name}`);
+      const { x, y } = position ?? { x: box.width / 2, y: box.height / 2 };
+      clickTargets[name] = [box.x + x, box.y + y];
+      await checkpoint(`click-${name}`);
+      await locator.click({ position: { x, y } });
     },
-    async scene(name, focus, body) {
+    async scene(name, body) {
       assert.ifError(failure);
-      const scene = { name, focus, frames: [] };
+      const scene = { name, frames: [], checkpoints: {} };
       scenes.push(scene);
       current = scene;
       try {
@@ -210,9 +202,10 @@ export async function captureScenes(page, output) {
     hold: (milliseconds) =>
       new Promise((resolve) => setTimeout(resolve, milliseconds)),
     async finish() {
-      await session.send("Page.stopScreencast");
+      stopping = true;
+      await session.send("Page.stopScreencast").catch(() => {});
       await pending;
-      await session.detach();
+      await session.detach().catch(() => {});
       const privacy = await page.evaluate(() => {
         const capture = window.__ioriDemoCapture;
         capture.stop();
@@ -220,9 +213,11 @@ export async function captureScenes(page, output) {
       });
       const manifest = {
         scenes,
+        clickTargets,
         colors,
         privacy: {
           ...privacy,
+          safe: privacy.safe && privacy.terminalFrames > 0 && !failure,
           forbiddenValues: forbidden.length,
           method:
             "Visible DOM, input values and actual xterm renderer viewport on every animation frame",

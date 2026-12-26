@@ -4,7 +4,7 @@
 
 Use iori Host from a browser on your PC or Android device, or install the WebUI as a progressive web app (PWA). Support for iOS and iPadOS is planned.
 
-The WebUI server, `iori-web`, is a separate download from [iori Host](../README.md#2-install-iori-host). Keep it running on the same PC as your Host or on a server that can reach your Hosts. Browsers can connect only while `iori-web` is running.
+First, install iori Host using the [desktop app](getting-started.md#2-set-up-iori-host-on-the-same-pc) or the [command line](getting-started.md#install-from-the-command-line). Install the WebUI server, `iori-web`, separately using the instructions below. Keep it running on the same PC as your Host or on a server that can reach your Hosts. Browsers can connect only while `iori-web` is running.
 
 You can register multiple Hosts and browsers with one `iori-web`. **Every registered browser can control all those Hosts.**
 
@@ -45,7 +45,7 @@ Keep `serve` running. The default data directory is `~/.local/share/iori-web` on
 
 ### Docker Compose
 
-The official image supports `linux/amd64` and `linux/arm64`. Use a pre-release until a stable release includes the WebUI. **For a pre-release, replace `latest` in the example below with the exact tag (`vX.Y.Z`) from [GitHub Releases](https://github.com/ioriapp/iori/releases).**
+The official image supports `linux/amd64` and `linux/arm64`. Use `latest` as shown below for the stable release. To try a pre-release, replace `latest` with the exact tag (`vX.Y.Z`) from [GitHub Releases](https://github.com/ioriapp/iori/releases).
 
 The example makes `127.0.0.1:8787` accessible only on the Docker host (the machine running Docker). Adjust `ports:` if needed.
 
@@ -109,14 +109,16 @@ Use `image: iori-web:local` in step 1 above, then follow steps 2 and 3 to config
 
 The command displays an invitation code, a link and a QR code. All three represent the same invitation, which works once and expires after 10 minutes. Keep them private.
 
-1. Scan the QR code with your phone's camera and open the link. If you're registering a PC or don't see a QR code, open the invitation link in the browser you want to register.
+1. Scan the QR code with your phone's camera and open the link. If you're registering a PC or don't see a QR code, open the invitation link in the browser you want to register. To enter the code manually, open the URL you set with `--public-url` and enter the browser invitation code in **Invitation**.
 2. On **Register this browser**, enter a **Device name** to identify the browser, then select **Register**.
 
 ### Add a Host
 
 1. On the Host, run `iori-host invite` or select **Devices → Invite a new device** in a registered iori Client.
-2. Paste the Host invitation into **Connect to a Host** in the WebUI and select **Continue**. Over HTTPS, you can also select **Scan QR code** to scan it with your camera.
-3. Check the Host and address. In **This device’s name**, enter a name for the WebUI server and select **Register**. The Host's device list shows this name for all registered browsers.
+2. Paste the Host invitation into **Connect to a Host** in the WebUI and select **Continue**. In a supported browser, you can also select **Scan QR code** to use your camera. This requires HTTPS on a typical LAN, with an exception for `localhost` on the same PC.
+3. Check the Host and address. In **iori-web device name**, enter a name for the WebUI server and select **Register**. The Host's device list shows this name for all registered browsers.
+
+If you see **This Host is already registered**, select **Open this Host** (or **Close** if it’s already open). You don’t need to register again. To change the address or name, expand **Update address or device name**, review the details and select **Update registration**.
 
 To add another Host, select **Settings → Host → Add iori Host**. Each Host needs to be added only once.
 
@@ -127,11 +129,25 @@ To add another Host, select **Settings → Host → Add iori Host**. Each Host n
 
 To disconnect an individual browser, select **Revoke registration** in **Browsers**. Revoking `iori-web` on a Host disconnects all browsers from that Host.
 
+### If you lose access to all registered browsers
+
+On the server, use the same user and data directory as the running `iori-web`. For a standalone installation, run these commands from the extracted directory. For Docker, replace `./iori-web` in each command with `docker exec iori-webui iori-web`.
+
+1. Run `./iori-web browsers list` to see registered browsers and their IDs.
+2. For each browser on a lost device, run `./iori-web browsers revoke <BROWSER_ID>`, replacing `<BROWSER_ID>` with the corresponding ID.
+3. Once you’ve revoked the last registration, or if none remain, run `./iori-web invite` to issue a new invitation and follow the steps for your first browser.
+
 ## Push notifications
 
-Push notifications are off by default and require HTTPS. In each browser where you want them, open **Settings → This device → Notifications**, turn on push notifications and allow them when prompted.
+Use a browser that supports Web Push. You need HTTPS on a typical LAN, with an exception for `localhost` on the same PC.
 
-On iOS and iPadOS, [Web Push requires a Home Screen web app](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/). Add the site to the Home Screen in Safari and open it from there.
+1. On each device, open **Settings → This device → Notifications** in the browser where you want notifications.
+2. Turn on **Receive push notifications in this browser** (off by default) and allow notifications when prompted.
+3. Choose which notifications to receive for Attention, completion and failure, and repeated output (experimental).
+
+While a conversation or team is in the foreground in that browser, iori suppresses push notifications for it. iori sends time-sensitive requests for approval or answers at high priority. Tap a notification to open the conversation or team.
+
+On iOS and iPadOS 16.4 or later, [Web Push requires a Home Screen web app](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/). Add the site to the Home Screen in Safari and open it from there. Support in iori is planned and has yet to be verified on physical devices.
 
 Depending on your browser, notifications travel through servers operated by Apple, Google or another provider. The content is encrypted end to end between `iori-web` and your browser. Notifications can show part of a conversation, including on your lock screen.
 
@@ -141,9 +157,20 @@ Depending on your browser, notifications travel through servers operated by Appl
 
   If your Host supports Web Preview, you can interact with a page without forwarding a port. Select a `localhost` link in Terminal to open a Web Preview tab. Web Preview is off by default on each Host. The first time you use it, select **Enable and open** or **Install and open**. The page runs in a browser on the Host.
 
+  Tab sharing is off by default. Select **… → Share with Agent…**, choose a running Agent in the same worktree, select **View only** or **View and control**, then select **Share**. **With either permission, screen contents and values you enter may reach the Agent’s AI provider.** With **View and control**, the Agent can interact with the page using your signed-in account.
+
+  Sharing ends after 15 minutes and continues if you disconnect. Select **Stop sharing** to end it immediately. Your first click, tap or keystroke on the page also stops sharing. The page receives your next action.
+
+- **Files** — In a desktop browser, **Open in a new tab** leaves the original Files view open. The desktop app opens a separate window. The WebUI cannot launch external editors.
+
 - **Host installation over SSH** — Use iori Client on a PC. The WebUI does not handle SSH credentials.
 
-- **Updates** — The WebUI has no Client self-update. Replace the executable or container image and restart `iori-web` with the same data directory.
+## Update iori-web
+
+- **Standalone** — Stop `iori-web`, replace the executable and run `./iori-web serve` with the same data directory.
+- **Docker Compose** — Keep the same `/data` volume and run `docker compose pull && docker compose up -d` in the directory containing `compose.yaml`. If you pinned a tag, change it to the desired version first.
+
+If the page reports a version mismatch with `iori-web` after an update, copy any unsaved drafts before selecting **Reload page**.
 
 ## Nginx Proxy Manager, Caddy or nginx
 

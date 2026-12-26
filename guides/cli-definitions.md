@@ -2,17 +2,17 @@
 
 [日本語](cli-definitions.ja.md)
 
-A CLI definition is a JSON file of settings that tells iori how to find and start a CLI, list its models, and recognize states such as responding, waiting for a question or approval, and finished. iori officially supports Claude Code, Codex, Pi, OpenCode, Cursor CLI, Antigravity CLI, and Grok Build. It also bundles definitions for other CLIs; being bundled does not mean a CLI is officially supported or that every feature has been tested with the real CLI. You can add your own definitions or replace a bundled definition. The CLI itself must be installed on the Host.
+A CLI definition is a JSON file of settings that tells iori how to find and start a CLI, list its models, and recognize states such as responding, waiting for a question or approval, and finished. iori officially supports Claude Code, Codex, Pi, OpenCode, Antigravity CLI, and Grok Build. It also bundles definitions for other CLIs; being bundled does not mean a CLI is officially supported or that every feature has been tested with the real CLI. You can add your own definitions or replace a bundled definition. The CLI itself must be installed on the Host.
 
 ## Add a CLI from the app
 
-Open **AI Agents/Teams** under the Host in the sidebar, then **AI Agents**. Open **Add CLI** and choose an **Add method**:
+Find the Host in the desktop sidebar or the list on mobile. Open **AI Agents/Teams → AI Agents**, then **Add CLI** and choose an **Add method**.
 
-- **Name and command**: enter **Name** and **Launch command**, as you would run the CLI in a Terminal on that Host. Check **Model argument** if iori fills it in from the command's `--help`. Under **Model candidates**, choose **Get with a command** for a command that prints one model per line, or **Enter manually** for a fixed list. These model fields can be left empty.
-- **JSON**: paste a complete definition into **Definition JSON**.
-- **Upload file**: select the definition JSON and any scripts, plugins, or icons it refers to. You can select files in several batches; each selection adds to the list. Selecting the same filename replaces the earlier selection. Use × to remove a file from the selection. If there is more than one JSON file, name the definition `definition.json` so iori can identify it.
+- **Name and command** — Enter **Name** and **Launch command**, as you would run the CLI in a Terminal on that Host. **Model argument** starts empty. To pass a model at launch, enter the syntax your CLI accepts, such as `--model {model}`. Under **Model candidates**, choose **Get with a command** for a command that prints one model per line, or **Enter manually** for a fixed list. These model fields can be left empty.
+- **JSON** — Paste a complete definition into **Definition JSON**.
+- **Upload file** — Select the definition JSON and any scripts, plugins, or icons it refers to. You can select files in several batches. Each selection adds to the list. Selecting the same filename replaces the earlier selection. Use × to remove a file from the selection. If there is more than one JSON file, name the definition `definition.json` so iori can identify it.
 
-Choose **Add**. For JSON or uploaded definitions, iori asks for confirmation when the definition runs a shell launch command or other extra commands, changes settings, or loads a plugin. Adding a definition with an existing `id` replaces that definition after you confirm **Overwrite**. You can save a definition before installing its CLI; the list will show that the CLI was not found on this Host.
+Choose **Add**. For JSON or uploaded definitions, iori asks for confirmation when the definition runs a shell launch command or other extra commands, changes settings, or loads a plugin. Adding a definition with an existing `id` replaces that definition after you confirm **Overwrite**. You can save a definition before installing its CLI. The list will show that the CLI was not found on this Host.
 
 If a definition pasted as JSON needs files, use **Choose files** below the field. Files already saved with the definition do not need to be selected again. When overriding a bundled definition, iori copies any referenced bundled files you have not replaced.
 
@@ -34,7 +34,7 @@ You can also put files directly in the Host's data folder. These are Host paths,
 
 Put attached files in the same definition folder, keeping the relative filenames used in the JSON. The definition appears in **AI Agents** when iori reads the CLI list. Its `id` must match the folder name and use only lowercase letters, digits, and `-`.
 
-A user definition with the same `id` takes precedence over a bundled one and is marked **User definition**. It continues to take precedence after iori updates. Choose **Revert to the bundled definition** to use the bundled version again. For officially supported CLIs, an override replaces the definition settings; their built-in CLI-specific behavior still applies.
+A user definition with the same `id` takes precedence over a bundled one and is marked **User definition**. Your override survives updates. New fields in the bundled definition, such as `launch.options` or `usageMappings`, are not added automatically. Two exceptions are `launch.serviceTier` and `launch.interrupt`, which inherit their bundled values when omitted. Choose **Revert to the bundled definition** to use the bundled version again. For officially supported CLIs, an override replaces the definition settings; their built-in CLI-specific behavior still applies.
 
 ## Main fields
 
@@ -46,11 +46,19 @@ This example describes an imaginary `example` CLI. Replace the command and argum
   "id": "example",
   "name": "Example CLI",
   "command": "example",
+  "usageMappings": [
+    {
+      "kind": "provider",
+      "name": "opencode-go",
+      "target": { "cli": "opencode", "windowName": "OpenCode Go" }
+    }
+  ],
   "version": { "args": ["--version"] },
   "models": {
     "list": { "args": ["--list-models"], "format": "lines" }
   },
   "launch": {
+    "interrupt": "ctrl-c",
     "model": ["--model", "{model}"],
     "initialPrompt": { "mode": "argument", "args": ["-i", "{prompt}"] }
   },
@@ -70,10 +78,11 @@ This example describes an imaginary `example` CLI. Replace the command and argum
 | `models`                       | `list` with `args` or a `shell` command and `format: "lines"` or `"json"`; alternatively, `candidates` with fixed model names or objects. For JSON, set `items` (such as `$.models[*]`) and the field names `name`, optionally `label`, `efforts`, and `serviceTiers`. Candidate objects use `name`, optional `label`, optional `efforts` as an array of strings, and optional `serviceTiers` as an array of strings or `{ "id", "name", "description" }` objects. Per-model `serviceTiers` (including an empty array) take precedence over CLI-wide tiers. | No model candidates from the definition.                                                                              |
 | `launch.model`                 | Arguments such as `["--model", "{model}"]` for a Team role's selected model.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | No model arguments added.                                                                                             |
 | `launch.effort`                | Arguments such as `["--effort", "{effort}"]` for its selected Effort.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | No Effort arguments added.                                                                                            |
-| `launch.serviceTier`           | Template arguments for a selected speed. `{serviceTier}` inserts the raw value and `{serviceTier:json}` inserts a JSON string literal (for example `["-c", "service_tier={serviceTier:json}"]`). When a bundled definition defines `launch.serviceTier`, an override that omits it inherits the bundled template; set `[]` to disable it.                                                                                                                                                                                                                   | No template speed arguments added.                                                                                    |
+| `launch.serviceTier`           | Template arguments for a selected speed. `{serviceTier}` inserts the raw value and `{serviceTier:json}` inserts a JSON string literal (for example `["-c", "service_tier={serviceTier:json}"]`). When a bundled definition defines `launch.serviceTier`, an override that omits it inherits the bundled template; set `[]` to disable it.                                                                                                                                                                                                                   | Use the bundled template if available.                                                                                |
 | `launch.serviceTiers`          | Map speed IDs to argument arrays (such as `{ "priority": ["--service-tier", "priority"] }`) or `{ "args": ["--fast"], "name": "Fast", "description": "…" }` objects. Matching IDs in `launch.serviceTiers` take precedence over `launch.serviceTier`. Claude Code keeps its merged `--settings` handling in built-in code and does not use definition-file speed fields.                                                                                                                                                                                    | No CLI-wide speed choices from the definition.                                                                        |
 | `launch.serviceTierProviders`  | Array of provider prefixes (the part before the first `/` in a model name) that `launch.serviceTiers` applies to, such as `["openai", "openai-codex"]`.                                                                                                                                                                                                                                                                                                                                                                                                     | Apply `launch.serviceTiers` to the whole CLI, including **Default** and CLIs without a model list.                    |
 | `launch.options`               | Map CLI-specific behavior option keys to `{ "label": "…", "values": { "<id>": ["--flag"] \| { "args": ["--flag"], "label": "…", "description": "…" } } }` (`label` defaults to the key). Add overlapping flags to `launch.managedArguments` when the option overrides user startup arguments.                                                                                                                                                                                                                                                               | No CLI-specific options from the definition.                                                                          |
+| `launch.interrupt`             | Key sequence sent to a child Agent by `iori interrupt`. Use `esc` for one Esc, `ctrl-c` for Ctrl+C, `double-esc` for two Escs in one write, or `separate-esc` for two Escs 100 ms apart.                                                                                                                                                                                                                                                                                                                                                                    | The bundled setting if present, otherwise `esc`.                                                                      |
 | `launch.permissions`           | Map CLI permission mode names to argument arrays, such as `{ "plan": ["--permission-mode", "plan"] }`.                                                                                                                                                                                                                                                                                                                                                                                                                                                      | No permission choices from the definition.                                                                            |
 | `launch.initialPrompt`         | `{ "mode": "argument", "args": ["-i", "{prompt}"] }` to pass the first instruction while keeping the CLI interactive, or `{ "mode": "paste" }` to paste after startup. Only choose `paste` for a CLI confirmed to enable bracketed paste in its input field.                                                                                                                                                                                                                                                                                                | Paste the first instruction when the CLI enables bracketed paste.                                                     |
 | `launch.instructionFile`       | Arguments to pass a Team instruction file, such as `["--append-system-prompt-file", "{instructionFile}"]`.                                                                                                                                                                                                                                                                                                                                                                                                                                                  | Unless `hooks.instruction` or built-in support delivers it, send an instruction to read the file as the first prompt. |
@@ -83,11 +92,34 @@ This example describes an imaginary `example` CLI. Replace the command and argum
 | `hooks`                        | One of the four formats below to report response states and, where available, Attention.                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | No state reporting from the definition.                                                                               |
 | `tokens`                       | `{ "script": "tokens.mjs" }`, or `{ "command": { "args": ["example", "tokens", "--json"] } }`, with the input/output described below.                                                                                                                                                                                                                                                                                                                                                                                                                       | No Tokens reader from the definition. A plugin can still send Tokens.                                                 |
 | `usage`                        | `{ "script": "usage.mjs" }`, or a `command` with the same form as `tokens`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | No Usage reader from the definition.                                                                                  |
+| `usageMappings`                | Array of default usage sources for models. For each entry, set `name` to the model name for `kind: "model"`, the provider prefix before the first `/` for `kind: "provider"`, or the empty string `""` for `kind: "all"`. Set `target` to another CLI’s ID as in `{ "cli": "codex" }`. Add `windowName` for a named group. Use `target: null` to select no source.                                                                                                                                                                                          | No default mapping to another CLI.                                                                                    |
+| `usageGroups`                  | Array of usage group names this CLI provides, such as `["OpenCode Go"]`. Names are selectable before usage data arrives.                                                                                                                                                                                                                                                                                                                                                                                                                                    | No predefined group names.                                                                                            |
+| `usageNamedGroupsOnly`         | Set to `true` if the CLI provides only named usage groups.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | `false`.                                                                                                              |
 | `unavailable` within a feature | `true` inside `hooks`, `resume`, `tokens`, or `usage`, for example `"usage": { "unavailable": true }`, to mark it **Unavailable**.                                                                                                                                                                                                                                                                                                                                                                                                                          | An absent feature is **Not defined**, unless built-in support or a plugin provides it.                                |
 
 iori fills `{model}`, `{effort}`, `{serviceTier}`, `{serviceTier:json}`, `{prompt}`, `{sessionId}`, `{instructionFile}`, and `{directory}` when starting the CLI. Arguments for an unselected value are not added. Team launch arguments follow the order of fields in `launch` (if both `serviceTier` and `serviceTiers` are present, speed arguments are emitted once at the first of the two). Write each argument as a separate array element: these elements are quoted individually, without shell expansion. A `shell` command line and user-entered startup arguments follow the shell's rules instead.
 
 For settings paths and plugin destinations, use `~`, an absolute path, or an environment-based path such as `{ "env": "EXAMPLE_HOME", "default": "~/.example", "path": "settings.json" }`. The environment variable overrides the default folder. This notation works on Windows too. Attached script, plugin, and icon filenames must stay inside the definition folder; absolute paths and `..` are not allowed for those files.
+
+### Examples from bundled definitions
+
+- **Usage limits** — Pi and omp map `openai-codex` to `codex` and `opencode-go` to the [OpenCode Go](opencode-usage.md) group in `opencode`. omp also maps `xai-oauth` to `grok` and `muse-code` to `muse-code`. You can change these mappings per Host in **AI Agents** under **Usage limits used by models**.
+- **Speed** — omp lists `openai` and `openai-codex` in `launch.serviceTierProviders`. It passes the selected speed to `--service-tier` as `none`, `auto`, `default`, `flex`, `scale`, `priority`, or `ultrafast`.
+- **Options** — You can choose `launch.options` values for each Team role candidate, Orchestrator, or Automation that runs a single CLI.
+
+| CLI         | Option      | Values and launch arguments                                                      |
+| ----------- | ----------- | -------------------------------------------------------------------------------- |
+| Codex       | `webSearch` | `disabled`, `cached`, `indexed`, or `live`. For example, `-c web_search="live"`. |
+| Claude Code | `webSearch` | `disabled` passes `--disallowedTools WebSearch`.                                 |
+| Pi          | `mcp`       | `disabled` passes `--no-mcp`.                                                    |
+| Grok Build  | `webSearch` | `disabled` passes `--disable-web-search`, which also disables page fetching.     |
+| Grok Build  | `subagents` | `disabled` passes `--no-subagents`.                                              |
+
+### Built-in features
+
+When you disable web search for OpenCode V2, iori applies the choice to OpenCode’s configuration at launch. The bundled `launch.options` doesn’t include this setting.
+
+With Pi, OpenCode V2, and Claude Code 2.1.83 or later, iori can notify the Orchestrator through the CLI’s official interface. This bypasses Terminal input through the pseudoterminal (PTY) and preserves drafts. Setting `hooks.instruction` alone won’t add this notification channel. Similarly, `resume` specifies arguments to resume a conversation. Automatic discovery of conversations started outside iori requires built-in support for that CLI.
 
 ## Report response states with hooks
 
@@ -126,15 +158,64 @@ Use this when the CLI stores hooks under `hooks`, with an array of command hooks
 
 ### Point settings to an iori-only hooks file
 
-With `own: true`, use `link` when the CLI reads an iori-only hooks file through a setting in another JSON file. `file` uses the same path notation as `hooks.file`. If that settings file is missing, iori creates it from `base` (an empty object by default). `set` contains top-level keys and JSON values; dots in keys are not allowed. `{file}` in a value becomes the absolute OS path of `hooks.file`. Existing equal values stay; missing keys are added. If any existing value differs, iori changes neither file and leaves response states unobserved. Both paths appear under **Settings files to change**. For Muse Code, add this inside `hooks`, alongside `own: true` and its iori-only `file`:
+With `own: true`, use `link` when the CLI reads an iori-only hooks file through a setting in another JSON file. `file` uses the same path notation as `hooks.file`. If that settings file is missing, iori creates it from `base` (an empty object by default). `set` contains top-level keys and JSON values; dots in keys are not allowed. `{file}` in a value becomes the absolute OS path of `hooks.file`. Existing equal values stay; missing keys are added. If any existing value differs, iori changes neither file and leaves response states unobserved. Both paths appear under **Settings files to change**. The following Muse Code example shows how to use `hooks.link`.
 
 ```json
-"link": {
-  "file": { "env": "XDG_CONFIG_HOME", "default": "~/.config", "path": "muse/settings.json" },
-  "base": { "schema_version": 1 },
-  "set": {
-    "managed_hooks_path": "{file}",
-    "managed_hooks_env_vars": ["IORI_CLI_HOOK_URL"]
+{
+  "schema": 1,
+  "id": "muse-code",
+  "name": "Muse Code",
+  "command": "muse",
+  "hooks": {
+    "format": "claude-settings",
+    "file": {
+      "env": "XDG_CONFIG_HOME",
+      "default": "~/.config",
+      "path": "muse/iori-hooks.json"
+    },
+    "own": true,
+    "link": {
+      "file": {
+        "env": "XDG_CONFIG_HOME",
+        "default": "~/.config",
+        "path": "muse/settings.json"
+      },
+      "base": {
+        "schema_version": 1
+      },
+      "set": {
+        "managed_hooks_path": "{file}",
+        "managed_hooks_env_vars": [
+          "IORI_CLI_HOOK_URL",
+          "IORI_CLI_HOOK_ADAPTER",
+          "IORI_CLI_HOOK_ENV_CONTEXT",
+          "IORI_CLI_HOOK_ENV_CLI",
+          "IORI_CLI_HOOK_ENV_EVENT",
+          "IORI_CLI_HOOK_ENV_FORMAT"
+        ]
+      }
+    },
+    "sessionId": "session_id",
+    "transcript": "transcript_path",
+    "toolId": "tool_use_id",
+    "rules": [
+      {
+        "event": "UserPromptSubmit",
+        "state": "active"
+      },
+      {
+        "event": "Stop",
+        "when": {
+          "stop_hook_active": true
+        },
+        "ignore": true
+      },
+      {
+        "event": "Stop",
+        "state": "done",
+        "response": "last_assistant_message"
+      }
+    ]
   }
 }
 ```
@@ -243,7 +324,12 @@ A bridge plugin sends JSON by HTTP POST to the URL in `IORI_CLI_HOOK_URL`. Do no
 }
 ```
 
-Use the definition's `id` for `iori_cli`; messages naming a different CLI are ignored. The states have the same meanings as in `rules`. Optional fields are `sessionId`, `transcript` (transcript path), `response`, `model`, `attention` (such as `{ "kind": "approval", "tool": "shell", "input": { "command": "…" } }`; `input` is optional, and iori shows only its command, path, or question text as the summary), `outcome: "failure"` with `failure` text, and `tokens`. Use only fields the CLI actually supplies. Unknown fields are ignored. Tokens are cumulative for the conversation, not just the last response; a `tokens` script takes precedence over plugin counts.
+Use the definition’s `id` for `iori_cli`. iori ignores messages naming a different CLI. The states have the same meanings as in `rules`. The following fields are optional. Include only values supplied by the CLI. iori ignores unknown fields.
+
+- `sessionId`, `transcript` (transcript path), `response`, and `model`.
+- An example of `attention` is `{ "kind": "approval", "tool": "shell", "input": { "command": "…" } }`. The `input` field is optional. iori shows only its command, path, or question text in the summary.
+- For failures, `outcome: "failure"` with the reason in `failure`.
+- `tokens` holds cumulative counts for the conversation. A `tokens` script takes precedence over plugin counts.
 
 ## Read Tokens and Usage with scripts
 
@@ -333,7 +419,7 @@ Input is an empty JSON object, `{}`. Call the CLI's allowance command, parse its
 
 `remaining` is a percentage from 0 to 100; `minutes` is the window length. `resetsAt` is the reset time in milliseconds since the Unix epoch and can be omitted. `name` and `modelPatterns` can be omitted; use them to distinguish named allowances or model groups. `modelLabels` can also be omitted; when present on a named group, it lists human-readable model names shown under that usage group in AI Agents concurrency limits. Return only values actually read. If `credits` or `bankedResets` is present, `windows` may be omitted or an empty array. The two optional objects have the following fields (a `?` marks an optional field):
 
-- `credits`: `{ unit: "currency" | "credits", currency?: "USD", unlimited?: boolean, remaining?: number, used?: number, limit?: number, available?: boolean, resetsAt?: number }`. Amounts use the specified unit; `resetsAt` is the reset time in milliseconds since the Unix epoch.
+- For `credits`, set `unit` to `"currency"` or `"credits"`. Supply amounts in `remaining?`, `used?`, and `limit?` as numbers. Other optional fields are `currency?` (`"USD"`), `unlimited?` and `available?` (booleans), and `resetsAt?` (milliseconds since the Unix epoch).
 - `bankedResets`: `{ availableCount: number, nextExpiresAt?: number }`. Return the number of available rate limit resets and the earliest known expiration time in milliseconds since the Unix epoch.
 
 A command used here must not start login or make a model request. iori refreshes Usage after responses, at reset times, and when opening the relevant screen.
