@@ -8,8 +8,8 @@
     "crates/iori-client-core/Cargo.toml": "9c9130b1dcf21542e7c834672e31e9a4a8f616b5f6cff1206befad5593710ee5",
     "apps/web/Cargo.toml": "62eba8cfaadbf8b3e8af982476c407faee1bfa6201643eb6463395b7a5b53ae5",
     "apps/web/Cargo.lock": "583fdfcfc565a278a990392d0aea1ec58b414875a0983d807b30158bce894fdf",
-    "apps/client/src-tauri/Cargo.lock": "4b063f63f31049960319f80771b783bcf12a98e4b3a36735d0f7835afe9d4279",
-    "apps/client/src-tauri/Cargo.toml": "2e3d7ed345589ce7dee113f21b8e3f485bf1fa1a45688ab5db5c33ce6ab2d730",
+    "apps/client/src-tauri/Cargo.lock": "023fe6aca20ce0ffadd3c95b3c36d85273b1e12c54458a7cf9a233c3b37b02fa",
+    "apps/client/src-tauri/Cargo.toml": "e7393192f0096632d7d1e099e0d18c37d3d3fb8b436978e5d01522f99e4a71f3",
     "apps/client/src-tauri/plugins/apk-installer/Cargo.toml": "d536a9b615c6e7e7fbfc88bae0dc5691ddbf4843bfd844e951102596798ced00",
     "apps/client/src-tauri/plugins/clipboard-image/Cargo.toml": "3cf0e502966548836bc7299feb678528463a17469d1b03ffae911ab02440dc98"
   },
@@ -1875,6 +1875,7 @@
       "zerotrie@0.2.5",
       "zerovec@0.11.8",
       "zip@4.6.1",
+      "zlib-rs@0.6.8",
       "zmij@1.0.23"
     ],
     "client-android": [
@@ -3036,6 +3037,7 @@
       "zerotrie@0.2.5",
       "zerovec@0.11.8",
       "zip@4.6.1",
+      "zlib-rs@0.6.8",
       "zmij@1.0.23",
       "zune-core@0.5.3",
       "zune-jpeg@0.5.15",
@@ -12039,6 +12041,17 @@
           "name": "LICENSE",
           "hash": "04dc52136d82400b11df5f474949863a70a5d05d2278dec45b99c479494450a6",
           "source": "https://crates.io/api/v1/crates/zip/4.6.1/download"
+        }
+      ]
+    },
+    "zlib-rs@0.6.8": {
+      "license": "Zlib",
+      "authors": [],
+      "files": [
+        {
+          "name": "LICENSE",
+          "hash": "e72111c52b7d96ebe25348dee19f0744f444d3c95ae6b1ecb6ccaecc5bce05ba",
+          "source": "https://crates.io/api/v1/crates/zlib-rs/0.6.8/download"
         }
       ]
     },

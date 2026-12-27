@@ -1,5 +1,5 @@
 use super::{
-    Paths, command,
+    Paths,
     paths::{io_error, regular, remove_file},
     stage,
 };
@@ -9,10 +9,8 @@ use std::{
     fs,
     io::Write,
     path::{Path, PathBuf},
-    process::Stdio,
 };
 use tauri::AppHandle;
-use tokio::io::AsyncWriteExt;
 
 #[cfg(target_os = "linux")]
 const ASSET: &str = "iori-web-linux-x64.tar.gz";
@@ -32,6 +30,7 @@ fn verify(bytes: &[u8], expected: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(unix)]
 fn check_listing(list: &[u8], name: &str) -> Result<(), String> {
     let list = std::str::from_utf8(list).map_err(|_| "archive")?;
     if !list.lines().eq([name]) {
@@ -41,12 +40,12 @@ fn check_listing(list: &[u8], name: &str) -> Result<(), String> {
 }
 
 // Pass the same verified bytes to both commands. Never allow tar to create paths.
+#[cfg(unix)]
 async fn tar(bytes: &[u8], args: &[&str]) -> Result<Vec<u8>, String> {
-    #[cfg(windows)]
-    let exe = PathBuf::from(std::env::var_os("SystemRoot").ok_or("home")?).join("System32/tar.exe");
-    #[cfg(unix)]
-    let exe = "/usr/bin/tar";
-    let mut child = command(exe)
+    use std::process::Stdio;
+    use tokio::io::AsyncWriteExt;
+
+    let mut child = super::command("/usr/bin/tar")
         .env_remove("TAR_OPTIONS")
         .args(args)
         .stdin(Stdio::piped())
@@ -72,14 +71,41 @@ async fn tar(bytes: &[u8], args: &[&str]) -> Result<Vec<u8>, String> {
     Ok(out.stdout)
 }
 
-async fn unpack(bytes: &[u8]) -> Result<Vec<u8>, String> {
-    let (list, extract, name) = if cfg!(windows) {
-        ("-tf", "-xOf", "iori-web.exe")
-    } else {
-        ("-tzf", "-xzOf", "iori-web")
-    };
-    check_listing(&tar(bytes, &[list, "-"]).await?, name)?;
-    tar(bytes, &[extract, "-", name]).await
+#[cfg(unix)]
+async fn unpack_tar(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let name = "iori-web";
+    check_listing(&tar(bytes, &["-tzf", "-"]).await?, name)?;
+    tar(bytes, &["-xzOf", "-", name]).await
+}
+
+#[cfg(any(windows, test))]
+fn unpack_zip(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    use std::io::{Cursor, Read};
+
+    const MAX_BINARY_BYTES: u64 = 256 * 1024 * 1024;
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|_| "archive")?;
+    if archive.len() != 1 {
+        return Err("archive".into());
+    }
+    // zip keeps only the last entry for each name. It must also be the first.
+    let first_header = archive.central_directory_start();
+    let entry = archive.by_index(0).map_err(|_| "archive")?;
+    if entry.central_header_start() != first_header
+        || entry.name() != "iori-web.exe"
+        || entry.is_symlink()
+        || !(1..=MAX_BINARY_BYTES).contains(&entry.size())
+    {
+        return Err("archive".into());
+    }
+    let mut binary = Vec::with_capacity(entry.size() as usize);
+    entry
+        .take(MAX_BINARY_BYTES + 1)
+        .read_to_end(&mut binary)
+        .map_err(|_| "archive")?;
+    if binary.is_empty() || binary.len() as u64 > MAX_BINARY_BYTES {
+        return Err("archive".into());
+    }
+    Ok(binary)
 }
 
 fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -128,7 +154,12 @@ pub(super) async fn download(app: &AppHandle, paths: &Paths) -> Result<Staged, S
         .map_err(|_| "download")?;
     stage(app, "verify");
     verify(&bytes, &hash)?;
-    let binary = unpack(&bytes).await?;
+    #[cfg(unix)]
+    let binary = unpack_tar(&bytes).await?;
+    #[cfg(windows)]
+    let binary = tokio::task::spawn_blocking(move || unpack_zip(&bytes))
+        .await
+        .map_err(|_| "archive")??;
     paths.prepare().await?;
     let staged = Staged(paths.bin.with_extension("new"));
     remove_file(&staged.0)?;
@@ -168,20 +199,83 @@ pub(super) fn save_version(bin: &Path, version: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn rejects_extra_entries_and_traversal_for_both_archives() {
-        for name in ["iori-web", "iori-web.exe"] {
-            check_listing(format!("{name}\r\n").as_bytes(), name).unwrap();
-            for entry in [
-                format!("../{name}"),
-                format!("/{name}"),
-                format!("..\\{name}"),
-                format!("C:\\{name}"),
-                format!("{name}\n../escape"),
-                format!("{name}\n{name}"),
-            ] {
-                assert!(check_listing(entry.as_bytes(), name).is_err());
+    use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
+
+    fn zip_bytes(method: CompressionMethod, entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut writer = ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = SimpleFileOptions::default().compression_method(method);
+        for &(name, contents) in entries {
+            if name.ends_with('/') {
+                writer.add_directory(name, options).unwrap();
+            } else {
+                writer.start_file(name, options).unwrap();
+                writer.write_all(contents).unwrap();
             }
+        }
+        writer.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn unpacks_stored_and_deflated_windows_binary() {
+        let binary = b"MZ\x00\xffiori-web";
+        for method in [CompressionMethod::Stored, CompressionMethod::Deflated] {
+            let bytes = zip_bytes(method, &[("iori-web.exe", binary)]);
+            assert_eq!(unpack_zip(&bytes).unwrap(), binary);
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_windows_archives() {
+        let stored = CompressionMethod::Stored;
+        for bytes in [
+            zip_bytes(stored, &[]),
+            zip_bytes(stored, &[("iori-web.exe", b"MZ"), ("extra.txt", b"x")]),
+            zip_bytes(stored, &[("iori-web.exe/", b"")]),
+            zip_bytes(stored, &[("iori-web.exe", b"")]),
+            b"broken zip".to_vec(),
+        ] {
+            assert_eq!(unpack_zip(&bytes), Err("archive".into()));
+        }
+        for name in [
+            "../iori-web.exe",
+            "/iori-web.exe",
+            r"..\iori-web.exe",
+            r"C:\iori-web.exe",
+            "other.exe",
+        ] {
+            let bytes = zip_bytes(stored, &[(name, b"MZ")]);
+            assert_eq!(unpack_zip(&bytes), Err("archive".into()), "{name}");
+        }
+    }
+
+    #[test]
+    fn rejects_duplicate_windows_binary() {
+        // ZipWriter rejects duplicate names. Rename the second file in both headers.
+        let mut bytes = zip_bytes(
+            CompressionMethod::Stored,
+            &[("iori-web.exe", b"MZ"), ("iori-web.ex2", b"MZ")],
+        );
+        let alias = b"iori-web.ex2";
+        while let Some(start) = bytes.windows(alias.len()).position(|name| name == alias) {
+            bytes[start..start + alias.len()].copy_from_slice(b"iori-web.exe");
+        }
+        assert_eq!(unpack_zip(&bytes), Err("archive".into()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_extra_entries_and_traversal_in_tar_listing() {
+        let name = "iori-web";
+        check_listing(format!("{name}\r\n").as_bytes(), name).unwrap();
+        for entry in [
+            format!("../{name}"),
+            format!("/{name}"),
+            format!("..\\{name}"),
+            format!("C:\\{name}"),
+            format!("{name}\n../escape"),
+            format!("{name}\n{name}"),
+        ] {
+            assert!(check_listing(entry.as_bytes(), name).is_err());
         }
     }
     #[test]
