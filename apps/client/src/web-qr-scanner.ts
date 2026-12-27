@@ -97,11 +97,30 @@ function nextFrame(video: HTMLVideoElement, signal: AbortSignal) {
   });
 }
 
+export function readBrowserInvitationQr(value: string, origin: string) {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return "invalid";
+  }
+  if (url.pathname !== "/" || !/^https?:$/.test(url.protocol)) return "invalid";
+  const code = new URLSearchParams(url.hash.slice(1)).get("invite")?.trim();
+  if (!code) return "invalid";
+  if (url.origin !== origin) return "other-origin";
+  return { code };
+}
+
+export type WebQrStatus = "scanning" | "invalid" | "other-origin";
+export type WebQrResult =
+  { value: string; invite: Invite } | { code: string } | { error: string };
+
 export async function scanWebQrInvitation(
   video: HTMLVideoElement,
   signal: AbortSignal,
-  onStatus: (status: "scanning" | "invalid") => void,
-): Promise<{ value: string; invite: Invite } | { error: string } | undefined> {
+  onStatus: (status: WebQrStatus) => void,
+  mode: "host" | "browser" = "host",
+): Promise<WebQrResult | undefined> {
   let stream: MediaStream | undefined;
   const release = () => {
     if (!stream) return;
@@ -122,19 +141,30 @@ export async function scanWebQrInvitation(
     await video.play();
     if (signal.aborted) return;
     playing = true;
-    onStatus("scanning");
+    let status: WebQrStatus = "scanning";
+    onStatus(status);
     const decode = await createWebQrDecoder();
     while (!signal.aborted) {
       const values = await decode(video);
       if (signal.aborted) return;
+      let warning: WebQrStatus = "invalid";
       for (const value of values) {
+        if (mode === "browser") {
+          const result = readBrowserInvitationQr(value, location.origin);
+          if (typeof result !== "string") return result;
+          if (result === "other-origin") warning = result;
+          continue;
+        }
         try {
           return { value, invite: inviteFromText(value) };
         } catch {
           // A frame can contain both an unrelated QR code and a Host invitation.
         }
       }
-      if (values.length) onStatus("invalid");
+      if (values.length && warning !== status) {
+        status = warning;
+        onStatus(status);
+      }
       await nextFrame(video, signal);
     }
   } catch (error) {

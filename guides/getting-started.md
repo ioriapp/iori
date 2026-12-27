@@ -13,6 +13,7 @@ If you work on one PC, you only need the first section. If your project lives on
 Install the desktop app (iori Client) on the PC you’ll use to interact with your project.
 
 - **Windows (x64)** — Run the [installer (.exe)](https://github.com/ioriapp/iori/releases/latest/download/iori-setup-windows-x64.exe). SmartScreen may warn you because the installer is unsigned. Check where you downloaded it from before proceeding.
+- **macOS (Apple Silicon)** — Open the [disk image (.dmg)](https://github.com/ioriapp/iori/releases/latest/download/iori-macos-arm64.dmg), drag iori to Applications and open it from there. macOS may block the first launch because iori lacks an Apple Developer ID signature and notarization. Only if you trust the download and have verified it came unchanged from the official release, choose [System Settings → Privacy & Security → Open Anyway](https://support.apple.com/102445).
 - **Linux (x64, Ubuntu 22.04 or Debian 12 and later)** — The app needs an OS keyring (Secret Service) to store its private key. Choose one of the following downloads and run the corresponding commands in your download directory.
   - For the [Debian package](https://github.com/ioriapp/iori/releases/latest/download/iori-linux-x64.deb), run `sudo apt install ./iori-linux-x64.deb`.
   - For the [AppImage](https://github.com/ioriapp/iori/releases/latest/download/iori-linux-x64.AppImage), run `chmod +x iori-linux-x64.AppImage` to make it executable, then `./iori-linux-x64.AppImage` to launch it.
@@ -20,7 +21,7 @@ Install the desktop app (iori Client) on the PC you’ll use to interact with yo
 ### 2. Set up iori Host on the same PC
 
 1. Launch the desktop app and choose **Set up iori Host**. The Host works with your project files and runs command-line tools (CLIs) such as Claude Code and Codex.
-2. Check **This device’s name** and select **This PC** under **Destination**. On Windows, you can clear **Allow connections from other devices** if you plan to work only on this PC.
+2. Check **This device’s name** and select **This PC** (**This Mac** on macOS) under **Destination**. On Windows, you can clear **Allow connections from other devices** if you plan to work only on this PC.
 3. Choose **Install**. If you’re allowing connections from other devices on Windows, approve the User Account Control prompt.
 
 <picture>
@@ -52,18 +53,24 @@ On the start screen, choose the CLI you signed in to. If you’ve set up a Team,
 
 When the CLI appears in the terminal, type a request such as “How do I run this project?” and press Enter.
 
-## Connect the Android app to the same Host
+## Connect to the same Host from Android or iPhone
 
-### 1. Install the Android app
+### 1. Start the WebUI and register your phone
 
-On Android, download and open the [APK (arm64)](https://github.com/ioriapp/iori/releases/latest/download/iori-android-arm64.apk). If prompted, allow installations from the app you used to open the APK, then return to the installer. You can also use [Obtainium](https://github.com/ImranR98/Obtainium) for updates.
+Follow the [self-hosted WebUI guide](self-hosted-webui.md) to run `iori-web` on the Host PC or a server that can reach it. Use HTTPS on a trusted LAN or VPN. Never expose the WebUI directly to the internet.
+
+To use the WebUI as a progressive web app (PWA) on iPhone, open it in Safari, choose **Share → Add to Home Screen**, turn on **Open as Web App** and tap **Add**.
+
+Open the WebUI from your home screen or browser and register it using the invitation code from `iori-web`.
+
+We no longer distribute APKs. If you use the Android app, see [how to switch](self-hosted-webui.md#switch-from-the-android-app).
 
 ### 2. Allow connections on the PC
 
-Connect your PC and Android device to the same LAN or VPN. In the desktop app, go to **Settings**, select the Host, and open **Connection**.
+Skip to the next step if the standalone `iori-web` executable runs on the Host PC. If it connects from a different machine or a Docker container, open **Settings** in the desktop app, select the Host and open **Connection**.
 
 - **Windows** — If connections are already allowed, continue to the next step. Otherwise, choose **Allow connections from other devices** and approve the User Account Control (UAC) prompt. Windows Firewall will allow incoming connections to iori Host on all network profiles.
-- **Linux** — If you use a firewall, allow incoming UDP traffic on the port shown.
+- **Linux and macOS** — If you use a firewall, allow incoming UDP traffic on the port shown.
 
 ### 3. Display the invitation QR code on the PC
 
@@ -74,19 +81,13 @@ In the desktop app’s **Settings**, open **Devices** for the same Host and choo
   <img src="../docs/images/getting-started-invite-dark.png" alt="An invitation QR code and invitation code in Devices settings on the PC">
 </picture>
 
-### 4. Scan the QR code on Android
+### 4. Add the Host to the WebUI
 
-1. Open the Android app and choose **Scan QR code**. Allow camera access if prompted and scan the QR code on your PC. To connect without a camera, paste the code into **Invitation** and choose **Continue**.
-2. Check the Host and the name of your Android device, then choose **Register**.
-3. Select the project you opened on your PC from the list on Android and open the same conversation.
+1. In the WebUI on your phone, choose **Scan QR code** and scan the Host invitation on your PC. To connect without a camera, paste the Host invitation code and choose **Continue**.
+2. Check the destination, enter an **iori-web device name** and choose **Register**. **Every browser registered with this WebUI can control the Host.**
+3. Select the project you opened on your PC from the list on your phone and open the same conversation.
 
-See [Remote access](remote-access.md) to connect away from home or receive notifications via UnifiedPush when the app is closed.
-
-## Use a browser or PWA
-
-`iori-web` is the WebUI server that connects your browser to the Host. Run it on the same PC as the Host or on a server that can reach it. Use HTTPS on a trusted LAN or VPN. Never expose the WebUI directly to the internet.
-
-The [self-hosted WebUI guide](self-hosted-webui.md) explains how to run `iori-web` standalone or in Docker, register a browser, and connect to your Host. You can also add the WebUI to your home screen as a progressive web app (PWA). Support for iOS and iPadOS is planned, pending testing on physical devices.
+You can also set up [remote access](remote-access.md) and [push notifications](self-hosted-webui.md#push-notifications).
 
 ## Install the Host on another machine
 
@@ -107,7 +108,9 @@ If you don’t have administrator privileges on Windows, set up the Host directl
 
 Run the command for your platform on the remote machine as the user who will run the CLI.
 
-**Linux**
+**Linux and macOS (Apple Silicon)**
+
+The macOS command requires OpenSSL 3. You can also install locally using **This Mac** in the desktop app. The SSH installer does not support Mac destinations.
 
 ```sh
 curl -fsSL https://github.com/ioriapp/iori/releases/latest/download/install.sh | sh
@@ -124,7 +127,7 @@ On Windows, this command leaves the firewall settings unchanged. On the PC where
 The installer displays a QR code and an invitation code after the first installation. To issue another invitation later, run `iori-host invite` on the remote machine.
 
 1. In the desktop app on your local PC, choose **Connect with an invitation**. If you already use another Host, find this option under **Settings → Add iori Host**.
-2. Paste the code and choose **Continue**. On Android, you can scan the QR code.
+2. Paste the code and choose **Continue**.
 3. Check the destination and choose **Register**.
 
 Once connected, sign in to the CLI on the remote machine and [open the project](#3-sign-in-to-your-cli-and-open-a-project) on that Host from your local app.
@@ -133,5 +136,7 @@ Once connected, sign in to the CLI on the remote machine and [open the project](
 
 1. Update the app in **Settings → This device → General**. To include pre-releases, first enable **Receive development versions**.
 2. In **Settings**, open **Version** for each Host and choose **Update iori Host** to match the app’s version.
+
+After updating iori on macOS, you may need to [grant keychain access again](https://support.apple.com/guide/keychain-access/kyca1331/mac). Check that the request is from the updated iori app and enter your login keychain password to allow access.
 
 Work continues during Host updates when the Terminal daemon that runs your CLI is compatible. If replacing the daemon would interrupt your work, the app asks you to confirm before stopping it. If you update using the installation commands above, the installer displays a warning and proceeds without waiting for confirmation.

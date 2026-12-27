@@ -13,7 +13,9 @@ const buildClient = !process.argv.includes("--host-only");
 if (!buildHost && !buildClient)
   throw new Error("--host-only と --client-only は同時に指定できません");
 const remote = `${home}/.local/iori-release-build-${Date.now()}`;
-const archive = path.join(output, "macos-source.tar");
+// build.mjs owns the shared git archive. Only standalone runs package the worktree.
+const releaseArchive = process.env.IORI_RELEASE_MACOS_ARCHIVE;
+const archive = releaseArchive ?? path.join(output, "macos-source.tar");
 const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
 const ssh = (script) => command("ssh", [host, script]);
 const assets = [];
@@ -21,12 +23,13 @@ await mkdir(output, { recursive: true });
 let failure;
 try {
   await ssh(`mkdir -p ${quote(remote)}`);
-  await createSourceArchive(root, archive);
+  if (!releaseArchive) await createSourceArchive(root, archive);
   await command("scp", [archive, `${host}:${remote}/source.tar`]);
   await runMacosBeforeBuildHook();
   await ssh(`set -eu
 cd ${quote(remote)}
 tar -mxf source.tar
+export COPYFILE_DISABLE=1
 rm source.tar
 node --input-type=module -e 'import { refreshSourceMtimes } from "./verification/native/source.mjs"; await refreshSourceMtimes(".")'
 export CARGO_TARGET_DIR=${quote(`${home}/.local/iori-cache/cargo-target`)}
@@ -42,7 +45,7 @@ tar -czf iori-host-macos-arm64.tar.gz -C host .`
 ${
   buildClient
     ? `rm -rf "$CARGO_TARGET_DIR/release/bundle/macos"
-pnpm --filter @iori/client tauri build --bundles app
+${releaseArchive ? "IORI_RELEASE_BUILD=1 " : ""}pnpm --filter @iori/client tauri build --bundles app
 tar -czf iori-macos-arm64.app.tar.gz -C "$CARGO_TARGET_DIR/release/bundle/macos" iori.app
 mkdir dmg-stage
 cp -R "$CARGO_TARGET_DIR/release/bundle/macos/iori.app" dmg-stage/
@@ -65,7 +68,7 @@ rm -rf dmg-stage`
   throw error;
 } finally {
   const cleanup = await Promise.allSettled([
-    rm(archive, { force: true }),
+    ...(!releaseArchive ? [rm(archive, { force: true })] : []),
     ssh(`rm -rf -- ${quote(remote)}`),
   ]);
   for (const result of cleanup) {

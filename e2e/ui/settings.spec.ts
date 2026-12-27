@@ -154,6 +154,128 @@ test(
 );
 
 test(
+  "キーボード設定で下へ移動を繰り返しても行とボタンが画面内に残る",
+  { tag: "@phone" },
+  async ({ page, registeredApp: app }) => {
+    await app.open(page);
+    await page.getByRole("button", { name: "Settings", exact: true }).tap();
+    await page.getByRole("button", { name: "Keyboard", exact: true }).tap();
+    const band = page.getByRole("list", { name: "Key band" });
+    const down = page.getByRole("button", { name: "Esc Move down" });
+    const row = band.getByRole("listitem").filter({ has: down });
+    const keys = band.getByRole("code");
+    await expect(keys.first()).toHaveText("Esc");
+    const count = await keys.count();
+    for (let position = 1; position < count; position++) {
+      await down.tap();
+      await expect(keys.nth(position)).toHaveText("Esc");
+      await expect(row).toBeInViewport({ ratio: 1 });
+      await expect(down).toBeInViewport({ ratio: 1 });
+    }
+    await expect(
+      row.getByRole("button", { name: "Esc Drag to reorder" }),
+    ).toBeFocused();
+  },
+);
+
+test(
+  "キーボード設定でドラッグ中の行が浮き、Escapeで設定を閉じずに元の順序に戻る",
+  { tag: "@phone" },
+  async ({ page, registeredApp: app }) => {
+    await app.open(page);
+    await page.getByRole("button", { name: "Settings", exact: true }).tap();
+    await page.getByRole("button", { name: "Keyboard", exact: true }).tap();
+    const band = page.getByRole("list", { name: "Key band" });
+    const keys = band.getByRole("code").filter({ hasText: /^(Esc|Ctrl|Alt)$/ });
+    const handle = page.getByRole("button", { name: "Esc Drag to reorder" });
+    const row = band.getByRole("listitem").filter({ has: handle });
+    await keys.last().scrollIntoViewIfNeeded();
+    await handle.hover();
+    await page.mouse.down();
+    await keys.nth(1).hover();
+    await keys.last().hover();
+    await expect(row).toHaveAttribute("data-iori-dragging", "true");
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await expect(row).not.toHaveAttribute("data-iori-dragging", "true");
+    await expect(keys).toHaveText(["Esc", "Ctrl", "Alt"]);
+  },
+);
+
+test(
+  "キーボード設定でキーにabを入力しても先頭のAだけを追加しない",
+  { tag: "@phone" },
+  async ({ page, registeredApp: app }) => {
+    await app.open(page);
+    await page.getByRole("button", { name: "Settings", exact: true }).tap();
+    await page.getByRole("button", { name: "Keyboard", exact: true }).tap();
+    await page.getByRole("button", { name: "Add a key" }).tap();
+    const key = page.getByRole("textbox", { name: "Key", exact: true });
+    await key.fill("ab");
+    await page.getByRole("button", { name: "Add", exact: true }).tap();
+    await expect(page.getByRole("alert")).toHaveText(
+      "Enter one key or one text string.",
+    );
+    await expect(key).toHaveValue("ab");
+    await expect(page.getByRole("code").filter({ hasText: /^A$/ })).toHaveCount(
+      0,
+    );
+  },
+);
+
+test(
+  "キーボード設定でつまみを離さずにキーを2つ下へ、続いて2つ上へドラッグできる",
+  { tag: "@phone" },
+  async ({ page, registeredApp: app }) => {
+    await app.open(page);
+    await page.getByRole("button", { name: "Settings", exact: true }).tap();
+    await page.getByRole("button", { name: "Keyboard", exact: true }).tap();
+    const band = page.getByRole("list", { name: "Key band" });
+    const rows = band.getByRole("listitem").filter({
+      has: page.getByRole("code").filter({ hasText: /^(Esc|Ctrl|Alt)$/ }),
+    });
+    const keys = rows.getByRole("code");
+    const handle = band.getByRole("button", { name: "Esc Drag to reorder" });
+    await keys.last().scrollIntoViewIfNeeded();
+    const session = await page.context().newCDPSession(page);
+    const moveToKey = async (position: number) => {
+      const box = (await keys.nth(position).boundingBox())!;
+      await session.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }],
+      });
+    };
+    try {
+      for (const [start, middle, end] of [
+        [0, 1, 2],
+        [2, 1, 0],
+      ] as const) {
+        const grip = (await handle.boundingBox())!;
+        await session.send("Input.dispatchTouchEvent", {
+          type: "touchStart",
+          touchPoints: [
+            { x: grip.x + grip.width / 2, y: grip.y + grip.height / 2 },
+          ],
+        });
+        // Start the drag within the same row, then cross both neighbours.
+        await moveToKey(start);
+        for (const position of [middle, end]) {
+          await moveToKey(position);
+          await expect(rows.nth(position)).not.toHaveCSS("transform", "none");
+        }
+        await session.send("Input.dispatchTouchEvent", {
+          type: "touchEnd",
+          touchPoints: [],
+        });
+        await expect(keys.nth(end)).toHaveText("Esc");
+      }
+    } finally {
+      await session.detach();
+    }
+  },
+);
+
+test(
   "狭い画面で文字を拡大してもキーバーのキー名と表示スイッチを一緒に確認できる",
   { tag: ["@phone", "@web-only"] },
   async ({ page, registeredApp: app }) => {

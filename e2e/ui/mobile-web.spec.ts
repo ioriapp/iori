@@ -11,7 +11,9 @@ import {
   visibleTerminal,
 } from "./fixtures/test.ts";
 
-test.describe("モバイルブラウザ", { tag: ["@phone", "@web-only"] }, () => {
+const mobileWeb = { tag: ["@phone", "@web-only", "@webkit-smoke"] };
+
+test.describe("モバイルブラウザ", mobileWeb, () => {
   async function openTerminal(page: Page, app: App) {
     await app.open(page);
     await openFolder(page, app, true);

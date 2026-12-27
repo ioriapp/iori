@@ -107,7 +107,7 @@ export function PendingNotificationsDialog({
             size="sm"
             className="mobile:min-h-[40px]"
             data-iori-action="pending-notifications-details"
-            onPointerDown={(event) => event.preventDefault()}
+            onMouseDown={(event) => event.preventDefault()}
           >
             {t("Details")}
           </Button>

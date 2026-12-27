@@ -27,9 +27,11 @@ export async function prepareHostDistribution(
   await mkdir(updateRoot, { recursive: true });
   const publicKey = await prepareSigning(updateRoot, "Host");
   const windows = process.platform === "win32";
-  // The Windows parent transfers this run's CA and server certificate before starting this runner.
-  if (!windows) await prepareTls(updateRoot, "Windows");
-  const location = endpoint(windows ? "Android" : "Windows");
+  const macos = process.platform === "darwin";
+  // Windows receives a loopback certificate from the parent. macOS serves locally.
+  const platform = windows || macos ? "Android" : "Windows";
+  if (!windows) await prepareTls(updateRoot, platform);
+  const location = endpoint(platform);
   const distribution = process.env.IORI_WEB_HOST_DISTRIBUTION;
   async function extractZip(archive, destination) {
     const quote = (value) => "'" + value.replaceAll("'", "''") + "'";
@@ -84,7 +86,9 @@ export async function prepareHostDistribution(
   const asset =
     process.platform === "win32"
       ? "iori-host-windows-x64.zip"
-      : "iori-host-linux-x64.tar.gz";
+      : macos
+        ? "iori-host-macos-arm64.tar.gz"
+        : "iori-host-linux-x64.tar.gz";
   const extension = windows ? ".zip" : ".tar.gz";
   let active = previousZip ? "good" : "bad";
   const requests = [];
@@ -154,7 +158,9 @@ export async function prepareHostDistribution(
           ["bad", bad],
         ];
     for (const [name, directory] of versions) {
-      if (windows) {
+      if (macos && targetArchive && name === "good") {
+        await cp(targetArchive, join(updateRoot, name + extension));
+      } else if (windows) {
         const ps = (value) => "'" + value.replaceAll("'", "''") + "'";
         const script = `$ErrorActionPreference='Stop';Add-Type -AssemblyName System.IO.Compression.FileSystem;[IO.Compression.ZipFile]::CreateFromDirectory(${ps(directory)}, ${ps(join(updateRoot, name + extension))})`;
         await run("powershell.exe", [

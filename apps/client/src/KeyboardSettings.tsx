@@ -1,6 +1,27 @@
 import { FieldRow, SettingsSection } from "./components/page-layout.tsx";
-import { useRef, useState } from "react";
-import type { PointerEvent } from "react";
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import {
+  closestCenter,
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+} from "@dnd-kit/core";
+import {
+  arrayMove,
+  SortableContext,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
+import { cn } from "cn";
 import {
   ArrowDown,
   ArrowUp,
@@ -57,11 +78,16 @@ export function KeyboardSettings({
   >({ ctrl: false, alt: false, shift: false });
   const [sendEnter, setSendEnter] = useState(false);
   const [keyError, setKeyError] = useState("");
-  const draggedId = useRef<string | null>(null);
+  const pendingRow = useRef<PendingRow | null>(null);
   const keyInputRef = useRef<HTMLInputElement>(null);
+  const specialKeyRef = useRef<HTMLButtonElement>(null);
   const textInputRef = useRef<HTMLInputElement>(null);
-  const layoutRef = useRef(layout);
-  layoutRef.current = layout;
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+    }),
+  );
   const actions = {
     "action:inputMode": {
       label: `${t("Batch")} / ${t("Live")}`,
@@ -84,55 +110,40 @@ export function KeyboardSettings({
 
   const jumpToAddKey = () => {
     const target =
-      keyInputRef.current && !keyInputRef.current.disabled
-        ? keyInputRef.current
-        : textInputRef.current;
+      specialKey !== typedKey
+        ? specialKeyRef.current
+        : keyInputRef.current && !keyInputRef.current.disabled
+          ? keyInputRef.current
+          : textInputRef.current;
     if (!target) return;
     target.scrollIntoView?.({ behavior: "smooth", block: "center" });
     target.focus({ preventScroll: true });
   };
 
   const reorderKeys = (sourceId: string, targetId: string) => {
-    const current = layoutRef.current;
     if (sourceId === targetId) return;
-    const from = current.orderedIds.indexOf(sourceId);
-    const to = current.orderedIds.indexOf(targetId);
+    const from = layout.orderedIds.indexOf(sourceId);
+    const to = layout.orderedIds.indexOf(targetId);
     if (from < 0 || to < 0) return;
-    const orderedIds = [...current.orderedIds];
-    const [item] = orderedIds.splice(from, 1);
-    orderedIds.splice(to, 0, item!);
-    const visible = new Set(current.visibleIds);
+    const orderedIds = arrayMove(layout.orderedIds, from, to);
+    const visible = new Set(layout.visibleIds);
     onChange({
-      ...current,
+      ...layout,
       orderedIds,
       visibleIds: orderedIds.filter((id) => visible.has(id)),
     });
   };
 
-  const moveKeyBy = (id: string, delta: -1 | 1) => {
-    const index = entries.findIndex((entry) => entry.id === id);
+  const moveKeyBy = (
+    index: number,
+    delta: -1 | 1,
+    button: HTMLButtonElement,
+  ) => {
+    const source = entries[index];
     const target = entries[index + delta];
-    if (target) reorderKeys(id, target.id);
-  };
-
-  const dragStart = (id: string, event: PointerEvent<HTMLButtonElement>) => {
-    event.preventDefault();
-    draggedId.current = id;
-    event.currentTarget.setPointerCapture(event.pointerId);
-  };
-  const dragMove = (event: PointerEvent<HTMLButtonElement>) => {
-    const source = draggedId.current;
-    if (!source) return;
-    const row = document
-      .elementFromPoint(event.clientX, event.clientY)
-      ?.closest<HTMLElement>("[data-key-id]");
-    const target = row?.dataset.keyId;
-    if (target) reorderKeys(source, target);
-  };
-  const dragEnd = (event: PointerEvent<HTMLButtonElement>) => {
-    draggedId.current = null;
-    if (event.currentTarget.hasPointerCapture(event.pointerId))
-      event.currentTarget.releasePointerCapture(event.pointerId);
+    if (!source || !target) return;
+    pendingRow.current = { id: source.id, button };
+    reorderKeys(source.id, target.id);
   };
 
   const setVisible = (id: string, visible: boolean) => {
@@ -160,15 +171,19 @@ export function KeyboardSettings({
     });
 
   const addKey = () => {
+    const hasKey = specialKey !== typedKey || keyValue.trim() !== "";
+    if (
+      hasKey === Boolean(textValue) ||
+      (specialKey === typedKey && keyValue.length > 1) ||
+      (textValue && !textValue.trim())
+    ) {
+      setKeyError(t("Enter one key or one text string."));
+      return;
+    }
     const key =
       specialKey !== typedKey
         ? specialKey
         : normalizeShortcutKeyInput(keyValue);
-    const hasKey = specialKey !== typedKey || keyValue.trim() !== "";
-    if (hasKey === Boolean(textValue)) {
-      setKeyError(t("Enter one key or one text string."));
-      return;
-    }
     const id = `custom-${randomUuid()}`;
     const added: TerminalCustomKey | undefined = textValue
       ? { id, kind: "text", text: textValue, enter: sendEnter }
@@ -186,6 +201,7 @@ export function KeyboardSettings({
       setKeyError(t("This key cannot be sent to a terminal."));
       return;
     }
+    pendingRow.current = { id };
     onChange({
       ...layout,
       orderedIds: [...layout.orderedIds, id],
@@ -257,132 +273,133 @@ export function KeyboardSettings({
             data-iori-field="keyboard-show-button-names"
           />
         </FieldRow>
-        <div
-          className="section-rows @container/keys"
-          role="list"
-          aria-label={t("Key band")}
+        <DndContext
+          sensors={sensors}
+          collisionDetection={closestCenter}
+          autoScroll
+          onDragEnd={({ active, over }) => {
+            if (over) reorderKeys(String(active.id), String(over.id));
+          }}
         >
-          {entries.map((row, index) => (
+          <SortableContext
+            items={entries}
+            strategy={verticalListSortingStrategy}
+          >
             <div
-              className="flex min-h-10 flex-wrap items-center gap-2 py-2.5 @md/keys:flex-nowrap"
-              key={row.id}
-              role="listitem"
-              data-key-id={row.id}
-              data-iori-key-row={row.id}
+              className="section-rows @container/keys"
+              role="list"
+              aria-label={t("Key band")}
             >
-              <button
-                type="button"
-                className="grid size-7 shrink-0 cursor-grab touch-none place-items-center rounded-md border-0 bg-transparent text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 active:cursor-grabbing pointer-coarse:min-h-[40px] pointer-coarse:min-w-[40px]"
-                aria-label={`${row.label} ${t("Drag to reorder")}`}
-                title={t("Drag to reorder")}
-                onPointerDown={(event) => dragStart(row.id, event)}
-                onPointerMove={dragMove}
-                onPointerUp={dragEnd}
-                onPointerCancel={dragEnd}
-                onLostPointerCapture={() => {
-                  draggedId.current = null;
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === "ArrowUp") {
-                    event.preventDefault();
-                    moveKeyBy(row.id, -1);
-                  } else if (event.key === "ArrowDown") {
-                    event.preventDefault();
-                    moveKeyBy(row.id, 1);
-                  }
-                }}
-              >
-                <GripVertical className="size-3.5" aria-hidden="true" />
-              </button>
-              {row.kind === "action" ? (
-                <span className="flex min-w-0 flex-1 items-center gap-2 text-sm text-foreground [overflow-wrap:anywhere]">
-                  <row.Icon className="size-4 shrink-0" aria-hidden="true" />
-                  {row.label}
-                </span>
-              ) : (
-                <code className="min-w-0 flex-1 font-mono text-sm text-foreground [overflow-wrap:anywhere]">
-                  {row.label}
-                </code>
-              )}
-              <div className="order-last flex min-w-0 basis-full items-center gap-0.5 @md/keys:order-none @md/keys:basis-auto">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  disabled={index === 0}
-                  aria-label={`${row.label} ${t("Move up")}`}
-                  title={t("Move up")}
-                  data-iori-action="keyboard-key-move-up"
-                  onClick={() => moveKeyBy(row.id, -1)}
+              {entries.map((row, index) => (
+                <SortableKeyRow
+                  key={row.id}
+                  id={row.id}
+                  label={row.label}
+                  gripTitle={t("Drag to reorder")}
+                  pendingRow={pendingRow}
+                  onMove={(delta, button) => moveKeyBy(index, delta, button)}
                 >
-                  <ArrowUp className="size-3.5" aria-hidden="true" />
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  disabled={index === entries.length - 1}
-                  aria-label={`${row.label} ${t("Move down")}`}
-                  title={t("Move down")}
-                  data-iori-action="keyboard-key-move-down"
-                  onClick={() => moveKeyBy(row.id, 1)}
-                >
-                  <ArrowDown className="size-3.5" aria-hidden="true" />
-                </Button>
-                {row.kind === "key" && !row.custom && (
-                  <Select
-                    value={layout.swipeUp[row.id] ?? "none"}
-                    onValueChange={(value) =>
-                      onChange({
-                        ...layout,
-                        swipeUp: {
-                          ...layout.swipeUp,
-                          [row.id]: value === "none" ? null : value,
-                        },
-                      })
-                    }
-                  >
-                    <SelectTrigger
-                      size="sm"
-                      className="ml-1.5 min-w-0 flex-1 @md/keys:w-24 @md/keys:flex-none"
-                      aria-label={`${row.label} ${t("Swipe up")}`}
-                      data-iori-swipe-key={row.id}
+                  {row.kind === "action" ? (
+                    <span className="flex min-w-0 flex-1 items-center gap-2 text-sm text-foreground [overflow-wrap:anywhere]">
+                      <row.Icon
+                        className="size-4 shrink-0"
+                        aria-hidden="true"
+                      />
+                      {row.label}
+                    </span>
+                  ) : (
+                    <code className="min-w-0 flex-1 font-mono text-sm text-foreground [overflow-wrap:anywhere]">
+                      {row.label}
+                    </code>
+                  )}
+                  <div className="order-last flex min-w-0 basis-full items-center gap-0.5 @md/keys:order-none @md/keys:basis-auto">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      disabled={index === 0}
+                      aria-label={`${row.label} ${t("Move up")}`}
+                      title={t("Move up")}
+                      data-iori-action="keyboard-key-move-up"
+                      onClick={(event) =>
+                        moveKeyBy(index, -1, event.currentTarget)
+                      }
                     >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="none">{t("None")}</SelectItem>
-                      {swipeTargets.map((target) => (
-                        <SelectItem key={target.id} value={target.id}>
-                          {target.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                )}
-                {row.kind === "key" && row.custom && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    className="ml-auto @md/keys:ml-1.5"
-                    aria-label={`${row.label} ${t("Remove")}`}
-                    title={t("Remove")}
-                    data-iori-action="keyboard-key-remove"
-                    onClick={() => removeKey(row.id)}
-                  >
-                    <Trash2 className="size-3.5" aria-hidden="true" />
-                  </Button>
-                )}
-              </div>
-              <Switch
-                checked={row.visible}
-                onCheckedChange={(value) => setVisible(row.id, value)}
-                aria-label={t("Show “{key}”").replace("{key}", () => row.label)}
-              />
+                      <ArrowUp className="size-3.5" aria-hidden="true" />
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      disabled={index === entries.length - 1}
+                      aria-label={`${row.label} ${t("Move down")}`}
+                      title={t("Move down")}
+                      data-iori-action="keyboard-key-move-down"
+                      onClick={(event) =>
+                        moveKeyBy(index, 1, event.currentTarget)
+                      }
+                    >
+                      <ArrowDown className="size-3.5" aria-hidden="true" />
+                    </Button>
+                    {row.kind === "key" && !row.custom && (
+                      <Select
+                        value={layout.swipeUp[row.id] ?? "none"}
+                        onValueChange={(value) =>
+                          onChange({
+                            ...layout,
+                            swipeUp: {
+                              ...layout.swipeUp,
+                              [row.id]: value === "none" ? null : value,
+                            },
+                          })
+                        }
+                      >
+                        <SelectTrigger
+                          size="sm"
+                          className="ml-1.5 min-w-0 flex-1 @md/keys:w-24 @md/keys:flex-none"
+                          aria-label={`${row.label} ${t("Swipe up")}`}
+                          data-iori-swipe-key={row.id}
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="none">{t("None")}</SelectItem>
+                          {swipeTargets.map((target) => (
+                            <SelectItem key={target.id} value={target.id}>
+                              {target.label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    )}
+                    {row.kind === "key" && row.custom && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        className="ml-auto @md/keys:ml-1.5"
+                        aria-label={`${row.label} ${t("Remove")}`}
+                        title={t("Remove")}
+                        data-iori-action="keyboard-key-remove"
+                        onClick={() => removeKey(row.id)}
+                      >
+                        <Trash2 className="size-3.5" aria-hidden="true" />
+                      </Button>
+                    )}
+                  </div>
+                  <Switch
+                    checked={row.visible}
+                    onCheckedChange={(value) => setVisible(row.id, value)}
+                    aria-label={t("Show “{key}”").replace(
+                      "{key}",
+                      () => row.label,
+                    )}
+                  />
+                </SortableKeyRow>
+              ))}
             </div>
-          ))}
-        </div>
+          </SortableContext>
+        </DndContext>
       </SettingsSection>
       <SettingsSection
         title={t("Add a key")}
@@ -420,6 +437,7 @@ export function KeyboardSettings({
                 }}
               >
                 <SelectTrigger
+                  ref={specialKeyRef}
                   className="w-36 shrink-0 max-md:w-32"
                   aria-label={t("Special key")}
                 >
@@ -514,5 +532,96 @@ export function KeyboardSettings({
         </div>
       </SettingsSection>
     </>
+  );
+}
+
+type PendingRow = { id: string; button?: HTMLButtonElement };
+
+function SortableKeyRow({
+  id,
+  label,
+  gripTitle,
+  pendingRow,
+  onMove,
+  children,
+}: {
+  id: string;
+  label: string;
+  gripTitle: string;
+  pendingRow: RefObject<PendingRow | null>;
+  onMove: (delta: -1 | 1, button: HTMLButtonElement) => void;
+  children: ReactNode;
+}) {
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    node,
+    index,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id });
+  const grip = useRef<HTMLButtonElement>(null);
+
+  useLayoutEffect(() => {
+    const pending = pendingRow.current;
+    if (pending?.id !== id) return;
+    pendingRow.current = null;
+    const button = pending.button;
+    if (button) {
+      (button.disabled ? grip.current : button)?.focus({ preventScroll: true });
+    }
+    node.current?.scrollIntoView({ block: "nearest" });
+  }, [id, index, node, pendingRow]);
+
+  useLayoutEffect(() => {
+    if (!isDragging) return;
+    // Radix checks defaultPrevented on document capture. Let Escape reach dnd-kit to cancel.
+    const keepDialogOpen = (event: KeyboardEvent) => {
+      if (event.key === "Escape") event.preventDefault();
+    };
+    window.addEventListener("keydown", keepDialogOpen, true);
+    return () => window.removeEventListener("keydown", keepDialogOpen, true);
+  }, [isDragging]);
+
+  return (
+    <div
+      ref={setNodeRef}
+      className={cn(
+        "relative flex min-h-10 scroll-my-px flex-wrap items-center gap-2 py-2.5 motion-reduce:transition-none! @md/keys:flex-nowrap",
+        isDragging &&
+          "z-(--z-sticky) rounded-md bg-popover shadow-md ring-1 ring-border",
+      )}
+      style={{
+        transform: transform ? `translate3d(0,${transform.y}px,0)` : undefined,
+        transition,
+      }}
+      role="listitem"
+      data-iori-key-row={id}
+      data-iori-dragging={isDragging || undefined}
+    >
+      <button
+        ref={grip}
+        type="button"
+        className="grid size-10 shrink-0 cursor-grab touch-none place-items-center rounded-md border-0 bg-transparent text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 active:cursor-grabbing"
+        {...attributes}
+        {...listeners}
+        aria-label={`${label} ${gripTitle}`}
+        title={gripTitle}
+        onKeyDown={(event) => {
+          if (
+            !isDragging &&
+            (event.key === "ArrowUp" || event.key === "ArrowDown")
+          ) {
+            event.preventDefault();
+            onMove(event.key === "ArrowUp" ? -1 : 1, event.currentTarget);
+          } else listeners?.onKeyDown?.(event);
+        }}
+      >
+        <GripVertical className="size-3.5" aria-hidden="true" />
+      </button>
+      {children}
+    </div>
   );
 }

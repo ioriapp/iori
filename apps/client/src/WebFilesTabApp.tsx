@@ -31,7 +31,6 @@ import {
   useWebBack,
   WebBackDepth,
 } from "./hooks/use-web-back.ts";
-import { useWebViewport } from "./hooks/use-web-viewport.ts";
 import { translator } from "./i18n.ts";
 import { MiddleEllipsis } from "./MiddleEllipsis.tsx";
 import { native } from "./native.ts";
@@ -80,7 +79,6 @@ export function WebFilesTabApp({ id }: { id: string | null }) {
   const t = translator(locale);
   useAppearance(tab ?? { theme: "system", uiFontSize: 16, locale });
   const isMobile = useIsMobile();
-  useWebViewport(isMobile);
 
   return (
     <main

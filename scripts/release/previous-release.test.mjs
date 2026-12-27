@@ -1,4 +1,11 @@
 import assert from "node:assert/strict";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { prepareSigning } from "../../verification/updates/keys.mjs";
+import { checkUpdaterStatic } from "./acceptance.mjs";
+import { assets, releaseSource } from "./common.mjs";
+import { writeUpdater } from "./updater.mjs";
 import { test } from "node:test";
 import {
   parsePreviousArgs,
@@ -166,4 +173,85 @@ test("parsePreviousArgs は位置を問わず --previous を取り出し、不�
     () => parsePreviousArgs(["--previous=stable", "--previous=v0.1.106"]),
     /重複/,
   );
+});
+
+test("macOS 追加前の Client の公開鍵で全 OS の更新ファイルを検証する", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "iori-updater-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const pubkey = await prepareSigning(dir, "Linux");
+  const conf = { plugins: { updater: { pubkey } } };
+  const configDir = join(dir, "apps/client/src-tauri");
+  await mkdir(configDir, { recursive: true });
+  await writeFile(join(configDir, "tauri.conf.json"), JSON.stringify(conf));
+  await writeFile(
+    join(dir, "release-version.json"),
+    JSON.stringify({ version: "1.0.1" }),
+  );
+  const windows = "windows-x86_64";
+  const mac = "darwin-aarch64";
+  const previous = {
+    [windows]: "iori-setup-windows-x64.exe",
+    "linux-x86_64-deb": "iori-linux-x64.deb",
+    "linux-x86_64-appimage": "iori-linux-x64.AppImage",
+  };
+  const previousUpdater = {
+    platforms: Object.fromEntries(
+      Object.entries(previous).map(([platform, name]) => [
+        platform,
+        { url: `${releaseSource}/download/v1.0.0/${name}` },
+      ]),
+    ),
+  };
+  t.mock.method(globalThis, "fetch", async (url) =>
+    Response.json(url.endsWith("/updater.json") ? previousUpdater : conf),
+  );
+  const current = { ...previous, [mac]: "iori-macos-arm64.app.tar.gz" };
+  for (const name of Object.values(current)) {
+    assert.ok(assets.includes(name) && assets.includes(name + ".sig"));
+    await writeFile(join(dir, name), name);
+  }
+  await writeUpdater(dir, "1.0.1", join(dir, "signing/updater.key"));
+  const file = join(dir, "updater.json");
+  const { platforms } = JSON.parse(await readFile(file, "utf8"));
+  const check = async (entries) => {
+    await writeFile(
+      file,
+      JSON.stringify({ version: "1.0.1", platforms: entries }),
+    );
+    await checkUpdaterStatic(
+      dir,
+      dir,
+      { IORI_VERIFICATION_EVIDENCE_ROOT: dir },
+      { previousTag: "v1.0.0" },
+    );
+  };
+  await check(platforms);
+  for (const [platform, name] of Object.entries(current)) {
+    const missing = { ...platforms };
+    delete missing[platform];
+    await assert.rejects(check(missing), /url または signature/);
+    await assert.rejects(
+      check({ ...missing, renamed: platforms[platform] }),
+      /想定外の platform/,
+    );
+    for (const url of [
+      platforms[platform].url + ".other",
+      "https://example.com/" + name,
+    ])
+      await assert.rejects(
+        check({ ...platforms, [platform]: { ...platforms[platform], url } }),
+        /URL/,
+      );
+    await writeFile(join(dir, name), "changed");
+    await assert.rejects(check(platforms), /署名の本体検証/);
+    await writeFile(join(dir, name), name);
+  }
+  previousUpdater.platforms[mac] = {
+    url: `${releaseSource}/download/v1.0.0/${current[mac]}`,
+  };
+  await check(platforms);
+  previousUpdater.platforms[windows].url += ".other";
+  await assert.rejects(check(platforms), /配布物名/);
+  conf.plugins.updater.pubkey = "different";
+  await assert.rejects(check(platforms), /公開鍵/);
 });

@@ -169,7 +169,7 @@ export function SshDestinationField({
                 id={optionId(index)}
                 className="cursor-default rounded-md px-2 py-1.5 [overflow-wrap:anywhere] aria-selected:bg-accent aria-selected:text-accent-foreground"
                 onPointerMove={() => setSelected(index)}
-                onPointerDown={(event) => event.preventDefault()}
+                onMouseDown={(event) => event.preventDefault()}
                 onClick={() => select(name)}
               >
                 {name}

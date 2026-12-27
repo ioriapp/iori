@@ -1,18 +1,24 @@
 import {
   useEffect,
+  useId,
   useLayoutEffect,
+  useRef,
   useState,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
+import { Camera } from "lucide-react";
 import { Button } from "./components/ui/button.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { translator } from "./i18n.ts";
 import { ErrorMessage } from "./settings/shared.tsx";
 import { webNotifications } from "./web-push.ts";
+import { canUseWebQrScanner } from "./web-qr-scanner.ts";
+import { WebQrScannerDialog } from "./WebQrScannerDialog.tsx";
 import {
   acceptWebInvitation,
   getWebSession,
+  isIosWeb,
   onWebSessionProblem,
   watchWebInvitations,
   webInvitationCode,
@@ -41,6 +47,8 @@ export function WebRegistrationGate({
   const problem = useSyncExternalStore(onWebSessionProblem, webSessionProblem);
   const [session, setSession] = useState<WebSession>();
   const [code, setCode] = useState(initialCode);
+  const invitationId = useId();
+  const deviceField = useRef<HTMLInputElement>(null);
   const [deviceName, setDeviceName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -84,6 +92,18 @@ export function WebRegistrationGate({
       setCode(invitation);
       if (session) setError(undefined);
     });
+  }, [showClient, session]);
+
+  useLayoutEffect(() => {
+    const screen = deviceField.current?.closest("main");
+    if (!screen || !isIosWeb()) return;
+    const observer = new ResizeObserver(() => {
+      const field = document.activeElement;
+      if (field instanceof HTMLInputElement && screen.contains(field))
+        field.scrollIntoView({ block: "nearest" });
+    });
+    observer.observe(screen);
+    return () => observer.disconnect();
   }, [showClient, session]);
 
   async function register() {
@@ -140,7 +160,7 @@ export function WebRegistrationGate({
   }
   return (
     <main className="onboarding-screen grid h-full w-full place-items-center overflow-auto p-6 mobile:p-4">
-      <section className="grid w-full max-w-[32.5rem] gap-4 py-6">
+      <section className="grid w-full max-w-[32.5rem] min-w-0 gap-4 py-6">
         <span className="font-heading text-lg font-semibold tracking-tight">
           iori
         </span>
@@ -202,9 +222,38 @@ export function WebRegistrationGate({
                 void register();
               }}
             >
-              <label className="grid min-w-0 gap-2 text-sm font-medium">
-                {t("Invitation")}
+              <div className="grid min-w-0 gap-2 text-sm font-medium">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label htmlFor={invitationId}>{t("Invitation")}</label>
+                  {canUseWebQrScanner() && (
+                    <WebQrScannerDialog
+                      mode="browser"
+                      t={t}
+                      onCode={(invitation) => {
+                        setCode(invitation);
+                        setError(undefined);
+                      }}
+                      focusDeviceName={() => {
+                        deviceField.current?.focus({ preventScroll: true });
+                        deviceField.current?.scrollIntoView({
+                          block: "nearest",
+                        });
+                      }}
+                    >
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="h-auto min-h-10 max-w-full py-1 whitespace-normal"
+                        disabled={busy}
+                      >
+                        <Camera aria-hidden="true" />
+                        {t("Scan QR code")}
+                      </Button>
+                    </WebQrScannerDialog>
+                  )}
+                </div>
                 <Input
+                  id={invitationId}
                   required
                   className="font-mono"
                   autoComplete="off"
@@ -216,10 +265,11 @@ export function WebRegistrationGate({
                     setError(undefined);
                   }}
                 />
-              </label>
-              <label className="grid gap-2 text-sm font-medium">
+              </div>
+              <label className="grid min-w-0 gap-2 text-sm font-medium">
                 {t("Device name")}
                 <Input
+                  ref={deviceField}
                   required
                   autoComplete="off"
                   value={deviceName}

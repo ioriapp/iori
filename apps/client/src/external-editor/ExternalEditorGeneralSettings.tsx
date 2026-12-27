@@ -44,7 +44,12 @@ export function ExternalEditorGeneralSettings({
       className="[&>.section-body]:min-h-14"
       tabIndex={-1}
     >
-      <EditorListState status={editorsStatus} empty={!choices.length} t={t}>
+      <EditorListState
+        status={editorsStatus}
+        empty={!choices.length}
+        emptyLayout="settings"
+        t={t}
+      >
         <FieldRow label={label} error={preferenceError("externalEditor")}>
           <Select
             value={defaultEditorId ?? "automatic"}

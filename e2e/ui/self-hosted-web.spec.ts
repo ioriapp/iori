@@ -21,6 +21,70 @@ import {
 
 test.use({ selfHostedWeb: true });
 
+test.describe("iPhone のブラウザ登録", () => {
+  test.use({
+    userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)",
+  });
+
+  test(
+    "QRコードの読み取りから戻っても入力を保ち、許可後に招待だけを置き換える",
+    { tag: ["@phone", "@web-only"] },
+    async ({ page, app }) => {
+      const url = new URL(app.url);
+      const code = new URLSearchParams(url.hash.slice(1)).get("invite")!;
+      await page.addInitScript((invitation) => {
+        let allowed = false;
+        navigator.mediaDevices.getUserMedia = async () => {
+          if (!allowed) throw new DOMException("", "NotAllowedError");
+          const canvas = document.createElement("canvas");
+          const stream = canvas.captureStream();
+          canvas.getContext("2d")!.fillRect(0, 0, 1, 1);
+          return stream;
+        };
+        document.addEventListener("test-allow-camera", () => {
+          allowed = true;
+        });
+        Object.assign(window, {
+          BarcodeDetector: class {
+            static async getSupportedFormats() {
+              return ["qr_code"];
+            }
+            async detect() {
+              return [{ rawValue: invitation }];
+            }
+          },
+        });
+      }, app.url);
+      await page.goto(url.origin);
+      await page.addStyleTag({ content: "html { font-size: 12px; }" });
+      const invitation = page.getByLabel("Invitation", { exact: true });
+      const device = page.getByLabel("Device name");
+      await expect(invitation).toHaveCSS("font-size", "16px");
+      await invitation.fill("previous");
+      await device.fill("Phone");
+      const scan = page.getByRole("button", { name: "Scan QR code" });
+      await scan.tap();
+      const dialog = page.getByRole("dialog", { name: "Scan QR code" });
+      await expect(dialog).toContainText("Allow camera access");
+      await page.goBack();
+      await expect(dialog).toBeHidden();
+      await expect(invitation).toHaveValue("previous");
+      await scan.tap();
+      const retry = dialog.getByRole("button", { name: "Retry" });
+      await retry.dispatchEvent("test-allow-camera");
+      await retry.tap();
+      await expect(dialog).toBeHidden();
+      await expect(invitation).toHaveValue(code);
+      await expect(device).toHaveValue("Phone");
+      await expect(device).toBeFocused();
+      await expect(device).toBeInViewport({ ratio: 1 });
+      await expect(page).toHaveURL(url.origin + "/");
+      await page.getByRole("button", { name: "Register", exact: true }).tap();
+      await expect(registration(page)).toBeHidden();
+    },
+  );
+});
+
 async function upload(page: Page, body: string) {
   const uploads = page.getByRole("treeitem", { name: "uploads", exact: true });
   await uploads.click({ button: "right" });

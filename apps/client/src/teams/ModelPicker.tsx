@@ -252,7 +252,7 @@ export function ModelPicker({
         className="size-7 shrink-0 rounded-sm text-muted-foreground hover:text-foreground"
         aria-label={`${t(open ? "Collapse provider" : "Expand provider")} ${cliName(cli)} › ${provider}`}
         aria-expanded={open}
-        onPointerDown={(event) => event.preventDefault()}
+        onMouseDown={(event) => event.preventDefault()}
         onClick={(event) => {
           if (!disabled) {
             event.stopPropagation();

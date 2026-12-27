@@ -1,5 +1,6 @@
 import { useLayoutEffect } from "react";
 import { native } from "../native.ts";
+import { isIosWeb } from "../web-session.ts";
 
 export function useWebViewport(isMobile: boolean) {
   useLayoutEffect(() => {
@@ -12,7 +13,8 @@ export function useWebViewport(isMobile: boolean) {
   useLayoutEffect(() => {
     if (!native.isWebRuntime) return;
     const viewport = window.visualViewport;
-    const { style } = document.documentElement;
+    const { style, dataset } = document.documentElement;
+    if (isIosWeb()) dataset.ioriIosWeb = "true";
     let frame: number | undefined;
     const update = () => {
       frame = undefined;
@@ -39,6 +41,7 @@ export function useWebViewport(isMobile: boolean) {
       viewport?.removeEventListener("scroll", schedule);
       window.removeEventListener("resize", schedule);
       window.removeEventListener("pageshow", schedule);
+      delete dataset.ioriIosWeb;
       style.removeProperty("--iori-viewport-height");
       style.removeProperty("--iori-viewport-top");
     };

@@ -40,14 +40,6 @@ export function GeneralSettings({
           </SwitchRow>
         </Section>
       )}
-      <ExternalEditorGeneralSettings
-        defaultEditorId={preferences.externalEditor}
-        onDefaultEditorChange={(externalEditor) =>
-          onPreferencesChange({ externalEditor })
-        }
-        preferenceError={preferenceError}
-        t={t}
-      />
       <UpdateSettings
         t={t}
         receiveDevelopmentVersions={
@@ -57,6 +49,14 @@ export function GeneralSettings({
           onPreferencesChange({ receiveDevelopmentVersions })
         }
         preferenceError={preferenceError("receiveDevelopmentVersions")}
+      />
+      <ExternalEditorGeneralSettings
+        defaultEditorId={preferences.externalEditor}
+        onDefaultEditorChange={(externalEditor) =>
+          onPreferencesChange({ externalEditor })
+        }
+        preferenceError={preferenceError}
+        t={t}
       />
     </>
   );

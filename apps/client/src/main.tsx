@@ -1,8 +1,10 @@
-import { StrictMode } from "react";
+import { StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 // The shared tokens and Dockview base styles load before component styles.
 import "./index.css";
 import App from "./App";
+import { useIsMobile } from "./hooks/use-mobile.ts";
+import { useWebViewport } from "./hooks/use-web-viewport.ts";
 import { FileTransferDialogs } from "./files/FileUploads.tsx";
 import { PopoutFilesApp } from "./PopoutFilesApp.tsx";
 import { native } from "./native.ts";
@@ -48,16 +50,30 @@ const client = (
   </>
 );
 
+function ClientViewport({ children }: { children: ReactNode }) {
+  const isMobile = useIsMobile();
+  useWebViewport(isMobile);
+  return children;
+}
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    {native.isProductWeb ? (
-      <WebRegistrationGate initialCode={initialCode}>
-        {filesTabId === undefined ? client : <WebFilesTabApp id={filesTabId} />}
-      </WebRegistrationGate>
-    ) : popoutFiles ? (
+    {!native.isProductWeb && popoutFiles ? (
       <PopoutFilesApp />
     ) : (
-      client
+      <ClientViewport>
+        {native.isProductWeb ? (
+          <WebRegistrationGate initialCode={initialCode}>
+            {filesTabId === undefined ? (
+              client
+            ) : (
+              <WebFilesTabApp id={filesTabId} />
+            )}
+          </WebRegistrationGate>
+        ) : (
+          client
+        )}
+      </ClientViewport>
     )}
   </StrictMode>,
 );

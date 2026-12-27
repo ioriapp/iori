@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { Locator, Page } from "@playwright/test";
 import {
   type App,
@@ -7,7 +8,7 @@ import {
   terminalId,
   visibleTerminal,
 } from "./fixtures/test.ts";
-import { launch, openPath } from "./fixtures/journeys.ts";
+import { createTeam, launch, openPath } from "./fixtures/journeys.ts";
 import { test, installCli, writeSession } from "./support/cli-sessions.ts";
 
 const desktop = { tag: ["@desktop", "@web-only"] };
@@ -400,6 +401,51 @@ test(
     await app.host.start();
     await expect(disconnected).toBeHidden();
     await unmoved();
+  },
+);
+
+test(
+  "TerminalとFiles・Boardを往復してもスニペットが残りポートと利用枠が動かない",
+  desktop,
+  async ({ page, registeredApp: app }) => {
+    const uploadId = randomUUID();
+    const script = `console.log(JSON.stringify({ windows: [{ remaining: 75, minutes: 300 }] }));`;
+    await app.request("cli.definition.file.write", {
+      uploadId,
+      first: true,
+      data: Buffer.from(script).toString("base64"),
+    });
+    await app.request("cli.definition.save", {
+      definition: JSON.stringify({
+        schema: 1,
+        id: "usage-test",
+        name: "Usage test",
+        command: { shell: "node --version" },
+        usage: { script: "usage.mjs" },
+      }),
+      files: [{ name: "usage.mjs", uploadId }],
+    });
+    await createTeam(app, { name: "Tab team", roles: [] });
+    await app.open(page);
+    await openFolder(page, app);
+    await launch(page, "Tab team");
+    const terminal = page.locator('[data-iori-tab-kind="terminal"]');
+    const snippets = button(page, "Snippets");
+    await expect(snippets).toBeEnabled();
+    const expectUnmoved = await track(
+      button(page, "Ports"),
+      page.getByRole("button", { name: /Usage test usage/ }),
+      snippets,
+    );
+    for (const name of ["Files", "Board"]) {
+      await page.getByRole("tab", { name, exact: true }).click();
+      await expect(snippets).toBeVisible();
+      await expect(snippets).toBeDisabled();
+      await expectUnmoved();
+      await terminal.click();
+      await expect(snippets).toBeEnabled();
+      await expectUnmoved();
+    }
   },
 );
 

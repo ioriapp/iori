@@ -1246,7 +1246,7 @@ function GitWorkspace({
           section &&
             "flex-none opacity-0 transition-opacity group-hover/section:opacity-100 focus-visible:opacity-100 mobile:opacity-100 [@media(pointer:coarse)]:opacity-100",
         )}
-        onPointerDown={(event) => {
+        onMouseDown={(event) => {
           // Blurring an empty filter moves the button before the pointer is released.
           if (!changesFilter && filterInput.current?.matches(":focus"))
             event.preventDefault();

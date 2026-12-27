@@ -94,8 +94,10 @@ pub async fn install(app: &tauri::AppHandle, _resume: bool) -> Result<String, Fa
     {
         eprintln!("Could not save window state before update: {error}");
     }
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     update.install(bytes).map_err(|e| Failure::Install.log(e))?;
+    #[cfg(target_os = "macos")]
+    app.restart();
     #[cfg(target_os = "linux")]
     {
         let result = super::linux::install(update, bytes).await?;

@@ -2,13 +2,14 @@ import {
   file as verificationConfig,
   local as verificationLocal,
 } from "./local.mjs";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdir } from "node:fs/promises";
-import { readFileSync } from "node:fs";
+import { closeSync, openSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const distributionEntries = new Set([
+  "verification/updates/build-macos.mjs",
   "verification/updates/run-linux.mjs",
   "verification/updates/run-android.mjs",
   "verification/host-setup/run-linux.mjs",
@@ -114,6 +115,15 @@ export function devicePlan(file, args = []) {
     case "verification/updates/run-linux.mjs":
       devices = [verificationLocal.linux.host];
       break;
+    case "verification/updates/build-macos.mjs":
+      devices = args.some(
+        (arg) => arg === "--serve" || arg.startsWith("--serve="),
+      )
+        ? []
+        : [verificationLocal.macos.host];
+      break;
+    case "verification/host/macos-run.mjs":
+    case "verification/updates/host-macos.mjs":
     case "scripts/release/macos.mjs":
       devices = [verificationLocal.macos.host];
       break;
@@ -297,7 +307,21 @@ export function alreadyLocked(plan) {
 // Exit only in the outer launcher; the child keeps locks through its finally.
 export async function lockEntry(file) {
   const plan = devicePlan(file, process.argv.slice(2));
-  if (plan && !alreadyLocked(plan)) {
+  if (
+    plan?.length === 1 &&
+    plan[0].device === "distribution" &&
+    !alreadyLocked(plan)
+  ) {
+    // Keep the manual server at the caller's PID so SIGTERM reaches its cleanup.
+    await mkdir(lockRoot, { recursive: true });
+    const fd = openSync(path.join(lockRoot, "distribution.lock"), "a");
+    process.once("exit", () => closeSync(fd));
+    console.log("[locks] waiting: distribution");
+    execFileSync("flock", ["--exclusive", "3"], {
+      stdio: ["ignore", "inherit", "inherit", fd],
+    });
+    process.env[heldVariable] = JSON.stringify(plan);
+  } else if (plan && !alreadyLocked(plan)) {
     const code = await withDeviceLocks(plan, process.execPath, [
       fileURLToPath(file),
       ...process.argv.slice(2),

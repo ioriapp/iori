@@ -2,9 +2,9 @@
 
 [English](README.md) | **日本語** · [最新リリース](https://github.com/ioriapp/iori/releases/latest) · [MIT ライセンス](LICENSE)
 
-**Windows・LinuxのPCでioriから開いたClaude CodeやCodexを、Androidからも同じTerminalで使えます。Codexに実装を、Claude Codeにレビューを、1つのチームにまとめて頼めます。**
+**Windows・Linux・macOS（Apple Silicon）のioriで開いたClaude CodeやCodexを、AndroidやiPhoneからも同じTerminalで使えます。Codexに実装を、Claude Codeにレビューを、1つのチームにまとめて頼めます。**
 
-自分のマシンで動く **iori Host** に、PCアプリ・Androidアプリ・自分で運用するWebUI（ブラウザ・PWA）から接続します。ioriのアカウントも、ioriが運営するサーバーも不要です。
+自分のマシンで動く **iori Host** に、PCアプリや自分で運用するWebUI（ブラウザ・PWA）から接続します。ioriのアカウントも、ioriが運営するサーバーも不要です。
 
 [**インストール**](#インストール) · [**ブラウザで使う（セルフホスト）**](guides/self-hosted-webui.ja.md) · [**対応 CLI**](#対応-cli) · [**仕組み**](#仕組み)
 
@@ -21,13 +21,13 @@
 
 アプリを閉じても作業はHostで続きます。**Attention** には、承認待ちの操作と未回答の質問だけが集まります。画面は日本語にも切り替えられます。
 
-Androidでは画面下の補助キーや画像添付を使えます。**UnifiedPush** を設定すると、Googleのサービスを使わずに、アプリを閉じている間も通知を受け取れます。
+スマートフォンでは、画面下の補助キーや画像添付を使えます。[プッシュ通知](guides/self-hosted-webui.ja.md#プッシュ通知)を有効にすると、WebUIを閉じている間も通知を受け取れます。
 
 ## 仕組み
 
 ioriは、開発作業を実行する **Host** と、手元で操作する **Client** アプリに分かれています。Claude CodeやCodexなどのコマンドラインツール（CLI）を使うマシンにHostをインストールします。
 
-HostとClientを同じPCにインストールすれば、1台で開発作業が完結します。リモートのマシンにHostをインストールすれば、手元のPCやAndroidからネットワーク経由でCLIを操作できます。
+HostとClientを同じPCにインストールすれば、1台で開発作業が完結します。リモートのマシンにHostをインストールすれば、手元のPCやスマートフォンからネットワーク経由でCLIを操作できます。
 
 ブラウザから使う場合は、Hostと同じPCか、Hostに接続できるサーバーで `iori-web` を起動します。これで、アプリをインストールしていないデバイスからもWebUIを開けます。
 
@@ -35,7 +35,7 @@ CLIを実行するプログラム（Terminalデーモン）はHostとは別に�
 
 ```mermaid
 flowchart LR
-  A["PC・Android アプリ"] <-->|"iroh・エンドツーエンド暗号化<br/>LAN・VPN または自前の Relay"| H["iori Host<br/>Windows / Linux"]
+  A["PC アプリ"] <-->|"iroh・エンドツーエンド暗号化<br/>LAN・VPN または自前の Relay"| H["iori Host<br/>Windows / Linux / macOS"]
   B["ブラウザ・PWA"] -->|HTTPS| P["リバースプロキシ"]
   P --> W["自分で運用する<br/>iori-web"]
   W <-->|iroh| H
@@ -44,7 +44,7 @@ flowchart LR
 ```
 
 - ioriは利用状況を収集しません。
-- Clientの秘密鍵はWindowsのDPAPI、LinuxのSecret Service、AndroidのKeystoreで保護します。Hostの秘密鍵は、WindowsではDPAPIで保護し、Linuxでは本人だけがアクセスできるファイルに保存します。
+- Clientの秘密鍵はWindowsのDPAPI、LinuxのSecret Service、macOSのキーチェーンで保護します。Hostの秘密鍵は、WindowsではDPAPIで保護し、Linux・macOSでは本人だけがアクセスできるファイルに保存します。
 - **WebUIに登録したブラウザからは、そのWebUIに登録したすべてのHostを操作できます。** `iori-web` の公開先は信頼できるLAN・VPN内に限定し、インターネットに直接公開しないでください。
 
 ## 一度の依頼で、別々の CLI に実装やレビューを任せる
@@ -104,7 +104,7 @@ ioriの画面からそのままGitのworktreeを作成して作業を始めら�
 
 ## Webプレビューを AI エージェントと共有する
 
-**Webプレビュー** では、Host上の開発サーバーのページをPC・Android・WebUIのタブで開けます。Hostの設定で有効にすれば、ポート転送も外部公開も不要です。
+**Webプレビュー** では、Host上の開発サーバーのページをPCアプリやWebUIのタブで開けます。Hostの設定で有効にすれば、ポート転送も外部公開も不要です。
 
 同じworktreeで実行中のエージェントを1つ選んでタブを共有し、同じ画面を見ながら指示を出せます。共有時に「表示のみ」か「表示と操作」を選べます。共有は最長15分で、ページをクリックしたりタップしたりするとその場で停止します。
 
@@ -121,14 +121,18 @@ ioriの画面からそのままGitのworktreeを作成して作業を始めら�
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Windows（x64）                             | [インストーラー（.exe）](https://github.com/ioriapp/iori/releases/latest/download/iori-setup-windows-x64.exe)                                                                         |
 | Linux（x64、Ubuntu 22.04・Debian 12 以降） | [`.deb`](https://github.com/ioriapp/iori/releases/latest/download/iori-linux-x64.deb) ・ [AppImage](https://github.com/ioriapp/iori/releases/latest/download/iori-linux-x64.AppImage) |
-| Android（arm64）                           | [APK](https://github.com/ioriapp/iori/releases/latest/download/iori-android-arm64.apk)                                                                                                |
-| ブラウザ・PWA                              | [セルフホスト WebUI ガイド](guides/self-hosted-webui.ja.md)                                                                                                                           |
+| macOS（Apple Silicon）                     | [ディスクイメージ（.dmg）](https://github.com/ioriapp/iori/releases/latest/download/iori-macos-arm64.dmg)                                                                             |
+| Android・iPhone・PCのブラウザ              | [セルフホスト WebUI（PWA）](guides/self-hosted-webui.ja.md)                                                                                                                           |
 
 1. PCアプリをインストールして起動します。画面の案内に従うと、同じPCにiori Hostがインストールされ、アプリが自動で接続します。招待コードは不要です。
 2. そのPCに使いたいCLIをインストールし、ログインします。ioriのサイドバーで「フォルダーを追加」を選び、プロジェクトを開きます。開始画面からCLIを選んで最初の依頼を送ります。
-3. Androidでも使う場合は、AndroidにAPKをインストールします。Windowsでは先にほかのデバイスからの接続を許可します。PCアプリの「設定」でHostの「デバイス」を開き、「新しいデバイスを招待する」を選び、表示されたQRコードをAndroidアプリで読み取って接続します。
+3. スマートフォンでも使う場合は、[`iori-web` をセットアップ](guides/self-hosted-webui.ja.md)します。iPhoneではSafariでWebUIを開き、「共有」→「ホーム画面に追加」を選び、「ウェブアプリとして開く」をオンにして「追加」をタップします。スマートフォンでWebUIを開き、ブラウザを登録してHostを追加します。
 
-**[はじめてのセットアップガイド](guides/getting-started.ja.md)** では、初回起動からAndroidでの接続までを画面付きで説明します。別のマシンへのインストール（SSH・コマンド）や更新の手順も紹介しています。
+**Macをお使いの方へ**　ioriはAppleのDeveloper IDによる署名と公証を受けていません。初回起動時に開けない場合は、ダウンロード元を確認したうえで「システム設定」→「プライバシーとセキュリティ」→「このまま開く」を選びます。更新後、キーチェーンへのアクセスを再度許可するためにパスワードを求められることがあります。
+
+**Androidアプリをお使いの方へ**　APKの配布は終了しました。[WebUIに移行](guides/self-hosted-webui.ja.md#android-アプリから移行する)して同じHostを使い続けられます。
+
+**[はじめてのセットアップガイド](guides/getting-started.ja.md)** では、初回のセットアップを画面付きで説明します。スマートフォンからの接続、別のマシンへのHostのインストールや更新の手順も紹介しています。
 
 ## 対応 CLI
 

@@ -2,9 +2,9 @@
 
 **English** | [日本語](README.ja.md) · [Latest release](https://github.com/ioriapp/iori/releases/latest) · [MIT License](LICENSE)
 
-**Start Claude Code or Codex in iori on your Windows or Linux PC and continue in the same terminal from Android. With a single request to your Team, you can have Codex implement a change and Claude Code review it.**
+**Start Claude Code or Codex in iori on your Windows PC, Linux PC or Mac (Apple Silicon) and continue in the same terminal from Android or iPhone. With a single request to your Team, you can have Codex implement a change and Claude Code review it.**
 
-The desktop app, Android app, and self-hosted WebUI (browser or PWA) connect to **iori Host** on your own machine. You don’t need an iori account or an iori-operated server.
+The desktop app and self-hosted WebUI (browser or PWA) connect to **iori Host** on your own machine. You don’t need an iori account or an iori-operated server.
 
 [**Install**](#install) · [**Self-hosted WebUI**](guides/self-hosted-webui.md) · [**Supported CLIs**](#supported-clis) · [**How it works**](#how-it-works)
 
@@ -21,13 +21,13 @@ The desktop app, Android app, and self-hosted WebUI (browser or PWA) connect to 
 
 Work continues on the Host when you close the app. **Attention** collects only actions awaiting your approval and questions awaiting your reply. You can switch the interface to Japanese.
 
-On Android, you can use extra keys at the bottom of the screen and attach images. Set up **UnifiedPush** to receive notifications while the app is closed, without Google services.
+On your phone, use the extra keys below the terminal and attach images. Enable [Web Push](guides/self-hosted-webui.md#push-notifications) to receive notifications when the WebUI is closed.
 
 ## How it works
 
 iori has two parts. The **Host** runs your development tasks, and the **Client** is the app you use to interact with them. Install the Host on the machine where you use command-line tools (CLIs) like Claude Code or Codex.
 
-Install both on the same PC to do everything on one machine. Or install the Host on a remote machine and use its CLIs over the network from your PC or Android device.
+Install both on the same PC to do everything on one machine. Or install the Host on a remote machine and use its CLIs over the network from your PC or phone.
 
 For browser access, run `iori-web` on the same PC as the Host or on a server that can reach it. You can then open the WebUI on a device without installing an app.
 
@@ -35,7 +35,7 @@ A separate program, the Terminal daemon, runs your CLIs. They keep running when 
 
 ```mermaid
 flowchart LR
-  A["PC and Android apps"] <-->|"iroh · end-to-end encryption<br/>LAN, VPN or your own Relay"| H["iori Host<br/>Windows / Linux"]
+  A["Desktop app"] <-->|"iroh · end-to-end encryption<br/>LAN, VPN or your own Relay"| H["iori Host<br/>Windows / Linux / macOS"]
   B["Browser or PWA"] -->|HTTPS| P["Reverse proxy"]
   P --> W["Self-hosted<br/>iori-web"]
   W <-->|iroh| H
@@ -44,7 +44,7 @@ flowchart LR
 ```
 
 - iori collects no usage data.
-- Client private keys are protected by Windows DPAPI, Linux Secret Service, or Android Keystore. Host private keys use DPAPI on Windows and owner-only files on Linux.
+- Client private keys are protected by Windows DPAPI, Linux Secret Service, or macOS Keychain. Host private keys use DPAPI on Windows and owner-only files on Linux and macOS.
 - **Every browser registered with a WebUI can control every Host registered with that WebUI.** Restrict access to `iori-web` to a trusted LAN or VPN. Never expose it directly to the internet.
 
 ## Assign implementation and review to different CLIs in one request
@@ -104,7 +104,7 @@ Connect **GitHub, Forgejo, or Gitea** to do the same with pull request (PR) revi
 
 ## Share Web Preview with an AI agent
 
-**Web Preview** opens a page from your Host’s development server in a tab on your PC, Android device, or WebUI. Enable it in the Host settings to use it without forwarding ports or exposing the page publicly.
+**Web Preview** opens a page from your Host’s development server in a desktop app or WebUI tab. Enable it in the Host settings to use it without forwarding ports or exposing the page publicly.
 
 Share the tab with one agent running in the same worktree and give instructions while looking at the same page. Choose **View only** or **View and control**. Sharing lasts up to 15 minutes and stops immediately when you click or tap the page.
 
@@ -121,14 +121,18 @@ You can also share pages on the internet. Share only trusted pages, as the agent
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Windows (x64)                                    | [Installer (.exe)](https://github.com/ioriapp/iori/releases/latest/download/iori-setup-windows-x64.exe)                                                                              |
 | Linux (x64, Ubuntu 22.04 or Debian 12 and later) | [`.deb`](https://github.com/ioriapp/iori/releases/latest/download/iori-linux-x64.deb) · [AppImage](https://github.com/ioriapp/iori/releases/latest/download/iori-linux-x64.AppImage) |
-| Android (arm64)                                  | [APK](https://github.com/ioriapp/iori/releases/latest/download/iori-android-arm64.apk)                                                                                               |
-| Browser or PWA                                   | [Self-hosted WebUI guide](guides/self-hosted-webui.md)                                                                                                                               |
+| macOS (Apple Silicon)                            | [Disk image (.dmg)](https://github.com/ioriapp/iori/releases/latest/download/iori-macos-arm64.dmg)                                                                                   |
+| Android, iPhone or desktop browser               | [Self-hosted WebUI (PWA)](guides/self-hosted-webui.md)                                                                                                                               |
 
 1. Install and open the desktop app. Follow the prompts to install iori Host on the same PC. The app connects automatically without an invitation code.
 2. Install your preferred CLI on that PC and sign in. In the iori sidebar, choose **Add folder** to open your project, select the CLI on the start screen, and send your first request.
-3. To continue on Android, install the APK on your Android device. On Windows, first allow connections from other devices. On your PC, open **Settings → Devices → Invite a new device** for the Host. Scan the QR code with the Android app to connect.
+3. To continue on your phone, [set up `iori-web`](guides/self-hosted-webui.md). On iPhone, open the WebUI in Safari, choose **Share → Add to Home Screen**, turn on **Open as Web App** and tap **Add**. Open the WebUI on your phone, register your browser and add your Host.
 
-The **[getting started guide](guides/getting-started.md)** walks you through setup with screenshots from first launch to connecting Android. It also covers installing on another machine over SSH or from the command line, and updating iori.
+**Mac users** — iori has no Apple Developer ID signature or notarization. If macOS blocks the first launch, verify the download source before choosing **System Settings → Privacy & Security → Open Anyway**. After an update, macOS may ask for your keychain password to grant iori access again.
+
+**Android users** — We no longer distribute APKs. [Switch to the WebUI](guides/self-hosted-webui.md#switch-from-the-android-app) to keep using the same Host.
+
+The **[getting started guide](guides/getting-started.md)** walks you through setup with screenshots, connecting your phone, installing a Host on another machine and updating iori.
 
 ## Supported CLIs
 

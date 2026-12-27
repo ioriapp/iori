@@ -88,7 +88,6 @@ import {
 import { normalizeTerminalAccessoryLayout } from "./terminal/terminal-accessory-layout.ts";
 import { useSnippetSync } from "./snippets/use-snippets.ts";
 import { useIsMobile } from "./hooks/use-mobile.ts";
-import { useWebViewport } from "./hooks/use-web-viewport.ts";
 import { useMobileWorkspaceSession } from "./hooks/use-mobile-workspace.ts";
 import {
   OPEN_RADIX_LAYER_SELECTOR,
@@ -895,7 +894,6 @@ function AppContent({
   }, []);
 
   const isMobile = useIsMobile();
-  useWebViewport(isMobile);
   const mobileSession = useMobileWorkspaceSession(isMobile, state);
   const isMobileDevice =
     isMobile || (!native.isWebRuntime && Boolean(state.initial?.mobile));

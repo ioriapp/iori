@@ -16,12 +16,14 @@
 ## 構成
 
 ```text
-iori Client（Windows・Linux・macOS・Android。将来はiOS・iPadOSも）
+ブラウザ・PWA（PC・Android・iPhone）→ HTTPS → リバースプロキシ → iori-web → iroh → iori Host
+
+iori Client（Windows・Linux・macOS。macOSはApple Silicon）
   React の共通の画面と操作
   └ Tauri の native 部分（Rust）
       ├ 通信: iroh、端末の鍵
       ├ 保存: 下書き・配置・読み位置（OSの鍵で暗号化）
-      └ OS: QR の読取、ファイルの選択と保存、更新の導入
+      └ OS: ファイルの選択と保存、更新の導入
               │ LAN / VPN の直接接続。端末と Host の鍵で相手を確かめ、間を暗号化
 iori Host（Windows・Linux・macOS。本人のユーザーで常駐）
   ├ 接続: 端末の登録・招待・失効、要求の受付
@@ -39,11 +41,13 @@ Terminalのデーモン（Host本体と別のNodeプロセス）
 | 部分     | 採用                                                                                                                                                                                                                               |
 | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Host     | Node.js LTS・TypeScript。node-ptyを直接使える。ClientにNodeを要求しない                                                                                                                                                            |
-| Client   | Tauri 2・React。PCとAndroidで同じ画面を使う。Tailwind CSS v4とshadcn/uiのフラット・ヘアラインUIで構成する                                                                                                                          |
+| Client   | Tauri 2・React。PCアプリとWebUIで同じ画面を使う。Tailwind CSS v4とshadcn/uiのフラット・ヘアラインUIで構成する                                                                                                                      |
 | WebUI    | 別途導入の独立ブリッジ（`iori-web`、単体実行ファイル／Docker）。`crates/iori-client-core`でTauri ClientとRust通信コアを共有し、Hostとは通常の`iroh`クライアントとして接続する（[セルフホスト WebUI](design/self-hosted-webui.md)） |
 | 通信     | iroh。HostもClientもRustの`iroh`を使い、Hostは自前の小さいNode addonで呼ぶ                                                                                                                                                         |
 | 保存     | HostとClientはSQLiteを使う。Clientで暗号化する値は[保存](#保存)を参照                                                                                                                                                              |
 | Terminal | 別のデーモンのnode-ptyとheadlessのterminal emulator、Clientのxterm.js                                                                                                                                                              |
+
+モバイルはセルフホストWebUIに統一する。本書のAndroidアプリ固有の記述は、将来のストア公開に備えて保持するソースに適用する。APKは配布しない。
 
 資源の使い方と性能の目標は[HostとClientの資源の使い方](design/resource-use.md)が定める。
 
@@ -61,7 +65,7 @@ Windowsの通知は標準のWinRT通知にprotocol activationのURLを付け、T
 
 Hostは応答を通知用の一時状態にだけ持ち、会話の保存はCLIが担う。通知に出す文字は共通の処理で秘密を伏せ、制御文字を除く。WindowsのTagとGroupはTerminal IDとHost公開鍵、AndroidのIDは同じ対象からの安定した整数を使い、出力の繰り返し通知（実験的）は承認待ち・完了通知と別のTag・別の整数IDで上書きしない。
 
-Clientの自己更新はHostとの通信から独立する。Reactは確認・取得・導入の小さなnativeのAPIと取得の進捗を使う。Windows・LinuxはTauri公式updaterが取得と署名確認を持ち、WindowsのNSISとLinuxのAppImageを入れ替える。Linuxのdebは確認済みのbytesだけを本人限定の一時フォルダーへ置き、nativeが `pkexec dpkg -i` を1回実行し、成否に関わらず一時ファイルを回収する。AndroidはRustでRelease署名とAPKのサイズ・SHA-256を確認してからnative installerへ渡す。取得先の正本は `release-source.txt` とし、buildに固定したHTTPSだけを許可する。AndroidのHTTPSはバージョンを固定したMozilla公開CA集（`webpki-root-certs`）で検証し、依存の更新に合わせてCA集を更新する。
+Clientの自己更新はHostとの通信から独立する。Reactは確認・取得・導入の小さなnativeのAPIと取得の進捗を使う。Windows・Linux・macOSではTauri公式updaterが取得と署名検証を行い、WindowsのNSISインストーラー、LinuxのAppImage、macOSの `iori.app` を使って更新する。macOSの更新用アーカイブは `darwin-aarch64` の `iori-macos-arm64.app.tar.gz` で、更新後にClientを再起動する。Linuxのdebは確認済みのbytesだけを本人限定の一時フォルダーへ置き、nativeが `pkexec dpkg -i` を1回実行し、成否に関わらず一時ファイルを回収する。取得先の正本は `release-source.txt` とし、buildに固定したHTTPSだけを許可する。WebUIは `iori-web` の更新で配信内容を切り替える。
 
 ClientからのSSH導入ではnativeがOpenSSHの子processとその終了待ちを持つ。取消は接続のIDを指定し、導入と撤去結果の読取りが互いの接続を止めない。確認入力はClient実行ファイルの補助モードからloopbackへ渡し、起動ごとに作る秘密値を示した接続だけを受ける。回答・鍵・招待をログへ残さず、接続先でClient同梱の補助をHost同梱Nodeで実行し、本人限定の手元接続からHostの情報と招待を受け取る。OpenSSH configの候補解析と応答行の解析はOSに依存しない部分としてdesktop共通に置き、LinuxのCIでも検査する。利用手順と対象は[Hostの導入と更新](design/host-install-update.md#別のマシンssh)に従う。
 
@@ -93,14 +97,14 @@ Windowsの「このPC」の新規導入では、ほかのデバイスからの�
 - 送信が完了したことを、CLIが受け取ったこと・作用が終わったことと混同しない。作用の要求には操作IDを付け、同じIDの重複だけを抑える。接続が切れた時、結果の分からない要求を自動で送り直さない。
 - 接続が切れても作業は失われない。Clientはユーザーの操作なしに再接続し、Hostから現在の状態を取り直す。CLIの画面とTerminalは保持した画面から戻る。生存確認の失敗は接続を閉じる理由であって、作業の消失とは扱わない。
 - 起動・復帰時の接続待ちを抑えるため、`crates/iori-client-core` ではHostごとのDNS名前解決を共有上限のもとで並行実行し、利用可能な数値IPや許可済みRelayがあるときは名前解決待ちを250msで打ち切って接続を開始する。Relay設定変更時の旧エンドポイント終了をロック外へ逃がして他Hostの接続を止めず、Host再起動と重なった接続試行では並行ハンドシェイクと半開接続の切り替え（未確認書込みの自動再送なし）で復帰を早める。接続直後の初回 `events` 購読スナップショットではTerminalデーモンへの同期再確認を省き、接続完了と `instanceId`・メモリ上のワークスペース一覧・Terminal一覧を1回のやりとりにまとめる（512 KiBの上限はフォルダー一覧とTerminal一覧を独立判定し、Terminal一覧が上限を超える環境でもフォルダー一覧を優先同梱する）。Host側の `folders.history` も選択中フォルダーを履歴全体と独立して先に読めるようにする。セルフホストWebUI（`iori-web`）は静的JS・CSSをgzipで事前圧縮配信し、待受ソケットで `TCP_NODELAY` を有効にする。
-- スマホが背面にある間は接続を保つことを前提にしない。前面へ戻った時に再接続して追いつく。AndroidのOS通知では同一グループの複数通知をサイレントな親サマリー通知でまとめ、子通知の増減時はサマリーを削除せず `notify` の上書きだけで更新する（サマリー削除時に子通知まで消えるOS挙動を避けるため）。通知の消去時は非公開のブロードキャストレシーバー（`android:exported="false"`）でサマリーを再計算する。
+- スマホが背面にある間は接続を保つことを前提にしない。前面へ戻った時に再接続して追いつく。モバイルのプッシュ通知は[WebUIのWeb Push](design/self-hosted-webui.md)を使う。旧AndroidアプリのOS通知では同一グループの複数通知をサイレントな親サマリー通知でまとめ、子通知の増減時はサマリーを削除せず `notify` の上書きだけで更新する（サマリー削除時に子通知まで消えるOS挙動を避けるため）。通知の消去時は非公開のブロードキャストレシーバー（`android:exported="false"`）でサマリーを再計算する。
 - HostのローカルAPIはloopback TCPとトークンを使う。portとトークンはHost専用の保存先に本人だけが読めるファイルで置く。`iori invite`はこのAPIから招待を発行し、登録されたデバイス名を受け取る。
 
 ### endpointの設定
 
 Hostは `apps/host/native/` の自前Node addon（napi-rs）からRustのirohを呼ぶ。設定は `crates/iori-iroh-config/` に置き、Clientも同じコードを使う。両側のirohは1.1.0、ALPNは `iori`。addonは汎用の接続・stream・鍵・切断通知と、WindowsのDPAPI・非対話シェル用の隠しコンソール起動だけを扱い、要求形式・デバイスの登録・認可はHost側が持つ。
 
-自動のポート開放・公開の探索・GSO・MTU探索は両側で無効にする。Relay未設定時は `RelayMode::Disabled`、設定時は指定した1か所だけを含む `RelayMode::Custom` とし、n0の既定Relayは使わない。指定Relayに対するQUICのアドレス発見は `RelayConfig::from` の既定値を使い、直接経路への切替とholepunchはirohに任せる。初期MTU・keep-alive・idleとQUICの経路設定はirohの既定値を使い、アプリに固定の時間切れや独自の生存確認を持たない。Clientは同じデバイスの鍵を持つendpointを1つ共有し、登録済みHostのRelayをRelayMapへまとめる。同じRelayの同じデバイス鍵への重複接続を避け、別URLのトークンはRelayConfigごとに分ける。同じURLのトークンが異なる時は、最後に変更を受け取ったものを使い、この順序もOSで保護した領域へ保存する。AndroidのJNIの初期化はTauri（tao）の起動処理に任せ、二重に行わない。
+自動のポート開放・公開の探索・GSO・MTU探索は両側で無効にする。Relay未設定時は `RelayMode::Disabled`、設定時は指定した1か所だけを含む `RelayMode::Custom` とし、n0の既定Relayは使わない。指定Relayに対するQUICのアドレス発見は `RelayConfig::from` の既定値を使い、直接経路への切替とholepunchはirohに任せる。初期MTU・keep-alive・idleとQUICの経路設定はirohの既定値を使い、アプリに固定の時間切れや独自の生存確認を持たない。Clientは同じデバイスの鍵を持つendpointを1つ共有し、登録済みHostのRelayをRelayMapへまとめる。同じRelayの同じデバイス鍵への重複接続を避け、別URLのトークンはRelayConfigごとに分ける。同じURLのトークンが異なる時は、最後に変更を受け取ったものを使い、この順序もOSで保護した領域へ保存する。旧AndroidアプリのJNIの初期化はTauri（tao）の起動処理に任せ、二重に行わない。
 
 ### Hostの通信診断
 
@@ -198,7 +202,7 @@ CLIの起動・再開ごとに `iori` コマンドの認証経路とPTYを新し
 
 配布物のNode・native・デーモンが読み込むコードと依存パッケージだけを、保存先の `terminal-daemon/runtime/<版>/<起動ごとのID>` へ複写する。読み込み範囲はbuild時に生成し、CLI定義・チーム・Hostの全コードは複写しない。Windowsの権限を扱う小さなnative addonを通信のiroh addonから分け、デーモンには前者だけを含める。稼働中のデーモンは入れ替える配布フォルダーを参照しない。新しいデーモンの起動時に以前の複写を回収し、Windowsで終了直後のファイルがまだ開かれている時は次の起動で回収する。Linuxではsystemd userが使える場合に別の一時unitで動かすため、Host本体のunitを再起動してもデーモンは残る。固定unitの導入を増やさず、保存先ごとの検証Hostにも同じ分離を使える。systemd userの無い開発環境とWindowsでは短いbootstrapから切り離して起動し、bootstrapは起動完了後に終了する。Host本体の通常終了はデーモンを止めない。撤去・検証の後片付けは `iori-host stop-terminals` で明示的に止める。
 
-WindowsのPTYのbackendとOSのbuildはHostが知らせ、ClientのOSから推測しない。ClientとHostのTerminalデーモンはこの情報を同じ共有のWindows互換設定（`windowsPty` とConPTY時の `reflowCursorLine`）としてxtermへ渡す。狭めた時にプロンプトの末尾が欠けるのを防ぐためで、広げた後に入力がプロンプトに重なるのはPSReadLineの不具合（PowerShell/PSReadLine#3637）なので扱わない。Hostは新しいTerminalを、PCの画面が最後に取った寸法で始める（Host起動の直後でまだ無い時は80×24）。チームの子のように誰も開かないまま動くCLIは、その幅で行を描き、終了後は描き直されないため。Clientは操作していない画面の自動fitで共有PTYの大きさを奪わない。streamのopenには大きさを取るかを渡し、自動の開き直しでは現在の持ち主のviewが離れていても大きさの持ち主を変えない。ユーザーが開く・操作する時だけ大きさを取る。Clientは画面の寸法の変化が落ち着いてから一度だけ測り（初回・再表示・サイドバーの開閉・ウィンドウの幅の変更を同じ経路で集約し、ペインの境界のドラッグは離した時）、実寸法が0の間は測らない。最初のstreamは測った寸法で開き、途中の寸法をCLIへ送らない。途中の寸法の変更のやりとりでCLI自身が落ちることがある。Androidの背面移行ではstreamを閉じ、前面復帰では保持した画面から大きさを取らずに開き直す。
+WindowsのPTYのbackendとOSのbuildはHostが知らせ、ClientのOSから推測しない。ClientとHostのTerminalデーモンはこの情報を同じ共有のWindows互換設定（`windowsPty` とConPTY時の `reflowCursorLine`）としてxtermへ渡す。狭めた時にプロンプトの末尾が欠けるのを防ぐためで、広げた後に入力がプロンプトに重なるのはPSReadLineの不具合（PowerShell/PSReadLine#3637）なので扱わない。Hostは新しいTerminalを、PCの画面が最後に取った寸法で始める（Host起動の直後でまだ無い時は80×24）。チームの子のように誰も開かないまま動くCLIは、その幅で行を描き、終了後は描き直されないため。Clientは操作していない画面の自動fitで共有PTYの大きさを奪わない。streamのopenには大きさを取るかを渡し、自動の開き直しでは現在の持ち主のviewが離れていても大きさの持ち主を変えない。ユーザーが開く・操作する時だけ大きさを取る。Clientは画面の寸法の変化が落ち着いてから一度だけ測り（初回・再表示・サイドバーの開閉・ウィンドウの幅の変更を同じ経路で集約し、ペインの境界のドラッグは離した時）、実寸法が0の間は測らない。最初のstreamは測った寸法で開き、途中の寸法をCLIへ送らない。途中の寸法の変更のやりとりでCLI自身が落ちることがある。旧Androidアプリの背面移行ではstreamを閉じ、前面復帰では保持した画面から大きさを取らずに開き直す。
 
 ## Orcaから流用する部品
 
@@ -263,7 +267,7 @@ AutomationのIssueの契機は、Hostが自動化ごとに1分ごとにForgeを�
 
 **Client**: 下書き・入力先・読み位置・配置はデバイスと入力先ごとに保存し、切替・再起動・切断で削除しない。これらの画面状態や設定、Relayのトークン、およびHostごとの前回ワークスペース軽量一覧キャッシュ（名前・パス・階層・順序のみで、会話・承認待ち・作業中件数・マージ済み状態を含まない。Host削除・登録解除・認証失敗時に即時破棄し、`localStorage` や Service Worker には置かない）は、WindowsではDPAPI、LinuxではSecret Service、macOSではログインキーチェーンで保護した鍵とAES-256-GCM、AndroidではKeystoreの鍵とAES-GCMで暗号化し、SQLiteの `client_views.ciphertext` に保存する。Hostの公開鍵・名前・アドレス・インストールに使ったSSHの接続先などの登録情報は、同じSQLiteの `hosts`・`host_setup` などに平文で保存する。ファイルへのアクセスはOSの権限で保護する（Linux・macOSでは保存先が0700、DBファイルが0600）。
 
-Androidの鍵の暗号文とデバイス登録DBは、cloud backupとデバイス間の移行から除外する。鍵を復元できない状態で自動的に作り直さない。
+旧Androidアプリの鍵の暗号文とデバイス登録DBは、cloud backupとデバイス間の移行から除外する。鍵を復元できない状態で自動的に作り直さない。
 
 **CLIの保存**: CLIの会話・設定・認証はCLI自身のもので、ioriは書き換えない。例外は、状態を知るためにCLIの設定へ足すioriのhookの項目だけである（[CLI](#cli)）。
 
@@ -277,11 +281,11 @@ Filesやチームの記録のMarkdownは生のHTML・scriptを実行しない。
 
 ## 配布と更新
 
-ClientはOSごとのTauriの成果物（WindowsはNSISの本人用インストーラー、macOSはApple Silicon向けのDMG、Androidは同じ署名証明書のAPK）として配る。Androidのpackage名は `io.github.ioriapp.iori` とし、公開の後は変えない。署名鍵は作り直さない。HostはNodeのruntimeとnative moduleを含む自己完結の配布物として配り、ユーザーにNodeやpackage managerを求めない。HostはLinuxではsystemdのuser service、macOSではlaunchdのLaunchAgent、Windowsでは本人ユーザーで常駐し、導入にユーザーのアカウントのパスワードを求めない。
+PCアプリはWindows向けのNSISインストーラー、Linux向けのdebとAppImage、macOS（Apple Silicon）向けのDMGで配布する。macOSはアドホック署名を使い、AppleのDeveloper IDによる署名と公証は行わない。Androidアプリのソース、パッケージ名 `io.github.ioriapp.iori` と署名鍵は保持する。HostはNodeのruntimeとnative moduleを含む自己完結の配布物として配り、ユーザーにNodeやpackage managerを求めない。HostはLinuxではsystemdのuser service、macOSではlaunchdのLaunchAgent、Windowsでは本人ユーザーで常駐し、導入にユーザーのアカウントのパスワードを求めない。
 
 macOS Hostは `~/.local/lib/iori-host` に本体を配置し、`~/Library/LaunchAgents/io.github.ioriapp.iori.host.plist` で本人のログインセッションに登録する。保存先は `~/Library/Application Support/iori-host` とし、初回導入時に絶対パスの `XDG_DATA_HOME` が指定されていればそちらを優先してLaunchAgentへ記録し、更新でも引き継ぐ。LaunchAgentの `AbandonProcessGroup` によりHostの再起動や更新でも同じバージョンのTerminalデーモンを継続する。
 
-配布物はRelease情報にバージョンと各配布物のSHA-256を載せ、Ed25519で署名する。公開鍵の正本は [release-public-key.txt](../release-public-key.txt) で、秘密鍵はリポジトリに入れない。Release情報の署名鍵、APKの署名鍵、Windowsのコード署名、通信の鍵は別の鍵として扱う。
+配布物はRelease情報にバージョンと各配布物のSHA-256を載せ、Ed25519で署名する。公開鍵の正本は [release-public-key.txt](../release-public-key.txt) で、秘密鍵はリポジトリに入れない。Release情報の署名鍵、Tauri updaterの署名鍵、保管中のAPKの署名鍵、Windowsのコード署名、通信の鍵は別の鍵として扱う。
 
 Hostの更新と再起動は、登録済みClientから通常の認証済み要求で受け付ける。Hostは接続時に現在のバージョン・起動ごとの識別子・Terminalデーモンの継続可否を伝える。配布物の場所はserviceの有無とは独立して受け取り、バージョンの取得に使う。Linuxのservice名は自身のcgroupから得て、得られない時も通常のHostとして起動する。更新先はClient自身のバージョンで、Hostが配布物に固定したHTTPS配布元の同じtagを取得する。署名済みRelease情報のバージョン・デーモンのprotocol・配布物の大きさとSHA-256を確かめ、公開鍵と更新処理をHostの配布物に含める。
 

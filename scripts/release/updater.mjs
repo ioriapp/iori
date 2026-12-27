@@ -4,17 +4,19 @@ import { promisify } from "node:util";
 import path from "node:path";
 import { root, output, version, releaseSource } from "./common.mjs";
 
-// Sign only after collecting the Windows installer on Linux. The private key
-// never enters the Windows build environment or a source archive.
+export const updaterPlatforms = {
+  "windows-x86_64": "iori-setup-windows-x64.exe",
+  "linux-x86_64-deb": "iori-linux-x64.deb",
+  "linux-x86_64-appimage": "iori-linux-x64.AppImage",
+  "darwin-aarch64": "iori-macos-arm64.app.tar.gz",
+};
+
+// Sign on Linux after collection. Never send the private key to build machines.
 export async function writeUpdater(
   directory = output,
   releaseVersion = version,
   signingKey = "/root/.config/iori-release/updater.key",
-  platforms = {
-    "windows-x86_64": "iori-setup-windows-x64.exe",
-    "linux-x86_64-deb": "iori-linux-x64.deb",
-    "linux-x86_64-appimage": "iori-linux-x64.AppImage",
-  },
+  platforms = updaterPlatforms,
 ) {
   const entries = {};
   for (const [platform, name] of Object.entries(platforms)) {

@@ -50,7 +50,7 @@ pub fn run() {
             let _ = window.set_focus();
         }
     }));
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     #[cfg(desktop)]
     let builder = builder.plugin(
@@ -81,7 +81,7 @@ pub fn run() {
                 }
             }
             notifications::setup(app.handle())?;
-            #[cfg(any(windows, target_os = "linux", target_os = "android"))]
+            #[cfg(any(desktop, target_os = "android"))]
             updates::setup(app.handle());
             Ok(())
         })

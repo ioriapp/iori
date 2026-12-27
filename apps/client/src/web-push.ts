@@ -4,6 +4,8 @@ import {
 } from "@iori/protocol";
 import { startupTiming } from "./startup-timing.ts";
 import {
+  isIosWeb,
+  isStandaloneWebApp,
   webPushApi,
   type WebPushConfig,
   type WebPushPreferences,
@@ -183,15 +185,8 @@ export async function matchesWebPush(
 
 export function webPushUnavailable() {
   if (!window.isSecureContext) return "insecure";
-  const standalone =
-    window.matchMedia("(display-mode: standalone)").matches ||
-    (navigator as Navigator & { standalone?: boolean }).standalone;
-  if (
-    !standalone &&
-    typeof PushManager === "undefined" &&
-    (/iPhone|iPad|iPod/.test(navigator.userAgent) ||
-      (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1))
-  )
+  const standalone = isStandaloneWebApp();
+  if (!standalone && typeof PushManager === "undefined" && isIosWeb())
     return "homeScreen";
   if (
     typeof Notification === "undefined" ||

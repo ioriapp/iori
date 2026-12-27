@@ -269,7 +269,7 @@ function TerminalFontSettings({
                     key={name}
                     value={name}
                     onPointerMoveCapture={startSelection}
-                    onPointerDown={(event) => event.preventDefault()}
+                    onMouseDown={(event) => event.preventDefault()}
                     onSelect={() => choose(name)}
                   >
                     {name}

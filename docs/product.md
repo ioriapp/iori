@@ -7,7 +7,9 @@ ioriは、作業先のiori Hostへ手元のiori Clientから接続し、Agentと
 
 同じマシンでも別のマシンでも、ユーザーが開発内容を理解して続けられる。一人がPCとMobileを行き来する使い方を対象とし、ユーザー同士の共同操作は提供しない。
 
-ClientはWindows、Linux、macOS、Android、iOS、iPadOSのnativeアプリ、HostはWindows、Linux、macOSを対象とする。加えて、ユーザー自身の閉じたネットワーク（LAN・VPN等）で別途導入して動かすセルフホストWebUI（ブラウザ・PWA。仕様は[セルフホスト WebUI](design/self-hosted-webui.md)）も同じ共通UIと共通処理で提供する。初期ClientはWindows・Linux・Android、初期HostはWindowsとLinux。macOSはApple Silicon（arm64）のClient・Hostの導入と更新の基盤も整える。初期の5種で問題なく使えるところまで進め、公開前に他のOSを足すかは、その時に決める。AgentはClaude Code・Codex・Pi・OpenCode・Cursor CLI・Antigravity CLI・Grok Buildの7つに正式対応し、他のCLIもHostに入っていれば起動でき、値で書いた定義ファイルで足せる。どのCLIもCLI自身の画面（PTY）で使え、チームを含むioriの主な機能を使える。出せないのは、CLIが外へ出さない値（トークン数の集計など）だけである。接続はLAN / VPN経由で、届かない時はユーザーが用意したRelayを通せる。複数Hostを同時に使える。
+PCアプリ（Client）とHostはWindows・Linux（x64）とmacOS（Apple Silicon）に対応する。AndroidとiPhoneでは[セルフホスト WebUI](design/self-hosted-webui.md)をブラウザまたはホーム画面のアプリ（PWA）として使う。WebUIはPCでも使える。ユーザー自身のLAN・VPN内で `iori-web` を別途起動し、ブラウザを登録してHostを追加する。AndroidアプリのAPK配布は終了し、[WebUIへの移行手順](../guides/self-hosted-webui.ja.md#android-アプリから移行する)を案内する。
+
+AgentはClaude Code・Codex・Pi・OpenCode・Cursor CLI・Antigravity CLI・Grok Buildの7つに正式対応し、他のCLIもHostに入っていれば起動でき、値で書いた定義ファイルで足せる。どのCLIもCLI自身の画面（PTY）で使え、チームを含むioriの主な機能を使える。出せないのは、CLIが外へ出さない値（トークン数の集計など）だけである。Clientや `iori-web` からHostにはLAN・VPN経由で接続し、直接接続できないときはユーザーが用意したRelayを使える。ブラウザから `iori-web` への接続にはRelayを使えない。複数Hostを同時に使える。
 
 既存CLIの認証・契約・設定・Skill・hooks・MCP・sandboxを尊重する。iori専用のCLI環境への移行や、使わないCLIの導入を求めない。CLIが持つモデル・許可モード・ツール・コマンドは、その名前と意味で扱う。
 
@@ -51,7 +53,7 @@ PCのサイドバーとモバイル（PWAを含む）の最初の画面では、
 
 [スニペット](design/snippets.md)では、よく使うプロンプトやコマンドを名前で検索し、CLIやシェルの入力に挿入して送信前に編集できる。
 
-[Webプレビュー](design/web-preview.md)では、Hostで起動した開発サーバーのページをPC・Android・WebUIからタブで確認・操作できる。Hostごとに必要なときだけ有効にする。WebUI・AndroidではTerminalの `localhost` リンクから、PCアプリではリンクの右クリックメニューから開ける。既定ではAgentと共有しない。ユーザーは同じworktreeで起動中のAgentを1つ選び、「表示のみ」か「表示と操作」を指定して[タブを共有](design/web-preview.md#agentと共有)できる。共有は別タブからも停止でき、開始から15分で自動終了する。
+[Webプレビュー](design/web-preview.md)では、Hostで起動した開発サーバーのページをPCアプリやWebUIからタブで確認・操作できる。Hostごとに必要なときだけ有効にする。WebUIではTerminalの `localhost` リンクから、PCアプリではリンクの右クリックメニューから開ける。既定ではAgentと共有しない。ユーザーは同じworktreeで起動中のAgentを1つ選び、「表示のみ」か「表示と操作」を指定して[タブを共有](design/web-preview.md#agentと共有)できる。共有は別タブからも停止でき、開始から15分で自動終了する。
 
 [Quick Open](design/workspace-layout.md#quick-open)では、Hostをまたいで作業を探せる。PCではサイドバーのボタンとキーボードショートカットのどちらでも、画面中央の上寄りに広く開き、長い目標や複数の候補を見比べられる。
 画面構造・配置・最大化・Mobileの移動を変える時は[画面の構成と移動](design/workspace-layout.md)、worktreeの作成・削除を変える時は[worktreeとフォルダー](design/worktrees.md)を読む。

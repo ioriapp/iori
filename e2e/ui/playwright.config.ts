@@ -47,6 +47,11 @@ export default defineConfig<TestOptions>({
       grepInvert: /@android-only/,
       use: { ...devices["Pixel 7"] },
     },
+    {
+      name: "iphone-web",
+      grep: /@webkit-smoke/,
+      use: { ...devices["iPhone 17e"], browserName: "webkit" },
+    },
     ...(requestedRealClient
       ? [
           {

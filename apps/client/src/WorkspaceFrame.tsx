@@ -187,7 +187,6 @@ type WorkspaceStatusCommandsState = {
   onStopCommand: (terminalId: string, report: (error: string) => void) => void;
   onShowTab: (terminal: TerminalSummary) => void;
   onEditCommands: () => void;
-  showSnippets: boolean;
   openSnippets?: () => void;
 };
 
@@ -1407,9 +1406,9 @@ function WorkspaceFrameInner({
     if (activeHostKey && activeTerminalId)
       snippets.actions.open(activeHostKey, activeTerminalId);
   }, [activeHostKey, activeTerminalId, snippets.actions.open]);
-  const showSnippets = !!activeTerminalId && activeTab?.kind === "terminal";
   const openSnippets =
-    showSnippets &&
+    activeTerminalId &&
+    activeTab?.kind === "terminal" &&
     activeHostKey &&
     snippets.canOpen(activeHostKey, activeTerminalId)
       ? openActiveSnippets
@@ -1699,7 +1698,6 @@ function WorkspaceFrameInner({
       onStopCommand: statusOnStopCommand,
       onShowTab: statusOnShowTab,
       onEditCommands: statusOnEditCommands,
-      showSnippets,
       openSnippets,
     });
   }, [
@@ -1712,7 +1710,6 @@ function WorkspaceFrameInner({
     statusOnStopCommand,
     statusOnShowTab,
     statusOnEditCommands,
-    showSnippets,
     openSnippets,
   ]);
 
@@ -2766,7 +2763,7 @@ export function WorkspaceFrame(props: FrameProps) {
                       t={props.t}
                     />
                   )}
-                  {statusCommands?.showSnippets && (
+                  {statusCommands && (
                     <Button
                       variant="ghost"
                       size="sm"

@@ -2128,7 +2128,7 @@ export function TerminalPane({
           <Button
             variant="outline"
             size={mobile ? "touch" : "xs"}
-            onPointerDown={(event) => event.preventDefault()}
+            onMouseDown={(event) => event.preventDefault()}
             onClick={chooseImages}
             disabled={imagesDisabled}
           >
@@ -2137,7 +2137,7 @@ export function TerminalPane({
           <Button
             variant="ghost"
             size={mobile ? "touch" : "xs"}
-            onPointerDown={(event) => event.preventDefault()}
+            onMouseDown={(event) => event.preventDefault()}
             onClick={() => setPasteState({})}
           >
             {t("Close")}
@@ -2320,7 +2320,7 @@ export function TerminalPane({
           <Button
             variant="ghost"
             size={mobile ? "touch" : "xs"}
-            onPointerDown={(event) => event.preventDefault()}
+            onMouseDown={(event) => event.preventDefault()}
             onClick={() => setShowLocalPortNotice(false)}
           >
             {t("Close")}
@@ -2989,7 +2989,7 @@ export function TerminalSearch({
           aria-label={t("Case sensitive")}
           title={t("Case sensitive")}
           aria-pressed={searchCaseSensitive}
-          onPointerDown={(event) => event.preventDefault()}
+          onMouseDown={(event) => event.preventDefault()}
           onClick={onToggleCase}
         >
           <CaseSensitive className="size-4" aria-hidden="true" />
@@ -3012,7 +3012,7 @@ export function TerminalSearch({
           variant="ghost"
           size="icon-sm"
           data-iori-action="terminal-search-previous"
-          onPointerDown={(event) => event.preventDefault()}
+          onMouseDown={(event) => event.preventDefault()}
           onClick={() => search("previous")}
           aria-label={t("Previous match")}
           title={t("Previous match")}
@@ -3023,7 +3023,7 @@ export function TerminalSearch({
           variant="ghost"
           size="icon-sm"
           data-iori-action="terminal-search-next"
-          onPointerDown={(event) => event.preventDefault()}
+          onMouseDown={(event) => event.preventDefault()}
           onClick={() => search("next")}
           aria-label={t("Next match")}
           title={t("Next match")}

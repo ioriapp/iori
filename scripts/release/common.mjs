@@ -12,17 +12,20 @@ export const output = path.join(root, ".local/release", version);
 export const assets = [
   "iori-host-linux-x64.tar.gz",
   "iori-host-windows-x64.zip",
+  "iori-host-macos-arm64.tar.gz",
   "iori-web-linux-x64.tar.gz",
   "iori-web-windows-x64.zip",
   "iori-setup-windows-x64.exe",
   "iori-linux-x64.deb",
   "iori-linux-x64.AppImage",
-  "iori-android-arm64.apk",
+  "iori-macos-arm64.dmg",
+  "iori-macos-arm64.app.tar.gz",
   "install.sh",
   "install.ps1",
   "iori-setup-windows-x64.exe.sig",
   "iori-linux-x64.deb.sig",
   "iori-linux-x64.AppImage.sig",
+  "iori-macos-arm64.app.tar.gz.sig",
   "updater.json",
 ];
 function childEnvironment(environment = process.env) {

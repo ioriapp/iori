@@ -2151,6 +2151,10 @@ const japanese: Record<string, string> = {
   "Scan QR code": "QRコードを読み取る",
   "Scan the Host’s QR code with your camera.":
     "カメラでHostのQRコードを読み取ってください。",
+  "Scan the browser invitation QR code with your camera.":
+    "カメラでブラウザの招待用QRコードを読み取ってください。",
+  "Scan a browser invitation QR code for this iori-web.":
+    "このiori-webのブラウザの招待用QRコードを読み取ってください。",
   "Starting camera": "カメラを起動中",
   "Allow camera access in your browser settings, or paste the invitation instead.":
     "ブラウザの設定でカメラへのアクセスを許可するか、招待コードを貼り付けてください。",

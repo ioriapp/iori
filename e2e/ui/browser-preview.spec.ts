@@ -336,7 +336,7 @@ test.describe("セルフホストWebUIのWebプレビュー", { tag: "@web-only"
 
   test(
     "スマホでTerminalのlocalhostリンクをタップすると未導入のWebプレビューを開く",
-    { tag: "@phone" },
+    { tag: ["@phone", "@webkit-smoke"] },
     async ({ page, app }) => {
       const displayed = observeWebTerminal(page);
       await registerWebHost(page, app);
@@ -588,7 +588,7 @@ test.describe("セルフホストWebUIのWebプレビュー", { tag: "@web-only"
 
   test(
     "スマホで共有を停止してもWebプレビューの位置と大きさが変わらず、別タブと一覧からも1タップで停止できる",
-    { tag: "@phone" },
+    { tag: ["@phone", "@webkit-smoke"] },
     async ({ page, app }) => {
       await page.setViewportSize({ width: 390, height: 844 });
       await enablePreview(app);

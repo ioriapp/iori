@@ -114,7 +114,7 @@ export async function prepareTls(root, platform) {
     `expected server certificate SAN matching ${host}`,
   );
   for (const file of ["ca-key.pem", "ca.srl", "server.csr", "server.ext"])
-    await rm(path.join(directory, file));
+    await rm(path.join(directory, file), { force: file === "ca.srl" });
   console.log(
     JSON.stringify({
       verificationTls: { host, chain: true, purpose: "sslserver", name: true },
@@ -171,6 +171,8 @@ export async function startDistribution(
         "iori-setup-windows-x64.exe",
         "iori-linux-x64.deb",
         "iori-linux-x64.AppImage",
+        "iori-macos-arm64.app.tar.gz",
+        "iori-macos-arm64.dmg",
         "release.json",
         "release.json.sig",
         "iori-android-arm64.apk",
@@ -214,7 +216,8 @@ export async function startDistribution(
         return;
       }
       try {
-        let bytes = await readFile(path.join(root, "assets", name));
+        const folder = name === "iori-macos-arm64.dmg" ? "old" : "assets";
+        let bytes = await readFile(path.join(root, folder, name));
         const tag = request.url?.match(/\/download\/v([^/]+)\//u)?.[1];
         if (
           tag &&

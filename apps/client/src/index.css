@@ -61,6 +61,25 @@ html[data-iori-mobile="true"]
   position: fixed;
 }
 
+/* iOS zooms when a small editor gains focus. The terminal also sets inline
+   styles on its hidden input, so the font floor must win there too. */
+html[data-iori-ios-web] :is(input, textarea) {
+  font-size: max(16px, 1rem) !important;
+  line-height: 1.25;
+}
+
+@layer base {
+  /* Leave larger touch targets and multiline fields at their own minimum. */
+  html[data-iori-ios-web]
+    input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]) {
+    min-height: calc(1lh + 0.5rem + 2px);
+  }
+
+  html[data-iori-ios-web] textarea:not(.xterm-helper-textarea) {
+    min-height: calc(1lh + 1rem + 2px);
+  }
+}
+
 [data-slot="sheet-content"][data-side="left"],
 [data-slot="sheet-content"][data-side="right"] {
   top: var(--iori-safe-top);

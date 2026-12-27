@@ -166,7 +166,7 @@ export function LimitInput({
           data-iori-action="limit-increase"
           aria-label={`${label}: ${t(interval ? "Increase interval" : "Increase limit")}`}
           className="h-3.5 w-5 rounded-xs p-0 text-muted-foreground hover:text-foreground pointer-coarse:border-input"
-          onPointerDown={(event) => event.preventDefault()}
+          onMouseDown={(event) => event.preventDefault()}
           onClick={() => {
             input.current?.focus();
             step(1);
@@ -183,7 +183,7 @@ export function LimitInput({
           aria-label={`${label}: ${t(interval ? "Decrease interval" : "Decrease limit")}`}
           disabled={Number(displayed || 0) <= min}
           className="h-3.5 w-5 rounded-xs p-0 text-muted-foreground hover:text-foreground pointer-coarse:border-input"
-          onPointerDown={(event) => event.preventDefault()}
+          onMouseDown={(event) => event.preventDefault()}
           onClick={() => {
             input.current?.focus();
             step(-1);

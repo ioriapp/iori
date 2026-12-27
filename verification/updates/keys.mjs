@@ -7,7 +7,7 @@ export async function prepareSigning(root, platform) {
   const directory = path.join(root, "signing");
   await rm(directory, { recursive: true, force: true });
   await mkdir(directory, { recursive: true, mode: 0o700 });
-  if (platform === "Windows" || platform === "Linux") {
+  if (["Windows", "Linux", "macOS"].includes(platform)) {
     const key = path.join(directory, "updater.key");
     execFileSync(
       process.execPath,

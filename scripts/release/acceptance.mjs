@@ -1,12 +1,16 @@
 import { createHash, createPublicKey, verify } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import path from "node:path";
 import { command, root, version, releaseSource } from "./common.mjs";
-import { lockEntry } from "../../verification/native/locks.mjs";
-import {
-  acceptAndroidRelease,
-  AndroidDeviceUnavailableError,
-} from "../../verification/native/android-release.mjs";
+import { updaterPlatforms } from "./updater.mjs";
 import semver from "semver";
 import {
   normalizePreviousSpec,
@@ -23,6 +27,7 @@ export const acceptanceScenarios = [
   "windows-client",
   "linux-client",
   "web-linux",
+  "macos-static",
 ];
 
 const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
@@ -113,56 +118,6 @@ export function reportFirstFailures(firstFailures) {
     console.log(`  ${scenario}: ${evidence}`);
 }
 
-export async function androidAcceptance(cwd, apk, env = process.env) {
-  const evidenceRoot =
-    env.IORI_VERIFICATION_EVIDENCE_ROOT ??
-    path.join(root, ".local/evidence/release", version);
-  await mkdir(evidenceRoot, { recursive: true });
-  // The child records whether the device was reachable, so the signed Release
-  // information can say whether the startup was actually verified.
-  const resultFile = path.join(evidenceRoot, "android-device.json");
-  await rm(resultFile, { force: true });
-  await command(
-    process.execPath,
-    [
-      "scripts/release/acceptance.mjs",
-      "--android",
-      apk,
-      "--allow-unavailable-device",
-    ],
-    {
-      cwd,
-      env: {
-        ...env,
-        IORI_VERIFICATION_EVIDENCE_ROOT: evidenceRoot,
-        IORI_ANDROID_ACCEPTANCE_RESULT: resultFile,
-      },
-    },
-  );
-  let result;
-  try {
-    result = JSON.parse(await readFile(resultFile, "utf8"));
-  } catch (error) {
-    throw new Error(`Androidの実機受入の結果を読めません: ${resultFile}`, {
-      cause: error,
-    });
-  }
-  console.log(
-    `[release] acceptance/android device=${result.device}${result.reason ? ` reason=${result.reason}` : ""}`,
-  );
-  if (result.device === "verified") return { device: "verified" };
-  if (result.device === "skipped")
-    // The signed Release information is a product artifact; keep the machine
-    // specific adb detail in the build log and evidence instead.
-    return {
-      device: "skipped",
-      reason: "検証端末につながらない、または検証端末を確認できない",
-    };
-  throw new Error(
-    `Androidの実機受入の結果が不正です: ${JSON.stringify(result)}`,
-  );
-}
-
 export async function previousRelease(
   fetcher = fetch,
   currentVersion = version,
@@ -185,53 +140,8 @@ export async function previousRelease(
   return selectPreviousRelease(releases, { currentVersion, previous: spec });
 }
 
+// Kept for the standalone android.mjs build only.
 export const previousAndroidRelease = previousRelease;
-
-async function androidAcceptanceEntry(args) {
-  await lockEntry(import.meta.url);
-  const evidenceRoot = path.resolve(
-    process.env.IORI_VERIFICATION_EVIDENCE_ROOT ??
-      path.join(root, ".local/evidence/release", version),
-  );
-  await mkdir(evidenceRoot, { recursive: true });
-  const evidence = await mkdtemp(path.join(evidenceRoot, "android-"));
-  console.log(`[release] acceptance/android evidence=${evidence}`);
-  const config = JSON.parse(
-    await readFile(
-      path.join(root, "apps/client/src-tauri/tauri.conf.json"),
-      "utf8",
-    ),
-  );
-  const allowUnavailableDevice = args.includes("--allow-unavailable-device");
-  let device;
-  try {
-    try {
-      await acceptAndroidRelease({
-        apk: path.resolve(args[0]),
-        packageName: config.identifier,
-        appLabel: config.productName,
-        evidence,
-      });
-      device = { device: "verified" };
-    } catch (error) {
-      if (
-        !allowUnavailableDevice ||
-        !(error instanceof AndroidDeviceUnavailableError)
-      )
-        throw error;
-      device = { device: "skipped", reason: error.reason };
-      console.warn(
-        `[release] ⚠ Android の実機の確認を飛ばしました（検証端末につながらない: ${error.reason}）`,
-      );
-    }
-  } finally {
-    if (device && process.env.IORI_ANDROID_ACCEPTANCE_RESULT)
-      await writeFile(
-        process.env.IORI_ANDROID_ACCEPTANCE_RESULT,
-        JSON.stringify({ ...device, evidence }, null, 2) + "\n",
-      );
-  }
-}
 
 export async function acceptance(
   cwd,
@@ -526,7 +436,61 @@ export async function webLinuxAcceptance(
   );
 }
 
-function parseMinisignPublicKey(encoded) {
+async function checkFile(file, executable = false) {
+  const info = await lstat(file);
+  if (!info.isFile() || !info.size || (executable && !(info.mode & 0o100)))
+    throw new Error(`macOS 配布物のファイルまたは実行権限が不正です: ${file}`);
+}
+
+export async function checkMacosStatic(directory) {
+  await checkFile(path.join(directory, "iori-macos-arm64.dmg"));
+  const temp = await mkdtemp(path.join(directory, "macos-static-"));
+  try {
+    const host = path.join(temp, "host");
+    await mkdir(host);
+    await command("tar", [
+      "-xzf",
+      path.join(directory, "iori-host-macos-arm64.tar.gz"),
+      "-C",
+      host,
+    ]);
+    for (const file of ["iori-host", "runtime/node"])
+      await checkFile(path.join(host, file), true);
+    for (const file of ["cli.mjs", "src/main.js", "release-version.json"])
+      await checkFile(path.join(host, file));
+    // host.mjs loads the native module on the Mac. Check the archived files on Linux.
+    const pty = path.join(host, "node_modules/node-pty/build/Release");
+    await checkFile(path.join(pty, "pty.node"));
+    await checkFile(path.join(pty, "spawn-helper"), true);
+
+    const client = path.join(temp, "client");
+    await mkdir(client);
+    await command("tar", [
+      "-xzf",
+      path.join(directory, updaterPlatforms["darwin-aarch64"]),
+      "-C",
+      client,
+    ]);
+    const entries = await readdir(client, { withFileTypes: true });
+    if (
+      entries.length !== 1 ||
+      !entries[0].isDirectory() ||
+      entries[0].name !== "iori.app"
+    )
+      throw new Error("macOS 更新ファイルの最上位には iori.app だけが必要です");
+    const contents = path.join(client, "iori.app/Contents");
+    await checkFile(path.join(contents, "Info.plist"));
+    const binaries = await readdir(path.join(contents, "MacOS"), {
+      withFileTypes: true,
+    });
+    if (!binaries.some((entry) => entry.isFile()))
+      throw new Error("iori.app/Contents/MacOS に実行ファイルがありません");
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
+}
+
+export function parseMinisignPublicKey(encoded) {
   if (typeof encoded !== "string" || !encoded.trim())
     throw new Error("updater の公開鍵がありません");
   const lines = Buffer.from(encoded.trim(), "base64")
@@ -549,7 +513,7 @@ function parseMinisignPublicKey(encoded) {
   };
 }
 
-async function verifyMinisignArtifact(
+export async function verifyMinisignArtifact(
   assetPath,
   signatureText,
   parsedKey,
@@ -689,25 +653,36 @@ export async function checkUpdaterStatic(
       verificationKey = parseMinisignPublicKey(previousPubkey);
       result.pubkeyMatched = true;
       previousPlatforms = previousUpdater.platforms ?? {};
-      const expectedKeys = Object.keys(previousPlatforms).sort();
-      const actualKeys = Object.keys(targetUpdater.platforms ?? {}).sort();
-      if (JSON.stringify(actualKeys) !== JSON.stringify(expectedKeys))
-        throw new Error(
-          `updater.json の platform 一覧が前の公開バージョンと一致しません (${actualKeys.join(",")} !== ${expectedKeys.join(",")})`,
-        );
+      for (const platform of Object.keys(previousPlatforms))
+        if (!Object.hasOwn(updaterPlatforms, platform))
+          throw new Error(
+            `前の公開バージョンの platform がありません: ${platform}`,
+          );
     }
 
-    const platformEntries = Object.entries(targetUpdater.platforms ?? {});
-    if (!platformEntries.length)
-      throw new Error("updater.json に platforms がありません");
+    const platforms = targetUpdater.platforms ?? {};
+    for (const platform of Object.keys(platforms))
+      if (!Object.hasOwn(updaterPlatforms, platform))
+        throw new Error(
+          `updater.json に想定外の platform があります: ${platform}`,
+        );
     result.platforms = {};
-    for (const [platform, entry] of platformEntries) {
+    for (const [platform, assetName] of Object.entries(updaterPlatforms)) {
+      const entry = platforms[platform];
       if (!entry?.url || !entry?.signature)
         throw new Error(
           `${platform}: updater.json の url または signature がありません`,
         );
-      const assetName = path.posix.basename(new URL(entry.url).pathname);
-      if (previousPlatforms) {
+      // The first macOS release follows a Windows/Linux-only updater.
+      if (
+        previousPlatforms &&
+        (platform !== "darwin-aarch64" ||
+          Object.hasOwn(previousPlatforms, platform))
+      ) {
+        if (!previousPlatforms[platform]?.url)
+          throw new Error(
+            `前の公開バージョンに ${platform} の URL がありません`,
+          );
         const expectedAssetName = path.posix.basename(
           new URL(previousPlatforms[platform].url).pathname,
         );
@@ -763,8 +738,10 @@ if (process.argv[1] === import.meta.filename) {
   try {
     const { previous, args } = parsePreviousArgs(process.argv.slice(2));
     const [mode, ...rest] = args;
-    if (mode === "--android") await androidAcceptanceEntry(rest);
-    else if (mode === "--windows") {
+    if (mode === "--macos-static") {
+      if (!rest[0]) throw new Error("配布物フォルダーを指定してください");
+      await checkMacosStatic(path.resolve(rest[0]));
+    } else if (mode === "--windows") {
       if (!rest[0]) throw new Error("配布物フォルダーを指定してください");
       await windowsAcceptance(
         root,

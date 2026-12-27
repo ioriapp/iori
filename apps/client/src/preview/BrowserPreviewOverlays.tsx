@@ -273,7 +273,7 @@ export function PreviewKeyboard({
       size="icon-sm"
       aria-label={name}
       className="min-h-[40px] min-w-[40px]"
-      onPointerDown={(e) => e.preventDefault()}
+      onMouseDown={(e) => e.preventDefault()}
       onClick={() => key(name)}
     >
       {icon}

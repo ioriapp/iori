@@ -15,7 +15,7 @@ test("README と guides のダウンロードリンクは公開する配布物�
     ),
   );
 
-  assert.ok(names.length > 0, "README と guides にダウンロードリンクがある");
+  assert.ok(names.includes("iori-macos-arm64.dmg"));
   assert.deepEqual(
     names.filter((name) => !assets.includes(name)),
     [],

@@ -22,7 +22,7 @@ const {
   acceptance,
   reportFirstFailures,
   acceptanceScenarios,
-  androidAcceptance,
+  checkMacosStatic,
   previousRelease,
   windowsAcceptance,
   linuxClientAcceptance,
@@ -75,7 +75,6 @@ if (previous) {
       `[release] モデルへ渡す指示のファイルが前の公開版から変わっています（${changed.join("、")}）。Claude の本物のモデルでの照合を Release と別に実行してください（\`node scripts/cli-compat.mjs --only=claude --real-model\`）`,
     );
 }
-let androidDevice;
 for (const name of ["release.json", "release.json.sig"])
   await rm(path.join(output, name), { force: true });
 const builds = path.join(root, ".local/release-build");
@@ -112,7 +111,11 @@ try {
   };
   const platformAssets = {
     linux: ["iori-host-linux-x64.tar.gz", "install.sh"],
-    android: ["iori-android-arm64.apk"],
+    macos: [
+      "iori-host-macos-arm64.tar.gz",
+      "iori-macos-arm64.dmg",
+      "iori-macos-arm64.app.tar.gz",
+    ],
     // writeUpdater signs these after collection.
     "linux-client": ["iori-linux-x64.deb", "iori-linux-x64.AppImage"],
     "web-linux": ["iori-web-linux-x64.tar.gz"],
@@ -158,16 +161,8 @@ try {
           {
             cwd,
             env:
-              platform === "android"
-                ? {
-                    ...env,
-                    // Keep the result after the build scratch is removed.
-                    IORI_RELEASE_ANDROID_STATIC_EVIDENCE: path.join(
-                      env.IORI_VERIFICATION_EVIDENCE_ROOT ??
-                        path.join(root, ".local/evidence/release", version),
-                      "android-static",
-                    ),
-                  }
+              platform === "macos"
+                ? { ...env, IORI_RELEASE_MACOS_ARCHIVE: archive }
                 : platform === "windows"
                   ? {
                       ...env,
@@ -204,14 +199,8 @@ try {
           firstFailures,
           { previous: previousSpec },
         );
-      if (platform === "android")
-        await timed("acceptance/android", async () => {
-          androidDevice = await androidAcceptance(
-            cwd,
-            path.join(output, "iori-android-arm64.apk"),
-            env,
-          );
-        });
+      if (platform === "macos")
+        await timed("acceptance/macos-static", () => checkMacosStatic(output));
       if (platform === "linux-client")
         await timed("acceptance/linux-client", () =>
           linuxClientAcceptance(cwd, output, env, firstFailures),
@@ -248,12 +237,13 @@ try {
   if (failure) throw failure.reason;
   await timed("updater", () => writeUpdater());
   await timed("updater-static", () =>
-    checkUpdaterStatic(root, output, env, { previous: previousSpec }),
+    checkUpdaterStatic(path.join(source, "macos"), output, env, {
+      previous: previousSpec,
+    }),
   );
   const acceptanceResult = {
     type: "scoped",
     scenarios: acceptanceScenarios,
-    ...(androidDevice ? { android: androidDevice } : {}),
   };
   await timed("manifest", () => writeManifest(commit, acceptanceResult));
   console.log(`配布物と署名済みRelease情報: ${output}`);

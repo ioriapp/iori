@@ -32,6 +32,20 @@ test(
   "スマホでまとめて入力に長文を書いても画面の高さに合わせて出力が残る",
   { tag: ["@phone", "@web-only"] },
   async ({ page, registeredApp: app }) => {
+    // A phone keyboard can shrink only the visual viewport, without rotating.
+    await page.addInitScript(() => {
+      document.addEventListener("test-keyboard", () => {
+        const viewport = window.visualViewport!;
+        if (Object.hasOwn(viewport, "height"))
+          Reflect.deleteProperty(viewport, "height");
+        else
+          Object.defineProperty(viewport, "height", {
+            value: 360,
+            configurable: true,
+          });
+        viewport.dispatchEvent(new Event("resize"));
+      });
+    });
     const { terminal, input } = await openBatchInput(page, app);
     const output = terminal.locator('[data-iori-part="terminal-screen"]');
     await expect(input).toHaveCSS("resize", "none");
@@ -43,6 +57,15 @@ test(
     await input.fill("draft\n".repeat(30));
     await expect(input).toHaveCSS("overflow-y", "auto");
     expect((await input.boundingBox())!.height).toBeLessThanOrEqual(fiveLines);
+    const band = page.getByRole("button", { name: "Switch to live input" });
+    const gap = async () =>
+      (await input.boundingBox())!.y - (await band.boundingBox())!.y;
+    const before = await gap();
+    await input.dispatchEvent("test-keyboard");
+    await expect(input).not.toHaveCSS("height", `${fiveLines}px`);
+    expect(await gap()).toBeLessThanOrEqual(before);
+    await input.dispatchEvent("test-keyboard");
+    await expect(input).toHaveCSS("height", `${fiveLines}px`);
     await page.setViewportSize({ width: 390, height: 390 });
     await expect(input).toBeInViewport({ ratio: 1 });
     await expect(output).toBeInViewport({ ratio: 1 });

@@ -2,15 +2,25 @@
 
 [日本語](self-hosted-webui.ja.md)
 
-Use iori Host from a browser on your PC or Android device, or install the WebUI as a progressive web app (PWA). Support for iOS and iPadOS is planned.
+Use iori Host from a browser on your PC, Android device or iPhone. You can also add the WebUI to your home screen as a progressive web app (PWA).
 
 First, install iori Host using the [desktop app](getting-started.md#2-set-up-iori-host-on-the-same-pc) or the [command line](getting-started.md#install-from-the-command-line). Install the WebUI server, `iori-web`, separately using the instructions below. Keep it running on the same PC as your Host or on a server that can reach your Hosts. Browsers can connect only while `iori-web` is running.
+
+For a Host on a Mac, run `iori-web` in Docker or on a Windows or Linux machine that can reach the Mac.
 
 You can register multiple Hosts and browsers with one `iori-web`. **Every registered browser can control all those Hosts.**
 
 > **Keep the WebUI on a trusted private network** such as your home LAN or a VPN like Tailscale. Never expose it directly to the internet.
 >
 > **Protect the data directory.** Anyone who can read it can control every registered Host. On a shared machine, restrict access to the account running `iori-web`. This also applies to the Docker volume mounted at `/data`.
+
+## Switch from the Android app
+
+We no longer distribute APKs. Work running on the Host continues. The app’s registration, drafts and notification settings do not transfer to the WebUI. Copy any drafts you need first.
+
+1. Start `iori-web` and register your phone’s browser as described below.
+2. If the Host is new to this WebUI, issue a fresh Host invitation and add it. Check that you can open the same conversation.
+3. Enable [push notifications](#push-notifications) if you want them. Once you’ve stopped using the Android app, revoke only its registration under **Devices** on the Host.
 
 ## Set up HTTPS
 
@@ -100,6 +110,15 @@ Use `image: iori-web:local` in step 1 above, then follow steps 2 and 3 to config
 
 ## Register your browser and add a Host
 
+### Add the WebUI to your home screen
+
+To use the WebUI as an app, open the HTTPS URL you set with `--public-url` before registering your browser.
+
+- **iPhone** — In [Safari, choose Share → Add to Home Screen](https://support.apple.com/guide/iphone/iphea86e5236/ios), turn on **Open as Web App** and tap **Add**.
+- **Android** — In Chrome, choose **Add to Home screen** from the menu and follow the prompts.
+
+Open the WebUI from its home screen icon and enter the **browser invitation code** issued in the next step. If you already registered in Safari or another browser and the home screen app asks you to register again, [invite it as another browser](#register-another-browser).
+
 ### Register your first browser
 
 **You can register your phone as your first device without using a PC browser.** Run one of these commands on the server.
@@ -147,7 +166,7 @@ Use a browser that supports Web Push. You need HTTPS on a typical LAN, with an e
 
 While a conversation or team is in the foreground in that browser, iori suppresses push notifications for it. iori sends time-sensitive requests for approval or answers at high priority. Tap a notification to open the conversation or team.
 
-On iOS and iPadOS 16.4 or later, [Web Push requires a Home Screen web app](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/). Add the site to the Home Screen in Safari and open it from there. Support in iori is planned and has yet to be verified on physical devices.
+On iOS and iPadOS 16.4 or later, [Web Push requires a Home Screen web app](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/). Add the site to the Home Screen in Safari and open it from there.
 
 Depending on your browser, notifications travel through servers operated by Apple, Google or another provider. The content is encrypted end to end between `iori-web` and your browser. Notifications can show part of a conversation, including on your lock screen.
 

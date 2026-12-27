@@ -135,7 +135,7 @@ test.describe("セルフホスト WebUI の通知からの復帰", () => {
   for (const reply of [false, true]) {
     test(
       `背面で Host の切断応答が${reply ? "届いた後に" : "届く前に"}通信が途絶えても、通知先の会話をすぐに開く`,
-      { tag: ["@phone", "@web-only"] },
+      { tag: ["@phone", "@web-only", "@webkit-smoke"] },
       async ({ page, app, selfHostedWeb }) => {
         const { blocked } = await blockSocketAtDisconnect(page, reply);
         const mobile = await mobileConversation(page, app, selfHostedWeb);

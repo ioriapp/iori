@@ -135,7 +135,10 @@ function revealDraftCaret(textarea: HTMLTextAreaElement) {
   // composition. Keep the rest of the word so it wraps as in the textarea.
   const mirror = document.createElement("div");
   mirror.className = textarea.className;
+  const style = getComputedStyle(textarea);
   Object.assign(mirror.style, {
+    fontSize: style.fontSize,
+    lineHeight: style.lineHeight,
     position: "fixed",
     visibility: "hidden",
     display: "block",
@@ -150,7 +153,7 @@ function revealDraftCaret(textarea: HTMLTextAreaElement) {
   mirror.append(textarea.value.slice(0, position), caret);
   textarea.after(mirror);
   const top = caret.offsetTop;
-  const bottom = top + parseFloat(getComputedStyle(textarea).lineHeight);
+  const bottom = top + parseFloat(style.lineHeight);
   mirror.remove();
   if (top < textarea.scrollTop) textarea.scrollTop = top;
   else if (bottom > textarea.scrollTop + textarea.clientHeight)
@@ -161,18 +164,19 @@ function observeDraftSize(
   textarea: HTMLTextAreaElement,
   resizeField?: () => void,
 ) {
-  let width = textarea.clientWidth;
   let height = textarea.clientHeight;
   const observer = new ResizeObserver(() => {
-    if (textarea.clientWidth !== width) {
-      width = textarea.clientWidth;
-      resizeField?.();
-    }
+    resizeField?.();
     // The keyboard can shrink the field after the browser revealed the caret.
     if (textarea.clientHeight < height) revealDraftCaret(textarea);
     height = textarea.clientHeight;
   });
   observer.observe(textarea);
+  // A taller viewport can lift the CSS limit without resizing the capped field.
+  if (resizeField)
+    observer.observe(
+      textarea.closest(".iori-web-viewport") ?? document.documentElement,
+    );
   return () => observer.disconnect();
 }
 
@@ -314,7 +318,18 @@ export function MobileInputControls({
       parseFloat(style.paddingTop) + parseFloat(style.paddingBottom),
       parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth),
     );
-    textarea.style.height = `${height}px`;
+    const limit = style.maxHeight.endsWith("px")
+      ? parseFloat(style.maxHeight)
+      : NaN;
+    if (Number.isFinite(limit)) {
+      textarea.style.height = `${Math.min(height, limit)}px`;
+    } else {
+      // min(100%, …) can stay unresolved until layout. Use the resulting
+      // border-box height so the flex row reserves only the visible space.
+      textarea.style.height = `${height}px`;
+      const used = parseFloat(style.height);
+      if (used < height) textarea.style.height = `${used}px`;
+    }
   }, []);
   useLayoutEffect(() => {
     if (visible) resizeField();
@@ -394,7 +409,7 @@ export function MobileInputControls({
       className="size-10 min-h-[40px] min-w-[40px] shrink-0"
       aria-label={t("Undo")}
       title={t("Undo")}
-      onPointerDown={(event) => event.preventDefault()}
+      onMouseDown={(event) => event.preventDefault()}
       onClick={() => {
         const input = expandedField.current ?? field.current;
         if (!input || input.value !== undo.after) return;
@@ -413,7 +428,7 @@ export function MobileInputControls({
       variant="secondary"
       size="icon-sm"
       className="size-10 min-h-[40px] min-w-[40px] shrink-0"
-      onPointerDown={(event) => event.preventDefault()}
+      onMouseDown={(event) => event.preventDefault()}
       onClick={send}
       aria-label={t("Send")}
       data-iori-action="terminal-batch-send"
@@ -472,7 +487,7 @@ export function MobileInputControls({
                 }
                 size={showButtonNames ? "sm" : "icon-sm"}
                 className={toolbarButtonClass}
-                onPointerDown={(event) => event.preventDefault()}
+                onMouseDown={(event) => event.preventDefault()}
                 onClick={onClick}
                 disabled={unavailable}
                 aria-pressed={pressed}
@@ -526,7 +541,7 @@ export function MobileInputControls({
                 variant="ghost"
                 size="icon-sm"
                 className="size-10 min-h-[40px] min-w-[40px] shrink-0"
-                onPointerDown={(event) => event.preventDefault()}
+                onMouseDown={(event) => event.preventDefault()}
                 aria-label={t("Expand input")}
                 data-iori-action="terminal-batch-expand"
               >
@@ -562,7 +577,7 @@ export function MobileInputControls({
                   variant="ghost"
                   size="touch"
                   disabled={snippetsDisabled}
-                  onPointerDown={(event) => event.preventDefault()}
+                  onMouseDown={(event) => event.preventDefault()}
                   onClick={onOpenSnippets}
                 >
                   <Bookmark aria-hidden="true" />
@@ -574,7 +589,7 @@ export function MobileInputControls({
                   variant="ghost"
                   size="icon-sm"
                   className="size-10 min-h-[40px] min-w-[40px] shrink-0"
-                  onPointerDown={(event) => event.preventDefault()}
+                  onMouseDown={(event) => event.preventDefault()}
                   aria-label={t("Close")}
                   data-iori-action="terminal-batch-collapse"
                 >
@@ -628,7 +643,7 @@ function KeyBandMenu({
           className="h-10 rounded-none border-0 border-l border-border"
           aria-label={t("More actions")}
           data-iori-action="terminal-key-band-more"
-          onPointerDown={(event) => event.preventDefault()}
+          onMouseDown={(event) => event.preventDefault()}
         >
           <Ellipsis aria-hidden="true" />
         </Button>
@@ -750,8 +765,8 @@ function AccessoryButton({
       }
       aria-pressed={pressed}
       disabled={disabled}
+      onMouseDown={(event) => event.preventDefault()}
       onPointerDown={(event) => {
-        event.preventDefault();
         clearResetFrame();
         suppressClick.current = false;
         start.current = {

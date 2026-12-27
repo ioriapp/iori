@@ -4,6 +4,7 @@ import QRCode from "qrcode";
 import { inviteQrSegments, inviteToText, type Invite } from "@iori/protocol";
 import {
   canUseWebQrScanner,
+  readBrowserInvitationQr,
   scanWebQrInvitation,
   webQrCameraError,
 } from "./web-qr-scanner.ts";
@@ -17,6 +18,29 @@ const invite: Invite = {
   hostName: "開発用 PC",
 };
 const value = inviteToText(invite);
+
+test("ブラウザ招待のQRコードは同じiori-webのルートにある招待リンクだけを受け付ける", () => {
+  const origin = "https://web.example:8443";
+  const read = (text: string) => readBrowserInvitationQr(text, origin);
+  for (const text of [
+    value,
+    "plain-code",
+    "/#invite=code",
+    origin + "/?invite=code",
+    origin + "/wrong#invite=code",
+    origin + "/#invite=",
+    origin + "/#invite=%20",
+    "https://example.org/",
+  ])
+    assert.equal(read(text), "invalid");
+  for (const address of [
+    "http://web.example:8443",
+    "https://web.example",
+    "https://web.example:8443@other.example",
+  ])
+    assert.equal(read(address + "/#invite=code"), "other-origin");
+  assert.deepEqual(read(origin + "/#invite=a-B_c&lang=ja"), { code: "a-B_c" });
+});
 
 function browser(t: TestContext, BarcodeDetector?: unknown) {
   const page = { isSecureContext: true, BarcodeDetector };
