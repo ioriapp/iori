@@ -21,7 +21,7 @@ import { discoverShells } from "./terminal/platform.ts";
 import { TeamManager } from "./teams/manager.ts";
 import { randomBytes } from "node:crypto";
 import { createServer, type Socket } from "node:net";
-import { hostname, platform } from "node:os";
+import { platform } from "node:os";
 import { join } from "node:path";
 import {
   parseRequest,
@@ -37,6 +37,7 @@ import type {
 } from "./native.ts";
 import { loadNativeAddon } from "./native.ts";
 import { openHostStorage } from "./storage.ts";
+import { resolveDefaultHostName } from "./default-host-name.ts";
 import { HostStore, type CurrentInvite } from "./store.ts";
 import {
   TerminalManager,
@@ -98,9 +99,15 @@ export async function startHost(
   const specifiedPort = portFromEnvironment();
   const storage = await openHostStorage(addon);
   await configureDiffCache(join(storage.root, "reading-cache"));
+  const defaultHostName = await resolveDefaultHostName();
+  const store = new HostStore(storage.databasePath);
   const identity = {
     publicKey: storage.identity.publicKeyHex,
-    hostName: hostname(),
+    defaultHostName,
+    customHostName: store.customHostName(),
+    get hostName(): string {
+      return this.customHostName ?? this.defaultHostName;
+    },
     // The OS name shown next to the Host in the Client's sidebar.
     os:
       platform() === "win32"
@@ -109,7 +116,6 @@ export async function startHost(
           ? "macOS"
           : "Linux",
   };
-  const store = new HostStore(storage.databasePath);
   const savedPort = store.listeningPort();
   let port = specifiedPort ?? savedPort ?? DEFAULT_PORT;
   const fileUploads = new FileUploads(storage.root);
@@ -611,6 +617,15 @@ export async function startHost(
     registered(event) {
       if (event.inviteOperationId === watchedInvite?.operationId)
         stopWatchingInvite();
+    },
+    setHostName(name) {
+      store.saveCustomHostName(name);
+      identity.customHostName = name;
+      return {
+        hostName: identity.hostName,
+        defaultHostName,
+        ...(name === undefined ? {} : { customHostName: name }),
+      };
     },
     setRelay(settings) {
       store.saveRelayCredentials(

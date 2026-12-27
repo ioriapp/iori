@@ -160,6 +160,7 @@ pub fn assets(dir: Option<&FsPath>) -> io::Result<Assets> {
 
 pub struct Web {
     pub site: Site,
+    pub boot_id: String,
     assets: Assets,
     pub auth: Auth,
     pub push: Push,
@@ -195,8 +196,11 @@ impl Web {
         }
         let auth = Auth::open(dir)?;
         let (push, updates) = Push::new(&auth)?;
+        let mut boot_id = [0; 16];
+        getrandom::fill(&mut boot_id).map_err(|_| Failure::new("boot_id", "crypto").advice(""))?;
         let web = Arc::new(Self {
             site,
+            boot_id: iori_client_core::encode_hex(boot_id),
             assets,
             auth,
             push,
@@ -256,6 +260,7 @@ impl Web {
             "browserId": browser.map(|b| &b.id),
             "browserName": browser.map(|b| &b.name),
             "version": *VERSION,
+            "bootId": self.boot_id,
             "protocolVersion": PROTOCOL,
             "secure": self.site.secure,
             "httpWarning": !self.site.secure,
@@ -306,6 +311,9 @@ async fn protect(State(web): State<Arc<Web>>, mut request: Request, next: Next) 
         _ => "assets",
     };
     let mut response = match one(request.headers(), HOST) {
+        _ if request.headers().contains_key("tailscale-funnel-request") => {
+            (StatusCode::FORBIDDEN, [("x-iori-blocked", "funnel")]).into_response()
+        }
         Ok(Some(host)) if host == web.site.authority.as_bytes() => {
             match web.authorize(&mut request) {
                 Ok(()) => next.run(request).await,

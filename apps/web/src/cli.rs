@@ -1,3 +1,5 @@
+mod pairing;
+
 use crate::{
     auth,
     diagnostics::{Failure, io_stage},
@@ -43,9 +45,25 @@ struct Control {
 
 #[derive(Serialize, Deserialize)]
 enum Command {
-    Invite { name: String },
+    Invite {
+        name: String,
+    },
     List,
-    Revoke { id: String },
+    Revoke {
+        id: String,
+    },
+    Status,
+    InviteStatus {
+        id: String,
+    },
+    CancelInvite {
+        id: String,
+    },
+    PairHost {
+        invite_text: String,
+        device_name: String,
+    },
+    Shutdown,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -150,7 +168,10 @@ pub async fn run() -> io::Result<()> {
         return Err(usage());
     }
     if positional == ["serve"] && name.is_none() {
-        return serve(&dir, static_dir.as_deref().map(Path::new)).await;
+        return Server::bind(&dir, static_dir.as_deref().map(Path::new))
+            .await?
+            .serve()
+            .await;
     }
     if static_dir.is_some() {
         return Err(usage());
@@ -167,43 +188,77 @@ pub async fn run() -> io::Result<()> {
     manage(&dir, command).await.map_err(io_stage("management"))
 }
 
-async fn serve(dir: &Path, static_dir: Option<&Path>) -> io::Result<()> {
-    storage::prepare(dir).map_err(io_stage("data_directory"))?;
-    let _lock = storage::lock(dir).map_err(io_stage("lock"))?;
-    let config = read_config(dir)?;
-    let site = Site::parse(&config.public_url)?;
-    let web = Web::open(dir, site, http::assets(static_dir)?).await?;
-    let public = TcpListener::bind(config.listen)
-        .await
-        .map_err(io_stage("listen"))?
-        .tap_io(|socket| {
+pub(crate) struct Server {
+    _lock: fs::File,
+    pub(crate) web: Arc<Web>,
+    public: TcpListener,
+    listen: std::net::SocketAddr,
+    local: TcpListener,
+    path: PathBuf,
+    token: String,
+}
+
+impl Server {
+    pub(crate) async fn bind(dir: &Path, static_dir: Option<&Path>) -> io::Result<Self> {
+        storage::prepare(dir).map_err(io_stage("data_directory"))?;
+        let _lock = storage::lock(dir).map_err(io_stage("lock"))?;
+        let config = read_config(dir)?;
+        let site = Site::parse(&config.public_url)?;
+        let web = Web::open(dir, site, http::assets(static_dir)?).await?;
+        let public = TcpListener::bind(config.listen)
+            .await
+            .map_err(io_stage("listen"))?;
+        let listen = public.local_addr().map_err(io_stage("listen"))?;
+        let local = TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .map_err(io_stage("control_listen"))?;
+        let control = Control {
+            port: local
+                .local_addr()
+                .map_err(io_stage("control_listen"))?
+                .port(),
+            token: auth::secret().map_err(|_| {
+                Failure::new("control_token", "crypto").advice("cannot create control token")
+            })?,
+        };
+        let path = dir.join("control.json");
+        storage::write(&path, &serde_json::to_vec(&control)?).map_err(io_stage("write_control"))?;
+        Ok(Self {
+            _lock,
+            web,
+            public,
+            listen,
+            local,
+            path,
+            token: control.token,
+        })
+    }
+
+    pub(crate) async fn serve(self) -> io::Result<()> {
+        let Self {
+            _lock,
+            web,
+            public,
+            listen,
+            local,
+            path,
+            token,
+        } = self;
+        let public = public.tap_io(|socket| {
             let _ = socket.set_nodelay(true);
         });
-    let local = TcpListener::bind(("127.0.0.1", 0))
-        .await
-        .map_err(io_stage("control_listen"))?;
-    let control = Control {
-        port: local
-            .local_addr()
-            .map_err(io_stage("control_listen"))?
-            .port(),
-        token: auth::secret().map_err(|_| {
-            Failure::new("control_token", "crypto").advice("cannot create control token")
-        })?,
-    };
-    let path = dir.join("control.json");
-    storage::write(&path, &serde_json::to_vec(&control)?).map_err(io_stage("write_control"))?;
-    let result = tokio::select! {
-        result = axum::serve(public, http::router(web.clone())) => result.map_err(io_stage("serve")),
-        result = control_loop(local, web, control.token) => result.map_err(io_stage("control")),
-        result = shutdown_signal() => result.map_err(io_stage("shutdown")),
-    };
-    if let Err(error) = fs::remove_file(path)
-        && error.kind() != io::ErrorKind::NotFound
-    {
-        Failure::new("remove_control", "io_error").log("cli-failed");
+        let result = tokio::select! {
+            result = axum::serve(public, http::router(web.clone())) => result.map_err(io_stage("serve")),
+            result = control_loop(local, web, token, listen) => result.map_err(io_stage("control")),
+            result = shutdown_signal() => result.map_err(io_stage("shutdown")),
+        };
+        if let Err(error) = fs::remove_file(path)
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            Failure::new("remove_control", "io_error").log("cli-failed");
+        }
+        result
     }
-    result
 }
 
 async fn shutdown_signal() -> io::Result<()> {
@@ -233,18 +288,35 @@ fn control_error(stage: &'static str, error: io::Error) {
     }
 }
 
-async fn control_loop(local: TcpListener, web: Arc<Web>, token: String) -> io::Result<()> {
+async fn control_loop(
+    local: TcpListener,
+    web: Arc<Web>,
+    token: String,
+    listen: std::net::SocketAddr,
+) -> io::Result<()> {
+    const LIMIT: usize = 16384;
+    let shutdown = Arc::new(tokio::sync::Notify::new());
+    let pairing = Arc::new(tokio::sync::Mutex::new(()));
     loop {
-        let (mut socket, _) = local.accept().await?;
+        let (mut socket, _) = tokio::select! {
+            _ = shutdown.notified() => return Ok(()),
+            incoming = local.accept() => incoming?,
+        };
         let token = token.clone();
         let web = web.clone();
+        let shutdown = shutdown.clone();
+        let pairing = pairing.clone();
         tokio::spawn(async move {
             let mut bytes = Vec::new();
-            if let Err(error) = (&mut socket).take(4097).read_to_end(&mut bytes).await {
+            if let Err(error) = (&mut socket)
+                .take((LIMIT + 1) as u64)
+                .read_to_end(&mut bytes)
+                .await
+            {
                 control_error("read", error);
                 return;
             }
-            if bytes.len() > 4096 {
+            if bytes.len() > LIMIT {
                 return;
             }
             let Ok(request) = serde_json::from_slice::<Request>(&bytes) else {
@@ -253,17 +325,68 @@ async fn control_loop(local: TcpListener, web: Arc<Web>, token: String) -> io::R
             if !bool::from(token.as_bytes().ct_eq(request.token.as_bytes())) {
                 return;
             }
+            let stop = matches!(request.command, Command::Shutdown);
             let result = match request.command {
                 Command::Invite { name } => web
                     .auth
                     .invite(&web.site.origin, &format!("cli:{name}"), auth::now())
                     .map(|v| json!(v)),
-                Command::List => web.auth.list("").map(|v| json!(v)),
+                Command::List => web.auth.list("").map(|browsers| {
+                    Value::Array(
+                        browsers
+                            .into_iter()
+                            .map(|browser| {
+                                let mut item = json!(browser);
+                                item["lastUsedAt"] = item["lastSeenAt"].clone();
+                                item
+                            })
+                            .collect(),
+                    )
+                }),
                 Command::Revoke { id } => web.revoke(&id).map(|_| json!(true)),
+                Command::Status => web
+                    .core
+                    .hosts()
+                    .await
+                    .map(|hosts| {
+                        json!({
+                            "version": *http::VERSION,
+                            "publicUrl": web.site.origin,
+                            "listen": listen,
+                            "bootId": web.boot_id,
+                            "webPublicKey": web.core.public_key(),
+                            "hosts": hosts.iter().map(pairing::summary).collect::<Vec<_>>()
+                        })
+                    })
+                    .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR),
+                Command::InviteStatus { id } => {
+                    web.auth.invite_status(&id, auth::now()).map(|v| json!(v))
+                }
+                Command::CancelInvite { id } => web
+                    .auth
+                    .cancel_invite(&id, auth::now())
+                    .map(|cancelled| json!({"cancelled":cancelled})),
+                Command::PairHost {
+                    invite_text,
+                    device_name,
+                } => {
+                    // Serialize pairing and saving across management clients.
+                    let _guard = pairing.lock().await;
+                    Ok(pairing::pair(&web, &invite_text, &device_name)
+                        .await
+                        .unwrap_or_else(
+                            |(status, code)| json!({"error": status.as_u16(), "code":code}),
+                        ))
+                }
+                Command::Shutdown => Ok(json!({"ok":true})),
             };
             let reply = result.unwrap_or_else(|status| json!({"error":status.as_u16()}));
             if let Err(error) = socket.write_all(reply.to_string().as_bytes()).await {
                 control_error("write", error);
+            } else if let Err(error) = socket.flush().await {
+                control_error("flush", error);
+            } else if stop {
+                shutdown.notify_one();
             }
         });
     }

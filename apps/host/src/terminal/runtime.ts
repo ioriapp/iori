@@ -585,6 +585,7 @@ export class TerminalRuntime {
     return this.#input.sendNotifications(this.#runtimes.get(id));
   }
   #pendingChanged(runtime: TerminalSession) {
+    if (runtime.pendingLines.length) this.#checkBaseline(runtime);
     this.#saveCli(runtime);
     this.#publish({
       type: "terminal.updated",
@@ -2522,6 +2523,7 @@ export class TerminalRuntime {
     }
     runtime.submissionStateChanged?.();
     this.#saveCli(runtime);
+    this.#checkBaseline(runtime);
     this.#input.sendPendingLines(runtime);
     this.#publish({
       type: "terminal.updated",
@@ -3275,6 +3277,7 @@ export class TerminalRuntime {
           this.#input.sendInitialInput(runtime);
           this.#input.sendPendingLines(runtime);
           runtime.sequence += 1;
+          this.#checkBaseline(runtime);
 
           const editorReady = runtime.lineEditorReady?.scan(data);
           if (editorReady) runtime.shellReady = true;
@@ -3823,6 +3826,7 @@ export class TerminalRuntime {
       subscribers.add(subscriber);
     } else if (!subscribers.delete(subscriber)) return;
     runtime.submissionStateChanged?.();
+    this.#checkBaseline(runtime);
     this.#input.sendPendingLines(runtime);
     if (runtime.pendingNotifications)
       this.#publish({
@@ -3861,8 +3865,10 @@ export class TerminalRuntime {
             : undefined;
         await runtime.pty.write(data);
         clearTimeout(runtime.baselineTimer);
+        runtime.baselineTimer = undefined;
         checkScreen = guard.input(data, before);
-        if (!checkScreen) runtime.baselineSequence = undefined;
+        if (checkScreen) runtime.baselineSequence ??= runtime.sequence;
+        else runtime.baselineSequence = undefined;
         // A manual Enter can finish an already written notification. An
         // approval answer or pasted carriage return never submits its text.
         if (pressed === "\r" && !pasting && runtime.wakeAutomatic) {
@@ -3898,19 +3904,30 @@ export class TerminalRuntime {
 
   #checkBaseline(runtime: TerminalSession) {
     const guard = runtime.inputGuard;
+    // Only the first comparison after a key needs evidence of new output.
+    // Later redraws and incoming notices can recheck the current prompt.
+    const outputSequence = runtime.baselineSequence;
+    if (
+      runtime.baselineTimer ||
+      (outputSequence === undefined && !guard.needsRecheck) ||
+      !runtime.canSendNow ||
+      guard.pasting
+    )
+      return;
     const generation = guard.generation;
-    const outputSequence = (runtime.baselineSequence ??= runtime.sequence);
+    const current = () =>
+      runtime.inputGuard === guard &&
+      guard.generation === generation &&
+      !runtime.stopped &&
+      !runtime.ptyExited &&
+      !this.#stopping;
     const started = Date.now();
     const check = () => {
       void runtime
         .runSerial(async () => {
-          if (
-            runtime.inputGuard !== guard ||
-            guard.generation !== generation ||
-            runtime.stopped ||
-            this.#stopping
-          )
-            return;
+          if (!current()) return;
+          runtime.baselineTimer = undefined;
+          if (!runtime.canSendNow || guard.pasting) return;
           const now = Date.now();
           const delay = Math.min(
             400 - (now - started),
@@ -3920,16 +3937,21 @@ export class TerminalRuntime {
             runtime.baselineTimer = setTimeout(check, delay);
             return;
           }
-          runtime.baselineSequence = undefined;
-          runtime.baselineTimer = undefined;
           const state =
             runtime.sequence === outputSequence
               ? undefined
               : await this.#remote.channel
                   .call("screenState", runtime.record.id)
                   .catch(() => undefined);
+          if (!current() || !runtime.canSendNow || guard.pasting) return;
+          // A failed screen read is not evidence that the key had no effect.
+          if (!state && runtime.sequence !== outputSequence) return;
+          runtime.baselineSequence = undefined;
           const typing = guard.userTyping;
-          guard.screenSettled(state);
+          guard.screenSettled(
+            state,
+            outputSequence === undefined ? "redraw" : "key",
+          );
           if (typing !== guard.userTyping) this.#saveCli(runtime);
           if (guard.blocksDelivery) return;
           runtime.submissionStateChanged?.();

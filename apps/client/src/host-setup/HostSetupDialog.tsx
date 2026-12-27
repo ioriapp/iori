@@ -7,6 +7,7 @@ import {
 } from "@iori/protocol";
 import { native } from "../native.ts";
 import { connection } from "../connection.ts";
+import { useWebSetupStatus } from "../settings/web-setup/status.ts";
 import { notices } from "../notices.ts";
 import { clientVersion } from "../updates/host-controller.ts";
 import { Button } from "../components/ui/button.tsx";
@@ -57,6 +58,7 @@ export function HostSetupDialog({
   onCompleted,
   onInvitation,
   onOpenWindowsSettings,
+  onOpenMobileWebUi,
 }: {
   open: boolean;
   deviceName: string;
@@ -65,11 +67,14 @@ export function HostSetupDialog({
   onCompleted?: (completion: SetupCompletion) => void;
   onInvitation?: () => void;
   onOpenWindowsSettings?: () => void;
+  onOpenMobileWebUi?: () => void;
 }) {
   const state = useSyncExternalStore(
     connection.subscribe,
     connection.getSnapshot,
   );
+  const webSetup = useWebSetupStatus(!state.initial?.mobile);
+  const openWebUi = webSetup.status?.supported ? onOpenMobileWebUi : undefined;
   const [remote, setRemote] = useState(false);
   const [name, setName] = useState(deviceName);
   const [local, setLocal] = useState<LocalHost>();
@@ -176,6 +181,9 @@ export function HostSetupDialog({
     };
     notices.show({
       key: registered,
+      action: openWebUi
+        ? { label: callbacks.current.t("Use on a smartphone…"), run: openWebUi }
+        : undefined,
       text: message(
         callbacks.current.t,
         local?.installed
@@ -188,6 +196,7 @@ export function HostSetupDialog({
     callbacks.current.onClose();
   }, [
     registered,
+    openWebUi,
     state.connectedHosts,
     state.storageError,
     state.initial,
@@ -385,6 +394,18 @@ export function HostSetupDialog({
               : "Installed iori Host on {host} and registered this device.",
           )}
         </Text>
+        {openWebUi && (
+          <Button
+            variant="outline"
+            className="justify-self-start"
+            onClick={() => {
+              close();
+              openWebUi();
+            }}
+          >
+            {t("Use on a smartphone…")}
+          </Button>
+        )}
         {allowed === false && (
           <Warning>
             <P>

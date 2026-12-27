@@ -1,5 +1,6 @@
 import { worktreePorts } from "../worktree-ports.ts";
 import {
+  displayName,
   parseUsageMappingRules,
   parseWorkspaceFilesSettings,
   type CliUsagePool,
@@ -75,6 +76,35 @@ export function createSettingsRepository({
         "INSERT INTO host_settings(key, value) VALUES ('listeningPort', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
       )
       .run(Buffer.from(String(port)));
+  }
+
+  function customHostName(): string | undefined {
+    const row = database
+      .prepare("SELECT value FROM host_settings WHERE key = 'customHostName'")
+      .get();
+    if (!row) return undefined;
+    try {
+      const name = new TextDecoder("utf-8", { fatal: true }).decode(
+        row.value as Uint8Array,
+      );
+      return displayName(name, "customHostName");
+    } catch {
+      return undefined;
+    }
+  }
+
+  function saveCustomHostName(name: string | undefined): void {
+    if (name === undefined) {
+      database
+        .prepare("DELETE FROM host_settings WHERE key = 'customHostName'")
+        .run();
+      return;
+    }
+    database
+      .prepare(
+        "INSERT INTO host_settings(key, value) VALUES ('customHostName', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      )
+      .run(Buffer.from(name));
   }
 
   function relayCredentials(): Buffer | undefined {
@@ -454,6 +484,8 @@ export function createSettingsRepository({
     saveWorkspaceFiles,
     listeningPort,
     saveListeningPort,
+    customHostName,
+    saveCustomHostName,
     relayCredentials,
     saveRelayCredentials,
     worktreeCreation,

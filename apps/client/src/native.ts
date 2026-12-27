@@ -102,6 +102,83 @@ export type UnifiedPushState = {
   subscription?: UnifiedPushSubscription;
 };
 
+export type WebSetupHost = { publicKey: string; hostName: string };
+export type WebSetupStatus = {
+  supported: boolean;
+  installed: boolean;
+  running: boolean;
+  version?: string;
+  clientVersion: string;
+  updateAvailable: boolean;
+  publicUrl?: string;
+  listen?: string;
+  bootId?: string;
+  webPublicKey?: string;
+  controlError?: boolean;
+  hosts: WebSetupHost[];
+  manualInstallDetected: boolean;
+  localHost?: WebSetupHost & { connectionScope?: HostInfo["connectionScope"] };
+};
+export type WebSetupTailscaleStatus = {
+  installed: boolean;
+  loggedIn: boolean;
+  backendState?: string;
+  dnsName?: string;
+  magicDnsEnabled?: boolean;
+  httpsAvailable?: boolean;
+  statusReadError?: boolean;
+  serveReadError?: boolean;
+  existingRules: {
+    host: string;
+    httpsPort: number;
+    path: string;
+    target: string;
+    funnel: boolean;
+  }[];
+  otherHttpsServicesOnHost: boolean;
+  funnelOnTarget: boolean;
+  suggestedLocalPort: number;
+  matchedRule?: {
+    httpsPort: number;
+    publicUrl: string;
+    target: string;
+    funnel: boolean;
+  };
+  recommendedHttpsPort: number;
+  recommendedCommand?: string;
+  removeCommand?: string;
+};
+export type WebSetupStage = "download" | "verify" | "configure" | "start";
+export type WebSetupVerification =
+  | "ok"
+  | "different_service"
+  | "funnel_blocked"
+  | "tls_error"
+  | "unreachable"
+  | "redirect";
+export type WebSetupInvite = {
+  id: string;
+  code: string;
+  inviteUrl: string;
+  expiresAt: number;
+};
+export type WebSetupBrowser = {
+  id: string;
+  name: string;
+  createdAt: number;
+  lastUsedAt: number;
+};
+export type WebSetupInviteStatus = {
+  status: "pending" | "registered" | "expired" | "cancelled";
+  browser?: WebSetupBrowser;
+};
+
+function webSetupInvoke<T>(command: string, args?: Record<string, unknown>) {
+  if (isProductWeb || mobile)
+    return Promise.reject<T>(new Error("unsupported"));
+  return invoke<T>(command, args);
+}
+
 let mobile = false;
 let canPortForward: boolean | undefined;
 export const native = {
@@ -179,6 +256,62 @@ export const native = {
     listen<string>("native://host-setup-stage", ({ payload }) => fn(payload)),
   onHostSetupLinger: (fn: () => void) =>
     listen<null>("native://host-setup-linger", () => fn()),
+  webSetupStatus: (): Promise<WebSetupStatus> =>
+    isProductWeb || mobile
+      ? Promise.resolve({
+          supported: false,
+          installed: false,
+          running: false,
+          clientVersion: "",
+          updateAvailable: false,
+          hosts: [],
+          manualInstallDetected: false,
+        })
+      : invoke<WebSetupStatus>("native_web_setup_status"),
+  webSetupTailscaleStatus: (localPort?: number) =>
+    webSetupInvoke<WebSetupTailscaleStatus>(
+      "native_web_setup_tailscale_status",
+      { localPort },
+    ),
+  webSetupInstall: (publicUrl: string, localPort: number) =>
+    webSetupInvoke<void>("native_web_setup_install", { publicUrl, localPort }),
+  webSetupUpdate: () => webSetupInvoke<void>("native_web_setup_update"),
+  webSetupStart: () => webSetupInvoke<void>("native_web_setup_start"),
+  webSetupStop: () => webSetupInvoke<void>("native_web_setup_stop"),
+  webSetupRestart: () => webSetupInvoke<void>("native_web_setup_restart"),
+  webSetupChangeUrl: (publicUrl: string) =>
+    webSetupInvoke<void>("native_web_setup_change_url", { publicUrl }),
+  webSetupUninstall: (deleteData: boolean) =>
+    webSetupInvoke<{ removeCommand?: string }>("native_web_setup_uninstall", {
+      deleteData,
+    }),
+  webSetupVerifyUrl: () =>
+    webSetupInvoke<WebSetupVerification>("native_web_setup_verify_url"),
+  webSetupInviteCreate: (name?: string) =>
+    webSetupInvoke<WebSetupInvite>("native_web_setup_invite_create", { name }),
+  webSetupInviteStatus: (id: string) =>
+    webSetupInvoke<WebSetupInviteStatus>("native_web_setup_invite_status", {
+      id,
+    }),
+  webSetupInviteCancel: (id: string) =>
+    webSetupInvoke<{ cancelled: boolean }>("native_web_setup_invite_cancel", {
+      id,
+    }),
+  webSetupBrowsersList: () =>
+    webSetupInvoke<WebSetupBrowser[]>("native_web_setup_browsers_list"),
+  webSetupBrowsersRevoke: (id: string) =>
+    webSetupInvoke<boolean>("native_web_setup_browsers_revoke", { id }),
+  webSetupAddLocalHost: (deviceName?: string) =>
+    webSetupInvoke<{ alreadyRegistered: boolean; host: WebSetupHost }>(
+      "native_web_setup_add_local_host",
+      { deviceName },
+    ),
+  onWebSetupStage: (fn: (stage: WebSetupStage) => void) =>
+    isProductWeb || mobile
+      ? Promise.resolve(() => {})
+      : listen<WebSetupStage>("native://web-setup-stage", ({ payload }) =>
+          fn(payload),
+        ),
   updateOptions: () =>
     invoke<import("./updates/controller.ts").UpdateOptions | null>(
       "native_update_options",

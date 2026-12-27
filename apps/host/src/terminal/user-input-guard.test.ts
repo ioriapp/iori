@@ -155,6 +155,48 @@ test("履歴・補完・貼り戻しは画面が変わったら保護し、元�
   }
 });
 
+test("非文字キーで一時的にカーソルや隣の行が変わっても空欄への再描画で解除する", () => {
+  for (const changed of [
+    { ...screen, showCursor: false },
+    { ...screen, visibleLines: ["Working", "> "] },
+  ]) {
+    const guard = new UserInputGuard();
+    guard.input("\x7f", screen);
+    guard.screenSettled(changed);
+    assert.ok(guard.blocksDelivery);
+    guard.screenSettled(screen, "redraw");
+    assert.ok(!guard.blocksDelivery);
+  }
+});
+
+test("再描画だけでは履歴・応答中の文字入力・貼り付けを解除しない", () => {
+  const guard = new UserInputGuard();
+  guard.input("request\r", screen);
+  guard.input("\x1b[A", screen);
+  const history = { ...screen, visibleLines: ["", "> previous"] };
+  guard.screenSettled(history);
+  guard.screenSettled(history, "redraw");
+  assert.ok(guard.blocksDelivery);
+  for (const input of ["draft", "\x1b[200~draft\x1b[201~"]) {
+    const editing = new UserInputGuard();
+    editing.input("request\r", screen);
+    editing.input("\x7f", screen);
+    editing.screenSettled({ ...screen, showCursor: false });
+    editing.input(input);
+    editing.confirmed();
+    editing.screenSettled(screen, "redraw");
+    assert.ok(editing.blocksDelivery);
+  }
+});
+
+test("履歴を呼び出す前の画面がないときは再描画でも保留を解除しない", () => {
+  const guard = new UserInputGuard();
+  guard.input("\x1b[A");
+  guard.screenSettled({ ...screen, visibleLines: ["", "> previous"] });
+  guard.screenSettled(screen, "redraw");
+  assert.ok(guard.blocksDelivery);
+});
+
 test("ブラケットペーストの区切りが分割されても内部の改行で送信しない", () => {
   const guard = new UserInputGuard();
   for (const part of ["\x1b[20", "0~a", "\r", "\n", "b\x1b", "[201~"]) {

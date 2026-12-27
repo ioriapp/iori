@@ -69,6 +69,18 @@ function mergeAddresses(...groups: string[][]) {
   ];
 }
 
+function withHostName(
+  host: HostInfo,
+  names: Pick<HostInfo, "hostName" | "defaultHostName" | "customHostName">,
+): HostInfo {
+  return {
+    ...host,
+    hostName: names.hostName,
+    defaultHostName: names.defaultHostName,
+    customHostName: names.customHostName,
+  };
+}
+
 function withRegisteredDevice(devices: Device[], device: Device) {
   const index = devices.findIndex(
     (item) => item.publicKey === device.publicKey,
@@ -106,6 +118,7 @@ export type ConnectionState = {
 
 type HostConnection = {
   host: HostInfo;
+  hostNameEventSeq: number;
   connectionId?: string;
   promise?: Promise<string>;
   ready?: Promise<string>;
@@ -254,6 +267,22 @@ export class ConnectionController {
     this.state = { ...this.state, ...patch };
     for (const listener of this.listeners) listener();
   }
+  private observeHost(record: HostConnection, host: HostInfo) {
+    record.host = host;
+    const { initial, observedHosts } = this.state;
+    const key = host.publicKey;
+    this.update({
+      observedHosts: { ...observedHosts, [key]: host },
+      ...(this.state.host?.publicKey === key && { host }),
+      initial: initial && {
+        ...initial,
+        hosts: initial.hosts.map((item) =>
+          item.publicKey === key ? host : item,
+        ),
+      },
+    });
+    void this.saveHost(host);
+  }
   private refreshLocalHostKey() {
     const initial = this.state.initial;
     if (!initial || initial.mobile || !initial.canSetupHost) return;
@@ -359,10 +388,13 @@ export class ConnectionController {
             }
             if (event.type === "snapshot") {
               if (!this.state.localHostKey) this.refreshLocalHostKey();
+              record.hostNameEventSeq++;
               const knownHost = record.host;
               const host: HostInfo = {
                 ...knownHost,
                 ...event.host,
+                defaultHostName: event.host.defaultHostName,
+                customHostName: event.host.customHostName,
                 relay: event.host.relay,
                 connectionScope: event.host.connectionScope,
                 publicKey: hostKey,
@@ -371,10 +403,7 @@ export class ConnectionController {
                     ? event.host.addresses
                     : mergeAddresses(knownHost.addresses, event.host.addresses),
               };
-              this.update({
-                observedHosts: { ...this.state.observedHosts, [hostKey]: host },
-              });
-              record.host = host;
+              this.observeHost(record, host);
               record.devices = event.devices;
               record.revoked = false;
               this.setConnected(record, true);
@@ -383,16 +412,17 @@ export class ConnectionController {
               record.backoff = 1000;
               if (this.state.host?.publicKey === hostKey)
                 this.update({
-                  host,
                   devices: event.devices,
                   connected: true,
                   revoked: false,
                   disconnectedAt: undefined,
                   error: undefined,
                 });
-              void this.saveHost(host);
               subscription.snapshot?.resolve();
               subscription.snapshot = undefined;
+            } else if (event.type === "host.name") {
+              record.hostNameEventSeq++;
+              this.observeHost(record, withHostName(record.host, event));
             } else if (event.type === "host.relay") {
               const host = { ...record.host, relay: event.relay };
               record.host = host;
@@ -542,7 +572,10 @@ export class ConnectionController {
     const saved = await native.initial();
     const { initial } = this.state;
     if (!initial) return;
-    const hosts = this.visibleHosts(saved.hosts);
+    const hosts = this.visibleHosts(saved.hosts).map((host) => {
+      const observed = this.state.observedHosts[host.publicKey];
+      return observed ? withHostName(host, observed) : host;
+    });
     const removed = initial.hosts.filter(
       (host) => !hosts.some((item) => item.publicKey === host.publicKey),
     );
@@ -780,6 +813,7 @@ export class ConnectionController {
     if (!record) {
       record = {
         host,
+        hostNameEventSeq: 0,
         connected: false,
         revoked: false,
         devices: [],
@@ -1387,6 +1421,9 @@ export class ConnectionController {
     try {
       await native.saveHost(host, selectHost);
       if (this.connections.get(host.publicKey) !== registration) return;
+      // A name update can arrive while the previous registration is being saved.
+      if (registration && registration.host !== host)
+        host = withHostName(host, registration.host);
       this.pendingHost = undefined;
       this.pendingHostSelected = false;
       this.update({
@@ -1415,7 +1452,7 @@ export class ConnectionController {
     } catch (error) {
       if (action === "editAddresses") throw error;
       if (this.connections.get(host.publicKey) !== registration) return;
-      this.pendingHost = host;
+      this.pendingHost = registration?.host ?? host;
       this.pendingHostSelected = selectHost;
       this.update({ storageError: true });
     }
@@ -1499,6 +1536,23 @@ export class ConnectionController {
       return false;
     }
   };
+  updateHostName = async (name?: string) => {
+    const hostKey = this.state.host?.publicKey;
+    if (!hostKey) return false;
+    const record = this.connections.get(hostKey);
+    if (!record) return false;
+    const seqBefore = record.hostNameEventSeq;
+    const result = await this.requestHost(
+      hostKey,
+      "host.name.set",
+      name === undefined ? {} : { name },
+    );
+    if (!result?.ok || this.connections.get(hostKey) !== record) return false;
+    // A snapshot or name event can already contain a newer edit.
+    if (record.hostNameEventSeq === seqBefore)
+      this.observeHost(record, withHostName(record.host, result.result));
+    return true;
+  };
   updateRelay = async (relay?: RelaySettings) => {
     const host = this.state.host;
     if (!host) return false;
@@ -1507,7 +1561,7 @@ export class ConnectionController {
     });
     if (!result?.ok) return false;
     const updated = {
-      ...this.recordFor(host).host,
+      ...(this.connections.get(host.publicKey)?.host ?? host),
       relay: result.result.relay,
     };
     if (this.state.host?.publicKey === host.publicKey)
@@ -1517,12 +1571,13 @@ export class ConnectionController {
   };
   updateAddresses = async (addresses: string[]) => {
     if (!this.state.host) return;
-    const host = { ...this.state.host, addresses };
+    let host = { ...this.state.host, addresses };
     const hostKey = host.publicKey;
     await this.saveHost(host, "editAddresses");
     const record = this.connections.get(hostKey);
     const active = this.state.host?.publicKey === hostKey;
     if (record) {
+      host = withHostName(host, record.host);
       record.host = host;
       if (record.retry) clearTimeout(record.retry);
       record.retry = undefined;

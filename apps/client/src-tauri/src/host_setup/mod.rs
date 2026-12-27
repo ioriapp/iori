@@ -1,7 +1,7 @@
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-mod linux_install;
+pub(crate) mod linux_install;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(desktop)]
@@ -70,7 +70,7 @@ fn local_exchange(method: &str) -> Result<serde_json::Value, String> {
 }
 
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-fn local_request(method: &str) -> Result<serde_json::Value, String> {
+pub(crate) fn local_request(method: &str) -> Result<serde_json::Value, String> {
     let response = local_exchange(method)?;
     if response["ok"] != true {
         return Err("local".into());

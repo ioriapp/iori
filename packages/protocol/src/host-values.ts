@@ -250,6 +250,8 @@ export interface HostInfo {
   relay?: RelaySettings;
   publicKey: string;
   hostName: string;
+  defaultHostName?: string;
+  customHostName?: string;
   /** OS name for display, such as "Linux" or "Windows". */
   os?: string;
   addresses: string[];
@@ -385,6 +387,25 @@ function optionalOs(value: unknown): { os?: string } {
   }
 }
 
+function hostNameFields(input: Record<string, unknown>) {
+  return {
+    hostName: displayName(input.hostName, "hostName"),
+    ...(input.customHostName === undefined
+      ? {}
+      : {
+          customHostName: displayName(input.customHostName, "customHostName"),
+        }),
+  };
+}
+
+export function parseHostNameSettings(value: unknown) {
+  const input = record(value);
+  return {
+    ...hostNameFields(input),
+    defaultHostName: displayName(input.defaultHostName, "defaultHostName"),
+  };
+}
+
 export function parseHostInfo(value: unknown): HostInfo {
   const input = record(value);
   return {
@@ -395,7 +416,15 @@ export function parseHostInfo(value: unknown): HostInfo {
       : {}),
     ...optionalRelay(input),
     publicKey: publicKey(input.publicKey, "publicKey"),
-    hostName: displayName(input.hostName, "hostName"),
+    ...hostNameFields(input),
+    ...(input.defaultHostName === undefined
+      ? {}
+      : {
+          defaultHostName: displayName(
+            input.defaultHostName,
+            "defaultHostName",
+          ),
+        }),
     ...optionalOs(input.os),
     ...(input.version === undefined
       ? {}

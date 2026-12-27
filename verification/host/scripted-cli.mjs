@@ -94,6 +94,17 @@ if (process.argv.includes("--version") || process.argv.includes("--help")) {
         }
         process.stdin.on("data", async (chunk) => {
           const data = chunk.toString().replace(/\u001b\[\d+;\d+:3u/gu, "");
+          if (step.edit === "redraw") {
+            if (data === "\x7f" && !draft) {
+              process.stdout.write("\x1b[?25l");
+              return;
+            }
+            // A focus report redraws the prompt without another key press.
+            if (data === "\x1b[I") {
+              process.stdout.write("\r\x1b[2K\x1b[?25h" + draft);
+              return;
+            }
+          }
           if (questions && /^1+$/u.test(data)) {
             questions -= data.length;
             if (!questions) {

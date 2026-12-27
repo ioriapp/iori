@@ -25,6 +25,7 @@ export async function handleDevices(
     | "pair"
     | "invite.create"
     | "notifications.push.set"
+    | "host.name.set"
     | "host.relay.set"
     | `devices.${string}`
   >,
@@ -90,6 +91,13 @@ export async function handleDevices(
         });
       }
       break;
+    }
+    case "host.name.set": {
+      const updated = host.setHostName(request.params.name);
+      mutationEvent = { type: "host.name", ...updated };
+      // Publish in save order even if concurrent responses finish out of order.
+      events.publish(mutationEvent);
+      return sendStreamResponse(stream, { ok: true, result: updated });
     }
     case "host.relay.set": {
       host.setRelay(request.params.relay);

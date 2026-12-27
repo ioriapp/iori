@@ -21,6 +21,8 @@ export const INVITE_LIFETIME_MS = 10 * 60 * 1000;
 export interface HostIdentity {
   publicKey: string;
   hostName: string;
+  defaultHostName: string;
+  customHostName?: string;
   os: string;
 }
 
@@ -115,6 +117,10 @@ export function createDevicesRepository({
       portForwardingAvailable: true,
       publicKey: identity.publicKey,
       hostName: identity.hostName,
+      defaultHostName: identity.defaultHostName,
+      ...(identity.customHostName === undefined
+        ? {}
+        : { customHostName: identity.customHostName }),
       os: identity.os,
       addresses,
     };
@@ -238,30 +244,30 @@ export function createDevicesRepository({
     presentedSecret: string,
     registeredAt: number,
   ): Mutation<ResultByMethod["pair"]> {
+    function replay(
+      previous: ResultByMethod["pair"],
+    ): Mutation<ResultByMethod["pair"]> {
+      return {
+        response: isRegistered(context.clientPublicKey)
+          ? succeeded({
+              device: previous.device,
+              host: hostInfo(identity, addresses),
+            })
+          : failure("not_registered"),
+      };
+    }
     const previous = readOperation<ResultByMethod["pair"]>(
       context.clientPublicKey,
       context.operationId,
     );
-    if (previous) {
-      return {
-        response: isRegistered(context.clientPublicKey)
-          ? succeeded(previous)
-          : failure("not_registered"),
-      };
-    }
+    if (previous) return replay(previous);
 
     const mutation = transaction((): Mutation<ResultByMethod["pair"]> => {
       const concurrentPrevious = readOperation<ResultByMethod["pair"]>(
         context.clientPublicKey,
         context.operationId,
       );
-      if (concurrentPrevious) {
-        return {
-          response: isRegistered(context.clientPublicKey)
-            ? succeeded(concurrentPrevious)
-            : failure("not_registered"),
-        };
-      }
+      if (concurrentPrevious) return replay(concurrentPrevious);
 
       const invite = database
         .prepare(

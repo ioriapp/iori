@@ -67,6 +67,8 @@ Hostは応答を通知用の一時状態にだけ持ち、会話の保存はCLI�
 
 Clientの自己更新はHostとの通信から独立する。Reactは確認・取得・導入の小さなnativeのAPIと取得の進捗を使う。Windows・Linux・macOSではTauri公式updaterが取得と署名検証を行い、WindowsのNSISインストーラー、LinuxのAppImage、macOSの `iori.app` を使って更新する。macOSの更新用アーカイブは `darwin-aarch64` の `iori-macos-arm64.app.tar.gz` で、更新後にClientを再起動する。Linuxのdebは確認済みのbytesだけを本人限定の一時フォルダーへ置き、nativeが `pkexec dpkg -i` を1回実行し、成否に関わらず一時ファイルを回収する。取得先の正本は `release-source.txt` とし、buildに固定したHTTPSだけを許可する。WebUIは `iori-web` の更新で配信内容を切り替える。
 
+Windows・Linux（x64）とmacOS（Apple Silicon）のPCアプリでは、Tauriの `web_setup` がClientと同じバージョンの単体実行ファイルを取得・検証し、手動導入とは別のフォルダーで管理する。管理用のローカル通信でブラウザ登録やHost追加を行う。WebUIのURLの照合はHTTPSでリダイレクトを追わず、起動ごとのIDを比較する。Tailscaleは状態と転送設定の読み取りだけを行い、Funnel公開の検出時は導入・招待を拒否する。`iori-web` 自身も認証前に `Tailscale-Funnel-Request` を含む要求を拒否する。
+
 ClientからのSSH導入ではnativeがOpenSSHの子processとその終了待ちを持つ。取消は接続のIDを指定し、導入と撤去結果の読取りが互いの接続を止めない。確認入力はClient実行ファイルの補助モードからloopbackへ渡し、起動ごとに作る秘密値を示した接続だけを受ける。回答・鍵・招待をログへ残さず、接続先でClient同梱の補助をHost同梱Nodeで実行し、本人限定の手元接続からHostの情報と招待を受け取る。OpenSSH configの候補解析と応答行の解析はOSに依存しない部分としてdesktop共通に置き、LinuxのCIでも検査する。利用手順と対象は[Hostの導入と更新](design/host-install-update.md#別のマシンssh)に従う。
 
 PCのClientでタブを別ウィンドウ（`WebviewWindow`）へ移動する時は、アプリ単一のnative状態でiroh接続とプロセス共有のアップロードセッションIDを共有し、二重接続とHost側のアップロード破棄を防ぐ。別ウィンドウはプロセス共有のHost接続を切断せず（接続の終了管理はメインウィンドウに一本化する）、終了時は自身の購読だけを止める。ウィンドウ生成はメインスレッドのデッドロックを避けるため非同期コマンドで行い、許可リスト（ラベル・イベント名）と専用capabilityで権限を絞る。`emit_to(EventTarget::webview_window(...))` で送るイベントはフロントエンドで `getCurrentWebviewWindow().listen()` により受信し、`native://foreground` や `native://window-chrome` も対象ウィンドウへ限定する。配置保存（`SavedLayout`）の書き手はメインウィンドウのみに固定し、別ウィンドウは専用キーへ状態を保存して復帰・起動時にマージする。Files・Gitタブはメイン↔別ウィンドウの移動・終了直前に最新状態（選択・表示位置・開閉・比率・下書き等）を同期フラッシュして引き渡し、復帰後に遅れて届いた通知で上書きしない。別ウィンドウからのAgent送信はメイン側での入力挿入の成否応答を待ち、キャンセル・上書き・失敗時は下書きを保持する。
@@ -74,6 +76,8 @@ PCのClientでタブを別ウィンドウ（`WebviewWindow`）へ移動する時
 ## デバイスとHostの信頼
 
 HostとClientはそれぞれEd25519の鍵を持ち、irohの接続で互いの公開鍵を確かめる。名前・パス・IPアドレスから相手の同一性や信頼を推測しない。到達先（IPアドレス）は接続の手がかりであり、変わっても登録は変わらない。
+
+Hostは起動時に既定の表示名を決める。macOSでは `scutil --get ComputerName` でコンピュータ名を取得し、取得できないときはホスト名の末尾の `.local` を除いて使う。WindowsとLinuxではホスト名を使う。全OSで登録済みのClientから `host.name.set` で指定した名前をHostに保存し、既定の表示名より優先する。変更や解除は `host.name` イベントで接続中のClientに通知する。
 
 - **最初のデバイス**: Hostを導入したデバイス（SSH・このマシンの経路でHostを用意したClient）が、その経路でHostに招待を発行させ、すぐ使って登録する。
 - **招待**: HostのID（公開鍵）、到達先、一回限りの乱数secret、期限を持つ。登録済みのデバイスまたはHost側で発行し、QRまたは文字列で本人のデバイスへ渡す。Clientは招待が指すHostの鍵へ接続した上でsecretを示し、Hostはsecretの照合・消費・デバイスの登録を一つのtransactionで一度だけ確定する。発行した画面に追加されたデバイスを表示し、取り消せるようにする。招待した側での再承認や指紋の目視照合は求めない。

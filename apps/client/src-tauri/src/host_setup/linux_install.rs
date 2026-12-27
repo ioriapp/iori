@@ -5,7 +5,7 @@ pub fn quote(value: &str) -> String {
 }
 
 // Both local and SSH setup use the signed release for this Client's version.
-pub async fn asset_hash(app: &tauri::AppHandle, asset_name: &str) -> Result<String, String> {
+pub(crate) async fn asset_hash(app: &tauri::AppHandle, asset_name: &str) -> Result<String, String> {
     let client = crate::updates::http(reqwest::Client::builder())
         .build()
         .map_err(|e| e.to_string())?;

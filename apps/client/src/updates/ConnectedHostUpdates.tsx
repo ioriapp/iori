@@ -192,10 +192,15 @@ function HostUpdateRow({
         {item.state === "confirmation" && item.plan && (
           <>
             <p className="m-0">
-              {t("{name} will be updated from {from} to {to}.")
-                .replace("{name}", item.host.hostName)
-                .replace("{from}", item.host.version ?? "")
-                .replace("{to}", clientVersion)}
+              {t("{name} will be updated from {from} to {to}.").replace(
+                /\{(name|from|to)\}/gu,
+                (_, key: "name" | "from" | "to") =>
+                  ({
+                    name: item.host.hostName,
+                    from: item.host.version ?? "",
+                    to: clientVersion,
+                  })[key],
+              )}
             </p>
             <HostMaintenanceStopWarning plan={item.plan} kind="update" t={t} />
             <HostMaintenanceWork

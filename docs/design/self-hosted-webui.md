@@ -8,8 +8,19 @@
 
 - 既存のネイティブ Client（Tauri）と共通の React 画面および Rust 通信コアを共有し、長期的な技術的負債を最小にする。
 - 運営側による公式 WebUI ホスティングは前提とせず、認証と WebUI の運用境界はユーザー自身の環境内で完結させる（オプトインの Web Push 配送経路を除く）。一方、Rust 通信コアをネイティブ Client と共有するため、ユーザー自前または将来の外部 Relay 経由の Host 接続にはそのまま対応できる。
-- **別途導入（オプトイン配布）**: Host 配布物へ強制同梱せず、WebUI を使いたいユーザーだけが `iori-web`（単体実行ファイルまたはマルチアーキテクチャ Docker イメージ）を別途導入する。1 台の Windows・Linux PC で Host と並べて動かす運用（Docker 不要）と、自宅サーバー等で Docker により複数 Host を 1 つの WebUI へまとめる運用の両方を同じ実装で提供する。通常は 1 人あたり 1 つの `iori-web` へ複数 Host を登録して運用する。
+- **別途導入（オプトイン配布）**: Host 配布物へ強制同梱せず、WebUI を使いたいユーザーだけが `iori-web`（単体実行ファイルまたはマルチアーキテクチャ Docker イメージ）を別途導入する。1 台の Windows・Linux・macOS の PC で Host と並べて動かす運用（Docker 不要）と、自宅サーバー等で Docker により複数 Host を 1 つの WebUI へまとめる運用の両方を同じ実装で提供する。通常は 1 人あたり 1 つの `iori-web` へ複数 Host を登録して運用する。
 - モバイルは Android の Chrome と iPhone の Safari およびホーム画面の PWA に対応する。PC では Chrome・Firefox・Edge・Safari を対象とする。APK の配布は終了し、[Android アプリからの移行](../../guides/self-hosted-webui.ja.md#android-アプリから移行する)ではブラウザと `iori-web` を新たに登録する。旧アプリから秘密鍵・下書き・通知設定を引き継がない。
+
+## PCアプリからのセットアップ
+
+Windows・Linux・macOSの[設定](settings.md)で「モバイルとWebUI」を開く。稼働中のローカルHostを追加する場合は、登録済みの全ブラウザから操作できることを示し、ユーザーが選んだときだけ追加する。WindowsでこのPCからの接続に制限していても、WebUI経由なら他のデバイスから操作できる。追加だけ失敗した場合は招待画面で再試行できる。ローカルHostに接続してデバイス一覧を取得済みなら、その一覧からWebUIの登録が解除されている場合に再追加できる。管理通信に失敗しても設定の入口を残し、WebUIが実行中とわかる場合は再確認のほか、停止・再起動・アンインストールを選べる。
+
+- [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) は設定を読み取り、転送がなければ実行するコマンドと、証明書に含まれるマシン名が公開されることを示す。ユーザーが実行し、「もう一度確認」で同じローカルポートの転送を検出する。[VS Codeのポート転送](https://code.visualstudio.com/docs/debugtest/port-forwarding)と同様に転送先を表示し、URLをコピーできるようにする。ioriは転送を設定・解除しない。アンインストール後も転送が残る場合は解除用コマンドを案内する。
+- ほかのHTTPSサービスと同じホスト名を使うときは、WebUIが443番ポートを使う場合も、[ブラウザのCookieがポートをまたいで共有される](https://www.rfc-editor.org/rfc/rfc6265#section-8.5)ことを示し、ほかのサービスも自分で管理・信頼していると明示した場合だけ進める。Funnelによるインターネット公開を検出した場合は導入と招待を拒否する。自分のHTTPS URLを使う場合は、信頼できるLAN・VPN内でHostヘッダーを維持し、WebSocketに対応したリバースプロキシからローカルアドレスへ転送する。
+- 導入後はWebUIのURLから同じWebUIへ接続できるかを確認する。別サービス・リダイレクトの場合も招待を発行しない。証明書エラーや到達できない場合は警告と再確認の操作を表示する。PCから確認できなくてもスマートフォンから接続できる場合があるため、ユーザーの判断で招待を発行できる。
+- 最初のQRコードはWebUIのURLだけを含む。[iPhoneのSafari](https://support.apple.com/ja-jp/guide/iphone/iphea86e5236/ios)や[AndroidのChrome](https://support.google.com/chrome/answer/9658361?hl=ja&co=GENIE.Platform%3DAndroid)でホーム画面に追加し、そこから開いた後で「招待コードを発行」を選ぶ。この場合はioriで、「ブラウザで使う」を選んだ場合はスマートフォンのカメラで、招待のQRコードを読み取る。
+- 招待は全Hostを操作できることを示してから発行し、同じ接続先の招待リンクをQRコードにする。戻っても再発行しない。「モバイルとWebUI」を表示している間は直近の未使用の招待をメモリーに保持する。招待画面を開き直したときに状態を確認し、有効なら同じ案内とQRコード・招待コード・取り消し操作を表示する。登録済み・期限切れ・取消済みなら最初の画面に戻る。
+- 招待画面を開いたまま登録が完了したらブラウザ名・登録日時と登録解除の操作、期限切れ・取消後は新規発行の操作に切り替える。[GitHubのセッション管理](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/viewing-and-managing-your-sessions)では詳細を確認してから登録を解除できる。ioriでは同名のブラウザを区別できるよう、一覧と登録解除の確認画面の両方に登録日時と最終使用日時を表示する。
 
 ## 全体構成（Rust 共通コア＋独立 Web ブリッジ）
 
@@ -33,7 +44,7 @@ iori Host（1 台以上、OS 上に直接常駐。既存プロトコル・認可
 
 - **Host との分離**: `iori-web` は Host 本体と別プロセスで動かし、Host へは通常の登録済み `iroh` クライアントとして接続する。Host 側へ HTTP 認証やブラウザ向け防御を混ぜず、複数 Host への同時接続をそのまま保つ。
 - **独立 Cargo workspace**: `apps/web` はルート `Cargo.toml` の `exclude` に置き、独自の `apps/web/Cargo.lock` と `scripts/licenses/` の `web` プロファイルを持つ（ルート `Cargo.lock` に HTTP / WebSocket 依存を混ぜて Terminal デーモンの互換性検査へ影響させないため）。
-- **配布形態**: ビルド済みフロントエンド資産（`apps/client/dist-web`）を `--features embed-web` で埋め込んだ単体実行ファイル（`iori-web-linux-x64.tar.gz`・`iori-web-windows-x64.zip`、署名付き Release へ同梱）と、同一ソースから公開用 GitHub Actions で生成するマルチアーキテクチャ Docker イメージ（[apps/web/Dockerfile](../../apps/web/Dockerfile) → `ghcr.io/ioriapp/iori-web`、`linux/amd64`・`linux/arm64`、非 root UID `10001`）を提供する。導入手順は [セルフホスト WebUI ガイド](../../guides/self-hosted-webui.ja.md)（[English](../../guides/self-hosted-webui.md)）に置く。
+- **配布形態**: ビルド済みフロントエンド資産（`apps/client/dist-web`）を `--features embed-web` で埋め込んだ単体実行ファイル（`iori-web-linux-x64.tar.gz`・`iori-web-windows-x64.zip`・`iori-web-macos-arm64.tar.gz`、署名付き Release へ同梱）と、同一ソースから公開用 GitHub Actions で生成するマルチアーキテクチャ Docker イメージ（[apps/web/Dockerfile](../../apps/web/Dockerfile) → `ghcr.io/ioriapp/iori-web`、`linux/amd64`・`linux/arm64`、非 root UID `10001`）を提供する。導入手順は [セルフホスト WebUI ガイド](../../guides/self-hosted-webui.ja.md)（[English](../../guides/self-hosted-webui.md)）に置く。
 - **Tauri Client との共通化**: 通信・複数 Relay 集約・キャンセル・Terminal ストリーム管理・SQLite クエリ層を `crates/iori-client-core` として Tauri Client と共有する。Tauri のウィンドウ・OS 鍵保存・通知・自己更新・SSH 導入は Tauri 側に残す。
 
 ## 信頼境界とセキュリティ設計
@@ -50,7 +61,7 @@ PTY（実質フル権限のシェル）をブラウザ越しに扱うため、�
 
 - **認証なし起動の禁止**: loopback（`127.0.0.1`）待受であっても認証と `--public-url` の明示設定を必須とする。DNS Rebinding や同一マシン上の別プロセスからの無許可アクセスを防ぐためである。
 - **期限付き・一回限りの招待**: パスワード管理・総当たり攻撃を避け、既存の Host 登録と同じ「期限付き（10 分）・一回限りの招待」でブラウザを登録する。招待コードとセッショントークンは 32 バイト乱数を使い、認証用 SQLite（`web-auth.sqlite3`）には SHA-256 ハッシュだけを保存して定数時間で照合する。消費・登録・セッション発行は単一トランザクションで原子的に行い、未認証の受け入れ入口には本文 4 KiB 上限と全体 30 回/分の試行上限を置く。
-- **招待の受け取り**: 初回は稼働中 `iori-web` へ管理用ローカル TCP（`control.json` の起動ごとトークンで保護）経由で `iori-web invite` を実行して発行する（Docker では稼働中コンテナーへ `docker exec <コンテナー> iori-web invite` を実行する）。登録済みブラウザの設定「ブラウザ」からも招待発行・一覧確認・個別登録解除ができる。コマンドと設定画面のどちらも招待コード、招待リンク、リンクを開く QR コードを表示する。スマートフォンのカメラで読み取れば、初回から直接ブラウザを登録できる。招待リンクは `/#invite=<コード>` のフラグメントを使い、ページ読み込み時および `hashchange` 時に即座にメモリーへ移して `history.replaceState` でアドレス欄から除去する。コード入力欄へのリンク全体貼り付けからも `#invite=` を抽出する。
+- **招待の受け取り**: 手動導入の初回は稼働中 `iori-web` へ管理用ローカル TCP（`control.json` の起動ごとトークンで保護）経由で `iori-web invite` を実行して発行する（Docker では稼働中コンテナーへ `docker exec <コンテナー> iori-web invite` を実行する）。登録済みブラウザの設定「ブラウザ」からも招待発行・一覧確認・個別登録解除ができる。コマンドと設定画面のどちらも招待コード、招待リンク、リンクを開く QR コードを表示する。スマートフォンのカメラで読み取れば、初回から直接ブラウザを登録できる。招待リンクは `/#invite=<コード>` のフラグメントを使い、ページ読み込み時および `hashchange` 時に即座にメモリーへ移して `history.replaceState` でアドレス欄から除去する。コード入力欄へのリンク全体貼り付けからも `#invite=` を抽出する。
 - **セッション Cookie**: 登録成功時に有効期間 1 年（`Max-Age=31536000`）の `HttpOnly; SameSite=Strict` Cookie を発行する。公開 URL が `https://` のときは `Secure` と `__Host-` 接頭辞を必須とし、`http://` 明示時は別名 Cookie（`Secure` なし）へ分ける。URL のパスやクエリへトークンを含めない。
 
 ### Origin・Host 検証と HTTPS（Secure Context）

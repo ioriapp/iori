@@ -47,6 +47,8 @@ import { HostVersionSettings } from "./updates/HostVersionSettings.tsx";
 import { useUninstallFlow } from "./updates/uninstall-flow.ts";
 import { ConnectionSettings } from "./settings/ConnectionSettings.tsx";
 import { DevicesSettings } from "./settings/DevicesSettings.tsx";
+import { MobileWebUiSettings } from "./settings/MobileWebUiSettings.tsx";
+import { useWebSetupStatus } from "./settings/web-setup/status.ts";
 import { WebBrowsersSettings } from "./settings/WebBrowsersSettings.tsx";
 import { DisplaySettings } from "./settings/DisplaySettings.tsx";
 import { GeneralSettings } from "./settings/GeneralSettings.tsx";
@@ -380,15 +382,23 @@ export function SettingsDialog({
     repositoryItems.find((item) => item.workspacePath === repositoryPath) ??
     repositoryItems[0];
 
+  const webSetup = useWebSetupStatus(open && !mobileInput);
+  const webSetupSupported = !mobileInput && !native.isProductWeb;
   const defaultSection = native.isProductWeb ? "display" : "general";
   const current =
+    (section === "mobileWebUi" && !webSetupSupported) ||
     (section === "keyboard" && !mobileInput) ||
     (section === "browsers" && !native.isProductWeb) ||
     (native.isProductWeb && section === "general") ||
     (!host &&
-      !["general", "notifications", "display", "keyboard", "browsers"].includes(
-        section,
-      ))
+      ![
+        "general",
+        "notifications",
+        "display",
+        "keyboard",
+        "browsers",
+        "mobileWebUi",
+      ].includes(section))
       ? defaultSection
       : section;
 
@@ -443,9 +453,12 @@ export function SettingsDialog({
                   ? t("Keyboard")
                   : current === "browsers"
                     ? t("Browsers")
-                    : t(hostSection?.title ?? "");
+                    : current === "mobileWebUi"
+                      ? t("Mobile and WebUI")
+                      : t(hostSection?.title ?? "");
   const isDeviceSection = [
     "display",
+    "mobileWebUi",
     "general",
     "notifications",
     "keyboard",
@@ -577,6 +590,7 @@ export function SettingsDialog({
           <div className="flex min-h-0 flex-1 overflow-hidden">
             <SettingsNav
               current={current}
+              webSetupSupported={webSetupSupported}
               mobileInput={mobileInput}
               mobileDetail={mobileDetail}
               host={host}
@@ -600,16 +614,18 @@ export function SettingsDialog({
               )}
             >
               <PageBody>
-                <PageHeader
-                  title={title}
-                  className="mobile:hidden"
-                  actions={
-                    isDeviceSection ? (
-                      <InstantSavedStatus visible={instantSaved} t={t} />
-                    ) : undefined
-                  }
-                  description={target}
-                />
+                {current !== "mobileWebUi" && (
+                  <PageHeader
+                    title={title}
+                    className="mobile:hidden"
+                    actions={
+                      isDeviceSection ? (
+                        <InstantSavedStatus visible={instantSaved} t={t} />
+                      ) : undefined
+                    }
+                    description={target}
+                  />
+                )}
                 <div className="hidden pb-2 text-xs text-muted-foreground mobile:block">
                   {target ?? t("This device")}
                 </div>
@@ -823,6 +839,54 @@ export function SettingsDialog({
                     </div>
                   )}
 
+                {current === "mobileWebUi" && !webSetup.status && (
+                  <>
+                    <PageHeader title={t("Mobile and WebUI")} />
+                    <AsyncState
+                      mode={webSetup.failed ? "error" : "loading"}
+                      t={t}
+                      emptyTitle=""
+                      errorTitle={t("Could not check the WebUI status.")}
+                      onRetry={() => void webSetup.refresh()}
+                    >
+                      {null}
+                    </AsyncState>
+                  </>
+                )}
+                {current === "mobileWebUi" && webSetup.status && (
+                  <MobileWebUiSettings
+                    status={webSetup.status}
+                    localDevices={
+                      state.connected &&
+                      state.host?.publicKey ===
+                        webSetup.status.localHost?.publicKey
+                        ? state.devices
+                        : undefined
+                    }
+                    refresh={webSetup.refresh}
+                    failed={webSetup.failed}
+                    language={language}
+                    t={t}
+                    mac={state.initial?.clientOs === "macos"}
+                    onNestedBack={setChildBack}
+                    onInviteFromHost={
+                      host ? () => onSectionChange("devices") : undefined
+                    }
+                    onOpenDevices={
+                      state.initial?.hosts.some(
+                        (item) =>
+                          item.publicKey ===
+                          webSetup.status?.localHost?.publicKey,
+                      )
+                        ? (key) => {
+                            if (host?.publicKey !== key)
+                              void connection.selectHost(key);
+                            onSectionChange("devices");
+                          }
+                        : undefined
+                    }
+                  />
+                )}
                 {native.isProductWeb && current === "browsers" && (
                   <WebBrowsersSettings
                     t={t}
@@ -833,6 +897,11 @@ export function SettingsDialog({
 
                 {current === "devices" && host && (
                   <DevicesSettings
+                    onOpenMobileWebUi={
+                      webSetupSupported
+                        ? () => onSectionChange("mobileWebUi")
+                        : undefined
+                    }
                     key={host.publicKey}
                     t={t}
                     language={language}

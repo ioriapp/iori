@@ -25,7 +25,12 @@ function subscription(device: string) {
 function devices(t: TestContext, ...keys: string[]) {
   const store = new HostStore(":memory:");
   t.after(() => store.close());
-  const host = { publicKey: "host", hostName: "Host", os: "linux" };
+  const host = {
+    publicKey: "host",
+    hostName: "Host",
+    defaultHostName: "Host",
+    os: "linux",
+  };
   for (const clientPublicKey of keys) {
     const secret = randomBytes(32).toString("base64url");
     const operation = () => ({ clientPublicKey, operationId: randomUUID() });

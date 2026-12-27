@@ -4,9 +4,11 @@
 
 PC・Android・iPhoneのブラウザでiori Hostを操作できます。スマートフォンではWebUIをホーム画面に追加してアプリ（PWA）としても使えます。
 
-まず、[PC アプリ](getting-started.ja.md#2-同じ-pc-に-iori-host-をセットアップする)または[コマンド](getting-started.ja.md#コマンドでインストールする)でiori Hostをインストールします。WebUIサーバーの `iori-web` は別途、下の手順でインストールします。Hostと同じPCか、各Hostに接続できるサーバーで常時起動しておきます。ブラウザから接続できるのは `iori-web` の起動中だけです。
+まず、[PC アプリ](getting-started.ja.md#2-同じ-pc-に-iori-host-をセットアップする)または[コマンド](getting-started.ja.md#コマンドでインストールする)でiori Hostをインストールします。WebUIサーバーの `iori-web` は、Hostと同じPCか、各Hostに接続できるサーバーで起動します。ブラウザから接続できるのは `iori-web` の起動中だけです。
 
-MacでHostを動かす場合も、`iori-web` はDockerか、Hostに接続できるWindows・Linuxのマシンで起動します。
+**PCアプリ（Windows・Linux・macOS）でセットアップする場合**は、「設定」→「このデバイス」→「モバイルとWebUI」を開きます。画面の案内に従ってWebUIをインストールし、ブラウザを登録します。同じPCのHostはインストール時に追加できます。WebUIの起動・停止・更新やブラウザの管理も同じ画面で行えます。
+
+**手動でセットアップする場合**は、下の手順1から進めてください。Mac（Apple Silicon）でも単体実行ファイルかDockerを使えます。
 
 1つの `iori-web` に複数のHostとブラウザを登録できます。**登録したどのブラウザからも、すべての登録済み Host を操作できます。**
 
@@ -22,36 +24,66 @@ APKの配布は終了しました。Hostで実行中の作業はそのまま続�
 2. Hostから新しい招待を発行してWebUIにHostを追加し、同じ会話を開けることを確認します。すでにWebUIに追加済みのHostはそのまま使えます。
 3. 通知が必要な場合は[プッシュ通知](#プッシュ通知)を有効にします。旧アプリを使わなくなったら、Hostの「デバイス」で旧アプリの登録だけを解除します。
 
-## HTTPS を設定する
+## 1. Tailscale Serve で HTTPS を設定する
 
-`iori-web` が直接受け付けるのはHTTP接続だけです。ブラウザからのHTTPS接続はリバースプロキシで受け、`iori-web` に転送します。
+**[Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) をおすすめします。** 独自ドメインの取得もリバースプロキシの手動設定も不要です。個人の非商用利用には[無料プラン](https://tailscale.com/pricing?plan=personal)を使えます。独自ドメインを使う場合は[リバースプロキシの設定例](#nginx-proxy-managercaddynginx)を参照してください。
 
-- **[Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve)** を使うと簡単に設定できます。サーバーと手元のデバイスを同じtailnet（Tailscaleのネットワーク）に接続します。サーバーで次のコマンドを実行し、HTTPSの有効化を求められたら画面の案内に従います。
+1. `iori-web` を動かすサーバーとスマートフォンに[Tailscale](https://tailscale.com/download)をインストールし、同じネットワーク（tailnet）に接続します。サーバーにはTailscale 1.52以降が必要です。Dockerを使う場合は、Dockerを実行するマシンにTailscaleをインストールします。
+2. Tailscale管理画面の[DNS設定](https://tailscale.com/docs/how-to/set-up-https-certificates)で **MagicDNS** と **HTTPS Certificates** を有効にします。証明書を発行すると、マシン名を含む `.ts.net` ドメイン名が公開の証明書透明性ログ（Certificate Transparency）に記録されます。URLがわかってもtailnetの外からは接続できませんが、マシン名に機密情報を含めないでください。
+3. サーバーで `tailscale serve status` を実行し、既存の転送設定を確認します。HTTPSの443番ポートと、`iori-web` に使うローカルの8787番ポートが空いていれば、次のコマンドで転送を開始します。
 
-  ```sh
-  tailscale serve --bg 8787
-  ```
+   ```sh
+   tailscale serve --bg 8787
+   ```
 
-- **[Nginx Proxy Manager・Caddy・nginx](#nginx-proxy-managercaddynginx)** などを使う場合は、ネットワーク内のDNS名とブラウザが信頼する証明書を用意します。**`Host` ヘッダーをそのまま転送し、WebSocket を有効にしてください。**
+   443番ポートが使用中なら、既存の設定を上書きせず、`tailscale serve --bg --https=8443 8787` のように空いているポートを指定します。8787番ポートが使用中なら、最後の `8787` を空いている番号（`8793` など）に変更し、`iori-web` の設定にも同じ番号を使います。
 
-以降の例では、`https://iori.example.com` をTailscale Serveが表示したHTTPSのURLか、リバースプロキシに設定したURLに置き換えます。`--public-url` にはブラウザで開くURLを正確に指定します。既定以外のポート番号は含め、パスやクエリ、フラグメント（`#` 以降）は省きます。
+4. 初回にHTTPSを有効にするためのリンクが表示されたら、リンク先で承認します。承認後にWebUIのURLが表示されない場合は、開始コマンドをもう一度実行します。
+5. `Available within your tailnet` の下に表示されたURL（`https://my-pc.example.ts.net` など）をコピーします。`tailscale serve status` を実行し、URLの横に `tailnet only` と表示されることを確認します。`/` の転送先は同じマシンの `http://127.0.0.1:8787` です。ポートを変更した場合は、指定した番号になっていることを確認します。
 
-## iori-web をインストールして起動する
+**そのURLの横に `Funnel on` と表示された場合は、WebUIを起動しないでください。** `tailscale funnel` を使うとWebUIがインターネットに一般公開されるため、このコマンドは使わないでください。
+
+`--bg` を指定すると、再起動や再接続の後もTailscaleがバックグラウンドで転送を再開します。`iori-web` は自動で起動しないため、次の手順で起動しておきます。
+
+<details>
+<summary>OSごとの設定と転送の解除</summary>
+
+- **Linux**　権限が不足している場合は `sudo` を使うか、[Tailscaleのoperatorを設定](https://tailscale.com/docs/reference/troubleshooting/linux/linux-operator-permission)します。
+- **Windows**　サインアウト後もTailscaleを動かすには、[Run unattended](https://tailscale.com/docs/how-to/run-unattended) を有効にします。
+- **macOS**　App Storeからインストールした場合は、[CLI連携](https://tailscale.com/docs/reference/tailscale-cli)を有効にするか、`tailscale` の代わりに `/Applications/Tailscale.app/Contents/MacOS/Tailscale` を使います。
+
+後でWebUIへの転送だけを解除するには、サーバーで次のコマンドを実行します。HTTPSに8443番ポートを使った場合は `443` を `8443` に置き換えます。
+
+```sh
+tailscale serve --https=443 --set-path=/ off
+```
+
+</details>
+
+## 2. iori-web をインストールして起動する
+
+以下の `https://my-pc.example.ts.net` を、Tailscale Serveが表示したURLに置き換えます。`--public-url` にはブラウザで開くURLを指定します。443番以外を使う場合は、ポート番号（`:8443` など）も含めます。末尾の `/` は省略できます。パス、クエリ（`?` 以降）、フラグメント（`#` 以降）は指定できません。
 
 次のどちらかの方法を選びます。初回は起動前に `config set` で設定を保存します。後から設定を変更するときは、先に `iori-web` を停止してください。
 
 ### 単体実行ファイル（Docker 不要）
 
-[GitHub Releases](https://github.com/ioriapp/iori/releases) から `iori-web-linux-x64.tar.gz` または `iori-web-windows-x64.zip` をダウンロードし、展開したフォルダーで次のコマンドを実行します。WindowsのPowerShellでは、`./iori-web` を `.\iori-web.exe` に置き換えてください。
+[GitHub Releases](https://github.com/ioriapp/iori/releases) からお使いのOSに合うファイルをダウンロードします。
 
-プロキシが別のマシンやコンテナーで動作する場合は、`--listen` の `127.0.0.1` をサーバーのLAN内のIPアドレスに置き換え、プロキシからの接続だけを許可してください。
+- Windows（x64） — `iori-web-windows-x64.zip`
+- Linux（x64） — `iori-web-linux-x64.tar.gz`
+- macOS（Apple Silicon） — `iori-web-macos-arm64.tar.gz`
+
+展開したフォルダーで次のコマンドを実行します。WindowsのPowerShellでは、`./iori-web` を `.\iori-web.exe` に置き換えてください。
+
+Tailscale Serveの転送先のポートを変更した場合は、`--listen` の `8787` も同じ番号に変更します。独自のリバースプロキシを別のマシンやコンテナーで動かす場合は、`--listen` の `127.0.0.1` をサーバーのLAN内のIPアドレスに置き換え、プロキシからの接続だけを許可してください。
 
 ```sh
-./iori-web config set --public-url https://iori.example.com --listen 127.0.0.1:8787
+./iori-web config set --public-url https://my-pc.example.ts.net --listen 127.0.0.1:8787
 ./iori-web serve
 ```
 
-`serve` は起動したままにします。Linuxのデータフォルダーは既定で `~/.local/share/iori-web` です。`XDG_DATA_HOME` を設定している場合は `$XDG_DATA_HOME/iori-web` です。Windowsでは `%LOCALAPPDATA%\iori-web` です。`--data-dir` で変更する場合は、すべてのコマンドに同じフォルダーを指定します。
+`serve` は起動したままにします。データフォルダーは既定で、Linuxでは `~/.local/share/iori-web`、macOSでは `~/Library/Application Support/iori-web` です。`XDG_DATA_HOME` を設定している場合は `$XDG_DATA_HOME/iori-web` です。Windowsでは `%LOCALAPPDATA%\iori-web` です。`--data-dir` で変更する場合は、すべてのコマンドに同じフォルダーを指定します。
 
 ### Docker Compose
 
@@ -59,7 +91,7 @@ APKの配布は終了しました。Hostで実行中の作業はそのまま続�
 
 この例では、Dockerホスト（Dockerを実行するマシン）からのみ `127.0.0.1:8787` に接続できます。必要に応じて `ports:` の設定を変更します。
 
-- **8787 番ポートが使用中の場合**は、2つのポート番号のうち**左側（ホスト側）だけ**を変更します。たとえば `"127.0.0.1:8793:8787"` にすると、プロキシの転送先は `127.0.0.1:8793` です。Tailscale Serveでは `tailscale serve --bg 8793` を使います。右側のポートとコンテナー内の `--listen 0.0.0.0:8787` は変更しません。
+- **8787 番ポートが使用中の場合**は、2つのポート番号のうち**左側（ホスト側）だけ**を変更します。たとえば `"127.0.0.1:8793:8787"` にすると、プロキシの転送先は `127.0.0.1:8793` です。Tailscale Serveの開始コマンドは `tailscale serve --bg 8793` です。右側のポートとコンテナー内の `--listen 0.0.0.0:8787` は変更しません。
 - **プロキシが別のマシンや別のコンテナーで動作する場合**は、たとえば `"0.0.0.0:8793:8787"` を指定します。`0.0.0.0` はDockerホストのすべてのIPv4アドレスで接続を受け付けるため、[公開するポート](https://docs.docker.com/engine/network/port-publishing/)への接続はプロキシからだけ許可してください。
 
 1. 次の内容を `compose.yaml` に保存します。
@@ -79,10 +111,10 @@ APKの配布は終了しました。Hostで実行中の作業はそのまま続�
      web-data: {}
    ```
 
-2. `compose.yaml` を保存したフォルダーで、次のコマンドを実行して設定を保存します。`https://iori.example.com` はブラウザで開くURLに置き換えます。
+2. `compose.yaml` を保存したフォルダーで、次のコマンドを実行して設定を保存します。`https://my-pc.example.ts.net` はブラウザで開くURLに置き換えます。
 
    ```sh
-   docker compose run --rm web config set --public-url https://iori.example.com --listen 0.0.0.0:8787
+   docker compose run --rm web config set --public-url https://my-pc.example.ts.net --listen 0.0.0.0:8787
    ```
 
 3. 同じフォルダーで `iori-web` を起動します。
@@ -108,7 +140,7 @@ docker build -f apps/web/Dockerfile -t iori-web:local .
 
 </details>
 
-## ブラウザを登録して Host を追加する
+## 3. ブラウザを登録する
 
 ### スマートフォンのホーム画面に追加する
 
@@ -117,7 +149,7 @@ docker build -f apps/web/Dockerfile -t iori-web:local .
 - **iPhone**　[Safariの「共有」→「ホーム画面に追加」](https://support.apple.com/ja-jp/guide/iphone/iphea86e5236/ios)を選び、「ウェブアプリとして開く」をオンにして「追加」をタップします。
 - **Android**　Chromeのメニューから「ホーム画面に追加」を選び、画面の案内に従います。
 
-ホーム画面のアイコンからWebUIを開き、次の手順で発行した**ブラウザの招待コード**を入力します。すでにSafariなどで登録済みでも、ホーム画面から開いたときに登録を求められたら、[別のブラウザとして招待](#2-台目以降のブラウザを登録する)してください。
+ホーム画面のアイコンからWebUIを開きます。すでにSafariなどで登録済みでも、ホーム画面から開いたときに登録を求められたら、[別のブラウザとして招待](#2-台目以降のブラウザを登録する)してください。
 
 ### 最初のブラウザを登録する
 
@@ -128,10 +160,12 @@ docker build -f apps/web/Dockerfile -t iori-web:local .
 
 招待コード、招待リンク、QRコードが表示されます。いずれも同じ招待で、発行から10分間、1回だけ使えます。ほかの人には見せないでください。
 
-1. スマートフォンのカメラでQRコードを読み取り、表示されたリンクを開きます。PCで登録するときやQRコードが表示されないときは、登録するブラウザで招待リンクを開きます。手動で入力するには、`--public-url` に指定したURLを開き、「招待コード」にブラウザの招待コードを入力します。
+1. ホーム画面からWebUIを開くか、ブラウザで `--public-url` に指定したURLを開き、「招待コード」に**ブラウザの招待コード**を入力します。通常のブラウザで登録する場合は、そのブラウザで招待リンクを開くか、スマートフォンのカメラでQRコードを読み取ってリンクを開きます。
 2. 「このブラウザを登録」で、「デバイス名」にブラウザを見分けやすい名前を入力し、「登録」を選びます。
 
-### Host を追加する
+## 4. Host を追加する
+
+ここでは、ブラウザの招待とは別に、Hostが発行する招待を使います。**このWebUIに登録したすべてのブラウザから、追加したHostを操作できます。**
 
 1. Hostで `iori-host invite` を実行するか、登録済みのiori Clientで「デバイス」→「新しいデバイスを招待する」を選びます。
 2. Hostの招待コードをWebUIの「Hostに接続する」に貼り付けて「次へ」を選びます。対応ブラウザでは「QRコードを読み取る」を選ぶと、カメラで招待を読み取れます。通常のLANではHTTPSが必要です。同じPCの `localhost` は例外です。
@@ -140,6 +174,8 @@ docker build -f apps/web/Dockerfile -t iori-web:local .
 「このHostはすでに登録済みです」と表示されたら、「このHostを開く」（すでに開いている場合は「閉じる」）を選びます。再登録は不要です。接続先や名前を変更する場合だけ「接続先やデバイス名を更新する」を開き、内容を確認して「接続先と登録を更新する」を選びます。
 
 別のHostを追加するには「設定」→「Host」→「iori Hostを追加する」を選びます。各Hostの登録は1回で済みます。
+
+## ブラウザを管理する
 
 ### 2 台目以降のブラウザを登録する
 
@@ -150,7 +186,9 @@ docker build -f apps/web/Dockerfile -t iori-web:local .
 
 ### 登録済みのブラウザがすべて使えなくなったとき
 
-サーバーで、起動中の `iori-web` と同じユーザー、同じデータフォルダーを使って操作します。単体実行ファイルの場合は、展開したフォルダーで次のコマンドを実行します。Dockerの場合は、各コマンドの `./iori-web` を `docker exec iori-webui iori-web` に置き換えます。
+PCアプリでセットアップした場合は、「モバイルとWebUI」で使えなくなったブラウザの登録を解除し、「新しいブラウザを招待する」を選びます。
+
+手動でセットアップした場合は、サーバーで次の操作を行います。起動中の `iori-web` と同じユーザー、同じデータフォルダーを使ってください。単体実行ファイルの場合は、展開したフォルダーで次のコマンドを実行します。Dockerの場合は、各コマンドの `./iori-web` を `docker exec iori-webui iori-web` に置き換えます。
 
 1. `./iori-web browsers list` で登録済みのブラウザとIDを確認します。
 2. 紛失したデバイスのブラウザは、`./iori-web browsers revoke <BROWSER_ID>` の `<BROWSER_ID>` を該当のIDに置き換えて登録を解除します。対象のブラウザごとに実行してください。
@@ -186,6 +224,7 @@ iOS・iPadOS 16.4以降では、[ホーム画面に追加した Web アプリで
 
 ## iori-web を更新する
 
+- **PCアプリ** — 「設定」→「このデバイス」→「モバイルとWebUI」で「更新」を選びます。
 - **単体実行ファイル** — `iori-web` を停止して実行ファイルを入れ替え、同じデータフォルダーで `./iori-web serve` を実行します。
 - **Docker Compose** — 同じ `/data` ボリュームを使い、`compose.yaml` のあるフォルダーで `docker compose pull && docker compose up -d` を実行します。タグを指定した場合は、先に更新先のタグに変更してください。
 
@@ -193,7 +232,9 @@ iOS・iPadOS 16.4以降では、[ホーム画面に追加した Web アプリで
 
 ## Nginx Proxy Manager・Caddy・nginx
 
-ネットワーク内のDNS名がリバースプロキシを指すように設定し、接続元をLANまたはVPNに制限してください。以下の例の名前、転送先、証明書のパスは自分の環境に合わせて変更します。
+独自ドメインとリバースプロキシを使う場合は、手順1の代わりにここでHTTPSを設定し、手順2の `--public-url` にそのURLを指定します。`iori-web` はHTTP接続だけを受け付けるため、リバースプロキシでHTTPS接続を受け、HTTPで転送します。
+
+ブラウザが信頼する証明書を用意します。ネットワーク内のDNS名がリバースプロキシを指すように設定し、接続元をLANまたはVPNに制限してください。以下の例の名前、転送先、証明書のパスは自分の環境に合わせて変更します。
 
 `iori-web` は `X-Forwarded-*` を参照しません。`Host` ヘッダーは1つだけ必要で、`--public-url` のホスト名とポート番号（既定以外の場合）に完全に一致する必要があります。`Host` をそのまま転送し、`/ws` でWebSocketへの切り替え（Upgrade）を許可します。
 

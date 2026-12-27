@@ -266,7 +266,7 @@ export function WorkspaceStartScreen({
         <h1 className="mt-9 mb-0 font-heading text-xl font-semibold text-foreground md:mt-0">
           {title}
         </h1>
-        <p className="m-0 mb-4 text-sm text-muted-foreground md:mb-5">
+        <p className="m-0 mb-4 text-center text-sm text-muted-foreground [overflow-wrap:anywhere] md:mb-5">
           {hostName}
         </p>
         {children}

@@ -6,10 +6,10 @@
 
 AndroidやiPhoneでは[セルフホスト WebUI](self-hosted-webui.ja.md)を使います。自宅のHostがWindows・Linux・macOS（Apple Silicon）のどれでも、外出先から接続するのはWebUIサーバー（`iori-web`）です。インターネットに直接公開しないでください。
 
-1. スマートフォンとWebUIサーバーを同じVPNに接続します。例えば、両方に[Tailscale](https://tailscale.com/download)をインストールし、同じネットワーク（tailnet）にサインインします。
-2. WebUIサーバーからHostに接続できることを確認し、[HTTPSを設定](self-hosted-webui.ja.md#https-を設定する)します。
-3. スマートフォンでWebUIのHTTPS URLを開き、[ブラウザを登録してHostを追加](self-hosted-webui.ja.md#ブラウザを登録して-host-を追加する)します。iPhoneで通知を受け取る場合は、登録前にSafariで「共有」→「ホーム画面に追加」を選び、「ウェブアプリとして開く」をオンにして「追加」をタップし、ホーム画面から開きます。
-4. 外出先ではVPNに接続し、同じURLまたはホーム画面のアイコンから開きます。開けない場合は、VPNのアクセス制御とWebUIの公開URLを確認します。`iroh-relay` はブラウザからのHTTPS通信を中継しません。
+1. Hostに接続できるWebUIサーバーとスマートフォンに[Tailscale](https://tailscale.com/download)をインストールし、同じネットワーク（tailnet）に接続します。
+2. サーバーで[Tailscale Serve](self-hosted-webui.ja.md#1-tailscale-serve-で-https-を設定する)を使うと、独自ドメインの取得やリバースプロキシの手動設定なしでHTTPSのURLを用意できます。表示されたURLを `--public-url` に指定して、[`iori-web` を起動](self-hosted-webui.ja.md#2-iori-web-をインストールして起動する)します。
+3. スマートフォンでそのURLを開き、[ブラウザを登録](self-hosted-webui.ja.md#3-ブラウザを登録する)して[Hostを追加](self-hosted-webui.ja.md#4-host-を追加する)します。iPhoneで通知を受け取る場合は、登録前にSafariで「共有」→「ホーム画面に追加」を選び、「ウェブアプリとして開く」をオンにして「追加」をタップし、ホーム画面から開きます。
+4. 外出先ではTailscaleに接続し、同じURLまたはホーム画面のアイコンから開きます。開けない場合は、VPNのアクセス制御とWebUIのURLを確認します。`iroh-relay` はブラウザからのHTTPS通信を中継しません。
 
 [プッシュ通知](self-hosted-webui.ja.md#プッシュ通知)を有効にすると、WebUIを閉じている間も通知が届きます。通知から会話を開くにはWebUIへの接続が必要です。APKの配布は終了しました。Androidアプリをお使いの方は[移行手順](self-hosted-webui.ja.md#android-アプリから移行する)を参照してください。
 

@@ -26,6 +26,7 @@ import {
   parseInviteCreateResult,
   parseRevokeResult,
   parseHostInfo,
+  parseHostNameSettings,
   optionalRelay,
   parseGitHubAccounts,
   parseRepositoryGitSettings,
@@ -134,6 +135,17 @@ export const coreMethods = {
   ),
   "notifications.push.set": method(pushSettings, { parse: () => ({}) }),
   "host.info": method(emptyParams, { parse: parseHostInfo }),
+  "host.name.set": method(
+    decoded((value): { name?: string } => {
+      const { name } = record(value);
+      if (name == null) return {};
+      // Reject line breaks and tabs even where displayName would trim them.
+      if (typeof name === "string" && /\p{Cc}/u.test(name))
+        return fail("name must not contain control characters");
+      return { name: displayName(name, "name") };
+    }),
+    { parse: parseHostNameSettings },
+  ),
   "host.relay.set": method(
     decoded((value) => optionalRelay(record(value))),
     { parse: (value) => optionalRelay(record(value)) },

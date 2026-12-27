@@ -97,6 +97,40 @@ impl App {
         Self { web, _dir: dir }
     }
 
+    async fn managed() -> (Self, tokio::task::JoinHandle<std::io::Result<()>>) {
+        let dir = tempfile::tempdir().unwrap();
+        let config = json!({"public_url":SITE_URL,"listen":"127.0.0.1:0"});
+        std::fs::write(dir.path().join("config.json"), config.to_string()).unwrap();
+        std::fs::write(dir.path().join("index.html"), "test").unwrap();
+        let server = crate::cli::Server::bind(dir.path(), Some(dir.path()))
+            .await
+            .unwrap();
+        let app = Self {
+            web: server.web.clone(),
+            _dir: dir,
+        };
+        (app, tokio::spawn(server.serve()))
+    }
+
+    async fn control(&self, command: Value) -> Value {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let bytes = std::fs::read(self._dir.path().join("control.json")).unwrap();
+        let control: Value = serde_json::from_slice(&bytes).unwrap();
+        let mut socket =
+            TcpStream::connect(("127.0.0.1", control["port"].as_u64().unwrap() as u16))
+                .await
+                .unwrap();
+        let request = json!({"token":control["token"],"command":command});
+        socket
+            .write_all(request.to_string().as_bytes())
+            .await
+            .unwrap();
+        socket.shutdown().await.unwrap();
+        let mut bytes = Vec::new();
+        socket.read_to_end(&mut bytes).await.unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
     async fn send(&self, request: Request<Body>) -> Response {
         http::router(self.web.clone())
             .oneshot(request)
@@ -206,6 +240,102 @@ async fn revocation_closes_the_socket_and_invalidates_the_cookie_and_unused_invi
             .status(),
         StatusCode::UNAUTHORIZED
     );
+}
+
+#[tokio::test]
+async fn control_identifies_the_public_session_and_replies_before_shutdown() {
+    let (app, server) = App::managed().await;
+    let status = app.control(json!("Status")).await;
+    let session = body(app.send(request("/api/session", "", None)).await).await;
+    assert_eq!(session["authenticated"], false);
+    assert_eq!(status["version"], session["version"]);
+    assert_eq!(status["publicUrl"], SITE_URL);
+    assert!(status["listen"].as_str().unwrap().starts_with("127.0.0.1:"));
+    assert_eq!(status["hosts"], json!([]));
+    assert_eq!(status["webPublicKey"], app.web.core.public_key());
+    assert_eq!(status["bootId"], session["bootId"]);
+    let id = status["bootId"].as_str().unwrap();
+    assert_eq!(id.len(), 32);
+    assert!(
+        id.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    );
+    assert_eq!(app.control(json!("Shutdown")).await, json!({"ok":true}));
+    server.await.unwrap().unwrap();
+    assert!(!app._dir.path().join("control.json").exists());
+}
+
+#[tokio::test]
+async fn control_tracks_browser_registration_cancellation_and_expiry() {
+    let (app, server) = App::managed().await;
+    let issue = || app.control(json!({"Invite":{"name":"phone"}}));
+    let status = |id: &Value| app.control(json!({"InviteStatus":{"id":id}}));
+    let cancel = |id: &Value| app.control(json!({"CancelInvite":{"id":id}}));
+    let accept = |invite: &Value| {
+        app.send(request(
+            "/api/invites/accept",
+            "",
+            Some(json!({"code":invite["code"],"deviceName":"tablet"})),
+        ))
+    };
+    let invite = issue().await;
+    let id = &invite["id"];
+    assert_eq!(status(id).await, json!({"status":"pending"}));
+    let session = body(accept(&invite).await).await;
+    let registered = status(id).await;
+    assert_eq!(registered["status"], "registered");
+    let browser = &registered["browser"];
+    assert_eq!(browser["id"], session["browserId"]);
+    assert_eq!(browser["name"], "tablet");
+    assert!(browser["lastUsedAt"].as_i64().unwrap() >= browser["createdAt"].as_i64().unwrap());
+    let list = app.control(json!("List")).await;
+    assert_eq!(list[0]["lastUsedAt"], browser["lastUsedAt"]);
+    assert_eq!(list[0]["lastUsedAt"], list[0]["lastSeenAt"]);
+    assert_eq!(cancel(id).await, json!({"cancelled":false}));
+
+    let other = issue().await;
+    assert_ne!(*id, other["id"]);
+    assert_eq!(cancel(&other["id"]).await, json!({"cancelled":true}));
+    assert_eq!(accept(&other).await.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(status(&other["id"]).await, json!({"status":"cancelled"}));
+    assert_eq!(cancel(&other["id"]).await, json!({"cancelled":false}));
+
+    let expired = app
+        .web
+        .auth
+        .invite(SITE_URL, "cli:", auth::now() - 600_000)
+        .unwrap();
+    let id = json!(expired.id);
+    assert_eq!(status(&id).await, json!({"status":"expired"}));
+    assert_eq!(cancel(&id).await, json!({"cancelled":false}));
+    assert_eq!(status(&json!("unknown")).await, json!({"error":404}));
+    assert_eq!(cancel(&json!("unknown")).await, json!({"error":404}));
+    app.control(json!("Shutdown")).await;
+    server.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn funnel_requests_are_forbidden_before_authentication() {
+    let app = App::start().await;
+    let session = || request("/api/session", "", None);
+    assert_eq!(app.send(session()).await.status(), StatusCode::OK);
+    for mut req in [session(), request("/", "", None), request("/ws", "", None)] {
+        req.headers_mut().insert(ORIGIN, SITE_URL.parse().unwrap());
+        req.headers_mut().insert(
+            HeaderName::from_bytes(b"Tailscale-Funnel-Request").unwrap(),
+            HeaderValue::from_static(""),
+        );
+        let response = app.send(req).await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert_eq!(response.headers()["x-iori-blocked"], "funnel");
+    }
+    let mut wrong = session();
+    wrong
+        .headers_mut()
+        .insert(HOST, "wrong.example".parse().unwrap());
+    let response = app.send(wrong).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert!(!response.headers().contains_key("x-iori-blocked"));
 }
 
 #[tokio::test]
@@ -513,6 +643,90 @@ mod host_streams {
             assert_eq!(download["filename"], "weekly.zip");
             format!("/api/downloads/{}", download["id"].as_str().unwrap())
         }
+    }
+
+    #[tokio::test]
+    async fn control_pairs_again_after_host_revocation_and_exposes_only_public_host_details() {
+        let (app, server) = App::managed().await;
+        let host = Host::new().await;
+        let pair = |text: &str| {
+            app.control(json!({"PairHost":{"invite_text":text,"device_name":"iori-web"}}))
+        };
+        let secret = auth::secret().unwrap();
+        let address = host.endpoint.bound_sockets()[0].to_string();
+        let mut invite = json!({
+            "version":1, "hostKey":host.key, "hostName":"test", "secret":secret,
+            "addresses":[address],"expiresAt":auth::now()+600_000
+        });
+        invite["secret"] = json!("sensitive-invalid-secret");
+        assert_eq!(
+            pair(&invite.to_string()).await,
+            json!({"error":400,"code":"invalid_invite"})
+        );
+
+        let exchange = async |secret: &str, response: Value| {
+            let mut valid = invite.clone();
+            valid["secret"] = json!(secret);
+            let request = pair(&valid.to_string());
+            tokio::pin!(request);
+            let peer = tokio::select! {
+                incoming = host.endpoint.accept() => incoming.unwrap().await.unwrap(),
+                _ = &mut request => panic!("pair finished before connecting to the Host"),
+            };
+            let (mut send, call) = read(&peer).await;
+            assert_eq!(call["method"], "pair");
+            assert_eq!(call["params"]["deviceName"], "iori-web");
+            assert!(call["params"]["secret"] == secret);
+            assert!(call["operationId"].is_string());
+            write_frame(&mut send, response.to_string().as_bytes())
+                .await
+                .unwrap();
+            send.finish().unwrap();
+            request.await
+        };
+        let error = json!({"ok":false,"error":{"code":"invite_rejected","message":secret}});
+        assert_eq!(
+            exchange(&secret, error).await,
+            json!({"error":403,"code":"invite_rejected"})
+        );
+
+        let public = json!({"publicKey":host.key,"hostName":"registered"});
+        let result = json!({
+            "host":{"publicKey":host.key,"hostName":"registered","addresses":[]},
+            "device":{"publicKey":app.web.core.public_key(),"name":"iori-web","registeredAt":auth::now()}
+        });
+        let reply = exchange(&secret, json!({"ok":true, "result":result})).await;
+        assert_eq!(reply, json!({"alreadyRegistered":false,"host":public}));
+        assert_eq!(app.control(json!("Status")).await["hosts"], json!([public]));
+        assert_eq!(
+            app.web.core.hosts().await.unwrap()[0].metadata.addresses,
+            vec![address]
+        );
+        // A Host revocation stops push monitoring but leaves the saved Host intact.
+        app.web.push.revoked(&app.web.auth, &host.key, true);
+        assert!(
+            app.web
+                .auth
+                .revoked_push_hosts()
+                .unwrap()
+                .contains(&host.key)
+        );
+        let mut updated = result;
+        updated["host"]["hostName"] = json!("reconnected");
+        let fresh = auth::secret().unwrap();
+        let reply = exchange(&fresh, json!({"ok":true,"result":updated})).await;
+        let public = json!({"publicKey":host.key,"hostName":"reconnected"});
+        assert_eq!(reply, json!({"alreadyRegistered":false,"host":public}));
+        assert_eq!(app.control(json!("Status")).await["hosts"], json!([public]));
+        assert!(
+            !app.web
+                .auth
+                .revoked_push_hosts()
+                .unwrap()
+                .contains(&host.key)
+        );
+        app.control(json!("Shutdown")).await;
+        server.await.unwrap().unwrap();
     }
 
     #[tokio::test]

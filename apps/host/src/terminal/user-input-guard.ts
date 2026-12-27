@@ -89,7 +89,7 @@ function insertsText(key: string) {
 }
 
 export class UserInputGuard {
-  userTyping = false;
+  #typing?: "draft" | "screen";
   pasting = false;
   #prefix = 0;
   #baseline?: string;
@@ -98,12 +98,24 @@ export class UserInputGuard {
   generation = 0;
   #submission?: number;
 
+  get userTyping() {
+    return this.#typing !== undefined;
+  }
+  set userTyping(value: boolean) {
+    // A restored session has no empty screen to compare against.
+    this.#typing = value ? "draft" : undefined;
+  }
+  get needsRecheck() {
+    return this.#typing === "screen" && this.#baseline !== undefined;
+  }
+
   resized() {
+    if (this.#baseline) this.#typing ??= "screen";
     this.#baseline = undefined;
     this.#emptyBaseline = undefined;
   }
   clear() {
-    this.userTyping = false;
+    this.#typing = undefined;
     this.pasting = false;
     this.#prefix = 0;
     this.#baseline = undefined;
@@ -143,7 +155,7 @@ export class UserInputGuard {
       if (this.#prefix === marker.length) {
         this.pasting = !this.pasting;
         this.#prefix = 0;
-        this.userTyping = true;
+        this.#typing = "draft";
         continue;
       }
       if (this.pasting) continue;
@@ -152,19 +164,24 @@ export class UserInputGuard {
         submitted = true;
       } else if (insertsText(key)) {
         if (match.index === 0 && initial) this.#emptyBaseline = initial;
-        this.userTyping = true;
+        this.#typing = "draft";
       } else {
         checkScreen = true;
       }
     }
     if (submitted && !this.userTyping) this.submitted();
-    if (!submitted && (this.userTyping || checkScreen))
+    if (!submitted && (this.userTyping || checkScreen)) {
       this.#baseline ??= initial;
+      if (!this.#baseline) this.#typing ??= "screen";
+    }
     return checkScreen;
   }
 
-  screenSettled(screen?: DaemonScreenState) {
+  screenSettled(screen?: DaemonScreenState, source: "key" | "redraw" = "key") {
     if (this.pasting || !this.#baseline) return;
+    // Only a new editing key can establish that typed or pasted text was
+    // deleted. Output alone can resolve a provisional screen difference.
+    if (source === "redraw" && !this.needsRecheck) return;
     if (!screen) {
       // Silence cannot prove that an existing draft was deleted.
       if (!this.userTyping) this.#baseline = undefined;
@@ -173,6 +190,6 @@ export class UserInputGuard {
     const current = fingerprint(screen);
     if (current === this.#baseline || current === this.#emptyBaseline)
       this.clear();
-    else this.userTyping = true;
+    else this.#typing ??= "screen";
   }
 }

@@ -463,6 +463,16 @@ export async function checkMacosStatic(directory) {
     await checkFile(path.join(pty, "pty.node"));
     await checkFile(path.join(pty, "spawn-helper"), true);
 
+    const web = path.join(temp, "web");
+    await mkdir(web);
+    await command("tar", [
+      "-xzf",
+      path.join(directory, "iori-web-macos-arm64.tar.gz"),
+      "-C",
+      web,
+    ]);
+    await checkFile(path.join(web, "iori-web"), true);
+
     const client = path.join(temp, "client");
     await mkdir(client);
     await command("tar", [

@@ -7,11 +7,11 @@ import {
   decoded,
   schema,
 } from "./primitives.ts";
-const MAX_DISPLAY_NAME_CODE_POINTS = 63;
+export const MAX_DISPLAY_NAME_CODE_POINTS = 63;
 const encoder = new TextEncoder();
 export function displayName(value: unknown, field: string): string {
   const parsed = string(value, field).trim();
-  if (parsed.length === 0) return fail(`${field} must not be empty`);
+  if (!/[^\s\p{Cf}]/u.test(parsed)) return fail(`${field} must not be empty`);
   if ([...parsed].length > MAX_DISPLAY_NAME_CODE_POINTS) {
     return fail(
       `${field} must be at most ${MAX_DISPLAY_NAME_CODE_POINTS} characters`,

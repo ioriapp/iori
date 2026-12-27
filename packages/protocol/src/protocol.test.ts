@@ -420,6 +420,79 @@ test("外部からのRelay設定は不正なURLとトークンを拒否する", 
     );
 });
 
+test("Host情報は既定名と任意名を検証し、どちらもない旧Hostも受け付ける", () => {
+  const host = {
+    publicKey: invite.hostKey,
+    hostName: invite.hostName,
+    addresses: invite.addresses,
+  };
+  const parse = (result: unknown) =>
+    parseResponse("host.info", { ok: true, result });
+  for (const result of [
+    host,
+    { ...host, defaultHostName: host.hostName },
+    { ...host, defaultHostName: "Mac", customHostName: host.hostName },
+  ])
+    assert.deepEqual(parse(result), { ok: true, result });
+  for (const field of ["defaultHostName", "customHostName"]) {
+    assert.throws(
+      () => parse({ ...host, [field]: " " }),
+      ProtocolValidationError,
+    );
+  }
+});
+
+test("Host名は63文字まで設定でき、省略とnullで解除できる", () => {
+  const parse = (params: unknown) =>
+    parseRequest({
+      kind: "request",
+      operationId: "rename",
+      method: "host.name.set",
+      params,
+    }).params;
+  const name = "👩‍💻".repeat(21);
+  assert.deepEqual(parse({ name: ` ${name} ` }), { name });
+  assert.deepEqual(parse({}), {});
+  assert.deepEqual(parse({ name: null }), {});
+  for (const invalid of [
+    "",
+    "　",
+    "\u200b",
+    name + "a",
+    "a\0b",
+    "a\n",
+    "a\u202eb",
+    1,
+  ]) {
+    assert.throws(() => parse({ name: invalid }), ProtocolValidationError);
+  }
+});
+
+test("Host名の変更応答とイベントは表示名と既定名が必須で任意名を省略できる", () => {
+  const parse = (result: unknown) =>
+    parseResponse("host.name.set", { ok: true, result });
+  const defaults = { hostName: "Mac", defaultHostName: "Mac" };
+  for (const result of [
+    defaults,
+    { ...defaults, hostName: "開発用", customHostName: "開発用" },
+  ]) {
+    assert.deepEqual(parse(result), { ok: true, result });
+    const event = { type: "host.name", ...result };
+    assert.deepEqual(eventSchema.parse(event), event);
+  }
+  for (const invalid of [
+    { hostName: "Mac" },
+    { ...defaults, hostName: "" },
+    { ...defaults, defaultHostName: "a".repeat(64) },
+    { ...defaults, customHostName: null },
+  ]) {
+    assert.throws(
+      () => eventSchema.parse({ type: "host.name", ...invalid }),
+      ProtocolValidationError,
+    );
+  }
+});
+
 // 将来のHostが追加した値を受け取っても、登録情報を失わず接続できる。
 test("古いClientは将来のconnectionScopeを省略と同じに扱い接続できる", () => {
   const result = {

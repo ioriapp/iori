@@ -70,9 +70,28 @@ impl Browser {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Invitation {
+    pub id: String,
     pub code: String,
     pub invite_url: String,
     expires_at: i64,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "status", rename_all = "lowercase")]
+pub enum InviteStatus {
+    Pending,
+    Expired,
+    Cancelled,
+    Registered { browser: InvitedBrowser },
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InvitedBrowser {
+    id: String,
+    name: String,
+    created_at: i64,
+    last_used_at: i64,
 }
 
 #[derive(Serialize)]
@@ -129,6 +148,9 @@ impl Auth {
             CREATE TABLE IF NOT EXISTS invites(
                 id TEXT PRIMARY KEY, verifier_hash BLOB NOT NULL, issuer TEXT NOT NULL,
                 expires_at INTEGER NOT NULL, consumed_at INTEGER);
+            CREATE TABLE IF NOT EXISTS invite_results(
+                invite_id TEXT PRIMARY KEY REFERENCES invites(id) ON DELETE CASCADE,
+                browser_id TEXT REFERENCES browsers(id));
         ",
         )
         .map_err(database)?;
@@ -175,10 +197,69 @@ impl Auth {
             return Err(StatusCode::UNAUTHORIZED);
         }
         Ok(Invitation {
+            id,
             invite_url: format!("{origin}/#invite={code}"),
             code,
             expires_at,
         })
+    }
+
+    pub fn invite_status(&self, id: &str, now: i64) -> Result<InviteStatus> {
+        let op = Operation("invite_status");
+        let store = op.store(self)?;
+        let status = store.db.query_row(
+            "SELECT i.expires_at, r.invite_id, b.id, b.name, b.created_at, b.last_seen_at
+             FROM invites i LEFT JOIN invite_results r ON r.invite_id=i.id
+             LEFT JOIN browsers b ON b.id=r.browser_id
+             WHERE i.id=?1 AND (i.consumed_at IS NULL OR r.invite_id IS NOT NULL)",
+            [id],
+            |row| {
+                Ok(if let Some(id) = row.get(2)? {
+                    InviteStatus::Registered {
+                        browser: InvitedBrowser {
+                            id,
+                            name: row.get(3)?,
+                            created_at: row.get(4)?,
+                            last_used_at: row.get(5)?,
+                        },
+                    }
+                } else if row.get::<_, Option<String>>(1)?.is_some() {
+                    InviteStatus::Cancelled
+                } else if row.get::<_, i64>(0)? <= now {
+                    InviteStatus::Expired
+                } else {
+                    InviteStatus::Pending
+                })
+            },
+        );
+        op.db(status.optional())?.ok_or(StatusCode::NOT_FOUND)
+    }
+
+    pub fn cancel_invite(&self, id: &str, now: i64) -> Result<bool> {
+        let op = Operation("cancel_invite");
+        let mut store = op.store(self)?;
+        let tx = op.db(store.db.transaction())?;
+        // Mark it consumed for older versions too. A result without a browser
+        // records cancellation, distinct from legacy invitations with no result.
+        if op.db(tx.execute(
+            "UPDATE invites SET consumed_at=?2
+             WHERE id=?1 AND consumed_at IS NULL AND expires_at>?2",
+            params![id, now],
+        ))? == 0
+        {
+            return if op.db(tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM invites WHERE id=?1)",
+                [id],
+                |r| r.get(0),
+            ))? {
+                Ok(false)
+            } else {
+                Err(StatusCode::NOT_FOUND)
+            };
+        }
+        op.db(tx.execute("INSERT INTO invite_results(invite_id) VALUES(?1)", [id]))?;
+        op.db(tx.commit())?;
+        Ok(true)
     }
 
     pub fn accept(&self, code: &str, device_name: &str, now: i64) -> Result<String> {
@@ -213,6 +294,10 @@ impl Auth {
         op.db(tx.execute(
             "INSERT INTO browsers(id,name,created_at,last_seen_at) VALUES (?1,?2,?3,?3)",
             params![browser, name, now],
+        ))?;
+        op.db(tx.execute(
+            "INSERT INTO invite_results(invite_id,browser_id) VALUES(?1,?2)",
+            params![id, browser],
         ))?;
         let token = secret()?;
         let (id, hash) = verifier(&token);
@@ -280,11 +365,12 @@ impl Auth {
 
     pub fn revoke(&self, id: &str) -> Result<()> {
         let op = Operation("revoke");
+        let now = now();
         let mut store = op.store(self)?;
         let tx = op.db(store.db.transaction())?;
         if op.db(tx.execute(
             "UPDATE browsers SET revoked_at=?2 WHERE id=?1 AND revoked_at IS NULL",
-            params![id, now()],
+            params![id, now],
         ))? == 0
         {
             return Err(StatusCode::NOT_FOUND);
@@ -293,8 +379,14 @@ impl Auth {
         op.db(tx.execute("DELETE FROM push_subscriptions WHERE browser_id=?1", [id]))?;
         op.db(tx.execute("DELETE FROM push_settings WHERE browser_id=?1", [id]))?;
         op.db(tx.execute(
-            "DELETE FROM invites WHERE issuer=?1 AND consumed_at IS NULL",
-            [id],
+            "INSERT INTO invite_results(invite_id)
+             SELECT id FROM invites WHERE issuer=?1 AND consumed_at IS NULL AND expires_at>?2",
+            params![id, now],
+        ))?;
+        // Invalidate even expired codes so a clock rollback cannot revive them.
+        op.db(tx.execute(
+            "UPDATE invites SET consumed_at=?2 WHERE issuer=?1 AND consumed_at IS NULL",
+            params![id, now],
         ))?;
         op.db(tx.commit())?;
         store.active.remove(id);

@@ -2131,6 +2131,147 @@ const japanese: Record<string, string> = {
   "This page and iori-web use different versions. Copy any unsaved drafts before reloading.":
     "このページとiori-webのバージョンが異なります。未保存の下書きをコピーしてから、ページを再読み込みしてください。",
   "Reload page": "ページを再読み込み",
+  "Mobile and WebUI": "モバイルとWebUI",
+  "Register a browser": "ブラウザを登録",
+  "Use on a smartphone…": "スマートフォンで使う…",
+  "Enlarge URL QR code": "URLのQRコードを拡大",
+  "Could not create the QR code. Copy the URL below.":
+    "QRコードを作成できませんでした。下のURLをコピーしてください。",
+  "Control multiple Hosts from your smartphone or browser.":
+    "スマートフォンやブラウザから、複数のHostを操作できます。",
+  "Set up WebUI on this PC…": "この PCにWebUIをセットアップ…",
+  "Set up WebUI on this Mac…": "この MacにWebUIをセットアップ…",
+  "A manual installation was found in another folder. It will run independently and won’t be stopped or overwritten.":
+    "別のフォルダーに手動でインストールしたWebUIがあります。停止や上書きはせず、個別に管理します。",
+  "Use another server": "別のサーバーで使う",
+  "Invite from Host…": "Hostから招待する…",
+  "Set up WebUI": "WebUIのセットアップ",
+  "My HTTPS URL": "自分のHTTPS URL",
+  "Download Tailscale": "Tailscaleをダウンロード",
+  "Tailscale was not found. Install Tailscale on both this PC and your smartphone.":
+    "Tailscaleが見つかりませんでした。このPCとスマートフォンの両方にTailscaleをインストールしてください。",
+  "Tailscale was not found. Install Tailscale on both this Mac and your smartphone.":
+    "Tailscaleが見つかりませんでした。この Macとスマートフォンの両方にTailscaleをインストールしてください。",
+  "Could not read the Tailscale status. Make sure Tailscale is running, then check again.":
+    "Tailscaleの状態を読み取れませんでした。Tailscaleが起動しているか確認してから、もう一度確認してください。",
+  "Enable HTTPS Certificates in the DNS settings of the Tailscale admin console, then run this command.":
+    "Tailscale管理画面のDNS設定でHTTPS Certificatesを有効にしてから、次のコマンドを実行してください。",
+  "Sign in to Tailscale, then check again.":
+    "Tailscaleにサインインしてから、もう一度確認してください。",
+  "Could not read Tailscale Serve settings. Check that you can run tailscale serve status.":
+    "Tailscale Serveの設定を読み取れませんでした。tailscale serve statusを実行できるか確認してください。",
+  "iori won’t change your Tailscale settings.":
+    "Tailscaleの設定は変更しません。",
+  "Run this command in a terminal, then check again.":
+    "ターミナルで次のコマンドを実行してから、もう一度確認してください。",
+  "The machine name in the certificate will be public.":
+    "証明書に含まれるマシン名は公開されます。",
+  "This URL is public on the internet through Funnel. Disable Funnel, then check again.":
+    "このURLはFunnelでインターネットに公開されています。Funnelを無効にしてから、もう一度確認してください。",
+  "Browsers may share sign-in cookies across ports on the same hostname. Use a dedicated hostname or another server if you don’t trust every service.":
+    "同じホスト名では、ポートが異なってもブラウザのログイン情報（Cookie）が共有される場合があります。すべてのサービスを信頼できない場合は、専用のホスト名か別のサーバーを使ってください。",
+  "I manage and trust the other HTTPS services on this host":
+    "同じホスト上の他のHTTPSサービスも自分で管理・信頼している",
+  "Copy command": "コマンドをコピー",
+  "Check again": "もう一度確認",
+  "HTTPS URL": "HTTPS URL",
+  "Enter an HTTPS URL without credentials, a path, a query or a fragment.":
+    "認証情報、パス、クエリ、フラグメントを含まないHTTPS URLを入力してください。",
+  "Forward to this address. Keep the Host header, enable WebSockets for /ws and limit access to a trusted LAN or VPN.":
+    "リバースプロキシで次のアドレスに転送してください。Hostヘッダーを維持し、/wsのWebSocketを有効にして、信頼できるLANやVPNからの接続だけを許可してください。",
+  "Copy URL": "URLをコピー",
+  "Add this Mac’s Host “{name}” to the WebUI":
+    "この MacのHost「{name}」をWebUIに追加",
+  "Add this PC’s Host “{name}” to the WebUI":
+    "この PCのHost「{name}」をWebUIに追加",
+  "Every browser registered with this WebUI can control this Host.":
+    "このWebUIに登録したすべてのブラウザから、このHostを操作できます。",
+  "Other devices can control this Host through the WebUI even when only this PC can connect directly.":
+    "この PCからの接続に制限していても、WebUIを通じてほかのデバイスから操作できます。",
+  Verifying: "検証中",
+  Configuring: "設定中",
+  "Add to Home Screen": "ホーム画面に追加",
+  "iPhone: Open in Safari, tap Share → Add to Home Screen, turn on Open as Web App, then open iori from the Home Screen.":
+    "iPhoneではSafariで開き、「共有」→「ホーム画面に追加」で「ウェブアプリとして開く」をオンにして、ホーム画面のアイコンからioriを開いてください。",
+  "Android: In the Chrome menu, select Add to Home screen.":
+    "AndroidではChromeのメニューから「ホーム画面に追加」を選んでください。",
+  "Use in browser": "ブラウザで使う",
+  "Scan the QR code with your phone’s camera and register on the page that opens.":
+    "スマートフォンのカメラでQRコードを読み取り、開いたページで登録してください。",
+  "A registered browser can control all Hosts registered with this WebUI. Invite only browsers you trust.":
+    "登録したブラウザから、このWebUIに登録されたすべてのHostを操作できます。信頼できるブラウザだけを招待してください。",
+  "Issue invitation code": "招待コードを発行",
+  "In iori opened from the Home Screen, choose “Scan QR code”.":
+    "ホーム画面から開いたioriで「QRコードを読み取る」を選んでください。",
+  "Valid once for 10 minutes. Expires at {time}.":
+    "発行から10分間、1回限り有効です。{time}に期限が切れます。",
+  "Copy invitation code": "招待コードをコピー",
+  "Cancel invitation": "招待を取り消す",
+  "Invitation cancelled.": "招待を取り消しました。",
+  "Could not cancel the invitation. Retry.":
+    "招待を取り消せませんでした。もう一度お試しください。",
+  "Could not check the registration. Retrying.":
+    "登録を確認できませんでした。再試行中です。",
+  "Change destination…": "接続先を変更…",
+  "Change destination": "接続先を変更",
+  "A running WebUI will restart. You may need to add it to your home screen and register your browsers again.":
+    "実行中のWebUIは再起動します。ホーム画面への追加やブラウザの登録をやり直す必要がある場合があります。",
+  "Uninstall…": "アンインストール…",
+  "Uninstall the WebUI?": "WebUIをアンインストールしますか？",
+  "Browsers will lose access to this WebUI.":
+    "ブラウザからこのWebUIに接続できなくなります。",
+  "The WebUI was uninstalled.": "WebUIをアンインストールしました。",
+  "Also delete WebUI data": "WebUIのデータも削除",
+  "All WebUI registrations, keys, settings and drafts will be permanently deleted.":
+    "WebUIの登録、鍵、設定、下書きをすべて削除します。元に戻せません。",
+  "Run this command to stop forwarding.":
+    "転送を解除するには、次のコマンドを実行してください。",
+  "Update the WebUI?": "WebUIを更新しますか？",
+  "Browsers will disconnect during the update. Reconnect and reload the page after the update.":
+    "更新中はブラウザの接続が切れます。更新後に再接続して、ページを再読み込みしてください。",
+  "WebUI URL": "WebUIのURL",
+  "Connected to this WebUI.": "このWebUIに接続できました。",
+  "Another service responded or the Host header was not forwarded correctly. Check the forwarding address and reverse proxy settings.":
+    "別のサービスが応答したか、Hostヘッダーが正しく転送されていません。転送先とリバースプロキシの設定を確認してください。",
+  "Could not establish a secure connection. Check the HTTPS certificate.":
+    "安全な接続を確立できませんでした。HTTPS証明書を確認してください。",
+  "Could not reach the WebUI. Check the network and forwarding address.":
+    "WebUIに接続できませんでした。ネットワークと転送先を確認してください。",
+  "This URL redirects to another page. Use the direct URL of the WebUI.":
+    "別のページに転送されます。WebUIに直接接続できるURLを指定してください。",
+  "Add this Host": "このHostを追加",
+  "Register this Host with this app to open Devices.":
+    "デバイスを開くには、このアプリにもHostを登録してください。",
+  "Open Devices": "デバイスを開く",
+  "Registered at": "登録日時",
+  "Could not check the WebUI status.": "WebUIの状態を確認できませんでした。",
+  "Could not download the WebUI. Check your connection and retry.":
+    "WebUIをダウンロードできませんでした。接続を確認して再試行してください。",
+  "Could not verify the WebUI. Retry downloading.":
+    "WebUIを検証できませんでした。もう一度ダウンロードしてください。",
+  "Could not set up the WebUI. Try again.":
+    "WebUIをセットアップできませんでした。もう一度お試しください。",
+  "The port is in use. Close the app using it and try again.":
+    "ポートが使用中です。使用中のアプリを閉じてから、もう一度お試しください。",
+  "Could not update the WebUI. Retry.":
+    "WebUIを更新できませんでした。もう一度お試しください。",
+  "Could not start the WebUI. Retry.":
+    "WebUIを起動できませんでした。もう一度お試しください。",
+  "Could not stop the WebUI. Retry.":
+    "WebUIを停止できませんでした。もう一度お試しください。",
+  "Could not restart the WebUI. Retry.":
+    "WebUIを再起動できませんでした。もう一度お試しください。",
+  "Could not uninstall the WebUI. Retry.":
+    "WebUIをアンインストールできませんでした。もう一度お試しください。",
+  "Could not add this Host. Try again.":
+    "Hostを追加できませんでした。もう一度お試しください。",
+  "The Host rejected the invitation. Try again.":
+    "Hostが招待を受け付けませんでした。もう一度お試しください。",
+  "webSetup.install": "インストール",
+  "webSetup.update": "更新",
+  "webSetup.start": "起動",
+  "webSetup.added": "追加済み",
+  "webSetup.newInvitation": "新しい招待を作成",
   Browsers: "ブラウザ",
   "Registered browsers": "登録済みのブラウザ",
   "This browser": "このブラウザ",
@@ -2175,6 +2316,21 @@ const japanese: Record<string, string> = {
   Reconnect: "再接続",
   Devices: "デバイス",
   Connection: "接続",
+  "Host display name": "Hostの表示名",
+  "Shown on all registered devices and in new invitations.":
+    "登録済みのすべてのデバイスと新しい招待に表示されます。",
+  "Default ({name})": "既定（{name}）",
+  "Clear the field and save to use the default name.":
+    "空欄で保存すると既定の名前に戻ります。",
+  "Saving will restore “{name}”.": "保存すると「{name}」に戻ります。",
+  "Enter a display name of {max} characters or fewer.":
+    "表示名は{max}文字以内で入力してください。",
+  "The display name contains control characters. Retype the name.":
+    "表示名に制御文字は使用できません。名前を入力し直してください。",
+  "The display name changed to “{name}”. Saving will overwrite it.":
+    "表示名が「{name}」に変更されました。保存すると上書きします。",
+  "Update iori Host to change the display name.":
+    "表示名を変更するには、iori Hostを更新してください。",
   "This device": "このデバイス",
   New: "新規",
   "If this device is an iori-web server, all browsers using it will lose access to this Host.":
@@ -2828,6 +2984,11 @@ const japanese: Record<string, string> = {
     "除外パターンは最大{max}件まで設定できます。",
 };
 const english: Record<string, string> = {
+  "webSetup.install": "Install",
+  "webSetup.update": "Update",
+  "webSetup.start": "Start",
+  "webSetup.added": "Added",
+  "webSetup.newInvitation": "Create a new invitation",
   "web.Register": "Register",
   "files.Rename": "Rename",
   "git.Copied": "Copied",

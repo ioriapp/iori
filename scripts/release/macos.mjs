@@ -8,10 +8,16 @@ import { createSourceArchive } from "../../verification/native/source.mjs";
 
 await lockEntry(import.meta.url);
 const { host, home } = verificationLocal.macos;
-const buildHost = !process.argv.includes("--client-only");
-const buildClient = !process.argv.includes("--host-only");
-if (!buildHost && !buildClient)
-  throw new Error("--host-only と --client-only は同時に指定できません");
+const only = ["--host-only", "--client-only", "--web-only"].filter((flag) =>
+  process.argv.includes(flag),
+);
+if (only.length > 1)
+  throw new Error(
+    "--host-only、--client-only、--web-only は同時に指定できません",
+  );
+const buildHost = !only.length || only[0] === "--host-only";
+const buildClient = !only.length || only[0] === "--client-only";
+const buildWeb = !only.length || only[0] === "--web-only";
 const remote = `${home}/.local/iori-release-build-${Date.now()}`;
 // build.mjs owns the shared git archive. Only standalone runs package the worktree.
 const releaseArchive = process.env.IORI_RELEASE_MACOS_ARCHIVE;
@@ -54,8 +60,17 @@ hdiutil create -volname iori -srcfolder dmg-stage -ov -format UDZO iori-macos-ar
 rm -rf dmg-stage`
     : ""
 }
+${
+  buildWeb
+    ? `export CARGO_TARGET_DIR=${quote(`${home}/.local/iori-cache/cargo-target-web`)}
+${releaseArchive ? "IORI_RELEASE_BUILD=1 " : ""}pnpm --filter @iori/client build:web
+cargo build --manifest-path apps/web/Cargo.toml --release --features embed-web --locked
+tar -czf iori-web-macos-arm64.tar.gz -C "$CARGO_TARGET_DIR/release" iori-web`
+    : ""
+}
 `);
   if (buildHost) assets.push("iori-host-macos-arm64.tar.gz");
+  if (buildWeb) assets.push("iori-web-macos-arm64.tar.gz");
   if (buildClient)
     assets.push("iori-macos-arm64.dmg", "iori-macos-arm64.app.tar.gz");
   for (const asset of assets)

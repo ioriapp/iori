@@ -10,6 +10,7 @@ import {
   Play,
   Plus,
   Settings as SettingsIcon,
+  Smartphone,
   Terminal,
   Globe,
 } from "lucide-react";
@@ -22,6 +23,7 @@ import {
 import { cn } from "cn";
 import { connection, type ConnectionState } from "../connection.ts";
 import { native } from "../native.ts";
+import { NameEllipsis } from "../reading/PathEllipsis.tsx";
 import {
   Select,
   SelectContent,
@@ -38,6 +40,7 @@ export const hostSections: {
     SettingsSection,
     | "general"
     | "browsers"
+    | "mobileWebUi"
     | "notifications"
     | "display"
     | "keyboard"
@@ -155,6 +158,7 @@ function NavItemButton({
 
 export function SettingsNav({
   current,
+  webSetupSupported,
   mobileInput,
   mobileDetail,
   host,
@@ -170,6 +174,7 @@ export function SettingsNav({
   t,
 }: {
   current: SettingsSection;
+  webSetupSupported: boolean;
   mobileInput: boolean;
   mobileDetail: boolean;
   host?: HostInfo;
@@ -244,6 +249,15 @@ export function SettingsNav({
           onClick={() => onSectionChange("display")}
           trailing={dirtyDot("display")}
         />
+        {webSetupSupported && (
+          <NavItemButton
+            active={current === "mobileWebUi"}
+            icon={Smartphone}
+            label={t("Mobile and WebUI")}
+            action="settings-mobile-webui"
+            onClick={() => onSectionChange("mobileWebUi")}
+          />
+        )}
         {native.isProductWeb && notifications}
         {native.isProductWeb && (
           <NavItemButton
@@ -293,18 +307,26 @@ export function SettingsNav({
             <SelectTrigger
               className={navSelectClass}
               aria-label={t("Host")}
+              // NameEllipsis includes an invisible copy for sizing. Keep the
+              // full title instead of deriving it from the trigger's textContent.
+              title={host.hostName}
+              onPointerEnter={undefined}
+              onFocus={undefined}
               data-iori-action="settings-host-select"
               data-iori-host-key={host.publicKey}
             >
-              <SelectValue>{host.hostName}</SelectValue>
+              <SelectValue>
+                <NameEllipsis text={host.hostName} />
+              </SelectValue>
               <UpdateMark t={t} available={Boolean(updateHost)} />
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent className="max-w-(--radix-select-content-available-width)">
               {hosts.map((item) => (
                 <SelectItem
                   key={item.publicKey}
                   value={item.publicKey}
                   data-iori-host-key={item.publicKey}
+                  className="whitespace-normal [overflow-wrap:anywhere]"
                 >
                   {item.hostName}
                   <UpdateMark t={t} available={item.needsUpdate} />

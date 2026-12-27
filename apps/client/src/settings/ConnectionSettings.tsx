@@ -3,12 +3,18 @@ import { useExternalEditorStore } from "../external-editor/store.ts";
 import {
   useCallback,
   useEffect,
+  useId,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
 import { Check, Terminal } from "lucide-react";
-import { relayUrl, type HostInfo, type TerminalShell } from "@iori/protocol";
+import {
+  MAX_DISPLAY_NAME_CODE_POINTS,
+  relayUrl,
+  type HostInfo,
+  type TerminalShell,
+} from "@iori/protocol";
 import { connection } from "../connection.ts";
 import { native } from "../native.ts";
 import { AsyncState } from "../components/AsyncState.tsx";
@@ -40,9 +46,182 @@ import { LocalHostConnections } from "../host-setup/HostSetupDialog.tsx";
 import type { RegisterSettingsEditor } from "../settings-save.ts";
 import {
   ErrorMessage,
+  saveFailureMessage,
   useSaveableSettingsEditor,
   type Translate,
 } from "./shared.tsx";
+
+function HostDisplayNameSettings({
+  observed,
+  connected,
+  revoked,
+  t,
+  registerEditor,
+}: {
+  observed?: HostInfo;
+  connected: boolean;
+  revoked: boolean;
+  t: Translate;
+  registerEditor: RegisterSettingsEditor;
+}) {
+  const descriptionId = useId();
+  const savedCustomName = observed?.customHostName;
+  const defaultHostName = observed?.defaultHostName;
+  const unsupported = !!observed && defaultHostName === undefined;
+  const disabled = !observed || revoked || unsupported;
+  const [busy, setBusy] = useState(false);
+  const [edit, setEdit] = useState<{
+    saved?: string;
+    value: string;
+    conflict?: boolean;
+    message?: string;
+    error?: boolean;
+  }>({ saved: savedCustomName, value: savedCustomName ?? "" });
+  const normalizedDraft = edit.value.trim() || undefined;
+  const dirty = normalizedDraft !== savedCustomName;
+
+  // Keep a local change unless the incoming name already matches it.
+  if (!busy && edit.saved !== savedCustomName) {
+    const conflict = dirty && normalizedDraft !== edit.saved;
+    setEdit({
+      saved: savedCustomName,
+      value: conflict ? edit.value : (savedCustomName ?? ""),
+      conflict,
+    });
+  }
+
+  const discard = () => {
+    if (!busy)
+      setEdit({ saved: savedCustomName, value: savedCustomName ?? "" });
+  };
+  const save = async () => {
+    if (busy || disabled) return false;
+    if (!dirty) return true;
+    const fail = (message: string) => {
+      setEdit({ ...edit, error: true, message });
+      return false;
+    };
+    if (!connected) return fail(t(saveFailureMessage()));
+    if (
+      /[\p{Cc}\p{Bidi_Control}]/u.test(edit.value) ||
+      (normalizedDraft && !/[^\s\p{Cf}]/u.test(normalizedDraft))
+    )
+      return fail(
+        t("The display name contains control characters. Retype the name."),
+      );
+    if (
+      normalizedDraft &&
+      [...normalizedDraft].length > MAX_DISPLAY_NAME_CODE_POINTS
+    )
+      return fail(
+        t("Enter a display name of {max} characters or fewer.").replace(
+          "{max}",
+          String(MAX_DISPLAY_NAME_CODE_POINTS),
+        ),
+      );
+    setBusy(true);
+    setEdit({ ...edit, error: false, message: undefined });
+    try {
+      if (!(await connection.updateHostName(normalizedDraft)))
+        return fail(t(saveFailureMessage()));
+      setEdit({
+        saved: normalizedDraft,
+        value: normalizedDraft ?? "",
+        message: t("Settings saved"),
+      });
+      return true;
+    } catch {
+      return fail(t(saveFailureMessage()));
+    } finally {
+      setBusy(false);
+    }
+  };
+  useSaveableSettingsEditor(
+    dirty,
+    () => busy || dirty,
+    registerEditor,
+    discard,
+    save,
+  );
+
+  const hint = unsupported
+    ? t("Update iori Host to change the display name.")
+    : savedCustomName === undefined
+      ? undefined
+      : normalizedDraft
+        ? t("Clear the field and save to use the default name.")
+        : t("Saving will restore “{name}”.").replace(
+            "{name}",
+            () => defaultHostName!,
+          );
+  const conflict =
+    edit.conflict && dirty && observed && !unsupported
+      ? t(
+          "The display name changed to “{name}”. Saving will overwrite it.",
+        ).replace("{name}", () => observed.hostName)
+      : undefined;
+
+  return (
+    <Section
+      title={t("Host display name")}
+      description={t("Shown on all registered devices and in new invitations.")}
+      data-iori-view="host-display-name"
+      onSave={() => {
+        if (dirty) void save();
+      }}
+    >
+      <FieldRow stacked label={t("Host display name")} hideLabel>
+        <Input
+          data-iori-field="host-display-name"
+          aria-label={t("Host display name")}
+          aria-describedby={hint || conflict ? descriptionId : undefined}
+          disabled={disabled}
+          readOnly={busy}
+          value={edit.value}
+          placeholder={
+            savedCustomName === undefined && defaultHostName && !edit.value
+              ? t("Default ({name})").replace("{name}", () => defaultHostName)
+              : undefined
+          }
+          onChange={(event) => {
+            const value = event.target.value;
+            setEdit({
+              saved: savedCustomName,
+              value,
+              conflict:
+                edit.conflict &&
+                (value.trim() || undefined) !== savedCustomName,
+            });
+          }}
+        />
+        {(hint || conflict) && (
+          <div
+            id={descriptionId}
+            className="text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]"
+          >
+            {hint && <p className="m-0">{hint}</p>}
+            {conflict && (
+              <p role="status" className="m-0 text-status-waiting-text">
+                {conflict}
+              </p>
+            )}
+          </div>
+        )}
+      </FieldRow>
+      <SectionSave
+        t={t}
+        action="save-host-display-name"
+        dirty={dirty}
+        busy={busy}
+        disabled={disabled || !connected}
+        error={edit.error}
+        message={edit.message}
+        onDiscard={discard}
+        onSave={() => void save()}
+      />
+    </Section>
+  );
+}
 
 function AddressSettings({
   t,
@@ -620,6 +799,14 @@ export function ConnectionSettings({
           onDefaultShellChange={onDefaultShellChange}
         />
       </Section>
+      <HostDisplayNameSettings
+        key={`host-name:${host.publicKey}`}
+        observed={state.observedHosts[host.publicKey]}
+        connected={state.connected}
+        revoked={state.revoked}
+        t={t}
+        registerEditor={registerEditor}
+      />
       <AddressSettings
         key={host.publicKey}
         t={t}

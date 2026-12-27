@@ -84,6 +84,7 @@ async function sendRequestResponse(
     return handleBrowserPreview(host, context, request);
   if (
     request.method === "pair" ||
+    request.method === "host.name.set" ||
     request.method === "host.relay.set" ||
     request.method === "invite.create" ||
     request.method === "notifications.push.set" ||

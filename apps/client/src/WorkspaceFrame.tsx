@@ -1599,6 +1599,9 @@ function WorkspaceFrameInner({
   };
 
   const target = selectedTarget;
+  const targetHostName = target
+    ? (state.observedHosts[currentHostKey] ?? target.host).hostName
+    : "";
   const startName = target
     ? target.folder.kind === "git"
       ? worktreeLabel(
@@ -1800,7 +1803,7 @@ function WorkspaceFrameInner({
     target && (
       <WorkspaceStartScreen
         title={t("Start in {name}").replace("{name}", startName)}
-        hostName={target.host.hostName}
+        hostName={targetHostName}
       >
         {launcher(true, startTabId)}
       </WorkspaceStartScreen>
@@ -2537,7 +2540,7 @@ function WorkspaceFrameInner({
                   {t("Start in {name}").replace("{name}", pickerStartName)}
                 </h2>
                 <p className="text-xs text-muted-foreground">
-                  {target.host.hostName} · {target.cwd}
+                  {targetHostName} · {target.cwd}
                 </p>
               </div>
               {layoutReady ? (

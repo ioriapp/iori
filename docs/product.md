@@ -7,7 +7,7 @@ ioriは、作業先のiori Hostへ手元のiori Clientから接続し、Agentと
 
 同じマシンでも別のマシンでも、ユーザーが開発内容を理解して続けられる。一人がPCとMobileを行き来する使い方を対象とし、ユーザー同士の共同操作は提供しない。
 
-PCアプリ（Client）とHostはWindows・Linux（x64）とmacOS（Apple Silicon）に対応する。AndroidとiPhoneでは[セルフホスト WebUI](design/self-hosted-webui.md)をブラウザまたはホーム画面のアプリ（PWA）として使う。WebUIはPCでも使える。ユーザー自身のLAN・VPN内で `iori-web` を別途起動し、ブラウザを登録してHostを追加する。AndroidアプリのAPK配布は終了し、[WebUIへの移行手順](../guides/self-hosted-webui.ja.md#android-アプリから移行する)を案内する。
+PCアプリ（Client）とHostはWindows・Linux（x64）とmacOS（Apple Silicon）に対応する。AndroidとiPhoneでは[セルフホスト WebUI](design/self-hosted-webui.md)をブラウザまたはホーム画面のアプリ（PWA）として使う。WebUIはPCでも使える。Windows・Linux・macOSではPCアプリの「設定」→「モバイルとWebUI」から `iori-web` を導入・管理できる。別のサーバーでも手動で起動できる。ユーザー自身のLAN・VPN内でブラウザとHostを登録する。Tailscale Serveの設定は読み取り専用で、Funnelによる公開を検出した場合は導入と招待を拒否する。AndroidアプリのAPK配布は終了し、[WebUIへの移行手順](../guides/self-hosted-webui.ja.md#android-アプリから移行する)を案内する。
 
 AgentはClaude Code・Codex・Pi・OpenCode・Cursor CLI・Antigravity CLI・Grok Buildの7つに正式対応し、他のCLIもHostに入っていれば起動でき、値で書いた定義ファイルで足せる。どのCLIもCLI自身の画面（PTY）で使え、チームを含むioriの主な機能を使える。出せないのは、CLIが外へ出さない値（トークン数の集計など）だけである。Clientや `iori-web` からHostにはLAN・VPN経由で接続し、直接接続できないときはユーザーが用意したRelayを使える。ブラウザから `iori-web` への接続にはRelayを使えない。複数Hostを同時に使える。
 
@@ -36,6 +36,8 @@ Agentとの会話を中心に置く。子Agentも同じ基準で読め、Files�
 ## 初回利用とデバイス追加
 
 PCでHostを導入すると、そのPCが最初の登録デバイスになる。別のデバイスは期限付き・一回限りの招待をQRまたは文字列で受け取り、接続先を確認して「登録する」。招待を出した画面で追加されたデバイスを確かめ、取り消せる。
+
+Hostの既定の表示名は、macOSではコンピュータ名を優先し、WindowsとLinuxではホスト名を使う。どのOSでも[接続設定](design/settings.md)で表示名を変更でき、登録済みの全デバイスと新しい招待に反映される。OSに設定した名前やデバイスの登録は変わらない。
 
 導入・更新・撤去を変える時は[Hostの導入と更新](design/host-install-update.md)、導入画面を変える時は[iori Hostを用意する画面](design/host-setup-screen.md)を読む。
 Clientの更新確認・取得・入替を変える時は[Clientの自己更新](design/client-update.md)を読む。ClientからのHostの更新を変える時は[ClientからのHostの更新](design/host-update.md)を読む。

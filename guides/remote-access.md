@@ -6,10 +6,10 @@
 
 Use the [self-hosted WebUI](self-hosted-webui.md) on Android or iPhone. Whether your Host runs on Windows, Linux or macOS (Apple Silicon), your phone connects to the WebUI server (`iori-web`). Never expose the WebUI directly to the internet.
 
-1. Connect your phone and WebUI server to the same VPN. For example, install [Tailscale](https://tailscale.com/download) on both and sign in to the same network (tailnet).
-2. Make sure the WebUI server can reach the Host and [set up HTTPS](self-hosted-webui.md#set-up-https).
-3. Open the WebUI’s HTTPS URL on your phone, [register your browser and add the Host](self-hosted-webui.md#register-your-browser-and-add-a-host). For notifications on iPhone, choose **Share → Add to Home Screen** in Safari, turn on **Open as Web App**, tap **Add** and open it from the Home Screen before registering.
-4. When away, connect to the VPN and open the same URL or home screen icon. If it won’t open, check the VPN access policy and the configured WebUI URL. An iroh relay cannot forward HTTPS traffic from your browser.
+1. Install [Tailscale](https://tailscale.com/download) on your phone and a WebUI server that can reach your Host. Connect both devices to the same Tailscale network (tailnet).
+2. Use [Tailscale Serve](self-hosted-webui.md#1-set-up-https-with-tailscale-serve) on the server to get an HTTPS URL without a custom domain or manual reverse proxy setup. Set `--public-url` to the URL it prints and [start `iori-web`](self-hosted-webui.md#2-install-and-start-iori-web).
+3. Open that URL on your phone, [register your browser](self-hosted-webui.md#3-register-your-browser) and [add your Host](self-hosted-webui.md#4-add-a-host). For notifications on iPhone, choose **Share → Add to Home Screen** in Safari, turn on **Open as Web App**, tap **Add** and open it from the Home Screen before registering.
+4. When away, connect to Tailscale and open the same URL or home screen icon. If it won’t open, check the VPN access policy and the configured WebUI URL. An iroh relay cannot forward HTTPS traffic from your browser.
 
 Enable [push notifications](self-hosted-webui.md#push-notifications) to receive alerts while the WebUI is closed. Opening the conversation requires access to the WebUI. We no longer distribute APKs. If you use the Android app, see [how to switch](self-hosted-webui.md#switch-from-the-android-app).
 

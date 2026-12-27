@@ -2031,6 +2031,7 @@ function AppContent({
       {setupStarted && state.initial && (
         <HostSetupDialog
           open={setupOpen}
+          onOpenMobileWebUi={() => onSettings("mobileWebUi")}
           deviceName={state.initial.deviceName}
           t={t}
           onClose={(background = false) => {

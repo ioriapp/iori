@@ -993,6 +993,50 @@ test("kitty の Ctrl+C で全消去してキーを離すと保留していた報
     assert.equal(await pending(), undefined);
   }));
 
+for (const draft of ["", "draft"])
+  test(`Backspace 後の再描画で${draft ? "下書きがあれば Enter まで通知を保留する" : "空欄に戻ると保留した通知が届く"}`, (t) =>
+    runHostTest(t, async ({ client, dataRoot, stage }) => {
+      const { parent, child, pending } = await notificationTeam(
+        client,
+        dataRoot,
+        "redraw",
+      );
+      // Submit through the child's normal paste/Enter sequence while the
+      // parent cursor stays hidden through the initial screen comparison.
+      const notify = async (id, body) => {
+        await child.submit(
+          JSON.stringify({ id, command: [id, "--body", body] }),
+          id,
+        );
+        await child.output(`ACTOR_RESULT:${id}:`);
+      };
+      stage("空欄で Backspace を押し、カーソルが隠れた間に子が質問する");
+      await parent.input("\x7f");
+      await parent.output("EDITOR_READY\r\n\x1b[?25l");
+      await notify("ask", "How?");
+      assert.equal((await pending())?.items.length, 1);
+      if (draft) {
+        await parent.input(draft);
+        await parent.output("\x1b[?25ldraft");
+      }
+      stage("親の入力欄にフォーカスが戻って再描画される");
+      await parent.input("\x1b[I");
+      await parent.output("\r\x1b[2K\x1b[?25h" + draft);
+      if (draft) {
+        await notify("report", "Completed");
+        assert.equal((await pending())?.items.length, 2);
+        await parent.input("\r");
+      }
+      const output = await parent.output(
+        /SUBMITTED:\[iori\].+asked a question/u,
+      );
+      if (draft) {
+        assert.match(output, /SUBMITTED:draft\r?\n/u);
+        await parent.output(/SUBMITTED:\[iori\].+reported/u);
+      }
+      assert.equal(await pending(), undefined);
+    }));
+
 test("↑ で履歴を呼び出すと Enter まで報告を保留する", (t) =>
   runHostTest(t, async ({ client, dataRoot }) => {
     const { parent, report, pending } = await notificationTeam(

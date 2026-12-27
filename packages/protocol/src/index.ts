@@ -132,6 +132,8 @@ export {
 export * from "./framing.ts";
 export * from "./browser-preview.ts";
 export {
+  MAX_DISPLAY_NAME_CODE_POINTS,
+  displayName,
   inviteToCode,
   inviteToText,
   inviteQrSegments,

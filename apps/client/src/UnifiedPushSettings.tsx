@@ -191,7 +191,7 @@ export function UnifiedPushSettings({
                   >
                     {t(
                       "{host}'s iori Host doesn't support UnifiedPush notifications. Update iori Host.",
-                    ).replace("{host}", host)}
+                    ).replace("{host}", () => host)}
                   </p>
                 ))}
               </div>

@@ -11,6 +11,8 @@ mod popout;
 mod port_forward;
 mod terminal;
 mod updates;
+#[cfg(desktop)]
+mod web_setup;
 #[cfg(windows)]
 mod windows_chrome;
 #[cfg(windows)]
@@ -112,6 +114,38 @@ pub fn run() {
             host_setup::native_host_setup_invite,
             host_setup::native_host_firewall,
             host_setup::native_host_firewall_status,
+            #[cfg(desktop)]
+            web_setup::native_web_setup_status,
+            #[cfg(desktop)]
+            web_setup::native_web_setup_tailscale_status,
+            #[cfg(desktop)]
+            web_setup::native_web_setup_install,
+            #[cfg(desktop)]
+            web_setup::native_web_setup_update,
+            #[cfg(desktop)]
+            web_setup::native_web_setup_start,
+            #[cfg(desktop)]
+            web_setup::native_web_setup_stop,
+            #[cfg(desktop)]
+            web_setup::native_web_setup_restart,
+            #[cfg(desktop)]
+            web_setup::native_web_setup_change_url,
+            #[cfg(desktop)]
+            web_setup::native_web_setup_uninstall,
+            #[cfg(desktop)]
+            web_setup::native_web_setup_verify_url,
+            #[cfg(desktop)]
+            web_setup::native_web_setup_invite_create,
+            #[cfg(desktop)]
+            web_setup::native_web_setup_invite_status,
+            #[cfg(desktop)]
+            web_setup::native_web_setup_invite_cancel,
+            #[cfg(desktop)]
+            web_setup::native_web_setup_browsers_list,
+            #[cfg(desktop)]
+            web_setup::native_web_setup_browsers_revoke,
+            #[cfg(desktop)]
+            web_setup::native_web_setup_add_local_host,
             updates::native_update_options,
             updates::native_update_check,
             updates::native_update_download,

@@ -162,6 +162,19 @@ impl Hub {
         .inspect_err(|error| host_error("connect", error))
     }
 
+    pub async fn pair_connection(
+        &self,
+        core: &Arc<ClientCore>,
+        host: String,
+        addresses: Vec<String>,
+        relay: Option<RelaySettings>,
+    ) -> Result<Lease, String> {
+        self.join(core, host, addresses, relay, |raw, entry| {
+            self.hold(core, raw, entry)
+        })
+        .await
+    }
+
     pub async fn monitor(
         &self,
         core: &Arc<ClientCore>,

@@ -29,7 +29,7 @@ iori has two parts. The **Host** runs your development tasks, and the **Client**
 
 Install both on the same PC to do everything on one machine. Or install the Host on a remote machine and use its CLIs over the network from your PC or phone.
 
-For browser access, run `iori-web` on the same PC as the Host or on a server that can reach it. You can then open the WebUI on a device without installing an app.
+For browser access, run `iori-web` on the same PC as the Host or on a server that can reach it. [Tailscale Serve](guides/self-hosted-webui.md#1-set-up-https-with-tailscale-serve) provides HTTPS without a custom domain or manual reverse proxy setup.
 
 A separate program, the Terminal daemon, runs your CLIs. They keep running when you restart the Host and during Host updates that are compatible with the daemon. If replacing the daemon would interrupt your work, the app asks you to confirm before stopping it.
 
@@ -126,9 +126,19 @@ You can also share pages on the internet. Share only trusted pages, as the agent
 
 1. Install and open the desktop app. Follow the prompts to install iori Host on the same PC. The app connects automatically without an invitation code.
 2. Install your preferred CLI on that PC and sign in. In the iori sidebar, choose **Add folder** to open your project, select the CLI on the start screen, and send your first request.
-3. To continue on your phone, [set up `iori-web`](guides/self-hosted-webui.md). On iPhone, open the WebUI in Safari, choose **Share → Add to Home Screen**, turn on **Open as Web App** and tap **Add**. Open the WebUI on your phone, register your browser and add your Host.
+3. To continue on your phone, open **Settings → This device → Mobile and WebUI** in the desktop app on Windows, Linux or macOS. [Set up the WebUI](guides/self-hosted-webui.md) and follow the instructions to register your browser. You can start and stop the WebUI and manage browsers in the same settings.
 
-**Mac users** — iori has no Apple Developer ID signature or notarization. If macOS blocks the first launch, verify the download source before choosing **System Settings → Privacy & Security → Open Anyway**. After an update, macOS may ask for your keychain password to grant iori access again.
+**Mac users** — Copy iori to Applications (`/Applications`) and open it from there. iori has no Apple Developer ID signature or notarization, so macOS may be unable to verify the developer on first launch. Choose [System Settings → Privacy & Security → Open Anyway](https://support.apple.com/102445) only after verifying that the app came from the official release and hasn’t been tampered with.
+
+After those checks, you can also run this command in Terminal on your Mac and reopen iori instead of choosing **Open Anyway**. If macOS detects malware or warns that the app is damaged, do not use either method.
+
+```sh
+xattr -rd com.apple.quarantine /Applications/iori.app
+```
+
+This command only removes the quarantine attribute set at download. It does not sign or notarize the app or verify its safety.
+
+After an update, macOS may ask for your keychain password to grant iori access again.
 
 **Android users** — We no longer distribute APKs. [Switch to the WebUI](guides/self-hosted-webui.md#switch-from-the-android-app) to keep using the same Host.
 

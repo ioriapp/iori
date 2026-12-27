@@ -13,7 +13,16 @@ If you work on one PC, you only need the first section. If your project lives on
 Install the desktop app (iori Client) on the PC you’ll use to interact with your project.
 
 - **Windows (x64)** — Run the [installer (.exe)](https://github.com/ioriapp/iori/releases/latest/download/iori-setup-windows-x64.exe). SmartScreen may warn you because the installer is unsigned. Check where you downloaded it from before proceeding.
-- **macOS (Apple Silicon)** — Open the [disk image (.dmg)](https://github.com/ioriapp/iori/releases/latest/download/iori-macos-arm64.dmg), drag iori to Applications and open it from there. macOS may block the first launch because iori lacks an Apple Developer ID signature and notarization. Only if you trust the download and have verified it came unchanged from the official release, choose [System Settings → Privacy & Security → Open Anyway](https://support.apple.com/102445).
+- **macOS (Apple Silicon)** — Open the [disk image (.dmg)](https://github.com/ioriapp/iori/releases/latest/download/iori-macos-arm64.dmg), copy iori to Applications (`/Applications`) and open it from there. iori has no Apple Developer ID signature or notarization, so macOS may be unable to verify the developer on first launch. Choose [System Settings → Privacy & Security → Open Anyway](https://support.apple.com/102445) only after verifying that the app came from the official release and hasn’t been tampered with.
+
+  After those checks, you can also run this command in Terminal on your Mac and reopen iori instead of choosing **Open Anyway**. If macOS detects malware or warns that the app is damaged, do not use either method.
+
+  ```sh
+  xattr -rd com.apple.quarantine /Applications/iori.app
+  ```
+
+  This command only removes the quarantine attribute set at download. It does not sign or notarize the app or verify its safety.
+
 - **Linux (x64, Ubuntu 22.04 or Debian 12 and later)** — The app needs an OS keyring (Secret Service) to store its private key. Choose one of the following downloads and run the corresponding commands in your download directory.
   - For the [Debian package](https://github.com/ioriapp/iori/releases/latest/download/iori-linux-x64.deb), run `sudo apt install ./iori-linux-x64.deb`.
   - For the [AppImage](https://github.com/ioriapp/iori/releases/latest/download/iori-linux-x64.AppImage), run `chmod +x iori-linux-x64.AppImage` to make it executable, then `./iori-linux-x64.AppImage` to launch it.
@@ -57,7 +66,7 @@ When the CLI appears in the terminal, type a request such as “How do I run thi
 
 ### 1. Start the WebUI and register your phone
 
-Follow the [self-hosted WebUI guide](self-hosted-webui.md) to run `iori-web` on the Host PC or a server that can reach it. Use HTTPS on a trusted LAN or VPN. Never expose the WebUI directly to the internet.
+Follow the [self-hosted WebUI guide](self-hosted-webui.md) to run `iori-web` on the Host PC or a server that can reach it. [Tailscale Serve](self-hosted-webui.md#1-set-up-https-with-tailscale-serve) provides HTTPS without a custom domain or manual reverse proxy setup. Limit access to a trusted LAN or VPN. Never expose the WebUI directly to the internet.
 
 To use the WebUI as a progressive web app (PWA) on iPhone, open it in Safari, choose **Share → Add to Home Screen**, turn on **Open as Web App** and tap **Add**.
 

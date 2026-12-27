@@ -40,6 +40,7 @@ const deliver = (subscription: Subscription, value: unknown) =>
 async function connectHost(
   t: TestContext,
   onSubscribe?: (stream: Subscription) => void,
+  onSetName?: (name: string) => Promise<string>,
 ) {
   const controller = new ConnectionController();
   const requests: string[] = [];
@@ -71,9 +72,10 @@ async function connectHost(
       if (command === "native_cancel_stream" && args && "streamId" in args)
         cancelled.push(String(args.streamId));
       if (!args || !("json" in args)) return;
-      const { method } = JSON.parse(String(args.json));
+      const { method, params } = JSON.parse(String(args.json));
       if (command === "native_request") {
         requests.push(method);
+        if (method === "host.name.set") return onSetName?.(params.name);
         if (method === "teams.list")
           return JSON.stringify({
             ok: true,
@@ -152,6 +154,52 @@ test("Host requests wait for the event snapshot without a separate host.info req
     (await controller.requestHost(host.publicKey, "host.info", {}))?.ok,
   );
   assert.deepEqual(requests, ["folders.history", "host.info"]);
+});
+
+test("Host name snapshots, events and replies keep all Client lists in sync without reverting newer names", async (t) => {
+  const defaults = { defaultHostName: "Desktop", hostName: "Desktop" };
+  const named = (name: string) => ({
+    ...defaults,
+    hostName: name,
+    customHostName: name,
+  });
+  const { controller, streams } = await connectHost(
+    t,
+    undefined,
+    async (name) => {
+      if (name === "Second") {
+        await deliver(stream, { type: "host.name", ...named(name) });
+        await deliver(stream, { type: "host.name", ...named("Latest") });
+      }
+      if (name === "Third")
+        await deliver(stream, { ...snapshot, host: { ...host, ...defaults } });
+      return JSON.stringify({ ok: true, result: named(name) });
+    },
+  );
+  const stream = streams[0]!;
+  const expectName = (customHostName?: string) => {
+    const state = controller.getSnapshot();
+    for (const current of [
+      state.host,
+      state.observedHosts[host.publicKey],
+      state.initial?.hosts.find((item) => item.publicKey === host.publicKey),
+    ]) {
+      assert.equal(current?.hostName, customHostName ?? defaults.hostName);
+      assert.equal(current?.defaultHostName, defaults.defaultHostName);
+      assert.equal(current?.customHostName, customHostName);
+    }
+  };
+  await deliver(stream, { ...snapshot, host: { ...host, ...named("Office") } });
+  expectName("Office");
+  await deliver(stream, { type: "host.name", ...defaults });
+  expectName();
+
+  assert.equal(await controller.updateHostName("First"), true);
+  expectName("First");
+  assert.equal(await controller.updateHostName("Second"), true);
+  expectName("Latest");
+  assert.equal(await controller.updateHostName("Third"), true);
+  expectName();
 });
 
 test("team and automation lists share only concurrent reads on a Host", async (t) => {

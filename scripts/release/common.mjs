@@ -15,6 +15,7 @@ export const assets = [
   "iori-host-macos-arm64.tar.gz",
   "iori-web-linux-x64.tar.gz",
   "iori-web-windows-x64.zip",
+  "iori-web-macos-arm64.tar.gz",
   "iori-setup-windows-x64.exe",
   "iori-linux-x64.deb",
   "iori-linux-x64.AppImage",

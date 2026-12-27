@@ -4,7 +4,12 @@ import test, { type TestContext } from "node:test";
 import { openConnection } from "./connection.ts";
 import { createDevicesRepository } from "./devices.ts";
 
-const host = { publicKey: "host", hostName: "Host", os: "linux" };
+const host = {
+  publicKey: "host",
+  hostName: "Host",
+  defaultHostName: "Host",
+  os: "linux",
+};
 
 function operation(clientPublicKey: string) {
   return { clientPublicKey, operationId: randomUUID() };

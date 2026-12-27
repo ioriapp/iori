@@ -5,6 +5,7 @@ import type {
   Event,
   RelaySettings,
   Response,
+  ResultByMethod,
 } from "@iori/protocol";
 import type { HostIdentity, HostStore, StoreContext } from "../store.ts";
 import type { EventHub } from "../event-hub.ts";
@@ -48,6 +49,7 @@ export interface HostServices {
   createInvite(operationId: string, publicKey: string): Response;
   expiredInviteStatus(): Event | undefined;
   registered(event: Extract<Event, { type: "device.registered" }>): void;
+  setHostName(name?: string): ResultByMethod["host.name.set"];
   setRelay(relay: RelaySettings | undefined): void;
   rebind(): Promise<void>;
   unauthenticated: Set<Session>;

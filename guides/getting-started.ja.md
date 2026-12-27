@@ -11,7 +11,16 @@ PCだけで使う場合は、最初のセクションでセットアップが完
 手元のPCにアプリ（iori Client）をインストールします。
 
 - **Windows（x64）**　[インストーラー（.exe）](https://github.com/ioriapp/iori/releases/latest/download/iori-setup-windows-x64.exe)を実行します。インストーラーは未署名のため、SmartScreenの警告が表示される場合があります。ダウンロード元を確認してください。
-- **macOS（Apple Silicon）**　[ディスクイメージ（.dmg）](https://github.com/ioriapp/iori/releases/latest/download/iori-macos-arm64.dmg)を開き、ioriを「アプリケーション」フォルダーにドラッグして、そこから起動します。AppleのDeveloper IDによる署名と公証を受けていないため、初回起動時にmacOSがアプリを開けないことがあります。公式リリースから入手し、改ざんされていないことを確認できた場合だけ、[「システム設定」→「プライバシーとセキュリティ」→「このまま開く」](https://support.apple.com/ja-jp/102445)を選んでください。
+- **macOS（Apple Silicon）**　[ディスクイメージ（.dmg）](https://github.com/ioriapp/iori/releases/latest/download/iori-macos-arm64.dmg)を開き、ioriを「アプリケーション」フォルダー（`/Applications`）にコピーして、そこから起動します。ioriはAppleのDeveloper IDによる署名と公証を受けていないため、初回起動時にmacOSが開発元を確認できないことがあります。公式リリースから入手し、改ざんされていないことを確認できた場合だけ、[「システム設定」→「プライバシーとセキュリティ」→「このまま開く」](https://support.apple.com/ja-jp/102445)を選びます。
+
+  確認が済んでいれば、「このまま開く」の代わりにMacのTerminalで次のコマンドを実行し、ioriを開くこともできます。マルウェアの検出やアプリの破損を知らせる警告が表示された場合は、どちらの方法でも開かないでください。
+
+  ```sh
+  xattr -rd com.apple.quarantine /Applications/iori.app
+  ```
+
+  このコマンドはダウンロード時に付く隔離属性だけを削除します。アプリの署名や公証、安全性の確認は行いません。
+
 - **Linux（x64、Ubuntu 22.04・Debian 12 以降）**　アプリが秘密鍵を保存するために、OSのキーリング（Secret Service）が必要です。次のどちらかを選び、ダウンロード先のフォルダーでコマンドを実行します。
   - [Deb パッケージ](https://github.com/ioriapp/iori/releases/latest/download/iori-linux-x64.deb)を使う場合は、`sudo apt install ./iori-linux-x64.deb` でインストールします。
   - [AppImage](https://github.com/ioriapp/iori/releases/latest/download/iori-linux-x64.AppImage) を使う場合は、`chmod +x iori-linux-x64.AppImage` で実行権限を付与し、`./iori-linux-x64.AppImage` で起動します。
@@ -55,7 +64,7 @@ TerminalにCLIが表示されたら、「このプロジェクトの起動方法
 
 ### 1. WebUI を起動してスマートフォンを登録する
 
-[セルフホスト WebUI ガイド](self-hosted-webui.ja.md)に従い、Hostと同じPCか、Hostに接続できるサーバーで `iori-web` を起動します。信頼できるLANやVPN内でHTTPSを使い、インターネットに直接公開しないでください。
+[セルフホスト WebUI ガイド](self-hosted-webui.ja.md)に従い、Hostと同じPCか、Hostに接続できるサーバーで `iori-web` を起動します。[Tailscale Serve](self-hosted-webui.ja.md#1-tailscale-serve-で-https-を設定する)なら、独自ドメインの取得やリバースプロキシの手動設定なしでHTTPSを使えます。接続は信頼できるLANやVPN内に限り、インターネットに直接公開しないでください。
 
 iPhoneでアプリ（PWA）として使う場合は、SafariでWebUIを開き、「共有」→「ホーム画面に追加」を選び、「ウェブアプリとして開く」をオンにして「追加」をタップします。
 

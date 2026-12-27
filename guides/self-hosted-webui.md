@@ -4,9 +4,11 @@
 
 Use iori Host from a browser on your PC, Android device or iPhone. You can also add the WebUI to your home screen as a progressive web app (PWA).
 
-First, install iori Host using the [desktop app](getting-started.md#2-set-up-iori-host-on-the-same-pc) or the [command line](getting-started.md#install-from-the-command-line). Install the WebUI server, `iori-web`, separately using the instructions below. Keep it running on the same PC as your Host or on a server that can reach your Hosts. Browsers can connect only while `iori-web` is running.
+First, install iori Host using the [desktop app](getting-started.md#2-set-up-iori-host-on-the-same-pc) or the [command line](getting-started.md#install-from-the-command-line). Run the WebUI server, `iori-web`, on the same PC as your Host or on a server that can reach your Hosts. Browsers can connect only while `iori-web` is running.
 
-For a Host on a Mac, run `iori-web` in Docker or on a Windows or Linux machine that can reach the Mac.
+**To use the desktop app on Windows, Linux or macOS**, open **Settings → This device → Mobile and WebUI**. Follow the instructions to install the WebUI and register your browser. You can add the Host on this PC during installation. Use the same settings to start, stop or update the WebUI and manage browsers.
+
+**For manual setup**, start with step 1 below. On a Mac with Apple Silicon, you can also use the standalone executable or Docker.
 
 You can register multiple Hosts and browsers with one `iori-web`. **Every registered browser can control all those Hosts.**
 
@@ -22,36 +24,66 @@ We no longer distribute APKs. Work running on the Host continues. The app’s re
 2. If the Host is new to this WebUI, issue a fresh Host invitation and add it. Check that you can open the same conversation.
 3. Enable [push notifications](#push-notifications) if you want them. Once you’ve stopped using the Android app, revoke only its registration under **Devices** on the Host.
 
-## Set up HTTPS
+## 1. Set up HTTPS with Tailscale Serve
 
-`iori-web` serves HTTP only. Use a reverse proxy to accept HTTPS connections from browsers and forward requests to `iori-web`.
+**We recommend [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) because it provides HTTPS without a custom domain or manual reverse proxy setup.** The [free plan](https://tailscale.com/pricing?plan=personal) covers personal, non-commercial use. If you have your own domain, see the [reverse proxy examples](#nginx-proxy-manager-caddy-or-nginx).
 
-- **[Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve)** is the simplest option. Connect the server and your devices to the same tailnet (Tailscale network). Run this on the server and follow any prompts to enable HTTPS.
+1. Install [Tailscale](https://tailscale.com/download) on the server that will run `iori-web` and on your phone. Connect both devices to the same Tailscale network (tailnet). Use Tailscale 1.52 or later on the server. For Docker, run Tailscale on the machine running Docker.
+2. Enable **MagicDNS** and **HTTPS Certificates** in the [DNS settings](https://tailscale.com/docs/how-to/set-up-https-certificates) of the Tailscale admin console. When Tailscale issues a certificate, public Certificate Transparency logs record the `.ts.net` domain name, including the machine name. Knowing the URL doesn’t grant access from outside the tailnet, but keep sensitive information out of the machine name.
+3. Run `tailscale serve status` on the server to check existing forwarding rules. If HTTPS port 443 and local port 8787 for `iori-web` are both free, start forwarding with this command.
 
-  ```sh
-  tailscale serve --bg 8787
-  ```
+   ```sh
+   tailscale serve --bg 8787
+   ```
 
-- For **[Nginx Proxy Manager, Caddy or nginx](#nginx-proxy-manager-caddy-or-nginx)** or another reverse proxy, use a private DNS name and a certificate your browser trusts. **Forward the original `Host` header and enable WebSocket support.**
+   If port 443 is taken, preserve the existing configuration by choosing a free port, for example `tailscale serve --bg --https=8443 8787`. If port 8787 is taken, replace the final `8787` with a free port such as `8793` and use that port when configuring `iori-web`.
 
-Replace `https://iori.example.com` below with the HTTPS URL that Serve prints or the URL of your proxy. Set `--public-url` to the exact address you open in the browser, including any non-default port. Omit any path, query or fragment.
+4. If prompted to enable HTTPS on first use, open the link and approve the request. If the WebUI URL doesn’t appear after approval, run the start command again.
+5. Copy the URL under `Available within your tailnet`, for example `https://my-pc.example.ts.net`. Run `tailscale serve status` and check that the URL shows `tailnet only` and that `/` forwards to the local port you chose (`http://127.0.0.1:8787` by default).
 
-## Install and start iori-web
+**If you see `Funnel on` for that URL, do not start the WebUI.** Avoid `tailscale funnel` because it exposes the service to the public internet.
+
+With `--bg`, Tailscale runs forwarding in the background and resumes it after a reboot or reconnection. You still need to start `iori-web` separately in the next section and keep it running.
+
+<details>
+<summary>Platform settings and how to stop forwarding</summary>
+
+- **Linux** — If you lack permission, use `sudo` or [set a Tailscale operator](https://tailscale.com/docs/reference/troubleshooting/linux/linux-operator-permission).
+- **Windows** — To keep Tailscale running after you sign out, enable [Run unattended](https://tailscale.com/docs/how-to/run-unattended).
+- **macOS** — If you installed Tailscale from the App Store, enable [CLI integration](https://tailscale.com/docs/reference/tailscale-cli) or use `/Applications/Tailscale.app/Contents/MacOS/Tailscale` in place of `tailscale`.
+
+To remove just the WebUI forwarding rule later, run this command on the server. Replace `443` with `8443` if you used that HTTPS port.
+
+```sh
+tailscale serve --https=443 --set-path=/ off
+```
+
+</details>
+
+## 2. Install and start iori-web
+
+Replace `https://my-pc.example.ts.net` in the examples below with the URL printed by Tailscale Serve. Set `--public-url` to the address you’ll open in the browser, including any non-default port such as `:8443`. A trailing `/` is optional. Omit any path, query (`?`) or fragment (`#`).
 
 Choose one method. Run `config set` before starting the server. To change the settings later, stop `iori-web` first.
 
 ### Standalone executable (no Docker required)
 
-Download `iori-web-linux-x64.tar.gz` or `iori-web-windows-x64.zip` from [GitHub Releases](https://github.com/ioriapp/iori/releases) and extract it. Run the commands from the extracted directory. In Windows PowerShell, use `.\iori-web.exe` in place of `./iori-web`.
+Download the file for your operating system from [GitHub Releases](https://github.com/ioriapp/iori/releases).
 
-If the proxy runs on another machine or in a container, replace `127.0.0.1` in `--listen` with the server's LAN IP address and allow connections only from the proxy.
+- Windows (x64) — `iori-web-windows-x64.zip`
+- Linux (x64) — `iori-web-linux-x64.tar.gz`
+- macOS (Apple Silicon) — `iori-web-macos-arm64.tar.gz`
+
+Extract the file and run the commands from the extracted directory. In Windows PowerShell, use `.\iori-web.exe` in place of `./iori-web`.
+
+If you changed the local port for Tailscale Serve, replace `8787` in `--listen` with that port. If your own reverse proxy runs on another machine or in a container, replace `127.0.0.1` in `--listen` with the server's LAN IP address and allow connections only from the proxy.
 
 ```sh
-./iori-web config set --public-url https://iori.example.com --listen 127.0.0.1:8787
+./iori-web config set --public-url https://my-pc.example.ts.net --listen 127.0.0.1:8787
 ./iori-web serve
 ```
 
-Keep `serve` running. The default data directory is `~/.local/share/iori-web` on Linux (`$XDG_DATA_HOME/iori-web` if set) or `%LOCALAPPDATA%\iori-web` on Windows. If you specify `--data-dir`, use the same directory for every command.
+Keep `serve` running. The default data directory is `~/.local/share/iori-web` on Linux, `~/Library/Application Support/iori-web` on macOS and `%LOCALAPPDATA%\iori-web` on Windows. On Linux and macOS, setting `XDG_DATA_HOME` changes the default to `$XDG_DATA_HOME/iori-web`. If you specify `--data-dir`, use the same directory for every command.
 
 ### Docker Compose
 
@@ -59,7 +91,7 @@ The official image supports `linux/amd64` and `linux/arm64`. Use `latest` as sho
 
 The example makes `127.0.0.1:8787` accessible only on the Docker host (the machine running Docker). Adjust `ports:` if needed.
 
-- **If port 8787 is in use**, change **only the left port number** (the host port). For example, with `"127.0.0.1:8793:8787"`, point the proxy at `127.0.0.1:8793`. For Tailscale Serve, run `tailscale serve --bg 8793`. Keep the right port number and the container's `--listen 0.0.0.0:8787` unchanged.
+- **If port 8787 is in use**, change **only the left port number** (the host port). For example, with `"127.0.0.1:8793:8787"`, point the proxy at `127.0.0.1:8793`. The corresponding Tailscale Serve command is `tailscale serve --bg 8793`. Keep the right port number and the container's `--listen 0.0.0.0:8787` unchanged.
 - **If your proxy runs on another machine or in a separate container**, you can use `"0.0.0.0:8793:8787"`. Since `0.0.0.0` accepts connections on all IPv4 interfaces of the Docker host, restrict access to the [published port](https://docs.docker.com/engine/network/port-publishing/) to the proxy alone.
 
 1. Save the following as `compose.yaml`.
@@ -79,10 +111,10 @@ The example makes `127.0.0.1:8787` accessible only on the Docker host (the machi
      web-data: {}
    ```
 
-2. In the directory containing `compose.yaml`, save the configuration. Replace `https://iori.example.com` with the URL you open in your browser.
+2. In the directory containing `compose.yaml`, save the configuration. Replace `https://my-pc.example.ts.net` with the URL you open in your browser.
 
    ```sh
-   docker compose run --rm web config set --public-url https://iori.example.com --listen 0.0.0.0:8787
+   docker compose run --rm web config set --public-url https://my-pc.example.ts.net --listen 0.0.0.0:8787
    ```
 
 3. Start `iori-web` from the same directory.
@@ -108,7 +140,7 @@ Use `image: iori-web:local` in step 1 above, then follow steps 2 and 3 to config
 
 </details>
 
-## Register your browser and add a Host
+## 3. Register your browser
 
 ### Add the WebUI to your home screen
 
@@ -117,7 +149,7 @@ To use the WebUI as an app, open the HTTPS URL you set with `--public-url` befor
 - **iPhone** — In [Safari, choose Share → Add to Home Screen](https://support.apple.com/guide/iphone/iphea86e5236/ios), turn on **Open as Web App** and tap **Add**.
 - **Android** — In Chrome, choose **Add to Home screen** from the menu and follow the prompts.
 
-Open the WebUI from its home screen icon and enter the **browser invitation code** issued in the next step. If you already registered in Safari or another browser and the home screen app asks you to register again, [invite it as another browser](#register-another-browser).
+Open the WebUI from its home screen icon. If you already registered in Safari or another browser and the home screen app asks you to register again, [invite it as another browser](#register-another-browser).
 
 ### Register your first browser
 
@@ -128,10 +160,12 @@ Open the WebUI from its home screen icon and enter the **browser invitation code
 
 The command displays an invitation code, a link and a QR code. All three represent the same invitation, which works once and expires after 10 minutes. Keep them private.
 
-1. Scan the QR code with your phone's camera and open the link. If you're registering a PC or don't see a QR code, open the invitation link in the browser you want to register. To enter the code manually, open the URL you set with `--public-url` and enter the browser invitation code in **Invitation**.
+1. Open the WebUI from the home screen or visit the URL you set with `--public-url` in a browser. Enter the **browser invitation code** in **Invitation**. In a regular browser, you can also open the invitation link in that browser or scan the QR code with your phone’s camera and open the link.
 2. On **Register this browser**, enter a **Device name** to identify the browser, then select **Register**.
 
-### Add a Host
+## 4. Add a Host
+
+Use a separate invitation issued by the Host for this step. **Every browser registered with this WebUI can control the Host you add.**
 
 1. On the Host, run `iori-host invite` or select **Devices → Invite a new device** in a registered iori Client.
 2. Paste the Host invitation into **Connect to a Host** in the WebUI and select **Continue**. In a supported browser, you can also select **Scan QR code** to use your camera. This requires HTTPS on a typical LAN, with an exception for `localhost` on the same PC.
@@ -140,6 +174,8 @@ The command displays an invitation code, a link and a QR code. All three represe
 If you see **This Host is already registered**, select **Open this Host** (or **Close** if it’s already open). You don’t need to register again. To change the address or name, expand **Update address or device name**, review the details and select **Update registration**.
 
 To add another Host, select **Settings → Host → Add iori Host**. Each Host needs to be added only once.
+
+## Manage browsers
 
 ### Register another browser
 
@@ -150,7 +186,9 @@ To disconnect an individual browser, select **Revoke registration** in **Browser
 
 ### If you lose access to all registered browsers
 
-On the server, use the same user and data directory as the running `iori-web`. For a standalone installation, run these commands from the extracted directory. For Docker, replace `./iori-web` in each command with `docker exec iori-webui iori-web`.
+If you used the desktop app, open **Mobile and WebUI**, revoke the registrations for browsers you can no longer access and select **Invite a new browser**.
+
+For a manual installation, use the same account and data directory on the server as the running `iori-web`. For a standalone installation, run these commands from the extracted directory. For Docker, replace `./iori-web` in each command with `docker exec iori-webui iori-web`.
 
 1. Run `./iori-web browsers list` to see registered browsers and their IDs.
 2. For each browser on a lost device, run `./iori-web browsers revoke <BROWSER_ID>`, replacing `<BROWSER_ID>` with the corresponding ID.
@@ -186,6 +224,7 @@ Depending on your browser, notifications travel through servers operated by Appl
 
 ## Update iori-web
 
+- **Desktop app** — Go to **Settings → This device → Mobile and WebUI** and select **Update**.
 - **Standalone** — Stop `iori-web`, replace the executable and run `./iori-web serve` with the same data directory.
 - **Docker Compose** — Keep the same `/data` volume and run `docker compose pull && docker compose up -d` in the directory containing `compose.yaml`. If you pinned a tag, change it to the desired version first.
 
@@ -193,7 +232,9 @@ If the page reports a version mismatch with `iori-web` after an update, copy any
 
 ## Nginx Proxy Manager, Caddy or nginx
 
-Point your private DNS name at the reverse proxy and restrict access to your LAN or VPN. Replace the example domain, upstream address and certificate paths below with your own.
+If you use your own domain and reverse proxy, set up HTTPS here in place of step 1, then use that URL for `--public-url` in step 2. Since `iori-web` accepts only HTTP, configure your proxy to accept HTTPS and forward requests over HTTP.
+
+Use a certificate your browser trusts. Point your private DNS name at the reverse proxy and restrict access to your LAN or VPN. Replace the example domain, upstream address and certificate paths below with your own.
 
 `iori-web` ignores `X-Forwarded-*`. It requires a single `Host` header matching the hostname and any non-default port in `--public-url` exactly. Preserve that header and allow WebSocket upgrades on `/ws`.
 

@@ -33,19 +33,21 @@ test("published prereleases participate in version ordering, drafts and source r
 });
 
 test(
-  "macOS 配布物の Host、spawn-helper の実行権限、iori.app の位置と DMG を確認する",
+  "macOS 配布物の Host、spawn-helper と iori-web の実行権限、iori.app の位置と DMG を確認する",
   { skip: process.platform === "win32" },
   async (t) => {
     const dir = await mkdtemp(join(tmpdir(), "iori-macos-release-"));
     t.after(() => rm(dir, { recursive: true, force: true }));
     const host = "iori-host-macos-arm64.tar.gz";
+    const web = "iori-web-macos-arm64.tar.gz";
     const app = "iori-macos-arm64.app.tar.gz";
     const dmg = "iori-macos-arm64.dmg";
-    for (const name of [host, app, dmg]) assert.ok(assets.includes(name));
+    for (const name of [host, web, app, dmg]) assert.ok(assets.includes(name));
     const pty = "host/node_modules/node-pty/build/Release";
     const helper = join(dir, pty, "spawn-helper");
     for (const file of [
       "host/iori-host",
+      "iori-web",
       "host/runtime/node",
       "host/cli.mjs",
       "host/src/main.js",
@@ -62,8 +64,14 @@ test(
     const pack = (name, ...args) =>
       execFileSync("tar", ["-czf", name, ...args], { cwd: dir });
     pack(host, "-C", "host", ".");
+    pack(web, "iori-web");
     pack(app, "iori.app");
     await checkMacosStatic(dir);
+    await chmod(join(dir, "iori-web"), 0o644);
+    pack(web, "iori-web");
+    await assert.rejects(checkMacosStatic(dir), /iori-web/);
+    await chmod(join(dir, "iori-web"), 0o755);
+    pack(web, "iori-web");
     await chmod(helper, 0o644);
     pack(host, "-C", "host", ".");
     await assert.rejects(checkMacosStatic(dir), /spawn-helper/);

@@ -70,11 +70,13 @@ function QrImage({
 export function InviteQr({
   invite,
   caption,
+  isUrl = false,
   t,
   onNestedBack,
 }: {
   invite: Invite | string;
   caption?: string;
+  isUrl?: boolean;
   t: (key: string) => string;
   onNestedBack: (close?: () => void) => void;
 }) {
@@ -121,13 +123,19 @@ export function InviteQr({
         role="status"
         className="m-0 text-sm leading-relaxed text-muted-foreground"
       >
-        {t("Could not create the QR code. Copy the invitation code below.")}
+        {t(
+          isUrl
+            ? "Could not create the QR code. Copy the URL below."
+            : "Could not create the QR code. Copy the invitation code below.",
+        )}
       </p>
     );
   const label = t(
-    typeof invite === "string"
-      ? "Enlarge browser invitation QR code"
-      : "Enlarge Host invitation QR code",
+    isUrl
+      ? "Enlarge URL QR code"
+      : typeof invite === "string"
+        ? "Enlarge browser invitation QR code"
+        : "Enlarge Host invitation QR code",
   );
   return (
     <>
@@ -160,7 +168,9 @@ export function InviteQr({
               setOpen(false);
           }}
         >
-          <DialogTitle className="sr-only">{t("Invitation")}</DialogTitle>
+          <DialogTitle className="sr-only">
+            {t(isUrl ? "URL" : "Invitation")}
+          </DialogTitle>
           <div className="invitation-qr-dialog-header flex-[0_0_2.5rem] self-stretch" />
           <DialogClose asChild>
             <Button

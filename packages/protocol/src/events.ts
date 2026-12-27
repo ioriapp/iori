@@ -25,6 +25,7 @@ import {
   parseWorkspaceFilesSettings,
   type Worktree,
   parseHostInfo,
+  parseHostNameSettings,
   parseDevice,
   optionalRelay,
   parseForgeStatus,
@@ -98,6 +99,7 @@ export type Event =
     }
   | { type: "device.revoked"; publicKey: string }
   | { type: "host.addresses"; addresses: string[] }
+  | ({ type: "host.name" } & ReturnType<typeof parseHostNameSettings>)
   | { type: "host.relay"; relay?: RelaySettings }
   | ReadingChangedEvent
   | {
@@ -245,6 +247,8 @@ function parseEvent(value: unknown): Event | undefined {
         type: "device.revoked",
         publicKey: publicKey(input.publicKey, "publicKey"),
       };
+    case "host.name":
+      return { type: "host.name", ...parseHostNameSettings(input) };
     case "host.relay":
       return { type: "host.relay", ...optionalRelay(input) };
     case "host.addresses":

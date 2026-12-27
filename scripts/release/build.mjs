@@ -113,6 +113,7 @@ try {
     linux: ["iori-host-linux-x64.tar.gz", "install.sh"],
     macos: [
       "iori-host-macos-arm64.tar.gz",
+      "iori-web-macos-arm64.tar.gz",
       "iori-macos-arm64.dmg",
       "iori-macos-arm64.app.tar.gz",
     ],

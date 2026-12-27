@@ -239,12 +239,14 @@ function saveSeen(hostKey: string, devices: Device[]) {
 }
 
 export function DevicesSettings({
+  onOpenMobileWebUi,
   t,
   language,
   onNestedBack,
 }: {
   t: Translate;
   language: string;
+  onOpenMobileWebUi?: () => void;
   onNestedBack: (close?: () => void) => void;
 }) {
   const state = useSyncExternalStore(
@@ -299,6 +301,13 @@ export function DevicesSettings({
 
   return (
     <Section data-iori-view="devices">
+      {onOpenMobileWebUi && (
+        <FieldRow label={t("Register a browser")}>
+          <Button variant="outline" onClick={onOpenMobileWebUi}>
+            {t("Mobile and WebUI")}
+          </Button>
+        </FieldRow>
+      )}
       {state.host?.connectionScope === "loopback" ? (
         <p className="m-0 text-xs leading-relaxed text-muted-foreground">
           {t(

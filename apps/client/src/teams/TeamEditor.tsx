@@ -896,10 +896,11 @@ export function TeamEditor({
         setMessage(
           t("Copied to {host}").replace(
             "{host}",
-            connection
-              .getSnapshot()
-              .initial?.hosts.find((h) => h.publicKey === copyHost)?.hostName ??
-              "",
+            () =>
+              connection
+                .getSnapshot()
+                .initial?.hosts.find((h) => h.publicKey === copyHost)
+                ?.hostName ?? "",
           ),
         );
         setCopyTeam(null);
