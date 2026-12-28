@@ -179,8 +179,7 @@ export function PortForwardPopover({
       <PopoverTrigger asChild>
         <Button
           variant="ghost"
-          size="sm"
-          className="h-[1.125rem] gap-1.5 rounded-sm px-1.5 text-[length:inherit] font-normal text-muted-foreground aria-expanded:border-primary/55 aria-expanded:bg-primary/6"
+          className="h-4.5 gap-1.5 rounded-sm px-1.5 text-[length:inherit] font-normal text-muted-foreground aria-expanded:border-primary/55 aria-expanded:bg-primary/6"
           aria-label={
             rows.length
               ? countLabel(t("Forwarded ports ({count})"), rows.length)
@@ -201,7 +200,7 @@ export function PortForwardPopover({
         </Button>
       </PopoverTrigger>
       <PopoverContent
-        className="w-[25rem] max-w-[calc(100vw-1.25rem)] gap-0 overflow-hidden rounded-lg border border-border bg-popover p-0 text-xs shadow-md motion-reduce:animate-none"
+        className="w-100 max-w-[calc(100vw-1.25rem)] gap-0 overflow-hidden rounded-lg border border-border bg-popover p-0 text-xs shadow-md motion-reduce:animate-none"
         side="top"
         align="end"
         collisionPadding={10}
@@ -216,7 +215,7 @@ export function PortForwardPopover({
             }
             data-iori-port-allocation="true"
           >
-            <span className="min-w-0 flex-1 text-xs text-foreground tabular-nums [overflow-wrap:anywhere]">
+            <span className="min-w-0 flex-1 text-xs text-foreground tabular-nums wrap-anywhere">
               {hostLabel(assignedPort.hostKey) && (
                 <span className="block text-2xs text-muted-foreground">
                   {hostLabel(assignedPort.hostKey)}
@@ -231,7 +230,7 @@ export function PortForwardPopover({
             </span>
             <Button
               variant="ghost"
-              size="icon-sm"
+              size="icon"
               aria-label={t("Copy IORI_PORT")}
               title={t("Copy IORI_PORT")}
               data-iori-action="copy-iori-port"
@@ -247,7 +246,7 @@ export function PortForwardPopover({
               {t("Forward a port")}
             </h2>
             {showHostNames && availableHosts.length === 1 && (
-              <p className="mt-1 mb-0 text-muted-foreground [overflow-wrap:anywhere]">
+              <p className="mt-1 mb-0 text-muted-foreground wrap-anywhere">
                 {hostName(selectedHost)}
               </p>
             )}
@@ -261,7 +260,6 @@ export function PortForwardPopover({
                   }}
                 >
                   <SelectTrigger
-                    size="sm"
                     className="h-8 min-w-0 flex-1"
                     aria-label={t("Host")}
                   >
@@ -314,11 +312,7 @@ export function PortForwardPopover({
                 role="alert"
               >
                 <span>{t("Could not load forwarded ports.")}</span>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void refresh()}
-                >
+                <Button variant="outline" onClick={() => void refresh()}>
                   {t("Retry")}
                 </Button>
               </div>
@@ -372,7 +366,7 @@ export function PortForwardPopover({
                       <div className="flex flex-none items-center gap-0.5">
                         <Button
                           variant="ghost"
-                          size="icon-sm"
+                          size="icon"
                           aria-label={t("Open in browser")}
                           title={t("Open in browser")}
                           onClick={() => void openInBrowser(item.localPort)}
@@ -381,7 +375,7 @@ export function PortForwardPopover({
                         </Button>
                         <Button
                           variant="ghost"
-                          size="icon-sm"
+                          size="icon"
                           aria-label={t("Copy address")}
                           title={t("Copy address")}
                           onClick={() => void copyAddress(item.localPort)}
@@ -390,7 +384,7 @@ export function PortForwardPopover({
                         </Button>
                         <Button
                           variant="ghost"
-                          size="icon-sm"
+                          size="icon"
                           aria-label={t("Stop forwarding")}
                           title={t("Stop forwarding")}
                           pending={stopping === key}

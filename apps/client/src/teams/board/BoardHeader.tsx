@@ -132,7 +132,7 @@ export function BoardHeader({
                     <SelectItem
                       key={item.id}
                       value={item.id}
-                      className="whitespace-normal [overflow-wrap:anywhere]"
+                      className="whitespace-normal wrap-anywhere"
                     >
                       <span title={label}>{label}</span>
                     </SelectItem>
@@ -143,7 +143,6 @@ export function BoardHeader({
           )}
           <Button
             variant="outline"
-            size="sm"
             className="[@media(pointer:coarse)]:min-h-11"
             data-iori-action="board-open-conversation"
             onClick={() =>
@@ -164,7 +163,6 @@ export function BoardHeader({
           {teamName && (
             <Button
               variant="ghost"
-              size="sm"
               className="max-w-full min-w-0 [@media(pointer:coarse)]:min-h-11"
               data-iori-action="board-edit-team"
               aria-label={`${t("Edit team")}: ${teamName}`}
@@ -181,7 +179,7 @@ export function BoardHeader({
               <Button
                 type="button"
                 variant="ghost"
-                size="icon-sm"
+                size="icon"
                 className="shrink-0 max-md:size-11 [@media(pointer:coarse)]:size-11"
                 aria-label={t("More actions")}
                 data-iori-action="board-menu"

@@ -234,7 +234,6 @@ export function KeyboardSettings({
             <Button
               type="button"
               variant="outline"
-              size="sm"
               data-iori-action="keyboard-jump-add-key"
               onClick={jumpToAddKey}
             >
@@ -242,7 +241,6 @@ export function KeyboardSettings({
             </Button>
             <Button
               variant="outline"
-              size="sm"
               data-iori-action="keyboard-reset"
               onClick={() => {
                 // Restore built-in order, visibility and swipes; added keys stay.
@@ -300,7 +298,7 @@ export function KeyboardSettings({
                   onMove={(delta, button) => moveKeyBy(index, delta, button)}
                 >
                   {row.kind === "action" ? (
-                    <span className="flex min-w-0 flex-1 items-center gap-2 text-sm text-foreground [overflow-wrap:anywhere]">
+                    <span className="flex min-w-0 flex-1 items-center gap-2 text-sm text-foreground wrap-anywhere">
                       <row.Icon
                         className="size-4 shrink-0"
                         aria-hidden="true"
@@ -308,7 +306,7 @@ export function KeyboardSettings({
                       {row.label}
                     </span>
                   ) : (
-                    <code className="min-w-0 flex-1 font-mono text-sm text-foreground [overflow-wrap:anywhere]">
+                    <code className="min-w-0 flex-1 font-mono text-sm text-foreground wrap-anywhere">
                       {row.label}
                     </code>
                   )}
@@ -355,7 +353,6 @@ export function KeyboardSettings({
                         }
                       >
                         <SelectTrigger
-                          size="sm"
                           className="ml-1.5 min-w-0 flex-1 @md/keys:w-24 @md/keys:flex-none"
                           aria-label={`${row.label} ${t("Swipe up")}`}
                           data-iori-swipe-key={row.id}
@@ -376,7 +373,7 @@ export function KeyboardSettings({
                       <Button
                         type="button"
                         variant="ghost"
-                        size="icon-sm"
+                        size="icon"
                         className="ml-auto @md/keys:ml-1.5"
                         aria-label={`${row.label} ${t("Remove")}`}
                         title={t("Remove")}
@@ -522,7 +519,6 @@ export function KeyboardSettings({
             <Button
               type="button"
               variant="outline"
-              size="sm"
               data-iori-action="keyboard-key-add"
               onClick={addKey}
             >
@@ -601,10 +597,12 @@ function SortableKeyRow({
       data-iori-key-row={id}
       data-iori-dragging={isDragging || undefined}
     >
-      <button
-        ref={grip}
+      <Button
         type="button"
-        className="grid size-10 shrink-0 cursor-grab touch-none place-items-center rounded-md border-0 bg-transparent text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 active:cursor-grabbing"
+        variant="ghost"
+        size="icon-xs"
+        ref={grip}
+        className="size-10 cursor-grab touch-none text-muted-foreground active:cursor-grabbing"
         {...attributes}
         {...listeners}
         aria-label={`${label} ${gripTitle}`}
@@ -620,7 +618,7 @@ function SortableKeyRow({
         }}
       >
         <GripVertical className="size-3.5" aria-hidden="true" />
-      </button>
+      </Button>
       {children}
     </div>
   );

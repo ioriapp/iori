@@ -7,7 +7,13 @@ ioriは、作業先のiori Hostへ手元のiori Clientから接続し、Agentと
 
 同じマシンでも別のマシンでも、ユーザーが開発内容を理解して続けられる。一人がPCとMobileを行き来する使い方を対象とし、ユーザー同士の共同操作は提供しない。
 
-PCアプリ（Client）とHostはWindows・Linux（x64）とmacOS（Apple Silicon）に対応する。AndroidとiPhoneでは[セルフホスト WebUI](design/self-hosted-webui.md)をブラウザまたはホーム画面のアプリ（PWA）として使う。WebUIはPCでも使える。Windows・Linux・macOSではPCアプリの「設定」→「モバイルとWebUI」から `iori-web` を導入・管理できる。別のサーバーでも手動で起動できる。ユーザー自身のLAN・VPN内でブラウザとHostを登録する。Tailscale Serveの設定は読み取り専用で、Funnelによる公開を検出した場合は導入と招待を拒否する。AndroidアプリのAPK配布は終了し、[WebUIへの移行手順](../guides/self-hosted-webui.ja.md#android-アプリから移行する)を案内する。
+PCアプリ（Client）とHostはWindows・Linux（x64）とmacOS（Apple Silicon）に対応する。AndroidとiPhoneでは[セルフホスト WebUI](design/self-hosted-webui.md)をブラウザまたはホーム画面のアプリ（PWA）として使う。WebUIはPCでも使える。AndroidアプリのAPK配布は終了し、[WebUIへの移行手順](../guides/self-hosted-webui.ja.md#android-アプリから移行する)を案内する。
+
+Windows・Linux・macOSのPCアプリの「設定」→「モバイルとWebUI」から、手元のPCまたはSSHで接続できるLinux x64サーバーに `iori-web` を導入・管理できる。常時起動のサーバーでWebUIとHostを動かせば、ノートPCを閉じたあともスマートフォンからそのHostを操作できる。Linux ARM64やDockerで運用する場合は[Docker Compose](../guides/self-hosted-webui.ja.md#docker-compose)を使う。
+
+通常は1つのWebUIに複数のHostを登録する。登録したブラウザからはそのWebUIの全Hostを操作できる。同じマシンのHostの追加は既定でオフとする。予備や移行先として別のURLのWebUIも追加できる。ユーザー自身のLAN・VPN内で[HTTPSを設定](design/self-hosted-webui.md#webuiへのアクセス方法)し、招待のQRコードを1回読み取ってブラウザを登録する。モバイルでは登録後にホーム画面への追加を案内する。
+
+Tailscale Serveの転送先はWebUIと同じマシンの `127.0.0.1:<port>` に限る。PCアプリからのServe設定の参照は読み取り専用とする。「自分のHTTPS URL」では、リバースプロキシがWebUIと「同じマシン」（既定）なら `127.0.0.1:<port>`、「別のマシン」なら `0.0.0.0:<port>` でWebUIが接続を待ち受ける。「別のマシン」は信頼できるLANまたはVPN内で使い、ファイアウォールでプロキシからの接続だけを許可する。どちらのアクセス方法でも、Funnelによる公開を検出した場合は導入と招待を拒否する。
 
 AgentはClaude Code・Codex・Pi・OpenCode・Cursor CLI・Antigravity CLI・Grok Buildの7つに正式対応し、他のCLIもHostに入っていれば起動でき、値で書いた定義ファイルで足せる。どのCLIもCLI自身の画面（PTY）で使え、チームを含むioriの主な機能を使える。出せないのは、CLIが外へ出さない値（トークン数の集計など）だけである。Clientや `iori-web` からHostにはLAN・VPN経由で接続し、直接接続できないときはユーザーが用意したRelayを使える。ブラウザから `iori-web` への接続にはRelayを使えない。複数Hostを同時に使える。
 
@@ -43,6 +49,16 @@ Hostの既定の表示名は、macOSではコンピュータ名を優先し、Wi
 Clientの更新確認・取得・入替を変える時は[Clientの自己更新](design/client-update.md)を読む。ClientからのHostの更新を変える時は[ClientからのHostの更新](design/host-update.md)を読む。
 招待・複数Host・接続状態・通知を変える時は[接続](design/connection.md)、切断時の表示や復帰を変える時は[Hostとの接続が切れた時の表示](design/host-recovery.md)を読む。
 
+## 設定と更新
+
+[設定](design/settings.md)の上端には4つのタブを置く。PCアプリは「このデバイス」「Host」「ワークスペース」「モバイルとWebUI」、WebUIは「このブラウザ」「Host」「ワークスペース」「ブラウザ」とする。全体の設定は更新の有無にかかわらず、PCアプリでは「一般」、PCのWebUIでは「表示」、モバイルでは「このブラウザ」の一覧を開く。
+
+PCの「Host」「ワークスペース」は左に一覧、右に選択中の詳細を表示する。設定で別のHostを選んでも作業画面のHostは切り替わらない。モバイルの各タブは一覧と詳細の最大2階層で、「ブラウザ」は1画面とする。
+
+Hostの詳細は「接続」「デバイス」「連携」「Webプレビュー」「バージョン」と末尾の「一覧から削除」、ワークスペースの詳細は「コマンド」「ファイル」「Git」（Gitリポジトリのみ）をそれぞれ1ページに並べる。長い詳細はヘッダーの「目次」から各節へ移動できる。節ごとに保存でき、複数の節に未保存の変更がある状態で画面を離れるときは「すべて保存」「保存しない」「キャンセル」を選べる。
+
+更新のインジケーターは全体の歯車から「一般」または「Host」タブへ、Hostでは対象の行から「バージョン」まで表示する。更新可能なHostの行の歯車は「バージョン」を直接開く。「Host」の一覧上部から接続済みのHostを[まとめて更新](design/host-update.md#host一覧からまとめて更新する)できる。作業を中断するHostは対象の作業を表示し、停止の確認を待つ。
+
 ## 対象と画面
 
 ユーザーはHostのフォルダーを最近使ったCLIの候補やパス入力で探して開け、新しいフォルダーの作成もできる。Gitリポジトリはworktreeを使い、Gitでないフォルダーもそのまま扱える。Hostの許可フォルダーは持たず、Agentが触れる範囲はCLI自身の許可に任せる。
@@ -74,7 +90,7 @@ CLI自身の画面で依頼を送り、応答を読む。起動・状態・再�
 
 会話にチームを付けると、親Agentが子Agentへ委譲し、ユーザーは各子の会話と変更を確かめられる。チームは回し方の事前定義で、複数のプロジェクトで使い回し、記録を後から見返して改善できる。Host全体の同時実行の上限は、CLI・プロバイダー・モデルの単位に加えて、利用枠のグループやCLI全体の利用枠の単位でも設定できる。利用枠の単位は委譲された子だけを数え、別のCLIのモデルが同じ利用枠を使う場合はその上限を共有する。チームの項目・子の割り当て・同時実行の上限・親の判定と記録を変える時は[チーム](design/teams.md)、委譲・停止・親への知らせ・子の表示を変える時は[Linked Agent](design/linked-agents.md)、会話の状況を一目で知るタブを変える時は[Board](design/board.md)、委譲の記録を見返す画面を変える時は[Records](design/records.md)、チームの選択・編集・保存を変える時は[チームの編集画面](design/team-editor.md)を読む。
 
-親・子のTerminalに直接入力している間やIMEの変換中、CLIの承認待ち・質問待ちは、[チームの通知](design/linked-agents.md#親への知らせ)の自動送信を保留する。Terminal下端に保留件数を表示し、「詳細」から一覧を確認できる。
+親・子のTerminalに直接入力している間やIMEの変換中、CLIの承認待ち・質問待ちは、[チームの通知](design/linked-agents.md#親への知らせ)の自動送信を保留する。Terminalの右上に保留件数を表示し、「詳細」から一覧を確認できる。
 
 添付の操作・保存を変える時は[添付](design/attachments.md)、Pi固有の会話や準備を変える時は[Pi](design/pi.md)を読む。
 

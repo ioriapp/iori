@@ -72,7 +72,7 @@ export function AutomationDialogs({
             <Button
               type="button"
               variant="outline"
-              className="max-md:min-h-11 max-md:w-full"
+              className="max-md:w-full"
               disabled={regeneratingPending}
               onClick={() => onRegenerateOpenChange(false)}
             >
@@ -82,7 +82,7 @@ export function AutomationDialogs({
               type="button"
               disabled={working}
               pending={regeneratingPending}
-              className="max-md:min-h-11 max-md:w-full"
+              className="max-md:w-full"
               onClick={onRegenerate}
             >
               {t("Regenerate")}
@@ -98,7 +98,7 @@ export function AutomationDialogs({
         }}
       >
         <DialogContent
-          className="overflow-hidden sm:max-w-[640px]"
+          className="overflow-hidden sm:max-w-160"
           data-iori-view="automation-received"
         >
           <DialogHeader>
@@ -125,7 +125,7 @@ export function AutomationDialogs({
                   <div className="text-xs font-medium text-foreground">
                     {t(label)}
                   </div>
-                  <pre className="m-0 block min-w-0 overflow-x-auto rounded-md border border-border-subtle bg-terminal p-2.5 font-mono text-2xs leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] text-terminal-foreground">
+                  <pre className="m-0 block min-w-0 overflow-x-auto rounded-md border border-border-subtle bg-terminal p-2.5 font-mono text-2xs leading-relaxed whitespace-pre-wrap wrap-anywhere text-terminal-foreground">
                     {value}
                   </pre>
                 </div>
@@ -152,7 +152,7 @@ export function AutomationDialogs({
           className="max-md:top-auto max-md:bottom-3 max-md:w-[calc(100%-1.5rem)] max-md:max-w-none max-md:translate-y-0 sm:max-w-md"
         >
           <DialogHeader>
-            <DialogTitle className="[overflow-wrap:anywhere]">
+            <DialogTitle className="wrap-anywhere">
               {savedName
                 ? t("Delete the automation “{name}”?").replace(
                     "{name}",
@@ -175,7 +175,7 @@ export function AutomationDialogs({
             <Button
               type="button"
               variant="outline"
-              className="max-md:min-h-11 max-md:w-full"
+              className="max-md:w-full"
               disabled={deletingPending}
               onClick={() => onDeletingChange(false)}
             >
@@ -185,7 +185,7 @@ export function AutomationDialogs({
               type="button"
               variant="destructive"
               data-iori-action="automation-delete-confirm"
-              className="max-md:min-h-11 max-md:w-full"
+              className="max-md:w-full"
               onClick={onDelete}
               disabled={working}
               pending={deletingPending}

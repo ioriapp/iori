@@ -168,7 +168,7 @@ export async function workspaceScenario({
       (await screen.visible('[data-iori-field="invitation"]')),
   );
   if (!(await screen.visible('[data-iori-field="invitation"]'))) {
-    await openSettingsSection(screen, "open-connection");
+    await openSettingsSection(screen, "hosts");
     await screen.click(action("register-new-host"));
   }
   if (await screen.visible(action("connect-invitation")))
@@ -300,7 +300,7 @@ export async function workspaceScenario({
     "別worktreeから戻ると元の配置が戻る",
   );
   await record("Client再起動とworktree往復で配置を保持");
-  await screen.click(action("settings-open"));
+  await openSettingsSection(screen, "display");
   await screen.click(action("display-language"));
   await screen.click('[data-iori-option="language-en"]');
   await waitFor(() => screen.evaluate("document.documentElement.lang==='en'"));
@@ -330,16 +330,18 @@ export async function workspaceScenario({
     '[data-iori-view="terminal"][data-iori-stream-state="ready"]',
   );
   await shot("terminal-ja-dark");
-  await screen.click(action("settings-open"));
+  await openSettingsSection(screen, "display");
   await screen.click(action("display-theme"));
   await screen.click('[data-iori-option="theme-light"]');
   await waitFor(() =>
     screen.evaluate("!document.documentElement.classList.contains('dark')"),
   );
   await shot("settings-ja-light");
-  await screen.click(action("settings-keyboard"));
-  await screen.wait('[data-iori-view="keyboard-settings"]');
-  await shot("settings-keyboard-ja-light");
+  if (mobile) {
+    await openSettingsSection(screen, "keyboard");
+    await screen.wait('[data-iori-view="keyboard-settings"]');
+    await shot("settings-keyboard-ja-light");
+  }
   await screen.key("Escape");
   await waitFor(
     async () => !(await screen.visible('[data-iori-view="settings"]')),
@@ -388,8 +390,7 @@ export async function workspaceScenario({
     await screen.wait(mobileView("files"));
     await shot("mobile-workspace");
     await openSidebar(screen);
-    await screen.click(action("settings-open"));
-    await screen.click(action("settings-keyboard"));
+    await openSettingsSection(screen, "keyboard");
     await screen.input(
       '[data-iori-field="keyboard-text"]',
       say(hostOs, "決まった文字列キー").slice(0, -1),

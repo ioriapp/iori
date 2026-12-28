@@ -115,7 +115,7 @@ export function SplitPane({
           aria-valuemax={Math.round(max)}
           aria-valuenow={Math.round(ratio)}
           aria-label={translator(locale)("List width")}
-          className="reading-divider relative w-px flex-none cursor-col-resize touch-none bg-border transition-colors before:absolute before:inset-y-0 before:-inset-x-[3px] before:z-[2] before:content-[''] hover:bg-primary/50 focus-visible:outline-2 focus-visible:outline-ring"
+          className="reading-divider relative w-px flex-none cursor-col-resize touch-none bg-border transition-colors before:absolute before:inset-y-0 before:-inset-x-[3px] before:z-2 before:content-[''] hover:bg-primary/50 focus-visible:outline-2 focus-visible:outline-ring"
           onPointerDown={(event) => {
             if (event.button !== 0 || !event.isPrimary) return;
             event.currentTarget.setPointerCapture(event.pointerId);

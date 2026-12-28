@@ -1,3 +1,4 @@
+import type { MobileWebUiPreselect } from "../settings/shared.tsx";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   compareVersions,
@@ -67,7 +68,7 @@ export function HostSetupDialog({
   onCompleted?: (completion: SetupCompletion) => void;
   onInvitation?: () => void;
   onOpenWindowsSettings?: () => void;
-  onOpenMobileWebUi?: () => void;
+  onOpenMobileWebUi?: (target: MobileWebUiPreselect) => void;
 }) {
   const state = useSyncExternalStore(
     connection.subscribe,
@@ -182,7 +183,14 @@ export function HostSetupDialog({
     notices.show({
       key: registered,
       action: openWebUi
-        ? { label: callbacks.current.t("Use on a smartphone…"), run: openWebUi }
+        ? {
+            label: callbacks.current.t("Use on a smartphone…"),
+            run: () =>
+              openWebUi({
+                hostPublicKey: registered,
+                hostName: host?.hostName,
+              }),
+          }
         : undefined,
       text: message(
         callbacks.current.t,
@@ -288,6 +296,7 @@ export function HostSetupDialog({
         onName={setName}
         onLocal={() => setRemote(false)}
         onClose={onClose}
+        onOpenMobileWebUi={onOpenMobileWebUi}
         onCompleted={onCompleted}
         onInvitation={onInvitation}
         onOpenWindowsSettings={onOpenWindowsSettings}
@@ -400,7 +409,10 @@ export function HostSetupDialog({
             className="justify-self-start"
             onClick={() => {
               close();
-              openWebUi();
+              openWebUi({
+                hostPublicKey: registered,
+                hostName: local?.host?.hostName,
+              });
             }}
           >
             {t("Use on a smartphone…")}
@@ -549,7 +561,7 @@ export function LocalHostConnections({
           className="grid max-w-full justify-items-start gap-2.5 pt-3"
           role="alert"
         >
-          <p className="m-0 text-xs leading-relaxed text-status-failed-text [overflow-wrap:anywhere]">
+          <p className="m-0 text-xs leading-relaxed text-status-failed-text wrap-anywhere">
             {t(localStatusError())}
           </p>
           <Button
@@ -571,7 +583,7 @@ export function LocalHostConnections({
           </p>
         ) : (
           <>
-            <p className="m-0 text-xs leading-relaxed font-normal text-muted-foreground [overflow-wrap:anywhere]">
+            <p className="m-0 text-xs leading-relaxed font-normal text-muted-foreground wrap-anywhere">
               {t(
                 "Windows will ask for administrator approval to allow other devices to connect.",
               )}
@@ -600,7 +612,7 @@ export function LocalHostConnections({
         {failed && (
           <p
             role="alert"
-            className="m-0 text-xs leading-relaxed text-status-failed-text [overflow-wrap:anywhere]"
+            className="m-0 text-xs leading-relaxed text-status-failed-text wrap-anywhere"
           >
             {t(
               "Could not allow connections. This PC can connect. To connect from other devices, select “Allow connections from other devices” in Connection settings.",

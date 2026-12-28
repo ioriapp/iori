@@ -1,3 +1,4 @@
+import { MasterDetailLayout } from "../components/NavList.tsx";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   DndContext,
@@ -7,7 +8,6 @@ import {
   useSensors,
 } from "@dnd-kit/core";
 import { arrayMove, sortableKeyboardCoordinates } from "@dnd-kit/sortable";
-import { cn } from "cn";
 import {
   applyModelReplacementToTeam,
   nameOrder,
@@ -941,10 +941,7 @@ export function TeamEditor({
   };
 
   const roleMenu = (r: Role, teamId: string) => (
-    <ActionsMenu
-      label="Role actions"
-      size={isMobile ? "icon-touch" : "icon-sm"}
-    >
+    <ActionsMenu label="Role actions">
       <DropdownMenuItem
         onSelect={() =>
           roleAction(teamId, () => {
@@ -1216,8 +1213,10 @@ export function TeamEditor({
         );
 
   return (
-    <section
-      className="flex h-full min-h-0 min-w-0 flex-1 overflow-hidden bg-background"
+    <MasterDetailLayout
+      as="section"
+      mobileDetail={mobileDetail}
+      className="h-full"
       aria-label={t("AI Agents/Teams")}
       data-active={active}
       data-iori-view="teams-editor"
@@ -1255,8 +1254,6 @@ export function TeamEditor({
             <Button
               type="button"
               variant="outline"
-              size="sm"
-              className="min-h-10"
               disabled={working}
               onClick={() => undo(record)}
             >
@@ -1264,10 +1261,9 @@ export function TeamEditor({
             </Button>
             <Button
               type="button"
-              size="sm"
               disabled={working}
               pending={workingOn === "save" && record === selectedRecord}
-              className="team-save-button min-h-10"
+              className="team-save-button"
               data-iori-action="team-save"
               onClick={() =>
                 withTreeTeam(record, "overview", () => void save(record))
@@ -1280,17 +1276,12 @@ export function TeamEditor({
       />
 
       {/* Right Main Surface */}
-      <div
-        className={cn(
-          "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background",
-          !mobileDetail && "mobile:hidden",
-        )}
-      >
-        <div className="hidden min-h-12 shrink-0 items-center gap-1.5 border-b border-border bg-background px-1.5 mobile:flex short-landscape:min-h-[44px]">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
+        <div className="hidden min-h-12 shrink-0 items-center gap-1.5 border-b border-border bg-background px-1.5 mobile:flex short-landscape:min-h-touch-lg">
           {!(team && selection.page === "team" && selectedRecord) && (
             <Button
               variant="ghost"
-              size="icon-touch"
+              size="icon"
               aria-label={t("Back")}
               onClick={() => setMobileDetail(false)}
             >
@@ -1340,7 +1331,7 @@ export function TeamEditor({
 
         {/* Inline Status / Error Banners */}
         {(draftError || loadError || message) && (
-          <div className="mx-auto flex w-full max-w-[960px] shrink-0 flex-col gap-2 px-6 pt-3 mobile:px-4">
+          <div className="mx-auto flex w-full max-w-240 shrink-0 flex-col gap-2 px-6 pt-3 mobile:px-4">
             {draftError && (
               <InlineAlertBanner
                 message={t(
@@ -1518,7 +1509,7 @@ export function TeamEditor({
                             /^\s*(?:error|fatal)\b/iu.test(line),
                           ) && (
                           <p
-                            className="mt-1 font-mono text-2xs whitespace-pre-wrap [overflow-wrap:anywhere] text-muted-foreground"
+                            className="mt-1 font-mono text-2xs whitespace-pre-wrap wrap-anywhere text-muted-foreground"
                             data-iori-model-error-summary
                           >
                             {catalogs[cli.id].errorDetail
@@ -1538,7 +1529,6 @@ export function TeamEditor({
                     <Button
                       type="button"
                       variant="outline"
-                      size="sm"
                       pending={loadingModels[cli.id]}
                       data-iori-action="retry-models"
                       onClick={() => onRetryModels(cli.id)}
@@ -1874,6 +1864,6 @@ export function TeamEditor({
           })
         }
       />
-    </section>
+    </MasterDetailLayout>
   );
 }

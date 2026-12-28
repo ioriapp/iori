@@ -108,7 +108,7 @@ export function MiddleEllipsis({
       ref={element}
       className={
         twoLines
-          ? `line-clamp-2 text-balance whitespace-normal [overflow-wrap:anywhere] ${className}`
+          ? `line-clamp-2 text-balance whitespace-normal wrap-anywhere ${className}`
           : className
       }
       aria-label={text}

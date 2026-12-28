@@ -67,9 +67,7 @@ export function CiCancelDialog({
         className="max-md:top-auto max-md:bottom-3 max-md:w-[calc(100%-1.5rem)] max-md:max-w-none max-md:translate-y-0 max-md:p-4 sm:max-w-md"
       >
         <DialogHeader className="pr-0">
-          <DialogTitle className="[overflow-wrap:anywhere]">
-            {title}
-          </DialogTitle>
+          <DialogTitle className="wrap-anywhere">{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
         <DialogFooter className="mt-1">
@@ -78,7 +76,7 @@ export function CiCancelDialog({
             variant="outline"
             autoFocus
             disabled={submitting}
-            className="max-md:min-h-11 max-md:w-full max-md:text-sm"
+            className="max-md:w-full max-md:text-sm"
             onClick={() => onOpenChange(false)}
           >
             {t("Keep running")}
@@ -88,7 +86,7 @@ export function CiCancelDialog({
             variant="destructive"
             pending={submitting}
             data-iori-action="ci-cancel-confirm"
-            className="max-md:min-h-11 max-md:w-full max-md:text-sm"
+            className="max-md:w-full max-md:text-sm"
             onClick={() => void confirm()}
           >
             {t("Cancel workflow")}

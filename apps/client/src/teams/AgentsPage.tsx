@@ -783,7 +783,6 @@ export function AgentsPage({
           <Button
             type="button"
             variant="outline"
-            size="sm"
             data-iori-action="cli-definition-cancel"
             onClick={() => setEditing(null)}
           >
@@ -791,7 +790,6 @@ export function AgentsPage({
           </Button>
           <Button
             type="button"
-            size="sm"
             pending={busy === "save"}
             data-iori-action="cli-definition-save"
             onClick={() => void saveEdit()}
@@ -928,7 +926,7 @@ export function AgentsPage({
                 <Button
                   type="button"
                   variant="ghost"
-                  size="icon-sm"
+                  size="icon"
                   className="text-muted-foreground hover:text-foreground [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
                   aria-label={t("CLI actions")}
                   data-iori-action="cli-actions"
@@ -1019,7 +1017,6 @@ export function AgentsPage({
                   <Button
                     type="button"
                     variant="outline"
-                    size="sm"
                     data-iori-action="cli-definition-edit"
                     onClick={() =>
                       startEdit(cli.id, cli.simple, cli.definition, files)
@@ -1087,7 +1084,6 @@ export function AgentsPage({
                   <Button
                     type="button"
                     variant="outline"
-                    size="sm"
                     data-iori-action="cli-definition-cancel"
                     onClick={() => setEditing(null)}
                   >
@@ -1095,7 +1091,6 @@ export function AgentsPage({
                   </Button>
                   <Button
                     type="button"
-                    size="sm"
                     pending={busy === "save"}
                     data-iori-action="cli-definition-save"
                     onClick={() => void saveEdit()}
@@ -1132,11 +1127,11 @@ export function AgentsPage({
             <span className="truncate font-heading text-sm font-semibold text-foreground">
               {item.folder}
             </span>
-            <span className="text-xs text-foreground [overflow-wrap:anywhere]">
+            <span className="text-xs text-foreground wrap-anywhere">
               {t("Failed to load the definition")}
             </span>
             <span
-              className="text-xs text-muted-foreground [overflow-wrap:anywhere]"
+              className="text-xs text-muted-foreground wrap-anywhere"
               data-iori-state="cli-failed-reason"
             >
               <ReasonText reason={item.reason} />
@@ -1148,7 +1143,6 @@ export function AgentsPage({
             <Button
               type="button"
               variant="outline"
-              size="sm"
               data-iori-action="cli-definition-edit"
               onClick={() => startEdit(item.folder, undefined, item.definition)}
             >
@@ -1157,7 +1151,6 @@ export function AgentsPage({
             <Button
               type="button"
               variant="destructive"
-              size="sm"
               data-iori-action="cli-definition-delete"
               onClick={() => {
                 setDialogMessage("");
@@ -1183,7 +1176,7 @@ export function AgentsPage({
 
   const addForm = (state: Adding) => {
     const methodClass =
-      "h-auto min-h-8 max-w-full grow px-3 py-1 text-xs whitespace-normal pointer-coarse:min-h-[40px]";
+      "h-auto min-h-8 max-w-full grow px-3 py-1 text-xs whitespace-normal pointer-coarse:min-h-touch";
     const update = (changes: Partial<Adding>) =>
       setAdding({
         ...state,
@@ -1244,7 +1237,7 @@ export function AgentsPage({
           <FlatSettingRow stacked label={t("Definition JSON")} className="py-3">
             <div className="flex flex-col gap-2">
               <Textarea
-                className="max-h-96 min-h-36 overflow-auto font-mono text-xs whitespace-pre-wrap [field-sizing:fixed] [overflow-wrap:anywhere]"
+                className="max-h-96 min-h-36 overflow-auto font-mono text-xs whitespace-pre-wrap field-sizing-fixed wrap-anywhere"
                 aria-label={t("Definition JSON")}
                 aria-invalid={!!state.reason}
                 data-iori-field="cli-definition-json"
@@ -1280,7 +1273,6 @@ export function AgentsPage({
           <Button
             type="button"
             variant="outline"
-            size="sm"
             data-iori-action="cli-add-cancel"
             onClick={() => setAdding(null)}
           >
@@ -1288,7 +1280,6 @@ export function AgentsPage({
           </Button>
           <Button
             type="button"
-            size="sm"
             pending={busy === "add"}
             data-iori-action="cli-add-submit"
             onClick={() => void add()}
@@ -1310,7 +1301,7 @@ export function AgentsPage({
         : "empty";
 
   return (
-    <div className="mx-auto flex w-full max-w-[960px] min-w-0 flex-col gap-6 px-6 py-5 max-md:px-4 max-md:py-4">
+    <div className="mx-auto flex w-full max-w-240 min-w-0 flex-col gap-6 px-6 py-5 max-md:px-4 max-md:py-4">
       <FlatPageHeader
         title={t("AI Agents")}
         bordered={false}
@@ -1322,12 +1313,7 @@ export function AgentsPage({
           role="alert"
         >
           <p>{t("Could not load CLIs. Retry.")}</p>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={onRetryList}
-          >
+          <Button type="button" variant="outline" onClick={onRetryList}>
             {t("Retry")}
           </Button>
         </div>
@@ -1349,7 +1335,6 @@ export function AgentsPage({
           <Button
             type="button"
             variant="outline"
-            size="sm"
             pending={loading}
             onClick={onRetryList}
           >
@@ -1412,7 +1397,6 @@ export function AgentsPage({
             <Button
               type="button"
               variant="outline"
-              size="sm"
               data-iori-action="cli-add-open"
               onClick={openAddForm}
             >

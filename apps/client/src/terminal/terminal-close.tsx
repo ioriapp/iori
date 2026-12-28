@@ -135,7 +135,7 @@ export function useTerminalClose({
         className="overflow-hidden max-md:top-auto max-md:bottom-3 max-md:w-[calc(100%-1.5rem)] max-md:max-w-none max-md:translate-y-0 max-md:p-4 sm:max-w-md"
       >
         <DialogHeader className="min-w-0 shrink-0 pr-0">
-          <DialogTitle className="[overflow-wrap:anywhere]">
+          <DialogTitle className="wrap-anywhere">
             {confirmation?.isTeamParent
               ? t("Close terminal")
               : confirmation?.command
@@ -177,7 +177,7 @@ export function useTerminalClose({
                 </DialogDescription>
               </Warning>
               {confirmation.command && (
-                <span className="text-xs font-medium text-status-waiting-text [overflow-wrap:anywhere]">
+                <span className="text-xs font-medium text-status-waiting-text wrap-anywhere">
                   {t("Running {command}").replace(
                     "{command}",
                     () => confirmation.command!,
@@ -193,7 +193,7 @@ export function useTerminalClose({
                     aria-hidden="true"
                     className="size-3.5 shrink-0 text-muted-foreground"
                   />
-                  <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                  <span className="min-w-0 flex-1 wrap-anywhere">
                     {child.name}
                   </span>
                   <span className="shrink-0 font-medium text-status-waiting-text">
@@ -220,7 +220,7 @@ export function useTerminalClose({
             ref={cancelButton}
             variant="outline"
             data-iori-action="terminal-cancel-close"
-            className="max-md:min-h-11 max-md:w-full max-md:text-sm"
+            className="max-md:w-full max-md:text-sm"
             disabled={busy}
             onClick={cancel}
           >
@@ -229,7 +229,7 @@ export function useTerminalClose({
           <Button
             variant="destructive"
             data-iori-action="terminal-confirm-close"
-            className="max-md:min-h-11 max-md:w-full max-md:text-sm"
+            className="max-md:w-full max-md:text-sm"
             pending={busy}
             onClick={() =>
               confirmation &&

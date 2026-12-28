@@ -59,7 +59,7 @@ export function ExternalEditorGeneralSettings({
           >
             <SelectTrigger
               aria-label={label}
-              className="max-w-full min-w-0 whitespace-normal data-[size=default]:h-auto data-[size=default]:min-h-8 *:data-[slot=select-value]:min-w-0"
+              className="max-w-full min-w-0 whitespace-normal h-auto min-h-7 *:data-[slot=select-value]:min-w-0"
             >
               <SelectValue />
             </SelectTrigger>
@@ -79,7 +79,7 @@ export function ExternalEditorGeneralSettings({
                   value={editor.id}
                   textValue={editor.name}
                 >
-                  <span className="min-w-0 [overflow-wrap:anywhere]">
+                  <span className="min-w-0 wrap-anywhere">
                     {editor.name}
                     {editor.showPath && (
                       <span className="block font-mono text-xs text-muted-foreground">

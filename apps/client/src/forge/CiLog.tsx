@@ -1,3 +1,4 @@
+import { ItemButton } from "../components/ui/item-button.tsx";
 import { translator } from "../i18n.ts";
 import {
   useCallback,
@@ -155,6 +156,7 @@ function renderLogLineContent(
   }
   if (links.length === 0 && matches.length === 0) {
     return line.spans.map((span, at) => (
+      // eslint-disable-next-line shadcn/no-inline-styles -- Render the ANSI colors and attributes of each CI log span.
       <span key={at} style={spanStyle(span.style, palette)}>
         {span.text}
       </span>
@@ -196,6 +198,7 @@ function renderLogLineContent(
     const styled = (
       <span
         key={start}
+        // eslint-disable-next-line shadcn/no-inline-styles -- Match the original ANSI span across link and search boundaries.
         style={span ? spanStyle(span.style, palette) : undefined}
       >
         {text}
@@ -233,18 +236,18 @@ function renderLogLineContent(
         j += 1;
       }
       nodes.push(
-        <button
+        <ItemButton
+          kind="inline"
           key={`link:${link.start}`}
-          type="button"
           data-iori-action="ci-log-file-link"
           data-path={link.path}
           data-line={link.line}
           title={`${link.path}:${link.line}`}
-          className="inline-block cursor-pointer border-0 bg-transparent p-0 text-left font-mono text-inherit underline decoration-current/50 underline-offset-2 hover:text-primary focus-visible:outline-1 focus-visible:outline-ring mobile:min-h-10 mobile:min-w-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10"
+          className="inline-block p-0 text-left font-mono text-inherit underline decoration-current/50 underline-offset-2 hover:text-primary focus-visible:outline-1 focus-visible:outline-ring mobile:min-h-10 mobile:min-w-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10"
           onClick={() => onOpenFile(link.path, link.line, link.column)}
         >
           {linkPieces}
-        </button>,
+        </ItemButton>,
       );
       i = j;
     } else {
@@ -302,9 +305,9 @@ function Steps({
         data-open={open}
       >
         <CollapsibleTrigger asChild>
-          <button
-            type="button"
-            className="flex min-h-7 w-full cursor-pointer items-center gap-1.5 border-0 bg-transparent px-3 py-1 text-left text-xs font-semibold text-muted-foreground transition-colors [@media(hover:hover)]:hover:bg-muted mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
+          <ItemButton
+            kind="row"
+            className="min-h-7 w-full items-center gap-1.5 px-3 py-1 text-xs font-semibold text-muted-foreground [@media(hover:hover)]:hover:bg-muted mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
             aria-expanded={open}
             data-iori-action="ci-steps-toggle"
           >
@@ -323,7 +326,7 @@ function Steps({
                 <span className="min-w-0 truncate">{current.name}</span>
               </span>
             )}
-          </button>
+          </ItemButton>
         </CollapsibleTrigger>
         <CollapsibleContent>
           {/* The steps take at most about eight rows by default; dragging sets an explicit height. */}
@@ -362,17 +365,17 @@ function Steps({
               );
               if (targetLine !== undefined && onJumpStep) {
                 return (
-                  <button
+                  <ItemButton
+                    kind="row"
                     key={index}
-                    type="button"
-                    className="flex min-h-6.5 w-full cursor-pointer items-center gap-2 border-0 bg-transparent py-0.5 pr-3 pl-7 text-left text-xs transition-colors outline-none hover:bg-muted/70 focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:ring-inset mobile:min-h-10 [@media(pointer:coarse)]:min-h-10"
+                    className="min-h-6.5 w-full items-center gap-2 py-0.5 pr-3 pl-7 text-xs hover:bg-muted/70 mobile:min-h-10 [@media(pointer:coarse)]:min-h-10"
                     data-current={step === current || undefined}
                     data-iori-action="ci-step-jump"
                     data-iori-ci-step={step.name}
                     onClick={() => onJumpStep(targetLine)}
                   >
                     {content}
-                  </button>
+                  </ItemButton>
                 );
               }
               return (
@@ -396,7 +399,7 @@ function Steps({
               activeHeight !== undefined ? Math.round(activeHeight) : undefined
             }
             data-iori-action="ci-steps-resize"
-            className="relative h-px flex-none cursor-row-resize touch-none bg-border transition-colors before:absolute before:inset-x-0 before:-inset-y-[3px] before:z-[2] before:content-[''] hover:bg-primary/50 focus-visible:outline-2 focus-visible:outline-ring [@media(pointer:coarse)]:before:-inset-y-2"
+            className="relative h-px flex-none cursor-row-resize touch-none bg-border transition-colors before:absolute before:inset-x-0 before:-inset-y-[3px] before:z-2 before:content-[''] hover:bg-primary/50 focus-visible:outline-2 focus-visible:outline-ring [@media(pointer:coarse)]:before:-inset-y-2"
             onDoubleClick={() => {
               setDragHeight(undefined);
               onHeight?.(undefined);
@@ -848,7 +851,7 @@ export function CiLog({
     <>
       <div
         className={cn(
-          "grid min-h-0 grid-cols-[minmax(0,1fr)] auto-rows-max overflow-y-auto",
+          "grid min-h-0 grid-cols-1 auto-rows-max overflow-y-auto",
           !findOpen &&
             showLogTools &&
             "short-landscape:@md/ci:grid-cols-[minmax(0,1fr)_auto]",
@@ -907,7 +910,7 @@ export function CiLog({
                 />
                 {query.trim().length > 0 && (
                   <span
-                    className="max-w-[35%] shrink-0 text-2xs text-muted-foreground tabular-nums [overflow-wrap:anywhere]"
+                    className="max-w-7/20 shrink-0 text-2xs text-muted-foreground tabular-nums wrap-anywhere"
                     data-iori-part="ci-log-find-count"
                   >
                     {searchMatches.length > 0
@@ -1015,7 +1018,6 @@ export function CiLog({
           {job.url && (
             <Button
               variant="outline"
-              size="sm"
               className="mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
               data-iori-action="ci-log-open-browser"
               onClick={() => void native.openUrl(job.url!)}
@@ -1060,7 +1062,7 @@ export function CiLog({
                     className={cn(
                       "flex min-h-[22px] items-center gap-2 px-4 font-sans",
                       wrap
-                        ? "whitespace-pre-wrap [overflow-wrap:anywhere]"
+                        ? "whitespace-pre-wrap wrap-anywhere"
                         : "whitespace-pre",
                     )}
                     data-loading
@@ -1093,7 +1095,7 @@ export function CiLog({
                   className={cn(
                     "min-h-[22px] px-4",
                     wrap
-                      ? "whitespace-pre-wrap [overflow-wrap:anywhere]"
+                      ? "whitespace-pre-wrap wrap-anywhere"
                       : "whitespace-pre",
                     line.kind === "error" && "text-status-failed-text",
                     line.kind === "warning" && "text-status-waiting-text",

@@ -126,7 +126,7 @@ export function ForgeAction({
     <Button
       type="button"
       variant="outline"
-      size={compact ? "xs" : "sm"}
+      size={compact ? "xs" : "default"}
       className={cn(!compact && "[@media(pointer:coarse)]:min-h-10", className)}
       {...props}
     />
@@ -146,8 +146,8 @@ export function ForgeNotice({
     <div
       className={cn(
         failed
-          ? "m-4 flex flex-col items-center justify-center gap-3 rounded-md border border-status-failed-border bg-status-failed-bg/35 px-6 py-9 text-center text-sm text-foreground [&_p]:m-0 [&_p]:[overflow-wrap:anywhere]"
-          : "m-0 flex flex-1 flex-col items-center justify-center gap-3 px-6 py-12 text-center text-sm text-muted-foreground [&_p]:m-0 [&_p]:[overflow-wrap:anywhere]",
+          ? "m-4 flex flex-col items-center justify-center gap-3 rounded-md border border-status-failed-border bg-status-failed-bg/35 px-6 py-9 text-center text-sm text-foreground [&_p]:m-0 [&_p]:wrap-anywhere"
+          : "m-0 flex flex-1 flex-col items-center justify-center gap-3 px-6 py-12 text-center text-sm text-muted-foreground [&_p]:m-0 [&_p]:wrap-anywhere",
         className,
       )}
       {...props}
@@ -283,7 +283,7 @@ export function ForgeFailure({
   return (
     <div
       className={cn(
-        "flex min-w-0 max-w-full flex-wrap items-center gap-x-2.5 gap-y-1.5 rounded-md border border-status-failed-border bg-status-failed-bg/35 px-3 py-2 text-xs text-foreground [&_p]:m-0 [&_p]:min-w-0 [&_p]:max-w-full [&_p]:[overflow-wrap:anywhere]",
+        "flex min-w-0 max-w-full flex-wrap items-center gap-x-2.5 gap-y-1.5 rounded-md border border-status-failed-border bg-status-failed-bg/35 px-3 py-2 text-xs text-foreground [&_p]:m-0 [&_p]:min-w-0 [&_p]:max-w-full [&_p]:wrap-anywhere",
         className,
       )}
       role="alert"

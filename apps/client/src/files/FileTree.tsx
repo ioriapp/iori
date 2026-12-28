@@ -1065,7 +1065,7 @@ export function FileTree({
             />
             <Button
               variant="ghost"
-              size="icon-sm"
+              size="icon"
               className="mobile:size-11 [@media(pointer:coarse)]:size-11"
               aria-label={t("Clear filter")}
               data-iori-action="file-filter-clear"
@@ -1109,7 +1109,7 @@ export function FileTree({
               compact
               label={t("Loading")}
               rows={5}
-              className="pointer-events-none absolute inset-x-0 top-0 z-[1]"
+              className="pointer-events-none absolute inset-x-0 top-0 z-1"
             />
           )}
           {!connected && (loading || empty) ? (
@@ -1311,7 +1311,7 @@ export function FileTree({
                         "relative flex h-full cursor-pointer items-center gap-1.5 pr-2 pl-[calc(0.5rem+var(--indent))] text-xs whitespace-nowrap text-foreground select-none [--indent:min(25%,calc(var(--level,0)*0.75rem))] [@media(pointer:coarse)]:pr-0",
                         "before:pointer-events-none before:absolute before:inset-y-0 before:left-2 before:w-(--indent) before:bg-[repeating-linear-gradient(to_right,transparent_0_calc(0.75rem-1px),var(--border-subtle)_calc(0.75rem-1px)_0.75rem)] before:content-['']",
                         "[@media(hover:hover)]:hover:bg-muted/70",
-                        "group-data-[narrow=false]/split:data-[active]:bg-accent group-data-[narrow=false]/split:data-[active]:text-accent-foreground group-data-[narrow=false]/split:data-[active]:shadow-[inset_2px_0_0_var(--primary)]",
+                        "group-data-[narrow=false]/split:data-[active]:bg-sidebar-accent group-data-[narrow=false]/split:data-[active]:text-foreground group-data-[narrow=false]/split:data-[active]:shadow-[inset_2px_0_0_var(--primary)]",
                         "group-focus/virtual:data-[focused]:outline-1 group-focus/virtual:data-[focused]:-outline-offset-1 group-focus/virtual:data-[focused]:outline-ring",
                         "data-[drop-target]:bg-accent data-[drop-target]:outline-1 data-[drop-target]:-outline-offset-1 data-[drop-target]:outline-ring",
                       )}
@@ -1402,7 +1402,7 @@ export function FileTree({
                         <span
                           role="img"
                           className={cn(
-                            "ml-auto shrink-0 font-mono text-[10px] font-semibold",
+                            "ml-auto shrink-0 font-mono text-3xs font-semibold",
                             gitStatusColorClass(gitStatus),
                           )}
                           data-iori-git-status={gitStatus}
@@ -1424,7 +1424,7 @@ export function FileTree({
                       <Button
                         type="button"
                         variant="ghost"
-                        size="icon-sm"
+                        size="icon"
                         className="hidden h-full w-11 text-muted-foreground mobile:inline-flex [@media(pointer:coarse)]:inline-flex"
                         aria-label={t("More actions")}
                         aria-haspopup="menu"

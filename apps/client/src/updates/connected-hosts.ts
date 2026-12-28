@@ -7,6 +7,7 @@ import { connection } from "../connection.ts";
 import { native } from "../native.ts";
 import {
   prepareHostMaintenance,
+  needsStop,
   performHostMaintenance,
 } from "./host-controller.ts";
 
@@ -99,8 +100,7 @@ async function checkHost(key: string, version: string) {
     // Open CLIs and Terminals stop when the Terminal service is replaced; the
     // Version screen warns about that too, so only a Host with nothing to stop
     // updates without a confirmation.
-    if (!plan.targets.length && (plan.canContinue || !plan.hasOpenTerminals))
-      await confirmConnectedHostUpdate(key);
+    if (!needsStop(plan)) await confirmConnectedHostUpdate(key);
   } catch {
     change(
       key,

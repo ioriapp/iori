@@ -46,6 +46,8 @@ import {
   registrationNotice,
   rejectUsedInvitation,
   openSettingsSection,
+  settingsHosts,
+  selectedSettingsHost,
   openSidebar,
   relayConnection,
   dismissNotificationPrompt,
@@ -139,18 +141,9 @@ async function relayCli(client, cwd, prompt) {
 }
 
 async function hostChoices(client) {
-  await openSettingsSection(client.screen, "open-connection");
-  await client.screen.click('[data-iori-action="settings-host-select"]');
-  const keys = await client.screen.evaluate(
-    "[...document.querySelectorAll('[role=option][data-iori-host-key]')].map(e=>e.getAttribute('data-iori-host-key'))",
-  );
-  await client.screen.key("Escape");
-  return keys;
-}
-async function selectedHostKey(client) {
-  return client.screen.attribute(
-    '[data-iori-action="settings-host-select"]',
-    "data-iori-host-key",
+  await openSettingsSection(client.screen, "hosts");
+  return client.screen.evaluate(
+    `[...document.querySelectorAll(${JSON.stringify(settingsHosts)})].map(e=>e.getAttribute('data-iori-host-key'))`,
   );
 }
 async function safeShot(client, name) {
@@ -283,7 +276,7 @@ try {
     );
     await rejectUsedInvitation(android.screen, cli.invitation, an);
     await record(os, "使用済み招待の再利用を拒否・新しい招待の案内");
-    await openSettingsSection(win.screen, "open-connection");
+    await openSettingsSection(win.screen, "connection");
     cli = await cliForHost();
     if (os === "linux") {
       await cli.interrupt();
@@ -350,7 +343,7 @@ try {
         relays.pop();
       }
     }
-    await openSettingsSection(win.screen, "open-devices");
+    await openSettingsSection(win.screen, "devices");
     await win.screen.wait('[data-iori-state="new-device"]');
     await record(os, "この端末・新しい端末のインジケーター");
     await safeShot(win, os + "-windows-devices");
@@ -392,8 +385,8 @@ try {
     cli = await cliForHost();
     await register(win.screen, cli.invitation, wn);
     await cli.registered(wn);
-    await openSettingsSection(win.screen, "open-connection");
-    await openSettingsSection(android.screen, "open-connection");
+    await openSettingsSection(win.screen, "connection");
+    await openSettingsSection(android.screen, "connection");
     await host.stop();
     host = undefined;
     await waitFor(
@@ -416,8 +409,8 @@ try {
         return Date.now() - readyAt;
       }),
     );
-    await openSettingsSection(win.screen, "open-devices");
-    await openSettingsSection(android.screen, "open-devices");
+    await openSettingsSection(win.screen, "devices");
+    await openSettingsSection(android.screen, "devices");
     for (const client of [win, android]) {
       await waitFor(() =>
         client.screen.evaluate(
@@ -441,7 +434,6 @@ try {
       [android, an],
     ]) {
       const previousKeys = await hostChoices(client);
-      await openSettingsSection(client.screen, "open-connection");
       await client.screen.click('[data-iori-action="register-new-host"]');
       cli = await cliForHost();
       await register(client.screen, cli.invitation, name);
@@ -452,8 +444,14 @@ try {
         previousKeys.every((key) => currentKeys.includes(key)),
         true,
       );
-      assert.equal(previousKeys.includes(await selectedHostKey(client)), false);
-      assert.equal(currentKeys.includes(await selectedHostKey(client)), true);
+      assert.equal(
+        previousKeys.includes(await selectedSettingsHost(client.screen)),
+        false,
+      );
+      assert.equal(
+        currentKeys.includes(await selectedSettingsHost(client.screen)),
+        true,
+      );
     }
     await record(
       os,
@@ -461,14 +459,14 @@ try {
     );
     await win.stop();
     win = await startWindowsClient(state);
-    await openSettingsSection(win.screen, "open-devices");
+    await openSettingsSection(win.screen, "devices");
     await win.screen.wait('[data-iori-state="connected"]');
-    await win.screen.wait('[data-iori-state="this-device"]');
+    await win.screen.reveal('[data-iori-state="this-device"]');
     await android.stop();
     android = await startAndroidClient(apk, { install: false });
-    await openSettingsSection(android.screen, "open-devices");
+    await openSettingsSection(android.screen, "devices");
     await android.screen.wait('[data-iori-state="connected"]');
-    await android.screen.wait('[data-iori-state="this-device"]');
+    await android.screen.reveal('[data-iori-state="this-device"]');
     await record(os, "Clientを開き直して新Hostの選択を維持");
     results.matrix.push(
       { host: os, client: "Windows", flow: "1〜7", result: "passed" },

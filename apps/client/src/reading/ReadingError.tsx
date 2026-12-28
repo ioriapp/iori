@@ -44,12 +44,11 @@ export function ReadingError({
           <div className="flex size-8 items-center justify-center rounded-md border border-status-failed-border bg-status-failed-bg text-status-failed-text">
             <CircleAlert className="size-4" aria-hidden="true" />
           </div>
-          <span className="min-w-0 text-sm text-foreground [overflow-wrap:anywhere]">
+          <span className="min-w-0 text-sm text-foreground wrap-anywhere">
             {children}
           </span>
           <Button
             variant="outline"
-            size="sm"
             className="[@media(pointer:coarse)]:min-h-11"
             data-iori-action={action}
             onClick={onRetry}
@@ -64,12 +63,11 @@ export function ReadingError({
               className="size-3.5 flex-none text-status-failed-text"
               aria-hidden="true"
             />
-            <span className="min-w-0 [overflow-wrap:anywhere]">{children}</span>
+            <span className="min-w-0 wrap-anywhere">{children}</span>
           </div>
           <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5">
             <Button
               variant="outline"
-              size="sm"
               className="[@media(pointer:coarse)]:min-h-11"
               data-iori-action={action}
               onClick={onRetry}
@@ -79,7 +77,6 @@ export function ReadingError({
             {onDismiss && (
               <Button
                 variant="ghost"
-                size="sm"
                 className="[@media(pointer:coarse)]:min-h-11"
                 data-iori-action={dismissAction}
                 onClick={onDismiss}

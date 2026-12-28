@@ -6,7 +6,7 @@
     "apps/host/terminal-native/Cargo.toml": "9fb4b752358f088a7ce362fee2b1cb2035904e22b0657aa3bbfe30ccbda31873",
     "crates/iori-iroh-config/Cargo.toml": "8922013ae58173d5f63aef308ed7a800175bd9acbf5458a572343652effb2a52",
     "crates/iori-client-core/Cargo.toml": "9c9130b1dcf21542e7c834672e31e9a4a8f616b5f6cff1206befad5593710ee5",
-    "apps/web/Cargo.toml": "62eba8cfaadbf8b3e8af982476c407faee1bfa6201643eb6463395b7a5b53ae5",
+    "apps/web/Cargo.toml": "2da8736ec4106ecd184f5581fe39a27493abd1f385b4bbc63d4bc646969d03bc",
     "apps/web/Cargo.lock": "583fdfcfc565a278a990392d0aea1ec58b414875a0983d807b30158bce894fdf",
     "apps/client/src-tauri/Cargo.lock": "023fe6aca20ce0ffadd3c95b3c36d85273b1e12c54458a7cf9a233c3b37b02fa",
     "apps/client/src-tauri/Cargo.toml": "e7393192f0096632d7d1e099e0d18c37d3d3fb8b436978e5d01522f99e4a71f3",

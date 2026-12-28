@@ -389,3 +389,38 @@ async fn browser_preview_keeps_latest_binary_frame_and_rejects_oversized_payload
     assert!(String::from_utf8_lossy(&end).contains("1 MiB"));
     assert_eq!(read_frame(&mut recv).await.unwrap(), None);
 }
+
+#[tokio::test]
+async fn web_setup_targets_migrate_and_keep_only_public_metadata() {
+    let device = TestDevice::new();
+    let path = device.dir.join(DATABASE_FILE);
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE hosts(public_key TEXT PRIMARY KEY, host_name TEXT, addresses_json TEXT);
+         INSERT INTO hosts VALUES ('key', 'server', '[]');",
+        )
+        .unwrap();
+    let core = device.open().await;
+    assert_eq!(core.hosts().await.unwrap()[0].metadata.host_name, "server");
+    assert!(core.web_setup_targets().unwrap().is_empty());
+    let mut target: WebSetupTarget = serde_json::from_value(json!({
+        "id":random_uuid(),"kind":"ssh","sshDestination":"server","remoteUser":"dev",
+        "webPublicKey":"key","publicUrl":"https://example.org","listen":"127.0.0.1:8787","lastCheckedAt":42,
+        "coLocatedHost":{"publicKey":"host","hostName":"server","relay":{"token":"private-token"}},
+        "password":"private-password","passphrase":"private-passphrase","control":{"token":"private-control"},
+        "invite":{"code":"private-code"},"browsers":["private-name"],"logs":["private-log"]
+    })).unwrap();
+    core.save_web_setup_target(&target).unwrap();
+    target.ssh_destination = Some("alias".into());
+    core.save_web_setup_target(&target).unwrap();
+    drop(core);
+    assert!(!String::from_utf8_lossy(&fs::read(path).unwrap()).contains("private-"));
+    let reopened = device.open().await;
+    assert_eq!(
+        reopened.web_setup_targets().unwrap(),
+        std::slice::from_ref(&target)
+    );
+    reopened.remove_web_setup_target(&target.id).unwrap();
+    assert!(reopened.web_setup_targets().unwrap().is_empty());
+}

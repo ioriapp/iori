@@ -127,7 +127,6 @@ export function NotificationsSettings({
       {mobile && !notificationPermissionGranted && (
         <Button
           variant="outline"
-          size="sm"
           className="mt-4"
           data-iori-action="notifications-permission"
           onClick={onNotificationPermission}

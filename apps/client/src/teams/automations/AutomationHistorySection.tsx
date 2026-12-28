@@ -67,12 +67,13 @@ export function AutomationHistorySection({
       tabIndex={-1}
       aria-label={t("History")}
       title={t("History")}
-      className="scroll-mt-4 [overflow-wrap:anywhere]"
+      className="scroll-mt-4 wrap-anywhere"
       bodyClassName="border-t-0 divide-y-0"
       data-iori-view="automation-history"
     >
       {status === "error" && !historyState.retryBefore && alert}
       <AsyncState
+        align="start"
         mode={mode}
         t={t}
         compact
@@ -141,7 +142,6 @@ export function AutomationHistorySection({
                       <Button
                         type="button"
                         variant="outline"
-                        size="sm"
                         data-iori-action="automation-issue-open"
                         onClick={() => void native.openUrl(value.issue!.url)}
                       >
@@ -154,7 +154,6 @@ export function AutomationHistorySection({
                       <Button
                         type="button"
                         variant="outline"
-                        size="sm"
                         data-iori-action="automation-received"
                         onClick={() => onShowReceived(value.id)}
                       >
@@ -165,7 +164,6 @@ export function AutomationHistorySection({
                       <Button
                         type="button"
                         variant="outline"
-                        size="sm"
                         data-iori-action="automation-conversation"
                         data-iori-terminal-id={value.terminalId}
                         onClick={() => onOpenTerminal(value.terminalId!)}
@@ -204,7 +202,6 @@ export function AutomationHistorySection({
         : historyState.before && (
             <Button
               type="button"
-              size="sm"
               variant="outline"
               className="mt-3"
               onClick={onMore}

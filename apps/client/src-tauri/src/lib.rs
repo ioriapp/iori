@@ -117,6 +117,28 @@ pub fn run() {
             #[cfg(desktop)]
             web_setup::native_web_setup_status,
             #[cfg(desktop)]
+            web_setup::native_web_setup_verify_public_url,
+            #[cfg(desktop)]
+            web_setup::remote::native_web_setup_targets_list,
+            #[cfg(desktop)]
+            web_setup::remote::native_web_setup_target_remove,
+            #[cfg(desktop)]
+            web_setup::remote::native_web_setup_target_update_destination,
+            #[cfg(desktop)]
+            web_setup::remote::native_web_setup_ssh_connect,
+            #[cfg(desktop)]
+            web_setup::remote::native_web_setup_ssh_disconnect,
+            #[cfg(desktop)]
+            web_setup::remote::native_web_setup_ssh_check_env,
+            #[cfg(desktop)]
+            web_setup::remote::native_web_setup_ssh_tailscale_status,
+            #[cfg(desktop)]
+            web_setup::remote::native_web_setup_ssh_install,
+            #[cfg(desktop)]
+            web_setup::remote::native_web_setup_ssh_register,
+            #[cfg(desktop)]
+            web_setup::remote::native_web_setup_ssh_action,
+            #[cfg(desktop)]
             web_setup::native_web_setup_tailscale_status,
             #[cfg(desktop)]
             web_setup::native_web_setup_install,

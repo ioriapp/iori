@@ -1,3 +1,5 @@
+import { NativeSelect } from "../components/ui/native-fields.tsx";
+import { ItemButton } from "../components/ui/item-button.tsx";
 import { useIsMobile } from "../hooks/use-mobile.ts";
 import { translator } from "../i18n.ts";
 import { randomUuid } from "../random-uuid.ts";
@@ -1234,15 +1236,15 @@ function GitWorkspace({
         : t("Unstage all changes in the repository");
     const Icon = stage ? Plus : Minus;
     return (
-      <button
-        type="button"
+      <ItemButton
+        kind="inline"
         disabled={Boolean(writeBusy)}
         aria-label={label}
         title={label}
         data-iori-action={stage ? "git-stage-all" : "git-unstage-all"}
         data-area={stage ? section : undefined}
         className={cn(
-          "inline-flex size-6 cursor-pointer items-center justify-center rounded-xs border-0 bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40 mobile:size-10 [@media(pointer:coarse)]:size-10",
+          "inline-flex size-6 items-center justify-center text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40 mobile:size-10 [@media(pointer:coarse)]:size-10",
           section &&
             "flex-none opacity-0 transition-opacity group-hover/section:opacity-100 focus-visible:opacity-100 mobile:opacity-100 [@media(pointer:coarse)]:opacity-100",
         )}
@@ -1257,7 +1259,7 @@ function GitWorkspace({
         }}
       >
         <Icon className="size-3" aria-hidden="true" />
-      </button>
+      </ItemButton>
     );
   };
   const handleDiscardEntry = (entry: GitChangeEntry) => {
@@ -1362,7 +1364,7 @@ function GitWorkspace({
   const listToggle = (
     <Button
       variant="ghost"
-      size={narrow ? "icon-touch" : "icon"}
+      size="icon"
       className="aria-pressed:bg-accent aria-pressed:text-accent-foreground"
       data-iori-action={narrow ? "reading-back" : "toggle-git-list"}
       aria-label={
@@ -1446,14 +1448,14 @@ function GitWorkspace({
               const label =
                 value === "working" ? t("Working tree") : t("Branch diff");
               return (
-                <button
+                <ItemButton
+                  kind="tab"
                   key={value}
-                  type="button"
                   data-iori-action={`git-scope-${value}`}
                   aria-pressed={scope === value}
                   title={label}
                   className={cn(
-                    "inline-flex min-h-7 min-w-0 cursor-pointer items-center justify-center rounded-sm border px-1 text-2xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset @sm/git-list:px-2 @sm/git-list:text-xs mobile:min-h-10 pointer-coarse:min-h-10",
+                    "min-h-7 rounded-sm border px-1 text-2xs whitespace-nowrap @sm/git-list:px-2 @sm/git-list:text-xs mobile:min-h-10 pointer-coarse:min-h-10",
                     scope === value
                       ? "border-border bg-background text-foreground"
                       : "border-transparent text-muted-foreground hover:text-foreground",
@@ -1483,7 +1485,7 @@ function GitWorkspace({
                   >
                     {label}
                   </span>
-                </button>
+                </ItemButton>
               );
             })}
           </div>
@@ -1522,7 +1524,7 @@ function GitWorkspace({
             <Button
               type="button"
               variant="ghost"
-              size="icon-sm"
+              size="icon"
               aria-label={t("Clear the file filter")}
               className="absolute right-0 text-muted-foreground mobile:size-10 [@media(pointer:coarse)]:size-10"
               onClick={() => setChangesFilter("")}
@@ -1547,7 +1549,7 @@ function GitWorkspace({
             >
               {t("Base branch")}
             </label>
-            <select
+            <NativeSelect
               id={`git-base-${root}`}
               data-iori-field="git-base-branch"
               value={effectiveBase ?? ""}
@@ -1561,14 +1563,15 @@ function GitWorkspace({
                   diff: readDiffPosition(),
                 })
               }
-              className="h-6 min-w-0 flex-1 rounded-sm border border-input bg-background px-1.5 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/40 mobile:h-10 [@media(pointer:coarse)]:h-10"
+              compact
+              className="flex-1"
             >
               {branchesState.branches.map((branch) => (
                 <option key={branch} value={branch}>
                   {branch}
                 </option>
               ))}
-            </select>
+            </NativeSelect>
           </div>
         )}
       {isRepository && scope === "working" && (
@@ -1702,9 +1705,9 @@ function GitWorkspace({
                     className="group/section flex h-full w-full items-center pr-1.5"
                     data-area={shown.section}
                   >
-                    <button
-                      type="button"
-                      className="git-section-heading flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1 border-0 bg-transparent px-2 text-left text-xs font-semibold text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:ring-inset [@media(hover:hover)]:hover:text-foreground [&_svg]:size-3"
+                    <ItemButton
+                      kind="row"
+                      className="git-section-heading h-full flex-1 items-center gap-1 px-2 text-xs font-semibold text-muted-foreground [@media(hover:hover)]:hover:text-foreground [&_svg]:size-3"
                       data-area={shown.section}
                       aria-expanded={!closed}
                       onClick={() =>
@@ -1722,7 +1725,7 @@ function GitWorkspace({
                       <span className="git-count ml-auto rounded-full bg-muted px-1.5 text-2xs font-medium text-muted-foreground tabular-nums">
                         {shown.count}
                       </span>
-                    </button>
+                    </ItemButton>
                     {shown.section === "staged" &&
                       bulkStageButton("unstage", shown.section)}
                     {(shown.section === "unstaged" ||
@@ -1753,7 +1756,7 @@ function GitWorkspace({
               compact
               label={t("Loading")}
               rows={5}
-              className="pointer-events-none absolute inset-x-0 top-0 z-[1]"
+              className="pointer-events-none absolute inset-x-0 top-0 z-1"
             />
           )}
           <GitListRows
@@ -1768,9 +1771,9 @@ function GitWorkspace({
               if (!commit)
                 return <div className="h-full" data-loading="true" />;
               return (
-                <button
-                  type="button"
-                  className="flex h-full w-full cursor-pointer flex-col justify-center border-0 bg-transparent px-2.5 py-1 text-left text-xs text-foreground outline-none group-data-[narrow=false]/split:aria-[current=true]:bg-accent group-data-[narrow=false]/split:aria-[current=true]:text-accent-foreground group-data-[narrow=false]/split:aria-[current=true]:shadow-[inset_2px_0_0_var(--primary)] focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:ring-inset [@media(hover:hover)]:hover:bg-muted/70"
+                <ItemButton
+                  kind="row"
+                  className="h-full w-full flex-col justify-center px-2.5 py-1 text-xs text-foreground group-data-[narrow=false]/split:aria-[current=true]:bg-sidebar-accent group-data-[narrow=false]/split:aria-[current=true]:text-foreground group-data-[narrow=false]/split:aria-[current=true]:shadow-[inset_2px_0_0_var(--primary)] [@media(hover:hover)]:hover:bg-muted/70"
                   aria-current={
                     (!narrow && view.commit === commit.hash) || undefined
                   }
@@ -1799,7 +1802,7 @@ function GitWorkspace({
                       {formatDate(commit.authorTimeMs, locale)}
                     </time>
                   </span>
-                </button>
+                </ItemButton>
               );
             }}
           />
@@ -1824,7 +1827,7 @@ function GitWorkspace({
         className="mt-0.5 size-3.5 shrink-0 text-status-failed-text"
         aria-hidden="true"
       />
-      <span className="min-w-0 flex-1 whitespace-pre-wrap [overflow-wrap:anywhere]">
+      <span className="min-w-0 flex-1 whitespace-pre-wrap wrap-anywhere">
         {writeError}
       </span>
       <Button
@@ -1996,7 +1999,6 @@ function GitWorkspace({
             {entry.stages?.map((value) => (
               <Button
                 key={value}
-                size="sm"
                 variant={value === stage ? "secondary" : "ghost"}
                 className="px-1.5 text-2xs mobile:min-h-10 pointer-coarse:min-h-10"
                 data-iori-action="git-conflict-stage"

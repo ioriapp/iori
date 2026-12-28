@@ -89,7 +89,7 @@ export function LogView({ lines }: { lines: string[] }) {
   }, [lines]);
   return (
     <pre
-      className="m-0 h-full overflow-auto rounded-md border border-border-subtle bg-muted/35 px-3 py-2 font-mono text-xs leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] text-foreground [font-variant-ligatures:none]"
+      className="m-0 h-full overflow-auto rounded-md border border-border-subtle bg-muted/35 px-3 py-2 font-mono text-xs leading-relaxed whitespace-pre-wrap wrap-anywhere text-foreground [font-variant-ligatures:none]"
       ref={box}
       onScroll={(event) => {
         const element = event.currentTarget;

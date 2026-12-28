@@ -237,7 +237,7 @@ function UninstallPrompt({
             <Text names={[host]}>{firstConnection}</Text>
           ) : (
             <label
-              className="text-sm font-medium text-foreground [overflow-wrap:anywhere]"
+              className="text-sm font-medium text-foreground wrap-anywhere"
               htmlFor={id}
             >
               {label}
@@ -255,7 +255,7 @@ function UninstallPrompt({
             />
           )}
           <div className="flex flex-wrap justify-end gap-2">
-            <Button type="submit" size="lg" data-iori-action="ssh-answer">
+            <Button type="submit" data-iori-action="ssh-answer">
               {t(prompt.kind === "hostKeyNew" ? "Connect" : "Send")}
             </Button>
           </div>
@@ -356,7 +356,7 @@ export function HostUninstallDialog({
               "The iori Host program and automatic startup registration will be removed, along with entries added by iori to CLI settings. Development files and CLI conversations, settings, and sign-ins will remain.",
             )}
           </Text>
-          <div className="grid gap-1.5 [&>p]:pl-[1.625rem]">
+          <div className="grid gap-1.5 [&>p]:pl-6.5">
             <label className="flex items-center gap-2.5 text-sm [@media(pointer:coarse)]:min-h-11">
               <Checkbox
                 checked={deleteData}
@@ -610,7 +610,7 @@ export function HostUninstallDialog({
                         : "Could not delete the tokens for these sites. Revoke each token on its site, then delete it from Credential Manager or the keyring.",
                 )}
               </P>
-              <div className="grid min-w-0 gap-0.5 text-sm [overflow-wrap:anywhere]">
+              <div className="grid min-w-0 gap-0.5 text-sm wrap-anywhere">
                 {outcome.sites.map((site) => (
                   <span key={site}>{site}</span>
                 ))}
@@ -623,7 +623,7 @@ export function HostUninstallDialog({
               {outcome.processes.length > 0 && (
                 <>
                   <P>{t("Could not stop these processes:")}</P>
-                  <div className="grid min-w-0 gap-0.5 text-sm [overflow-wrap:anywhere]">
+                  <div className="grid min-w-0 gap-0.5 text-sm wrap-anywhere">
                     {outcome.processes.map((process) => (
                       <span key={process}>{process}</span>
                     ))}

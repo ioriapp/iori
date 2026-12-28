@@ -12,7 +12,7 @@ export function TeamOverviewSection({
 }) {
   const { t } = useI18n();
   return (
-    <div className="mx-auto flex w-full max-w-[960px] flex-col gap-5 px-6 py-5 max-md:px-4 max-md:py-4">
+    <div className="mx-auto flex w-full max-w-240 flex-col gap-5 px-6 py-5 max-md:px-4 max-md:py-4">
       <section className="flex flex-col gap-3">
         <h2 className="font-heading text-sm font-semibold text-foreground">
           {t("Team overview")}

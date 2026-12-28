@@ -1,3 +1,4 @@
+import { ItemButton } from "../components/ui/item-button.tsx";
 import {
   useCallback,
   useEffect,
@@ -327,7 +328,7 @@ export function WorkspaceSearchPane({
           </div>
           <Button
             variant={caseSensitive ? "secondary" : "ghost"}
-            size="icon-sm"
+            size="icon"
             type="button"
             aria-label={caseLabel}
             aria-pressed={caseSensitive}
@@ -344,7 +345,7 @@ export function WorkspaceSearchPane({
           </Button>
           <Button
             variant={regex ? "secondary" : "ghost"}
-            size="icon-sm"
+            size="icon"
             type="button"
             aria-label={regexLabel}
             aria-pressed={regex}
@@ -361,7 +362,7 @@ export function WorkspaceSearchPane({
           {onClose && (
             <Button
               variant="ghost"
-              size="icon-sm"
+              size="icon"
               type="button"
               aria-label={t("Close")}
               title={t("Close")}
@@ -383,16 +384,18 @@ export function WorkspaceSearchPane({
               <Folder className="size-3 shrink-0" aria-hidden="true" />
               <span className="truncate font-mono text-2xs">{folder}</span>
               {onClearFolder && (
-                <button
+                <Button
                   type="button"
+                  variant="ghost"
+                  size="icon-xs"
                   aria-label={clearFolderLabel}
                   title={clearFolderLabel}
                   data-iori-action="workspace-search-clear-folder"
-                  className="ml-0.5 inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-xs text-muted-foreground hover:bg-accent hover:text-foreground mobile:size-10 [@media(pointer:coarse)]:size-10"
+                  className="ml-0.5 size-4 text-muted-foreground"
                   onClick={onClearFolder}
                 >
                   <X className="size-3" />
-                </button>
+                </Button>
               )}
             </span>
           </div>
@@ -438,13 +441,10 @@ export function WorkspaceSearchPane({
               className="mt-0.5 size-3.5 shrink-0 text-status-failed-text"
               aria-hidden="true"
             />
-            <span className="min-w-0 [overflow-wrap:anywhere]">
-              {error.message}
-            </span>
+            <span className="min-w-0 wrap-anywhere">{error.message}</span>
             {!error.invalidRegex && (
               <Button
                 variant="outline"
-                size="sm"
                 className="mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
                 onClick={() => void executeSearch(searchParamsRef.current)}
               >
@@ -467,10 +467,10 @@ export function WorkspaceSearchPane({
               const isCollapsed = collapsed.has(group.path);
               return (
                 <div key={group.path} className="flex flex-col" role="listitem">
-                  <button
-                    type="button"
+                  <ItemButton
+                    kind="row"
                     aria-expanded={!isCollapsed}
-                    className="flex w-full cursor-pointer items-center gap-1.5 px-2 py-1 text-left text-xs hover:bg-accent/60 focus-visible:bg-accent focus-visible:outline-none mobile:min-h-10 [@media(pointer:coarse)]:min-h-10"
+                    className="w-full items-center gap-1.5 px-2 py-1 text-xs hover:bg-accent/60 focus-visible:bg-accent mobile:min-h-10 [@media(pointer:coarse)]:min-h-10"
                     onClick={() => toggleGroup(group.path)}
                     title={group.path}
                   >
@@ -497,17 +497,17 @@ export function WorkspaceSearchPane({
                     <span className="ml-auto shrink-0 rounded-sm bg-muted/60 px-1.5 py-0.25 text-2xs tabular-nums text-muted-foreground">
                       {group.matches.length}
                     </span>
-                  </button>
+                  </ItemButton>
                   {!isCollapsed && (
                     <div className="flex flex-col">
                       {group.matches.map((match) => (
-                        <button
+                        <ItemButton
+                          kind="row"
                           key={`${match.path}:${match.line}:${match.column}`}
-                          type="button"
                           data-iori-action="workspace-search-match"
                           data-iori-file={match.path}
                           data-iori-line={match.line}
-                          className="flex w-full cursor-pointer items-baseline gap-2 py-0.5 pr-2.5 pl-7 text-left font-mono text-xs text-foreground hover:bg-accent/60 focus-visible:bg-accent focus-visible:outline-none mobile:min-h-10 [@media(pointer:coarse)]:min-h-10 [@media(pointer:coarse)]:items-center"
+                          className="w-full items-baseline gap-2 py-0.5 pr-2.5 pl-7 font-mono text-xs text-foreground hover:bg-accent/60 focus-visible:bg-accent mobile:min-h-10 [@media(pointer:coarse)]:min-h-10 [@media(pointer:coarse)]:items-center"
                           onClick={() => onSelectMatch(match.path, match.line)}
                         >
                           <span className="w-8 shrink-0 text-right text-2xs tabular-nums text-muted-foreground">
@@ -520,7 +520,7 @@ export function WorkspaceSearchPane({
                               match.length,
                             )}
                           </span>
-                        </button>
+                        </ItemButton>
                       ))}
                     </div>
                   )}

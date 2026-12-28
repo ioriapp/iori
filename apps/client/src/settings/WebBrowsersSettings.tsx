@@ -22,6 +22,7 @@ import {
   type WebBrowser,
   type WebInvitation,
 } from "../web-session.ts";
+import { BrowserDates } from "./web-setup/BrowserList.tsx";
 import { ErrorMessage, type Translate } from "./shared.tsx";
 
 function InvitationField({
@@ -82,6 +83,7 @@ export function WebBrowsersSettings({
   const [selected, setSelected] = useState<WebBrowser>();
   const [busy, setBusy] = useState<"invite" | "revoke">();
   const revoking = busy === "revoke";
+  const [revokeFailed, setRevokeFailed] = useState(false);
   const [error, setError] = useState<string>();
   const [refresh, setRefresh] = useState(0);
   const reload = () => setRefresh((value) => value + 1);
@@ -119,7 +121,10 @@ export function WebBrowsersSettings({
   }, [invitation]);
 
   const closeDialog = useCallback(() => {
-    if (!revoking) setSelected(undefined);
+    if (!revoking) {
+      setSelected(undefined);
+      setRevokeFailed(false);
+    }
   }, [revoking]);
 
   useEffect(() => {
@@ -141,16 +146,16 @@ export function WebBrowsersSettings({
 
   async function revoke(browser: WebBrowser) {
     setBusy("revoke");
-    setError(undefined);
+    setRevokeFailed(false);
     try {
       await revokeWebBrowser(browser.id);
+      setSelected(undefined);
       if (browser.current) blockWebSession("expired");
       else reload();
     } catch {
-      setError("Could not revoke this registration. Retry.");
+      setRevokeFailed(true);
     } finally {
       setBusy(undefined);
-      setSelected(undefined);
     }
   }
 
@@ -158,8 +163,22 @@ export function WebBrowsersSettings({
     dateStyle: "medium",
     timeStyle: "short",
   });
+  const browserDates = (browser: WebBrowser) => (
+    <BrowserDates
+      browser={{ ...browser, lastUsedAt: browser.lastSeenAt }}
+      dates={dates}
+      t={t}
+    />
+  );
   return (
     <>
+      <SettingsSection belowTabs>
+        <FieldRow label={t("WebUI URL")}>
+          <span className="select-text text-sm wrap-anywhere">
+            {window.location.origin}
+          </span>
+        </FieldRow>
+      </SettingsSection>
       <SettingsSection
         actions={
           <Button variant="outline" onClick={reload}>
@@ -174,14 +193,14 @@ export function WebBrowsersSettings({
           {browsers?.map((browser) => (
             <FieldRow key={browser.id} role="listitem">
               <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2 text-sm font-medium [overflow-wrap:anywhere]">
+                <div className="flex flex-wrap items-center gap-2 text-sm font-medium wrap-anywhere">
                   {browser.name}
                   {browser.current && (
                     <Badge variant="outline">{t("This browser")}</Badge>
                   )}
                 </div>
                 <p className="mt-0.5 mb-0 text-xs text-muted-foreground">
-                  {t("Last used")} {dates.format(browser.lastSeenAt)}
+                  {browserDates(browser)}
                 </p>
               </div>
               <Button
@@ -263,7 +282,7 @@ export function WebBrowsersSettings({
       >
         <DialogContent showCloseButton={false}>
           <DialogHeader>
-            <DialogTitle className="[overflow-wrap:anywhere]">
+            <DialogTitle className="wrap-anywhere">
               {selected?.current
                 ? t("Revoke this browser’s registration?")
                 : t("Revoke the registration for “{name}”?").replace(
@@ -273,10 +292,16 @@ export function WebBrowsersSettings({
             </DialogTitle>
             <DialogDescription>
               {selected?.current && (
-                <span className="block [overflow-wrap:anywhere]">
-                  {selected.name}
-                </span>
+                <span className="block wrap-anywhere">{selected.name}</span>
               )}
+              {selected && (
+                <span className="mb-2 block">{browserDates(selected)}</span>
+              )}
+              <span className="block">
+                {t(
+                  "All browsers and Home Screen apps using this registration will disconnect.",
+                )}
+              </span>
               {t(
                 "The browser will disconnect immediately and stop receiving push notifications. Any unused invitations it issued will become invalid. To use iori in that browser again, register it with a new invitation.",
               )}
@@ -288,6 +313,11 @@ export function WebBrowsersSettings({
                 "No registered browsers will remain. To use the WebUI again, run iori-web invite on the server to create a new invitation.",
               )}
             </p>
+          )}
+          {revokeFailed && (
+            <ErrorMessage
+              message={t("Could not revoke this registration. Retry.")}
+            />
           )}
           <DialogFooter>
             <DialogClose asChild>

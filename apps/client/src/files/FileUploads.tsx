@@ -1,3 +1,4 @@
+import { Input } from "../components/ui/input.tsx";
 import { native } from "../native.ts";
 import { translator } from "../i18n.ts";
 import { useEffect, useRef, useSyncExternalStore } from "react";
@@ -51,7 +52,7 @@ export function FileTransferDialogs() {
           <DialogDescription>
             {t("Files with the same names already exist.")}
             {confirmation && (
-              <span className="my-2 block [overflow-wrap:anywhere]">
+              <span className="my-2 block wrap-anywhere">
                 {t("Destination on {host}").replace(
                   "{host}",
                   () => confirmation.hostLabel,
@@ -66,7 +67,7 @@ export function FileTransferDialogs() {
             )}
           </DialogDescription>
         </DialogHeader>
-        <ul className="max-h-[45dvh] space-y-1 overflow-auto text-xs text-foreground [overflow-wrap:anywhere]">
+        <ul className="max-h-[45dvh] space-y-1 overflow-auto text-xs text-foreground wrap-anywhere">
           {confirmation?.names.map((name) => (
             <li key={name}>{name}</li>
           ))}
@@ -140,7 +141,7 @@ export function useFileUploads(
   };
   const controls = (
     <>
-      <input
+      <Input
         ref={input}
         type="file"
         multiple
@@ -181,7 +182,7 @@ export function useFileUploads(
             onDismiss={dismiss}
           >
             {failure.message}
-            <span className="block text-muted-foreground [overflow-wrap:anywhere]">
+            <span className="block text-muted-foreground wrap-anywhere">
               {failure.errorPath || failure.path || zipName(root, "")}
             </span>
           </ReadingError>
@@ -263,7 +264,6 @@ export function useFileUploads(
             {!saving && (
               <Button
                 variant={saved ? "ghost" : "outline"}
-                size="sm"
                 className="[@media(pointer:coarse)]:min-h-11"
                 data-iori-action={
                   transfer.kind === "put"

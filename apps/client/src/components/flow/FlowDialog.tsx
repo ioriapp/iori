@@ -80,10 +80,10 @@ export function FlowDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
+        {...(!description && { "aria-describedby": undefined })}
         className={cn(
-          "dialog-full-screen grid max-h-[calc(100dvh-1.5rem)] w-[min(35rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] gap-4 overflow-hidden text-sm [word-break:auto-phrase] sm:max-w-[35rem]",
+          "dialog-full-screen grid max-h-[calc(100dvh-1.5rem)] w-[min(35rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] gap-4 overflow-hidden text-sm [word-break:auto-phrase] sm:max-w-140",
           "max-md:h-dvh max-md:max-h-dvh max-md:w-full max-md:max-w-full max-md:border-0",
-          "max-md:[&_[data-slot=button]]:min-h-11 max-md:[&_[data-slot=input]]:min-h-11 max-md:[&_[data-slot=tabs-trigger]]:min-h-11 max-md:[&_[data-slot=toggle-group-item]]:min-h-11",
           "[&_code]:[font-variant-ligatures:none] [&_pre]:[font-variant-ligatures:none]",
           kind === "setup"
             ? "h-[min(43.75rem,calc(100dvh-1.5rem))] grid-rows-[auto_auto_minmax(0,1fr)_auto]"
@@ -102,9 +102,11 @@ export function FlowDialog({
       >
         <DialogHeader className="min-w-0 pr-0">
           <DialogTitle>{title}</DialogTitle>
-          <DialogDescription className="min-h-[1lh] [overflow-wrap:anywhere]">
-            {rich(description, names)}
-          </DialogDescription>
+          {description && (
+            <DialogDescription className="min-h-[1lh] wrap-anywhere">
+              {rich(description, names)}
+            </DialogDescription>
+          )}
         </DialogHeader>
         <div
           className={cn(
@@ -118,7 +120,7 @@ export function FlowDialog({
           className={cn(
             "grid min-h-0 min-w-0 content-start gap-3 overflow-y-auto text-sm",
             "data-[overflow=true]:[mask-image:linear-gradient(to_bottom,var(--foreground)_calc(100%-2rem),transparent)]",
-            "has-[>[data-iori-view=host-progress]]:grid-rows-[minmax(0,1fr)] has-[>[data-iori-view=host-progress]]:content-stretch",
+            "has-[>[data-iori-view=host-progress]]:grid-rows-1 has-[>[data-iori-view=host-progress]]:content-stretch",
           )}
           ref={panelRef}
         >
@@ -139,7 +141,6 @@ export function FlowDialog({
             }
             ref={cancelRef}
             variant="outline"
-            size="lg"
             disabled={footer.cancelDisabled}
             onClick={footer.onCancel}
           >
@@ -149,7 +150,6 @@ export function FlowDialog({
             <Button
               data-iori-action="host-uninstall-without-ssh"
               variant={footer.secondary.variant ?? "outline"}
-              size="lg"
               onClick={footer.secondary.onClick}
             >
               {footer.secondary.label}
@@ -157,7 +157,6 @@ export function FlowDialog({
           )}
           {footer.primary !== null && (
             <Button
-              size="lg"
               data-iori-action={
                 kind === "setup" ? "setup-submit" : "host-maintenance-confirm"
               }

@@ -173,7 +173,7 @@ export function WebQrScannerDialog(props: Props) {
           <Button
             type="button"
             variant="ghost"
-            size="icon-sm"
+            size="icon"
             className="absolute top-3 right-3"
             aria-label={t("Close")}
           >

@@ -106,7 +106,6 @@ export function GitRemoteBar({
             key={name}
             type="button"
             variant="ghost"
-            size="sm"
             disabled={isBusy || disabled}
             pending={busy === name}
             aria-label={name}
@@ -255,12 +254,11 @@ export function GitCommitBox({
         placeholder={t("Commit message…")}
         aria-label={t("Commit message")}
         data-iori-field="git-commit-message"
-        className="min-h-8 w-full min-w-0 resize-none px-2 py-1.5 text-xs leading-[1.125rem] placeholder-shown:field-sizing-fixed placeholder:truncate mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
+        className="min-h-8 w-full min-w-0 resize-none px-2 py-1.5 text-xs leading-4.5 placeholder-shown:field-sizing-fixed placeholder:truncate mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
       />
       <div className="flex shrink-0">
         <Button
           type="button"
-          size="sm"
           pending={busy === "commit" || localBusy}
           disabled={!canCommit}
           title={!stagedCount && !amend ? t("No staged changes") : undefined}
@@ -305,7 +303,7 @@ export function GitCommitBox({
             className="mt-0.5 size-3.5 shrink-0 text-status-waiting-text"
             aria-hidden="true"
           />
-          <span className="min-w-0 [overflow-wrap:anywhere]">
+          <span className="min-w-0 wrap-anywhere">
             {t("Amending a commit changes history.")}
             {showPushedWarning && (
               <> {t("The last commit may already have been pushed.")}</>
@@ -388,9 +386,7 @@ export function GitDiscardDialog({
         className="max-md:top-auto max-md:bottom-3 max-md:w-[calc(100%-1.5rem)] max-md:max-w-none max-md:translate-y-0 max-md:p-4 sm:max-w-md"
       >
         <DialogHeader className="pr-0">
-          <DialogTitle className="[overflow-wrap:anywhere]">
-            {title}
-          </DialogTitle>
+          <DialogTitle className="wrap-anywhere">{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
         <DialogFooter className="mt-1">
@@ -399,7 +395,7 @@ export function GitDiscardDialog({
             variant="outline"
             autoFocus
             disabled={submitting}
-            className="max-md:min-h-11 max-md:w-full max-md:text-sm"
+            className="max-md:w-full max-md:text-sm"
             onClick={() => onOpenChange(false)}
           >
             {t("Cancel")}
@@ -409,7 +405,7 @@ export function GitDiscardDialog({
             variant="destructive"
             pending={submitting}
             data-iori-action="git-discard-confirm"
-            className="max-md:min-h-11 max-md:w-full max-md:text-sm"
+            className="max-md:w-full max-md:text-sm"
             onClick={() => void confirm()}
           >
             {t(target?.untracked ? "Delete" : "Discard changes")}

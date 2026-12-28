@@ -99,7 +99,7 @@ export function DefinitionFileStatus({
         className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-status-failed-border bg-status-failed-bg/35 px-3 py-2 text-xs text-foreground"
       >
         <p>{t("Could not load the file.")}</p>
-        <Button type="button" variant="outline" size="sm" onClick={onRetry}>
+        <Button type="button" variant="outline" onClick={onRetry}>
           {t("Retry")}
         </Button>
       </div>
@@ -138,7 +138,7 @@ export function DefinitionTextField({
     <div className="flex min-w-0 flex-col gap-1.5">
       <span className="text-sm font-medium text-foreground">{label}</span>
       <Textarea
-        className="max-h-96 min-h-40 overflow-auto whitespace-pre font-mono text-xs [field-sizing:fixed] [font-variant-ligatures:none]"
+        className="max-h-96 min-h-40 overflow-auto whitespace-pre font-mono text-xs field-sizing-fixed [font-variant-ligatures:none]"
         aria-label={label}
         aria-invalid={invalid}
         data-iori-field={kind === "json" ? "cli-definition-json" : undefined}
@@ -176,7 +176,7 @@ export function DefinitionFileDisclosure({
           className="flex h-auto min-h-9 w-full items-center justify-between gap-2 rounded-sm px-2 py-2 text-left text-xs font-normal whitespace-normal [@media(pointer:coarse)]:min-h-11"
         >
           <span className="flex min-w-0 flex-wrap items-baseline gap-x-3">
-            <code className="font-mono text-foreground [overflow-wrap:anywhere]">
+            <code className="font-mono text-foreground wrap-anywhere">
               {file.name}
             </code>
             <span className="text-xs text-muted-foreground">

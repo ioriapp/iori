@@ -1,3 +1,4 @@
+import { ItemButton } from "../../components/ui/item-button.tsx";
 import { Fragment, useState } from "react";
 import { creationOrder } from "@iori/protocol";
 import type { BoardAgent, BoardData } from "@iori/protocol";
@@ -87,7 +88,7 @@ function CurrentOperation({
       className={cn(
         "min-h-4 w-full text-2xs leading-4 text-muted-foreground",
         agent.state === "waiting"
-          ? "line-clamp-2 [overflow-wrap:anywhere]"
+          ? "line-clamp-2 wrap-anywhere"
           : "block truncate",
       )}
     >
@@ -120,11 +121,11 @@ function AgentFailureDetail({
           {summary && <span className="text-foreground"> · {summary}</span>}
         </p>
         {expandable && (
-          <button
-            type="button"
+          <ItemButton
+            kind="inline"
             aria-expanded={open}
             onClick={() => setOpen((value) => !value)}
-            className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded-xs text-2xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 [@media(pointer:coarse)]:min-h-10"
+            className="inline-flex shrink-0 items-center gap-0.5 text-2xs font-medium text-muted-foreground transition-colors hover:text-foreground [@media(pointer:coarse)]:min-h-10"
           >
             {open ? (
               <ChevronDown className="size-3" aria-hidden="true" />
@@ -132,11 +133,11 @@ function AgentFailureDetail({
               <ChevronRight className="size-3" aria-hidden="true" />
             )}
             {t(open ? "Show less" : "Show all")}
-          </button>
+          </ItemButton>
         )}
       </div>
       {expandable && open && (
-        <pre className="mt-1.5 max-h-60 overflow-auto border-t border-status-failed-border/60 pt-1.5 font-mono text-2xs leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] text-foreground">
+        <pre className="mt-1.5 max-h-60 overflow-auto border-t border-status-failed-border/60 pt-1.5 font-mono text-2xs leading-relaxed whitespace-pre-wrap wrap-anywhere text-foreground">
           {text}
         </pre>
       )}
@@ -216,8 +217,8 @@ function BoardAgentRow({
           <div className="min-w-0 flex-1">
             {/* Row 1: Role + Title + Elapsed */}
             {/* Row 2: Current operation (fixed 1 line) */}
-            <button
-              type="button"
+            <ItemButton
+              kind="row"
               aria-expanded={finished ? expanded : undefined}
               disabled={!canOpen}
               onClick={() =>
@@ -226,7 +227,7 @@ function BoardAgentRow({
                   : agent.terminalId &&
                     onOpenTerminal(agent.terminalId, { child: agent })
               }
-              className="group flex w-full min-w-0 cursor-pointer flex-col gap-0.5 rounded-xs text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-default [@media(pointer:coarse)]:min-h-10"
+              className="group w-full flex-col gap-0.5 rounded-xs disabled:cursor-default [@media(pointer:coarse)]:min-h-10"
             >
               <span className="flex w-full min-w-0 items-baseline justify-between gap-2">
                 <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
@@ -235,7 +236,7 @@ function BoardAgentRow({
                       {agent.role}
                     </strong>
                   )}
-                  <span className="min-w-0 text-sm text-foreground group-hover:underline group-hover:underline-offset-3 [overflow-wrap:anywhere]">
+                  <span className="min-w-0 text-sm text-foreground group-hover:underline group-hover:underline-offset-3 wrap-anywhere">
                     {agent.title}
                   </span>
                 </span>
@@ -270,7 +271,7 @@ function BoardAgentRow({
                   cliNames={cliNames}
                 />
               )}
-            </button>
+            </ItemButton>
 
             {agent.state === "failed" && (
               <AgentFailureDetail failure={agent.failure} t={t} />
@@ -295,9 +296,7 @@ function BoardAgentRow({
                     {(agent.cli || index > 0) && (
                       <span aria-hidden="true">·</span>
                     )}
-                    <span className="min-w-0 [overflow-wrap:anywhere]">
-                      {part}
-                    </span>
+                    <span className="min-w-0 wrap-anywhere">{part}</span>
                   </Fragment>
                 ))}
               </div>
@@ -500,12 +499,12 @@ export function BoardAgents({
       {ended.length > 0 && (
         <Collapsible open={showFinished} onOpenChange={setShowFinished}>
           <CollapsibleTrigger asChild>
-            <button
-              type="button"
+            <ItemButton
+              kind="row"
               data-iori-action="board-finished"
               aria-expanded={showFinished}
               className={cn(
-                "flex w-full cursor-pointer items-center gap-1.5 py-2.5 text-left text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 [@media(pointer:coarse)]:min-h-11",
+                "w-full items-center gap-1.5 py-2.5 text-xs text-muted-foreground hover:text-foreground [@media(pointer:coarse)]:min-h-11",
                 current.length > 0 && "mt-1 border-t border-border",
               )}
             >
@@ -515,7 +514,7 @@ export function BoardAgents({
                 <ChevronRight className="size-3.5" aria-hidden="true" />
               )}
               {endedSummary(ended, t)}
-            </button>
+            </ItemButton>
           </CollapsibleTrigger>
           <CollapsibleContent>
             <div className="divide-y divide-border-subtle border-t border-border-subtle">

@@ -17,7 +17,7 @@ use std::{
 use tokio::sync::Mutex;
 
 pub use browser_preview::{BrowserPreviewOutput, BrowserPreviewStream};
-pub use storage::{ClientDatabase, DATABASE_FILE, ViewCipher};
+pub use storage::{ClientDatabase, DATABASE_FILE, ViewCipher, WebSetupHost, WebSetupTarget};
 pub use transport::{
     ConnectionResponse, FrameReadError, MAX_FRAME_BYTES, SubscriptionResponse,
     connection_close_reason, encode_frame, parse_public_key, read_frame, resolve_addresses,
@@ -111,8 +111,10 @@ pub fn next_native_id(kind: &str) -> String {
     format!("{kind}-{}", next_native_sequence())
 }
 
+pub use random_uuid as new_upload_session_id;
+
 /// A random UUID (RFC 4122 version 4) in its hyphenated form.
-pub fn new_upload_session_id() -> String {
+pub fn random_uuid() -> String {
     let mut bytes = [0u8; 16];
     bytes.copy_from_slice(&SecretKey::generate().to_bytes()[..16]);
     bytes[6] = (bytes[6] & 0x0f) | 0x40;

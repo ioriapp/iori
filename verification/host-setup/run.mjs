@@ -48,6 +48,7 @@ import {
   invite,
   register,
   openSettingsSection,
+  selectedSettingsHost,
 } from "../../e2e/connection/scenario.mjs";
 await lockEntry(import.meta.url);
 const windowsOnly = process.argv.includes("--windows-only");
@@ -125,6 +126,16 @@ const capture = (name) =>
   windowsDesktop(state, "window-capture", {
     screenshot: path.join(root, name + ".png"),
   });
+function connectionsAllowed() {
+  return client.screen.evaluate(`(() => {
+    const status = [...document.querySelectorAll('[data-chapter="connection"] p')].find(
+      element => /ほかのデバイスからの接続は許可済みです|Connections from other devices are allowed/.test(element.textContent)
+    );
+    status?.scrollIntoView({block:"nearest"});
+    return Boolean(status) && !document.querySelector('[data-iori-action="allow-host-connections"]');
+  })()`);
+}
+
 async function settingsStep(operation) {
   try {
     return await operation();
@@ -149,7 +160,7 @@ async function settingsStep(operation) {
         () =>
           client.screen.evaluate(`(() => {
         const settings = document.querySelector('[data-iori-view="settings"]');
-        const selected = settings?.querySelector('[data-iori-action="settings-host-select"]');
+        const selected = settings?.querySelector('nav [data-iori-host-key][aria-current="page"]');
         const button = settings?.querySelector('[data-iori-action="allow-host-connections"]');
         return { current: settings?.querySelector('[aria-current="page"]')?.getAttribute('data-iori-action') ?? null,
           hostKey: selected?.getAttribute('data-iori-host-key') ?? null,
@@ -329,9 +340,7 @@ try {
       "loopback",
     );
     record("loopback-endpoints", loopbackEndpoints());
-    await settingsStep(() =>
-      openSettingsSection(client.screen, "open-devices"),
-    );
+    await settingsStep(() => openSettingsSection(client.screen, "devices"));
     const devices = '[data-iori-view="devices"]';
     await settingsStep(() => client.screen.wait(devices));
     assert.equal(
@@ -354,10 +363,7 @@ try {
       ),
     );
     await capture("loopback-devices");
-    const publicKey = await client.screen.attribute(
-      '[data-iori-action="settings-host-select"]',
-      "data-iori-host-key",
-    );
+    const publicKey = await selectedSettingsHost(client.screen);
     const addon = loadNativeAddon();
     const identity = addon.generateIdentity();
     const endpoint = await addon.Endpoint.bind(identity.secretKey, [
@@ -374,9 +380,7 @@ try {
     } finally {
       endpoint.close();
     }
-    await settingsStep(() =>
-      openSettingsSection(client.screen, "open-connection"),
-    );
+    await settingsStep(() => openSettingsSection(client.screen, "connection"));
     assert.equal(
       (await client.screen.text('[data-iori-view="settings"]')).includes(
         "許可済み",
@@ -387,9 +391,7 @@ try {
       windows(
         `[IO.File]::WriteAllText(${ps(data + "\\iori-host\\network.json")},${ps(restartScope === "empty" ? "" : JSON.stringify({ scope: restartScope }))})`,
       );
-      await settingsStep(() =>
-        openSettingsSection(client.screen, "open-host-version"),
-      );
+      await settingsStep(() => openSettingsSection(client.screen, "version"));
       await restartDiagnostics("before-restart");
       await client.screen.click('[data-iori-action="host-restart"]');
       await settingsStep(() =>
@@ -414,9 +416,7 @@ try {
       } finally {
         await restartDiagnostics("after-restart");
       }
-      await settingsStep(() =>
-        openSettingsSection(client.screen, "open-devices"),
-      );
+      await settingsStep(() => openSettingsSection(client.screen, "devices"));
       await settingsStep(() =>
         client.screen.wait('[data-iori-state="connected"]'),
       );
@@ -425,9 +425,7 @@ try {
     }
     await client.screen.click('[data-iori-action="settings-close"]');
   }
-  await settingsStep(() =>
-    openSettingsSection(client.screen, "settings-general"),
-  );
+  await settingsStep(() => openSettingsSection(client.screen, "general"));
   assert.equal(
     await client.screen.visible('[data-iori-action="general-close-to-exit"]'),
     true,
@@ -581,18 +579,8 @@ try {
     }
   } else {
     record("after-uac-window", await capture("registered"));
-    await settingsStep(() =>
-      openSettingsSection(client.screen, "open-connection"),
-    );
-    await settingsStep(() =>
-      client.screen.reveal(".connection-form > p:not([class])"),
-    );
-    assert.equal(
-      await client.screen.evaluate(
-        `Boolean(document.querySelector('[data-iori-action="allow-host-connections"]'))`,
-      ),
-      false,
-    );
+    await settingsStep(() => openSettingsSection(client.screen, "connection"));
+    await settingsStep(() => waitFor(connectionsAllowed));
     await capture("connection-settings");
     if (!manualReapply) {
       await client.screen.click('[data-iori-action="register-new-host"]');
@@ -614,9 +602,7 @@ try {
     const removed = removeWindowsProgramRules(program);
     record("removed-firewall-rules-for-reapply", removed);
     assert.equal(removed.remaining, 0);
-    await settingsStep(() =>
-      openSettingsSection(client.screen, "open-connection"),
-    );
+    await settingsStep(() => openSettingsSection(client.screen, "connection"));
     await settingsStep(() =>
       client.screen.reveal('[data-iori-action="allow-host-connections"]'),
     );
@@ -654,13 +640,7 @@ try {
       assert.equal(rule.action, "Allow");
       assert.equal(rule.direction, "Inbound");
       assert.equal(rule.enabled, "True");
-      await settingsStep(() =>
-        waitFor(() =>
-          client.screen.evaluate(
-            `Boolean(document.querySelector('.connection-form > p:not([class])')) && !document.querySelector('[data-iori-action="allow-host-connections"]')`,
-          ),
-        ),
-      );
+      await settingsStep(() => waitFor(connectionsAllowed));
       await capture("reapplied");
       if (!windowsOnly) {
         const invitation = await invite(client.screen);
@@ -676,7 +656,7 @@ try {
       }
       // Do not photograph the Windows invitation or its QR code.
       await settingsStep(() =>
-        openSettingsSection(client.screen, "open-connection"),
+        openSettingsSection(client.screen, "connection"),
       );
       await capture("completed");
     }

@@ -126,15 +126,45 @@ fn transport_error(error: reqwest::Error) -> &'static str {
 
 pub(super) async fn verify(paths: &Paths) -> Result<&'static str, String> {
     let status = request(paths, json!("Status")).await?;
+    let (url, port, boot) = endpoint(&status)?;
+    if super::tailscale::check_target(port, url).await?["funnelOnTarget"] == true {
+        return Ok("funnel_blocked");
+    }
+    verify_public_url(url, Some(boot)).await
+}
+
+pub(super) fn endpoint(status: &Value) -> Result<(&str, u16, &str), String> {
+    let url = status["publicUrl"].as_str().ok_or("url")?;
+    let (_, port) = status["listen"]
+        .as_str()
+        .and_then(super::ListenScope::parse)
+        .ok_or("port")?;
     let boot = status["bootId"]
         .as_str()
         .filter(|id| !id.is_empty())
         .ok_or("control")?;
-    let mut url =
-        url::Url::parse(status["publicUrl"].as_str().ok_or("control")?).map_err(|_| "url")?;
-    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
+    Ok((url, port, boot))
+}
+
+pub(super) fn public_url(value: &str) -> Result<url::Url, String> {
+    let url = url::Url::parse(value).map_err(|_| "url")?;
+    if url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.path() != "/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
         return Err("url".into());
     }
+    Ok(url)
+}
+
+pub(super) async fn verify_public_url(
+    value: &str,
+    boot: Option<&str>,
+) -> Result<&'static str, String> {
+    let mut url = public_url(value)?;
     url.set_path("/api/session");
     let Ok(client) = reqwest::Client::builder()
         .https_only(true)
@@ -151,7 +181,10 @@ pub(super) async fn verify(paths: &Paths) -> Result<&'static str, String> {
     verify_response(response, boot).await
 }
 
-async fn verify_response(response: reqwest::Response, boot: &str) -> Result<&'static str, String> {
+async fn verify_response(
+    response: reqwest::Response,
+    boot: Option<&str>,
+) -> Result<&'static str, String> {
     if response.status().is_redirection() {
         return Ok("redirect");
     }
@@ -179,7 +212,15 @@ async fn verify_response(response: reqwest::Response, boot: &str) -> Result<&'st
         }
     }
     Ok(
-        if serde_json::from_slice::<Value>(&bytes).is_ok_and(|body| body["bootId"] == boot) {
+        if serde_json::from_slice::<Value>(&bytes).is_ok_and(|body| {
+            body["bootId"]
+                .as_str()
+                .is_some_and(|id| !id.is_empty() && boot.is_none_or(|expected| id == expected))
+                && (boot.is_some()
+                    || (body["authenticated"].is_boolean()
+                        && body["protocolVersion"].is_u64()
+                        && body["version"].is_string()))
+        }) {
             "ok"
         } else {
             "different_service"
@@ -199,7 +240,7 @@ async fn only_marked_forbidden_responses_identify_funnel() {
             response = response.header("x-iori-blocked", value);
         }
         assert_eq!(
-            verify_response(response.body("").unwrap().into(), "boot")
+            verify_response(response.body("").unwrap().into(), Some("boot"))
                 .await
                 .unwrap(),
             expected

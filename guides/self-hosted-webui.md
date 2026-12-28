@@ -4,11 +4,7 @@
 
 Use iori Host from a browser on your PC, Android device or iPhone. You can also add the WebUI to your home screen as a progressive web app (PWA).
 
-First, install iori Host using the [desktop app](getting-started.md#2-set-up-iori-host-on-the-same-pc) or the [command line](getting-started.md#install-from-the-command-line). Run the WebUI server, `iori-web`, on the same PC as your Host or on a server that can reach your Hosts. Browsers can connect only while `iori-web` is running.
-
-**To use the desktop app on Windows, Linux or macOS**, open **Settings → This device → Mobile and WebUI**. Follow the instructions to install the WebUI and register your browser. You can add the Host on this PC during installation. Use the same settings to start, stop or update the WebUI and manage browsers.
-
-**For manual setup**, start with step 1 below. On a Mac with Apple Silicon, you can also use the standalone executable or Docker.
+First, install iori Host where your project lives, either on [your PC](getting-started.md#2-set-up-iori-host-on-the-same-pc) or on [another machine](getting-started.md#install-over-ssh-from-the-desktop-app). You can also use the [command line](getting-started.md#install-from-the-command-line). Run the WebUI server, `iori-web`, on the same PC as your Host or on a server that can reach your Hosts. Browsers can connect only while `iori-web` is running.
 
 You can register multiple Hosts and browsers with one `iori-web`. **Every registered browser can control all those Hosts.**
 
@@ -16,11 +12,50 @@ You can register multiple Hosts and browsers with one `iori-web`. **Every regist
 >
 > **Protect the data directory.** Anyone who can read it can control every registered Host. On a shared machine, restrict access to the account running `iori-web`. This also applies to the Docker volume mounted at `/data`.
 
+## Set up the WebUI in the desktop app
+
+On Windows, Linux or macOS, open **Settings → Mobile and WebUI** in the desktop app.
+
+### Choose where to install the WebUI
+
+- **On your computer**, choose **This PC** (**This Mac** on macOS). The WebUI keeps running when you close the app. You can’t connect while the computer is asleep or off.
+- **To keep working after closing your laptop**, choose **Remote Linux server (SSH)** and enter the address of an always-on Linux x64 server you can reach over OpenSSH. On first connection, check that the host key fingerprint matches the server’s. WebUI setup requires no display or Node.js installation on the server. [Install the Host on the server](getting-started.md#install-over-ssh-from-the-desktop-app) so you can control it from your phone even with your laptop closed. A Host running on a sleeping laptop is inaccessible.
+- **For Linux ARM64 or Docker**, choose **Manual installation**. [Set up HTTPS](#1-set-up-https-with-tailscale-serve) and start the WebUI with [Docker Compose](#docker-compose). The official image supports Linux ARM64, including Raspberry Pi. If you use ARM64 Linux for the WebUI, run the Host on a separate supported machine.
+
+### Invite your browser
+
+1. Choose **How to access the WebUI**.
+   - **Tailscale Serve (recommended)** — Connect the machine running the WebUI and your phone to the same Tailscale network. Serve only forwards to `127.0.0.1` on the same machine. If a command appears, run it on the machine that will run the WebUI. For a new remote Linux installation, [set up persistent forwarding](#1-set-up-https-with-tailscale-serve) with `--bg` so it survives the SSH session. Temporary forwarding won’t work for setup. iori only reads your forwarding settings.
+   - **My HTTPS URL** — Enter the HTTPS URL for your domain. Under **Reverse proxy**, choose where your proxy runs in relation to the WebUI. Follow the [reverse proxy examples](#nginx-proxy-manager-caddy-or-nginx) to set up forwarding.
+     - **Same machine (default)** — The WebUI listens on `127.0.0.1:<port>`. Forward requests to `http://127.0.0.1:<port>`.
+     - **Another machine** — The WebUI listens on `0.0.0.0:<port>` (all IPv4 addresses). The proxy forwards requests over HTTP, so use a trusted LAN or VPN. **Before installation, configure the firewall on the WebUI machine to allow only the proxy to connect to this port.** Next to the LAN or VPN address your proxy can reach, click **Copy URL**. If the app shows `<IP>`, replace it with the WebUI machine’s LAN or VPN IPv4 address.
+
+   Replace `<port>` with the port number shown in the app. For either access method, iori blocks installation and invitations if it detects public access through Funnel.
+
+   **Use a dedicated hostname if possible.** Other HTTPS services on the same hostname may receive your sign-in cookie even if they use different ports. If you share a hostname, confirm that you control and trust every other service on it. This check also applies to **My HTTPS URL**.
+
+2. To add the Host on the same machine as the WebUI, check the box (off by default). You can also select **Add this Host** later or use only Hosts on other machines.
+3. Select **Install and invite**. The invitation works once and expires after 10 minutes. Keep the QR code and invitation link private.
+4. Under **Register a browser**, scan the QR code once with your phone’s camera. Open the invitation link in Safari on iPhone or Chrome on Android, enter a **Device name** and tap **Register**.
+
+You can start using the browser right away. Tap × to dismiss the banner suggesting you [add iori to your home screen](#add-the-webui-to-your-home-screen). If you still need to add a Host, go to [4. Add a Host](#4-add-a-host).
+
+**If Linux warns that the WebUI will stop when you log out**, ask an administrator to run `sudo loginctl enable-linger <user>` on the server so user services can keep running after logout. Replace `<user>` with the account running the WebUI.
+
+### Manage the WebUI from the desktop app
+
+Open **Settings → Mobile and WebUI**. If you have one installation, its details open directly. Usually, you can [add all your Hosts](#4-add-a-host) to a single WebUI. For a backup during maintenance or a move to another server, choose **… → Add WebUI in another location…**. Each WebUI has its own URL. The list on the left appears only when you have two or more installations.
+
+For a remote installation, the list on your PC stores only non-secret information such as the SSH destination. Opening settings does not initiate an SSH connection. **Last checked** tells you when the app last checked the server. The app connects when you invite, list or revoke browsers or start, stop, restart or update the WebUI.
+
+- **Remove from list…** removes the entry from this PC. The WebUI keeps running on the server and registered browsers can still use it.
+- **Uninstall** is available only from the details after connecting. The dialog initially selects **Cancel**. The option to delete data is off by default. Selecting it also deletes registrations, keys, settings and drafts. Uninstalling leaves the Linux linger setting unchanged. If a WebUI forwarding rule remains, use the command shown to remove just that rule.
+
 ## Switch from the Android app
 
 We no longer distribute APKs. Work running on the Host continues. The app’s registration, drafts and notification settings do not transfer to the WebUI. Copy any drafts you need first.
 
-1. Start `iori-web` and register your phone’s browser as described below.
+1. Start `iori-web` using the desktop app or the steps below and register your phone’s browser.
 2. If the Host is new to this WebUI, issue a fresh Host invitation and add it. Check that you can open the same conversation.
 3. Enable [push notifications](#push-notifications) if you want them. Once you’ve stopped using the Android app, revoke only its registration under **Devices** on the Host.
 
@@ -36,7 +71,7 @@ We no longer distribute APKs. Work running on the Host continues. The app’s re
    tailscale serve --bg 8787
    ```
 
-   If port 443 is taken, preserve the existing configuration by choosing a free port, for example `tailscale serve --bg --https=8443 8787`. If port 8787 is taken, replace the final `8787` with a free port such as `8793` and use that port when configuring `iori-web`.
+   Other HTTPS services on the same hostname may receive your sign-in cookie. Make sure you trust them all. If port 443 is taken, preserve the existing configuration by choosing a free port, for example `tailscale serve --bg --https=8443 8787`. If port 8787 is taken, replace the final `8787` with a free port such as `8793` and use that port when configuring `iori-web`.
 
 4. If prompted to enable HTTPS on first use, open the link and approve the request. If the WebUI URL doesn’t appear after approval, run the start command again.
 5. Copy the URL under `Available within your tailnet`, for example `https://my-pc.example.ts.net`. Run `tailscale serve status` and check that the URL shows `tailnet only` and that `/` forwards to the local port you chose (`http://127.0.0.1:8787` by default).
@@ -62,7 +97,7 @@ tailscale serve --https=443 --set-path=/ off
 
 ## 2. Install and start iori-web
 
-Replace `https://my-pc.example.ts.net` in the examples below with the URL printed by Tailscale Serve. Set `--public-url` to the address you’ll open in the browser, including any non-default port such as `:8443`. A trailing `/` is optional. Omit any path, query (`?`) or fragment (`#`).
+Replace `https://my-pc.example.ts.net` in the examples below with the URL printed by Tailscale Serve or the HTTPS URL for your domain. Set `--public-url` to the address you’ll open in the browser, including any non-default port such as `:8443`. A trailing `/` is optional. Omit any path, query (`?`) or fragment (`#`).
 
 Choose one method. Run `config set` before starting the server. To change the settings later, stop `iori-web` first.
 
@@ -76,7 +111,7 @@ Download the file for your operating system from [GitHub Releases](https://githu
 
 Extract the file and run the commands from the extracted directory. In Windows PowerShell, use `.\iori-web.exe` in place of `./iori-web`.
 
-If you changed the local port for Tailscale Serve, replace `8787` in `--listen` with that port. If your own reverse proxy runs on another machine or in a container, replace `127.0.0.1` in `--listen` with the server's LAN IP address and allow connections only from the proxy.
+If you changed the local port for Tailscale Serve, replace `8787` in `--listen` with that port. If your own reverse proxy runs on another machine or in a container, replace `127.0.0.1` in `--listen` with the WebUI machine’s LAN or VPN IP address and configure the firewall to allow connections only from the proxy.
 
 ```sh
 ./iori-web config set --public-url https://my-pc.example.ts.net --listen 127.0.0.1:8787
@@ -142,33 +177,33 @@ Use `image: iori-web:local` in step 1 above, then follow steps 2 and 3 to config
 
 ## 3. Register your browser
 
-### Add the WebUI to your home screen
-
-To use the WebUI as an app, open the HTTPS URL you set with `--public-url` before registering your browser.
-
-- **iPhone** — In [Safari, choose Share → Add to Home Screen](https://support.apple.com/guide/iphone/iphea86e5236/ios), turn on **Open as Web App** and tap **Add**.
-- **Android** — In Chrome, choose **Add to Home screen** from the menu and follow the prompts.
-
-Open the WebUI from its home screen icon. If you already registered in Safari or another browser and the home screen app asks you to register again, [invite it as another browser](#register-another-browser).
-
 ### Register your first browser
 
-**You can register your phone as your first device without using a PC browser.** Run one of these commands on the server.
+**You can register your phone first without using a PC browser.** If you’ve already registered using the desktop app, you can [add iori to your home screen](#add-the-webui-to-your-home-screen). For manual setup, run one of these commands on the server.
 
 - **Standalone** — Run `./iori-web invite` in another terminal as the same user.
 - **Docker** — On the server, run `docker exec iori-webui iori-web invite` to issue the invitation from the **running container** (`iori-webui` above). A separate container cannot issue the invitation.
 
 The command displays an invitation code, a link and a QR code. All three represent the same invitation, which works once and expires after 10 minutes. Keep them private.
 
-1. Open the WebUI from the home screen or visit the URL you set with `--public-url` in a browser. Enter the **browser invitation code** in **Invitation**. In a regular browser, you can also open the invitation link in that browser or scan the QR code with your phone’s camera and open the link.
+1. Scan the QR code once with your phone’s camera and open the invitation link in Safari on iPhone or Chrome on Android. On a PC or another device, open the invitation link in the browser you want to register. You can also open the WebUI URL (`--public-url`) and paste the browser invitation code into **Invitation**.
 2. On **Register this browser**, enter a **Device name** to identify the browser, then select **Register**.
+
+### Add the WebUI to your home screen
+
+You can keep using the registered browser. To use iori as an app or receive [push notifications](#push-notifications) on iPhone, follow these steps in the same browser after registering.
+
+- **iPhone** — In [Safari, choose Share → Add to Home Screen](https://support.apple.com/guide/iphone/iphea86e5236/ios), turn on **Open as Web App** if shown and tap **Add**. On iOS 17.2 or later, Safari copies your sign-in cookie to the Home Screen app when you add it, so you don’t need to register again. Open iori from the Home Screen to enable notifications.
+- **Android** — In Chrome, choose **Add to Home screen** from the menu and follow the prompts to install iori. The app uses the same registration as Chrome.
+
+If you see the registration screen, for example when opening an older icon or using iOS 17.1 or earlier, [create a new invitation](#register-another-browser). Open iori from the home screen. Select **Scan QR code** or paste the new invitation code, then enter a device name and register.
 
 ## 4. Add a Host
 
-Use a separate invitation issued by the Host for this step. **Every browser registered with this WebUI can control the Host you add.**
+**Skip this step for any Host you added during installation in the desktop app.** To add a Host, use a separate invitation issued by that Host. **Every browser registered with this WebUI can control the Host you add.**
 
-1. On the Host, run `iori-host invite` or select **Devices → Invite a new device** in a registered iori Client.
-2. Paste the Host invitation into **Connect to a Host** in the WebUI and select **Continue**. In a supported browser, you can also select **Scan QR code** to use your camera. This requires HTTPS on a typical LAN, with an exception for `localhost` on the same PC.
+1. On the Host, run `iori-host invite` or open **Settings → Host** in a registered iori Client, select the Host and choose **Devices → Invite a new device**.
+2. In the WebUI, open **Connect to a Host**, paste the code into **Host invitation code** and select **Continue**. In a supported browser, you can also select **Scan QR code** to use your camera. This requires HTTPS on a typical LAN, with an exception for `localhost` on the same PC.
 3. Check the Host and address. In **iori-web device name**, enter a name for the WebUI server and select **Register**. The Host's device list shows this name for all registered browsers.
 
 If you see **This Host is already registered**, select **Open this Host** (or **Close** if it’s already open). You don’t need to register again. To change the address or name, expand **Update address or device name**, review the details and select **Update registration**.
@@ -179,10 +214,12 @@ To add another Host, select **Settings → Host → Add iori Host**. Each Host n
 
 ### Register another browser
 
-1. In a registered browser, open **Settings → This device → Browsers** and select **Invite a new browser**.
+1. Open **Settings → Mobile and WebUI** in the desktop app or **Settings → Browsers** in a registered browser. Select **Invite a new browser**.
 2. Scan the QR code with the new phone's camera or open the invitation link in the new browser. Enter a **Device name** and select **Register**. You don't need to add your Hosts again.
 
-To disconnect an individual browser, select **Revoke registration** in **Browsers**. Revoking `iori-web` on a Host disconnects all browsers from that Host.
+In **Browsers**, select **Revoke registration** to disconnect every session using that registration. **If the Home Screen app inherited your sign-in cookie from Safari, this disconnects both Safari and the app.** To manage them separately, use a separate invitation if the Home Screen app prompts you to register.
+
+Revoking `iori-web` on a Host disconnects all browsers from that Host.
 
 ### If you lose access to all registered browsers
 
@@ -198,13 +235,13 @@ For a manual installation, use the same account and data directory on the server
 
 Use a browser that supports Web Push. You need HTTPS on a typical LAN, with an exception for `localhost` on the same PC.
 
-1. On each device, open **Settings → This device → Notifications** in the browser where you want notifications.
+On iOS and iPadOS 16.4 or later, [Web Push requires a Home Screen web app](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/). After registering in Safari, [add iori to the Home Screen](#add-the-webui-to-your-home-screen) and open it from there.
+
+1. On each device, open **Settings → This browser → Notifications** in the browser where you want notifications.
 2. Turn on **Receive push notifications in this browser** (off by default) and allow notifications when prompted.
 3. Choose which notifications to receive for Attention, completion and failure, and repeated output (experimental).
 
 While a conversation or team is in the foreground in that browser, iori suppresses push notifications for it. iori sends time-sensitive requests for approval or answers at high priority. Tap a notification to open the conversation or team.
-
-On iOS and iPadOS 16.4 or later, [Web Push requires a Home Screen web app](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/). Add the site to the Home Screen in Safari and open it from there.
 
 Depending on your browser, notifications travel through servers operated by Apple, Google or another provider. The content is encrypted end to end between `iori-web` and your browser. Notifications can show part of a conversation, including on your lock screen.
 
@@ -224,7 +261,7 @@ Depending on your browser, notifications travel through servers operated by Appl
 
 ## Update iori-web
 
-- **Desktop app** — Go to **Settings → This device → Mobile and WebUI** and select **Update**.
+- **Desktop app** — Open the installation under **Settings → Mobile and WebUI** and select **Update**.
 - **Standalone** — Stop `iori-web`, replace the executable and run `./iori-web serve` with the same data directory.
 - **Docker Compose** — Keep the same `/data` volume and run `docker compose pull && docker compose up -d` in the directory containing `compose.yaml`. If you pinned a tag, change it to the desired version first.
 
@@ -232,11 +269,15 @@ If the page reports a version mismatch with `iori-web` after an update, copy any
 
 ## Nginx Proxy Manager, Caddy or nginx
 
-If you use your own domain and reverse proxy, set up HTTPS here in place of step 1, then use that URL for `--public-url` in step 2. Since `iori-web` accepts only HTTP, configure your proxy to accept HTTPS and forward requests over HTTP.
+In the desktop app, choose where your **Reverse proxy** runs under [**My HTTPS URL**](#invite-your-browser). For manual setup, configure HTTPS here in place of step 1, then use that URL for `--public-url` in step 2.
 
-Use a certificate your browser trusts. Point your private DNS name at the reverse proxy and restrict access to your LAN or VPN. Replace the example domain, upstream address and certificate paths below with your own.
+Since `iori-web` accepts only HTTP, configure your proxy to accept HTTPS and forward requests over HTTP.
 
-`iori-web` ignores `X-Forwarded-*`. It requires a single `Host` header matching the hostname and any non-default port in `--public-url` exactly. Preserve that header and allow WebSocket upgrades on `/ws`.
+Use a certificate your browser trusts. Point your private DNS name at the reverse proxy and restrict access to your LAN or VPN. Replace the example domain, port and certificate paths below with your own.
+
+The examples use `127.0.0.1:8787` for **Same machine**. For **Another machine**, replace `127.0.0.1` with the WebUI machine’s LAN or VPN IP address. Never use `0.0.0.0` as the forwarding destination. Configure the firewall to allow only the proxy to connect to the WebUI port.
+
+`iori-web` ignores `X-Forwarded-*`. It requires a single `Host` header matching the hostname and any non-default port in the WebUI URL exactly. Preserve that header and allow WebSocket upgrades on `/ws`.
 
 ### Nginx Proxy Manager (NPM)
 
@@ -245,8 +286,8 @@ Select **Hosts → Proxy Hosts → Add Proxy Host**.
 1. On the **Details** tab, set the following fields.
    - **Domain Names** — Enter the domain you open in your browser, such as `iori.example.com`.
    - **Scheme** — Select **`http`**.
-   - **Forward Hostname / IP** — Enter the hostname or IP address of the machine running `iori-web`. If NPM runs in a separate container, `127.0.0.1` points to NPM itself. Use a server address that NPM can reach.
-   - **Forward Port** — Enter the left port number under `ports:` in `compose.yaml`. Use `8787` for the example above or `8793` for `"0.0.0.0:8793:8787"`. For the standalone executable, use the port in `--listen`.
+   - **Forward Hostname / IP** — Enter the destination IP address described above or a hostname that resolves to it. If NPM runs in a separate container, `127.0.0.1` points to NPM itself. Use a server address that NPM can reach.
+   - **Forward Port** — Enter the port shown in the desktop app. For Docker, use the left port number under `ports:` in `compose.yaml`. Use `8787` for the example above or `8793` for `"0.0.0.0:8793:8787"`. For the standalone executable, use the port in `--listen`.
    - **Websockets Support** — Turn this **on**.
 2. On the **SSL** tab, select your certificate and turn on **Force SSL**.
 3. On the **Advanced** tab, leave **Custom Nginx Configuration** blank. **Never paste the nginx `server { ... }` block below into this field.** Add the single line `client_max_body_size 2m;` only if large uploads fail with HTTP 413.

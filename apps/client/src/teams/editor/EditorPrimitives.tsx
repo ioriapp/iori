@@ -42,7 +42,7 @@ import type { Role } from "../team-data.ts";
 import type { ShortSelectOption } from "./types.ts";
 
 export const wrappingSelectClass =
-  "w-full min-w-0 min-h-8 whitespace-normal [overflow-wrap:anywhere] data-[size=default]:h-auto data-[size=sm]:h-auto *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:line-clamp-none mobile:min-h-10";
+  "w-full min-w-0 min-h-7 whitespace-normal wrap-anywhere h-auto *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:line-clamp-none mobile:min-h-10";
 
 export function ShortSelect({
   label,
@@ -51,7 +51,6 @@ export function ShortSelect({
   options,
   onChange,
   disabled,
-  size = "sm",
   className,
   "data-iori-field": field,
 }: {
@@ -61,7 +60,6 @@ export function ShortSelect({
   value?: string;
   options: readonly string[] | readonly ShortSelectOption[];
   onChange: (value: string | undefined) => void;
-  size?: "sm" | "default";
   className?: string;
   "data-iori-field"?: string;
 }) {
@@ -76,7 +74,6 @@ export function ShortSelect({
       }
     >
       <SelectTrigger
-        size={size}
         aria-label={t(label)}
         data-iori-field={field}
         disabled={disabled}
@@ -97,7 +94,7 @@ export function ShortSelect({
       </SelectTrigger>
       <SelectContent
         position="popper"
-        className="max-w-(--radix-select-content-available-width) [overflow-wrap:anywhere]"
+        className="max-w-(--radix-select-content-available-width) wrap-anywhere"
       >
         <SelectItem value="unspecified">{t("Not specified")}</SelectItem>
         {options.map((option) => {
@@ -215,12 +212,10 @@ export function keepDialogFocus(event: Event) {
 export function ActionsMenu({
   label,
   children,
-  size = "icon-sm",
   triggerClassName,
 }: {
   label: string;
   children: ReactNode;
-  size?: "icon-sm" | "icon-touch" | "icon";
   triggerClassName?: string;
 }) {
   const { t } = useI18n();
@@ -230,7 +225,7 @@ export function ActionsMenu({
         <Button
           type="button"
           variant="ghost"
-          size={size}
+          size="icon"
           aria-label={t(label)}
           data-iori-action={
             label === "Team actions" ? "team-actions" : undefined
@@ -333,7 +328,6 @@ export function TextPreview({
         <Button
           type="button"
           variant="ghost"
-          size="sm"
           className="flex h-auto w-full justify-start gap-1.5 px-1 py-2 text-xs font-medium text-foreground [&[data-state=open]>svg]:rotate-90"
         >
           <ChevronRight
@@ -344,7 +338,7 @@ export function TextPreview({
         </Button>
       </CollapsibleTrigger>
       <CollapsibleContent>
-        <div className="mt-1.5 rounded-md border border-border-subtle bg-terminal p-3 font-mono text-2xs leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] text-terminal-foreground">
+        <div className="mt-1.5 rounded-md border border-border-subtle bg-terminal p-3 font-mono text-2xs leading-relaxed whitespace-pre-wrap wrap-anywhere text-terminal-foreground">
           {children}
         </div>
       </CollapsibleContent>
@@ -373,7 +367,7 @@ export function InlineAlertBanner({
     <div
       role={tone === "error" ? "alert" : "status"}
       className={cn(
-        "flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-xs [overflow-wrap:anywhere]",
+        "flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-xs wrap-anywhere",
         tone === "error"
           ? "border-status-failed-border bg-status-failed-bg/45 text-status-failed-text"
           : "border-border bg-sidebar/60 text-foreground",

@@ -20,7 +20,6 @@ export function HiddenItems({ children }: { children: ReactNode }) {
         <Button
           type="button"
           variant="ghost"
-          size="sm"
           className="flex h-auto w-full justify-start gap-1.5 rounded-none px-2 py-2.5 text-xs font-medium text-muted-foreground hover:bg-accent/50 hover:text-foreground [&[data-state=open]>svg]:rotate-90"
           data-iori-action="hidden-items-toggle"
         >

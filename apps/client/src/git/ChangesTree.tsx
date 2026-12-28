@@ -1,3 +1,5 @@
+import { Button } from "../components/ui/button.tsx";
+import { ItemButton } from "../components/ui/item-button.tsx";
 import { useMemo, useState } from "react";
 import {
   ChevronDown,
@@ -148,9 +150,9 @@ export function ChangesTreeList({
         if (node.kind === "folder") {
           const collapsed = collapsedFolders.has(node.path);
           return (
-            <button
-              type="button"
-              className="flex h-full w-full cursor-pointer items-center gap-1.5 border-0 bg-transparent pr-2 text-left text-xs whitespace-nowrap text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:ring-inset [@media(hover:hover)]:hover:bg-muted/70"
+            <ItemButton
+              kind="row"
+              className="h-full w-full items-center gap-1.5 pr-2 text-xs whitespace-nowrap text-foreground [@media(hover:hover)]:hover:bg-muted/70"
               style={{ paddingLeft: `${node.depth * 14 + 8}px` }}
               aria-expanded={!collapsed}
               data-iori-action="git-tree-folder"
@@ -172,7 +174,7 @@ export function ChangesTreeList({
               <span className="flex-none text-2xs text-muted-foreground tabular-nums">
                 {node.count}
               </span>
-            </button>
+            </ItemButton>
           );
         }
 
@@ -305,7 +307,7 @@ export function ChangeRow({
         className={cn(
           "group/row flex h-full w-full items-center pr-1 text-xs whitespace-nowrap text-foreground [@media(hover:hover)]:hover:bg-muted/70",
           active &&
-            "group-data-[narrow=false]/split:bg-accent group-data-[narrow=false]/split:text-accent-foreground group-data-[narrow=false]/split:shadow-[inset_2px_0_0_var(--primary)]",
+            "group-data-[narrow=false]/split:bg-sidebar-accent group-data-[narrow=false]/split:text-foreground group-data-[narrow=false]/split:shadow-[inset_2px_0_0_var(--primary)]",
         )}
         style={{
           paddingLeft: `min(${depth * 0.875}rem, 20%)`,
@@ -328,10 +330,10 @@ export function ChangeRow({
             />
           </label>
         )}
-        <button
-          type="button"
+        <ItemButton
+          kind="row"
           className={cn(
-            "@container flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1 overflow-hidden border-0 bg-transparent p-0 text-left text-xs whitespace-nowrap text-inherit outline-none focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:ring-inset",
+            "@container h-full flex-1 items-center gap-1 overflow-hidden p-0 text-xs whitespace-nowrap text-inherit",
             viewed && "opacity-60",
           )}
           aria-current={active || undefined}
@@ -355,7 +357,7 @@ export function ChangeRow({
           <span className="flex min-w-0 flex-1 items-center gap-1.5">
             <NameEllipsis
               text={name}
-              className={parent ? "max-w-[80%] shrink-0" : undefined}
+              className={parent ? "max-w-16/20 shrink-0" : undefined}
             />
             {parent && (
               <NameEllipsis text={parent} className="text-muted-foreground" />
@@ -364,14 +366,14 @@ export function ChangeRow({
           {showArea &&
             (onStageEntry || onUnstageEntry) &&
             entry.area === "staged" && (
-              <span className="flex-none rounded-xs bg-diff-add-bg px-1 text-[0.625rem] font-medium text-diff-add-text">
+              <span className="flex-none rounded-xs bg-diff-add-bg px-1 text-3xs font-medium text-diff-add-text">
                 {t("Staged")}
               </span>
             )}
           {showArea &&
             (onStageEntry || onUnstageEntry) &&
             entry.area === "conflict" && (
-              <span className="flex-none rounded-xs bg-status-failed-bg px-1 text-[0.625rem] font-medium text-status-failed-text">
+              <span className="flex-none rounded-xs bg-status-failed-bg px-1 text-3xs font-medium text-status-failed-text">
                 {t("Conflict")}
               </span>
             )}
@@ -393,59 +395,65 @@ export function ChangeRow({
               ) : null}
             </span>
           )}
-        </button>
+        </ItemButton>
         {(canStage || canUnstage || canDiscard) && (
           <span className="ml-1 flex flex-none items-center gap-0.5 opacity-0 transition-opacity group-hover/row:opacity-100 focus-within:opacity-100 mobile:opacity-100 [@media(pointer:coarse)]:opacity-100">
             {canDiscard && (
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="icon-xs"
                 disabled={writeBusy}
                 aria-label={t("Discard changes")}
                 title={t("Discard changes")}
                 data-iori-action="git-discard-file"
                 data-path={entry.path}
-                className="inline-flex size-6 cursor-pointer items-center justify-center rounded-xs border-0 bg-transparent text-muted-foreground hover:bg-destructive/15 hover:text-destructive disabled:opacity-40 mobile:size-10 [@media(pointer:coarse)]:size-10"
+                className="text-muted-foreground mobile:size-10 hover:text-destructive"
                 onClick={(event) => {
                   event.stopPropagation();
                   onDiscardEntry!(entry);
                 }}
               >
                 <Undo2 className="size-3.5" aria-hidden="true" />
-              </button>
+              </Button>
             )}
             {canStage && (
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="icon-xs"
                 disabled={writeBusy}
                 aria-label={t("Stage changes")}
                 title={t("Stage changes")}
                 data-iori-action="git-stage-file"
                 data-path={entry.path}
-                className="inline-flex size-6 cursor-pointer items-center justify-center rounded-xs border-0 bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40 mobile:size-10 [@media(pointer:coarse)]:size-10"
+                className="text-muted-foreground mobile:size-10"
                 onClick={(event) => {
                   event.stopPropagation();
                   onStageEntry!(entry);
                 }}
               >
                 <Plus className="size-3.5" aria-hidden="true" />
-              </button>
+              </Button>
             )}
             {canUnstage && (
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="icon-xs"
                 disabled={writeBusy}
                 aria-label={t("Unstage changes")}
                 title={t("Unstage changes")}
                 data-iori-action="git-unstage-file"
                 data-path={entry.path}
-                className="inline-flex size-6 cursor-pointer items-center justify-center rounded-xs border-0 bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40 mobile:size-10 [@media(pointer:coarse)]:size-10"
+                className="text-muted-foreground mobile:size-10"
                 onClick={(event) => {
                   event.stopPropagation();
                   onUnstageEntry!(entry);
                 }}
               >
                 <Minus className="size-3.5" aria-hidden="true" />
-              </button>
+              </Button>
             )}
           </span>
         )}

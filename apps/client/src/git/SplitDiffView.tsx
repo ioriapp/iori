@@ -1,3 +1,4 @@
+import { ItemButton } from "../components/ui/item-button.tsx";
 import type { SharedRows } from "../reading/VirtualRows.tsx";
 import {
   useEffect,
@@ -525,9 +526,9 @@ export function SplitDiffView({
     return (
       <div
         className={cn(
-          "group/cell flex min-h-[1.375rem] min-w-0 flex-1",
+          "group/cell flex min-h-5.5 min-w-0 flex-1",
           wrap
-            ? "whitespace-pre-wrap [overflow-wrap:anywhere]"
+            ? "whitespace-pre-wrap wrap-anywhere"
             : "overflow-x-auto whitespace-pre",
           tone,
           row.kind === "note" && "italic text-muted-foreground",
@@ -546,9 +547,9 @@ export function SplitDiffView({
           onPointerDown={commentMenu.gutter(lineNum, addComment)}
         >
           {addComment && (
-            <button
-              type="button"
-              className="flex size-[1.375rem] flex-none cursor-pointer items-center justify-center border-0 bg-transparent p-0 text-primary opacity-0 transition-opacity outline-none group-hover/cell:opacity-100 hover:bg-primary/15 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/40 pointer-coarse:hidden"
+            <ItemButton
+              kind="inline"
+              className="flex size-5.5 flex-none items-center justify-center p-0 text-primary opacity-0 transition-opacity group-hover/cell:opacity-100 hover:bg-primary/15 focus-visible:opacity-100 pointer-coarse:hidden"
               data-iori-action="diff-add-comment"
               data-side={side}
               data-line={lineNum}
@@ -557,7 +558,7 @@ export function SplitDiffView({
               onClick={addComment}
             >
               <Plus className="size-3.5" />
-            </button>
+            </ItemButton>
           )}
           <span className="inline-block box-content w-[calc(var(--gutter-digits,4)*0.6em)] pr-2.5 pl-1.5 text-right tabular-nums">
             {lineNum ?? ""}
@@ -574,7 +575,7 @@ export function SplitDiffView({
             {renderMatch(row, match)}
           </span>
         ) : (
-          <div className="min-w-0 flex-1 [container-type:inline-size] [--gutter-width:0px]">
+          <div className="min-w-0 flex-1 @container [--gutter-width:0px]">
             <LongLine
               key={source.revision}
               start={row.byteOffset}
@@ -722,7 +723,7 @@ export function SplitDiffView({
             setEditorLine(line ? Number(line) : undefined);
           }}
           className={cn(
-            "reading-virtual min-h-0 min-w-0 bg-background font-mono text-[0.8125rem] leading-[1.375rem] [overflow-anchor:none] outline-none",
+            "reading-virtual min-h-0 min-w-0 bg-background font-mono text-compact leading-5.5 [overflow-anchor:none] outline-none",
             !embedded && "flex-1 overflow-auto",
           )}
           data-iori-scroll="git-diff-split"
@@ -748,7 +749,7 @@ export function SplitDiffView({
                     key={virtualItem.key}
                     data-index={virtualItem.index}
                     ref={virtualizer.measureElement}
-                    className="absolute left-0 w-full min-h-[1.375rem] opacity-0"
+                    className="absolute left-0 w-full min-h-5.5 opacity-0"
                     style={{ top: virtualItem.start - margin }}
                     data-loading="true"
                   />
@@ -768,8 +769,7 @@ export function SplitDiffView({
                     <Button
                       type="button"
                       variant="ghost"
-                      size="sm"
-                      className="h-[1.375rem] w-full justify-start rounded-none border-y border-border-subtle bg-muted/60 font-sans text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+                      className="h-5.5 w-full justify-start rounded-none border-y border-border-subtle bg-muted/60 font-sans text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
                       data-iori-action="git-expand-context"
                       onClick={() => onExpand?.(item.sourceIndex)}
                     >

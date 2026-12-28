@@ -98,8 +98,7 @@ export function IssueMarkdown({
   }, [text, base, locale]);
   return (
     <div
-      className="reading-markdown text-sm leading-relaxed [overflow-wrap:anywhere] [&_:is(p,ul,ol,blockquote,table,pre):last-child]:mb-0"
-      style={{ padding: 0 }}
+      className="reading-markdown text-sm leading-relaxed wrap-anywhere [&_:is(p,ul,ol,blockquote,table,pre):last-child]:mb-0"
       data-iori-part="issue-markdown"
     >
       {rendered}

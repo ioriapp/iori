@@ -36,12 +36,22 @@ export type WebInvitation = {
   expiresAt: number;
 };
 
-export function webInvitationCode(value: string) {
-  const hash = value.indexOf("#");
-  if (hash < 0) return value;
-  return (
-    new URLSearchParams(value.slice(hash + 1).trimEnd()).get("invite") ?? value
-  );
+export function webInvitationCode(
+  value: string,
+  origin?: string,
+): string | { error: "other_origin" | "invalid" } {
+  if (!/[:/#\\]/.test(value)) return value;
+  let url: URL;
+  try {
+    url = new URL(value, origin);
+  } catch {
+    return { error: "invalid" };
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:")
+    return { error: "invalid" };
+  if (origin && url.origin !== origin) return { error: "other_origin" };
+  const code = new URLSearchParams(url.hash.slice(1)).get("invite")?.trim();
+  return code || { error: "invalid" };
 }
 
 export function readWebInvitation() {

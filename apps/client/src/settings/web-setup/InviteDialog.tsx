@@ -16,85 +16,84 @@ import {
   type WebSetupBrowser,
   type WebSetupInvite,
   type WebSetupInviteStatus,
+  type WebSetupHost,
 } from "../../native.ts";
 import { ErrorMessage, type Translate } from "../shared.tsx";
-import { CopyValue } from "./Fields.tsx";
-
-export type PendingInvite = WebSetupInvite & { mode: "home" | "browser" };
+import { remoteAction, type Remote } from "./actions.ts";
+import { CopyValue, LocalHostAccess } from "./Fields.tsx";
 
 export function InviteDialog({
-  url,
   t,
   language,
   dates,
   onClose,
   onRevoke,
   onNestedBack,
-  verify,
   notice,
+  host,
+  remote,
   retryAdd,
   adding,
   invite,
   onInvite,
   warning,
-  check,
-  checking,
+  canOverride,
+  issue,
+  issuing,
+  issueFailed,
 }: {
-  url: string;
   t: Translate;
   language: string;
   dates: Intl.DateTimeFormat;
   onClose: () => void;
   onRevoke: (browser: WebSetupBrowser) => void;
   onNestedBack: (close?: () => void) => void;
-  verify: () => Promise<boolean>;
   notice?: string;
+  remote?: Remote;
+  host?: WebSetupHost;
   retryAdd: () => void;
   adding: boolean;
-  invite?: PendingInvite;
-  onInvite: (next?: PendingInvite) => void;
+  invite?: WebSetupInvite;
+  onInvite: (next?: WebSetupInvite) => void;
   warning?: string;
-  check: () => void;
-  checking: boolean;
+  canOverride: boolean;
+  issue: (override: boolean) => void;
+  issuing: boolean;
+  issueFailed: boolean;
 }) {
-  const [step, setStep] = useState<
-    | "home"
-    | "restore"
-    | "code"
-    | (WebSetupInviteStatus & { mode: PendingInvite["mode"] })
-  >(invite ? "restore" : "home");
-  const home = step === "home";
-  const result = typeof step === "object" ? step : undefined;
-  const [busy, setBusy] = useState<"issue" | "cancel">();
+  const [restoring, setRestoring] = useState(!!invite);
+  const [result, setResult] = useState<WebSetupInviteStatus>();
+  const [cancelling, setCancelling] = useState(false);
   const [error, setError] = useState<string>();
   const [pollFailed, setPollFailed] = useState(false);
   const browser = result?.browser;
+  const busy = issuing || cancelling || adding;
 
   useEffect(() => {
-    if (!invite || busy) return;
-    const { mode } = invite;
+    if (!invite || cancelling) return;
     let active = true;
     let timer: number;
     function finish(next: WebSetupInviteStatus) {
       onInvite(undefined);
-      setStep((current) =>
-        current === "restore" ? "home" : { ...next, mode },
-      );
+      setRestoring(false);
+      setResult(next);
       setPollFailed(false);
       setError(undefined);
     }
     const poll = async () => {
       try {
-        const next = await native.webSetupInviteStatus(invite.id);
+        const next = remote
+          ? await remoteAction<WebSetupInviteStatus>(remote, "invite_status", {
+              id: invite.id,
+            })
+          : await native.webSetupInviteStatus(invite.id);
         if (!active) return;
         setPollFailed(false);
         if (next.status !== "pending") {
           finish(next);
           return;
         }
-        if (invite.expiresAt > Date.now()) {
-          setStep((current) => (current === "restore" ? "code" : current));
-        }
+        setRestoring(false);
       } catch (cause) {
         if (!active) return;
         if (cause === "not_found") {
@@ -114,121 +113,87 @@ export function InviteDialog({
       active = false;
       window.clearTimeout(timer);
     };
-  }, [invite, onInvite, busy]);
-
-  async function issue(nextMode: PendingInvite["mode"]) {
-    if (invite) {
-      setStep("code");
-      return;
-    }
-    setBusy("issue");
-    setError(undefined);
-    try {
-      if (!(await verify())) return;
-      const next = await native.webSetupInviteCreate();
-      onInvite({ ...next, mode: nextMode });
-      setStep("code");
-    } catch {
-      setError("Could not create the invitation. Retry.");
-    } finally {
-      setBusy(undefined);
-    }
-  }
+  }, [invite, onInvite, cancelling, remote?.session, remote?.id]);
 
   async function cancel() {
     if (!invite) return;
-    setBusy("cancel");
+    setCancelling(true);
     setError(undefined);
     try {
+      if (remote) {
+        // The SSH command has no result. Poll for cancellation or registration.
+        await remoteAction(remote, "invite_cancel", { id: invite.id });
+        return;
+      }
       const response = await native.webSetupInviteCancel(invite.id);
       // Registration may have won the race. In that case, resume polling.
       if (response.cancelled) {
         onInvite(undefined);
-        setStep({ status: "cancelled", mode: invite.mode });
+        setResult({ status: "cancelled" });
         setPollFailed(false);
       }
     } catch {
       setError("Could not cancel the invitation. Retry.");
     } finally {
-      setBusy(undefined);
+      setCancelling(false);
     }
   }
-
-  const pending = !!invite && step !== "restore";
 
   return (
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !busy && !adding) onClose();
+        if (!open && !busy) onClose();
       }}
     >
       <DialogContent
-        className="dialog-top [--dialog-min-height:36rem] sm:max-w-[34rem]"
+        className="dialog-top [--dialog-min-height:36rem] sm:max-w-136"
         aria-describedby={undefined}
-        showCloseButton={!busy && !adding}
+        showCloseButton={!busy}
       >
         <DialogHeader>
-          <DialogTitle>
-            {t(home ? "Add to Home Screen" : "Register a browser")}
-          </DialogTitle>
+          <DialogTitle>{t("Register a browser")}</DialogTitle>
         </DialogHeader>
-        <DialogBody
-          className="grid gap-3 [overflow-wrap:anywhere]"
-          key={home ? "url" : "invite"}
-        >
-          {step === "restore" ? (
-            <Status>{t("Checking")}</Status>
-          ) : home ? (
-            <>
-              <div className="mx-auto w-full max-w-60">
-                <InviteQr
-                  isUrl
-                  invite={url}
-                  t={t}
-                  onNestedBack={onNestedBack}
-                />
+        <DialogBody className="grid content-start gap-3 wrap-anywhere">
+          {host && !notice && (
+            <div className="grid gap-1.5">
+              <Text>{host.hostName}</Text>
+              <Text muted>
+                <LocalHostAccess host={host} t={t} />
+              </Text>
+              <Button
+                className="justify-self-start"
+                variant="outline"
+                pending={adding}
+                disabled={busy}
+                onClick={retryAdd}
+              >
+                {t("Add this Host")}
+              </Button>
+            </div>
+          )}
+          {notice && (
+            <div className="flex items-center gap-2">
+              <div className="min-w-0 flex-1">
+                <ErrorMessage message={notice} />
               </div>
-              <CopyValue value={url} label="Copy URL" t={t} />
-              <Text>
-                {t(
-                  "iPhone: Open in Safari, tap Share → Add to Home Screen, turn on Open as Web App, then open iori from the Home Screen.",
-                )}
-              </Text>
-              <Text>
-                {t("Android: In the Chrome menu, select Add to Home screen.")}
-              </Text>
-              {notice && (
-                <div className="flex items-center gap-2">
-                  <div className="min-w-0 flex-1">
-                    <ErrorMessage message={notice} />
-                  </div>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    pending={adding}
-                    disabled={!!busy || checking}
-                    onClick={retryAdd}
-                  >
-                    {t("Retry")}
-                  </Button>
-                </div>
-              )}
-            </>
-          ) : browser ? (
-            <>
-              <p role="status">
-                {registeredMessage(language, browser.name)}{" "}
-                {dates.format(browser.createdAt)}
-              </p>
               <Button
                 variant="outline"
-                className="justify-self-start"
-                onClick={() => onRevoke(browser)}
+                pending={adding}
+                disabled={busy}
+                onClick={retryAdd}
               >
-                {t("Revoke registration")}
+                {t("Retry")}
               </Button>
-            </>
+            </div>
+          )}
+          {restoring || issuing ? (
+            <Status>{t("Checking")}</Status>
+          ) : browser ? (
+            <p role="status">
+              {registeredMessage(language, browser.name)}{" "}
+              {dates.format(browser.createdAt)}
+            </p>
           ) : result ? (
             <p role="status">
               {t(
@@ -237,115 +202,98 @@ export function InviteDialog({
                   : "This invitation has expired.",
               )}
             </p>
-          ) : (
-            invite && (
-              <>
-                <Text>
+          ) : invite ? (
+            <>
+              <ol className="m-0 list-decimal pl-5">
+                <li>{t("Scan the QR code with your phone’s camera.")}</li>
+                <li>
                   {t(
-                    invite.mode === "browser"
-                      ? "Scan the QR code with your phone’s camera and register on the page that opens."
-                      : "In iori opened from the Home Screen, choose “Scan QR code”.",
+                    "Enter a device name on the page that opens and select Register.",
                   )}
-                </Text>
-                <div className="mx-auto w-full max-w-72">
-                  <InviteQr
-                    invite={invite.inviteUrl}
-                    t={t}
-                    onNestedBack={onNestedBack}
-                  />
-                </div>
-                <CopyValue
-                  value={invite.code}
-                  label="Copy invitation code"
+                </li>
+              </ol>
+              <div className="mx-auto w-full max-w-72">
+                <InviteQr
+                  invite={invite.inviteUrl}
                   t={t}
+                  onNestedBack={onNestedBack}
                 />
-                <Text muted>
-                  {t("Valid once for 10 minutes. Expires at {time}.").replace(
-                    "{time}",
-                    dates.format(invite.expiresAt),
-                  )}
-                </Text>
-              </>
-            )
-          )}
-          {warning && !invite && !browser && (
+              </div>
+              <Text muted>
+                {t("Valid once for 10 minutes. Expires at {time}.").replace(
+                  "{time}",
+                  dates.format(invite.expiresAt),
+                )}
+              </Text>
+              <CopyValue value={invite.inviteUrl} label="Copy link" t={t} />
+              <CopyValue
+                value={invite.code}
+                label="Copy invitation code"
+                t={t}
+              />
+            </>
+          ) : warning ? (
             <Warning>
               <p>{warning}</p>
               <Button
                 variant="outline"
-                size="sm"
-                pending={checking}
-                disabled={!!busy || adding}
-                onClick={check}
+                disabled={busy}
+                onClick={() => issue(false)}
               >
                 {t("Check again")}
               </Button>
             </Warning>
-          )}
-          {(home || (result && !browser)) && (
-            <Text muted>
-              {t(
-                "A registered browser can control all Hosts registered with this WebUI. Invite only browsers you trust.",
-              )}
-            </Text>
-          )}
+          ) : null}
           <ErrorMessage
             message={
-              error
-                ? t(error)
-                : pollFailed && !result
-                  ? t("Could not check the registration. Retrying.")
-                  : undefined
+              issueFailed
+                ? t("Could not create the invitation. Retry.")
+                : error
+                  ? t(error)
+                  : pollFailed
+                    ? t("Could not check the registration. Retrying.")
+                    : undefined
             }
           />
         </DialogBody>
         <DialogFooter className="flex-wrap">
-          {!home && step !== "restore" && !browser && (
+          {invite && !restoring && (
             <Button
               variant="outline"
-              disabled={!!busy}
-              onClick={() => setStep("home")}
-            >
-              {t("Back")}
-            </Button>
-          )}
-          {pending && (
-            <Button
-              variant="outline"
-              pending={busy === "cancel"}
+              disabled={busy}
+              pending={cancelling}
               onClick={() => void cancel()}
             >
               {t("Cancel invitation")}
             </Button>
           )}
-          {home && !pending && (
+          {browser && (
             <Button
               variant="outline"
-              disabled={!!busy || checking || adding}
-              onClick={() => void issue("browser")}
+              disabled={busy}
+              onClick={() => onRevoke(browser)}
             >
-              {t("Use in browser")}
+              {t("Revoke registration")}
             </Button>
           )}
-          {browser ? (
-            <Button onClick={onClose}>{t("Close")}</Button>
-          ) : (
-            (home || result) && (
-              <Button
-                pending={busy === "issue"}
-                disabled={!!busy || checking || adding}
-                onClick={() => void issue(result?.mode ?? "home")}
-              >
-                {t(
-                  pending
-                    ? "Continue"
-                    : result
-                      ? "webSetup.newInvitation"
-                      : "Issue invitation code",
-                )}
-              </Button>
-            )
-          )}
+          {result ? (
+            <Button
+              disabled={busy}
+              onClick={() => {
+                setResult(undefined);
+                issue(false);
+              }}
+            >
+              {t("webSetup.newInvitation")}
+            </Button>
+          ) : !invite && !issuing && (canOverride || issueFailed) ? (
+            <Button disabled={busy} onClick={() => issue(canOverride)}>
+              {t(canOverride ? "Issue invitation code" : "Retry")}
+            </Button>
+          ) : null}
+          <Button variant="outline" disabled={busy} onClick={onClose}>
+            {t("Close")}
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

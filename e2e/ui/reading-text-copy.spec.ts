@@ -23,7 +23,7 @@ test(
     await expect(first).not.toBeInViewport();
     await page.keyboard.press("Control+c");
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await page.getByRole("button", { name: "Connection", exact: true }).click();
+    await page.getByRole("tab", { name: /^Host\b/ }).click();
     const address = page.locator('[data-iori-field="address"]');
     await address.fill("");
     await address.press("Control+v");

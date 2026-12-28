@@ -1,3 +1,4 @@
+import { ItemButton } from "../../components/ui/item-button.tsx";
 import type { BoardAgent } from "@iori/protocol";
 import { StatusIndicator } from "../../components/StatusIndicator.tsx";
 import { Button } from "../../components/ui/button.tsx";
@@ -54,31 +55,30 @@ export function BoardAttention({
             <span className="w-12 shrink-0 text-2xs font-medium text-status-waiting-text">
               {t(turn.owner)}
             </span>
-            <button
-              type="button"
+            <ItemButton
+              kind="row"
               onClick={() =>
                 turn.kind === "No candidate"
                   ? onEditTeam(teamId, turn.agent.roleId)
                   : turn.agent.terminalId &&
                     onOpenTerminal(turn.agent.terminalId)
               }
-              className="group flex min-w-0 flex-1 cursor-pointer flex-col gap-0.5 rounded-xs text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 [@media(pointer:coarse)]:min-h-10 [@media(pointer:coarse)]:justify-center"
+              className="group flex-1 flex-col gap-0.5 rounded-xs [@media(pointer:coarse)]:min-h-10 [@media(pointer:coarse)]:justify-center"
             >
-              <span className="text-xs text-foreground group-hover:underline group-hover:underline-offset-3 [overflow-wrap:anywhere]">
+              <span className="text-xs text-foreground group-hover:underline group-hover:underline-offset-3 wrap-anywhere">
                 <strong className="font-medium">{t(turn.kind)}</strong> ·{" "}
                 {turn.agent.role} · {turn.agent.title}
               </span>
               {turn.detail && (
-                <small className="text-2xs leading-snug text-muted-foreground [overflow-wrap:anywhere]">
+                <small className="text-2xs leading-snug text-muted-foreground wrap-anywhere">
                   {turn.detail}
                 </small>
               )}
-            </button>
+            </ItemButton>
             <div className="ml-auto flex shrink-0 items-center gap-2">
               {turn.kind === "No candidate" && (
                 <Button
                   type="button"
-                  size="sm"
                   variant="outline"
                   className="[@media(pointer:coarse)]:min-h-11"
                   onClick={() => onEditTeam(teamId, turn.agent.roleId)}

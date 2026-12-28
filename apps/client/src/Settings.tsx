@@ -1,13 +1,30 @@
+import { MasterDetailLayout } from "./components/NavList.tsx";
 import type { ExternalEditorSettingsTarget } from "./external-editor/store.ts";
 import {
+  useMemo,
   useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
-import { ArrowLeft, FolderGit2, X } from "lucide-react";
-import type { FolderHistoryItem } from "@iori/protocol";
+import { ArrowLeft, ChevronDown, X } from "lucide-react";
+import type { HostInfo } from "./native.ts";
+import { Tabs, TabsContent } from "./components/ui/tabs.tsx";
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuItem,
+  DropdownMenuContent,
+} from "./components/ui/dropdown-menu.tsx";
+import { HostBulkUpdateDialog } from "./updates/ConnectedHostUpdates.tsx";
+import { UpdateMark } from "./updates/UpdateSettings.tsx";
+import {
+  canUpdateHost,
+  hostNeedsUpdate,
+  sendingMaintenance,
+  useHostOperations,
+} from "./updates/host-controller.ts";
 import { cn } from "cn";
 import { connection } from "./connection.ts";
 import { readFolderHistory } from "./workspace/folder-history.ts";
@@ -17,8 +34,13 @@ import { MobileListBack } from "./MobileListBack.tsx";
 import { useIsMobile } from "./hooks/use-mobile.ts";
 import { useWebBackDepth } from "./hooks/use-web-back.ts";
 import { AsyncState } from "./components/AsyncState.tsx";
-import { Connecting } from "./components/flow/Notice.tsx";
-import { PageBody, PageHeader } from "./components/page-layout.tsx";
+
+import {
+  PageBody,
+  PageHeader,
+  SettingsChapter,
+  SettingsSnapshots,
+} from "./components/page-layout.tsx";
 import { UnsavedChangesDialog } from "./components/UnsavedChangesDialog.tsx";
 import { Badge } from "./components/ui/badge.tsx";
 import { Button } from "./components/ui/button.tsx";
@@ -30,7 +52,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from "./components/ui/dialog.tsx";
-import type { SettingsEditor } from "./settings-save.ts";
+import {
+  dirtySettings,
+  type SettingsEditor,
+  type RegisterSettingsEditor,
+} from "./settings-save.ts";
 import { RepositoryGitSettings } from "./GitSettings.tsx";
 import { WorkspaceCommandsSettings } from "./WorkspaceCommandsSettings.tsx";
 import { WorkspaceFilesSettings } from "./WorkspaceFilesSettings.tsx";
@@ -43,9 +69,15 @@ import { KeyboardSettings } from "./KeyboardSettings.tsx";
 import type { TerminalAccessoryLayout } from "./terminal/terminal-accessory-layout.ts";
 import type { UnifiedPushSettingsState } from "./unified-push.ts";
 import type { UninstallActions } from "./updates/HostUninstallDialog.tsx";
-import { HostVersionSettings } from "./updates/HostVersionSettings.tsx";
+import {
+  HostVersionSettings,
+  type HeaderUpdate,
+} from "./updates/HostVersionSettings.tsx";
 import { useUninstallFlow } from "./updates/uninstall-flow.ts";
-import { ConnectionSettings } from "./settings/ConnectionSettings.tsx";
+import {
+  ConnectionSettings,
+  RemoveHost,
+} from "./settings/ConnectionSettings.tsx";
 import { DevicesSettings } from "./settings/DevicesSettings.tsx";
 import { MobileWebUiSettings } from "./settings/MobileWebUiSettings.tsx";
 import { useWebSetupStatus } from "./settings/web-setup/status.ts";
@@ -57,13 +89,21 @@ import { WebPushSettings } from "./WebPushSettings.tsx";
 import {
   SettingsNav,
   hostSections,
-  type WorkspaceOption,
+  SettingsTabs,
+  settingsHosts,
+  sectionTitles,
+  scopeOf,
+  workspaceSections,
+  hostStatus,
+  type Repositories,
 } from "./settings/SettingsNav.tsx";
 import {
   DEFAULT_SIDEBAR_WIDTH,
   ErrorMessage,
   InstantSavedStatus,
   SettingsDirtyContext,
+  type MobileWebUiPreselect,
+  type KnownHostTarget,
   type Preferences,
   type SettingsSection,
 } from "./settings/shared.tsx";
@@ -75,22 +115,111 @@ export type CloseSettings = (
   onCancel?: () => void,
 ) => void;
 
-function workspaceOptions(items: FolderHistoryItem[]): WorkspaceOption[] {
-  const counts = new Map<string, number>();
-  for (const { workspacePath } of items) {
-    const name = basename(workspacePath);
-    counts.set(name, (counts.get(name) ?? 0) + 1);
-  }
-  return items.map(({ workspacePath, kind }) => {
-    const name = basename(workspacePath);
-    const parent = workspacePath.slice(0, workspacePath.lastIndexOf(name));
-    const label =
-      counts.get(name) === 1 || !parent ? name : `${name} · ${parent}`;
-    return { workspacePath, kind, label };
-  });
+function useWorkspaces(enabled: boolean, hosts: HostInfo[]) {
+  const [repositories, setRepositories] = useState<Repositories>({});
+  const reads = useRef(new Map<string, symbol>());
+  const keys = JSON.stringify(hosts.map((item) => item.publicKey));
+  const load = useCallback(async (key: string) => {
+    const revision = Symbol();
+    reads.current.set(key, revision);
+    setRepositories((previous) => ({
+      ...previous,
+      [key]: { items: previous[key]?.items },
+    }));
+    try {
+      const response = await readFolderHistory((params) =>
+        connection.requestHost(key, "folders.history", params),
+      );
+      if (!response?.ok || response.result.partial)
+        throw new Error("folders.history");
+      if (reads.current.get(key) !== revision) return;
+      const unique = new Map(
+        response.result.folders
+          .filter((item) => item.inSidebar)
+          .map((item) => [item.workspacePath, item]),
+      );
+      const items = [...unique.values()]
+        .sort(
+          (a, b) =>
+            (a.sidebarPosition ?? Infinity) - (b.sidebarPosition ?? Infinity),
+        )
+        .map(({ workspacePath, kind }) => ({
+          workspacePath,
+          kind,
+          label: basename(workspacePath),
+        }));
+      setRepositories((previous) => ({ ...previous, [key]: { items } }));
+    } catch {
+      if (reads.current.get(key) === revision)
+        setRepositories((previous) => ({
+          ...previous,
+          [key]: { items: previous[key]?.items, failed: true },
+        }));
+    }
+  }, []);
+  useEffect(() => {
+    if (!enabled) return;
+    const registrations = new Set<string>(JSON.parse(keys));
+    for (const key of registrations) void load(key);
+    const stop = connection.subscribeHostEvents((key, event) => {
+      if (
+        registrations.has(key) &&
+        (event.type === "folders.changed" || event.type === "snapshot")
+      )
+        void load(key);
+    });
+    return () => {
+      stop();
+      reads.current.clear();
+    };
+  }, [enabled, keys, load]);
+  return { repositories, load };
 }
 
-export function SettingsDialog({
+function jumpTo(
+  container: HTMLElement | null,
+  chapter: string,
+  anchor?: string,
+) {
+  const target = anchor
+    ? container?.querySelector<HTMLElement>(anchor)
+    : container?.querySelector<HTMLElement>(
+        '[data-chapter="' + chapter + '"] > h2',
+      );
+  if (!target) return false;
+  if (target.tabIndex < 0) target.tabIndex = -1;
+  target.scrollIntoView({ block: "start" });
+  target.focus({ preventScroll: true });
+  return true;
+}
+
+function useSectionBack() {
+  const callbacks = useRef(new Map<string, () => void>());
+  const register = useMemo(() => {
+    const handlers = new Map<string, (back?: () => void) => void>();
+    return (name: string) => {
+      if (!handlers.has(name))
+        handlers.set(name, (back) => {
+          if (back) callbacks.current.set(name, back);
+          else callbacks.current.delete(name);
+        });
+      return handlers.get(name)!;
+    };
+  }, []);
+  return { callbacks, register };
+}
+
+export function SettingsDialog(
+  props: React.ComponentProps<typeof SettingsContent>,
+) {
+  return (
+    <SettingsSnapshots>
+      <SettingsContent {...props} />
+    </SettingsSnapshots>
+  );
+}
+
+function SettingsContent({
   uninstallActions,
   onUninstallClose,
   onOpenTerminal,
@@ -112,7 +241,9 @@ export function SettingsDialog({
   t,
   onRegisterNewHost,
   onNestedBack,
-  disconnectedSeconds,
+  selectedHostKey,
+  onHostChange,
+  mobileWebUiPreselect: initialWebUiPreselect,
   accessoryLayout,
   onDefaultShellChange,
   onNotificationPermission,
@@ -123,7 +254,7 @@ export function SettingsDialog({
   uninstallActions: UninstallActions;
   onUninstallClose: () => void;
   repositoryPath?: string;
-  onRepositoryChange: (path: string) => void;
+  onRepositoryChange: (path?: string) => void;
   state: ReturnType<typeof connection.getSnapshot>;
   onOpenTerminal: (hostKey: string, terminalId: string) => void;
   open: boolean;
@@ -143,7 +274,9 @@ export function SettingsDialog({
   t: (key: string) => string;
   onRegisterNewHost: () => void;
   onNestedBack: (close?: () => void) => void;
-  disconnectedSeconds: number;
+  selectedHostKey?: string;
+  onHostChange: (key?: string) => void;
+  mobileWebUiPreselect?: MobileWebUiPreselect;
   accessoryLayout: TerminalAccessoryLayout;
   /** The Host's default shell changed; views listing its Terminals read again. */
   onDefaultShellChange: (hostKey: string) => void;
@@ -195,6 +328,12 @@ export function SettingsDialog({
       />
     ) : null;
 
+  const contentRef = useRef<HTMLDivElement>(null);
+  const [content, setContent] = useState<HTMLDivElement | null>(null);
+  const attachContent = useCallback((node: HTMLDivElement | null) => {
+    contentRef.current = node;
+    setContent(node);
+  }, []);
   const editors = useRef(new Set<SettingsEditor>());
   const [dirtyEditors, setDirtyEditors] = useState<Set<string>>(
     () => new Set(),
@@ -229,6 +368,10 @@ export function SettingsDialog({
     };
   }, []);
 
+  const registerFor =
+    (chapter: SettingsSection): RegisterSettingsEditor =>
+    (editor) =>
+      registerEditor(Object.assign(editor, { chapter }));
   const leave = useCallback((action: () => void, onCancel?: () => void) => {
     if (
       pendingLeave.current ||
@@ -251,18 +394,17 @@ export function SettingsDialog({
     if (!pendingLeave.current || leaveSaving) return;
     setLeaveSaving(true);
     try {
-      const dirty = [...editors.current].filter((editor) => editor());
-      for (const editor of dirty) {
-        const ok = editor.save ? await editor.save() : true;
+      for (const editor of dirtySettings(editors.current)) {
+        const ok = editor.save ? await editor.save().catch(() => false) : true;
         if (!ok) {
           finishLeave(false);
+          requestAnimationFrame(() =>
+            jumpTo(contentRef.current, editor.chapter ?? "", editor.anchor),
+          );
           return;
         }
       }
       finishLeave(true);
-    } catch (error) {
-      finishLeave(false);
-      throw error;
     } finally {
       setLeaveSaving(false);
     }
@@ -287,22 +429,33 @@ export function SettingsDialog({
   const mobileInput = native.isWebRuntime
     ? isMobile
     : Boolean(state.initial?.mobile);
-  const [mobileDetail, setMobileDetail] = useState(initialDetail);
-  useWebBackDepth(Number(open && mobileDetail));
-  const childBack = useRef<(() => void) | undefined>(undefined);
-  const setChildBack = useCallback((back?: () => void) => {
-    childBack.current = back;
-  }, []);
-
-  useEffect(() => {
-    if (open) setMobileDetail(initialDetail);
-  }, [open, initialDetail]);
-
+  const webSetupSupported = !native.isProductWeb && !mobileInput;
+  const defaultSection = native.isProductWeb ? "display" : "general";
+  const current =
+    (section === "keyboard" && !mobileInput) ||
+    (section === "general" && native.isProductWeb)
+      ? defaultSection
+      : section;
+  const scope = scopeOf(current);
+  const isDeviceSection = scope === "device";
+  const [mobileDetail, setMobileDetail] = useState(
+    initialDetail && scope !== "web",
+  );
+  const details = !isMobile || mobileDetail;
+  const [batch, setBatch] = useState<{
+    hosts: HostInfo[];
+    trigger: HTMLButtonElement;
+  }>();
+  const { callbacks, register: backFor } = useSectionBack();
+  useWebBackDepth(Number(open && mobileDetail && isMobile));
   useEffect(() => {
     if (!open) return;
     onNestedBack(() => {
-      if (pendingLeave.current) finishLeave(false);
-      else if (childBack.current) childBack.current();
+      const child = [...callbacks.current.values()].at(-1);
+      if (pendingLeave.current) {
+        if (!leaveSaving) finishLeave(false);
+      } else if (batch) setBatch(undefined);
+      else if (child) child();
       else if (isMobile && mobileDetail) leave(() => setMobileDetail(false));
       else leave(() => onOpenChange(false));
     });
@@ -315,182 +468,425 @@ export function SettingsDialog({
     mobileDetail,
     leave,
     onOpenChange,
+    callbacks,
+    batch,
+    leaveSaving,
   ]);
 
-  const host = state.host
-    ? (state.observedHosts[state.host.publicKey] ?? state.host)
-    : undefined;
-  const uninstall = useUninstallFlow(host?.publicKey ?? "");
-
-  const [repositories, setRepositories] = useState<{
-    hostKey: string;
-    items: WorkspaceOption[];
-  }>();
-  const [repositoriesError, setRepositoriesError] = useState<string>();
-  const repositoryReads = useRef(0);
-
-  const loadRepositories = useCallback(async () => {
-    const hostKey = host?.publicKey;
-    if (!hostKey) return;
-    const revision = ++repositoryReads.current;
-    try {
-      const response = await readFolderHistory((params) =>
-        connection.requestHost(hostKey, "folders.history", params),
-      );
-      if (revision !== repositoryReads.current) return;
-      if (!response?.ok) throw new Error();
-      const unique = new Map(
-        response.result.folders
-          .filter((folder) => folder.inSidebar)
-          .map((folder) => [folder.workspacePath, folder]),
-      );
-      setRepositories({
-        hostKey,
-        items: workspaceOptions(
-          [...unique.values()].sort(
-            (a, b) =>
-              (a.sidebarPosition ?? Infinity) - (b.sidebarPosition ?? Infinity),
-          ),
-        ),
-      });
-      setRepositoriesError((previous) =>
-        previous === hostKey ? undefined : previous,
-      );
-    } catch {
-      if (revision === repositoryReads.current) setRepositoriesError(hostKey);
-    }
-  }, [host?.publicKey]);
-
+  const hosts = useMemo(
+    () => settingsHosts(state, preferences.hostOrder),
+    [state.initial?.hosts, preferences.hostOrder],
+  );
+  const activeKey = state.host?.publicKey ?? hosts[0]?.publicKey;
+  const host = hosts.find((item) => item.publicKey === selectedHostKey);
   useEffect(() => {
-    if (!open) return;
-    void loadRepositories();
-    const stop = connection.subscribeHostEvents((key, event) => {
-      if (key === host?.publicKey && event.type === "folders.changed")
-        void loadRepositories();
-    });
-    return () => {
-      repositoryReads.current++;
-      stop();
-    };
-  }, [open, host?.publicKey, loadRepositories]);
-
-  const repositoryItems =
-    repositories?.hostKey === host?.publicKey
-      ? (repositories?.items ?? [])
-      : [];
-  const repository =
-    repositoryItems.find((item) => item.workspacePath === repositoryPath) ??
-    repositoryItems[0];
-
-  const webSetup = useWebSetupStatus(open && !mobileInput);
-  const webSetupSupported = !mobileInput && !native.isProductWeb;
-  const defaultSection = native.isProductWeb ? "display" : "general";
-  const current =
-    (section === "mobileWebUi" && !webSetupSupported) ||
-    (section === "keyboard" && !mobileInput) ||
-    (section === "browsers" && !native.isProductWeb) ||
-    (native.isProductWeb && section === "general") ||
-    (!host &&
-      ![
-        "general",
-        "notifications",
-        "display",
-        "keyboard",
-        "browsers",
-        "mobileWebUi",
-      ].includes(section))
-      ? defaultSection
-      : section;
-
-  const onSectionChange = (next: SettingsSection) => {
-    const select = () => {
-      setInstantSaved(false);
-      changeSection(next);
-      setMobileDetail(true);
-    };
-    if (next !== current) leave(select);
-    else select();
-  };
-
-  const contentRef = useRef<HTMLElement>(null);
-  useLayoutEffect(() => {
-    if (contentRef.current) contentRef.current.scrollTop = 0;
-  }, [current, host?.publicKey]);
-
-  const focusEditorSettings = useCallback(() => {
+    if (open && scope === "host" && !selectedHostKey && hosts.length)
+      onHostChange(activeKey);
+  }, [open, scope, selectedHostKey, hosts, activeKey, onHostChange]);
+  const hostKey = host?.publicKey;
+  const operations = useHostOperations();
+  const candidates = hosts.filter((item) => canUpdateHost(item.publicKey));
+  const uninstall = useUninstallFlow(hostKey ?? "");
+  const webSetup = useWebSetupStatus(open && webSetupSupported);
+  const localHostKey = webSetup.status?.localHost?.publicKey;
+  const knownHosts: KnownHostTarget[] = hosts.map(
+    ({ publicKey, hostName, sshDestination }) => ({
+      publicKey,
+      hostName,
+      sshDestination,
+    }),
+  );
+  const [mobileWebUiPreselect, setMobileWebUiPreselect] = useState(
+    initialWebUiPreselect,
+  );
+  const { repositories, load } = useWorkspaces(
+    open && scope === "workspace",
+    hosts,
+  );
+  const entry = hostKey ? repositories[hostKey] : undefined;
+  const repository = entry?.items?.find(
+    (item) => item.workspacePath === repositoryPath,
+  );
+  const [returned, setReturned] = useState(false);
+  useEffect(() => {
     if (
-      !editorSettings ||
-      editorSettings.section !== current ||
-      (editorSettings.section === "connection" &&
-        editorSettings.hostKey !== host?.publicKey)
+      !open ||
+      !details ||
+      scope !== "workspace" ||
+      repositoryPath ||
+      returned
     )
       return;
-    const section = contentRef.current?.querySelector<HTMLElement>(
-      `#${editorSettings.focus}`,
-    );
-    section?.scrollIntoView({ block: "start" });
-    section?.focus({ preventScroll: true });
-    return !!section;
-  }, [current, editorSettings, host?.publicKey]);
-  useLayoutEffect(() => {
-    if (open) focusEditorSettings();
-  }, [open, focusEditorSettings]);
-  const hostSection = hostSections.find((item) => item.id === current);
-  const title =
-    current === "commands"
-      ? t("Commands")
-      : current === "files"
-        ? t("settings.files")
-        : current === "git"
-          ? "Git"
-          : current === "general"
-            ? t("General")
-            : current === "notifications"
-              ? t("Notifications")
-              : current === "display"
-                ? t("Display")
-                : current === "keyboard"
-                  ? t("Keyboard")
-                  : current === "browsers"
-                    ? t("Browsers")
-                    : current === "mobileWebUi"
-                      ? t("Mobile and WebUI")
-                      : t(hostSection?.title ?? "");
-  const isDeviceSection = [
-    "display",
-    "mobileWebUi",
-    "general",
-    "notifications",
-    "keyboard",
-  ].includes(current);
-  const targetName = hostSection
-    ? host?.hostName
-    : isDeviceSection || current === "browsers"
-      ? undefined
-      : (repository?.label ?? t("Workspace"));
-  const target = targetName && (
-    <span className="[overflow-wrap:anywhere]">
-      {targetName}
-      {current === "version" &&
-        host &&
-        !state.connectedHosts.includes(host.publicKey) && (
-          <>
-            {" "}
-            · <Connecting t={t} />
-          </>
-        )}
-    </span>
+    const active = preferences.lastWorkspaceTarget;
+    if (active && active.hostKey === activeKey) {
+      const group = repositories[activeKey];
+      if (!group?.items && !group?.failed) return;
+      if (
+        group.items?.some((item) => item.workspacePath === active.workspacePath)
+      ) {
+        onHostChange(activeKey);
+        onRepositoryChange(active.workspacePath);
+        return;
+      }
+    }
+    for (const { publicKey: key } of hosts) {
+      const group = repositories[key];
+      if (!group?.items && !group?.failed) return;
+      const first = group.items?.[0];
+      if (first) {
+        onHostChange(key);
+        onRepositoryChange(first.workspacePath);
+        return;
+      }
+    }
+  }, [
+    open,
+    details,
+    scope,
+    hosts,
+    activeKey,
+    preferences.lastWorkspaceTarget,
+    repositories,
+    repositoryPath,
+    returned,
+    onHostChange,
+    onRepositoryChange,
+  ]);
+
+  const choose = (
+    next: SettingsSection,
+    key?: string,
+    path?: string,
+    detail = true,
+  ) => {
+    const same =
+      scopeOf(next) === scope &&
+      (isDeviceSection || key === selectedHostKey) &&
+      path === repositoryPath &&
+      (!isDeviceSection || current === next);
+    const select = () => {
+      setDirect(false);
+      setInstantSaved(false);
+      setReturned(false);
+      if (next === "mobileWebUi" && key && host) {
+        setMobileWebUiPreselect({
+          hostPublicKey: key,
+          hostName: host.hostName,
+          sshDestination: host.sshDestination,
+        });
+      }
+      if (key !== undefined) onHostChange(key);
+      onRepositoryChange(path);
+      changeSection(next);
+      setMobileDetail(detail && scopeOf(next) !== "web");
+    };
+    if (same) select();
+    else leave(select);
+  };
+  const changeScope = (value: string) => {
+    if (value === scope) return;
+    if (value === "device") choose(defaultSection, undefined, undefined, false);
+    if (value === "host") choose("connection", activeKey, undefined, false);
+    if (value === "workspace") choose("commands", undefined, undefined, false);
+    if (value === "web")
+      choose(
+        native.isProductWeb ? "browsers" : "mobileWebUi",
+        undefined,
+        undefined,
+        false,
+      );
+  };
+  const title = t(sectionTitles[current]);
+  const chapters =
+    scope === "host"
+      ? hostSections
+      : workspaceSections.filter(
+          (id) =>
+            id !== "git" || repository?.kind === "git" || current === "git",
+        );
+  const [headerUpdate, setHeaderUpdate] = useState<HeaderUpdate>();
+  const openUpdate = useRef<((trigger: HTMLButtonElement) => void) | null>(
+    null,
   );
+  const [overflow, setOverflow] = useState(false);
+  const [direct, setDirect] = useState(initialDetail || !!editorSettings);
+  const hasChapters =
+    scope === "host" ? !!host : scope === "workspace" && !!repository;
+  const focusTarget = useCallback(() => {
+    if (!details) return false;
+    if (
+      editorSettings &&
+      editorSettings.section === current &&
+      (editorSettings.section !== "connection" ||
+        editorSettings.hostKey === hostKey) &&
+      jumpTo(contentRef.current, current, "#" + editorSettings.focus)
+    )
+      return true;
+    return hasChapters && jumpTo(contentRef.current, current);
+  }, [current, hostKey, editorSettings, details, hasChapters]);
+  useLayoutEffect(() => {
+    if (!open || !details) return;
+    const container = content;
+    if (!container) return;
+    container.scrollTop = 0;
+    if (
+      direct ||
+      (hasChapters && current !== "connection" && current !== "commands")
+    )
+      focusTarget();
+    if (!hasChapters) return;
+    const check = () => {
+      setOverflow(container.scrollHeight > container.clientHeight);
+    };
+    const size = new ResizeObserver(check);
+    size.observe(container);
+    if (container.firstElementChild) size.observe(container.firstElementChild);
+    return () => size.disconnect();
+  }, [
+    open,
+    details,
+    hostKey,
+    repositoryPath,
+    hasChapters,
+    content,
+    current,
+    direct,
+    focusTarget,
+  ]);
 
-  const repositoriesMode =
-    host && repositoriesError === host.publicKey
-      ? "error"
-      : !host || repositories?.hostKey !== host.publicKey
-        ? "loading"
-        : !repository
-          ? "empty"
-          : "ready";
-
+  const targetName =
+    scope === "host"
+      ? host?.hostName
+      : scope === "workspace" && host && repository
+        ? host.hostName + " › " + repository.label
+        : undefined;
+  const targetTitle =
+    scope === "workspace" && host && repository ? (
+      <span className="flex min-w-0 items-baseline gap-1" title={targetName}>
+        <span className="min-w-0 truncate">{host.hostName}</span>
+        <span className="shrink-0"> › </span>
+        <span className="max-w-3/4 shrink-0 truncate">{repository.label}</span>
+      </span>
+    ) : (
+      targetName
+    );
+  const dirty = dirtySettings(editors.current);
+  const pendingChapters = new Set(dirty.map((editor) => editor.chapter));
+  const needsUpdate =
+    !!hostKey && hostNeedsUpdate(state.observedHosts[hostKey]);
+  const mark = (id: SettingsSection) => (
+    <>
+      {pendingChapters.has(id) && (
+        <span
+          className="size-2 shrink-0 rounded-full bg-status-waiting"
+          aria-label={t("Unsaved changes")}
+        />
+      )}
+      {id === "version" && <UpdateMark t={t} available={needsUpdate} />}
+    </>
+  );
+  const chapterToFocus = useRef<SettingsSection | undefined>(undefined);
+  const toc = overflow && (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost">
+          {t("Contents")}
+          <ChevronDown />
+          {scope === "host" && mark("version")}
+          {hasUnsavedChanges && (
+            <span
+              className="size-2 shrink-0 rounded-full bg-status-waiting"
+              aria-label={t("Unsaved changes")}
+            />
+          )}
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="end"
+        onCloseAutoFocus={(event) => {
+          const chapter = chapterToFocus.current;
+          if (!chapter) return;
+          chapterToFocus.current = undefined;
+          event.preventDefault();
+          jumpTo(contentRef.current, chapter);
+        }}
+      >
+        {chapters.map((id) => (
+          <DropdownMenuItem
+            key={id}
+            onSelect={() => {
+              chapterToFocus.current = id;
+            }}
+          >
+            {t(sectionTitles[id])}
+            {mark(id)}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+  const disconnectedAt = hostKey
+    ? connection.disconnectedAtOf(hostKey)
+    : undefined;
+  const onAdd = () => leave(onRegisterNewHost);
+  const hostBody = host && (
+    <>
+      <SettingsChapter data-chapter="connection" title={t("Connection")}>
+        <ConnectionSettings
+          key={host.publicKey}
+          defaultEditorId={preferences.externalEditor}
+          host={host}
+          state={state}
+          onDefaultShellChange={onDefaultShellChange}
+          registerEditor={registerFor("connection")}
+          t={t}
+        />
+      </SettingsChapter>
+      <SettingsChapter data-chapter="devices" title={t("Devices")}>
+        <DevicesSettings
+          key={host.publicKey}
+          hostKey={host.publicKey}
+          t={t}
+          language={language}
+          onNestedBack={backFor("devices")}
+          onOpenMobileWebUi={
+            webSetupSupported
+              ? () => choose("mobileWebUi", host.publicKey)
+              : undefined
+          }
+        />
+      </SettingsChapter>
+      <SettingsChapter data-chapter="integrations" title={t("Integrations")}>
+        <IntegrationsSettings
+          hostKey={host.publicKey}
+          t={t}
+          language={language}
+          registerEditor={registerFor("integrations")}
+          onNestedBack={backFor("integrations")}
+        />
+      </SettingsChapter>
+      <SettingsChapter data-chapter="browserPreview" title={t("Web Preview")}>
+        <HostBrowserPreviewSettings
+          hostKey={host.publicKey}
+          hostName={host.hostName}
+          hostConnected={state.connectedHosts.includes(host.publicKey)}
+          strings={defaultBrowserPreviewStrings(language)}
+        />
+      </SettingsChapter>
+      <SettingsChapter
+        data-chapter="version"
+        title={
+          <span className="inline-flex items-center gap-2">
+            {t("Version")}
+            {mark("version")}
+          </span>
+        }
+      >
+        <HostVersionSettings
+          key={host.publicKey}
+          host={host}
+          mobile={mobileInput}
+          onOpenTerminal={onOpenTerminal}
+          t={t}
+          uninstall={{
+            flow: open ? uninstall : undefined,
+            actions: uninstallActions,
+            onClose: onUninstallClose,
+          }}
+          onClientUpdate={() => choose("general")}
+          onNestedBack={backFor("version")}
+          updateRef={openUpdate}
+          onHeaderUpdate={setHeaderUpdate}
+          onLeave={leave}
+          disconnectedSeconds={
+            disconnectedAt ? (Date.now() - disconnectedAt) / 1000 : 0
+          }
+        />
+      </SettingsChapter>
+      <RemoveHost
+        key={host.publicKey}
+        host={host}
+        onNestedBack={backFor("remove")}
+        t={t}
+        onLeave={leave}
+        onRemoved={() => {
+          onHostChange(
+            settingsHosts(connection.getSnapshot(), preferences.hostOrder)[0]
+              ?.publicKey,
+          );
+          setMobileDetail(false);
+        }}
+      />
+    </>
+  );
+  const workspaceBody =
+    host && repository ? (
+      <>
+        <SettingsChapter data-chapter="commands" title={t("Commands")}>
+          <WorkspaceCommandsSettings
+            hostKey={host.publicKey}
+            path={repository.workspacePath}
+            registerEditor={registerFor("commands")}
+            t={t}
+          />
+        </SettingsChapter>
+        <SettingsChapter data-chapter="files" title={t("settings.files")}>
+          <WorkspaceFilesSettings
+            hostKey={host.publicKey}
+            path={repository.workspacePath}
+            registerEditor={registerFor("files")}
+            t={t}
+          />
+        </SettingsChapter>
+        {repository.kind === "git" ? (
+          <SettingsChapter data-chapter="git" title="Git">
+            <RepositoryGitSettings
+              hostKey={host.publicKey}
+              path={repository.workspacePath}
+              registerEditor={registerFor("git")}
+              t={t}
+            />
+          </SettingsChapter>
+        ) : (
+          current === "git" && (
+            <SettingsChapter data-chapter="git" title="Git">
+              <p
+                className="m-0 text-sm text-muted-foreground"
+                data-iori-state="workspace-not-git"
+              >
+                {t(
+                  "This workspace is not a Git repository, so there are no Git settings.",
+                )}
+              </p>
+            </SettingsChapter>
+          )
+        )}
+      </>
+    ) : (
+      repositoryPath && (
+        <AsyncState
+          mode={
+            !host || entry?.items
+              ? "empty"
+              : entry?.failed
+                ? "error"
+                : "loading"
+          }
+          t={t}
+          emptyTitle={t("This workspace is no longer available.")}
+          emptyActionLabel={t("Back to list")}
+          onEmptyAction={() => {
+            setReturned(true);
+            onRepositoryChange(undefined);
+            setMobileDetail(false);
+          }}
+          errorTitle={t("Could not load workspaces. Try again.")}
+          onRetry={() => hostKey && void load(hostKey)}
+        >
+          {null}
+        </AsyncState>
+      )
+    );
   return (
     <Dialog
       open={open}
@@ -507,7 +903,7 @@ export function SettingsDialog({
           "mobile:bg-background",
         )}
         onOpenAutoFocus={(event) => {
-          if (focusEditorSettings()) event.preventDefault();
+          if (direct && focusTarget()) event.preventDefault();
         }}
         data-iori-view="settings"
         showCloseButton={false}
@@ -540,7 +936,7 @@ export function SettingsDialog({
               <Button
                 variant="ghost"
                 size="icon"
-                className="hidden shrink-0 mobile:inline-flex mobile:size-11"
+                className="hidden shrink-0 mobile:inline-flex"
                 aria-label={t("Back to the settings list")}
                 title={t("Back to the settings list")}
                 data-iori-action="settings-back"
@@ -553,8 +949,12 @@ export function SettingsDialog({
               <span className="font-heading text-sm font-semibold text-foreground mobile:hidden">
                 {t("Settings")}
               </span>
-              <span className="mr-auto hidden min-w-0 font-heading text-sm font-medium text-foreground [overflow-wrap:anywhere] mobile:block">
-                {mobileDetail ? title : t("Settings")}
+              <span className="mr-auto hidden min-w-0 truncate font-heading text-sm font-medium text-foreground mobile:block">
+                {mobileDetail
+                  ? isDeviceSection
+                    ? title
+                    : (targetTitle ?? t("Settings"))
+                  : t("Settings")}
               </span>
               {hasUnsavedChanges && (
                 <Badge
@@ -574,8 +974,8 @@ export function SettingsDialog({
           <DialogClose asChild>
             <Button
               variant="ghost"
-              size="icon-sm"
-              className="shrink-0 mobile:size-11"
+              size="icon"
+              className="shrink-0"
               aria-label={t("Close")}
               title={t("Close")}
               data-iori-action="settings-close"
@@ -585,335 +985,302 @@ export function SettingsDialog({
           </DialogClose>
         </div>
 
-        {/* 2-pane body split by 1px vertical hairline on desktop; list/detail switch on mobile */}
-        <SettingsDirtyContext.Provider value={reportDirty}>
-          <div className="flex min-h-0 flex-1 overflow-hidden">
-            <SettingsNav
-              current={current}
-              webSetupSupported={webSetupSupported}
-              mobileInput={mobileInput}
-              mobileDetail={mobileDetail}
-              host={host}
-              state={state}
-              preferences={preferences}
-              repository={repository}
-              repositoryItems={repositoryItems}
-              hasUnsavedChanges={hasUnsavedChanges}
-              onSectionChange={onSectionChange}
-              onRegisterNewHost={onRegisterNewHost}
-              onRepositoryChange={onRepositoryChange}
-              onLeave={leave}
-              t={t}
-            />
-            <section
-              ref={contentRef}
-              className={cn(
-                "min-w-0 flex-1 overflow-y-auto bg-background px-8 pt-6 pb-14 mobile:px-4 mobile:pt-2 mobile:pb-12",
-                "[&_.field-control]:flex-wrap mobile:[&_.field-copy]:min-w-[min(8rem,100%)] [&_.section-save>div]:max-w-full",
-                !mobileDetail && "mobile:hidden",
-              )}
-            >
-              <PageBody>
-                {current !== "mobileWebUi" && (
-                  <PageHeader
-                    title={title}
-                    className="mobile:hidden"
-                    actions={
-                      isDeviceSection ? (
-                        <InstantSavedStatus visible={instantSaved} t={t} />
-                      ) : undefined
-                    }
-                    description={target}
-                  />
-                )}
-                <div className="hidden pb-2 text-xs text-muted-foreground mobile:block">
-                  {target ?? t("This device")}
-                </div>
-
-                {current === "general" && (
-                  <GeneralSettings
-                    canCloseToExit={Boolean(state.initial?.canCloseToExit)}
-                    preferences={preferences}
-                    onPreferencesChange={onPreferencesChange}
-                    preferenceError={preferenceError}
-                    t={t}
-                  />
-                )}
-
-                {current === "version" && host && (
-                  <HostVersionSettings
-                    key={host.publicKey}
-                    host={host}
-                    mobile={mobileInput}
-                    onOpenTerminal={onOpenTerminal}
-                    t={t}
-                    uninstall={{
-                      flow: open ? uninstall : undefined,
-                      actions: uninstallActions,
-                      onClose: onUninstallClose,
-                    }}
-                    onClientUpdate={() => onSectionChange("general")}
-                    onNestedBack={setChildBack}
-                    disconnectedSeconds={disconnectedSeconds}
-                  />
-                )}
-
-                {current === "notifications" && native.isProductWeb && (
-                  <WebPushSettings t={t} onSaved={flashInstantSaved} />
-                )}
-                {current === "notifications" && !native.isProductWeb && (
-                  <NotificationsSettings
-                    preferences={preferences}
-                    mobile={Boolean(state.initial?.mobile)}
-                    unifiedPush={unifiedPush}
-                    notificationError={notificationError}
-                    notificationPermissionGranted={
-                      notificationPermissionGranted
-                    }
-                    onPreferencesChange={onPreferencesChange}
-                    onClearPreferenceField={() => setPreferenceField(undefined)}
-                    onNotificationPermission={onNotificationPermission}
-                    preferenceError={preferenceError}
-                    t={t}
-                  />
-                )}
-
-                {current === "keyboard" && (
-                  <KeyboardSettings
-                    t={t}
-                    layout={accessoryLayout}
-                    onChange={(keyboard) => onPreferencesChange({ keyboard })}
-                  />
-                )}
-
-                {current === "display" && (
-                  <DisplaySettings
-                    preferences={preferences}
-                    isNativeMobile={mobileInput}
-                    isNarrowViewport={isMobile}
-                    canPopout={
-                      !native.isProductWeb && Boolean(state.initial?.canPopout)
-                    }
-                    onPreferencesChange={onPreferencesChange}
-                    onTerminalFontSave={async (terminalFontFamily) => {
-                      setPreferenceField("terminalFontFamily");
-                      return changePreferences({ terminalFontFamily });
-                    }}
-                    preferenceError={preferenceError}
-                    registerEditor={registerEditor}
-                    t={t}
-                  />
-                )}
-
-                {preferencesError &&
-                  (preferencesError === "load" ||
-                    current === "keyboard" ||
-                    !preferenceField) &&
-                  isDeviceSection && (
-                    <div
-                      className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-status-failed-border bg-status-failed-bg/35 px-4 py-3 text-xs text-status-failed-text"
-                      role="alert"
-                    >
-                      <p className="m-0 text-foreground">
-                        {t(
-                          preferencesError === "load"
-                            ? "Could not load settings. Retry."
-                            : "Could not save settings. Retry saving.",
-                        )}
-                      </p>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={onRetryPreferences}
-                        data-iori-action="preferences-retry"
-                      >
-                        {t(
-                          preferencesError === "load"
-                            ? "Retry"
-                            : "Retry saving",
-                        )}
-                      </Button>
-                    </div>
-                  )}
-
-                {current === "connection" && host && (
-                  <ConnectionSettings
-                    defaultEditorId={preferences.externalEditor}
-                    host={host}
-                    state={state}
-                    disconnectedSeconds={disconnectedSeconds}
-                    onDefaultShellChange={onDefaultShellChange}
-                    registerEditor={registerEditor}
-                    onNestedBack={setChildBack}
-                    t={t}
-                  />
-                )}
-
-                {current === "browserPreview" && host && (
-                  <HostBrowserPreviewSettings
-                    key={host.publicKey}
-                    hostKey={host.publicKey}
-                    hostName={host.hostName}
-                    hostConnected={state.connectedHosts.includes(
-                      host.publicKey,
-                    )}
-                    strings={defaultBrowserPreviewStrings(language)}
-                  />
-                )}
-
-                {current === "integrations" && host && (
-                  <IntegrationsSettings
-                    key={host.publicKey}
-                    hostKey={host.publicKey}
-                    t={t}
-                    language={language}
-                    registerEditor={registerEditor}
-                    onNestedBack={setChildBack}
-                  />
-                )}
-
-                {(current === "commands" ||
-                  current === "files" ||
-                  current === "git") &&
-                  host && (
-                    <div
-                      data-iori-state={
-                        repositoriesMode === "empty"
-                          ? "no-workspaces"
-                          : undefined
-                      }
-                    >
-                      <AsyncState
-                        mode={repositoriesMode}
-                        t={t}
-                        compact
-                        emptyIcon={
-                          <FolderGit2 className="size-4" aria-hidden="true" />
-                        }
-                        emptyTitle={t("No workspaces are open on this Host.")}
-                        emptyDescription={t(
-                          "Open a folder with Add folder in the sidebar.",
-                        )}
-                        errorTitle={t("Could not load workspaces. Try again.")}
-                        retryLabel={t("Retry")}
-                        onRetry={() => void loadRepositories()}
-                      >
-                        {current === "commands" && repository && (
-                          <WorkspaceCommandsSettings
-                            key={`${host.publicKey}:${repository.workspacePath}`}
-                            hostKey={host.publicKey}
-                            path={repository.workspacePath}
-                            registerEditor={registerEditor}
-                            t={t}
-                          />
-                        )}
-                        {current === "files" && repository && (
-                          <WorkspaceFilesSettings
-                            key={`${host.publicKey}:${repository.workspacePath}`}
-                            hostKey={host.publicKey}
-                            path={repository.workspacePath}
-                            registerEditor={registerEditor}
-                            t={t}
-                          />
-                        )}
-                        {current === "git" && repository?.kind === "folder" && (
-                          <p
-                            className="m-0 border-t border-border py-4 text-sm text-muted-foreground"
-                            data-iori-state="workspace-not-git"
-                          >
-                            {t(
-                              "This workspace is not a Git repository, so there are no Git settings.",
-                            )}
-                          </p>
-                        )}
-                        {current === "git" && repository?.kind === "git" && (
-                          <RepositoryGitSettings
-                            key={`${host.publicKey}:${repository.workspacePath}`}
-                            hostKey={host.publicKey}
-                            path={repository.workspacePath}
-                            registerEditor={registerEditor}
-                            t={t}
-                          />
-                        )}
-                      </AsyncState>
-                    </div>
-                  )}
-
-                {current === "mobileWebUi" && !webSetup.status && (
-                  <>
-                    <PageHeader title={t("Mobile and WebUI")} />
-                    <AsyncState
-                      mode={webSetup.failed ? "error" : "loading"}
-                      t={t}
-                      emptyTitle=""
-                      errorTitle={t("Could not check the WebUI status.")}
-                      onRetry={() => void webSetup.refresh()}
-                    >
-                      {null}
-                    </AsyncState>
-                  </>
-                )}
-                {current === "mobileWebUi" && webSetup.status && (
+        <Tabs
+          value={scope}
+          onValueChange={changeScope}
+          className="min-h-0 min-w-0 flex-1 gap-0"
+          activationMode="manual"
+        >
+          <SettingsTabs
+            scope={scope}
+            hasUpdate={hosts.some((item) =>
+              hostNeedsUpdate(state.observedHosts[item.publicKey]),
+            )}
+            t={t}
+          />
+          <TabsContent value={scope} className="flex min-h-0 min-w-0 flex-1">
+            <SettingsDirtyContext.Provider value={reportDirty}>
+              {scope === "web" ? (
+                current === "mobileWebUi" ? (
                   <MobileWebUiSettings
+                    knownHosts={knownHosts}
+                    mobile={isMobile}
+                    preselect={mobileWebUiPreselect}
+                    onConsumePreselect={() =>
+                      setMobileWebUiPreselect(undefined)
+                    }
                     status={webSetup.status}
                     localDevices={
-                      state.connected &&
-                      state.host?.publicKey ===
-                        webSetup.status.localHost?.publicKey
-                        ? state.devices
+                      localHostKey
+                        ? connection.devicesOf(localHostKey).devices
                         : undefined
                     }
                     refresh={webSetup.refresh}
                     failed={webSetup.failed}
                     language={language}
                     t={t}
-                    mac={state.initial?.clientOs === "macos"}
-                    onNestedBack={setChildBack}
+                    clientOs={state.initial?.clientOs}
+                    onNestedBack={backFor("web")}
                     onInviteFromHost={
-                      host ? () => onSectionChange("devices") : undefined
+                      hosts.length
+                        ? () =>
+                            choose("devices", hostKey ?? hosts[0]?.publicKey)
+                        : undefined
                     }
-                    onOpenDevices={
-                      state.initial?.hosts.some(
-                        (item) =>
-                          item.publicKey ===
-                          webSetup.status?.localHost?.publicKey,
-                      )
-                        ? (key) => {
-                            if (host?.publicKey !== key)
-                              void connection.selectHost(key);
-                            onSectionChange("devices");
+                    onOpenDevices={(key) => choose("devices", key)}
+                  />
+                ) : (
+                  <section className="min-w-0 flex-1 overflow-y-auto bg-background px-8 pt-6 pb-14 mobile:px-4">
+                    <PageBody>
+                      <WebBrowsersSettings
+                        t={t}
+                        language={language}
+                        onNestedBack={backFor("web")}
+                      />
+                    </PageBody>
+                  </section>
+                )
+              ) : scope === "host" && !hosts.length ? (
+                <div className="grid flex-1 place-items-center">
+                  <Button onClick={onAdd} data-iori-action="register-new-host">
+                    {t("Add iori Host")}
+                  </Button>
+                </div>
+              ) : (
+                <MasterDetailLayout mobileDetail={mobileDetail}>
+                  <SettingsNav
+                    returned={returned}
+                    current={current}
+                    mobileInput={mobileInput}
+                    hosts={hosts}
+                    hostKey={hostKey}
+                    state={state}
+                    repositoryPath={repositoryPath}
+                    repositories={repositories}
+                    hasUnsavedChanges={hasUnsavedChanges}
+                    onSelect={choose}
+                    onRegisterNewHost={onAdd}
+                    onRetry={(key) => void load(key)}
+                    updateCount={candidates.length}
+                    onBulkUpdate={(event) =>
+                      setBatch({
+                        hosts: candidates,
+                        trigger: event.currentTarget,
+                      })
+                    }
+                    t={t}
+                  />
+                  <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+                    {details && hasChapters && host && (
+                      <div className="shrink-0 border-b border-border px-8 pt-3 mobile:px-4">
+                        <PageHeader
+                          title={targetTitle}
+                          description={
+                            scope === "host" ? (
+                              <span
+                                data-iori-row="connection-status"
+                                data-iori-state={
+                                  state.hostConnectionPhase[host.publicKey]
+                                }
+                              >
+                                {t(hostStatus(state, host.publicKey))}
+                              </span>
+                            ) : (
+                              <span
+                                className="line-clamp-2 wrap-anywhere"
+                                title={repository?.workspacePath}
+                              >
+                                {repository?.workspacePath}
+                              </span>
+                            )
                           }
-                        : undefined
-                    }
-                  />
-                )}
-                {native.isProductWeb && current === "browsers" && (
-                  <WebBrowsersSettings
-                    t={t}
-                    language={language}
-                    onNestedBack={setChildBack}
-                  />
-                )}
+                          actions={
+                            <>
+                              {scope === "host" &&
+                                (state.connectedHosts.includes(host.publicKey)
+                                  ? needsUpdate &&
+                                    host.maintenanceAvailable !== false && (
+                                      <Button
+                                        pending={headerUpdate?.pending}
+                                        disabled={sendingMaintenance(
+                                          host.publicKey,
+                                          operations[host.publicKey],
+                                        )}
+                                        onClick={(event) =>
+                                          openUpdate.current?.(
+                                            event.currentTarget,
+                                          )
+                                        }
+                                      >
+                                        {t("Update")}
+                                      </Button>
+                                    )
+                                  : !connection.isRevoked(host.publicKey) && (
+                                      <Button
+                                        variant="outline"
+                                        data-iori-action="reconnect"
+                                        onClick={() =>
+                                          void connection.waitForHost(
+                                            host.publicKey,
+                                          )
+                                        }
+                                      >
+                                        {t("Reconnect")}
+                                      </Button>
+                                    ))}
+                              {toc}
+                            </>
+                          }
+                        />
+                        {headerUpdate && !headerUpdate.pending && (
+                          <ErrorMessage message={headerUpdate.error} />
+                        )}
+                      </div>
+                    )}
+                    <div
+                      ref={attachContent}
+                      className="min-h-0 min-w-0 flex-1 overflow-y-auto px-8 pt-6 pb-14 mobile:px-4 mobile:pt-4 mobile:pb-12 [&_.field-control]:flex-wrap mobile:[&_.field-copy]:min-w-[min(8rem,100%)] [&_.section-save>div]:max-w-full"
+                    >
+                      <PageBody>
+                        {isDeviceSection && (
+                          <PageHeader
+                            title={title}
+                            className="mobile:hidden"
+                            actions={
+                              <InstantSavedStatus
+                                visible={instantSaved}
+                                t={t}
+                              />
+                            }
+                          />
+                        )}
+                        {scope === "host" && details && hostBody}
+                        {scope === "workspace" && details && workspaceBody}
+                        {current === "general" && (
+                          <GeneralSettings
+                            canCloseToExit={Boolean(
+                              state.initial?.canCloseToExit,
+                            )}
+                            preferences={preferences}
+                            onPreferencesChange={onPreferencesChange}
+                            preferenceError={preferenceError}
+                            t={t}
+                          />
+                        )}
 
-                {current === "devices" && host && (
-                  <DevicesSettings
-                    onOpenMobileWebUi={
-                      webSetupSupported
-                        ? () => onSectionChange("mobileWebUi")
-                        : undefined
-                    }
-                    key={host.publicKey}
-                    t={t}
-                    language={language}
-                    onNestedBack={setChildBack}
-                  />
-                )}
-              </PageBody>
-            </section>
-          </div>
-        </SettingsDirtyContext.Provider>
+                        {current === "notifications" && native.isProductWeb && (
+                          <WebPushSettings t={t} onSaved={flashInstantSaved} />
+                        )}
+                        {current === "notifications" &&
+                          !native.isProductWeb && (
+                            <NotificationsSettings
+                              preferences={preferences}
+                              mobile={Boolean(state.initial?.mobile)}
+                              unifiedPush={unifiedPush}
+                              notificationError={notificationError}
+                              notificationPermissionGranted={
+                                notificationPermissionGranted
+                              }
+                              onPreferencesChange={onPreferencesChange}
+                              onClearPreferenceField={() =>
+                                setPreferenceField(undefined)
+                              }
+                              onNotificationPermission={
+                                onNotificationPermission
+                              }
+                              preferenceError={preferenceError}
+                              t={t}
+                            />
+                          )}
 
+                        {current === "keyboard" && (
+                          <KeyboardSettings
+                            t={t}
+                            layout={accessoryLayout}
+                            onChange={(keyboard) =>
+                              onPreferencesChange({ keyboard })
+                            }
+                          />
+                        )}
+
+                        {current === "display" && (
+                          <DisplaySettings
+                            preferences={preferences}
+                            isNativeMobile={mobileInput}
+                            isNarrowViewport={isMobile}
+                            canPopout={
+                              !native.isProductWeb &&
+                              Boolean(state.initial?.canPopout)
+                            }
+                            onPreferencesChange={onPreferencesChange}
+                            onTerminalFontSave={async (terminalFontFamily) => {
+                              setPreferenceField("terminalFontFamily");
+                              return changePreferences({
+                                terminalFontFamily,
+                              });
+                            }}
+                            preferenceError={preferenceError}
+                            registerEditor={registerEditor}
+                            t={t}
+                          />
+                        )}
+
+                        {preferencesError &&
+                          (preferencesError === "load" ||
+                            current === "keyboard" ||
+                            !preferenceField) &&
+                          isDeviceSection && (
+                            <div
+                              className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-status-failed-border bg-status-failed-bg/35 px-4 py-3 text-xs text-status-failed-text"
+                              role="alert"
+                            >
+                              <p className="m-0 text-foreground">
+                                {t(
+                                  preferencesError === "load"
+                                    ? "Could not load settings. Retry."
+                                    : "Could not save settings. Retry saving.",
+                                )}
+                              </p>
+                              <Button
+                                variant="outline"
+                                onClick={onRetryPreferences}
+                                data-iori-action="preferences-retry"
+                              >
+                                {t(
+                                  preferencesError === "load"
+                                    ? "Retry"
+                                    : "Retry saving",
+                                )}
+                              </Button>
+                            </div>
+                          )}
+                      </PageBody>
+                    </div>
+                  </section>
+                </MasterDetailLayout>
+              )}
+            </SettingsDirtyContext.Provider>
+          </TabsContent>
+        </Tabs>
+        {batch && (
+          <HostBulkUpdateDialog
+            hosts={batch.hosts}
+            trigger={batch.trigger}
+            dismiss={() => setBatch(undefined)}
+            t={t}
+            onOpenTerminal={onOpenTerminal}
+          />
+        )}
         <UnsavedChangesDialog
+          filePath={[
+            targetName,
+            ...dirty.map((editor) =>
+              t(editor.label ?? sectionTitles[editor.chapter ?? current]),
+            ),
+          ]
+            .filter(Boolean)
+            .join("\n")}
+          saveLabel={dirty.length > 1 ? t("Save all") : t("Save")}
           open={confirmLeave}
           saving={leaveSaving}
           view="settings-discard-confirmation"

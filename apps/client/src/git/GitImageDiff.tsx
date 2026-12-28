@@ -1,3 +1,4 @@
+import { cn } from "cn";
 import { createPortal } from "react-dom";
 import { translator } from "../i18n.ts";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -53,7 +54,7 @@ function ImageSide({
       data-image-side={side}
     >
       <div
-        className="flex-none px-3 py-2 text-xs font-medium text-foreground group-data-[narrow=true]/split:sticky group-data-[narrow=true]/split:top-0 group-data-[narrow=true]/split:z-[1] group-data-[narrow=true]/split:bg-background"
+        className="flex-none px-3 py-2 text-xs font-medium text-foreground group-data-[narrow=true]/split:sticky group-data-[narrow=true]/split:top-0 group-data-[narrow=true]/split:z-1 group-data-[narrow=true]/split:bg-background"
         aria-hidden={!label || undefined}
       >
         {label ?? "\u00a0"}
@@ -253,10 +254,12 @@ export function GitImageDiff({
     <div ref={containerRef} className="relative flex min-h-0 flex-1 flex-col">
       <div
         ref={scrollRef}
-        className="reading-body relative block min-h-0 flex-1 overflow-auto data-[overflow=true]:[mask-image:linear-gradient(to_bottom,var(--foreground)_calc(100%-2rem),transparent)] [&[hidden]]:hidden"
+        className={cn(
+          overlay ? "overflow-visible" : "overflow-auto",
+          "reading-body relative block min-h-0 flex-1 data-[overflow=true]:[mask-image:linear-gradient(to_bottom,var(--foreground)_calc(100%-2rem),transparent)] [&[hidden]]:hidden",
+        )}
         hidden={!overlay && Boolean(opened)}
         inert={Boolean(opened)}
-        style={overlay ? { overflow: "visible" } : undefined}
       >
         <div
           ref={columnsRef}
@@ -330,7 +333,7 @@ export function GitImageDiff({
               <Button
                 ref={closeRef}
                 variant="ghost"
-                size="icon-sm"
+                size="icon"
                 className="[@media(pointer:coarse)]:size-11"
                 data-iori-action="git-image-close"
                 aria-label={t("Close")}

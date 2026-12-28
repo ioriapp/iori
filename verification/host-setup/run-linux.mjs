@@ -266,14 +266,14 @@ try {
   await registered();
   await client.screenshot("registered");
   record("installed, registered and Direct connected");
-  await openSettingsSection(client.screen, "settings-general");
+  await openSettingsSection(client.screen, "general");
   assert.equal(
     await client.screen.visible(act("general-close-to-exit")),
     false,
   );
   await client.screenshot("general-settings");
   record("close to exit setting absent on Linux");
-  await openSettingsSection(client.screen, "open-connection");
+  await openSettingsSection(client.screen, "connection");
   assert.equal(
     await client.screen.visible(act("allow-host-connections")),
     false,
@@ -300,7 +300,7 @@ try {
     const previousPid = service(
       "systemctl --user show iori-host.service -p MainPID --value",
     );
-    await openSettingsSection(client.screen, "open-host-version");
+    await openSettingsSection(client.screen, "version");
     await client.screen.click(act("host-restart"));
     await client.screen.wait(act("host-maintenance-confirm"));
     await client.screen.click(act("host-maintenance-confirm"));
@@ -312,10 +312,10 @@ try {
       () => client.screen.text('[data-iori-state="host-maintenance-error"]'),
     );
     await client.screen.wait('[data-iori-state="host-succeeded"]');
-    await openSettingsSection(client.screen, "open-devices");
+    await openSettingsSection(client.screen, "devices");
     await client.screen.wait('[data-iori-state="connected"]');
     assert.equal(localHostPort(), port);
-    await openSettingsSection(client.screen, "open-connection");
+    await openSettingsSection(client.screen, "connection");
     assert.equal(
       await client.screen.value('[data-iori-field="address"]'),
       addresses,

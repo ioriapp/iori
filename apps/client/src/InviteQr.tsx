@@ -1,3 +1,4 @@
+import { ItemButton } from "./components/ui/item-button.tsx";
 import { useEffect, useRef, useState } from "react";
 import QRCode from "qrcode";
 import { XIcon } from "lucide-react";
@@ -70,13 +71,11 @@ function QrImage({
 export function InviteQr({
   invite,
   caption,
-  isUrl = false,
   t,
   onNestedBack,
 }: {
   invite: Invite | string;
   caption?: string;
-  isUrl?: boolean;
   t: (key: string) => string;
   onNestedBack: (close?: () => void) => void;
 }) {
@@ -116,26 +115,20 @@ export function InviteQr({
       active = false;
     };
   }, [invite]);
-  if (qr?.invite !== invite) return null;
-  if (!qr.image)
+  const image = qr?.invite === invite ? qr.image : undefined;
+  if (qr?.invite === invite && !image)
     return (
       <p
         role="status"
         className="m-0 text-sm leading-relaxed text-muted-foreground"
       >
-        {t(
-          isUrl
-            ? "Could not create the QR code. Copy the URL below."
-            : "Could not create the QR code. Copy the invitation code below.",
-        )}
+        {t("Could not create the QR code. Copy the invitation code below.")}
       </p>
     );
   const label = t(
-    isUrl
-      ? "Enlarge URL QR code"
-      : typeof invite === "string"
-        ? "Enlarge browser invitation QR code"
-        : "Enlarge Host invitation QR code",
+    typeof invite === "string"
+      ? "Enlarge browser invitation QR code"
+      : "Enlarge Host invitation QR code",
   );
   return (
     <>
@@ -144,18 +137,20 @@ export function InviteQr({
           {caption}
         </p>
       )}
-      <button
-        type="button"
-        className="block w-[min(22.5rem,100%)] min-w-0 cursor-pointer border-0 bg-transparent p-0"
+      <ItemButton
+        kind="inline"
+        className="grid aspect-square w-90 max-w-full place-items-center p-0 [&_img]:mx-auto"
+        disabled={!image}
         aria-label={label}
         title={label}
         onClick={() => setOpen(true)}
       >
-        <QrImage {...qr.image} />
-      </button>
+        {image && <QrImage {...image} />}
+      </ItemButton>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent
-          className="z-[61] flex max-h-[calc(100dvh-3rem)] w-max max-w-[calc(100vw-3rem)] flex-col items-center gap-0 overflow-visible rounded-none border-0 bg-white p-0 shadow-none sm:max-w-[calc(100vw-3rem)]"
+          // eslint-disable-next-line shadcn/no-restyle -- Keep the QR quiet zone white in both themes.
+          className="z-61 flex max-h-[calc(100dvh-3rem)] w-max max-w-[calc(100vw-3rem)] flex-col items-center gap-0 overflow-visible rounded-none border-0 bg-qr-paper p-0 shadow-none sm:max-w-[calc(100vw-3rem)]"
           showCloseButton={false}
           aria-describedby={undefined}
           onClick={(event) => {
@@ -168,21 +163,20 @@ export function InviteQr({
               setOpen(false);
           }}
         >
-          <DialogTitle className="sr-only">
-            {t(isUrl ? "URL" : "Invitation")}
-          </DialogTitle>
-          <div className="invitation-qr-dialog-header flex-[0_0_2.5rem] self-stretch" />
+          <DialogTitle className="sr-only">{t("Invitation")}</DialogTitle>
+          <div className="invitation-qr-dialog-header h-10 shrink-0 self-stretch" />
           <DialogClose asChild>
             <Button
               variant="ghost"
-              className="absolute top-2 right-2 text-[#171717] hover:bg-neutral-200 hover:text-[#171717]"
-              size="icon-sm"
+              // eslint-disable-next-line shadcn/no-restyle -- Use fixed contrast on the white QR background.
+              className="absolute top-2 right-2 text-qr-ink hover:bg-qr-hover hover:text-qr-ink"
+              size="icon"
               aria-label={t("Close")}
             >
               <XIcon aria-hidden="true" />
             </Button>
           </DialogClose>
-          <QrImage {...qr.image} fullscreen />
+          {image && <QrImage {...image} fullscreen />}
         </DialogContent>
       </Dialog>
     </>

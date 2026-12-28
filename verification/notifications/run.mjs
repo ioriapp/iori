@@ -39,7 +39,10 @@ import {
 } from "../connection/cleanup.mjs";
 import { verificationAndroidPackage } from "../config.mjs";
 import { verificationConfig } from "../config.mjs";
-import { register } from "../../e2e/connection/scenario.mjs";
+import {
+  register,
+  openSettingsSection,
+} from "../../e2e/connection/scenario.mjs";
 import { openFolder, selectWorktree } from "../../e2e/workspace/scenario.mjs";
 import { observe, observed } from "../../e2e/terminal/scenario.mjs";
 import { finishCli } from "../../e2e/cli-screen/scenario.mjs";
@@ -611,8 +614,7 @@ try {
           win.screen.visible('[data-iori-view="files"]:not([hidden])'),
         );
       for (const section of ["notifications", "general"]) {
-        await win.screen.click(action("settings-open"));
-        await win.screen.click(action(`settings-${section}`));
+        await openSettingsSection(win.screen, section);
         for (const theme of ["light", "dark"]) {
           await evaluate(
             win,

@@ -282,7 +282,7 @@ function HandoffDialog({
     >
       <DialogContent
         data-iori-view="team-handoff"
-        className="dialog-top [--dialog-min-height:32rem] overflow-hidden sm:max-w-[680px]"
+        className="dialog-top [--dialog-min-height:32rem] overflow-hidden sm:max-w-170"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           cancel.current?.focus({ preventScroll: true });
@@ -300,7 +300,7 @@ function HandoffDialog({
             )}
           </DialogTitle>
         </DialogHeader>
-        <DialogBody className="grid-cols-[minmax(0,1fr)] gap-3 leading-relaxed [overflow-wrap:anywhere]">
+        <DialogBody className="grid-cols-1 gap-3 leading-relaxed wrap-anywhere">
           <DialogDescription asChild>
             <div className="grid gap-1 border-b border-border pb-3 text-xs">
               <span>
@@ -366,7 +366,6 @@ function HandoffDialog({
                   <Button
                     type="button"
                     variant="ghost"
-                    size="sm"
                     className="-ml-2 px-2 text-sm max-md:min-h-11 data-[state=open]:[&>svg]:rotate-90"
                     data-iori-action="handoff-settings"
                     disabled={pending || !item}

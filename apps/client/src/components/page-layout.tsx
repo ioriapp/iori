@@ -1,9 +1,108 @@
-import { useEffect, useRef } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { ComponentProps, KeyboardEvent, ReactNode } from "react";
+import type { ResultByMethod } from "@iori/protocol";
+import type { HostResponse } from "../connection.ts";
 import { AlertCircle, RotateCcw } from "lucide-react";
 import { cn } from "cn";
 import { Badge } from "./ui/badge.tsx";
 import { Button } from "./ui/button.tsx";
+
+// Only successful reads live for the lifetime of the settings dialog. Editor
+// drafts, credentials and pending actions stay in their target's form.
+type SettingsData = Pick<
+  ResultByMethod,
+  | "github.accounts"
+  | "forge.sites"
+  | "workspace.commands.get"
+  | "workspace.files.get"
+  | "repository.git.settings"
+  | "browserPreview.status"
+> & {
+  sshDestination: { value: string | null };
+  "terminal.list": Pick<
+    ResultByMethod["terminal.list"],
+    "shells" | "defaultShell"
+  >;
+};
+const Snapshots = createContext<Map<string, Partial<SettingsData>> | undefined>(
+  undefined,
+);
+
+export function SettingsSnapshots({ children }: { children: ReactNode }) {
+  const [cache] = useState(() => new Map<string, Partial<SettingsData>>());
+  return <Snapshots.Provider value={cache}>{children}</Snapshots.Provider>;
+}
+
+export function useSettingsSnapshot<M extends keyof SettingsData>(
+  method: M,
+  hostKey: string | undefined,
+  current: SettingsData[M] | undefined,
+  path?: string,
+) {
+  const cache = useContext(Snapshots);
+  const key = JSON.stringify([hostKey, path]);
+  useLayoutEffect(() => {
+    if (!cache || !hostKey || !current) return;
+    const entry = cache.get(key) ?? {};
+    entry[method] = current;
+    cache.set(key, entry);
+  }, [cache, key, hostKey, method, current]);
+  return current ?? cache?.get(key)?.[method];
+}
+
+export function useSettingsRead<M extends keyof SettingsData>(
+  method: M,
+  hostKey: string,
+  request: () => Promise<HostResponse<SettingsData[M]>>,
+  path?: string,
+) {
+  const [result, setResult] = useState<{
+    request: typeof request;
+    data?: SettingsData[M];
+    failed: boolean;
+  }>();
+  const active = result?.request === request ? result : undefined;
+  const data = useSettingsSnapshot(method, hostKey, active?.data, path);
+  const generation = useRef(0);
+  const apply = useCallback(
+    (value: SettingsData[M]) => {
+      // A live change or a completed save supersedes earlier reads.
+      generation.current++;
+      setResult({ request, data: value, failed: false });
+    },
+    [request],
+  );
+  const load = useCallback(async () => {
+    const revision = ++generation.current;
+    const response = await request().catch(() => undefined);
+    if (revision !== generation.current) return;
+    if (response?.ok) apply(response.result);
+    else
+      setResult((previous) => ({
+        request,
+        data: previous?.request === request ? previous.data : undefined,
+        failed: true,
+      }));
+  }, [request, apply]);
+  useLayoutEffect(
+    () => () => {
+      generation.current++;
+    },
+    [request],
+  );
+  useEffect(() => {
+    void load();
+  }, [load]);
+  return { data, failed: !!active?.failed, load, apply };
+}
 
 // The one page heading for Settings and the Teams pages. FlatPageHeader
 // (SectionLayout.tsx) adds the bottom rule that the Teams detail pages use.
@@ -68,8 +167,8 @@ export function PageBody({
     <div
       className={cn(
         "page-body mx-auto w-full min-w-0",
-        width === "settings" && "max-w-[42.5rem]",
-        width === "editor" && "max-w-[60rem]",
+        width === "settings" && "max-w-170",
+        width === "editor" && "max-w-240",
         width === "full" && "max-w-none",
         "[&_[data-slot=toggle-group-item][data-state=on]]:border-primary/55 [&_[data-slot=toggle-group-item][data-state=on]]:bg-primary/18 [&_[data-slot=toggle-group-item][data-state=on]]:font-semibold",
         "[&_button[aria-pressed=true]]:border-primary/55 [&_button[aria-pressed=true]]:bg-primary/18 [&_button[aria-pressed=true]]:font-semibold",
@@ -102,7 +201,37 @@ export function saveOnEnter(
   }
 }
 
+// A chapter owns its separator. The first section never adds a second one,
+// even when it renders a heading or arrives after a conditional section.
+export function SettingsChapter({
+  title,
+  children,
+  ...props
+}: Omit<ComponentProps<"section">, "title" | "className"> & {
+  title?: ReactNode;
+}) {
+  return (
+    <section
+      {...props}
+      className="mt-7 min-w-0 border-t border-border pt-7 first:mt-0 first:border-t-0 first:pt-0"
+    >
+      {title && (
+        <h2 className="mb-4 scroll-mt-4 font-heading text-base font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring/40">
+          {title}
+        </h2>
+      )}
+      <div className="[&>.settings-section:first-child>.section-body]:border-t-0">
+        {children}
+      </div>
+    </section>
+  );
+}
+
 export function SettingsSection({
+  status,
+  bodyClassName,
+  belowTabs = false,
+  flush = false,
   title,
   actions,
   description,
@@ -113,6 +242,10 @@ export function SettingsSection({
   ...props
 }: Omit<ComponentProps<"section">, "title"> & {
   title?: ReactNode;
+  status?: ReactNode;
+  bodyClassName?: string;
+  belowTabs?: boolean;
+  flush?: boolean;
   actions?: ReactNode;
   description?: ReactNode;
   onSave?: () => void;
@@ -120,7 +253,8 @@ export function SettingsSection({
   return (
     <section
       className={cn(
-        "settings-section layout-section flex min-w-0 flex-col [&+.layout-section]:mt-7",
+        "settings-section flex min-w-0 flex-col",
+        !flush && "layout-section [&+.layout-section]:mt-7",
         className,
       )}
       {...props}
@@ -129,7 +263,7 @@ export function SettingsSection({
         saveOnEnter(event, onSave);
       }}
     >
-      {(title || description || actions) && (
+      {(title || description || actions || status) && (
         <div className="section-heading flex min-w-0 flex-wrap items-start justify-between gap-2 pb-3">
           <div className="min-w-0 flex-1">
             {title && (
@@ -143,8 +277,9 @@ export function SettingsSection({
               </p>
             )}
           </div>
-          {actions && (
+          {(actions || status) && (
             <div className="page-actions flex shrink-0 flex-wrap items-center justify-end gap-2">
+              {status}
               {actions}
             </div>
           )}
@@ -153,9 +288,12 @@ export function SettingsSection({
       <div
         className={cn(
           "section-body flex min-w-0 flex-col divide-y divide-border-subtle border-t border-border",
-          "[&>*]:m-0 [&>*]:min-w-0 [&>*:not([data-slot=collapsible]):not(.section-rows):not([data-section-flush])]:py-3",
+          !flush &&
+            "[&>*]:m-0 [&>*]:min-w-0 [&>*:not([data-slot=collapsible]):not(.section-rows):not([data-section-flush])]:py-3",
           "[&_.section-rows]:divide-y [&_.section-rows]:divide-border-subtle [&_.section-rows]:py-0 [&_.section-rows>*]:py-3",
           "[&_code]:font-mono [&_code]:[font-variant-ligatures:none]",
+          belowTabs && "mobile:border-t-0",
+          bodyClassName,
         )}
       >
         {children}
@@ -192,7 +330,7 @@ export function FieldRow({
       )}
       {...props}
     >
-      {label !== undefined ? (
+      {label !== undefined || description !== undefined ? (
         <>
           {(!hideLabel || description) && (
             <div
@@ -248,7 +386,7 @@ export function SaveResult({
     <div
       className={cn(
         inline ? "page-save-result" : "section-save-result",
-        "min-w-0 text-xs leading-relaxed [overflow-wrap:anywhere]",
+        "min-w-0 text-xs leading-relaxed wrap-anywhere",
         error ? "text-status-failed-text" : "text-status-running-text",
       )}
       role={error ? "alert" : "status"}
@@ -272,10 +410,14 @@ export function SectionSave({
   onDiscard,
   discardAction,
   buttonClassName,
+  className,
+  saveLabel,
+  discardLabel,
+  start,
   children,
 }: {
   t: (key: string) => string;
-  message?: string;
+  message?: ReactNode;
   error?: boolean;
   state?: string;
   busy?: boolean;
@@ -285,6 +427,10 @@ export function SectionSave({
   onDiscard?: () => void;
   discardAction?: string;
   buttonClassName?: string;
+  className?: string;
+  saveLabel?: string;
+  discardLabel?: string;
+  start?: ReactNode;
   onSave: () => void;
   children?: ReactNode;
 }) {
@@ -296,7 +442,10 @@ export function SectionSave({
   const saveDisabled = Boolean(disabled) || (dirty !== undefined && !dirty);
   return (
     <div
-      className="section-save flex flex-wrap items-center justify-between gap-2 pt-3"
+      className={cn(
+        "section-save flex flex-wrap items-center justify-between gap-2 pt-3",
+        className,
+      )}
       ref={row}
     >
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
@@ -307,28 +456,27 @@ export function SectionSave({
         ) : null}
       </div>
       <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+        {start}
         {dirty && onDiscard && (
           <Button
             type="button"
             variant="ghost"
-            size="sm"
             disabled={busy}
             data-iori-action={discardAction}
             onClick={onDiscard}
           >
-            {t("Discard changes")}
+            {discardLabel ?? t("Discard changes")}
           </Button>
         )}
         <Button
           type="button"
-          size="sm"
           pending={busy}
           disabled={saveDisabled}
           className={buttonClassName}
           data-iori-action={action}
           onClick={onSave}
         >
-          {t("Save")}
+          {saveLabel ?? t("Save")}
         </Button>
         {children}
       </div>
@@ -340,12 +488,10 @@ export function LoadRecovery({
   message,
   retryLabel,
   onRetry,
-  buttonSize = "sm",
 }: {
   message: string;
   retryLabel: string;
   onRetry: () => void;
-  buttonSize?: "sm" | "lg";
 }) {
   return (
     <div
@@ -354,14 +500,62 @@ export function LoadRecovery({
     >
       <div className="flex min-w-0 items-center gap-2">
         <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
-        <p className="m-0 text-foreground [overflow-wrap:anywhere]">
-          {message}
-        </p>
+        <p className="m-0 text-foreground wrap-anywhere">{message}</p>
       </div>
-      <Button variant="outline" size={buttonSize} onClick={onRetry}>
+      <Button variant="outline" onClick={onRetry}>
         <RotateCcw className="size-3.5" aria-hidden="true" />
         {retryLabel}
       </Button>
     </div>
+  );
+}
+
+// The Teams editor places its own controls and row spacing inside each section.
+export function FlatPageHeader({
+  bordered = true,
+  ...props
+}: ComponentProps<typeof PageHeader>) {
+  return <PageHeader bordered={bordered} {...props} />;
+}
+export function FlatSection(props: ComponentProps<typeof SettingsSection>) {
+  return <SettingsSection flush {...props} />;
+}
+export function FlatSettingRow({
+  label,
+  htmlFor,
+  error,
+  className,
+  ...props
+}: ComponentProps<typeof FieldRow> & { htmlFor?: string }) {
+  return (
+    <FieldRow
+      {...props}
+      className={cn("py-3", className)}
+      label={htmlFor ? <label htmlFor={htmlFor}>{label}</label> : label}
+      error={
+        error && (
+          <p
+            role="alert"
+            data-iori-state="error"
+            className="w-full text-xs text-status-failed-text"
+          >
+            {error}
+          </p>
+        )
+      }
+    />
+  );
+}
+export function FlatSectionSave({
+  children,
+  className,
+  ...props
+}: ComponentProps<typeof SectionSave>) {
+  return (
+    <SectionSave
+      {...props}
+      start={children}
+      className={cn("border-t border-border", className)}
+    />
   );
 }

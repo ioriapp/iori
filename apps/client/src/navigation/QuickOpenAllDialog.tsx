@@ -280,7 +280,7 @@ function QuickOpenRow<T extends QuickOpenDisplayEntry>({
           <span className="flex min-w-0 flex-1 items-center gap-1 text-2xs text-muted-foreground">
             <NameEllipsis
               text={entry.hostName}
-              className="max-w-[35%] shrink-0"
+              className="max-w-7/20 shrink-0"
             />
             <span className="shrink-0" aria-hidden="true">
               ·
@@ -293,7 +293,7 @@ function QuickOpenRow<T extends QuickOpenDisplayEntry>({
                 </span>
                 <NameEllipsis
                   text={entry.subtitleBranch}
-                  className="min-w-[min(4ch,35%)] max-w-[50%] shrink-[0.25]"
+                  className="min-w-[min(4ch,35%)] max-w-10/20 shrink-0.25"
                 />
               </>
             )}
@@ -391,7 +391,7 @@ export function QuickOpenAllDialog<T extends QuickOpenDisplayEntry>({
         "flex translate-y-0 flex-col gap-0 overflow-hidden rounded-xl! p-0",
         isMobile
           ? "inset-x-3 top-6 right-3 left-3 max-h-[calc(100dvh-3rem)] w-auto max-w-none translate-x-0 sm:max-w-none"
-          : "top-[12vh] max-h-[76vh] w-[min(42.5rem,calc(100vw-4rem))] max-w-[42.5rem] sm:max-w-[42.5rem]",
+          : "top-[12vh] max-h-[76vh] w-[min(42.5rem,calc(100vw-4rem))] max-w-170 sm:max-w-170",
       )}
     >
       <Command
@@ -419,8 +419,8 @@ export function QuickOpenAllDialog<T extends QuickOpenDisplayEntry>({
               <Button
                 type="button"
                 variant="ghost"
-                size="icon-sm"
-                className="size-[44px] text-muted-foreground hover:text-foreground"
+                size="icon"
+                className="size-touch-lg text-muted-foreground hover:text-foreground"
                 aria-label={t("Close")}
                 onClick={() => onOpenChange(false)}
               >
@@ -452,8 +452,7 @@ export function QuickOpenAllDialog<T extends QuickOpenDisplayEntry>({
               <Button
                 type="button"
                 variant="outline"
-                size="sm"
-                className="h-7 gap-1.5 px-2.5 text-xs mobile:min-h-[40px] pointer-coarse:min-h-[40px]"
+                className="h-7 gap-1.5 px-2.5 text-xs mobile:min-h-touch pointer-coarse:min-h-touch"
                 onClick={() => {
                   suppressRestoreFocusRef.current = true;
                   onAddFolder();
@@ -520,7 +519,7 @@ export function QuickOpenAllDialog<T extends QuickOpenDisplayEntry>({
         </CommandList>
 
         {!isMobile && (
-          <div className="flex items-center justify-end gap-4 border-t border-border-subtle px-[18px] py-1.5 text-2xs text-muted-foreground pointer-coarse:hidden">
+          <div className="flex items-center justify-end gap-4 border-t border-border-subtle px-4.5 py-1.5 text-2xs text-muted-foreground pointer-coarse:hidden">
             {hasResults && (
               <>
                 <span className="inline-flex items-center gap-1">

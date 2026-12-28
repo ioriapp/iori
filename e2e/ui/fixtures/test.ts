@@ -572,9 +572,7 @@ export async function registerWebBrowser(
   await page.goto(url);
   await expect(browserRegistration(page)).toBeVisible();
   await expect(page).toHaveURL(new URL("/", url).href);
-  await expect(page.getByLabel("Invitation", { exact: true })).toHaveValue(
-    new URLSearchParams(new URL(url).hash.slice(1)).get("invite")!,
-  );
+  await expect(page.getByLabel("Invitation", { exact: true })).toHaveCount(0);
   await page.getByLabel("Device name").fill(name);
   await page.getByRole("button", { name: "Register", exact: true }).click();
   await expect(browserRegistration(page)).toBeHidden();
@@ -583,7 +581,7 @@ export async function registerWebBrowser(
 export async function registerWebHost(page: Page, app: App) {
   await registerWebBrowser(page, app.url, "Desk");
   await page
-    .getByRole("textbox", { name: "Invitation", exact: true })
+    .getByRole("textbox", { name: "Host invitation code", exact: true })
     .fill(app.inviteText);
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   await expect(page.locator('[data-iori-value="host-name"]')).toHaveText(

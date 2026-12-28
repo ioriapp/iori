@@ -21,6 +21,7 @@ import { AsyncState } from "./components/AsyncState.tsx";
 import {
   FieldRow,
   LoadRecovery,
+  useSettingsRead,
   SaveResult,
   SettingsSection,
 } from "./components/page-layout.tsx";
@@ -79,9 +80,10 @@ export function IntegrationsSettings({
   onNestedBack: (close?: () => void) => void;
 }) {
   return (
-    <div className="flex min-w-0 flex-col gap-7" data-iori-view="integrations">
+    <div className="flex min-w-0 flex-col" data-iori-view="integrations">
       <GitHubSettings hostKey={hostKey} t={t} />
       <ForgeSiteSettings
+        key={hostKey}
         hostKey={hostKey}
         t={t}
         language={language}
@@ -201,7 +203,7 @@ function TokenField({
       />
       {(storage === "file" || http) && (
         <p
-          className="m-0 text-xs leading-relaxed text-muted-foreground [word-break:auto-phrase] [text-wrap:pretty]"
+          className="m-0 text-xs leading-relaxed text-muted-foreground [word-break:auto-phrase] text-pretty"
           data-iori-state="site-token-note"
         >
           {storage === "file" &&
@@ -257,7 +259,6 @@ function FormActions({
         <Button
           type="button"
           variant="outline"
-          size="sm"
           data-iori-action="site-form-cancel"
           onClick={onCancel}
         >
@@ -265,7 +266,6 @@ function FormActions({
         </Button>
         <Button
           type="button"
-          size="sm"
           pending={busy}
           disabled={!dirty}
           data-iori-action={action}
@@ -299,10 +299,6 @@ function ForgeSiteSettings({
     state.observedHosts[hostKey] ??
     state.initial?.hosts.find((host) => host.publicKey === hostKey)
   )?.os;
-  const [list, setList] = useState<ForgeSites>();
-  const [failed, setFailed] = useState(false);
-  const reading = useRef(0);
-  // One open form at a time: a site's token, or a new site.
   const [form, setForm] = useState<{ origin?: string }>();
   const [url, setUrl] = useState("");
   const [token, setToken] = useState("");
@@ -318,21 +314,19 @@ function ForgeSiteSettings({
   const formRef = useRef({ form, url, token });
   formRef.current = { form, url, token };
 
-  const load = useCallback(async () => {
-    const revision = ++reading.current;
-    try {
-      const response = await connection.requestHost(hostKey, "forge.sites", {});
-      if (revision !== reading.current) return;
-      if (!response?.ok) throw new Error();
-      setList(response.result);
-      setFailed(false);
-    } catch {
-      if (revision === reading.current) setFailed(true);
-    }
-  }, [hostKey]);
-
+  const {
+    data: list,
+    failed,
+    load,
+  } = useSettingsRead(
+    "forge.sites",
+    hostKey,
+    useCallback(
+      () => connection.requestHost(hostKey, "forge.sites", {}),
+      [hostKey],
+    ),
+  );
   useEffect(() => {
-    void load();
     const stop = connection.subscribeHostEvents((host, event) => {
       if (
         host === hostKey &&
@@ -342,7 +336,6 @@ function ForgeSiteSettings({
         void load();
     });
     return () => {
-      reading.current++;
       stop();
     };
   }, [hostKey, load]);
@@ -514,7 +507,17 @@ function ForgeSiteSettings({
         data-section-flush=""
         data-iori-state={asyncMode === "empty" ? "no-forge-sites" : undefined}
       >
+        {failed && list && (
+          <div className="py-3.5">
+            <LoadRecovery
+              message={t("Could not load settings. Retry.")}
+              retryLabel={t("Retry")}
+              onRetry={() => void load()}
+            />
+          </div>
+        )}
         <AsyncState
+          align="start"
           mode={asyncMode}
           t={t}
           compact
@@ -529,15 +532,6 @@ function ForgeSiteSettings({
           className="border-y-0 px-0"
         >
           <div className="flex flex-col divide-y divide-border-subtle">
-            {failed && list && (
-              <div className="py-3.5">
-                <LoadRecovery
-                  message={t("Could not load settings. Retry.")}
-                  retryLabel={t("Retry")}
-                  onRetry={() => void load()}
-                />
-              </div>
-            )}
             {list?.sites.map((site) => {
               const siteStatus = siteState(site, t, language);
               const unreachable = site.failure?.reason === "unreachable";
@@ -548,11 +542,7 @@ function ForgeSiteSettings({
                   data-iori-forge-site={site.origin}
                 >
                   <FieldRow
-                    label={
-                      <span className="[overflow-wrap:anywhere]">
-                        {site.origin}
-                      </span>
-                    }
+                    label={<span className="wrap-anywhere">{site.origin}</span>}
                     description={
                       <span
                         className={cn(
@@ -567,7 +557,6 @@ function ForgeSiteSettings({
                     {unreachable ? (
                       <Button
                         variant="outline"
-                        size="sm"
                         pending={checking === site.origin}
                         data-iori-action="site-retry"
                         onClick={() => void check(site.origin)}
@@ -577,7 +566,6 @@ function ForgeSiteSettings({
                     ) : (
                       <Button
                         variant="outline"
-                        size="sm"
                         data-iori-action={
                           site.token
                             ? "site-replace-token"
@@ -591,7 +579,6 @@ function ForgeSiteSettings({
                     {site.token && (
                       <Button
                         variant="outline"
-                        size="sm"
                         data-iori-action="site-remove"
                         onClick={() => setRemoving(site.origin)}
                       >
@@ -601,7 +588,7 @@ function ForgeSiteSettings({
                   </FieldRow>
                   {site.token?.storage === "file" && list.storage === "os" && (
                     <p
-                      className="m-0 text-xs leading-relaxed text-muted-foreground [word-break:auto-phrase] [text-wrap:pretty]"
+                      className="m-0 text-xs leading-relaxed text-muted-foreground [word-break:auto-phrase] text-pretty"
                       data-iori-state="site-token-file"
                     >
                       {t(
@@ -671,7 +658,7 @@ function ForgeSiteSettings({
                   {existingSite && (
                     <p
                       role="status"
-                      className="m-0 text-xs leading-relaxed text-foreground [overflow-wrap:anywhere]"
+                      className="m-0 text-xs leading-relaxed text-foreground wrap-anywhere"
                     >
                       {t(
                         existingSite.token
@@ -715,7 +702,6 @@ function ForgeSiteSettings({
                 <div className="py-3.5">
                   <Button
                     variant="outline"
-                    size="sm"
                     data-iori-action="site-add"
                     onClick={() => open()}
                   >
@@ -736,13 +722,13 @@ function ForgeSiteSettings({
           showCloseButton={false}
         >
           <DialogHeader>
-            <DialogTitle className="[overflow-wrap:anywhere]">
+            <DialogTitle className="wrap-anywhere">
               {t("Remove the token for {site}?").replace(
                 "{site}",
                 removing ?? "",
               )}
             </DialogTitle>
-            <DialogDescription className="[overflow-wrap:anywhere]">
+            <DialogDescription className="wrap-anywhere">
               {t(
                 "This removes the token for {site} from this Host. You will no longer be able to read private repositories and Issues or create PRs on this site through iori. The token stays valid until you revoke it on the site.",
               ).replace("{site}", removing ?? "")}

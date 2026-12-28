@@ -1,5 +1,4 @@
-import { ChevronRight } from "lucide-react";
-import { cn } from "cn";
+import { NavListItem } from "../components/NavList.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Textarea } from "../components/ui/textarea.tsx";
 import { useI18n } from "./context.tsx";
@@ -26,16 +25,12 @@ export function TeamHistoryEntry({
   const version = "team" in entry ? entry.team.version : entry.version;
 
   return (
-    <button
-      type="button"
+    <NavListItem
+      multiline
+      active={selected}
       data-iori-history-version={version}
       aria-current={selected || undefined}
       onClick={onSelect}
-      className={cn(
-        "relative flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-3 text-left text-xs transition-colors hover:bg-accent/35 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring mobile:py-4",
-        selected &&
-          "bg-accent/55 before:pointer-events-none before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-primary",
-      )}
     >
       <span className="flex min-w-0 flex-col gap-1">
         <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1 tabular-nums">
@@ -55,11 +50,7 @@ export function TeamHistoryEntry({
           </span>
         )}
       </span>
-      <ChevronRight
-        className="hidden size-4 shrink-0 text-muted-foreground mobile:block"
-        aria-hidden="true"
-      />
-    </button>
+    </NavListItem>
   );
 }
 
@@ -91,7 +82,6 @@ export function TeamHistoryMemo({
         <Button
           type="button"
           variant="outline"
-          size="sm"
           className="mobile:min-h-10"
           data-iori-action="team-memo-add"
           onClick={() => onChange(entry.memo ?? "")}
@@ -122,7 +112,6 @@ export function TeamHistoryMemo({
         <Button
           type="button"
           variant="outline"
-          size="sm"
           className="mobile:min-h-10"
           disabled={draft.saving}
           onClick={() => onChange()}
@@ -131,7 +120,6 @@ export function TeamHistoryMemo({
         </Button>
         <Button
           type="button"
-          size="sm"
           className="mobile:min-h-10"
           data-iori-action="team-memo-save"
           pending={draft.saving}

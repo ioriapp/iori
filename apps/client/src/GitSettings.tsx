@@ -1,17 +1,14 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { GitBranch } from "lucide-react";
-import type {
-  GitHubAccounts,
-  RepositoryGitSettings as Settings,
-} from "@iori/protocol";
 import { connection } from "./connection.ts";
 import { basename } from "./workspace-panel.tsx";
 import { AsyncState } from "./components/AsyncState.tsx";
 import { Input } from "./components/ui/input.tsx";
-import type { RegisterSettingsEditor } from "./settings-save.ts";
+import { settingsField, type RegisterSettingsEditor } from "./settings-save.ts";
 import {
   SettingsSection,
   LoadRecovery,
+  useSettingsRead,
   FieldRow,
   SectionSave,
 } from "./components/page-layout.tsx";
@@ -34,25 +31,18 @@ type Props = {
 };
 
 function useGitHubAccounts(hostKey: string) {
-  const [accounts, setAccounts] = useState<GitHubAccounts>();
-  const [failed, setFailed] = useState(false);
-  const load = useCallback(async () => {
-    try {
-      const response = await connection.requestHost(
-        hostKey,
-        "github.accounts",
-        {},
-      );
-      if (!response?.ok) throw new Error();
-      setAccounts(response.result);
-      setFailed(false);
-    } catch {
-      setFailed(true);
-    }
-  }, [hostKey]);
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const {
+    data: accounts,
+    failed,
+    load,
+  } = useSettingsRead(
+    "github.accounts",
+    hostKey,
+    useCallback(
+      () => connection.requestHost(hostKey, "github.accounts", {}),
+      [hostKey],
+    ),
+  );
   return { accounts, failed, load };
 }
 
@@ -84,7 +74,7 @@ export function withCode(text: string, codes: string[]) {
     codes.includes(part) ? (
       <code
         key={index}
-        className="rounded-xs bg-muted px-1.5 py-0.5 font-mono text-[0.9em] whitespace-nowrap [font-variant-ligatures:none]"
+        className="rounded-xs bg-muted px-1.5 py-0.5 font-mono text-inline-code whitespace-nowrap [font-variant-ligatures:none]"
       >
         {part}
       </code>
@@ -120,7 +110,7 @@ export function GitHubSettings({ hostKey, t }: Props) {
       description={withCode(t("This Host uses its gh login."), ["gh"])}
       data-iori-view="github-settings"
     >
-      <div data-section-flush="" className="min-h-28">
+      <div data-section-flush="">
         <AsyncState
           mode={mode}
           t={t}
@@ -273,7 +263,7 @@ export function SavedText({
   useSaveableSettingsEditor(
     dirty,
     () => draft.current !== baseline.current,
-    registerEditor,
+    settingsField(registerEditor, label),
     discard,
     save,
   );
@@ -302,7 +292,7 @@ export function SavedText({
           spellCheck={false}
         />
         {description && (
-          <p className="m-0 text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+          <p className="m-0 text-xs leading-relaxed text-muted-foreground wrap-anywhere">
             {description}
           </p>
         )}
@@ -482,27 +472,21 @@ export function RepositoryGitSettings({
   t,
   registerEditor,
 }: Props & { path: string }) {
-  const [settings, setSettings] = useState<Settings>();
-  const [failed, setFailed] = useState(false);
-  const reading = useRef(0);
-  const load = useCallback(async () => {
-    const revision = ++reading.current;
-    try {
-      const response = await connection.requestHost(
-        hostKey,
-        "repository.git.settings",
-        { path },
-      );
-      if (revision !== reading.current) return;
-      if (!response?.ok) throw new Error();
-      setSettings(response.result);
-      setFailed(false);
-    } catch {
-      if (revision === reading.current) setFailed(true);
-    }
-  }, [hostKey, path]);
+  const {
+    data: settings,
+    failed,
+    load,
+  } = useSettingsRead(
+    "repository.git.settings",
+    hostKey,
+    useCallback(
+      () =>
+        connection.requestHost(hostKey, "repository.git.settings", { path }),
+      [hostKey, path],
+    ),
+    path,
+  );
   useEffect(() => {
-    void load();
     const stop = connection.subscribeHostEvents((host, event) => {
       if (
         host === hostKey &&
@@ -516,6 +500,7 @@ export function RepositoryGitSettings({
     };
   }, [hostKey, load]);
 
+  const target = JSON.stringify([hostKey, path]);
   const mode = failed && !settings ? "error" : !settings ? "loading" : "ready";
 
   return (
@@ -554,12 +539,12 @@ export function RepositoryGitSettings({
                   <strong className="text-sm font-semibold text-foreground">
                     {remote.name}
                   </strong>
-                  <p className="m-0 font-mono text-xs text-muted-foreground [overflow-wrap:anywhere] [font-variant-ligatures:none]">
+                  <p className="m-0 font-mono text-xs text-muted-foreground wrap-anywhere [font-variant-ligatures:none]">
                     {remote.url}
                   </p>
                   {remote.forge && (
                     <p
-                      className="m-0 text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]"
+                      className="m-0 text-xs leading-relaxed text-muted-foreground wrap-anywhere"
                       data-iori-value="remote-website"
                     >
                       {withDetail(
@@ -582,6 +567,7 @@ export function RepositoryGitSettings({
                   {remote.remoteHost &&
                     (remote.mapping !== undefined || !remote.forge) && (
                       <SavedText
+                        key={target}
                         nested
                         value={remote.mapping ?? ""}
                         field="forge-web-url"
@@ -638,6 +624,7 @@ export function RepositoryGitSettings({
               (remote) => remote.forge?.id === "github",
             ) && (
               <GitHubAccountSetting
+                key={target}
                 hostKey={hostKey}
                 path={path}
                 value={settings.githubAccount}

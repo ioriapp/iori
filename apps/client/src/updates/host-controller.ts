@@ -19,6 +19,11 @@ export function hostNeedsUpdate(host: HostInfo | undefined) {
     host?.version && compareVersions(host.version, clientVersion) < 0,
   );
 }
+export function needsStop(plan: MaintenancePlan) {
+  return (
+    plan.targets.length > 0 || (!plan.canContinue && plan.hasOpenTerminals)
+  );
+}
 type Operation = {
   status: MaintenanceStatus;
   instanceId?: string;
@@ -40,15 +45,43 @@ function change(hostKey: string, operation: Operation) {
   operations = { ...operations, [hostKey]: operation };
   for (const listener of listeners) listener();
 }
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
 export function useHostMaintenance(hostKey: string) {
-  return useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    () => operations[hostKey],
+  return useSyncExternalStore(subscribe, () => operations[hostKey]);
+}
+export function useHostOperations() {
+  return useSyncExternalStore(subscribe, () => operations);
+}
+export function inProgress(status?: MaintenanceStatus) {
+  return (
+    !!status &&
+    !status.plan &&
+    status.phase !== "failed" &&
+    status.phase !== "succeeded"
+  );
+}
+export function sendingMaintenance(key: string, operation = operations[key]) {
+  return Boolean(
+    operation?.sentOn &&
+    operation.sentOn === connection.connectionIdOf(key) &&
+    inProgress(operation.status),
+  );
+}
+export function canUpdateHost(key: string) {
+  const state = connection.getSnapshot();
+  const host = state.observedHosts[key];
+  return (
+    hostNeedsUpdate(host) &&
+    host?.maintenanceAvailable !== false &&
+    state.connectedHosts.includes(key) &&
+    !connection.isRevoked(key) &&
+    !sendingMaintenance(key) &&
+    !inProgress(state.removals[key]?.status)
   );
 }
 export function startHostMaintenance() {
@@ -172,6 +205,12 @@ export async function performHostMaintenance(
     await uninstallFlow.start(hostKey, { deleteData });
     return;
   }
+  // All entry points share the same reservation, made before the first await.
+  if (
+    sendingMaintenance(hostKey) ||
+    !connection.getSnapshot().connectedHosts.includes(hostKey)
+  )
+    return;
   const operationId = randomUuid();
   const status: MaintenanceStatus = {
     operationId,
@@ -213,6 +252,7 @@ export async function performHostMaintenance(
             input,
             operationId,
           );
+    if (operations[hostKey]?.status.operationId !== operationId) return;
     if (result?.ok) {
       change(hostKey, {
         ...operations[hostKey],

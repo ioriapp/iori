@@ -35,7 +35,7 @@ export function SettingsRow({
           {t(label)}
         </span>
         {hint && (
-          <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+          <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground wrap-anywhere">
             {t(hint)}
           </p>
         )}
@@ -50,7 +50,7 @@ export function SettingsRow({
       )}
       {note && (
         <p
-          className="m-0 basis-full text-2xs text-muted-foreground [overflow-wrap:anywhere]"
+          className="m-0 basis-full text-2xs text-muted-foreground wrap-anywhere"
           role="status"
         >
           {t(note)}
@@ -58,7 +58,7 @@ export function SettingsRow({
       )}
       {error && (
         <p
-          className="m-0 basis-full text-xs text-status-failed-text [overflow-wrap:anywhere]"
+          className="m-0 basis-full text-xs text-status-failed-text wrap-anywhere"
           role="alert"
         >
           {t(error)}
@@ -135,7 +135,7 @@ export function LimitInput({
         aria-valuetext={displayed || (max === undefined ? t("Unlimited") : "")}
         value={displayed}
         placeholder={max === undefined ? t("Unlimited") : String(min)}
-        className="h-8 w-24 pr-6 text-right font-mono text-xs tabular-nums pointer-coarse:min-h-[40px] pointer-coarse:pr-2"
+        className="w-24 pr-6 text-right font-mono text-xs tabular-nums pointer-coarse:pr-2"
         onChange={(event) =>
           change(
             max === undefined
@@ -165,7 +165,7 @@ export function LimitInput({
           tabIndex={-1}
           data-iori-action="limit-increase"
           aria-label={`${label}: ${t(interval ? "Increase interval" : "Increase limit")}`}
-          className="h-3.5 w-5 rounded-xs p-0 text-muted-foreground hover:text-foreground pointer-coarse:border-input"
+          className="h-3 w-5 rounded-xs p-0 text-muted-foreground hover:text-foreground pointer-coarse:border-input"
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => {
             input.current?.focus();
@@ -182,7 +182,7 @@ export function LimitInput({
           data-iori-action="limit-decrease"
           aria-label={`${label}: ${t(interval ? "Decrease interval" : "Decrease limit")}`}
           disabled={Number(displayed || 0) <= min}
-          className="h-3.5 w-5 rounded-xs p-0 text-muted-foreground hover:text-foreground pointer-coarse:border-input"
+          className="h-3 w-5 rounded-xs p-0 text-muted-foreground hover:text-foreground pointer-coarse:border-input"
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => {
             input.current?.focus();

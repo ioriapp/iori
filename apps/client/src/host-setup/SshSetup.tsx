@@ -1,3 +1,4 @@
+import type { MobileWebUiPreselect } from "../settings/shared.tsx";
 import {
   useEffect,
   useRef,
@@ -62,6 +63,7 @@ export function SshSetup({
   onLocal,
   onClose,
   onCompleted,
+  onOpenMobileWebUi,
   onInvitation,
   onOpenWindowsSettings,
 }: {
@@ -71,6 +73,7 @@ export function SshSetup({
   onName: (name: string) => void;
   onLocal: () => void;
   onClose: (background?: boolean) => void;
+  onOpenMobileWebUi?: (target: MobileWebUiPreselect) => void;
   onCompleted?: (completion: SetupCompletion) => void;
   onInvitation?: () => void;
   onOpenWindowsSettings?: () => void;
@@ -123,6 +126,19 @@ export function SshSetup({
   const callbacks = useRef({ t, onCompleted, onClose });
   callbacks.current = { t, onCompleted, onClose };
   hidden.current = !(open || detailOpen);
+  const webUi =
+    machine?.os === "Linux" && registered && onOpenMobileWebUi
+      ? () => {
+          const host = state.initial?.hosts.find(
+            (item) => item.publicKey === registered,
+          );
+          onOpenMobileWebUi({
+            sshDestination: destination,
+            hostName: host?.hostName ?? destination,
+            hostPublicKey: registered,
+          });
+        }
+      : undefined;
   const windows = machine?.os === "Windows";
   const platform = machine
     ? `${machine.os} ${machine.arch === "other" ? machine.cpu : machine.arch}`
@@ -310,6 +326,9 @@ export function SshSetup({
       notices.show({
         key: registered,
         text: completionMessage(),
+        action: webUi
+          ? { label: t("Use on a smartphone…"), run: webUi }
+          : undefined,
       });
       setDetailOpen(false);
       callbacks.current.onCompleted?.(completion);
@@ -710,7 +729,7 @@ export function SshSetup({
             <span className="text-xs text-muted-foreground">
               {message(t, "Hosts in {path}", { path: "~/.ssh/config" })}
             </span>
-            <div className="relative flex max-h-[13.5rem] flex-col divide-y divide-border-subtle overflow-y-auto border-y border-border">
+            <div className="relative flex max-h-54 flex-col divide-y divide-border-subtle overflow-y-auto border-y border-border">
               {filtered.length === 0 && (
                 <div className="px-3 py-2.5 text-xs text-muted-foreground">
                   {message(t, "No destinations match “{query}”.", { query })}
@@ -747,7 +766,7 @@ export function SshSetup({
           {t("SSH destination")}
         </span>
         <div className="flex min-h-11 items-start gap-2">
-          <span className="grid min-w-0 flex-1 gap-0.5 font-medium [overflow-wrap:anywhere]">
+          <span className="grid min-w-0 flex-1 gap-0.5 font-medium wrap-anywhere">
             <span>{destination}</span>
             {machine && (
               <span
@@ -847,6 +866,18 @@ export function SshSetup({
       panel = (
         <div className="grid content-start gap-3">
           <Text names={names}>{completionMessage()}</Text>
+          {webUi && (
+            <Button
+              variant="outline"
+              className="justify-self-start"
+              onClick={() => {
+                void cancel();
+                webUi();
+              }}
+            >
+              {t("Use on a smartphone…")}
+            </Button>
+          )}
           <Warning>
             <P names={names}>
               {m(

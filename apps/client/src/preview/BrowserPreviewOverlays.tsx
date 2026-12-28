@@ -35,26 +35,20 @@ export function PreviewBlocked({
       role="status"
       className="flex shrink-0 flex-wrap items-center gap-1 border-b border-status-waiting-border bg-status-waiting-bg px-2 py-1 text-xs"
     >
-      <span className="mr-auto [overflow-wrap:anywhere]">
-        {s.blocked(event.origin)}
-      </span>
+      <span className="mr-auto wrap-anywhere">{s.blocked(event.origin)}</span>
       <div className="flex flex-wrap items-center gap-1">
         {event.canAllow && event.kind !== "forbidden" && (
           <>
-            <Button size="sm" variant="outline" onClick={() => allow("tab")}>
+            <Button variant="outline" onClick={() => allow("tab")}>
               {s.tab}
             </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => allow("worktree")}
-            >
+            <Button variant="outline" onClick={() => allow("worktree")}>
               {s.worktree}
             </Button>
           </>
         )}
         <Button
-          size="icon-sm"
+          size="icon"
           variant="ghost"
           aria-label={s.close}
           onClick={onDismiss}
@@ -92,7 +86,7 @@ function PageOverlay({
       <div
         role="dialog"
         aria-label={label}
-        className="m-auto flex w-full max-w-sm flex-col gap-3 rounded-lg border bg-popover p-4 text-sm text-popover-foreground shadow-lg [overflow-wrap:anywhere]"
+        className="m-auto flex w-full max-w-sm flex-col gap-3 rounded-lg border bg-popover p-4 text-sm text-popover-foreground shadow-lg wrap-anywhere"
       >
         {children}
       </div>
@@ -270,9 +264,9 @@ export function PreviewKeyboard({
   const control = (name: ActionKey, icon: ReactNode) => (
     <Button
       variant="ghost"
-      size="icon-sm"
+      size="icon"
       aria-label={name}
-      className="min-h-[40px] min-w-[40px]"
+      className="min-h-touch min-w-touch"
       onMouseDown={(e) => e.preventDefault()}
       onClick={() => key(name)}
     >
@@ -286,7 +280,7 @@ export function PreviewKeyboard({
         autoFocus
         type={password ? "password" : "text"}
         aria-label={s.keyboard}
-        className="min-h-[40px] flex-1"
+        className="min-h-touch flex-1"
         autoComplete={password ? "new-password" : "off"}
         autoCapitalize="none"
         spellCheck={false}
@@ -327,9 +321,9 @@ export function PreviewKeyboard({
       {control("Backspace", <Delete />)}
       {control("Enter", <CornerDownLeft />)}
       <Button
-        size="icon-sm"
+        size="icon"
         variant="ghost"
-        className="min-h-[40px] min-w-[40px]"
+        className="min-h-touch min-w-touch"
         aria-label={s.close}
         onClick={onDismiss}
       >
@@ -356,7 +350,7 @@ export function PreviewNotice({
       {children}
       <Button
         variant="ghost"
-        size="icon-sm"
+        size="icon"
         aria-label={s.close}
         onClick={onDismiss}
       >
@@ -399,7 +393,7 @@ export function PreviewRecovery({
     <div className="absolute inset-0 flex overflow-auto bg-background p-4">
       <div
         role="alert"
-        className="m-auto flex max-w-sm flex-col gap-3 text-sm [overflow-wrap:anywhere]"
+        className="m-auto flex max-w-sm flex-col gap-3 text-sm wrap-anywhere"
       >
         {kind === "refused" ? (
           <>

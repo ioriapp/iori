@@ -1,3 +1,4 @@
+import { ItemButton } from "../components/ui/item-button.tsx";
 import { Fragment } from "react";
 import { worktreeOrder } from "@iori/protocol";
 import { cn } from "cn";
@@ -60,20 +61,20 @@ export function WorktreePicker({
     return (
       <Popover>
         <PopoverTrigger asChild>
-          <button
-            type="button"
-            className="reading-worktree inline-flex h-7 max-w-full min-w-0 shrink cursor-default items-center gap-1.5 overflow-hidden border-0 bg-transparent px-2 text-left text-xs font-medium text-foreground select-none focus-visible:outline-1 focus-visible:outline-ring [@media(pointer:coarse)]:min-h-11"
+          <ItemButton
+            kind="inline"
+            className="reading-worktree inline-flex h-7 max-w-full shrink cursor-default items-center gap-1.5 overflow-hidden px-2 text-left text-xs font-medium text-foreground select-none focus-visible:outline-1 focus-visible:outline-ring [@media(pointer:coarse)]:min-h-11"
             aria-label={label}
             title={title}
             data-iori-field={field}
           >
             {name}
-          </button>
+          </ItemButton>
         </PopoverTrigger>
         <PopoverContent
           align="start"
           aria-label={label}
-          className="max-w-[calc(100vw-1rem)] gap-1 [overflow-wrap:anywhere]"
+          className="max-w-[calc(100vw-1rem)] gap-1 wrap-anywhere"
         >
           <span className="font-medium">{label}</span>
           {root !== label && (
@@ -88,7 +89,6 @@ export function WorktreePicker({
       <DropdownMenuTrigger asChild>
         <Button
           variant="ghost"
-          size="sm"
           className="reading-worktree h-7 max-w-full min-w-0 shrink gap-1.5 overflow-hidden px-2 text-xs font-medium text-foreground [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
           title={title}
           aria-label={label}

@@ -714,7 +714,7 @@ export function PopoutFilesApp() {
           >
             <header
               className={cn(
-                "relative z-[1] flex h-[var(--window-caption-height,35px)] flex-none items-center gap-2 border-b border-border bg-sidebar pl-3",
+                "relative z-1 flex h-[var(--window-caption-height,35px)] flex-none items-center gap-2 border-b border-border bg-sidebar pl-3",
                 hasWindowChrome
                   ? "pr-[var(--window-controls-width,138px)]"
                   : "pr-1.5",
@@ -736,7 +736,6 @@ export function PopoutFilesApp() {
               </span>
               <Button
                 variant="ghost"
-                size="sm"
                 className="h-7 flex-none gap-1.5 px-2 text-xs"
                 data-iori-action="popout-return-to-main"
                 onClick={() => void closeWindow(false)}

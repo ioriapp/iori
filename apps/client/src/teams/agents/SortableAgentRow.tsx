@@ -69,7 +69,7 @@ export function SortableAgentRow({
             <Button
               type="button"
               variant="ghost"
-              size="icon-sm"
+              size="icon"
               className="shrink-0 cursor-grab touch-none text-muted-foreground hover:text-foreground active:cursor-grabbing [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
               data-iori-action="cli-reorder"
               {...attributes}
@@ -112,7 +112,6 @@ export function HiddenCliItems({ children }: { children: ReactNode }) {
         <Button
           type="button"
           variant="ghost"
-          size="sm"
           className="h-auto min-h-9 w-full justify-start gap-1.5 rounded-none px-2 py-2 text-xs font-medium text-muted-foreground hover:bg-accent/40 hover:text-foreground [@media(pointer:coarse)]:min-h-11"
           data-iori-action="hidden-items-toggle"
         >

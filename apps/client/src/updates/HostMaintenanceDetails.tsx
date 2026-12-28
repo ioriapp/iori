@@ -58,12 +58,14 @@ export const updateSteps: Record<string, string> = {
   restore: "Restore iori Host",
 };
 export function HostMaintenanceProgress({
+  hostKey,
   status,
   pending,
   waitingForHost = false,
   showReconnect = false,
   t,
 }: {
+  hostKey: string;
   status: MaintenanceStatus;
   pending: boolean;
   waitingForHost?: boolean;
@@ -125,9 +127,8 @@ export function HostMaintenanceProgress({
           {showReconnect && (
             <Button
               variant="outline"
-              size="sm"
               data-iori-action="host-maintenance-reconnect"
-              onClick={() => void connection.reconnect()}
+              onClick={() => void connection.waitForHost(hostKey)}
             >
               {t("Reconnect")}
             </Button>

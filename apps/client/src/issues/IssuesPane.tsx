@@ -1,3 +1,5 @@
+import { ItemButton } from "../components/ui/item-button.tsx";
+import { NavListItem } from "../components/NavList.tsx";
 import { formatRelativeTime, translator } from "../i18n.ts";
 import { useNarrowBack } from "../reading/useNarrowBack.ts";
 import {
@@ -11,7 +13,6 @@ import {
 import {
   ChevronDown,
   ChevronLeft,
-  ChevronRight,
   CircleCheck,
   CircleDot,
   ExternalLink,
@@ -195,10 +196,7 @@ function IssuesView({
       const controller = new AbortController();
       running.current = controller;
       setListBusy(read);
-      if (!shown) {
-        setListing(undefined);
-        setListFailure(undefined);
-      }
+      if (!shown) setListFailure(undefined);
       const [state, labels] = JSON.parse(filter) as [ForgeIssueState, string[]];
       // A refresh reads again the pages already shown, so the place stays.
       const first = read === "more" && shown ? shown.pages + 1 : 1;
@@ -213,6 +211,7 @@ function IssuesView({
             { path, state, labels, page },
             controller.signal,
           );
+          if (controller.signal.aborted) return;
           // An Issue opened meanwhile moves the rest down a page.
           const seen = new Set(issues.map((issue) => issue.number));
           issues = [
@@ -350,6 +349,9 @@ function IssuesView({
   }, [selected, active, hostKey, path, reload, detailRetry]);
 
   const shown = listing?.filter === filter ? listing : undefined;
+  // While changing filters, keep the rows in place but do not let the
+  // previous filter's links, empty message or actions stand in for the new one.
+  const rows = shown?.issues ?? (!listFailure ? listing?.issues : undefined);
   const empty =
     shown && (!shown.enabled || (!shown.issues.length && !shown.hasMore));
   // Nothing to choose from: the list and its message take the whole width.
@@ -461,7 +463,7 @@ function IssuesView({
         <span className="ml-auto flex shrink-0 items-center gap-0.5">
           <Button
             variant="ghost"
-            size="icon-sm"
+            size="icon"
             className="mobile:size-11 [@media(pointer:coarse)]:size-11"
             aria-label={t("Reload")}
             title={t("Reload")}
@@ -473,7 +475,7 @@ function IssuesView({
           </Button>
           <Button
             variant="ghost"
-            size="icon-sm"
+            size="icon"
             className="mobile:size-11 [@media(pointer:coarse)]:size-11"
             aria-label={t("Open in browser")}
             title={t("Open in browser")}
@@ -515,11 +517,11 @@ function IssuesView({
           <DropdownMenu open={labelsMenuOpen} onOpenChange={setLabelsMenuOpen}>
             <DropdownMenuTrigger asChild>
               {/* Looks like the state toggle: chosen while it filters. */}
-              <button
-                type="button"
+              <ItemButton
+                kind="inline"
                 className={cn(
                   toggleVariants({ variant: "outline", size: "sm" }),
-                  "h-7 min-w-0 max-w-full px-2.5 text-xs data-[filtered=true]:border-primary/55 data-[filtered=true]:bg-primary/18 data-[filtered=true]:text-foreground mobile:min-h-11 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:px-3",
+                  "h-7 max-w-full px-2.5 text-xs data-[filtered=true]:border-primary/55 data-[filtered=true]:bg-primary/18 data-[filtered=true]:text-foreground mobile:min-h-11 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:px-3",
                 )}
                 data-filtered={chosen.length > 0}
                 data-iori-action="issues-labels"
@@ -530,7 +532,7 @@ function IssuesView({
                   {chosen.length ? chosen.join(", ") : t("Labels")}
                 </span>
                 <ChevronDown />
-              </button>
+              </ItemButton>
             </DropdownMenuTrigger>
             <DropdownMenuContent
               align="start"
@@ -612,7 +614,7 @@ function IssuesView({
     >
       {head}
       {failure}
-      {listFailure && !kept ? null : !shown ? (
+      {listFailure && !kept ? null : !shown && !rows?.length ? (
         <AsyncState
           mode="loading"
           compact
@@ -623,7 +625,7 @@ function IssuesView({
         >
           {null}
         </AsyncState>
-      ) : !shown.enabled ? (
+      ) : shown && !shown.enabled ? (
         <ForgeNotice data-iori-state="issues-disabled">
           <p>{t("This repository does not use Issues.")}</p>
         </ForgeNotice>
@@ -653,18 +655,18 @@ function IssuesView({
       ) : (
         <div
           data-iori-part="issues-rows"
-          className="divide-y divide-border-subtle border-b border-border-subtle"
+          inert={!shown}
+          aria-busy={!shown}
+          aria-hidden={!shown}
+          className="divide-y divide-border-subtle border-b border-border-subtle aria-busy:opacity-50"
         >
-          {shown.issues.map((issue) => (
-            <button
+          {rows?.map((issue) => (
+            <NavListItem
+              multiline
+              chevron={narrow}
               type="button"
               key={issue.number}
-              className={cn(
-                "relative flex w-full cursor-pointer items-start gap-2.5 border-0 bg-transparent px-3 py-2.5 text-left text-sm text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 [@media(hover:hover)]:hover:bg-muted [@media(pointer:coarse)]:min-h-11",
-                !narrow &&
-                  issue.number === selected &&
-                  "bg-primary/14 before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-primary",
-              )}
+              active={!narrow && issue.number === selected}
               aria-current={issue.number === selected || undefined}
               data-iori-issue={issue.number}
               onClick={() =>
@@ -673,7 +675,7 @@ function IssuesView({
             >
               <StateIcon state={issue.state} />
               <span className="flex min-w-0 flex-1 flex-col gap-1">
-                <span className="leading-snug font-medium [overflow-wrap:anywhere]">
+                <span className="leading-snug font-medium wrap-anywhere">
                   {issue.title}
                 </span>
                 <span className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
@@ -704,13 +706,7 @@ function IssuesView({
                   </span>
                 )}
               </span>
-              {narrow && (
-                <ChevronRight
-                  size={14}
-                  className="shrink-0 self-center text-muted-foreground"
-                />
-              )}
-            </button>
+            </NavListItem>
           ))}
         </div>
       )}
@@ -745,7 +741,7 @@ function IssuesView({
         <div className="sticky top-0 z-(--z-sticky) flex h-9 shrink-0 items-center gap-1 border-b border-border bg-background px-1.5 mobile:min-h-11 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:px-1">
           <Button
             variant="ghost"
-            size="icon-sm"
+            size="icon"
             className="mobile:size-11 [@media(pointer:coarse)]:size-11"
             aria-label={t("Back to Issues")}
             title={t("Back to Issues")}
@@ -763,14 +759,14 @@ function IssuesView({
       ) : (
         <div
           className={cn(
-            "w-full max-w-[60rem]",
+            "w-full max-w-240",
             narrow ? "px-4 pt-2 pb-10" : "px-8 pt-6 pb-12",
           )}
         >
           {/* The title, the facts and the actions each take their own line at every
               width, so the title never gives up room to the buttons (forge.md). */}
           <header className="mb-6 flex min-w-0 flex-col gap-2.5 border-b border-border pb-5">
-            <h1 className="m-0 min-w-0 font-heading text-lg font-semibold tracking-tight text-foreground [overflow-wrap:anywhere]">
+            <h1 className="m-0 min-w-0 font-heading text-lg font-semibold tracking-tight text-foreground wrap-anywhere">
               {summary ? (
                 <>
                   {summary.title}{" "}
@@ -809,7 +805,7 @@ function IssuesView({
                   {author ? (
                     <>
                       {beforeAuthor}
-                      <span className="whitespace-normal [overflow-wrap:anywhere]">
+                      <span className="whitespace-normal wrap-anywhere">
                         {author}
                       </span>
                       <span className="whitespace-nowrap">{afterAuthor}</span>
@@ -884,7 +880,7 @@ function IssuesView({
                     <dt className="w-[5em] shrink-0 text-muted-foreground">
                       {t("Assignees")}
                     </dt>
-                    <dd className="m-0 min-w-0 text-foreground [overflow-wrap:anywhere]">
+                    <dd className="m-0 min-w-0 text-foreground wrap-anywhere">
                       {issue.assignees.join(", ")}
                     </dd>
                   </div>

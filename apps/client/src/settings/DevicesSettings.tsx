@@ -57,7 +57,7 @@ function RevokeDialog({
       >
         <DialogHeader>
           <DialogTitle>{t("Revoke registration")}</DialogTitle>
-          <DialogDescription className="[overflow-wrap:anywhere]">
+          <DialogDescription className="wrap-anywhere">
             {device?.name}
           </DialogDescription>
         </DialogHeader>
@@ -130,7 +130,7 @@ function Invitation({
       {device ? (
         <>
           <p
-            className="m-0 flex items-center gap-2 text-sm text-foreground [overflow-wrap:anywhere]"
+            className="m-0 flex items-center gap-2 text-sm text-foreground wrap-anywhere"
             data-iori-state="device-registered"
           >
             <Check
@@ -177,7 +177,6 @@ function Invitation({
               </label>
               <Button
                 variant="outline"
-                size="sm"
                 data-iori-action="copy-invitation"
                 onClick={() => {
                   void native
@@ -239,6 +238,7 @@ function saveSeen(hostKey: string, devices: Device[]) {
 }
 
 export function DevicesSettings({
+  hostKey,
   onOpenMobileWebUi,
   t,
   language,
@@ -246,6 +246,7 @@ export function DevicesSettings({
 }: {
   t: Translate;
   language: string;
+  hostKey: string;
   onOpenMobileWebUi?: () => void;
   onNestedBack: (close?: () => void) => void;
 }) {
@@ -253,7 +254,10 @@ export function DevicesSettings({
     connection.subscribe,
     connection.getSnapshot,
   );
-  const hostKey = state.host?.publicKey ?? "";
+  const { devices, invitation, error, pending } = connection.devicesOf(hostKey);
+  const connected = state.connectedHosts.includes(hostKey);
+  const revoked = connection.isRevoked(hostKey);
+  const host = state.initial?.hosts.find((item) => item.publicKey === hostKey);
   const [busy, setBusy] = useState<"invite" | "new-invitation">();
   const [revoking, setRevoking] = useState(false);
   const [revoke, setRevoke] = useState<Device>();
@@ -261,15 +265,27 @@ export function DevicesSettings({
   const [revokeErrors, setRevokeErrors] = useState<Set<string>>(
     () => new Set(),
   );
+  const list = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(false);
   const displayStarted = useRef(false);
-  const canInvite = state.connected && !state.revoked;
+  // Device data is live. Only mark registrations read when the list comes into view.
+  useEffect(() => {
+    if (!list.current) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry?.isIntersecting) {
+        setVisible(true);
+        observer.disconnect();
+      }
+    });
+    observer.observe(list.current);
+    return () => observer.disconnect();
+  }, []);
+  const canInvite = connected && !revoked;
   // Once the registration is gone, neither the success message nor the used invitation applies.
-  const invited = state.invitedDevice;
+  const invited = invitation?.device;
   const showInvitation =
     !invited ||
-    state.devices.some(
-      (device) => seenDeviceKey(device) === seenDeviceKey(invited),
-    );
+    devices.some((device) => seenDeviceKey(device) === seenDeviceKey(invited));
 
   useEffect(() => {
     onNestedBack(revoke ? () => !revoking && setRevoke(undefined) : undefined);
@@ -277,24 +293,24 @@ export function DevicesSettings({
   }, [onNestedBack, revoke, revoking]);
 
   useLayoutEffect(() => {
-    if (displayStarted.current || !hostKey) return;
+    if (displayStarted.current || !visible) return;
     const justRegistered = state.registrationReadHostKey === hostKey;
-    if (justRegistered && !state.connected) return;
-    if (!justRegistered && !state.connected && state.devices.length === 0)
-      return;
+    if (justRegistered && !connected) return;
+    if (!justRegistered && !connected && devices.length === 0) return;
 
     if (justRegistered) {
       const visible = new Set(seen);
-      for (const device of state.devices) visible.add(seenDeviceKey(device));
+      for (const device of devices) visible.add(seenDeviceKey(device));
       setSeen(visible);
       connection.markRegistrationDevicesRead(hostKey);
     }
-    saveSeen(hostKey, state.devices);
+    saveSeen(hostKey, devices);
     displayStarted.current = true;
   }, [
     hostKey,
-    state.connected,
-    state.devices,
+    connected,
+    devices,
+    visible,
     state.registrationReadHostKey,
     seen,
   ]);
@@ -308,7 +324,7 @@ export function DevicesSettings({
           </Button>
         </FieldRow>
       )}
-      {state.host?.connectionScope === "loopback" ? (
+      {host?.connectionScope === "loopback" ? (
         <p className="m-0 text-xs leading-relaxed text-muted-foreground">
           {t(
             state.initial?.canSetupHost
@@ -333,7 +349,7 @@ export function DevicesSettings({
               )}
               {!canInvite && (
                 <span className="block" role="status">
-                  {state.revoked
+                  {revoked
                     ? t("Get a new invitation and register again.")
                     : t("Reconnect to this Host to create an invitation.")}
                 </span>
@@ -343,20 +359,47 @@ export function DevicesSettings({
         >
           <Button
             data-iori-action="invite"
-            disabled={!canInvite || Boolean(busy)}
+            disabled={!canInvite || pending || Boolean(busy)}
             pending={busy === "invite"}
             onClick={() => {
               setBusy("invite");
-              void connection.createInvite().finally(() => setBusy(undefined));
+              void connection
+                .createInvite(hostKey)
+                .finally(() => setBusy(undefined));
             }}
           >
             {t("Invite a new device")}
           </Button>
         </FieldRow>
       )}
-      {state.error && <ErrorMessage message={t(state.error)} />}
-      <div className="section-rows" role="list" data-iori-list="devices">
-        {state.devices.map((device) => (
+      {error && <ErrorMessage message={t(error)} />}
+      {host?.connectionScope !== "loopback" && showInvitation && invitation && (
+        <Invitation
+          key={invitation.invite.secret}
+          invite={invitation.invite}
+          status={invitation.status}
+          device={invited}
+          busy={!canInvite || pending || Boolean(busy)}
+          pending={busy === "new-invitation"}
+          onRevoke={setRevoke}
+          onNestedBack={onNestedBack}
+          onNewInvite={() => {
+            setBusy("new-invitation");
+            void connection
+              .createInvite(hostKey)
+              .finally(() => setBusy(undefined));
+          }}
+          t={t}
+          language={language}
+        />
+      )}
+      <div
+        ref={list}
+        className="section-rows"
+        role="list"
+        data-iori-list="devices"
+      >
+        {devices.map((device) => (
           <FieldRow
             key={device.publicKey}
             role="listitem"
@@ -395,7 +438,6 @@ export function DevicesSettings({
               )}
               <Button
                 variant="outline"
-                size="sm"
                 data-iori-action="revoke-device"
                 onClick={() => setRevoke(device)}
               >
@@ -405,26 +447,6 @@ export function DevicesSettings({
           </FieldRow>
         ))}
       </div>
-      {state.host?.connectionScope !== "loopback" &&
-        showInvitation &&
-        state.invitation && (
-          <Invitation
-            key={state.invitation.secret}
-            invite={state.invitation}
-            status={state.invitationStatus}
-            device={invited}
-            busy={!canInvite || Boolean(busy)}
-            pending={busy === "new-invitation"}
-            onRevoke={setRevoke}
-            onNestedBack={onNestedBack}
-            onNewInvite={() => {
-              setBusy("new-invitation");
-              void connection.createInvite().finally(() => setBusy(undefined));
-            }}
-            t={t}
-            language={language}
-          />
-        )}
       <RevokeDialog
         device={revoke}
         busy={revoking}
@@ -434,7 +456,7 @@ export function DevicesSettings({
         onRevoke={async () => {
           if (!revoke) return;
           setRevoking(true);
-          const ok = await connection.revoke(revoke.publicKey);
+          const ok = await connection.revoke(hostKey, revoke.publicKey);
           setRevokeErrors((current) => {
             const next = new Set(current);
             if (ok) next.delete(revoke.publicKey);

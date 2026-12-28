@@ -641,7 +641,7 @@ function LivePreview({
           <DialogHeader>
             <DialogTitle>{s.confirmClear}</DialogTitle>
           </DialogHeader>
-          <ul className="divide-y text-sm [overflow-wrap:anywhere]">
+          <ul className="divide-y text-sm wrap-anywhere">
             {worktreeSessions.map((session) => (
               <li key={session.sessionId} className="py-2">
                 {session.clientLabel} {session.title}

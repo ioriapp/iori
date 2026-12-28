@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { openSettingsSection } from "../../e2e/connection/scenario.mjs";
+import {
+  openSettingsSection,
+  selectedSettingsHost,
+} from "../../e2e/connection/scenario.mjs";
 import { waitFor, waitForOperation } from "../ui.mjs";
 
 // Completion can close Settings in the same frame as the user's close gesture.
@@ -49,11 +52,8 @@ export async function uninstallFromSettings(
       join(evidenceDirectory, name + ".png"),
       Buffer.from(await client.browser.screenshot(), "base64"),
     );
-  await openSettingsSection(screen, "open-host-version");
-  const hostKey = await screen.attribute(
-    '[data-iori-action="settings-host-select"]',
-    "data-iori-host-key",
-  );
+  await openSettingsSection(screen, "version");
+  const hostKey = await selectedSettingsHost(screen);
   let confirmationNumber = 0;
   async function confirm() {
     await screen.click('[data-iori-action="host-uninstall"]');
@@ -161,11 +161,8 @@ export async function uninstallWithoutSsh(
   { deleteData, removed, record, evidenceDirectory },
 ) {
   const { screen } = client;
-  await openSettingsSection(screen, "open-host-version");
-  const hostKey = await screen.attribute(
-    '[data-iori-action="settings-host-select"]',
-    "data-iori-host-key",
-  );
+  await openSettingsSection(screen, "version");
+  const hostKey = await selectedSettingsHost(screen);
   await screen.click('[data-iori-action="host-uninstall"]');
   await waitFor(() =>
     screen.evaluate(

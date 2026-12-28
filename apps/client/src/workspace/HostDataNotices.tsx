@@ -312,7 +312,7 @@ function Notice({
       {(loading || notice.phase === "reconnecting") && (
         <Spinner aria-hidden="true" className="size-3.5 shrink-0" />
       )}
-      <span className="min-w-0 flex-[1_1_8rem] [overflow-wrap:anywhere]">
+      <span className="min-w-0 flex-[1_1_8rem] wrap-anywhere">
         <span className={failed ? "text-status-failed-text" : undefined}>
           {showName && notice.phase !== "revoked" && `${host.hostName} · `}
           {notice.workspaceName && `${notice.workspaceName} · `}
@@ -325,7 +325,7 @@ function Notice({
           variant="outline"
           size="xs"
           pending={pending}
-          className="shrink-0 mobile:min-h-[40px] pointer-coarse:min-h-[40px]"
+          className="shrink-0 mobile:min-h-touch pointer-coarse:min-h-touch"
           onClick={() => {
             setPending(true);
             void Promise.resolve(action.run()).finally(() => setPending(false));

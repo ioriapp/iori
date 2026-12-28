@@ -3,7 +3,7 @@ import { expect, openFolder, test } from "./fixtures/test.ts";
 
 async function openConnection(page: Page) {
   await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await page.getByRole("button", { name: "Connection", exact: true }).click();
+  await page.getByRole("tab", { name: /^Host\b/ }).click();
   const field = page.getByRole("textbox", { name: "Host display name" });
   await expect(field).toBeEditable();
   return field;
@@ -22,7 +22,7 @@ test(
     const settings = page.getByRole("dialog", { name: "Settings" });
     await expect(settings.locator("header")).toContainText(name);
     await expect(
-      settings.getByRole("combobox", { name: "Host", exact: true }),
+      settings.getByRole("navigation").getByRole("button", { name }),
     ).toContainText(name);
     await settings.getByRole("button", { name: "Close", exact: true }).click();
     await expect(page.getByRole("button", { name })).toBeVisible();
@@ -48,7 +48,11 @@ test.describe("日本語の接続設定", () => {
       await app.request("host.name.set", { name: "作業用PC" });
       await app.open(page);
       await page.getByRole("button", { name: "設定", exact: true }).tap();
-      await page.getByRole("button", { name: "接続", exact: true }).tap();
+      await page.getByRole("tab", { name: /^Host\b/ }).tap();
+      await page
+        .getByRole("navigation")
+        .getByRole("button", { name: "作業用PC" })
+        .tap();
       const field = page.getByRole("textbox", { name: "Hostの表示名" });
       await expect(field).toHaveValue("作業用PC");
       await field.clear();
@@ -88,7 +92,7 @@ test(
     await expect(field).toHaveValue("\u200b");
     const invalid = "Studio\u202ePC";
     await field.fill(invalid);
-    const display = page.getByRole("button", { name: "Display", exact: true });
+    const display = page.getByRole("tab", { name: "This device" });
     const confirm = page.locator(
       '[data-iori-view="settings-discard-confirmation"]',
     );
@@ -103,9 +107,9 @@ test(
     await display.click();
     await confirm.getByRole("button", { name: "Save", exact: true }).click();
     await expect(
-      page.getByRole("heading", { name: "Display", exact: true }),
+      page.getByRole("heading", { name: "General", exact: true }),
     ).toBeVisible();
-    await page.getByRole("button", { name: "Connection", exact: true }).click();
+    await page.getByRole("tab", { name: /^Host\b/ }).click();
     await expect(field).toHaveValue("Study");
   },
 );

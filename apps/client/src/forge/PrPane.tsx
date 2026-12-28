@@ -1,5 +1,12 @@
+import { ItemButton } from "../components/ui/item-button.tsx";
 import { translator } from "../i18n.ts";
-import { useEffect, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useState,
+  useLayoutEffect,
+  useRef,
+  type FormEvent,
+} from "react";
 import {
   AlertCircle,
   Check,
@@ -260,7 +267,7 @@ function PrDetailView({
 
   return (
     <div className="@container/pr min-w-0">
-      <header className="flex flex-col gap-2.5 border-b border-border px-4 py-3 [overflow-wrap:anywhere] short-landscape:py-1">
+      <header className="flex flex-col gap-2.5 border-b border-border px-4 py-3 wrap-anywhere short-landscape:py-1">
         <div className="flex flex-wrap items-start justify-between gap-2 short-landscape:flex-nowrap short-landscape:items-center">
           <div className="flex min-w-0 flex-1 basis-48 flex-col gap-1.5 short-landscape:flex-row short-landscape:items-center">
             <div className="flex flex-wrap items-center gap-2 short-landscape:shrink-0">
@@ -275,7 +282,7 @@ function PrDetailView({
             <h2
               title={pr.title}
               className={cn(
-                "m-0 text-base font-semibold leading-snug text-foreground [overflow-wrap:anywhere]",
+                "m-0 text-base font-semibold leading-snug text-foreground wrap-anywhere",
                 section !== "overview" && "short-landscape:truncate",
               )}
             >
@@ -287,7 +294,6 @@ function PrDetailView({
               <Button
                 type="button"
                 variant="outline"
-                size="sm"
                 className="mobile:min-h-11 short-landscape:min-w-11 [@media(pointer:coarse)]:min-h-11"
                 data-iori-action="pr-open-create"
                 title={t("Create new PR")}
@@ -302,7 +308,6 @@ function PrDetailView({
             <Button
               type="button"
               variant="outline"
-              size="sm"
               className="mobile:min-h-11 short-landscape:min-w-11 [@media(pointer:coarse)]:min-h-11"
               data-iori-action="pr-open-browser"
               title={t("Open in browser")}
@@ -358,7 +363,7 @@ function PrDetailView({
           className="px-4 py-3"
           data-iori-part="pr-body"
         >
-          <div className="mb-3 flex flex-col gap-2 border-b border-border-subtle pb-3 [overflow-wrap:anywhere]">
+          <div className="mb-3 flex flex-col gap-2 border-b border-border-subtle pb-3 wrap-anywhere">
             <span className="hidden text-xs text-muted-foreground short-landscape:block">
               {pr.author} · {formatDate(pr.createdAt, locale)}
             </span>
@@ -398,7 +403,7 @@ function PrDetailView({
                           key={reviewer.login}
                           className="inline-flex items-center gap-1.5 text-foreground"
                         >
-                          <span className="[overflow-wrap:anywhere]">
+                          <span className="wrap-anywhere">
                             {reviewer.login}
                           </span>
                           {reviewer.state && (
@@ -461,8 +466,8 @@ function PrDetailView({
                 const interactive = Boolean(onOpenChangedFile);
                 return (
                   <li key={`${file.status}:${file.oldPath ?? ""}:${file.path}`}>
-                    <button
-                      type="button"
+                    <ItemButton
+                      kind="row"
                       data-iori-action="pr-file-open"
                       data-path={file.path}
                       disabled={!interactive}
@@ -470,9 +475,9 @@ function PrDetailView({
                         onOpenChangedFile?.(file.path, pr.baseBranch)
                       }
                       className={cn(
-                        "flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-xs transition-colors outline-none",
+                        "w-full items-center gap-2.5 px-3 py-1.5 text-xs",
                         interactive
-                          ? "cursor-pointer hover:bg-accent/50 focus-visible:bg-accent/50 mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
+                          ? "hover:bg-accent/50 focus-visible:bg-accent/50 mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
                           : "cursor-default",
                       )}
                     >
@@ -480,7 +485,7 @@ function PrDetailView({
                       <span className="sr-only">
                         {kindName(file.status, ja)}
                       </span>
-                      <span className="min-w-0 flex-1 font-mono text-foreground [overflow-wrap:anywhere]">
+                      <span className="min-w-0 flex-1 font-mono text-foreground wrap-anywhere">
                         {file.status === "renamed" && file.oldPath
                           ? `${file.oldPath} → ${file.path}`
                           : file.path}
@@ -500,7 +505,7 @@ function PrDetailView({
                           )}
                         </span>
                       )}
-                    </button>
+                    </ItemButton>
                   </li>
                 );
               })}
@@ -565,7 +570,7 @@ function PrDetailView({
                       >
                         <header className="flex flex-wrap items-center justify-between gap-2 text-xs">
                           <div className="flex min-w-0 flex-wrap items-center gap-2">
-                            <b className="font-semibold text-foreground [overflow-wrap:anywhere]">
+                            <b className="font-semibold text-foreground wrap-anywhere">
                               {comment.author}
                             </b>
                             <span className="text-muted-foreground">
@@ -792,7 +797,7 @@ function PrCreateForm({
   };
 
   return (
-    <div className="min-w-0 px-4 py-4 [overflow-wrap:anywhere]">
+    <div className="min-w-0 px-4 py-4 wrap-anywhere">
       <form
         className="mx-auto flex max-w-2xl flex-col gap-4"
         data-iori-part="pr-create-form"
@@ -910,7 +915,7 @@ function PrCreateForm({
           />
           <p
             id="pr-create-issue-help"
-            className="m-0 text-xs text-muted-foreground [overflow-wrap:anywhere]"
+            className="m-0 text-xs text-muted-foreground wrap-anywhere"
           >
             {t(
               "Appends Closes #{number} to the description. Merging the PR may close the Issue.",
@@ -986,7 +991,6 @@ function PrCreateForm({
             <Button
               type="button"
               variant="ghost"
-              size="sm"
               disabled={pending}
               className="mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
               onClick={onBackToDetail}
@@ -1049,18 +1053,31 @@ export function PrPane({
   onCreatePr,
 }: PrPaneProps) {
   const t = translator(locale);
-  const [createdResult, setCreatedResult] = useState<{
+  const [created, setCreated] = useState<{
+    branch?: string;
     url: string;
     created?: boolean;
   }>();
-  const [creatingNew, setCreatingNew] = useState(false);
-  useEffect(() => {
-    setCreatedResult(undefined);
+  const createdResult =
+    created?.branch === prView?.currentBranch ? created : undefined;
+  const [creatingFor, setCreatingFor] = useState<string>();
+  const target = JSON.stringify([
+    prView?.currentBranch,
+    prView?.pr?.url,
+    prView?.pr?.state,
+  ]);
+  const creatingNew = creatingFor === target && prView?.canCreate;
+  const shownPr = creatingNew ? undefined : prView?.pr;
+  const scroller = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    setCreated(undefined);
   }, [prView?.currentBranch]);
-  const prKey = prView?.pr ? `${prView.pr.number}:${prView.pr.state}` : "";
-  useEffect(() => {
-    setCreatingNew(false);
-  }, [prKey]);
+  useLayoutEffect(() => {
+    setCreatingFor(undefined);
+  }, [target]);
+  useLayoutEffect(() => {
+    if (scroller.current) scroller.current.scrollTop = 0;
+  }, [shownPr?.url, prView?.currentBranch]);
   const recovery = {
     onRetry: onReload,
     onOpenIntegrations,
@@ -1115,10 +1132,9 @@ export function PrPane({
       ? cannotCreateMessage(prView.reason, locale)
       : undefined;
 
-  const shownPr = creatingNew && prView.canCreate ? undefined : prView.pr;
   return (
     <div
-      key={shownPr?.number ?? "create"}
+      ref={scroller}
       className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-background text-sm"
       data-iori-part={shownPr ? "pr-detail" : undefined}
     >
@@ -1164,6 +1180,7 @@ export function PrPane({
       )}
       {shownPr ? (
         <PrDetailView
+          key={shownPr.url}
           pr={shownPr}
           ciSummary={ciSummary}
           onOpenCi={onOpenCi}
@@ -1172,8 +1189,8 @@ export function PrPane({
             (shownPr.state === "closed" || shownPr.state === "merged")
           }
           onStartCreateNew={() => {
-            setCreatedResult(undefined);
-            setCreatingNew(true);
+            setCreated(undefined);
+            setCreatingFor(target);
           }}
           locale={locale}
           onOpenInBrowser={onOpenInBrowser}
@@ -1183,11 +1200,16 @@ export function PrPane({
         />
       ) : prView.canCreate ? (
         <PrCreateForm
+          key={target}
           prView={prView}
           locale={locale}
           onReload={onReload}
-          onCreated={setCreatedResult}
-          onBackToDetail={prView.pr ? () => setCreatingNew(false) : undefined}
+          onCreated={(result) =>
+            setCreated({ ...result, branch: prView.currentBranch })
+          }
+          onBackToDetail={
+            prView.pr ? () => setCreatingFor(undefined) : undefined
+          }
           onOpenIntegrations={onOpenIntegrations}
           onOpenWorkspaceSettings={onOpenWorkspaceSettings}
           onCreatePr={onCreatePr}

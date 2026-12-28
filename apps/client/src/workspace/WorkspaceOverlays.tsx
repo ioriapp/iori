@@ -323,7 +323,6 @@ export function WorkspaceDialogs({
           <DialogFooter className="shrink-0">
             <Button
               type="button"
-              size="touch"
               variant="outline"
               onClick={() => setShellPickerOpen(false)}
             >

@@ -1,3 +1,4 @@
+import { ItemButton } from "../components/ui/item-button.tsx";
 import { translator } from "../i18n.ts";
 import { useEffect, useRef, useState, useMemo } from "react";
 import type { GitCommitFile, ReadResultByMethod } from "@iori/protocol";
@@ -181,7 +182,7 @@ export function CommitDetail({
         >
           {hash.slice(0, 10)}
         </code>
-        <span className="min-w-0 whitespace-pre-wrap px-1 text-xs font-semibold text-foreground [overflow-wrap:anywhere]">
+        <span className="min-w-0 whitespace-pre-wrap px-1 text-xs font-semibold text-foreground wrap-anywhere">
           {subject}
         </span>
       </div>
@@ -216,7 +217,7 @@ export function CommitDetail({
           </div>
           {body.join("\n").trim() && (
             <pre
-              className="my-2 font-sans text-xs leading-relaxed whitespace-pre-wrap text-foreground [overflow-wrap:anywhere]"
+              className="my-2 font-sans text-xs leading-relaxed whitespace-pre-wrap text-foreground wrap-anywhere"
               data-iori-part="commit-message"
             >
               {body.join("\n").trim()}
@@ -236,7 +237,6 @@ export function CommitDetail({
                 <span>{t("Compare with parent")}</span>
                 <Select value={parent ?? ""} onValueChange={onParent}>
                   <SelectTrigger
-                    size="sm"
                     className="[@media(pointer:coarse)]:min-h-11"
                     aria-label={t("Parent to compare")}
                     data-iori-action="git-parent-select"
@@ -272,7 +272,7 @@ export function CommitDetail({
             activeHeight !== undefined ? Math.round(activeHeight) : undefined
           }
           data-iori-action="git-commit-detail-resize"
-          className="relative h-px flex-none cursor-row-resize touch-none bg-border transition-colors before:absolute before:inset-x-0 before:-inset-y-[3px] before:z-[2] before:content-[''] hover:bg-primary/50 focus-visible:outline-2 focus-visible:outline-ring [@media(pointer:coarse)]:before:-inset-y-2"
+          className="relative h-px flex-none cursor-row-resize touch-none bg-border transition-colors before:absolute before:inset-x-0 before:-inset-y-[3px] before:z-2 before:content-[''] hover:bg-primary/50 focus-visible:outline-2 focus-visible:outline-ring [@media(pointer:coarse)]:before:-inset-y-2"
           onDoubleClick={() => {
             setDragHeight(undefined);
             onDetailHeight?.(undefined);
@@ -331,12 +331,12 @@ export function CommitDetail({
       )}
       {ready && (
         <div className="flex flex-none flex-col">
-          <button
-            type="button"
+          <ItemButton
+            kind="row"
             data-iori-action="git-commit-files-toggle"
             aria-expanded={!filesClosed}
             onClick={() => onFilesClosed(!filesClosed)}
-            className="git-section-heading cursor-pointer flex h-7 flex-none items-center gap-1.5 border-b border-border-subtle px-2.5 text-xs font-semibold text-muted-foreground [@media(pointer:coarse)]:h-10"
+            className="git-section-heading h-7 flex-none items-center gap-1.5 border-b border-border-subtle px-2.5 text-xs font-semibold text-muted-foreground [@media(pointer:coarse)]:h-10"
             data-static="true"
           >
             {filesClosed ? (
@@ -350,7 +350,7 @@ export function CommitDetail({
                 {files.length}
               </span>
             )}
-          </button>
+          </ItemButton>
           {Boolean(filesError) && (
             <ReadingError
               retryLabel={t("Retry")}
@@ -396,9 +396,9 @@ export function CommitDetail({
                           : []
                       }
                     >
-                      <button
-                        type="button"
-                        className="flex h-full w-full cursor-pointer items-center gap-1.5 border-0 bg-transparent pr-2.5 pl-5 text-left text-xs whitespace-nowrap text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:ring-inset [@media(hover:hover)]:hover:bg-muted/70"
+                      <ItemButton
+                        kind="row"
+                        className="h-full w-full items-center gap-1.5 pr-2.5 pl-5 text-xs whitespace-nowrap text-foreground [@media(hover:hover)]:hover:bg-muted/70"
                         data-iori-action="git-commit-file-select"
                         data-path={file.path}
                         title={`${file.oldPath ? `${file.oldPath} → ` : ""}${file.path} · ${kindName(file.kind, ja)}`}
@@ -424,7 +424,7 @@ export function CommitDetail({
                           parent={parentDirectory(file.path)}
                         />
                         <LineCounts file={file} />
-                      </button>
+                      </ItemButton>
                     </PathMenu>
                   );
                 }}

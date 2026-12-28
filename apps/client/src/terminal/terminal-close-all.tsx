@@ -321,7 +321,7 @@ export function useTerminalCloseAll({
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <span className="flex min-w-0 items-baseline justify-between gap-2">
                     <span
-                      className="min-w-0 font-medium [overflow-wrap:anywhere]"
+                      className="min-w-0 font-medium wrap-anywhere"
                       title={withTerminalNumber(
                         item.name,
                         confirmation.displayNumbers.get(item.id),
@@ -339,14 +339,14 @@ export function useTerminalCloseAll({
                       data-iori-close-all-work-state={item.state}
                       className={
                         item.state
-                          ? "ml-auto max-w-1/2 shrink-0 text-right text-xs font-medium text-status-waiting-text [overflow-wrap:anywhere]"
-                          : "ml-auto max-w-full shrink-0 text-xs text-muted-foreground [overflow-wrap:anywhere]"
+                          ? "ml-auto max-w-1/2 shrink-0 text-right text-xs font-medium text-status-waiting-text wrap-anywhere"
+                          : "ml-auto max-w-full shrink-0 text-xs text-muted-foreground wrap-anywhere"
                       }
                     >
                       {workLabel(item)}
                     </span>
                   </span>
-                  <span className="text-2xs text-muted-foreground [overflow-wrap:anywhere]">
+                  <span className="text-2xs text-muted-foreground wrap-anywhere">
                     {[
                       item.subtitle,
                       confirmation.worktreeLabels?.[
@@ -372,7 +372,7 @@ export function useTerminalCloseAll({
                         className="size-3.5 shrink-0 text-muted-foreground"
                       />
                       <span
-                        className="min-w-0 flex-1 [overflow-wrap:anywhere]"
+                        className="min-w-0 flex-1 wrap-anywhere"
                         title={child.name}
                       >
                         {child.name}
@@ -392,7 +392,7 @@ export function useTerminalCloseAll({
             ref={cancelButton}
             variant="outline"
             data-iori-action="terminal-close-all-cancel"
-            className="max-sm:min-h-11 max-sm:w-full max-sm:text-sm short-landscape:w-auto"
+            className="max-sm:w-full max-sm:text-sm short-landscape:w-auto"
             disabled={busy}
             onClick={() => setConfirmation(undefined)}
           >
@@ -401,7 +401,7 @@ export function useTerminalCloseAll({
           <Button
             variant="destructive"
             data-iori-action="terminal-close-all-confirm"
-            className="max-sm:min-h-11 max-sm:w-full max-sm:text-sm short-landscape:w-auto"
+            className="max-sm:w-full max-sm:text-sm short-landscape:w-auto"
             pending={busy}
             disabled={busy || selectedCount === 0 || revision > readyRevision}
             onClick={() => void close(confirmation)}

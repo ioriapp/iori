@@ -49,7 +49,7 @@ export function ClientInitialization({
       className="onboarding-screen grid h-full w-full place-items-center overflow-auto p-6 max-[700px]:items-start max-[700px]:p-4.5 in-[.has-window-chrome]:pt-(--window-caption-height)"
       data-iori-view="initializing"
     >
-      <section className="grid w-full max-w-[32.5rem] gap-4 py-6 max-[700px]:my-auto max-[700px]:py-4">
+      <section className="grid w-full max-w-130 gap-4 py-6 max-[700px]:my-auto max-[700px]:py-4">
         <span className="w-fit font-heading text-lg font-semibold tracking-tight text-foreground">
           iori
         </span>
@@ -67,7 +67,7 @@ export function ClientInitialization({
           </p>
         )}
         {canReset && (
-          <p className="m-0 text-sm leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+          <p className="m-0 text-sm leading-relaxed text-muted-foreground wrap-anywhere">
             {t(
               "To use iori on this device again, reset its registration. You will need to register with each Host again from its invitation.",
             )}

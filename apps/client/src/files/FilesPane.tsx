@@ -1,3 +1,4 @@
+import { ItemButton } from "../components/ui/item-button.tsx";
 import { translator } from "../i18n.ts";
 import { connection } from "../connection.ts";
 import { native } from "../native.ts";
@@ -1576,7 +1577,7 @@ function FilesWorkspace({
     return (
       <Button
         variant="ghost"
-        size="icon-sm"
+        size="icon"
         className={cn(
           toolbarButtonClass,
           !visible && "invisible absolute",
@@ -1620,7 +1621,7 @@ function FilesWorkspace({
       >
         <WorktreePicker
           label={label}
-          labelClassName="max-w-[10rem]"
+          labelClassName="max-w-40"
           root={root}
           worktrees={worktrees}
           onSelect={
@@ -1651,7 +1652,7 @@ function FilesWorkspace({
           <DropdownMenuTrigger asChild>
             <Button
               variant="ghost"
-              size="icon-sm"
+              size="icon"
               className={toolbarButtonClass}
               aria-label={t("More actions")}
               title={t("More actions")}
@@ -1871,8 +1872,8 @@ function FilesWorkspace({
       >
         <nav
           className={cn(
-            "grid min-w-0 grid-cols-[minmax(0,1fr)] items-center px-1 text-xs whitespace-nowrap text-muted-foreground mobile:min-h-10 [@media(pointer:coarse)]:min-h-10",
-            standalone ? "flex-1" : "flex-[0_1_auto]",
+            "grid min-w-0 grid-cols-1 items-center px-1 text-xs whitespace-nowrap text-muted-foreground mobile:min-h-10 [@media(pointer:coarse)]:min-h-10",
+            standalone ? "flex-1" : "flex-initial",
             current?.kind === "image" && "min-w-[min(10rem,50%)] flex-1",
           )}
           tabIndex={-1}
@@ -1905,7 +1906,6 @@ function FilesWorkspace({
       {canEditText && coarsePointer && (
         <Button
           variant={mobileEditing ? "secondary" : "ghost"}
-          size="sm"
           className="h-7 min-w-11 gap-1 px-2 text-xs [@media(pointer:coarse)]:min-h-11"
           data-iori-action="file-toggle-edit"
           aria-pressed={mobileEditing}
@@ -1934,7 +1934,7 @@ function FilesWorkspace({
       {markdown && (
         <Button
           variant="ghost"
-          size="icon-sm"
+          size="icon"
           className="aria-pressed:bg-accent aria-pressed:text-accent-foreground mobile:size-10 [@media(pointer:coarse)]:size-10"
           data-iori-action="markdown-source"
           aria-pressed={Boolean(position?.source) || tooLarge}
@@ -1974,7 +1974,7 @@ function FilesWorkspace({
       {textual && !rendered && (
         <Button
           variant="ghost"
-          size="icon-sm"
+          size="icon"
           className="aria-pressed:bg-accent aria-pressed:text-accent-foreground mobile:size-10 [@media(pointer:coarse)]:size-10"
           data-iori-action="file-wrap"
           aria-pressed={wrap}
@@ -1988,7 +1988,7 @@ function FilesWorkspace({
       {onFileHistory && current && (
         <Button
           variant="ghost"
-          size="icon-sm"
+          size="icon"
           className="mobile:size-10 [@media(pointer:coarse)]:size-10"
           data-iori-action="file-history"
           aria-label={t("File history")}
@@ -2004,7 +2004,7 @@ function FilesWorkspace({
       {textual && (
         <Button
           variant="ghost"
-          size="icon-sm"
+          size="icon"
           className="mobile:size-10 [@media(pointer:coarse)]:size-10"
           data-iori-action="open-find"
           aria-label={t("Find")}
@@ -2375,7 +2375,7 @@ function FilesWorkspace({
           >
             <Button
               variant="ghost"
-              size="icon-sm"
+              size="icon"
               className={cn(
                 "mx-0.5 ml-1 aria-pressed:bg-accent aria-pressed:text-accent-foreground [@media(pointer:coarse)]:size-11",
                 (narrow || isMobile) && "mx-0 size-11",
@@ -2478,18 +2478,18 @@ function FilesWorkspace({
                           if (event.button === 1) close(path);
                         }}
                       >
-                        <button
+                        <ItemButton
+                          kind="tab"
                           ref={(element) => {
                             if (element) tabRefs.current.set(path, element);
                             else tabRefs.current.delete(path);
                           }}
-                          type="button"
                           role="tab"
                           aria-selected={isSelected}
                           aria-label={path}
                           tabIndex={index === focusableTabIndex ? 0 : -1}
                           data-iori-tab={path}
-                          className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 pr-1 pl-2 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset mobile:pr-4 [@media(pointer:coarse)]:pr-4"
+                          className="flex h-full flex-1 gap-1.5 pr-1 pl-2 mobile:pr-4 [@media(pointer:coarse)]:pr-4"
                           onClick={() => selectTab(path)}
                           onKeyDown={(event) => {
                             const count = view.tabs.length;
@@ -2534,13 +2534,13 @@ function FilesWorkspace({
                               className="size-1.5 shrink-0 rounded-full bg-current"
                             />
                           )}
-                        </button>
+                        </ItemButton>
                         {!coarsePointer && !isMobile && (
-                          <button
-                            type="button"
+                          <ItemButton
+                            kind="inline"
                             tabIndex={-1}
                             className={cn(
-                              "mr-1 inline-flex size-[1.125rem] flex-none cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent text-current transition-opacity outline-none hover:bg-accent focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/50",
+                              "mr-1 inline-flex size-4.5 flex-none items-center justify-center rounded-sm text-current transition-opacity hover:bg-accent focus-visible:opacity-100",
                               isSelected
                                 ? "opacity-100"
                                 : "opacity-0 group-hover/tab:opacity-100",
@@ -2555,7 +2555,7 @@ function FilesWorkspace({
                             }}
                           >
                             <X className="size-3" aria-hidden="true" />
-                          </button>
+                          </ItemButton>
                         )}
                       </div>
                     </PathMenu>
@@ -2700,7 +2700,7 @@ function FilesWorkspace({
             resetExcludeToastTimer();
           }}
         >
-          <span className="min-w-0 [overflow-wrap:anywhere]">
+          <span className="min-w-0 wrap-anywhere">
             {t('Excluded "{path}" from the file tree.').replace(
               "{path}",
               () => excludeToast.path,
@@ -2709,7 +2709,6 @@ function FilesWorkspace({
           <div className="flex flex-none items-center gap-1.5">
             <Button
               variant="outline"
-              size="sm"
               className="mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
               disabled={excludeUndoing}
               data-iori-action="files-exclude-undo"
@@ -2719,7 +2718,7 @@ function FilesWorkspace({
             </Button>
             <Button
               variant="ghost"
-              size="icon-sm"
+              size="icon"
               aria-label={t("Close")}
               className="mobile:size-11 [@media(pointer:coarse)]:size-11"
               data-iori-action="files-exclude-toast-close"

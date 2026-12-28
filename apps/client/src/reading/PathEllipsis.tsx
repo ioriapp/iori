@@ -1,3 +1,4 @@
+import { ItemButton } from "../components/ui/item-button.tsx";
 import { useLayoutEffect, useRef, useState } from "react";
 import { cn } from "cn";
 import { MiddleEllipsis } from "../MiddleEllipsis.tsx";
@@ -14,7 +15,7 @@ export function NameEllipsis({
   return (
     <span
       className={cn(
-        "grid min-w-0 grid-cols-[minmax(0,1fr)] overflow-hidden whitespace-nowrap",
+        "grid min-w-0 grid-cols-1 overflow-hidden whitespace-nowrap",
         className,
       )}
     >
@@ -44,7 +45,7 @@ export function FileName({
       <NameEllipsis text={name} className={className} />
       {parent && (
         <NameEllipsis
-          className="max-w-[40%] shrink-0 text-muted-foreground"
+          className="max-w-8/20 shrink-0 text-muted-foreground"
           text={parent}
         />
       )}
@@ -163,10 +164,7 @@ export function PathEllipsis({
   return (
     <span
       ref={boxRef}
-      className={cn(
-        "grid min-w-0 flex-[0_1_auto] grid-cols-[minmax(0,1fr)]",
-        className,
-      )}
+      className={cn("grid min-w-0 flex-initial grid-cols-1", className)}
     >
       <span
         ref={probeRef}
@@ -322,15 +320,15 @@ export function BreadcrumbPath({
               className={cn(
                 segClass,
                 isLast &&
-                  "min-w-0 flex-[0_1_auto] overflow-hidden text-foreground",
+                  "min-w-0 flex-initial overflow-hidden text-foreground",
               )}
             >
               {isLast ? (
                 <NameEllipsis text={part} />
               ) : onSelectDirectory && !(fit.omitted && index === 0) ? (
-                <button
-                  type="button"
-                  className="cursor-pointer hover:text-foreground hover:underline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-ring [@media(pointer:coarse)]:min-h-10 [@media(pointer:coarse)]:min-w-10"
+                <ItemButton
+                  kind="inline"
+                  className="hover:text-foreground hover:underline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-ring [@media(pointer:coarse)]:min-h-10 [@media(pointer:coarse)]:min-w-10"
                   aria-label={t("Open folder in file tree: {name}").replace(
                     "{name}",
                     () => part,
@@ -344,7 +342,7 @@ export function BreadcrumbPath({
                   }
                 >
                   {part}
-                </button>
+                </ItemButton>
               ) : (
                 part
               )}

@@ -1,4 +1,4 @@
-use super::{Paths, command};
+use super::{ListenScope, Paths, command, ipv4};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -50,7 +50,7 @@ fn executable() -> Option<(PathBuf, String)> {
     clippy::disallowed_methods,
     reason = "Bound each read-only Tailscale probe to five seconds"
 )]
-async fn probe(exe: &std::path::Path, serve: bool) -> Option<Value> {
+async fn probe(exe: &std::path::Path, serve: bool) -> Option<String> {
     let mut cmd = command(exe);
     cmd.env("TAILSCALE_BE_CLI", "1");
     if serve {
@@ -66,7 +66,7 @@ async fn probe(exe: &std::path::Path, serve: bool) -> Option<Value> {
     if !output.status.success() {
         return None;
     }
-    serde_json::from_slice(&output.stdout).ok()
+    String::from_utf8(output.stdout).ok()
 }
 
 #[derive(Deserialize, Default)]
@@ -99,6 +99,14 @@ struct Web {
     handlers: BTreeMap<String, Value>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Persistence {
+    Background,
+    Service,
+    Foreground,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Rule {
@@ -107,8 +115,7 @@ struct Rule {
     path: String,
     target: String,
     funnel: bool,
-    #[serde(skip)]
-    background: bool,
+    persistence: Persistence,
 }
 
 #[derive(Default)]
@@ -118,7 +125,7 @@ struct Routes {
     targets: BTreeSet<u16>,
     funnel_targets: BTreeSet<u16>,
     funnels: BTreeSet<(String, u16)>,
-    other_tls: bool,
+    other_tls: BTreeSet<String>,
 }
 
 fn endpoint(key: &str) -> Option<(String, u16)> {
@@ -168,13 +175,13 @@ impl Routes {
                 self.funnels.insert(hp);
             }
         }
-        for inner in config.foreground.values() {
+        for inner in config.foreground.values().chain(config.services.values()) {
             self.collect_funnels(inner)?;
         }
         Some(())
     }
 
-    fn collect(&mut self, config: Serve, dns: &str, background: bool) -> Option<()> {
+    fn collect(&mut self, config: Serve, dns: &str, persistence: Persistence) -> Option<()> {
         for (&port, tcp) in &config.tcp {
             self.used.insert(port);
             let host = if tcp.tls.is_empty() {
@@ -183,8 +190,7 @@ impl Routes {
                 tcp.tls.trim_end_matches('.').to_ascii_lowercase()
             };
             self.record_target(&tcp.forward, self.funnels.contains(&(host.clone(), port)));
-            if !dns.is_empty()
-                && host == dns
+            if !host.is_empty()
                 && (!tcp.tls.is_empty()
                     || (tcp.https
                         && !config
@@ -192,7 +198,7 @@ impl Routes {
                             .keys()
                             .any(|key| endpoint(key).is_some_and(|hp| hp.1 == port))))
             {
-                self.other_tls = true;
+                self.other_tls.insert(host);
             }
         }
         for (name, web) in config.web {
@@ -211,16 +217,15 @@ impl Routes {
                     path,
                     target: target.to_owned(),
                     funnel,
-                    background,
+                    persistence,
                 });
             }
         }
-        for inner in config
-            .foreground
-            .into_values()
-            .chain(config.services.into_values())
-        {
-            self.collect(inner, dns, false)?;
+        for inner in config.foreground.into_values() {
+            self.collect(inner, dns, Persistence::Foreground)?;
+        }
+        for inner in config.services.into_values() {
+            self.collect(inner, dns, Persistence::Service)?;
         }
         Some(())
     }
@@ -236,10 +241,20 @@ fn select_port(
         .ok_or_else(|| "port".into())
 }
 
-fn describe(
+fn parse_serve(json: &str, dns: &str) -> Option<Routes> {
+    let config = serde_json::from_str::<Option<Serve>>(json)
+        .ok()?
+        .unwrap_or_default();
+    let mut routes = Routes::default();
+    routes.collect_funnels(&config)?;
+    routes.collect(config, dns, Persistence::Background)?;
+    Some(routes)
+}
+
+pub(super) fn describe(
     cli: Option<&str>,
     status: Value,
-    serve: Option<Value>,
+    serve: Option<&str>,
     current: Option<u16>,
     public_url: Option<&str>,
     free: impl Fn(u16) -> bool,
@@ -251,20 +266,9 @@ fn describe(
         .unwrap_or_default()
         .trim_end_matches('.')
         .to_ascii_lowercase();
-    let mut routes = Routes::default();
-    let read_error = installed
-        && serve
-            .and_then(|value| {
-                let config = if value.is_null() {
-                    Serve::default()
-                } else {
-                    serde_json::from_value(value).ok()?
-                };
-                // Funnel is enabled per endpoint across background and foreground handlers.
-                routes.collect_funnels(&config)?;
-                routes.collect(config, &dns, true)
-            })
-            .is_none();
+    let parsed = serve.and_then(|json| parse_serve(json, &dns));
+    let read_error = installed && parsed.is_none();
+    let routes = parsed.unwrap_or_default();
     let port = select_port(&routes, current, free)?;
     let recommended = std::iter::once(443)
         .chain(8443..=u16::MAX)
@@ -277,21 +281,25 @@ fn describe(
         .rules
         .iter()
         .filter(|r| {
-            !dns.is_empty()
-                && r.host == dns
+            !r.host.is_empty()
+                && (r.host == dns || r.persistence == Persistence::Service)
                 && r.path == "/"
                 && local_target(&r.target, true) == Some(port)
         })
         .min_by_key(|r| {
             (
-                configured.as_ref().is_none_or(|hp| hp.1 != r.https_port),
+                configured
+                    .as_ref()
+                    .is_none_or(|hp| hp.0 != r.host || hp.1 != r.https_port),
+                r.persistence,
                 r.https_port,
             )
         });
-    let other = routes.other_tls
+    let host = matched.map_or(dns.as_str(), |m| m.host.as_str());
+    let other = routes.other_tls.contains(host)
         || routes.rules.iter().any(|r| {
-            !dns.is_empty()
-                && r.host == dns
+            !host.is_empty()
+                && r.host == host
                 && matched.is_none_or(|m| {
                     m.host != r.host
                         || m.https_port != r.https_port
@@ -311,6 +319,7 @@ fn describe(
         "existingRules": routes.rules,
         "otherHttpsServicesOnHost": other,
         "funnelOnTarget": funnel,
+        "foregroundOnlyOnTarget": matched.is_some_and(|m|m.persistence == Persistence::Foreground),
         "suggestedLocalPort": port,
         "recommendedHttpsPort": recommended
     });
@@ -331,13 +340,12 @@ fn describe(
     {
         let p = rule.https_port;
         let url = if p == 443 {
-            format!("https://{dns}")
+            format!("https://{host}")
         } else {
-            format!("https://{dns}:{p}")
+            format!("https://{host}:{p}")
         };
-        result["matchedRule"] =
-            json!({"httpsPort":p,"publicUrl":url,"target":rule.target,"funnel":rule.funnel});
-        if rule.background
+        result["matchedRule"] = json!({"httpsPort":p,"publicUrl":url,"target":rule.target,"funnel":rule.funnel,"persistence":rule.persistence});
+        if rule.persistence == Persistence::Background
             && let Some(cli) = cli
         {
             result["removeCommand"] = json!(format!("{cli} serve --https={p} --set-path=/ off"));
@@ -357,32 +365,67 @@ fn describe(
     Ok(result)
 }
 
-pub(super) async fn status(paths: &Paths, local_port: Option<u16>) -> Result<Value, String> {
-    let exe = executable();
-    let (info, serve) = if let Some((path, _)) = &exe {
-        tokio::join!(probe(path, false), probe(path, true))
-    } else {
-        (None, None)
+async fn probes() -> (Option<String>, Value, Option<String>) {
+    let Some((path, cli)) = executable() else {
+        return (None, Value::Null, None);
     };
-    status_from_probes(
+    // TCP forwarding without TerminateTLS needs the machine DNS name too.
+    let (info, serve) = tokio::join!(probe(&path, false), probe(&path, true));
+    (
+        Some(cli),
+        info.and_then(|v| serde_json::from_str(&v).ok())
+            .unwrap_or_default(),
+        serve,
+    )
+}
+
+pub(super) async fn check_target(port: u16, public_url: &str) -> Result<Value, String> {
+    let (cli, info, serve) = probes().await;
+    describe(
+        cli.as_deref(),
+        info,
+        serve.as_deref(),
+        Some(port),
+        Some(public_url),
+        |_| false,
+    )
+}
+
+pub(super) async fn status(
+    paths: &Paths,
+    local_port: Option<u16>,
+    listen_scope: Option<ListenScope>,
+) -> Result<Value, String> {
+    let (cli, info, serve) = probes().await;
+    let addresses = ipv4::candidates(ipv4::local_source(), [], &info);
+    let mut result = status_from_probes(
         paths,
         local_port,
-        exe.as_ref().map(|(_, cli)| cli.as_str()),
-        info.unwrap_or_default(),
-        serve,
-        |p| super::check_port(p).is_ok(),
-    )
+        listen_scope,
+        cli.as_deref(),
+        info,
+        serve.as_deref(),
+        |scope, port| super::check_port(scope, port).is_ok(),
+    )?;
+    result["ipv4Addresses"] = json!(addresses);
+    Ok(result)
 }
 
 fn status_from_probes(
     paths: &Paths,
     local_port: Option<u16>,
+    listen_scope: Option<ListenScope>,
     cli: Option<&str>,
     info: Value,
-    serve: Option<Value>,
-    free: impl Fn(u16) -> bool,
+    serve: Option<&str>,
+    free: impl Fn(ListenScope, u16) -> bool,
 ) -> Result<Value, String> {
     let config = paths.config()?;
+    let configured = config.as_ref().and_then(|c| c.listener());
+    let scope = listen_scope
+        .or(configured.map(|(s, _)| s))
+        .unwrap_or_default();
+    let free = |port| free(scope, port);
     let installed = paths.bin.is_file();
     let pending = if installed {
         None
@@ -391,7 +434,7 @@ fn status_from_probes(
     };
     let current = local_port
         .or(pending)
-        .or_else(|| config.as_ref().and_then(|c| c.port()))
+        .or(configured.map(|(_, port)| port))
         .filter(|&p| installed || free(p));
     let result = describe(
         cli,

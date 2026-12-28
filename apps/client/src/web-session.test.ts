@@ -8,9 +8,27 @@ import {
   webInvitationCode,
 } from "./web-session.ts";
 
-test("ブラウザの招待コードはそのまま入力でき、リンクからは # 内のコードだけを取り出す", () => {
+test("ブラウザの招待は同じ接続先のリンクとコードを受け付け、別のWebUIとHostの招待を区別する", () => {
   const code = "a-B_c";
-  assert.equal(webInvitationCode(code), code);
+  const origin = "https://web.example";
+  assert.equal(webInvitationCode(code, origin), code);
+  assert.equal(webInvitationCode(origin + "/#invite=" + code, origin), code);
+  for (const other of [
+    "https://other.example",
+    origin + ":8443",
+    "http://web.example",
+  ]) {
+    assert.deepEqual(webInvitationCode(other + "/#invite=" + code, origin), {
+      error: "other_origin",
+    });
+  }
+  for (const input of [
+    "iori://pair/" + code,
+    "https://",
+    origin + "/#invite=",
+  ]) {
+    assert.deepEqual(webInvitationCode(input, origin), { error: "invalid" });
+  }
   assert.equal(
     webInvitationCode("https://web.example/?invite=other#lang=ja&invite=a-B_c"),
     code,

@@ -92,7 +92,7 @@ export function PendingNotificationsDialog({
       <div
         role="status"
         data-iori-state="pending-notifications"
-        className="flex shrink-0 items-center gap-2 border-t border-border bg-background px-3 py-0.5 text-xs text-foreground"
+        className="absolute top-2 right-2 z-(--z-sticky) flex max-w-[calc(100%-1rem)] items-center gap-1 rounded-md border border-border bg-popover py-0.5 pr-0.5 pl-3 text-xs text-popover-foreground shadow-md"
       >
         <span className="min-w-0 flex-1 truncate">
           {t(
@@ -104,8 +104,6 @@ export function PendingNotificationsDialog({
         <DialogTrigger asChild>
           <Button
             variant="ghost"
-            size="sm"
-            className="mobile:min-h-[40px]"
             data-iori-action="pending-notifications-details"
             onMouseDown={(event) => event.preventDefault()}
           >
@@ -134,7 +132,7 @@ export function PendingNotificationsDialog({
             {items.map(({ id, kind, roleName, title }) => (
               <li
                 key={id}
-                className="flex flex-wrap items-center gap-2 py-2 first:pt-0 last:pb-0 [overflow-wrap:anywhere]"
+                className="flex flex-wrap items-center gap-2 py-2 first:pt-0 last:pb-0 wrap-anywhere"
               >
                 <Badge variant="outline">{t(labels[kind])}</Badge>
                 {roleName && <span className="font-medium">{roleName}</span>}

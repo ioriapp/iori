@@ -44,7 +44,7 @@ export function SetupFields({
           {t("This name appears in the iori Host device list.")}
         </span>
       </label>
-      <div className="grid min-w-0 gap-2 text-sm">
+      <div className="button-target-group grid min-w-0 gap-2 text-sm">
         <span className="font-medium text-foreground">{t("Destination")}</span>
         <ToggleGroup
           type="single"
@@ -56,18 +56,10 @@ export function SetupFields({
           disabled={disabled}
           className="justify-start"
         >
-          <ToggleGroupItem
-            className="[@media(pointer:coarse)]:min-h-11"
-            value="local"
-            data-iori-action="setup-local"
-          >
+          <ToggleGroupItem value="local" data-iori-action="setup-local">
             {t(state.initial?.clientOs === "macos" ? "This Mac" : "This PC")}
           </ToggleGroupItem>
-          <ToggleGroupItem
-            className="[@media(pointer:coarse)]:min-h-11"
-            value="ssh"
-            data-iori-action="setup-ssh"
-          >
+          <ToggleGroupItem value="ssh" data-iori-action="setup-ssh">
             {t("Another machine (SSH)")}
           </ToggleGroupItem>
         </ToggleGroup>

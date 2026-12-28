@@ -15,7 +15,7 @@ test(
     const { invite } = await app.request("invite.create", {});
     await app.open(page);
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await page.locator('[data-iori-action="open-connection"]').click();
+    await page.getByRole("tab", { name: /^Host\b/ }).click();
     await page
       .getByRole("button", { name: "Remove from list", exact: true })
       .click();

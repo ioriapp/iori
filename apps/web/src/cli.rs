@@ -1,3 +1,4 @@
+pub(crate) mod manage_json;
 mod pairing;
 
 use crate::{
@@ -26,7 +27,8 @@ const USAGE: &str =
        iori-web serve [--static-dir DIR] [--data-dir DIR]
        iori-web invite [--name LABEL] [--data-dir DIR]
        iori-web browsers list [--data-dir DIR]
-       iori-web browsers revoke BROWSER_ID [--data-dir DIR]";
+       iori-web browsers revoke BROWSER_ID [--data-dir DIR]
+       iori-web manage-json --data-dir DIR";
 const NOT_RUNNING: &str =
     "cannot contact iori-web; start 'iori-web serve' with the same data directory";
 const CONFIGURE: &str = "configure iori-web with 'iori-web config set --public-url URL' first";
@@ -72,7 +74,7 @@ struct Request {
     command: Command,
 }
 
-fn default_dir() -> io::Result<PathBuf> {
+fn default_dir(name: &str) -> io::Result<PathBuf> {
     #[cfg(windows)]
     let root = env::var_os("LOCALAPPDATA").map(PathBuf::from);
     #[cfg(not(windows))]
@@ -88,7 +90,7 @@ fn default_dir() -> io::Result<PathBuf> {
                 })
             })
         });
-    root.map(|p| p.join("iori-web"))
+    root.map(|p| p.join(name))
         .ok_or_else(|| Failure::new("config", "missing_directory").advice("specify --data-dir DIR"))
 }
 
@@ -155,8 +157,15 @@ pub async fn run() -> io::Result<()> {
             return Err(usage());
         }
     }
-    let dir = data_dir.map_or_else(default_dir, |s| Ok(PathBuf::from(s)))?;
     let positional = positional.iter().map(String::as_str).collect::<Vec<_>>();
+    if positional == ["manage-json"] {
+        if url.is_some() || listen.is_some() || static_dir.is_some() || name.is_some() {
+            return Err(usage());
+        }
+        let dir = data_dir.ok_or_else(usage)?;
+        return manage_json::run(Path::new(&dir)).await;
+    }
+    let dir = data_dir.map_or_else(|| default_dir("iori-web"), |s| Ok(PathBuf::from(s)))?;
     if positional == ["config", "set"] && name.is_none() && static_dir.is_none() {
         return set_config(
             &dir,
@@ -392,16 +401,23 @@ async fn control_loop(
     }
 }
 
-async fn manage(dir: &Path, command: Command) -> io::Result<()> {
-    let unavailable = || Failure::new("management", "unavailable").advice(NOT_RUNNING);
-    let lock = storage::private_file(&dir.join("server.lock"))?;
-    match lock.try_lock() {
-        Err(fs::TryLockError::WouldBlock) => (),
-        Err(fs::TryLockError::Error(_)) => {
-            return Err(Failure::new("management", "lock").advice(NOT_RUNNING));
-        }
-        Ok(()) => return Err(unavailable()),
+fn running(dir: &Path) -> io::Result<bool> {
+    let path = dir.join("server.lock");
+    if !storage::existing(&path)? {
+        return Ok(false);
     }
+    let lock = fs::OpenOptions::new().read(true).write(true).open(path)?;
+    match lock.try_lock() {
+        Err(fs::TryLockError::WouldBlock) => Ok(true),
+        Err(fs::TryLockError::Error(_)) => {
+            Err(Failure::new("management", "lock").advice(NOT_RUNNING))
+        }
+        Ok(()) => Ok(false),
+    }
+}
+
+async fn exchange(dir: &Path, command: Command) -> io::Result<Value> {
+    let unavailable = || Failure::new("management", "unavailable").advice(NOT_RUNNING);
     let control: Control = serde_json::from_slice(
         &storage::read(&dir.join("control.json")).map_err(|_| unavailable())?,
     )
@@ -418,7 +434,14 @@ async fn manage(dir: &Path, command: Command) -> io::Result<()> {
     socket.shutdown().await?;
     let mut bytes = Vec::new();
     socket.read_to_end(&mut bytes).await?;
-    let reply: Value = serde_json::from_slice(&bytes).map_err(|_| unavailable())?;
+    serde_json::from_slice(&bytes).map_err(|_| unavailable())
+}
+
+async fn manage(dir: &Path, command: Command) -> io::Result<()> {
+    if !running(dir)? {
+        return Err(Failure::new("management", "unavailable").advice(NOT_RUNNING));
+    }
+    let reply = exchange(dir, command).await?;
     if let Some(code) = reply.get("error") {
         return Err(if code == 404 {
             Failure::new("management", "not_found").advice("browser not found")

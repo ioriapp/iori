@@ -194,11 +194,11 @@ test("Host name snapshots, events and replies keep all Client lists in sync with
   await deliver(stream, { type: "host.name", ...defaults });
   expectName();
 
-  assert.equal(await controller.updateHostName("First"), true);
+  assert.equal(await controller.updateHostName(host.publicKey, "First"), true);
   expectName("First");
-  assert.equal(await controller.updateHostName("Second"), true);
+  assert.equal(await controller.updateHostName(host.publicKey, "Second"), true);
   expectName("Latest");
-  assert.equal(await controller.updateHostName("Third"), true);
+  assert.equal(await controller.updateHostName(host.publicKey, "Third"), true);
   expectName();
 });
 

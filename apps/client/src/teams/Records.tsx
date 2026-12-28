@@ -1,3 +1,4 @@
+import { ItemButton } from "../components/ui/item-button.tsx";
 import { useEffect, useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, History } from "lucide-react";
 import {
@@ -378,7 +379,7 @@ function HostRecords({
                     <span>{t("Start date (optional)")}</span>
                     <Input
                       type="date"
-                      className="h-8 w-auto min-w-0 text-xs [color-scheme:light] dark:[color-scheme:dark] mobile:min-h-10 mobile:w-full"
+                      className="h-8 w-auto min-w-0 text-xs scheme-light dark:scheme-dark mobile:min-h-10 mobile:w-full"
                       value={startDate}
                       onChange={(event) =>
                         setPreferences((value) => ({
@@ -396,7 +397,7 @@ function HostRecords({
                     <span>{t("End date (optional)")}</span>
                     <Input
                       type="date"
-                      className="h-8 w-auto min-w-0 text-xs [color-scheme:light] dark:[color-scheme:dark] mobile:min-h-10 mobile:w-full"
+                      className="h-8 w-auto min-w-0 text-xs scheme-light dark:scheme-dark mobile:min-h-10 mobile:w-full"
                       value={endDate}
                       min={startDate || undefined}
                       onChange={(event) =>
@@ -409,7 +410,7 @@ function HostRecords({
                       }
                     />
                   </label>
-                  <p className="basis-full text-2xs text-muted-foreground [overflow-wrap:anywhere]">
+                  <p className="basis-full text-2xs text-muted-foreground wrap-anywhere">
                     {t("Dates use this device’s time zone ({zone}).").replace(
                       "{zone}",
                       Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -500,7 +501,6 @@ function HostRecords({
               <Button
                 type="button"
                 variant="outline"
-                size="sm"
                 onClick={() => setRetry((value) => value + 1)}
               >
                 {t("Retry")}
@@ -557,9 +557,9 @@ function HostRecords({
                             key={column}
                             role="columnheader"
                             className={cn(
-                              "min-w-0 [overflow-wrap:anywhere]",
+                              "min-w-0 wrap-anywhere",
                               index === 0 &&
-                                "desktop:sticky desktop:left-0 desktop:z-[1] desktop:bg-background",
+                                "desktop:sticky desktop:left-0 desktop:z-1 desktop:bg-background",
                               index > 0 && "text-right whitespace-nowrap",
                             )}
                             aria-sort={
@@ -570,10 +570,10 @@ function HostRecords({
                                 : undefined
                             }
                           >
-                            <button
-                              type="button"
+                            <ItemButton
+                              kind="row"
                               className={cn(
-                                "flex w-full min-w-0 cursor-pointer items-center gap-0.5 rounded-xs text-left transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+                                "w-full items-center gap-0.5 rounded-xs hover:text-foreground",
                                 index > 0 &&
                                   "justify-end text-right whitespace-nowrap",
                               )}
@@ -605,7 +605,7 @@ function HostRecords({
                                     ))}
                                 </span>
                               </span>
-                            </button>
+                            </ItemButton>
                           </div>
                         ))}
                       </div>
@@ -660,14 +660,14 @@ function HostRecords({
                               onClick={() => selectCandidate(row.key)}
                             >
                               <span
-                                className="flex min-w-0 flex-col gap-1 desktop:sticky desktop:left-0 desktop:z-[1] desktop:self-stretch desktop:justify-center desktop:bg-background"
+                                className="flex min-w-0 flex-col gap-1 desktop:sticky desktop:left-0 desktop:z-1 desktop:self-stretch desktop:justify-center desktop:bg-background"
                                 role="cell"
                               >
-                                <button
-                                  type="button"
-                                  className="flex min-w-0 flex-col gap-1 rounded-xs text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                                <ItemButton
+                                  kind="row"
+                                  className="flex-col gap-1 rounded-xs"
                                 >
-                                  <strong className="inline-flex items-center gap-2 text-xs font-medium text-foreground [overflow-wrap:anywhere]">
+                                  <strong className="inline-flex items-center gap-2 text-xs font-medium text-foreground wrap-anywhere">
                                     <span className="w-[2ch] shrink-0 text-right whitespace-nowrap tabular-nums text-muted-foreground">
                                       {numbers.get(row.key)}
                                     </span>
@@ -682,10 +682,10 @@ function HostRecords({
                                         row.candidate.cli}
                                     </span>
                                   </strong>
-                                  <span className="pl-7 text-2xs text-muted-foreground [overflow-wrap:anywhere]">
+                                  <span className="pl-7 text-2xs text-muted-foreground wrap-anywhere">
                                     {recordedModelLabel(row.candidate)}
                                   </span>
-                                </button>
+                                </ItemButton>
                               </span>
                               {values.map((value, index) => (
                                 <span

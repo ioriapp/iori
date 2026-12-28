@@ -119,7 +119,7 @@ export function useSaveableSettingsEditor(
 export function ErrorMessage({ message }: { message?: string }) {
   return message ? (
     <p
-      className="m-0 w-full text-xs leading-relaxed text-status-failed-text [overflow-wrap:anywhere]"
+      className="m-0 w-full text-xs leading-relaxed text-status-failed-text wrap-anywhere"
       role="alert"
       data-iori-state="error"
     >
@@ -145,7 +145,7 @@ export function SwitchRow({
         {children}
       </FieldRow>
       {description && (
-        <p className="page-description m-0 text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere] [word-break:auto-phrase]">
+        <p className="page-description m-0 text-xs leading-relaxed text-muted-foreground wrap-anywhere [word-break:auto-phrase]">
           {description}
         </p>
       )}
@@ -172,3 +172,14 @@ export function InstantSavedStatus({
     </span>
   );
 }
+
+export type MobileWebUiPreselect = {
+  sshDestination?: string;
+  hostName?: string;
+  hostPublicKey?: string;
+};
+export type KnownHostTarget = {
+  publicKey: string;
+  hostName: string;
+  sshDestination?: string;
+};

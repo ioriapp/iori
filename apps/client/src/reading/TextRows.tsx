@@ -1,3 +1,4 @@
+import { ItemButton } from "../components/ui/item-button.tsx";
 import { translator } from "../i18n.ts";
 import {
   useCallback,
@@ -784,7 +785,7 @@ export function TextRows({
     if (!row)
       return source.error ? null : (
         <div
-          className="reading-line flex min-h-[1.375rem] opacity-0"
+          className="reading-line flex min-h-5.5 opacity-0"
           data-loading="true"
         />
       );
@@ -800,14 +801,10 @@ export function TextRows({
             : " ";
     if (row.kind === "omission")
       return (
-        <div
-          className="reading-line flex min-h-[1.375rem]"
-          data-kind="omission"
-        >
+        <div className="reading-line flex min-h-5.5" data-kind="omission">
           <Button
             variant="ghost"
-            size="sm"
-            className="h-[1.375rem] w-full justify-start rounded-none border-y border-border-subtle bg-muted/60 font-sans text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+            className="h-5.5 w-full justify-start rounded-none border-y border-border-subtle bg-muted/60 font-sans text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
             data-iori-action="git-expand-context"
             onClick={() => onExpand?.(index)}
           >
@@ -854,9 +851,9 @@ export function TextRows({
     const rowContent = (
       <div
         className={cn(
-          "reading-line group/row flex min-h-[1.375rem]",
+          "reading-line group/row flex min-h-5.5",
           effectiveWrap
-            ? "whitespace-pre-wrap [overflow-wrap:anywhere]"
+            ? "whitespace-pre-wrap wrap-anywhere"
             : "whitespace-pre",
           lineTone,
           row.kind === "note" && "italic text-muted-foreground",
@@ -869,7 +866,7 @@ export function TextRows({
         data-iori-new-line={row.newLine}
       >
         <span
-          className="reading-gutter sticky left-0 z-[1] flex flex-none cursor-pointer bg-inherit text-xs text-muted-foreground select-none"
+          className="reading-gutter sticky left-0 z-1 flex flex-none cursor-pointer bg-inherit text-xs text-muted-foreground select-none"
           onPointerDown={(event) => {
             if (event.pointerType !== "mouse" && addComment)
               select(index, false);
@@ -886,9 +883,10 @@ export function TextRows({
           }}
         >
           {addComment && (
-            <button
-              type="button"
-              className="inline-flex size-4 flex-none cursor-pointer items-center justify-center self-center rounded-xs border-0 bg-primary/90 text-primary-foreground opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100 pointer-coarse:hidden"
+            <ItemButton
+              kind="inline"
+              // eslint-disable-next-line shadcn/no-restyle -- The line comment control overlays the diff gutter.
+              className="inline-flex size-4 flex-none items-center justify-center self-center bg-primary/90 text-primary-foreground opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100 pointer-coarse:hidden"
               aria-label={t("Add comment")}
               title={t("Add comment")}
               data-iori-action="diff-add-comment"
@@ -900,7 +898,7 @@ export function TextRows({
               }}
             >
               <Plus className="size-3" aria-hidden="true" />
-            </button>
+            </ItemButton>
           )}
           {source.twoColumns ? (
             <>
@@ -1143,7 +1141,7 @@ export function TextRows({
             wrap={effectiveWrap || hasInlineSlots}
             topPadding={findOpen ? findClearance : 0}
             dataId={dataId}
-            className="bg-background font-mono text-[0.8125rem] leading-[1.375rem]"
+            className="bg-background font-mono text-compact leading-5.5"
             initialIndex={position.top}
             scrollRequest={
               scrollToRow && (!scroll || scrollToRow.id > scroll.key)

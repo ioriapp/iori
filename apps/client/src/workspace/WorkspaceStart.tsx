@@ -260,13 +260,13 @@ export function WorkspaceStartScreen({
       className="h-full min-h-0 w-full flex-1 [&_[data-slot=scroll-area-viewport]>div]:flex! [&_[data-slot=scroll-area-viewport]>div]:min-h-full"
     >
       <section
-        className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-start gap-2 overflow-visible px-4 py-5 md:p-8 [&>*]:shrink-0 [&_.cli-launcher]:w-full md:[&_.cli-launcher]:max-w-[52rem]"
+        className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-start gap-2 overflow-visible px-4 py-5 md:p-8 [&>*]:shrink-0 [&_.cli-launcher]:w-full md:[&_.cli-launcher]:max-w-208"
         data-iori-view="workspace-start"
       >
         <h1 className="mt-9 mb-0 font-heading text-xl font-semibold text-foreground md:mt-0">
           {title}
         </h1>
-        <p className="m-0 mb-4 text-center text-sm text-muted-foreground [overflow-wrap:anywhere] md:mb-5">
+        <p className="m-0 mb-4 text-center text-sm text-muted-foreground wrap-anywhere md:mb-5">
           {hostName}
         </p>
         {children}
@@ -285,11 +285,11 @@ export function WorkspaceEmptySurface({
   return (
     <>
       <SidebarTrigger
-        className="absolute top-1 left-1 z-[2]"
+        className="absolute top-1 left-1 z-2"
         data-iori-action="sidebar-toggle"
         aria-label={toggleLabel}
       />
-      <section className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-start gap-2 overflow-auto px-4 py-5 md:[justify-content:safe_center] md:p-8 [&>*]:shrink-0">
+      <section className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-start gap-2 overflow-auto px-4 py-5 md:justify-center-safe md:p-8 [&>*]:shrink-0">
         <div className="m-0 mb-4 text-sm text-muted-foreground md:mb-5">
           {message}
         </div>

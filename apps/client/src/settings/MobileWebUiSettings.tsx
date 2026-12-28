@@ -1,105 +1,95 @@
-import { useEffect, useState } from "react";
-import type { Device } from "@iori/protocol";
-import { Ellipsis, ExternalLink } from "lucide-react";
-import source from "../../../../release-source.txt?raw";
-import { Status, Text, Warning } from "../components/flow/Notice.tsx";
 import {
-  FieldRow,
-  PageHeader,
-  SettingsSection,
-} from "../components/page-layout.tsx";
-import { Badge } from "../components/ui/badge.tsx";
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import type { Device } from "@iori/protocol";
+import { Monitor, Plus, Server } from "lucide-react";
+import {
+  MasterDetailLayout,
+  NavList,
+  NavListItem,
+  NavListSection,
+} from "../components/NavList.tsx";
+import { Status, Text } from "../components/flow/Notice.tsx";
 import { Button } from "../components/ui/button.tsx";
 import {
+  LoadRecovery,
+  PageBody,
+  PageHeader,
+} from "../components/page-layout.tsx";
+import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "../components/ui/dialog.tsx";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "../components/ui/dropdown-menu.tsx";
-import {
   native,
-  type WebSetupBrowser,
+  type ClientOs,
+  type ListenScope,
+  type WebSetupHost,
+  type WebSetupInvite,
+  type WebSetupRemoteEnv,
   type WebSetupStatus,
+  type WebSetupTailscaleStatus,
+  type WebSetupTarget,
   type WebSetupVerification,
 } from "../native.ts";
 import { ErrorMessage, type Translate } from "./shared.tsx";
-import { BrowserDates, BrowserList } from "./web-setup/BrowserList.tsx";
 import {
-  CopyValue,
-  funnelWarning,
-  LocalHostAccess,
-  Option,
-} from "./web-setup/Fields.tsx";
-import { InviteDialog, type PendingInvite } from "./web-setup/InviteDialog.tsx";
+  ConfirmDialog,
+  type Confirmation,
+} from "./web-setup/ConfirmDialog.tsx";
+import { CopyValue } from "./web-setup/Fields.tsx";
+import { InviteDialog } from "./web-setup/InviteDialog.tsx";
+import {
+  Locations,
+  SshDestinationDialog,
+  canInstall,
+  hostForSetup,
+  introduction,
+  type KnownHost,
+  type Preselect,
+} from "./web-setup/Locations.tsx";
 import { SetupDialog } from "./web-setup/SetupDialog.tsx";
+import { useWebSsh } from "./web-setup/SshConnection.tsx";
+import {
+  WebUiDetails,
+  addElsewhere,
+  type ManagementAction,
+} from "./web-setup/WebUiDetails.tsx";
+import {
+  failureMessage,
+  newEntry,
+  remoteAction,
+  remoteFor,
+  stages,
+  uncertain,
+  updated,
+  verificationMessages,
+  type Action,
+  type Entry,
+} from "./web-setup/actions.ts";
 
-const stages = {
-  download: "Downloading",
-  verify: "Verifying",
-  configure: "Configuring",
-  start: "Starting",
-};
-const verificationMessages: Record<WebSetupVerification, string> = {
-  ok: "Connected to this WebUI.",
-  different_service:
-    "Another service responded or the Host header was not forwarded correctly. Check the forwarding address and reverse proxy settings.",
-  funnel_blocked: funnelWarning,
-  tls_error:
-    "Could not establish a secure connection. Check the HTTPS certificate.",
-  unreachable:
-    "Could not reach the WebUI. Check the network and forwarding address.",
-  redirect:
-    "This URL redirects to another page. Use the direct URL of the WebUI.",
-};
-function blocksInvitation(result?: WebSetupVerification) {
-  return (
-    result === "funnel_blocked" ||
-    result === "different_service" ||
-    result === "redirect"
-  );
-}
-
-const failures = {
-  setup: "Could not set up the WebUI. Try again.",
-  update: "Could not update the WebUI. Retry.",
-  start: "Could not start the WebUI. Retry.",
-  stop: "Could not stop the WebUI. Retry.",
-  restart: "Could not restart the WebUI. Retry.",
-  uninstall: "Could not uninstall the WebUI. Retry.",
-  add: "Could not add this Host. Try again.",
-  revoke: "Could not revoke this registration. Retry.",
-};
-type Action = keyof typeof failures;
-
-function failureMessage(action: Action, cause: unknown) {
-  switch (cause) {
-    case "port_in_use":
-      return "The port is in use. Close the app using it and try again.";
-    case "download":
-      return "Could not download the WebUI. Check your connection and retry.";
-    case "verify":
-      return "Could not verify the WebUI. Retry downloading.";
-    case "start":
-      return failures.start;
-    case "local":
-    case "connect_failed":
-      return "Could not connect to the Host. Check that the Host is running, then try again.";
-    case "invite_rejected":
-    case "invalid_invite":
-      return "The Host rejected the invitation. Try again.";
-    default:
-      return failures[action];
-  }
-}
+type DialogState =
+  | { kind: "locations"; initial?: Preselect }
+  | "local"
+  | "change"
+  | "invite"
+  | {
+      kind: "ssh";
+      initial?: Preselect;
+      change?: WebSetupTarget;
+      env?: WebSetupRemoteEnv;
+    }
+  | { kind: "install"; env: WebSetupRemoteEnv; initial?: Preselect }
+  | { kind: "confirm"; confirm: Confirmation };
+const localTarget: WebSetupTarget = { kind: "local", id: "local" };
 
 export function MobileWebUiSettings({
   status,
@@ -107,154 +97,243 @@ export function MobileWebUiSettings({
   refresh,
   failed,
   language,
-  mac,
+  clientOs,
   t,
   onInviteFromHost,
   onOpenDevices,
   onNestedBack,
+  knownHosts = [],
+  mobile = false,
+  preselect,
+  onConsumePreselect,
 }: {
-  status: WebSetupStatus;
+  status?: WebSetupStatus;
   localDevices?: Device[];
   refresh: () => Promise<WebSetupStatus | undefined>;
   failed: boolean;
   language: string;
-  mac: boolean;
+  clientOs?: ClientOs;
   t: Translate;
   onInviteFromHost?: () => void;
   onOpenDevices?: (key: string) => void;
   onNestedBack: (close?: () => void) => void;
+  knownHosts?: KnownHost[];
+  mobile?: boolean;
+  preselect?: Preselect;
+  onConsumePreselect?: () => void;
 }) {
-  const [dialog, setDialog] = useState<
-    "setup" | "invite" | "update" | "uninstall" | WebSetupBrowser
-  >();
-  const [busy, setBusy] = useState<Action | "check" | "refresh">();
+  const [entries, setEntries] = useState<Entry[]>();
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [load, setLoad] = useState(0);
+  const [selected, setSelected] = useState<string>();
+  const [dialog, setDialog] = useState<DialogState>();
+  const [busy, setBusy] = useState<Action>();
   const [progress, setProgress] = useState<string>();
   const [error, setError] = useState<string>();
-  const [deleteData, setDeleteData] = useState(false);
   const [uninstalled, setUninstalled] = useState<{ removeCommand?: string }>();
-  const [pendingInvite, setPendingInvite] = useState<PendingInvite>();
+  const [invitations, setInvitations] = useState<
+    Record<string, WebSetupInvite | undefined>
+  >({});
+  const [issueFailed, setIssueFailed] = useState(false);
+  const [retryHost, setRetryHost] = useState<WebSetupHost>();
   const [verification, setVerification] = useState<WebSetupVerification>();
   const [revision, setRevision] = useState(0);
-  const { localHost, running, publicUrl, installed } = status;
-  const added =
-    status.hosts.some((host) => host.publicKey === localHost?.publicKey) &&
-    (!status.webPublicKey ||
-      !localDevices ||
-      localDevices.some((device) => device.publicKey === status.webPublicKey));
+  const [localServe, setLocalServe] = useState<WebSetupTailscaleStatus>();
+  const ssh = useWebSsh(t);
   const dates = new Intl.DateTimeFormat(language, {
     dateStyle: "medium",
     timeStyle: "short",
   });
-  const japanese = language.toLowerCase().startsWith("ja");
-  const guide =
-    source.trim().replace(/\/releases\/?$/u, "") +
-    "/blob/main/guides/self-hosted-webui" +
-    (japanese ? ".ja.md" : ".md");
-  const blocked = blocksInvitation(verification);
-  const uncertain =
-    verification === "unreachable" || verification === "tls_error";
-  // When setup changes the URL, its own verification replaces the initial check.
-  const [configuredHere, setConfiguredHere] = useState(false);
+  const localName = t(clientOs === "macos" ? "This Mac" : "This PC");
 
   useEffect(() => {
-    if (!running || configuredHere) return;
+    let active = true;
+    setLoadFailed(false);
+    void native.webSetupTargetsList().then(
+      (targets) => {
+        if (active) setEntries(targets.map((target) => ({ target })));
+      },
+      () => {
+        if (active) setLoadFailed(true);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [load]);
+
+  const previousPreselect = useRef<Preselect | undefined>(undefined);
+  useEffect(() => {
+    if (preselect && preselect !== previousPreselect.current) {
+      const sshDestination =
+        preselect.sshDestination ??
+        knownHosts.find((host) => host.publicKey === preselect.hostPublicKey)
+          ?.sshDestination;
+      if (sshDestination)
+        setDialog({ kind: "ssh", initial: { ...preselect, sshDestination } });
+      else setDialog({ kind: "locations", initial: preselect });
+      onConsumePreselect?.();
+    }
+    previousPreselect.current = preselect;
+  }, [preselect, onConsumePreselect, knownHosts]);
+
+  const localInstalled =
+    status?.installed ??
+    entries?.some((item) => item.target.kind === "local") ??
+    false;
+  const targets = entries?.filter((item) => item.target.kind === "ssh") ?? [];
+  if (localInstalled) targets.unshift({ target: localTarget, status });
+  const entry =
+    targets.find((item) => item.target.id === selected) ?? targets[0];
+  const disconnected = !!entry?.env && !ssh.active(entry.env.session);
+  const id = entry?.target.id;
+  const scroll = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (scroll.current) scroll.current.scrollTop = 0;
+  }, [id]);
+  const multiple = targets.length > 1;
+  const detail = !!selected && selected === id;
+  const sshTarget = entry?.target.kind === "ssh";
+  const host = entry?.status?.localHost;
+  const added =
+    !!host &&
+    !!entry?.status?.hosts.some((item) => item.publicKey === host.publicKey) &&
+    (sshTarget ||
+      !entry.status.webPublicKey ||
+      !localDevices ||
+      localDevices.some(
+        (device) => device.publicKey === entry.status?.webPublicKey,
+      ));
+  const serve = sshTarget ? entry.env?.tailscale : localServe;
+  const result = serve?.funnelOnTarget ? "funnel_blocked" : verification;
+  const setup =
+    typeof dialog === "object" && dialog.kind === "install"
+      ? dialog
+      : undefined;
+  const setupHost = setup
+    ? hostForSetup(setup.env, knownHosts, setup.initial)
+    : status?.localHost;
+  const remote = entry && remoteFor(entry);
+  const onInvite = useCallback(
+    (next?: WebSetupInvite) => {
+      if (id) setInvitations((current) => ({ ...current, [id]: next }));
+    },
+    [id],
+  );
+
+  useEffect(() => {
+    if (!status?.running || id !== "local") return;
     let active = true;
     void native.webSetupTailscaleStatus().then(
-      (result) => {
-        if (active && result.funnelOnTarget) {
-          setVerification("funnel_blocked");
-          setDialog((current) => (current === "invite" ? undefined : current));
-        }
+      (value) => {
+        if (active) setLocalServe(value);
       },
       () => {},
     );
     return () => {
       active = false;
     };
-  }, [running, configuredHere]);
+  }, [status?.running, id, status?.publicUrl]);
 
-  async function verify(skipServe = false) {
-    const [serve, result] = await Promise.all([
-      skipServe
-        ? undefined
-        : native.webSetupTailscaleStatus().catch(() => undefined),
-      native.webSetupVerifyUrl().catch(() => "unreachable" as const),
-    ]);
-    const checked = serve?.funnelOnTarget ? "funnel_blocked" : result;
-    setVerification(checked);
-    return checked;
+  useEffect(() => {
+    if (!mobile || !multiple || !detail || dialog) return;
+    onNestedBack(() => {
+      if (!busy) select();
+    });
+    return () => onNestedBack(undefined);
+  }, [mobile, multiple, detail, dialog, busy, onNestedBack]);
+
+  function select(next?: string) {
+    setSelected(next);
+    setVerification(undefined);
+    setError(undefined);
+    setRetryHost(undefined);
+    setIssueFailed(false);
+    setUninstalled(undefined);
   }
-
-  async function check() {
-    setBusy("check");
-    const result = await verify();
-    if (blocksInvitation(result)) setDialog(undefined);
-    setBusy(undefined);
+  function save(next: Entry) {
+    setEntries((current) => {
+      const list = current ?? [];
+      return list.some((item) => item.target.id === next.target.id)
+        ? list.map((item) => (item.target.id === next.target.id ? next : item))
+        : [...list, next];
+    });
+    return next;
   }
-
+  function manageNew(target: WebSetupTarget, env: WebSetupRemoteEnv) {
+    const old = entries?.find((item) => item.target.id === target.id);
+    if (old?.env && old.env.session !== env.session)
+      ssh.release(old.env.session);
+    select(target.id);
+    setDialog(undefined);
+    return save(newEntry(target, env));
+  }
   function close() {
-    if (dialog === "invite" || typeof dialog === "object")
+    if (
+      dialog === "invite" ||
+      (typeof dialog === "object" && dialog.kind === "confirm")
+    )
       setRevision((value) => value + 1);
+    if (setup) ssh.release(setup.env.session);
     setDialog(undefined);
     setError(undefined);
-    setDeleteData(false);
+    setRetryHost(undefined);
+  }
+  function confirm(value: Confirmation) {
+    setSelected(id);
+    setError(undefined);
+    setDialog({ kind: "confirm", confirm: value });
   }
 
   async function run(
     action: Action,
-    operation: () => Promise<unknown>,
-    addHost = false,
-    custom = false,
+    operation: (remember: (current: Entry) => void) => Promise<void>,
   ) {
+    let current = entry;
     setBusy(action);
-    const retryingAdd = action === "add" && dialog === "invite";
-    if (!retryingAdd) setError(undefined);
+    if (dialog !== "invite") setError(undefined);
     let unsubscribe: (() => void) | undefined;
     try {
-      if (action === "setup" || action === "update") {
-        setProgress(
-          action === "setup" && installed ? "Configuring" : "Downloading",
-        );
+      if (action === "setup" || action === "change" || action === "update") {
+        setProgress(dialog === "change" ? "Configuring" : "Downloading");
         unsubscribe = await native.onWebSetupStage((value) =>
           setProgress(stages[value]),
         );
       }
-      await operation();
-      if (retryingAdd) setError(undefined);
-      if (action === "setup" || action === "uninstall") {
-        setPendingInvite(undefined);
-      }
-      if (addHost) {
-        try {
-          await native.webSetupAddLocalHost();
-        } catch (cause) {
-          setError(failureMessage("add", cause));
-        }
-      }
-      if (action === "revoke") setRevision((value) => value + 1);
-      if (action === "setup") setConfiguredHere(true);
-      if (action === "stop") setConfiguredHere(false);
-      if (action === "uninstall" || action === "setup" || action === "stop")
-        setVerification(undefined);
-      const next = await refresh();
-      setDeleteData(false);
-      if (action === "setup") {
-        setUninstalled(undefined);
-        if (next?.running) {
-          setProgress("Checking");
-          const result = await verify(custom);
-          if (!installed && !blocksInvitation(result)) {
-            setDialog("invite");
-            return;
-          }
-        }
-      }
-      if (!retryingAdd) setDialog(undefined);
+      await operation((checked) => {
+        current = checked;
+      });
     } catch (cause) {
-      const next = await refresh();
-      if (action === "setup" && next?.installed && !installed)
-        setDialog(undefined);
       setError(failureMessage(action, cause));
+      const session = setup?.env.session ?? current?.env?.session;
+      if (cause === "disconnected") ssh.release(session);
+      if (dialog === "local" || (!sshTarget && !setup && action !== "check")) {
+        const next = await refresh();
+        if (dialog === "local" && next?.installed) setDialog(undefined);
+      } else if (session && ssh.active(session) && action !== "remove") {
+        setVerification(undefined);
+        try {
+          if (setup) {
+            const env = await native.webSetupSshCheckEnv(session);
+            setDialog(
+              canInstall(env)
+                ? { ...setup, env }
+                : { kind: "ssh", env, initial: setup.initial },
+            );
+          } else if (current) {
+            const status = await native.webSetupSshAction<WebSetupStatus>(
+              session,
+              current.target.id,
+              "status",
+            );
+            save(updated(current, status));
+          }
+        } catch {
+          // Keep the action error. A failed status check cannot confirm that
+          // the service is still running.
+          if (!setup) ssh.release(session);
+        }
+      }
     } finally {
       unsubscribe?.();
       setProgress(undefined);
@@ -262,420 +341,574 @@ export function MobileWebUiSettings({
     }
   }
 
-  const invite = installed && (
-    <Button
-      disabled={!running || blocked || !!busy || !publicUrl}
-      onClick={() => {
-        setError(undefined);
-        setDialog("invite");
-      }}
-    >
-      {t("Invite a new browser")}
-    </Button>
-  );
-  const revoke = typeof dialog === "object" ? dialog : undefined;
-  const uninstall = dialog === "uninstall";
-  const updating = dialog === "update";
-  const message = error && t(error);
-  return (
-    <>
-      <PageHeader
-        title={t("Mobile and WebUI")}
-        actions={invite}
-        description={
-          installed
-            ? undefined
-            : t("Control multiple Hosts from your smartphone or browser.")
+  // Status is checked against the saved WebUI key before opening a remote
+  // confirmation or acting on the saved metadata for the first time.
+  async function connected(current: Entry, recheck = false) {
+    const { target, env } = current;
+    if (target.kind === "local") return current;
+    if (!target.sshDestination) throw "disconnected";
+    const reuse = env && ssh.active(env.session);
+    if (reuse && !recheck) return current;
+    const next = reuse
+      ? await native.webSetupSshCheckEnv(env.session)
+      : await ssh.connect(target.sshDestination);
+    if (!next) return;
+    try {
+      const verified = await native.webSetupSshAction<WebSetupStatus>(
+        next.session,
+        target.id,
+        "status",
+      );
+      const checked = save(updated(newEntry(target, next), verified));
+      setVerification(undefined);
+      return checked;
+    } catch (cause) {
+      ssh.release(next.session);
+      throw cause;
+    }
+  }
+
+  async function verify(current: Entry, forInvitation = false) {
+    const connection = remoteFor(current);
+    const publicUrl = current.status?.publicUrl ?? current.target.publicUrl;
+    const [tailscale, checked] = await Promise.all([
+      current.target.kind === "ssh"
+        ? forInvitation && connection
+          ? native.webSetupSshTailscaleStatus(connection.session)
+          : undefined
+        : native.webSetupTailscaleStatus().catch(() => undefined),
+      (current.target.kind === "ssh"
+        ? native.webSetupVerifyPublicUrl(
+            publicUrl ?? "",
+            connection && ssh.active(connection.session)
+              ? current.status?.bootId
+              : undefined,
+          )
+        : native.webSetupVerifyUrl()
+      ).catch(() => "unreachable" as const),
+    ]);
+    if (tailscale) {
+      if (current.env) save({ ...current, env: { ...current.env, tailscale } });
+      else setLocalServe(tailscale);
+    }
+    const value = tailscale?.funnelOnTarget ? "funnel_blocked" : checked;
+    setVerification(value);
+    return value;
+  }
+
+  async function issue(current: Entry, override = false) {
+    setBusy("issue");
+    setIssueFailed(false);
+    const connection = remoteFor(current);
+    try {
+      const checked = await verify(current, true);
+      if (
+        checked !== "ok" &&
+        !(override && uncertain(checked) && checked === result)
+      )
+        return;
+      const invite = connection
+        ? await remoteAction<WebSetupInvite>(connection, "invite_create")
+        : await native.webSetupInviteCreate();
+      setInvitations((all) => ({ ...all, [current.target.id]: invite }));
+    } catch (cause) {
+      if (
+        cause === "funnel_blocked" ||
+        cause === "different_service" ||
+        cause === "redirect"
+      )
+        setVerification(cause);
+      else setIssueFailed(true);
+    }
+  }
+
+  async function addHost(current: Entry, expected: WebSetupHost) {
+    const connection = remoteFor(current);
+    if (connection) {
+      const after = await remoteAction<WebSetupStatus>(
+        connection,
+        "add_local_host",
+        { expectedPublicKey: expected.publicKey },
+      );
+      return save(updated(current, after));
+    }
+    await native.webSetupAddLocalHost();
+    return { ...current, status: await refresh() };
+  }
+
+  async function submit(
+    url: string,
+    port: number,
+    add: boolean,
+    custom: boolean,
+    listenScope: ListenScope,
+  ) {
+    const options = {
+      publicUrl: url,
+      localPort: port,
+      listenScope,
+      accessMode: custom ? ("custom" as const) : ("tailscale" as const),
+    };
+    if (dialog === "change" && entry) {
+      let next: Entry;
+      if (remote) {
+        const changed = await remoteAction<WebSetupStatus>(
+          remote,
+          "change_url",
+          options,
+        );
+        next = save(updated(entry, changed));
+      } else {
+        await native.webSetupChangeUrl(url, listenScope);
+        next = { ...entry, status: await refresh() };
+      }
+      onInvite(undefined);
+      setVerification(undefined);
+      setDialog(undefined);
+      if (next.status?.running) await verify(next, true);
+      return;
+    }
+    let current: Entry;
+    if (setup) {
+      const installed = await native.webSetupSshInstall(
+        setup.env.session,
+        options,
+      );
+      current = manageNew(installed.target, {
+        ...setup.env,
+        status: installed.status,
+        linger: installed.linger,
+        lingerCommand: installed.lingerCommand,
+        installed: true,
+        running: installed.status.running,
+      });
+    } else {
+      await native.webSetupInstall(url, port, listenScope);
+      const next = await refresh();
+      select("local");
+      current = { target: localTarget, status: next };
+    }
+    if (add && setupHost) {
+      try {
+        current = await addHost(current, setupHost);
+      } catch (cause) {
+        setRetryHost(setupHost);
+        setError(failureMessage("add", cause));
+      }
+    }
+    if (current.status?.running) {
+      setDialog("invite");
+      await issue(current);
+    } else setDialog(undefined);
+  }
+
+  function manage(action: ManagementAction) {
+    if (!entry) return;
+    setSelected(entry.target.id);
+    const expected = entry.status?.localHost ?? entry.target.coLocatedHost;
+    void run(
+      action === "invite"
+        ? "issue"
+        : action === "stop" ||
+            action === "start" ||
+            action === "restart" ||
+            action === "add"
+          ? action
+          : "refresh",
+      async (remember) => {
+        if (action === "refresh" && !sshTarget) {
+          await refresh();
+          return;
         }
-      />
-      {(failed || status.controlError || busy === "refresh") && (
-        <Warning>
-          <p>{t("Could not check the WebUI status.")}</p>
-          <Button
-            variant="outline"
-            disabled={!!busy}
-            pending={busy === "refresh"}
-            onClick={() => {
-              setBusy("refresh");
-              void refresh().finally(() => setBusy(undefined));
-            }}
-          >
-            {t(status.controlError ? "Check again" : "Retry")}
-          </Button>
-        </Warning>
+        const current = await connected(entry, action === "refresh");
+        if (!current) return;
+        remember(current);
+        const connection = remoteFor(current);
+        switch (action) {
+          case "refresh":
+          case "browsers":
+            return;
+          case "change":
+            setDialog("change");
+            return;
+          case "update":
+            if (current.status?.updateAvailable) confirm("update");
+            return;
+          case "uninstall":
+            confirm("uninstall");
+            return;
+          case "invite":
+            if (
+              !current.status?.running ||
+              !current.status.publicUrl ||
+              current.env?.tailscale?.funnelOnTarget
+            )
+              return;
+            setDialog("invite");
+            if (!invitations[current.target.id]) await issue(current);
+            return;
+          case "add":
+            if (expected && current.status?.running)
+              await addHost(current, expected);
+            return;
+          default:
+            if (connection) {
+              save(
+                updated(
+                  current,
+                  await remoteAction<WebSetupStatus>(connection, action),
+                ),
+              );
+            } else {
+              await {
+                start: native.webSetupStart,
+                stop: native.webSetupStop,
+                restart: native.webSetupRestart,
+              }[action]();
+              await refresh();
+            }
+            setVerification(undefined);
+        }
+      },
+    );
+  }
+
+  function submitConfirmation(value: Confirmation, deleteData: boolean) {
+    if (!entry) return;
+    void run(typeof value === "object" ? "revoke" : value, async () => {
+      if (typeof value === "object") {
+        if (remote)
+          await remoteAction(remote, "browser_revoke", { id: value.id });
+        else await native.webSetupBrowsersRevoke(value.id);
+      } else if (value === "update") {
+        if (remote)
+          save(
+            updated(
+              entry,
+              await remoteAction<WebSetupStatus>(remote, "update"),
+            ),
+          );
+        else {
+          await native.webSetupUpdate();
+          await refresh();
+        }
+        setVerification(undefined);
+      } else {
+        let removed: { removeCommand?: string } | undefined;
+        if (value === "remove")
+          await native.webSetupTargetRemove(entry.target.id);
+        else if (remote)
+          removed = await remoteAction(remote, "uninstall", { deleteData });
+        else {
+          removed = await native.webSetupUninstall(deleteData);
+          await refresh();
+        }
+        ssh.release(remote?.session);
+        setEntries((current) =>
+          current?.filter((item) => item.target.id !== entry.target.id),
+        );
+        onInvite(undefined);
+        select();
+        setUninstalled(removed);
+      }
+      close();
+    });
+  }
+  const locations = (
+    <Locations
+      installed={localInstalled}
+      local={status}
+      localName={localName}
+      failed={failed}
+      onLocal={() => {
+        setError(undefined);
+        setDialog("local");
+      }}
+      onRemote={() => {
+        setError(undefined);
+        setDialog({
+          kind: "ssh",
+          initial:
+            typeof dialog === "object" && dialog.kind === "locations"
+              ? dialog.initial
+              : undefined,
+        });
+      }}
+      retry={() => void refresh()}
+      onInviteFromHost={
+        onInviteFromHost &&
+        (() => {
+          close();
+          onInviteFromHost();
+        })
+      }
+      language={language}
+      t={t}
+    />
+  );
+  const message = error && t(error);
+  const details = entry && (
+    <>
+      {!dialog && (
+        <ErrorMessage
+          message={
+            message || (disconnected ? t("SSH connection closed") : undefined)
+          }
+        />
       )}
-      {!dialog && <ErrorMessage message={message} />}
-      {!installed ? (
-        <>
-          <SettingsSection>
-            <div className="grid justify-items-start gap-2">
-              <Button
-                disabled={!!busy}
-                onClick={() => {
-                  setError(undefined);
-                  setDialog("setup");
-                }}
-              >
-                {t(
-                  mac
-                    ? "Set up WebUI on this Mac…"
-                    : "Set up WebUI on this PC…",
-                )}
-              </Button>
-              {status.manualInstallDetected && (
-                <Text muted>
-                  {t(
-                    "A manual installation was found in another folder. It will run independently and won’t be stopped or overwritten.",
-                  )}
-                </Text>
-              )}
-            </div>
-            {uninstalled && (
-              <div className="grid gap-2">
-                <p role="status">{t("The WebUI was uninstalled.")}</p>
-                {uninstalled.removeCommand && (
-                  <>
-                    <Text>{t("Run this command to stop forwarding.")}</Text>
-                    <CopyValue
-                      value={uninstalled.removeCommand}
-                      label="Copy command"
-                      t={t}
-                    />
-                  </>
-                )}
-              </div>
-            )}
-          </SettingsSection>
-          <SettingsSection title={t("Use another server")}>
-            <FieldRow className="justify-start">
-              <Button
-                variant="link"
-                onClick={() =>
-                  void native.openUrl(
-                    guide +
-                      (japanese
-                        ? "#1-tailscale-serve-で-https-を設定する"
-                        : "#1-set-up-https-with-tailscale-serve"),
-                  )
-                }
-              >
-                Tailscale Serve <ExternalLink aria-hidden="true" />
-              </Button>
-              <Button
-                variant="link"
-                onClick={() => void native.openUrl(guide + "#docker-compose")}
-              >
-                Docker Compose <ExternalLink aria-hidden="true" />
-              </Button>
-              {onInviteFromHost && (
-                <Button variant="outline" onClick={onInviteFromHost}>
-                  {t("Invite from Host…")}
-                </Button>
-              )}
-            </FieldRow>
-          </SettingsSection>
-        </>
+      {sshTarget || status ? (
+        <WebUiDetails
+          key={id}
+          entry={disconnected ? { ...entry, status: undefined } : entry}
+          localName={localName}
+          failed={!sshTarget && failed}
+          added={added && !disconnected}
+          busy={busy}
+          revision={revision}
+          verification={result}
+          serve={serve}
+          t={t}
+          dates={dates}
+          onOpenDevices={
+            !knownHosts.some((item) => item.publicKey === host?.publicKey)
+              ? undefined
+              : onOpenDevices
+          }
+          onCheck={() => {
+            setSelected(id);
+            void run("check", async () => {
+              await verify(entry);
+            });
+          }}
+          onBack={mobile && multiple ? () => select() : undefined}
+          onManage={manage}
+          onChangeDestination={() => {
+            setSelected(id);
+            setDialog({ kind: "ssh", change: entry.target });
+          }}
+          onAdd={() => setDialog({ kind: "locations" })}
+          onRemove={() => confirm("remove")}
+          onRevoke={confirm}
+        />
       ) : (
         <>
-          <SettingsSection>
-            <FieldRow>
-              <div className="flex items-center gap-2 text-sm">
-                <Badge variant={running ? "running" : "neutral"}>
-                  {t(running ? "Running" : "Stopped")}
-                </Badge>
-                {status.version && (
-                  <span>
-                    {t("Version")} {status.version}
-                  </span>
-                )}
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {status.updateAvailable && (
-                  <Button
-                    variant="outline"
-                    disabled={!!busy}
-                    onClick={() => {
-                      setError(undefined);
-                      setDialog("update");
-                    }}
-                  >
-                    {t("webSetup.update")}
-                  </Button>
-                )}
-                <Button
-                  variant="outline"
-                  disabled={!!busy}
-                  pending={busy === "stop" || busy === "start"}
-                  onClick={() =>
-                    void (running
-                      ? run("stop", native.webSetupStop)
-                      : run("start", native.webSetupStart))
-                  }
-                >
-                  {t(running ? "Stop" : "webSetup.start")}
-                </Button>
-                <Button
-                  variant="outline"
-                  disabled={!running || !!busy}
-                  pending={busy === "restart"}
-                  onClick={() => void run("restart", native.webSetupRestart)}
-                >
-                  {t("command.restart")}
-                </Button>
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      size="icon"
-                      variant="outline"
-                      aria-label={t("More actions")}
-                      disabled={!!busy}
-                    >
-                      <Ellipsis aria-hidden="true" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <DropdownMenuItem
-                      onSelect={() => {
-                        setError(undefined);
-                        setDialog("setup");
-                      }}
-                    >
-                      {t("Change destination…")}
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      variant="destructive"
-                      onSelect={() => {
-                        setError(undefined);
-                        setDialog("uninstall");
-                      }}
-                    >
-                      {t("Uninstall…")}
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </div>
-            </FieldRow>
-            {publicUrl && (
-              <FieldRow stacked label={t("WebUI URL")}>
-                <CopyValue value={publicUrl} label="Copy URL" t={t}>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={!running || !!busy}
-                    pending={busy === "check"}
-                    onClick={() => void check()}
-                  >
-                    {t("Check again")}
-                  </Button>
-                </CopyValue>
-                {verification &&
-                  (verification === "funnel_blocked" || uncertain ? (
-                    <Warning>{t(verificationMessages[verification])}</Warning>
-                  ) : verification === "ok" ? (
-                    <p
-                      role="status"
-                      className="text-xs text-status-running-text"
-                    >
-                      {t(verificationMessages.ok)}
-                    </p>
-                  ) : (
-                    <ErrorMessage
-                      message={t(verificationMessages[verification])}
-                    />
-                  ))}
-              </FieldRow>
-            )}
-            {localHost && (
-              <FieldRow
-                label={
-                  <span className="[overflow-wrap:anywhere]">
-                    {localHost.hostName}
-                  </span>
-                }
-                description={
-                  added && !onOpenDevices
-                    ? t("Register this Host with this app to open Devices.")
-                    : running &&
-                      !added && <LocalHostAccess host={localHost} t={t} />
-                }
-              >
-                {added ? (
-                  <>
-                    <Badge variant="outline">{t("webSetup.added")}</Badge>
-                    <Button
-                      variant="outline"
-                      disabled={!onOpenDevices}
-                      onClick={() => onOpenDevices?.(localHost.publicKey)}
-                    >
-                      {t("Open Devices")}
-                    </Button>
-                  </>
-                ) : (
-                  <Button
-                    variant="outline"
-                    disabled={!running || !!busy}
-                    pending={busy === "add"}
-                    onClick={() => void run("add", native.webSetupAddLocalHost)}
-                  >
-                    {t("Add this Host")}
-                  </Button>
-                )}
-              </FieldRow>
-            )}
-          </SettingsSection>
-          {running && (
-            <BrowserList
-              key={revision}
-              t={t}
-              dates={dates}
-              disabled={!!busy}
-              onRevoke={(browser) => {
-                setError(undefined);
-                setDialog(browser);
-              }}
+          <PageHeader title={t("Mobile and WebUI")} />
+          {failed ? (
+            <LoadRecovery
+              message={t("Could not check the WebUI status.")}
+              retryLabel={t("Retry")}
+              onRetry={() => void refresh()}
             />
+          ) : (
+            <Status>{t("Loading")}</Status>
           )}
+          <Button
+            variant="outline"
+            onClick={() => setDialog({ kind: "locations" })}
+          >
+            {t(addElsewhere)}
+          </Button>
         </>
       )}
-      {dialog === "setup" && (
-        <SetupDialog
-          status={status}
-          localHost={added ? undefined : localHost}
+    </>
+  );
+  const body = (
+    <section
+      ref={scroll}
+      className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-background px-8 pt-6 pb-14 mobile:px-4 mobile:pt-4 mobile:pb-12"
+    >
+      <PageBody>
+        {uninstalled && (
+          <div className="mb-6 grid gap-2">
+            <p role="status">{t("The WebUI was uninstalled.")}</p>
+            {uninstalled.removeCommand && (
+              <>
+                <Text>{t("Run this command to stop forwarding.")}</Text>
+                <CopyValue
+                  value={uninstalled.removeCommand}
+                  label="Copy command"
+                  t={t}
+                />
+              </>
+            )}
+          </div>
+        )}
+        {!entries ? (
+          loadFailed ? (
+            <LoadRecovery
+              message={t("Could not check the WebUI status.")}
+              retryLabel={t("Retry")}
+              onRetry={() => setLoad((value) => value + 1)}
+            />
+          ) : (
+            <Status>{t("Loading")}</Status>
+          )
+        ) : entry ? (
+          details
+        ) : (
+          <>
+            <PageHeader
+              title={t("Mobile and WebUI")}
+              description={t(introduction)}
+            />
+            {!dialog && <ErrorMessage message={message} />}
+            {locations}
+          </>
+        )}
+      </PageBody>
+    </section>
+  );
+  if (!entries) return body;
+  return (
+    <>
+      {multiple ? (
+        <MasterDetailLayout mobileDetail={detail}>
+          <NavList aria-label={t("Mobile and WebUI")}>
+            <NavListSection>
+              {targets.map(({ target }) => (
+                <NavListItem
+                  key={target.id}
+                  active={id === target.id && (!mobile || detail)}
+                  icon={target.kind === "local" ? Monitor : Server}
+                  label={target.sshDestination ?? localName}
+                  disabled={!!busy}
+                  onClick={() => select(target.id)}
+                />
+              ))}
+            </NavListSection>
+            <NavListItem
+              icon={Plus}
+              label={t("Add another location…")}
+              disabled={!!busy}
+              onClick={() => setDialog({ kind: "locations" })}
+            />
+          </NavList>
+          {body}
+        </MasterDetailLayout>
+      ) : (
+        body
+      )}
+      {typeof dialog === "object" && dialog.kind === "locations" && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) close();
+          }}
+        >
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>{t("Add a WebUI in another location")}</DialogTitle>
+              <DialogDescription>{t(introduction)}</DialogDescription>
+            </DialogHeader>
+            <DialogBody>{locations}</DialogBody>
+          </DialogContent>
+        </Dialog>
+      )}
+      {typeof dialog === "object" && dialog.kind === "ssh" && (
+        <SshDestinationDialog
+          knownHosts={knownHosts}
           t={t}
-          mac={mac}
-          progress={progress}
+          language={language}
+          initial={
+            dialog.initial?.sshDestination ?? dialog.change?.sshDestination
+          }
+          initialEnv={dialog.env}
+          change={dialog.change}
+          connect={ssh.connect}
+          release={ssh.release}
+          onSetup={(env) =>
+            setDialog({ kind: "install", env, initial: dialog.initial })
+          }
+          onManage={manageNew}
+          onClose={close}
+        />
+      )}
+      {(dialog === "local" || dialog === "change" || setup) && (
+        <SetupDialog
+          status={
+            setup
+              ? setup.env.status
+              : dialog === "change"
+                ? entry?.status
+                : status
+          }
+          remote={setup?.env ?? (dialog === "change" ? entry?.env : undefined)}
+          recheck={
+            setup
+              ? () =>
+                  void run("refresh", async () => {
+                    const env = await native.webSetupSshCheckEnv(
+                      setup.env.session,
+                    );
+                    setDialog(
+                      canInstall(env)
+                        ? { ...setup, env }
+                        : { kind: "ssh", env, initial: setup.initial },
+                    );
+                  })
+              : undefined
+          }
+          localHost={setupHost}
+          t={t}
+          clientOs={clientOs}
+          progress={progress ?? (busy === "refresh" ? "Checking" : undefined)}
           error={message}
           onClose={close}
-          onSubmit={(url, port, addHost, custom) =>
-            void run(
-              "setup",
-              () =>
-                installed
-                  ? native.webSetupChangeUrl(url)
-                  : native.webSetupInstall(url, port),
-              addHost,
-              custom,
+          onSubmit={(...args) =>
+            void run(dialog === "change" ? "change" : "setup", () =>
+              submit(...args),
             )
           }
         />
       )}
-      {dialog === "invite" && !blocked && publicUrl && (
+      {entry && dialog === "invite" && (
         <InviteDialog
-          url={publicUrl}
           language={language}
           dates={dates}
           t={t}
+          remote={remote}
           notice={message}
           adding={busy === "add"}
-          retryAdd={() => void run("add", native.webSetupAddLocalHost)}
-          invite={pendingInvite}
-          onInvite={setPendingInvite}
+          host={sshTarget && !added ? host : undefined}
+          retryAdd={() =>
+            void run("add", async () => {
+              const expected = retryHost ?? host;
+              if (expected) await addHost(entry, expected);
+              setError(undefined);
+              setRetryHost(undefined);
+            })
+          }
+          invite={invitations[entry.target.id]}
+          onInvite={onInvite}
           onNestedBack={onNestedBack}
           warning={
-            uncertain ? t(verificationMessages[verification]) : undefined
+            result && result !== "ok"
+              ? t(verificationMessages[result])
+              : undefined
           }
-          check={check}
-          checking={busy === "check"}
-          verify={async () => {
-            const result = await verify();
-            if (blocksInvitation(result)) {
-              close();
-              return false;
-            }
-            // If the PC cannot verify the URL, show the warning before the user chooses to proceed.
-            return result === "ok" || uncertain;
-          }}
+          canOverride={uncertain(result)}
+          issuing={busy === "issue"}
+          issueFailed={issueFailed}
+          issue={(override) => void run("issue", () => issue(entry, override))}
           onClose={close}
-          onRevoke={(browser) => {
-            setError(undefined);
-            setDialog(browser);
-          }}
+          onRevoke={confirm}
         />
       )}
-      {(updating || uninstall || revoke) && (
-        <Dialog
-          open
-          onOpenChange={(open) => {
-            if (!open && !busy) close();
-          }}
-        >
-          <DialogContent showCloseButton={false}>
-            <DialogHeader>
-              <DialogTitle className="[overflow-wrap:anywhere]">
-                {revoke
-                  ? t("Revoke the registration for “{name}”?").replace(
-                      "{name}",
-                      () => revoke.name,
-                    )
-                  : t(uninstall ? "Uninstall the WebUI?" : "Update the WebUI?")}
-              </DialogTitle>
-              <DialogDescription>
-                {revoke && (
-                  <span className="mb-2 block">
-                    <BrowserDates browser={revoke} dates={dates} t={t} />
-                  </span>
-                )}
-                {t(
-                  revoke
-                    ? "The browser will disconnect immediately and stop receiving push notifications. Any unused invitations it issued will become invalid. To use iori in that browser again, register it with a new invitation."
-                    : uninstall
-                      ? "Browsers will lose access to this WebUI."
-                      : "Browsers will disconnect during the update. Reconnect and reload the page after the update.",
-                )}
-              </DialogDescription>
-            </DialogHeader>
-            {uninstall && !busy && (
-              <>
-                <Option
-                  label={t("Also delete WebUI data")}
-                  checked={deleteData}
-                  onChange={setDeleteData}
-                />
-                {deleteData && (
-                  <Warning>
-                    {t(
-                      "All WebUI registrations, keys, settings and drafts will be permanently deleted.",
-                    )}
-                  </Warning>
-                )}
-              </>
-            )}
-            {progress && <Status>{t(progress)}</Status>}
-            <ErrorMessage message={message} />
-            <DialogFooter>
-              <Button variant="outline" disabled={!!busy} onClick={close}>
-                {t("Cancel")}
-              </Button>
-              <Button
-                variant={updating ? "default" : "destructive"}
-                pending={!!busy}
-                onClick={() => {
-                  if (revoke)
-                    void run("revoke", () =>
-                      native.webSetupBrowsersRevoke(revoke.id),
-                    );
-                  else if (uninstall)
-                    void run("uninstall", async () =>
-                      setUninstalled(
-                        await native.webSetupUninstall(deleteData),
-                      ),
-                    );
-                  else void run("update", native.webSetupUpdate);
-                }}
-              >
-                {t(
-                  revoke
-                    ? "Revoke registration"
-                    : uninstall
-                      ? "Uninstall"
-                      : "webSetup.update",
-                )}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+      {entry && typeof dialog === "object" && dialog.kind === "confirm" && (
+        <ConfirmDialog
+          confirm={dialog.confirm}
+          entry={entry}
+          localName={localName}
+          t={t}
+          dates={dates}
+          busy={!!busy}
+          progress={progress}
+          error={message}
+          onClose={close}
+          onSubmit={submitConfirmation}
+        />
       )}
+      {ssh.dialog}
     </>
   );
 }

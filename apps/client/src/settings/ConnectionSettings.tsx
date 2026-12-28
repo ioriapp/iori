@@ -1,25 +1,19 @@
 import { ExternalEditorSshSettings } from "../external-editor/ExternalEditorSshSettings.tsx";
 import { useExternalEditorStore } from "../external-editor/store.ts";
-import {
-  useCallback,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
-import { Check, Terminal } from "lucide-react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { Terminal } from "lucide-react";
 import {
   MAX_DISPLAY_NAME_CODE_POINTS,
   relayUrl,
   type HostInfo,
-  type TerminalShell,
 } from "@iori/protocol";
 import { connection } from "../connection.ts";
 import { native } from "../native.ts";
 import { AsyncState } from "../components/AsyncState.tsx";
 import {
   FieldRow,
+  useSettingsRead,
+  LoadRecovery,
   SectionSave,
   SettingsSection as Section,
 } from "../components/page-layout.tsx";
@@ -43,7 +37,10 @@ import {
 } from "../components/ui/select.tsx";
 import { Textarea } from "../components/ui/textarea.tsx";
 import { LocalHostConnections } from "../host-setup/HostSetupDialog.tsx";
-import type { RegisterSettingsEditor } from "../settings-save.ts";
+import {
+  settingsField,
+  type RegisterSettingsEditor,
+} from "../settings-save.ts";
 import {
   ErrorMessage,
   saveFailureMessage,
@@ -52,12 +49,14 @@ import {
 } from "./shared.tsx";
 
 function HostDisplayNameSettings({
+  hostKey,
   observed,
   connected,
   revoked,
   t,
   registerEditor,
 }: {
+  hostKey: string;
   observed?: HostInfo;
   connected: boolean;
   revoked: boolean;
@@ -122,7 +121,7 @@ function HostDisplayNameSettings({
     setBusy(true);
     setEdit({ ...edit, error: false, message: undefined });
     try {
-      if (!(await connection.updateHostName(normalizedDraft)))
+      if (!(await connection.updateHostName(hostKey, normalizedDraft)))
         return fail(t(saveFailureMessage()));
       setEdit({
         saved: normalizedDraft,
@@ -197,7 +196,7 @@ function HostDisplayNameSettings({
         {(hint || conflict) && (
           <div
             id={descriptionId}
-            className="text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]"
+            className="text-xs leading-relaxed text-muted-foreground wrap-anywhere"
           >
             {hint && <p className="m-0">{hint}</p>}
             {conflict && (
@@ -224,19 +223,15 @@ function HostDisplayNameSettings({
 }
 
 function AddressSettings({
+  host,
   t,
   registerEditor,
 }: {
+  host: HostInfo;
   t: Translate;
   registerEditor: RegisterSettingsEditor;
 }) {
-  const state = useSyncExternalStore(
-    connection.subscribe,
-    connection.getSnapshot,
-  );
-  const [address, setAddress] = useState(
-    state.host?.addresses.join("\n") ?? "",
-  );
+  const [address, setAddress] = useState(host.addresses.join("\n") ?? "");
   const saved = useRef(address);
   const draft = useRef(address);
   draft.current = address;
@@ -260,7 +255,12 @@ function AddressSettings({
       .split(/\r?\n/)
       .map((value) => value.trim())
       .filter(Boolean);
-    if (!addresses.length && !state.host?.relay) {
+    if (
+      !addresses.length &&
+      !connection
+        .getSnapshot()
+        .initial?.hosts.find((item) => item.publicKey === host.publicKey)?.relay
+    ) {
       setError(true);
       setMessage(t("Enter an address and port."));
       return false;
@@ -269,11 +269,8 @@ function AddressSettings({
     setMessage(undefined);
     setError(false);
     try {
-      if (
-        error ||
-        JSON.stringify(addresses) !== JSON.stringify(state.host?.addresses)
-      )
-        await connection.updateAddresses(addresses);
+      if (error || JSON.stringify(addresses) !== JSON.stringify(host.addresses))
+        await connection.updateAddresses(host.publicKey, addresses);
       saved.current = submitted;
       if (draft.current !== submitted) return false;
       setMessage(t("Settings saved"));
@@ -341,18 +338,18 @@ function AddressSettings({
 }
 
 function RelaySettings({
+  host,
+  state,
   t,
   registerEditor,
 }: {
+  host: HostInfo;
+  state: ReturnType<typeof connection.getSnapshot>;
   t: Translate;
   registerEditor: RegisterSettingsEditor;
 }) {
-  const state = useSyncExternalStore(
-    connection.subscribe,
-    connection.getSnapshot,
-  );
-  const [url, setUrl] = useState(state.host?.relay?.url ?? "");
-  const [token, setToken] = useState(state.host?.relay?.token ?? "");
+  const [url, setUrl] = useState(host.relay?.url ?? "");
+  const [token, setToken] = useState(host.relay?.token ?? "");
   const [status, setStatus] = useState<
     "saved" | "error" | "url-required" | "disconnected"
   >();
@@ -366,8 +363,8 @@ function RelaySettings({
 
   useEffect(() => {
     const next = {
-      url: state.host?.relay?.url ?? "",
-      token: state.host?.relay?.token ?? "",
+      url: host.relay?.url ?? "",
+      token: host.relay?.token ?? "",
     };
     const clean =
       draft.current.url === saved.current.url &&
@@ -378,7 +375,7 @@ function RelaySettings({
       setUrl(next.url);
       setToken(next.token);
     }
-  }, [state.host?.relay?.url, state.host?.relay?.token, busy]);
+  }, [host.relay?.url, host.relay?.token, busy]);
 
   const discard = () => {
     draft.current = saved.current;
@@ -413,7 +410,7 @@ function RelaySettings({
       if (
         (next.url !== saved.current.url ||
           next.token !== saved.current.token) &&
-        !(await connection.updateRelay(relay))
+        !(await connection.updateRelay(host.publicKey, relay))
       )
         throw new Error("save failed");
       saved.current = next;
@@ -428,7 +425,11 @@ function RelaySettings({
       setStatus("saved");
       return true;
     } catch {
-      setStatus(connection.getSnapshot().connected ? "error" : "disconnected");
+      setStatus(
+        connection.getSnapshot().connectedHosts.includes(host.publicKey)
+          ? "error"
+          : "disconnected",
+      );
       return false;
     } finally {
       setBusy(false);
@@ -458,7 +459,7 @@ function RelaySettings({
           {t(
             "Devices registered with this Host share these settings. Changing them briefly disconnects the devices and other Hosts on this Client. They reconnect automatically.",
           )}
-          {state.host?.connectionScope === "loopback" && (
+          {host.connectionScope === "loopback" && (
             <span className="block">
               {t(
                 state.initial?.canSetupHost
@@ -526,16 +527,16 @@ function RelaySettings({
           </p>
         )}
       </FieldRow>
-      {state.host?.relay &&
-        state.connected &&
-        state.routes[state.host.publicKey] && (
+      {host.relay &&
+        state.connectedHosts.includes(host.publicKey) &&
+        state.routes[host.publicKey] && (
           <p
             className="m-0 text-xs leading-relaxed text-muted-foreground"
             data-iori-state="connection-route"
-            data-iori-route={state.routes[state.host.publicKey] ?? undefined}
+            data-iori-route={state.routes[host.publicKey] ?? undefined}
           >
             {t(
-              state.routes[state.host.publicKey] === "relay"
+              state.routes[host.publicKey] === "relay"
                 ? "Connection: Relay"
                 : "Connection: Direct",
             )}
@@ -579,38 +580,23 @@ function DefaultShellSettings({
   t: Translate;
   onDefaultShellChange: (hostKey: string) => void;
 }) {
-  const [shells, setShells] = useState<TerminalShell[]>([]);
-  const [defaultShellId, setDefaultShellId] = useState<string>();
-  const [status, setStatus] = useState<"loading" | "loaded" | "error">(
-    "loading",
-  );
-  const [error, setError] = useState(false);
-  const [saving, setSaving] = useState(false);
-
-  const load = useCallback(async () => {
-    setStatus("loading");
-    setError(false);
-    try {
+  const { data, failed, load, apply } = useSettingsRead(
+    "terminal.list",
+    hostKey,
+    useCallback(async () => {
       const response = await connection.requestHost(
         hostKey,
         "terminal.list",
         {},
       );
-      if (!response?.ok) {
-        setStatus("error");
-        return;
-      }
-      setShells(response.result.shells);
-      setDefaultShellId(response.result.defaultShell);
-      setStatus("loaded");
-    } catch {
-      setStatus("error");
-    }
-  }, [hostKey]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+      if (!response?.ok) return response;
+      const { shells, defaultShell } = response.result;
+      return { ok: true, result: { shells, defaultShell } };
+    }, [hostKey]),
+  );
+  const shells = data?.shells ?? [];
+  const [error, setError] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   const changeDefault = async (shellId: string) => {
     setSaving(true);
@@ -625,7 +611,7 @@ function DefaultShellSettings({
         setError(true);
         return;
       }
-      setDefaultShellId(response.result.shell);
+      apply({ shells, defaultShell: response.result.shell });
       onDefaultShellChange(hostKey);
     } catch {
       setError(true);
@@ -634,18 +620,24 @@ function DefaultShellSettings({
     }
   };
 
-  const mode =
-    status === "loading"
-      ? "loading"
-      : status === "error"
-        ? "error"
-        : shells.length === 0
-          ? "empty"
-          : "ready";
-
+  const mode = !data
+    ? failed
+      ? "error"
+      : "loading"
+    : !shells.length
+      ? "empty"
+      : "ready";
   return (
     <div data-section-flush="" className="min-h-15 max-sm:min-h-22">
+      {failed && data && (
+        <LoadRecovery
+          message={t("Could not load shells. Retry.")}
+          retryLabel={t("Retry")}
+          onRetry={() => void load()}
+        />
+      )}
       <AsyncState
+        align="start"
         mode={mode}
         t={t}
         compact
@@ -674,7 +666,7 @@ function DefaultShellSettings({
           }
         >
           <Select
-            value={defaultShellId ?? ""}
+            value={data?.defaultShell ?? ""}
             onValueChange={(value) => void changeDefault(value)}
             disabled={saving}
           >
@@ -727,20 +719,97 @@ export function ConnectionSettings({
   defaultEditorId,
   host,
   state,
-  disconnectedSeconds,
+
   onDefaultShellChange,
   registerEditor,
-  onNestedBack,
+
   t,
 }: {
   host: HostInfo;
   defaultEditorId?: string;
   state: ReturnType<typeof connection.getSnapshot>;
-  disconnectedSeconds: number;
+
   onDefaultShellChange: (hostKey: string) => void;
   registerEditor: RegisterSettingsEditor;
+
+  t: Translate;
+}) {
+  return (
+    <>
+      <Section data-iori-view="terminal-settings">
+        <DefaultShellSettings
+          hostKey={host.publicKey}
+          t={t}
+          onDefaultShellChange={onDefaultShellChange}
+        />
+      </Section>
+      <HostDisplayNameSettings
+        hostKey={host.publicKey}
+        observed={state.observedHosts[host.publicKey]}
+        connected={state.connectedHosts.includes(host.publicKey)}
+        revoked={connection.isRevoked(host.publicKey)}
+        t={t}
+        registerEditor={settingsField(
+          registerEditor,
+          "Host display name",
+          '[data-iori-view="host-display-name"]',
+        )!}
+      />
+      <AddressSettings
+        host={host}
+        t={t}
+        registerEditor={settingsField(
+          registerEditor,
+          "Address",
+          '[data-iori-view="connection"]',
+          "address",
+        )!}
+      />
+      <RelaySettings
+        host={host}
+        state={state}
+        t={t}
+        registerEditor={settingsField(
+          registerEditor,
+          "Relay",
+          '[data-iori-view="relay"]',
+          "relay",
+        )!}
+      />
+      {state.initial?.canSetupHost && (
+        <LocalHostConnections
+          hostKey={host.publicKey}
+          connectionScope={host.connectionScope}
+          t={t}
+        />
+      )}
+      <ExternalEditorSshSettings
+        host={host}
+        localHostKey={state.localHostKey}
+        defaultEditorId={defaultEditorId}
+        registerEditor={settingsField(
+          registerEditor,
+          "External editor",
+          "#external-editor-ssh",
+        )!}
+        t={t}
+      />
+    </>
+  );
+}
+
+export function RemoveHost({
+  host,
+  onNestedBack,
+  t,
+  onLeave,
+  onRemoved,
+}: {
+  host: HostInfo;
   onNestedBack: (close?: () => void) => void;
   t: Translate;
+  onLeave: (action: () => void) => void;
+  onRemoved: () => void;
 }) {
   const [forgettingHost, setForgettingHost] = useState<HostInfo>();
   const editors = useExternalEditorStore();
@@ -759,86 +828,13 @@ export function ConnectionSettings({
 
   return (
     <>
-      <Section data-iori-view="terminal-settings">
-        <FieldRow
-          label={t("Status")}
-          data-iori-row="connection-status"
-          data-iori-state={
-            state.connected
-              ? "connected"
-              : state.revoked
-                ? "revoked"
-                : "disconnected"
-          }
-        >
-          {state.connected ? (
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-status-running-text">
-              <Check className="size-3.5" aria-hidden="true" />
-              {t("Connected")}
-            </span>
-          ) : !state.revoked && disconnectedSeconds >= 5 ? (
-            <span className="inline-flex flex-wrap items-center justify-end gap-2 text-xs text-muted-foreground">
-              {t("Reconnecting…")}
-              <Button
-                variant="outline"
-                size="sm"
-                data-iori-action="reconnect"
-                onClick={() => void connection.reconnect()}
-              >
-                {t("Reconnect")}
-              </Button>
-            </span>
-          ) : (
-            <span />
-          )}
-        </FieldRow>
-        <DefaultShellSettings
-          key={`shell:${host.publicKey}`}
-          hostKey={host.publicKey}
-          t={t}
-          onDefaultShellChange={onDefaultShellChange}
-        />
-      </Section>
-      <HostDisplayNameSettings
-        key={`host-name:${host.publicKey}`}
-        observed={state.observedHosts[host.publicKey]}
-        connected={state.connected}
-        revoked={state.revoked}
-        t={t}
-        registerEditor={registerEditor}
-      />
-      <AddressSettings
-        key={host.publicKey}
-        t={t}
-        registerEditor={registerEditor}
-      />
-      <RelaySettings
-        key={`relay:${host.publicKey}`}
-        t={t}
-        registerEditor={registerEditor}
-      />
-      {state.initial?.canSetupHost && (
-        <LocalHostConnections
-          key={`local-connections:${host.publicKey}`}
-          hostKey={host.publicKey}
-          connectionScope={host.connectionScope}
-          t={t}
-        />
-      )}
-      <ExternalEditorSshSettings
-        host={host}
-        localHostKey={state.localHostKey}
-        defaultEditorId={defaultEditorId}
-        registerEditor={registerEditor}
-        t={t}
-      />
       <div className="mt-7 flex flex-wrap items-center gap-2 border-t border-border pt-4">
         <Button
           variant="outline"
           data-iori-action="host-forget"
           onClick={() => {
             setForgetError(false);
-            setForgettingHost(host);
+            onLeave(() => setForgettingHost(host));
           }}
         >
           {t("Remove from list")}
@@ -853,7 +849,7 @@ export function ConnectionSettings({
           showCloseButton={!forgetBusy}
         >
           <DialogHeader>
-            <DialogTitle className="[overflow-wrap:anywhere]">
+            <DialogTitle className="wrap-anywhere">
               {t("Remove “{name}” from the list?").replace(
                 "{name}",
                 () => forgettingHost?.hostName ?? "",
@@ -889,7 +885,7 @@ export function ConnectionSettings({
                 setForgetError(false);
                 void connection
                   .forgetHost(forgettingHost.publicKey)
-                  .then(() => setForgettingHost(undefined))
+                  .then(onRemoved)
                   .catch(() => setForgetError(true))
                   .finally(() => setForgetBusy(false));
               }}

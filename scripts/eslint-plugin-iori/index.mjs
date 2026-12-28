@@ -1,3 +1,5 @@
+import noRawUiElements from "./rules/no-raw-ui-elements.mjs";
+import noRawPaletteColor from "./rules/no-raw-palette-color.mjs";
 import noAndroidMonkey from "./rules/no-android-monkey.mjs";
 import noWebTerminalObservation from "./rules/no-web-terminal-observation.mjs";
 import noWorkspaceEntranceClick from "./rules/no-workspace-entrance-click.mjs";
@@ -20,6 +22,8 @@ export default {
     version: "0.1.0",
   },
   rules: {
+    "no-raw-ui-elements": noRawUiElements,
+    "no-raw-palette-color": noRawPaletteColor,
     "no-android-monkey": noAndroidMonkey,
     "no-web-terminal-observation": noWebTerminalObservation,
     "no-workspace-entrance-click": noWorkspaceEntranceClick,

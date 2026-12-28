@@ -5,7 +5,7 @@ use crate::storage::{self, AUTH_FILE};
 use axum::http::StatusCode;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, VecDeque},
@@ -67,7 +67,7 @@ impl Browser {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Invitation {
     pub id: String,
@@ -76,7 +76,7 @@ pub struct Invitation {
     expires_at: i64,
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(tag = "status", rename_all = "lowercase")]
 pub enum InviteStatus {
     Pending,
@@ -85,7 +85,7 @@ pub enum InviteStatus {
     Registered { browser: InvitedBrowser },
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InvitedBrowser {
     id: String,

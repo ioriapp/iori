@@ -171,7 +171,7 @@ function Choice({
       <SelectTrigger
         aria-label={label}
         data-iori-field={field}
-        className="min-h-9 w-full min-w-0 whitespace-normal [overflow-wrap:anywhere] data-[size=default]:h-auto *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:min-w-0"
+        className="min-h-9 w-full min-w-0 whitespace-normal wrap-anywhere h-auto *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:min-w-0"
       >
         <SelectValue>{selectedLabel}</SelectValue>
       </SelectTrigger>
@@ -181,7 +181,7 @@ function Choice({
             key={id}
             value={id}
             data-iori-automation-option={field ? id : undefined}
-            className="whitespace-normal [overflow-wrap:anywhere] [&>span:last-child]:min-w-0"
+            className="whitespace-normal wrap-anywhere [&>span:last-child]:min-w-0"
           >
             {name}
           </SelectItem>
@@ -761,7 +761,6 @@ export function Automations({
       <Button
         type="button"
         variant="outline"
-        size="sm"
         data-iori-action={`automation-copy-webhook-${key}`}
         className="h-auto min-h-7 max-w-full whitespace-normal"
         onClick={() => copy(key, value)}
@@ -860,7 +859,7 @@ export function Automations({
     saveError || runError ? (
       <span
         role="alert"
-        className="text-xs font-medium text-status-failed-text [overflow-wrap:anywhere] mobile:order-last mobile:basis-full"
+        className="text-xs font-medium text-status-failed-text wrap-anywhere mobile:order-last mobile:basis-full"
       >
         {t(saveError ? error : runError)}
       </span>
@@ -878,7 +877,7 @@ export function Automations({
     <div
       ref={pageRef}
       className={cn(
-        "@container/automation mx-auto flex w-full max-w-[960px] flex-col gap-6 px-6 py-5 max-md:px-4",
+        "@container/automation mx-auto flex w-full max-w-240 flex-col gap-6 px-6 py-5 max-md:px-4",
         draft ? "mobile:px-4 mobile:pt-0" : "max-md:py-4",
       )}
       data-iori-view="automations"
@@ -892,7 +891,6 @@ export function Automations({
           actions={
             <Button
               type="button"
-              size="sm"
               onClick={create}
               data-iori-action="automation-new"
             >
@@ -907,7 +905,6 @@ export function Automations({
             <Button
               type="button"
               variant="ghost"
-              size="sm"
               onClick={() => setEditor(undefined)}
               data-iori-action="automation-back"
               className="px-2 text-muted-foreground hover:text-foreground mobile:h-11 mobile:@max-md/automation:w-11"
@@ -923,7 +920,6 @@ export function Automations({
                 <Button
                   type="button"
                   variant="outline"
-                  size="sm"
                   className="@max-md/automation:size-11 @max-md/automation:p-0"
                   aria-label={t("History")}
                   title={t("History")}
@@ -937,7 +933,6 @@ export function Automations({
               )}
               <Button
                 type="button"
-                size="sm"
                 className="mobile:h-10 mobile:px-4 mobile:text-sm"
                 disabled={!data || working || !draftChanged}
                 pending={workingOn === "save"}
@@ -952,7 +947,7 @@ export function Automations({
                     <Button
                       type="button"
                       variant="ghost"
-                      size="icon-sm"
+                      size="icon"
                       aria-label={t("Automation actions")}
                       data-iori-action="automation-actions"
                       className="mobile:size-11"
@@ -977,7 +972,7 @@ export function Automations({
             </div>
           </header>
           <div className="flex min-w-0 flex-col gap-3 border-b border-border pb-4">
-            <div className="flex min-w-0 flex-col gap-1 [overflow-wrap:anywhere]">
+            <div className="flex min-w-0 flex-col gap-1 wrap-anywhere">
               <h1 className="font-heading text-lg font-semibold text-balance text-foreground">
                 {draft.name || t("New automation")}
               </h1>
@@ -1005,7 +1000,6 @@ export function Automations({
                   <Button
                     type="button"
                     variant="outline"
-                    size="sm"
                     className="ml-auto h-auto min-h-7 max-w-full px-3 py-1 whitespace-normal mobile:min-h-10"
                     onClick={() => void save({ kind: "run" })}
                     disabled={working}
@@ -1120,7 +1114,6 @@ export function Automations({
                 <Button
                   type="button"
                   variant="outline"
-                  size="sm"
                   data-iori-action="automation-folder-choose"
                   onClick={() => setFolderPicker(true)}
                 >
@@ -1289,8 +1282,7 @@ export function Automations({
                     <Button
                       key={day}
                       type="button"
-                      size="sm"
-                      className="h-auto min-h-8 min-w-0 px-1 py-1 hyphens-auto whitespace-normal [overflow-wrap:anywhere] mobile:min-h-10"
+                      className="h-auto min-h-8 min-w-0 px-1 py-1 hyphens-auto whitespace-normal wrap-anywhere mobile:min-h-10"
                       variant={
                         draft.schedule.kind === "weekly" &&
                         draft.schedule.days.includes(index)
@@ -1390,7 +1382,7 @@ export function Automations({
                       field(
                         "URL",
                         <div className="flex min-w-0 flex-col gap-2">
-                          <code className="block min-w-0 overflow-x-auto rounded-md border border-border-subtle bg-terminal p-2.5 font-mono text-2xs whitespace-pre-wrap [overflow-wrap:anywhere] text-terminal-foreground">
+                          <code className="block min-w-0 overflow-x-auto rounded-md border border-border-subtle bg-terminal p-2.5 font-mono text-2xs whitespace-pre-wrap wrap-anywhere text-terminal-foreground">
                             {url}
                           </code>
                           {copyButton("url", url)}
@@ -1407,7 +1399,6 @@ export function Automations({
                           <Button
                             type="button"
                             variant="outline"
-                            size="sm"
                             data-iori-action="automation-regenerate-webhook-token"
                             onClick={() => {
                               setRegenerateError("");
@@ -1423,7 +1414,7 @@ export function Automations({
                       field(
                         "curl example",
                         <div className="flex min-w-0 flex-col gap-2">
-                          <code className="block min-w-0 overflow-x-auto rounded-md border border-border-subtle bg-terminal p-2.5 font-mono text-2xs whitespace-pre-wrap [overflow-wrap:anywhere] text-terminal-foreground">
+                          <code className="block min-w-0 overflow-x-auto rounded-md border border-border-subtle bg-terminal p-2.5 font-mono text-2xs whitespace-pre-wrap wrap-anywhere text-terminal-foreground">
                             {curl("••••••••")}
                           </code>
                           {copyButton("curl", curl(token))}

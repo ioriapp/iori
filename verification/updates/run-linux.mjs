@@ -155,7 +155,7 @@ try {
   );
   stage("saved Host and draft after restart");
   await assertDraft(client.screen, teamId);
-  await openSettingsSection(client.screen, "settings-general");
+  await openSettingsSection(client.screen, "general");
   await client.screenshot("after");
   result.phases.push("registered Host and draft retained");
   result.passed = true;

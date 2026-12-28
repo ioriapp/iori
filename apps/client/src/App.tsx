@@ -73,7 +73,8 @@ import {
   type Preferences,
   type SettingsSection,
 } from "./Settings.tsx";
-import { settingsHosts } from "./settings/SettingsNav.tsx";
+import { scopeOf } from "./settings/SettingsNav.tsx";
+import type { MobileWebUiPreselect } from "./settings/shared.tsx";
 import { Button } from "./components/ui/button.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { Textarea } from "./components/ui/textarea.tsx";
@@ -426,6 +427,10 @@ function AppContent({
     if (!settingsOpen) setEditorSettings(undefined);
   }, [settingsOpen]);
   const [settingsInitialDetail, setSettingsInitialDetail] = useState(false);
+  const [selectedHostKey, setSelectedHostKey] = useState<string>();
+  const [mobileWebUiPreselect, setMobileWebUiPreselect] =
+    useState<MobileWebUiPreselect>();
+  const [settingsRequest, setSettingsRequest] = useState(0);
   const [settingsRepository, setSettingsRepository] = useState<string>();
   const [terminalToOpen, setTerminalToOpen] = useState<{
     hostKey: string;
@@ -589,7 +594,12 @@ function AppContent({
     close: (key) => {
       const flow = uninstallFlow.getSnapshot()[key] ?? uninstallDetail;
       if (flow && ["done", "failed", "sshLost"].includes(flow.phase.type)) {
-        if (flow.phase.type === "done") setSettingsOpen(false);
+        if (
+          flow.phase.type === "done" &&
+          scopeOf(settingsSection) === "host" &&
+          selectedHostKey === key
+        )
+          setSettingsOpen(false);
         uninstallFlow.dismiss(key);
       } else uninstallFlow.close(key);
       setUninstallDetail(undefined);
@@ -626,11 +636,16 @@ function AppContent({
           ))
       ) {
         notifyUninstall(flow);
-        if (phase.type === "done") setSettingsOpen(false);
+        if (
+          phase.type === "done" &&
+          scopeOf(settingsSection) === "host" &&
+          selectedHostKey === flow.hostKey
+        )
+          setSettingsOpen(false);
         if (normal) uninstallFlow.close(flow.hostKey);
       }
     }
-  }, [uninstallFlows, t, state.removals]);
+  }, [uninstallFlows, t, state.removals, settingsSection, selectedHostKey]);
   const detailFlow = uninstallDetail
     ? (uninstallFlows.find(
         (flow) => flow.hostKey === uninstallDetail.hostKey,
@@ -641,8 +656,9 @@ function AppContent({
       !flow.closed &&
       !(
         settingsOpen &&
-        settingsSection === "version" &&
-        state.host?.publicKey === flow.hostKey
+        scopeOf(settingsSection) === "host" &&
+        selectedHostKey === flow.hostKey &&
+        state.initial?.hosts.some((host) => host.publicKey === flow.hostKey)
       ),
   );
   if (
@@ -985,8 +1001,12 @@ function AppContent({
     () =>
       externalEditorStore.setOpenSettings((target) => {
         const show = () => {
-          if (target.section === "connection")
-            void connection.selectHost(target.hostKey);
+          setSettingsRequest((value) => value + 1);
+          setSelectedHostKey(
+            target.section === "connection" ? target.hostKey : undefined,
+          );
+          setMobileWebUiPreselect(undefined);
+          setSettingsRepository(undefined);
           setSettingsInitialDetail(true);
           setSettingsSection(target.section);
           setEditorSettings(target);
@@ -1299,17 +1319,27 @@ function AppContent({
     }
   };
 
-  const onSettings = (requested?: SettingsSection) => {
-    const updateHost =
-      requested || clientUpdate.available
-        ? undefined
-        : settingsHosts(state, preferences.hostOrder).updateHost;
-    if (updateHost && updateHost.publicKey !== state.host?.publicKey)
-      void connection.selectHost(updateHost.publicKey);
-    const section = requested ?? (updateHost ? "version" : undefined);
-    setSettingsInitialDetail(section !== undefined);
-    setSettingsSection(section ?? "general");
-    setSettingsOpen(true);
+  const onSettings = (
+    section?: SettingsSection,
+    hostKey?: string,
+    path?: string,
+    preselect?: MobileWebUiPreselect,
+  ) => {
+    const show = () => {
+      setSettingsRequest((value) => value + 1);
+      setEditorSettings(undefined);
+      setSelectedHostKey(hostKey);
+      setSettingsRepository(path);
+      setMobileWebUiPreselect(preselect);
+      setSettingsInitialDetail(section !== undefined);
+      setSettingsSection(
+        section ?? (native.isProductWeb ? "display" : "general"),
+      );
+      setSettingsOpen(true);
+    };
+    if (settingsOpenRef.current && settingsCloseRef.current)
+      settingsCloseRef.current(show);
+    else show();
   };
   const saveLastWorkspaceTarget = useCallback(
     (lastWorkspaceTarget: LastWorkspaceTarget) => {
@@ -1377,9 +1407,11 @@ function AppContent({
   const invitationField = (
     <>
       <label className="m-0 grid gap-2 text-sm font-medium text-foreground mobile:short-landscape:gap-1">
-        <span>{t("Invitation")}</span>
+        <span>
+          {t(native.isProductWeb ? "Host invitation code" : "Invitation")}
+        </span>
         <Textarea
-          className="min-h-[5.125rem] resize-y font-mono text-xs [font-variant-ligatures:none] mobile:short-landscape:field-sizing-fixed"
+          className="min-h-20.5 resize-y font-mono text-xs [font-variant-ligatures:none] mobile:short-landscape:field-sizing-fixed"
           data-iori-field="invitation"
           required
           rows={4}
@@ -1426,12 +1458,19 @@ function AppContent({
   ) : invite ? null : (
     <>
       {t(
-        "Run iori-host invite on the Host or choose Settings → Devices → Invite a new device on a registered device.",
+        "Run iori-host invite on the Host or choose Settings → Host → the target Host → Devices → Invite a new device on a registered device.",
       )}{" "}
       {t(
         canScanQr
           ? "Scan the QR code or paste the invitation code."
           : "Paste the invitation code below.",
+      )}
+      {native.isProductWeb && (
+        <span className="block">
+          {t(
+            "You can also choose Mobile and WebUI → Add this Host in the PC app.",
+          )}
+        </span>
       )}
     </>
   );
@@ -1554,7 +1593,7 @@ function AppContent({
             <div className="grid grid-cols-[6.25rem_minmax(0,1fr)] gap-3">
               <dt className="text-muted-foreground">{t("Host")}</dt>
               <dd
-                className="m-0 min-w-0 font-mono text-xs text-foreground [font-variant-ligatures:none] [overflow-wrap:anywhere]"
+                className="m-0 min-w-0 font-mono text-xs text-foreground [font-variant-ligatures:none] wrap-anywhere"
                 data-iori-value="host-name"
               >
                 {invite.hostName}
@@ -1562,7 +1601,7 @@ function AppContent({
             </div>
             <div className="grid grid-cols-[6.25rem_minmax(0,1fr)] gap-3 pt-3">
               <dt className="text-muted-foreground">{t("Address")}</dt>
-              <dd className="m-0 min-w-0 font-mono text-xs text-foreground [font-variant-ligatures:none] [overflow-wrap:anywhere]">
+              <dd className="m-0 min-w-0 font-mono text-xs text-foreground [font-variant-ligatures:none] wrap-anywhere">
                 {invite.addresses.map((address) => (
                   <span className="block" key={address}>
                     {address}
@@ -1661,7 +1700,11 @@ function AppContent({
       className={cn(
         "w-full overflow-hidden bg-background text-foreground",
         notification && "invisible",
-        native.isWebRuntime ? "iori-web-viewport fixed" : "relative h-dvh",
+        native.isProductWeb
+          ? "relative h-full min-h-0"
+          : native.isWebRuntime
+            ? "iori-web-viewport fixed"
+            : "relative h-dvh",
         hasWindowChrome && "has-window-chrome",
       )}
     >
@@ -1707,7 +1750,7 @@ function AppContent({
         >
           <section
             className={cn(
-              "grid w-full max-w-[32.5rem] gap-4 py-6 max-[700px]:my-auto max-[700px]:py-4",
+              "grid w-full max-w-130 gap-4 py-6 max-[700px]:my-auto max-[700px]:py-4",
               showingInvitationInput &&
                 "mobile:short-landscape:gap-2 mobile:short-landscape:py-0",
             )}
@@ -1728,7 +1771,7 @@ function AppContent({
             ) : (
               <>
                 {registrationDescription && (
-                  <p className="m-0 text-sm leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+                  <p className="m-0 text-sm leading-relaxed text-muted-foreground wrap-anywhere">
                     {registrationDescription}
                   </p>
                 )}
@@ -1742,18 +1785,18 @@ function AppContent({
           className="onboarding-screen grid h-full w-full place-items-center overflow-auto p-6 max-[700px]:items-start max-[700px]:p-4.5 in-[.has-window-chrome]:pt-(--window-caption-height)"
           data-iori-view="revoked"
         >
-          <section className="grid w-full max-w-[32.5rem] gap-4 py-6 max-[700px]:my-auto max-[700px]:py-4">
+          <section className="grid w-full max-w-130 gap-4 py-6 max-[700px]:my-auto max-[700px]:py-4">
             <span className="w-fit font-heading text-lg font-semibold tracking-tight text-foreground">
               iori
             </span>
-            <h1 className="m-0 font-heading text-xl font-semibold text-foreground [overflow-wrap:anywhere]">
+            <h1 className="m-0 font-heading text-xl font-semibold text-foreground wrap-anywhere">
               {t(
                 native.isProductWeb
                   ? "This iori-web server’s registration with {host} was revoked."
                   : "This device’s registration with {host} was revoked.",
               ).replace("{host}", () => state.host!.hostName)}
             </h1>
-            <p className="m-0 text-sm leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+            <p className="m-0 text-sm leading-relaxed text-muted-foreground wrap-anywhere">
               {t("Get a new invitation and register again.")}
             </p>
             <div className="flex flex-wrap items-center gap-2">
@@ -1783,21 +1826,17 @@ function AppContent({
           onMaintenanceClisReader={onMaintenanceClisReader}
           colorScheme={resolvedTheme}
           onOpenBrowserPreviewSettings={(hostKey) => {
-            void connection.selectHost(hostKey);
-            onSettings("browserPreview");
+            onSettings("browserPreview", hostKey);
           }}
           onOpenIntegrations={(hostKey) => {
-            void connection.selectHost(hostKey);
-            onSettings("integrations");
+            onSettings("integrations", hostKey);
           }}
           onOpenWorkspaceSettings={(
             hostKey,
             workspacePath,
             section = "git",
           ) => {
-            void connection.selectHost(hostKey);
-            setSettingsRepository(workspacePath);
-            onSettings(section);
+            onSettings(section, hostKey, workspacePath);
           }}
           terminalToOpen={terminalToOpen}
           state={state}
@@ -1807,15 +1846,13 @@ function AppContent({
           staleNote={staleNote}
           onSettings={(hostKey, repositoryPath, section) => {
             if (hostKey && repositoryPath) {
-              void connection.selectHost(hostKey);
-              setSettingsRepository(repositoryPath);
-              onSettings(section ?? "commands");
+              onSettings(section ?? "commands", hostKey, repositoryPath);
             } else if (hostKey) {
-              void connection.selectHost(hostKey);
               onSettings(
                 hostNeedsUpdate(state.observedHosts[hostKey])
                   ? "version"
                   : "connection",
+                hostKey,
               );
             } else onSettings();
           }}
@@ -1830,13 +1867,10 @@ function AppContent({
               {...props}
               locale={language}
               onOpenIntegrations={(hostKey) => {
-                void connection.selectHost(hostKey);
-                onSettings("integrations");
+                onSettings("integrations", hostKey);
               }}
               onOpenWorkspaceSettings={(hostKey, workspacePath) => {
-                void connection.selectHost(hostKey);
-                setSettingsRepository(workspacePath);
-                onSettings("git");
+                onSettings("git", hostKey, workspacePath);
               }}
             />
           )}
@@ -1908,7 +1942,7 @@ function AppContent({
         >
           <DialogContent
             className={cn(
-              "w-[min(32.5rem,calc(100vw-2rem))] max-w-[calc(100vw-2rem)] sm:max-w-[32.5rem]",
+              "w-[min(32.5rem,calc(100vw-2rem))] max-w-[calc(100vw-2rem)] sm:max-w-130",
               !invite &&
                 "mobile:short-landscape:gap-2 mobile:short-landscape:pb-2",
             )}
@@ -1927,7 +1961,7 @@ function AppContent({
       )}
       <Dialog open={discardAddHost} onOpenChange={setDiscardAddHost}>
         <DialogContent
-          className="w-[min(32.5rem,calc(100vw-2rem))] max-w-[calc(100vw-2rem)] sm:max-w-[32.5rem]"
+          className="w-[min(32.5rem,calc(100vw-2rem))] max-w-[calc(100vw-2rem)] sm:max-w-130"
           data-iori-view="discard-add-host-confirmation"
         >
           <DialogHeader>
@@ -1957,7 +1991,7 @@ function AppContent({
       </Dialog>
       {(!state.host || onlyHostRevoked) && (
         <Button
-          className="app-settings-trigger absolute top-3 right-3 z-(--z-popover) border border-border bg-card mobile:size-[44px] in-[.has-window-chrome]:top-[calc(var(--window-caption-height)+0.75rem)]"
+          className="app-settings-trigger absolute top-3 right-3 z-(--z-popover) border border-border bg-card mobile:size-touch-lg in-[.has-window-chrome]:top-[calc(var(--window-caption-height)+0.75rem)]"
           variant="ghost"
           size="icon"
           data-iori-action="settings-open"
@@ -1965,14 +1999,17 @@ function AppContent({
           title={t("Settings")}
           onClick={() => onSettings()}
         >
-          <SettingsIcon aria-hidden="true" />
-          <UpdateMark
-            t={t}
-            available={
-              Boolean(clientUpdate.available) ||
-              Object.values(state.observedHosts).some(hostNeedsUpdate)
-            }
-          />
+          <span className="relative inline-flex">
+            <SettingsIcon aria-hidden="true" />
+            <UpdateMark
+              corner
+              t={t}
+              available={
+                Boolean(clientUpdate.available) ||
+                Object.values(state.observedHosts).some(hostNeedsUpdate)
+              }
+            />
+          </span>
         </Button>
       )}
       <Dialog
@@ -2011,7 +2048,7 @@ function AppContent({
       </Dialog>
       <Dialog open={addHostChoiceOpen} onOpenChange={setAddHostChoiceOpen}>
         <DialogContent
-          className="w-[min(32.5rem,calc(100vw-2rem))] max-w-[calc(100vw-2rem)] sm:max-w-[32.5rem]"
+          className="w-[min(32.5rem,calc(100vw-2rem))] max-w-[calc(100vw-2rem)] sm:max-w-130"
           data-iori-view="host-choices"
         >
           <DialogHeader>
@@ -2031,7 +2068,9 @@ function AppContent({
       {setupStarted && state.initial && (
         <HostSetupDialog
           open={setupOpen}
-          onOpenMobileWebUi={() => onSettings("mobileWebUi")}
+          onOpenMobileWebUi={(target) =>
+            onSettings("mobileWebUi", target.hostPublicKey, undefined, target)
+          }
           deviceName={state.initial.deviceName}
           t={t}
           onClose={(background = false) => {
@@ -2059,20 +2098,30 @@ function AppContent({
       <ConnectedHostUpdates
         t={t}
         onOpenTerminal={(hostKey, terminalId) => {
-          setSettingsOpen(false);
-          setTerminalToOpen({ hostKey, terminalId, nonce: Date.now() });
+          const show = () =>
+            setTerminalToOpen({ hostKey, terminalId, nonce: Date.now() });
+          if (settingsOpenRef.current && settingsCloseRef.current)
+            settingsCloseRef.current(show);
+          else show();
         }}
       />
       <ExternalEditorDialog t={t} onDefaultEditorChange={saveDefault} />
       <SettingsDialog
+        key={settingsRequest}
+        selectedHostKey={selectedHostKey}
+        onHostChange={setSelectedHostKey}
+        mobileWebUiPreselect={mobileWebUiPreselect}
         editorSettings={editorSettings}
         uninstallActions={uninstallActions}
         onUninstallClose={() => setUninstallDetail(undefined)}
         repositoryPath={settingsRepository}
         onRepositoryChange={setSettingsRepository}
         onOpenTerminal={(hostKey, terminalId) => {
-          setSettingsOpen(false);
-          setTerminalToOpen({ hostKey, terminalId, nonce: Date.now() });
+          const show = () =>
+            setTerminalToOpen({ hostKey, terminalId, nonce: Date.now() });
+          if (settingsOpenRef.current && settingsCloseRef.current)
+            settingsCloseRef.current(show);
+          else show();
         }}
         state={state}
         open={settingsOpen}
@@ -2101,7 +2150,6 @@ function AppContent({
         onRetryPreferences={retryPreferences}
         language={language}
         t={t}
-        disconnectedSeconds={disconnectedSeconds}
         onNestedBack={setNestedBack}
         onRegisterNewHost={registerNewHost}
       />
@@ -2113,7 +2161,6 @@ function AppContent({
           <span>{t("Could not save the registration. Retry saving.")}</span>
           <Button
             variant="outline"
-            size="sm"
             data-iori-action="retry-save"
             onClick={() => void connection.retrySave()}
           >

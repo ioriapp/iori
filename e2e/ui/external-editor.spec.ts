@@ -346,7 +346,7 @@ test(
     });
     await settings.click();
     await expect(editor).toContainText("Sublime Text");
-    await button(page, "Connection").click();
+    await page.getByRole("tab", { name: /^Host\b/ }).click();
     await expect(ssh).toHaveValue("build-alias");
     const remove = button(page, "Remove from list");
     const confirm = page.getByRole("dialog", {
@@ -477,7 +477,7 @@ test.describe("WebUI", () => {
       await registerWebHost(page, app);
       await hiddenActions(page, app, false);
       await expect(button(page, "General")).toHaveCount(0);
-      await button(page, "Connection").click();
+      await page.getByRole("tab", { name: /^Host\b/ }).click();
       await expect(
         page.getByText("External editor", { exact: true }),
       ).toHaveCount(0);

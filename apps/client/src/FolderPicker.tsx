@@ -471,7 +471,7 @@ function FolderPickerContent({
 
   return (
     <DialogContent
-      className="top-[calc(var(--iori-viewport-top,0px)+min(8dvh,4rem))]! max-h-[calc(var(--iori-viewport-height,100dvh)-min(8dvh,4rem)-1rem)]! w-[min(35rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] translate-y-0 overflow-hidden rounded-lg short-landscape:gap-2 short-landscape:py-2 border border-border bg-popover shadow-md sm:max-w-[35rem] max-md:[&_button]:min-h-11 max-md:[&_[data-slot=select-trigger]]:min-h-11 [@media(pointer:coarse)]:[&_button]:min-h-11 [@media(pointer:coarse)]:[&_[data-slot=select-trigger]]:min-h-11"
+      className="top-[calc(var(--iori-viewport-top,0px)+min(8dvh,4rem))]! max-h-[calc(var(--iori-viewport-height,100dvh)-min(8dvh,4rem)-1rem)]! w-[min(35rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] translate-y-0 overflow-hidden rounded-lg short-landscape:gap-2 short-landscape:py-2 border border-border bg-popover shadow-md sm:max-w-140 max-md:[&_button]:min-h-11 max-md:[&_[data-slot=select-trigger]]:min-h-11 [@media(pointer:coarse)]:[&_button]:min-h-11 [@media(pointer:coarse)]:[&_[data-slot=select-trigger]]:min-h-11"
       data-iori-view="folder-picker"
       {...(tab === "recent" && { "aria-describedby": undefined })}
       onOpenAutoFocus={(event) => {
@@ -503,7 +503,7 @@ function FolderPickerContent({
             >
               <SelectValue />
             </SelectTrigger>
-            <SelectContent className="z-[90] w-(--radix-select-trigger-width) min-w-0 max-w-[calc(100vw-1.5rem)] [&_[data-radix-select-viewport]]:w-full [&_[data-radix-select-viewport]]:min-w-0">
+            <SelectContent className="z-90 w-(--radix-select-trigger-width) min-w-0 max-w-[calc(100vw-1.5rem)] [&_[data-radix-select-viewport]]:w-full [&_[data-radix-select-viewport]]:min-w-0">
               {hosts.map((host) => (
                 <SelectItem
                   key={host.publicKey}
@@ -622,7 +622,6 @@ function FolderPickerContent({
                       </p>
                       <Button
                         variant="outline"
-                        size="sm"
                         onClick={() => {
                           setSuggestionsError("");
                           setSuggestionsRetry((value) => value + 1);
@@ -634,11 +633,7 @@ function FolderPickerContent({
                   ) : (
                     searchTerm && <p>{t("No matching recent folders")}</p>
                   )}
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => selectTab("browse")}
-                  >
+                  <Button variant="outline" onClick={() => selectTab("browse")}>
                     {t("Browse folders")}
                   </Button>
                 </div>
@@ -779,7 +774,7 @@ function FolderPickerContent({
                       <div className="grid min-w-0 gap-2">
                         <p
                           className={cn(
-                            "m-0 [overflow-wrap:anywhere]",
+                            "m-0 wrap-anywhere",
                             error !== connectionFailure &&
                               "text-status-failed-text",
                           )}
@@ -789,7 +784,6 @@ function FolderPickerContent({
                         {retryLabel && (
                           <Button
                             variant="outline"
-                            size="sm"
                             className="justify-self-start"
                             onClick={() => {
                               setError("");
@@ -930,7 +924,7 @@ function FolderPickerContent({
           >
             <DialogHeader>
               <DialogTitle>{t("Create folder")}</DialogTitle>
-              <DialogDescription className="[overflow-wrap:anywhere]">
+              <DialogDescription className="wrap-anywhere">
                 {t(
                   purpose === "select"
                     ? 'Folder not found. Create and use "{name}"?'

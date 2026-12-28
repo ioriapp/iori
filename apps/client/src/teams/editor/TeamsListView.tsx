@@ -1,3 +1,4 @@
+import { ItemButton } from "../../components/ui/item-button.tsx";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowLeftRight, Check, Plus, Users } from "lucide-react";
 import { AsyncState } from "../../components/AsyncState.tsx";
@@ -64,9 +65,9 @@ export function TeamsListView({
         key={record.saved.id}
         className="flex items-start justify-between gap-3 px-2 py-3 transition-colors [@media(hover:hover)]:hover:bg-accent/40"
       >
-        <button
-          type="button"
-          className="team-list-open flex min-w-0 flex-1 cursor-pointer flex-col gap-1 text-left [overflow-wrap:anywhere] outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+        <ItemButton
+          kind="row"
+          className="team-list-open flex-1 flex-col gap-1 wrap-anywhere"
           data-iori-team-id={record.saved.id}
           onClick={() => onOpenTeam(record.saved.id)}
         >
@@ -111,7 +112,7 @@ export function TeamsListView({
               </Badge>
             )}
           </div>
-        </button>
+        </ItemButton>
 
         <div className="shrink-0 pt-0.5">
           <ActionsMenu label="Team actions" triggerClassName="max-md:size-11">
@@ -123,7 +124,7 @@ export function TeamsListView({
   };
 
   return (
-    <div className="mx-auto flex w-full max-w-[960px] flex-col gap-6 px-6 py-5 max-md:px-4 max-md:py-4">
+    <div className="mx-auto flex w-full max-w-240 flex-col gap-6 px-6 py-5 max-md:px-4 max-md:py-4">
       <FlatPageHeader
         title={t("Teams")}
         bordered={false}
@@ -133,7 +134,6 @@ export function TeamsListView({
             <Button
               type="button"
               variant="outline"
-              size="sm"
               className="max-md:min-h-11"
               data-iori-action="team-replace-model"
               onClick={onReplaceModel}
@@ -143,7 +143,6 @@ export function TeamsListView({
             </Button>
             <Button
               type="button"
-              size="sm"
               className="max-md:min-h-11"
               onClick={onNewTeam}
             >
@@ -196,14 +195,14 @@ export function TeamsListView({
             >
               <SelectValue />
             </SelectTrigger>
-            <SelectContent className="w-[var(--radix-select-trigger-width)]">
+            <SelectContent className="w-(--radix-select-trigger-width)">
               {["none", ...defaultChoices.map((record) => record.saved.id)].map(
                 (id) => (
                   <SelectItem
                     value={id}
                     key={id}
                     data-iori-default-team={id}
-                    className="min-h-7 whitespace-normal [overflow-wrap:anywhere] mobile:min-h-10"
+                    className="min-h-7 whitespace-normal wrap-anywhere mobile:min-h-10"
                   >
                     {id === "none"
                       ? t("None")

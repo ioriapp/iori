@@ -67,7 +67,7 @@ export function WorktreeActivity({
 
   return (
     <span
-      className="nav-activity-summary relative ml-auto w-max max-w-[45%] min-w-0 shrink-0 overflow-hidden text-xs text-muted-foreground"
+      className="nav-activity-summary relative ml-auto w-max max-w-9/20 min-w-0 shrink-0 overflow-hidden text-xs text-muted-foreground"
       ref={container}
       role="img"
       aria-label={description}

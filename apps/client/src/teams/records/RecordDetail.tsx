@@ -1,3 +1,4 @@
+import { ItemButton } from "../../components/ui/item-button.tsx";
 import { Fragment } from "react";
 import { ArrowLeft } from "lucide-react";
 import {
@@ -60,7 +61,7 @@ export function RecordDetail({
           <Button
             type="button"
             variant="ghost"
-            size="icon-sm"
+            size="icon"
             className="text-muted-foreground hover:text-foreground [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
             aria-label={t("Back")}
             onClick={onClose}
@@ -142,16 +143,16 @@ export function RecordDetail({
               >
                 <article className="py-3.5">
                   <CollapsibleTrigger asChild>
-                    <button
-                      type="button"
-                      className="group flex w-full cursor-pointer flex-col gap-1.5 rounded-xs text-left text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                    <ItemButton
+                      kind="row"
+                      className="group w-full flex-col gap-1.5 rounded-xs text-xs"
                       data-iori-record-task={task.id}
                       aria-expanded={expanded === task.id}
                     >
                       <time className="text-2xs tabular-nums text-muted-foreground">
                         {new Date(task.createdAt).toLocaleDateString(language)}
                       </time>
-                      <strong className="text-sm font-medium text-foreground group-hover:underline group-hover:underline-offset-3 [overflow-wrap:anywhere]">
+                      <strong className="text-sm font-medium text-foreground group-hover:underline group-hover:underline-offset-3 wrap-anywhere">
                         {task.title}
                         {handoff && (
                           <Badge
@@ -182,7 +183,7 @@ export function RecordDetail({
                       <span className="flex flex-wrap items-center gap-1.5 leading-relaxed text-foreground">
                         <Badge variant={decisionVariant}>{decisionLabel}</Badge>
                         {task.reason && (
-                          <span className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                          <span className="text-xs text-muted-foreground wrap-anywhere">
                             {task.reason}
                           </span>
                         )}
@@ -197,7 +198,7 @@ export function RecordDetail({
                           ))}
                         </small>
                       )}
-                    </button>
+                    </ItemButton>
                   </CollapsibleTrigger>
                   <CollapsibleContent>
                     <div className="mt-3">

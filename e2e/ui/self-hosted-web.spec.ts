@@ -81,9 +81,48 @@ test.describe("iPhone のブラウザ登録", () => {
       await expect(page).toHaveURL(url.origin + "/");
       await page.getByRole("button", { name: "Register", exact: true }).tap();
       await expect(registration(page)).toBeHidden();
+      const banner = page
+        .getByRole("status")
+        .filter({ hasText: "Add to Home Screen in Safari" });
+      await expect(banner).toBeVisible();
+      await expect(page.getByLabel("Host invitation code")).toBeVisible();
+      await expect(page.getByText(/Browser registered/)).toHaveCount(0);
+      await banner.getByRole("button", { name: "Close" }).tap();
+      await expect(banner).toBeHidden();
     },
   );
 });
+
+test(
+  "Androidのブラウザでは登録直後だけChromeの案内を表示し、閉じられる",
+  { tag: ["@phone", "@web-only"] },
+  async ({ page, app }) => {
+    await register(page, app.url, "Android");
+    const banner = page
+      .getByRole("status")
+      .filter({ hasText: "install iori from the Chrome menu" });
+    await expect(banner).toBeVisible();
+    await banner.getByRole("button", { name: "Close" }).tap();
+    await expect(banner).toBeHidden();
+    await page.reload();
+    await expect(page.getByLabel("Host invitation code")).toBeVisible();
+    await expect(banner).toHaveCount(0);
+    await expect(page.getByText(/Browser registered/)).toHaveCount(0);
+  },
+);
+
+test(
+  "ホーム画面から起動したアプリでは登録後にインストールを案内しない",
+  { tag: ["@phone", "@web-only"] },
+  async ({ page, app }) => {
+    await page.addInitScript(() =>
+      Object.defineProperty(navigator, "standalone", { value: true }),
+    );
+    await register(page, app.url, "Home Screen");
+    await expect(page.getByLabel("Host invitation code")).toBeVisible();
+    await expect(page.getByText(/This browser is registered/)).toHaveCount(0);
+  },
+);
 
 async function upload(page: Page, body: string) {
   const uploads = page.getByRole("treeitem", { name: "uploads", exact: true });
@@ -122,7 +161,7 @@ const draft = (page: Page) =>
 
 async function revokeCurrentBrowser(page: Page) {
   await settings(page);
-  await page.getByRole("button", { name: "Browsers", exact: true }).click();
+  await page.getByRole("tab", { name: "Browsers", exact: true }).click();
   const revoke = { name: "Revoke registration" };
   const current = page
     .getByRole("listitem")
@@ -135,9 +174,38 @@ async function revokeCurrentBrowser(page: Page) {
   });
   await expect(dialog).toContainText("Desk");
   await expect(dialog).toContainText("iori-web invite");
+  await expect(dialog).toContainText(
+    "All browsers and Home Screen apps using this registration will disconnect.",
+  );
   await dialog.getByRole("button", revoke).click();
   await expect(registration(page)).toBeVisible();
 }
+
+test(
+  "招待リンクから登録中に通信が切れても、コードを再入力せずに登録し直せる",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ app, page }) => {
+    await page.route("**/api/invites/accept", (route) => route.abort(), {
+      times: 1,
+    });
+    await page.goto(app.url);
+    const device = page.getByLabel("Device name");
+    await device.fill("Laptop");
+    const submit = page.getByRole("button", { name: "Register", exact: true });
+    await submit.click();
+    await expect(page.getByText(/Could not connect to iori-web/)).toBeVisible();
+    await expect(
+      page.getByText(new URL(app.url).origin, { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByLabel("Invitation", { exact: true })).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Scan QR code" }),
+    ).toHaveCount(0);
+    await expect(device).toHaveValue("Laptop");
+    await submit.click();
+    await expect(page.getByLabel("Host invitation code")).toBeVisible();
+  },
+);
 
 test(
   "ブラウザ登録中に配色と招待リンクの変更を反映し、リンクの貼り付けでも登録できる",
@@ -156,21 +224,61 @@ test(
       page.getByText("This connection is not encrypted.", { exact: false }),
     ).toBeVisible();
     await expect(page.getByText(/clipboard access/i)).toHaveCount(0);
-    const issue = page.getByText(/Use an invitation from iori-web invite/);
+    const issue = page.getByText(
+      "In the PC app, open Mobile and WebUI and choose Invite a new browser.",
+    );
     await expect(issue).toBeVisible();
-    await page.goto(app.url);
-    await expect(field).toHaveValue(code);
-    await expect(page).toHaveURL(url.origin + "/");
+    const cli = page.getByText(/run iori-web invite/);
+    await expect(cli).toBeHidden();
+    await page.getByText("Other ways to get an invitation").click();
+    await expect(cli).toBeVisible();
     await expect(
-      page.getByText("Enter a device name to register this browser."),
+      page.getByText(/In a registered browser, choose Settings/),
     ).toBeVisible();
+    await page.goto(url.origin + "/#invite=expired");
+    await expect(page).toHaveURL(url.origin + "/");
+    await expect(page.getByText(url.origin, { exact: true })).toBeVisible();
+    await expect(field).toHaveCount(0);
+    const scan = page.getByRole("button", { name: "Scan QR code" });
+    await expect(scan).toHaveCount(0);
     await expect(issue).toHaveCount(0);
-    await field.clear();
+    await expect(cli).toHaveCount(0);
+    const name = page.getByLabel("Device name");
+    await name.fill("Laptop");
+    const submit = page.getByRole("button", { name: "Register", exact: true });
+    await submit.click();
+    await expect(
+      page.getByText(/This invitation cannot be used/),
+    ).toBeVisible();
+    await expect(name).toHaveValue("Laptop");
+    await expect(scan).toBeVisible();
+    const other = "https://other.example/#invite=" + code;
+    await field.fill(other);
+    await expect(field).toHaveValue(other);
+    const destinationError = page.getByText(
+      /This invitation link is for another WebUI/,
+    );
+    await expect(destinationError).toBeVisible();
+    await name.fill("Desk");
+    await expect(destinationError).toBeVisible();
+    await expect(submit).toBeDisabled();
+    await field.fill("https://");
+    await expect(field).toHaveValue("https://");
+    await field.fill("iori://pair/" + code);
+    await expect(destinationError).toHaveCount(0);
+    await expect(
+      page.getByText("Check the invitation and paste it again."),
+    ).toBeVisible();
+    await expect(submit).toBeDisabled();
     await field.fill(app.url);
     await expect(field).toHaveValue(code);
-    await page.getByLabel("Device name").fill("Laptop");
-    await page.getByRole("button", { name: "Register", exact: true }).click();
-    await expect(registration(page)).toBeHidden();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    await submit.click();
+    await expect(page.getByLabel("Host invitation code")).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Connect to a Host" }),
+    ).toBeVisible();
+    await expect(page.getByText(/This browser is registered/)).toHaveCount(0);
   },
 );
 
@@ -183,12 +291,22 @@ test(
       page.getByRole("button", { name: / Connected$/ }),
     ).toBeVisible();
     await settings(page);
-    await page.getByRole("button", { name: "Browsers", exact: true }).click();
+    await page.getByRole("tab", { name: "Browsers", exact: true }).click();
     await page.getByRole("button", { name: "Invite a new browser" }).click();
     const link = await page
       .getByLabel("Invitation link", { exact: true })
       .inputValue();
     await page.locator('[data-iori-action="settings-close"]').click();
+    const alreadyRegistered = await page.context().newPage();
+    await alreadyRegistered.goto(link);
+    await expect(alreadyRegistered).toHaveURL(new URL("/", link).href);
+    const notice = alreadyRegistered
+      .getByRole("status")
+      .filter({ hasText: "This browser is already registered." });
+    await expect(notice).toBeVisible();
+    await notice.getByRole("button", { name: "Close" }).click();
+    await expect(notice).toBeHidden();
+    await alreadyRegistered.close();
     const other = await app.addHost();
     const context = await browser.newContext({ locale: "en-US" });
     try {
@@ -196,14 +314,15 @@ test(
       await register(second, link, "Tablet");
       const add = async (target: Page) => {
         await settings(target);
+        await target.getByRole("tab", { name: "Host", exact: true }).click();
         await target
           .getByRole("dialog", { name: "Settings" })
-          .getByRole("button", { name: "Add iori Host", exact: true })
+          .getByRole("button", { name: "Add Host", exact: true })
           .click();
       };
       const enter = async (target: Page, code: string) => {
         await target
-          .getByRole("textbox", { name: "Invitation", exact: true })
+          .getByRole("textbox", { name: "Host invitation code", exact: true })
           .fill(code);
         await target
           .getByRole("button", { name: "Continue", exact: true })
@@ -281,7 +400,7 @@ test(
       .click();
     await expect(dialog).toBeHidden();
     await page
-      .getByRole("textbox", { name: "Invitation", exact: true })
+      .getByRole("textbox", { name: "Host invitation code", exact: true })
       .fill(app.inviteText);
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     await expect(page.locator('[data-iori-value="host-name"]')).toHaveText(
@@ -657,7 +776,7 @@ test(
     await settings(page);
     await theme(page).click();
     await page.getByRole("option", { name: "Dark", exact: true }).click();
-    await page.getByRole("button", { name: "Browsers", exact: true }).click();
+    await page.getByRole("tab", { name: "Browsers", exact: true }).click();
     await page.getByRole("button", { name: "Invite a new browser" }).click();
     await expect(
       page
@@ -702,7 +821,7 @@ test(
       await expect(draft(page)).toHaveValue("first browser draft");
       await page.setViewportSize(desktop);
       await settings(page);
-      await page.getByRole("button", { name: "Browsers", exact: true }).click();
+      await page.getByRole("tab", { name: "Browsers", exact: true }).click();
       await page
         .getByRole("listitem")
         .filter({ hasText: "Tablet" })
@@ -736,7 +855,9 @@ test(
       await expect(registration(second)).toBeVisible();
       await expect(page.getByText("Tablet", { exact: true })).toBeHidden();
       await expect(
-        page.getByText("This browser", { exact: true }),
+        page
+          .getByRole("tabpanel", { name: "Browsers" })
+          .getByText("This browser", { exact: true }),
       ).toBeVisible();
     } finally {
       await context.close();

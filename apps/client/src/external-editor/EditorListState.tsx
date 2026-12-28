@@ -34,7 +34,6 @@ export function EditorListState({
         <Button
           type="button"
           variant="outline"
-          size="sm"
           onClick={externalEditorStore.refresh}
         >
           {t("Reload")}

@@ -11,8 +11,8 @@ pub(super) struct Config {
     pub listen: String,
 }
 impl Config {
-    pub fn port(&self) -> Option<u16> {
-        self.listen.strip_prefix("127.0.0.1:")?.parse().ok()
+    pub fn listener(&self) -> Option<(super::ListenScope, u16)> {
+        super::ListenScope::parse(&self.listen)
     }
 }
 

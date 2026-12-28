@@ -22,7 +22,7 @@ export function TeamSaveStatus({
     return (
       <span
         role="alert"
-        className="text-xs font-medium text-status-failed-text [overflow-wrap:anywhere]"
+        className="text-xs font-medium text-status-failed-text wrap-anywhere"
       >
         {t(saveMessage)}
       </span>
@@ -34,7 +34,7 @@ export function TeamSaveStatus({
       role="status"
       className={cn(
         "mobile:h-auto mobile:min-h-5 mobile:shrink mobile:px-1 mobile:text-center mobile:leading-tight",
-        dirty && "mobile:whitespace-normal mobile:[overflow-wrap:anywhere]",
+        dirty && "mobile:whitespace-normal mobile:wrap-anywhere",
       )}
     >
       {t(dirty ? "Unsaved changes" : saveMessage || "Saved")}
@@ -83,13 +83,13 @@ export function TeamDetailHeader({
           <Button
             type="button"
             variant="ghost"
-            size={isMobile ? "icon-touch" : "sm"}
+            size={isMobile ? "icon" : "default"}
             title={team.name}
             aria-label={isMobile ? t("Back") : team.name}
             onClick={onBack}
             className={cn(
               "text-muted-foreground hover:text-foreground",
-              isMobile ? "size-[44px]" : "h-7 min-w-0 max-w-52 shrink px-1.5",
+              !isMobile && "min-w-0 max-w-52 shrink px-1.5",
             )}
           >
             <ArrowLeft
@@ -105,7 +105,7 @@ export function TeamDetailHeader({
           </Button>
           {!isMobile && (
             <>
-              <h1 className="m-0 min-w-0 font-heading text-base font-semibold text-foreground [overflow-wrap:anywhere]">
+              <h1 className="m-0 min-w-0 font-heading text-base font-semibold text-foreground wrap-anywhere">
                 {detailTitle}
               </h1>
               <span className="text-xs tabular-nums text-muted-foreground">
@@ -126,8 +126,8 @@ export function TeamDetailHeader({
           <Button
             type="button"
             variant="outline"
-            size={isMobile ? "icon-touch" : "sm"}
-            className="team-history-button mobile:size-[44px]"
+            size={isMobile ? "icon" : "default"}
+            className="team-history-button"
             data-iori-action="team-history"
             aria-label={isMobile ? t("History") : undefined}
             onClick={onOpenHistory}
@@ -142,11 +142,10 @@ export function TeamDetailHeader({
           <Button
             type="button"
             variant="outline"
-            size="sm"
             aria-label={t("Undo")}
             disabled={!dirty || working}
             onClick={onUndo}
-            className="mobile:h-[44px] mobile:@max-[24rem]/actions:w-[44px] mobile:@max-[24rem]/actions:px-0"
+            className="mobile:@max-[24rem]/actions:w-touch-lg mobile:@max-[24rem]/actions:px-0"
           >
             <RotateCcw className="size-3.5 mobile:size-4" aria-hidden="true" />
             <span className="mobile:@max-[24rem]/actions:hidden">
@@ -157,11 +156,10 @@ export function TeamDetailHeader({
           <Button
             type="button"
             variant="default"
-            size="sm"
             disabled={!dirty || working}
             aria-label={t("Save")}
             pending={workingOn === "save"}
-            className="team-save-button mobile:h-10 mobile:min-w-[44px] mobile:px-3 mobile:text-sm mobile:@max-[19rem]/actions:px-0"
+            className="team-save-button mobile:min-w-touch-lg mobile:px-3 mobile:text-sm mobile:@max-[19rem]/actions:px-0"
             data-iori-action="team-save"
             onClick={onSave}
           >
@@ -174,13 +172,7 @@ export function TeamDetailHeader({
             </span>
           </Button>
 
-          <ActionsMenu
-            label="Team actions"
-            size={isMobile ? "icon-touch" : "icon-sm"}
-            triggerClassName="mobile:size-[44px]"
-          >
-            {renderTeamMenu()}
-          </ActionsMenu>
+          <ActionsMenu label="Team actions">{renderTeamMenu()}</ActionsMenu>
         </div>
       </header>
 

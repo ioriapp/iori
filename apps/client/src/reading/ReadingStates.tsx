@@ -28,12 +28,12 @@ export function ReadingLoading({
     return () => window.clearTimeout(timer);
   }, [delayMs]);
 
-  if (!shown) return null;
   return (
     <div
       role="status"
       aria-live="polite"
       className={cn(
+        !shown && "invisible",
         "flex flex-col bg-background",
         compact ? "px-3 py-2.5" : "min-h-0 flex-1 px-4 py-4",
         className,

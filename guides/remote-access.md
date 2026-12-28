@@ -6,10 +6,17 @@
 
 Use the [self-hosted WebUI](self-hosted-webui.md) on Android or iPhone. Whether your Host runs on Windows, Linux or macOS (Apple Silicon), your phone connects to the WebUI server (`iori-web`). Never expose the WebUI directly to the internet.
 
-1. Install [Tailscale](https://tailscale.com/download) on your phone and a WebUI server that can reach your Host. Connect both devices to the same Tailscale network (tailnet).
-2. Use [Tailscale Serve](self-hosted-webui.md#1-set-up-https-with-tailscale-serve) on the server to get an HTTPS URL without a custom domain or manual reverse proxy setup. Set `--public-url` to the URL it prints and [start `iori-web`](self-hosted-webui.md#2-install-and-start-iori-web).
-3. Open that URL on your phone, [register your browser](self-hosted-webui.md#3-register-your-browser) and [add your Host](self-hosted-webui.md#4-add-a-host). For notifications on iPhone, choose **Share → Add to Home Screen** in Safari, turn on **Open as Web App**, tap **Add** and open it from the Home Screen before registering.
-4. When away, connect to Tailscale and open the same URL or home screen icon. If it won’t open, check the VPN access policy and the configured WebUI URL. An iroh relay cannot forward HTTPS traffic from your browser.
+1. Install [Tailscale](https://tailscale.com/download) on your phone and the PC or server that will run the WebUI. Connect both devices to the same Tailscale network (tailnet).
+2. In the Windows, Linux or macOS desktop app, open **Settings → Mobile and WebUI** and [choose where to install the WebUI](self-hosted-webui.md#choose-where-to-install-the-webui).
+   - **To keep working with your laptop closed**, select **Remote Linux server (SSH)** and specify an always-on Linux x64 server. [Install the Host on that server](getting-started.md#install-over-ssh-from-the-desktop-app) so you can continue working from your phone.
+   - **If you leave your PC running**, select **This PC** (**This Mac** on macOS). The WebUI keeps running after you close the desktop app. You can’t connect while the PC is asleep or off.
+
+   Choose **Tailscale Serve (recommended)** and [set up persistent forwarding](self-hosted-webui.md#1-set-up-https-with-tailscale-serve) on the machine running the WebUI. Check the box to add the Host on that machine if needed, then select **Install and invite**.
+
+   For Linux ARM64 or Docker, skip the desktop setup. [Set up persistent forwarding](self-hosted-webui.md#1-set-up-https-with-tailscale-serve), start the WebUI with [Docker Compose](self-hosted-webui.md#docker-compose) and [issue a browser invitation](self-hosted-webui.md#register-your-first-browser).
+
+3. Scan the [invitation QR code](self-hosted-webui.md#3-register-your-browser) once with your phone’s camera, open the link in Safari on iPhone or Chrome on Android and enter a device name to register your browser. For notifications on iPhone, after registration choose **Share → Add to Home Screen**, turn on **Open as Web App** if shown and tap **Add**. Open iori from the Home Screen. [Add your Host](self-hosted-webui.md#4-add-a-host) if you haven’t already.
+4. When away, connect to Tailscale and open the WebUI URL or tap the home screen icon. If it won’t open, check the VPN access policy and the configured WebUI URL. An iroh relay cannot forward HTTPS traffic from your browser.
 
 Enable [push notifications](self-hosted-webui.md#push-notifications) to receive alerts while the WebUI is closed. Opening the conversation requires access to the WebUI. We no longer distribute APKs. If you use the Android app, see [how to switch](self-hosted-webui.md#switch-from-the-android-app).
 
@@ -23,7 +30,7 @@ If iori Host runs inside WSL, first follow [Running iori Host in WSL](wsl.md) fo
 
 1. Install Tailscale on the Host PC and client PC, then sign in to the same tailnet. Confirm that both devices are online.
 2. On a Windows Host, open iori Client on the Host PC and select **Allow connections from other devices** in the Host's **Connection** settings. Approve the Windows prompt. This iori firewall rule applies to all network profiles and does not restrict network interfaces, including VPN interfaces. On Linux and macOS, allow incoming UDP traffic to the port listed in the Host's **Connection** settings if its firewall blocks it.
-3. With Tailscale running on the Host PC, use a registered iori Client to open **Devices** and select **Invite a new device**. On your client PC, open iori Client, choose **Connect with an invitation**, then paste the invitation code.
+3. With Tailscale running on the Host PC, open **Settings → Host** in a registered iori Client, select the Host and choose **Devices → Invite a new device**. On your client PC, open iori Client, choose **Connect with an invitation**, then paste the invitation code.
 4. Away from home, connect Tailscale on your client PC and open the registered Host in iori Client.
 
 The Host includes IP addresses reported by the operating system, except loopback and IPv4 or IPv6 link-local addresses. This includes Tailscale or WireGuard addresses when the operating system reports them. The Client tries the addresses in the invitation. You do not need to copy the VPN address into iori settings when you create the invitation after the VPN is running.
@@ -33,7 +40,7 @@ The Host includes IP addresses reported by the operating system, except loopback
 - Confirm that Tailscale is running on both devices, they are in the same tailnet, and the tailnet's access controls allow the connection. See Tailscale's [device connection guide](https://tailscale.com/docs/how-to/connect-to-devices).
 - Check the Host firewall and VPN access policy. On Windows, enable **Allow connections from other devices** in the Host's **Connection** settings. The iori rule allows all network profiles and does not limit the interface. Another firewall rule or VPN policy can still block the connection. On Linux and macOS, allow incoming UDP traffic to the port listed in the Host's **Connection** settings.
 - If you created the invitation before the VPN was connected on the Host, create a new invitation after it is connected.
-- If the Host's VPN address changed while the Client was disconnected, replace the old IP address in iori Client's **Settings** for that Host under **Connection**, keeping the port shown with the address. When a Client is connected, iori adds address changes it receives from the Host.
+- If the Host's VPN address changed while the Client was disconnected, replace the old IP address in iori Client’s **Settings → Host** for that Host under **Connection**, keeping the port shown with the address. When a Client is connected, iori adds address changes it receives from the Host.
 
 ## Use your own iroh relay
 

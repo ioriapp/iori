@@ -1,3 +1,4 @@
+import { ItemButton } from "../components/ui/item-button.tsx";
 import type { SharedRows } from "../reading/VirtualRows.tsx";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
@@ -175,11 +176,11 @@ export function DiffHeader({
             locale={locale}
             actions={editorActions}
           >
-            <button
-              type="button"
+            <ItemButton
+              kind="row"
               aria-expanded={!collapsed}
               title={path}
-              className="flex min-h-10 w-full min-w-0 cursor-pointer items-center gap-1 text-left text-xs focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              className="min-h-10 w-full items-center gap-1 text-xs"
               data-iori-action="git-diff-toggle"
               onClick={onToggle}
             >
@@ -214,7 +215,7 @@ export function DiffHeader({
                   {item.comparison}
                 </span>
               </span>
-            </button>
+            </ItemButton>
           </PathMenu>
         </div>
         <LineCounts file={file} />
@@ -235,7 +236,7 @@ export function DiffHeader({
           <DropdownMenuTrigger asChild>
             <Button
               variant="ghost"
-              size="icon-sm"
+              size="icon"
               className="mobile:size-10 pointer-coarse:size-10"
               data-iori-action="git-diff-more"
               aria-label={t("More actions")}
@@ -434,7 +435,7 @@ export function ReviewToolbar({
         <Button
           key={a.id}
           variant="ghost"
-          size="icon-sm"
+          size="icon"
           className="aria-pressed:bg-accent mobile:size-10 pointer-coarse:size-10"
           disabled={disabled}
           data-iori-action={a.id}
@@ -453,7 +454,7 @@ export function ReviewToolbar({
           <DropdownMenuTrigger asChild>
             <Button
               variant="ghost"
-              size="icon-sm"
+              size="icon"
               className="mobile:size-10 pointer-coarse:size-10"
               data-iori-action="git-review-more"
               aria-label={t("More actions")}
@@ -679,7 +680,6 @@ function DiffCard({
           <div className="flex justify-center py-2">
             <Button
               variant="outline"
-              size="sm"
               data-iori-action="git-diff-show"
               onClick={onToggle}
             >

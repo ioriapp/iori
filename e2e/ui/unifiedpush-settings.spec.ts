@@ -61,7 +61,11 @@ test(
     await page
       .getByRole("button", { name: "Back to the settings list", exact: true })
       .click();
-    await page.locator('[data-iori-action="open-connection"]').click();
+    await page.getByRole("tab", { name: /^Host\b/ }).tap();
+    await page
+      .getByRole("navigation")
+      .getByRole("button", { name: app.hostName })
+      .tap();
     await page
       .getByRole("button", { name: "Remove from list", exact: true })
       .click();

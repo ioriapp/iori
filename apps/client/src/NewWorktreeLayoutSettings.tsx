@@ -46,7 +46,6 @@ export function NewWorktreeLayoutSettings({
             <span title={!save ? t("Open a worktree, then save.") : undefined}>
               <Button
                 variant="outline"
-                size="sm"
                 disabled={!save}
                 title={!save ? t("Open a worktree, then save.") : undefined}
                 data-iori-action="save-worktree-layout"
@@ -57,7 +56,6 @@ export function NewWorktreeLayoutSettings({
             </span>
             <Button
               variant="outline"
-              size="sm"
               disabled={!saved}
               data-iori-action="reset-worktree-layout"
               onClick={() => void worktreeLayoutDefault.save(t, true)}

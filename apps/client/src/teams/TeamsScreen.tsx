@@ -205,7 +205,7 @@ export function TeamsScreen({
           </TeamContext.Provider>
         </CliIconHost.Provider>
       ) : (
-        <div className="mx-auto flex w-full max-w-[960px] flex-col gap-5 px-6 py-5 mobile:px-4 mobile:py-3">
+        <div className="mx-auto flex w-full max-w-240 flex-col gap-5 px-6 py-5 mobile:px-4 mobile:py-3">
           <div className="hidden mobile:flex">
             <MobileListBack t={t} />
           </div>

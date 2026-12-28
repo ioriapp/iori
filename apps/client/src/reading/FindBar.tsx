@@ -122,7 +122,7 @@ export function FindBar({
       )}
       <Button
         variant="ghost"
-        size="icon-sm"
+        size="icon"
         className="[@media(pointer:coarse)]:size-11"
         aria-label={t("Previous match")}
         title={shortcutTitle(t, t("Previous match"), "Shift+Enter")}
@@ -133,7 +133,7 @@ export function FindBar({
       </Button>
       <Button
         variant="ghost"
-        size="icon-sm"
+        size="icon"
         className="[@media(pointer:coarse)]:size-11"
         aria-label={t("Next match")}
         title={shortcutTitle(t, t("Next match"), "Enter")}
@@ -144,7 +144,7 @@ export function FindBar({
       </Button>
       <Button
         variant="ghost"
-        size="icon-sm"
+        size="icon"
         className="[@media(pointer:coarse)]:size-11"
         aria-label={t("Close")}
         data-iori-action="find-close"
@@ -201,7 +201,7 @@ export function GoToLineBar({
       />
       <Button
         variant="ghost"
-        size="icon-sm"
+        size="icon"
         className="[@media(pointer:coarse)]:size-11"
         aria-label={t("Close")}
         onClick={onClose}

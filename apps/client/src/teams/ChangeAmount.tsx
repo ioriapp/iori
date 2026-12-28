@@ -1,3 +1,4 @@
+import { ItemButton } from "../components/ui/item-button.tsx";
 import type { Changes } from "@iori/protocol";
 import { cn } from "cn";
 import { translator } from "../i18n.ts";
@@ -37,16 +38,16 @@ export function ChangeAmount({
 
   if (onClick) {
     return (
-      <button
-        type="button"
+      <ItemButton
+        kind="inline"
         onClick={onClick}
         className={cn(
-          "inline-flex cursor-pointer items-center gap-1 rounded-xs px-1 -mx-1 font-mono tabular-nums transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+          "inline-flex items-center gap-1 px-1 -mx-1 font-mono tabular-nums transition-colors hover:bg-accent",
           className,
         )}
       >
         {content}
-      </button>
+      </ItemButton>
     );
   }
 

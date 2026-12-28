@@ -1,3 +1,4 @@
+import { ItemButton } from "./components/ui/item-button.tsx";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowRight, CircleAlert } from "lucide-react";
 import { CliIcon } from "./CliIcon.tsx";
@@ -136,14 +137,14 @@ export function MobileAttentionRow({
         onOpen();
       }}
     >
-      <button
-        type="button"
-        className="flex w-full min-w-0 flex-col gap-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      <ItemButton
+        kind="row"
+        className="w-full flex-col gap-1.5"
         onClick={onOpen}
       >
         <span className="flex w-full min-w-0 items-center gap-1">
           <CliStateDot status={terminal.cliStatus} t={t} />
-          <strong className="min-w-0 font-semibold text-status-waiting-text [overflow-wrap:anywhere]">
+          <strong className="min-w-0 font-semibold text-status-waiting-text wrap-anywhere">
             {tool ? `${tool} · ${label}` : label}
           </strong>
           <CliElapsed status={terminal.cliStatus} />
@@ -185,7 +186,7 @@ export function MobileAttentionRow({
           )}
         </span>
         {!inline && detail?.summary && (
-          <span className="max-w-full whitespace-pre-wrap [overflow-wrap:anywhere]">
+          <span className="max-w-full whitespace-pre-wrap wrap-anywhere">
             {detail.summary}
           </span>
         )}
@@ -194,13 +195,13 @@ export function MobileAttentionRow({
             {t("Open the CLI screen to check the approval status.")}
           </span>
         )}
-      </button>
+      </ItemButton>
       {command !== undefined && (
         <div className="mt-3 overflow-hidden rounded-md border border-border bg-background p-2 text-xs select-text">
           <code
             ref={code}
             className={cn(
-              "block font-mono leading-[1.6] whitespace-pre-wrap [overflow-wrap:anywhere]",
+              "block font-mono leading-[1.6] whitespace-pre-wrap wrap-anywhere",
               !expanded && "max-h-[9.6em] overflow-hidden",
             )}
           >
@@ -225,7 +226,7 @@ export function MobileAttentionRow({
       {resolved && (
         <div
           role="status"
-          className="mt-2.5 flex min-h-11 items-center justify-end font-medium"
+          className="mt-2.5 flex min-h-touch items-center justify-end font-medium"
         >
           {t(decision === "allow" ? "Allowed" : "Denied")}
         </div>
@@ -236,7 +237,7 @@ export function MobileAttentionRow({
             <Button
               type="button"
               variant="ghost"
-              className="h-auto min-h-11 min-w-0 flex-1 justify-start px-0 text-left whitespace-normal text-link [overflow-wrap:anywhere]"
+              className="h-auto min-h-11 min-w-0 flex-1 justify-start px-0 text-left whitespace-normal text-link wrap-anywhere"
               onClick={() => setExpanded(true)}
             >
               {t("Show all ({N} more lines)").replace(
@@ -247,7 +248,6 @@ export function MobileAttentionRow({
           )}
           <Button
             type="button"
-            size="touch"
             className="min-w-16 px-2 @min-[23rem]:min-w-22"
             pending={decision === "allow"}
             disabled={disabled}
@@ -257,7 +257,6 @@ export function MobileAttentionRow({
           </Button>
           <Button
             type="button"
-            size="touch"
             className="min-w-16 px-2 @min-[23rem]:min-w-22"
             variant="outline"
             pending={decision === "deny"}

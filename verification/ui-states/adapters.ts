@@ -14,6 +14,14 @@ const previewHost = stateId.startsWith("token-")
   : host;
 const snapshot = {
   observedHosts: {},
+  hostConnectionPhase: {
+    [host.publicKey]:
+      stateId === "B1"
+        ? "connecting"
+        : stateId === "B2-disconnected"
+          ? "disconnected"
+          : "connected",
+  },
   connectedHosts: ["B1", "B2-disconnected"].includes(stateId)
     ? []
     : [host.publicKey],
@@ -55,5 +63,10 @@ export const clientVersion = version;
 export const hostReleaseNotes = "";
 export const hostNeedsUpdate = () => false;
 export const useHostMaintenance = () => undefined;
+export const useHostOperations = () => ({});
+export const canUpdateHost = () => false;
+export const inProgress = () => false;
+export const needsStop = (plan: import("@iori/protocol").MaintenancePlan) =>
+  plan.targets.length > 0 || (!plan.canContinue && plan.hasOpenTerminals);
 export const prepareHostMaintenance = async () => current.flow?.phase;
 export const performHostMaintenance = async () => undefined;

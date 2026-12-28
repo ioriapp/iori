@@ -1,3 +1,4 @@
+import { ItemButton } from "../../components/ui/item-button.tsx";
 import { CalendarClock, Clock } from "lucide-react";
 import type { Automation, AutomationList } from "@iori/protocol";
 import {
@@ -46,11 +47,11 @@ export function AutomationListView({
             key={automation.id}
             className="transition-colors [@media(hover:hover)]:hover:bg-accent/40"
           >
-            <button
-              type="button"
+            <ItemButton
+              kind="row"
               data-iori-automation-id={automation.id}
               onClick={() => onOpen(automation)}
-              className="flex w-full cursor-pointer flex-col gap-1 px-2 py-3.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+              className="w-full flex-col gap-1 px-2 py-3.5"
             >
               <div className="flex flex-wrap items-center gap-2">
                 <strong className="font-heading text-sm font-semibold text-foreground">
@@ -84,7 +85,7 @@ export function AutomationListView({
                   </span>
                 )}
               </div>
-            </button>
+            </ItemButton>
           </div>
         ))}
       </div>

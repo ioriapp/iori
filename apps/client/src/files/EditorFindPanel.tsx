@@ -1,3 +1,4 @@
+import { ItemButton } from "../components/ui/item-button.tsx";
 import { shortcutTitle } from "../reading/format.ts";
 import { useEffect, useRef, type KeyboardEvent } from "react";
 import {
@@ -290,7 +291,7 @@ export function EditorFindPanel({
             <Button
               type="button"
               variant="ghost"
-              size="icon-sm"
+              size="icon"
               className="flex-none [@media(pointer:coarse)]:size-10"
               aria-expanded={showReplace}
               aria-label={t("Toggle replace")}
@@ -314,7 +315,7 @@ export function EditorFindPanel({
               aria-invalid={isRegexError || undefined}
               placeholder={t("Find")}
               data-iori-field="editor-find-query"
-              className="h-7 min-w-0 flex-1 pr-[5.25rem] text-xs text-popover-foreground [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:pr-[8.25rem]"
+              className="h-7 min-w-0 flex-1 pr-21 text-xs text-popover-foreground [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:pr-33"
               onChange={(event) => {
                 findHistoryCursorRef.current = INITIAL_HISTORY_CURSOR;
                 onQueryChange(event.target.value);
@@ -322,8 +323,8 @@ export function EditorFindPanel({
               onKeyDown={(event) => handleFieldKeyDown("find", event)}
             />
             <div className="absolute right-0.5 flex items-center gap-0.5">
-              <button
-                type="button"
+              <ItemButton
+                kind="inline"
                 aria-pressed={caseSensitive}
                 aria-label={t("Case sensitive")}
                 title={shortcutTitle(t, t("Case sensitive"), "Alt+C")}
@@ -332,9 +333,9 @@ export function EditorFindPanel({
                 onClick={onToggleCaseSensitive}
               >
                 <CaseSensitive aria-hidden="true" />
-              </button>
-              <button
-                type="button"
+              </ItemButton>
+              <ItemButton
+                kind="inline"
                 aria-pressed={wholeWord}
                 aria-label={t("Match whole word")}
                 title={shortcutTitle(t, t("Match whole word"), "Alt+W")}
@@ -343,9 +344,9 @@ export function EditorFindPanel({
                 onClick={onToggleWholeWord}
               >
                 <WholeWord aria-hidden="true" />
-              </button>
-              <button
-                type="button"
+              </ItemButton>
+              <ItemButton
+                kind="inline"
                 aria-pressed={regexp}
                 aria-label={t("Use regular expression")}
                 title={shortcutTitle(t, t("Use regular expression"), "Alt+R")}
@@ -354,7 +355,7 @@ export function EditorFindPanel({
                 onClick={onToggleRegexp}
               >
                 <Regex aria-hidden="true" />
-              </button>
+              </ItemButton>
             </div>
           </div>
         </div>
@@ -377,7 +378,7 @@ export function EditorFindPanel({
             <Button
               type="button"
               variant="ghost"
-              size="icon-sm"
+              size="icon"
               className="[@media(pointer:coarse)]:size-10"
               aria-label={t("Previous match")}
               title={shortcutTitle(t, t("Previous match"), "Shift+Enter")}
@@ -390,7 +391,7 @@ export function EditorFindPanel({
             <Button
               type="button"
               variant="ghost"
-              size="icon-sm"
+              size="icon"
               className="[@media(pointer:coarse)]:size-10"
               aria-label={t("Next match")}
               title={shortcutTitle(t, t("Next match"), "Enter")}
@@ -403,7 +404,7 @@ export function EditorFindPanel({
             <Button
               type="button"
               variant="ghost"
-              size="icon-sm"
+              size="icon"
               className="[@media(pointer:coarse)]:size-10"
               aria-label={t("Close")}
               title={t("Close")}
@@ -447,7 +448,6 @@ export function EditorFindPanel({
             <Button
               type="button"
               variant="outline"
-              size="sm"
               className="h-7 px-2 whitespace-nowrap @[480px]:px-2.5 [@media(pointer:coarse)]:min-h-10"
               data-iori-action="editor-replace-next"
               disabled={!query || isRegexError}
@@ -458,7 +458,6 @@ export function EditorFindPanel({
             <Button
               type="button"
               variant="outline"
-              size="sm"
               className="h-7 px-2 whitespace-nowrap @[480px]:px-2.5 [@media(pointer:coarse)]:min-h-10"
               data-iori-action="editor-replace-all"
               disabled={!query || isRegexError}

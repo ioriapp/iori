@@ -102,7 +102,7 @@ type BandAction = {
 };
 
 const toolbarButtonClass =
-  "h-10 min-h-[40px] min-w-[40px] shrink-0 gap-1 px-1 text-xs";
+  "h-10 min-h-touch min-w-touch shrink-0 gap-1 px-1 text-xs";
 
 type DraftSelection = Parameters<HTMLTextAreaElement["setSelectionRange"]>;
 
@@ -405,8 +405,8 @@ export function MobileInputControls({
     <Button
       type="button"
       variant="ghost"
-      size="icon-sm"
-      className="size-10 min-h-[40px] min-w-[40px] shrink-0"
+      size="icon"
+      className="size-10 min-h-touch min-w-touch shrink-0"
       aria-label={t("Undo")}
       title={t("Undo")}
       onMouseDown={(event) => event.preventDefault()}
@@ -426,8 +426,8 @@ export function MobileInputControls({
     <Button
       type="button"
       variant="secondary"
-      size="icon-sm"
-      className="size-10 min-h-[40px] min-w-[40px] shrink-0"
+      size="icon"
+      className="size-10 min-h-touch min-w-touch shrink-0"
       onMouseDown={(event) => event.preventDefault()}
       onClick={send}
       aria-label={t("Send")}
@@ -447,7 +447,7 @@ export function MobileInputControls({
       )}
       data-iori-panel="terminal-mobile-controls"
     >
-      <div className="flex min-h-[44px] min-w-0 items-center pl-1 py-0.5">
+      <div className="flex min-h-touch-lg min-w-0 items-center pl-1 py-0.5">
         <div
           ref={keyStrip}
           className="no-scrollbar flex min-w-0 flex-1 touch-pan-x items-center gap-0.5 overflow-x-auto overflow-y-hidden pr-1 whitespace-nowrap data-[right=true]:[mask-image:linear-gradient(to_right,var(--foreground)_calc(100%-1.5rem),transparent)]"
@@ -485,7 +485,7 @@ export function MobileInputControls({
                 variant={
                   item.id === "action:inputMode" && live ? "secondary" : "ghost"
                 }
-                size={showButtonNames ? "sm" : "icon-sm"}
+                size={showButtonNames ? "default" : "icon"}
                 className={toolbarButtonClass}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={onClick}
@@ -527,7 +527,7 @@ export function MobileInputControls({
             <Textarea
               ref={bindField}
               rows={1}
-              className="max-h-[min(100%,calc(5lh+1rem+2px),calc(var(--iori-safe-height)*0.28))] min-h-[40px] min-w-0 flex-1 field-sizing-fixed resize-none overflow-y-auto rounded-md border border-input bg-card px-2.5 py-2 text-[1rem] leading-5 text-foreground [@media(max-height:499px)]:max-h-[min(100%,calc(2lh+1rem+2px))]"
+              className="max-h-[min(100%,calc(5lh+1rem+2px),calc(var(--iori-safe-height)*0.28))] min-h-touch min-w-0 flex-1 field-sizing-fixed resize-none overflow-y-auto rounded-md border border-input bg-card px-2.5 py-2 text-editor leading-5 text-foreground [@media(max-height:499px)]:max-h-[min(100%,calc(2lh+1rem+2px))]"
               value={batchText}
               onChange={(event) => onBatchText(event.target.value)}
               onBlur={onBatchBlur}
@@ -539,8 +539,8 @@ export function MobileInputControls({
               <Button
                 type="button"
                 variant="ghost"
-                size="icon-sm"
-                className="size-10 min-h-[40px] min-w-[40px] shrink-0"
+                size="icon"
+                className="size-10 min-h-touch min-w-touch shrink-0"
                 onMouseDown={(event) => event.preventDefault()}
                 aria-label={t("Expand input")}
                 data-iori-action="terminal-batch-expand"
@@ -575,7 +575,6 @@ export function MobileInputControls({
                 <Button
                   type="button"
                   variant="ghost"
-                  size="touch"
                   disabled={snippetsDisabled}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={onOpenSnippets}
@@ -587,8 +586,8 @@ export function MobileInputControls({
               <SheetClose asChild>
                 <Button
                   variant="ghost"
-                  size="icon-sm"
-                  className="size-10 min-h-[40px] min-w-[40px] shrink-0"
+                  size="icon"
+                  className="size-10 min-h-touch min-w-touch shrink-0"
                   onMouseDown={(event) => event.preventDefault()}
                   aria-label={t("Close")}
                   data-iori-action="terminal-batch-collapse"
@@ -599,7 +598,7 @@ export function MobileInputControls({
             </div>
             <Textarea
               ref={bindExpandedField}
-              className="min-h-0 flex-1 field-sizing-fixed resize-none overflow-y-auto text-[1rem] leading-normal"
+              className="min-h-0 flex-1 field-sizing-fixed resize-none overflow-y-auto text-editor leading-normal"
               value={batchText}
               onChange={(event) => onBatchText(event.target.value)}
               onFocus={() => {
@@ -639,8 +638,8 @@ function KeyBandMenu({
         <Button
           type="button"
           variant="ghost"
-          size="icon-touch"
-          className="h-10 rounded-none border-0 border-l border-border"
+          size="icon"
+          className="rounded-none border-0 border-l border-border"
           aria-label={t("More actions")}
           data-iori-action="terminal-key-band-more"
           onMouseDown={(event) => event.preventDefault()}
@@ -659,7 +658,7 @@ function KeyBandMenu({
             <SheetClose asChild>
               <Button
                 variant="ghost"
-                size="icon-touch"
+                size="icon"
                 aria-label={t("Settings")}
                 onClick={onOpenKeyboardSettings}
               >
@@ -668,7 +667,7 @@ function KeyBandMenu({
             </SheetClose>
           )}
           <SheetClose asChild>
-            <Button variant="ghost" size="icon-touch" aria-label={t("Close")}>
+            <Button variant="ghost" size="icon" aria-label={t("Close")}>
               <X aria-hidden="true" />
             </Button>
           </SheetClose>
@@ -680,8 +679,7 @@ function KeyBandMenu({
               <SheetClose key={id} asChild>
                 <Button
                   variant="ghost"
-                  size="touch"
-                  className="w-full justify-start px-3 py-2 text-left whitespace-normal"
+                  className="w-full justify-start px-3 text-left whitespace-normal"
                   disabled={disabled}
                   onClick={onClick}
                 >
@@ -748,9 +746,9 @@ function AccessoryButton({
     <Button
       type="button"
       variant={pressed || swiping ? "secondary" : "ghost"}
-      size="sm"
       className={cn(
         toolbarButtonClass,
+        // eslint-disable-next-line shadcn/no-restyle -- Keep both legends inside the compact key.
         swipeKey && "flex-col gap-0 py-0.5 leading-[1.1]",
       )}
       data-iori-key={accessory.id}
@@ -809,7 +807,7 @@ function AccessoryButton({
     >
       {swipeKey && (
         <span
-          className="text-[0.625rem] leading-none text-muted-foreground"
+          className="text-3xs leading-none text-muted-foreground"
           aria-hidden="true"
         >
           {swipeKey.label}

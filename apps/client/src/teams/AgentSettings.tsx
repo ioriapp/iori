@@ -1,3 +1,4 @@
+import { NativeSelect } from "../components/ui/native-fields.tsx";
 import { useEffect, useId, useRef, useState } from "react";
 import { Plus, X } from "lucide-react";
 import { limitKey, limitTarget, type UsageMappingRule } from "@iori/protocol";
@@ -397,7 +398,7 @@ export function AgentSettings({
       >
         <span
           className={cn(
-            "min-w-0 flex-1 text-xs [overflow-wrap:anywhere] pointer-coarse:basis-32",
+            "min-w-0 flex-1 text-xs wrap-anywhere pointer-coarse:basis-32",
             indent === "provider"
               ? "font-medium text-foreground"
               : "text-foreground",
@@ -418,7 +419,7 @@ export function AgentSettings({
           <Button
             type="button"
             variant="ghost"
-            size="icon-sm"
+            size="icon"
             tabIndex={-1}
             className="text-muted-foreground hover:text-foreground"
             aria-label={`${t("Remove limit")} ${cliName(cli)} › ${displayLabel}`}
@@ -453,11 +454,11 @@ export function AgentSettings({
         className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 py-2 pl-2"
       >
         <div className="flex min-w-0 flex-1 flex-col gap-0.5 pointer-coarse:basis-32">
-          <span className="min-w-0 text-xs text-foreground [overflow-wrap:anywhere]">
+          <span className="min-w-0 text-xs text-foreground wrap-anywhere">
             {displayLabel}
           </span>
           {modelLabelText && (
-            <span className="min-w-0 text-2xs text-muted-foreground [overflow-wrap:anywhere]">
+            <span className="min-w-0 text-2xs text-muted-foreground wrap-anywhere">
               {modelLabelText}
             </span>
           )}
@@ -475,7 +476,7 @@ export function AgentSettings({
           <Button
             type="button"
             variant="ghost"
-            size="icon-sm"
+            size="icon"
             tabIndex={-1}
             className="text-muted-foreground hover:text-foreground"
             aria-label={`${t("Remove limit")} ${cliName(cli)} › ${displayLabel}`}
@@ -526,7 +527,6 @@ export function AgentSettings({
           <Button
             type="button"
             variant="outline"
-            size="sm"
             className="max-w-full whitespace-normal pointer-coarse:h-auto pointer-coarse:py-1"
             aria-label={`${cliName(cli)} ${t("Add provider or model limit")}`}
           >
@@ -675,18 +675,18 @@ export function AgentSettings({
                   <div className="flex min-w-0 flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
                     <label
                       htmlFor={selectId}
-                      className="min-w-0 text-xs text-foreground [overflow-wrap:anywhere] sm:min-w-28 sm:flex-1"
+                      className="min-w-0 text-xs text-foreground wrap-anywhere sm:min-w-28 sm:flex-1"
                     >
                       {entry.label}
                     </label>
                     <div className="flex w-full min-w-0 items-center gap-1.5 sm:max-w-md sm:flex-[0_1_68%]">
-                      <select
+                      <NativeSelect
                         id={selectId}
                         aria-label={`${cliName(cli)} ${entry.label}`}
                         data-iori-field="cli-usage-mapping"
                         data-iori-scope-kind={entry.kind}
                         data-iori-scope-name={entry.name}
-                        className="h-8 min-w-0 flex-1 rounded-md border border-input bg-card px-2 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-ring mobile:min-h-10 dark:bg-input/25"
+                        className="flex-1"
                         value={selectValue}
                         onChange={(event) => {
                           setStatus(undefined);
@@ -708,13 +708,13 @@ export function AgentSettings({
                             {option.label}
                           </option>
                         ))}
-                      </select>
+                      </NativeSelect>
                       {removable && (
                         <Button
                           type="button"
                           variant="ghost"
-                          size="icon-sm"
-                          className="shrink-0 text-muted-foreground hover:text-foreground mobile:size-10"
+                          size="icon"
+                          className="shrink-0 text-muted-foreground hover:text-foreground"
                           aria-label={t("Remove")}
                           onClick={() => {
                             setStatus(undefined);
@@ -744,7 +744,7 @@ export function AgentSettings({
                       </div>
                     ) : (
                       unavailableText && (
-                        <p className="m-0 min-w-0 text-2xs text-muted-foreground [overflow-wrap:anywhere]">
+                        <p className="m-0 min-w-0 text-2xs text-muted-foreground wrap-anywhere">
                           {unavailableText}
                         </p>
                       )
@@ -759,7 +759,6 @@ export function AgentSettings({
                 <Button
                   type="button"
                   variant="outline"
-                  size="sm"
                   className="max-w-full whitespace-normal pointer-coarse:h-auto pointer-coarse:py-1"
                   aria-label={`${cliName(cli)} ${t("Add provider or model")}`}
                   data-iori-action="add-usage-mapping"
@@ -861,7 +860,7 @@ export function AgentSettings({
           role={failed ? "alert" : "status"}
           data-iori-state={status === "saved" ? "saved" : undefined}
           className={cn(
-            "min-w-0 text-xs [overflow-wrap:anywhere]",
+            "min-w-0 text-xs wrap-anywhere",
             failed ? "text-status-failed-text" : "text-status-running-text",
           )}
         >
@@ -869,7 +868,6 @@ export function AgentSettings({
         </div>
         <Button
           type="button"
-          size="sm"
           pending={busy}
           data-iori-action="save-cli-settings"
           onClick={() => void save()}

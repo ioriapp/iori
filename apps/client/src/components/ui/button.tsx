@@ -22,18 +22,10 @@ const buttonVariants = cva(
       },
       size: {
         default:
-          "h-8 gap-1.5 px-3 text-xs [@media(pointer:coarse)]:min-h-11 has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2 [&_svg:not([class*='size-'])]:size-3.5",
-        xs: "h-6 gap-1 rounded-sm px-2 text-2xs pointer-coarse:min-h-[40px] has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3",
-        sm: "h-7 gap-1.5 px-2.5 text-xs pointer-coarse:min-h-[40px] has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2 [&_svg:not([class*='size-'])]:size-3.5",
-        lg: "h-9 gap-2 px-4 text-sm [@media(pointer:coarse)]:min-h-11 has-data-[icon=inline-end]:pr-3 has-data-[icon=inline-start]:pl-3 [&_svg:not([class*='size-'])]:size-4",
-        touch:
-          "min-h-11 gap-2 px-4 text-sm [&_svg:not([class*='size-'])]:size-4",
-        icon: "size-8 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 [&_svg:not([class*='size-'])]:size-4",
-        "icon-xs": "size-6 rounded-sm pointer-coarse:min-h-[40px] pointer-coarse:min-w-[40px] [&_svg:not([class*='size-'])]:size-3",
-        "icon-sm": "size-7 pointer-coarse:min-h-[40px] pointer-coarse:min-w-[40px] [&_svg:not([class*='size-'])]:size-3.5",
-        "icon-lg":
-          "size-9 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 [&_svg:not([class*='size-'])]:size-4",
-        "icon-touch": "size-11 [&_svg:not([class*='size-'])]:size-5",
+          "h-7 gap-1.5 px-2.5 text-xs has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2 [&_svg:not([class*='size-'])]:size-3.5",
+        xs: "h-6 gap-1 rounded-sm px-2 text-2xs has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3",
+        icon: "size-7 [&_svg:not([class*='size-'])]:size-3.5",
+        "icon-xs": "size-6 rounded-sm [&_svg:not([class*='size-'])]:size-3",
       },
     },
     defaultVariants: {
@@ -46,15 +38,31 @@ const buttonVariants = cva(
 const spinnerSizes = {
   default: "size-3.5",
   xs: "size-3",
-  sm: "size-3.5",
-  lg: "size-4",
-  touch: "size-4",
   icon: "size-3.5",
   "icon-xs": "size-3",
-  "icon-sm": "size-3.5",
-  "icon-lg": "size-4",
-  "icon-touch": "size-4",
 } as const
+
+// A responsive size replaces the transparent margin only while that size applies.
+// A wide touch screen can use the desktop layout and still need the margin.
+const sizedTargets = new Map([
+  ["mobile", "mobile:button-target-sized"],
+  ["max-md", "max-md:button-target-sized"],
+  ["max-sm", "max-sm:button-target-sized"],
+  ["pointer-coarse", "pointer-coarse:button-target-sized"],
+  ["[@media(pointer:coarse)]", "pointer-coarse:button-target-sized"],
+])
+
+function buttonTarget(className?: string) {
+  if (!className) return "button-target"
+  const sizes = /(?:^|\s)(?:(\S+):)?(?:min-h|h|size)-(?:10|11|touch|touch-lg)(?=\s|$)/g
+  const classes = ["button-target"]
+  for (const [, variant] of className.matchAll(sizes)) {
+    if (!variant) return
+    const target = sizedTargets.get(variant)
+    if (target) classes.push(target)
+  }
+  return classes
+}
 
 // pending: the press is waiting for the Host. The label keeps its place (and the
 // accessible name) while a spinner sits in the middle, so the button never
@@ -81,6 +89,7 @@ function Button({
       data-variant={variant}
       data-size={size}
       className={cn(
+        buttonTarget(className),
         buttonVariants({ variant, size, className }),
         pending && "relative disabled:opacity-100"
       )}

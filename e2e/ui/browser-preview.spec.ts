@@ -55,6 +55,16 @@ async function expectSetup(page: Page) {
   ).toBeVisible();
 }
 
+async function openPreviewSection(settings: Locator, app: App) {
+  await settings.getByRole("tab", { name: /^Host\b/ }).click();
+  await settings
+    .getByRole("navigation", { name: "Settings" })
+    .getByRole("button", { name: app.hostName })
+    .click();
+  await settings.getByRole("button", { name: "Contents" }).click();
+  await settings.page().getByRole("menuitem", { name: "Web Preview" }).click();
+}
+
 async function enableFromSettings(settings: Locator, app: App, path?: string) {
   const page = settings.page();
   if (path) {
@@ -122,9 +132,7 @@ test(
     await app.open(page);
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     const settings = page.getByRole("dialog", { name: "Settings" });
-    await settings
-      .getByRole("button", { name: "Web Preview", exact: true })
-      .click();
+    await openPreviewSection(settings, app);
     const absent = settings.getByText("Not installed", { exact: true });
     await expect(absent).toBeVisible();
     await expect(
@@ -261,9 +269,7 @@ test.describe("セルフホストWebUIのWebプレビュー", { tag: "@web-only"
         await page
           .getByRole("button", { name: "Settings", exact: true })
           .click();
-        await settings
-          .getByRole("button", { name: "Web Preview", exact: true })
-          .click();
+        await openPreviewSection(settings, app);
       }
       await openSettings();
       const clear = settings.getByRole("button", {
@@ -517,9 +523,7 @@ test.describe("セルフホストWebUIのWebプレビュー", { tag: "@web-only"
       await registerWebHost(page, app);
       await page.getByRole("button", { name: "Settings", exact: true }).click();
       const settings = page.getByRole("dialog", { name: "Settings" });
-      await settings
-        .getByRole("button", { name: "Web Preview", exact: true })
-        .click();
+      await openPreviewSection(settings, app);
       const permission = settings.getByRole("combobox", {
         name: "Default Agent share permission",
       });

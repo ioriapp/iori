@@ -15,7 +15,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
-export { invoke };
+export { invoke, invoke as invokeWebSetup };
 export { listen } from "@tauri-apps/api/event";
 
 export const isWebRuntime: boolean = false;

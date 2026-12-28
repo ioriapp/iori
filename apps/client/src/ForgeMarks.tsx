@@ -52,7 +52,7 @@ export function ForgeMarks({
       {pull && (
         <Button
           variant="ghost"
-          size="icon-sm"
+          size="icon"
           className={`nav-forge-mark nav-forge-${pull.state}`}
           title={pullLabel}
           aria-label={pullLabel}
@@ -66,7 +66,7 @@ export function ForgeMarks({
       {checks && (
         <Button
           variant="ghost"
-          size="icon-sm"
+          size="icon"
           className={`nav-forge-mark nav-forge-${checks.state}`}
           title={checkLabel}
           aria-label={checkLabel}

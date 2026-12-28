@@ -62,28 +62,51 @@ On the start screen, choose the CLI you signed in to. If you’ve set up a Team,
 
 When the CLI appears in the terminal, type a request such as “How do I run this project?” and press Enter.
 
+## Open settings
+
+The gear in the lower left always opens **This device → General** in the desktop app or **This browser → Display** in a desktop browser, even when an update is available. Use the tabs at the top to choose what to configure.
+
+- **This device** (**This browser** in the WebUI) contains display and notification settings.
+- Under **Host** or **Workspace**, select an item on the left to see its details on the right. Selecting another Host in settings leaves your current work in place. On long pages, use **Table of Contents** to jump to a section.
+- **Mobile and WebUI** lets you set up the WebUI. In the WebUI, the last tab is **Browsers**, where you can invite browsers or revoke registrations.
+
+On a phone, open settings at the bottom of the work list to see **This browser**. Select an item in a tab to open its details. The **Browsers** tab opens its controls directly.
+
+You can save each section separately. If you leave with unsaved changes in several sections, choose **Save all**, **Don't save** or **Cancel**.
+
 ## Connect to the same Host from Android or iPhone
 
 ### 1. Start the WebUI and register your phone
 
-Follow the [self-hosted WebUI guide](self-hosted-webui.md) to run `iori-web` on the Host PC or a server that can reach it. [Tailscale Serve](self-hosted-webui.md#1-set-up-https-with-tailscale-serve) provides HTTPS without a custom domain or manual reverse proxy setup. Limit access to a trusted LAN or VPN. Never expose the WebUI directly to the internet.
+Limit WebUI access to a trusted LAN or VPN. Never expose it directly to the internet.
 
-To use the WebUI as a progressive web app (PWA) on iPhone, open it in Safari, choose **Share → Add to Home Screen**, turn on **Open as Web App** and tap **Add**.
+For Linux ARM64 or Docker, replace step 1 with the manual steps to [set up HTTPS](self-hosted-webui.md#1-set-up-https-with-tailscale-serve), [start the WebUI with Docker Compose](self-hosted-webui.md#docker-compose) and [issue a browser invitation](self-hosted-webui.md#register-your-first-browser).
 
-Open the WebUI from your home screen or browser and register it using the invitation code from `iori-web`.
+1. In the Windows, Linux or macOS desktop app, open **Settings → Mobile and WebUI** to [set up the WebUI](self-hosted-webui.md#set-up-the-webui-in-the-desktop-app).
+   - **To use this computer**, choose **This PC** (**This Mac** on macOS).
+   - **To keep working with your laptop closed**, first [install the Host on an always-on Linux x64 server](#install-over-ssh-from-the-desktop-app). Choose **Remote Linux server (SSH)** and specify that same server. Your phone can control the Host on the server even while your laptop sleeps. A Host on the sleeping laptop will be inaccessible.
+
+   Check the box to add the Host on the machine running the WebUI and select **Install and invite**. **Every registered browser can control this Host.**
+
+2. Use your phone’s camera to scan the invitation QR code once. Open the invitation link in Safari on iPhone or Chrome on Android. Enter a **Device name** and tap **Register**.
+3. To use iori as an app, [add it to your home screen](self-hosted-webui.md#add-the-webui-to-your-home-screen) after registering. For push notifications on iPhone, choose **Share → Add to Home Screen** in Safari, turn on **Open as Web App** if shown and tap **Add**. Open iori from the Home Screen and [enable push notifications](self-hosted-webui.md#push-notifications).
+
+**If you’ve added the Host, skip sections 2–4 below.** On your phone, select the Host and project you were working on and open the same conversation.
 
 We no longer distribute APKs. If you use the Android app, see [how to switch](self-hosted-webui.md#switch-from-the-android-app).
 
 ### 2. Allow connections on the PC
 
-Skip to the next step if the standalone `iori-web` executable runs on the Host PC. If it connects from a different machine or a Docker container, open **Settings** in the desktop app, select the Host and open **Connection**.
+Follow the remaining steps only if you need to add a Host separately, for example when the Host and WebUI run on different machines.
+
+Skip to the next step if the standalone `iori-web` executable runs on the Host PC. If it connects from a different machine or a Docker container, open **Settings → Host** in the desktop app, select the Host and open **Connection**.
 
 - **Windows** — If connections are already allowed, continue to the next step. Otherwise, choose **Allow connections from other devices** and approve the User Account Control (UAC) prompt. Windows Firewall will allow incoming connections to iori Host on all network profiles.
 - **Linux and macOS** — If you use a firewall, allow incoming UDP traffic on the port shown.
 
 ### 3. Display the invitation QR code on the PC
 
-In the desktop app’s **Settings**, open **Devices** for the same Host and choose **Invite a new device**. Invitations expire and work only once. Keep both the QR code and the invitation code private.
+In the desktop app, select the same Host under **Settings → Host**, open **Devices** and choose **Invite a new device**. This invitation adds the Host to the WebUI. It expires and works only once. Keep both the QR code and the invitation code private.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="../docs/images/getting-started-invite-light.png">
@@ -106,7 +129,7 @@ Install the Host where your project and CLI live. Use the desktop app to install
 
 You’ll need OpenSSH access from your PC to a Windows or Linux machine (x64). On a Windows destination, the SSH user must be an administrator.
 
-1. In the desktop app, choose **Set up iori Host**. If you already have a Host, first choose **Add iori Host** in **Settings**.
+1. In the desktop app, choose **Set up iori Host**. If you already have a Host, first choose **Settings → Host → Add iori Host**.
 2. Under **Destination**, choose **Another machine (SSH)**. Select a destination from `~/.ssh/config` or enter an address such as `user@host` and choose **Use this SSH destination**.
 3. On your first connection, verify that the host key fingerprint matches the destination’s fingerprint. Follow the prompts to authenticate and choose **Install**.
 4. If prompted to sign in to Windows, sign in on the remote PC with the account you used for SSH, then choose **Register with this iori Host** on your local PC.
@@ -135,7 +158,7 @@ On Windows, this command leaves the firewall settings unchanged. On the PC where
 
 The installer displays a QR code and an invitation code after the first installation. To issue another invitation later, run `iori-host invite` on the remote machine.
 
-1. In the desktop app on your local PC, choose **Connect with an invitation**. If you already use another Host, find this option under **Settings → Add iori Host**.
+1. In the desktop app on your local PC, choose **Connect with an invitation**. If you already use another Host, find this option under **Settings → Host → Add iori Host**.
 2. Paste the code and choose **Continue**.
 3. Check the destination and choose **Register**.
 
@@ -143,9 +166,9 @@ Once connected, sign in to the CLI on the remote machine and [open the project](
 
 ## Update the app and Host
 
-1. Update the app in **Settings → This device → General**. To include pre-releases, first enable **Receive development versions**.
-2. In **Settings**, open **Version** for each Host and choose **Update iori Host** to match the app’s version.
+- **To update the app**, open **Settings → This device → General**. To include pre-releases, first enable **Receive development versions**. Select **Also update connected iori Hosts** to bring connected Hosts up to the new version after the app updates.
+- **To update Hosts only**, open **Settings → Host**, select **Update all** above the list, review the connected Hosts and choose **Update** to match the app’s current version. For a single Host, select it and choose **Update iori Host** under **Version**. When an update is available, the gear on that Host’s row opens **Version** directly.
 
 After updating iori on macOS, you may need to [grant keychain access again](https://support.apple.com/guide/keychain-access/kyca1331/mac). Check that the request is from the updated iori app and enter your login keychain password to allow access.
 
-Work continues during Host updates when the Terminal daemon that runs your CLI is compatible. If replacing the daemon would interrupt your work, the app asks you to confirm before stopping it. If you update using the installation commands above, the installer displays a warning and proceeds without waiting for confirmation.
+Work continues during Host updates when the Terminal daemon that runs your CLI is compatible. If a Host needs to stop work, review the affected tasks and choose **Stop and update**. If several Hosts are waiting for confirmation, you can choose **Stop all and update**. Other Hosts continue updating while you decide. If you update using the installation commands above, the installer displays a warning and proceeds without waiting for confirmation.

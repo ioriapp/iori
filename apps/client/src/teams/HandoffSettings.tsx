@@ -112,7 +112,6 @@ export function HandoffSettings({
               <Button
                 type="button"
                 variant="outline"
-                size="sm"
                 pending={error ? loading : loadingModels[item.cli]}
                 onClick={() => void (error ? reload() : loadModels(item.cli))}
               >

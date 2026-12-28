@@ -44,3 +44,7 @@ tower = { version = "=0.5.3", features = ["util"] }
 [lints.clippy]
 allow_attributes = "deny"
 allow_attributes_without_reason = "deny"
+
+[[test]]
+name = "manage_json"
+path = "src/tests/manage_json.rs"

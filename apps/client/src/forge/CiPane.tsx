@@ -1,3 +1,5 @@
+import { ItemButton } from "../components/ui/item-button.tsx";
+import { NavListItem } from "../components/NavList.tsx";
 import { shortcutTitle } from "../reading/format.ts";
 import { translator } from "../i18n.ts";
 import { useNarrowBack } from "../reading/useNarrowBack.ts";
@@ -12,7 +14,6 @@ import {
 } from "react";
 import {
   ChevronLeft,
-  ChevronRight,
   ExternalLink,
   MoreHorizontal,
   PanelLeft,
@@ -119,15 +120,15 @@ export function CiSectionTabs({
       aria-label="PR / CI"
       className="flex min-h-9 shrink-0 items-stretch self-stretch mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
     >
-      <button
+      <ItemButton
+        kind="tab"
         ref={prTabRef}
-        type="button"
         role="tab"
         aria-selected={activeSection === "pr"}
         tabIndex={activeSection === "pr" ? 0 : -1}
         data-iori-action="ci-section-pr"
         className={cn(
-          "inline-flex min-w-10 cursor-pointer items-center justify-center border-b-2 px-2 text-xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset @lg:px-3",
+          "min-w-10 border-b-2 px-2 whitespace-nowrap @lg:px-3",
           activeSection === "pr"
             ? "border-primary text-foreground"
             : "border-transparent text-muted-foreground hover:text-foreground",
@@ -136,16 +137,16 @@ export function CiSectionTabs({
         onKeyDown={handleKeyDown}
       >
         {prNumber !== undefined ? `PR #${prNumber}` : "PR"}
-      </button>
-      <button
+      </ItemButton>
+      <ItemButton
+        kind="tab"
         ref={ciTabRef}
-        type="button"
         role="tab"
         aria-selected={activeSection === "ci"}
         tabIndex={activeSection === "ci" ? 0 : -1}
         data-iori-action="ci-section-ci"
         className={cn(
-          "inline-flex min-w-10 cursor-pointer items-center justify-center border-b-2 px-2 text-xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset @lg:px-3",
+          "min-w-10 border-b-2 px-2 whitespace-nowrap @lg:px-3",
           activeSection === "ci"
             ? "border-primary text-foreground"
             : "border-transparent text-muted-foreground hover:text-foreground",
@@ -154,7 +155,7 @@ export function CiSectionTabs({
         onKeyDown={handleKeyDown}
       >
         CI
-      </button>
+      </ItemButton>
     </div>
   );
 }
@@ -241,7 +242,7 @@ export function CiDetailHeader({
       {hasLogs && (
         <Button
           variant="ghost"
-          size="icon-sm"
+          size="icon"
           className="shrink-0 mobile:size-11 [@media(pointer:coarse)]:size-11"
           aria-label={t("Find in log")}
           title={shortcutTitle(t, t("Find in log"), "Ctrl+F")}
@@ -257,7 +258,7 @@ export function CiDetailHeader({
             <DropdownMenuTrigger asChild>
               <Button
                 variant="ghost"
-                size="icon-sm"
+                size="icon"
                 className="shrink-0 mobile:size-11 [@media(pointer:coarse)]:size-11"
                 aria-label={t("More actions")}
                 title={t("More actions")}
@@ -296,7 +297,7 @@ export function CiDetailHeader({
           {hasLogs && (
             <Button
               variant={wrap ? "secondary" : "ghost"}
-              size="icon-sm"
+              size="icon"
               className="mobile:size-11 [@media(pointer:coarse)]:size-11"
               aria-pressed={wrap}
               aria-label={t("Wrap long lines")}
@@ -310,7 +311,7 @@ export function CiDetailHeader({
           {jobUrl && onOpenBrowser && (
             <Button
               variant="ghost"
-              size="icon-sm"
+              size="icon"
               className="mobile:size-11 [@media(pointer:coarse)]:size-11"
               aria-label={t("Open this job in browser")}
               title={t("Open this job in browser")}
@@ -876,7 +877,6 @@ function CiWorkspace({
         {activeSection === "ci" && hasCi && ci?.url && (
           <Button
             variant="ghost"
-            size="sm"
             className="font-normal text-muted-foreground hover:text-foreground @max-2xl:size-8 @max-2xl:px-0 mobile:min-h-11 mobile:min-w-11 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
             aria-label={t("Open in browser")}
             title={t("Open in browser")}
@@ -889,7 +889,7 @@ function CiWorkspace({
         )}
         <Button
           variant="ghost"
-          size="icon-sm"
+          size="icon"
           className="mobile:size-11 [@media(pointer:coarse)]:size-11"
           aria-label={t("Reload")}
           title={t("Reload")}
@@ -934,16 +934,12 @@ function CiWorkspace({
     meta: string | undefined,
     nested: boolean,
   ) => (
-    <button
+    <NavListItem
+      chevron={narrow}
       type="button"
       key={`${selection.kind}:${selection.id}`}
-      className={cn(
-        "relative flex min-h-7 w-full cursor-pointer items-center gap-2 border-0 bg-transparent py-1 pr-3 text-left text-xs text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 [@media(hover:hover)]:hover:bg-muted [@media(pointer:coarse)]:min-h-11",
-        nested ? "pl-8" : "pl-3",
-        !narrow &&
-          isSelected(selection) &&
-          "bg-primary/14 before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-primary",
-      )}
+      nested={nested}
+      active={!narrow && isSelected(selection)}
       aria-current={isSelected(selection) || undefined}
       data-iori-action={`ci-select-${selection.kind}`}
       data-iori-ci-id={selection.id}
@@ -954,24 +950,17 @@ function CiWorkspace({
       <CiStateIcon state={forgeCiState(item.status)} />
       <span className="min-w-0 flex-1 truncate">{name}</span>
       {note && (
-        <span className="min-w-0 shrink-[1000] truncate text-xs font-normal text-muted-foreground">
+        <span className="min-w-0 shrink-1000 truncate text-xs font-normal text-muted-foreground">
           {note}
           {meta ? " ·" : ""}
         </span>
       )}
       {meta && (
-        <span className="ml-auto max-w-[55%] shrink-0 truncate pl-2 text-xs font-normal text-muted-foreground">
+        <span className="ml-auto max-w-11/20 shrink-0 truncate pl-2 text-xs font-normal text-muted-foreground">
           {meta}
         </span>
       )}
-      {narrow && (
-        <ChevronRight
-          size={14}
-          className="shrink-0 text-muted-foreground"
-          aria-hidden="true"
-        />
-      )}
-    </button>
+    </NavListItem>
   );
   const list = ci && (
     <div
@@ -996,13 +985,13 @@ function CiWorkspace({
               <CiStateIcon state={runState} />
               <span className="min-w-0 flex-auto truncate">{run.name}</span>
               {run.event && (
-                <span className="min-w-0 shrink-[1000] truncate text-xs font-normal text-muted-foreground">
+                <span className="min-w-0 shrink-1000 truncate text-xs font-normal text-muted-foreground">
                   {run.event}
                   {runMeta ? " ·" : ""}
                 </span>
               )}
               {runMeta && (
-                <span className="ml-auto max-w-[35%] shrink-0 truncate text-xs font-normal text-muted-foreground">
+                <span className="ml-auto max-w-7/20 shrink-0 truncate text-xs font-normal text-muted-foreground">
                   {runMeta}
                 </span>
               )}
@@ -1106,7 +1095,7 @@ function CiWorkspace({
   const listToggle = (
     <Button
       variant="ghost"
-      size="icon-sm"
+      size="icon"
       className="mobile:size-11 [@media(pointer:coarse)]:size-11"
       data-iori-action={narrow ? "ci-back" : "toggle-ci-list"}
       aria-label={
@@ -1231,7 +1220,6 @@ function CiWorkspace({
           <ForgeNotice data-iori-state="ci-browser-only">
             <Button
               variant="outline"
-              size="sm"
               className="mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
               data-iori-action="ci-detail-open-browser"
               onClick={() =>
@@ -1263,7 +1251,6 @@ function CiWorkspace({
         <Button
           type="button"
           variant="outline"
-          size="sm"
           className="mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
           data-iori-action="ci-empty-open-pr"
           onClick={() => update({ section: "pr" })}

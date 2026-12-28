@@ -124,7 +124,6 @@ export function SnippetList({
           {draft && (
             <Button
               variant="ghost"
-              size="sm"
               className="h-auto shrink whitespace-normal"
               disabled={!destination}
               onClick={() =>
@@ -217,11 +216,10 @@ export function SnippetList({
                 role="alert"
                 className="flex items-center gap-2 text-xs text-status-failed-text"
               >
-                <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                <span className="min-w-0 flex-1 wrap-anywhere">
                   {host.name} · {t(host.error)}
                 </span>
                 <Button
-                  size="sm"
                   variant="outline"
                   disabled={!host.connected}
                   onClick={() => void connection.reloadSnippets(host.hostKey)}
@@ -287,7 +285,7 @@ export function SnippetList({
                   {(hostKey !== activeHost || !host.connected) && (
                     <Badge
                       variant="secondary"
-                      className="max-w-[30%]"
+                      className="max-w-6/20"
                       title={host.name}
                     >
                       <span className="truncate">
@@ -299,7 +297,7 @@ export function SnippetList({
                   )}
                   {!!names.length && (
                     <span
-                      className="flex max-w-[35%] gap-1 overflow-hidden"
+                      className="flex max-w-7/20 gap-1 overflow-hidden"
                       title={names.join(", ")}
                     >
                       {names.map((name) => (
@@ -403,7 +401,7 @@ function DeleteSnippet({
     >
       <DialogContent onCloseAutoFocus={onReturnFocus}>
         <DialogHeader>
-          <DialogTitle className="[overflow-wrap:anywhere]">
+          <DialogTitle className="wrap-anywhere">
             {t("Delete {name}?").replace("{name}", () => snippet.name)}
           </DialogTitle>
           <DialogDescription>
@@ -413,10 +411,7 @@ function DeleteSnippet({
           </DialogDescription>
         </DialogHeader>
         {failed && (
-          <p
-            role="alert"
-            className="text-status-failed-text [overflow-wrap:anywhere]"
-          >
+          <p role="alert" className="text-status-failed-text wrap-anywhere">
             {t("Could not delete {name}").replace("{name}", () => snippet.name)}
           </p>
         )}

@@ -90,7 +90,11 @@ test(
     await target(second);
     await page.getByRole("button", { name: "Back to list" }).tap();
     await page.getByRole("button", { name: "Settings", exact: true }).tap();
-    await page.getByRole("button", { name: "Connection", exact: true }).tap();
+    await page.getByRole("tab", { name: /^Host\b/ }).tap();
+    await page
+      .getByRole("navigation")
+      .getByRole("button", { name: app.hostName })
+      .tap();
     const relay = page.getByLabel("Relay URL");
     await relay.fill("https://relay.example.test");
     const confirm = page.getByRole("dialog", { name: "Save changes?" });

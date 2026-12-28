@@ -1,3 +1,9 @@
+import {
+  arbitrary,
+  restyle,
+  technicalStyles,
+} from "./scripts/eslint-plugin-iori/design.mjs";
+import { plugin as shadcn } from "@shadcn/lint";
 import tseslint from "typescript-eslint";
 import playwright from "eslint-plugin-playwright";
 import eslintComments from "@eslint-community/eslint-plugin-eslint-comments";
@@ -29,6 +35,33 @@ const verificationRestrictedImports = {
 };
 
 export default [
+  {
+    files: ["apps/client/src/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}"],
+    ignores: ["apps/client/src/components/ui/**"],
+    plugins: { shadcn },
+    settings: {
+      shadcn: {
+        componentImports: [
+          "(?:^|/)components/(?:ui/|page-layout|NavList|SectionLayout|AsyncState|StatusIndicator|UnsavedChangesDialog)",
+          "^\\./(?:ui/|page-layout|NavList|SectionLayout)",
+        ],
+        note: "docs/design/ui-catalog.md を参照してください。",
+      },
+    },
+    rules: {
+      "iori/no-raw-ui-elements": "error",
+      "iori/no-raw-palette-color": "error",
+      "shadcn/no-restyle": ["error", restyle],
+      "shadcn/no-raw-colors": "error",
+      "shadcn/no-arbitrary-values": ["error", arbitrary],
+      "shadcn/no-inline-styles": "error",
+    },
+  },
+  ...technicalStyles,
+  {
+    files: ["apps/client/src/components/NavList.tsx"],
+    rules: { "iori/no-raw-ui-elements": "off" },
+  },
   {
     ...playwright.configs["flat/recommended"],
     files: ["e2e/ui/**/*.{ts,mjs}"],

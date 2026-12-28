@@ -65,8 +65,8 @@ export function Text({
     <P
       className={
         muted
-          ? "m-0 text-xs text-muted-foreground [overflow-wrap:anywhere]"
-          : "m-0 text-sm text-foreground [overflow-wrap:anywhere]"
+          ? "m-0 text-xs text-muted-foreground wrap-anywhere"
+          : "m-0 text-sm text-foreground wrap-anywhere"
       }
       names={names}
     >
@@ -141,9 +141,9 @@ export function Notice({
       <div
         className={cn(
           "grid min-w-0 justify-items-stretch gap-2",
-          "[&_p]:m-0 [&_p]:[overflow-wrap:anywhere]",
+          "[&_p]:m-0 [&_p]:wrap-anywhere",
           "[&>[data-slot=button]]:justify-self-start",
-          "[&_.lines]:grid [&_.lines]:min-w-0 [&_.lines]:gap-0.5 [&_.lines]:font-mono [&_.lines]:text-xs [&_.lines]:[overflow-wrap:anywhere]",
+          "[&_.lines]:grid [&_.lines]:min-w-0 [&_.lines]:gap-0.5 [&_.lines]:font-mono [&_.lines]:text-xs [&_.lines]:wrap-anywhere",
           "[&_.lines.is-plain]:font-sans [&_.lines.is-plain]:text-sm",
         )}
       >
@@ -174,7 +174,7 @@ export function Warning({ children }: { children: ReactNode }) {
 
 export function Original({ children }: { children: string }) {
   return (
-    <pre className="m-0 rounded-md border border-border-subtle bg-muted/40 px-2.5 py-2 font-mono text-xs leading-normal whitespace-pre-wrap [overflow-wrap:anywhere] text-muted-foreground [font-variant-ligatures:none]">
+    <pre className="m-0 rounded-md border border-border-subtle bg-muted/40 px-2.5 py-2 font-mono text-xs leading-normal whitespace-pre-wrap wrap-anywhere text-muted-foreground [font-variant-ligatures:none]">
       {children}
     </pre>
   );
@@ -195,7 +195,6 @@ export function SshOriginal({
       <CollapsibleTrigger asChild>
         <Button
           variant="outline"
-          size="sm"
           className="justify-self-start text-muted-foreground"
           aria-expanded={open}
         >
@@ -218,7 +217,7 @@ export function SshOriginal({
 
 export function Mono({ children }: { children: string }) {
   return (
-    <code className="font-mono text-[0.92em] [font-variant-ligatures:none]">
+    <code className="font-mono text-notice-code [font-variant-ligatures:none]">
       {children}
     </code>
   );
@@ -280,7 +279,6 @@ export function Command({
       </code>
       <Button
         variant="outline"
-        size="sm"
         onClick={() => {
           void native.clipboardWrite(children).then(
             () => {

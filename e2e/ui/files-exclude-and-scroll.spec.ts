@@ -143,7 +143,9 @@ test(
         .first()
         .click({ button: "right" });
       await page.locator('[data-iori-action="workspace-settings"]').click();
-      await page.locator('[data-iori-action="open-workspace-files"]').click();
+      await page
+        .getByRole("heading", { name: "Files", exact: true })
+        .scrollIntoViewIfNeeded();
     };
     await openSettings();
     const settings = page.locator(

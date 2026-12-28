@@ -347,7 +347,7 @@ export function WorktreeCreator({
       >
         <DialogContent
           className={cn(
-            "dialog-full-screen max-h-[calc(100dvh-1.5rem)] w-[min(35rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-lg border border-border bg-popover shadow-md short-landscape:gap-2 short-landscape:py-2 sm:max-w-[35rem]",
+            "dialog-full-screen max-h-[calc(100dvh-1.5rem)] w-[min(35rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-lg border border-border bg-popover shadow-md short-landscape:gap-2 short-landscape:py-2 sm:max-w-140",
             !mobile && (git ? "dialog-top" : launcherDialogClass),
             mobileStart && "gap-2.5",
           )}
@@ -453,7 +453,7 @@ export function WorktreeCreator({
               className="absolute top-2 right-2 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
               data-slot="dialog-close"
               variant="ghost"
-              size="icon-sm"
+              size="icon"
               aria-label={t("Close")}
               title={t("Close")}
               data-iori-action="worktree-create-close"
@@ -525,12 +525,12 @@ export function WorktreeCreator({
                     <span>
                       {t("No CLIs or teams are available to select.")}
                     </span>
-                    <Button variant="outline" size="sm" onClick={onAddCli}>
+                    <Button variant="outline" onClick={onAddCli}>
                       {t("AI Agents/Teams")}
                     </Button>
                   </div>
                 )}
-                <label className="grid gap-2 text-sm font-medium text-foreground [&_textarea]:min-h-[5.25rem]">
+                <label className="grid gap-2 text-sm font-medium text-foreground [&_textarea]:min-h-21">
                   {t("First instruction (optional)")}
                   <Textarea
                     ref={instructionInput}
@@ -650,13 +650,12 @@ export function WorktreeCreator({
           {alert && (
             <div
               role="alert"
-              className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-status-failed-border bg-status-failed-bg/35 px-3 py-2 text-xs text-status-failed-text [overflow-wrap:anywhere]"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-status-failed-border bg-status-failed-bg/35 px-3 py-2 text-xs text-status-failed-text wrap-anywhere"
             >
               <span>{t(alert)}</span>
               {error === "Could not load choices. Retry." && (
                 <Button
                   variant="outline"
-                  size="sm"
                   onClick={() => setReload((v) => v + 1)}
                 >
                   {t("Retry")}

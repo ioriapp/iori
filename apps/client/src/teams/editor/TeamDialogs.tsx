@@ -180,7 +180,7 @@ export function SaveConflictDialog(props: SaveConflictProps) {
         </DialogHeader>
 
         {!team && props.changedFields.length > 0 && (
-          <DialogBody className="gap-1 text-xs [overflow-wrap:anywhere]">
+          <DialogBody className="gap-1 text-xs wrap-anywhere">
             <h3 className="font-medium">{t("Changed fields")}</h3>
             <ul className="list-disc space-y-1 pl-4 text-muted-foreground">
               {props.changedFields.map(({ label, value }) => (
@@ -211,7 +211,7 @@ export function SaveConflictDialog(props: SaveConflictProps) {
             variant="outline"
             data-iori-action={team ? "team-conflict-cancel" : undefined}
             disabled={working}
-            className="max-md:min-h-11 max-md:w-full"
+            className="max-md:w-full"
             onClick={onCancel}
           >
             {t("Cancel")}
@@ -227,7 +227,7 @@ export function SaveConflictDialog(props: SaveConflictProps) {
                 : undefined
             }
             disabled={working}
-            className="max-md:min-h-11 max-md:w-full"
+            className="max-md:w-full"
             onClick={changed ? onReload : onDiscardDeleted}
           >
             {t(changed ? "Reload" : "Discard Changes")}
@@ -244,7 +244,7 @@ export function SaveConflictDialog(props: SaveConflictProps) {
             }
             disabled={working}
             pending={working}
-            className="max-md:min-h-11 max-md:w-full"
+            className="max-md:w-full"
             onClick={changed ? onOverwrite : onSaveAsNew}
           >
             {t(
@@ -321,7 +321,7 @@ export function DeleteConfirmDialog({
       >
         <DialogHeader className="pr-0">
           <DialogTitle>{t(confirmation?.title ?? "")}</DialogTitle>
-          <DialogDescription className="[overflow-wrap:anywhere]">
+          <DialogDescription className="wrap-anywhere">
             {confirmation?.text}
           </DialogDescription>
         </DialogHeader>
@@ -334,7 +334,7 @@ export function DeleteConfirmDialog({
           <Button
             type="button"
             variant="outline"
-            className="max-md:min-h-11 max-md:w-full"
+            className="max-md:w-full"
             disabled={working}
             onClick={onClose}
           >
@@ -349,7 +349,7 @@ export function DeleteConfirmDialog({
                 : "role-delete-confirm"
             }
             pending={working}
-            className="max-md:min-h-11 max-md:w-full"
+            className="max-md:w-full"
             onClick={() => void onConfirm()}
           >
             {t("Delete")}
@@ -436,7 +436,7 @@ export function NewTeamDialog({
     >
       <DialogContent
         showCloseButton={!creating}
-        className="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden sm:max-w-[680px]"
+        className="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden sm:max-w-170"
       >
         <DialogHeader className="shrink-0">
           <DialogTitle>{t("New team")}</DialogTitle>
@@ -486,7 +486,7 @@ export function NewTeamDialog({
                         onSelect={() => onTeamSourceChange(value)}
                         className="justify-between"
                       >
-                        <span className="min-w-0 [overflow-wrap:anywhere]">
+                        <span className="min-w-0 wrap-anywhere">
                           {record.saved.name}
                         </span>
                         {teamSource === value && (
@@ -609,7 +609,7 @@ export function CopyToHostDialog({
       <DialogContent className="sm:max-w-md" showCloseButton={!copying}>
         <DialogHeader>
           <DialogTitle>{t("Copy to another Host")}</DialogTitle>
-          <DialogDescription className="[overflow-wrap:anywhere]">
+          <DialogDescription className="wrap-anywhere">
             {copyTeam?.name}
           </DialogDescription>
         </DialogHeader>
@@ -965,8 +965,7 @@ export function TeamHistorySheet({
               type="button"
               ref={back}
               variant="ghost"
-              size="icon-touch"
-              className="size-[44px]"
+              size="icon"
               disabled={restoring}
               aria-label={t("Back")}
               onClick={() => setShowList(true)}
@@ -998,8 +997,7 @@ export function TeamHistorySheet({
             <Button
               type="button"
               variant="ghost"
-              size={mobile ? "icon-touch" : "icon-sm"}
-              className="mobile:size-[44px]"
+              size="icon"
               disabled={restoring}
               aria-label={t("Close")}
             >
@@ -1008,7 +1006,7 @@ export function TeamHistorySheet({
           </SheetClose>
         </SheetHeader>
 
-        <div className="flex min-h-0 flex-1 [overflow-wrap:anywhere]">
+        <div className="flex min-h-0 flex-1 wrap-anywhere">
           <div
             ref={list}
             className={cn(
@@ -1046,7 +1044,7 @@ export function TeamHistorySheet({
           </div>
 
           {(!mobile || detailOnly) && selected && !currentHistory && (
-            <div className="min-w-0 flex-[2] overflow-y-auto">
+            <div className="min-w-0 flex-2 overflow-y-auto">
               <AsyncState
                 mode={failed ? "error" : "loading"}
                 t={t}
@@ -1063,7 +1061,7 @@ export function TeamHistorySheet({
             currentHistory &&
             selected &&
             version !== undefined && (
-              <div className="flex min-h-0 min-w-0 flex-[2] flex-col">
+              <div className="flex min-h-0 min-w-0 flex-2 flex-col">
                 {!mobile && (
                   <h2 className="shrink-0 border-b border-border px-5 py-3 font-heading text-sm font-semibold text-foreground">
                     {versionTitle}
@@ -1222,7 +1220,6 @@ export function TeamHistorySheet({
                   </div>
                   <Button
                     type="button"
-                    size="sm"
                     className="h-auto min-h-8 self-end py-1 whitespace-normal mobile:min-h-11 mobile:w-full short-landscape:self-center mobile:short-landscape:w-auto"
                     disabled={
                       version === history.entries[0]?.version || working

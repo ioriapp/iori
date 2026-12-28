@@ -1,4 +1,5 @@
 import { test, expect, openFolder } from "./fixtures/test.ts";
+import { fontSizeSaved } from "./fixtures/journeys.ts";
 
 test.describe("日本語の連携設定", () => {
   test.use({ locale: "ja-JP" });
@@ -11,7 +12,7 @@ test.describe("日本語の連携設定", () => {
       await app.request("forge.token.set", { origin, token });
       await app.open(page);
       await page.getByRole("button", { name: "設定", exact: true }).click();
-      await page.getByRole("button", { name: "連携", exact: true }).click();
+      await page.getByRole("tab", { name: /^Host\b/ }).click();
       await page
         .getByRole("button", { name: "トークンを変更", exact: true })
         .click();
@@ -29,9 +30,7 @@ test(
     const forge = await app.host.forge();
     await app.open(page);
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await page
-      .getByRole("button", { name: "Integrations", exact: true })
-      .click();
+    await page.getByRole("tab", { name: /^Host\b/ }).click();
     await page.getByRole("button", { name: "Add site", exact: true }).click();
     await page.getByLabel("Site URL", { exact: true }).fill(forge.origin);
     const token = page.getByLabel("Token for the site to add", { exact: true });
@@ -306,7 +305,7 @@ test(
   async ({ page, registeredApp: app }) => {
     await app.open(page);
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await page.getByRole("button", { name: "Connection", exact: true }).click();
+    await page.getByRole("tab", { name: /^Host\b/ }).click();
     const address = page.locator('[data-iori-field="address"]');
     const original = await address.inputValue();
     const updated = `${original}\n127.0.0.1:49001`;
@@ -317,7 +316,7 @@ test(
     ).toBeVisible();
     await page.reload();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await page.getByRole("button", { name: "Connection", exact: true }).click();
+    await page.getByRole("tab", { name: /^Host\b/ }).click();
     await expect(address).toHaveValue(updated);
   },
 );
@@ -375,7 +374,8 @@ test(
 test(
   "PCのCtrl+/-/0ショートカットで文字サイズを変更・リセットし保存する",
   { tag: "@desktop" },
-  async ({ page, registeredApp: app }) => {
+  async ({ page, registeredApp: app, clientPlatform }) => {
+    const saved = fontSizeSaved(page, clientPlatform, 18);
     await app.open(page);
     const html = page.locator("html");
     await expect(html).toHaveCSS("font-size", "16px");
@@ -385,6 +385,7 @@ test(
     await page.keyboard.press("Control+Equal");
     await expect(html).toHaveCSS("font-size", "18px");
 
+    await saved;
     await page.reload();
     await expect(html).toHaveCSS("font-size", "18px");
 
@@ -402,12 +403,12 @@ test(
   async ({ page, registeredApp: app }) => {
     await app.open(page);
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await page.getByRole("button", { name: "Connection", exact: true }).click();
+    await page.getByRole("tab", { name: /^Host\b/ }).click();
     const relayUrl = page.locator('[data-iori-field="relay-url"]');
     await relayUrl.fill("https://relay.example.test");
 
     await app.faults.fail("host.relay.set");
-    await page.getByRole("button", { name: "Display", exact: true }).click();
+    await page.getByRole("tab", { name: "This device" }).click();
     const confirm = page.locator(
       '[data-iori-view="settings-discard-confirmation"]',
     );
@@ -420,12 +421,12 @@ test(
     ).toBeVisible();
 
     await app.faults.clear();
-    await page.getByRole("button", { name: "Display", exact: true }).click();
+    await page.getByRole("tab", { name: "This device" }).click();
     await expect(confirm).toBeVisible();
     await confirm.getByRole("button", { name: "Save", exact: true }).click();
     await expect(confirm).toBeHidden();
     await expect(
-      page.locator('[data-iori-value="display-text-size"]'),
+      page.getByRole("heading", { name: "General", exact: true }),
     ).toBeVisible();
   },
 );
@@ -492,5 +493,97 @@ test(
     await page.reload();
     await display();
     await expect(maximize).not.toBeChecked();
+  },
+);
+
+test(
+  "作業中とは別のHostで接続先とRelayを編集し、保存失敗後も同じHostで再試行できる",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    const second = await app.addHost();
+    await app.registerHost(second);
+    await app.open(page);
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page.getByRole("tab", { name: "Host", exact: true }).click();
+    const nav = page.getByRole("navigation", { name: "Settings" });
+    const first = nav.locator(`[data-iori-host-key="${app.hostKey}"]`);
+    const other = nav.locator(`[data-iori-host-key="${second.hostKey}"]`);
+    await first.click();
+    const name = page.getByRole("textbox", { name: "Host display name" });
+    await name.fill("Build machine");
+    const address = page.locator('[data-iori-field="address"]');
+    const modified = (await address.inputValue()) + "\n127.0.0.1:49001";
+    await address.fill(modified);
+    const relay = page.getByLabel("Relay URL");
+    await relay.fill("https://relay.example.test");
+    await page.getByRole("button", { name: "Contents" }).click();
+    await page.getByRole("menuitem", { name: "Devices" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Devices", exact: true }),
+    ).toBeFocused();
+    await app.faults.fail("host.relay.set");
+    await other.click();
+    const confirm = page.getByRole("dialog", { name: "Save changes?" });
+    await expect(confirm).toContainText("Host display name");
+    await expect(confirm).toContainText("Address");
+    await expect(confirm).toContainText("Relay");
+    const save = confirm.getByRole("button", { name: "Save all" });
+    await save.click();
+    await expect(confirm).toBeHidden();
+    await expect(
+      page.locator('[data-iori-view="relay"]').getByRole("alert"),
+    ).toBeInViewport();
+    await expect(address).toHaveValue(modified);
+    await expect(name).toHaveValue("Build machine");
+    expect((await app.request("host.info", {})).hostName).toBe("Build machine");
+    expect((await second.request("host.info", {})).hostName).toBe(
+      second.hostName,
+    );
+    await expect(first).toHaveAttribute("aria-current", "page");
+    await app.faults.clear();
+    await other.click();
+    await save.click();
+    await expect(other).toHaveAttribute("aria-current", "page");
+    await expect(name).toHaveValue("");
+    await expect(relay).toHaveValue("");
+    await first.click();
+    await expect(name).toHaveValue("Build machine");
+    await expect(address).toHaveValue(modified);
+    await expect(relay).toHaveValue(/relay\.example\.test/);
+  },
+);
+
+test(
+  "ワークスペースの対象が消えても別のHostの同名フォルダーへ切り替わらない",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    const second = await app.addHost();
+    await app.registerHost(second);
+    await app.request("folders.open", { path: app.folder });
+    await second.request("folders.open", { path: second.folder });
+    await app.open(page);
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page.getByRole("tab", { name: "Workspace", exact: true }).click();
+    const nav = page.getByRole("navigation", { name: "Settings" });
+    await expect(nav.getByRole("button", { name: /project/ })).toHaveCount(2);
+    await nav.getByRole("searchbox").fill(second.folder);
+    await expect(nav.getByRole("button", { name: /project/ })).toHaveCount(1);
+    await nav.getByRole("button", { name: /project/ }).click();
+    await expect(
+      page.getByRole("heading", { name: "Commands", exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Git", exact: true }),
+    ).toHaveCount(0);
+    await second.request("folders.sidebar.remove", { path: second.folder });
+    await expect(
+      page.getByText("This workspace is no longer available."),
+    ).toBeVisible();
+    await page
+      .getByRole("button", { name: "Back to list", exact: true })
+      .click();
+    await expect(
+      page.getByRole("heading", { name: "Commands", exact: true }),
+    ).toHaveCount(0);
   },
 );

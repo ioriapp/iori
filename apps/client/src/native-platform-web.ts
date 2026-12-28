@@ -351,6 +351,15 @@ function openBridge() {
   };
 }
 
+// The development bridge may provide setup fixtures. Never send setup requests to iori-web.
+export async function invokeWebSetup<T>(
+  command: string,
+  args?: Record<string, unknown>,
+): Promise<T> {
+  if (isProductWeb) throw new Error("unsupported");
+  return invoke<T>(command, args);
+}
+
 export async function invoke<T>(
   command: string,
   args: Record<string, unknown> = {},

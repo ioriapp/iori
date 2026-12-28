@@ -205,7 +205,7 @@ export function ImageViewport({
     >
       <Button
         variant="ghost"
-        size="icon-sm"
+        size="icon"
         className="[@media(pointer:coarse)]:size-11"
         data-iori-action="image-zoom-out"
         aria-label={t("Zoom out")}
@@ -221,7 +221,7 @@ export function ImageViewport({
       </span>
       <Button
         variant="ghost"
-        size="icon-sm"
+        size="icon"
         className="[@media(pointer:coarse)]:size-11"
         data-iori-action="image-zoom-in"
         aria-label={t("Zoom in")}
@@ -231,7 +231,6 @@ export function ImageViewport({
       </Button>
       <Button
         variant="ghost"
-        size="sm"
         className="[@media(pointer:coarse)]:min-h-11"
         data-iori-action="image-actual-size"
         onClick={() => zoomTo(1)}
@@ -240,7 +239,7 @@ export function ImageViewport({
       </Button>
       <Button
         variant="ghost"
-        size="icon-sm"
+        size="icon"
         className="aria-pressed:bg-accent aria-pressed:text-accent-foreground [@media(pointer:coarse)]:size-11"
         data-iori-action="image-fit"
         aria-label={t("Fit image")}

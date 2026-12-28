@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { FieldRow, SettingsSection } from "../../components/page-layout.tsx";
 import { Button } from "../../components/ui/button.tsx";
 import { native, type WebSetupBrowser } from "../../native.ts";
+import { remoteAction, type Remote } from "./actions.ts";
 import { ErrorMessage, type Translate } from "../shared.tsx";
 
 export function BrowserDates({
@@ -22,6 +23,8 @@ export function BrowserDates({
 }
 
 export function BrowserList({
+  remote,
+  revision,
   t,
   dates,
   disabled,
@@ -30,14 +33,23 @@ export function BrowserList({
   t: Translate;
   dates: Intl.DateTimeFormat;
   disabled: boolean;
+  remote?: Remote;
+  revision: number;
   onRevoke: (browser: WebSetupBrowser) => void;
 }) {
   const [browsers, setBrowsers] = useState<WebSetupBrowser[]>();
   const [failed, setFailed] = useState(false);
-  const [revision, setRevision] = useState(0);
+  const [reload, setReload] = useState(0);
   useEffect(() => {
     let active = true;
-    void native.webSetupBrowsersList().then(
+    void (
+      remote
+        ? remoteAction<{ browsers: WebSetupBrowser[] }>(
+            remote,
+            "browsers_list",
+          ).then((result) => result.browsers)
+        : native.webSetupBrowsersList()
+    ).then(
       (items) => {
         if (active) {
           setBrowsers(items);
@@ -51,15 +63,15 @@ export function BrowserList({
     return () => {
       active = false;
     };
-  }, [revision]);
+  }, [revision, reload, remote?.id, remote?.session]);
   return (
     <SettingsSection
       title={t("Registered browsers")}
       actions={
         <Button
           variant="outline"
-          size="sm"
-          onClick={() => setRevision((value) => value + 1)}
+          disabled={disabled}
+          onClick={() => setReload((value) => value + 1)}
         >
           {t("Reload")}
         </Button>
@@ -76,14 +88,11 @@ export function BrowserList({
           <FieldRow
             key={browser.id}
             role="listitem"
-            label={
-              <span className="[overflow-wrap:anywhere]">{browser.name}</span>
-            }
+            label={<span className="wrap-anywhere">{browser.name}</span>}
             description={<BrowserDates browser={browser} dates={dates} t={t} />}
           >
             <Button
               variant="outline"
-              size="sm"
               disabled={disabled}
               onClick={() => onRevoke(browser)}
             >

@@ -5,6 +5,21 @@ import { mkdir, writeFile, readFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { CliNotification } from "../../../packages/protocol/src/index.ts";
 
+/** Read the reference row once. Match other tabs against it with toHaveCSS. */
+export function selectionStyle(active: Locator) {
+  return active.evaluate((row) => {
+    const style = getComputedStyle(row);
+    const marker = getComputedStyle(row, "::before");
+    return {
+      top: style.borderTopLeftRadius,
+      bottom: style.borderBottomLeftRadius,
+      width: marker.width,
+      left: marker.left,
+      color: marker.backgroundColor,
+    };
+  });
+}
+
 /** The product browser acknowledges output only after xterm applies it. */
 export function observeWebTerminal(page: Page) {
   let displayed = "";

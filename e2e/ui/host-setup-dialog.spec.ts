@@ -85,7 +85,7 @@ test(
     );
     await app.open(page);
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await page.getByRole("button", { name: "Connection", exact: true }).click();
+    await page.getByRole("tab", { name: /^Host\b/ }).click();
     const alert = page
       .getByRole("alert")
       .filter({ hasText: "Could not check iori Host on this PC." });

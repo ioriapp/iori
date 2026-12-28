@@ -29,7 +29,7 @@ iori has two parts. The **Host** runs your development tasks, and the **Client**
 
 Install both on the same PC to do everything on one machine. Or install the Host on a remote machine and use its CLIs over the network from your PC or phone.
 
-For browser access, run `iori-web` on the same PC as the Host or on a server that can reach it. [Tailscale Serve](guides/self-hosted-webui.md#1-set-up-https-with-tailscale-serve) provides HTTPS without a custom domain or manual reverse proxy setup.
+For browser access, run `iori-web` on the same PC as the Host or on a server that can reach it. One WebUI can connect to multiple Hosts. [Tailscale Serve](guides/self-hosted-webui.md#1-set-up-https-with-tailscale-serve) provides HTTPS without a custom domain or manual reverse proxy setup. If you use your own domain, you can run a [reverse proxy](guides/self-hosted-webui.md#nginx-proxy-manager-caddy-or-nginx) on the same machine as `iori-web` or on another machine.
 
 A separate program, the Terminal daemon, runs your CLIs. They keep running when you restart the Host and during Host updates that are compatible with the daemon. If replacing the daemon would interrupt your work, the app asks you to confirm before stopping it.
 
@@ -126,7 +126,9 @@ You can also share pages on the internet. Share only trusted pages, as the agent
 
 1. Install and open the desktop app. Follow the prompts to install iori Host on the same PC. The app connects automatically without an invitation code.
 2. Install your preferred CLI on that PC and sign in. In the iori sidebar, choose **Add folder** to open your project, select the CLI on the start screen, and send your first request.
-3. To continue on your phone, open **Settings → This device → Mobile and WebUI** in the desktop app on Windows, Linux or macOS. [Set up the WebUI](guides/self-hosted-webui.md) and follow the instructions to register your browser. You can start and stop the WebUI and manage browsers in the same settings.
+3. To continue on your phone, [set up the WebUI](guides/self-hosted-webui.md) under **Settings → Mobile and WebUI** in the desktop app. Check the box to add the Host on this PC and select **Install and invite**. Scan the invitation QR code once with your phone’s camera, enter a device name and register. You can then add iori to your home screen. On iPhone, enable push notifications in the Home Screen app.
+
+**To keep working with your laptop closed**, use the Windows, Linux or macOS desktop app to [install the Host on an always-on Linux x64 server](guides/getting-started.md#install-over-ssh-from-the-desktop-app). Choose **Settings → Mobile and WebUI → Remote Linux server (SSH)** to install and manage the WebUI on the same server. Your phone can then control the server’s Host without going through the laptop. For the WebUI on Linux ARM64 or Docker, follow the [Docker Compose instructions](guides/self-hosted-webui.md#docker-compose).
 
 **Mac users** — Copy iori to Applications (`/Applications`) and open it from there. iori has no Apple Developer ID signature or notarization, so macOS may be unable to verify the developer on first launch. Choose [System Settings → Privacy & Security → Open Anyway](https://support.apple.com/102445) only after verifying that the app came from the official release and hasn’t been tampered with.
 

@@ -1,3 +1,4 @@
+import { Radio } from "../components/ui/native-fields.tsx";
 import { useEffect, useRef, useState } from "react";
 import type {
   BrowserPreviewAgentPermission,
@@ -136,7 +137,7 @@ export function BrowserPreviewShareDialog({
         <DialogHeader>
           <DialogTitle>{t("Share this tab with an Agent?")}</DialogTitle>
         </DialogHeader>
-        <DialogBody className="grid-cols-1 [overflow-wrap:anywhere]">
+        <DialogBody className="grid-cols-1 wrap-anywhere">
           <div className="grid min-w-0 gap-1">
             <div>
               {hostName} · {worktreePath}
@@ -173,15 +174,13 @@ export function BrowserPreviewShareDialog({
                   return (
                     <label
                       key={agent.id}
-                      className="flex min-h-8 items-center gap-2 mobile:min-h-[44px]"
+                      className="flex min-h-8 items-center gap-2 mobile:min-h-touch-lg"
                     >
-                      <input
-                        type="radio"
+                      <Radio
                         name="preview-agent"
                         value={agent.id}
                         checked={agent.id === terminalId}
                         onChange={() => setSelected(agent.id)}
-                        className="shrink-0 accent-primary"
                       />
                       <span>
                         {[
@@ -204,15 +203,13 @@ export function BrowserPreviewShareDialog({
                 {(["view", "control"] as const).map((value) => (
                   <label
                     key={value}
-                    className="flex min-h-8 items-center gap-2 mobile:min-h-[44px]"
+                    className="flex min-h-8 items-center gap-2 mobile:min-h-touch-lg"
                   >
-                    <input
-                      type="radio"
+                    <Radio
                       name="preview-permission"
                       value={value}
                       checked={permission === value}
                       onChange={() => setPermission(value)}
-                      className="accent-primary"
                     />
                     {t(previewPermissions[value])}
                   </label>
@@ -220,7 +217,7 @@ export function BrowserPreviewShareDialog({
               </fieldset>
               {info.priorErrors.length > 0 && (
                 <div>
-                  <label className="flex min-h-8 items-center gap-2 mobile:min-h-[44px]">
+                  <label className="flex min-h-8 items-center gap-2 mobile:min-h-touch-lg">
                     <Checkbox
                       disabled={pending}
                       checked={includePriorErrors}
@@ -271,12 +268,9 @@ export function BrowserPreviewShareDialog({
             role="alert"
             className="flex items-center gap-2 text-status-failed-text"
           >
-            <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-              {t(error)}
-            </span>
+            <span className="min-w-0 flex-1 wrap-anywhere">{t(error)}</span>
             <Button
               variant="outline"
-              className="mobile:min-h-[44px]"
               onClick={() => {
                 setFailed(false);
                 setIncludePriorErrors(false);
@@ -293,13 +287,11 @@ export function BrowserPreviewShareDialog({
             ref={cancel}
             disabled={pending}
             variant="outline"
-            className="mobile:min-h-[44px]"
             onClick={onClose}
           >
             {t("Cancel")}
           </Button>
           <Button
-            className="mobile:min-h-[44px]"
             disabled={!info?.canShare || !terminalId || failed}
             pending={pending}
             onClick={() => void start()}

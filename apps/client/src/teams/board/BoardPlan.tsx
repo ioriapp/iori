@@ -1,3 +1,4 @@
+import { ItemButton } from "../../components/ui/item-button.tsx";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import {
   Activity,
@@ -82,7 +83,7 @@ export function BoardPlan({
       <time className="shrink-0 tabular-nums">
         {timeOf(event.at, language)}
       </time>
-      <span className="min-w-0 [overflow-wrap:anywhere]">
+      <span className="min-w-0 wrap-anywhere">
         {t(
           event.by === "host"
             ? "Started when delegated"
@@ -121,7 +122,7 @@ export function BoardPlan({
           <strong className="text-2xs font-medium text-muted-foreground">
             {t("Goal")}
           </strong>
-          <p className="mt-1 text-sm leading-relaxed whitespace-pre-wrap text-foreground [overflow-wrap:anywhere]">
+          <p className="mt-1 text-sm leading-relaxed whitespace-pre-wrap text-foreground wrap-anywhere">
             {plan.goal}
           </p>
           {plan.updatedAt !== undefined && (
@@ -132,19 +133,19 @@ export function BoardPlan({
           {goalUpdate?.request && goalUpdate.previousGoal?.trim() && (
             <Collapsible open={showGoal} onOpenChange={setShowGoal}>
               <CollapsibleTrigger asChild>
-                <button
-                  type="button"
+                <ItemButton
+                  kind="inline"
                   aria-expanded={showGoal}
-                  className="mt-1 cursor-pointer rounded-xs text-left text-2xs text-muted-foreground underline underline-offset-3 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 [@media(pointer:coarse)]:min-h-10"
+                  className="mt-1 text-left text-2xs text-muted-foreground underline underline-offset-3 transition-colors hover:text-foreground [@media(pointer:coarse)]:min-h-10"
                 >
                   {t("Goal updated after your request")} ·{" "}
                   {timeOf(goalUpdate.at, language)}
-                </button>
+                </ItemButton>
               </CollapsibleTrigger>
               <CollapsibleContent onAnimationEnd={revealPreviousGoal}>
                 <p
                   ref={previousGoal}
-                  className="mt-1.5 text-2xs leading-relaxed whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]"
+                  className="mt-1.5 text-2xs leading-relaxed whitespace-pre-wrap text-muted-foreground wrap-anywhere"
                 >
                   {t("Previous goal")} · {goalUpdate.previousGoal}
                 </p>
@@ -206,8 +207,8 @@ export function BoardPlan({
                     : task.state;
 
             return (
-              <button
-                type="button"
+              <ItemButton
+                kind="row"
                 key={task.number}
                 data-iori-plan-task={task.number}
                 onClick={() =>
@@ -215,7 +216,7 @@ export function BoardPlan({
                     ? onOpenTerminal(latest.terminalId, { child: latest })
                     : onOpenTerminal(conversation.terminalId)
                 }
-                className="flex w-full cursor-pointer items-start gap-2.5 rounded-xs px-1.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 [@media(hover:hover)]:hover:bg-accent/50 [@media(pointer:coarse)]:min-h-11"
+                className="w-full items-start gap-2.5 rounded-xs px-1.5 py-2 [@media(hover:hover)]:hover:bg-accent/50 [@media(pointer:coarse)]:min-h-11"
               >
                 <span
                   aria-hidden="true"
@@ -242,13 +243,13 @@ export function BoardPlan({
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <span className="flex min-w-0 flex-wrap items-baseline gap-1.5">
                     {state === "in_progress" ? (
-                      <TextShimmer className="text-sm font-medium text-foreground [overflow-wrap:anywhere]">
+                      <TextShimmer className="text-sm font-medium text-foreground wrap-anywhere">
                         {task.title}
                       </TextShimmer>
                     ) : (
                       <span
                         className={cn(
-                          "text-sm [overflow-wrap:anywhere]",
+                          "text-sm wrap-anywhere",
                           state === "done"
                             ? "text-muted-foreground"
                             : "text-foreground",
@@ -266,7 +267,7 @@ export function BoardPlan({
                       </Badge>
                     )}
                   </span>
-                  <span className="text-2xs text-muted-foreground [overflow-wrap:anywhere]">
+                  <span className="text-2xs text-muted-foreground wrap-anywhere">
                     {assigned.length
                       ? assigned
                           .map((agent) =>
@@ -313,7 +314,7 @@ export function BoardPlan({
                 <time className="mt-0.5 shrink-0 text-2xs tabular-nums text-muted-foreground">
                   {latest ? agentDuration(latest, now) : ""}
                 </time>
-              </button>
+              </ItemButton>
             );
           })}
         </div>
@@ -322,10 +323,10 @@ export function BoardPlan({
       {cancelledTasks.length > 0 && (
         <Collapsible open={showCancelled} onOpenChange={setShowCancelled}>
           <CollapsibleTrigger asChild>
-            <button
-              type="button"
+            <ItemButton
+              kind="row"
               aria-expanded={showCancelled}
-              className="mt-2 flex cursor-pointer items-center gap-1.5 rounded-xs py-2 text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 [@media(pointer:coarse)]:min-h-11"
+              className="mt-2 items-center gap-1.5 rounded-xs py-2 text-xs text-muted-foreground hover:text-foreground [@media(pointer:coarse)]:min-h-11"
             >
               {showCancelled ? (
                 <ChevronDown className="size-3.5" aria-hidden="true" />
@@ -336,14 +337,14 @@ export function BoardPlan({
                 "{count}",
                 String(cancelledTasks.length),
               )}
-            </button>
+            </ItemButton>
           </CollapsibleTrigger>
           <CollapsibleContent>
             <div className="space-y-1 pb-2 pl-5">
               {cancelledTasks.map((task) => (
                 <p
                   key={task.number}
-                  className="text-xs text-muted-foreground line-through [overflow-wrap:anywhere]"
+                  className="text-xs text-muted-foreground line-through wrap-anywhere"
                 >
                   {task.title}
                   {task.reason ? ` · ${task.reason}` : ""}
@@ -364,12 +365,12 @@ export function BoardPlan({
               </span>
               {activity.length > 5 && (
                 <CollapsibleTrigger asChild>
-                  <button
-                    type="button"
-                    className="cursor-pointer rounded-xs text-xs font-normal text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 [@media(pointer:coarse)]:min-h-10"
+                  <ItemButton
+                    kind="row"
+                    className="rounded-xs text-xs font-normal text-muted-foreground hover:text-foreground [@media(pointer:coarse)]:min-h-10"
                   >
                     {t(showActivity ? "Show less" : "Show all")}
-                  </button>
+                  </ItemButton>
                 </CollapsibleTrigger>
               )}
             </div>

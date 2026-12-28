@@ -1731,7 +1731,7 @@ export function CodeEditorSurface({
             className="size-3.5 flex-none text-status-waiting-text"
             aria-hidden="true"
           />
-          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+          <span className="min-w-0 flex-1 wrap-anywhere">
             {t("This file changed outside iori.")}{" "}
             {t(
               "Reloading discards your unsaved changes. Overwriting discards the external changes.",
@@ -1740,7 +1740,6 @@ export function CodeEditorSurface({
           <div className="flex items-center gap-1.5">
             <Button
               variant="outline"
-              size="sm"
               className="[@media(pointer:coarse)]:min-h-11"
               data-iori-action="file-conflict-reload"
               onClick={() => void reload()}
@@ -1749,7 +1748,6 @@ export function CodeEditorSurface({
             </Button>
             <Button
               variant="destructive"
-              size="sm"
               pending={saving}
               className="[@media(pointer:coarse)]:min-h-11"
               data-iori-action="file-conflict-overwrite"
@@ -1771,13 +1769,10 @@ export function CodeEditorSurface({
             className="size-3.5 flex-none text-status-failed-text"
             aria-hidden="true"
           />
-          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-            {saveError}
-          </span>
+          <span className="min-w-0 flex-1 wrap-anywhere">{saveError}</span>
           {!conflict && (
             <Button
               variant="outline"
-              size="sm"
               pending={saving}
               className="[@media(pointer:coarse)]:min-h-11"
               data-iori-action="file-save-retry"
@@ -1920,7 +1915,7 @@ export function CodeEditorSurface({
           />
           <Button
             variant="ghost"
-            size="icon-sm"
+            size="icon"
             className="[@media(pointer:coarse)]:size-11"
             aria-label={t("Close")}
             onClick={() => {

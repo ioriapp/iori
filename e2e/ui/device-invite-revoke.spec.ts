@@ -5,9 +5,10 @@ import { hostSettings } from "./fixtures/journeys.ts";
 
 async function addHost(page: Page) {
   await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("tab", { name: /^Host\b/ }).click();
   await page
     .getByRole("dialog", { name: "Settings" })
-    .getByRole("button", { name: "Add iori Host", exact: true })
+    .getByRole("button", { name: "Add Host", exact: true })
     .click();
 }
 

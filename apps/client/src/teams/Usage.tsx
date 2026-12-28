@@ -137,7 +137,7 @@ export function Usage({
   if (!compact)
     return (
       <div
-        className="group/usage-line team-usage flex min-w-0 gap-x-2 overflow-hidden text-2xs leading-[1.125rem] whitespace-nowrap tabular-nums text-muted-foreground data-[wrap]:flex-wrap data-[wrap]:whitespace-normal [overflow-wrap:anywhere]"
+        className="group/usage-line team-usage flex min-w-0 gap-x-2 overflow-hidden text-2xs leading-4.5 whitespace-nowrap tabular-nums text-muted-foreground data-[wrap]:flex-wrap data-[wrap]:whitespace-normal wrap-anywhere"
         data-iori-usage={cliId}
         ref={line}
         title={fullText}
@@ -156,7 +156,7 @@ export function Usage({
     <Tooltip open={open} onOpenChange={setOpen}>
       <TooltipTrigger asChild>
         <div
-          className="group/usage-line team-usage flex min-w-0 cursor-pointer content-center items-baseline gap-x-2 overflow-hidden whitespace-nowrap text-2xs leading-[1.125rem] tabular-nums text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-[wrap]:flex-wrap data-[wrap]:whitespace-normal [overflow-wrap:anywhere]"
+          className="group/usage-line team-usage flex min-w-0 cursor-pointer content-center items-baseline gap-x-2 overflow-hidden whitespace-nowrap text-2xs leading-4.5 tabular-nums text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-[wrap]:flex-wrap data-[wrap]:whitespace-normal wrap-anywhere"
           ref={line}
           data-iori-usage={cliId}
           role="button"

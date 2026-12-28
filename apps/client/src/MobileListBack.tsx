@@ -24,8 +24,8 @@ export function MobileListBack({
     <Button
       type="button"
       variant="ghost"
-      size="icon-touch"
-      className="relative size-11 min-h-[44px] touch-manipulation active:bg-primary/20 motion-safe:active:scale-[0.97] transition-transform motion-reduce:transition-none motion-reduce:active:not-aria-[haspopup]:translate-y-0 min-w-[44px] shrink-0 text-muted-foreground hover:text-foreground"
+      size="icon"
+      className="relative touch-manipulation active:bg-primary/20 motion-safe:active:scale-97 transition-transform motion-reduce:transition-none motion-reduce:active:not-aria-[haspopup]:translate-y-0 shrink-0 text-muted-foreground hover:text-foreground"
       title={t("Back to list")}
       aria-label={t("Back to list")}
       data-iori-action="back-to-list"
@@ -33,7 +33,7 @@ export function MobileListBack({
     >
       <ArrowLeft className="size-5" aria-hidden="true" />
       {list.attentionCount > 0 && (
-        <span className="absolute top-0 right-0 min-w-4 rounded-sm bg-status-waiting px-1 text-2xs leading-4 font-semibold text-background">
+        <span className="absolute -top-1 -right-1 min-w-4 rounded-sm bg-status-waiting px-1 text-2xs leading-4 font-semibold text-background">
           {list.attentionCount}
         </span>
       )}

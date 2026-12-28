@@ -329,7 +329,6 @@ export function Board({
           <Button
             type="button"
             variant="outline"
-            size="sm"
             className="[@media(pointer:coarse)]:min-h-11"
             onClick={handleRetry}
           >
@@ -407,7 +406,7 @@ export function Board({
 
             <div
               data-mobile-section={section}
-              className="board-grid flex-1 @3xl:grid @3xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] @3xl/tall-board:min-h-0 @3xl/tall-board:grid-rows-[minmax(0,1fr)]"
+              className="board-grid flex-1 @3xl:grid @3xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] @3xl/tall-board:min-h-0 @3xl/tall-board:grid-rows-1"
             >
               <BoardPlan
                 conversation={conversation}

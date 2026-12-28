@@ -82,7 +82,7 @@ export function WebPushSettings({
                 : "Could not save notification settings.",
         )}
       />
-      <Button size="sm" variant="outline" onClick={() => void save(failed)}>
+      <Button variant="outline" onClick={() => void save(failed)}>
         {t("Retry")}
       </Button>
     </div>

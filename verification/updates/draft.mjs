@@ -17,7 +17,7 @@ export async function writeDraft(screen) {
   );
   await screen.click(`${surface} ${action("team-overview")}`);
   await screen.input(field, draft);
-  await openSettingsSection(screen, "settings-general");
+  await openSettingsSection(screen, "general");
   return teamId;
 }
 export async function assertDraft(screen, teamId) {

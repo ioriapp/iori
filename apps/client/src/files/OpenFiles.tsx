@@ -1,3 +1,4 @@
+import { ItemButton } from "../components/ui/item-button.tsx";
 import { useState } from "react";
 import { Check, ChevronDown, Files, X } from "lucide-react";
 import { cn } from "cn";
@@ -43,7 +44,6 @@ export function OpenFiles({
       <PopoverTrigger asChild>
         <Button
           variant="ghost"
-          size="sm"
           className={
             fromTree
               ? "h-11 w-full justify-start gap-2 rounded-none border-t-border px-3"
@@ -85,9 +85,9 @@ export function OpenFiles({
                 selected && "bg-accent text-accent-foreground",
               )}
             >
-              <button
-                type="button"
-                className="flex min-h-10 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-muted focus-visible:outline-1 focus-visible:outline-ring"
+              <ItemButton
+                kind="row"
+                className="min-h-10 flex-1 items-center gap-2 rounded-md px-2 py-1.5 hover:bg-muted focus-visible:outline-1 focus-visible:outline-ring"
                 aria-current={selected || undefined}
                 onClick={() => {
                   setOpen(false);
@@ -98,7 +98,7 @@ export function OpenFiles({
                   aria-hidden="true"
                   className={cn("size-3.5 shrink-0", !selected && "invisible")}
                 />
-                <span className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">
+                <span className="min-w-0 whitespace-pre-wrap wrap-anywhere">
                   {joinHostPath(root, path)}
                   {unsaved && (
                     <span className="block font-medium">
@@ -106,10 +106,10 @@ export function OpenFiles({
                     </span>
                   )}
                 </span>
-              </button>
+              </ItemButton>
               <Button
                 variant="ghost"
-                size="icon-sm"
+                size="icon"
                 className="h-10 w-11 text-muted-foreground hover:text-foreground"
                 aria-label={t("Close {value1}").replace("{value1}", () => path)}
                 title={t("Close")}
@@ -128,7 +128,6 @@ export function OpenFiles({
             {bulkActions.map((item) => (
               <Button
                 key={item.action}
-                size="sm"
                 variant="ghost"
                 className="h-auto min-h-10 whitespace-normal"
                 disabled={item.disabled}

@@ -134,7 +134,7 @@ export async function updateFromSettings(
   record,
   previousVersion = "0.1.18",
 ) {
-  await openSettingsSection(client.screen, "open-host-version");
+  await openSettingsSection(client.screen, "version");
   assert.equal(
     await client.screen.text('[data-iori-value="host-version"]'),
     previousVersion,

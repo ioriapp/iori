@@ -43,12 +43,12 @@ export function WindowChrome({ t }: { t: (key: string) => string }) {
   return (
     <>
       <div
-        className="window-drag-strip fixed inset-x-0 top-0 right-[var(--window-controls-width,138px)] h-[var(--window-caption-height,35px)] bg-sidebar in-[body:has([data-slot=dialog-overlay],[data-slot=sheet-overlay],[data-slot=alert-dialog-overlay])]:pointer-events-auto in-[body:has([data-slot=dialog-overlay],[data-slot=sheet-overlay],[data-slot=alert-dialog-overlay])]:z-[100]"
+        className="window-drag-strip fixed inset-x-0 top-0 right-[var(--window-controls-width,138px)] h-[var(--window-caption-height,35px)] bg-sidebar in-[body:has([data-slot=dialog-overlay],[data-slot=sheet-overlay],[data-slot=alert-dialog-overlay])]:pointer-events-auto in-[body:has([data-slot=dialog-overlay],[data-slot=sheet-overlay],[data-slot=alert-dialog-overlay])]:z-100"
         data-tauri-drag-region
         onPointerDownCapture={(event) => event.stopPropagation()}
       />
       <div
-        className="window-controls pointer-events-auto fixed top-0 right-0 z-[100] flex h-[var(--window-caption-height,35px)] bg-sidebar text-foreground"
+        className="window-controls pointer-events-auto fixed top-0 right-0 z-100 flex h-[var(--window-caption-height,35px)] bg-sidebar text-foreground"
         data-iori-part="window-controls"
         onPointerDownCapture={(event) => event.stopPropagation()}
       >

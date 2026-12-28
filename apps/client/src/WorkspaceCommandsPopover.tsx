@@ -1,3 +1,4 @@
+import { ItemButton } from "./components/ui/item-button.tsx";
 import { useEffect, useRef, useState } from "react";
 import { Check, Copy, Play } from "lucide-react";
 import type { TerminalSummary, WorkspaceCommand } from "@iori/protocol";
@@ -98,8 +99,7 @@ export function WorkspaceCommandsPopover({
       <PopoverTrigger asChild>
         <Button
           variant="ghost"
-          size="sm"
-          className="h-[1.125rem] gap-1.5 rounded-sm px-1.5 text-[length:inherit] font-normal text-muted-foreground aria-expanded:border-primary/55 aria-expanded:bg-primary/6"
+          className="h-4.5 gap-1.5 rounded-sm px-1.5 text-[length:inherit] font-normal text-muted-foreground aria-expanded:border-primary/55 aria-expanded:bg-primary/6"
           data-iori-action="workspace-commands-popover"
           aria-label={triggerLabel}
           title={triggerLabel}
@@ -113,7 +113,7 @@ export function WorkspaceCommandsPopover({
         </Button>
       </PopoverTrigger>
       <PopoverContent
-        className="w-[25rem] max-w-[calc(100vw-1.25rem)] gap-0 overflow-hidden rounded-lg border border-border bg-popover p-0 text-xs shadow-md motion-reduce:animate-none"
+        className="w-100 max-w-[calc(100vw-1.25rem)] gap-0 overflow-hidden rounded-lg border border-border bg-popover p-0 text-xs shadow-md motion-reduce:animate-none"
         side="top"
         align="end"
         collisionPadding={10}
@@ -122,10 +122,10 @@ export function WorkspaceCommandsPopover({
       >
         {assignedPort !== undefined && (
           <div className="border-b border-border-subtle px-3 py-2">
-            <button
-              type="button"
+            <ItemButton
+              kind="row"
               data-iori-action="copy-iori-port"
-              className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-1.5 py-1 text-left font-mono text-xs text-foreground transition-colors hover:bg-accent [font-variant-ligatures:none]"
+              className="w-full items-center justify-between gap-2 rounded-md px-1.5 py-1 font-mono text-xs text-foreground hover:bg-accent [font-variant-ligatures:none]"
               aria-label={`${t("Copy IORI_PORT")} ${assignedPort}`}
               title={t("Copy IORI_PORT")}
               onClick={() => void copyPort(assignedPort)}
@@ -144,7 +144,7 @@ export function WorkspaceCommandsPopover({
                   aria-hidden="true"
                 />
               )}
-            </button>
+            </ItemButton>
             {copyError && (
               <p
                 className="mt-1 mb-0 px-1.5 text-xs text-status-failed-text"
@@ -177,7 +177,6 @@ export function WorkspaceCommandsPopover({
                   >
                     <Button
                       variant="ghost"
-                      size="sm"
                       className="h-8 min-w-0 flex-1 justify-start gap-2 px-2 text-xs font-normal hover:bg-accent"
                       data-iori-command-id={command.id}
                       onClick={() => {
@@ -226,7 +225,6 @@ export function WorkspaceCommandsPopover({
                 >
                   <Button
                     variant="ghost"
-                    size="sm"
                     className="h-8 w-full min-w-0 justify-start gap-2 px-2 text-xs font-normal hover:bg-accent"
                     title={command.command}
                     data-iori-command-id={command.id}
@@ -261,7 +259,6 @@ export function WorkspaceCommandsPopover({
                 >
                   <Button
                     variant="ghost"
-                    size="sm"
                     className="h-8 min-w-0 flex-1 justify-start gap-2 px-2 text-xs font-normal hover:bg-accent"
                     onClick={() => {
                       setOpen(false);
@@ -334,7 +331,6 @@ export function WorkspaceCommandsPopover({
         <div className="border-t border-border-subtle p-1.5">
           <Button
             variant="ghost"
-            size="sm"
             className="h-8 w-full justify-start px-2 text-xs font-normal text-muted-foreground hover:text-foreground"
             data-iori-action="edit-workspace-commands"
             onClick={() => {

@@ -29,7 +29,7 @@ ioriは、開発作業を実行する **Host** と、手元で操作する **Cli
 
 HostとClientを同じPCにインストールすれば、1台で開発作業が完結します。リモートのマシンにHostをインストールすれば、手元のPCやスマートフォンからネットワーク経由でCLIを操作できます。
 
-ブラウザから使う場合は、Hostと同じPCか、Hostに接続できるサーバーで `iori-web` を起動します。[Tailscale Serve](guides/self-hosted-webui.ja.md#1-tailscale-serve-で-https-を設定する)を使えば、独自ドメインの取得やリバースプロキシの手動設定なしでHTTPSを使えます。
+ブラウザから使う場合は、Hostと同じPCか、Hostに接続できるサーバーで `iori-web` を起動します。1つのWebUIから複数のHostを操作できます。[Tailscale Serve](guides/self-hosted-webui.ja.md#1-tailscale-serve-で-https-を設定する)を使えば、独自ドメインの取得やリバースプロキシの手動設定なしでHTTPSを使えます。独自ドメインを使う場合は、[リバースプロキシ](guides/self-hosted-webui.ja.md#nginx-proxy-managercaddynginx)を `iori-web` と同じマシンにも別のマシンにも配置できます。
 
 CLIを実行するプログラム（Terminalデーモン）はHostとは別に動くため、Hostを再起動してもCLIの作業は続きます。デーモンに互換性があれば、Hostの更新中も作業を中断せずに済みます。デーモンの更新で作業が中断される場合は、アプリで更新を始める前に停止の確認画面が表示されます。
 
@@ -126,7 +126,9 @@ ioriの画面からそのままGitのworktreeを作成して作業を始めら�
 
 1. PCアプリをインストールして起動します。画面の案内に従うと、同じPCにiori Hostがインストールされ、アプリが自動で接続します。招待コードは不要です。
 2. そのPCに使いたいCLIをインストールし、ログインします。ioriのサイドバーで「フォルダーを追加」を選び、プロジェクトを開きます。開始画面からCLIを選んで最初の依頼を送ります。
-3. スマートフォンでも使う場合は、PCアプリ（Windows・Linux・macOS）の「設定」→「このデバイス」→「モバイルとWebUI」で[WebUIをセットアップ](guides/self-hosted-webui.ja.md)します。画面の案内に従ってブラウザを登録します。WebUIの起動や停止、ブラウザの管理も同じ設定画面で行えます。
+3. スマートフォンでも使う場合は、PCアプリの「設定」→「モバイルとWebUI」で[WebUIをセットアップ](guides/self-hosted-webui.ja.md)します。このPCのHostを追加する項目にチェックを入れ、「インストールして招待」を選びます。スマートフォンのカメラで招待用のQRコードを1回読み取り、デバイス名を入力して登録します。必要に応じてホーム画面に追加します。iPhoneのプッシュ通知はホーム画面から開いたioriで有効にします。
+
+**ノートPCを閉じたあとも作業を続けるには**　Windows・Linux・macOSのPCアプリから[常時起動のLinux x64サーバーにHostをインストール](guides/getting-started.ja.md#pc-アプリから-ssh-でインストールする)し、「設定」→「モバイルとWebUI」→「リモートLinuxサーバー（SSH）」で同じサーバーにWebUIをインストールします。WebUIはPCアプリから管理でき、スマートフォンからはノートPCを経由せずにサーバー上のHostを操作できます。Linux ARM64でWebUIを動かす場合やDockerを使う場合は、[Docker Composeの手順](guides/self-hosted-webui.ja.md#docker-compose)を参照してください。
 
 **Macをお使いの方へ**　ioriを「アプリケーション」フォルダー（`/Applications`）にコピーし、そこから開きます。ioriはAppleのDeveloper IDによる署名と公証を受けていないため、初回起動時にmacOSが開発元を確認できないことがあります。公式リリースから入手し、改ざんされていないことを確認できた場合だけ、[「システム設定」→「プライバシーとセキュリティ」→「このまま開く」](https://support.apple.com/ja-jp/102445)を選びます。
 

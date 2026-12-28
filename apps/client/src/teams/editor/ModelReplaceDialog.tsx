@@ -228,7 +228,7 @@ function ModelChoices({
                 key={modelKey(entry)}
                 value={modelKey(entry)}
                 textValue={label(entry)}
-                className="py-1.5 [overflow-wrap:anywhere] max-md:min-h-11"
+                className="py-1.5 wrap-anywhere max-md:min-h-11"
               >
                 <span className="flex min-w-0 flex-col gap-0.5 whitespace-normal">
                   <span>{label(entry)}</span>
@@ -247,7 +247,7 @@ function ModelChoices({
             <Button
               type="button"
               variant="outline"
-              className="h-auto min-h-8 w-full min-w-0 justify-between border-input px-2.5 py-1 text-left font-normal whitespace-normal [overflow-wrap:anywhere] mobile:min-h-10"
+              className="h-auto min-h-8 w-full min-w-0 justify-between border-input px-2.5 py-1 text-left font-normal whitespace-normal wrap-anywhere mobile:min-h-10"
               role="combobox"
               aria-expanded={open}
               aria-label={t("To")}
@@ -906,7 +906,7 @@ export function ModelReplaceDialog({
           <Button
             type="button"
             variant="ghost"
-            size="icon-sm"
+            size="icon"
             className="absolute top-3 right-3"
             aria-label={t("Close")}
             disabled={submitting}
@@ -914,7 +914,7 @@ export function ModelReplaceDialog({
             <X aria-hidden="true" />
           </Button>
         </DialogClose>
-        <DialogBody className="min-h-0 flex-1 grid-cols-1 content-start overflow-y-auto [overflow-wrap:anywhere] short-landscape:gap-2">
+        <DialogBody className="min-h-0 flex-1 grid-cols-1 content-start overflow-y-auto wrap-anywhere short-landscape:gap-2">
           <fieldset
             disabled={submitting || reloading}
             className="flex min-w-0 flex-col gap-4 short-landscape:gap-2"
@@ -1100,7 +1100,7 @@ export function ModelReplaceDialog({
           {plan && selected && (
             <div
               role="status"
-              className="flex min-w-0 flex-col gap-1 border-t border-border pt-2 text-xs short-landscape:flex-1 short-landscape:border-t-0 short-landscape:pt-0 short-landscape:[overflow-wrap:anywhere]"
+              className="flex min-w-0 flex-col gap-1 border-t border-border pt-2 text-xs short-landscape:flex-1 short-landscape:border-t-0 short-landscape:pt-0 short-landscape:wrap-anywhere"
             >
               <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 font-medium">
                 <MiddleEllipsis
@@ -1131,7 +1131,7 @@ export function ModelReplaceDialog({
               </div>
             </div>
           )}
-          <DialogFooter className="shrink-0 short-landscape:max-w-[55%] short-landscape:flex-row">
+          <DialogFooter className="shrink-0 short-landscape:max-w-11/20 short-landscape:flex-row">
             <Button
               type="button"
               variant="outline"
@@ -1142,7 +1142,7 @@ export function ModelReplaceDialog({
             </Button>
             <Button
               type="button"
-              className="h-auto min-h-8 whitespace-normal max-md:min-h-11 short-landscape:min-w-0 short-landscape:shrink short-landscape:[overflow-wrap:anywhere]"
+              className="h-auto min-h-7 whitespace-normal short-landscape:min-w-0 short-landscape:shrink short-landscape:wrap-anywhere"
               disabled={!selectedIds.size || submitting || reloading}
               aria-busy={submitting}
               onClick={() => void submit()}

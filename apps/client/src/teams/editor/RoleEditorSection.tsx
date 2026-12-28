@@ -1,3 +1,4 @@
+import { ItemButton } from "../../components/ui/item-button.tsx";
 import { useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, Plus } from "lucide-react";
 import {
@@ -101,7 +102,7 @@ export function RoleEditorSection({
   ].join(" · ");
 
   return (
-    <div className="team-role-content mx-auto flex w-full max-w-[960px] flex-col gap-5 px-6 py-5 mobile:px-4 mobile:py-4">
+    <div className="team-role-content mx-auto flex w-full max-w-240 flex-col gap-5 px-6 py-5 mobile:px-4 mobile:py-4">
       {/* 1. Basics (flat hairline section, zero card nesting) */}
       <section
         id="team-section-0"
@@ -153,7 +154,6 @@ export function RoleEditorSection({
               <Button
                 type="button"
                 variant="outline"
-                size="sm"
                 data-iori-action="candidate-add"
                 className="mobile:h-10 mobile:px-3"
               >
@@ -181,13 +181,13 @@ export function RoleEditorSection({
           </Popover>
         </div>
         {candidateRows.length > 0 && (
-          <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere] mobile:mt-1.5">
+          <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground wrap-anywhere mobile:mt-1.5">
             {t(
               "Candidates are chosen from top to bottom, favoring those within the pace margin.",
             )}
           </p>
         )}
-        <label className="mt-1 flex min-h-7 cursor-pointer items-center justify-between gap-2 text-xs font-medium text-foreground mobile:min-h-10 pointer-coarse:min-h-[40px]">
+        <label className="mt-1 flex min-h-7 cursor-pointer items-center justify-between gap-2 text-xs font-medium text-foreground mobile:min-h-10 pointer-coarse:min-h-touch">
           <span>{t("Separate by difficulty")}</span>
           <Switch
             checked={role.split}
@@ -207,14 +207,14 @@ export function RoleEditorSection({
               const active = difficulty === level;
               const count = role.candidates[level].length;
               return (
-                <button
+                <ItemButton
+                  kind="tab"
                   key={level}
-                  type="button"
                   role="tab"
                   aria-selected={active}
                   onClick={() => onDifficultyChange(level)}
                   className={cn(
-                    "relative cursor-pointer px-3 py-2 text-xs font-medium tabular-nums transition-colors mobile:min-h-10 pointer-coarse:min-h-[40px]",
+                    "relative px-3 py-2 tabular-nums mobile:min-h-10 pointer-coarse:min-h-touch",
                     active
                       ? "text-foreground"
                       : "text-muted-foreground hover:text-foreground",
@@ -226,7 +226,7 @@ export function RoleEditorSection({
                   {active && (
                     <span className="absolute inset-x-0 bottom-0 h-0.5 bg-primary" />
                   )}
-                </button>
+                </ItemButton>
               );
             })}
           </div>
@@ -275,7 +275,7 @@ export function RoleEditorSection({
             </SortableContext>
           </DndContext>
         ) : (
-          <p className="mt-3 text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+          <p className="mt-3 text-xs leading-relaxed text-muted-foreground wrap-anywhere">
             {team.parent.cli
               ? t(
                   "No candidates. Runs with the orchestrator's settings ({model}).",
@@ -308,10 +308,10 @@ export function RoleEditorSection({
         className="border-y border-border"
       >
         <CollapsibleTrigger asChild>
-          <button
-            type="button"
+          <ItemButton
+            kind="row"
             data-iori-action="role-advanced-toggle"
-            className="flex min-h-12 w-full cursor-pointer items-center justify-between gap-4 py-3 text-left transition-colors hover:bg-accent/35 mobile:min-h-14"
+            className="min-h-12 w-full items-center justify-between gap-4 py-3 hover:bg-accent/35 mobile:min-h-14"
           >
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span className="font-heading text-sm font-semibold text-foreground">
@@ -332,7 +332,7 @@ export function RoleEditorSection({
                 aria-hidden="true"
               />
             )}
-          </button>
+          </ItemButton>
         </CollapsibleTrigger>
 
         <CollapsibleContent className="border-t border-border-subtle">
@@ -385,7 +385,7 @@ export function RoleEditorSection({
               <span className="text-xs font-medium text-foreground">
                 {t("Text sent to child")}
               </span>
-              <div className="rounded-md border border-border-subtle bg-terminal p-3 font-mono text-2xs leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] text-terminal-foreground">
+              <div className="rounded-md border border-border-subtle bg-terminal p-3 font-mono text-2xs leading-relaxed whitespace-pre-wrap wrap-anywhere text-terminal-foreground">
                 <ChildText value={role} />
               </div>
             </div>

@@ -26,9 +26,8 @@ function ReconnectButton({
   return (
     <Button
       variant="outline"
-      size="sm"
       pending={pending}
-      className={mobile ? "min-h-[44px] min-w-[44px]" : undefined}
+      className={mobile ? "min-h-touch-lg min-w-touch-lg" : undefined}
       data-iori-action="reconnect"
       onClick={() => {
         setPending(true);
@@ -71,7 +70,7 @@ export function ConnectionNotice({
       <div
         className={cn(
           "min-w-0",
-          mobile ? "flex-1 [overflow-wrap:anywhere]" : "flex gap-2",
+          mobile ? "flex-1 wrap-anywhere" : "flex gap-2",
         )}
       >
         <span className="shrink-0">{t("Reconnecting…")}</span>
@@ -122,7 +121,7 @@ export function StatusBar({
   return (
     <div
       ref={registerLowerBand}
-      className="status-bar relative flex h-[1.375rem] min-w-0 shrink-0 items-center gap-1.5 overflow-hidden border-t border-border bg-sidebar pr-0.5 pl-2 text-xs font-normal whitespace-nowrap text-muted-foreground lg:gap-3 [&_[data-slot=button]]:h-[1.125rem] [&_[data-slot=button]]:px-1.5 [&_[data-slot=button]]:text-xs [&_[data-slot=button]]:font-normal [&_[data-slot=button]]:text-muted-foreground"
+      className="status-bar relative flex h-5.5 min-w-0 shrink-0 items-center gap-1.5 overflow-hidden border-t border-border bg-sidebar pr-0.5 pl-2 text-xs font-normal whitespace-nowrap text-muted-foreground lg:gap-3 [&_[data-slot=button]]:h-4.5 [&_[data-slot=button]]:px-1.5 [&_[data-slot=button]]:text-xs [&_[data-slot=button]]:font-normal [&_[data-slot=button]]:text-muted-foreground"
     >
       {showConnection && state.host && state.connected && (
         <span

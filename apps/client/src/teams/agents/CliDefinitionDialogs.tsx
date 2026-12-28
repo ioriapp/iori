@@ -55,7 +55,7 @@ export function CliDefinitionConfirmDialog({
         {confirm && summary && (
           <>
             <DialogHeader className="pr-0">
-              <DialogTitle className="[overflow-wrap:anywhere]">
+              <DialogTitle className="wrap-anywhere">
                 {t(
                   confirm.kind === "add"
                     ? "Add the definition of {name}?"
@@ -87,7 +87,7 @@ export function CliDefinitionConfirmDialog({
                         <dt className="font-medium text-muted-foreground">
                           {t("Commands to run")}
                         </dt>
-                        <dd className="mt-1.5 grid gap-1.5 text-foreground [overflow-wrap:anywhere]">
+                        <dd className="mt-1.5 grid gap-1.5 text-foreground wrap-anywhere">
                           {summary.commands.map((command) => (
                             <div
                               key={command.kind}
@@ -110,7 +110,7 @@ export function CliDefinitionConfirmDialog({
                         <dt className="font-medium text-muted-foreground">
                           {t("Settings files to change")}
                         </dt>
-                        <dd className="mt-1.5 grid gap-1 text-foreground [overflow-wrap:anywhere]">
+                        <dd className="mt-1.5 grid gap-1 text-foreground wrap-anywhere">
                           {summary.settings.map((path) => (
                             <code
                               key={path}
@@ -127,7 +127,7 @@ export function CliDefinitionConfirmDialog({
                         <dt className="font-medium text-muted-foreground">
                           {t("CLI plugins")}
                         </dt>
-                        <dd className="mt-1.5 grid gap-1 text-foreground [overflow-wrap:anywhere]">
+                        <dd className="mt-1.5 grid gap-1 text-foreground wrap-anywhere">
                           {summary.files.map((file) => (
                             <code
                               key={file}
@@ -155,7 +155,7 @@ export function CliDefinitionConfirmDialog({
               <Button
                 type="button"
                 variant="outline"
-                className="max-md:min-h-11 max-md:w-full"
+                className="max-md:w-full"
                 disabled={busy}
                 onClick={onClose}
               >
@@ -164,7 +164,7 @@ export function CliDefinitionConfirmDialog({
               <Button
                 type="button"
                 pending={busy}
-                className="max-md:min-h-11 max-md:w-full"
+                className="max-md:w-full"
                 data-iori-action="cli-definition-confirm"
                 onClick={onConfirm}
               >
@@ -213,7 +213,7 @@ export function CliDefinitionRemovalDialog({
         {removal && (
           <>
             <DialogHeader className="pr-0">
-              <DialogTitle className="[overflow-wrap:anywhere]">
+              <DialogTitle className="wrap-anywhere">
                 {t(
                   removal.kind === "delete"
                     ? "Delete the definition of {name}?"
@@ -240,7 +240,7 @@ export function CliDefinitionRemovalDialog({
               <Button
                 type="button"
                 variant="outline"
-                className="max-md:min-h-11 max-md:w-full"
+                className="max-md:w-full"
                 disabled={busy}
                 onClick={onClose}
               >
@@ -250,7 +250,7 @@ export function CliDefinitionRemovalDialog({
                 type="button"
                 variant="destructive"
                 pending={busy}
-                className="max-md:min-h-11 max-md:w-full"
+                className="max-md:w-full"
                 data-iori-action="cli-definition-remove"
                 onClick={onRemove}
               >

@@ -1,3 +1,4 @@
+import { Radio } from "./components/ui/native-fields.tsx";
 import { Button } from "./components/ui/button.tsx";
 import { FieldRow, SettingsSection } from "./components/page-layout.tsx";
 import {
@@ -62,8 +63,7 @@ export function UnifiedPushSettings({
         ).map(([mode, label, description]) => (
           <div key={mode}>
             <label className="m-0 flex max-w-none flex-row items-start justify-start gap-3">
-              <input
-                type="radio"
+              <Radio
                 name="closed-app"
                 value={mode}
                 aria-label={t(label)}
@@ -76,7 +76,7 @@ export function UnifiedPushSettings({
                 aria-describedby={
                   description ? `closed-app-${mode}-description` : undefined
                 }
-                className="mt-0.5 size-4 shrink-0 accent-primary scheme-light dark:scheme-dark"
+                className="mt-0.5"
               />
               <span className="min-w-0 flex-1 text-sm font-medium text-foreground">
                 <span
@@ -116,7 +116,7 @@ export function UnifiedPushSettings({
                     >
                       {t("Could not check UnifiedPush settings.")}
                     </p>
-                    <Button size="sm" variant="outline" onClick={push.retry}>
+                    <Button variant="outline" onClick={push.retry}>
                       {t("Retry")}
                     </Button>
                   </div>

@@ -237,7 +237,7 @@ export function LongLine({
     >
       <div
         ref={spacer}
-        className="relative h-[1.375rem]"
+        className="relative h-5.5"
         // The end of the line can scroll to the left edge.
         style={{ width: width + (ref.current?.clientWidth ?? 0) }}
       >

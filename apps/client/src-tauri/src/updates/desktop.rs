@@ -1,11 +1,22 @@
 use super::{Available, Failure, allowed, http, notes};
 use tauri::{Emitter, Manager};
-use tauri_plugin_updater::{Update, UpdaterExt};
+use tauri_plugin_updater::{Error, Update, UpdaterExt};
 use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 use tokio::sync::Mutex;
 
 #[derive(Default)]
 pub struct Pending(Mutex<Option<(Update, Option<Vec<u8>>)>>);
+
+fn check_result(
+    result: tauri_plugin_updater::Result<Option<Update>>,
+) -> Result<Option<Update>, Failure> {
+    match result {
+        Ok(update) => Ok(update),
+        // Tauri looks up the platform even for older releases that predate its support.
+        Err(Error::TargetNotFound(_) | Error::TargetsNotFound(_)) => Ok(None),
+        Err(error) => Err(Failure::Source.log(error)),
+    }
+}
 
 pub async fn check(
     app: &tauri::AppHandle,
@@ -18,17 +29,15 @@ pub async fn check(
     let endpoint = endpoint
         .parse()
         .map_err(|e: url::ParseError| Failure::Source.log(e))?;
-    let update = app
+    let updater = app
         .updater_builder()
         .version_comparator(|current, release| release.version.cmp_precedence(&current).is_gt())
         .endpoints(vec![endpoint])
         .map_err(|e| Failure::Source.log(e))?
         .configure_client(http)
         .build()
-        .map_err(|e| Failure::Source.log(e))?
-        .check()
-        .await
         .map_err(|e| Failure::Source.log(e))?;
+    let update = check_result(updater.check().await)?;
     let state = app.state::<Pending>();
     let mut pending = state.0.lock().await;
     let available = update.as_ref().map(|update| Available {
@@ -111,8 +120,7 @@ pub async fn install(app: &tauri::AppHandle, _resume: bool) -> Result<String, Fa
     Ok("installing".into())
 }
 
-fn download_error(error: tauri_plugin_updater::Error) -> Failure {
-    use tauri_plugin_updater::Error;
+fn download_error(error: Error) -> Failure {
     let kind = match &error {
         Error::Minisign(_)
         | Error::Base64(_)
@@ -123,4 +131,35 @@ fn download_error(error: tauri_plugin_updater::Error) -> Failure {
         _ => Failure::Download,
     };
     kind.log(error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_target_means_no_update() {
+        let error = Error::TargetNotFound("darwin-aarch64".into());
+        assert!(matches!(check_result(Err(error)), Ok(None)));
+    }
+
+    #[test]
+    fn missing_targets_mean_no_update() {
+        let error =
+            Error::TargetsNotFound(vec!["darwin-aarch64-app".into(), "darwin-aarch64".into()]);
+        assert!(matches!(check_result(Err(error)), Ok(None)));
+    }
+
+    #[test]
+    fn missing_release_is_a_source_failure() {
+        assert!(matches!(
+            check_result(Err(Error::ReleaseNotFound)),
+            Err(Failure::Source)
+        ));
+    }
+
+    #[test]
+    fn no_update_stays_none() {
+        assert!(matches!(check_result(Ok(None)), Ok(None)));
+    }
 }

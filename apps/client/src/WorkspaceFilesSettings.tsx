@@ -8,13 +8,13 @@ import {
   isValidFileExcludePattern,
   normalizeFileExcludePattern,
   resolveEffectiveFilesExclude,
-  type WorkspaceFilesSettings as Settings,
 } from "@iori/protocol";
 import { connection } from "./connection.ts";
 import { samePath } from "./host-path.ts";
 import { AsyncState } from "./components/AsyncState.tsx";
 import {
   LoadRecovery,
+  useSettingsRead,
   SectionSave,
   SettingsSection,
 } from "./components/page-layout.tsx";
@@ -381,7 +381,6 @@ function ExcludeSection({
         <Button
           type="button"
           variant="outline"
-          size="sm"
           disabled={isDefaultExcludePatterns(patterns)}
           data-iori-action="workspace-files-exclude-reset"
           onClick={resetToDefaults}
@@ -449,8 +448,8 @@ function ExcludeSection({
                     <Button
                       type="button"
                       variant="ghost"
-                      size="icon-sm"
-                      className="text-foreground hover:text-primary mobile:size-10"
+                      size="icon"
+                      className="text-foreground hover:text-primary"
                       aria-label={t("OK")}
                       title={t("OK")}
                       data-iori-action="workspace-files-exclude-edit-confirm"
@@ -461,8 +460,8 @@ function ExcludeSection({
                     <Button
                       type="button"
                       variant="ghost"
-                      size="icon-sm"
-                      className="text-muted-foreground hover:text-foreground mobile:size-10"
+                      size="icon"
+                      className="text-muted-foreground hover:text-foreground"
                       aria-label={t("Cancel")}
                       title={t("Cancel")}
                       data-iori-action="workspace-files-exclude-edit-cancel"
@@ -490,8 +489,8 @@ function ExcludeSection({
                   <Button
                     type="button"
                     variant="ghost"
-                    size="icon-sm"
-                    className="text-muted-foreground hover:text-foreground mobile:size-10"
+                    size="icon"
+                    className="text-muted-foreground hover:text-foreground"
                     aria-label={t("Edit Exclude Item")}
                     title={t("Edit Exclude Item")}
                     data-iori-action="workspace-files-exclude-edit"
@@ -502,8 +501,8 @@ function ExcludeSection({
                   <Button
                     type="button"
                     variant="ghost"
-                    size="icon-sm"
-                    className="text-muted-foreground hover:text-destructive mobile:size-10"
+                    size="icon"
+                    className="text-muted-foreground hover:text-destructive"
                     aria-label={t("Remove Exclude Item")}
                     title={t("Remove Exclude Item")}
                     data-iori-action="workspace-files-exclude-remove"
@@ -545,7 +544,6 @@ function ExcludeSection({
           <Button
             type="button"
             variant="outline"
-            size="sm"
             className="shrink-0"
             data-iori-action="workspace-files-exclude-add"
             onClick={addPattern}
@@ -578,37 +576,28 @@ export function WorkspaceFilesSettings({
   t,
   registerEditor,
 }: Props) {
-  const [settings, setSettings] = useState<Settings>();
-  const [failed, setFailed] = useState(false);
-  const reading = useRef(0);
-
-  const load = useCallback(async () => {
-    const revision = ++reading.current;
-    try {
-      const response = await connection.requestHost(
-        hostKey,
-        "workspace.files.get",
-        { path },
-      );
-      if (revision !== reading.current) return;
-      if (!response?.ok) throw new Error();
-      setSettings(response.result);
-      setFailed(false);
-    } catch {
-      if (revision === reading.current) setFailed(true);
-    }
-  }, [hostKey, path]);
-
+  const {
+    data: settings,
+    failed,
+    load,
+    apply,
+  } = useSettingsRead(
+    "workspace.files.get",
+    hostKey,
+    useCallback(
+      () => connection.requestHost(hostKey, "workspace.files.get", { path }),
+      [hostKey, path],
+    ),
+    path,
+  );
   useEffect(() => {
-    void load();
     const stop = connection.subscribeHostEvents((host, event) => {
       if (host !== hostKey) return;
       if (
         event.type === "workspace.files.changed" &&
         samePath(event.workspacePath, path)
       ) {
-        setSettings(event.settings);
-        setFailed(false);
+        apply(event.settings);
       } else if (event.type === "folders.changed") {
         void load();
       }
@@ -616,13 +605,14 @@ export function WorkspaceFilesSettings({
     return () => {
       stop();
     };
-  }, [hostKey, path, load]);
+  }, [hostKey, path, load, apply]);
 
   const effectivePatterns = useMemo(
     () => (settings ? resolveEffectiveFilesExclude(settings.exclude) : []),
     [settings],
   );
 
+  const target = JSON.stringify([hostKey, path]);
   const mode = failed && !settings ? "error" : !settings ? "loading" : "ready";
 
   return (
@@ -651,6 +641,7 @@ export function WorkspaceFilesSettings({
         )}
         {settings && (
           <ExcludeSection
+            key={target}
             hostKey={hostKey}
             path={path}
             patterns={effectivePatterns}

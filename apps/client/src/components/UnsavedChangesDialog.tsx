@@ -64,7 +64,7 @@ export function UnsavedChangesDialog({
           <DialogTitle>{resolvedTitle}</DialogTitle>
           <DialogDescription className="min-w-0">
             {filePath && (
-              <span className="mb-2 block max-h-[25dvh] overflow-y-auto font-medium whitespace-pre-wrap text-foreground [overflow-wrap:anywhere]">
+              <span className="mb-2 block max-h-[25dvh] overflow-y-auto font-medium whitespace-pre-wrap text-foreground wrap-anywhere">
                 {filePath}
               </span>
             )}
@@ -80,7 +80,7 @@ export function UnsavedChangesDialog({
             variant="outline"
             disabled={saving}
             data-iori-action="unsaved-cancel"
-            className="max-md:min-h-11 max-md:w-full max-md:text-sm"
+            className="max-md:w-full max-md:text-sm"
             onClick={onCancel}
           >
             {resolvedCancel}
@@ -90,7 +90,7 @@ export function UnsavedChangesDialog({
             variant="destructive"
             disabled={saving}
             data-iori-action="unsaved-discard"
-            className="max-md:min-h-11 max-md:w-full max-md:text-sm"
+            className="max-md:w-full max-md:text-sm"
             onClick={onDiscard}
           >
             {resolvedDiscard}
@@ -100,7 +100,7 @@ export function UnsavedChangesDialog({
             variant="default"
             pending={saving}
             data-iori-action="unsaved-save"
-            className="max-md:min-h-11 max-md:w-full max-md:text-sm"
+            className="max-md:w-full max-md:text-sm"
             onClick={onSave}
           >
             {resolvedSave}

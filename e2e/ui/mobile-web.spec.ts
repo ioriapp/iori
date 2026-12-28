@@ -238,12 +238,11 @@ test.describe("モバイルブラウザ", mobileWeb, () => {
       await page.getByRole("button", { name: "Back to list" }).tap();
       await page.getByRole("button", { name: "Settings", exact: true }).tap();
       const settings = page.getByRole("dialog", { name: "Settings" });
-      const version = settings.getByRole("button", {
-        name: "Version",
-        exact: true,
-      });
-      await version.scrollIntoViewIfNeeded();
-      await version.tap();
+      await settings.getByRole("tab", { name: "Host", exact: true }).tap();
+      await settings
+        .getByRole("navigation")
+        .getByRole("button", { name: app.hostName })
+        .tap();
       await expect(
         settings.getByText("Uninstall iori Host", { exact: true }),
       ).toBeVisible();

@@ -1,3 +1,4 @@
+import { ItemButton } from "../components/ui/item-button.tsx";
 import { translator } from "../i18n.ts";
 import { useRef, useState } from "react";
 import { ChevronDown, Send } from "lucide-react";
@@ -31,7 +32,7 @@ export type AgentTargetPickerProps = {
   actionId: string;
   disabled?: boolean;
   compact?: boolean;
-  size?: "xs" | "sm";
+  size?: "xs" | "default";
   variant?: "default" | "secondary" | "outline" | "ghost";
   className?: string;
   onSend: (terminalId?: string) => void;
@@ -44,7 +45,7 @@ export function AgentTargetPicker({
   actionId,
   disabled = false,
   compact = false,
-  size = "sm",
+  size,
   variant = "outline",
   className,
   onSend,
@@ -62,7 +63,7 @@ export function AgentTargetPicker({
             <span className="inline-flex" title={noTargetText}>
               <Button
                 type="button"
-                size={compact ? "icon-sm" : size}
+                size={compact ? "icon" : size}
                 variant={variant}
                 disabled
                 aria-label={compact ? label : undefined}
@@ -88,7 +89,7 @@ export function AgentTargetPicker({
     return (
       <Button
         type="button"
-        size={compact ? "icon-sm" : size}
+        size={compact ? "icon" : size}
         variant={variant}
         disabled={disabled}
         aria-label={compact ? label : undefined}
@@ -144,13 +145,13 @@ export function AgentTargetPicker({
         </div>
         <div className="flex flex-col gap-0.5">
           {targets.map((target) => (
-            <button
+            <ItemButton
+              kind="row"
               key={target.terminalId}
-              type="button"
               data-iori-action="agent-target-option"
               data-terminal-id={target.terminalId}
               title={`${target.label}\n${target.worktreePath}`}
-              className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-left text-xs text-popover-foreground transition-colors outline-none hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground [@media(pointer:coarse)]:min-h-11"
+              className="w-full items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-xs text-popover-foreground hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground [@media(pointer:coarse)]:min-h-11"
               onClick={() => {
                 skipCloseAutoFocus.current = true;
                 setOpen(false);
@@ -163,7 +164,7 @@ export function AgentTargetPicker({
               ) : target.cliName ? (
                 <Badge variant="outline">{target.cliName}</Badge>
               ) : null}
-            </button>
+            </ItemButton>
           ))}
         </div>
       </PopoverContent>

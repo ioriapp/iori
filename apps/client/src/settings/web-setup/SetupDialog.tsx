@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FlowDialog } from "../../components/flow/FlowDialog.tsx";
 import { Status, Text, Warning } from "../../components/flow/Notice.tsx";
 import { Button } from "../../components/ui/button.tsx";
@@ -11,15 +11,22 @@ import {
 } from "../../components/ui/tabs.tsx";
 import {
   native,
+  type ClientOs,
+  type ListenScope,
+  type WebSetupRemoteEnv,
   type WebSetupStatus,
   type WebSetupTailscaleStatus,
 } from "../../native.ts";
 import { ErrorMessage, type Translate } from "../shared.tsx";
 import {
   CopyValue,
+  ForegroundWarning,
+  LingerWarning,
   funnelWarning,
+  invitationWarning,
   LocalHostAccess,
   Option,
+  ReverseProxy,
 } from "./Fields.tsx";
 
 function httpsOrigin(value: string) {
@@ -27,7 +34,7 @@ function httpsOrigin(value: string) {
   // Check the raw path before URL normalizes dot segments or empty credentials.
   if (!/^https:\/\/[^\s/?#@\\]+\/?$/iu.test(text)) return;
   try {
-    return new URL(text).origin;
+    return new URL(text);
   } catch {
     return;
   }
@@ -35,7 +42,9 @@ function httpsOrigin(value: string) {
 
 export function SetupDialog({
   status,
-  mac,
+  remote,
+  recheck,
+  clientOs,
   localHost,
   t,
   progress,
@@ -43,8 +52,10 @@ export function SetupDialog({
   onClose,
   onSubmit,
 }: {
-  status: WebSetupStatus;
-  mac: boolean;
+  status?: WebSetupStatus;
+  remote?: WebSetupRemoteEnv;
+  recheck?: () => void;
+  clientOs?: ClientOs;
   localHost?: WebSetupStatus["localHost"];
   t: Translate;
   progress?: string;
@@ -55,22 +66,44 @@ export function SetupDialog({
     port: number,
     addHost: boolean,
     manual: boolean,
+    listenScope: ListenScope,
   ) => void;
 }) {
-  const [change] = useState(status.installed);
-  const [manual, setManual] = useState(false);
-  const [url, setUrl] = useState(status.publicUrl ?? "");
-  const [addHost, setAddHost] = useState(false);
-  const [trustedHost, setTrustedHost] = useState<string>();
-  const [tailscale, setTailscale] = useState<WebSetupTailscaleStatus>();
-  const [reading, setReading] = useState(true);
+  const mac = !remote && clientOs === "macos";
+  const [change] = useState(!!status?.installed);
+  const currentScope =
+    change && status?.listen?.startsWith("0.0.0.0:") ? "any" : "loopback";
+  const [manual, setManual] = useState(currentScope === "any");
+  const [proxyScope, setProxyScope] = useState<ListenScope>(currentScope);
+  const listenScope = manual ? proxyScope : "loopback";
+  const probeScope = remote || change ? undefined : listenScope;
+  const [url, setUrl] = useState(status?.publicUrl ?? "");
+  const [hostKey, setHostKey] = useState<string>();
+  const addHost = !!hostKey && hostKey === localHost?.publicKey;
+  const trustCheckbox = useRef<HTMLButtonElement>(null);
+  const [trustRequired, setTrustRequired] = useState(false);
+  const [trusted, setTrusted] = useState(false);
+  const trustedHostname = useRef<string | undefined>(undefined);
+  const [trustedServeHost, setTrustedServeHost] = useState<string>();
+  const [tailscale, setTailscale] = useState<
+    WebSetupTailscaleStatus | undefined
+  >(remote?.tailscale);
+  const [reading, setReading] = useState(!remote?.tailscale);
   const [readError, setReadError] = useState(false);
   const [request, setRequest] = useState<{ port?: number }>({});
   useEffect(() => {
+    if (!request.port && remote?.tailscale) {
+      setTailscale(remote.tailscale);
+      setReading(false);
+      return;
+    }
     let active = true;
     setReading(true);
-    void native
-      .webSetupTailscaleStatus(request.port)
+    void (
+      remote
+        ? native.webSetupSshTailscaleStatus(remote.session, request.port)
+        : native.webSetupTailscaleStatus(request.port, probeScope)
+    )
       .then(
         (result) => {
           if (!active) return;
@@ -87,21 +120,20 @@ export function SetupDialog({
     return () => {
       active = false;
     };
-  }, [request]);
+  }, [request, remote, probeScope]);
 
   // Keep the port shown to the user. A new scan without it would skip the new forwarding rule.
   const port =
-    tailscale?.suggestedLocalPort ??
-    Number(status.listen?.split(":").at(-1) ?? 8787);
+    change && status?.listen
+      ? Number(status.listen.split(":").at(-1))
+      : (tailscale?.suggestedLocalPort ?? 8787);
   const rule = tailscale?.matchedRule;
   const blocked = tailscale?.funnelOnTarget || rule?.funnel;
   const custom = httpsOrigin(url);
-  const destination = manual ? custom : rule?.publicUrl;
-  const host = tailscale?.dnsName ?? (rule && new URL(rule.publicUrl).hostname);
-  const needsTrust =
-    tailscale?.otherHttpsServicesOnHost &&
-    (!manual || (custom && new URL(custom).hostname === host));
-  const trusted = !!trustedHost && trustedHost === (host ?? "tailscale");
+  const destination = manual ? custom?.origin : rule?.publicUrl;
+  const needsTrust = manual || tailscale?.otherHttpsServicesOnHost;
+  const serveHost = tailscale?.dnsName ?? rule?.publicUrl ?? "tailscale";
+  const confirmed = manual ? trusted : trustedServeHost === serveHost;
   const failed =
     readError || tailscale?.statusReadError || tailscale?.serveReadError;
   const unavailable =
@@ -111,8 +143,11 @@ export function SetupDialog({
     !blocked &&
     !reading &&
     !unavailable &&
-    (!needsTrust || trusted) &&
-    (!change || destination !== status.publicUrl);
+    !(remote && !change && !manual && tailscale?.foregroundOnlyOnTarget) &&
+    (manual || !needsTrust || confirmed) &&
+    (!change ||
+      destination !== status?.publicUrl ||
+      listenScope !== currentScope);
   const trust = needsTrust && (
     <Warning>
       <p>
@@ -121,12 +156,27 @@ export function SetupDialog({
         )}
       </p>
       <Option
-        checked={trusted}
-        onChange={(value) =>
-          setTrustedHost(value ? (host ?? "tailscale") : undefined)
-        }
-        label={t("I manage and trust the other HTTPS services on this host")}
+        ref={trustCheckbox}
+        invalid={trustRequired}
+        checked={confirmed}
+        onChange={(value) => {
+          if (manual) {
+            setTrustRequired(false);
+            setTrusted(value);
+            trustedHostname.current = value ? custom?.hostname : undefined;
+          } else setTrustedServeHost(value ? serveHost : undefined);
+        }}
+        label={t(
+          manual
+            ? "I use a dedicated hostname for this WebUI or manage and trust all other HTTPS services on this hostname"
+            : "I manage and trust the other HTTPS services on this host",
+        )}
       />
+      {trustRequired && (
+        <ErrorMessage
+          message={t("Check the confirmation above to continue.")}
+        />
+      )}
     </Warning>
   );
   const check = () => setRequest({ port });
@@ -137,7 +187,7 @@ export function SetupDialog({
     <FlowDialog
       kind="setup"
       t={t}
-      title={t(change ? "Change destination" : "Set up WebUI")}
+      title={t(change ? "Change WebUI URL" : "Set up WebUI")}
       description={
         change
           ? t(
@@ -145,17 +195,47 @@ export function SetupDialog({
             )
           : undefined
       }
+      fields={remote && <Text>{remote.destination}</Text>}
       panel={
         progress ? (
           <Status>{t(progress)}</Status>
         ) : (
           <>
+            {remote && recheck && (
+              <LingerWarning
+                env={remote}
+                t={t}
+                onCheck={recheck}
+                busy={reading}
+              />
+            )}
+            {remote?.manualInstallDetected && !change && (
+              <Text muted>
+                {t(
+                  "A manual installation was found in another folder. It will run independently and won’t be stopped or overwritten.",
+                )}
+              </Text>
+            )}
             <Tabs
+              className="min-w-0"
               value={manual ? "manual" : "serve"}
-              onValueChange={(value) => setManual(value === "manual")}
+              onValueChange={(value) => {
+                setTrustRequired(false);
+                setManual(value === "manual");
+                setTrustedServeHost(undefined);
+              }}
             >
-              <TabsList variant="line" className="max-w-full">
-                <TabsTrigger value="serve">Tailscale Serve</TabsTrigger>
+              <span className="font-medium">
+                {t("How to access the WebUI")}
+              </span>
+              <TabsList
+                variant="line"
+                aria-label={t("How to access the WebUI")}
+                className="max-w-full justify-start overflow-x-auto"
+              >
+                <TabsTrigger value="serve">
+                  {t("Tailscale Serve (recommended)")}
+                </TabsTrigger>
                 <TabsTrigger value="manual">{t("My HTTPS URL")}</TabsTrigger>
               </TabsList>
               <TabsContent value="serve" className="grid min-w-0 gap-3">
@@ -172,9 +252,11 @@ export function SetupDialog({
                   <>
                     <Text>
                       {t(
-                        mac
-                          ? "Tailscale was not found. Install Tailscale on both this Mac and your smartphone."
-                          : "Tailscale was not found. Install Tailscale on both this PC and your smartphone.",
+                        remote
+                          ? "Install Tailscale on the server and your smartphone."
+                          : mac
+                            ? "Tailscale was not found. Install Tailscale on both this Mac and your smartphone."
+                            : "Tailscale was not found. Install Tailscale on both this PC and your smartphone.",
                       )}
                     </Text>
                     <Button
@@ -200,17 +282,22 @@ export function SetupDialog({
                 ) : (
                   <>
                     {rule ? (
-                      <div className="grid gap-1 font-mono [overflow-wrap:anywhere]">
+                      <div className="grid gap-1 font-mono wrap-anywhere">
                         <span>{rule.publicUrl}</span>
                         <span className="text-muted-foreground">
                           → {rule.target}
                         </span>
                       </div>
                     ) : null}
+                    <ForegroundWarning
+                      serve={tailscale}
+                      t={t}
+                      required={!!remote && !change}
+                    />
                     {trust}
                     {!rule &&
                       tailscale.recommendedCommand &&
-                      (!needsTrust || trusted) && (
+                      (!needsTrust || confirmed) && (
                         <>
                           <Text>
                             {t(
@@ -249,7 +336,28 @@ export function SetupDialog({
                     type="url"
                     placeholder="https://"
                     value={url}
-                    onChange={(event) => setUrl(event.target.value)}
+                    onChange={(event) => {
+                      const next = event.target.value;
+                      setTrustRequired(false);
+                      setUrl(next);
+                      if (!trusted) return;
+                      // A first hostname typed after checking is valid even at
+                      // "https://a". Bind it on blur or when replacing it.
+                      const { data } = event.nativeEvent as InputEvent;
+                      if (!data || next !== url + data)
+                        trustedHostname.current ??= custom?.hostname;
+                      const hostname = httpsOrigin(next)?.hostname;
+                      if (
+                        hostname &&
+                        trustedHostname.current &&
+                        hostname !== trustedHostname.current
+                      ) {
+                        setTrusted(false);
+                      }
+                    }}
+                    onBlur={() => {
+                      if (trusted) trustedHostname.current ??= custom?.hostname;
+                    }}
                     aria-invalid={(!!url && !custom) || undefined}
                   />
                 </label>
@@ -260,20 +368,16 @@ export function SetupDialog({
                     )}
                   />
                 )}
-                <Text>
-                  {t(
-                    "Forward to this address. Keep the Host header, enable WebSockets for /ws and limit access to a trusted LAN or VPN.",
-                  )}
-                </Text>
-                {reading ? (
-                  <Status>{t("Checking")}</Status>
-                ) : (
-                  <CopyValue
-                    value={`http://127.0.0.1:${port}`}
-                    label="Copy URL"
-                    t={t}
-                  />
-                )}
+                <ReverseProxy
+                  scope={proxyScope}
+                  port={reading ? undefined : port}
+                  ipv4Addresses={[
+                    ...(remote?.ipv4Addresses ?? []),
+                    ...(tailscale?.ipv4Addresses ?? []),
+                  ]}
+                  onChange={setProxyScope}
+                  t={t}
+                />
                 {blocked ? <Warning>{t(funnelWarning)}</Warning> : trust}
               </TabsContent>
             </Tabs>
@@ -281,30 +385,62 @@ export function SetupDialog({
               <div className="grid gap-1.5 border-t border-border pt-3">
                 <Option
                   checked={addHost}
-                  onChange={setAddHost}
+                  onChange={(checked) =>
+                    setHostKey(checked ? localHost.publicKey : undefined)
+                  }
                   label={t(
-                    mac
-                      ? "Add this Mac’s Host “{name}” to the WebUI"
-                      : "Add this PC’s Host “{name}” to the WebUI",
+                    remote
+                      ? "Add this server’s Host “{name}” to the WebUI (optional)"
+                      : mac
+                        ? "Add this Mac’s Host “{name}” to the WebUI (optional)"
+                        : clientOs === "windows"
+                          ? "Add this Windows PC’s Host “{name}” to the WebUI (optional)"
+                          : "Add this Linux machine’s Host “{name}” to the WebUI (optional)",
                   ).replace("{name}", () => localHost.hostName)}
                 />
-                <Text muted>
-                  <LocalHostAccess host={localHost} t={t} />
-                </Text>
+                {remote && (
+                  <Text muted>
+                    <LocalHostAccess host={localHost} t={t} />
+                  </Text>
+                )}
               </div>
+            )}
+            {!change && (
+              <Text muted>
+                {localHost && !remote ? (
+                  <LocalHostAccess installing host={localHost} t={t} />
+                ) : (
+                  t(invitationWarning)
+                )}
+              </Text>
             )}
             <ErrorMessage message={error} />
           </>
         )
       }
       footer={{
-        primary: t(change ? "Save" : "webSetup.install"),
+        primary: t(change ? "Save" : "Install and invite"),
         primaryDisabled: !!progress || !canSubmit,
         cancelDisabled: !!progress,
         onCancel: onClose,
         onPrimary: () => {
-          if (canSubmit)
-            onSubmit(destination, port, !!localHost && addHost, manual);
+          if (!canSubmit || progress) return;
+          if (needsTrust && !confirmed) {
+            setTrustRequired(true);
+            const checkbox = trustCheckbox.current;
+            checkbox
+              ?.closest('[role="alert"]')
+              ?.scrollIntoView({ block: "center" });
+            checkbox?.focus({ preventScroll: true });
+            return;
+          }
+          onSubmit(
+            destination,
+            port,
+            !!localHost && addHost,
+            manual,
+            listenScope,
+          );
         },
       }}
       onOpenChange={(open) => {

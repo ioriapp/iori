@@ -148,7 +148,7 @@ export function FileCreateDialog({
               type="button"
               variant="outline"
               disabled={pending}
-              className="max-md:min-h-11 max-md:w-full max-md:text-sm"
+              className="max-md:w-full max-md:text-sm"
               onClick={() => onOpenChange(false)}
             >
               {t("Cancel")}
@@ -158,7 +158,7 @@ export function FileCreateDialog({
               pending={pending}
               disabled={!name.trim()}
               data-iori-action="file-create-confirm"
-              className="max-md:min-h-11 max-md:w-full max-md:text-sm"
+              className="max-md:w-full max-md:text-sm"
             >
               {t("Create")}
             </Button>
@@ -275,7 +275,7 @@ export function FileRenameDialog({
               type="button"
               variant="outline"
               disabled={pending}
-              className="max-md:min-h-11 max-md:w-full max-md:text-sm"
+              className="max-md:w-full max-md:text-sm"
               onClick={() => onOpenChange(false)}
             >
               {t("Cancel")}
@@ -285,7 +285,7 @@ export function FileRenameDialog({
               pending={pending}
               disabled={!name.trim()}
               data-iori-action="file-rename-confirm"
-              className="max-md:min-h-11 max-md:w-full max-md:text-sm"
+              className="max-md:w-full max-md:text-sm"
             >
               {t("files.Rename")}
             </Button>
@@ -383,13 +383,13 @@ export function FileMoveDialog({
       >
         <DialogHeader className="pr-0">
           <DialogTitle>{t("Move")}</DialogTitle>
-          <DialogDescription className="max-h-[15dvh] overflow-y-auto text-xs whitespace-pre-wrap [overflow-wrap:anywhere]">
+          <DialogDescription className="max-h-[15dvh] overflow-y-auto text-xs whitespace-pre-wrap wrap-anywhere">
             {target.path}
           </DialogDescription>
         </DialogHeader>
         <div className="flex min-w-0 items-center gap-2 border-b border-border pb-1">
           <Button
-            size="icon-sm"
+            size="icon"
             variant="ghost"
             className="mobile:size-11 [@media(pointer:coarse)]:size-11"
             disabled={!folder || pending}
@@ -398,7 +398,7 @@ export function FileMoveDialog({
           >
             <CornerLeftUp />
           </Button>
-          <span className="max-h-[15dvh] overflow-y-auto text-xs font-medium whitespace-pre-wrap [overflow-wrap:anywhere]">
+          <span className="max-h-[15dvh] overflow-y-auto text-xs font-medium whitespace-pre-wrap wrap-anywhere">
             {folder ? joinHostPath(root, folder) : root}
           </span>
         </div>
@@ -435,7 +435,6 @@ export function FileMoveDialog({
                 if (!item) return null;
                 return (
                   <Button
-                    size="sm"
                     variant="ghost"
                     className="h-full w-full justify-start"
                     disabled={pending || item.path === target.path}
@@ -557,7 +556,7 @@ export function FileDeleteDialog({
             variant="outline"
             autoFocus
             disabled={pending}
-            className="max-md:min-h-11 max-md:w-full max-md:text-sm"
+            className="max-md:w-full max-md:text-sm"
             onClick={() => onOpenChange(false)}
           >
             {t("Cancel")}
@@ -567,7 +566,7 @@ export function FileDeleteDialog({
             variant="destructive"
             pending={pending}
             data-iori-action="file-delete-confirm"
-            className="max-md:min-h-11 max-md:w-full max-md:text-sm"
+            className="max-md:w-full max-md:text-sm"
             onClick={() => void confirm()}
           >
             {t("Delete")}

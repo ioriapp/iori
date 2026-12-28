@@ -151,9 +151,9 @@ function tone(window: { remaining: number }) {
 
 function numberTone(window: { remaining: number }) {
   return window.remaining === 0
-    ? "var(--status-failed-text)"
+    ? "text-status-failed-text"
     : window.remaining <= 20
-      ? "var(--status-waiting-text)"
+      ? "text-status-waiting-text"
       : undefined;
 }
 
@@ -177,7 +177,7 @@ function MiniBar({
   } as CSSProperties;
   return (
     <span
-      className="block w-6 flex-none [&_[data-slot=progress]]:h-1 [&_[data-slot=progress]]:bg-[var(--usage-track)] [&_[data-slot=progress-indicator]]:bg-[var(--usage-color)]"
+      className="block w-6 flex-none [&_[data-slot=progress]]:h-1 [&_[data-slot=progress]]:bg-(--usage-track) [&_[data-slot=progress-indicator]]:bg-(--usage-color)"
       aria-hidden="true"
       style={style}
     >
@@ -206,7 +206,7 @@ function FullWidthBar({
       style={style}
     >
       <span
-        className="block w-full [&_[data-slot=progress]]:h-1.5 [&_[data-slot=progress]]:bg-[var(--usage-track)] [&_[data-slot=progress-indicator]]:bg-[var(--usage-color)]"
+        className="block w-full [&_[data-slot=progress]]:h-1.5 [&_[data-slot=progress]]:bg-(--usage-track) [&_[data-slot=progress-indicator]]:bg-(--usage-color)"
         aria-hidden="true"
       >
         <Progress value={value} />
@@ -274,7 +274,7 @@ function UsageMenuContent({
   choices: { value: string; label: string }[];
 }) {
   const itemClass =
-    "whitespace-normal leading-snug [overflow-wrap:anywhere] max-sm:min-h-11 [@media(pointer:coarse)]:min-h-11 data-[highlighted]:bg-accent data-[state=checked]:bg-accent/80 data-[state=checked]:font-medium";
+    "whitespace-normal leading-snug wrap-anywhere max-sm:min-h-11 [@media(pointer:coarse)]:min-h-11 data-[highlighted]:bg-accent data-[state=checked]:bg-accent/80 data-[state=checked]:font-medium";
   return (
     <DropdownMenuContent
       className="max-w-[min(18.75rem,calc(100vw-1.5rem))] motion-reduce:animate-none"
@@ -434,7 +434,7 @@ function UsageDetail({
       <div className="mb-1 flex items-center justify-between gap-2">
         <h2
           id={headingId}
-          className="m-0 flex min-w-0 items-center gap-2 text-sm font-semibold text-foreground [overflow-wrap:anywhere]"
+          className="m-0 flex min-w-0 items-center gap-2 text-sm font-semibold text-foreground wrap-anywhere"
         >
           <CliIcon cli={cli} hostKey={cli.hostKey} size={16} />
           {cli.name}
@@ -481,7 +481,7 @@ function UsageDetail({
         return (
           <div className="mt-3.5 first:mt-0" key={index}>
             <div className="flex min-w-0 items-center justify-between gap-2">
-              <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+              <span className="min-w-0 flex-1 wrap-anywhere">
                 {isPinned ? (
                   <>
                     {labelHead}
@@ -499,8 +499,10 @@ function UsageDetail({
                 )}
               </span>
               <span
-                className="flex-none whitespace-nowrap tabular-nums"
-                style={{ color: numberTone(window) }}
+                className={cn(
+                  "flex-none whitespace-nowrap tabular-nums",
+                  numberTone(window),
+                )}
               >
                 {percentage(window, display)}%{" "}
                 {display === "remaining" ? "left" : "used"}
@@ -538,12 +540,14 @@ function UsageDetail({
           {creditsRemaining !== undefined && creditsRangeText !== undefined ? (
             <>
               <div className="flex min-w-0 items-center justify-between gap-2">
-                <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                <span className="min-w-0 flex-1 wrap-anywhere">
                   {ja ? "クレジット" : "Credits"}
                 </span>
                 <span
-                  className="flex-none whitespace-nowrap tabular-nums"
-                  style={{ color: numberTone({ remaining: creditsRemaining }) }}
+                  className={cn(
+                    "flex-none whitespace-nowrap tabular-nums",
+                    numberTone({ remaining: creditsRemaining }),
+                  )}
                 >
                   {percentage({ remaining: creditsRemaining }, display)}%{" "}
                   {display === "remaining" ? "left" : "used"}
@@ -693,7 +697,7 @@ function UsagePopup({
 
   return (
     <PopoverContent
-      className="usage-status-popover relative w-[22.75rem] max-w-[calc(100vw-1.25rem)] gap-0 overflow-visible rounded-lg border border-border bg-popover p-0 text-xs shadow-md motion-reduce:animate-none before:absolute before:inset-x-0 before:top-full before:h-2.5 before:content-[''] data-[mobile]:max-w-[calc(var(--iori-safe-width)-1.25rem)]"
+      className="usage-status-popover relative w-91 max-w-[calc(100vw-1.25rem)] gap-0 overflow-visible rounded-lg border border-border bg-popover p-0 text-xs shadow-md motion-reduce:animate-none before:absolute before:inset-x-0 before:top-full before:h-2.5 before:content-[''] data-[mobile]:max-w-[calc(var(--iori-safe-width)-1.25rem)]"
       data-mobile={mobile || undefined}
       side={mobile ? "bottom" : "top"}
       align="end"
@@ -754,7 +758,7 @@ function UsagePopup({
                 variant="outline"
                 className="mb-3.5 h-auto min-h-11 w-full justify-between py-2 text-left text-xs whitespace-normal"
               >
-                <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-2 gap-y-1 [overflow-wrap:anywhere]">
+                <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-2 gap-y-1 wrap-anywhere">
                   <span className="text-muted-foreground">
                     {t("Show in header")}
                   </span>
@@ -985,7 +989,7 @@ function UsageButtons({
       ? t("1 more CLI")
       : t("{count} more CLIs").replace("{count}", String(count));
   const triggerBaseClass =
-    "h-[1.125rem] gap-1.5 rounded-sm px-1.5 text-[length:inherit] font-normal text-muted-foreground aria-expanded:border-primary/55 aria-expanded:bg-primary/6";
+    "h-4.5 gap-1.5 rounded-sm px-1.5 text-[length:inherit] font-normal text-muted-foreground aria-expanded:border-primary/55 aria-expanded:bg-primary/6";
   const usageItemClass = cn(
     "usage-item border border-transparent bg-transparent hover:bg-primary/6 focus-visible:bg-primary/6",
     triggerBaseClass,
@@ -1005,10 +1009,7 @@ function UsageButtons({
                 <MiniBar window={window} display={display} key={index} />
               ))}
             </span>
-            <span
-              className="tabular-nums"
-              style={{ color: numberTone(active) }}
-            >
+            <span className={cn("tabular-nums", numberTone(active))}>
               {percentage(active, display)}%
             </span>
           </>
@@ -1056,7 +1057,6 @@ function UsageButtons({
         <Button
           className={usageItemClass}
           variant="ghost"
-          size="sm"
           tabIndex={-1}
           key={cli.id}
         >
@@ -1073,7 +1073,6 @@ function UsageButtons({
           <Button
             className={usageItemClass}
             variant="ghost"
-            size="sm"
             aria-label={usageLabel(
               cli,
               language,
@@ -1128,8 +1127,8 @@ function UsageButtons({
         <PopoverTrigger asChild>
           <Button
             variant="ghost"
-            size="icon-touch"
-            className="relative min-h-[44px] min-w-[44px] flex-col gap-0.5 text-2xs leading-none text-muted-foreground tabular-nums hover:text-foreground"
+            size="icon"
+            className="relative flex-col gap-0.5 text-2xs leading-none text-muted-foreground tabular-nums hover:text-foreground"
             aria-label={usageLabel(cli, language, display, active)}
             aria-description={
               warning &&
@@ -1140,12 +1139,12 @@ function UsageButtons({
               <StatusDot
                 state={warning.window.remaining === 0 ? "failed" : "waiting"}
                 aria-hidden="true"
-                className="absolute top-1 right-1"
+                className="absolute top-0 right-0"
               />
             )}
             <CliIcon cli={cli} hostKey={hostKey} size={16} />
             {active && (
-              <span style={{ color: numberTone(active) }}>
+              <span className={numberTone(active)}>
                 {percentage(active, display)}%
               </span>
             )}
@@ -1171,7 +1170,6 @@ function UsageButtons({
               <Button
                 className={cn("usage-more", triggerBaseClass)}
                 variant="outline"
-                size="sm"
                 aria-label={moreLabel(clis.length - visible)}
                 onPointerEnter={(event) => {
                   if (event.pointerType === "mouse") hover("all");
@@ -1198,7 +1196,6 @@ function UsageButtons({
         {clis.map((cli) => item(cli, true))}
         <Button
           variant="outline"
-          size="sm"
           className={cn("usage-more", triggerBaseClass)}
           tabIndex={-1}
         >

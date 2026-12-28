@@ -14,7 +14,7 @@ import { acquireLowerBandInset } from "./lower-band-inset.ts";
 import { P, rich } from "./Notice.tsx";
 
 const inlineFittedNameClass =
-  "relative inline-block min-w-0 max-w-full flex-[0_1_auto] overflow-hidden whitespace-nowrap before:invisible before:pe-px before:content-[attr(data-iori-fitted-name)] [&>span]:absolute [&>span]:inset-0 [&>span]:w-full";
+  "relative inline-block min-w-0 max-w-full flex-initial overflow-hidden whitespace-nowrap before:invisible before:pe-px before:content-[attr(data-iori-fitted-name)] [&>span]:absolute [&>span]:inset-0 [&>span]:w-full";
 
 export function Toast({
   notice,
@@ -78,7 +78,7 @@ export function Toast({
         "relative flex max-w-full items-start gap-2 rounded-lg border border-border bg-popover py-3 pr-2 pl-3.5 text-sm text-popover-foreground shadow-md [word-break:auto-phrase]",
         "max-[700px]:[&_[data-slot=button]]:relative max-[700px]:[&_[data-slot=button]]:before:absolute max-[700px]:[&_[data-slot=button]]:before:top-1/2 max-[700px]:[&_[data-slot=button]]:before:left-1/2 max-[700px]:[&_[data-slot=button]]:before:h-11 max-[700px]:[&_[data-slot=button]]:before:w-[max(100%,2.75rem)] max-[700px]:[&_[data-slot=button]]:before:-translate-x-1/2 max-[700px]:[&_[data-slot=button]]:before:-translate-y-1/2 max-[700px]:[&_[data-slot=button]]:before:content-['']",
         notice.removalFailure &&
-          "pointer-events-auto w-[26.25rem] min-w-0 max-[700px]:w-full",
+          "pointer-events-auto w-105 min-w-0 max-[700px]:w-full",
       )}
       data-iori-removal-failure={notice.removalFailure || undefined}
       data-iori-view="host-notice"
@@ -128,7 +128,7 @@ export function Toast({
         )}
         <div
           className={cn(
-            "grid min-h-0 flex-[0_1_auto] gap-4 overflow-y-auto overscroll-contain p-0",
+            "grid min-h-0 flex-initial gap-4 overflow-y-auto overscroll-contain p-0",
             "data-[overflow=true]:[mask-image:linear-gradient(to_bottom,var(--foreground)_calc(100%-2rem),transparent)]",
             "[&>p]:m-0 [&>p]:flex-none [&>p]:pr-7",
           )}
@@ -145,10 +145,7 @@ export function Toast({
             </P>
           )}
           {notice.items?.map((item, index) => (
-            <div
-              className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1"
-              key={index}
-            >
+            <div className="grid min-w-0 grid-cols-1 gap-1" key={index}>
               {item.name && (
                 <p className="m-0 flex flex-none font-medium" title={item.name}>
                   <span
@@ -162,7 +159,7 @@ export function Toast({
                   </span>
                 </p>
               )}
-              <p className="m-0 flex-none leading-relaxed [overflow-wrap:anywhere]">
+              <p className="m-0 flex-none leading-relaxed wrap-anywhere">
                 {item.reason}
               </p>
               {item.stopped && (
@@ -177,7 +174,6 @@ export function Toast({
         {notice.action && (
           <Button
             variant="outline"
-            size="sm"
             data-iori-action={
               notice.removalFailure ? "worktree-removal-retry" : undefined
             }
@@ -193,7 +189,6 @@ export function Toast({
           <Button
             data-iori-action="host-notice-details"
             variant="outline"
-            size="sm"
             onClick={() => {
               notices.dismiss(notice.key);
               notice.detail?.open();
@@ -208,7 +203,7 @@ export function Toast({
           className="absolute top-2 right-2 m-0 shrink-0"
           data-iori-action="host-notice-close"
           variant="ghost"
-          size="icon-sm"
+          size="icon"
           aria-label={t("Close")}
           onClick={() => {
             notices.dismiss(notice.key);
@@ -263,7 +258,6 @@ export function NoticeOriginal({
       <CollapsibleTrigger asChild>
         <Button
           variant="outline"
-          size="sm"
           className="justify-self-start text-muted-foreground [&[data-state=open]_svg]:rotate-180"
         >
           {t("Details")}
@@ -281,7 +275,7 @@ export function NoticeOriginal({
         }
       >
         <CollapsibleContent>
-          <pre className="m-0 rounded-md border border-border-subtle bg-muted/40 px-2.5 py-2 font-mono text-xs leading-normal whitespace-pre-wrap [overflow-wrap:anywhere] text-muted-foreground [font-variant-ligatures:none]">
+          <pre className="m-0 rounded-md border border-border-subtle bg-muted/40 px-2.5 py-2 font-mono text-xs leading-normal whitespace-pre-wrap wrap-anywhere text-muted-foreground [font-variant-ligatures:none]">
             {text}
           </pre>
         </CollapsibleContent>

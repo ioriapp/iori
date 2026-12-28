@@ -1,3 +1,4 @@
+import { ItemButton } from "../components/ui/item-button.tsx";
 import { useId } from "react";
 import type { FileInfo, FilePropertiesText } from "@iori/protocol";
 import { translator } from "../i18n.ts";
@@ -51,12 +52,12 @@ export function FileInfoBar({
   const wide = "hidden @[32rem]:inline [@media(pointer:coarse)]:hidden";
   return (
     <div className="@container min-w-0 shrink-0">
-      <button
-        type="button"
+      <ItemButton
+        kind="row"
         data-iori-part="file-info-bar"
         aria-label={t("Show properties")}
         title={t("Show properties")}
-        className="flex h-6 w-full min-w-0 items-center overflow-hidden border-t border-border/60 bg-background/80 px-2.5 text-left text-[11px] whitespace-nowrap text-muted-foreground tabular-nums focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring [@media(hover:hover)]:hover:bg-accent/50 mobile:min-h-10 [@media(pointer:coarse)]:min-h-10"
+        className="h-6 w-full items-center overflow-hidden border-t border-border/60 bg-background/80 px-2.5 text-2xs whitespace-nowrap text-muted-foreground tabular-nums focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring [@media(hover:hover)]:hover:bg-accent/50 mobile:min-h-10 [@media(pointer:coarse)]:min-h-10"
         aria-describedby={factsId}
         onClick={(event) => onProperties(event.currentTarget)}
       >
@@ -89,7 +90,7 @@ export function FileInfoBar({
           {text && encoding && <span className={wide}>{encoding}</span>}
           {text && language && <span className={wide}>{language}</span>}
         </span>
-      </button>
+      </ItemButton>
     </div>
   );
 }

@@ -74,7 +74,7 @@ export function FinalScreenDialog({
           <Button
             type="button"
             variant="outline"
-            className="max-md:min-h-11 max-md:w-full"
+            className="max-md:w-full"
             onClick={onClose}
           >
             {t("Close")}

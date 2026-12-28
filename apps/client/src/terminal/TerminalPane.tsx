@@ -2127,7 +2127,7 @@ export function TerminalPane({
         <div className="ml-auto flex items-center gap-1">
           <Button
             variant="outline"
-            size={mobile ? "touch" : "xs"}
+            size={mobile ? "default" : "xs"}
             onMouseDown={(event) => event.preventDefault()}
             onClick={chooseImages}
             disabled={imagesDisabled}
@@ -2136,7 +2136,7 @@ export function TerminalPane({
           </Button>
           <Button
             variant="ghost"
-            size={mobile ? "touch" : "xs"}
+            size={mobile ? "default" : "xs"}
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => setPasteState({})}
           >
@@ -2280,10 +2280,9 @@ export function TerminalPane({
             <div className="ml-auto flex flex-wrap justify-end gap-2">
               <Button
                 variant="outline"
-                size="sm"
                 disabled={!connected || resuming}
                 pending={resumingOn === "retry"}
-                className="mobile:min-h-[40px] pointer-coarse:min-h-[40px]"
+                className="mobile:min-h-touch pointer-coarse:min-h-touch"
                 data-iori-action="setup-retry"
                 onClick={() => resolveSetup("retry")}
               >
@@ -2291,10 +2290,9 @@ export function TerminalPane({
               </Button>
               <Button
                 variant="outline"
-                size="sm"
                 disabled={!connected || resuming}
                 pending={resumingOn === "skip"}
-                className="mobile:min-h-[40px] pointer-coarse:min-h-[40px]"
+                className="mobile:min-h-touch pointer-coarse:min-h-touch"
                 data-iori-action="setup-skip"
                 onClick={() => resolveSetup("skip")}
               >
@@ -2319,7 +2317,7 @@ export function TerminalPane({
           </span>
           <Button
             variant="ghost"
-            size={mobile ? "touch" : "xs"}
+            size={mobile ? "default" : "xs"}
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => setShowLocalPortNotice(false)}
           >
@@ -2346,7 +2344,7 @@ export function TerminalPane({
           <Button
             variant="outline"
             size="xs"
-            className="mobile:min-h-[40px] pointer-coarse:min-h-[40px]"
+            className="mobile:min-h-touch pointer-coarse:min-h-touch"
             data-iori-action="terminal-reopen"
             onClick={() => {
               setTransportError(undefined);
@@ -2390,252 +2388,269 @@ export function TerminalPane({
         />
       )}
 
-      <div
-        className={cn(
-          "terminal-display relative flex min-h-0 min-w-0 flex-1 overflow-auto bg-background text-foreground",
-          mobile
-            ? "[touch-action:pan-x_pan-y]"
-            : "[touch-action:pan-x_pan-y_pinch-zoom]",
-          screenWidthClass,
-        )}
-        ref={displayRef}
-        data-iori-part="terminal-viewport"
-        data-iori-mobile={mobile ? "true" : undefined}
-        onClick={() => setContextMenu(undefined)}
-        onPointerDownCapture={(event) => {
-          pressedFile.current = undefined;
-          if (
-            mobile ||
-            event.button !== 2 ||
-            !externalEditorStore.getSnapshot().enabled
-          )
-            return;
-          if (
-            !event.ctrlKey &&
-            (rightClick === "copyPaste" ||
-              (!event.shiftKey &&
-                terminalRef.current?.modes.mouseTrackingMode !== "none"))
-          )
-            return;
-          const { clientX: x, clientY: y } = event;
-          pressedFile.current = { x, y, result: fileAt.current?.(x, y) };
-        }}
-        onMouseDownCapture={(event) => {
-          if (event.button === 0) pressLink(event.nativeEvent);
-          if (!mobile && event.button === 0) focusTerminal();
-          if (event.button === 2 && event.ctrlKey) {
-            event.preventDefault();
-            event.stopPropagation();
-          }
-        }}
-        onMouseUpCapture={(event) => {
-          if (event.button === 2 && event.ctrlKey) {
-            event.preventDefault();
-            event.stopPropagation();
-          }
-        }}
-        onContextMenuCapture={(event) => {
-          event.preventDefault();
-          if (pinchGestureRef.current) {
-            event.stopPropagation();
-            return;
-          }
-          const terminal = terminalRef.current;
-          if (!mobile && !event.ctrlKey) {
+      <div className="relative flex min-h-0 min-w-0 flex-1">
+        <div
+          className={cn(
+            "terminal-display relative flex min-h-0 min-w-0 flex-1 overflow-auto bg-background text-foreground",
+            mobile
+              ? "[touch-action:pan-x_pan-y]"
+              : "[touch-action:pan-x_pan-y_pinch-zoom]",
+            screenWidthClass,
+          )}
+          ref={displayRef}
+          data-iori-part="terminal-viewport"
+          data-iori-mobile={mobile ? "true" : undefined}
+          onClick={() => setContextMenu(undefined)}
+          onPointerDownCapture={(event) => {
+            pressedFile.current = undefined;
             if (
-              terminal &&
-              terminal.modes.mouseTrackingMode !== "none" &&
-              !event.shiftKey
+              mobile ||
+              event.button !== 2 ||
+              !externalEditorStore.getSnapshot().enabled
             )
               return;
-            if (rightClick === "copyPaste") {
+            if (
+              !event.ctrlKey &&
+              (rightClick === "copyPaste" ||
+                (!event.shiftKey &&
+                  terminalRef.current?.modes.mouseTrackingMode !== "none"))
+            )
+              return;
+            const { clientX: x, clientY: y } = event;
+            pressedFile.current = { x, y, result: fileAt.current?.(x, y) };
+          }}
+          onMouseDownCapture={(event) => {
+            if (event.button === 0) pressLink(event.nativeEvent);
+            if (!mobile && event.button === 0) focusTerminal();
+            if (event.button === 2 && event.ctrlKey) {
+              event.preventDefault();
               event.stopPropagation();
-              if (terminal?.hasSelection()) {
-                void copySelection(terminal, t, setActionError);
-              } else {
-                pasteClipboard();
-              }
+            }
+          }}
+          onMouseUpCapture={(event) => {
+            if (event.button === 2 && event.ctrlKey) {
+              event.preventDefault();
+              event.stopPropagation();
+            }
+          }}
+          onContextMenuCapture={(event) => {
+            event.preventDefault();
+            if (pinchGestureRef.current) {
+              event.stopPropagation();
               return;
             }
-          }
-          event.stopPropagation();
-          openContextMenu(event.clientX, event.clientY);
-        }}
-      >
-        <div
-          className={`terminal-fit ${screenWidthClass}`}
-          ref={mountRef}
-          style={scaleStyle}
-          data-iori-part="terminal-screen"
-        />
-        {mobile && readingHistory && (
-          <Button
-            className="absolute right-3 bottom-3 z-(--z-sticky) min-h-[40px] px-3 shadow-md"
-            variant="secondary"
-            size="sm"
-            data-iori-action="terminal-jump-latest"
-            onClick={() => terminalRef.current?.scrollToBottom()}
-          >
-            {t("Jump to latest")}
-          </Button>
-        )}
-        {!mounted && !transportError && (
-          <div className="pointer-events-none absolute inset-0 grid place-items-center text-xs text-muted-foreground">
-            {t("Loading terminal")}
-          </div>
-        )}
-        <DropdownMenu
-          open={Boolean(contextMenu)}
-          onOpenChange={(open) => {
-            if (!open) setContextMenu(undefined);
+            const terminal = terminalRef.current;
+            if (!mobile && !event.ctrlKey) {
+              if (
+                terminal &&
+                terminal.modes.mouseTrackingMode !== "none" &&
+                !event.shiftKey
+              )
+                return;
+              if (rightClick === "copyPaste") {
+                event.stopPropagation();
+                if (terminal?.hasSelection()) {
+                  void copySelection(terminal, t, setActionError);
+                } else {
+                  pasteClipboard();
+                }
+                return;
+              }
+            }
+            event.stopPropagation();
+            openContextMenu(event.clientX, event.clientY);
           }}
         >
-          <DropdownMenuTrigger asChild>
+          <div
+            className={`terminal-fit ${screenWidthClass}`}
+            ref={mountRef}
+            style={scaleStyle}
+            data-iori-part="terminal-screen"
+          />
+          {mobile && readingHistory && (
             <Button
-              variant="ghost"
-              size="icon-sm"
-              className="pointer-events-none absolute top-0 left-0 z-(--z-sticky) size-px min-h-px min-w-px p-0 opacity-0"
-              tabIndex={-1}
-              style={
-                contextMenu
-                  ? { left: contextMenu.left, top: contextMenu.top }
-                  : undefined
-              }
-              aria-label={t("Terminal actions")}
-              data-iori-action="terminal-context-menu"
-            />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent
-            className="max-h-(--radix-dropdown-menu-content-available-height) min-w-36 overflow-y-auto"
-            side={contextMenu?.side}
-            align="start"
-            onCloseAutoFocus={(event) => {
-              const destination = focusAfterMenu.current;
-              if (!destination) return;
-              focusAfterMenu.current = null;
-              event.preventDefault();
-              // The menu traps focus until it closes, including during its exit animation.
-              if (destination === "editor") {
-                if (!externalEditorStore.getSnapshot().dialog)
-                  terminalRef.current?.focus();
-              } else if (destination === "snippets") openSnippets?.();
-              else searchFieldRef.current?.focus({ preventScroll: true });
+              // eslint-disable-next-line shadcn/no-restyle -- This control floats above the terminal output.
+              className="absolute right-3 bottom-3 z-(--z-sticky) min-h-touch px-3 shadow-md"
+              variant="secondary"
+              data-iori-action="terminal-jump-latest"
+              onClick={() => terminalRef.current?.scrollToBottom()}
+            >
+              {t("Jump to latest")}
+            </Button>
+          )}
+          {!mounted && !transportError && (
+            <div className="pointer-events-none absolute inset-0 grid place-items-center text-xs text-muted-foreground">
+              {t("Loading terminal")}
+            </div>
+          )}
+          <DropdownMenu
+            open={Boolean(contextMenu)}
+            onOpenChange={(open) => {
+              if (!open) setContextMenu(undefined);
             }}
           >
-            {contextMenu?.previewUrl && onOpenBrowserPreview && (
-              <DropdownMenuItem
-                data-iori-action="terminal-open-browser-preview"
-                onSelect={() => {
-                  if (contextMenu.previewUrl)
-                    onOpenBrowserPreview(contextMenu.previewUrl);
-                  setContextMenu(undefined);
-                }}
-              >
-                {t("Open in Web Preview")}
-              </DropdownMenuItem>
-            )}
-            <DropdownMenuItem
-              disabled={!terminalRef.current?.hasSelection()}
-              onSelect={() => {
-                setContextMenu(undefined);
-                void copySelection(terminalRef.current, t, setActionError);
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="pointer-events-none absolute top-0 left-0 z-(--z-sticky) size-px min-h-px min-w-px p-0 opacity-0"
+                tabIndex={-1}
+                style={
+                  contextMenu
+                    ? { left: contextMenu.left, top: contextMenu.top }
+                    : undefined
+                }
+                aria-label={t("Terminal actions")}
+                data-iori-action="terminal-context-menu"
+              />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              className="max-h-(--radix-dropdown-menu-content-available-height) min-w-36 overflow-y-auto"
+              side={contextMenu?.side}
+              align="start"
+              onCloseAutoFocus={(event) => {
+                const destination = focusAfterMenu.current;
+                if (!destination) return;
+                focusAfterMenu.current = null;
+                event.preventDefault();
+                // The menu traps focus until it closes, including during its exit animation.
+                if (destination === "editor") {
+                  if (!externalEditorStore.getSnapshot().dialog)
+                    terminalRef.current?.focus();
+                } else if (destination === "snippets") openSnippets?.();
+                else searchFieldRef.current?.focus({ preventScroll: true });
               }}
-              data-iori-action="terminal-copy"
             >
-              {t("Copy")}
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              disabled={disabledInput || !!pasteState.busy}
-              onSelect={() => {
-                setContextMenu(undefined);
-                pasteClipboard();
-              }}
-              data-iori-action="terminal-paste-menu"
-            >
-              {t("Paste")}
-            </DropdownMenuItem>
-            {openSnippets && (
-              <DropdownMenuItem
-                disabled={snippetsDisabled}
-                onSelect={() => {
-                  focusAfterMenu.current = "snippets";
-                  setContextMenu(undefined);
-                }}
-              >
-                {t("Snippets")}
-              </DropdownMenuItem>
-            )}
-            {native.isWebRuntime && !mobile && (
-              <DropdownMenuItem
-                disabled={imagesDisabled}
-                onSelect={() => {
-                  setContextMenu(undefined);
-                  chooseImages();
-                }}
-                data-iori-action="terminal-images-menu"
-              >
-                {t("Choose an image")}
-              </DropdownMenuItem>
-            )}
-            {onStopChild && (
-              <DropdownMenuItem
-                data-iori-action="child-tab-stop"
-                onSelect={onStopChild}
-              >
-                {t("Stop child")}
-              </DropdownMenuItem>
-            )}
-            {mobile && (
-              <DropdownMenuItem
-                data-iori-action="terminal-select-text"
-                onSelect={() => {
-                  const terminal = terminalRef.current;
-                  if (terminal && contextMenu) {
-                    setSelectedText(
-                      terminalText(
-                        terminal.buffer.active,
-                        terminal.rows,
-                        contextMenu.bufferRow,
-                      ),
-                    );
-                  }
-                  setContextMenu(undefined);
-                }}
-              >
-                {t("Select as text")}
-              </DropdownMenuItem>
-            )}
-            <DropdownMenuItem
-              onSelect={() => {
-                focusAfterMenu.current = "search";
-                setContextMenu(undefined);
-                openSearch();
-              }}
-              data-iori-action="terminal-search-open"
-            >
-              {t("Search")}
-            </DropdownMenuItem>
-            {contextFile && openInEditor.length > 0 && (
-              <>
-                <DropdownMenuSeparator />
-                <DropdownMenuLabel className="max-w-[min(24rem,80vw)] font-mono [overflow-wrap:anywhere]">
-                  {contextFile.absolutePath}
-                  {contextFile.line &&
-                    `:${contextFile.line}${contextFile.column ? `:${contextFile.column}` : ""}`}
-                </DropdownMenuLabel>
-                <EditorMenuItems
-                  actions={openInEditor}
-                  showIcons={false}
-                  returnFocus={terminalRef.current?.textarea}
-                  dropdown
+              {contextMenu?.previewUrl && onOpenBrowserPreview && (
+                <DropdownMenuItem
+                  data-iori-action="terminal-open-browser-preview"
                   onSelect={() => {
-                    focusAfterMenu.current = "editor";
+                    if (contextMenu.previewUrl)
+                      onOpenBrowserPreview(contextMenu.previewUrl);
+                    setContextMenu(undefined);
                   }}
-                />
-              </>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
+                >
+                  {t("Open in Web Preview")}
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuItem
+                disabled={!terminalRef.current?.hasSelection()}
+                onSelect={() => {
+                  setContextMenu(undefined);
+                  void copySelection(terminalRef.current, t, setActionError);
+                }}
+                data-iori-action="terminal-copy"
+              >
+                {t("Copy")}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={disabledInput || !!pasteState.busy}
+                onSelect={() => {
+                  setContextMenu(undefined);
+                  pasteClipboard();
+                }}
+                data-iori-action="terminal-paste-menu"
+              >
+                {t("Paste")}
+              </DropdownMenuItem>
+              {openSnippets && (
+                <DropdownMenuItem
+                  disabled={snippetsDisabled}
+                  onSelect={() => {
+                    focusAfterMenu.current = "snippets";
+                    setContextMenu(undefined);
+                  }}
+                >
+                  {t("Snippets")}
+                </DropdownMenuItem>
+              )}
+              {native.isWebRuntime && !mobile && (
+                <DropdownMenuItem
+                  disabled={imagesDisabled}
+                  onSelect={() => {
+                    setContextMenu(undefined);
+                    chooseImages();
+                  }}
+                  data-iori-action="terminal-images-menu"
+                >
+                  {t("Choose an image")}
+                </DropdownMenuItem>
+              )}
+              {onStopChild && (
+                <DropdownMenuItem
+                  data-iori-action="child-tab-stop"
+                  onSelect={onStopChild}
+                >
+                  {t("Stop child")}
+                </DropdownMenuItem>
+              )}
+              {mobile && (
+                <DropdownMenuItem
+                  data-iori-action="terminal-select-text"
+                  onSelect={() => {
+                    const terminal = terminalRef.current;
+                    if (terminal && contextMenu) {
+                      setSelectedText(
+                        terminalText(
+                          terminal.buffer.active,
+                          terminal.rows,
+                          contextMenu.bufferRow,
+                        ),
+                      );
+                    }
+                    setContextMenu(undefined);
+                  }}
+                >
+                  {t("Select as text")}
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuItem
+                onSelect={() => {
+                  focusAfterMenu.current = "search";
+                  setContextMenu(undefined);
+                  openSearch();
+                }}
+                data-iori-action="terminal-search-open"
+              >
+                {t("Search")}
+              </DropdownMenuItem>
+              {contextFile && openInEditor.length > 0 && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuLabel className="max-w-[min(24rem,80vw)] font-mono wrap-anywhere">
+                    {contextFile.absolutePath}
+                    {contextFile.line &&
+                      `:${contextFile.line}${contextFile.column ? `:${contextFile.column}` : ""}`}
+                  </DropdownMenuLabel>
+                  <EditorMenuItems
+                    actions={openInEditor}
+                    showIcons={false}
+                    returnFocus={terminalRef.current?.textarea}
+                    dropdown
+                    onSelect={() => {
+                      focusAfterMenu.current = "editor";
+                    }}
+                  />
+                </>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+        {!summary.teamPreviousParent &&
+          !!summary.pendingNotifications?.items.length && (
+            <PendingNotificationsDialog
+              hostKey={hostKey}
+              terminalId={summary.id}
+              notifications={summary.pendingNotifications}
+              connected={connected}
+              onOpenBoard={
+                summary.teamConversation && !summary.teamChild && onOpenBoard
+                  ? () => onOpenBoard(summary.teamConversation!)
+                  : undefined
+              }
+              t={t}
+            />
+          )}
       </div>
 
       {selectedText && (
@@ -2669,8 +2684,7 @@ export function TerminalPane({
           {onRestartCommand && (
             <Button
               variant="ghost"
-              size="sm"
-              className="mobile:min-h-[40px] pointer-coarse:min-h-[40px]"
+              className="mobile:min-h-touch pointer-coarse:min-h-touch"
               disabled={!connected || resuming}
               pending={resumingOn === "command"}
               data-iori-action="command-rerun"
@@ -2696,8 +2710,7 @@ export function TerminalPane({
           )}
           <Button
             variant="ghost"
-            size="sm"
-            className="mobile:min-h-[40px] pointer-coarse:min-h-[40px]"
+            className="mobile:min-h-touch pointer-coarse:min-h-touch"
             data-iori-action="command-close"
             disabled={!connected}
             onClick={onCloseTerminal}
@@ -2720,14 +2733,13 @@ export function TerminalPane({
           </span>
           <Button
             variant="ghost"
-            size="sm"
             disabled={
               !connected ||
               (!summary.teamConversation && !streamReady) ||
               resuming
             }
             pending={resumingOn === "resume"}
-            className="mobile:min-h-[40px] pointer-coarse:min-h-[40px]"
+            className="mobile:min-h-touch pointer-coarse:min-h-touch"
             data-iori-action="cli-resume"
             onClick={() => {
               setResumingOn("resume");
@@ -2747,8 +2759,7 @@ export function TerminalPane({
           </Button>
           <Button
             variant="ghost"
-            size="sm"
-            className="mobile:min-h-[40px] pointer-coarse:min-h-[40px]"
+            className="mobile:min-h-touch pointer-coarse:min-h-touch"
             data-iori-action="cli-resume-close"
             disabled={!connected}
             onClick={onCloseTerminal}
@@ -2765,7 +2776,7 @@ export function TerminalPane({
           {t("Could not resume the CLI. Retry.")}
         </p>
       )}
-      <input
+      <Input
         ref={imagePicker}
         type="file"
         accept="image/*"
@@ -2781,21 +2792,6 @@ export function TerminalPane({
         }}
       />
       {!(mobile && !liveInput && inputExpanded) && pasteNotice}
-      {!summary.teamPreviousParent &&
-        !!summary.pendingNotifications?.items.length && (
-          <PendingNotificationsDialog
-            hostKey={hostKey}
-            terminalId={summary.id}
-            notifications={summary.pendingNotifications}
-            connected={connected}
-            onOpenBoard={
-              summary.teamConversation && !summary.teamChild && onOpenBoard
-                ? () => onOpenBoard(summary.teamConversation!)
-                : undefined
-            }
-            t={t}
-          />
-        )}
       {mobile && !summary.teamPreviousParent && (
         <MobileInputControls
           handle={mobileInputRef}
@@ -2945,7 +2941,7 @@ export function TerminalSearch({
   return (
     <div
       className={cn(
-        "flex shrink-0 flex-col gap-1 border-b border-border bg-popover px-2 py-1 [&_button]:size-[44px] [&_input]:h-[44px]",
+        "flex shrink-0 flex-col gap-1 border-b border-border bg-popover px-2 py-1 [&_button]:size-touch-lg [&_input]:h-touch-lg",
         !mobile &&
           "@[480px]/terminal:flex-row [@media(pointer:fine)]:@[480px]/terminal:[&_button]:size-7 [@media(pointer:fine)]:@[480px]/terminal:[&_input]:h-7.5",
       )}
@@ -2967,7 +2963,7 @@ export function TerminalSearch({
           autoCorrect="off"
           autoCapitalize="off"
           spellCheck={false}
-          className="min-w-0 flex-1 mobile:text-[1rem]"
+          className="min-w-0 flex-1 mobile:text-editor"
           aria-label={t("Search terminal output")}
           placeholder={t("Search")}
           data-iori-field="terminal-search"
@@ -2984,7 +2980,7 @@ export function TerminalSearch({
         />
         <Button
           variant={searchCaseSensitive ? "secondary" : "ghost"}
-          size="icon-sm"
+          size="icon"
           data-iori-action="terminal-search-case"
           aria-label={t("Case sensitive")}
           title={t("Case sensitive")}
@@ -3010,7 +3006,7 @@ export function TerminalSearch({
         </span>
         <Button
           variant="ghost"
-          size="icon-sm"
+          size="icon"
           data-iori-action="terminal-search-previous"
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => search("previous")}
@@ -3021,7 +3017,7 @@ export function TerminalSearch({
         </Button>
         <Button
           variant="ghost"
-          size="icon-sm"
+          size="icon"
           data-iori-action="terminal-search-next"
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => search("next")}
@@ -3032,7 +3028,7 @@ export function TerminalSearch({
         </Button>
         <Button
           variant="ghost"
-          size="icon-sm"
+          size="icon"
           data-iori-action="terminal-search-close"
           onClick={closeSearch}
           aria-label={t("Close")}

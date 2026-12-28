@@ -94,9 +94,9 @@ export function BrowserPreviewToolbar({
   ) => (
     <Button
       type="button"
-      size="icon-sm"
+      size="icon"
       variant="ghost"
-      className={mobile ? "min-h-[40px] min-w-[40px]" : undefined}
+      className={mobile ? "min-h-touch min-w-touch" : undefined}
       aria-label={label}
       title={label}
       disabled={disabled || inactive}
@@ -115,7 +115,7 @@ export function BrowserPreviewToolbar({
     >
       {(["auto", "desktop", "mobile"] as const).map((value) => (
         <DropdownMenuRadioItem
-          className={mobile ? "min-h-[40px]" : undefined}
+          className={mobile ? "min-h-touch" : undefined}
           key={value}
           value={value}
           disabled={disabled}
@@ -167,7 +167,7 @@ export function BrowserPreviewToolbar({
         >
           <Input
             type="text"
-            className={mobile ? "min-h-[40px]" : "h-7 text-xs"}
+            className={mobile ? "min-h-touch" : "h-7 text-xs"}
             aria-label="URL"
             disabled={disabled}
             spellCheck={false}
@@ -198,7 +198,7 @@ export function BrowserPreviewToolbar({
           <>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button size="sm" variant="ghost" disabled={disabled}>
+                <Button variant="ghost" disabled={disabled}>
                   {mode === "auto" ? s.auto : viewportWidths[mode] + "px"}
                   <ChevronDown />
                 </Button>
@@ -210,7 +210,7 @@ export function BrowserPreviewToolbar({
             </div>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button size="sm" variant="ghost" disabled={disabled}>
+                <Button variant="ghost" disabled={disabled}>
                   {Math.round(zoom * 100)}%
                 </Button>
               </DropdownMenuTrigger>
@@ -225,10 +225,10 @@ export function BrowserPreviewToolbar({
           <DropdownMenuTrigger asChild>
             <Button
               variant="ghost"
-              size="icon-sm"
+              size="icon"
               ref={more}
               aria-label={s.more}
-              className={mobile ? "min-h-[40px] min-w-[40px]" : undefined}
+              className={mobile ? "min-h-touch min-w-touch" : undefined}
             >
               <Ellipsis />
             </Button>
@@ -241,7 +241,7 @@ export function BrowserPreviewToolbar({
               openingShare.current = false;
               onShare(more.current);
             }}
-            className={mobile ? "[&_[role=menuitem]]:min-h-[40px]" : undefined}
+            className={mobile ? "[&_[role=menuitem]]:min-h-touch" : undefined}
           >
             {share ? (
               <>

@@ -80,6 +80,7 @@ const japanese: Record<string, string> = {
     "SSHの接続先を保存できませんでした。もう一度お試しください。",
   "The SSH destination was saved, but {editor} could not be started.":
     "SSHの接続先は保存しましたが、{editor}を起動できませんでした。",
+  "Change SSH destination": "SSHの接続先を変更",
   "Change SSH destination…": "SSHの接続先を変更…",
   "The SSH destination for external editors will be removed. Other connection information and the Host’s device registrations, data, and programs will remain.":
     "外部エディター用のSSHの接続先を削除します。ほかの接続情報と、Host側のデバイス登録・データ・プログラムは残ります。",
@@ -2025,8 +2026,8 @@ const japanese: Record<string, string> = {
   "Open this Host": "このHostを開く",
   "Update address or device name": "接続先やデバイス名を更新する",
   "Update registration": "接続先と登録を更新する",
-  "Run iori-host invite on the Host or choose Settings → Devices → Invite a new device on a registered device.":
-    "Hostでiori-host inviteを実行するか、登録済みのデバイスの「設定」→「デバイス」→「新しいデバイスを招待する」で招待を発行してください。",
+  "Run iori-host invite on the Host or choose Settings → Host → the target Host → Devices → Invite a new device on a registered device.":
+    "Hostでiori-host inviteを実行するか、登録済みのデバイスで「設定」→「Host」→対象のHost→「デバイス」→「新しいデバイスを招待する」を選んでください。",
   "Scan the QR code or paste the invitation code.":
     "QRコードを読み取るか、招待コードを貼り付けてください。",
   "Paste the invitation code below.": "招待コードを下に貼り付けてください。",
@@ -2039,8 +2040,6 @@ const japanese: Record<string, string> = {
     "{host}でこのデバイスの登録が解除されました。",
   "Showing content from {n} minute ago": "{n}分前の内容を表示しています",
   "Showing content from {n} minutes ago": "{n}分前の内容を表示しています",
-  "Enter a device name to register this browser.":
-    "デバイス名を入力して、このブラウザを登録してください。",
   "Access to iori-web was denied. Check the address you used to open iori-web.":
     "iori-webへのアクセスが拒否されました。iori-webを開いたアドレスを確認してください。",
   "The server could not complete the request. Try again later.":
@@ -2113,8 +2112,22 @@ const japanese: Record<string, string> = {
   "Connect to a Host": "Hostに接続する",
   Invitation: "招待コード",
   "Register this browser": "このブラウザを登録",
-  "Use an invitation from iori-web invite or Settings → Browsers in a registered browser.":
-    "iori-web inviteを実行するか、登録済みのブラウザで「設定」→「ブラウザ」を開いて招待コードを発行してください。",
+  "In the PC app, open Mobile and WebUI and choose Invite a new browser.":
+    "PCアプリの「モバイルとWebUI」で「新しいブラウザを招待する」を選んでください。",
+  "Other ways to get an invitation": "その他の招待方法",
+  "In a registered browser, choose Settings → Browsers → Invite a new browser.":
+    "登録済みのブラウザで「設定」→「ブラウザ」→「新しいブラウザを招待する」を選びます。",
+  "For a manual setup, run iori-web invite on the server. For Docker, run it in the running container.":
+    "手動でセットアップした場合は、サーバーで iori-web invite を実行します。Dockerの場合は起動中のコンテナーで実行します。",
+  "This invitation link is for another WebUI. Check the destination.":
+    "この招待リンクは別のWebUI用です。接続先を確認してください。",
+  "This browser is already registered. Open the invitation link in the browser you want to register.":
+    "このブラウザは登録済みです。招待リンクは登録するブラウザで開いてください。",
+  "This browser is registered. To receive push notifications, tap Share → Add to Home Screen in Safari, turn on Open as Web App, tap Add, then open iori from the Home Screen.":
+    "このブラウザを登録しました。プッシュ通知を受け取るには、Safariの「共有」→「ホーム画面に追加」で「ウェブアプリとして開く」をオンにして「追加」をタップし、ホーム画面からioriを開いてください。",
+  "This browser is registered. To use it as an app, install iori from the Chrome menu.":
+    "このブラウザを登録しました。アプリとして使うには、Chromeのメニューからioriをインストールしてください。",
+  "Host invitation code": "Hostの招待コード",
   "Device name": "デバイス名",
   "web.Register": "登録",
   "This connection is not encrypted. Use HTTPS to protect your data.":
@@ -2131,12 +2144,70 @@ const japanese: Record<string, string> = {
   "This page and iori-web use different versions. Copy any unsaved drafts before reloading.":
     "このページとiori-webのバージョンが異なります。未保存の下書きをコピーしてから、ページを再読み込みしてください。",
   "Reload page": "ページを再読み込み",
+  "Add Host": "Hostを追加",
+  "Update all ({count})": "すべて更新（{count}台）",
+  "Update ({count})": "更新する（{count}台）",
+  "Save all": "すべて保存",
+  Contents: "目次",
+  "This workspace is no longer available.":
+    "このワークスペースは利用できなくなりました。",
+  Relay: "Relay",
+  "Add a WebUI in another location": "別の場所にWebUIを追加",
+  "Add a WebUI in another location…": "別の場所にWebUIを追加…",
+  "Add another location…": "別の場所を追加…",
+  "Add multiple Hosts to one WebUI and use them from your smartphone or browser.":
+    "1つのWebUIに複数のHostを登録して、スマートフォンやブラウザから使えます。",
+  "Add this server’s Host “{name}” to the WebUI (optional)":
+    "このサーバーのHost「{name}」をWebUIに追加（任意）",
+  "Add to list": "一覧に追加",
+  "Change WebUI URL": "WebUIのURLを変更",
+  "Change WebUI URL…": "WebUIのURLを変更…",
+  "Check registered browsers": "登録済みのブラウザを確認",
+  "Check status": "状態を確認",
+  "Could not remove the WebUI from the list. Try again.":
+    "一覧から削除できませんでした。もう一度お試しください。",
+  "I use a dedicated hostname for this WebUI or manage and trust all other HTTPS services on this hostname":
+    "WebUI専用のホスト名を使うか、同じホスト名のほかのHTTPSサービスをすべて管理し、信頼しています",
+  "Install Tailscale on the server and your smartphone.":
+    "サーバーとスマートフォンにTailscaleをインストールしてください。",
+  "Last checked": "前回の確認",
+  "Manual installation": "手動インストール",
+  "Remote Linux server (SSH)": "リモートLinuxサーバー（SSH）",
+  "Remove from list…": "一覧から削除…",
+  "You can also choose Mobile and WebUI → Add this Host in the PC app.":
+    "PCアプリの「モバイルとWebUI」から「このHostを追加」も選べます。",
+  "Switch to background forwarding (--bg) to install the WebUI.":
+    "バックグラウンド転送（--bg）へ変更するとインストールできます。",
+  "Could not change the WebUI URL. Try again.":
+    "WebUIのURLを変更できませんでした。もう一度お試しください。",
+  "The Host, manually installed WebUI, linger and other forwarding settings won’t change.":
+    "Host、手動でインストールしたWebUI、linger、ほかの転送設定は変更しません。",
+  "The WebUI is already installed. Add it to this PC’s list without reinstalling it.":
+    "WebUIはインストール済みです。再インストールせずにこのPCの一覧に追加できます。",
+  "The WebUI may stop after you sign out. Run this command on the server to keep it running after you sign out. You can also set this up later.":
+    "ログアウト後に停止する可能性があります。このサーバーで次のコマンドを実行すると、ログアウト後も動き続けます。あとから設定することもできます。",
+  "The WebUI will stop when you sign out. Run this command on the server to keep it running after you sign out. You can also set this up later.":
+    "ログアウトするとWebUIが停止します。このサーバーで次のコマンドを実行すると、ログアウト後も動き続けます。あとから設定することもできます。",
+  "This destination has a different WebUI. The SSH destination hasn’t changed.":
+    "この接続先には別のWebUIがあります。SSHの接続先は変更していません。",
+  "This forwarding will stop when you close the terminal.":
+    "この転送はターミナルを閉じると停止します。",
+  "This only removes the WebUI from this PC’s list. It won’t stop or uninstall the WebUI.":
+    "このPCの一覧から削除します。WebUIの停止やアンインストールは行いません。",
+  "To keep using it when you close your PC, keep the WebUI and Host running.":
+    "PCを閉じても使うには、WebUIとHostを常時起動してください。",
+  "WebUI setup over SSH requires Linux x64.":
+    "SSHでのセットアップにはLinux x64が必要です。",
+  "You can’t connect while it’s asleep.": "スリープ中は接続できません。",
+  // eslint-disable-next-line iori/no-unknown-display -- The remote systemctl --user probe failed, so this installation method cannot run.
+  "systemd is unavailable on this server.":
+    "このサーバーではsystemdを使用できません。",
   "Mobile and WebUI": "モバイルとWebUI",
   "Register a browser": "ブラウザを登録",
   "Use on a smartphone…": "スマートフォンで使う…",
-  "Enlarge URL QR code": "URLのQRコードを拡大",
-  "Could not create the QR code. Copy the URL below.":
-    "QRコードを作成できませんでした。下のURLをコピーしてください。",
+  "How to access the WebUI": "WebUIへのアクセス方法",
+  "Tailscale Serve (recommended)": "Tailscale Serve（おすすめ）",
+  "Install and invite": "インストールして招待",
   "Control multiple Hosts from your smartphone or browser.":
     "スマートフォンやブラウザから、複数のHostを操作できます。",
   "Set up WebUI on this PC…": "この PCにWebUIをセットアップ…",
@@ -2175,34 +2246,40 @@ const japanese: Record<string, string> = {
   "Copy command": "コマンドをコピー",
   "Check again": "もう一度確認",
   "HTTPS URL": "HTTPS URL",
+  "Reverse proxy": "リバースプロキシ",
+  "Same machine": "同じマシン",
+  "Another machine": "別のマシン",
+  "All IPv4 addresses (port {port})": "すべてのIPv4アドレス（ポート {port}）",
+  "Check the confirmation above to continue.":
+    "上の確認にチェックを入れてから続行してください。",
+  "The WebUI accepts connections on all IPv4 addresses. Traffic to the forwarding address uses HTTP, so allow only the reverse proxy in the firewall.":
+    "WebUIはすべてのIPv4アドレスで接続を受け付けます。転送先までの通信はHTTPのため、ファイアウォールでリバースプロキシからの接続だけを許可してください。",
   "Enter an HTTPS URL without credentials, a path, a query or a fragment.":
     "認証情報、パス、クエリ、フラグメントを含まないHTTPS URLを入力してください。",
   "Forward to this address. Keep the Host header, enable WebSockets for /ws and limit access to a trusted LAN or VPN.":
     "リバースプロキシで次のアドレスに転送してください。Hostヘッダーを維持し、/wsのWebSocketを有効にして、信頼できるLANやVPNからの接続だけを許可してください。",
   "Copy URL": "URLをコピー",
-  "Add this Mac’s Host “{name}” to the WebUI":
-    "この MacのHost「{name}」をWebUIに追加",
-  "Add this PC’s Host “{name}” to the WebUI":
-    "この PCのHost「{name}」をWebUIに追加",
+  "Add this Mac’s Host “{name}” to the WebUI (optional)":
+    "この MacのHost「{name}」をWebUIに追加（任意）",
+  "Add this Windows PC’s Host “{name}” to the WebUI (optional)":
+    "この Windows PCのHost「{name}」をWebUIに追加（任意）",
+  "Add this Linux machine’s Host “{name}” to the WebUI (optional)":
+    "この LinuxマシンのHost「{name}」をWebUIに追加（任意）",
   "Every browser registered with this WebUI can control this Host.":
     "このWebUIに登録したすべてのブラウザから、このHostを操作できます。",
   "Other devices can control this Host through the WebUI even when only this PC can connect directly.":
     "この PCからの接続に制限していても、WebUIを通じてほかのデバイスから操作できます。",
   Verifying: "検証中",
   Configuring: "設定中",
-  "Add to Home Screen": "ホーム画面に追加",
-  "iPhone: Open in Safari, tap Share → Add to Home Screen, turn on Open as Web App, then open iori from the Home Screen.":
-    "iPhoneではSafariで開き、「共有」→「ホーム画面に追加」で「ウェブアプリとして開く」をオンにして、ホーム画面のアイコンからioriを開いてください。",
-  "Android: In the Chrome menu, select Add to Home screen.":
-    "AndroidではChromeのメニューから「ホーム画面に追加」を選んでください。",
-  "Use in browser": "ブラウザで使う",
-  "Scan the QR code with your phone’s camera and register on the page that opens.":
-    "スマートフォンのカメラでQRコードを読み取り、開いたページで登録してください。",
-  "A registered browser can control all Hosts registered with this WebUI. Invite only browsers you trust.":
-    "登録したブラウザから、このWebUIに登録されたすべてのHostを操作できます。信頼できるブラウザだけを招待してください。",
+  "Scan the QR code with your phone’s camera.":
+    "スマートフォンのカメラでQRコードを読み取ります。",
+  "Enter a device name on the page that opens and select Register.":
+    "開いたページでデバイス名を入力し、「登録」を選びます。",
+  "Invited browsers can control all Hosts added to this WebUI. Keep the invitation code private.":
+    "招待したブラウザから、追加したすべてのHostを操作できます。招待コードはほかの人に見せないでください。",
+  "All browsers and Home Screen apps using this registration will disconnect.":
+    "同じ登録を使うブラウザとホーム画面のアプリがすべて切断されます。",
   "Issue invitation code": "招待コードを発行",
-  "In iori opened from the Home Screen, choose “Scan QR code”.":
-    "ホーム画面から開いたioriで「QRコードを読み取る」を選んでください。",
   "Valid once for 10 minutes. Expires at {time}.":
     "発行から10分間、1回限り有効です。{time}に期限が切れます。",
   "Copy invitation code": "招待コードをコピー",
@@ -2267,7 +2344,6 @@ const japanese: Record<string, string> = {
     "Hostを追加できませんでした。もう一度お試しください。",
   "The Host rejected the invitation. Try again.":
     "Hostが招待を受け付けませんでした。もう一度お試しください。",
-  "webSetup.install": "インストール",
   "webSetup.update": "更新",
   "webSetup.start": "起動",
   "webSetup.added": "追加済み",
@@ -2984,7 +3060,6 @@ const japanese: Record<string, string> = {
     "除外パターンは最大{max}件まで設定できます。",
 };
 const english: Record<string, string> = {
-  "webSetup.install": "Install",
   "webSetup.update": "Update",
   "webSetup.start": "Start",
   "webSetup.added": "Added",

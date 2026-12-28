@@ -1,3 +1,6 @@
+mod web_targets;
+pub use web_targets::{WebSetupHost, WebSetupTarget};
+
 use crate::{ClientCore, HostInfo, HostMetadata};
 use rusqlite::{Connection as SqliteConnection, OptionalExtension, params};
 use serde::de::DeserializeOwned;
@@ -143,6 +146,12 @@ impl ClientDatabase {
              CREATE TABLE IF NOT EXISTS host_setup (\
                public_key TEXT PRIMARY KEY NOT NULL,\
                destination TEXT NOT NULL\
+             );\
+             CREATE TABLE IF NOT EXISTS web_setup_targets (\
+               id TEXT PRIMARY KEY NOT NULL, kind TEXT NOT NULL,\
+               ssh_destination TEXT, remote_user TEXT, web_public_key TEXT,\
+               public_url TEXT, listen TEXT, last_checked_at INTEGER,\
+               co_located_host_key TEXT, co_located_host_name TEXT\
              );\
              CREATE TABLE IF NOT EXISTS host_network (\
                public_key TEXT PRIMARY KEY NOT NULL,\

@@ -1,3 +1,4 @@
+import { ItemButton } from "../components/ui/item-button.tsx";
 import {
   createContext,
   useCallback,
@@ -218,7 +219,7 @@ export function PreviewStopButton({
     <>
       {state === "failed" && (
         <span
-          className="min-w-0 text-xs text-status-failed-text [overflow-wrap:anywhere]"
+          className="min-w-0 text-xs text-status-failed-text wrap-anywhere"
           role="alert"
         >
           {t("Could not confirm that sharing stopped.")}
@@ -226,13 +227,12 @@ export function PreviewStopButton({
       )}
       <Button
         variant="destructive"
-        size="sm"
         className={
           compact
             ? mobile
-              ? "h-[44px] min-w-[44px]"
-              : "h-[1.125rem] rounded-sm px-1.5 pointer-coarse:min-h-0"
-            : "mobile:min-h-[44px]"
+              ? "h-touch-lg min-w-touch-lg"
+              : "h-4.5 rounded-sm px-1.5 pointer-coarse:min-h-0"
+            : "mobile:min-h-touch-lg"
         }
         disabled={disabled}
         pending={state === "pending"}
@@ -281,7 +281,7 @@ function ActiveShares({
       data-iori-part="preview-share-bar"
       className={cn(
         "min-w-0 snap-y snap-mandatory overflow-y-auto overscroll-contain bg-sidebar text-xs text-foreground",
-        mobile ? "h-[44px]" : "h-[1.375rem]",
+        mobile ? "h-touch-lg" : "h-5.5",
         overlay &&
           "fixed right-(--iori-safe-right) bottom-(--iori-safe-bottom) left-(--iori-safe-left) z-(--z-sticky)",
       )}
@@ -321,10 +321,11 @@ function ActiveShares({
                       "relative grid grid-cols-2 gap-x-1 text-2xs leading-tight",
                   )}
                 >
-                  <button
+                  <ItemButton
+                    kind="inline"
                     className={cn(
-                      "flex min-w-0 items-center gap-1 hover:underline",
-                      mobile && "h-[44px] pb-4",
+                      "flex items-center gap-1 hover:underline",
+                      mobile && "h-touch-lg pb-4",
                     )}
                     title={origin}
                     disabled={!share.tabId}
@@ -339,11 +340,12 @@ function ActiveShares({
                       text={origin}
                       className="min-w-0 overflow-hidden"
                     />
-                  </button>
-                  <button
+                  </ItemButton>
+                  <ItemButton
+                    kind="inline"
                     className={cn(
-                      "min-w-0 text-left hover:underline",
-                      mobile && "h-[44px] pb-4",
+                      "text-left hover:underline",
+                      mobile && "h-touch-lg pb-4",
                     )}
                     title={agentLabel}
                     onClick={() => onTerminal(share)}
@@ -352,7 +354,7 @@ function ActiveShares({
                       text={agentLabel}
                       className="block overflow-hidden"
                     />
-                  </button>
+                  </ItemButton>
                   <span
                     className={cn(
                       "flex min-w-0 items-center gap-1 tabular-nums",
@@ -370,11 +372,11 @@ function ActiveShares({
                 </div>
                 <Button
                   variant="ghost"
-                  size="icon-sm"
+                  size="icon"
                   className={
                     mobile
-                      ? "size-[44px]"
-                      : "size-[1.125rem] pointer-coarse:min-h-0 pointer-coarse:min-w-0"
+                      ? "size-touch-lg"
+                      : "size-4.5 pointer-coarse:min-h-0 pointer-coarse:min-w-0"
                   }
                   aria-label={t("Copy prompt")}
                   title={t("Copy prompt")}

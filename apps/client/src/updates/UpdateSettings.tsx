@@ -1,3 +1,4 @@
+import { cn } from "cn";
 import { Switch } from "../components/ui/switch.tsx";
 import type { ReactNode } from "react";
 import { Checkbox } from "../components/ui/checkbox.tsx";
@@ -21,15 +22,20 @@ import {
 export function UpdateMark({
   t,
   available,
+  corner = false,
 }: {
   t: (key: string) => string;
   available?: boolean;
+  corner?: boolean;
 }) {
   const update = useClientUpdate();
   return (available ?? Boolean(update.available)) ? (
     <span
       role="img"
-      className="size-1.5 shrink-0 rounded-full bg-primary"
+      className={cn(
+        "size-1.5 shrink-0 rounded-full bg-primary",
+        corner && "pointer-events-none absolute -top-1 -right-1",
+      )}
       aria-label={t("Update available")}
       data-iori-state="update-available"
     />
@@ -44,6 +50,7 @@ export function SettingsUpdateMark({ t }: { t: (key: string) => string }) {
   const update = useClientUpdate();
   return (
     <UpdateMark
+      corner
       t={t}
       available={
         Boolean(update.available) ||
@@ -128,7 +135,6 @@ export function UpdateSettings({
             </span>
             <Button
               variant="outline"
-              size="sm"
               data-iori-action="update-check"
               disabled={
                 update.phase === "installing" || update.phase === "permission"
@@ -190,7 +196,6 @@ export function UpdateSettings({
             {update.available && (
               <Button
                 variant="link"
-                size="sm"
                 onClick={() => {
                   void native.openUrl(update.available!.notesUrl);
                 }}
@@ -229,7 +234,6 @@ export function UpdateSettings({
           <div className="flex justify-end">
             {canResumeInstallation ? (
               <Button
-                size="sm"
                 data-iori-action="update-resume-installation"
                 onClick={() => void resumeInstallation()}
               >
@@ -237,7 +241,6 @@ export function UpdateSettings({
               </Button>
             ) : (
               <Button
-                size="sm"
                 data-iori-action="update-install"
                 disabled={busy}
                 onClick={() => void installUpdate()}

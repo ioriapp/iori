@@ -4,6 +4,7 @@ import { PreviewStopButton } from "./BrowserPreviewShareBar.tsx";
 import {
   FieldRow,
   PageBody,
+  useSettingsSnapshot,
   SettingsSection,
 } from "../components/page-layout.tsx";
 import { Button } from "../components/ui/button.tsx";
@@ -53,7 +54,13 @@ export function HostBrowserPreviewSettings({
   hostConnected,
   strings,
 }: HostBrowserPreviewSettingsProps) {
-  const preview = useBrowserPreviewStatus(hostKey, hostConnected);
+  const live = useBrowserPreviewStatus(hostKey, hostConnected);
+  const status = useSettingsSnapshot(
+    "browserPreview.status",
+    hostKey,
+    live.status,
+  );
+  const preview = { ...live, status, loading: live.loading && !status };
   return (
     <PageBody>
       <SettingsSection>
@@ -168,7 +175,7 @@ function SettingsBody({
                 : undefined
             }
           >
-            <span className="[overflow-wrap:anywhere]">
+            <span className="wrap-anywhere">
               {status.browserName ??
                 (!system ? "Chrome for Testing" : status.browserPath)}{" "}
               {status.browserVersion}
@@ -209,7 +216,7 @@ function SettingsBody({
             <FieldRow
               key={share.shareId}
               label={
-                <span className="[overflow-wrap:anywhere]">
+                <span className="wrap-anywhere">
                   <Badge variant="running">{t("Sharing")}</Badge> {share.origin}
                 </span>
               }
@@ -268,7 +275,7 @@ function SettingsBody({
                   : s.confirmUninstall}
             </DialogTitle>
           </DialogHeader>
-          <ul className="divide-y text-sm [overflow-wrap:anywhere]">
+          <ul className="divide-y text-sm wrap-anywhere">
             {sessions.map((session) => (
               <li key={session.sessionId} className="py-2">
                 {session.clientLabel} {session.title}

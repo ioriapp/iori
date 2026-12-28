@@ -44,7 +44,7 @@ export async function terminalAfterRemovalFailure(
 }
 
 export async function removalFailureRecovery(client, options) {
-  await openSettingsSection(client.screen, "open-host-version");
+  await openSettingsSection(client.screen, "version");
   await client.screen.click('[data-iori-action="host-uninstall"]');
   await client.screen.wait('[data-iori-action="host-maintenance-confirm"]');
   await client.screen.click('[data-iori-action="host-maintenance-confirm"]');

@@ -12,8 +12,9 @@ use std::{
 };
 use tauri::AppHandle;
 
+pub(super) const LINUX_X64: &str = "iori-web-linux-x64.tar.gz";
 #[cfg(target_os = "linux")]
-const ASSET: &str = "iori-web-linux-x64.tar.gz";
+const ASSET: &str = LINUX_X64;
 #[cfg(target_os = "macos")]
 const ASSET: &str = "iori-web-macos-arm64.tar.gz";
 #[cfg(windows)]
@@ -131,13 +132,13 @@ impl Drop for Staged {
         let _ = remove_file(&self.0);
     }
 }
-pub(super) async fn download(app: &AppHandle, paths: &Paths) -> Result<Staged, String> {
+pub(super) async fn archive(app: &AppHandle, asset: &str) -> Result<(Vec<u8>, String), String> {
     stage(app, "download");
-    let hash = linux_install::asset_hash(app, ASSET)
+    let hash = linux_install::asset_hash(app, asset)
         .await
         .map_err(|_| "verify")?;
     let url = format!(
-        "{}v{}/{ASSET}",
+        "{}v{}/{asset}",
         updates::distribution(),
         app.package_info().version
     );
@@ -154,6 +155,11 @@ pub(super) async fn download(app: &AppHandle, paths: &Paths) -> Result<Staged, S
         .map_err(|_| "download")?;
     stage(app, "verify");
     verify(&bytes, &hash)?;
+    Ok((bytes.to_vec(), hash))
+}
+
+pub(super) async fn download(app: &AppHandle, paths: &Paths) -> Result<Staged, String> {
+    let (bytes, _) = archive(app, ASSET).await?;
     #[cfg(unix)]
     let binary = unpack_tar(&bytes).await?;
     #[cfg(windows)]

@@ -35,7 +35,7 @@ test(
     await page.reload();
     await openTeam();
     await expect(
-      page.locator('[data-iori-action="team-role"] > span'),
+      page.locator('[data-iori-action="team-role"] > span:first-of-type'),
     ).toHaveText([second!, first!, ...rest].map((role) => role.name));
     await page.getByRole("button", { name: "履歴", exact: true }).click();
     await expect(

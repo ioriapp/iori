@@ -663,7 +663,6 @@ function WorkspaceFrameInner({
       <Button
         type="button"
         variant="outline"
-        size="sm"
         onClick={() => setTerminalError("")}
       >
         {t("Close")}
@@ -2352,7 +2351,7 @@ function WorkspaceFrameInner({
       >
         {hasWindowChrome && (
           <div
-            className="window-workspace-drag-strip absolute top-0 right-[var(--window-controls-width,138px)] left-0 z-[1] h-[var(--window-caption-height,35px)] bg-sidebar in-[.workspace-main:has(.workspace-content:not([hidden])_.iori-dock)]:hidden in-[.workspace-main:has(.workspace-content:not([hidden])_.mobile-location)]:hidden"
+            className="window-workspace-drag-strip absolute top-0 right-[var(--window-controls-width,138px)] left-0 z-1 h-[var(--window-caption-height,35px)] bg-sidebar in-[.workspace-main:has(.workspace-content:not([hidden])_.iori-dock)]:hidden in-[.workspace-main:has(.workspace-content:not([hidden])_.mobile-location)]:hidden"
             data-tauri-drag-region
           />
         )}
@@ -2403,7 +2402,6 @@ function WorkspaceFrameInner({
                 </p>
                 <Button
                   variant="outline"
-                  size="sm"
                   onClick={() => retryLayoutSave(scope)}
                   data-iori-action="workspace-layout-retry-save"
                 >
@@ -2535,7 +2533,7 @@ function WorkspaceFrameInner({
         shellPickerContent={
           target && (
             <>
-              <div className="min-w-0 [overflow-wrap:anywhere]">
+              <div className="min-w-0 wrap-anywhere">
                 <h2 className="font-semibold">
                   {t("Start in {name}").replace("{name}", pickerStartName)}
                 </h2>
@@ -2707,6 +2705,7 @@ export function WorkspaceFrame(props: FrameProps) {
         {isMobile && <ConnectionNotice {...props} mobile />}
         <SidebarProvider
           className={cn(
+            // eslint-disable-next-line shadcn/no-restyle -- SidebarResize and UsageStatus locate the workspace by this class.
             "workspace relative isolate h-0 min-h-0 flex-1 overflow-clip bg-sidebar",
             "[&_[data-slot=sidebar]]:relative [&_[data-slot=sidebar]]:h-full [&_[data-slot=sidebar]]:shrink-0",
             "[&_[data-slot=sidebar-gap]]:h-full [&_[data-slot=sidebar-gap]]:[transition:width_150ms]",
@@ -2737,7 +2736,7 @@ export function WorkspaceFrame(props: FrameProps) {
           <div className="flex min-w-0 shrink-0 bg-sidebar [&>.status-bar]:flex-1 [&>.status-bar]:overflow-x-auto [&>.status-bar]:[scrollbar-width:none]">
             <div
               ref={setShareBar}
-              className="w-fit min-w-0 max-w-[65%] shrink-0 empty:hidden"
+              className="w-fit min-w-0 max-w-13/20 shrink-0 empty:hidden"
             />
             <StatusBar
               {...props}
@@ -2769,8 +2768,7 @@ export function WorkspaceFrame(props: FrameProps) {
                   {statusCommands && (
                     <Button
                       variant="ghost"
-                      size="sm"
-                      className="h-[1.125rem] gap-1.5 rounded-sm px-1.5 text-[length:inherit] font-normal text-muted-foreground"
+                      className="h-4.5 gap-1.5 rounded-sm px-1.5 text-[length:inherit] font-normal text-muted-foreground"
                       data-iori-action="open-snippets"
                       disabled={!statusCommands.openSnippets}
                       onClick={statusCommands.openSnippets}

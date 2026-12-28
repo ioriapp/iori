@@ -31,7 +31,7 @@ export function OrchestratorSection({
   const showServiceTier = hasServiceTierOption(team.parent, catalogs);
 
   return (
-    <div className="mx-auto flex w-full max-w-[960px] flex-col gap-6 px-6 py-5 max-md:px-4 max-md:py-4">
+    <div className="mx-auto flex w-full max-w-240 flex-col gap-6 px-6 py-5 max-md:px-4 max-md:py-4">
       {/* 1. Execution settings */}
       <section className="flex flex-col gap-2.5">
         <h2 className="font-heading text-sm font-semibold text-foreground">

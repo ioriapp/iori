@@ -1,3 +1,5 @@
+import { navSelection } from "../components/NavList.tsx";
+import { ItemButton } from "../components/ui/item-button.tsx";
 import {
   ChevronRight,
   MoreHorizontal,
@@ -168,7 +170,7 @@ export function SessionRow({
           <span className="mx-1 shrink-0" aria-hidden="true">
             ·
           </span>
-          <span className="nav-child-state max-w-[65%] min-w-0 shrink-0 truncate">
+          <span className="nav-child-state max-w-13/20 min-w-0 shrink-0 truncate">
             {stateLabel}
           </span>
         </>
@@ -187,14 +189,15 @@ export function SessionRow({
           <ContextMenuTrigger asChild disabled={removing}>
             <SidebarMenuButton
               className={cn(
-                "nav-session flex h-auto min-h-6 min-w-0 flex-1 items-center gap-1.5 rounded-md py-0.5 pr-1.5 pl-2 text-[0.8125rem] text-sidebar-muted-foreground transition-colors mobile:min-h-[40px] pointer-coarse:min-h-[40px]",
+                "nav-session flex h-auto min-h-6 min-w-0 flex-1 items-center gap-1.5 rounded-md py-0.5 pr-1.5 pl-2 text-compact text-sidebar-muted-foreground transition-colors mobile:min-h-touch pointer-coarse:min-h-touch",
                 "[&>.cli-icon]:size-4 [&>.cli-icon]:shrink-0 [&>.cli-icon>img]:size-4 [&>.cli-icon>img]:shrink-0 [&_.cli-icon]:opacity-80",
                 isTeamParent &&
                   "is-team-parent flex-col items-stretch gap-0 [&:not(:has(.state-dot))_.nav-session-detail]:pl-0",
                 onBoard &&
-                  "col-start-1 row-start-1 justify-center after:absolute after:inset-y-0 after:right-[40px] after:left-0",
+                  "col-start-1 row-start-1 justify-center after:absolute after:inset-y-0 after:right-touch after:left-0",
+                isCurrent && navSelection,
                 isCurrent &&
-                  "is-current bg-primary/15 font-semibold text-foreground [&>svg:not(.state-dot_svg)]:text-primary [&_.nav-session-line>svg:not(.state-dot_svg)]:text-primary [&_.cli-icon]:opacity-100",
+                  "is-current font-semibold text-foreground [&>svg:not(.state-dot_svg)]:text-primary [&_.nav-session-line>svg:not(.state-dot_svg)]:text-primary [&_.cli-icon]:opacity-100",
                 removing && "removal-disabled pointer-events-none opacity-50",
               )}
               aria-current={isCurrent ? "page" : undefined}
@@ -373,8 +376,8 @@ export function SessionRow({
         {onBoard && activity && (
           <div className="col-span-2 col-start-1 row-start-2 flex min-w-0 items-center gap-x-1.5 px-2">
             {meta}
-            <button
-              type="button"
+            <ItemButton
+              kind="row"
               disabled={removing}
               aria-label={[
                 "Board",
@@ -383,7 +386,7 @@ export function SessionRow({
               ]
                 .filter(Boolean)
                 .join(" · ")}
-              className="relative ml-auto min-h-[40px] touch-manipulation active:bg-primary/20 motion-safe:active:scale-[0.97] transition-transform motion-reduce:transition-none max-w-[60%] shrink-0 rounded-md text-left text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="relative ml-auto min-h-touch touch-manipulation active:bg-primary/20 motion-safe:active:scale-97 transition-transform motion-reduce:transition-none max-w-12/20 shrink-0 rounded-md text-xs font-medium"
               onClick={onBoard}
             >
               <span className="inline-flex max-w-full flex-wrap items-center gap-x-1 rounded-md border border-border px-1.5 py-1.5">
@@ -400,7 +403,7 @@ export function SessionRow({
                 )}
                 <ChevronRight className="size-3.5" aria-hidden="true" />
               </span>
-            </button>
+            </ItemButton>
           </div>
         )}
         {!removing && (
@@ -408,8 +411,8 @@ export function SessionRow({
             <DropdownMenuTrigger asChild>
               <Button
                 variant="ghost"
-                size="icon-sm"
-                className="size-7 shrink-0 text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-focus-within/session:opacity-100 group-hover/session:opacity-100 data-[state=open]:opacity-100 mobile:size-[40px] mobile:opacity-100 pointer-coarse:size-[40px] pointer-coarse:opacity-100"
+                size="icon"
+                className="size-7 shrink-0 text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-focus-within/session:opacity-100 group-hover/session:opacity-100 data-[state=open]:opacity-100 mobile:size-touch mobile:opacity-100 pointer-coarse:size-touch pointer-coarse:opacity-100"
                 aria-label={`${t("Terminal actions")} ${displayName ?? (conversationTitle || titleText)}`}
                 data-iori-action="terminal-menu"
               >

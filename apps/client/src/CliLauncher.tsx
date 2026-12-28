@@ -440,7 +440,6 @@ export function CliLauncher({
           </span>
           <Button
             variant="outline"
-            size="sm"
             className="[@media(pointer:coarse)]:min-h-10"
             onClick={onRetry}
           >
@@ -586,7 +585,6 @@ export function CliLauncher({
             </span>
             <Button
               variant="outline"
-              size="sm"
               className="[@media(pointer:coarse)]:min-h-11"
               pending={sessionsLoading}
               onClick={reloadSessions}
@@ -612,7 +610,6 @@ export function CliLauncher({
               <span>{t("No teams are available to select.")}</span>
               <Button
                 variant="outline"
-                size="sm"
                 className="[@media(pointer:coarse)]:min-h-10"
                 data-iori-action="launcher-open-teams"
                 onClick={() => onOpenTeams()}
@@ -661,7 +658,6 @@ export function CliLauncher({
           </span>
           <Button
             variant="outline"
-            size="sm"
             className="[@media(pointer:coarse)]:min-h-10"
             onClick={() => setTeamReload((v) => v + 1)}
           >
@@ -796,7 +792,6 @@ export function CliLauncher({
             </span>
             <Button
               variant="outline"
-              size="sm"
               className="[@media(pointer:coarse)]:min-h-10"
               onClick={onRetry}
             >
@@ -855,7 +850,6 @@ export function CliLauncher({
           </span>
           <Button
             variant="outline"
-            size="sm"
             className="[@media(pointer:coarse)]:min-h-10"
             onClick={onRetry}
           >
@@ -910,7 +904,7 @@ export function CliLauncher({
       }}
       className={cn(
         "cli-launcher @container max-w-full text-foreground in-[[data-iori-view=shell-picker]]:w-full",
-        large ? "w-full max-w-[52rem]" : "w-[29rem]",
+        large ? "w-full max-w-208" : "w-116",
         className,
       )}
       data-iori-teams-loaded={teamList?.host === hostKey ? "true" : "false"}

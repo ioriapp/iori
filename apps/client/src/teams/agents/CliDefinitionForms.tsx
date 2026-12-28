@@ -171,7 +171,7 @@ export function ReasonText({ reason }: { reason: CliDefinitionReason }) {
 export function Reason({ reason }: { reason: CliDefinitionReason }) {
   return (
     <span
-      className="inline-flex items-start gap-1.5 text-xs text-status-failed-text [overflow-wrap:anywhere]"
+      className="inline-flex items-start gap-1.5 text-xs text-status-failed-text wrap-anywhere"
       role="alert"
       data-iori-state="cli-definition-error"
     >
@@ -312,7 +312,7 @@ export function Foot({
       )}
     >
       <div
-        className="min-w-0 text-xs text-status-failed-text [overflow-wrap:anywhere] empty:hidden"
+        className="min-w-0 text-xs text-status-failed-text wrap-anywhere empty:hidden"
         role="alert"
       >
         {message}
@@ -347,7 +347,7 @@ export function SupportTable({ cli }: { cli: CliSummary }) {
                 {group.map((feature) => (
                   <TableHead
                     key={feature}
-                    className="h-auto py-1.5 pr-3 pl-0 font-normal whitespace-normal text-muted-foreground [overflow-wrap:anywhere]"
+                    className="h-auto py-1.5 pr-3 pl-0 font-normal whitespace-normal text-muted-foreground wrap-anywhere"
                   >
                     {t(featureLabels[feature])}
                   </TableHead>
@@ -362,7 +362,7 @@ export function SupportTable({ cli }: { cli: CliSummary }) {
                     data-iori-support={feature}
                     data-support={support[feature]}
                     className={cn(
-                      "h-auto py-1.5 pr-3 pl-0 whitespace-normal [overflow-wrap:anywhere]",
+                      "h-auto py-1.5 pr-3 pl-0 whitespace-normal wrap-anywhere",
                       support[feature] === "available"
                         ? "font-medium text-foreground"
                         : "text-muted-foreground",
@@ -381,7 +381,6 @@ export function SupportTable({ cli }: { cli: CliSummary }) {
           <Button
             type="button"
             variant="ghost"
-            size="sm"
             className="-ml-2 font-normal text-muted-foreground hover:text-foreground"
             data-iori-action="cli-support-how-to"
             onClick={() => void native.openUrl(howTo)}
@@ -415,7 +414,7 @@ export function DefinitionFiles({
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <input
+        <Input
           ref={picker}
           type="file"
           multiple
@@ -433,7 +432,6 @@ export function DefinitionFiles({
         <Button
           type="button"
           variant="outline"
-          size="sm"
           data-iori-action="cli-definition-choose-file"
           onClick={() => picker.current?.click()}
         >
@@ -448,13 +446,13 @@ export function DefinitionFiles({
               key={file.name}
               className="flex items-center justify-between gap-3 py-1.5"
             >
-              <code className="min-w-0 font-mono text-xs text-foreground [overflow-wrap:anywhere]">
+              <code className="min-w-0 font-mono text-xs text-foreground wrap-anywhere">
                 {file.name}
               </code>
               <Button
                 type="button"
                 variant="ghost"
-                size="icon-sm"
+                size="icon"
                 className="shrink-0 text-muted-foreground hover:text-foreground"
                 aria-label={t("Remove {file}").replace("{file}", file.name)}
                 data-iori-remove-file={file.name}
@@ -582,14 +580,13 @@ export function IconField({
           <Button
             type="button"
             variant="outline"
-            size="sm"
             disabled={!!busy}
             pending={busy === "image"}
             onClick={() => inputRef.current?.click()}
           >
             {t("Choose an image")}
           </Button>
-          <input
+          <Input
             ref={inputRef}
             type="file"
             accept=".svg,.png,image/svg+xml,image/png"
@@ -606,7 +603,6 @@ export function IconField({
           <Button
             type="button"
             variant="outline"
-            size="sm"
             disabled={!!busy}
             pending={busy === "reset"}
             data-iori-action="cli-icon-reset"

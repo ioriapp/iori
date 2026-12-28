@@ -53,7 +53,7 @@ export function SnippetValues({
           >
             <ArrowLeft />
           </Button>
-          <span className="max-h-[25dvh] overflow-y-auto py-1 [overflow-wrap:anywhere]">
+          <span className="max-h-[25dvh] overflow-y-auto py-1 wrap-anywhere">
             {snippet.name}
           </span>
         </DialogTitle>
@@ -74,10 +74,7 @@ export function SnippetValues({
       >
         <DialogBody className="grid-cols-1 content-start">
           {names.map((name, index) => (
-            <label
-              key={name}
-              className="grid min-w-0 gap-1 [overflow-wrap:anywhere]"
-            >
+            <label key={name} className="grid min-w-0 gap-1 wrap-anywhere">
               {name}
               <Input
                 autoComplete="off"
@@ -90,7 +87,7 @@ export function SnippetValues({
               />
             </label>
           ))}
-          <pre className="m-0 min-w-0 border-t border-border pt-3 font-mono text-xs whitespace-pre-wrap [overflow-wrap:anywhere]">
+          <pre className="m-0 min-w-0 border-t border-border pt-3 font-mono text-xs whitespace-pre-wrap wrap-anywhere">
             {text}
           </pre>
         </DialogBody>

@@ -42,7 +42,7 @@ function CopyPath({ value, locale }: { value: string; locale: string }) {
       <Button
         type="button"
         variant="ghost"
-        size="icon-sm"
+        size="icon"
         className="shrink-0 [@media(pointer:coarse)]:size-10"
         title={t(state)}
         aria-label={t(state)}
@@ -334,11 +334,7 @@ export function FilePropertiesDialog({
           )}
         </DialogBody>
         <DialogFooter>
-          <Button
-            variant="outline"
-            className="max-md:min-h-11"
-            onClick={onClose}
-          >
+          <Button variant="outline" onClick={onClose}>
             {t("Close")}
           </Button>
         </DialogFooter>

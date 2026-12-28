@@ -38,10 +38,10 @@ test(
     );
     await expect(commandsSettings).toBeVisible();
     await expect(
-      page.locator('[data-iori-action="open-workspace-commands"]'),
+      page.getByRole("heading", { name: "Commands", exact: true }),
     ).toBeVisible();
     await expect(
-      page.locator('[data-iori-action="open-repository-git"]'),
+      page.getByRole("heading", { name: "Git", exact: true }),
     ).toBeVisible();
     await expect(
       commandsSettings.locator('[data-iori-state="workspace-commands-empty"]'),

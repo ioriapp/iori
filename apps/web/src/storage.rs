@@ -25,7 +25,7 @@ pub fn prepare(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn existing(path: &Path) -> io::Result<bool> {
+pub fn existing(path: &Path) -> io::Result<bool> {
     match path.symlink_metadata() {
         Ok(meta) if meta.is_file() => {
             #[cfg(unix)]
@@ -78,22 +78,30 @@ pub trait KeyStore: ViewCipher {
 // On headless systems the private directory protects both the key and views.
 // An OS key store can provide both operations without changing ClientCore.
 pub struct FileStore;
+
+pub fn saved_key(dir: &Path) -> io::Result<Option<SecretKey>> {
+    let path = dir.join("device-key");
+    if !existing(&path)? {
+        return Ok(None);
+    }
+    let key: [u8; 32] = fs::read(path)?.try_into().map_err(|_| {
+        Failure::new("device_key", "invalid_key")
+            .advice("invalid device-key; restore the original key")
+    })?;
+    Ok(Some(SecretKey::from_bytes(&key)))
+}
+
 impl KeyStore for FileStore {
     fn device_key(&self, dir: &Path) -> io::Result<SecretKey> {
-        let path = dir.join("device-key");
-        if existing(&path)? {
-            let key: [u8; 32] = fs::read(path)?.try_into().map_err(|_| {
-                Failure::new("device_key", "invalid_key")
-                    .advice("invalid device-key; restore the original key")
-            })?;
-            return Ok(SecretKey::from_bytes(&key));
+        if let Some(key) = saved_key(dir)? {
+            return Ok(key);
         }
         if dir.join(DATABASE_FILE).try_exists()? || dir.join(AUTH_FILE).try_exists()? {
             return Err(Failure::new("device_key", "missing_key")
                 .advice("missing device-key; restore the original key"));
         }
         let key = SecretKey::generate();
-        write(&path, &key.to_bytes())?;
+        write(&dir.join("device-key"), &key.to_bytes())?;
         Ok(key)
     }
 }

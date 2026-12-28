@@ -1,3 +1,5 @@
+import { ItemButton } from "../../components/ui/item-button.tsx";
+import { NativeSelect, Radio } from "../../components/ui/native-fields.tsx";
 import { useEffect, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
@@ -91,7 +93,7 @@ import {
 } from "./types.ts";
 
 const fieldButton =
-  "h-auto min-h-7 w-full min-w-0 justify-between gap-1.5 border-input bg-card px-2 py-1 text-left text-xs font-normal whitespace-normal text-foreground [overflow-wrap:anywhere] hover:bg-accent/60 mobile:min-h-10 dark:bg-input/25";
+  "h-auto min-h-7 w-full min-w-0 justify-between gap-1.5 border-input bg-card px-2 py-1 text-left text-xs font-normal whitespace-normal text-foreground wrap-anywhere hover:bg-accent/60 mobile:min-h-10 dark:bg-input/25";
 const fieldLabel = "shrink-0 whitespace-nowrap text-muted-foreground";
 const fieldValue = "min-w-0 flex-1 text-right @xl/execution:text-left";
 
@@ -135,7 +137,6 @@ export function CliModelSearch({
           type="button"
           autoFocus={autoFocus}
           variant="outline"
-          size="sm"
           className={cn(fieldButton, "flex-1 font-medium")}
           data-iori-action="candidate-model"
           data-iori-cli={item.cli}
@@ -294,7 +295,6 @@ export function PermissionsPopover({
         <Button
           type="button"
           variant="outline"
-          size="sm"
           disabled={!item.cli}
           aria-label={`${t("Permissions")}: ${summary}`}
           title={summary}
@@ -314,7 +314,7 @@ export function PermissionsPopover({
         </Button>
       </PopoverTrigger>
       <PopoverContent
-        className="w-[min(300px,calc(100vw-2rem))] gap-3 p-3.5 [overflow-wrap:anywhere]"
+        className="w-[min(300px,calc(100vw-2rem))] gap-3 p-3.5 wrap-anywhere"
         align="start"
         collisionPadding={12}
       >
@@ -387,7 +387,6 @@ export function PermissionsPopover({
         {status === "Could not load permission options." && retryModels && (
           <Button
             type="button"
-            size="sm"
             variant="outline"
             onClick={() => retryModels(item.cli)}
           >
@@ -438,7 +437,6 @@ function CandidateOptions({
         <Button
           type="button"
           variant="outline"
-          size="sm"
           aria-label={`${t("Options")}: ${summary}`}
           title={
             entries.length
@@ -461,7 +459,7 @@ function CandidateOptions({
         </Button>
       </PopoverTrigger>
       <PopoverContent
-        className="w-[min(300px,calc(100vw-2rem))] gap-3 p-3.5 [overflow-wrap:anywhere]"
+        className="w-[min(300px,calc(100vw-2rem))] gap-3 p-3.5 wrap-anywhere"
         align="end"
         collisionPadding={12}
       >
@@ -678,7 +676,6 @@ function UsagePopover({
         <Button
           type="button"
           variant="outline"
-          size="sm"
           ref={setTrigger}
           aria-label={`${t("Usage")}: ${summary}`}
           title={summary}
@@ -699,7 +696,7 @@ function UsagePopover({
       <PopoverContent
         ref={setContent}
         aria-label={t("Usage")}
-        className="max-h-[min(var(--radix-popover-content-available-height),calc(var(--iori-safe-height)-1.5rem))] w-80 max-w-[calc(100vw-2rem)] gap-3 overflow-y-auto overscroll-contain p-3.5 [overflow-wrap:anywhere] *:shrink-0 mobile:gap-2 mobile:px-3 mobile:pt-3 mobile:pb-5 mobile:[scrollbar-gutter:stable] mobile:[&_label]:min-h-10"
+        className="max-h-[min(var(--radix-popover-content-available-height),calc(var(--iori-safe-height)-1.5rem))] w-80 max-w-[calc(100vw-2rem)] gap-3 overflow-y-auto overscroll-contain p-3.5 wrap-anywhere *:shrink-0 mobile:gap-2 mobile:px-3 mobile:pt-3 mobile:pb-5 mobile:[scrollbar-gutter:stable] mobile:[&_label]:min-h-10"
         collisionBoundary={
           trigger?.closest(".team-role-content")?.parentElement
         }
@@ -722,24 +719,24 @@ function UsagePopover({
             >
               {t("usageSource.label")}
             </Label>
-            <select
+            <NativeSelect
               id={`candidate-usage-source-${item.id}`}
               data-iori-field="candidate-usage-source"
               disabled={savingSource || !saveUsageMappings}
               value={displaySelectValue}
               onChange={(event) => void handleSourceChange(event.target.value)}
-              className="h-8 w-full min-w-0 rounded-md border border-input bg-card px-2 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60 mobile:min-h-10 dark:bg-input/25"
+              className="w-full"
             >
               {sourceOptions.map((option) => (
                 <option key={option.value} value={option.value}>
                   {option.label}
                 </option>
               ))}
-            </select>
+            </NativeSelect>
             {sourceSaveError && (
               <p
                 role="alert"
-                className="m-0 text-2xs text-status-failed-text [overflow-wrap:anywhere]"
+                className="m-0 text-2xs text-status-failed-text wrap-anywhere"
               >
                 {t("Could not save usage limits source. Try again.")}
               </p>
@@ -792,12 +789,11 @@ function UsagePopover({
                   </legend>
                   <div className="flex flex-col gap-1.5 mobile:gap-0.5">
                     <label className="flex cursor-pointer items-center gap-2 text-xs text-foreground">
-                      <input
-                        type="radio"
+                      <Radio
                         name={`candidate-minimum-window-${item.id}`}
                         checked={item.minimumWindow === undefined}
                         onChange={() => onChange({ minimumWindow: undefined })}
-                        className="size-3.5 shrink-0 accent-primary scheme-light dark:scheme-dark"
+                        className="size-3.5"
                       />
                       <span>{t("Auto (lowest remaining)")}</span>
                     </label>
@@ -806,8 +802,7 @@ function UsagePopover({
                         key={option.key}
                         className="flex cursor-pointer items-center gap-2 text-xs text-foreground"
                       >
-                        <input
-                          type="radio"
+                        <Radio
                           name={`candidate-minimum-window-${item.id}`}
                           value={option.key}
                           data-iori-window={option.key}
@@ -818,7 +813,7 @@ function UsagePopover({
                           onChange={() =>
                             onChange({ minimumWindow: option.selection })
                           }
-                          className="size-3.5 shrink-0 accent-primary scheme-light dark:scheme-dark"
+                          className="size-3.5"
                         />
                         <span>{option.label}</span>
                       </label>
@@ -983,10 +978,7 @@ function CandidateCopyMenu({
           />
         </DropdownMenuItem>
         {expanded && (
-          <DropdownMenuGroup
-            aria-label={label}
-            className="pl-4 [overflow-wrap:anywhere]"
-          >
+          <DropdownMenuGroup aria-label={label} className="pl-4 wrap-anywhere">
             {children}
           </DropdownMenuGroup>
         )}
@@ -999,7 +991,7 @@ function CandidateCopyMenu({
         {title}
       </DropdownMenuSubTrigger>
       <DropdownMenuPortal>
-        <DropdownMenuSubContent className="max-h-(--radix-dropdown-menu-content-available-height) max-w-(--radix-dropdown-menu-content-available-width) overflow-y-auto [overflow-wrap:anywhere]">
+        <DropdownMenuSubContent className="max-h-(--radix-dropdown-menu-content-available-height) max-w-(--radix-dropdown-menu-content-available-width) overflow-y-auto wrap-anywhere">
           {children}
         </DropdownMenuSubContent>
       </DropdownMenuPortal>
@@ -1325,7 +1317,7 @@ export function ExecutionRow({
     usagePlainNotice ||
     missing ||
     missingModel) && (
-    <span className="flex min-w-0 flex-col gap-1 text-2xs text-muted-foreground [overflow-wrap:anywhere]">
+    <span className="flex min-w-0 flex-col gap-1 text-2xs text-muted-foreground wrap-anywhere">
       {usageWarningNotice && (
         <span className="flex items-start gap-1.5 font-medium text-status-waiting-text">
           <AlertTriangle className="mt-px size-3 shrink-0" aria-hidden="true" />
@@ -1356,7 +1348,7 @@ export function ExecutionRow({
     </span>
   );
   const detailColumns =
-    "col-span-full min-w-0 @xl/execution:col-start-2 @xl/execution:col-end-[-2]";
+    "col-span-full min-w-0 @xl/execution:col-start-2 @xl/execution:-col-end-2";
   const replaceModel = onReplaceModel && (
     <DropdownMenuItem disabled={!item.cli} onSelect={onReplaceModel}>
       <ArrowLeftRight className="size-3.5" aria-hidden="true" />
@@ -1393,7 +1385,7 @@ export function ExecutionRow({
             variant="ghost"
             size="icon-xs"
             ref={setActivatorNodeRef}
-            className="col-start-1 row-start-1 mr-1 h-7 w-11 cursor-grab touch-none gap-0.5 text-muted-foreground hover:text-foreground mobile:size-[44px] @xl/execution:mr-2 pointer-coarse:size-[44px]"
+            className="col-start-1 row-start-1 mr-1 h-7 w-11 cursor-grab touch-none gap-0.5 text-muted-foreground hover:text-foreground mobile:size-touch-lg @xl/execution:mr-2 pointer-coarse:size-touch-lg"
             data-iori-action="candidate-reorder"
             data-iori-candidate-priority={index! + 1}
             {...attributes}
@@ -1418,8 +1410,8 @@ export function ExecutionRow({
         )}
 
         {collapsible && (
-          <button
-            type="button"
+          <ItemButton
+            kind="row"
             aria-expanded={expanded}
             aria-label={
               expanded
@@ -1427,10 +1419,10 @@ export function ExecutionRow({
                 : undefined
             }
             className={cn(
-              "row-start-1 min-h-[44px] min-w-0 cursor-pointer rounded-sm text-left text-xs [overflow-wrap:anywhere] focus-visible:outline-2 focus-visible:outline-ring @xl/execution:hidden",
+              "row-start-1 min-h-touch-lg rounded-sm text-xs wrap-anywhere focus-visible:outline-2 focus-visible:outline-ring @xl/execution:hidden",
               expanded
-                ? "col-start-3 flex w-[44px] items-center justify-center text-muted-foreground"
-                : "col-start-2 col-end-4 flex items-center gap-1.5",
+                ? "col-start-3 w-touch-lg items-center justify-center text-muted-foreground"
+                : "col-start-2 col-end-4 items-center gap-1.5",
             )}
             onClick={() => setExpanded(!expanded)}
           >
@@ -1471,7 +1463,7 @@ export function ExecutionRow({
                 />
               </>
             )}
-          </button>
+          </ItemButton>
         )}
 
         <div
@@ -1611,16 +1603,16 @@ export function ExecutionRow({
                         )
                         .join(" · ");
                       return (
-                        <button
+                        <ItemButton
+                          kind="inline"
                           key={group.ownerCli}
-                          type="button"
                           onClick={() => onLimits(group.ownerCli)}
                           aria-label={
                             limitGroups.length > 1
                               ? `${t("View Host limits")} ${summaryText}`
                               : t("View Host limits")
                           }
-                          className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-0.5 text-right text-muted-foreground underline decoration-border underline-offset-2 transition-colors hover:text-link hover:decoration-link [overflow-wrap:anywhere] mobile:min-h-10"
+                          className="inline-flex max-w-full items-center gap-0.5 text-right text-muted-foreground underline decoration-border underline-offset-2 transition-colors hover:text-link hover:decoration-link wrap-anywhere mobile:min-h-10"
                         >
                           <span>
                             {t("Host limits")} {summaryText}
@@ -1629,7 +1621,7 @@ export function ExecutionRow({
                             className="size-3 shrink-0"
                             aria-hidden="true"
                           />
-                        </button>
+                        </ItemButton>
                       );
                     })}
                   </div>
@@ -1641,21 +1633,21 @@ export function ExecutionRow({
         {parent && replaceModel && (
           <ActionsMenu
             label="Orchestrator action"
-            triggerClassName="col-start-[-2] row-start-1 ml-1 @xl/execution:ml-2 mobile:size-[44px] pointer-coarse:size-[44px]"
+            triggerClassName="-col-start-2 row-start-1 ml-1 @xl/execution:ml-2 mobile:size-touch-lg pointer-coarse:size-touch-lg"
           >
             {replaceModel}
           </ActionsMenu>
         )}
         {!parent && (
-          <div className="col-start-[-2] row-start-1 ml-1 flex items-center justify-end @xl/execution:ml-2">
+          <div className="-col-start-2 row-start-1 ml-1 flex items-center justify-end @xl/execution:ml-2">
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
                   type="button"
                   variant="ghost"
-                  size="icon-sm"
+                  size="icon"
                   aria-label={t("Candidate actions")}
-                  className="text-muted-foreground mobile:size-[44px] pointer-coarse:size-[44px]"
+                  className="text-muted-foreground mobile:size-touch-lg pointer-coarse:size-touch-lg"
                 >
                   <MoreHorizontal className="size-4 mobile:size-5" />
                 </Button>

@@ -52,7 +52,7 @@ export function CliIcon({
   if (!light || failed === source)
     return (
       <span className="cli-icon" style={frame} aria-hidden="true">
-        <Bot size={size} style={{ width: "100%", height: "100%" }} />
+        <Bot size={size} className="size-full" />
       </span>
     );
   return (

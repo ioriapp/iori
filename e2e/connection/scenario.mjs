@@ -38,6 +38,17 @@ export async function closeSidebar(screen) {
     async () => !(await screen.visible('[data-sidebar="sidebar"]')),
   );
 }
+const settingsTab = (scope) =>
+  `[data-iori-view="settings"] [role="tab"][aria-controls$="-content-${scope}"]`;
+export const settingsHosts =
+  '[data-iori-view="settings"] nav [data-iori-host-key]';
+export function selectedSettingsHost(screen) {
+  return screen.attribute(
+    `${settingsHosts}[aria-current="page"]`,
+    "data-iori-host-key",
+  );
+}
+
 export async function openSettingsSection(screen, section) {
   if (!(await screen.visible('[data-iori-view="settings"]'))) {
     // Settings lives in the mobile list and the PC sidebar.
@@ -49,16 +60,39 @@ export async function openSettingsSection(screen, section) {
       await dismissNotificationPrompt({ screen });
     await screen.click('[data-iori-action="settings-open"]');
   }
-  // The mobile back action can be above a scrolled settings page. A layout
-  // box excludes both the desktop action and a hidden detail; click reveals it.
-  if (
-    await screen.evaluate(`(()=>{
-    const back=document.querySelector('[data-iori-action="settings-back"]');
-    return Boolean(back&&back.getClientRects().length);
-  })()`)
-  )
-    await screen.click('[data-iori-action="settings-back"]');
-  await screen.click(`[data-iori-action=${JSON.stringify(section)}]`);
+  const back = '[data-iori-action="settings-back"]';
+  if (await screen.visible(back)) await screen.click(back);
+  const device = ["general", "display", "keyboard", "notifications"].includes(
+    section,
+  );
+  const tab = settingsTab(device ? "device" : "host");
+  // Upgrade scenarios register a Host and open General on the previous release.
+  const selected = await screen.attribute(tab, "aria-selected");
+  if (!selected && section === "devices") {
+    await screen.click('[data-iori-action="open-devices"]');
+    return;
+  }
+  if (selected === "false") await screen.click(tab);
+  if (device) {
+    await screen.click(`[data-iori-action="settings-${section}"]`);
+    return;
+  }
+  if (section === "hosts") return;
+  // The global Host tab defaults to the first row, which can differ from
+  // the Host just registered or restored after restarting the Client.
+  const key = await screen.evaluateAsync(
+    "window.__TAURI__?.core.invoke('native_initial_state').then(state=>state.activeHostKey) ?? null",
+  );
+  await screen.click(
+    key
+      ? `${settingsHosts}[data-iori-host-key=${JSON.stringify(key)}]`
+      : settingsHosts,
+  );
+  const chapter = `[data-iori-view="settings"] [data-chapter="${section}"] > h2`;
+  await screen.reveal(chapter);
+  await screen.evaluate(
+    `document.querySelector(${JSON.stringify(chapter)}).scrollIntoView({block:"start"})`,
+  );
 }
 
 export async function openWorkspaceSettings(screen, path, beforeSelect) {
@@ -70,34 +104,23 @@ export async function openWorkspaceSettings(screen, path, beforeSelect) {
   await screen.wait('[data-iori-action="workspace-settings"]');
   if (beforeSelect) await beforeSelect();
   await screen.click('[data-iori-action="workspace-settings"]');
-  await waitFor(
-    () =>
-      screen.attribute(
-        '[data-iori-view="settings"] [data-iori-action="open-repository-git"]',
-        "aria-current",
-      ),
-    (value) => value === "page",
-  );
+  await screen.reveal('[data-iori-view="settings"] [data-chapter="git"] > h2');
 }
 
 export async function forgetHostFromSettings(screen, { record, shot }) {
   const invitation = await invite(screen);
   await screen.key("Escape");
-  await openSettingsSection(screen, "open-devices");
-  const hostKey = await screen.attribute(
-    '[data-iori-action="settings-host-select"]',
-    "data-iori-host-key",
-  );
+  await openSettingsSection(screen, "devices");
+  const hostKey = await selectedSettingsHost(screen);
   const deviceCount = await screen.evaluate(
     "document.querySelectorAll('[data-iori-row=\"device\"]').length",
   );
-  await openSettingsSection(screen, "open-connection");
+  await openSettingsSection(screen, "connection");
   await screen.click('[data-iori-action="host-forget"]');
   await screen.wait('[data-iori-view="host-forget-confirmation"]');
   await shot("host-forget-confirmation");
   await screen.key("Escape");
-  // Escape cancels only the confirmation. The phone shows the connection
-  // detail without the Host picker, so check the action that stays on both.
+  // Escape cancels only the confirmation and keeps the Host detail open.
   assert.equal(await screen.visible('[data-iori-action="host-forget"]'), true);
   await screen.click('[data-iori-action="host-forget"]');
   await screen.click('[data-iori-action="host-forget-confirm"]');
@@ -107,13 +130,7 @@ export async function forgetHostFromSettings(screen, { record, shot }) {
   await record("設定の接続から確認してHostを一覧から外す");
   await screen.click('[data-iori-action="settings-close"]');
   await register(screen, invitation, "開発用Chromium");
-  assert.equal(
-    await screen.attribute(
-      '[data-iori-action="settings-host-select"]',
-      "data-iori-host-key",
-    ),
-    hostKey,
-  );
+  assert.equal(await selectedSettingsHost(screen), hostKey);
   const afterDeviceCount = await screen.evaluate(
     "document.querySelectorAll('[data-iori-row=\"device\"]').length",
   );
@@ -160,7 +177,7 @@ export async function register(screen, invitation, deviceName) {
   if (await screen.visible('[data-iori-action="register-again"]'))
     await screen.click('[data-iori-action="register-again"]');
   else if (!(await screen.visible('[data-iori-field="invitation"]'))) {
-    await openSettingsSection(screen, "open-connection");
+    await openSettingsSection(screen, "hosts");
     await screen.click('[data-iori-action="register-new-host"]');
   }
   if (await screen.visible('[data-iori-action="connect-invitation"]'))
@@ -178,9 +195,9 @@ export async function register(screen, invitation, deviceName) {
     async () => !(await screen.visible('[data-iori-action="register"]')),
   );
   await screen.wait('[data-iori-view="workspace"]');
-  await openSettingsSection(screen, "open-devices");
+  await openSettingsSection(screen, "devices");
   await screen.wait('[data-iori-state="connected"]');
-  await screen.wait('[data-iori-state="this-device"]');
+  await screen.reveal('[data-iori-state="this-device"]');
   assert.equal(
     await screen.evaluate(
       `Array.from(document.querySelectorAll('[data-iori-row="device"]')).every(row => /に登録|Registered /.test(row.textContent))`,
@@ -195,13 +212,13 @@ export async function register(screen, invitation, deviceName) {
   );
 }
 export async function invite(screen) {
-  await openSettingsSection(screen, "open-devices");
+  await openSettingsSection(screen, "devices");
   await screen.click('[data-iori-action="invite"]');
   return waitFor(() => screen.value('[data-iori-field="issued-invitation"]'));
 }
 export async function rejectUsedInvitation(screen, invitation, deviceName) {
   if (!(await screen.visible('[data-iori-field="invitation"]'))) {
-    await openSettingsSection(screen, "open-connection");
+    await openSettingsSection(screen, "hosts");
     await screen.click('[data-iori-action="register-new-host"]');
   }
   await screen.input('[data-iori-field="invitation"]', invitation);
@@ -261,7 +278,7 @@ export async function relayConnection({
   })()`),
       );
     const setRelay = async (screen, settings) => {
-      await openSettingsSection(screen, "open-connection");
+      await openSettingsSection(screen, "connection");
       await screen.input(
         '[data-iori-field="relay-token"]',
         settings?.token ?? "",
@@ -271,7 +288,7 @@ export async function relayConnection({
         `(()=>{window.__ioriRelayDisconnected=false;const row=document.querySelector('[data-iori-row="connection-status"][data-iori-state]');window.__ioriRelayObserver=new MutationObserver(records=>{if(records.some(record=>record.oldValue==='connected'))window.__ioriRelayDisconnected=true;});window.__ioriRelayObserver.observe(row,{attributes:true,attributeFilter:['data-iori-state'],attributeOldValue:true});})()`,
       );
       await screen.click('[data-iori-field="address"]');
-      await screen.click('[data-iori-action="settings-display"]');
+      await screen.click(settingsTab("device"));
       await screen.wait('[data-iori-view="settings-discard-confirmation"]');
       await screen.key("Escape");
       assert.equal(
@@ -290,7 +307,7 @@ export async function relayConnection({
     await setRelay(screen, relay);
     stage = "両Clientの設定の受け取り";
     for (const client of clients) {
-      await openSettingsSection(client.screen, "open-connection");
+      await openSettingsSection(client.screen, "connection");
       await savedRelay(client.screen, relay);
       await client.screen.wait('[data-iori-state="connected"]');
     }
@@ -327,14 +344,14 @@ export async function relayConnection({
       );
       stage = `${name}: CLIの画面を開いて使用`;
       await cli(client, cwd, Boolean(relay.token));
-      await openSettingsSection(client.screen, "open-connection");
+      await openSettingsSection(client.screen, "connection");
       await record(
         `${client.browser.webdriver ? "Windows" : "Android"}: 直接のアドレス無しでRelay経由の接続・CLIの画面・経路表示`,
       );
     }
     const connectedThroughRelay = async () => {
       for (const client of clients) {
-        await openSettingsSection(client.screen, "open-connection");
+        await openSettingsSection(client.screen, "connection");
         await savedRelay(client.screen, relay);
         await client.screen.wait('[data-iori-state="connected"]');
         await waitFor(

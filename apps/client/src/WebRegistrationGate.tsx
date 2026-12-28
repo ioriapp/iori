@@ -7,7 +7,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { Camera } from "lucide-react";
+import { Camera, XIcon } from "lucide-react";
 import { Button } from "./components/ui/button.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { translator } from "./i18n.ts";
@@ -19,6 +19,7 @@ import {
   acceptWebInvitation,
   getWebSession,
   isIosWeb,
+  isStandaloneWebApp,
   onWebSessionProblem,
   watchWebInvitations,
   webInvitationCode,
@@ -26,6 +27,14 @@ import {
   WebRequestError,
   type WebSession,
 } from "./web-session.ts";
+
+function installationHint() {
+  if (!window.isSecureContext || isStandaloneWebApp()) return;
+  if (isIosWeb())
+    return "This browser is registered. To receive push notifications, tap Share → Add to Home Screen in Safari, turn on Open as Web App, tap Add, then open iori from the Home Screen.";
+  if (/Android/i.test(navigator.userAgent))
+    return "This browser is registered. To use it as an app, install iori from the Chrome menu.";
+}
 
 function webError(cause: unknown) {
   if (cause instanceof WebRequestError) {
@@ -46,7 +55,10 @@ export function WebRegistrationGate({
 }) {
   const problem = useSyncExternalStore(onWebSessionProblem, webSessionProblem);
   const [session, setSession] = useState<WebSession>();
-  const [code, setCode] = useState(initialCode);
+  const [linkCode, setLinkCode] = useState(initialCode.trim());
+  const [code, setCode] = useState("");
+  const [invitationError, setInvitationError] = useState<string>();
+  const [notice, setNotice] = useState<string>();
   const invitationId = useId();
   const deviceField = useRef<HTMLInputElement>(null);
   const [deviceName, setDeviceName] = useState("");
@@ -63,8 +75,7 @@ export function WebRegistrationGate({
     setError(undefined);
     try {
       const current = await getWebSession();
-      if (current.authenticated) setCode("");
-      else webNotifications.cancel();
+      if (!current.authenticated) webNotifications.cancel();
       setSession(current);
     } catch (cause) {
       setError(webError(cause));
@@ -87,12 +98,21 @@ export function WebRegistrationGate({
   }, [showClient]);
 
   useLayoutEffect(() => {
-    if (showClient) return watchWebInvitations();
     return watchWebInvitations((invitation) => {
-      setCode(invitation);
+      setLinkCode(invitation.trim());
+      setCode("");
+      setInvitationError(undefined);
       if (session) setError(undefined);
     });
-  }, [showClient, session]);
+  }, [session]);
+
+  useLayoutEffect(() => {
+    if (!showClient || !linkCode) return;
+    setLinkCode("");
+    setNotice(
+      "This browser is already registered. Open the invitation link in the browser you want to register.",
+    );
+  }, [showClient, linkCode]);
 
   useLayoutEffect(() => {
     const screen = deviceField.current?.closest("main");
@@ -106,32 +126,56 @@ export function WebRegistrationGate({
     return () => observer.disconnect();
   }, [showClient, session]);
 
+  function changeInvitation(value: string) {
+    const next = webInvitationCode(value, location.origin);
+    setCode(typeof next === "string" ? next : value);
+    setInvitationError(
+      typeof next === "string"
+        ? undefined
+        : next.error === "other_origin"
+          ? "This invitation link is for another WebUI. Check the destination."
+          : "Check the invitation and paste it again.",
+    );
+    setError(undefined);
+  }
+
   async function register() {
+    if (invitationError) return;
     setBusy(true);
     setError(undefined);
     try {
-      const current = await acceptWebInvitation(code.trim(), deviceName.trim());
+      const current = await acceptWebInvitation(
+        linkCode || code.trim(),
+        deviceName.trim(),
+      );
       if (problem === "expired") {
         // Start the new registration with fresh in-memory Client state.
         location.reload();
         return;
       }
+      setNotice(installationHint());
+      setLinkCode("");
       setCode("");
       setDeviceName("");
       setSession(current);
     } catch (cause) {
       const status =
         cause instanceof WebRequestError ? cause.status : undefined;
+      if (status === 401) {
+        setLinkCode("");
+        setInvitationError(
+          "This invitation cannot be used. Create a new invitation.",
+        );
+        return;
+      }
       setError(
-        status === 401
-          ? "This invitation cannot be used. Create a new invitation."
-          : status === 429
-            ? "Too many registration attempts. Try again later."
-            : status === 413
-              ? "The invitation code or device name is too long. Check both and try again."
-              : status === 400
-                ? "Could not register this browser. Check the invitation and device name."
-                : webError(cause),
+        status === 429
+          ? "Too many registration attempts. Try again later."
+          : status === 413
+            ? "The invitation code or device name is too long. Check both and try again."
+            : status === 400
+              ? "Could not register this browser. Check the invitation and device name."
+              : webError(cause),
       );
     } finally {
       setBusy(false);
@@ -141,7 +185,27 @@ export function WebRegistrationGate({
   if (showClient) {
     return (
       <>
-        {children}
+        <div className="iori-web-viewport fixed flex flex-col">
+          {notice && (
+            <div
+              role="status"
+              className="flex shrink-0 items-start gap-2 border-b border-border bg-card px-3 py-2 text-sm text-card-foreground"
+            >
+              <span className="my-auto min-w-0 flex-1 wrap-anywhere">
+                {t(notice)}
+              </span>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={t("Close")}
+                onClick={() => setNotice(undefined)}
+              >
+                <XIcon aria-hidden="true" />
+              </Button>
+            </div>
+          )}
+          {children}
+        </div>
         {problem === "outdated" && (
           <div
             role="alert"
@@ -160,7 +224,7 @@ export function WebRegistrationGate({
   }
   return (
     <main className="onboarding-screen grid h-full w-full place-items-center overflow-auto p-6 mobile:p-4">
-      <section className="grid w-full max-w-[32.5rem] min-w-0 gap-4 py-6">
+      <section className="grid w-full max-w-130 min-w-0 gap-4 py-6">
         <span className="font-heading text-lg font-semibold tracking-tight">
           iori
         </span>
@@ -199,13 +263,17 @@ export function WebRegistrationGate({
                 </Button>
               </div>
             )}
-            <p className="m-0 text-sm leading-relaxed text-muted-foreground">
-              {t(
-                code.trim()
-                  ? "Enter a device name to register this browser."
-                  : "Use an invitation from iori-web invite or Settings → Browsers in a registered browser.",
-              )}
-            </p>
+            {linkCode ? (
+              <p className="m-0 font-mono text-sm wrap-anywhere">
+                {location.origin}
+              </p>
+            ) : (
+              <p className="m-0 text-sm leading-relaxed text-muted-foreground">
+                {t(
+                  "In the PC app, open Mobile and WebUI and choose Invite a new browser.",
+                )}
+              </p>
+            )}
             {session.httpWarning && (
               <p className="m-0 border-l-2 border-status-waiting pl-3 text-sm leading-relaxed">
                 {t(
@@ -222,50 +290,55 @@ export function WebRegistrationGate({
                 void register();
               }}
             >
-              <div className="grid min-w-0 gap-2 text-sm font-medium">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label htmlFor={invitationId}>{t("Invitation")}</label>
-                  {canUseWebQrScanner() && (
-                    <WebQrScannerDialog
-                      mode="browser"
-                      t={t}
-                      onCode={(invitation) => {
-                        setCode(invitation);
-                        setError(undefined);
-                      }}
-                      focusDeviceName={() => {
-                        deviceField.current?.focus({ preventScroll: true });
-                        deviceField.current?.scrollIntoView({
-                          block: "nearest",
-                        });
-                      }}
-                    >
-                      <Button
-                        type="button"
-                        variant="outline"
-                        className="h-auto min-h-10 max-w-full py-1 whitespace-normal"
-                        disabled={busy}
+              {!linkCode && (
+                <div className="grid min-w-0 gap-2 text-sm font-medium">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label htmlFor={invitationId}>{t("Invitation")}</label>
+                    {canUseWebQrScanner() && (
+                      <WebQrScannerDialog
+                        mode="browser"
+                        t={t}
+                        onCode={changeInvitation}
+                        focusDeviceName={() => {
+                          deviceField.current?.focus({ preventScroll: true });
+                          deviceField.current?.scrollIntoView({
+                            block: "nearest",
+                          });
+                        }}
                       >
-                        <Camera aria-hidden="true" />
-                        {t("Scan QR code")}
-                      </Button>
-                    </WebQrScannerDialog>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          className="h-auto min-h-10 max-w-full py-1 whitespace-normal"
+                          disabled={busy}
+                        >
+                          <Camera aria-hidden="true" />
+                          {t("Scan QR code")}
+                        </Button>
+                      </WebQrScannerDialog>
+                    )}
+                  </div>
+                  <Input
+                    id={invitationId}
+                    required
+                    className="font-mono"
+                    autoComplete="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    value={code}
+                    aria-invalid={!!invitationError}
+                    aria-describedby={
+                      invitationError ? invitationId + "-error" : undefined
+                    }
+                    onChange={(event) => changeInvitation(event.target.value)}
+                  />
+                  {invitationError && (
+                    <div id={invitationId + "-error"}>
+                      <ErrorMessage message={t(invitationError)} />
+                    </div>
                   )}
                 </div>
-                <Input
-                  id={invitationId}
-                  required
-                  className="font-mono"
-                  autoComplete="off"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  value={code}
-                  onChange={(event) => {
-                    setCode(webInvitationCode(event.target.value));
-                    setError(undefined);
-                  }}
-                />
-              </div>
+              )}
               <label className="grid min-w-0 gap-2 text-sm font-medium">
                 {t("Device name")}
                 <Input
@@ -284,11 +357,32 @@ export function WebRegistrationGate({
                 className="justify-self-start"
                 type="submit"
                 pending={busy}
-                disabled={!code.trim() || !deviceName.trim()}
+                disabled={
+                  !!invitationError ||
+                  (!linkCode && !code.trim()) ||
+                  !deviceName.trim()
+                }
               >
                 {t("web.Register")}
               </Button>
             </form>
+            {!linkCode && (
+              <details className="text-sm leading-relaxed text-muted-foreground">
+                <summary className="cursor-pointer text-foreground">
+                  {t("Other ways to get an invitation")}
+                </summary>
+                <p className="mt-2">
+                  {t(
+                    "In a registered browser, choose Settings → Browsers → Invite a new browser.",
+                  )}
+                </p>
+                <p className="mt-2">
+                  {t(
+                    "For a manual setup, run iori-web invite on the server. For Docker, run it in the running container.",
+                  )}
+                </p>
+              </details>
+            )}
           </>
         )}
       </section>

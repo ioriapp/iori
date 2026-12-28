@@ -14,14 +14,22 @@ import {
   SettingsDialog as ProductSettings,
   type Preferences,
 } from "../../apps/client/src/Settings.tsx";
-import { SettingsNav } from "../../apps/client/src/settings/SettingsNav.tsx";
+import { MasterDetailLayout } from "../../apps/client/src/components/NavList.tsx";
+import {
+  Tabs,
+  TabsContent,
+} from "../../apps/client/src/components/ui/tabs.tsx";
+import {
+  SettingsNav,
+  SettingsTabs,
+} from "../../apps/client/src/settings/SettingsNav.tsx";
 import { ChildRows } from "../../apps/client/src/teams/ChildRows.tsx";
 import { TerminalPane } from "../../apps/client/src/terminal/TerminalPane.tsx";
 import { connection } from "../../apps/client/src/connection.ts";
 import { getDefaultTerminalAccessoryLayout } from "../../apps/client/src/terminal/terminal-accessory-layout.ts";
 import { IntegrationsSettings } from "../../apps/client/src/IntegrationsSettings.tsx";
 import { ClientInitialization } from "../../apps/client/src/ClientInitialization.tsx";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Terminal, X } from "lucide-react";
 import { HostSetupDialog } from "../../apps/client/src/host-setup/HostSetupDialog.tsx";
@@ -113,8 +121,12 @@ if (current.kind === "notice") {
 }
 
 function Version() {
+  const updateRef = useRef<HTMLButtonElement>(null);
   return (
     <HostVersionSettings
+      mobile={matchMedia("(max-width:767px)").matches}
+      updateRef={updateRef}
+      onLeave={noop}
       host={host}
       t={t}
       onOpenTerminal={noop}
@@ -161,6 +173,7 @@ function TerminalFontSettingsPreview() {
       onOpenChange={noop}
       onCloseHandler={noop}
       onSectionChange={noop}
+      onHostChange={noop}
       onRepositoryChange={noop}
       onOpenTerminal={noop}
       onRegisterNewHost={noop}
@@ -216,69 +229,68 @@ function SettingsBackdrop() {
           <Button
             className="shrink-0 max-md:size-11"
             variant="ghost"
-            size="icon-sm"
+            size="icon"
             aria-label={t("Close")}
           >
             <X size={16} />
           </Button>
         </div>
-        <div className="flex min-h-0 flex-1 overflow-hidden">
-          <SettingsNav
-            current={section}
-            mobileDetail
-            host={{ ...host, hostName: name }}
-            state={connection.getSnapshot()}
-            preferences={previewPreferences}
-            repository={{
-              path: "/work/iori",
-              workspacePath: "/work/iori",
-              kind: "git",
-              openedAt: 1,
-              inSidebar: true,
-            }}
-            repositoryItems={[]}
-            hasUnsavedChanges={false}
-            onSectionChange={noop}
-            onRegisterNewHost={noop}
-            onRepositoryChange={noop}
-            onLeave={noop}
-            t={t}
-          />
-          <section className="min-w-0 flex-1 overflow-y-auto bg-background px-8 pt-6 pb-14 max-md:px-4 max-md:pt-5 max-md:pb-12">
-            <PageBody>
-              <PageHeader
-                className="max-md:hidden"
-                title={title}
-                description={
-                  <>
-                    {name}
-                    {stateId === "B1" && (
-                      <>
-                        {" "}
-                        · <Connecting t={t} />
-                      </>
-                    )}
-                  </>
-                }
+        <Tabs value="host" className="min-h-0 min-w-0 flex-1 gap-0">
+          <SettingsTabs scope="host" hasUpdate={false} t={t} />
+          <TabsContent value="host" className="flex min-h-0 min-w-0 flex-1">
+            <MasterDetailLayout mobileDetail>
+              <SettingsNav
+                current={section}
+                mobileInput={false}
+                hosts={[{ ...host, hostName: name }]}
+                hostKey={host.publicKey}
+                state={connection.getSnapshot()}
+                repositories={{}}
+                hasUnsavedChanges={false}
+                onSelect={noop}
+                onRegisterNewHost={noop}
+                onRetry={noop}
+                updateCount={0}
+                onBulkUpdate={noop}
+                t={t}
               />
-              {setup ? (
-                <SettingsSection title={t("Destination")}>
-                  <FieldRow label={name} description="Connected" />
-                </SettingsSection>
-              ) : integrations ? (
-                <IntegrationsSettings
-                  hostKey={host.publicKey}
-                  t={t}
-                  language="ja"
-                  registerEditor={() => noop}
-                  onNestedBack={noop}
-                />
-              ) : (
-                <Version />
-              )}
-            </PageBody>
-          </section>
-        </div>
+              <section className="min-w-0 flex-1 overflow-y-auto bg-background px-8 pt-6 pb-14 max-md:px-4 max-md:pt-5 max-md:pb-12">
+                <PageBody>
+                  <PageHeader
+                    className="max-md:hidden"
+                    title={title}
+                    description={
+                      <>
+                        {name}
+                        {stateId === "B1" && (
+                          <>
+                            {" "}
+                            · <Connecting t={t} />
+                          </>
+                        )}
+                      </>
+                    }
+                  />
+                  {setup ? (
+                    <SettingsSection title={t("Destination")}>
+                      <FieldRow label={name} description="Connected" />
+                    </SettingsSection>
+                  ) : integrations ? (
+                    <IntegrationsSettings
+                      hostKey={host.publicKey}
+                      t={t}
+                      language="ja"
+                      registerEditor={() => noop}
+                      onNestedBack={noop}
+                    />
+                  ) : (
+                    <Version />
+                  )}
+                </PageBody>
+              </section>
+            </MasterDetailLayout>
+          </TabsContent>
+        </Tabs>
       </DialogContent>
     </Dialog>
   );
@@ -290,10 +302,8 @@ function Onboarding() {
         <span className="app-wordmark">iori</span>
         <h1>{t("Connect to a Host")}</h1>
         <div className="onboarding-actions">
-          <Button size="lg">{t("Set up iori Host")}</Button>
-          <Button size="lg" variant="outline">
-            {t("Connect with an invitation")}
-          </Button>
+          <Button>{t("Set up iori Host")}</Button>
+          <Button variant="outline">{t("Connect with an invitation")}</Button>
         </div>
       </section>
     </main>

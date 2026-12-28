@@ -8,6 +8,9 @@
   font-size: 0.9375rem;
   overflow-wrap: break-word;
 }
+.reading-markdown[data-iori-part="issue-markdown"] {
+  padding: 0;
+}
 .reading-markdown a {
   color: var(--link);
   text-decoration: underline;

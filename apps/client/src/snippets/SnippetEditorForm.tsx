@@ -235,9 +235,7 @@ export function SnippetEditorForm({
               </SelectContent>
             </Select>
           ) : (
-            <span className="min-w-0 [overflow-wrap:anywhere]">
-              {host?.name}
-            </span>
+            <span className="min-w-0 wrap-anywhere">{host?.name}</span>
           )}
           {!host?.connected && (
             <span className="text-muted-foreground">{t("Disconnected")}</span>
@@ -272,7 +270,7 @@ export function SnippetEditorForm({
             {t("Body")}
             <Textarea
               ref={bodyInput}
-              className="h-36 field-sizing-fixed resize-none overflow-y-auto font-mono whitespace-pre-wrap [overflow-wrap:anywhere]"
+              className="h-36 field-sizing-fixed resize-none overflow-y-auto font-mono whitespace-pre-wrap wrap-anywhere"
               value={body}
               disabled={saving}
               onKeyDown={saveOnEnter}
@@ -315,7 +313,7 @@ export function SnippetEditorForm({
                 <Badge
                   key={value}
                   variant="outline"
-                  className="h-auto max-w-full whitespace-normal [overflow-wrap:anywhere]"
+                  className="h-auto max-w-full whitespace-normal wrap-anywhere"
                 >
                   {value}
                 </Badge>
@@ -471,7 +469,7 @@ function PlaceholderPicker({
               key={name}
               variant="secondary"
               size="xs"
-              className="h-auto min-h-6 max-w-full whitespace-normal [overflow-wrap:anywhere]"
+              className="h-auto min-h-6 max-w-full whitespace-normal wrap-anywhere"
               disabled={disabled}
               onClick={() => onInsert(name)}
             >

@@ -102,7 +102,7 @@ class ModelList extends Component<ModelListProps> {
       <CommandList
         ref={this.list}
         className={cn(
-          "relative max-h-72 overflow-x-hidden overflow-y-auto py-1 [overflow-anchor:none] [overflow-wrap:anywhere] mobile:[&_[cmdk-item]]:min-h-10",
+          "relative max-h-72 overflow-x-hidden overflow-y-auto py-1 [overflow-anchor:none] wrap-anywhere mobile:[&_[cmdk-item]]:min-h-10",
           this.props.multiple && "h-72",
         )}
       >
@@ -220,7 +220,7 @@ export function ModelPicker({
             <CliIcon name={cli} size={14} />
           </span>
         )}
-        <span className="min-w-0 flex-1 whitespace-normal [overflow-wrap:anywhere]">
+        <span className="min-w-0 flex-1 whitespace-normal wrap-anywhere">
           {grouped
             ? label === model
               ? model.slice(model.indexOf("/") + 1)
@@ -248,7 +248,7 @@ export function ModelPicker({
       <Button
         type="button"
         variant="ghost"
-        size="icon-sm"
+        size="icon"
         className="size-7 shrink-0 rounded-sm text-muted-foreground hover:text-foreground"
         aria-label={`${t(open ? "Collapse provider" : "Expand provider")} ${cliName(cli)} › ${provider}`}
         aria-expanded={open}
@@ -280,7 +280,7 @@ export function ModelPicker({
             className="flex min-h-7 min-w-0 flex-1 items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-xs font-medium text-foreground data-selected:bg-accent data-selected:text-accent-foreground data-[disabled=true]:opacity-45 [&>svg:last-child]:hidden"
             aria-expanded={open}
           >
-            <span className="min-w-0 flex-1 whitespace-normal [overflow-wrap:anywhere]">
+            <span className="min-w-0 flex-1 whitespace-normal wrap-anywhere">
               {provider}
             </span>
             <small className="shrink-0 font-normal text-2xs tabular-nums text-muted-foreground">
@@ -357,7 +357,6 @@ export function ModelPicker({
             <Button
               type="button"
               variant="outline"
-              size="sm"
               onClick={() => reloadClis()}
             >
               {t("Retry")}

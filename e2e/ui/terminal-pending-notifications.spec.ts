@@ -94,10 +94,33 @@ test(
   "子の報告が届いても入力を続けられ、詳細を閉じてEnterを押すと入力の後に報告が届く",
   { tag: "@desktop" },
   async ({ page, registeredApp: app }) => {
-    const { parent, input, bar, report } = await startTask(page, app);
+    let resizes = 0;
+    page.on("websocket", (socket) => {
+      socket.on("framesent", ({ payload }) => {
+        if (typeof payload !== "string" || !payload.includes("terminal.resize"))
+          return;
+        const { command, args } = JSON.parse(payload);
+        if (
+          command === "native_terminal_write" &&
+          JSON.parse(args.json).kind === "terminal.resize"
+        )
+          resizes++;
+      });
+    });
+    const { terminal, parent, input, bar, report } = await startTask(page, app);
     await input.pressSequentially("draft");
     await app.terminalText(parent, "draft");
+    const screen = terminal.locator('[data-iori-part="terminal-screen"]');
+    const height = (await screen.boundingBox())!.height;
+    const rows = (await terminal.getAttribute("data-iori-rows"))!;
+    const checkSize = async () => {
+      expect((await screen.boundingBox())!.height).toBe(height);
+      await expect(terminal).toHaveAttribute("data-iori-rows", rows);
+      expect(resizes).toBe(0);
+    };
+    resizes = 0;
     await report();
+    await checkSize();
     await expect(input).toBeFocused();
     const { trigger, dialog, close, send, board, warning } = details(page);
     await trigger.click();
@@ -116,6 +139,7 @@ test(
       /SUBMITTED:draft\r?\n.*SUBMITTED:\[iori\].+reported/s,
     );
     await expect(bar).toHaveCount(0);
+    await checkSize();
   },
 );
 
@@ -125,7 +149,7 @@ for (const { key, presses, kitty } of [
   { key: "Control+u", presses: 1, kitty: true },
 ])
   test(
-    `保留バーで高さが変わっても ${key} で全て消すと報告が届きバーが消える`,
+    `保留中に ${key} で全て消すと報告が届きバーが消える`,
     { tag: "@desktop" },
     async ({ page, registeredApp: app }) => {
       const { parent, input, bar, report } = await startTask(page, app, {
@@ -215,7 +239,7 @@ test(
 );
 
 test(
-  "スマホでTerminalとキーの帯の間から保留中の通知を開閉し、Boardを開く",
+  "スマホでTerminal右上から保留中の通知を開閉し、Boardを開く",
   { tag: "@phone" },
   async ({ page, registeredApp: app }) => {
     const { terminal, parent, input, bar, report } = await startTask(
@@ -226,17 +250,18 @@ test(
     await terminal.getByRole("button", { name: "Switch to live input" }).tap();
     await input.pressSequentially("draft");
     await app.terminalText(parent, "draft");
-    await report();
     const screen = terminal.locator('[data-iori-part="terminal-screen"]');
-    const band = terminal.locator(
-      '[data-iori-panel="terminal-mobile-controls"]',
-    );
-    await expect(bar).toBeInViewport({ ratio: 1 });
     const output = (await screen.boundingBox())!;
+    const rows = (await terminal.getAttribute("data-iori-rows"))!;
+    await report();
+    await expect(bar).toBeInViewport({ ratio: 1 });
+    expect((await screen.boundingBox())!.height).toBe(output.height);
+    await expect(terminal).toHaveAttribute("data-iori-rows", rows);
     const notice = (await bar.boundingBox())!;
-    expect(output.y + output.height).toBeLessThanOrEqual(notice.y);
-    expect(notice.y + notice.height).toBeLessThanOrEqual(
-      (await band.boundingBox())!.y,
+    expect(notice.y).toBeGreaterThanOrEqual(output.y);
+    expect(notice.y + notice.height).toBeLessThan(output.y + output.height / 2);
+    expect(notice.x + notice.width).toBeLessThanOrEqual(
+      output.x + output.width,
     );
     const { trigger, dialog, close, board } = details(page);
     await trigger.tap();

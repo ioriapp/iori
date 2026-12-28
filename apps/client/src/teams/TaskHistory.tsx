@@ -28,7 +28,7 @@ function HistoryBody({
   const lines = body.split("\n");
   return (
     <div className="mt-1 space-y-1 text-xs text-muted-foreground">
-      <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">
+      <p className="whitespace-pre-wrap wrap-anywhere">
         {lines.slice(0, 3).join("\n")}
       </p>
       {lines.length > 3 && (
@@ -42,7 +42,7 @@ function HistoryBody({
             {t(open ? "Show less" : "Show all")}
           </CollapsibleTrigger>
           <CollapsibleContent>
-            <p className="mt-1 whitespace-pre-wrap [overflow-wrap:anywhere]">
+            <p className="mt-1 whitespace-pre-wrap wrap-anywhere">
               {lines.slice(3).join("\n")}
             </p>
           </CollapsibleContent>
@@ -102,6 +102,7 @@ export function TaskHistory({
   return (
     <div data-iori-view="task-history" className="min-w-0">
       <AsyncState
+        align="start"
         mode={
           failed
             ? "error"
@@ -125,9 +126,9 @@ export function TaskHistory({
             >
               <span
                 aria-hidden="true"
-                className="absolute top-2 -left-[1.0625rem] size-1.5 rounded-full bg-muted-foreground"
+                className="absolute top-2 -left-4.25 size-1.5 rounded-full bg-muted-foreground"
               />
-              <p className="text-muted-foreground [overflow-wrap:anywhere]">
+              <p className="text-muted-foreground wrap-anywhere">
                 <strong className="font-medium text-foreground">
                   {t(event.kind)}
                 </strong>{" "}
@@ -153,7 +154,6 @@ export function TaskHistory({
           {data.childTerminalId && (
             <Button
               type="button"
-              size="sm"
               variant="outline"
               onClick={() =>
                 onOpenTerminal(data.childTerminalId!, {
@@ -167,7 +167,6 @@ export function TaskHistory({
           {data.parentTerminalId && (
             <Button
               type="button"
-              size="sm"
               variant="outline"
               onClick={() => onOpenTerminal(data.parentTerminalId!)}
             >

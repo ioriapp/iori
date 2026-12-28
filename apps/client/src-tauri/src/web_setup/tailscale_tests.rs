@@ -7,8 +7,15 @@ fn info() -> Value {
 #[test]
 fn empty_missing_and_unreadable_serve_are_distinct() {
     for empty in [json!({}), Value::Null] {
-        let result =
-            describe(Some("tailscale"), info(), Some(empty), None, None, |_| true).unwrap();
+        let result = describe(
+            Some("tailscale"),
+            info(),
+            Some(&empty.to_string()),
+            None,
+            None,
+            |_| true,
+        )
+        .unwrap();
         assert_eq!(result["dnsName"], "pc.tail.ts.net");
         for flag in ["installed", "loggedIn", "magicDnsEnabled", "httpsAvailable"] {
             assert_eq!(result[flag], true);
@@ -25,7 +32,7 @@ fn empty_missing_and_unreadable_serve_are_distinct() {
         let result = describe(
             Some("tailscale"),
             json!({"BackendState":"NeedsLogin","CertDomains":[]}),
-            bad,
+            bad.as_ref().map(Value::to_string).as_deref(),
             None,
             None,
             |_| true,
@@ -50,9 +57,14 @@ fn skips_busy_ports_and_forward_targets_including_foreground_and_http() {
         "Foreground":{"id":{"Web":{"pc.tail.ts.net:8444":{"Handlers":{"/app":{"Proxy":"http://localhost:8790/x"}}}}}},
         "Services":{"svc:test":{"TCP":{"100":{"TCPForward":"[::1]:8791"}}}}
     });
-    let result = describe(Some("tailscale"), info(), Some(serve), None, None, |p| {
-        p != 8787
-    })
+    let result = describe(
+        Some("tailscale"),
+        info(),
+        Some(&serve.to_string()),
+        None,
+        None,
+        |p| p != 8787,
+    )
     .unwrap();
     assert_eq!(result["suggestedLocalPort"], 8792);
     assert_eq!(result["recommendedHttpsPort"], 8445);
@@ -72,10 +84,15 @@ fn matches_only_root_proxy_and_detects_shared_hostname_across_ports() {
         "Web":{"else.tail.ts.net:443":{"Handlers":{"/":{"Text":"other"}}},
                "pc.tail.ts.net:8443":{"Handlers":{"/":{"Proxy":"http://localhost:8787/"}}}}
     });
-    let status = |s| {
-        describe(Some("tailscale"), info(), Some(s), Some(8787), None, |_| {
-            false
-        })
+    let status = |s: Value| {
+        describe(
+            Some("tailscale"),
+            info(),
+            Some(&s.to_string()),
+            Some(8787),
+            None,
+            |_| false,
+        )
         .unwrap()
     };
     let result = status(serve.clone());
@@ -109,7 +126,7 @@ fn detects_funnel_by_public_endpoint_and_by_forward_target() {
         describe(
             Some("tailscale"),
             info(),
-            Some(serve.clone()),
+            Some(&serve.to_string()),
             Some(port),
             url,
             |_| false,
@@ -133,6 +150,33 @@ fn detects_funnel_by_public_endpoint_and_by_forward_target() {
 }
 
 #[cfg(target_os = "linux")]
+#[tokio::test]
+async fn suggested_port_uses_the_selected_or_saved_scope_until_installed() {
+    let (_dir, paths) = super::super::tests::setup();
+    paths.prepare().await.unwrap();
+    let config = json!({"public_url":"https://web.example","listen":"0.0.0.0:8787"});
+    std::fs::write(paths.data.join("config.json"), config.to_string()).unwrap();
+    let suggested = |scope| {
+        status_from_probes(
+            &paths,
+            Some(8787),
+            scope,
+            None,
+            Value::Null,
+            None,
+            |scope, port| scope == ListenScope::Loopback || port != 8787,
+        )
+        .unwrap()["suggestedLocalPort"]
+            .clone()
+    };
+    assert_eq!(suggested(None), 8788);
+    assert_eq!(suggested(Some(ListenScope::Loopback)), 8787);
+    assert_eq!(suggested(Some(ListenScope::Any)), 8788);
+    std::fs::write(&paths.bin, "").unwrap();
+    assert_eq!(suggested(None), 8787);
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn reopening_matches_the_suggested_port_without_counting_its_own_rule() {
     let (_dir, paths) = super::super::tests::setup();
@@ -140,10 +184,11 @@ fn reopening_matches_the_suggested_port_without_counting_its_own_rule() {
         status_from_probes(
             &paths,
             None,
+            None,
             Some("tailscale"),
             info(),
-            Some(serve),
-            |port| port != busy,
+            Some(&serve.to_string()),
+            |_, port| port != busy,
         )
         .unwrap()
     };
@@ -175,7 +220,7 @@ fn other_target_on_the_same_https_route_is_a_separate_service() {
     let result = describe(
         Some("tailscale"),
         info(),
-        Some(serve),
+        Some(&serve.to_string()),
         Some(8787),
         None,
         |_| false,
@@ -191,7 +236,7 @@ fn unreadable_status_is_distinct_from_needing_login() {
         describe(
             Some("tailscale"),
             value,
-            Some(json!({})),
+            Some(&json!({}).to_string()),
             None,
             None,
             |_| true,
@@ -213,7 +258,15 @@ fn commands_use_the_detected_cli() {
     let cli = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
     let serve =
         json!({"Web":{"pc.tail.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:8787"}}}}});
-    let result = describe(Some(cli), info(), Some(serve), Some(8787), None, |_| false).unwrap();
+    let result = describe(
+        Some(cli),
+        info(),
+        Some(&serve.to_string()),
+        Some(8787),
+        None,
+        |_| false,
+    )
+    .unwrap();
     assert_eq!(
         result["recommendedCommand"],
         format!("{cli} serve --bg --https=8443 8787")
@@ -221,5 +274,47 @@ fn commands_use_the_detected_cli() {
     assert_eq!(
         result["removeCommand"],
         format!("{cli} serve --https=443 --set-path=/ off")
+    );
+}
+
+#[test]
+fn persistent_routes_take_priority_unless_an_explicit_url_selects_foreground() {
+    let handler = json!({"Handlers":{"/":{"Proxy":"http://127.0.0.1:8787"}}});
+    let mut serve = json!({"Foreground":{"id":{"Web":{"pc.tail.ts.net:443":handler}}}});
+    let status = |v: &Value, url| {
+        describe(
+            Some("tailscale"),
+            info(),
+            Some(&v.to_string()),
+            Some(8787),
+            url,
+            |_| false,
+        )
+        .unwrap()
+    };
+    let foreground = status(&serve, None);
+    assert_eq!(foreground["foregroundOnlyOnTarget"], true);
+    assert_eq!(foreground["matchedRule"]["persistence"], "foreground");
+    serve["Services"] = json!({"svc:work":{"Web":{"work.tail.ts.net:8443":handler, "work.tail.ts.net:8444":{"Handlers":{"/":{"Text":"other"}}}}}});
+    let service = status(&serve, None);
+    assert_eq!(service["matchedRule"]["persistence"], "service");
+    assert_eq!(
+        service["matchedRule"]["publicUrl"],
+        "https://work.tail.ts.net:8443"
+    );
+    assert_eq!(service["otherHttpsServicesOnHost"], true);
+    assert_eq!(service["foregroundOnlyOnTarget"], false);
+    serve["AllowFunnel"] = json!({"work.tail.ts.net:8443":true});
+    let exposed = status(&serve, None);
+    assert_eq!(exposed["matchedRule"]["funnel"], true);
+    assert_eq!(exposed["funnelOnTarget"], true);
+    assert!(service.get("removeCommand").is_none());
+    serve["Web"] = json!({"pc.tail.ts.net:8445":handler});
+    let background = status(&serve, Some("https://pc.tail.ts.net:8445"));
+    assert_eq!(background["matchedRule"]["persistence"], "background");
+    assert_eq!(background["existingRules"][0]["persistence"], "background");
+    assert_eq!(
+        status(&serve, Some("https://pc.tail.ts.net"))["foregroundOnlyOnTarget"],
+        true
     );
 }

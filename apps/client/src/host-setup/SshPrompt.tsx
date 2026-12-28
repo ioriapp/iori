@@ -51,7 +51,7 @@ export function SshPrompt({
           <>
             <Text names={[host]}>{firstConnection}</Text>
             {value.fingerprint && (
-              <code className="font-mono text-xs [font-variant-ligatures:none] [overflow-wrap:anywhere]">
+              <code className="font-mono text-xs [font-variant-ligatures:none] wrap-anywhere">
                 {value.fingerprint}
               </code>
             )}
@@ -68,7 +68,7 @@ export function SshPrompt({
               <Original>{prompt.text}</Original>
             ) : null}
             <label className="grid min-w-0 gap-2 text-sm">
-              <span className="font-medium text-foreground [overflow-wrap:anywhere]">
+              <span className="font-medium text-foreground wrap-anywhere">
                 {label}
               </span>
               <Input
@@ -87,7 +87,6 @@ export function SshPrompt({
               <Button
                 type="button"
                 variant="outline"
-                size="lg"
                 onClick={() => {
                   setAnswer("");
                   onCancel(null);
@@ -97,7 +96,7 @@ export function SshPrompt({
                 {t("Do not connect")}
               </Button>
             )}
-            <Button type="submit" size="lg" data-iori-action="ssh-answer">
+            <Button type="submit" data-iori-action="ssh-answer">
               {t(hostKey ? "Connect" : "Send")}
             </Button>
           </div>

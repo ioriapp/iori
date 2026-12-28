@@ -70,7 +70,7 @@ export function BrowserPreviewEmptyStart({
             placeholder={s.address}
             value={value}
             onChange={(e) => setValue(e.target.value)}
-            className="pointer-coarse:min-h-[40px]"
+            className="pointer-coarse:min-h-touch"
           />
           <Button type="submit" disabled={!address.ok || !connected}>
             {s.open}

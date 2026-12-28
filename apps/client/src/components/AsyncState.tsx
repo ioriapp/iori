@@ -22,6 +22,7 @@ export interface AsyncStateProps {
   errorReason?: string;
   retryLabel?: string;
   onRetry?: () => void;
+  align?: "center" | "start";
   compact?: boolean;
   className?: string;
   children: React.ReactNode;
@@ -42,6 +43,7 @@ export function AsyncState({
   errorReason,
   retryLabel,
   onRetry,
+  align = "center",
   compact = false,
   className,
   children,
@@ -71,12 +73,12 @@ export function AsyncState({
   const resolvedRetryLabel = retryLabel ?? translate("Retry");
 
   if (mode === "loading") {
-    if (!showLoading) return null;
     return (
       <div
         role="status"
         aria-live="polite"
         className={cn(
+          !showLoading && "invisible",
           "flex flex-col border-y border-border bg-background",
           compact ? "px-3.5 py-3" : "px-4 py-4",
           className,
@@ -114,8 +116,13 @@ export function AsyncState({
     return (
       <div
         className={cn(
-          "flex flex-col items-center justify-center border-y border-border bg-background text-center",
-          compact ? "gap-2.5 px-4 py-7" : "gap-3 px-6 py-10",
+          "flex flex-col justify-center border-y border-border bg-background",
+          align === "start"
+            ? "items-start gap-2 py-3 text-left"
+            : [
+                "items-center text-center",
+                compact ? "gap-2.5 px-4 py-7" : "gap-3 px-6 py-10",
+              ],
           className,
         )}
       >
@@ -132,7 +139,6 @@ export function AsyncState({
           <Button
             type="button"
             variant="default"
-            size="sm"
             onClick={onEmptyAction}
             className="mt-1"
           >
@@ -159,7 +165,7 @@ export function AsyncState({
         <div className="flex min-w-0 max-w-md flex-col gap-1">
           <p className="text-sm font-medium text-foreground">{errorTitle}</p>
           {errorReason && (
-            <p className="break-words [overflow-wrap:anywhere] text-xs text-muted-foreground">
+            <p className="break-words wrap-anywhere text-xs text-muted-foreground">
               {errorReason}
             </p>
           )}
@@ -168,7 +174,6 @@ export function AsyncState({
           <Button
             type="button"
             variant="outline"
-            size="sm"
             onClick={onRetry}
             className="mt-1"
           >

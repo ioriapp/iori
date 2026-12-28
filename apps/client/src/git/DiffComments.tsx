@@ -1,3 +1,4 @@
+import { ItemButton } from "../components/ui/item-button.tsx";
 import { areaName } from "./changes.tsx";
 import { translator } from "../i18n.ts";
 import { formatShortcut } from "../reading/format.ts";
@@ -157,7 +158,6 @@ export function DiffCommentComposer({
           <Button
             type="button"
             variant="ghost"
-            size="sm"
             data-iori-action="diff-comment-cancel"
             onClick={onCancel}
           >
@@ -166,7 +166,6 @@ export function DiffCommentComposer({
           <Button
             type="button"
             variant="default"
-            size="sm"
             data-iori-action="diff-comment-save"
             disabled={body.trim().length === 0}
             onClick={submit}
@@ -303,7 +302,7 @@ export function DiffCommentCard({
           {t("Could not copy.")}
         </p>
       )}
-      <p className="m-0 text-xs whitespace-pre-wrap [overflow-wrap:anywhere] text-foreground">
+      <p className="m-0 text-xs whitespace-pre-wrap wrap-anywhere text-foreground">
         {comment.body}
       </p>
     </div>
@@ -407,7 +406,6 @@ function CommentActionsWithList({
           <Button
             type="button"
             variant="ghost"
-            size="sm"
             aria-label={countLabel}
             title={countLabel}
             data-iori-action="diff-comments-toggle"
@@ -429,9 +427,9 @@ function CommentActionsWithList({
           >
             {comments.map((comment) => (
               <li key={comment.id} className="min-w-0 pt-1">
-                <button
-                  type="button"
-                  className="flex w-full flex-col gap-1 rounded-sm p-1 text-left [overflow-wrap:anywhere] enabled:cursor-pointer enabled:hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/40"
+                <ItemButton
+                  kind="row"
+                  className="w-full flex-col gap-1 rounded-sm p-1 wrap-anywhere enabled:cursor-pointer enabled:hover:bg-accent"
                   data-iori-action="diff-comments-select"
                   disabled={comment.unresolved}
                   onClick={() => {
@@ -451,7 +449,7 @@ function CommentActionsWithList({
                       {comment.codeExcerpt}
                     </code>
                   )}
-                </button>
+                </ItemButton>
                 <DiffCommentCard
                   {...editProps(comment.id)}
                   comment={comment}
@@ -467,7 +465,6 @@ function CommentActionsWithList({
             <Button
               type="button"
               variant="destructive"
-              size="sm"
               disabled={sending}
               data-iori-action="diff-comments-clear"
               onClick={() => {
@@ -495,7 +492,6 @@ function CommentActionsWithList({
               type="button"
               variant="outline"
               autoFocus
-              className="max-md:min-h-11"
               onClick={() => setConfirming(false)}
             >
               {t("Cancel")}
@@ -503,7 +499,6 @@ function CommentActionsWithList({
             <Button
               type="button"
               variant="destructive"
-              className="max-md:min-h-11"
               data-iori-action="diff-comments-clear-confirm"
               onClick={() => {
                 setConfirming(false);
@@ -522,7 +517,6 @@ function CommentActionsWithList({
           locale={locale}
           label={t("Send comments to Agent")}
           actionId="diff-comments-send"
-          size="sm"
           variant="default"
           disabled={sending || !hasSendable}
           className={sending ? "[&>*]:invisible" : undefined}

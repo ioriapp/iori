@@ -1,3 +1,4 @@
+mod browser_management;
 mod push;
 
 use super::{

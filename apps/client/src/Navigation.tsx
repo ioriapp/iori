@@ -1,3 +1,5 @@
+import { navSelection } from "./components/NavList.tsx";
+import { ItemButton } from "./components/ui/item-button.tsx";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Archive,
@@ -575,7 +577,7 @@ export function Navigation({
                 <CollapsibleTrigger asChild>
                   <SortableRowButton
                     sortable={!needle && !activeOnly}
-                    className="nav-repository-button h-auto min-h-6.5 min-w-0 flex-1 touch-manipulation gap-1.5 px-1.5 py-0.5 text-sm font-semibold tracking-[-0.01em] text-foreground mobile:min-h-[40px] pointer-coarse:min-h-[40px]"
+                    className="nav-repository-button h-auto min-h-6.5 min-w-0 flex-1 touch-manipulation gap-1.5 px-1.5 py-0.5 text-sm font-semibold tracking-[-0.01em] text-foreground mobile:min-h-touch pointer-coarse:min-h-touch"
                     data-iori-repository-path={folder.workspacePath}
                     data-iori-workspace-path={folder.workspacePath}
                     title={folder.workspacePath}
@@ -621,9 +623,9 @@ export function Navigation({
             ] && (
               <Button
                 variant="ghost"
-                size="icon-sm"
+                size="icon"
                 className={cn(
-                  "nav-repository-action size-6.5 shrink-0 text-muted-foreground hover:text-foreground mobile:size-[40px] pointer-coarse:size-[40px]",
+                  "nav-repository-action size-6.5 shrink-0 text-muted-foreground hover:text-foreground mobile:m-0 mobile:size-touch pointer-coarse:m-0 pointer-coarse:size-touch",
                   !isMobile && REPO_HOVER_ACTION_CLASS,
                 )}
                 aria-label="Issues"
@@ -637,9 +639,9 @@ export function Navigation({
             )}
             <Button
               variant="ghost"
-              size="icon-sm"
+              size="icon"
               className={cn(
-                "nav-repository-action size-6.5 shrink-0 text-muted-foreground hover:text-foreground mobile:size-[40px] pointer-coarse:size-[40px]",
+                "nav-repository-action size-6.5 shrink-0 text-muted-foreground hover:text-foreground mobile:m-0 mobile:size-touch pointer-coarse:m-0 pointer-coarse:size-touch",
                 !isMobile && REPO_HOVER_ACTION_CLASS,
               )}
               aria-label={t("New worktree")}
@@ -654,11 +656,8 @@ export function Navigation({
             <CollapsibleTrigger asChild>
               <Button
                 variant="ghost"
-                size="icon-sm"
-                className={cn(
-                  "nav-worktree-toggle size-6.5 shrink-0 text-muted-foreground hover:text-foreground aria-expanded:bg-transparent aria-expanded:hover:bg-accent mobile:size-[40px] pointer-coarse:size-[40px]",
-                  open && !isMobile && REPO_HOVER_ACTION_CLASS,
-                )}
+                size="icon"
+                className="nav-worktree-toggle size-6.5 shrink-0 text-muted-foreground hover:text-foreground aria-expanded:bg-transparent aria-expanded:hover:bg-accent mobile:m-0 mobile:size-touch pointer-coarse:m-0 pointer-coarse:size-touch"
                 aria-label={t(
                   open ? "Collapse {name}" : "Expand {name}",
                 ).replace("{name}", basename(folder.workspacePath))}
@@ -682,10 +681,10 @@ export function Navigation({
                     onOpenChange={() => toggleArchiveRepo(archiveRepoKey)}
                   >
                     <CollapsibleTrigger asChild>
-                      <button
-                        type="button"
+                      <ItemButton
+                        kind="row"
                         data-iori-action="archived-toggle"
-                        className="flex h-auto min-h-6 w-full cursor-pointer items-center gap-1.5 rounded-md py-0.5 pr-1.5 pl-3.5 text-left text-xs font-normal text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground mobile:min-h-[40px] pointer-coarse:min-h-[40px]"
+                        className="h-auto min-h-6 w-full items-center gap-1.5 rounded-md py-0.5 pr-1.5 pl-3.5 text-xs font-normal text-muted-foreground hover:bg-sidebar-accent hover:text-foreground mobile:min-h-touch pointer-coarse:min-h-touch"
                       >
                         <Archive
                           className="size-3.5 shrink-0 text-muted-foreground"
@@ -708,7 +707,7 @@ export function Navigation({
                             />
                           )}
                         </span>
-                      </button>
+                      </ItemButton>
                     </CollapsibleTrigger>
                     <CollapsibleContent>
                       <ul className="flex w-full min-w-0 flex-col gap-0">
@@ -770,7 +769,7 @@ export function Navigation({
             <CollapsibleTrigger asChild>
               <SortableRowButton
                 sortable={!needle && !activeOnly}
-                className="nav-host-title flex h-auto min-h-6 min-w-0 flex-1 touch-manipulation items-center gap-1.5 px-3 py-1 text-xs font-medium tracking-[0.005em] text-muted-foreground mobile:min-h-[40px] pointer-coarse:min-h-[40px]"
+                className="nav-host-title flex h-auto min-h-6 min-w-0 flex-1 touch-manipulation items-center gap-1.5 px-3 py-1 text-xs font-medium tracking-[0.005em] text-muted-foreground mobile:min-h-touch pointer-coarse:min-h-touch"
                 data-iori-host-key={host.publicKey}
                 title={host.hostName}
               >
@@ -798,24 +797,27 @@ export function Navigation({
             </CollapsibleTrigger>
             <Button
               variant="ghost"
-              size="icon-sm"
-              className="nav-host-settings relative size-6.5 shrink-0 text-muted-foreground hover:text-foreground [&_[data-iori-state=update-available]]:absolute [&_[data-iori-state=update-available]]:top-0.5 [&_[data-iori-state=update-available]]:right-0.5 mobile:size-[40px] pointer-coarse:size-[40px]"
+              size="icon"
+              className="nav-host-settings size-6.5 shrink-0 text-muted-foreground hover:text-foreground mobile:m-0 mobile:size-touch pointer-coarse:m-0 pointer-coarse:size-touch"
               aria-label={t("Host settings")}
               title={t("Host settings")}
               data-iori-action="host-settings-open"
               data-iori-host-key={host.publicKey}
               onClick={() => onSettings(host.publicKey)}
             >
-              <Settings className="size-3.5" aria-hidden="true" />
-              <UpdateMark
-                t={t}
-                available={hostNeedsUpdate(observedHosts[host.publicKey])}
-              />
+              <span className="relative inline-flex">
+                <Settings className="size-3.5" aria-hidden="true" />
+                <UpdateMark
+                  corner
+                  t={t}
+                  available={hostNeedsUpdate(observedHosts[host.publicKey])}
+                />
+              </span>
             </Button>
             <Button
               variant="ghost"
-              size="icon-sm"
-              className="nav-host-add size-6.5 shrink-0 text-muted-foreground hover:text-foreground mobile:size-[40px] pointer-coarse:size-[40px]"
+              size="icon"
+              className="nav-host-add size-6.5 shrink-0 text-muted-foreground hover:text-foreground mobile:m-0 mobile:size-touch pointer-coarse:m-0 pointer-coarse:size-touch"
               aria-label={t("Add folder")}
               title={t("Add folder")}
               disabled={isMobile && !connected}
@@ -841,7 +843,10 @@ export function Navigation({
                     aria-current={
                       teamsHostKey === host.publicKey ? "page" : undefined
                     }
-                    className="h-auto min-h-7 gap-2 px-2 py-1 text-[0.8125rem] text-sidebar-foreground/85 data-[active=true]:bg-primary/15 data-[active=true]:font-semibold data-[active=true]:[&>svg]:text-primary mobile:min-h-[40px] pointer-coarse:min-h-[40px]"
+                    className={cn(
+                      "h-auto min-h-7 gap-2 px-2 py-1 text-compact text-sidebar-foreground/85 data-[active=true]:font-semibold data-[active=true]:[&>svg]:text-primary mobile:min-h-touch pointer-coarse:min-h-touch",
+                      teamsHostKey === host.publicKey && navSelection,
+                    )}
                     data-iori-action="open-agents-teams"
                     data-iori-host-key={host.publicKey}
                     onClick={() => onTeams(host)}
@@ -867,7 +872,7 @@ export function Navigation({
               {own.length === 0 && foldersReady && !needle && !activeOnly && (
                 <SidebarMenuItem className="nav-worktree mx-1.5">
                   <SidebarMenuButton
-                    className="nav-add-folder h-auto min-h-8 gap-2 px-2 py-1 text-sm text-muted-foreground mobile:min-h-[40px] pointer-coarse:min-h-[40px]"
+                    className="nav-add-folder h-auto min-h-8 gap-2 px-2 py-1 text-sm text-muted-foreground mobile:min-h-touch pointer-coarse:min-h-touch"
                     disabled={isMobile && !connected}
                     onClick={() => onAddFolder(host.publicKey)}
                   >
@@ -904,7 +909,7 @@ export function Navigation({
     <Button
       type="button"
       variant="ghost"
-      size={isMobile ? "sm" : "icon-sm"}
+      size={isMobile ? "default" : "icon"}
       aria-pressed={activeOnly}
       aria-label={
         showActiveCount
@@ -916,8 +921,8 @@ export function Navigation({
       className={cn(
         "shrink-0 rounded-md transition-colors",
         isMobile
-          ? "h-[40px] w-auto gap-1.5 px-2 text-xs"
-          : "size-7 pointer-coarse:size-[40px]",
+          ? "h-touch w-auto gap-1.5 px-2 text-xs"
+          : "size-7 pointer-coarse:size-touch",
         activeOnly
           ? "bg-sidebar-primary text-sidebar-primary-foreground hover:bg-sidebar-primary/90 hover:text-sidebar-primary-foreground"
           : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground",
@@ -938,7 +943,7 @@ export function Navigation({
   const addHost = onRegisterNewHost && (
     <SidebarMenuItem className="mx-1.5 mb-1">
       <SidebarMenuButton
-        className="h-auto min-h-8 gap-2 px-2 py-1 text-xs text-sidebar-muted-foreground mobile:min-h-[40px] pointer-coarse:min-h-[40px]"
+        className="h-auto min-h-8 gap-2 px-2 py-1 text-xs text-sidebar-muted-foreground mobile:min-h-touch pointer-coarse:min-h-touch"
         data-iori-action="sidebar-add-host"
         onClick={onRegisterNewHost}
       >
@@ -988,7 +993,7 @@ export function Navigation({
         )}
         <div className="flex items-center gap-1">
           <div
-            className="nav-search flex min-h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md border border-sidebar-border bg-sidebar-accent/60 px-2.5 text-muted-foreground focus-within:border-ring focus-within:ring-1 focus-within:ring-ring/40 mobile:min-h-[40px] pointer-coarse:min-h-[40px]"
+            className="nav-search flex min-h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md border border-sidebar-border bg-sidebar-accent/60 px-2.5 text-muted-foreground focus-within:border-ring focus-within:ring-1 focus-within:ring-ring/40 mobile:min-h-touch pointer-coarse:min-h-touch"
             data-tauri-drag-region={hasWindowChrome ? "" : undefined}
           >
             {!isMobile && (
@@ -997,7 +1002,7 @@ export function Navigation({
             <Input
               placeholder={t("Search")}
               aria-label={t("Search")}
-              className="h-auto min-h-7 border-0 bg-transparent dark:bg-transparent p-0 text-sm shadow-none mobile:min-h-[40px] mobile:text-[1rem] pointer-coarse:min-h-[40px] focus-visible:border-transparent focus-visible:ring-0"
+              className="h-auto min-h-7 border-0 bg-transparent dark:bg-transparent p-0 text-sm shadow-none mobile:min-h-touch mobile:text-editor pointer-coarse:min-h-touch focus-visible:border-transparent focus-visible:ring-0"
               autoComplete="off"
               spellCheck={false}
               value={query}
@@ -1008,11 +1013,11 @@ export function Navigation({
           <Button
             type="button"
             variant="ghost"
-            size="icon-sm"
+            size="icon"
             aria-label={quickOpenLabel}
             title={quickOpenLabel}
             data-iori-action="quick-open-all"
-            className="size-7 shrink-0 rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-foreground mobile:size-[40px] pointer-coarse:size-[40px]"
+            className="size-7 shrink-0 rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-foreground mobile:m-0 mobile:size-touch pointer-coarse:m-0 pointer-coarse:size-touch"
             onClick={onOpenQuickOpen}
           >
             {isMobile ? (
@@ -1028,9 +1033,8 @@ export function Navigation({
             {hasAttention && attentionOffscreen && (
               <Button
                 type="button"
-                size="sm"
                 variant="outline"
-                className="h-[40px] w-auto gap-1.5 border-status-waiting-border bg-status-waiting-bg px-2 text-xs text-status-waiting-text"
+                className="h-touch w-auto gap-1.5 border-status-waiting-border bg-status-waiting-bg px-2 text-xs text-status-waiting-text"
                 onClick={() =>
                   scroll.current?.scrollTo({
                     top: 0,
@@ -1058,7 +1062,7 @@ export function Navigation({
             <SidebarMenuItem>
               <SidebarMenuButton
                 className={cn(
-                  "nav-pending flex h-auto min-h-8 items-center gap-2 rounded-md border border-transparent px-2 py-1 text-sm font-medium mobile:min-h-[40px] pointer-coarse:min-h-[40px]",
+                  "nav-pending flex h-auto min-h-8 items-center gap-2 rounded-md border border-transparent px-2 py-1 text-sm font-medium mobile:min-h-touch pointer-coarse:min-h-touch",
                   attentionCount > 0 &&
                     "border-status-waiting-border bg-status-waiting-bg/50 text-foreground",
                 )}
@@ -1133,8 +1137,7 @@ export function Navigation({
                   <Button
                     type="button"
                     variant="outline"
-                    size="sm"
-                    className="h-7 px-2.5 text-xs mobile:min-h-[40px] pointer-coarse:min-h-[40px]"
+                    className="h-7 px-2.5 text-xs mobile:min-h-touch pointer-coarse:min-h-touch"
                     data-iori-action="sidebar-clear-active-filter"
                     onClick={() => changeFilter("", false)}
                   >
@@ -1152,15 +1155,17 @@ export function Navigation({
         <div className="nav-footer-actions flex min-h-8 items-center gap-1">
           <Button
             variant="ghost"
-            size="icon-sm"
-            className="relative size-7 text-muted-foreground hover:text-foreground mobile:size-[44px] pointer-coarse:size-[44px]"
+            size="icon"
+            className="size-7 text-muted-foreground hover:text-foreground mobile:size-touch-lg pointer-coarse:size-touch-lg"
             aria-label={t("Settings")}
             title={t("Settings")}
             data-iori-action="settings-open"
             onClick={() => onSettings()}
           >
-            <Settings className="size-3.5" aria-hidden="true" />
-            <SettingsUpdateMark t={t} />
+            <span className="relative inline-flex">
+              <Settings className="size-3.5" aria-hidden="true" />
+              <SettingsUpdateMark t={t} />
+            </span>
           </Button>
         </div>
       </SidebarFooter>

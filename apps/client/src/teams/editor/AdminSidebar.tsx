@@ -1,3 +1,9 @@
+import { ItemButton } from "../../components/ui/item-button.tsx";
+import {
+  NavList,
+  NavListItem,
+  NavListSection,
+} from "../../components/NavList.tsx";
 import type { ReactNode } from "react";
 import {
   ArrowLeft,
@@ -74,7 +80,7 @@ function TeamRoleRow({
       ref={setNodeRef}
       className={cn(
         "group relative flex min-w-0 items-center",
-        sortable && "-ml-5 mobile:-ml-9 pointer-coarse:min-h-[44px]",
+        sortable && "-ml-5 mobile:-ml-9 pointer-coarse:min-h-touch-lg",
         isDragging && "z-(--z-popover) rounded-md bg-sidebar shadow-md",
       )}
       style={{
@@ -89,7 +95,7 @@ function TeamRoleRow({
           type="button"
           variant="ghost"
           size="icon-xs"
-          className="w-5 shrink-0 cursor-grab touch-none text-muted-foreground hover:text-foreground mobile:size-[44px] pointer-coarse:size-[44px]"
+          className="w-5 shrink-0 cursor-grab touch-none text-muted-foreground hover:text-foreground mobile:size-touch-lg pointer-coarse:size-touch-lg"
           ref={setActivatorNodeRef}
           {...attributes}
           {...listeners}
@@ -109,25 +115,20 @@ function TeamRoleRow({
           <GripVertical className="size-3.5" aria-hidden="true" />
         </Button>
       )}
-      <button
-        type="button"
+      <NavListItem
         data-iori-action="team-role"
         data-iori-role-id={role.id}
         onClick={onOpen}
-        className={cn(
-          "relative flex min-h-7 min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs font-medium transition-colors mobile:min-h-11 mobile:text-sm",
-          selected
-            ? "desktop:rounded-l-none desktop:bg-sidebar-accent desktop:text-foreground desktop:before:pointer-events-none desktop:before:absolute desktop:before:inset-y-0 desktop:before:left-0 desktop:before:w-0.5 desktop:before:bg-primary"
-            : "text-sidebar-foreground/85 hover:bg-sidebar-accent/70 hover:text-foreground",
-        )}
-      >
-        <span className="min-w-0 [overflow-wrap:anywhere]">{role.name}</span>
-        {role.limit && (
-          <small className="shrink-0 rounded-sm border border-border bg-background/70 px-1.5 py-0.25 text-2xs tabular-nums text-muted-foreground">
-            {role.limit}
-          </small>
-        )}
-      </button>
+        active={selected}
+        label={role.name}
+        trailing={
+          role.limit && (
+            <small className="shrink-0 rounded-sm border border-border bg-background/70 px-1.5 py-0.25 text-2xs tabular-nums text-muted-foreground">
+              {role.limit}
+            </small>
+          )
+        }
+      />
       <div className="shrink-0 opacity-70 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
         {children}
       </div>
@@ -176,34 +177,20 @@ export function AdminSidebar({
 }) {
   const { t, hostName } = useI18n();
 
-  const navItemClass = (active: boolean) =>
-    cn(
-      "relative flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1 text-left text-xs font-medium transition-colors mobile:min-h-11 mobile:text-sm",
-      active
-        ? "desktop:rounded-l-none desktop:bg-sidebar-accent desktop:text-foreground desktop:before:pointer-events-none desktop:before:absolute desktop:before:inset-y-0 desktop:before:left-0 desktop:before:w-0.5 desktop:before:bg-primary"
-        : "text-sidebar-foreground/85 hover:bg-sidebar-accent/70 hover:text-foreground",
-    );
-
   return (
-    <nav
-      aria-label={t("AI Agents/Teams")}
-      className={cn(
-        "flex w-60 shrink-0 flex-col overflow-y-auto border-r border-sidebar-border bg-sidebar p-3 [scrollbar-gutter:stable] max-lg:w-56 mobile:w-full mobile:flex-1 mobile:border-r-0 mobile:p-0",
-        mobileDetail && "mobile:hidden",
-      )}
-    >
+    <NavList aria-label={t("AI Agents/Teams")}>
       {/* Top workspace-back / host bar */}
       <div className="mb-3 flex min-h-8 items-center gap-1.5 px-1 mobile:mb-2 mobile:min-h-12 mobile:border-b mobile:border-border mobile:px-1.5">
         <MobileListBack t={t} />
         {onBack && !isMobile ? (
-          <button
-            type="button"
+          <ItemButton
+            kind="inline"
             onClick={onBack}
-            className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground mobile:min-h-10 mobile:text-sm"
+            className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground mobile:min-h-10 mobile:text-sm"
           >
             <ArrowLeft className="size-3.5 shrink-0" aria-hidden="true" />
             <span className="truncate">{hostName}</span>
-          </button>
+          </ItemButton>
         ) : (
           <span className="truncate px-1.5 text-xs font-semibold text-muted-foreground mobile:text-sm">
             {hostName}
@@ -212,50 +199,30 @@ export function AdminSidebar({
       </div>
 
       {/* 4-Area Management Navigation */}
-      <div className="flex flex-1 flex-col gap-0.5 mobile:px-3 mobile:pb-6">
+      <NavListSection>
         {/* 1. AI Agents */}
-        <button
-          type="button"
-          className={navItemClass(selection.page === "agents")}
+        <NavListItem
+          icon={Bot}
+          active={selection.page === "agents"}
+          label={t("AI Agents")}
           data-iori-action="teams-agents"
           onClick={() => onNavigate({ page: "agents" })}
-        >
-          <Bot
-            className={cn(
-              "size-4 shrink-0",
-              selection.page === "agents"
-                ? "desktop:text-primary"
-                : "text-muted-foreground",
-            )}
-            aria-hidden="true"
-          />
-          <span>{t("AI Agents")}</span>
-        </button>
+        />
 
         {/* 2. Teams + Team Tree */}
         <div className="mt-1 flex flex-col gap-0.5">
           <div className="flex items-center gap-1">
-            <button
-              type="button"
-              className={cn(navItemClass(selection.page === "teams"), "flex-1")}
+            <NavListItem
+              icon={Users}
+              active={selection.page === "teams"}
+              label={t("Teams")}
               data-iori-action="teams-list"
               onClick={() => onNavigate({ page: "teams" })}
-            >
-              <Users
-                className={cn(
-                  "size-4 shrink-0",
-                  selection.page === "teams"
-                    ? "desktop:text-primary"
-                    : "text-muted-foreground",
-                )}
-                aria-hidden="true"
-              />
-              <span>{t("Teams")}</span>
-            </button>
+            />
             <Button
               type="button"
               variant="ghost"
-              size="icon-sm"
+              size="icon"
               aria-label={t("New team")}
               data-iori-action="team-new"
               className="shrink-0 text-muted-foreground hover:text-foreground mobile:size-11"
@@ -282,9 +249,9 @@ export function AdminSidebar({
                   <ContextMenu>
                     <ContextMenuTrigger asChild>
                       <CollapsibleTrigger asChild>
-                        <button
-                          type="button"
-                          className="team-tree-team flex min-h-7 min-w-0 flex-1 cursor-pointer items-start gap-1.5 rounded-md px-2 py-1 text-left text-xs font-medium text-sidebar-foreground transition-colors hover:bg-sidebar-accent/70 mobile:min-h-11 mobile:py-3 mobile:text-sm"
+                        <ItemButton
+                          kind="row"
+                          className="team-tree-team min-h-7 flex-1 items-start gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-sidebar-foreground hover:bg-sidebar-accent/70 mobile:min-h-11 mobile:py-3 mobile:text-sm"
                           data-iori-team-id={record.draft.id}
                         >
                           <span className="mt-0.5 flex shrink-0 items-center text-muted-foreground">
@@ -306,7 +273,7 @@ export function AdminSidebar({
                               className="mt-1.5 size-2 shrink-0 rounded-full bg-status-waiting"
                             />
                           )}
-                        </button>
+                        </ItemButton>
                       </CollapsibleTrigger>
                     </ContextMenuTrigger>
                     <ContextMenuContent onCloseAutoFocus={keepDialogFocus}>
@@ -314,38 +281,27 @@ export function AdminSidebar({
                     </ContextMenuContent>
                   </ContextMenu>
                   <div className="shrink-0 opacity-70 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-                    <ActionsMenu
-                      label="Team actions"
-                      size={isMobile ? "icon-touch" : "icon-sm"}
-                    >
+                    <ActionsMenu label="Team actions">
                       {renderTeamMenu(record.saved, false)}
                     </ActionsMenu>
                   </div>
                 </div>
 
                 <CollapsibleContent className="ml-5 flex flex-col gap-0.5 border-l border-sidebar-border/80 pl-2 mobile:ml-6">
-                  <button
-                    type="button"
+                  <NavListItem
                     data-iori-action="team-overview"
                     data-iori-team-id={record.draft.id}
                     onClick={() => onOpenTeam(record.draft.id, "overview")}
-                    className={navItemClass(
-                      isThisTeam && selection.detail === "overview",
-                    )}
-                  >
-                    {t("Team overview")}
-                  </button>
-                  <button
-                    type="button"
+                    active={isThisTeam && selection.detail === "overview"}
+                    label={t("Team overview")}
+                  />
+                  <NavListItem
                     data-iori-action="team-parent"
                     data-iori-team-id={record.draft.id}
                     onClick={() => onOpenTeam(record.draft.id, "parent")}
-                    className={navItemClass(
-                      isThisTeam && selection.detail === "parent",
-                    )}
-                  >
-                    {t("Orchestrator")}
-                  </button>
+                    active={isThisTeam && selection.detail === "parent"}
+                    label={t("Orchestrator")}
+                  />
 
                   <DndContext
                     sensors={sensors}
@@ -380,7 +336,6 @@ export function AdminSidebar({
                   <Button
                     type="button"
                     variant="ghost"
-                    size="sm"
                     onClick={() => onAddRole(record.draft.id)}
                     className="my-1 justify-start gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground mobile:min-h-11 mobile:text-sm"
                   >
@@ -400,43 +355,23 @@ export function AdminSidebar({
         </div>
 
         {/* 3. Automations */}
-        <button
-          type="button"
-          className={cn(navItemClass(selection.page === "automations"), "mt-1")}
+        <NavListItem
+          icon={CalendarClock}
+          active={selection.page === "automations"}
+          label={t("Automations")}
           data-iori-action="teams-automations"
           onClick={() => onNavigate({ page: "automations" })}
-        >
-          <CalendarClock
-            className={cn(
-              "size-4 shrink-0",
-              selection.page === "automations"
-                ? "desktop:text-primary"
-                : "text-muted-foreground",
-            )}
-            aria-hidden="true"
-          />
-          <span>Automations</span>
-        </button>
+        />
 
         {/* 4. Records */}
-        <button
-          type="button"
-          className={navItemClass(selection.page === "records")}
+        <NavListItem
+          icon={History}
+          active={selection.page === "records"}
+          label={t("Records")}
           data-iori-action="teams-records"
           onClick={() => onNavigate({ page: "records" })}
-        >
-          <History
-            className={cn(
-              "size-4 shrink-0",
-              selection.page === "records"
-                ? "desktop:text-primary"
-                : "text-muted-foreground",
-            )}
-            aria-hidden="true"
-          />
-          <span>Records</span>
-        </button>
-      </div>
-    </nav>
+        />
+      </NavListSection>
+    </NavList>
   );
 }

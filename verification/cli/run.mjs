@@ -33,7 +33,10 @@ import {
   cleanupWindowsRuntime,
   waitUntil,
 } from "../native/remote.mjs";
-import { register } from "../../e2e/connection/scenario.mjs";
+import {
+  register,
+  openSettingsSection,
+} from "../../e2e/connection/scenario.mjs";
 import { openFolder } from "../../e2e/workspace/scenario.mjs";
 import { create, observe } from "../../e2e/terminal/scenario.mjs";
 import { cliScenario } from "../../e2e/cli-screen/scenario.mjs";
@@ -269,7 +272,7 @@ exit /b %errorlevel%
     invite = await inviteCli("windows", state.windowsRoot, host.dataHome);
     await register(client.screen, invite.invitation, "CLI検証 Windows");
     await invite.registered("CLI検証 Windows");
-    await client.screen.click('[data-iori-action="open-connection"]');
+    await openSettingsSection(client.screen, "connection");
     await client.screen.click('[data-iori-action="default-shell-select"]');
     await client.screen.click(`[data-iori-shell-id="${shell}"]`);
     await client.screen.click('[data-iori-action="settings-close"]');

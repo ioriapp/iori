@@ -48,7 +48,7 @@ function changePaths(
   return (
     <span
       data-iori-removal-paths={worktree}
-      className="font-mono [overflow-wrap:anywhere]"
+      className="font-mono wrap-anywhere"
     >
       {paths.join(", ")}
       {morePaths ? ` +${morePaths}` : ""}
@@ -88,11 +88,7 @@ function Name({
   "data-iori-removal-name"?: string;
 }) {
   return (
-    <span
-      className="block min-w-0 [overflow-wrap:anywhere]"
-      title={children}
-      {...rest}
-    >
+    <span className="block min-w-0 wrap-anywhere" title={children} {...rest}>
       {children}
     </span>
   );
@@ -276,7 +272,7 @@ export function WorktreeRemoval({
     const warnings = cleanupWarnings(root);
     if (!warnings) return null;
     return (
-      <span className="col-start-2 flex min-w-0 flex-col text-xs leading-relaxed font-normal text-muted-foreground [overflow-wrap:anywhere]">
+      <span className="col-start-2 flex min-w-0 flex-col text-xs leading-relaxed font-normal text-muted-foreground wrap-anywhere">
         {warnings.changed.map((item) => (
           <span key={item.path}>
             {item !== root && `${name(item)} · `}
@@ -359,7 +355,7 @@ export function WorktreeRemoval({
       }}
     >
       <DialogContent
-        className="dialog-top max-h-[calc(100dvh-1.5rem)] w-[min(35rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-lg border border-border bg-popover shadow-md sm:max-w-[35rem] [&>*]:min-w-0 [&_[data-slot=dialog-body]]:flex-[0_1_auto] [&_[data-slot=dialog-description]]:[overflow-wrap:anywhere] [&_[data-slot=dialog-footer]]:flex-none [&_[data-slot=dialog-header]]:min-w-0 [&_[data-slot=dialog-header]]:flex-none [&_[data-slot=dialog-header]]:pr-7"
+        className="dialog-top max-h-[calc(100dvh-1.5rem)] w-[min(35rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-lg border border-border bg-popover shadow-md sm:max-w-140 [&>*]:min-w-0 [&_[data-slot=dialog-body]]:flex-initial [&_[data-slot=dialog-description]]:wrap-anywhere [&_[data-slot=dialog-footer]]:flex-none [&_[data-slot=dialog-header]]:min-w-0 [&_[data-slot=dialog-header]]:flex-none [&_[data-slot=dialog-header]]:pr-7"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           cancel.current?.focus();
@@ -420,7 +416,7 @@ export function WorktreeRemoval({
         {body && (
           // Only the body scrolls when it overflows; the title and buttons
           // stay in place.
-          <DialogBody className="grid-cols-1 [overflow-wrap:anywhere]">
+          <DialogBody className="grid-cols-1 wrap-anywhere">
             {initialPreviews && (
               <p className="m-0 text-sm text-foreground" role="alert">
                 {t(
@@ -550,7 +546,6 @@ export function WorktreeRemoval({
                 <div>
                   <Button
                     variant="outline"
-                    size="sm"
                     onClick={() => setReload((value) => value + 1)}
                   >
                     {t("Retry")}
@@ -772,7 +767,7 @@ export function WorktreeRemoval({
                   );
                   return unique.length === 1 ? (
                     <code
-                      className="block max-w-full rounded bg-muted/60 px-2 py-1 font-mono text-[0.7rem] whitespace-pre-wrap text-muted-foreground"
+                      className="block max-w-full rounded bg-muted/60 px-2 py-1 font-mono text-small-code whitespace-pre-wrap text-muted-foreground"
                       title={unique[0]}
                     >
                       {unique[0]}
@@ -782,7 +777,7 @@ export function WorktreeRemoval({
                       {source.map((item) => (
                         <div
                           key={item.path}
-                          className="flex min-w-0 flex-wrap items-baseline gap-1.5 text-[0.7rem] text-muted-foreground"
+                          className="flex min-w-0 flex-wrap items-baseline gap-1.5 text-small-code text-muted-foreground"
                         >
                           <span>{name(item)}:</span>
                           <code
@@ -800,7 +795,7 @@ export function WorktreeRemoval({
             )}
             {error && (
               <p
-                className="m-0 text-xs leading-relaxed text-status-failed-text [overflow-wrap:anywhere]"
+                className="m-0 text-xs leading-relaxed text-status-failed-text wrap-anywhere"
                 role="alert"
               >
                 {t(error)}
@@ -813,7 +808,7 @@ export function WorktreeRemoval({
             <p
               role="alert"
               aria-atomic="true"
-              className="m-0 text-xs font-medium text-status-failed-text [overflow-wrap:anywhere]"
+              className="m-0 text-xs font-medium text-status-failed-text wrap-anywhere"
             >
               {heading(
                 `${t("Uncommitted changes will be lost")} · ${t("Worktree")} × ${changed.length} · ${fileCount(changedFiles)}`,
@@ -869,14 +864,14 @@ function PreviousFailure({
         aria-hidden="true"
       />
       <div className="grid min-w-0 flex-1 gap-1">
-        <p className="m-0 leading-relaxed [overflow-wrap:anywhere]">
+        <p className="m-0 leading-relaxed wrap-anywhere">
           {t("Could not delete it last time. {reason}").replace(
             "{reason}",
             () => removalReason(failure, t),
           )}
         </p>
         {failure.stopped && (
-          <p className="m-0 text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+          <p className="m-0 text-xs leading-relaxed text-muted-foreground wrap-anywhere">
             {t("The CLI and Terminal in this worktree were stopped.")}
           </p>
         )}

@@ -290,7 +290,6 @@ function TerminalFontSettings({
         action="save-terminal-font"
         onDiscard={discard}
         onSave={() => void save()}
-        buttonClassName="max-md:min-h-11"
       />
     </Section>
   );
@@ -358,7 +357,7 @@ export function DisplaySettings({
 
   return (
     <>
-      <Section>
+      <Section belowTabs>
         {selectRow(
           "Display language",
           preferences.language,
@@ -407,7 +406,7 @@ export function DisplaySettings({
             role="group"
             aria-label={t("Text size")}
             data-iori-field="display-text-size"
-            className="inline-flex h-8 max-w-full items-center overflow-hidden rounded-md border border-input pointer-coarse:h-11"
+            className="target-spacing inline-flex h-7 max-w-full items-center rounded-md border border-input"
           >
             <Button
               type="button"
@@ -421,7 +420,7 @@ export function DisplaySettings({
               }
               aria-label={t("Decrease text size")}
               data-iori-action="display-text-size-decrease"
-              className="h-full w-8 rounded-none"
+              className="h-full rounded-r-none"
             >
               <Minus className="size-3.5" aria-hidden="true" />
             </Button>
@@ -444,7 +443,7 @@ export function DisplaySettings({
               }
               aria-label={t("Increase text size")}
               data-iori-action="display-text-size-increase"
-              className="h-full w-8 rounded-none"
+              className="h-full rounded-l-none"
             >
               <Plus className="size-3.5" aria-hidden="true" />
             </Button>

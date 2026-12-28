@@ -1,6 +1,40 @@
 import { expect } from "./test.ts";
-import type { App } from "./test.ts";
+import type { App, ClientPlatform } from "./test.ts";
 import type { Page } from "@playwright/test";
+
+// The development bridge can lose an outstanding write when the page reloads.
+// A shortcut changes the CSS immediately and has no "Saved" indicator.
+export function fontSizeSaved(
+  page: Page,
+  platform: ClientPlatform,
+  size: number,
+) {
+  if (platform !== "web") return Promise.resolve();
+  return new Promise<void>((resolve, reject) => {
+    page.on("websocket", (socket) => {
+      let requestId: number | undefined;
+      socket.on("framesent", ({ payload }) => {
+        if (typeof payload !== "string") return;
+        const { command, id, args } = JSON.parse(payload);
+        if (
+          command === "native_save_client_preferences" &&
+          args.preferences.changes.some(
+            ({ path, value }: { path: string[]; value: unknown }) =>
+              path[0] === "fontSize" && value === size,
+          )
+        )
+          requestId = id;
+      });
+      socket.on("framereceived", ({ payload }) => {
+        if (requestId === undefined || typeof payload !== "string") return;
+        const response = JSON.parse(payload);
+        if (response.id !== requestId) return;
+        if (response.error) reject(new Error(response.error));
+        else resolve();
+      });
+    });
+  });
+}
 
 type Candidate = {
   id: string;
@@ -121,5 +155,8 @@ export async function hostSettings(
       `[data-iori-action="host-settings-open"][data-iori-host-key="${hostKey}"]`,
     )
     .click();
-  await page.locator(`[data-iori-action="${action}"]`).click();
+  if (action === "open-devices") {
+    await page.getByRole("button", { name: "Contents" }).click();
+    await page.getByRole("menuitem", { name: "Devices" }).click();
+  }
 }

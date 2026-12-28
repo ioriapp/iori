@@ -1,3 +1,4 @@
+import { Radio } from "../components/ui/native-fields.tsx";
 import { useLayoutEffect, useRef, useState } from "react";
 import { AsyncState } from "../components/AsyncState.tsx";
 import { Button } from "../components/ui/button.tsx";
@@ -162,7 +163,7 @@ function OpenDialog({
         <DialogHeader className="shrink-0">
           <DialogTitle>{t("Open in External Editor")}</DialogTitle>
         </DialogHeader>
-        <DialogBody className="grid-cols-[minmax(0,1fr)] auto-rows-max pb-2 [overflow-wrap:anywhere]">
+        <DialogBody className="grid-cols-1 auto-rows-max pb-2 wrap-anywhere">
           <DialogDescription>
             <span className="block">{target.hostLabel}</span>
             <span className="block font-mono text-xs">{target.path}</span>
@@ -184,11 +185,10 @@ function OpenDialog({
                       key={choice.id}
                       className="flex min-w-0 items-start gap-2"
                     >
-                      <input
-                        type="radio"
+                      <Radio
                         name="external-editor"
                         value={choice.id}
-                        className="mt-0.5 size-4 shrink-0 accent-primary scheme-light dark:scheme-dark"
+                        className="mt-0.5"
                         checked={choice.id === editor?.id}
                         onChange={() => store.selectEditor(choice.id)}
                       />

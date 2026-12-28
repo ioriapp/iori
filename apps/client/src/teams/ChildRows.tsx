@@ -1,3 +1,4 @@
+import { navSelection } from "../components/NavList.tsx";
 import {
   EditorFolderMenu,
   useExternalEditorActions,
@@ -162,9 +163,10 @@ export function ChildRows(props: ChildRowProps) {
         <div className="nav-child-line group/child flex items-center">
           <SidebarMenuButton
             className={cn(
-              "nav-session nav-child-button flex h-auto min-h-6 min-w-0 flex-1 items-center gap-1.5 rounded-md py-0.5 pr-1.5 pl-2 text-[0.8125rem] text-sidebar-muted-foreground transition-colors disabled:opacity-100 [@media(pointer:coarse)]:min-h-10 [&_.cli-icon]:opacity-80",
+              "nav-session nav-child-button flex h-auto min-h-6 min-w-0 flex-1 items-center gap-1.5 rounded-md py-0.5 pr-1.5 pl-2 text-compact text-sidebar-muted-foreground transition-colors disabled:opacity-100 [@media(pointer:coarse)]:min-h-10 [&_.cli-icon]:opacity-80",
+              isCurrent && navSelection,
               isCurrent &&
-                "is-current bg-primary/15 font-semibold text-foreground [&_.cli-icon]:opacity-100",
+                "is-current font-semibold text-foreground [&_.cli-icon]:opacity-100",
             )}
             title={[
               child.role,
@@ -195,7 +197,7 @@ export function ChildRows(props: ChildRowProps) {
                 />
                 <span
                   className={cn(
-                    "nav-child-role shrink-0 mobile:max-w-[35%] mobile:truncate",
+                    "nav-child-role shrink-0 mobile:max-w-7/20 mobile:truncate",
                     isCurrent
                       ? "font-semibold text-foreground"
                       : "font-medium text-foreground/65",
@@ -239,7 +241,7 @@ export function ChildRows(props: ChildRowProps) {
                     </span>
                   </>
                 )}
-                <span className="nav-child-state max-w-[65%] min-w-0 shrink-0 truncate only:max-w-full">
+                <span className="nav-child-state max-w-13/20 min-w-0 shrink-0 truncate only:max-w-full">
                   {translatedStatusLabel}
                   {elapsed ? ` · ${elapsed}` : ""}
                   {statusDescription && ` · ${statusDescription}`}
@@ -259,7 +261,7 @@ export function ChildRows(props: ChildRowProps) {
               <DropdownMenuTrigger asChild>
                 <Button
                   variant="ghost"
-                  size="icon-sm"
+                  size="icon"
                   className="nav-child-menu size-7 shrink-0 text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-focus-within/child:opacity-100 group-hover/child:opacity-100 data-[state=open]:opacity-100 [@media(pointer:coarse)]:-my-0.5 [@media(pointer:coarse)]:size-11 [@media(pointer:coarse)]:opacity-100"
                   aria-label={`${t("Child actions")} ${child.title}`}
                   data-iori-action="child-menu"
@@ -342,7 +344,6 @@ export function ChildRows(props: ChildRowProps) {
                 >
                   <Button
                     variant="ghost"
-                    size="sm"
                     disabled={removing}
                     className={cn(
                       "nav-child-branch h-auto min-h-5.5 w-full justify-start gap-1.5 border-0 py-0 pr-2 pl-2 text-xs font-normal text-sidebar-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground [@media(pointer:coarse)]:min-h-9",
@@ -388,7 +389,6 @@ export function ChildRows(props: ChildRowProps) {
           <CollapsibleTrigger asChild>
             <Button
               variant="ghost"
-              size="sm"
               className="nav-children-toggle h-auto min-h-5.5 w-full justify-start gap-1.5 py-0 pr-2 pl-2 text-xs font-normal text-sidebar-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground [@media(pointer:coarse)]:min-h-9"
               disabled={ended.every((child) =>
                 props.isRemoving?.(

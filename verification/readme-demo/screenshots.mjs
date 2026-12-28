@@ -515,7 +515,9 @@ async function runTheme(theme, forbidden, selected, locale = "en") {
     }
     await page
       .getByRole("textbox", {
-        name: label("Invitation", "招待コード"),
+        name: web.invitation
+          ? label("Host invitation code", "Hostの招待コード")
+          : label("Invitation", "招待コード"),
         exact: true,
       })
       .fill(inviteText);
@@ -576,7 +578,12 @@ async function runTheme(theme, forbidden, selected, locale = "en") {
       if (selected.has("getting-started-invite")) {
         await page.setViewportSize({ width: 1040, height: 760 });
         await page.locator('[data-iori-action="host-settings-open"]').click();
-        await page.locator('[data-iori-action="open-devices"]').click();
+        await page
+          .getByRole("button", { name: label("Contents", "目次") })
+          .click();
+        await page
+          .getByRole("menuitem", { name: label("Devices", "デバイス") })
+          .click();
         // Only the PC should be registered when inviting the second device.
         const controller = page
           .locator('[data-iori-row="device"]')

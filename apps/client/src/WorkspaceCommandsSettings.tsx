@@ -1,9 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Play, Plus, Trash2 } from "lucide-react";
-import type {
-  WorkspaceCommand,
-  WorkspaceCommandsSettings as Settings,
-} from "@iori/protocol";
+import type { WorkspaceCommand } from "@iori/protocol";
 import { connection } from "./connection.ts";
 import { samePath } from "./host-path.ts";
 import { randomUuid } from "./random-uuid.ts";
@@ -11,12 +8,13 @@ import { SavedText, withCode } from "./GitSettings.tsx";
 import { AsyncState } from "./components/AsyncState.tsx";
 import {
   LoadRecovery,
+  useSettingsRead,
   SectionSave,
   SettingsSection,
 } from "./components/page-layout.tsx";
 import { Button } from "./components/ui/button.tsx";
 import { Input } from "./components/ui/input.tsx";
-import type { RegisterSettingsEditor } from "./settings-save.ts";
+import { settingsField, type RegisterSettingsEditor } from "./settings-save.ts";
 import {
   saveFailureMessage,
   useSaveableSettingsEditor,
@@ -132,7 +130,7 @@ function RunCommandsSection({
   useSaveableSettingsEditor(
     dirty,
     () => !commandsEqual(draft.current, baseline.current),
-    registerEditor,
+    settingsField(registerEditor, "Run commands"),
     discard,
     save,
   );
@@ -212,8 +210,8 @@ function RunCommandsSection({
               <Button
                 type="button"
                 variant="ghost"
-                size="icon-sm"
-                className="justify-self-end text-muted-foreground hover:text-destructive mobile:size-10 @max-lg/commands:col-start-2 @max-lg/commands:row-start-1"
+                size="icon"
+                className="justify-self-end text-muted-foreground hover:text-destructive @max-lg/commands:col-start-2 @max-lg/commands:row-start-1"
                 aria-label={t("Delete command")}
                 title={t("Delete command")}
                 data-iori-action="workspace-command-remove"
@@ -233,7 +231,6 @@ function RunCommandsSection({
         <Button
           type="button"
           variant="outline"
-          size="sm"
           data-iori-action="workspace-command-add"
           onClick={() =>
             updateCommands([
@@ -268,37 +265,28 @@ export function WorkspaceCommandsSettings({
   t,
   registerEditor,
 }: Props) {
-  const [settings, setSettings] = useState<Settings>();
-  const [failed, setFailed] = useState(false);
-  const reading = useRef(0);
-
-  const load = useCallback(async () => {
-    const revision = ++reading.current;
-    try {
-      const response = await connection.requestHost(
-        hostKey,
-        "workspace.commands.get",
-        { path },
-      );
-      if (revision !== reading.current) return;
-      if (!response?.ok) throw new Error();
-      setSettings(response.result);
-      setFailed(false);
-    } catch {
-      if (revision === reading.current) setFailed(true);
-    }
-  }, [hostKey, path]);
-
+  const {
+    data: settings,
+    failed,
+    load,
+    apply,
+  } = useSettingsRead(
+    "workspace.commands.get",
+    hostKey,
+    useCallback(
+      () => connection.requestHost(hostKey, "workspace.commands.get", { path }),
+      [hostKey, path],
+    ),
+    path,
+  );
   useEffect(() => {
-    void load();
     const stop = connection.subscribeHostEvents((host, event) => {
       if (host !== hostKey) return;
       if (
         event.type === "workspace.commands.changed" &&
         samePath(event.workspacePath, path)
       ) {
-        setSettings(event.settings);
-        setFailed(false);
+        apply(event.settings);
       } else if (
         event.type === "forge.settings.changed" ||
         event.type === "folders.changed"
@@ -309,13 +297,14 @@ export function WorkspaceCommandsSettings({
     return () => {
       stop();
     };
-  }, [hostKey, path, load]);
+  }, [hostKey, path, load, apply]);
 
+  const target = JSON.stringify([hostKey, path]);
   const mode = failed && !settings ? "error" : !settings ? "loading" : "ready";
 
   return (
     <div
-      className="flex min-w-0 flex-col gap-4 [&>.layout-section+.layout-section]:mt-0 [&>.layout-section]:border-b [&>.layout-section]:border-border [&_.section-save>div:first-child:not(:empty)]:basis-36 [&_.section-save>div:last-child]:ml-auto"
+      className="flex min-w-0 flex-col gap-4 [&>.layout-section+.layout-section]:mt-0 [&>.layout-section:not(:last-child)]:border-b [&>.layout-section:not(:last-child)]:border-border [&_.section-save>div:first-child:not(:empty)]:basis-36 [&_.section-save>div:last-child]:ml-auto"
       data-iori-view="workspace-commands-settings"
       data-iori-workspace-path={path}
     >
@@ -347,6 +336,7 @@ export function WorkspaceCommandsSettings({
               </p>
             )}
             <RunCommandsSection
+              key={target}
               hostKey={hostKey}
               path={path}
               commands={settings.commands}
@@ -356,6 +346,7 @@ export function WorkspaceCommandsSettings({
             {settings.isGit && (
               <>
                 <SavedText
+                  key={"setup:" + target}
                   value={settings.setupCommand}
                   field="repository-setup-command"
                   registerEditor={registerEditor}
@@ -372,6 +363,7 @@ export function WorkspaceCommandsSettings({
                   }}
                 />
                 <SavedText
+                  key={"remove:" + target}
                   value={settings.removeCommand}
                   field="workspace-remove-command"
                   registerEditor={registerEditor}

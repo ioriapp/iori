@@ -1,3 +1,4 @@
+import { ItemButton } from "../components/ui/item-button.tsx";
 import type {
   Dispatch,
   PointerEvent as ReactPointerEvent,
@@ -94,7 +95,6 @@ function PopoutFilesPlaceholder({
       <div className="flex flex-wrap items-center justify-center gap-2">
         <Button
           variant="outline"
-          size="sm"
           data-iori-action="popout-focus"
           onClick={onFocus}
         >
@@ -103,7 +103,6 @@ function PopoutFilesPlaceholder({
         </Button>
         <Button
           variant="outline"
-          size="sm"
           data-iori-action="popout-return"
           onClick={onReturn}
         >
@@ -577,7 +576,6 @@ export function WorkspaceBody({
         <p>{t("Could not restore this workspace layout.")}</p>
         <Button
           variant="outline"
-          size="sm"
           onClick={onRetryLoadLayout}
           data-iori-action="workspace-layout-retry-load"
         >
@@ -585,7 +583,6 @@ export function WorkspaceBody({
         </Button>
         <Button
           variant="outline"
-          size="sm"
           onClick={onDiscardLayout}
           data-iori-action="workspace-layout-discard"
         >
@@ -921,9 +918,9 @@ export function WorkspaceBody({
       )}
     >
       {maximizedGroup && (
-        <button
-          type="button"
-          className="fixed inset-0 z-[32] w-full border-0 bg-scrim"
+        <ItemButton
+          kind="inline"
+          className="fixed inset-0 z-32 w-full bg-scrim"
           onClick={onCloseMaximize}
           aria-label={t("Restore pane")}
         />
@@ -933,14 +930,14 @@ export function WorkspaceBody({
         createPortal(
           <>
             <div
-              className="workspace-resize-handle absolute inset-y-0 left-0 z-[38] w-2 cursor-ew-resize touch-none"
+              className="workspace-resize-handle absolute inset-y-0 left-0 z-38 w-2 cursor-ew-resize touch-none"
               onPointerDown={onBeginMaximizedResize(
                 kindOfGroup(maximizedDockGroup),
                 "left",
               )}
             />
             <div
-              className="workspace-resize-handle absolute inset-y-0 right-0 z-[38] w-2 cursor-ew-resize touch-none"
+              className="workspace-resize-handle absolute inset-y-0 right-0 z-38 w-2 cursor-ew-resize touch-none"
               onPointerDown={onBeginMaximizedResize(
                 kindOfGroup(maximizedDockGroup),
                 "right",

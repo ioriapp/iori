@@ -1,6 +1,8 @@
 import {
   useCallback,
   useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -38,6 +40,9 @@ import { useClientUpdate } from "./controller.ts";
 import {
   clientVersion,
   hostNeedsUpdate,
+  needsStop,
+  inProgress,
+  sendingMaintenance,
   hostReleaseNotes,
   prepareHostMaintenance,
   performHostMaintenance,
@@ -51,6 +56,9 @@ export type HostUninstallSettings = {
   onClose: () => void;
 };
 
+export type HeaderUpdate =
+  { pending: true } | { pending: false; error: string };
+
 export function HostVersionSettings({
   onOpenTerminal,
   host,
@@ -59,6 +67,9 @@ export function HostVersionSettings({
   onClientUpdate,
   onNestedBack,
   disconnectedSeconds,
+  updateRef,
+  onHeaderUpdate,
+  onLeave,
   uninstall,
 }: {
   host: HostInfo;
@@ -68,6 +79,9 @@ export function HostVersionSettings({
   onClientUpdate: () => void;
   onNestedBack: (close?: () => void) => void;
   disconnectedSeconds: number;
+  onHeaderUpdate: (update?: HeaderUpdate) => void;
+  updateRef: React.RefObject<((trigger: HTMLButtonElement) => void) | null>;
+  onLeave: (action: () => void) => void;
   uninstall: HostUninstallSettings;
 }) {
   const state = useSyncExternalStore(
@@ -79,28 +93,21 @@ export function HostVersionSettings({
   const operation = useHostMaintenance(host.publicKey);
   const status =
     operation?.status?.kind !== "uninstall" ? operation?.status : undefined;
-  const pending = Boolean(
-    status &&
-    !status.plan &&
-    status.phase !== "failed" &&
-    status.phase !== "succeeded",
-  );
-  const sending =
-    pending &&
-    Boolean(operation?.sentOn) &&
-    operation?.sentOn === connection.connectionIdOf(host.publicKey);
+  const pending = inProgress(status);
   const [confirmation, setConfirmation] = useState<{
     kind: "update" | "restart";
     plan: MaintenancePlan;
   }>();
-  const [preparing, setPreparing] = useState<"update" | "restart">();
+  const [preparing, setPreparing] = useState<"update" | "restart" | "header">();
   const [error, setError] = useState<{
-    kind: "update" | "restart";
+    kind: "update" | "restart" | "header";
     reason: string;
   }>();
   const preparation = useRef(0);
+  const confirmationTrigger = useRef<HTMLButtonElement>(null);
   const cancelConfirmation = useRef<HTMLButtonElement>(null);
   const unavailable = !connected || host.maintenanceAvailable === false;
+  const sending = sendingMaintenance(host.publicKey, operation);
   const busy = Boolean(preparing) || sending;
   const flow = uninstall.flow;
   const mobileConfirmation = mobile && flow?.phase.type === "confirming";
@@ -141,18 +148,24 @@ export function HostVersionSettings({
     closeUninstall,
     closeConfirmation,
   ]);
-  async function prepare(kind: "update" | "restart") {
+  async function prepare(
+    kind: "update" | "restart",
+    trigger: HTMLButtonElement,
+    fromHeader = false,
+  ) {
+    confirmationTrigger.current = trigger;
+    const source = fromHeader ? "header" : kind;
     const request = ++preparation.current;
-    setPreparing(kind);
+    setPreparing(source);
     setError(undefined);
     try {
       const plan = await prepareHostMaintenance(host.publicKey, kind);
       if (request !== preparation.current) return;
-      if (plan.error) setError({ kind, reason: plan.error });
+      if (plan.error) setError({ kind: source, reason: plan.error });
       else setConfirmation({ kind, plan });
     } catch {
       if (request === preparation.current)
-        setError({ kind, reason: "request" });
+        setError({ kind: source, reason: "request" });
     } finally {
       if (request === preparation.current) setPreparing(undefined);
     }
@@ -180,6 +193,21 @@ export function HostVersionSettings({
   const waitingForHost = pending && disconnectedSeconds > 10;
   const showReconnect = waitingForHost || reason === "restore";
   const needsUpdate = !host.version || hostNeedsUpdate(host);
+  useImperativeHandle(updateRef, () => (trigger) => {
+    if (needsUpdate && !busy && !unavailable)
+      void prepare("update", trigger, true);
+  });
+  const headerError =
+    error?.kind === "header"
+      ? t(failures[error.reason] ?? failures.request!)
+      : undefined;
+  useLayoutEffect(() => {
+    if (preparing === "header") onHeaderUpdate({ pending: true });
+    else if (headerError)
+      onHeaderUpdate({ pending: false, error: headerError });
+    else return;
+    return () => onHeaderUpdate();
+  }, [preparing, headerError, onHeaderUpdate]);
   const showClientUpdate =
     clientUpdate.options &&
     host.version &&
@@ -192,6 +220,7 @@ export function HostVersionSettings({
     <>
       {!error && status && (
         <HostMaintenanceProgress
+          hostKey={host.publicKey}
           status={status}
           pending={pending}
           waitingForHost={waitingForHost}
@@ -241,7 +270,6 @@ export function HostVersionSettings({
           {needsUpdate && (
             <Button
               variant="link"
-              size="sm"
               disabled={!connected}
               onClick={() => void native.openUrl(hostReleaseNotes)}
             >
@@ -249,14 +277,13 @@ export function HostVersionSettings({
             </Button>
           )}
           <Button
-            variant="outline"
-            size="sm"
+            variant={needsUpdate ? "default" : "outline"}
             data-iori-action="host-update"
             disabled={!needsUpdate || busy || unavailable}
             pending={
               preparing === "update" || (sending && status?.kind === "update")
             }
-            onClick={() => void prepare("update")}
+            onClick={(event) => void prepare("update", event.currentTarget)}
           >
             {t("Update iori Host")}
           </Button>
@@ -272,7 +299,6 @@ export function HostVersionSettings({
           </p>
           <Button
             variant="outline"
-            size="sm"
             disabled={!connected}
             onClick={onClientUpdate}
           >
@@ -293,13 +319,12 @@ export function HostVersionSettings({
         >
           <Button
             variant="outline"
-            size="sm"
             data-iori-action="host-restart"
             disabled={busy || unavailable}
             pending={
               preparing === "restart" || (sending && status?.kind === "restart")
             }
-            onClick={() => void prepare("restart")}
+            onClick={(event) => void prepare("restart", event.currentTarget)}
           >
             {t("Restart")}
           </Button>
@@ -319,10 +344,11 @@ export function HostVersionSettings({
         {!mobile && (
           <Button
             variant="destructive"
-            size="sm"
             data-iori-action="host-uninstall"
             disabled={busy || unavailable}
-            onClick={() => void uninstall.actions.open(host.publicKey)}
+            onClick={() =>
+              onLeave(() => void uninstall.actions.open(host.publicKey))
+            }
           >
             {t("Uninstall")}
           </Button>
@@ -351,9 +377,15 @@ export function HostVersionSettings({
         }}
       >
         <DialogContent
-          className="max-h-[calc(100dvh-1.5rem)] w-[min(35rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-lg border border-border bg-popover shadow-md sm:max-w-[35rem] [&_[data-slot=dialog-description]]:[overflow-wrap:anywhere] [&_[data-slot=dialog-footer]]:flex-wrap [&_[data-slot=dialog-header]]:pr-7"
+          className="max-h-[calc(100dvh-1.5rem)] w-[min(35rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-lg border border-border bg-popover shadow-md sm:max-w-140 [&_[data-slot=dialog-description]]:wrap-anywhere [&_[data-slot=dialog-footer]]:flex-wrap [&_[data-slot=dialog-header]]:pr-7"
           showCloseButton={false}
           data-iori-view="host-maintenance-confirmation"
+          onCloseAutoFocus={(event) => {
+            const trigger = confirmationTrigger.current;
+            if (!trigger?.isConnected) return;
+            event.preventDefault();
+            trigger.focus({ preventScroll: true });
+          }}
           onOpenAutoFocus={(event) => {
             event.preventDefault();
             cancelConfirmation.current?.focus();
@@ -380,28 +412,26 @@ export function HostVersionSettings({
                 .replace("{name}", () => host.hostName)}
             </DialogDescription>
           </DialogHeader>
-          {confirmation &&
-            !confirmation.plan.canContinue &&
-            confirmation.plan.hasOpenTerminals && (
-              <div
-                data-slot="dialog-body"
-                className="-mx-5 flex min-h-0 flex-1 overflow-y-auto px-5"
-              >
-                <div className="flex min-w-0 flex-1 flex-col gap-4">
-                  <HostMaintenanceStopWarning
-                    plan={confirmation.plan}
-                    kind={confirmation.kind}
-                    t={t}
-                  />
-                  <HostMaintenanceWork
-                    plan={confirmation.plan}
-                    hostKey={host.publicKey}
-                    onOpenTerminal={onOpenTerminal}
-                    t={t}
-                  />
-                </div>
+          {confirmation && needsStop(confirmation.plan) && (
+            <div
+              data-slot="dialog-body"
+              className="-mx-5 flex min-h-0 flex-1 overflow-y-auto px-5"
+            >
+              <div className="flex min-w-0 flex-1 flex-col gap-4">
+                <HostMaintenanceStopWarning
+                  plan={confirmation.plan}
+                  kind={confirmation.kind}
+                  t={t}
+                />
+                <HostMaintenanceWork
+                  plan={confirmation.plan}
+                  hostKey={host.publicKey}
+                  onOpenTerminal={onOpenTerminal}
+                  t={t}
+                />
               </div>
-            )}
+            </div>
+          )}
           <DialogFooter>
             <DialogClose asChild>
               <Button
@@ -415,14 +445,16 @@ export function HostVersionSettings({
             <Button
               data-iori-action="host-maintenance-confirm"
               variant={
-                confirmation?.plan.targets.length ? "destructive" : "default"
+                confirmation && needsStop(confirmation.plan)
+                  ? "destructive"
+                  : "default"
               }
               disabled={busy || !connected}
               onClick={() => void start()}
             >
               {t(
                 confirmation?.kind === "update"
-                  ? confirmation.plan.targets.length
+                  ? needsStop(confirmation.plan)
                     ? "Stop and update"
                     : "Update"
                   : confirmation?.plan.targets.length

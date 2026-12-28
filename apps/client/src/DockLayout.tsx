@@ -1,3 +1,4 @@
+import { ItemButton } from "./components/ui/item-button.tsx";
 import {
   createContext,
   useCallback,
@@ -453,7 +454,7 @@ function DockTabHeader(panel: IDockviewPanelHeaderProps<{ tabId: string }>) {
           className={cn(
             "dock-tab-header group/tab relative flex h-[calc(var(--dv-tabs-and-actions-container-height)-1px)] min-w-0 max-w-full items-center gap-1 border-r border-border bg-sidebar pr-1",
             "data-[active=true]:bg-background",
-            "data-[active=true]:before:absolute data-[active=true]:before:inset-x-0 data-[active=true]:before:bottom-0 data-[active=true]:before:z-[1] data-[active=true]:before:h-0.5 data-[active=true]:before:bg-primary data-[active=true]:before:content-['']",
+            "data-[active=true]:before:absolute data-[active=true]:before:inset-x-0 data-[active=true]:before:bottom-0 data-[active=true]:before:z-1 data-[active=true]:before:h-0.5 data-[active=true]:before:bg-primary data-[active=true]:before:content-['']",
             "has-[[role=tab]:focus-visible]:after:pointer-events-none has-[[role=tab]:focus-visible]:after:absolute has-[[role=tab]:focus-visible]:after:inset-0.5 has-[[role=tab]:focus-visible]:after:border has-[[role=tab]:focus-visible]:after:border-ring has-[[role=tab]:focus-visible]:after:content-['']",
           )}
           data-tab-kind={tab.kind}
@@ -478,8 +479,8 @@ function DockTabHeader(panel: IDockviewPanelHeaderProps<{ tabId: string }>) {
             dropSidebarView(payload, panel.api.group, "within");
           }}
         >
-          <button
-            type="button"
+          <ItemButton
+            kind="tab"
             role="tab"
             aria-selected={selected}
             tabIndex={selected ? 0 : -1}
@@ -493,7 +494,7 @@ function DockTabHeader(panel: IDockviewPanelHeaderProps<{ tabId: string }>) {
               sharing ? accessibleTitle + " · " + t("Sharing") : accessibleTitle
             }
             className={cn(
-              "flex h-full min-w-0 max-w-[13.75rem] flex-initial cursor-pointer items-center gap-1.5 overflow-hidden border-0 bg-transparent py-0 pr-2 pl-3 text-left text-xs font-medium whitespace-nowrap outline-none focus-visible:outline-none",
+              "flex h-full max-w-55 flex-initial gap-1.5 overflow-hidden py-0 pr-2 pl-3 text-left whitespace-nowrap",
               "data-[state=active]:text-foreground",
               "data-[state=inactive]:text-muted-foreground hover:text-foreground",
               "[&_.cli-elapsed]:ml-1 [&_.cli-elapsed]:min-w-[4ch] [&_.cli-elapsed]:shrink-0 [&_.cli-elapsed]:text-right [&_.cli-elapsed]:whitespace-nowrap [&_.cli-elapsed]:text-2xs [&_.cli-elapsed]:tabular-nums [&_.cli-elapsed]:text-muted-foreground",
@@ -553,11 +554,11 @@ function DockTabHeader(panel: IDockviewPanelHeaderProps<{ tabId: string }>) {
             <NameEllipsis text={title} className="text-xs" />
             <TerminalNumber value={tab.displayNumber} />
             {!tab.childId && <CliElapsed status={tab.cliStatus} />}
-          </button>
+          </ItemButton>
           <Button
             variant="ghost"
-            size="icon-sm"
-            className="size-5 shrink-0 p-0 text-muted-foreground opacity-0 hover:text-foreground focus-visible:opacity-100 group-hover/tab:opacity-100 group-data-[active=true]/tab:opacity-100 [@media(pointer:coarse)]:size-[40px] [@media(pointer:coarse)]:opacity-100"
+            size="icon"
+            className="size-5 shrink-0 p-0 text-muted-foreground opacity-0 hover:text-foreground focus-visible:opacity-100 group-hover/tab:opacity-100 group-data-[active=true]/tab:opacity-100 [@media(pointer:coarse)]:size-touch [@media(pointer:coarse)]:opacity-100"
             aria-label={`${displayName} ${t("Close")}`}
             title={t("Close")}
             data-iori-action="workspace-close-tab"
@@ -742,7 +743,7 @@ function DockActions(group: IDockviewHeaderActionsProps) {
   );
   return (
     <div
-      className="flex h-[calc(var(--dv-tabs-and-actions-container-height)-1px)] items-center gap-px px-1 [&_[data-slot=button]]:size-[1.6875rem] [&_[data-slot=button]]:shrink-0 [&_[data-slot=button]]:p-0 [@media(pointer:coarse)]:[&_[data-slot=button]]:size-[40px]"
+      className="flex h-[calc(var(--dv-tabs-and-actions-container-height)-1px)] items-center gap-px px-1 [&_[data-slot=button]]:size-6.75 [&_[data-slot=button]]:shrink-0 [&_[data-slot=button]]:p-0 [@media(pointer:coarse)]:[&_[data-slot=button]]:size-touch"
       data-iori-group-id={group.group.id}
       onDragOver={allowSidebarViewDrop}
       onDrop={(event) => {
@@ -754,7 +755,7 @@ function DockActions(group: IDockviewHeaderActionsProps) {
     >
       <Button
         variant="ghost"
-        size="icon-sm"
+        size="icon"
         aria-label={t("New tab")}
         title={t("New tab")}
         data-iori-action="workspace-add-tab"
@@ -764,7 +765,7 @@ function DockActions(group: IDockviewHeaderActionsProps) {
       </Button>
       <Button
         variant="ghost"
-        size="icon-sm"
+        size="icon"
         aria-label={t("Split right")}
         title={t("Split right")}
         className="@max-[27rem]/dock-header:hidden"
@@ -775,7 +776,7 @@ function DockActions(group: IDockviewHeaderActionsProps) {
       </Button>
       <Button
         variant="ghost"
-        size="icon-sm"
+        size="icon"
         aria-label={t("Split below")}
         title={t("Split below")}
         className="@max-[27rem]/dock-header:hidden"
@@ -787,7 +788,7 @@ function DockActions(group: IDockviewHeaderActionsProps) {
       {maximized ? (
         <Button
           variant="ghost"
-          size="icon-sm"
+          size="icon"
           aria-pressed={dock.maximizedFullWidth}
           aria-label={t(
             dock.maximizedFullWidth ? "Use saved width" : "Full width",
@@ -806,7 +807,7 @@ function DockActions(group: IDockviewHeaderActionsProps) {
       ) : (
         <Button
           variant="ghost"
-          size="icon-sm"
+          size="icon"
           disabled={activePoppedOut}
           aria-label={t("Maximize")}
           title={t("Maximize")}
@@ -821,7 +822,7 @@ function DockActions(group: IDockviewHeaderActionsProps) {
         <PopoverTrigger asChild>
           <Button
             variant="ghost"
-            size="icon-sm"
+            size="icon"
             aria-label={t("Open tabs")}
             title={t("Open tabs")}
             data-iori-action="workspace-tab-list"
@@ -830,7 +831,7 @@ function DockActions(group: IDockviewHeaderActionsProps) {
           </Button>
         </PopoverTrigger>
         <PopoverContent
-          className="grid w-[16.25rem] gap-0.5 p-1.5 pointer-coarse:[&_button]:min-h-[40px]"
+          className="grid w-65 gap-0.5 p-1.5 pointer-coarse:[&_button]:min-h-touch"
           side="bottom"
           align="end"
           onCloseAutoFocus={(event) => {
@@ -852,7 +853,7 @@ function DockActions(group: IDockviewHeaderActionsProps) {
               <Button
                 key={panel.id}
                 variant="ghost"
-                className="h-[1.875rem] w-full min-w-0 justify-start gap-2 px-2 text-xs font-normal data-[active=true]:bg-accent data-[active=true]:font-medium"
+                className="h-7.5 w-full min-w-0 justify-start gap-2 px-2 text-xs font-normal data-[active=true]:bg-accent data-[active=true]:font-medium"
                 title={displayName}
                 aria-label={displayName}
                 data-active={activePanelId === panel.id}
@@ -887,7 +888,7 @@ function DockActions(group: IDockviewHeaderActionsProps) {
           <div className="mt-1 grid gap-0.5 border-t border-border pt-1">
             <Button
               variant="ghost"
-              className="h-[1.875rem] w-full justify-start gap-2 px-2 text-xs font-normal"
+              className="h-7.5 w-full justify-start gap-2 px-2 text-xs font-normal"
               data-iori-action="workspace-split-right-list"
               onClick={() => split("right")}
             >
@@ -896,7 +897,7 @@ function DockActions(group: IDockviewHeaderActionsProps) {
             </Button>
             <Button
               variant="ghost"
-              className="h-[1.875rem] w-full justify-start gap-2 px-2 text-xs font-normal"
+              className="h-7.5 w-full justify-start gap-2 px-2 text-xs font-normal"
               data-iori-action="workspace-split-below-list"
               onClick={() => split("below")}
             >
@@ -906,7 +907,7 @@ function DockActions(group: IDockviewHeaderActionsProps) {
             {maximized ? (
               <Button
                 variant="ghost"
-                className="h-[1.875rem] w-full justify-start gap-2 px-2 text-xs font-normal"
+                className="h-7.5 w-full justify-start gap-2 px-2 text-xs font-normal"
                 aria-pressed={dock.maximizedFullWidth}
                 onClick={() => {
                   setListOpen(false);
@@ -924,7 +925,7 @@ function DockActions(group: IDockviewHeaderActionsProps) {
               <Button
                 variant="ghost"
                 disabled={activePoppedOut}
-                className="h-[1.875rem] w-full justify-start gap-2 px-2 text-xs font-normal"
+                className="h-7.5 w-full justify-start gap-2 px-2 text-xs font-normal"
                 data-iori-action="workspace-maximize-list"
                 onClick={maximize}
               >
@@ -938,7 +939,7 @@ function DockActions(group: IDockviewHeaderActionsProps) {
       {maximized && (
         <Button
           variant="ghost"
-          size="icon-sm"
+          size="icon"
           className="mr-1"
           aria-label={t("Restore pane")}
           title={t("Restore pane")}
@@ -1139,9 +1140,9 @@ export function DockLayout({
           />
           {toggleTarget &&
             createPortal(
-              <div className="order-[-1] flex h-[calc(var(--dv-tabs-and-actions-container-height)-1px)] shrink-0 items-center gap-1 pr-1">
+              <div className="-order-1 flex h-[calc(var(--dv-tabs-and-actions-container-height)-1px)] shrink-0 items-center gap-1 pr-1">
                 <SidebarTrigger
-                  className="[@media(pointer:coarse)]:size-[40px]"
+                  className="[@media(pointer:coarse)]:size-touch"
                   data-iori-action="sidebar-toggle"
                   aria-label={context.t("Toggle sidebar")}
                 />

@@ -1,3 +1,4 @@
+import { navSelection } from "../components/NavList.tsx";
 import {
   EditorMenuItems,
   preserveEditorDialogFocus,
@@ -109,7 +110,7 @@ export function matchesWorktreeNeedle({
 
 const FORGE_MARKS_CLASS = cn(
   "[&_.nav-forge-marks]:flex [&_.nav-forge-marks]:shrink-0 [&_.nav-forge-marks]:items-center [&_.nav-forge-marks]:gap-0.5",
-  "[&_.nav-forge-mark]:h-6.5 [&_.nav-forge-mark]:w-auto [&_.nav-forge-mark]:min-w-6.5 pointer-coarse:[&_.nav-forge-mark]:min-w-[40px] pointer-coarse:[&_.nav-forge-mark]:h-[40px] [&_.nav-forge-mark]:gap-0.5 [&_.nav-forge-mark]:px-1 [&_.nav-forge-mark]:text-xs",
+  "[&_.nav-forge-mark]:h-6.5 [&_.nav-forge-mark]:w-auto [&_.nav-forge-mark]:min-w-6.5 pointer-coarse:[&_.nav-forge-mark]:min-w-touch pointer-coarse:[&_.nav-forge-mark]:h-touch [&_.nav-forge-mark]:gap-0.5 [&_.nav-forge-mark]:px-1 [&_.nav-forge-mark]:text-xs",
   "[&_.nav-forge-passed]:text-status-running-text [&_.nav-forge-open]:text-status-running-text",
   "[&_.nav-forge-failed]:text-status-failed-text [&_.nav-forge-closed]:text-status-failed-text",
   "[&_.nav-forge-running]:text-muted-foreground [&_.nav-forge-running_svg]:stroke-[2.6]",
@@ -196,7 +197,7 @@ function WorktreeRow({
       <div
         className={cn(
           "nav-worktree-controls absolute top-1/2 flex -translate-y-1/2 items-center gap-0",
-          plain ? "right-2" : "right-0.5",
+          plain ? "right-1.5" : "right-0",
           FORGE_MARKS_CLASS,
         )}
         ref={end}
@@ -287,7 +288,7 @@ export function WorktreeContextMenuContent({
   return (
     <ContextMenuContent onCloseAutoFocus={preserveEditorDialogFocus}>
       {item && (
-        <ContextMenuLabel className="nav-folder-menu-name max-w-[22rem] [overflow-wrap:anywhere]">
+        <ContextMenuLabel className="nav-folder-menu-name max-w-88 wrap-anywhere">
           {basename(item.path)}
         </ContextMenuLabel>
       )}
@@ -555,17 +556,17 @@ export function WorktreeItem({
     <SortableRowButton
       sortable={plain && !needle && !removing}
       className={cn(
-        "nav-worktree-button flex h-auto min-h-6.5 w-full touch-manipulation flex-col items-stretch justify-center gap-0.5 rounded-md border border-transparent py-0.5 text-left transition-colors mobile:min-h-[40px] pointer-coarse:min-h-[40px]",
+        "nav-worktree-button flex h-auto min-h-6.5 w-full touch-manipulation flex-col items-stretch justify-center gap-0.5 rounded-md border border-transparent py-0.5 text-left transition-colors mobile:min-h-touch pointer-coarse:min-h-touch",
         plain
           ? "min-h-6.5 pl-1.5 pr-[calc(1rem+var(--nav-worktree-controls-width,0px))] text-sm font-semibold tracking-[-0.01em] text-foreground"
           : cn(
-              "pl-3.5 pr-[calc(0.5rem+var(--nav-worktree-controls-width,0px))] text-[0.8125rem] font-normal",
+              "pl-3.5 pr-[calc(0.5rem+var(--nav-worktree-controls-width,0px))] text-compact font-normal",
               inArchivedSection
                 ? "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
                 : "text-sidebar-muted-foreground",
             ),
-        effectiveSelected &&
-          "is-selected relative bg-transparent font-semibold text-foreground before:absolute before:inset-y-1 before:left-0 before:w-0.5 before:rounded-r-xs before:bg-primary",
+        effectiveSelected && navSelection,
+        effectiveSelected && "is-selected font-semibold text-foreground",
         removing &&
           "is-deleting pointer-events-none cursor-default text-sidebar-muted-foreground opacity-100",
       )}
@@ -622,7 +623,7 @@ export function WorktreeItem({
         {checking ? (
           <span
             role="status"
-            className="min-w-0 whitespace-normal [overflow-wrap:anywhere]"
+            className="min-w-0 whitespace-normal wrap-anywhere"
           >
             {t("Checking {name}").replace("{name}", () => label)}
           </span>
@@ -639,7 +640,7 @@ export function WorktreeItem({
         )}
         {item.merged && forgeStatus?.pullRequest?.state !== "merged" && (
           <span
-            className="nav-branch ml-auto max-w-[6.5rem] shrink-0 truncate text-xs font-normal text-muted-foreground"
+            className="nav-branch ml-auto max-w-26 shrink-0 truncate text-xs font-normal text-muted-foreground"
             data-iori-worktree-merged="true"
           >
             Merged
@@ -663,9 +664,9 @@ export function WorktreeItem({
       <DropdownMenuTrigger asChild>
         <Button
           variant="ghost"
-          size="icon-sm"
+          size="icon"
           className={cn(
-            "size-6.5 shrink-0 text-muted-foreground hover:text-foreground mobile:size-[40px] pointer-coarse:size-[40px]",
+            "size-6.5 shrink-0 text-muted-foreground hover:text-foreground mobile:size-touch pointer-coarse:size-touch",
             !isMobile &&
               "opacity-0 transition-opacity pointer-coarse:opacity-100 focus-visible:opacity-100 group-focus-within/worktree:opacity-100 group-hover/worktree:opacity-100 data-[state=open]:opacity-100",
           )}
@@ -679,7 +680,7 @@ export function WorktreeItem({
         align="end"
         onCloseAutoFocus={preserveEditorDialogFocus}
       >
-        <DropdownMenuLabel className="nav-folder-menu-name max-w-[22rem] [overflow-wrap:anywhere]">
+        <DropdownMenuLabel className="nav-folder-menu-name max-w-88 wrap-anywhere">
           {folderName}
         </DropdownMenuLabel>
         {isMobile && (
@@ -835,12 +836,32 @@ export function WorktreeItem({
                   onOpenCi={() => onOpenCi(host, folder, item, "ci")}
                 />
               )}
-              {hasRows && (
+              {plain && (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label={t(isMobile ? "New tab" : "Start CLI or team")}
+                  title={t(isMobile ? "New tab" : "Start CLI or team")}
+                  disabled={disconnected || removing}
+                  className={cn(
+                    "nav-folder-start size-6.5 mobile:size-touch pointer-coarse:size-touch text-muted-foreground hover:text-foreground",
+                    !isMobile &&
+                      "[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:transition-opacity [@media(hover:hover)]:group-hover/worktree:opacity-100 [@media(hover:hover)]:group-focus-within/worktree:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100",
+                  )}
+                  data-iori-action="folder-start-cli"
+                  data-iori-folder-path={folder.path}
+                  onClick={isMobile ? newTab : () => onCreate(host, folder)}
+                >
+                  <Plus className="size-3.5" aria-hidden="true" />
+                </Button>
+              )}
+              {overflowMenu}
+              {hasRows ? (
                 <CollapsibleTrigger asChild>
                   <Button
                     variant="ghost"
-                    size="icon-sm"
-                    className="nav-worktree-toggle size-6.5 mobile:size-[40px] pointer-coarse:size-[40px] text-muted-foreground hover:text-foreground aria-expanded:bg-transparent aria-expanded:hover:bg-accent"
+                    size="icon"
+                    className="nav-worktree-toggle size-6.5 mobile:size-touch pointer-coarse:size-touch text-muted-foreground hover:text-foreground aria-expanded:bg-transparent aria-expanded:hover:bg-accent"
                     disabled={removing}
                     aria-label={t(
                       open ? "Collapse {name}" : "Expand {name}",
@@ -854,27 +875,12 @@ export function WorktreeItem({
                     )}
                   </Button>
                 </CollapsibleTrigger>
+              ) : (
+                <span
+                  aria-hidden="true"
+                  className="size-6.5 mobile:size-touch pointer-coarse:size-touch"
+                />
               )}
-              {plain && (
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={t(isMobile ? "New tab" : "Start CLI or team")}
-                  title={t(isMobile ? "New tab" : "Start CLI or team")}
-                  disabled={disconnected || removing}
-                  className={cn(
-                    "nav-folder-start size-6.5 mobile:size-[40px] pointer-coarse:size-[40px] text-muted-foreground hover:text-foreground",
-                    !isMobile &&
-                      "[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:transition-opacity [@media(hover:hover)]:group-hover/worktree:opacity-100 [@media(hover:hover)]:group-focus-within/worktree:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100",
-                  )}
-                  data-iori-action="folder-start-cli"
-                  data-iori-folder-path={folder.path}
-                  onClick={isMobile ? newTab : () => onCreate(host, folder)}
-                >
-                  <Plus className="size-3.5" aria-hidden="true" />
-                </Button>
-              )}
-              {overflowMenu}
             </>
           }
         >

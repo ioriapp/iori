@@ -68,6 +68,51 @@ html[data-iori-ios-web] :is(input, textarea) {
   line-height: 1.25;
 }
 
+@utility button-target-sized {
+  --target-margin: 0px;
+}
+
+/* Reserve the transparent part of a touch target in the layout so that
+   neighbouring controls cannot claim the same tap. Utilities for explicitly
+   positioned or sized controls still win over these component defaults. */
+@layer components {
+  @media (pointer: coarse), (width < 48rem) {
+    .button-target,
+    .button-target-group [data-slot="toggle-group-item"],
+    .target-spacing {
+      --control-size: 1.75rem;
+      --target-size: var(--spacing-touch);
+      --target-margin: max(0px, (var(--target-size) - var(--control-size)) / 2);
+      margin-block: var(--target-margin);
+
+      &[data-size$="xs"] { --control-size: 1.5rem; }
+    }
+
+    .button-target,
+    .button-target-group [data-slot="toggle-group-item"] {
+      position: relative;
+
+      &[data-size^="icon"] { margin-inline: var(--target-margin); }
+      &:not([data-size^="icon"]) { min-width: var(--target-size); }
+
+      &::after {
+        content: "";
+        position: absolute;
+        inset: 50% auto auto 50%;
+        translate: -50% -50%;
+        width: 100%;
+        height: 100%;
+        min-width: var(--target-size);
+        min-height: var(--target-size);
+      }
+    }
+
+    [data-slot="dialog-footer"] .button-target {
+      --target-size: var(--spacing-touch-lg);
+    }
+  }
+}
+
 @layer base {
   /* Leave larger touch targets and multiline fields at their own minimum. */
   html[data-iori-ios-web]
@@ -133,6 +178,22 @@ html[data-iori-mobile="true"]
 }
 
 @theme inline {
+  /* Touch targets keep their minimum size even when the user scales text down. */
+  --spacing-touch: 40px;
+  --spacing-touch-lg: 44px;
+
+  /* QR codes and controls on their white backdrop stay legible in both themes. */
+  --color-qr-paper: #fff;
+  --color-qr-ink: #171717;
+  --color-qr-hover: #e5e5e5;
+
+  --text-3xs: 0.625rem;
+  --text-compact: 0.8125rem;
+  --text-editor: 1rem;
+  --text-inline-code: 0.9em;
+  --text-notice-code: 0.92em;
+  --text-small-code: 0.7rem;
+
   /* Typography scale (all rem so html font-size 12px-24px scales cleanly) */
   --text-2xs: 0.6875rem;
   --text-2xs--line-height: 1.35;
@@ -185,7 +246,6 @@ html[data-iori-mobile="true"]
 
   /* Spacing rhythm helpers */
   --spacing-toolbar: 2.75rem;
-  --spacing-touch: 2.75rem;
 
   /* Semantic color mappings */
   --color-background: var(--background);

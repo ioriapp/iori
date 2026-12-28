@@ -129,7 +129,7 @@ export function LaunchError({ strings: s, preview }: Props) {
       diagnostics.kind,
     );
   return (
-    <div className="flex min-w-0 flex-col gap-2 [overflow-wrap:anywhere]">
+    <div className="flex min-w-0 flex-col gap-2 wrap-anywhere">
       <div role="alert" className="text-status-failed-text">
         {previewErrorMessage(s, diagnostics?.kind ?? "launch_failed")}
       </div>
@@ -193,7 +193,7 @@ export function BrowserPreviewSetupCard({
   const choice = status && browserChoice(status, s, browser);
   return (
     <div className="flex h-full min-w-0 overflow-auto p-4">
-      <div className="m-auto flex w-full max-w-sm flex-col gap-4 text-sm [overflow-wrap:anywhere]">
+      <div className="m-auto flex w-full max-w-sm flex-col gap-4 text-sm wrap-anywhere">
         <Globe className="size-8 text-muted-foreground" aria-hidden />
         <h2 className="text-lg font-semibold">{s.title}</h2>
         <div className="flex flex-col gap-1 text-xs">

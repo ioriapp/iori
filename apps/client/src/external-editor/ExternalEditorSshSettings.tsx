@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { AsyncState } from "../components/AsyncState.tsx";
 import {
+  LoadRecovery,
+  useSettingsSnapshot,
   saveOnEnter,
   SectionSave,
   SettingsSection as Section,
@@ -38,10 +40,16 @@ export function ExternalEditorSshSettings({
   const hostKey = host.publicKey;
   const visible = state.enabled && localHostKey !== hostKey;
   useEffect(() => {
-    if (visible) void externalEditorStore.loadHostSshDestination(hostKey);
+    if (visible) void externalEditorStore.loadHostSshDestination(hostKey, true);
   }, [visible, hostKey]);
+  const destination = state.destinations.get(hostKey);
+  const saved = useSettingsSnapshot(
+    "sshDestination",
+    hostKey,
+    destination?.status === "ready" ? destination : undefined,
+  );
   if (!visible) return null;
-  const saved = state.destinations.get(hostKey);
+  const retry = () => void externalEditorStore.loadHostSshDestination(hostKey);
   const editor = resolveExternalEditorEntry({
     ...state,
     mode: "ssh",
@@ -57,14 +65,21 @@ export function ExternalEditorSshSettings({
     >
       <AsyncState
         compact
-        mode={saved?.status ?? "loading"}
+        mode={saved ? "ready" : (destination?.status ?? "loading")}
         skeletonRows={2}
         t={t}
         emptyTitle=""
         errorTitle={t("Could not load the SSH destination.")}
-        onRetry={() => void externalEditorStore.loadHostSshDestination(hostKey)}
+        onRetry={retry}
       >
-        {saved?.status === "ready" && (
+        {destination?.status === "error" && (
+          <LoadRecovery
+            message={t("Could not load the SSH destination.")}
+            retryLabel={t("Retry")}
+            onRetry={retry}
+          />
+        )}
+        {saved && (
           <DestinationEditor
             key={hostKey}
             saved={saved.value ?? ""}

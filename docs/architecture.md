@@ -67,9 +67,15 @@ Hostは応答を通知用の一時状態にだけ持ち、会話の保存はCLI�
 
 Clientの自己更新はHostとの通信から独立する。Reactは確認・取得・導入の小さなnativeのAPIと取得の進捗を使う。Windows・Linux・macOSではTauri公式updaterが取得と署名検証を行い、WindowsのNSISインストーラー、LinuxのAppImage、macOSの `iori.app` を使って更新する。macOSの更新用アーカイブは `darwin-aarch64` の `iori-macos-arm64.app.tar.gz` で、更新後にClientを再起動する。Linuxのdebは確認済みのbytesだけを本人限定の一時フォルダーへ置き、nativeが `pkexec dpkg -i` を1回実行し、成否に関わらず一時ファイルを回収する。取得先の正本は `release-source.txt` とし、buildに固定したHTTPSだけを許可する。WebUIは `iori-web` の更新で配信内容を切り替える。
 
-Windows・Linux（x64）とmacOS（Apple Silicon）のPCアプリでは、Tauriの `web_setup` がClientと同じバージョンの単体実行ファイルを取得・検証し、手動導入とは別のフォルダーで管理する。管理用のローカル通信でブラウザ登録やHost追加を行う。WebUIのURLの照合はHTTPSでリダイレクトを追わず、起動ごとのIDを比較する。Tailscaleは状態と転送設定の読み取りだけを行い、Funnel公開の検出時は導入・招待を拒否する。`iori-web` 自身も認証前に `Tailscale-Funnel-Request` を含む要求を拒否する。
+Windows・Linux（x64）とmacOS（Apple Silicon）のPCアプリでは、Tauriの `web_setup` が導入先に合うClientと同じバージョンの `iori-web` を取得し、配布物の署名と整合性を検証して、手動導入とは別のフォルダーで管理する。ローカルの管理通信は導入先マシン内に限定する。Linuxでは `systemd --user` で常駐させ、ログアウト後も動作するようにlingerの状態を確認する。アンインストール時にはlingerを変更しない。
 
-ClientからのSSH導入ではnativeがOpenSSHの子processとその終了待ちを持つ。取消は接続のIDを指定し、導入と撤去結果の読取りが互いの接続を止めない。確認入力はClient実行ファイルの補助モードからloopbackへ渡し、起動ごとに作る秘密値を示した接続だけを受ける。回答・鍵・招待をログへ残さず、接続先でClient同梱の補助をHost同梱Nodeで実行し、本人限定の手元接続からHostの情報と招待を受け取る。OpenSSH configの候補解析と応答行の解析はOSに依存しない部分としてdesktop共通に置き、LinuxのCIでも検査する。利用手順と対象は[Hostの導入と更新](design/host-install-update.md#別のマシンssh)に従う。
+[リモートLinuxサーバーのWebUI](design/self-hosted-webui.md#リモートlinuxサーバーssh)はx64を対象とする。PC側の管理一覧にはSSHの接続先やWebUIのURL、前回の確認日時などの公開情報だけを保存する。設定の表示では通信せず、ユーザーがサーバーを操作するときだけ既存のOpenSSH経由で接続する。SSH接続を閉じたあとも、ブラウザはHTTPSでサーバーに直接接続できる。
+
+サーバーでは署名検証済みの `iori-web manage-json` がローカル管理通信と、同じマシンの `iori-host` の照合・登録に必要な処理だけを担う。Node.jsに依存しない。Hostの招待や `relay.token` はサーバー内で扱い、SSHの応答やログに含めない。画面に表示するブラウザ用の招待はPCの管理一覧に保存しない。
+
+WebUIのURLの照合はHTTPSでリダイレクトを追わず、起動ごとのIDを比較する。Tailscaleの状態と転送設定は読み取り専用で、一時転送と常時転送を区別し、リモートの新規導入でServeを使う場合は常時転送を必須とする。Funnel公開の検出時は導入・招待を拒否する。`iori-web` 自身も認証前に `Tailscale-Funnel-Request` を含む要求を拒否する。手動指定のHTTPS URLを含むCookie共有の確認は[WebUIへのアクセス方法](design/self-hosted-webui.md#webuiへのアクセス方法)に従う。
+
+ClientからのHostのSSH導入ではnativeがOpenSSHの子processとその終了待ちを持つ。取消は接続のIDを指定し、導入と撤去結果の読取りが互いの接続を止めない。確認入力はClient実行ファイルの補助モードからloopbackへ渡し、起動ごとに作る秘密値を示した接続だけを受ける。回答・鍵・招待をログへ残さず、接続先でClient同梱の補助をHost同梱Nodeで実行し、本人限定の手元接続からHostの情報と招待を受け取る。OpenSSH configの候補解析と応答行の解析はOSに依存しない部分としてdesktop共通に置き、LinuxのCIでも検査する。利用手順と対象は[Hostの導入と更新](design/host-install-update.md#別のマシンssh)に従う。
 
 PCのClientでタブを別ウィンドウ（`WebviewWindow`）へ移動する時は、アプリ単一のnative状態でiroh接続とプロセス共有のアップロードセッションIDを共有し、二重接続とHost側のアップロード破棄を防ぐ。別ウィンドウはプロセス共有のHost接続を切断せず（接続の終了管理はメインウィンドウに一本化する）、終了時は自身の購読だけを止める。ウィンドウ生成はメインスレッドのデッドロックを避けるため非同期コマンドで行い、許可リスト（ラベル・イベント名）と専用capabilityで権限を絞る。`emit_to(EventTarget::webview_window(...))` で送るイベントはフロントエンドで `getCurrentWebviewWindow().listen()` により受信し、`native://foreground` や `native://window-chrome` も対象ウィンドウへ限定する。配置保存（`SavedLayout`）の書き手はメインウィンドウのみに固定し、別ウィンドウは専用キーへ状態を保存して復帰・起動時にマージする。Files・Gitタブはメイン↔別ウィンドウの移動・終了直前に最新状態（選択・表示位置・開閉・比率・下書き等）を同期フラッシュして引き渡し、復帰後に遅れて届いた通知で上書きしない。別ウィンドウからのAgent送信はメイン側での入力挿入の成否応答を待ち、キャンセル・上書き・失敗時は下書きを保持する。
 
@@ -290,6 +296,8 @@ PCアプリはWindows向けのNSISインストーラー、Linux向けのdebとAp
 macOS Hostは `~/.local/lib/iori-host` に本体を配置し、`~/Library/LaunchAgents/io.github.ioriapp.iori.host.plist` で本人のログインセッションに登録する。保存先は `~/Library/Application Support/iori-host` とし、初回導入時に絶対パスの `XDG_DATA_HOME` が指定されていればそちらを優先してLaunchAgentへ記録し、更新でも引き継ぐ。LaunchAgentの `AbandonProcessGroup` によりHostの再起動や更新でも同じバージョンのTerminalデーモンを継続する。
 
 配布物はRelease情報にバージョンと各配布物のSHA-256を載せ、Ed25519で署名する。公開鍵の正本は [release-public-key.txt](../release-public-key.txt) で、秘密鍵はリポジトリに入れない。Release情報の署名鍵、Tauri updaterの署名鍵、保管中のAPKの署名鍵、Windowsのコード署名、通信の鍵は別の鍵として扱う。
+
+Host一覧からの一括更新とClient更新後の連続更新は、Clientが対象のHostごとに確認・進行・結果を管理する。設定での選択は作業画面の選択から分離し、停止の確認待ちや失敗はほかのHostの更新に影響させない。
 
 Hostの更新と再起動は、登録済みClientから通常の認証済み要求で受け付ける。Hostは接続時に現在のバージョン・起動ごとの識別子・Terminalデーモンの継続可否を伝える。配布物の場所はserviceの有無とは独立して受け取り、バージョンの取得に使う。Linuxのservice名は自身のcgroupから得て、得られない時も通常のHostとして起動する。更新先はClient自身のバージョンで、Hostが配布物に固定したHTTPS配布元の同じtagを取得する。署名済みRelease情報のバージョン・デーモンのprotocol・配布物の大きさとSHA-256を確かめ、公開鍵と更新処理をHostの配布物に含める。
 

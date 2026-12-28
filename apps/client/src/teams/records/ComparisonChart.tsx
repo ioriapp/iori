@@ -1,3 +1,4 @@
+import { ItemButton } from "../../components/ui/item-button.tsx";
 import { useEffect, useId, useState } from "react";
 import type { CandidateSummary } from "@iori/protocol";
 import {
@@ -257,9 +258,9 @@ export function ComparisonChart({
           return (
             <Tooltip key={row.key}>
               <TooltipTrigger asChild>
-                <button
-                  type="button"
-                  className="group absolute size-8 -translate-x-1/2 translate-y-1/2 cursor-pointer rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                <ItemButton
+                  kind="inline"
+                  className="group absolute size-8 -translate-x-1/2 translate-y-1/2 rounded-md focus-visible:ring-offset-2"
                   data-iori-record-point={row.candidate.cli}
                   aria-label={group.map(candidateName).join(", ")}
                   aria-describedby={`${chartId}-number-${labelIndex}`}
@@ -274,7 +275,7 @@ export function ComparisonChart({
                       className="fill-muted-foreground stroke-background stroke-2 transition-colors group-hover:fill-foreground group-focus-visible:fill-foreground"
                     />
                   </svg>
-                </button>
+                </ItemButton>
               </TooltipTrigger>
               <TooltipContent
                 className="max-h-(--radix-tooltip-content-available-height) overflow-y-auto [&_.cli-icon-dark]:block [&_.cli-icon-light]:hidden dark:[&_.cli-icon-dark]:hidden dark:[&_.cli-icon-light]:block"
