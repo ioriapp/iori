@@ -127,7 +127,7 @@ function CommandInput({
 
 function CommandList({
   className,
-  showScrollbar = false,
+  showScrollbar = true,
   ...props
 }: React.ComponentProps<typeof CommandPrimitive.List> & {
   showScrollbar?: boolean

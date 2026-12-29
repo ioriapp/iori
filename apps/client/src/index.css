@@ -642,10 +642,10 @@ html[data-iori-density="comfortable"] {
 /* Motion gated on no-preference so reduced motion needs zero overrides */
 @media (prefers-reduced-motion: no-preference) {
   [data-slot="collapsible-content"][data-state="open"] {
-    animation: tree-expand 160ms cubic-bezier(0.16, 1, 0.3, 1);
+    animation: tree-expand 150ms cubic-bezier(0.16, 1, 0.3, 1);
   }
   [data-slot="collapsible-content"][data-state="closed"] {
-    animation: tree-collapse 140ms cubic-bezier(0.16, 1, 0.3, 1);
+    animation: tree-collapse 150ms cubic-bezier(0.16, 1, 0.3, 1);
   }
   .status-dot-pulse {
     animation: status-pulse 2s ease-in-out infinite;
@@ -782,14 +782,6 @@ html[data-iori-window-chrome] [data-slot="sidebar"][data-mobile="true"] {
 html[data-iori-window-chrome] [data-slot="dialog-content"] {
   top: calc(50% + var(--window-caption-height) / 2);
   max-height: calc(100dvh - 2rem - var(--window-caption-height));
-}
-
-@media (max-width: 767px) {
-  html[data-iori-window-chrome] .dialog-full-screen[data-slot="dialog-content"] {
-    top: var(--window-caption-height);
-    height: calc(100dvh - var(--window-caption-height));
-    max-height: none;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {

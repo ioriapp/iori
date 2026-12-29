@@ -2,14 +2,15 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { availableViews } from "./available-views.ts";
 
-test("PR / CI is available before the first PR, Issues only after Forge detection", () => {
-  assert.deepEqual(availableViews(false, true, false, [], []), ["files"]);
-  assert.deepEqual(availableViews(true, false, false, [], []), [
+test("PR / CI and Issues are available in every Git workspace before Forge detection", () => {
+  assert.deepEqual(availableViews(false, false, [], []), ["files"]);
+  assert.deepEqual(availableViews(true, false, [], []), [
     "files",
     "git",
     "ci",
+    "issues",
   ]);
-  assert.deepEqual(availableViews(true, true, true, [], []), [
+  assert.deepEqual(availableViews(true, true, [], []), [
     "preview",
     "files",
     "git",
@@ -20,7 +21,6 @@ test("PR / CI is available before the first PR, Issues only after Forge detectio
 test("existing views remain available while the Host is unavailable", () => {
   assert.deepEqual(
     availableViews(
-      false,
       false,
       false,
       [],

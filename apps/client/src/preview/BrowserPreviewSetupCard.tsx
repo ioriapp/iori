@@ -4,6 +4,11 @@ import type {
   BrowserPreviewStatus,
   DetectedSystemBrowser,
 } from "@iori/protocol";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "../components/ui/collapsible.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Input } from "../components/ui/input.tsx";
 import { Progress } from "../components/ui/progress.tsx";
@@ -206,7 +211,11 @@ export function LaunchError({
       diagnostics.kind,
     );
   return (
-    <div className="flex min-w-0 flex-col gap-2 wrap-anywhere">
+    <Collapsible
+      open={choosing}
+      onOpenChange={setChoosing}
+      className="flex min-w-0 flex-col gap-2 wrap-anywhere"
+    >
       <strong>
         {reinstall
           ? "Chrome for Testing"
@@ -259,17 +268,21 @@ export function LaunchError({
         >
           {s.retry}
         </Button>
-        <Button
-          variant="outline"
-          disabled={!preview.connected || !!preview.pending}
-          aria-expanded={choosing}
-          onClick={() => setChoosing(!choosing)}
-        >
-          {t("Choose another browser")}
-        </Button>
+        <CollapsibleTrigger asChild>
+          <Button
+            variant="outline"
+            disabled={!preview.connected || !!preview.pending}
+          >
+            {t("Choose another browser")}
+          </Button>
+        </CollapsibleTrigger>
       </div>
-      {choosing && <BrowserChoice strings={s} preview={preview} />}
-    </div>
+      <CollapsibleContent inert={!choosing}>
+        <div className="flex min-w-0 flex-col gap-2">
+          <BrowserChoice strings={s} preview={preview} />
+        </div>
+      </CollapsibleContent>
+    </Collapsible>
   );
 }
 
@@ -288,8 +301,8 @@ export function BrowserPreviewSetupCard({
   const browser = status?.detectedBrowsers[0];
   const choice = status && browserChoice(status, s, browser);
   return (
-    <div className="flex h-full min-w-0 overflow-auto p-4">
-      <div className="m-auto flex w-full max-w-sm flex-col gap-4 text-sm wrap-anywhere">
+    <div className="flex h-full min-w-0 items-start overflow-auto p-4 [scrollbar-gutter:stable]">
+      <div className="mx-auto flex w-full max-w-sm flex-col gap-4 text-sm wrap-anywhere">
         <Globe className="size-8 text-muted-foreground" aria-hidden />
         <h2 className="text-lg font-semibold">{s.title}</h2>
         <div className="flex flex-col gap-1 text-xs">
@@ -304,6 +317,16 @@ export function BrowserPreviewSetupCard({
             </div>
           )}
         </div>
+        {status?.state !== "installing" && (status || preview.loading) && (
+          <Button
+            className="self-start"
+            variant="ghost"
+            disabled={!status}
+            onClick={onOpenSettings}
+          >
+            {s.settings}
+          </Button>
+        )}
         <StatusFeedback strings={s} preview={preview} />
         {status?.state === "installing" ? (
           <InstallProgress strings={s} preview={preview} />
@@ -325,30 +348,20 @@ export function BrowserPreviewSetupCard({
                 </p>
               </div>
             )}
-            <div className="flex flex-wrap items-center gap-2">
-              {status?.state === "not_installed" && (
-                <Button
-                  disabled={!connected || !!pending}
-                  pending={pending === "browserPreview.install"}
-                  onClick={() =>
-                    browser
-                      ? preview.install("system", browser.path)
-                      : preview.install("managed")
-                  }
-                >
-                  {browser ? s.enableOpen : s.installOpen}
-                </Button>
-              )}
-              {(status || preview.loading) && (
-                <Button
-                  variant="ghost"
-                  disabled={!status}
-                  onClick={onOpenSettings}
-                >
-                  {s.settings}
-                </Button>
-              )}
-            </div>
+            {status?.state === "not_installed" && (
+              <Button
+                className="self-start"
+                disabled={!connected || !!pending}
+                pending={pending === "browserPreview.install"}
+                onClick={() =>
+                  browser
+                    ? preview.install("system", browser.path)
+                    : preview.install("managed")
+                }
+              >
+                {browser ? s.enableOpen : s.installOpen}
+              </Button>
+            )}
             {status?.state === "not_installed" && browser && (
               <Button
                 className="h-auto self-start text-wrap text-muted-foreground"

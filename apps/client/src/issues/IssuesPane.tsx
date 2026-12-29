@@ -52,7 +52,7 @@ import {
   loadIssueMarkdown,
   useLazySurface,
 } from "../files/use-lazy-surface.tsx";
-import { IssuesFailure } from "./IssuesFailure.tsx";
+import { IssuesFailure, issuesUnavailable } from "./IssuesFailure.tsx";
 import { ForgeAction, ForgeNotice } from "../forge/ForgeFailure.tsx";
 import { cn } from "../lib/utils.ts";
 import { useForgeTokenChange } from "../forge/forge-token-changes.ts";
@@ -440,6 +440,7 @@ function IssuesView({
   // A failed reload keeps the Issues already listed; otherwise it says why
   // where the list would be, without the empty list's sentence.
   const kept = Boolean(shown?.issues.length);
+  const unavailable = !kept && issuesUnavailable(listFailure?.error);
   const failure = listFailure && (
     <IssuesFailure
       subject="list"
@@ -503,7 +504,7 @@ function IssuesView({
           </Button>
         </span>
       </div>
-      {shown?.enabled !== false && (
+      {!unavailable && shown?.enabled !== false && (
         <div className="button-target-group flex min-w-0 flex-wrap items-center gap-2">
           <ToggleGroup
             type="single"
@@ -782,9 +783,11 @@ function IssuesView({
         </div>
       )}
       {selected === undefined ? (
-        <ForgeNotice>
-          <p>{t("Select an Issue to read it")}</p>
-        </ForgeNotice>
+        !unavailable && (
+          <ForgeNotice>
+            <p>{t("Select an Issue to read it")}</p>
+          </ForgeNotice>
+        )
       ) : (
         <div
           className={cn(

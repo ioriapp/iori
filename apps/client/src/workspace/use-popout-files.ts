@@ -132,6 +132,7 @@ export function usePopoutFiles({
   canPopout,
   theme,
   uiFontSize,
+  density,
   language,
   popoutCloseBehavior,
   readingViewPreferences,
@@ -156,6 +157,7 @@ export function usePopoutFiles({
   canPopout: boolean;
   theme: string;
   uiFontSize: number;
+  density: PopoutFilesPayload["density"];
   language: string;
   popoutCloseBehavior: PopoutCloseBehavior;
   scope: string;
@@ -238,6 +240,7 @@ export function usePopoutFiles({
     () => ({
       theme,
       uiFontSize,
+      density,
       locale: language,
       closeBehavior: popoutCloseBehavior,
       readingView: readingViewPreferences,
@@ -246,6 +249,7 @@ export function usePopoutFiles({
     [
       theme,
       uiFontSize,
+      density,
       language,
       popoutCloseBehavior,
       readingViewPreferences,

@@ -908,9 +908,14 @@ else {
     await client.request("forge.pr.ready", {
       path: forge.repository,
       number: 42,
+      url: pr.url,
     });
     await assert.rejects(
-      client.request("forge.pr.ready", { path: forge.repository, number: 77 }),
+      client.request("forge.pr.ready", {
+        path: forge.repository,
+        number: 77,
+        url: pr.url,
+      }),
     );
     assert.deepEqual(pr.labels, [{ name: "fix", color: "#aabbcc" }]);
     assert.deepEqual(pr.files, [
@@ -939,6 +944,44 @@ else {
         diffHunk: "@@ -11 +12 @@",
         inReplyToId: "1",
       },
+    );
+  }));
+
+test("リモート変更後に別リポジトリの同じ番号のDraftを解除しない", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const forge = await forgeFixture(t, dataRoot);
+    const { origin, repository: path, state } = forge;
+    await client.request("forge.token.set", { origin, token: forge.token });
+    forge.git("switch", "-c", "feature");
+    const draft = samplePull(origin, "feature", {
+      title: "WIP: Change",
+      draft: true,
+    });
+    state.pullPages = [[draft]];
+    const { pr } = await client.request("forge.pr", { path });
+    forge.git("remote", "set-url", "origin", `${origin}/owner/other.git`);
+    state.pullPages = [
+      [
+        {
+          ...draft,
+          html_url: `${origin}/owner/other/pulls/42`,
+          head: { ref: "feature", repo: { full_name: "owner/other" } },
+        },
+      ],
+    ];
+    const current = await client.request("forge.pr", { path });
+    assert.equal(current.canReady, true);
+    assert.equal(current.pr.number, pr.number);
+    assert.notEqual(current.pr.url, pr.url);
+    await assert.rejects(
+      client.request("forge.pr.ready", {
+        path,
+        number: pr.number,
+        url: pr.url,
+      }),
+    );
+    assert.ok(
+      !forge.requests.some(({ path }) => path.endsWith("/other/pulls/42")),
     );
   }));
 

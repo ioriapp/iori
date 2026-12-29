@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { type ComponentProps, useRef, useState } from "react";
 import { Status, Warning } from "../../components/flow/Notice.tsx";
 import { Button } from "../../components/ui/button.tsx";
 import {
@@ -53,10 +53,8 @@ export function ConfirmDialog({
         if (!open && !busy) onClose();
       }}
     >
-      <DialogContent
-        frame={
-          uninstall ? "work" : confirm === "update" ? "work-compact" : "confirm"
-        }
+      <ConfirmationContent
+        confirm={confirm}
         showCloseButton={false}
         onOpenAutoFocus={(event) => {
           event.preventDefault();
@@ -166,7 +164,19 @@ export function ConfirmDialog({
             )}
           </Button>
         </DialogFooter>
-      </DialogContent>
+      </ConfirmationContent>
     </Dialog>
   );
+}
+
+function ConfirmationContent({
+  confirm,
+  ...props
+}: Omit<ComponentProps<typeof DialogContent>, "frame"> & {
+  confirm: Confirmation;
+}) {
+  if (confirm === "uninstall") return <DialogContent {...props} frame="work" />;
+  if (confirm === "update")
+    return <DialogContent {...props} frame="work-compact" />;
+  return <DialogContent {...props} frame="confirm" />;
 }

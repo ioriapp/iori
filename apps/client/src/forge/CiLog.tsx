@@ -14,7 +14,6 @@ import {
 import {
   AlertCircle,
   ChevronDown,
-  ChevronRight,
   ChevronUp,
   ExternalLink,
   Search,
@@ -34,6 +33,7 @@ import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import {
   Collapsible,
+  CollapsibleChevron,
   CollapsibleContent,
   CollapsibleTrigger,
 } from "../components/ui/collapsible.tsx";
@@ -312,11 +312,7 @@ function Steps({
             aria-expanded={open}
             data-iori-action="ci-steps-toggle"
           >
-            {open ? (
-              <ChevronDown size={13} className="shrink-0" aria-hidden="true" />
-            ) : (
-              <ChevronRight size={13} className="shrink-0" aria-hidden="true" />
-            )}
+            <CollapsibleChevron className="size-3.25" />
             <span>Steps</span>
             <span className="font-normal text-muted-foreground">
               {steps.length}

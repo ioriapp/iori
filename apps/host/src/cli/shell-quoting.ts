@@ -2,6 +2,7 @@
 // tui-agent-startup-shell.ts and node-cli-command-resolution.ts.
 // Copyright (c) 2026 Lovecast Inc.; MIT license: ./ORCA-LICENSE.txt.
 import { win32 } from "node:path";
+import { stripBashComments } from "@iori/protocol";
 import type { ShellDefinition } from "../terminal/platform.ts";
 export function shellDialect(
   shell: ShellDefinition,
@@ -65,7 +66,8 @@ export function formatShellCommand(
 ): string {
   const dialect = shellDialect(shell);
   const call = options.commandLine ? command : invocation(command, shell);
-  const raw = options.rawArguments ? " " + options.rawArguments : "";
+  const userArguments = stripBashComments(options.rawArguments ?? "", shell.id);
+  const raw = userArguments ? " " + userArguments : "";
   const words = (quote: (arg: string) => string) =>
     args.length ? " " + args.map(quote).join(" ") : "";
   if (dialect === "posix" || options.stored)

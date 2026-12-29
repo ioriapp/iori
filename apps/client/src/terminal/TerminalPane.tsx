@@ -1302,17 +1302,26 @@ export function TerminalPane({
     const onNativeCopy = terminalCopyHandler(terminal);
     mount.addEventListener("copy", onNativeCopy, true);
     const detachTouchCoordinates = attachTerminalTouchCoordinates(terminal);
-    // A lost WebGL context (an app sent to the background, too many contexts)
-    // falls back to xterm's DOM renderer instead of leaving a frozen screen.
-    const webgl = new WebglAddon();
-    let webglActive = true;
-    webgl.onContextLoss(() => {
-      webglActive = false;
-      webgl.dispose();
-    });
-    terminal.loadAddon(webgl);
+    // Keep xterm's DOM renderer if WebGL 2 is unavailable or the context is lost.
+    let webgl: WebglAddon | undefined;
+    const disposeWebgl = () => {
+      const addon = webgl;
+      webgl = undefined;
+      try {
+        addon?.dispose();
+      } catch {
+        // xterm registers the addon before activation, which may fail partway.
+      }
+    };
+    try {
+      webgl = new WebglAddon();
+      webgl.onContextLoss(disposeWebgl);
+      terminal.loadAddon(webgl);
+    } catch {
+      disposeWebgl();
+    }
     refreshFontRef.current = () => {
-      if (webglActive) webgl.clearTextureAtlas();
+      webgl?.clearTextureAtlas();
       terminal.refresh(0, terminal.rows - 1);
     };
     activateOrcaTerminalUnicodeProvider(terminal as never);

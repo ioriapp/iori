@@ -61,6 +61,33 @@ test("/model のメニューを Esc で閉じて空欄に戻ると保留を解�
   assert.equal(guard.blocksDelivery, false);
 });
 
+test("候補メニューで入力行が上下しても /mo を Backspace で全消去すると保留を解除する", () => {
+  const guard = new UserInputGuard();
+  const empty = {
+    ...screen,
+    cursorY: 3,
+    visibleLines: ["reply", "Working 1s", "────", "> "],
+  };
+  guard.input("/mo", empty, 80);
+  for (const draft of ["/m", "/"]) {
+    assert.ok(guard.input("\x7f"));
+    guard.screenSettled({
+      ...screen,
+      cursorX: screen.cursorX + draft.length,
+      visibleLines: ["────", "> " + draft, "/model"],
+    });
+    assert.ok(guard.blocksDelivery);
+  }
+  assert.ok(guard.input("\x7f"));
+  guard.screenSettled({
+    ...empty,
+    cursorY: 4,
+    visibleLines: ["reply", "more", "Working 2s", "────", "> "],
+  });
+  assert.equal(guard.userTyping, false);
+  assert.equal(guard.blocksDelivery, false);
+});
+
 test("応答の中断で Esc が下書きを復元すると報告を保留する", () => {
   const guard = new UserInputGuard();
   guard.input("draft", screen);
@@ -218,6 +245,70 @@ test("スクロール・フォーカス・マウス・端末の応答はキー�
   ])
     assert.equal(isUserKey(data), false);
 });
+
+for (const [name, input, cursorY, visibleLines] of [
+  ["複数行の入力", "未送信の原稿\n\nX", 4, ["log", "", "未送信の原稿"]],
+  // The pasted text can itself match the output above the empty prompt.
+  ["複数行の貼り付け", "\x1b[200~log\r\rX\x1b[201~", 4, ["log", "", "log"]],
+  // On a scrolled eight-column terminal the wrapped row of spaces is trimmed.
+  ["長文の折り返し", "abcdefgh12345678        X", 3, ["abcdefgh", "12345678"]],
+] as const)
+  test(
+    name + "で末尾の Backspace 後も前の行に下書きがあれば全消去まで保留する",
+    () => {
+      const guard = new UserInputGuard();
+      const empty = {
+        ...screen,
+        cursorX: 0,
+        cursorY: 2,
+        visibleLines: ["log"],
+      };
+      guard.input(input, empty, name === "長文の折り返し" ? 8 : 80);
+      assert.ok(guard.input("\x7f"));
+      guard.screenSettled({
+        ...empty,
+        cursorY,
+        visibleLines: [...visibleLines],
+      });
+      assert.ok(guard.blocksDelivery);
+      assert.ok(guard.input("\x15"));
+      guard.screenSettled(empty);
+      assert.ok(!guard.blocksDelivery);
+    },
+  );
+
+for (const edit of ["x → Backspace", "Shift+Tab", "Ctrl+U"])
+  test(
+    "スピナー・応答・ステータスの更新中も " + edit + " で空欄なら解除する",
+    () => {
+      const empty = {
+        ...screen,
+        cursorY: 3,
+        visibleLines: ["reply", "Working 1s", "────", "> ", "────", "10%"],
+      };
+      for (const [above, status] of [
+        [["reply", "Working 2s"], "10%"],
+        [["reply", "more", "Working 1s"], "10%"],
+        [["reply", "Working 1s"], "20%"],
+      ] as const) {
+        const guard = new UserInputGuard();
+        if (edit === "Shift+Tab") assert.ok(guard.input("\x1b[Z", empty));
+        else if (edit === "Ctrl+U") {
+          guard.input("draft", empty, 80);
+          assert.ok(guard.input("\x15"));
+        } else {
+          guard.input("x", empty);
+          assert.ok(guard.input("\x7f"));
+        }
+        guard.screenSettled({
+          ...empty,
+          cursorY: above.length + 1,
+          visibleLines: [...above, "────", "> ", "────", status],
+        });
+        assert.equal(guard.blocksDelivery, false);
+      }
+    },
+  );
 
 test("行数が変わっても Backspace で空欄へ戻れば解除し、桁数変更で比較を無効にする", () => {
   const guard = new UserInputGuard();

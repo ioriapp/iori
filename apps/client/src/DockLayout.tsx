@@ -284,9 +284,35 @@ function DockPanel(panel: IDockviewPanelProps<{ tabId: string }>) {
     );
     return () => listener.dispose();
   }, [panel.api]);
+  const tab = tabs.find((item) => item.id === panel.params.tabId);
+  // After fromJSON, Dockview can track focus on a hidden sibling's overlay.
+  // Listen on the actual panel DOM, including retained editors mounted here
+  // via a portal, but excluding menus and dialogs mounted outside the panel.
+  useLayoutEffect(() => {
+    const element = content.current;
+    if (!element) return;
+    const activate = (event: FocusEvent | PointerEvent) => {
+      if (
+        panel.api.isVisible &&
+        !panel.api.isActive &&
+        event.target instanceof Node &&
+        element.contains(event.target)
+      )
+        panel.api.setActive();
+    };
+    // Some controls prevent mousedown's default focus change.
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.button === 0) activate(event);
+    };
+    element.addEventListener("focusin", activate, true);
+    element.addEventListener("pointerdown", onPointerDown, true);
+    return () => {
+      element.removeEventListener("focusin", activate, true);
+      element.removeEventListener("pointerdown", onPointerDown, true);
+    };
+  }, [content, panel.api, tab?.id]);
   // Terminals consume their own requests once xterm is mounted. Other
   // views focus the panel itself.
-  const tab = tabs.find((item) => item.id === panel.params.tabId);
   const focusNonce =
     focusRequest?.tabId === panel.params.tabId ? focusRequest.nonce : undefined;
   useEffect(() => {

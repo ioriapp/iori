@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -13,12 +14,14 @@ import { cn } from "cn";
 import { Button } from "./components/ui/button.tsx";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "./components/ui/dialog.tsx";
+import type { FilesAppearance } from "./files-appearance.ts";
 import { FilesPane, type FilesFlush } from "./files/FilesPane.tsx";
 import { QuickOpenDialog } from "./files/QuickOpenDialog.tsx";
 import { FileTransferDialogs } from "./files/FileUploads.tsx";
@@ -241,8 +244,6 @@ export class PopoutConnection implements HostConnections {
   }
 }
 
-type Appearance = { theme: string; uiFontSize: number; locale: string };
-
 /** The View shown now, from the payload and what the main window has sent since. */
 type Session = {
   /** Tells one shown tab from the next, even for the same Host and folder. */
@@ -261,7 +262,12 @@ type RequestName =
 /** undefined while loading; "unavailable" when there is nothing usable to show. */
 type Shown = Session | "unavailable" | "missingHost" | undefined;
 
-export function useAppearance({ theme, uiFontSize, locale }: Appearance) {
+export function useAppearance({
+  theme,
+  uiFontSize,
+  locale,
+  density = "standard",
+}: FilesAppearance) {
   const [systemDark, setSystemDark] = useState(
     () => window.matchMedia("(prefers-color-scheme: dark)").matches,
   );
@@ -272,7 +278,7 @@ export function useAppearance({ theme, uiFontSize, locale }: Appearance) {
     query.addEventListener("change", update);
     return () => query.removeEventListener("change", update);
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const root = document.documentElement;
     root.classList.toggle(
       "dark",
@@ -280,15 +286,17 @@ export function useAppearance({ theme, uiFontSize, locale }: Appearance) {
     );
     root.lang = locale.toLowerCase().startsWith("ja") ? "ja" : "en";
     root.style.fontSize = `${uiFontSize}px`;
-  }, [theme, uiFontSize, locale, systemDark]);
+    root.dataset.ioriDensity = density;
+  }, [theme, uiFontSize, locale, density, systemDark]);
 }
 
 /** The window a View moves to: the View itself, and the way back to the main window. */
 export function PopoutFilesApp() {
   const [shown, setShown] = useState<Shown>();
-  const [appearance, setAppearance] = useState<Appearance>(() => ({
+  const [appearance, setAppearance] = useState<FilesAppearance>(() => ({
     theme: "system",
     uiFontSize: 16,
+    density: "standard",
     locale: navigator.language,
   }));
   const [defaultEditorId, setDefaultEditorId] = useState<string>();
@@ -414,6 +422,7 @@ export function PopoutFilesApp() {
     setAppearance({
       theme: payload.theme,
       uiFontSize: payload.uiFontSize,
+      density: payload.density,
       locale: payload.locale,
     });
     const [initial, forgotten] = await Promise.all([
@@ -588,6 +597,7 @@ export function PopoutFilesApp() {
       setAppearance({
         theme: message.theme,
         uiFontSize: message.uiFontSize,
+        density: message.density,
         locale: message.locale,
       });
       return;
@@ -794,11 +804,13 @@ export function PopoutFilesApp() {
           setStopPrompt(undefined);
         }}
       >
-        <DialogContent data-iori-dialog="popout-transfers">
+        <DialogContent frame="work-compact" data-iori-dialog="popout-transfers">
           <DialogHeader>
             <DialogTitle>
               {t(savingZip ? "Saving the ZIP file" : "Cancel file transfers?")}
             </DialogTitle>
+          </DialogHeader>
+          <DialogBody>
             <DialogDescription>
               {t(
                 savingZip
@@ -806,7 +818,7 @@ export function PopoutFilesApp() {
                   : "Files are still being transferred. Leaving this window cancels the transfers.",
               )}
             </DialogDescription>
-          </DialogHeader>
+          </DialogBody>
           <DialogFooter>
             <Button
               variant="outline"

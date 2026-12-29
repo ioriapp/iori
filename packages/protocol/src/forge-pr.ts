@@ -84,7 +84,7 @@ export const forgePrMethods = {
     hostResult<ForgePrView>(),
   ),
   "forge.pr.ready": method(
-    v.object({ path: pathSchema, number: integer(1) }),
+    v.object({ path: pathSchema, number: integer(1), url: requiredText }),
     hostResult<{ ready: boolean }>(),
   ),
   "forge.pr.create": method(

@@ -16,15 +16,19 @@ async function verticalPositions(...elements: Locator[]) {
 
 async function updateFrame(dialog: Locator) {
   const close = dialog.getByRole("button", { name: /^(Cancel|Close)$/ });
-  const [y, closeBox] = await Promise.all([
+  const footer = dialog.locator('[data-slot="dialog-footer"]');
+  const [y, first, last, frame] = await Promise.all([
     verticalPositions(
       dialog,
       dialog.getByRole("heading", { name: "Update iori Host", exact: true }),
       close,
     ),
     close.boundingBox(),
+    footer.getByRole("button").last().boundingBox(),
+    footer.boundingBox(),
   ]);
-  return { y, closeX: closeBox!.x };
+  expect(last!.x + last!.width).toBe(frame!.x + frame!.width);
+  return { y, x: [first!.x, last!.x] };
 }
 
 type ButtonBox = { x: number; y: number; width: number; height: number };
@@ -201,6 +205,7 @@ test(
       name: "Update (1)",
       exact: true,
     });
+    await expect(update).toBeVisible();
     const initial = await updateFrame(dialog);
     const bar = dialog.getByRole("progressbar");
     await expect(bar).toHaveCount(0);
@@ -208,8 +213,8 @@ test(
     await update.click();
     await expect(bar).toBeVisible();
     await expect(bar).not.toHaveAttribute("aria-valuenow");
-    expect(await updateFrame(dialog)).toEqual(initial);
     await expect(update).toBeHidden();
+    expect((await updateFrame(dialog)).y).toEqual(initial.y);
     await app.faults.clear();
     await expect(update).toBeVisible();
     await expect(bar).toHaveCount(1);
@@ -269,17 +274,20 @@ test(
     await bulk.click();
     const dialog = page.getByRole("dialog", { name: "Update iori Host" });
     await app.faults.fail("host.update");
+    const confirm = dialog.getByRole("button", { name: "Update (1)" });
+    await expect(confirm).toBeVisible();
     const initial = await updateFrame(dialog);
-    await dialog.getByRole("button", { name: "Update (1)" }).click();
+    await confirm.click();
     await expect(dialog.getByText("Could not update iori Host")).toBeVisible();
-    expect(await updateFrame(dialog)).toEqual(initial);
+    const failed = await updateFrame(dialog);
+    expect(failed.y).toEqual(initial.y);
     await app.faults.clear();
     await dialog.getByRole("button", { name: "Retry" }).click();
     await expect(dialog.getByRole("progressbar")).toBeVisible();
-    expect(await updateFrame(dialog)).toEqual(initial);
+    expect(await updateFrame(dialog)).toEqual(failed);
     await host.releaseAsset();
     await expect(dialog.getByText("Could not update iori Host")).toBeVisible();
-    expect(await updateFrame(dialog)).toEqual(initial);
+    expect(await updateFrame(dialog)).toEqual(failed);
     await dialog.getByRole("button", { name: "Close" }).click();
     await app.faults.fail("host.update");
     await update.click();

@@ -1,3 +1,9 @@
+import {
+  Collapsible,
+  CollapsibleTrigger,
+  CollapsibleContent,
+  CollapsibleChevron,
+} from "../components/ui/collapsible.tsx";
 import { ItemButton } from "../components/ui/item-button.tsx";
 import {
   useCallback,
@@ -9,8 +15,6 @@ import {
 } from "react";
 import {
   CaseSensitive,
-  ChevronDown,
-  ChevronRight,
   CircleAlert,
   FileCode,
   Folder,
@@ -87,13 +91,16 @@ function highlightMatchText(
   if (end <= start) return text;
   return (
     <>
-      <span dir="rtl" className="min-w-0 max-w-max flex-1 truncate">
+      <span
+        dir="rtl"
+        className="min-w-0 max-w-max flex-1 overflow-hidden text-ellipsis whitespace-pre"
+      >
         <bdi dir="ltr">{text.slice(0, start)}</bdi>
       </span>
-      <mark className="max-w-full shrink-0 truncate rounded-xs bg-status-waiting/35 text-foreground">
+      <mark className="max-w-full shrink-0 overflow-hidden text-ellipsis whitespace-pre rounded-xs bg-status-waiting/35 text-foreground">
         {text.slice(start, end)}
       </mark>
-      <span className="min-w-0 max-w-max flex-1 truncate">
+      <span className="min-w-0 max-w-max flex-1 overflow-hidden text-ellipsis whitespace-pre">
         {text.slice(end)}
       </span>
     </>
@@ -458,65 +465,62 @@ export function WorkspaceSearchPane({
             {groups.map((group) => {
               const isCollapsed = collapsed.has(group.path);
               return (
-                <div key={group.path} className="flex flex-col" role="listitem">
-                  <ItemButton
-                    kind="row"
-                    aria-expanded={!isCollapsed}
-                    className="w-full items-center gap-1.5 px-2 py-1 text-xs hover:bg-accent/60 focus-visible:bg-accent mobile:min-h-10 [@media(pointer:coarse)]:min-h-10"
-                    onClick={() => toggleGroup(group.path)}
-                    title={group.path}
+                <Collapsible
+                  key={group.path}
+                  className="flex flex-col"
+                  role="listitem"
+                  open={!isCollapsed}
+                  onOpenChange={() => toggleGroup(group.path)}
+                >
+                  <CollapsibleTrigger asChild>
+                    <ItemButton
+                      kind="row"
+                      className="w-full items-center gap-1.5 px-2 py-1 text-xs hover:bg-accent/60 focus-visible:bg-accent mobile:min-h-10 [@media(pointer:coarse)]:min-h-10"
+                      title={group.path}
+                    >
+                      <CollapsibleChevron open={!isCollapsed} muted />
+                      <FileCode
+                        className="size-3.5 shrink-0 text-muted-foreground"
+                        aria-hidden="true"
+                      />
+                      <FileName
+                        className="font-medium text-foreground"
+                        name={group.name}
+                        parent={group.parent}
+                      />
+                      <span className="ml-auto shrink-0 rounded-sm bg-muted/60 px-1.5 py-0.25 text-2xs tabular-nums text-muted-foreground">
+                        {group.matches.length}
+                      </span>
+                    </ItemButton>
+                  </CollapsibleTrigger>
+                  <CollapsibleContent
+                    inert={isCollapsed}
+                    className="flex flex-col overflow-hidden"
                   >
-                    {isCollapsed ? (
-                      <ChevronRight
-                        className="size-3.5 shrink-0 text-muted-foreground"
-                        aria-hidden="true"
-                      />
-                    ) : (
-                      <ChevronDown
-                        className="size-3.5 shrink-0 text-muted-foreground"
-                        aria-hidden="true"
-                      />
-                    )}
-                    <FileCode
-                      className="size-3.5 shrink-0 text-muted-foreground"
-                      aria-hidden="true"
-                    />
-                    <FileName
-                      className="font-medium text-foreground"
-                      name={group.name}
-                      parent={group.parent}
-                    />
-                    <span className="ml-auto shrink-0 rounded-sm bg-muted/60 px-1.5 py-0.25 text-2xs tabular-nums text-muted-foreground">
-                      {group.matches.length}
-                    </span>
-                  </ItemButton>
-                  {!isCollapsed && (
-                    <div className="flex flex-col">
-                      {group.matches.map((match) => (
-                        <ItemButton
-                          kind="row"
-                          key={`${match.path}:${match.line}:${match.column}`}
-                          data-iori-action="workspace-search-match"
-                          data-iori-file={match.path}
-                          data-iori-line={match.line}
-                          className="w-full items-baseline gap-2 py-0.5 pr-2.5 pl-7 font-mono text-xs text-foreground hover:bg-accent/60 focus-visible:bg-accent mobile:min-h-10 [@media(pointer:coarse)]:min-h-10 [@media(pointer:coarse)]:items-center"
-                          onClick={() => onSelectMatch(match.path, match.line)}
-                        >
-                          <span className="w-8 shrink-0 text-right text-2xs tabular-nums text-muted-foreground">
-                            {match.line}
-                          </span>
-                          <span className="flex min-w-0 flex-1 whitespace-pre">
-                            {highlightMatchText(
-                              match.text,
-                              match.previewColumn,
-                              match.length,
-                            )}
-                          </span>
-                        </ItemButton>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                    {group.matches.map((match) => (
+                      <ItemButton
+                        kind="row"
+                        key={`${match.path}:${match.line}:${match.column}`}
+                        data-iori-action="workspace-search-match"
+                        data-iori-file={match.path}
+                        data-iori-line={match.line}
+                        className="w-full items-baseline gap-2 py-0.5 pr-2.5 pl-7 font-mono text-xs text-foreground hover:bg-accent/60 focus-visible:bg-accent mobile:min-h-10 [@media(pointer:coarse)]:min-h-10 [@media(pointer:coarse)]:items-center"
+                        onClick={() => onSelectMatch(match.path, match.line)}
+                      >
+                        <span className="w-8 shrink-0 text-right text-2xs tabular-nums text-muted-foreground">
+                          {match.line}
+                        </span>
+                        <span className="flex min-w-0 flex-1 whitespace-pre">
+                          {highlightMatchText(
+                            match.text,
+                            match.previewColumn,
+                            match.length,
+                          )}
+                        </span>
+                      </ItemButton>
+                    ))}
+                  </CollapsibleContent>
+                </Collapsible>
               );
             })}
           </div>

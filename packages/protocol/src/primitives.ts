@@ -12,6 +12,8 @@ export const errorCodes = [
   "not_a_file",
   "not_a_directory",
   "not_git_repository",
+  "no_remote",
+  "no_forge",
   "git_failed",
   "permission_denied",
   "read_failed",

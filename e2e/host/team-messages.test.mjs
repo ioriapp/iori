@@ -869,6 +869,33 @@ test("/model のメニューを Esc で閉じると子の報告が届く", (t) =
     assert.equal(await pending(), undefined);
   }));
 
+test("候補メニューで入力行が上下しても /mo を全消去すると子の報告が届く", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const { parent, child, pending } = await notificationTeam(
+      client,
+      dataRoot,
+      "completion",
+    );
+    await parent.output("Working 1s\r\n────\r\n> ");
+    await parent.input("/mo");
+    await parent.output("> /mo\x1b7\r\n/model");
+    await parent.input("\x7f");
+    await parent.output("> /m\x1b7\r\n/model");
+    await child.submit(
+      JSON.stringify({
+        id: "report",
+        command: ["report", "--body", "Completed"],
+      }),
+      "report",
+    );
+    await child.output("ACTOR_RESULT:report:");
+    assert.equal((await pending())?.items.length, 1);
+    await parent.input("\x7f\x7f");
+    await parent.output("Working 2s\r\n────\r\n> ");
+    await parent.output(/SUBMITTED:\[iori\].+reported/u);
+    assert.equal(await pending(), undefined);
+  }));
+
 test("空欄で Esc と Ctrl+T を押した後も子の報告が届く", (t) =>
   runHostTest(t, async ({ client, dataRoot }) => {
     const { parent, report, pending } = await notificationTeam(
@@ -946,6 +973,33 @@ for (const [name, key] of [
       );
     }));
 
+test("複数行の下書きの末尾を Backspace で消しても Enter まで報告を保留する", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const { parent, child, report, pending } = await notificationTeam(
+      client,
+      dataRoot,
+      "multiline",
+    );
+    await parent.output("EDITOR_READY\r\n\r\n");
+    await parent.input("未送信の原稿\n\nX");
+    await parent.output("未送信の原稿\r\n\r\nX");
+    await report();
+    assert.equal((await pending())?.items.length, 1);
+    await parent.input("\x7f");
+    await parent.output("X\b \b");
+    // Let the child finish its turn while the parent redraw settles.
+    await child.submit(JSON.stringify({ id: "done", hook: "Stop" }), "done");
+    await child.output("ACTOR_HOOK:done");
+    assert.equal((await pending())?.items.length, 1);
+    await parent.input("\r");
+    const output = await parent.output(/SUBMITTED:\[iori\].+reported/u);
+    assert.match(
+      output,
+      /SUBMITTED:未送信の原稿\r?\n\r?\n\r?\n.*SUBMITTED:\[iori\].+reported/su,
+    );
+    assert.equal(await pending(), undefined);
+  }));
+
 test("入力中の親への報告は子の応答を止めず、親の Enter の後に届く", (t) =>
   runHostTest(t, async ({ client, dataRoot }) => {
     const { parent, report, pending } = await notificationTeam(
@@ -992,6 +1046,28 @@ test("kitty の Ctrl+C で全消去してキーを離すと保留していた報
     await parent.output(/SUBMITTED:\[iori\].+reported/u);
     assert.equal(await pending(), undefined);
   }));
+
+for (const edit of ["x → Backspace", "Shift+Tab"])
+  test("スピナーの表示中に " + edit + " で空欄に戻ると子の報告が届く", (t) =>
+    runHostTest(t, async ({ client, dataRoot }) => {
+      const { parent, report, pending } = await notificationTeam(
+        client,
+        dataRoot,
+        "spinner",
+      );
+      if (edit === "Shift+Tab") {
+        await parent.input("\x1b[Z");
+        await report();
+      } else {
+        await parent.input("x");
+        await report();
+        assert.equal((await pending())?.items.length, 1);
+        await parent.input("\x7f");
+      }
+      await parent.output(/SUBMITTED:\[iori\].+reported/u);
+      assert.equal(await pending(), undefined);
+    }),
+  );
 
 for (const draft of ["", "draft"])
   test(`Backspace 後の再描画で${draft ? "下書きがあれば Enter まで通知を保留する" : "空欄に戻ると保留した通知が届く"}`, (t) =>

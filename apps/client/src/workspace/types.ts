@@ -7,6 +7,7 @@ import type {
   TerminalEvent,
   TerminalListResult,
 } from "@iori/protocol";
+import type { Preferences } from "../settings/shared.tsx";
 import type { MobileListNavigation } from "../MobileListBack.tsx";
 import type { AttentionItem } from "../attention.ts";
 import type { ConnectionState } from "../connection.ts";
@@ -67,6 +68,7 @@ export type WorkspaceFrameProps = {
   language: string;
   theme: string;
   uiFontSize: number;
+  density: NonNullable<Preferences["density"]>;
   onClisChanged: (hostKey: string) => void;
   clisRevision: number;
   onBackHandler: (handler: () => boolean) => void;

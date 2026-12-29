@@ -52,7 +52,7 @@ import {
   type createWorkspaceStore,
 } from "../workspace-state.ts";
 import { queueTerminalInput } from "../terminal/terminal-input.ts";
-import { resolveAgentTargets } from "./agent-targets.ts";
+import { resolveAgentTargets, resolveLaunchWorktree } from "./agent-targets.ts";
 import { terminalWorkspacePath } from "./use-host-data.ts";
 import type { useWorkspaceSelection } from "./use-workspace-navigation.ts";
 import { scopeKey } from "./types.ts";
@@ -65,6 +65,7 @@ import type {
 
 export function useWorkspaceRouting({
   hosts,
+  showMissingWorkspace,
   connectedHosts,
   allFolders,
   sidebarFolders,
@@ -114,6 +115,7 @@ export function useWorkspaceRouting({
   registerFilesFlush,
 }: {
   hosts: HostInfo[];
+  showMissingWorkspace: (name: string) => void;
   connectedHosts: string[];
   allFolders: { host: HostInfo; folder: FolderHistoryItem }[];
   sidebarFolders: { host: HostInfo; folder: FolderHistoryItem }[];
@@ -938,25 +940,20 @@ export function useWorkspaceRouting({
       },
       launchCli: (path) => {
         if (!selectedTarget) return;
-        if (!samePath(selectedTarget.worktree.path, path)) {
-          if (!targetFolder) return;
-          const worktree = worktreesOf(targetFolder).find((item) =>
-            samePath(item.path, path),
-          );
-          if (worktree)
-            openTarget(selectedTarget.host, targetFolder, worktree, true, {
-              onOpen: () =>
-                setPendingStart(
-                  scopeKey(
-                    selectedTarget.host.publicKey,
-                    targetFolder.workspacePath,
-                    worktree.path,
-                  ),
-                ),
-            });
+        if (samePath(selectedTarget.worktree.path, path)) {
+          openLauncher();
           return;
         }
-        openLauncher();
+        const { host } = selectedTarget;
+        const target = resolveLaunchWorktree(allFolders, host.publicKey, path);
+        if (!target) return showMissingWorkspace(basename(path));
+        const { folder, worktree } = target;
+        openTarget(host, folder, worktree, true, {
+          onOpen: () =>
+            setPendingStart(
+              scopeKey(host.publicKey, folder.workspacePath, worktree.path),
+            ),
+        });
       },
       openTerminalInFolder,
       worktrees: targetWorktrees,
@@ -1011,7 +1008,8 @@ export function useWorkspaceRouting({
       sendTextToTerminal,
       openLauncher,
       openTarget,
-      targetFolder,
+      allFolders,
+      showMissingWorkspace,
       openTerminalInFolder,
       targetWorktrees,
       selectReadingWorktree,

@@ -599,7 +599,7 @@ export function WorkspaceBody({
     );
   }
 
-  if (!layoutReady || pendingOpen) return null;
+  if (!layoutReady) return null;
 
   const withPanels = (layout: ReactNode) => (
     <RetainedPanels
@@ -612,6 +612,9 @@ export function WorkspaceBody({
       {layout}
     </RetainedPanels>
   );
+
+  // A deferred Board selection must not discard editors in the current layout.
+  if (pendingOpen) return withPanels(null);
 
   if (isMobile) {
     const worktreeTerminals = sessionsFor(currentHostKey, target.worktree.path);

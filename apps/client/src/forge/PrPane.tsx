@@ -5,6 +5,7 @@ import { translator } from "../i18n.ts";
 import {
   useEffect,
   useState,
+  useSyncExternalStore,
   useLayoutEffect,
   useRef,
   type FormEvent,
@@ -33,6 +34,12 @@ import type {
 } from "@iori/protocol";
 import { AsyncState } from "../components/AsyncState.tsx";
 import { Badge } from "../components/ui/badge.tsx";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+  CollapsibleChevron,
+} from "../components/ui/collapsible.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Checkbox } from "../components/ui/checkbox.tsx";
 import { Input } from "../components/ui/input.tsx";
@@ -319,11 +326,18 @@ function PrDetailView({
                         const response = await connection.requestHost(
                           hostKey,
                           "forge.pr.ready",
-                          { path: root, number: pr.number },
+                          { path: root, number: pr.number, url: pr.url },
                         );
                         if (response?.ok && response.result.ready) {
                           onReload();
                           setReadyFailed(undefined);
+                        } else if (
+                          response &&
+                          !response.ok &&
+                          response.error.code === "git_failed"
+                        ) {
+                          setReadyFailed("unsupported");
+                          onReload();
                         } else
                           setReadyFailed(
                             !response ||
@@ -837,12 +851,14 @@ function PrCreateForm({
 
   const [title, setTitle] = useState(prView.preview?.subject ?? "");
   const [comparison, setComparison] = useState(prView.preview);
-  const [issues, setIssues] = useState<
-    Array<{ number: number; title: string }>
-  >([]);
-  const [suggest, setSuggest] = useState(false);
+  const [issues, setIssues] =
+    useState<Array<{ number: number; title: string }>>();
+  const [suggest, setSuggest] = useState(0);
+  const connected = useSyncExternalStore(connection.subscribe, () =>
+    connection.getSnapshot().connectedHosts.includes(hostKey),
+  );
   useEffect(() => {
-    if (!suggest) return;
+    if (!suggest || !connected || issues) return;
     const controller = new AbortController();
     void requestIssues(
       hostKey,
@@ -855,7 +871,7 @@ function PrCreateForm({
       })
       .catch(() => {});
     return () => controller.abort();
-  }, [hostKey, root, suggest]);
+  }, [hostKey, root, suggest, connected, issues]);
   const [base, setBase] = useState(initialBase);
   const [body, setBody] = useState(prView.preview?.template ?? "");
   useEffect(() => {
@@ -1033,27 +1049,37 @@ function PrCreateForm({
 
         <div className="flex flex-col gap-1.5">
           {comparison?.base === base && comparison.commits ? (
-            <details className="text-xs">
-              <summary className="cursor-pointer">
-                {t(
-                  comparison.commits.length === 1
-                    ? "1 commit"
-                    : "{count} commits",
-                ).replace(
-                  "{count}",
-                  String(comparison.commits.length) +
-                    (comparison.commitsTruncated ? "+" : ""),
-                )}{" "}
-                · {t("pr.Files")} {comparison.changes}
-              </summary>
-              <ul className="max-h-40 overflow-auto">
-                {comparison.commits.map((row) => (
-                  <li key={row.hash}>
-                    <code>{row.hash}</code> {row.subject}
-                  </li>
-                ))}
-              </ul>
-            </details>
+            <Collapsible className="text-xs">
+              <CollapsibleTrigger asChild>
+                <ItemButton
+                  kind="row"
+                  className="items-center gap-1.5 mobile:min-h-touch pointer-coarse:min-h-touch"
+                >
+                  <CollapsibleChevron />
+                  <span>
+                    {t(
+                      comparison.commits.length === 1
+                        ? "1 commit"
+                        : "{count} commits",
+                    ).replace(
+                      "{count}",
+                      String(comparison.commits.length) +
+                        (comparison.commitsTruncated ? "+" : ""),
+                    )}{" "}
+                    · {t("pr.Files")} {comparison.changes}
+                  </span>
+                </ItemButton>
+              </CollapsibleTrigger>
+              <CollapsibleContent>
+                <ul className="max-h-40 overflow-auto">
+                  {comparison.commits.map((row) => (
+                    <li key={row.hash}>
+                      <code>{row.hash}</code> {row.subject}
+                    </li>
+                  ))}
+                </ul>
+              </CollapsibleContent>
+            </Collapsible>
           ) : (
             <span className="text-xs text-muted-foreground">
               {t(
@@ -1094,7 +1120,7 @@ function PrCreateForm({
             id="pr-create-issue"
             data-iori-field="pr-create-issue"
             list="pr-open-issues"
-            onFocus={() => setSuggest(true)}
+            onFocus={() => setSuggest((n) => n + 1)}
             inputMode="numeric"
             value={issueText}
             aria-invalid={inputError === "issue"}
@@ -1111,7 +1137,7 @@ function PrCreateForm({
             disabled={pending}
           />
           <datalist id="pr-open-issues">
-            {issues.map((i) => (
+            {issues?.map((i) => (
               <option key={i.number} value={i.number}>
                 {i.title}
               </option>

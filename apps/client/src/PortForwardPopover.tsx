@@ -1,3 +1,5 @@
+import { cn } from "cn";
+import { dialogScrollClass } from "./components/ui/dialog.tsx";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Copy, EthernetPort, ExternalLink, Unplug } from "lucide-react";
@@ -200,7 +202,10 @@ export function PortForwardPopover({
         </Button>
       </PopoverTrigger>
       <PopoverContent
-        className="w-100 max-w-[calc(100vw-1.25rem)] gap-0 overflow-hidden rounded-lg border border-border bg-popover p-0 text-xs shadow-md motion-reduce:animate-none"
+        className={cn(
+          "w-100 max-w-[calc(100vw-1.25rem)] gap-0 rounded-lg border border-border bg-popover p-0 text-xs shadow-md motion-reduce:animate-none",
+          dialogScrollClass,
+        )}
         side="top"
         align="end"
         collisionPadding={10}
@@ -302,7 +307,7 @@ export function PortForwardPopover({
           </div>
         )}
         {(enabled || rows.length > 0 || Boolean(actionError)) && (
-          <div className="max-h-[min(24rem,calc(100vh-10rem))] overflow-y-auto px-4 py-3">
+          <div className={cn("max-h-96 px-4 py-3", dialogScrollClass)}>
             <h2 className="m-0 mb-2 font-heading text-sm font-semibold text-foreground">
               {t("Forwarded ports")}
             </h2>

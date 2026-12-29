@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
-import { basename } from "node:path";
+import { fileURLToPath } from "node:url";
+import { basename, join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { createTeam, launch, sidebar } from "./fixtures/journeys.ts";
 import { git, repository } from "./support/reading.ts";
@@ -270,9 +271,17 @@ async function backToList(page: Page) {
   await expect(page.locator('[data-iori-view="mobile-list"]')).toBeVisible();
 }
 
-async function startTeam(page: Page, app: App, mobile = true) {
+async function startTeam(
+  page: Page,
+  app: App,
+  mobile = true,
+  childCli = app.cliId,
+) {
   const name = "Release team";
-  await createTeam(app, { name });
+  await createTeam(app, {
+    name,
+    roles: [{ name: "Worker", candidate: { cli: childCli } }],
+  });
   await app.open(page);
   await openFolder(page, app, mobile);
   return async (
@@ -318,6 +327,93 @@ async function startTeam(page: Page, app: App, mobile = true) {
     return parent;
   };
 }
+
+test(
+  "スマホで子の情報が遅れて届いても押している次の承認を誤送信しない",
+  { tag: ["@phone", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    const script = fileURLToPath(
+      new URL("../host/fixtures/approval-cli.mjs", import.meta.url),
+    );
+    await app.request("cli.definition.save", {
+      definition: JSON.stringify({
+        schema: 1,
+        id: "claude",
+        name: "claude",
+        command: { shell: `'${process.execPath}' '${script}' claude` },
+      }),
+    });
+    const actor = fileURLToPath(
+      new URL("../../verification/host/lifecycle-cli.mjs", import.meta.url),
+    );
+    await app.request("cli.definition.save", {
+      definition: JSON.stringify({
+        schema: 1,
+        id: "approval-actor",
+        name: "approval-actor",
+        command: {
+          shell: `'${process.execPath}' '${actor}' --action approval`,
+        },
+        hooks: {
+          format: "claude-settings",
+          file: join(app.folder, "approval-settings.json"),
+          sessionId: "session_id",
+          rules: [
+            { event: "SessionStart", state: "idle" },
+            { event: "UserPromptSubmit", state: "active" },
+            {
+              event: "PermissionRequest",
+              state: "waiting",
+              attention: "approval",
+              tool: "tool_name",
+            },
+            { event: "Stop", state: "done" },
+          ],
+        },
+      }),
+    });
+    const launchGoal = await startTeam(page, app, true, "approval-actor");
+    await launchGoal("Review", "Check package", { child: "Check signatures" });
+    await launch(page, "claude");
+    const other = await terminalId(visibleTerminal(page));
+    await app.terminalText(other, "APPROVAL_READY");
+    await backToList(page);
+    const cards = page
+      .getByRole("region", { name: "Attention" })
+      .getByRole("article");
+    await expect(cards.first()).toContainText("Worker");
+    await app.input(
+      other,
+      JSON.stringify({ id: "second", command: "echo second" }) + "\r",
+    );
+    await expect(cards).toHaveCount(2);
+    await app.faults.hold("teams.children");
+    await page.reload();
+    const first = cards.first();
+    await expect(first).toContainText("Review");
+    await expect(first).not.toContainText("Worker");
+    const second = cards.filter({ hasText: "echo second" });
+    const allow = second.getByRole("button", { name: "Allow", exact: true });
+    const deny = second.getByRole("button", { name: "Deny", exact: true });
+    await expect(allow).toBeEnabled();
+    const box = (await allow.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await app.faults.clear();
+    await expect(first).toContainText("Worker");
+    await expect(allow).toBeDisabled();
+    await expect(deny).toBeDisabled();
+    await expect(allow).toBeEnabled();
+    const moved = (await allow.boundingBox())!;
+    await page.mouse.move(
+      moved.x + moved.width / 2,
+      moved.y + moved.height / 2,
+    );
+    await page.mouse.up();
+    await deny.tap();
+    await expect(second.getByRole("status")).toHaveText("Denied");
+  },
+);
 
 async function checkChildStatusWidth(
   page: Page,

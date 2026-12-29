@@ -6,7 +6,7 @@ import {
   terminalId,
   type App,
 } from "./fixtures/test.ts";
-import { git } from "./support/reading.ts";
+import { git, repository } from "./support/reading.ts";
 import { openPath } from "./fixtures/journeys.ts";
 
 test(
@@ -336,6 +336,33 @@ test(
 );
 
 test(
+  "同じPR作成フォームでIssue候補を再取得し、Draftの解除も失敗後に再試行できる",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    const form = await openPrForm(page, app);
+    const issue = form.locator('[data-iori-field="pr-create-issue"]');
+    await app.faults.fail("forge.issues.list");
+    await issue.focus();
+    await form.getByRole("textbox", { name: "Title" }).fill("Retry");
+    await app.faults.clear();
+    await issue.focus();
+    await expect(form.locator("datalist option").first()).toBeAttached();
+    await form.locator('[data-iori-action="pr-create-submit"]').click();
+    const prDetail = page.locator('[data-iori-part="pr-detail"]');
+    const ready = prDetail.getByRole("button", { name: "Ready for review" });
+    await expect(ready).toBeVisible();
+    await app.faults.fail("forge.pr.ready");
+    await ready.click();
+    await expect(prDetail.getByRole("alert")).toContainText(
+      "Could not send. Check the connection and try again.",
+    );
+    await app.faults.clear();
+    await ready.click();
+    await expect(prDetail).toContainText("Open");
+  },
+);
+
+test(
   "開いているPRが無いブランチでは既定DraftオンのPR作成フォームからPRを作成して詳細を表示できる",
   { tag: "@desktop" },
   async ({ page, registeredApp: app }) => {
@@ -365,12 +392,6 @@ test(
     await expect(prDetail).toBeVisible();
     await expect(prDetail).toContainText("#42");
     await expect(prDetail).toContainText("Draft");
-    await app.faults.fail("forge.pr.ready");
-    await prDetail.getByRole("button", { name: "Ready for review" }).click();
-    await expect(prDetail.getByRole("alert")).toContainText(
-      "Could not send. Check the connection and try again.",
-    );
-    await app.faults.clear();
     await prDetail.getByRole("button", { name: "Ready for review" }).click();
     await expect(prDetail).toContainText("Open");
     await expect(
@@ -407,7 +428,7 @@ test(
 );
 
 test(
-  "Forge判明後は開始タブとリポジトリメニューから同じIssuesを開ける",
+  "開始タブはForge判定前から、リポジトリ行は判定後に同じIssuesを開ける",
   { tag: ["@desktop", "@web-only"] },
   async ({ page, registeredApp: app }) => {
     const forge = await app.host.forge();
@@ -417,15 +438,17 @@ test(
     const start = page.locator('[data-iori-view="workspace-start"]');
     const issues = start.getByRole("button", { name: "Issues" });
     await expect(start.getByRole("button", { name: "PR / CI" })).toBeVisible();
-    await expect(issues).toHaveCount(0);
-    await app.faults.clear();
     await expect(issues).toBeVisible();
-    await expect(
-      start.locator('[data-iori-action="launcher-edit-teams"]'),
-    ).toBeVisible();
-    await start
-      .getByRole("textbox", { name: "Search", exact: true })
-      .fill("issues");
+    const shortcut = page.locator('[data-iori-action="repository-issues"]');
+    await expect(shortcut).toHaveCount(0);
+    await app.faults.clear();
+    await expect(shortcut).toBeVisible();
+    const views = start.getByText("Views", { exact: true });
+    const search = start.getByRole("textbox", { name: "Search", exact: true });
+    await search.fill("Bash");
+    await expect(views).toBeHidden();
+    await search.fill("issues");
+    await expect(views).toBeVisible();
     await page.keyboard.press("Enter");
     const tab = page.getByRole("tab", { name: "Issues", exact: true });
     await expect(tab).toBeVisible();
@@ -436,5 +459,39 @@ test(
     ).toBeVisible();
     await page.getByRole("menuitem", { name: "Issues" }).click();
     await expect(tab).toHaveAttribute("aria-selected", "true");
+  },
+);
+
+test(
+  "IssuesからGit設定を開き、リモートなしとForge不明を区別できる",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    await app.open(page);
+    await openPath(page, app.folder, app.hostKey);
+    await page
+      .locator('[data-iori-view="workspace-start"]')
+      .getByRole("button", { name: "Issues" })
+      .click();
+    await expect(
+      page.getByText("No remotes. Add a remote in a Terminal."),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Retry" })).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Open workspace settings" }),
+    ).toHaveCount(0);
+    git(app.folder, "remote", "add", "origin", "../upstream.git");
+    await page
+      .locator('[data-iori-view="issues"]')
+      .getByRole("button", { name: "Reload" })
+      .click();
+    await expect(
+      page.getByText("This folder's repository has no known forge."),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Open workspace settings" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Git", exact: true }),
+    ).toBeInViewport();
+    await page.getByRole("button", { name: "Close", exact: true }).click();
   },
 );

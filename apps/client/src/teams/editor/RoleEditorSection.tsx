@@ -1,6 +1,6 @@
 import { ItemButton } from "../../components/ui/item-button.tsx";
 import { useState, type ReactNode } from "react";
-import { ChevronDown, ChevronRight, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import {
   DndContext,
   closestCenter,
@@ -16,6 +16,7 @@ import { cn } from "cn";
 import { Button } from "../../components/ui/button.tsx";
 import {
   Collapsible,
+  CollapsibleChevron,
   CollapsibleContent,
   CollapsibleTrigger,
 } from "../../components/ui/collapsible.tsx";
@@ -321,17 +322,7 @@ export function RoleEditorSection({
                 {advancedSummary}
               </p>
             </div>
-            {advancedOpen ? (
-              <ChevronDown
-                className="size-4 shrink-0 text-muted-foreground mobile:size-5"
-                aria-hidden="true"
-              />
-            ) : (
-              <ChevronRight
-                className="size-4 shrink-0 text-muted-foreground mobile:size-5"
-                aria-hidden="true"
-              />
-            )}
+            <CollapsibleChevron muted className="size-4 mobile:size-5" />
           </ItemButton>
         </CollapsibleTrigger>
 

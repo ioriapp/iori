@@ -194,13 +194,7 @@ export function HostUpdatesDialog({
   return (
     <Dialog open={open} onOpenChange={(open) => !open && dismiss()}>
       <DialogContent
-        frame={
-          items.length > 2
-            ? "work"
-            : !onRetry && items.length === 1
-              ? "confirm"
-              : "work-compact"
-        }
+        frame="work"
         showCloseButton={false}
         data-iori-view={onRetry ? "host-bulk-update" : "connected-host-updates"}
         onCloseAutoFocus={(event) => {
@@ -258,14 +252,9 @@ export function HostUpdatesDialog({
               {t("Stop all and update")}
             </Button>
           )}
-          {(ready.length > 0 || (started && stop.length === 0)) && (
+          {ready.length > 0 && (
             <Button
-              className={
-                ready.length
-                  ? "md:min-w-24"
-                  : "invisible hidden md:inline-flex md:min-w-24"
-              }
-              disabled={!ready.length}
+              className="md:min-w-24"
               onClick={() => ready.forEach(onConfirm)}
             >
               {t("Update ({count})").replace("{count}", String(ready.length))}
@@ -372,7 +361,7 @@ function HostUpdateRow({
         )}
         {item.state === "confirmation" && item.plan && (
           <>
-            <p className="m-0 min-h-10">
+            <p className="m-0 only:min-h-10">
               {t("{name} will be updated from {from} to {to}.").replace(
                 /\{(name|from|to)\}/gu,
                 (_, key: "name" | "from" | "to") =>

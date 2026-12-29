@@ -560,10 +560,18 @@ function FolderPickerContent({
               purpose === "select" ? "Choose folder" : "Add folder",
             )}
           >
-            <TabsTrigger value="recent" data-iori-folder-tab="recent">
+            <TabsTrigger
+              className="mobile:min-h-touch pointer-coarse:min-h-touch"
+              value="recent"
+              data-iori-folder-tab="recent"
+            >
               {t("Recent folders")}
             </TabsTrigger>
-            <TabsTrigger value="browse" data-iori-folder-tab="browse">
+            <TabsTrigger
+              className="mobile:min-h-touch pointer-coarse:min-h-touch"
+              value="browse"
+              data-iori-folder-tab="browse"
+            >
               {t("Browse")}
             </TabsTrigger>
           </TabsList>

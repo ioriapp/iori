@@ -124,12 +124,12 @@ export function QuickOpenDialog({
       onOpenChange={onOpenChange}
       title={t("Go to file")}
       description={t("Type a file name to open…")}
-      className="mobile:inset-x-3 mobile:top-[calc(var(--iori-viewport-top,0px)+1.5rem)] mobile:flex mobile:max-h-[calc(var(--iori-viewport-height,100dvh)-3rem)] mobile:w-auto mobile:max-w-none mobile:translate-x-0 mobile:flex-col mobile:gap-0"
+      className="flex h-84 flex-col gap-0 desktop:max-h-[calc(100dvh_-_100dvh/3_-_1rem)] mobile:inset-x-3 mobile:top-[calc(var(--iori-viewport-top,0px)+1.5rem)] mobile:h-[calc(var(--iori-viewport-height,100dvh)-3rem)] mobile:w-auto mobile:max-w-none mobile:translate-x-0"
     >
       <Command
         shouldFilter={false}
         data-iori-view="quick-open"
-        className="mobile:min-h-0 mobile:flex-1"
+        className="min-h-0 flex-1"
       >
         <CommandInput
           value={query}
@@ -143,7 +143,7 @@ export function QuickOpenDialog({
           placeholder={t("Type a file name to open…")}
           data-iori-field="quick-open-input"
         />
-        <CommandList className="mobile:min-h-0 mobile:max-h-none mobile:flex-1">
+        <CommandList className="min-h-0 max-h-none flex-1">
           {!connected ? (
             <p
               role="status"

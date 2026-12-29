@@ -1,6 +1,28 @@
-import type { TerminalSummary, Worktree } from "@iori/protocol";
+import type {
+  FolderHistoryItem,
+  HostInfo,
+  TerminalSummary,
+  Worktree,
+} from "@iori/protocol";
 import { samePath } from "../host-path.ts";
 import type { AgentTarget } from "../forge/AgentTargetPicker.tsx";
+
+export function resolveLaunchWorktree(
+  folders: readonly {
+    host: Pick<HostInfo, "publicKey">;
+    folder: FolderHistoryItem;
+  }[],
+  hostKey: string,
+  path: string,
+) {
+  for (const { host, folder } of folders) {
+    if (host.publicKey !== hostKey || folder.kind !== "git") continue;
+    const worktree = folder.worktrees?.find(
+      (item) => !item.removing && samePath(item.path, path),
+    );
+    if (worktree) return { folder, worktree };
+  }
+}
 
 function basename(path: string) {
   const parts = path.replace(/[\\/]+$/u, "").split(/[\\/]/u);

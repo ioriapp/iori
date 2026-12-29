@@ -2,7 +2,7 @@ import type {
   TerminalPendingNotificationKind,
   TerminalPendingNotificationsState,
 } from "@iori/protocol";
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -52,6 +52,14 @@ export function PendingNotificationsDialog({
   const [failed, setFailed] = useState(false);
   const closeButton = useRef<HTMLButtonElement>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
+
+  const sendButton = useCallback((button: HTMLButtonElement | null) => {
+    if (!button) return;
+    return () => {
+      if (document.activeElement === button)
+        closeButton.current?.focus({ preventScroll: true });
+    };
+  }, []);
 
   async function sendNow() {
     setFailed(false);
@@ -168,16 +176,16 @@ export function PendingNotificationsDialog({
               {t("Close")}
             </Button>
           </DialogClose>
-          <Button
-            className={canSendNow ? undefined : "invisible"}
-            aria-hidden={!canSendNow}
-            tabIndex={canSendNow ? undefined : -1}
-            disabled={!canSendNow || !connected}
-            pending={sending}
-            onClick={sendNow}
-          >
-            {t("Send now")}
-          </Button>
+          {canSendNow && (
+            <Button
+              ref={sendButton}
+              disabled={!connected}
+              pending={sending}
+              onClick={sendNow}
+            >
+              {t("Send now")}
+            </Button>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>

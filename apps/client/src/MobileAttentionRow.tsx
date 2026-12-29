@@ -1,5 +1,11 @@
 import { ItemButton } from "./components/ui/item-button.tsx";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { ArrowRight, CircleAlert } from "lucide-react";
 import { CliIcon } from "./CliIcon.tsx";
 import { cn } from "cn";
@@ -45,25 +51,60 @@ export function MobileAttentionRow({
   const [hiddenLines, setHiddenLines] = useState(0);
   const code = useRef<HTMLElement>(null);
   const sending = useRef(false);
-  const [previousPosition, setPreviousPosition] = useState(approvalPosition);
-  const movedUp =
-    approvalPosition !== undefined &&
-    previousPosition !== undefined &&
-    approvalPosition < previousPosition;
-  const disabled = !connected || !!decision || movedUp;
-  useLayoutEffect(() => {
-    if (approvalPosition === previousPosition) return;
-    if (!movedUp) {
-      setPreviousPosition(approvalPosition);
+  const actions = useRef<HTMLDivElement>(null);
+  const previous = useRef<{ index: number; top: number }>(undefined);
+  const pressed = useRef<HTMLButtonElement>(null);
+  const [guarded, setGuarded] = useState(false);
+  const timer = useRef<number>(undefined);
+  const disabled = !connected || !!decision || guarded;
+
+  // Child data can move this row's controls without changing the order.
+  // Measure relative to the section so scrolling alone never blocks a tap.
+  const measurePosition = useCallback(() => {
+    const buttons = actions.current;
+    const section = card.current?.parentElement;
+    if (!buttons || !section || approvalPosition === undefined) {
+      previous.current = undefined;
+      pressed.current = null;
       return;
     }
-    // A tap aimed at the approval just answered elsewhere can land here.
-    const timer = window.setTimeout(
-      () => setPreviousPosition(approvalPosition),
-      800,
-    );
-    return () => window.clearTimeout(timer);
-  }, [approvalPosition, previousPosition, movedUp]);
+    const top =
+      buttons.getBoundingClientRect().top - section.getBoundingClientRect().top;
+    const last = previous.current;
+    previous.current = { index: approvalPosition, top };
+    if (!last || (last.index <= approvalPosition && last.top === top)) return;
+    // A long press may end after the guard has expired.
+    pressed.current = null;
+    setGuarded(true);
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setGuarded(false), 800);
+  }, [approvalPosition]);
+  useLayoutEffect(measurePosition);
+  // Expanding a command above can shift the row without rendering it again.
+  useLayoutEffect(() => {
+    const section = card.current?.parentElement;
+    if (!section || approvalPosition === undefined) return;
+    const observer = new ResizeObserver(measurePosition);
+    observer.observe(section);
+    return () => observer.disconnect();
+  }, [approvalPosition, measurePosition]);
+  useLayoutEffect(() => () => window.clearTimeout(timer.current), []);
+
+  function approvalButton(choice: "allow" | "deny") {
+    return {
+      disabled,
+      pending: decision === choice,
+      onPointerDown: (event: React.PointerEvent<HTMLButtonElement>) => {
+        pressed.current = event.currentTarget;
+      },
+      onClick: (event: React.MouseEvent<HTMLButtonElement>) => {
+        // Keyboard and assistive clicks do not require a pointer press.
+        if (event.detail && pressed.current !== event.currentTarget) return;
+        pressed.current = null;
+        void respond(choice);
+      },
+    };
+  }
   const unavailable = state === "unavailable";
   const resolved = state === "resolved";
   const inline = approval && !unavailable;
@@ -245,7 +286,10 @@ export function MobileAttentionRow({
         </div>
       )}
       {inline && !resolved && (
-        <div className="mobile-approval-actions mt-2.5 flex flex-wrap items-center justify-end gap-1.5 @min-[23rem]:gap-3">
+        <div
+          ref={actions}
+          className="mobile-approval-actions mt-2.5 flex flex-wrap items-center justify-end gap-1.5 @min-[23rem]:gap-3"
+        >
           {!expanded && hiddenLines > 0 && (
             <Button
               type="button"
@@ -262,9 +306,7 @@ export function MobileAttentionRow({
           <Button
             type="button"
             className="min-w-16 px-2 @min-[23rem]:min-w-22"
-            pending={decision === "allow"}
-            disabled={disabled}
-            onClick={() => void respond("allow")}
+            {...approvalButton("allow")}
           >
             {t("approval.allow")}
           </Button>
@@ -272,9 +314,7 @@ export function MobileAttentionRow({
             type="button"
             className="min-w-16 px-2 @min-[23rem]:min-w-22"
             variant="outline"
-            pending={decision === "deny"}
-            disabled={disabled}
-            onClick={() => void respond("deny")}
+            {...approvalButton("deny")}
           >
             {t("Deny")}
           </Button>

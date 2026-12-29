@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { type ComponentProps, useEffect, useRef, type ReactNode } from "react";
 import { Button } from "../ui/button.tsx";
 import {
   Dialog,
@@ -58,9 +58,9 @@ export function FlowDialog({
       : "default";
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent
+      <FlowContent
+        kind={kind}
         {...(!description && { "aria-describedby": undefined })}
-        frame={kind === "setup" ? "work-tall" : "work"}
         className="[word-break:auto-phrase] [&_code]:[font-variant-ligatures:none] [&_pre]:[font-variant-ligatures:none]"
         data-iori-view={
           kind === "setup" ? "host-setup" : "host-maintenance-confirmation"
@@ -127,9 +127,22 @@ export function FlowDialog({
             </Button>
           )}
         </DialogFooter>
-      </DialogContent>
+      </FlowContent>
     </Dialog>
   );
 }
 
 export { FlowDialog as DialogShell };
+
+function FlowContent({
+  kind,
+  ...props
+}: Omit<ComponentProps<typeof DialogContent>, "frame"> & {
+  kind: "setup" | "uninstall";
+}) {
+  return kind === "setup" ? (
+    <DialogContent {...props} frame="work-tall" />
+  ) : (
+    <DialogContent {...props} frame="work" />
+  );
+}

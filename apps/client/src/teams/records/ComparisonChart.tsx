@@ -1,5 +1,11 @@
 import { ItemButton } from "../../components/ui/item-button.tsx";
-import { useEffect, useId, useRef, useState, type ReactElement } from "react";
+import {
+  useLayoutEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactElement,
+} from "react";
 import type { CandidateSummary } from "@iori/protocol";
 import {
   Tooltip,
@@ -109,8 +115,9 @@ export function ComparisonChart({
   const [plot, setPlot] = useState<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(0);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!plot) return;
+    setWidth(plot.getBoundingClientRect().width);
     const observer = new ResizeObserver(([entry]) => {
       setWidth(entry!.contentRect.width);
     });
@@ -192,7 +199,7 @@ export function ComparisonChart({
     y: 16 + (row.firstAccepted / row.decided) * height,
   });
 
-  const groups = groupPoints(points, position, radius);
+  const groups = width > 0 ? groupPoints(points, position, radius) : [];
   const groupNumber = (group: CandidateSummary[]) =>
     group
       .map((candidate) => numbers.get(candidate.key)!)

@@ -1980,6 +1980,7 @@ const japanese: Record<string, string> = {
   "Add CLI": "CLIを追加",
   Name: "名前",
   "Launch command": "起動コマンド",
+  Views: "ビュー",
   "Recent conversations": "最近の会話",
   "Already open": "タブで開いています",
   "Could not load conversations. Retry.":

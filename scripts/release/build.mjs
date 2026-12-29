@@ -135,6 +135,8 @@ try {
       await command("tar", ["-mxf", archive, "-C", cwd]);
       execFileSync("git", ["init", "-q"], { cwd });
       await timed(platform, async () => {
+        // Keep the runner in this snapshot: device locks resolve scripts
+        // relative to it. Stale-run recovery waits for the local Host addon.
         if (platform === "linux")
           await timed("dependencies", () =>
             command(

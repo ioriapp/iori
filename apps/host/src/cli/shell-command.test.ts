@@ -40,6 +40,21 @@ test("CRT quoting preserves quotes, empty arguments and runs of trailing backsla
   assert.equal(quoteWindowsArgument("C:\\a b\\"), '"C:\\a b\\\\"');
   assert.equal(quoteWindowsArgument("C:\\a b\\\\"), '\"C:\\a b\\\\\\\\"');
 });
+test("Bash の起動引数のコメントが設定と再開の引数を隠さない", () => {
+  for (const id of ["bash", "git-bash"]) {
+    const command = formatShellCommand(
+      "claude",
+      ["--settings", "team.json", "--resume", "session"],
+      { ...shell, id },
+      { rawArguments: "--profile dev # user's profile" },
+    );
+    assert.match(
+      command,
+      /^claude --profile dev +'--settings' 'team.json' '--resume' 'session'$/u,
+    );
+  }
+});
+
 test("POSIX output and persisted commands keep the original CLI expression", () => {
   const posix = { ...shell, id: "bash" };
   assert.equal(

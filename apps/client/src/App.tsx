@@ -44,7 +44,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
-import { ChevronRightIcon, Settings as SettingsIcon } from "lucide-react";
+import { Settings as SettingsIcon } from "lucide-react";
 import { inviteFromText, type Invite } from "@iori/protocol";
 import { connection } from "./connection.ts";
 import { WindowChrome } from "./WindowChrome.tsx";
@@ -76,6 +76,12 @@ import {
 } from "./Settings.tsx";
 import { scopeOf } from "./settings/SettingsNav.tsx";
 import type { MobileWebUiPreselect } from "./settings/shared.tsx";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+  CollapsibleChevron,
+} from "./components/ui/collapsible.tsx";
 import { Button } from "./components/ui/button.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { Textarea } from "./components/ui/textarea.tsx";
@@ -1633,45 +1639,48 @@ function AppContent({
                 </dd>
               </div>
             </dl>
-            {existingHost && (
-              <Button
-                type="button"
-                variant="ghost"
-                className="h-auto min-h-8 max-w-full justify-self-start whitespace-normal"
-                disabled={busy}
-                aria-expanded={updateRegistration}
-                data-iori-action="toggle-update-registration"
-                onClick={() => {
-                  connection.clearError();
-                  setUpdateRegistration(!updateRegistration);
-                }}
-              >
-                <ChevronRightIcon
-                  aria-hidden="true"
-                  className={updateRegistration ? "rotate-90" : undefined}
-                />
-                {t("Update address or device name")}
-              </Button>
-            )}
-            {(!existingHost || updateRegistration) && (
-              <>
-                {registrationNameField}
-                <ErrorMessage
-                  message={state.error ? t(state.error) : undefined}
-                />
-                {existingHost && (
+            <Collapsible
+              open={!existingHost || updateRegistration}
+              onOpenChange={(next) => {
+                connection.clearError();
+                setUpdateRegistration(next);
+              }}
+              className="grid gap-4"
+            >
+              {existingHost && (
+                <CollapsibleTrigger asChild>
                   <Button
-                    type="submit"
-                    variant="outline"
-                    className="justify-self-start"
-                    data-iori-action="update-registration"
-                    pending={busy}
+                    type="button"
+                    variant="ghost"
+                    className="h-auto min-h-8 max-w-full justify-self-start whitespace-normal"
+                    disabled={busy}
+                    data-iori-action="toggle-update-registration"
                   >
-                    {t("Update registration")}
+                    <CollapsibleChevron />
+                    {t("Update address or device name")}
                   </Button>
-                )}
-              </>
-            )}
+                </CollapsibleTrigger>
+              )}
+              <CollapsibleContent inert={!!existingHost && !updateRegistration}>
+                <div className={firstRun ? "grid gap-3.5" : "grid gap-4"}>
+                  {registrationNameField}
+                  <ErrorMessage
+                    message={state.error ? t(state.error) : undefined}
+                  />
+                  {existingHost && (
+                    <Button
+                      type="submit"
+                      variant="outline"
+                      className="justify-self-start"
+                      data-iori-action="update-registration"
+                      pending={busy}
+                    >
+                      {t("Update registration")}
+                    </Button>
+                  )}
+                </div>
+              </CollapsibleContent>
+            </Collapsible>
           </RegistrationBody>
           <RegistrationActions className="mt-1.5 flex flex-row flex-wrap items-center gap-2">
             {!firstRun && cancelRegistration}
@@ -1874,6 +1883,7 @@ function AppContent({
           language={language}
           theme={preferences.theme}
           uiFontSize={clampUiFontSize(preferences.fontSize)}
+          density={preferences.density ?? "standard"}
           onClisChanged={() => setClisRevision((value) => value + 1)}
           clisRevision={clisRevision}
           onBackHandler={setWorkspaceBack}

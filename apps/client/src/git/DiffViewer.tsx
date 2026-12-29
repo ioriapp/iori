@@ -25,6 +25,7 @@ export type DiffCommand = {
   targetKey: string;
   find?: {
     query: string;
+    jump: boolean;
     matchIndex: number;
     first: NonNullable<TextPosition["match"]>;
     onMissing: () => void;
@@ -250,6 +251,7 @@ export function DiffViewer({
       }));
     }
   };
+  const lastFind = useRef<number>(undefined);
   // A file can be reopened after the search has evicted it from the Host
   // cache. Only the ordinal within that file survives a revision change.
   useEffect(() => {
@@ -269,6 +271,8 @@ export function DiffViewer({
       if (controller.signal.aborted || document.revision !== revision) return;
       if (!match) return find.onMissing();
       setFound({ id: command.id, revision, match });
+      if (!find.jump || lastFind.current === command.id) return;
+      lastFind.current = command.id;
       setScrollToRow((prev) => ({
         id: Math.max(Date.now(), (prev?.id ?? 0) + 1),
         row: match.row,

@@ -1,3 +1,11 @@
+import { useVirtualTreeMotion } from "../reading/use-virtual-tree-motion.ts";
+import { useReadingConnected } from "../reading/useConnectionRetry.ts";
+import {
+  Collapsible,
+  CollapsibleTrigger,
+  CollapsibleContent,
+  CollapsibleChevron,
+} from "../components/ui/collapsible.tsx";
 import {
   Select,
   SelectTrigger,
@@ -27,9 +35,7 @@ import {
 } from "react";
 import { cn } from "cn";
 import {
-  ChevronDown,
   ChevronLeft,
-  ChevronRight,
   CircleAlert,
   FolderTree,
   GitCompareArrows,
@@ -1752,6 +1758,35 @@ function GitWorkspace({
       missingPaths.add(discardRequest.target.label);
     return missingPaths;
   }, [workingLoadedEntries, writeBusy, discardRequest]);
+  const connected = useReadingConnected(transport);
+  const motion = useVirtualTreeMotion(
+    () =>
+      scroll?.element ??
+      viewport.current?.querySelector<HTMLElement>(".reading-virtual"),
+    connected &&
+      visible &&
+      view.mode === "changes" &&
+      !!activeEntries.length &&
+      !(scope === "branch" ? branchFailure : statusError) &&
+      !watchError,
+  );
+  useLayoutEffect(
+    () => motion.cancel,
+    [
+      root,
+      transport,
+      activeEntries,
+      scope,
+      base,
+      changesFilter,
+      listLayout,
+      row.height,
+      scroll,
+      selectedKey,
+      narrow,
+      view.detailOpen,
+    ],
+  );
   const commonRow = {
     missingPaths,
     mode: listLayout,
@@ -1813,6 +1848,7 @@ function GitWorkspace({
               scroll={scroll}
               rowHeight={row.height}
               tree={branchTree}
+              motion={motion}
               onSelect={(entry) => selectEntry(entry)}
             />
           )}
@@ -1830,6 +1866,7 @@ function GitWorkspace({
             scroll={scroll}
             rowHeight={row.height}
             tree={workingTree}
+            motion={motion}
           />
         )}
       {isRepository &&
@@ -1839,6 +1876,15 @@ function GitWorkspace({
           <GitListRows
             scroll={scroll}
             count={changeRows}
+            rowKey={(index) => {
+              const shown = rowAt(index);
+              if (!shown) return index;
+              if ("section" in shown) return `section:${shown.section}`;
+              const entry = workingLoadedEntries[shown.index];
+              return entry
+                ? getEntryKey(entry)
+                : `pending:${shown.area}:${shown.index}`;
+            }}
             rowHeight={row.height}
             dataId="git-changes"
             label={t("Changes")}
@@ -1857,17 +1903,23 @@ function GitWorkspace({
                       className="git-section-heading h-full flex-1 items-center gap-1 px-2 text-xs font-semibold text-muted-foreground [@media(hover:hover)]:hover:text-foreground [&_svg]:size-3"
                       data-area={shown.section}
                       aria-expanded={!closed}
-                      onClick={() =>
+                      onClick={() => {
+                        motion.toggle(
+                          closed,
+                          (child) =>
+                            child.dataset.area === shown.section &&
+                            child.dataset.path !== undefined,
+                        );
                         update({
                           closed: closed
                             ? view.closed.filter(
                                 (area) => area !== shown.section,
                               )
                             : [...view.closed, shown.section],
-                        })
-                      }
+                        });
+                      }}
                     >
-                      {closed ? <ChevronRight /> : <ChevronDown />}
+                      <CollapsibleChevron open={!closed} className="size-3" />
                       <span>{areaName(shown.section, ja)}</span>
                       <span className="git-count ml-auto rounded-full bg-muted px-1.5 text-2xs font-medium text-muted-foreground tabular-nums">
                         {shown.count}
@@ -1977,12 +2029,19 @@ function GitWorkspace({
       <div className="min-w-0 flex-1 wrap-anywhere">
         {writeError.summary}
         {writeError.reason && (
-          <details>
-            <summary className="cursor-pointer">{t("Details")}</summary>
-            <pre className="max-h-36 overflow-auto whitespace-pre-wrap">
-              {writeError.reason}
-            </pre>
-          </details>
+          <Collapsible>
+            <CollapsibleTrigger asChild>
+              <ItemButton kind="row" className="items-center gap-1">
+                <CollapsibleChevron />
+                {t("Details")}
+              </ItemButton>
+            </CollapsibleTrigger>
+            <CollapsibleContent className="overflow-hidden">
+              <pre className="max-h-36 overflow-auto whitespace-pre-wrap">
+                {writeError.reason}
+              </pre>
+            </CollapsibleContent>
+          </Collapsible>
         )}
         {onOpenTerminal && (
           <Button variant="outline" size="xs" onClick={onOpenTerminal}>
@@ -2006,7 +2065,7 @@ function GitWorkspace({
     <div
       ref={viewport}
       className={cn(
-        "@container/git-list flex min-h-0 flex-1 flex-col",
+        "@container/git-list relative flex min-h-0 flex-1 flex-col [&_.reading-virtual]:relative",
         scroll && "overflow-y-auto [overflow-anchor:none]",
       )}
       data-iori-scroll={

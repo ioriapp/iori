@@ -9,6 +9,20 @@ import { cliDefinitions, type TeamLaunch } from "./definitions.ts";
 
 const shell = (id: string) => ({ id, label: id, executable: id, args: [] });
 
+test("Bash のチーム起動でコメント前のプロファイル指定を引き継ぐ", () => {
+  for (const id of ["bash", "git-bash"]) {
+    assert.equal(
+      teamStartupArguments(
+        "--profile dev # user's profile",
+        shell(id),
+        [{ names: ["--settings"] }],
+        ["--settings", "team.json"],
+      ),
+      "--profile dev",
+    );
+  }
+});
+
 test("startup words follow shell quoting and retain the source passed to that shell", () => {
   const cases = [
     [

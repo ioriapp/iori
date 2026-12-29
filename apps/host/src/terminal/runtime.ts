@@ -3869,7 +3869,7 @@ export class TerminalRuntime {
         await runtime.pty.write(data);
         clearTimeout(runtime.baselineTimer);
         runtime.baselineTimer = undefined;
-        checkScreen = guard.input(data, before);
+        checkScreen = guard.input(data, before, runtime.record.cols);
         if (checkScreen) runtime.baselineSequence ??= runtime.sequence;
         else runtime.baselineSequence = undefined;
         // A manual Enter can finish an already written notification. An

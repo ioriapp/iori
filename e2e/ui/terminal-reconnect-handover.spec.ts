@@ -8,6 +8,44 @@ import {
 import { openPath, launch, sidebar } from "./fixtures/journeys.ts";
 
 test(
+  "WebGL 2 が使えなくても再読み込みの前後でサイドバーを表示し同じTerminalで入力を続けられる",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.addInitScript(() => {
+      const canvas = HTMLCanvasElement.prototype;
+      canvas.getContext = new Proxy(canvas.getContext, {
+        apply(target, receiver, args) {
+          return args[0] === "webgl2"
+            ? null
+            : Reflect.apply(target, receiver, args);
+        },
+      });
+    });
+    await app.open(page);
+    await openPath(page, app.folder, app.hostKey);
+    await launch(page, "Bash");
+
+    const terminal = visibleTerminal(page);
+    const row = page.locator("[data-iori-terminal-row]");
+    const screen = terminal.locator(".xterm-screen");
+    await expect(row).toBeVisible();
+    await expect(screen).toBeVisible();
+    await sendLine(terminal, "value=retained; echo before:$value");
+    await expect(screen).toContainText("before:retained");
+
+    await page.reload();
+    await expect(row).toBeVisible();
+    await expect(screen).toBeVisible();
+    await expect(screen).toContainText("before:retained");
+    await sendLine(terminal, "echo after:$value");
+    await expect(screen).toContainText("after:retained");
+    expect(errors).toEqual([]);
+  },
+);
+
+test(
   "スマホの会話でHost再起動後も画面の回転と高さにTerminalの列数と行数が追従する",
   { tag: ["@phone", "@web-only"] },
   async ({ page, registeredApp: app }) => {

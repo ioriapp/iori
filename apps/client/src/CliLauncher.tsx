@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
   Play,
   Plus,
@@ -208,6 +208,7 @@ export function CliLauncher({
           )
       : [];
 
+  const launcherId = useId();
   const launcher = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -358,8 +359,8 @@ export function CliLauncher({
     ? sectionClass
     : "mt-1.5 border-t border-border-subtle pt-2 pb-1";
   const headingRowClass = large
-    ? "flex items-center justify-between gap-2 px-0 pb-2 text-xs font-medium text-muted-foreground"
-    : "flex items-center justify-between gap-2 px-2.5 pt-1 pb-1.5 text-2xs font-medium text-muted-foreground";
+    ? "flex flex-wrap items-center gap-2 px-0 pb-2 text-xs font-medium text-muted-foreground"
+    : "flex flex-wrap items-center gap-2 px-2.5 pt-1 pb-1.5 text-2xs font-medium text-muted-foreground";
   const headingActionClass =
     "px-1.5 font-normal text-muted-foreground hover:text-foreground";
   const optionsClass = "grid min-w-0 gap-0.5";
@@ -452,10 +453,10 @@ export function CliLauncher({
     listed?.result?.supported !== false &&
     (sessionsFailed || visibleSessions.length > 0) && (
       <section className={sessionSectionClass}>
-        <div className={cn(headingRowClass, "flex-wrap")}>
+        <div className={headingRowClass}>
           <span>{t("Recent conversations")}</span>
           {sessions.length > 0 && (
-            <div className="ml-auto flex items-center gap-1">
+            <div className="flex items-center gap-1">
               {!needle && sessions.length > sessionsLimit && (
                 <Button
                   variant="ghost"
@@ -590,12 +591,14 @@ export function CliLauncher({
     filteredTeams.length > 0) && (
     <section className={large ? sectionClass : dividerSectionClass}>
       <div className={headingRowClass}>
-        <span>{t("Teams")}</span>
+        <span id={`${launcherId}-teams`}>{t("Teams")}</span>
         {readingViews && (
           <Button
             variant="ghost"
             size="xs"
             className={headingActionClass}
+            id={`${launcherId}-edit-teams`}
+            aria-labelledby={`${launcherId}-teams ${launcherId}-edit-teams`}
             data-iori-action="launcher-edit-teams"
             title={t("AI Agents/Teams")}
             onClick={() => onOpenTeams()}
@@ -678,12 +681,14 @@ export function CliLauncher({
         }
       >
         <div className={headingRowClass}>
-          <span>{t("Commands")}</span>
+          <span id={`${launcherId}-commands`}>{t("Commands")}</span>
           {onEditCommands && (
             <Button
               variant="ghost"
               size="xs"
               className={headingActionClass}
+              id={`${launcherId}-edit-commands`}
+              aria-labelledby={`${launcherId}-commands ${launcherId}-edit-commands`}
               data-iori-action="edit-workspace-commands"
               title={t("Edit commands")}
               onClick={onEditCommands}
@@ -850,30 +855,35 @@ export function CliLauncher({
     </section>
   );
 
-  // Append Issues last so late Forge detection never moves an existing result.
-  const viewsSection = (views: LauncherView[]) =>
-    views.length > 0 && (
-      <section className={dividerSectionClass}>
-        <div className={optionsClass}>
-          {views.map((kind) => {
-            const Icon = viewIcons[kind];
-            return (
-              <Button
-                key={kind}
-                variant="ghost"
-                className={itemClass}
-                data-iori-launcher-result
-                data-iori-action={`workspace-open-${kind}`}
-                onClick={() => onView?.(kind)}
-              >
-                <Icon className={itemIconClass} aria-hidden="true" />
-                <span>{viewLabels[kind]}</span>
-              </Button>
-            );
-          })}
-        </div>
-      </section>
-    );
+  const viewsSection = filteredViews.length > 0 && (
+    <section
+      className={
+        commandsSection || terminalSection ? dividerSectionClass : sectionClass
+      }
+    >
+      <div className={headingRowClass}>
+        <span>{t("Views")}</span>
+      </div>
+      <div className={optionsClass}>
+        {filteredViews.map((kind) => {
+          const Icon = viewIcons[kind];
+          return (
+            <Button
+              key={kind}
+              variant="ghost"
+              className={itemClass}
+              data-iori-launcher-result
+              data-iori-action={`workspace-open-${kind}`}
+              onClick={() => onView?.(kind)}
+            >
+              <Icon className={itemIconClass} aria-hidden="true" />
+              <span>{viewLabels[kind]}</span>
+            </Button>
+          );
+        })}
+      </div>
+    </section>
+  );
 
   return (
     <div
@@ -960,28 +970,23 @@ export function CliLauncher({
       >
         <div className="flex min-w-0 flex-col empty:hidden">
           {cliSection}
-          {(needle || !clisPending) && teamsSection}
+          {!clisPending && teamsSection}
         </div>
         {/* Use the grid's own breakpoint so narrow split panes wait only for
             earlier sections in their column. Searches always have one column. */}
-        {(needle || !leftPending || large) && (
+        {(!leftPending || (!needle && large)) && (
           <div
             className={cn(
               "min-w-0 flex-col empty:hidden",
-              !needle && leftPending ? "hidden @[40rem]:flex" : "flex",
+              leftPending ? "hidden @[40rem]:flex" : "flex",
             )}
           >
             {commandsSection}
-            {(needle || !commandsPending) && terminalSection}
-            {(needle || (!commandsPending && !shellsPending)) && (
+            {!commandsPending && terminalSection}
+            {!commandsPending && !shellsPending && (
               <>
-                {viewsSection(
-                  filteredViews.filter((kind) => kind !== "issues"),
-                )}
+                {viewsSection}
                 {sessionsSection}
-                {viewsSection(
-                  filteredViews.filter((kind) => kind === "issues"),
-                )}
                 {!needle && sessionsLoading && !listed && (
                   <DelayedLoading>
                     <section className={sessionSectionClass}>

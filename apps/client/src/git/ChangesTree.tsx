@@ -1,9 +1,9 @@
+import type { useVirtualTreeMotion } from "../reading/use-virtual-tree-motion.ts";
+import { CollapsibleChevron } from "../components/ui/collapsible.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { ItemButton } from "../components/ui/item-button.tsx";
 import { useMemo, useState } from "react";
 import {
-  ChevronDown,
-  ChevronRight,
   FileCode2,
   Folder,
   FolderOpen,
@@ -55,6 +55,22 @@ type ChangeRowProps = {
   getEntryKey?: (entry: GitChangeEntry) => string;
 };
 
+// Saved paths used to apply to every section. Git paths are relative, so
+// a leading slash distinguishes scoped keys even for names containing ":".
+function folderKey(path: string, area?: GitChangeEntry["area"]) {
+  return `/${area ?? "branch"}/${path}`;
+}
+
+function savedFolderKeys(paths: string[]) {
+  return new Set(
+    paths.flatMap((path) =>
+      path.startsWith("/")
+        ? [path]
+        : [folderKey(path), ...areaOrder.map((area) => folderKey(path, area))],
+    ),
+  );
+}
+
 export function useChangesTree(
   entries: GitChangeEntry[],
   mode: ChangeRowProps["mode"],
@@ -67,7 +83,7 @@ export function useChangesTree(
   );
 
   const collapsedFolders = useMemo(
-    () => (folders ? new Set(folders.closed) : localFolders),
+    () => (folders ? savedFolderKeys(folders.closed) : localFolders),
     [folders?.closed, localFolders],
   );
   const toggleFolder = (folderPath: string) => {
@@ -76,17 +92,25 @@ export function useChangesTree(
     if (folders) folders.update([...next]);
     else setCollapsedFolders(next);
   };
-  const treeRows = (collapsed: ReadonlySet<string>) =>
-    grouped
-      ? areaOrder.flatMap((area) =>
-          buildChangesTreeRows(
-            entries.filter((e) => e.area === area),
-            collapsed,
-            filter,
-          ),
-        )
-      : buildChangesTreeRows(entries, collapsed, filter);
-  const rows: ChangesTreeNode[] = useMemo(() => {
+  const treeRows = (collapsed: ReadonlySet<string>) => {
+    const section = (area?: GitChangeEntry["area"]) => {
+      const prefix = folderKey("", area);
+      const paths = new Set(
+        [...collapsed]
+          .filter((key) => key.startsWith(prefix))
+          .map((key) => key.slice(prefix.length)),
+      );
+      return buildChangesTreeRows(
+        area ? entries.filter((entry) => entry.area === area) : entries,
+        paths,
+        filter,
+      ).map((node) => (node.kind === "folder" ? { ...node, area } : node));
+    };
+    return grouped ? areaOrder.flatMap(section) : section();
+  };
+  const rows = useMemo<
+    (ChangesTreeNode & { area?: GitChangeEntry["area"] })[]
+  >(() => {
     if (mode === "tree") {
       return treeRows(collapsedFolders);
     }
@@ -119,11 +143,13 @@ export function useChangesTree(
 
 export function ChangesTreeList({
   tree: { rows, collapsedFolders, toggleFolder },
+  motion,
   scroll,
   rowHeight,
   ...rowProps
 }: ChangeRowProps & {
   tree: ReturnType<typeof useChangesTree>;
+  motion: ReturnType<typeof useVirtualTreeMotion>;
   scroll?: ListScroll;
   rowHeight: number;
 }) {
@@ -138,7 +164,7 @@ export function ChangesTreeList({
       rowKey={(index) => {
         const node = rows[index];
         return node.kind === "folder"
-          ? `folder:${index}:${node.path}`
+          ? folderKey(node.path, node.area)
           : `file:${getEntryKey(node.entry)}`;
       }}
       dataId="git-changes-tree"
@@ -148,7 +174,8 @@ export function ChangesTreeList({
         if (!node) return null;
 
         if (node.kind === "folder") {
-          const collapsed = collapsedFolders.has(node.path);
+          const key = folderKey(node.path, node.area);
+          const collapsed = collapsedFolders.has(key);
           return (
             <ItemButton
               kind="row"
@@ -156,15 +183,20 @@ export function ChangesTreeList({
               style={{ paddingLeft: `${node.depth * 14 + 8}px` }}
               aria-expanded={!collapsed}
               data-iori-action="git-tree-folder"
+              data-area={node.area}
               data-path={node.path}
               title={node.path}
-              onClick={() => toggleFolder(node.path)}
+              onClick={() => {
+                motion.toggle(
+                  collapsed,
+                  (child) =>
+                    (!node.area || child.dataset.area === node.area) &&
+                    !!child.dataset.path?.startsWith(`${node.path}/`),
+                );
+                toggleFolder(key);
+              }}
             >
-              {collapsed ? (
-                <ChevronRight className="size-3.5 flex-none text-muted-foreground" />
-              ) : (
-                <ChevronDown className="size-3.5 flex-none text-muted-foreground" />
-              )}
+              <CollapsibleChevron open={!collapsed} muted />
               {collapsed ? (
                 <Folder className="size-3.5 flex-none text-muted-foreground" />
               ) : (

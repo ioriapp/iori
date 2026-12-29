@@ -132,9 +132,9 @@ export function useTerminalClose({
       <DialogContent
         data-iori-dialog="terminal-close-confirmation"
         showCloseButton={false}
-        className="overflow-hidden max-md:top-auto max-md:bottom-3 max-md:w-[calc(100%-1.5rem)] max-md:max-w-none max-md:translate-y-0 max-md:p-4 sm:max-w-md"
+        frame="work-compact"
       >
-        <DialogHeader className="min-w-0 shrink-0 pr-0">
+        <DialogHeader className="max-h-1/3 min-w-0 shrink-0 overflow-y-auto pr-0">
           <DialogTitle className="wrap-anywhere">
             {confirmation?.isTeamParent
               ? t("Close terminal")
@@ -148,7 +148,7 @@ export function useTerminalClose({
         </DialogHeader>
         <DialogBody
           key={revision}
-          className="min-w-0 grid-cols-1 auto-rows-max gap-3 max-md:-mx-4 max-md:px-4"
+          className="min-w-0 grid-cols-1 auto-rows-max gap-3"
         >
           {!confirmation?.isTeamParent && (
             <DialogDescription>

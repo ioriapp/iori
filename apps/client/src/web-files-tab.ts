@@ -1,3 +1,7 @@
+import {
+  readFilesAppearance,
+  type FilesAppearance,
+} from "./files-appearance.ts";
 import type { FolderHistoryItem } from "@iori/protocol";
 import type { FilesViewState } from "./files/FilesPane.tsx";
 import { randomUuid } from "./random-uuid.ts";
@@ -5,7 +9,7 @@ import type { FilePosition } from "./reading/positions.ts";
 import type { ReadingViewPreferences } from "./reading/view-preferences.ts";
 import type { OpenFile, WorktreeChoice } from "./workspace-panel.tsx";
 
-export type WebFilesSource = {
+export type WebFilesSource = Omit<FilesAppearance, "locale"> & {
   hostLabel: string;
   workspacePath: string;
   folderPath: string;
@@ -13,8 +17,6 @@ export type WebFilesSource = {
   worktreePath: string;
   /** Children may work in a separate repository outside the parent's list. */
   worktrees: (WorktreeChoice & { outsideWorkspace?: boolean })[];
-  theme: string;
-  uiFontSize: number;
 };
 
 export type WebFilesTab = WebFilesSource & {
@@ -77,8 +79,6 @@ export function readFilesTab(
         value.worktreePath,
         value.root,
         value.label,
-        value.locale,
-        value.theme,
       ].every((item) => typeof item === "string") ||
       !Array.isArray(value.worktrees) ||
       !value.worktrees.every(
@@ -95,7 +95,8 @@ export function readFilesTab(
           typeof value.standalone.absolutePath !== "string"))
     )
       return null;
-    return value;
+    const appearance = readFilesAppearance(value);
+    return appearance ? { ...value, ...appearance } : null;
   } catch {
     return null;
   }

@@ -67,6 +67,13 @@ html[data-iori-mobile="true"] {
   }
 }
 
+html[data-iori-window-chrome][data-iori-mobile="true"]
+  .dialog-full-screen[data-slot="dialog-content"][role="dialog"] {
+  top: calc(var(--iori-viewport-top, 0px) + var(--window-caption-height));
+  height: calc(var(--iori-viewport-height, 100dvh) - var(--window-caption-height));
+  max-height: none;
+}
+
 [data-slot="dialog-content"]:focus-visible {
   outline: none;
 }

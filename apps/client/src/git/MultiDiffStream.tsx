@@ -1,8 +1,14 @@
+import { useVirtualTreeMotion } from "../reading/use-virtual-tree-motion.ts";
+import { CollapsibleChevron } from "../components/ui/collapsible.tsx";
 import { ItemButton } from "../components/ui/item-button.tsx";
 import { pagesByPriority } from "../reading/paged.ts";
 import { CODE_ROW_PROBE_CLASS, useRowHeight } from "../reading/rowHeight.ts";
 import { useReadRange, type SharedRows } from "../reading/VirtualRows.tsx";
-import { useVirtualizer } from "@tanstack/react-virtual";
+import {
+  defaultRangeExtractor,
+  useVirtualizer,
+  type Range,
+} from "@tanstack/react-virtual";
 import {
   useCallback,
   useEffect,
@@ -17,7 +23,6 @@ import {
 } from "react";
 import {
   ChevronDown,
-  ChevronRight,
   ChevronUp,
   ChevronsDownUp,
   ChevronsUpDown,
@@ -188,11 +193,7 @@ export function DiffHeader({
               data-iori-action="git-diff-toggle"
               onClick={onToggle}
             >
-              {collapsed ? (
-                <ChevronRight className="size-4 shrink-0" />
-              ) : (
-                <ChevronDown className="size-4 shrink-0" />
-              )}
+              <CollapsibleChevron open={!collapsed} className="size-4" />
               <ChangeIcon kind={file.kind} ja={locale.startsWith("ja")} />
               <span className="flex min-w-0 flex-1 flex-col">
                 <span
@@ -554,6 +555,7 @@ function DiffCard({
   item,
   closed,
   onToggle,
+  reveal,
   scrollElement,
   overlay,
   fileTop,
@@ -570,6 +572,7 @@ function DiffCard({
   item: DiffItem;
   closed: boolean;
   onToggle: () => void;
+  reveal: () => void;
   scrollElement: HTMLElement;
   overlay: HTMLElement;
   fileTop: number;
@@ -707,7 +710,10 @@ function DiffCard({
         viewed={review?.viewed.has(targetKey)}
         onViewed={
           review && !review.excluded.has(targetKey)
-            ? () => review.toggle(item, doc?.contentFingerprint)
+            ? () => {
+                reveal();
+                review.toggle(item, doc?.contentFingerprint);
+              }
             : undefined
         }
         onOpenFile={openFile}
@@ -749,22 +755,24 @@ function DiffCard({
           </div>
         )}
       {doc && !failure && (
-        <DiffViewer
-          {...options}
-          onRowsLayout={onRowsLayout}
-          document={doc}
-          hunkHeight={hunkHeight}
-          source={source}
-          absolutePath={file.absolutePath}
-          position={position}
-          onPosition={onPosition}
-          actions={actions}
-          scrollElement={scrollElement}
-          overlay={overlay}
-          fileTop={fileTop}
-          command={command}
-          review={controls}
-        />
+        <div className="virtual-diff-body">
+          <DiffViewer
+            {...options}
+            onRowsLayout={onRowsLayout}
+            document={doc}
+            hunkHeight={hunkHeight}
+            source={source}
+            absolutePath={file.absolutePath}
+            position={position}
+            onPosition={onPosition}
+            actions={actions}
+            scrollElement={scrollElement}
+            overlay={overlay}
+            fileTop={fileTop}
+            command={command}
+            review={controls}
+          />
+        </div>
       )}
     </div>
   );
@@ -853,7 +861,21 @@ export function MultiDiffStream(props: StreamProps) {
   type Pin = { key: string; offset: number; row?: ReviewPosition["anchorRow"] };
   const pinned = useRef<Pin>(undefined);
   const measurements = useRef<{ key: string; rows: SharedRows }>(undefined);
+  // Keep the same focused header while the virtualizer still sees the old
+  // scroll offset inside a long diff. Only a closed card has no body to mount.
+  const currentIndex = keys.indexOf(position.activeTargetKey ?? "");
+  const closedIndex = closed[currentIndex] ? currentIndex : -1;
+  const rangeExtractor = useCallback(
+    (range: Range) => {
+      const indices = defaultRangeExtractor(range);
+      if (closedIndex >= 0 && closedIndex < indices[0])
+        indices.unshift(closedIndex);
+      return indices;
+    },
+    [closedIndex],
+  );
   const files = useVirtualizer({
+    rangeExtractor,
     count: items.length,
     getScrollElement: () => scroll,
     scrollMargin: margin,
@@ -939,7 +961,6 @@ export function MultiDiffStream(props: StreamProps) {
   saved.current = position;
   const positions = useRef(new Map<string, TextPosition>());
   const [, refreshPositions] = useReducer((n) => n + 1, 0);
-  const currentIndex = keys.indexOf(position.activeTargetKey ?? "");
   const current = items[Math.max(0, currentIndex)];
   const sectionHeight = (index: number) => (items[index]?.section ? 28 : 0);
   const topOf = (index: number) =>
@@ -1011,6 +1032,12 @@ export function MultiDiffStream(props: StreamProps) {
   useEffect(() => {
     if (!files.isScrolling) report();
   }, [files.isScrolling]);
+  const motion = useVirtualTreeMotion(() => scroll, active && ready);
+  useLayoutEffect(
+    () => motion.cancel,
+    [scroll, props.root, props.refreshKey, props.split, jump],
+  );
+  const reveal = () => motion.reveal(".virtual-diff-body");
   const changeClosed = (index: number, value: boolean) => {
     const collapsed = { ...position.collapsed, [keys[index]]: value };
     onPosition({ collapsed });
@@ -1123,12 +1150,33 @@ export function MultiDiffStream(props: StreamProps) {
     else setCommand(next);
   };
   const moveHunk = (direction: "prev" | "next") => request({ direction });
-  const search = useDiffSearch(props, (index, command) => {
-    if (index === currentIndex && !closed[index]) {
-      pinned.current = undefined;
-      setCommand(command);
-    } else go(index, command);
-  });
+  const search = useDiffSearch(
+    props,
+    async (index, signal) => {
+      // The map belongs to this watch generation. Closed and offscreen files
+      // have no card to refresh their mutable diff before a full search.
+      const { source, targetKey } = items[index]!;
+      if (source.kind === "commit" || opened.has(targetKey)) return;
+      const doc = cache.documents.get(JSON.stringify(source));
+      if (doc?.opening) return;
+      const result = await props.transport.request(
+        "git.diffOpen",
+        { root: props.root, source, refresh: true },
+        signal,
+      );
+      if (!signal.aborted) opened.set(targetKey, result.contentFingerprint);
+    },
+    (index, command) => {
+      if (!command.find?.jump) {
+        setCommand((previous) => (previous?.find ? command : previous));
+        return;
+      }
+      if (index === currentIndex && !closed[index]) {
+        pinned.current = undefined;
+        setCommand(command);
+      } else go(index, command);
+    },
+  );
   const find = search.open;
   const closeFind = () => {
     search.close();
@@ -1209,6 +1257,7 @@ export function MultiDiffStream(props: StreamProps) {
         disabled={!items.length}
         allClosed={allClosed}
         onToggleAll={() => {
+          reveal();
           const collapsed = { ...position.collapsed };
           for (const key of keys) collapsed[key] = !allClosed;
           onPosition({ collapsed });
@@ -1218,6 +1267,14 @@ export function MultiDiffStream(props: StreamProps) {
         find={find}
         finding={search.visible}
       />
+      {search.visible && search.failure && (
+        <ReadingError
+          retryLabel={translator(props.locale)("Retry")}
+          onRetry={search.retry}
+        >
+          {search.failure}
+        </ReadingError>
+      )}
       {search.visible && (
         <FindBar
           query={search.query}
@@ -1319,7 +1376,11 @@ export function MultiDiffStream(props: StreamProps) {
                     opened={opened}
                     options={props}
                     closed={closed[index]}
-                    onToggle={() => changeClosed(index, !closed[index])}
+                    onToggle={() => {
+                      reveal();
+                      changeClosed(index, !closed[index]);
+                    }}
+                    reveal={reveal}
                     cache={cache}
                     scrollElement={scroll}
                     overlay={overlay}

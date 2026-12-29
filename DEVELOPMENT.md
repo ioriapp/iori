@@ -76,6 +76,13 @@ bridgeのWebSocketは画面serverと同じ127.0.0.1のportで受けるので、�
 
 画面の操作確認は[画面の試験](verification/README.md#画面の試験)を使う。
 
+### 変更した画面を確認する
+
+UI変更の仕上げ、確認依頼前、公開前に、次のスクリプトで変更した画面を確認する。`scripts/preview/` はForgejoで管理し、GitHubでは公開しない。
+
+- `node scripts/preview/live.mjs` で複数のHostとワークスペースに確認用データを用意し、ライブプレビューを起動する。表示されたURLをブラウザで開く。Ctrl+Cで終了すると一時データを削除する。
+- `node scripts/preview/capture-sheets.mjs --out <dir>` でプレビューを起動し、指定したフォルダーに各画面のスクリーンショットと一覧画像を保存する。`--screens start,split,git` のように変更した画面を指定できる。起動中のプレビューを使う場合は `--url <URL>` を追加する。一覧画像の生成にはPython 3、Pillow、DejaVu Sansが必要。
+
 ### セルフホスト WebUI をビルドして検査する
 
 リポジトリのルートで Web 画面をビルドしてから、`apps/client/dist-web` を埋め込んだ `iori-web` を作る。画面の試験は一時的な保存先と Host を使う。Host addon は上の手順で準備する。
@@ -145,6 +152,14 @@ git diff --check
 ```sh
 node scripts/run-bounded-check.mjs bash scripts/ci.sh
 ```
+
+コンテナや 4 GiB メモリ上限環境で Playwright を直接実行するときは `IORI_PLAYWRIGHT_WORKERS=2` を指定する（4 並列ではメモリ上限に達しやすい）。
+
+### Client の描画・Vite・Web Worker の注意
+
+- **広域の祖先 `:has(...)` を置かない**：`body:has(...)`・`.workspace-main:has(...)`・`.workspace-content:has(...)` や広域の `group-has-*` はスクロールや DOM 更新のたびに画面全体のスタイル再計算を引き起こす（除去により 29 倍高速化を実測）。状態はルート属性（`html[data-iori-window-chrome]` 等）・React state・直下または隣接兄弟セレクター（`#root:has(~ ...)` 等）で表す。`pnpm lint` は `iori/no-broad-has` でコード内のクラス指定を、`scripts/check-css-has.mjs` でCSSファイルを検査する。
+- **ダイアログの `frame` を動的に切り替えない**：`DialogContent` の `frame` に読み込み状態や件数による式（`confirm` 中央↔`work*` 上端の切替）を渡すとダイアログが瞬間移動する。`pnpm lint` の `iori/no-dynamic-dialog-frame` で静的指定を強制する。
+- **Web Worker から読み込む依存**：Web Worker 内で npm パッケージ（`diff` 等）を import する場合は `apps/client/vite.config.ts` の `optimizeDeps.include` に追加し、開発サーバー初回起動時の遅延最適化によるページ再読み込み（未保存編集の消失）を防ぐ。また、画面試験用の注入スクリプト（`e2e/ui/fixtures/web.mjs` 等）では Worker 環境で未定義の `window` ではなく `globalThis` を使う。
 
 Dockerが必要。imageを作り直す時は `bash scripts/ci.sh --rebuild-image` を使う。pushの変更がMarkdownだけの時は `--docs-only` で整形・文書のリンク・空白だけを検査する。同じ機械の通常の `ci.sh` は1本ずつ流れ、後から始めた方は前の実行が終わるまで待つ（重なると Host API の試験が負荷で時間切れになるため）。CI imageはLinux用Tauri依存・Rust・pnpmを含み、Dockerfileとtoolchainから決まるtag・labelで再利用する。pnpm store、Cargo registry、Cargo targetは名前付きvolumeを使う。
 CIの前にCargo targetへworktreeの絶対パスを記録し、消えたworktreeの保存先と、記録がなく2日以上使われていない保存先を片付ける。今のworktreeと実行中のCIの保存先は残す。

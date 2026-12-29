@@ -378,8 +378,8 @@ export function QuickOpenAllDialog<T extends QuickOpenDisplayEntry>({
       className={cn(
         "flex translate-y-0 flex-col gap-0 overflow-hidden rounded-xl! p-0",
         isMobile
-          ? "inset-x-3 top-6 right-3 left-3 max-h-[calc(100dvh-3rem)] w-auto max-w-none translate-x-0 sm:max-w-none"
-          : "top-[12vh] max-h-[76vh] w-[min(42.5rem,calc(100vw-4rem))] max-w-170 sm:max-w-170",
+          ? "inset-x-3 top-[calc(var(--iori-viewport-top,0px)+1.5rem)] right-3 left-3 h-[calc(var(--iori-viewport-height,100dvh)-3rem)] w-auto max-w-none translate-x-0 sm:max-w-none"
+          : "top-[12vh] h-[min(37rem,76dvh)] max-h-[76dvh] w-[min(42.5rem,calc(100vw-4rem))] max-w-170 sm:max-w-170",
       )}
     >
       <Command
@@ -420,10 +420,7 @@ export function QuickOpenAllDialog<T extends QuickOpenDisplayEntry>({
 
         <CommandList
           label={t("Suggestions")}
-          showScrollbar
-          className={
-            isMobile ? "min-h-0 max-h-none flex-1" : "max-h-[min(32rem,56vh)]"
-          }
+          className="min-h-0 max-h-none flex-1"
         >
           {!hasResults && dataNotices.length > 0 && (
             <div className="p-3">
@@ -506,7 +503,7 @@ export function QuickOpenAllDialog<T extends QuickOpenDisplayEntry>({
         </CommandList>
 
         {!isMobile && (
-          <div className="flex items-center justify-end gap-4 border-t border-border-subtle px-4.5 py-1.5 text-2xs text-muted-foreground pointer-coarse:hidden">
+          <div className="flex shrink-0 items-center justify-end gap-4 border-t border-border-subtle px-4.5 py-1.5 text-2xs text-muted-foreground pointer-coarse:hidden">
             {hasResults && (
               <>
                 <span className="inline-flex items-center gap-1">

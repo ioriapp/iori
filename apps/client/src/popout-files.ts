@@ -1,3 +1,7 @@
+import {
+  readFilesAppearance,
+  type FilesAppearance,
+} from "./files-appearance.ts";
 import type { ExternalEditorSettingsTarget } from "./external-editor/controller.ts";
 import type { AgentTarget } from "./forge/AgentTargetPicker.tsx";
 import {
@@ -29,7 +33,7 @@ export type PopoutCloseBehavior = "return" | "close";
 export type PopoutViewKind = "files" | "file" | "git";
 
 /** Everything the pop-out window needs to open the View it was given. */
-export type PopoutFilesPayload = {
+export type PopoutFilesPayload = FilesAppearance & {
   scopeKey: string;
   tabId: string;
   panelId: string;
@@ -58,9 +62,6 @@ export type PopoutFilesPayload = {
    * payload, because a separate message would reach the View being replaced.
    */
   openRequest?: FileOpenRequest;
-  theme: string;
-  uiFontSize: number;
-  locale: string;
   closeBehavior?: PopoutCloseBehavior;
   readingView?: ReadingViewPreferences;
   viewKind?: PopoutViewKind;
@@ -84,19 +85,16 @@ export type MainToPopoutMessage =
   | { kind: "external-editor-ssh-changed"; hostKey: string }
   | { kind: "open-file"; request: FileOpenRequest }
   | { kind: "workspace-search"; request: WorkspaceSearchRequest }
-  | {
+  | (FilesAppearance & {
       kind: "preferences";
       externalEditor?: string;
       hostKey?: string;
       isLocalHost?: boolean;
       hostOs?: string;
       installerSshDestination?: string;
-      theme: string;
-      uiFontSize: number;
-      locale: string;
       closeBehavior?: PopoutCloseBehavior;
       readingView?: ReadingViewPreferences;
-    }
+    })
   | { kind: "worktrees"; worktrees: WorktreeChoice[] }
   | { kind: "agent-targets"; agentTargets: AgentTarget[] }
   | { kind: "file-history"; request: FileHistoryRequest }
@@ -379,12 +377,10 @@ function readPayload(value: unknown): PopoutFilesPayload | null {
     externalFolder,
     revealInFileManager,
     initialViewState,
-    theme,
-    uiFontSize,
-    locale,
     closeBehavior,
     viewKind,
   } = value;
+  const appearance = readFilesAppearance(value);
   const file = value.file === undefined ? undefined : readOpenFile(value.file);
   const openRequest =
     value.openRequest === undefined
@@ -423,9 +419,7 @@ function readPayload(value: unknown): PopoutFilesPayload | null {
     !isText(label) ||
     !isFlag(externalFolder) ||
     !isFlag(revealInFileManager) ||
-    !isText(theme) ||
-    !isNumber(uiFontSize) ||
-    !isText(locale) ||
+    !appearance ||
     !absentOr(closeBehavior, isCloseBehavior) ||
     !absentOr(viewKind, isViewKind) ||
     (value.file !== undefined && !file) ||
@@ -460,9 +454,7 @@ function readPayload(value: unknown): PopoutFilesPayload | null {
     revealInFileManager,
     initialViewState,
     openRequest,
-    theme,
-    uiFontSize,
-    locale,
+    ...appearance,
     closeBehavior,
     readingView: readOptionalReadingView(value.readingView),
     viewKind,
@@ -499,10 +491,8 @@ export function parseMainToPopoutMessage(
       return request ? { kind: "workspace-search", request } : null;
     }
     case "preferences": {
+      const appearance = readFilesAppearance(value);
       const {
-        theme,
-        uiFontSize,
-        locale,
         closeBehavior,
         externalEditor,
         hostKey,
@@ -510,9 +500,7 @@ export function parseMainToPopoutMessage(
         hostOs,
         installerSshDestination,
       } = value;
-      return isText(theme) &&
-        isNumber(uiFontSize) &&
-        isText(locale) &&
+      return appearance &&
         absentOr(hostKey, isText) &&
         absentOr(isLocalHost, isFlag) &&
         absentOr(hostOs, isText) &&
@@ -521,9 +509,7 @@ export function parseMainToPopoutMessage(
         absentOr(closeBehavior, isCloseBehavior)
         ? present({
             kind,
-            theme,
-            uiFontSize,
-            locale,
+            ...appearance,
             closeBehavior,
             externalEditor,
             hostKey,

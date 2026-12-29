@@ -35,6 +35,7 @@ import {
 import {
   Dialog,
   DialogBody,
+  dialogScrollClass,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -626,45 +627,51 @@ export function CopyToHostDialog({
         if (!open && !copying) onClose();
       }}
     >
-      <DialogContent className="sm:max-w-md" showCloseButton={!copying}>
+      <DialogContent
+        frame="work-compact"
+        className="sm:max-w-md"
+        closeDisabled={copying}
+      >
         <DialogHeader>
           <DialogTitle>{t("Copy to another Host")}</DialogTitle>
+        </DialogHeader>
+        <DialogBody className="grid-cols-1 wrap-anywhere">
           <DialogDescription className="wrap-anywhere">
             {copyTeam?.name}
           </DialogDescription>
-        </DialogHeader>
-        {destinations.length ? (
-          <>
-            <p className="text-xs text-muted-foreground">
-              {t(
-                "Only the saved team will be copied. Unsaved changes are not included.",
-              )}
+          {destinations.length ? (
+            <>
+              <p className="text-xs text-muted-foreground">
+                {t(
+                  "Only the saved team will be copied. Unsaved changes are not included.",
+                )}
+              </p>
+              <Select
+                value={copyHost}
+                disabled={copying}
+                onValueChange={onCopyHostChange}
+              >
+                <SelectTrigger aria-label={t("Host")} className="w-full">
+                  <SelectValue placeholder={t("Select Host")} />
+                </SelectTrigger>
+                <SelectContent>
+                  {destinations.map((entry) => (
+                    <SelectItem value={entry.publicKey} key={entry.publicKey}>
+                      {entry.hostName}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </>
+          ) : (
+            <p className="text-sm">{t("There are no destination Hosts.")}</p>
+          )}
+          {error && (
+            <p role="alert" className="text-xs text-status-failed-text">
+              {t(error)}
             </p>
-            <Select
-              value={copyHost}
-              disabled={copying}
-              onValueChange={onCopyHostChange}
-            >
-              <SelectTrigger aria-label={t("Host")} className="w-full">
-                <SelectValue placeholder={t("Select Host")} />
-              </SelectTrigger>
-              <SelectContent>
-                {destinations.map((entry) => (
-                  <SelectItem value={entry.publicKey} key={entry.publicKey}>
-                    {entry.hostName}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </>
-        ) : (
-          <p className="text-sm">{t("There are no destination Hosts.")}</p>
-        )}
-        {error && (
-          <p role="alert" className="text-xs text-status-failed-text">
-            {t(error)}
-          </p>
-        )}
+          )}
+        </DialogBody>
         <DialogFooter>
           <Button
             type="button"
@@ -1036,7 +1043,8 @@ export function TeamHistorySheet({
           <div
             ref={list}
             className={cn(
-              "min-w-0 flex-1 divide-y divide-border-subtle overflow-y-auto desktop:border-r desktop:border-border",
+              "min-w-0 flex-1 divide-y divide-border-subtle desktop:w-1/3 desktop:flex-none desktop:border-r desktop:border-border",
+              dialogScrollClass,
               detailOnly && "hidden",
             )}
             inert={restoring}
@@ -1070,7 +1078,7 @@ export function TeamHistorySheet({
           </div>
 
           {(!mobile || detailOnly) && selected && !currentHistory && (
-            <div className="min-w-0 flex-2 overflow-y-auto">
+            <div className={cn("min-w-0 flex-2", dialogScrollClass)}>
               <AsyncState
                 mode={failed ? "error" : "loading"}
                 t={t}
@@ -1095,7 +1103,10 @@ export function TeamHistorySheet({
                 )}
                 <div
                   key={version}
-                  className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 py-4 text-xs leading-relaxed mobile:px-4 mobile:py-3"
+                  className={cn(
+                    "flex min-h-0 flex-1 flex-col gap-3 px-5 py-4 text-xs leading-relaxed mobile:px-4 mobile:py-3",
+                    dialogScrollClass,
+                  )}
                   inert={restoring}
                 >
                   {selected.changes?.length &&

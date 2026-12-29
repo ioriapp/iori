@@ -1,3 +1,5 @@
+import { useVirtualTreeMotion } from "../reading/use-virtual-tree-motion.ts";
+import { CollapsibleChevron } from "../components/ui/collapsible.tsx";
 import { translator } from "../i18n.ts";
 import {
   useCallback,
@@ -11,8 +13,6 @@ import {
   type Ref,
 } from "react";
 import {
-  ChevronDown,
-  ChevronRight,
   CopyPlus,
   Download,
   EyeOff,
@@ -335,6 +335,7 @@ export function FileTree({
   >(undefined);
   const revealing = useRef<string | undefined>(undefined);
   const cancelCorrection = () => {
+    motion.cancel();
     refreshGeneration.current += 1;
     userGeneration.current += 1;
     pending.current = undefined;
@@ -462,7 +463,11 @@ export function FileTree({
       .map((child) => [positions.current.get(child)!, child] as const)
       .sort((a, b) => a[0] - b[0]);
   const size = (path: string): number => {
-    let count = listFor(path).count;
+    const list = listFor(path);
+    // A child folder has no rows until we know its size. The extra page
+    // placeholder would move the siblings once before the real expansion.
+    if (path && connected && !list.loaded) return 0;
+    let count = list.count;
     for (const [, child] of childrenOf(path)) count += size(child);
     return count;
   };
@@ -644,21 +649,30 @@ export function FileTree({
     positions.current.set(entry.path, index);
     focusPath.current = entry.path;
     setTreeFocus(rowOf(entry.path) ?? treeFocus);
-    if (next.has(entry.path)) {
+    const closing = next.has(entry.path);
+    const list = listFor(entry.path);
+    motion.toggle(
+      !closing,
+      (child) => !!child.dataset.ioriFile?.startsWith(`${entry.path}/`),
+      () => list.loaded,
+    );
+    if (closing) {
       for (const path of next)
         if (path === entry.path || path.startsWith(`${entry.path}/`)) {
           next.delete(path);
-          lists.current.get(path)?.pause();
-          lists.current.delete(path);
+          const child = lists.current.get(path);
+          child?.pause();
+          if (!child?.currentLoaded || child.error) lists.current.delete(path);
         }
     } else {
       next.add(entry.path);
-      if (!listFor(entry.path).loaded) listFor(entry.path).ensure(0, 0);
+      list.ensure(0, 0);
     }
     setOpen(next);
   };
 
   const refreshPaths = (paths?: string[], saved = capturePositions()) => {
+    motion.cancel();
     const generation = ++refreshGeneration.current;
     const data = ++dataGeneration.current;
     if (findList.current) {
@@ -683,6 +697,16 @@ export function FileTree({
         revealDataGeneration.current += 1;
     }
     for (const [path, list] of lists.current) {
+      if (path && !open.current.has(path)) {
+        // Never reopen a cached page after a change to it or an ancestor.
+        if (
+          !folders ||
+          folders.has(path) ||
+          paths?.some((changed) => path.startsWith(changed + "/"))
+        )
+          lists.current.delete(path);
+        continue;
+      }
       if (folders && !folders.has(path)) continue;
       list.refresh();
     }
@@ -825,6 +849,7 @@ export function FileTree({
       },
       collapseAll() {
         cancelCorrection();
+        motion.toggle(false, (child) => Number(child.ariaLevel) > 1);
         const path = focusPath.current?.split("/")[0];
         const index = path
           ? (listFor("").indexOf((entry) => entry.path === path) ??
@@ -835,7 +860,7 @@ export function FileTree({
         for (const [path, list] of lists.current) {
           if (path === "") continue;
           list.pause();
-          lists.current.delete(path);
+          if (!list.currentLoaded || list.error) lists.current.delete(path);
         }
         positions.current.clear();
         setOpen(new Set());
@@ -863,7 +888,7 @@ export function FileTree({
         [...open.current].map((path) => [
           path,
           positions.current.get(path),
-          lists.current.get(path)?.count,
+          lists.current.get(path)?.loaded ? lists.current.get(path)?.count : 0,
         ]),
       );
   const [range, setRange] = useState({ first: 0, last: -1 });
@@ -978,6 +1003,15 @@ export function FileTree({
   const failed = searching
     ? findList.current?.error
     : [...lists.current.values()].find((list) => list.error)?.error;
+  const treePane = useRef<HTMLDivElement>(null);
+  const motion = useVirtualTreeMotion(
+    () => treePane.current?.querySelector<HTMLElement>('[role="tree"]'),
+    connected && !searching && !query && !failed && !empty,
+  );
+  useLayoutEffect(
+    () => motion.cancel,
+    [root, transport, sortOrder, row.height, selected],
+  );
   const rootError = lists.current.get("")?.error;
   useEffect(() => {
     if (
@@ -1128,7 +1162,7 @@ export function FileTree({
                 : (readErrorCopy(failed, locale) ?? t("Could not read this."))}
           </ReadingError>
         )}
-        <div className="relative flex min-h-0 flex-1 flex-col">
+        <div ref={treePane} className="relative flex min-h-0 flex-1 flex-col">
           {connected && loading && !failed && (
             <ReadingLoading
               compact
@@ -1152,7 +1186,7 @@ export function FileTree({
               dataId={searching ? "file-find" : "file-tree"}
               role="tree"
               label={t("settings.files")}
-              className="overflow-x-hidden py-1 [&_.reading-virtual-row]:w-full"
+              className="relative overflow-x-hidden py-1 [&_.reading-virtual-row]:w-full"
               scrollRequest={scroll}
               scrollAnchorRef={anchorRef}
               onUserScroll={cancelCorrection}
@@ -1250,6 +1284,9 @@ export function FileTree({
                   ? gitStatusByPath?.get(entry.path)
                   : undefined;
                 const opened = open.current.has(entry.path);
+                const children = opened
+                  ? lists.current.get(entry.path)
+                  : undefined;
                 const outside =
                   entry.kind === "symlink" &&
                   entry.symlinkTarget !== "inside_root"
@@ -1370,6 +1407,13 @@ export function FileTree({
                       aria-expanded={
                         directory && !searching ? opened : undefined
                       }
+                      aria-busy={
+                        (children &&
+                          connected &&
+                          !children.loaded &&
+                          !children.error) ||
+                        undefined
+                      }
                       data-active={selected === entry.path || undefined}
                       data-focused={
                         (focusedPath
@@ -1413,9 +1457,12 @@ export function FileTree({
                         className="inline-flex w-3.5 shrink-0 items-center justify-center text-muted-foreground [&_svg]:size-3"
                         aria-hidden="true"
                       >
-                        {directory &&
-                          !searching &&
-                          (opened ? <ChevronDown /> : <ChevronRight />)}
+                        {directory && !searching && (
+                          <CollapsibleChevron
+                            open={opened}
+                            className="size-3"
+                          />
+                        )}
                       </span>
                       {directory ? (
                         opened ? (

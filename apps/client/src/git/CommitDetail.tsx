@@ -1,3 +1,9 @@
+import {
+  Collapsible,
+  CollapsibleTrigger,
+  CollapsibleContent,
+  CollapsibleChevron,
+} from "../components/ui/collapsible.tsx";
 import { ItemButton } from "../components/ui/item-button.tsx";
 import { translator } from "../i18n.ts";
 import { useEffect, useRef, useState, useMemo } from "react";
@@ -12,7 +18,7 @@ import {
 import { VirtualRows } from "../reading/VirtualRows.tsx";
 import { PathMenu } from "../reading/PathMenu.tsx";
 import { writePathDrag } from "../path-drag.ts";
-import { ChevronDown, ChevronRight, FileCode2 } from "lucide-react";
+import { FileCode2 } from "lucide-react";
 import {
   MultiDiffStream,
   LineCounts,
@@ -329,27 +335,27 @@ export function CommitDetail({
         <ReadingEmpty title={t("Choose a parent to see the changes.")} />
       )}
       {ready && (
-        <div className="flex flex-none flex-col">
-          <ItemButton
-            kind="row"
-            data-iori-action="git-commit-files-toggle"
-            aria-expanded={!filesClosed}
-            onClick={() => onFilesClosed(!filesClosed)}
-            className="git-section-heading h-7 flex-none items-center gap-1.5 border-b border-border-subtle px-2.5 text-xs font-semibold text-muted-foreground [@media(pointer:coarse)]:h-10"
-            data-static="true"
-          >
-            {filesClosed ? (
-              <ChevronRight className="size-3.5" />
-            ) : (
-              <ChevronDown className="size-3.5" />
-            )}
-            <span>{t("Changed files")}</span>
-            {files !== undefined && (
-              <span className="git-count ml-auto rounded-full bg-muted px-1.5 text-2xs font-medium text-muted-foreground tabular-nums">
-                {files.length}
-              </span>
-            )}
-          </ItemButton>
+        <Collapsible
+          open={!filesClosed}
+          onOpenChange={(open) => onFilesClosed(!open)}
+          className="flex flex-none flex-col"
+        >
+          <CollapsibleTrigger asChild>
+            <ItemButton
+              kind="row"
+              data-iori-action="git-commit-files-toggle"
+              className="git-section-heading h-7 flex-none items-center gap-1.5 border-b border-border-subtle px-2.5 text-xs font-semibold text-muted-foreground [@media(pointer:coarse)]:h-10"
+              data-static="true"
+            >
+              <CollapsibleChevron open={!filesClosed} />
+              <span>{t("Changed files")}</span>
+              {files !== undefined && (
+                <span className="git-count ml-auto rounded-full bg-muted px-1.5 text-2xs font-medium text-muted-foreground tabular-nums">
+                  {files.length}
+                </span>
+              )}
+            </ItemButton>
+          </CollapsibleTrigger>
           {Boolean(filesError) && (
             <ReadingError
               retryLabel={t("Retry")}
@@ -358,79 +364,83 @@ export function CommitDetail({
               {readErrorCopy(filesError, locale)}
             </ReadingError>
           )}
-          {!filesClosed && files && (
-            <div
-              className="flex max-h-[30vh] flex-col"
-              style={{ height: files.length * row.height + 4 }}
-            >
-              <VirtualRows
-                count={files.length}
-                rowHeight={row.height}
-                dataId="git-commit-files"
-                className="py-0.5 [&_.reading-virtual-row]:w-full"
-                label={t("Files in the commit")}
+          {files && (
+            <CollapsibleContent inert={filesClosed} className="overflow-hidden">
+              <div
+                className="flex max-h-[30vh] flex-col"
+                style={{ height: files.length * row.height + 4 }}
+              >
+                <VirtualRows
+                  count={files.length}
+                  rowHeight={row.height}
+                  dataId="git-commit-files"
+                  className="py-0.5 [&_.reading-virtual-row]:w-full"
+                  label={t("Files in the commit")}
 
-                renderRow={(index) => {
-                  const file = files[index];
-                  if (!file)
-                    return <div className="h-full" data-loading="true" />;
-                  const name = file.path.slice(file.path.lastIndexOf("/") + 1);
-                  return (
-                    <PathMenu
-                      path={file.absolutePath}
-                      relativePath={file.path}
-                      locale={locale}
-                      actions={
-                        onOpenFile &&
-                        file.kind !== "deleted" &&
-                        !stream.missingPaths.has(file.path)
-                          ? [
-                              {
-                                label: t("Open in Files"),
-                                icon: <FileCode2 />,
-                                action: "git-open-in-files",
-                                run: () => onOpenFile(file),
-                              },
-                            ]
-                          : []
-                      }
-                    >
-                      <ItemButton
-                        kind="row"
-                        className="h-full w-full items-center gap-1.5 pr-2.5 pl-5 text-xs whitespace-nowrap text-foreground [@media(hover:hover)]:hover:bg-muted/70"
-                        data-iori-action="git-commit-file-select"
-                        data-path={file.path}
-                        title={`${file.oldPath ? `${file.oldPath} → ` : ""}${file.path} · ${kindName(file.kind, ja)}`}
-                        draggable
-                        onDragStart={(event) =>
-                          writePathDrag(event.dataTransfer, {
-                            hostKey,
-                            root: repositoryRoot,
-                            path: file.path,
-                            absolutePath: file.absolutePath,
-                          })
-                        }
-                        onClick={() =>
-                          setJump({
-                            targetKey: items[index].targetKey,
-                            id: Date.now(),
-                          })
+                  renderRow={(index) => {
+                    const file = files[index];
+                    if (!file)
+                      return <div className="h-full" data-loading="true" />;
+                    const name = file.path.slice(
+                      file.path.lastIndexOf("/") + 1,
+                    );
+                    return (
+                      <PathMenu
+                        path={file.absolutePath}
+                        relativePath={file.path}
+                        locale={locale}
+                        actions={
+                          onOpenFile &&
+                          file.kind !== "deleted" &&
+                          !stream.missingPaths.has(file.path)
+                            ? [
+                                {
+                                  label: t("Open in Files"),
+                                  icon: <FileCode2 />,
+                                  action: "git-open-in-files",
+                                  run: () => onOpenFile(file),
+                                },
+                              ]
+                            : []
                         }
                       >
-                        <ChangeIcon kind={file.kind} ja={ja} />
-                        <FileName
-                          name={name}
-                          parent={parentDirectory(file.path)}
-                        />
-                        <LineCounts file={file} />
-                      </ItemButton>
-                    </PathMenu>
-                  );
-                }}
-              />
-            </div>
+                        <ItemButton
+                          kind="row"
+                          className="h-full w-full items-center gap-1.5 pr-2.5 pl-5 text-xs whitespace-nowrap text-foreground [@media(hover:hover)]:hover:bg-muted/70"
+                          data-iori-action="git-commit-file-select"
+                          data-path={file.path}
+                          title={`${file.oldPath ? `${file.oldPath} → ` : ""}${file.path} · ${kindName(file.kind, ja)}`}
+                          draggable
+                          onDragStart={(event) =>
+                            writePathDrag(event.dataTransfer, {
+                              hostKey,
+                              root: repositoryRoot,
+                              path: file.path,
+                              absolutePath: file.absolutePath,
+                            })
+                          }
+                          onClick={() =>
+                            setJump({
+                              targetKey: items[index].targetKey,
+                              id: Date.now(),
+                            })
+                          }
+                        >
+                          <ChangeIcon kind={file.kind} ja={ja} />
+                          <FileName
+                            name={name}
+                            parent={parentDirectory(file.path)}
+                          />
+                          <LineCounts file={file} />
+                        </ItemButton>
+                      </PathMenu>
+                    );
+                  }}
+                />
+              </div>
+            </CollapsibleContent>
           )}
-        </div>
+        </Collapsible>
       )}
     </>
   );

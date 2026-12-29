@@ -1038,8 +1038,20 @@ function documentFor(
   signal?: Signal,
 ): Promise<DiffDocument> {
   if (!refresh) {
+    const pending = entry.pending;
+    if (pending)
+      return pending.catch((error) => {
+        // The shared read belongs to another caller and may be cancelled
+        // independently. Rejoin a newer read or start one with our signal.
+        if (signal?.aborted || entry.pending === pending) throw error;
+        return documentFor(entry, repository, source, false, signal);
+      });
     if (entry.document) return Promise.resolve(entry.document);
-    if (entry.pending) return entry.pending;
+  } else if (entry.document) {
+    // Existing readers may finish, but a failed or pending refresh must
+    // never make a later lookup fall back to an obsolete worktree diff.
+    entry.replaced.add(entry.document);
+    entry.document = undefined;
   }
   const generation: Promise<DiffDocument> = runDiff(
     () => generate(repository, source, signal),
@@ -1049,9 +1061,7 @@ function documentFor(
       // A newer refresh wins even if this generation finishes later.
       if (entry.pending !== generation) {
         await release(document);
-        return (
-          entry.pending ?? documentFor(entry, repository, source, false, signal)
-        );
+        return documentFor(entry, repository, source, false, signal);
       }
       if (entry.document) entry.replaced.add(entry.document);
       entry.document = document;

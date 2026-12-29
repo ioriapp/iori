@@ -357,6 +357,9 @@ export function TextRows({
   // After a search, the match is also brought into view horizontally once drawn.
   const reveal = useRef(false);
   useLayoutEffect(() => {
+    if (scrollToRow && position.match) reveal.current = true;
+  }, [scrollToRow?.id]);
+  const revealMatch = () => {
     if (!reveal.current) return;
     const mark = viewport.current?.querySelector<HTMLElement>(
       '[data-iori-part="search-current"]',
@@ -377,7 +380,8 @@ export function TextRows({
       scroller.scrollLeft += rect.right - box.right + 24;
     else if (rect.left < box.left + gutter)
       scroller.scrollLeft -= box.left + gutter - rect.left + 24;
-  });
+  };
+  useLayoutEffect(revealMatch);
   const focusRows = () =>
     viewport.current
       ?.querySelector<HTMLElement>(".reading-virtual")
@@ -1144,7 +1148,11 @@ export function TextRows({
           }
         >
           <VirtualRows
-            onRowsLayout={onRowsLayout}
+            onRowsLayout={(rows) => {
+              onRowsLayout?.(rows);
+              // The virtualizer can mount the target without rerendering TextRows.
+              revealMatch();
+            }}
             scrollElement={scrollElement}
             scrollMargin={scrollMargin}
             key={effectiveWrap || hasInlineSlots ? "wrap" : "fixed"}

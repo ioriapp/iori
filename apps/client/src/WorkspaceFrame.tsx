@@ -233,6 +233,7 @@ function WorkspaceFrameInner({
   language,
   theme,
   uiFontSize,
+  density,
   onClisChanged,
   clisRevision,
   onBackHandler,
@@ -697,6 +698,19 @@ function WorkspaceFrameInner({
     [currentHostKey],
   );
 
+  const showMissingWorkspace = useCallback(
+    (name: string) => {
+      notices.show({
+        key: "workspace-missing",
+        text: t("{name} is no longer in the list.").replace(
+          "{name}",
+          () => name,
+        ),
+      });
+    },
+    [t],
+  );
+
   const {
     repeatedOutput,
     openingNotification,
@@ -719,6 +733,7 @@ function WorkspaceFrameInner({
     hasPendingTransition: routingPending,
   } = useWorkspaceRouting({
     hosts,
+    showMissingWorkspace,
     connectedHosts: state.connectedHosts,
     allFolders,
     sidebarFolders,
@@ -813,6 +828,7 @@ function WorkspaceFrameInner({
     canPopout,
     theme,
     uiFontSize,
+    density,
     language,
     popoutCloseBehavior,
     readingViewPreferences,
@@ -943,19 +959,6 @@ function WorkspaceFrameInner({
       onBackHandler(() => cancelCheck() || back());
     },
     [cancelCheck, onBackHandler],
-  );
-
-  const showMissingWorkspace = useCallback(
-    (name: string) => {
-      notices.show({
-        key: "workspace-missing",
-        text: t("{name} is no longer in the list.").replace(
-          "{name}",
-          () => name,
-        ),
-      });
-    },
-    [t],
   );
 
   const checkWorkspace = useCallback(
@@ -1656,12 +1659,21 @@ function WorkspaceFrameInner({
   ) => {
     chooseWorkspace(host, folder, worktree, (verified, tree) => {
       openTarget(host, verified, tree, true, {
-        onOpen: () =>
+        onOpen: () => {
+          if (
+            layoutReady &&
+            scope ===
+              scopeKey(host.publicKey, verified.workspacePath, tree.path)
+          ) {
+            openView("board", conversation);
+            return;
+          }
           setBoardToOpen({
             hostKey: host.publicKey,
             cwd: tree.path,
             conversation,
-          }),
+          });
+        },
       });
     });
   };
@@ -1790,12 +1802,6 @@ function WorkspaceFrameInner({
   );
   const readingViews = availableViews(
     targetFolder?.kind === "git",
-    Boolean(
-      targetFolder &&
-      issueRepositories[
-        issueRepositoryKey(currentHostKey, targetFolder.workspacePath)
-      ],
-    ),
     previewAvailable,
     targetTerminals,
     displayTabs,
@@ -1965,6 +1971,7 @@ function WorkspaceFrameInner({
               })),
               theme,
               uiFontSize,
+              density,
             },
             register(open) {
               filesTabOpeners.current.set(props.panelId, open);

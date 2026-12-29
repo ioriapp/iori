@@ -1,3 +1,4 @@
+import { ItemButton } from "./components/ui/item-button.tsx";
 import {
   useEffect,
   useId,
@@ -8,6 +9,12 @@ import {
   type ReactNode,
 } from "react";
 import { Camera, XIcon } from "lucide-react";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+  CollapsibleChevron,
+} from "./components/ui/collapsible.tsx";
 import { Button } from "./components/ui/button.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { translator } from "./i18n.ts";
@@ -370,21 +377,29 @@ export function WebRegistrationGate({
               </Button>
             </form>
             {!linkCode && (
-              <details className="text-sm leading-relaxed text-muted-foreground">
-                <summary className="cursor-pointer text-foreground">
-                  {t("Other ways to get an invitation")}
-                </summary>
-                <p className="mt-2">
-                  {t(
-                    "In a registered browser, choose Settings → Browsers → Invite a new browser.",
-                  )}
-                </p>
-                <p className="mt-2">
-                  {t(
-                    "For a manual setup, run iori-web invite on the server. For Docker, run it in the running container.",
-                  )}
-                </p>
-              </details>
+              <Collapsible className="text-sm leading-relaxed text-muted-foreground">
+                <CollapsibleTrigger asChild>
+                  <ItemButton
+                    kind="row"
+                    className="items-center gap-1.5 mobile:min-h-touch pointer-coarse:min-h-touch text-foreground"
+                  >
+                    <CollapsibleChevron />
+                    <span>{t("Other ways to get an invitation")}</span>
+                  </ItemButton>
+                </CollapsibleTrigger>
+                <CollapsibleContent>
+                  <p className="mt-2">
+                    {t(
+                      "In a registered browser, choose Settings → Browsers → Invite a new browser.",
+                    )}
+                  </p>
+                  <p className="mt-2">
+                    {t(
+                      "For a manual setup, run iori-web invite on the server. For Docker, run it in the running container.",
+                    )}
+                  </p>
+                </CollapsibleContent>
+              </Collapsible>
             )}
           </>
         )}

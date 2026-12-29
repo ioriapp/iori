@@ -18,6 +18,71 @@ function properties(page: Page) {
 }
 
 test(
+  "Filesのフォルダーは取得前に下の行を動かさず、開き直すと取得済みの行をすぐに表示する",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    await mkdir(join(app.folder, "src"));
+    await app.files({ "src/one.ts": "", "src/two.ts": "", "notes.md": "" });
+    await openReading(page, app, false, "files");
+    const folder = row(page, "src");
+    const below = row(page, "notes.md");
+    await expect(below).toBeVisible();
+    const before = (await below.boundingBox())!.y;
+    await app.faults.hold("files.list");
+    await folder.click();
+    await expect(folder).toHaveAttribute("aria-expanded", "true");
+    expect((await below.boundingBox())!.y).toBe(before);
+    await app.faults.clear();
+    await expect(row(page, "two.ts")).toBeVisible();
+    await folder.click();
+    await expect(row(page, "two.ts")).toHaveCount(0);
+    await app.faults.hold("files.list");
+    await folder.click();
+    await expect(row(page, "two.ts")).toBeVisible();
+    await app.faults.clear();
+  },
+);
+
+test(
+  "大量のファイルを含むフォルダーを続けて開閉してもフォーカスと表示位置を保つ",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await mkdir(join(app.folder, "src"));
+    await app.files(
+      Object.fromEntries(
+        Array.from({ length: 3201 }, (_, index) => [
+          `src/entry-${String(index).padStart(4, "0")}.ts`,
+          "",
+        ]),
+      ),
+    );
+    await openReading(page, app, false, "files");
+    const tree = page.getByRole("tree", { name: "Files", exact: true });
+    const folder = row(page, "src");
+    const first = row(page, "entry-0000.ts");
+    const last = row(page, "entry-3200.ts");
+    await expect(folder).toBeVisible();
+    await tree.focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(first).toBeInViewport();
+    await expect(last).toHaveCount(0);
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("ArrowRight");
+    await expect(first).toBeInViewport();
+    await expect(tree).toBeFocused();
+    await expect(folder).toHaveAttribute("data-focused", "true");
+    await page.keyboard.press("Control+End");
+    await expect(last).toBeInViewport();
+    await expect(first).toHaveCount(0);
+    await clickFilesAction(page, "Collapse all");
+    await expect(folder).toBeInViewport();
+    await expect(folder).toHaveAttribute("aria-expanded", "false");
+    await expect(folder).toHaveAttribute("data-focused", "true");
+    await expect(last).toHaveCount(0);
+  },
+);
+
+test(
   "メニューを開いたまま上にファイルが増えても元のファイルのプロパティが開く",
   { tag: "@desktop" },
   async ({ page, registeredApp: app }) => {

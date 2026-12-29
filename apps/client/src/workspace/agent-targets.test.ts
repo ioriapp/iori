@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { TerminalSummary, Worktree } from "@iori/protocol";
-import { resolveAgentTargets } from "./agent-targets.ts";
+import { resolveAgentTargets, resolveLaunchWorktree } from "./agent-targets.ts";
 
 function makeTerminal(
   overrides: Partial<TerminalSummary> & { id: string; cwd: string },
@@ -23,6 +23,36 @@ const repoWorktrees: Worktree[] = [
   { path: "/repo-wt-1", branch: "feat-a", primary: false, detached: false },
   { path: "/repo-wt-2", branch: "feat-b", primary: false, detached: false },
 ];
+
+it("resolves the child repository and worktree on the selected Host only", () => {
+  const folder = {
+    kind: "git" as const,
+    openedAt: 1,
+    inSidebar: true,
+    path: "/repo",
+    workspacePath: "/repo",
+    worktrees: repoWorktrees,
+  };
+  const parent = {
+    ...folder,
+    path: "/parent",
+    workspacePath: "/parent",
+    worktrees: [{ ...repoWorktrees[0], path: "/parent" }],
+  };
+  const folders = [
+    { host: { publicKey: "other" }, folder },
+    { host: { publicKey: "selected" }, folder: parent },
+  ];
+  assert.equal(
+    resolveLaunchWorktree(folders, "selected", "/repo-wt-1"),
+    undefined,
+  );
+  folders.push({ host: { publicKey: "selected" }, folder });
+  assert.deepEqual(resolveLaunchWorktree(folders, "selected", "/repo-wt-1/"), {
+    folder,
+    worktree: repoWorktrees[1],
+  });
+});
 
 describe("resolveAgentTargets", () => {
   it("excludes Team child terminals and prefers the Team parent in the current worktree", () => {

@@ -209,10 +209,17 @@ test(
     await expect(change(page, "notes.md")).toBeVisible();
 
     await page.locator('[data-iori-action="git-changes-layout"]').click();
-    await expect(
-      page.locator('[data-iori-action="git-tree-folder"]', { hasText: "src" }),
-    ).toBeVisible();
-
+    const folder = page.locator('[data-iori-action="git-tree-folder"]', {
+      hasText: "src",
+    });
+    await expect(folder).toBeVisible();
+    await folder.press("Enter");
+    await expect(folder).toHaveAttribute("aria-expanded", "false");
+    await expect(change(page, "src/app.ts")).toHaveCount(0);
+    await expect(folder).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(change(page, "src/app.ts")).toBeInViewport();
+    await expect(folder).toBeFocused();
     await change(page, "src/app.ts").click();
     const file = diffFile(page, "src/app.ts");
     await expect(file).toContainText("answer");
@@ -282,6 +289,118 @@ test(
     await checkMatches('[data-iori-scroll="git-diff-body"]');
     await page.getByRole("button", { name: "Side by side" }).click();
     await checkMatches('[data-iori-scroll="git-diff-split"]');
+  },
+);
+
+test(
+  "差分検索は閉じたファイルの変更を反映し、再検索で現在の一致を保持する",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    await app.files({ "a.txt": "before\n", "b.txt": "needle\nneedle\n" });
+    await openReading(page, app, false, "git");
+    const first = diffFile(page, "a.txt");
+    await expect(first).toContainText("before");
+    await first.locator('[data-iori-action="git-diff-toggle"]').click();
+    await page.getByRole("button", { name: "Find in diff" }).click();
+    const find = page.getByRole("textbox", { name: "Find", exact: true });
+    const bar = page.getByRole("search").filter({ has: find });
+    await find.fill("needle");
+    await expect(bar).toContainText("1/2");
+    await find.press("Enter");
+    await expect(bar).toContainText("2/2");
+    await app.files({ "a.txt": "needle\n" });
+    await expect(bar).toContainText("3/3");
+    await find.press("Enter");
+    await expect(first.locator('[data-iori-part="search-current"]')).toHaveText(
+      "needle",
+    );
+  },
+);
+
+test(
+  "差分検索で一部のファイルを読み込めないときも一致件数と再試行を表示する",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    await app.files({
+      "a.txt": "needle\n",
+      "b.txt": "context\n".repeat(500) + "needle\n",
+    });
+    git(app.folder, "add", ".");
+    await openReading(page, app, false, "git");
+    await expect(diffFile(page, "a.txt")).toContainText("needle");
+    await expect(
+      diffFile(page, "b.txt").getByRole("button", { name: "Show diff" }),
+    ).toBeVisible();
+    await app.faults.fail("git.diffOpen");
+    await page.getByRole("button", { name: "Find in diff" }).click();
+    const find = page.getByRole("textbox", { name: "Find", exact: true });
+    const bar = page.getByRole("search").filter({ has: find });
+    await find.fill("needle");
+    await expect(bar).toContainText("1/1");
+    const failure = page.getByRole("alert").filter({ hasText: "b.txt" });
+    await expect(failure).toBeVisible();
+    await app.faults.clear();
+    await failure.getByRole("button", { name: "Retry" }).click();
+    await expect(bar).toContainText("1/2");
+    await expect(failure).toHaveCount(0);
+  },
+);
+
+test(
+  "折り返さない差分で右端の一致が1件でもスクロール後に再移動できる",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    await app.files({
+      "wide.txt": "context\n".repeat(120) + "x".repeat(300) + "needle\n",
+    });
+    await openReading(page, app, false, "git");
+    await expect(
+      page.getByRole("button", { name: "Wrap lines" }),
+    ).toHaveAttribute("aria-pressed", "false");
+    const find = page.getByRole("textbox", { name: "Find", exact: true });
+    const hit = diffFile(page, "wide.txt").locator(
+      '[data-iori-part="search-current"]',
+    );
+    const check = async () => {
+      await page.getByRole("button", { name: "Find in diff" }).click();
+      await find.fill("needle");
+      await expect(hit).toBeInViewport();
+      await hit.hover();
+      await page.mouse.wheel(0, -2400);
+      await expect(hit).not.toBeInViewport();
+      await find.press("Enter");
+      await expect(hit).toBeInViewport();
+      await find.press("Escape");
+    };
+    await check();
+    await page.getByRole("button", { name: "Side by side" }).click();
+    await check();
+  },
+);
+
+test(
+  "Gitの変更と未追跡で同名のフォルダーを別々に開閉できる",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    await mkdir(join(app.folder, "src"));
+    await app.files({ "src/one.ts": "before\n" });
+    git(app.folder, "add", "src/one.ts");
+    git(app.folder, "commit", "-m", "Add one");
+    await app.files({ "src/one.ts": "after\n", "src/two.ts": "new\n" });
+    await openReading(page, app, false, "git");
+    await page.locator('[data-iori-action="git-changes-layout"]').click();
+    const folders = page.locator('[data-iori-action="git-tree-folder"]', {
+      hasText: "src",
+    });
+    await expect(folders).toHaveCount(2);
+    await folders.first().click();
+    await expect(change(page, "src/one.ts")).toHaveCount(0);
+    await expect(change(page, "src/two.ts")).toBeVisible();
+    await expect(folders.last()).toHaveAttribute("aria-expanded", "true");
   },
 );
 
@@ -860,8 +979,10 @@ test(
         .getByText("line-425", { exact: true }),
     ).toBeInViewport();
     await expect(header).toBeInViewport({ ratio: 1 });
-    await header.getByRole("button", { name: "Viewed" }).click();
+    const viewed = header.getByRole("button", { name: "Viewed" });
+    await viewed.click();
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(viewed).toBeFocused();
     await expect(header).toBeInViewport({ ratio: 1 });
     await expect(next.getByText("Beginning of next file")).toBeInViewport();
     await expect(next.getByText("End of next file")).not.toBeInViewport();

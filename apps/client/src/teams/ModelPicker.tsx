@@ -2,7 +2,12 @@ import { definitionOrder, limitKey } from "@iori/protocol";
 import { cn } from "cn";
 import { Component, createRef, useRef, useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
-import { Check, ChevronDown, ChevronRight } from "lucide-react";
+import { Check } from "lucide-react";
+import {
+  Collapsible,
+  CollapsibleChevron,
+  CollapsibleContent,
+} from "../components/ui/collapsible.tsx";
 import { Button } from "../components/ui/button.tsx";
 import {
   Command,
@@ -112,6 +117,21 @@ class ModelList extends Component<ModelListProps> {
   }
 }
 
+// Defer building large catalogs until Radix mounts the provider's content.
+function ProviderModels({
+  values,
+  renderModel,
+}: {
+  values: string[];
+  renderModel: (model: string) => ReactNode;
+}) {
+  return (
+    <div className="ml-3 border-l border-border-subtle pl-1.5">
+      {values.map(renderModel)}
+    </div>
+  );
+}
+
 export function ModelPicker({
   availableModels,
   recent: allRecent = [],
@@ -192,7 +212,7 @@ export function ModelPicker({
     cli: string,
     model: string,
     prefix = "",
-    grouped = false,
+    group?: "open" | "closing",
   ) => {
     const target: Target = {
       cli,
@@ -206,7 +226,7 @@ export function ModelPicker({
       <CommandItem
         key={`${prefix}${token(target)}`}
         value={`${prefix}${token(target)}`}
-        disabled={isConfigured(target)}
+        disabled={group === "closing" || isConfigured(target)}
         data-cli={cli}
         data-provider={target.provider}
         data-kind="model"
@@ -215,13 +235,13 @@ export function ModelPicker({
         className="flex min-h-7 items-center gap-2 rounded-sm px-2 py-1.5 text-xs text-foreground data-selected:bg-accent data-selected:text-accent-foreground data-[disabled=true]:opacity-45 [&>svg:last-child]:hidden"
         title={`${cliName(cli)} › ${label}`}
       >
-        {!limits && !grouped && (
+        {!limits && !group && (
           <span className="inline-flex size-3.5 shrink-0 items-center justify-center">
             <CliIcon name={cli} size={14} />
           </span>
         )}
         <span className="min-w-0 flex-1 whitespace-normal wrap-anywhere">
-          {grouped
+          {group
             ? label === model
               ? model.slice(model.indexOf("/") + 1)
               : label
@@ -256,19 +276,16 @@ export function ModelPicker({
         onClick={(event) => {
           if (!disabled) {
             event.stopPropagation();
+            if (open) setActive(key);
             toggle(cli, provider);
           }
         }}
       >
-        {open ? (
-          <ChevronDown className="size-3.5" aria-hidden="true" />
-        ) : (
-          <ChevronRight className="size-3.5" aria-hidden="true" />
-        )}
+        <CollapsibleChevron open={open} />
       </Button>
     );
     return (
-      <div key={provider}>
+      <Collapsible key={provider} open={open}>
         <div className="flex items-center gap-0.5">
           <CommandItem
             value={key}
@@ -298,22 +315,22 @@ export function ModelPicker({
               aria-expanded={open}
               onSelect={() => toggle(cli, provider)}
             >
-              {open ? (
-                <ChevronDown className="size-3.5" aria-hidden="true" />
-              ) : (
-                <ChevronRight className="size-3.5" aria-hidden="true" />
-              )}
+              <CollapsibleChevron open={open} />
             </CommandItem>
           ) : (
             expand
           )}
         </div>
-        {open && (
-          <div className="ml-3 border-l border-border-subtle pl-1.5">
-            {values.map((model) => modelItem(cli, model, "", true))}
-          </div>
-        )}
-      </div>
+        <CollapsibleContent inert={!open}>
+          {/* cmdk still sees mounted rows during the closing animation. */}
+          <ProviderModels
+            values={values}
+            renderModel={(model) =>
+              modelItem(cli, model, "", open ? "open" : "closing")
+            }
+          />
+        </CollapsibleContent>
+      </Collapsible>
     );
   };
   return (
@@ -401,7 +418,7 @@ export function ModelPicker({
                     heading={`${cliName(cli)} › ${provider}`}
                     className="p-0.5 [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-2xs [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:text-muted-foreground"
                   >
-                    {found.map((model) => modelItem(cli, model, "", true))}
+                    {found.map((model) => modelItem(cli, model, "", "open"))}
                   </CommandGroup>
                 );
               }),

@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { launch, openPath } from "./fixtures/journeys.ts";
+import { git, repository } from "./support/reading.ts";
 import {
   test,
   expect,
@@ -29,6 +30,170 @@ async function createSnippet(page: Page, name: string, body: string) {
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
   return dialog;
 }
+
+async function saveReview(app: App) {
+  await app.request("snippet.save", {
+    definition: { name: "Review", body: "review" },
+  });
+}
+
+async function splitWithGit(page: Page, app: App) {
+  // Replacing Start leaves Files after the visible Terminal in the left pane.
+  // On restore, Dockview can then track the hidden Files panel instead.
+  const { terminal, id } = await openCli(page, app);
+  await page.getByRole("button", { name: "Split right" }).click();
+  await page.locator('[data-iori-action="workspace-open-git"]').click();
+  const message = page.getByRole("textbox", { name: "Commit message" });
+  await expect(message).toBeVisible();
+  return { terminal, id, message };
+}
+
+const snippets = (page: Page) =>
+  page.getByRole("button", { name: "Snippets", exact: true });
+
+async function chooseReview(page: Page) {
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Review", exact: true }).click();
+  await expect(dialog).toBeHidden();
+}
+
+test(
+  "再読み込み後にTerminalの本文をクリックすると選択行とスニペットの挿入先が切り替わる",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    await saveReview(app);
+    const { terminal, id, message } = await splitWithGit(page, app);
+    await page.reload();
+    await expect(message).toBeVisible();
+    await expect(terminal).toHaveAttribute("data-iori-stream-state", "ready");
+    await expect(snippets(page)).toBeDisabled();
+    await terminal.locator('[data-iori-part="terminal-screen"]').click();
+    await expect(terminal.getByRole("textbox")).toBeFocused();
+    await page.keyboard.type("Please ");
+    await expect(snippets(page)).toBeEnabled();
+    await expect(
+      page.locator(`[data-iori-terminal-row="${id}"]`),
+    ).toHaveAttribute("aria-current", "page");
+    await snippets(page).click();
+    await chooseReview(page);
+    await expect(terminal.getByRole("textbox")).toBeFocused();
+    await page.keyboard.type(" changes");
+    await page.keyboard.press("Enter");
+    await app.terminalText(id, 'ACTOR_INPUT:"Please review changes"');
+  },
+);
+
+test(
+  "worktreeを往復した後のショートカットは入力中のTerminalだけに挿入する",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    const feature = app.folder + "-feature";
+    git(app.folder, "worktree", "add", "-b", "feature", feature);
+    await saveReview(app);
+    const { id } = await splitWithGit(page, app);
+    await page
+      .getByRole("region", { name: "Git", exact: true })
+      .getByRole("button", { name: "New tab" })
+      .click();
+    await page
+      .locator('[data-iori-view="workspace-start"]')
+      .getByRole("button", { name: app.cliId, exact: true })
+      .click();
+    const left = page.locator(`[data-iori-terminal-id="${id}"]`);
+    const right = visibleTerminal(page).and(
+      page.locator(`:not([data-iori-terminal-id="${id}"])`),
+    );
+    const otherId = await terminalId(right);
+    await app.terminalText(otherId, "ACTOR_READY");
+    await page.locator(`[data-iori-worktree-path="${feature}"]`).click();
+    await expect(left).toBeHidden();
+    await page.locator(`[data-iori-worktree-path="${app.folder}"]`).click();
+    await expect(
+      page.locator(`[data-iori-terminal-row="${otherId}"]`),
+    ).toHaveAttribute("aria-current", "page");
+    await expect(right).toHaveAttribute("data-iori-stream-state", "ready");
+    await expect(left).toHaveAttribute("data-iori-stream-state", "ready");
+    await left.locator('[data-iori-part="terminal-screen"]').click();
+    await page.keyboard.type("Please ");
+    await page.keyboard.press("Control+Shift+e");
+    await chooseReview(page);
+    // Flush both inputs so even an unsubmitted paste into the other
+    // Terminal would be observed as part of its line.
+    await sendLine(right, "other");
+    await app.terminalText(otherId, 'ACTOR_INPUT:"other"');
+    await sendLine(left, " changes");
+    await app.terminalText(id, 'ACTOR_INPUT:"Please review changes"');
+  },
+);
+
+test(
+  "Hostの切断中はスニペットを無効にし再接続後は同じTerminalへ挿入できる",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await saveReview(app);
+    const { terminal, id } = await openCli(page, app);
+    await expect(snippets(page)).toBeEnabled();
+    await app.host.stop();
+    await expect(terminal).toHaveAttribute(
+      "data-iori-stream-state",
+      "disconnected",
+    );
+    await expect(snippets(page)).toBeDisabled();
+    await app.host.start();
+    await snippets(page).click();
+    await chooseReview(page);
+    await sendLine(terminal, "");
+    await app.terminalText(id, 'ACTOR_INPUT:"review"');
+  },
+);
+
+test(
+  "Tabキーや検索ボタンでTerminalを選べ、GitとTerminalの入力欄で入力位置を保つ",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    const { terminal, message } = await splitWithGit(page, app);
+    await page.reload();
+    await expect(message).toBeVisible();
+    await expect(terminal).toHaveAttribute("data-iori-stream-state", "ready");
+    await expect(snippets(page)).toBeDisabled();
+    // Move from the last toolbar button into the restored Terminal without
+    // a pointer event or a tab selection.
+    await page
+      .getByRole("region", { name: "Git", exact: true })
+      .getByRole("button", { name: "Open tabs" })
+      .press("Tab");
+    await expect(terminal.getByRole("textbox")).toBeFocused();
+    await expect(snippets(page)).toBeEnabled();
+    await page.keyboard.press("Control+Shift+f");
+    const search = terminal.getByRole("textbox", {
+      name: "Search terminal output",
+    });
+    await expect(search).toBeFocused();
+    await message.click();
+    await expect(snippets(page)).toBeDisabled();
+    await expect(page.locator("[data-iori-worktree-path]")).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    await expect(message).toBeFocused();
+    await page.keyboard.type("Fix bug");
+    await page.keyboard.press("Home");
+    await page.keyboard.type("Git: ");
+    await expect(message).toHaveValue("Git: Fix bug");
+    await terminal.getByRole("button", { name: "Case sensitive" }).click();
+    await expect(snippets(page)).toBeEnabled();
+    await message.click();
+    await expect(snippets(page)).toBeDisabled();
+    await search.click();
+    await expect(snippets(page)).toBeEnabled();
+    await expect(search).toBeFocused();
+    await page.keyboard.type("READY");
+    await expect(search).toHaveValue("READY");
+  },
+);
 
 test(
   "名前で検索したスニペットにTerminalで追記してから送信できる",

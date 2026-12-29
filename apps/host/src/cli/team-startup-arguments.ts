@@ -1,6 +1,7 @@
 // Shell word scanning follows Orca tui-agent-startup-shell.ts and
 // commit-message-prompt.ts, retaining source spans instead of re-quoting.
 // Copyright (c) 2026 Lovecast Inc.; MIT license: ./ORCA-LICENSE.txt.
+import { stripBashComments } from "@iori/protocol";
 import type { ShellDefinition } from "../terminal/platform.ts";
 import { shellDialect } from "./shell-command.ts";
 
@@ -23,6 +24,7 @@ export function startupArgumentWords(
   source: string,
   shell: ShellDefinition,
 ): ShellWord[] | undefined {
+  source = stripBashComments(source, shell.id);
   const dialect = shellDialect(shell);
   const words: ShellWord[] = [];
   let quote = "",

@@ -1,6 +1,7 @@
+import { dialogScrollClass } from "../../components/ui/dialog.tsx";
 import { ItemButton } from "../../components/ui/item-button.tsx";
 import { NativeSelect, Radio } from "../../components/ui/native-fields.tsx";
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
   ArrowDown,
@@ -26,6 +27,13 @@ import {
   type UsageMappingRule,
   type UsageWindowSelection,
 } from "@iori/protocol";
+import {
+  Collapsible,
+  CollapsibleChevron,
+  CollapsibleContent,
+  CollapsibleTrigger,
+  PersistentCollapsibleContent,
+} from "../../components/ui/collapsible.tsx";
 import { Button } from "../../components/ui/button.tsx";
 import { Checkbox } from "../../components/ui/checkbox.tsx";
 import { Input } from "../../components/ui/input.tsx";
@@ -314,7 +322,10 @@ export function PermissionsPopover({
         </Button>
       </PopoverTrigger>
       <PopoverContent
-        className="w-[min(300px,calc(100vw-2rem))] gap-3 p-3.5 wrap-anywhere"
+        className={cn(
+          "w-[min(300px,calc(100vw-2rem))] gap-3 p-3.5 wrap-anywhere *:shrink-0",
+          dialogScrollClass,
+        )}
         align="start"
         collisionPadding={12}
       >
@@ -958,7 +969,7 @@ function CandidateCopyMenu({
   // On touch screens the targets share the parent menu's scroll area.
   if (mobile || window.matchMedia("(pointer: coarse)").matches)
     return (
-      <>
+      <Collapsible open={expanded}>
         <DropdownMenuItem
           disabled={disabled}
           aria-expanded={expanded}
@@ -968,17 +979,14 @@ function CandidateCopyMenu({
           }}
         >
           {title}
-          <ChevronDown
-            className={cn("ml-auto", expanded && "rotate-180")}
-            aria-hidden="true"
-          />
+          <CollapsibleChevron open={expanded} className="ml-auto" />
         </DropdownMenuItem>
-        {expanded && (
+        <CollapsibleContent inert={!expanded}>
           <DropdownMenuGroup aria-label={label} className="pl-4 wrap-anywhere">
             {children}
           </DropdownMenuGroup>
-        )}
-      </>
+        </CollapsibleContent>
+      </Collapsible>
     );
 
   return (
@@ -992,6 +1000,27 @@ function CandidateCopyMenu({
         </DropdownMenuSubContent>
       </DropdownMenuPortal>
     </DropdownMenuSub>
+  );
+}
+
+function CandidateDetails({
+  narrow,
+  open,
+  children,
+}: {
+  narrow: boolean;
+  open: boolean;
+  children: ReactNode;
+}) {
+  if (!narrow) return <>{children}</>;
+  return (
+    <div className="col-span-full min-w-0">
+      <PersistentCollapsibleContent open={open}>
+        <div className="grid min-w-0 grid-cols-1 gap-y-1.5 pt-1.5">
+          {children}
+        </div>
+      </PersistentCollapsibleContent>
+    </div>
   );
 }
 
@@ -1062,7 +1091,18 @@ export function ExecutionRow({
   const mobile = useIsMobile();
   const [expanded, setExpanded] = useState(initiallyExpanded);
   const collapsible = mobile && !parent;
-  const collapsed = collapsible && !expanded;
+  // The container query hides the toggle in wide rows, even on mobile.
+  const [wide, setWide] = useState(false);
+  const observeToggle = useCallback((button: HTMLButtonElement | null) => {
+    if (!button) return;
+    const measure = () => setWide(button.offsetWidth === 0);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(button);
+    return () => observer.disconnect();
+  }, []);
+  const narrow = collapsible && !wide;
+  const collapsed = narrow && !expanded;
   const selectedLabel = useCandidateLabel(item);
   const { summary: permissions } = usePermissionInfo(item);
   const { display } = useUsagePreferences();
@@ -1367,9 +1407,12 @@ export function ExecutionRow({
         transition,
       }}
     >
-      <div
+      <Collapsible
+        open={!collapsed}
+        onOpenChange={setExpanded}
         className={cn(
-          "grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-y-1 mobile:gap-y-1.5",
+          "grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center",
+          !narrow && "gap-y-1 mobile:gap-y-1.5",
           showServiceTier
             ? "@xl/execution:grid-cols-[auto_minmax(0,1fr)_10.5rem_10.5rem_auto]"
             : "@xl/execution:grid-cols-[auto_minmax(0,1fr)_10.5rem_0_auto]",
@@ -1406,26 +1449,23 @@ export function ExecutionRow({
         )}
 
         {collapsible && (
-          <ItemButton
-            kind="row"
-            aria-expanded={expanded}
-            aria-label={
-              expanded
-                ? t("Collapse {name}").replace("{name}", () => selectedLabel)
-                : undefined
-            }
-            className={cn(
-              "row-start-1 min-h-touch-lg rounded-sm text-xs wrap-anywhere focus-visible:outline-2 focus-visible:outline-ring @xl/execution:hidden",
-              expanded
-                ? "col-start-3 w-touch-lg items-center justify-center text-muted-foreground"
-                : "col-start-2 col-end-4 items-center gap-1.5",
-            )}
-            onClick={() => setExpanded(!expanded)}
-          >
-            {expanded ? (
-              <ChevronDown className="size-4" aria-hidden="true" />
-            ) : (
-              <>
+          <CollapsibleTrigger asChild>
+            <ItemButton
+              ref={observeToggle}
+              kind="row"
+              aria-label={
+                expanded
+                  ? t("Collapse {name}").replace("{name}", () => selectedLabel)
+                  : undefined
+              }
+              className={cn(
+                "row-start-1 min-h-touch-lg rounded-sm text-xs wrap-anywhere focus-visible:outline-2 focus-visible:outline-ring @xl/execution:hidden",
+                expanded
+                  ? "col-start-3 w-touch-lg items-center justify-center text-muted-foreground"
+                  : "col-start-2 col-end-4 items-center gap-1.5",
+              )}
+            >
+              {!expanded && (
                 <span className="flex min-w-0 flex-1 flex-col gap-1">
                   <span className="flex items-center gap-1.5 font-semibold text-foreground">
                     {item.cli && <CliIcon name={item.cli} size={14} />}
@@ -1453,27 +1493,27 @@ export function ExecutionRow({
                     </span>
                   )}
                 </span>
-                <ChevronRight
-                  className="size-4 shrink-0 text-muted-foreground"
-                  aria-hidden="true"
-                />
-              </>
-            )}
-          </ItemButton>
+              )}
+              <CollapsibleChevron open={expanded} className="size-4" muted />
+            </ItemButton>
+          </CollapsibleTrigger>
         )}
 
         <div
-          className={collapsed ? "hidden @xl/execution:contents" : "contents"}
+          className={cn(
+            "col-start-2 row-start-1 min-w-0",
+            collapsed ? "hidden @xl/execution:flex" : "flex",
+          )}
         >
-          <div className="col-start-2 row-start-1 flex min-w-0">
-            <CliModelSearch
-              item={item}
-              autoFocus={initiallyExpanded}
-              availableModels={availableModels}
-              recent={recent}
-              onChange={onChange}
-            />
-          </div>
+          <CliModelSearch
+            item={item}
+            autoFocus={initiallyExpanded}
+            availableModels={availableModels}
+            recent={recent}
+            onChange={onChange}
+          />
+        </div>
+        <CandidateDetails narrow={narrow} open={expanded}>
           {status && <div className={detailColumns}>{status}</div>}
           {(showEffort || showSpeed) && (
             <div
@@ -1624,7 +1664,7 @@ export function ExecutionRow({
                 )}
               </div>
             )}
-        </div>
+        </CandidateDetails>
 
         {parent && replaceModel && (
           <ActionsMenu
@@ -1704,7 +1744,7 @@ export function ExecutionRow({
             </DropdownMenu>
           </div>
         )}
-      </div>
+      </Collapsible>
     </div>
   );
 }

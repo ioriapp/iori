@@ -1,3 +1,5 @@
+import noBroadHas from "./rules/no-broad-has.mjs";
+import noDynamicDialogFrame from "./rules/no-dynamic-dialog-frame.mjs";
 import noButtonRestyle from "./rules/no-button-restyle.mjs";
 import noRawUiElements from "./rules/no-raw-ui-elements.mjs";
 import noRawPaletteColor from "./rules/no-raw-palette-color.mjs";
@@ -23,6 +25,8 @@ export default {
     version: "0.1.0",
   },
   rules: {
+    "no-broad-has": noBroadHas,
+    "no-dynamic-dialog-frame": noDynamicDialogFrame,
     "no-button-restyle": noButtonRestyle,
     "no-raw-ui-elements": noRawUiElements,
     "no-raw-palette-color": noRawPaletteColor,

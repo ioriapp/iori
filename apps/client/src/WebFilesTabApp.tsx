@@ -77,7 +77,9 @@ export function WebFilesTabApp({ id }: { id: string | null }) {
   });
   const locale = tab?.locale ?? navigator.language;
   const t = translator(locale);
-  useAppearance(tab ?? { theme: "system", uiFontSize: 16, locale });
+  useAppearance(
+    tab ?? { theme: "system", uiFontSize: 16, density: "standard", locale },
+  );
   const isMobile = useIsMobile();
 
   return (

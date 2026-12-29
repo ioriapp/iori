@@ -1,3 +1,9 @@
+import {
+  Collapsible,
+  CollapsibleTrigger,
+  PersistentCollapsibleContent,
+  CollapsibleChevron,
+} from "../components/ui/collapsible.tsx";
 import { InputGroup, InputGroupInput } from "../components/ui/input-group";
 import { shortcutTitle } from "../reading/format.ts";
 import { useEffect, useRef, type KeyboardEvent } from "react";
@@ -5,8 +11,6 @@ import {
   ArrowDown,
   ArrowUp,
   CaseSensitive,
-  ChevronDown,
-  ChevronRight,
   Regex,
   WholeWord,
   X,
@@ -247,10 +251,10 @@ export function EditorFindPanel({
     }
   };
 
-  return (
+  const panel = (
     <div
       ref={panelRef}
-      className="absolute top-2 right-2 left-2 z-(--z-popover) flex max-w-[calc(100%-1rem)] flex-col gap-1.5 rounded-lg border border-border bg-popover p-1.5 text-popover-foreground shadow-md @[480px]:right-4 @[480px]:left-auto @[480px]:w-[min(31rem,calc(100%-2rem))]"
+      className="absolute top-2 right-2 left-2 z-(--z-popover) flex max-w-[calc(100%-1rem)] flex-col rounded-lg border border-border bg-popover p-1.5 text-popover-foreground shadow-md @[480px]:right-4 @[480px]:left-auto @[480px]:w-[min(31rem,calc(100%-2rem))]"
       role="search"
       data-iori-view="editor-find"
       data-iori-replace-open={showReplace ? "true" : "false"}
@@ -282,19 +286,19 @@ export function EditorFindPanel({
       <div className="flex flex-wrap items-center gap-1">
         <div className="flex min-w-0 flex-1 basis-48 items-center gap-1 max-md:basis-64 pointer-coarse:basis-64">
           {canReplace && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="flex-none"
-              aria-expanded={showReplace}
-              aria-label={t("Toggle replace")}
-              title={t("Toggle replace")}
-              data-iori-action="editor-find-toggle-replace"
-              onClick={onToggleReplaceOpen}
-            >
-              {showReplace ? <ChevronDown /> : <ChevronRight />}
-            </Button>
+            <CollapsibleTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="flex-none"
+                aria-label={t("Toggle replace")}
+                title={t("Toggle replace")}
+                data-iori-action="editor-find-toggle-replace"
+              >
+                <CollapsibleChevron open={showReplace} />
+              </Button>
+            </CollapsibleTrigger>
           )}
           <InputGroup className="h-auto min-h-7 flex-1">
             <InputGroupInput
@@ -412,56 +416,63 @@ export function EditorFindPanel({
       </div>
 
       {/* Replace row */}
-      {showReplace && (
-        <div className="flex flex-col gap-1 [@media(pointer:coarse)]:@[480px]:flex-row [@media(pointer:coarse)]:@[480px]:items-center [@media(pointer:fine)]:@[360px]:flex-row [@media(pointer:fine)]:@[360px]:items-center">
-          <div className="flex min-w-0 flex-1 items-center gap-1">
-            <span
-              className="w-7 flex-none max-md:min-w-touch pointer-coarse:min-w-touch"
-              aria-hidden="true"
-            />
-            <Input
-              ref={replaceInputRef}
-              type="text"
-              value={replace}
-              autoComplete="off"
-              autoCorrect="off"
-              autoCapitalize="off"
-              spellCheck={false}
-              aria-label={t("editor.replace")}
-              placeholder={t("editor.replace")}
-              data-iori-field="editor-replace-query"
-              className="h-7 min-w-0 flex-1 text-xs text-popover-foreground [@media(pointer:coarse)]:h-11"
-              onChange={(event) => {
-                replaceHistoryCursorRef.current = INITIAL_HISTORY_CURSOR;
-                onReplaceChange(event.target.value);
-              }}
-              onKeyDown={(event) => handleFieldKeyDown("replace", event)}
-            />
+      {canReplace && (
+        <PersistentCollapsibleContent open={showReplace}>
+          <div className="flex flex-col gap-1 pt-1.5 [@media(pointer:coarse)]:@[480px]:flex-row [@media(pointer:coarse)]:@[480px]:items-center [@media(pointer:fine)]:@[360px]:flex-row [@media(pointer:fine)]:@[360px]:items-center">
+            <div className="flex min-w-0 flex-1 items-center gap-1">
+              <span
+                className="w-7 flex-none max-md:min-w-touch pointer-coarse:min-w-touch"
+                aria-hidden="true"
+              />
+              <Input
+                ref={replaceInputRef}
+                type="text"
+                value={replace}
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="off"
+                spellCheck={false}
+                aria-label={t("editor.replace")}
+                placeholder={t("editor.replace")}
+                data-iori-field="editor-replace-query"
+                className="h-7 min-w-0 flex-1 text-xs text-popover-foreground [@media(pointer:coarse)]:h-11"
+                onChange={(event) => {
+                  replaceHistoryCursorRef.current = INITIAL_HISTORY_CURSOR;
+                  onReplaceChange(event.target.value);
+                }}
+                onKeyDown={(event) => handleFieldKeyDown("replace", event)}
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-1 [@media(pointer:coarse)]:@[480px]:flex [@media(pointer:coarse)]:@[480px]:flex-none [@media(pointer:coarse)]:@[480px]:items-center [@media(pointer:fine)]:@[360px]:flex [@media(pointer:fine)]:@[360px]:flex-none [@media(pointer:fine)]:@[360px]:items-center">
+              <Button
+                type="button"
+                variant="outline"
+                className="px-2 @[480px]:px-2.5"
+                data-iori-action="editor-replace-next"
+                disabled={!query || isRegexError}
+                onClick={runReplaceNext}
+              >
+                {t("editor.replace")}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                className="px-2 @[480px]:px-2.5"
+                data-iori-action="editor-replace-all"
+                disabled={!query || isRegexError}
+                onClick={runReplaceAll}
+              >
+                {t("Replace all")}
+              </Button>
+            </div>
           </div>
-          <div className="grid grid-cols-2 gap-1 [@media(pointer:coarse)]:@[480px]:flex [@media(pointer:coarse)]:@[480px]:flex-none [@media(pointer:coarse)]:@[480px]:items-center [@media(pointer:fine)]:@[360px]:flex [@media(pointer:fine)]:@[360px]:flex-none [@media(pointer:fine)]:@[360px]:items-center">
-            <Button
-              type="button"
-              variant="outline"
-              className="px-2 @[480px]:px-2.5"
-              data-iori-action="editor-replace-next"
-              disabled={!query || isRegexError}
-              onClick={runReplaceNext}
-            >
-              {t("editor.replace")}
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              className="px-2 @[480px]:px-2.5"
-              data-iori-action="editor-replace-all"
-              disabled={!query || isRegexError}
-              onClick={runReplaceAll}
-            >
-              {t("Replace all")}
-            </Button>
-          </div>
-        </div>
+        </PersistentCollapsibleContent>
       )}
     </div>
+  );
+  return (
+    <Collapsible open={showReplace} onOpenChange={onToggleReplaceOpen} asChild>
+      {panel}
+    </Collapsible>
   );
 }

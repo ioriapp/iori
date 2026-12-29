@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ComponentProps, type ReactNode } from "react";
 import { ArrowLeft, ArrowRight, CornerDownLeft, Delete, X } from "lucide-react";
 import { Button } from "../components/ui/button.tsx";
+import { DialogFooter } from "../components/ui/dialog.tsx";
 import { Input } from "../components/ui/input.tsx";
 import { Spinner } from "../components/ui/spinner.tsx";
 import {
@@ -191,9 +192,11 @@ export function PreviewSelect({
           </Button>
         ))}
       </div>
-      <Button autoFocus={!selected} variant="outline" onClick={onDismiss}>
-        {s.cancel}
-      </Button>
+      <DialogFooter>
+        <Button autoFocus={!selected} variant="outline" onClick={onDismiss}>
+          {s.cancel}
+        </Button>
+      </DialogFooter>
     </PageOverlay>
   );
 }

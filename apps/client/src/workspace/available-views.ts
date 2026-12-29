@@ -6,7 +6,6 @@ export type LauncherView =
 
 export function availableViews(
   git: boolean,
-  hasIssues: boolean,
   preview: boolean,
   terminals: readonly TerminalSummary[],
   tabs: readonly Pick<WorkspaceTab, "kind">[],
@@ -19,7 +18,7 @@ export function availableViews(
   views.push("files");
   include("git", git);
   include("ci", git);
-  include("issues", git && hasIssues);
+  include("issues", git);
   include(
     "board",
     terminals.some(

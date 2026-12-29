@@ -103,6 +103,7 @@ const payload: PopoutFilesPayload = {
     ratio: 40,
   },
   theme: "dark",
+  density: "compact",
   uiFontSize: 16,
   locale: "ja",
 };
@@ -136,6 +137,10 @@ test("one file's state is keyed by its panel; Files, Git and outside folders add
 
 test("a pop-out payload is read back from its JSON text as it was given", () => {
   assert.deepEqual(parsePopoutFilesPayload(JSON.stringify(payload)), payload);
+  assert.deepEqual(
+    parsePopoutFilesPayload(JSON.stringify({ ...payload, density: "large" })),
+    { ...payload, density: "standard" },
+  );
   const invited = { ...payload };
   delete invited.installerSshDestination;
   assert.deepEqual(parsePopoutFilesPayload(JSON.stringify(invited)), invited);
@@ -194,6 +199,7 @@ test("the pop-out receives reading preferences on opening and on subsequent chan
   );
   const update = {
     kind: "preferences",
+    density: "comfortable",
     theme: "dark",
     uiFontSize: 16,
     locale: "ja",

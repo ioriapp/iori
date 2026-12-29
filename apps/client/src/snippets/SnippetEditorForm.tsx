@@ -15,6 +15,11 @@ import {
 } from "@iori/protocol";
 import { UnsavedChangesDialog } from "../components/UnsavedChangesDialog.tsx";
 import { Badge } from "../components/ui/badge.tsx";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "../components/ui/collapsible.tsx";
 import { Button } from "../components/ui/button.tsx";
 import {
   Dialog,
@@ -270,23 +275,29 @@ export function SnippetEditorForm({
               onChange={(event) => setBody(event.target.value)}
             />
           </label>
-          <Button
-            variant="outline"
-            className="justify-self-start"
-            disabled={saving}
-            aria-expanded={adding}
-            onClick={() => setAdding(!adding)}
+          <Collapsible
+            open={adding}
+            onOpenChange={setAdding}
+            className="grid min-w-0 gap-2"
           >
-            {t("Insert placeholder…")}
-          </Button>
-          {adding && (
-            <PlaceholderPicker
-              names={extractSnippetPlaceholders(body)}
-              disabled={saving}
-              onInsert={insertPlaceholder}
-              t={t}
-            />
-          )}
+            <CollapsibleTrigger asChild>
+              <Button
+                variant="outline"
+                className="justify-self-start"
+                disabled={saving}
+              >
+                {t("Insert placeholder…")}
+              </Button>
+            </CollapsibleTrigger>
+            <CollapsibleContent inert={!adding}>
+              <PlaceholderPicker
+                names={extractSnippetPlaceholders(body)}
+                disabled={saving}
+                onInsert={insertPlaceholder}
+                t={t}
+              />
+            </CollapsibleContent>
+          </Collapsible>
         </div>
         <div className="grid min-w-0 gap-1">
           <label className="flex items-center justify-between gap-2">

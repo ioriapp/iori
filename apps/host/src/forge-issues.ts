@@ -133,12 +133,11 @@ export async function repositoryIssues(
 
 async function read(
   request: Request,
-  issues: RepositoryIssues | undefined,
+  issues: RepositoryIssues,
 ): Promise<ForgeIssueResults[ForgeIssueMethod]> {
   if (request.kind !== "request") throw new Error("Not an Issues request");
   if (request.method === "forge.issues.repository")
-    return issues ? { repository: issues.repository } : {};
-  if (!issues) throw new Error("Forge unavailable");
+    return { repository: issues.repository };
   const { reader, target, context, repository } = issues;
   switch (request.method) {
     case "forge.issues.list": {
@@ -196,7 +195,17 @@ export async function answerForgeIssues(
           detection,
           signal,
         );
-        issues = resolved.ok ? resolved.issues : undefined;
+        if (!resolved.ok) {
+          if (request.method === "forge.issues.repository")
+            return { ok: true, result: {} };
+          return {
+            ok: false,
+            error: {
+              code: resolved.reason === "no-remote" ? "no_remote" : "no_forge",
+            },
+          };
+        }
+        issues = resolved.issues;
         return { ok: true, result: await read(request, issues) };
       }
       default:

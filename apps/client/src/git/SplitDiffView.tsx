@@ -99,13 +99,18 @@ function renderSyntax(
   return parts;
 }
 
-function renderMatch(row: TextRow, match?: TextMatch) {
+function renderMatch(
+  row: TextRow,
+  match: TextMatch | undefined,
+  onMark: (element: HTMLElement | null) => void,
+) {
   if (!match) return renderSyntax(row.text, row.syntax);
   const end = match.column + match.length;
   return (
     <>
       {renderSyntax(row.text, row.syntax, 0, match.column)}
       <mark
+        ref={onMark}
         data-iori-part="search-current"
         className="rounded-xs bg-status-waiting/75 text-inherit outline-1 outline-status-waiting"
       >
@@ -361,9 +366,6 @@ export function SplitDiffView({
       return item.end <= top && top < margin + instance.getTotalSize();
     };
   const virtualItems = virtualizer.getVirtualItems();
-  useLayoutEffect(() => {
-    onRowsLayout?.(virtualizer, layout.displayIndex);
-  });
   const visibleFirst = virtualItems[0]?.index ?? 0;
   const visibleLast =
     virtualItems.at(-1)?.index ?? Math.min(layout.count - 1, 63);
@@ -403,8 +405,19 @@ export function SplitDiffView({
 
   // Each unwrapped cell scrolls independently. Only move the matching cells.
   const reveal = useRef(false);
+  const onMark = useCallback((element: HTMLElement | null) => {
+    // Virtual rows lose their own scrollLeft when unmounted during a jump.
+    if (element) reveal.current = true;
+  }, []);
   useLayoutEffect(() => {
-    if (!reveal.current) return;
+    if (scrollToRow && current.match) reveal.current = true;
+  }, [scrollToRow?.id]);
+  useLayoutEffect(() => {
+    onRowsLayout?.(virtualizer, layout.displayIndex);
+    if (!reveal.current || !current.match) return;
+    const index = layout.displayIndex(current.match.row);
+    const range = virtualizer.range;
+    if (!range || index < range.startIndex || index > range.endIndex) return;
     const marks = scrollerRef.current?.querySelectorAll<HTMLElement>(
       '[data-iori-part="search-current"]',
     );
@@ -590,7 +603,7 @@ export function SplitDiffView({
           </span>
           {row.complete ? (
             <span className="reading-line-text min-w-0 flex-1 pr-3">
-              {renderMatch(row, match)}
+              {renderMatch(row, match, onMark)}
             </span>
           ) : (
             <div className="min-w-0 flex-1 @container [--gutter-width:0px]">
@@ -612,6 +625,7 @@ export function SplitDiffView({
       source,
       source.revision,
       current.match,
+      onMark,
       wrap,
       locale,
       retry,

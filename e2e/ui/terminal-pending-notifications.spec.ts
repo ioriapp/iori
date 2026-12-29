@@ -187,17 +187,18 @@ test(
 
 test(
   "IME変換中は通知を手動送信できず、確定した文字を送信した後に報告が届く",
-  { tag: ["@desktop", "@web-only"] },
-  async ({ page, registeredApp: app }) => {
-    const { parent, input, bar, report } = await startTask(page, app);
+  { tag: ["@desktop", "@phone", "@web-only"] },
+  async ({ page, registeredApp: app, isMobile: mobile }) => {
     // Opening a modal in the composing window would commit the IME on blur.
-    const viewer = await app.addDevice();
-    await viewer.app.open(viewer.page);
-    await openPath(viewer.page, app.folder, app.hostKey);
-    await viewer.page.locator(`[data-iori-terminal-row="${parent}"]`).click();
-    const { trigger, dialog, send, warning } = details(viewer.page);
+    const { page: editor, app: other } = await app.addDevice();
+    const { parent, input, bar, report } = await startTask(editor, other);
+    await app.open(page);
+    await openPath(page, app.folder, app.hostKey, mobile);
+    await sidebar(page, mobile);
+    await page.locator(`[data-iori-terminal-row="${parent}"]`).click();
+    const { trigger, dialog, close, send, board, warning } = details(page);
     await input.focus();
-    const ime = await page.context().newCDPSession(page);
+    const ime = await editor.context().newCDPSession(editor);
     await ime.send("Input.imeSetComposition", {
       text: "へんかん",
       selectionStart: 4,
@@ -209,29 +210,54 @@ test(
     await expect(dialog).toBeVisible();
     await expect(send).toHaveCount(0);
     await expect(warning).toHaveCount(0);
-    await page.keyboard.insertText("変換");
+    const footer = dialog.locator('[data-slot="dialog-footer"]');
+    const frame = (await footer.boundingBox())!;
+    const button = (await close.boundingBox())!;
+    expect(button.x + button.width).toBe(frame.x + frame.width);
+    const bottom = (await board.boundingBox())!;
+    // The first and last touch targets reserve the same outer margin.
+    expect(button.y - frame.y).toBe(
+      frame.y + frame.height - bottom.y - bottom.height,
+    );
+    await editor.keyboard.insertText("変換");
     await app.terminalText(parent, "変換");
     await expect(send).toBeEnabled();
 
-    // The other device starts composing again before the Host receives Send now.
-    await viewer.app.faults.hold("terminal.notifications.send");
-    await send.click();
-    await expect(send).toBeDisabled();
+    // If Send disappears between press and release, the dialog must stay open.
+    await send.hover();
+    await page.mouse.down();
+    await expect(send).toBeFocused();
     await ime.send("Input.imeSetComposition", {
       text: "ちゅう",
       selectionStart: 3,
       selectionEnd: 3,
     });
     await expect(send).toHaveCount(0);
-    await viewer.app.faults.clear();
+    await page.mouse.up();
+    await expect(close).toBeFocused();
+    await editor.keyboard.insertText("中");
+    await app.terminalText(parent, "変換中");
+    await expect(send).toBeEnabled();
+
+    // The other device starts composing again before the Host receives Send now.
+    await app.faults.hold("terminal.notifications.send");
+    await send.click();
+    await expect(send).toBeDisabled();
+    await ime.send("Input.imeSetComposition", {
+      text: "です",
+      selectionStart: 2,
+      selectionEnd: 2,
+    });
+    await expect(send).toHaveCount(0);
+    await app.faults.clear();
     await expect(dialog.getByRole("alert")).toHaveText("Could not send.");
     await expect(dialog).toBeVisible();
-    await page.keyboard.insertText("中");
-    await app.terminalText(parent, "変換中");
-    await page.keyboard.press("Enter");
+    await editor.keyboard.insertText("です");
+    await app.terminalText(parent, "変換中です");
+    await editor.keyboard.press("Enter");
     await app.terminalText(
       parent,
-      /SUBMITTED:変換中\r?\n.*SUBMITTED:\[iori\].+reported/s,
+      /SUBMITTED:変換中です\r?\n.*SUBMITTED:\[iori\].+reported/s,
     );
     await expect(bar).toHaveCount(0);
     await expect(dialog).toBeHidden();

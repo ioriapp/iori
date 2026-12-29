@@ -1,3 +1,4 @@
+import { dialogScrollClass } from "../components/ui/dialog.tsx";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { ChevronDown, Pin, RefreshCw } from "lucide-react";
@@ -640,7 +641,6 @@ function UsagePopup({
   onLeave?: (related: EventTarget | null) => void;
 }) {
   const isAll = all || mobile || clis.length > 1;
-  const bodyLimit = maxHeight - (isAll ? 48 : 0);
   const [body, setBody] = useState<HTMLDivElement | null>(null);
   const t = translator(language);
   const restoreFocus = useRef(false);
@@ -676,7 +676,7 @@ function UsagePopup({
     for (const row of element.querySelectorAll<HTMLElement>(".usage-detail"))
       observer.observe(row);
     return () => observer.disconnect();
-  }, [body, bodyLimit, clis, display, language]);
+  }, [body, clis, display, language]);
 
   const keepOpenForMenu = (event: {
     target: EventTarget | null;
@@ -699,7 +699,13 @@ function UsagePopup({
       align="end"
       collisionPadding={10}
       sideOffset={10}
-      style={mobile ? undefined : { maxHeight }}
+      style={
+        mobile
+          ? undefined
+          : {
+              maxHeight: `min(${maxHeight}px, var(--radix-popover-content-available-height))`,
+            }
+      }
       onPointerEnter={onEnter}
       onPointerLeave={(event) => onLeave?.(event.relatedTarget)}
       onPointerDownOutside={keepOpenForMenu}
@@ -732,9 +738,11 @@ function UsagePopup({
         </div>
       )}
       <div
-        className="flex min-h-0 flex-col gap-0 overflow-y-auto rounded-[inherit] bg-popover px-4 pt-4 pb-7 [scrollbar-color:var(--border)_transparent]"
+        className={cn(
+          "flex min-h-0 flex-1 flex-col gap-0 rounded-[inherit] bg-popover px-4 pt-4 pb-7 [scrollbar-color:var(--border)_transparent]",
+          dialogScrollClass,
+        )}
         ref={setBody}
-        style={mobile ? undefined : { maxHeight: bodyLimit }}
         data-more={more || undefined}
         onScroll={(event) => {
           const element = event.currentTarget;

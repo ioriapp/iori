@@ -2,6 +2,7 @@ import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { expect, test, type App } from "./fixtures/test.ts";
+import { createTeam, launch } from "./fixtures/journeys.ts";
 import { git, openReading, repository } from "./support/reading.ts";
 
 async function viewNote(page: Page, app: App, mobile: boolean) {
@@ -387,6 +388,30 @@ for (const mobile of [false, true]) {
     },
   );
 }
+
+test(
+  "PCで同じworktreeのBoard行を開いてもFilesの保存失敗と編集内容を保つ",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    await createTeam(app, { name: "Review team" });
+    const content = await openNote(page, app);
+    await launch(page, "Review team");
+    const board = page.getByRole("button", { name: "Board · Review team" });
+    await expect(board).toBeVisible();
+    const files = page.getByRole("tab", { name: "Files", exact: true });
+    await files.click();
+    await content.click();
+    await page.keyboard.press("End");
+    await failSave(page, app);
+    await board.click();
+    await expect(page.locator('[data-iori-view="board"]')).toBeVisible();
+    await files.click();
+    await expect(content).toHaveText("Original changed");
+    await expect(
+      page.locator('[data-iori-part="file-save-error"]'),
+    ).toBeVisible();
+  },
+);
 
 test(
   "別の worktree へ移る前に保存できない編集を確認する",

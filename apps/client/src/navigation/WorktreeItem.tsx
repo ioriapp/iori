@@ -561,7 +561,8 @@ export function WorktreeItem({
     <SortableRowButton
       sortable={plain && !needle && !removing}
       className={cn(
-        "nav-worktree-button h-auto min-h-6.5 min-w-0 flex-1 touch-manipulation py-0.5 pr-1.5 pl-0 text-left transition-colors mobile:min-h-touch pointer-coarse:min-h-touch",
+        // Reserve the icon button height before Forge status arrives.
+        "nav-worktree-button h-auto min-h-7 min-w-0 flex-1 self-stretch touch-manipulation py-0.5 pr-1.5 pl-0 text-left transition-colors mobile:min-h-touch pointer-coarse:min-h-touch",
         workRowButton,
         !hasRows && workTreeToggleSpace,
         plain
@@ -812,7 +813,7 @@ export function WorktreeItem({
       <Collapsible open={open} onOpenChange={(value) => toggle(id, value)}>
         <div
           className={cn(
-            "nav-worktree-row group/row relative flex items-center rounded-md",
+            "nav-worktree-row group/row relative flex min-h-row items-center rounded-md mobile:min-h-touch pointer-coarse:min-h-touch",
             !plain && "pl-2",
             !removing && "hover:bg-sidebar-accent/60",
             effectiveSelected &&

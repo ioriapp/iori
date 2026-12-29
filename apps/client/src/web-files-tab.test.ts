@@ -29,6 +29,7 @@ const tab: WebFilesTab = {
   label: "feature",
   externalFolder: false,
   theme: "system",
+  density: "comfortable",
   uiFontSize: 16,
   locale: "ja",
   readingView: DEFAULT_READING_VIEW_PREFERENCES,
@@ -78,6 +79,14 @@ test("a tab reloads its view and positions, replacing any inherited handoff and 
   const restored = () => readFilesTab(storage, tab.id, tab.browserId);
   assert.deepEqual(restored(), tab);
   assert.deepEqual(restored(), tab);
+  const readDensity = (density: unknown) =>
+    readFilesTab(
+      { getItem: () => JSON.stringify({ ...tab, density }) },
+      tab.id,
+      tab.browserId,
+    );
+  assert.deepEqual(readDensity("large"), { ...tab, density: "standard" });
+  assert.ok(readDensity(undefined));
   assert.equal(readFilesTab(storage, tab.id, "different-browser"), null);
   assert.equal(readFilesTab(storage, tab.id, null), null);
   const other = {

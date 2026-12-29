@@ -5,6 +5,7 @@ import {
 import { writeMemoryEvidence } from "../verification/process-memory.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -106,6 +107,22 @@ export function inheritedMemoryLimit(
   return undefined;
 }
 
+// The fallback shutdown in daemon-process imports launch.ts, which needs the
+// installed workspace link AND the built addon. Leave ownership intact until
+// both exist. Check again after the command, which may itself build the addon.
+async function recoverIfBuilt() {
+  const require = createRequire(
+    new URL("../apps/host/package.json", import.meta.url),
+  );
+  try {
+    require.resolve("@iori/terminal-native/iori_terminal_native.node");
+  } catch (error) {
+    if (error.code === "MODULE_NOT_FOUND") return;
+    throw error;
+  }
+  await recoverStaleVerificationRuns();
+}
+
 function execute(command, args, unit) {
   // Checks are not interactive. Run them in their own session without the
   // caller's terminal: `timeout` puts the check in a background group, where
@@ -144,7 +161,7 @@ function execute(command, args, unit) {
     // Stop the scope before waiting: systemd's stop timeout bounds descendants
     // which ignore SIGTERM, including the command awaited by systemd-run.
     await completion;
-    await recoverStaleVerificationRuns();
+    await recoverIfBuilt();
   });
   return { completion, close };
 }
@@ -157,7 +174,7 @@ async function main(commandArgs, memoryOnly = false, memoryMax = "4G") {
     return USAGE_ERROR;
   }
 
-  await recoverStaleVerificationRuns();
+  await recoverIfBuilt();
   const inherited = inheritedMemoryLimit();
   const userBus = hasUserBus();
   if (inherited !== undefined && !userBus) {

@@ -36,6 +36,14 @@ const verificationRestrictedImports = {
 
 export default [
   {
+    files: ["{apps,packages}/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}"],
+    rules: { "iori/no-broad-has": "error" },
+  },
+  {
+    files: ["apps/client/src/**/*.{jsx,tsx}"],
+    rules: { "iori/no-dynamic-dialog-frame": "error" },
+  },
+  {
     files: ["apps/client/src/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}"],
     ignores: ["apps/client/src/components/ui/**"],
     plugins: { shadcn },

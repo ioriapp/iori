@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type ComponentProps, useEffect, useRef, useState } from "react";
 import type {
   WorktreeRemovalItem,
   WorktreeRemovalPreview,
@@ -327,26 +327,9 @@ export function WorktreeRemoval({
   ];
   const root = preview?.items[0];
   const count = failures ? tree.length : selectedRoots.length;
-  // With nothing to decide, the confirmation keeps only the line that names the
-  // worktree: no empty body.
   const activeRemoveCommandItems = (
     multiple && selected.length > 0 ? tree : removalTree(items)
   ).filter((item) => Boolean(item.removeCommand?.trim()));
-  const body =
-    loading ||
-    Boolean(initialPreviews) ||
-    Boolean(error) ||
-    Boolean(failures?.some((failure) => !failure.removeCommandFailed)) ||
-    previews.some((item) => item.fetchFailed) ||
-    items.length === 0 ||
-    removeCommandItems.length > 0 ||
-    (multiple
-      ? items.length > 0
-      : changed.length > 0 ||
-        detached.length > 0 ||
-        rebasing.length > 0 ||
-        working.length > 0 ||
-        lost.length > 0);
   return (
     <Dialog
       open
@@ -354,8 +337,8 @@ export function WorktreeRemoval({
         if (!open) onClose();
       }}
     >
-      <DialogContent
-        frame={multiple && items.length > 0 ? "work" : "confirm"}
+      <RemovalContent
+        multiple={multiple}
         className="[&_[data-slot=dialog-description]]:wrap-anywhere"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
@@ -388,6 +371,8 @@ export function WorktreeRemoval({
                   : "Delete worktree?",
             )}
           </DialogTitle>
+        </DialogHeader>
+        <DialogBody className="grid-cols-1 wrap-anywhere">
           {multiple ? (
             !loading &&
             items.length > 0 && (
@@ -413,397 +398,380 @@ export function WorktreeRemoval({
               )}
             </DialogDescription>
           )}
-        </DialogHeader>
-        {body && (
-          // Only the body scrolls when it overflows; the title and buttons
-          // stay in place.
-          <DialogBody className="grid-cols-1 wrap-anywhere">
-            {initialPreviews && (
-              <p className="m-0 text-sm text-foreground" role="alert">
-                {t(
-                  "What will be deleted has changed. Review the changes again.",
-                )}
-              </p>
-            )}
-            {failures &&
-              !multiple &&
-              failures
-                .filter((failure) => !failure.removeCommandFailed)
-                .map((failure) => (
-                  <PreviousFailure key={failure.path} failure={failure} t={t} />
-                ))}
-            {previews.some((entry) => entry.fetchFailed) && (
-              <p
-                className="m-0 text-xs leading-relaxed text-muted-foreground"
-                role="status"
-                data-iori-fetch-warning="true"
-              >
-                {t(
-                  "Fetch failed. Merged worktrees are checked against local references, which may be out of date.",
-                )}
-              </p>
-            )}
-            {loading ? (
-              <p
-                className={cn(
-                  "m-0 text-sm text-muted-foreground",
-                  multiple ? "desktop:min-h-24" : "desktop:min-h-8",
-                )}
-              >
-                {t(
-                  cleanup && !failures
-                    ? "Fetching and checking worktrees…"
-                    : "Loading",
-                )}
-              </p>
-            ) : items.length === 0 && !error && failedPreviews.length === 0 ? (
-              <p className="m-0 text-sm text-muted-foreground">
-                {t("No merged worktrees to delete.")}
-              </p>
-            ) : multiple ? (
-              <div className="flex min-w-0 flex-col divide-y divide-border-subtle border-y border-border">
-                {items.map((item) => (
-                  <div
-                    key={item.path}
-                    className="grid min-w-0 grid-cols-1 gap-1 py-2.5"
+          {initialPreviews && (
+            <p className="m-0 text-sm text-foreground" role="alert">
+              {t("What will be deleted has changed. Review the changes again.")}
+            </p>
+          )}
+          {failures &&
+            !multiple &&
+            failures
+              .filter((failure) => !failure.removeCommandFailed)
+              .map((failure) => (
+                <PreviousFailure key={failure.path} failure={failure} t={t} />
+              ))}
+          {previews.some((entry) => entry.fetchFailed) && (
+            <p
+              className="m-0 text-xs leading-relaxed text-muted-foreground"
+              role="status"
+              data-iori-fetch-warning="true"
+            >
+              {t(
+                "Fetch failed. Merged worktrees are checked against local references, which may be out of date.",
+              )}
+            </p>
+          )}
+          {loading ? (
+            <p className="m-0 text-sm text-muted-foreground">
+              {t(
+                cleanup && !failures
+                  ? "Fetching and checking worktrees…"
+                  : "Loading",
+              )}
+            </p>
+          ) : items.length === 0 && !error && failedPreviews.length === 0 ? (
+            <p className="m-0 text-sm text-muted-foreground">
+              {t("No merged worktrees to delete.")}
+            </p>
+          ) : multiple ? (
+            <div className="flex min-w-0 flex-col divide-y divide-border-subtle border-y border-border">
+              {items.map((item) => (
+                <div
+                  key={item.path}
+                  className="grid min-w-0 grid-cols-1 gap-1 py-2.5"
+                >
+                  <label
+                    className="grid min-w-0 cursor-default grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-0.5 text-sm font-medium text-foreground [@media(pointer:coarse)]:min-h-11"
+                    data-iori-removal-candidate={item.path}
                   >
-                    <label
-                      className="grid min-w-0 cursor-default grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-0.5 text-sm font-medium text-foreground [@media(pointer:coarse)]:min-h-11"
-                      data-iori-removal-candidate={item.path}
-                    >
-                      <Checkbox
-                        checked={selected.includes(item.path)}
-                        disabled={selectedRoots.some(
-                          (parent) =>
-                            parent.path !== item.path &&
-                            removalTree(parent.worktrees).some(
-                              (child) => child.path === item.path,
-                            ),
-                        )}
-                        data-iori-removal-select={item.path}
-                        onCheckedChange={(checked) =>
-                          setSelected((current) =>
-                            checked
-                              ? [
-                                  ...new Set([
-                                    ...current,
-                                    ...items
-                                      .filter((candidate) =>
-                                        removalTree([item]).some(
-                                          (child) =>
-                                            child.path === candidate.path,
-                                        ),
-                                      )
-                                      .map((candidate) => candidate.path),
-                                  ]),
-                                ]
-                              : current.filter((path) => path !== item.path),
-                          )
-                        }
+                    <Checkbox
+                      checked={selected.includes(item.path)}
+                      disabled={selectedRoots.some(
+                        (parent) =>
+                          parent.path !== item.path &&
+                          removalTree(parent.worktrees).some(
+                            (child) => child.path === item.path,
+                          ),
+                      )}
+                      data-iori-removal-select={item.path}
+                      onCheckedChange={(checked) =>
+                        setSelected((current) =>
+                          checked
+                            ? [
+                                ...new Set([
+                                  ...current,
+                                  ...items
+                                    .filter((candidate) =>
+                                      removalTree([item]).some(
+                                        (child) =>
+                                          child.path === candidate.path,
+                                      ),
+                                    )
+                                    .map((candidate) => candidate.path),
+                                ]),
+                              ]
+                            : current.filter((path) => path !== item.path),
+                        )
+                      }
+                    />
+                    <Name data-iori-removal-name={item.path}>{name(item)}</Name>
+                    {candidateReasons(item)}
+                  </label>
+                  {failures
+                    ?.filter(
+                      (failure) =>
+                        failure.path === item.path &&
+                        !failure.removeCommandFailed,
+                    )
+                    .map((failure) => (
+                      <PreviousFailure
+                        key={failure.path}
+                        failure={failure}
+                        t={t}
                       />
-                      <Name data-iori-removal-name={item.path}>
-                        {name(item)}
-                      </Name>
-                      {candidateReasons(item)}
-                    </label>
-                    {failures
-                      ?.filter(
-                        (failure) =>
-                          failure.path === item.path &&
-                          !failure.removeCommandFailed,
-                      )
-                      .map((failure) => (
-                        <PreviousFailure
-                          key={failure.path}
-                          failure={failure}
-                          t={t}
-                        />
-                      ))}
+                    ))}
+                </div>
+              ))}
+            </div>
+          ) : null}
+          {!loading && failedPreviews.length > 0 && (
+            <div className="flex min-w-0 flex-col gap-3 border-y border-border py-3">
+              <div className="flex min-w-0 flex-col divide-y divide-border-subtle">
+                {failedPreviews.map(({ failure, message }) => (
+                  <div
+                    key={failure.path}
+                    className="grid min-w-0 grid-cols-1 gap-1 py-2 first:pt-0 last:pb-0"
+                  >
+                    <Name>{worktreeLabel(undefined, failure.path, path)}</Name>
+                    <PreviousFailure failure={failure} t={t} />
+                    <p
+                      className="m-0 text-xs leading-relaxed text-status-failed-text"
+                      role="alert"
+                    >
+                      {t(message)}
+                    </p>
                   </div>
                 ))}
               </div>
-            ) : null}
-            {!loading && failedPreviews.length > 0 && (
-              <div className="flex min-w-0 flex-col gap-3 border-y border-border py-3">
-                <div className="flex min-w-0 flex-col divide-y divide-border-subtle">
-                  {failedPreviews.map(({ failure, message }) => (
-                    <div
-                      key={failure.path}
-                      className="grid min-w-0 grid-cols-1 gap-1 py-2 first:pt-0 last:pb-0"
-                    >
-                      <Name>
-                        {worktreeLabel(undefined, failure.path, path)}
-                      </Name>
-                      <PreviousFailure failure={failure} t={t} />
-                      <p
-                        className="m-0 text-xs leading-relaxed text-status-failed-text"
-                        role="alert"
-                      >
-                        {t(message)}
-                      </p>
-                    </div>
-                  ))}
-                </div>
-                <div>
-                  <Button
-                    variant="outline"
-                    onClick={() => setReload((value) => value + 1)}
-                  >
-                    {t("Retry")}
-                  </Button>
-                </div>
+              <div>
+                <Button
+                  variant="outline"
+                  onClick={() => setReload((value) => value + 1)}
+                >
+                  {t("Retry")}
+                </Button>
               </div>
-            )}
-            {!loading && (
-              <>
-                {changed.length > 0 && (
-                  <SettingsSection
-                    data-iori-removal-changes={changed
-                      .map((item) => item.path)
-                      .join(",")}
-                    title={heading(t("Uncommitted changes will be lost"), true)}
-                  >
-                    <div className="section-rows">
-                      {changed.map((item) => {
-                        const files = (
-                          <span data-iori-removal-files={item.changes.files}>
-                            {fileCount(item.changes.files)}
-                          </span>
-                        );
-                        const paths = changePaths(item.changes, item.path);
-                        return (
-                          <FieldRow
-                            key={item.path}
-                            label={<Name>{name(item)}</Name>}
-                            description={
-                              paths && (
-                                <>
-                                  {files}
-                                  {" · "}
-                                  {paths}
-                                </>
-                              )
-                            }
-                            data-iori-removal-changed={item.path}
-                          >
-                            {!paths && files}
-                          </FieldRow>
-                        );
-                      })}
-                    </div>
-                  </SettingsSection>
-                )}
-                {detached.length > 0 && (
-                  <SettingsSection
-                    data-iori-removal-detached={detached
-                      .map((item) => item.path)
-                      .join(",")}
-                    title={heading(
-                      t("Commits not on any branch will be lost"),
-                      true,
-                    )}
-                  >
-                    <div className="section-rows">
-                      {detached.map((item) => (
+            </div>
+          )}
+          {!loading && (
+            <>
+              {changed.length > 0 && (
+                <SettingsSection
+                  data-iori-removal-changes={changed
+                    .map((item) => item.path)
+                    .join(",")}
+                  title={heading(t("Uncommitted changes will be lost"), true)}
+                >
+                  <div className="section-rows">
+                    {changed.map((item) => {
+                      const files = (
+                        <span data-iori-removal-files={item.changes.files}>
+                          {fileCount(item.changes.files)}
+                        </span>
+                      );
+                      const paths = changePaths(item.changes, item.path);
+                      return (
                         <FieldRow
                           key={item.path}
                           label={<Name>{name(item)}</Name>}
+                          description={
+                            paths && (
+                              <>
+                                {files}
+                                {" · "}
+                                {paths}
+                              </>
+                            )
+                          }
+                          data-iori-removal-changed={item.path}
                         >
-                          <span>{commitCount(item.detachedCommits!)}</span>
+                          {!paths && files}
                         </FieldRow>
-                      ))}
-                    </div>
-                  </SettingsSection>
-                )}
-                {rebasing.length > 0 && (
-                  <SettingsSection
-                    data-iori-removal-rebasing={rebasing
-                      .map((item) => item.path)
-                      .join(",")}
-                    title={heading(
-                      t("Commits made by a rebase in progress will be lost"),
-                      true,
-                    )}
-                  >
-                    <div className="section-rows">
-                      {rebasing.map((item) => (
-                        <FieldRow
-                          key={item.path}
-                          label={<Name>{name(item)}</Name>}
-                          description={t(
-                            "Original commits stay on {branch}",
-                          ).replace("{branch}", () => item.rebasingBranch!)}
-                        >
-                          <span>{commitCount(item.detachedCommits!)}</span>
-                        </FieldRow>
-                      ))}
-                    </div>
-                  </SettingsSection>
-                )}
-                {lost.length > 0 && (
-                  <SettingsSection
-                    data-iori-removal-branches={lost
-                      .map((item) => item.branch!)
-                      .join(",")}
-                    title={heading(
-                      t("Branches with commits not in {target}").replace(
-                        "{target}",
-                        () => target ?? "",
-                      ),
-                    )}
-                  >
-                    <div className="section-rows">
-                      {lost.map((item) => {
-                        const branch = item.branch!;
-                        const branchLabel = sharesBranchName(item, lost)
-                          ? `${branch} · ${basename(item.path)}`
-                          : branch;
-                        const checked = branchPaths.includes(item.path);
-                        const commits = item.commits ?? 0;
-                        return (
-                          <div
-                            key={item.path}
-                            className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3.5"
-                            data-iori-removal-branch={branch}
-                          >
-                            <div className="min-w-0 max-w-full flex-1 text-sm font-medium text-foreground mobile:basis-full">
-                              <Name>{branchLabel}</Name>
-                              {/* Marking the branch replaces the count with
-                                  what disappears, in the body's own color. */}
-                              <p
-                                className={cn(
-                                  "mt-0.5 mb-0 text-xs leading-relaxed font-normal",
-                                  checked
-                                    ? "text-popover-foreground"
-                                    : "text-muted-foreground",
-                                )}
-                                data-iori-removal-branch-loss={
-                                  checked ? "true" : undefined
-                                }
-                              >
-                                {checked
-                                  ? countText(
-                                      t,
-                                      commits === 1
-                                        ? "1 commit will be lost."
-                                        : "{count} commits will be lost.",
-                                      commits,
-                                    )
-                                  : commitCount(commits)}
-                              </p>
-                            </div>
-                            <label className="ml-auto flex shrink-0 cursor-default items-center gap-2 text-xs font-normal text-foreground [@media(pointer:coarse)]:min-h-11">
-                              <Checkbox
-                                checked={checked}
-                                aria-label={
-                                  branchLabel === branch
-                                    ? undefined
-                                    : `${t("Also delete the branch")} · ${branchLabel}`
-                                }
-                                data-iori-removal-branch-select={branch}
-                                onCheckedChange={(value) =>
-                                  setBranchPaths((current) =>
-                                    value
-                                      ? [...current, item.path]
-                                      : current.filter(
-                                          (path) => path !== item.path,
-                                        ),
-                                  )
-                                }
-                              />
-                              <span>{t("Also delete the branch")}</span>
-                            </label>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </SettingsSection>
-                )}
-                {working.length > 0 && (
-                  <SettingsSection
-                    data-iori-removal-working={working
-                      .map((work) => work.id)
-                      .join(",")}
-                    title={heading(t("Work in progress will be stopped"))}
-                  >
-                    <div className="section-rows">
-                      {working.map((work) => (
-                        <FieldRow
-                          key={work.id}
-                          label={<Name>{work.name}</Name>}
-                          data-iori-removal-work={work.id}
-                        >
-                          <span data-iori-removal-work-state={work.state}>
-                            {t(workStates[work.state])}
-                          </span>
-                        </FieldRow>
-                      ))}
-                    </div>
-                  </SettingsSection>
-                )}
-              </>
-            )}
-            {!loading && removeCommandItems.length > 0 && (
-              <div
-                className="flex min-w-0 flex-col gap-1.5"
-                data-iori-removal-command
-              >
-                <label className="flex cursor-pointer items-center gap-2 text-xs text-foreground">
-                  <Checkbox
-                    checked={runRemoveCommand}
-                    onCheckedChange={(checked) =>
-                      setRunRemoveCommand(checked === true)
-                    }
-                    data-iori-action="worktree-removal-run-command"
-                  />
-                  <span>{t("Run command before removal")}</span>
-                </label>
-                {(() => {
-                  const source =
-                    activeRemoveCommandItems.length > 0
-                      ? activeRemoveCommandItems
-                      : removeCommandItems;
-                  const unique = Array.from(
-                    new Set(source.map((item) => item.removeCommand!.trim())),
-                  );
-                  return unique.length === 1 ? (
-                    <code
-                      className="block max-w-full rounded bg-muted/60 px-2 py-1 font-mono text-small-code whitespace-pre-wrap text-muted-foreground"
-                      title={unique[0]}
-                    >
-                      {unique[0]}
-                    </code>
-                  ) : (
-                    <div className="flex flex-col gap-1 pl-6">
-                      {source.map((item) => (
+                      );
+                    })}
+                  </div>
+                </SettingsSection>
+              )}
+              {detached.length > 0 && (
+                <SettingsSection
+                  data-iori-removal-detached={detached
+                    .map((item) => item.path)
+                    .join(",")}
+                  title={heading(
+                    t("Commits not on any branch will be lost"),
+                    true,
+                  )}
+                >
+                  <div className="section-rows">
+                    {detached.map((item) => (
+                      <FieldRow
+                        key={item.path}
+                        label={<Name>{name(item)}</Name>}
+                      >
+                        <span>{commitCount(item.detachedCommits!)}</span>
+                      </FieldRow>
+                    ))}
+                  </div>
+                </SettingsSection>
+              )}
+              {rebasing.length > 0 && (
+                <SettingsSection
+                  data-iori-removal-rebasing={rebasing
+                    .map((item) => item.path)
+                    .join(",")}
+                  title={heading(
+                    t("Commits made by a rebase in progress will be lost"),
+                    true,
+                  )}
+                >
+                  <div className="section-rows">
+                    {rebasing.map((item) => (
+                      <FieldRow
+                        key={item.path}
+                        label={<Name>{name(item)}</Name>}
+                        description={t(
+                          "Original commits stay on {branch}",
+                        ).replace("{branch}", () => item.rebasingBranch!)}
+                      >
+                        <span>{commitCount(item.detachedCommits!)}</span>
+                      </FieldRow>
+                    ))}
+                  </div>
+                </SettingsSection>
+              )}
+              {lost.length > 0 && (
+                <SettingsSection
+                  data-iori-removal-branches={lost
+                    .map((item) => item.branch!)
+                    .join(",")}
+                  title={heading(
+                    t("Branches with commits not in {target}").replace(
+                      "{target}",
+                      () => target ?? "",
+                    ),
+                  )}
+                >
+                  <div className="section-rows">
+                    {lost.map((item) => {
+                      const branch = item.branch!;
+                      const branchLabel = sharesBranchName(item, lost)
+                        ? `${branch} · ${basename(item.path)}`
+                        : branch;
+                      const checked = branchPaths.includes(item.path);
+                      const commits = item.commits ?? 0;
+                      return (
                         <div
                           key={item.path}
-                          className="flex min-w-0 flex-wrap items-baseline gap-1.5 text-small-code text-muted-foreground"
+                          className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3.5"
+                          data-iori-removal-branch={branch}
                         >
-                          <span>{name(item)}:</span>
-                          <code
-                            className="min-w-0 flex-auto rounded bg-muted/60 px-1.5 py-0.5 font-mono whitespace-pre-wrap"
-                            title={item.removeCommand!.trim()}
-                          >
-                            {item.removeCommand!.trim()}
-                          </code>
+                          <div className="min-w-0 max-w-full flex-1 text-sm font-medium text-foreground mobile:basis-full">
+                            <Name>{branchLabel}</Name>
+                            {/* Marking the branch replaces the count with
+                                  what disappears, in the body's own color. */}
+                            <p
+                              className={cn(
+                                "mt-0.5 mb-0 text-xs leading-relaxed font-normal",
+                                checked
+                                  ? "text-popover-foreground"
+                                  : "text-muted-foreground",
+                              )}
+                              data-iori-removal-branch-loss={
+                                checked ? "true" : undefined
+                              }
+                            >
+                              {checked
+                                ? countText(
+                                    t,
+                                    commits === 1
+                                      ? "1 commit will be lost."
+                                      : "{count} commits will be lost.",
+                                    commits,
+                                  )
+                                : commitCount(commits)}
+                            </p>
+                          </div>
+                          <label className="ml-auto flex shrink-0 cursor-default items-center gap-2 text-xs font-normal text-foreground [@media(pointer:coarse)]:min-h-11">
+                            <Checkbox
+                              checked={checked}
+                              aria-label={
+                                branchLabel === branch
+                                  ? undefined
+                                  : `${t("Also delete the branch")} · ${branchLabel}`
+                              }
+                              data-iori-removal-branch-select={branch}
+                              onCheckedChange={(value) =>
+                                setBranchPaths((current) =>
+                                  value
+                                    ? [...current, item.path]
+                                    : current.filter(
+                                        (path) => path !== item.path,
+                                      ),
+                                )
+                              }
+                            />
+                            <span>{t("Also delete the branch")}</span>
+                          </label>
                         </div>
-                      ))}
-                    </div>
-                  );
-                })()}
-              </div>
-            )}
-            {error && (
-              <p
-                className="m-0 text-xs leading-relaxed text-status-failed-text wrap-anywhere"
-                role="alert"
-              >
-                {t(error)}
-              </p>
-            )}
-          </DialogBody>
-        )}
+                      );
+                    })}
+                  </div>
+                </SettingsSection>
+              )}
+              {working.length > 0 && (
+                <SettingsSection
+                  data-iori-removal-working={working
+                    .map((work) => work.id)
+                    .join(",")}
+                  title={heading(t("Work in progress will be stopped"))}
+                >
+                  <div className="section-rows">
+                    {working.map((work) => (
+                      <FieldRow
+                        key={work.id}
+                        label={<Name>{work.name}</Name>}
+                        data-iori-removal-work={work.id}
+                      >
+                        <span data-iori-removal-work-state={work.state}>
+                          {t(workStates[work.state])}
+                        </span>
+                      </FieldRow>
+                    ))}
+                  </div>
+                </SettingsSection>
+              )}
+            </>
+          )}
+          {!loading && removeCommandItems.length > 0 && (
+            <div
+              className="flex min-w-0 flex-col gap-1.5"
+              data-iori-removal-command
+            >
+              <label className="flex cursor-pointer items-center gap-2 text-xs text-foreground">
+                <Checkbox
+                  checked={runRemoveCommand}
+                  onCheckedChange={(checked) =>
+                    setRunRemoveCommand(checked === true)
+                  }
+                  data-iori-action="worktree-removal-run-command"
+                />
+                <span>{t("Run command before removal")}</span>
+              </label>
+              {(() => {
+                const source =
+                  activeRemoveCommandItems.length > 0
+                    ? activeRemoveCommandItems
+                    : removeCommandItems;
+                const unique = Array.from(
+                  new Set(source.map((item) => item.removeCommand!.trim())),
+                );
+                return unique.length === 1 ? (
+                  <code
+                    className="block max-w-full rounded bg-muted/60 px-2 py-1 font-mono text-small-code whitespace-pre-wrap text-muted-foreground"
+                    title={unique[0]}
+                  >
+                    {unique[0]}
+                  </code>
+                ) : (
+                  <div className="flex flex-col gap-1 pl-6">
+                    {source.map((item) => (
+                      <div
+                        key={item.path}
+                        className="flex min-w-0 flex-wrap items-baseline gap-1.5 text-small-code text-muted-foreground"
+                      >
+                        <span>{name(item)}:</span>
+                        <code
+                          className="min-w-0 flex-auto rounded bg-muted/60 px-1.5 py-0.5 font-mono whitespace-pre-wrap"
+                          title={item.removeCommand!.trim()}
+                        >
+                          {item.removeCommand!.trim()}
+                        </code>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
+            </div>
+          )}
+          {error && (
+            <p
+              className="m-0 text-xs leading-relaxed text-status-failed-text wrap-anywhere"
+              role="alert"
+            >
+              {t(error)}
+            </p>
+          )}
+        </DialogBody>
         <DialogFooter className="mt-auto flex-col md:flex-col">
           {multiple && !loading && changed.length > 0 && (
             <p
@@ -826,6 +794,7 @@ export function WorktreeRemoval({
                 // A retry after a failed deletion is the action to take; a failed
                 // read is a recovery step beside the reason, not the main button.
                 variant={preview ? "default" : "outline"}
+                className="md:min-w-24"
                 data-iori-action="worktree-removal-retry"
                 pending={loading}
                 onClick={() => {
@@ -839,6 +808,7 @@ export function WorktreeRemoval({
                 variant="destructive"
                 disabled={loading || !selected.length}
                 onClick={remove}
+                className="md:min-w-24"
                 data-iori-action="worktree-removal-confirm"
               >
                 {t("Delete")}
@@ -846,7 +816,7 @@ export function WorktreeRemoval({
             )}
           </div>
         </DialogFooter>
-      </DialogContent>
+      </RemovalContent>
     </Dialog>
   );
 }
@@ -881,5 +851,18 @@ function PreviousFailure({
         )}
       </div>
     </div>
+  );
+}
+
+function RemovalContent({
+  multiple,
+  ...props
+}: Omit<ComponentProps<typeof DialogContent>, "frame"> & {
+  multiple: boolean;
+}) {
+  return multiple ? (
+    <DialogContent {...props} frame="work" />
+  ) : (
+    <DialogContent {...props} frame="work-compact" />
   );
 }

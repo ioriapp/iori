@@ -1,5 +1,6 @@
 import type {
   ForgePrMethod,
+  ForgePrParams,
   PrPreview,
   ForgePrResults,
   ForgePrView,
@@ -111,7 +112,7 @@ async function readPr(
   detection: ForgeDetection,
   signal?: AbortSignal,
   previewBase?: string,
-  readyNumber?: number,
+  ready?: ForgePrParams["forge.pr.ready"],
 ): Promise<ForgePrView> {
   const destination = await pullRequestDestination(path, store, signal);
   const { currentBranch } = destination;
@@ -138,8 +139,14 @@ async function readPr(
       pr?.state === "draft" &&
       Boolean(adapter.readyPr) &&
       (adapter.id !== "forgejo" || /^(?:WIP|Draft):\s*\S/iu.test(pr.title));
-    if (readyNumber !== undefined) {
-      if (!canReady || !pr || pr.number !== readyNumber || !adapter.readyPr)
+    if (ready) {
+      if (
+        !canReady ||
+        !pr ||
+        pr.number !== ready.number ||
+        pr.url !== ready.url ||
+        !adapter.readyPr
+      )
         throw new PullRequestFailure("Unsupported draft");
       await adapter.readyPr(target, pr, repository, signal);
       return { currentBranch, canCreate: false, canReady: true };
@@ -211,9 +218,10 @@ export async function answerForgePr(
         detection,
         signal,
         undefined,
-        request.params.number,
+        request.params,
       );
-      return { ok: true, result: { ready: !!result.canReady } };
+      if (!result.canReady) throw new PullRequestFailure("Unsupported draft");
+      return { ok: true, result: { ready: true } };
     }
     const { path, ...input } = request.params;
     return {

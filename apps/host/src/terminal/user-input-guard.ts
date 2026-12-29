@@ -14,21 +14,58 @@ export function isUserKey(data: string, origin?: string) {
   return origin !== "scroll" && !!pressed && !isNonKeyTerminalInput(pressed);
 }
 
-function fingerprint(screen?: DaemonScreenState) {
-  if (!screen) return;
+function fingerprint(screen: DaemonScreenState) {
   const { cursorX, cursorY, showCursor, visibleLines } = screen;
+  // The daemon omits trailing blank rows, including the cursor row.
+  let end = visibleLines.length;
+  while (end && !visibleLines[end - 1]) end--;
   // Retain no screen text, even if the CLI was already displaying a draft.
-  return createHash("sha256")
-    .update(
-      JSON.stringify([
-        cursorX,
-        showCursor,
-        visibleLines[cursorY - 1] ?? "",
-        visibleLines[cursorY] ?? "",
-        visibleLines[cursorY + 1] ?? "",
-      ]),
-    )
-    .digest("base64");
+  return {
+    cursorY,
+    nearby: createHash("sha256")
+      .update(
+        JSON.stringify([
+          cursorX,
+          showCursor,
+          visibleLines[cursorY - 1] ?? "",
+          visibleLines[cursorY] ?? "",
+          visibleLines[cursorY + 1] ?? "",
+        ]),
+      )
+      .digest("base64"),
+    prompt: createHash("sha256")
+      .update(
+        JSON.stringify([cursorX, showCursor, visibleLines.slice(cursorY, end)]),
+      )
+      .digest("base64"),
+    above: visibleLines
+      .slice(0, cursorY)
+      .map((line) =>
+        line ? createHash("sha256").update(line).digest("base64") : "",
+      ),
+    hasPrompt: !!visibleLines[cursorY],
+  };
+}
+
+type Baseline = ReturnType<typeof fingerprint>;
+
+function matches(current: Baseline, baseline?: Baseline) {
+  if (!baseline || current.prompt !== baseline.prompt) return false;
+  // Align the two viewports at the cursor. History can enter or leave at
+  // the top, but a run of blank rows alone cannot establish that the prompt
+  // moved: the draft may still be above them.
+  const shift = current.cursorY - baseline.cursorY;
+  let anchored = current.hasPrompt || shift === 0;
+  for (let row = current.cursorY - 1; row >= 0; row--) {
+    const before = row - shift;
+    const line = current.above[row] ?? "";
+    // Never skip a row in the original input area as newly visible history.
+    if (before < 0 && row < baseline.cursorY) break;
+    if (line !== (baseline.above[before] ?? "")) return false;
+    // Text pasted into the original input area can repeat history.
+    if (line && row < baseline.cursorY) anchored = true;
+  }
+  return anchored;
 }
 
 const startPaste = "\x1b[200~";
@@ -45,7 +82,7 @@ function kittyKey(key: string) {
   // The protocol encodes modifiers as 1 + a bit mask. Locks don't change
   // the shortcut, and are reported even on otherwise unmodified keys.
   const modifiers = (Number(match[2] || 1) - 1) & ~(64 | 128);
-  return { code: Number(match[1]), modifiers, text: !!match[3] };
+  return { code: Number(match[1]), modifiers, text: match[3] };
 }
 
 // Hooks also need the plain interrupt when kitty reports lock bits.
@@ -70,31 +107,46 @@ export function isApprovalAnswer(key: string) {
   return key === "\x1b[Z" || (kitty?.code === 9 && kitty.modifiers === 1);
 }
 
-function insertsText(key: string) {
-  if (key === "\n" || key === "\x1b\r") return true;
-  if (!key.startsWith("\x1b")) return !/\p{Cc}/u.test(key);
+// Zero denotes a non-text key, undefined a possible line break. Count
+// non-ASCII characters as wide so a wrap is never missed for CJK text.
+function insertedColumns(key: string): number | undefined {
+  if (key === "\n" || key === "\x1b\r") return undefined;
+  if (!key.startsWith("\x1b")) {
+    if (/\p{Cc}/u.test(key)) return 0;
+    return key.charCodeAt(0) < 128 ? 1 : 2;
+  }
   const kitty = kittyKey(key);
-  if (!kitty) return false;
+  if (!kitty) return 0;
   const { code, modifiers, text } = kitty;
   // Modified Enter inserts a newline. The private-use area is reserved
   // for kitty function and modifier keys.
-  return (
-    text ||
-    code === 13 ||
-    (modifiers <= 1 &&
-      code >= 32 &&
-      code !== 127 &&
-      (code < 0xe000 || code > 0xf8ff))
-  );
+  if (code === 13) return undefined;
+  if (text) {
+    const character = Number(text);
+    if (!Number.isFinite(character) || character < 32) return undefined;
+    return character < 128 ? 1 : 2;
+  }
+  if (
+    modifiers > 1 ||
+    code < 32 ||
+    code === 127 ||
+    (code >= 0xe000 && code <= 0xf8ff)
+  )
+    return 0;
+  return code < 128 ? 1 : 2;
 }
 
 export class UserInputGuard {
   #typing?: "draft" | "screen";
+  // Keep an upper bound on occupied columns, never the input itself.
+  // Once a draft could span rows, require the full comparison until clear.
+  #typedColumns: number | undefined = 0;
+  #room?: number;
   pasting = false;
   #prefix = 0;
-  #baseline?: string;
+  #baseline?: Baseline;
   // Enter can open a menu. Keep the empty prompt for Esc after submission.
-  #emptyBaseline?: string;
+  #emptyBaseline?: Baseline;
   generation = 0;
   #submission?: number;
 
@@ -116,6 +168,8 @@ export class UserInputGuard {
   }
   clear() {
     this.#typing = undefined;
+    this.#typedColumns = 0;
+    this.#room = undefined;
     this.pasting = false;
     this.#prefix = 0;
     this.#baseline = undefined;
@@ -134,14 +188,17 @@ export class UserInputGuard {
     return this.userTyping || this.#baseline !== undefined;
   }
 
-  input(data: string, before?: DaemonScreenState): boolean {
+  input(data: string, before?: DaemonScreenState, cols?: number): boolean {
     const pressed = pressedKeys(data);
     if (!pressed) return false;
     this.generation++;
     let submitted = false;
     let checkScreen = false;
     const initial =
-      !this.blocksDelivery && !this.pasting ? fingerprint(before) : undefined;
+      !this.blocksDelivery && !this.pasting && before
+        ? fingerprint(before)
+        : undefined;
+    if (initial && before && cols) this.#room = cols - before.cursorX;
     // Only retain the length of a partial delimiter across frames.
     for (const match of pressed.matchAll(keys)) {
       const [key] = match;
@@ -155,17 +212,28 @@ export class UserInputGuard {
       if (this.#prefix === marker.length) {
         this.pasting = !this.pasting;
         this.#prefix = 0;
+        this.#typedColumns = undefined;
         this.#typing = "draft";
         continue;
       }
       if (this.pasting) continue;
-      if (plainKey(key) === "\r") {
+      const plain = plainKey(key);
+      const width = insertedColumns(key);
+      if (plain === "\r") {
         this.clear();
         submitted = true;
-      } else if (insertsText(key)) {
+      } else if (width !== 0) {
         if (match.index === 0 && initial) this.#emptyBaseline = initial;
+        if (width === undefined) this.#typedColumns = undefined;
+        else if (this.#typedColumns !== undefined) {
+          this.#typedColumns += width;
+          if (this.#room !== undefined && this.#typedColumns >= this.#room)
+            this.#typedColumns = undefined;
+        }
         this.#typing = "draft";
       } else {
+        if (this.#typedColumns && (plain === "\x7f" || plain === "\b"))
+          this.#typedColumns--;
         checkScreen = true;
       }
     }
@@ -188,7 +256,22 @@ export class UserInputGuard {
       return;
     }
     const current = fingerprint(screen);
-    if (current === this.#baseline || current === this.#emptyBaseline)
+    // A prompt from a previous submission may resolve a menu, but cannot
+    // establish that a newer draft (including a paste) has been deleted.
+    // Completion menus can move the whole editor vertically without
+    // wrapping the draft. Without the terminal width, only navigation or
+    // balanced edits qualify for the single-line comparison.
+    const singleLine =
+      this.#typedColumns === 0 ||
+      (this.#typedColumns !== undefined && this.#room !== undefined);
+    const empty = (baseline?: Baseline) =>
+      singleLine
+        ? current.nearby === baseline?.nearby
+        : matches(current, baseline);
+    if (
+      empty(this.#baseline) ||
+      (this.#typing !== "draft" && empty(this.#emptyBaseline))
+    )
       this.clear();
     else this.#typing ??= "screen";
   }

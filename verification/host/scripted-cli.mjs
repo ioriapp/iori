@@ -94,6 +94,7 @@ if (process.argv.includes("--version") || process.argv.includes("--help")) {
         }
         process.stdin.on("data", async (chunk) => {
           const data = chunk.toString().replace(/\u001b\[\d+;\d+:3u/gu, "");
+          if (step.edit === "spinner" && data === "\x1b[Z") return;
           if (step.edit === "redraw") {
             if (data === "\x7f" && !draft) {
               process.stdout.write("\x1b[?25l");
@@ -161,6 +162,14 @@ if (process.argv.includes("--version") || process.argv.includes("--help")) {
               draft += key;
               process.stdout.write(key);
             }
+            if (step.edit === "completion" && draft.startsWith("/"))
+              process.stdout.write(
+                "\x1b[2J\x1b[H────\n> " + draft + "\x1b7\n/model\x1b8",
+              );
+            else if (step.edit === "completion" && key === "\x7f")
+              process.stdout.write(
+                "\x1b[2J\x1b[Hreply\nmore\nWorking 2s\n────\n> ",
+              );
           }
           if (
             (approval === "during" && draft.startsWith("[iori]")) ||
@@ -169,7 +178,22 @@ if (process.argv.includes("--version") || process.argv.includes("--help")) {
             await requestApproval();
         });
         if (step.edit === "kitty") process.stdout.write("\x1b[>3u");
-        console.log("EDITOR_READY");
+        if (step.edit === "completion") {
+          process.stdout.write(
+            "\x1b[2J\x1b[HEDITOR_READY\nWorking 1s\n────\n> ",
+          );
+        } else if (step.edit === "spinner") {
+          console.log("EDITOR_READY\nWorking 0\n────────");
+          let tick = 0;
+          setInterval(() => {
+            process.stdout.write("\x1b7\x1b[2A\rWorking " + ++tick + "\x1b8");
+          }, 80).unref();
+        } else {
+          // Leave a blank line above the multiline editor's first input row.
+          console.log(
+            step.edit === "multiline" ? "EDITOR_READY\n" : "EDITOR_READY",
+          );
+        }
         // Keep the raw listener as the only line editor from now on.
         input.close();
         process.stdin.resume();

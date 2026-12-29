@@ -1454,9 +1454,10 @@ test(
 
     await page.keyboard.press("Control+h");
     await expect(findPanel).toHaveAttribute("data-iori-replace-open", "true");
+    // The mounted input is already visible to layout while its row is clipped.
     await expect(
       findPanel.locator('[data-iori-field="editor-replace-query"]'),
-    ).toBeVisible();
+    ).toBeInViewport({ ratio: 1 });
 
     const expandedPanelBox = (await findPanel.boundingBox())!;
     const expandedLineBox = (await firstLine.boundingBox())!;
