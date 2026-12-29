@@ -1,3 +1,4 @@
+import { advanceRerunPolls } from "./ci-format.ts";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { after, before, test } from "node:test";
@@ -209,5 +210,17 @@ test("CiDetailHeader keeps direct buttons on wide screens and moves wrap/open-br
       (el) => el["data-iori-action"] === "ci-job-open-browser",
     ).length,
     1,
+  );
+});
+
+test("再実行後に変化がない実行は12回の問い合わせで再操作できる", () => {
+  let pending: ReturnType<typeof advanceRerunPolls> = {
+    a: { key: "old", polls: 0 },
+  };
+  for (let i = 1; i <= 11; i++) pending = advanceRerunPolls(pending);
+  assert.ok(pending.a);
+  assert.deepEqual(
+    advanceRerunPolls({ ...pending, b: { key: "new", polls: 0 } }),
+    { b: { key: "new", polls: 1 } },
   );
 });

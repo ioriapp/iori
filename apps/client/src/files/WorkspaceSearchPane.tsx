@@ -18,7 +18,6 @@ import {
   Search,
   X,
 } from "lucide-react";
-import { cn } from "cn";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { translator } from "../i18n.ts";
@@ -88,11 +87,15 @@ function highlightMatchText(
   if (end <= start) return text;
   return (
     <>
-      {text.slice(0, start)}
-      <mark className="rounded-xs bg-status-waiting/35 text-foreground">
+      <span dir="rtl" className="min-w-0 max-w-max flex-1 truncate">
+        <bdi dir="ltr">{text.slice(0, start)}</bdi>
+      </span>
+      <mark className="max-w-full shrink-0 truncate rounded-xs bg-status-waiting/35 text-foreground">
         {text.slice(start, end)}
       </mark>
-      {text.slice(end)}
+      <span className="min-w-0 max-w-max flex-1 truncate">
+        {text.slice(end)}
+      </span>
     </>
   );
 }
@@ -328,33 +331,24 @@ export function WorkspaceSearchPane({
           </div>
           <Button
             variant={caseSensitive ? "secondary" : "ghost"}
-            size="icon"
+            size="icon-xs"
             type="button"
             aria-label={caseLabel}
             aria-pressed={caseSensitive}
             title={caseLabel}
             data-iori-action="workspace-search-case"
-            className={cn(
-              "size-6 mobile:size-11 [@media(pointer:coarse)]:size-11",
-              caseSensitive &&
-                "border border-ring/50 bg-accent text-accent-foreground",
-            )}
             onClick={() => setCaseSensitive((value) => !value)}
           >
             <CaseSensitive />
           </Button>
           <Button
             variant={regex ? "secondary" : "ghost"}
-            size="icon"
+            size="icon-xs"
             type="button"
             aria-label={regexLabel}
             aria-pressed={regex}
             title={regexLabel}
             data-iori-action="workspace-search-regex"
-            className={cn(
-              "size-6 mobile:size-11 [@media(pointer:coarse)]:size-11",
-              regex && "border border-ring/50 bg-accent text-accent-foreground",
-            )}
             onClick={() => setRegex((value) => !value)}
           >
             <Regex />
@@ -362,12 +356,11 @@ export function WorkspaceSearchPane({
           {onClose && (
             <Button
               variant="ghost"
-              size="icon"
+              size="icon-xs"
               type="button"
               aria-label={t("Close")}
               title={t("Close")}
               data-iori-action="workspace-search-close"
-              className="size-6 mobile:size-11 [@media(pointer:coarse)]:size-11"
               onClick={onClose}
             >
               <X />
@@ -391,7 +384,7 @@ export function WorkspaceSearchPane({
                   aria-label={clearFolderLabel}
                   title={clearFolderLabel}
                   data-iori-action="workspace-search-clear-folder"
-                  className="ml-0.5 size-4 text-muted-foreground"
+                  className="text-muted-foreground"
                   onClick={onClearFolder}
                 >
                   <X className="size-3" />
@@ -445,7 +438,6 @@ export function WorkspaceSearchPane({
             {!error.invalidRegex && (
               <Button
                 variant="outline"
-                className="mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
                 onClick={() => void executeSearch(searchParamsRef.current)}
               >
                 {t("Retry")}
@@ -513,7 +505,7 @@ export function WorkspaceSearchPane({
                           <span className="w-8 shrink-0 text-right text-2xs tabular-nums text-muted-foreground">
                             {match.line}
                           </span>
-                          <span className="min-w-0 flex-1 truncate whitespace-pre">
+                          <span className="flex min-w-0 flex-1 whitespace-pre">
                             {highlightMatchText(
                               match.text,
                               match.previewColumn,

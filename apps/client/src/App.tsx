@@ -34,6 +34,7 @@ import {
 import { startUpdateChecks, useClientUpdate } from "./updates/controller.ts";
 import { UpdateMark } from "./updates/UpdateSettings.tsx";
 import {
+  Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -80,6 +81,7 @@ import { Input } from "./components/ui/input.tsx";
 import { Textarea } from "./components/ui/textarea.tsx";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -117,6 +119,7 @@ const defaultPreferences: Preferences = {
   language: "system",
   theme: "system",
   fontSize: UI_FONT_DEFAULT,
+  density: "standard",
   usageDisplay: "used",
   usageWindows: {},
   terminalFontSize: 14,
@@ -222,6 +225,10 @@ function readPreferences(value: unknown): Preferences {
     fontSize: isNumber(value.fontSize)
       ? clampUiFontSize(value.fontSize)
       : defaultPreferences.fontSize,
+    density:
+      value.density === "compact" || value.density === "comfortable"
+        ? value.density
+        : "standard",
     terminalFontFamily:
       typeof value.terminalFontFamily === "string"
         ? value.terminalFontFamily
@@ -925,10 +932,13 @@ function AppContent({
       ? "ja"
       : "en";
     document.documentElement.style.fontSize = `${clampUiFontSize(preferences.fontSize)}px`;
+    document.documentElement.dataset.ioriDensity =
+      preferences.density ?? "standard";
   }, [
     resolvedTheme,
     preferences.language,
     preferences.fontSize,
+    preferences.density,
     systemLanguage,
   ]);
 
@@ -1515,10 +1525,27 @@ function AppContent({
     </div>
   );
 
+  const RegistrationBody = firstRun ? Fragment : DialogBody;
+  const RegistrationActions = firstRun ? "div" : DialogFooter;
+  const registrationHelp = !firstRun && registrationDescription && (
+    <DialogDescription>{registrationDescription}</DialogDescription>
+  );
+  const cancelRegistration = adding && state.host && !existingHost && (
+    <Button
+      type="button"
+      variant={firstRun ? "ghost" : "outline"}
+      className={firstRun ? undefined : "mr-auto"}
+      disabled={busy}
+      data-iori-action="cancel-add-host"
+      onClick={firstRun ? clearAddHost : requestCloseAddHost}
+    >
+      {t("Cancel")}
+    </Button>
+  );
   const registrationForm = (
     <form
       className={cn(
-        "grid min-w-0 gap-3.5",
+        firstRun ? "grid min-w-0 gap-3.5" : "contents",
         !invite && "mobile:short-landscape:gap-2",
         firstRun &&
           !invite &&
@@ -1546,8 +1573,12 @@ function AppContent({
     >
       {!invite ? (
         <>
-          {invitationField}
-          <div className="mt-1.5 flex flex-wrap items-center gap-2 mobile:short-landscape:mt-0">
+          <RegistrationBody>
+            {registrationHelp}
+            {invitationField}
+          </RegistrationBody>
+          <RegistrationActions className="mt-1.5 flex flex-row flex-wrap items-center gap-2 mobile:short-landscape:mt-0">
+            {!firstRun && cancelRegistration}
             {qrScanner}
             {canSetupHost && (
               <Button
@@ -1574,82 +1605,76 @@ function AppContent({
             >
               {t("Continue")}
             </Button>
-            {adding && state.host && (
-              <Button
-                type="button"
-                variant={firstRun ? "ghost" : "outline"}
-                disabled={busy}
-                data-iori-action="cancel-add-host"
-                onClick={firstRun ? clearAddHost : requestCloseAddHost}
-              >
-                {t("Cancel")}
-              </Button>
-            )}
-          </div>
+            {firstRun && cancelRegistration}
+          </RegistrationActions>
         </>
       ) : (
         <>
-          <dl className="m-0 grid gap-3 divide-y divide-border-subtle border-y border-border py-3 text-sm">
-            <div className="grid grid-cols-[6.25rem_minmax(0,1fr)] gap-3">
-              <dt className="text-muted-foreground">{t("Host")}</dt>
-              <dd
-                className="m-0 min-w-0 font-mono text-xs text-foreground [font-variant-ligatures:none] wrap-anywhere"
-                data-iori-value="host-name"
-              >
-                {invite.hostName}
-              </dd>
-            </div>
-            <div className="grid grid-cols-[6.25rem_minmax(0,1fr)] gap-3 pt-3">
-              <dt className="text-muted-foreground">{t("Address")}</dt>
-              <dd className="m-0 min-w-0 font-mono text-xs text-foreground [font-variant-ligatures:none] wrap-anywhere">
-                {invite.addresses.map((address) => (
-                  <span className="block" key={address}>
-                    {address}
-                  </span>
-                ))}
-              </dd>
-            </div>
-          </dl>
-          {existingHost && (
-            <Button
-              type="button"
-              variant="ghost"
-              className="h-auto min-h-8 max-w-full justify-self-start whitespace-normal"
-              disabled={busy}
-              aria-expanded={updateRegistration}
-              data-iori-action="toggle-update-registration"
-              onClick={() => {
-                connection.clearError();
-                setUpdateRegistration(!updateRegistration);
-              }}
-            >
-              <ChevronRightIcon
-                aria-hidden="true"
-                className={updateRegistration ? "rotate-90" : undefined}
-              />
-              {t("Update address or device name")}
-            </Button>
-          )}
-          {(!existingHost || updateRegistration) && (
-            <>
-              {registrationNameField}
-              <ErrorMessage
-                message={state.error ? t(state.error) : undefined}
-              />
-              {existingHost && (
-                <Button
-                  type="submit"
-                  variant="outline"
-                  className="justify-self-start"
-                  data-iori-action="update-registration"
-                  pending={busy}
+          <RegistrationBody>
+            {registrationHelp}
+            <dl className="m-0 grid gap-3 divide-y divide-border-subtle border-y border-border py-3 text-sm">
+              <div className="grid grid-cols-[6.25rem_minmax(0,1fr)] gap-3">
+                <dt className="text-muted-foreground">{t("Host")}</dt>
+                <dd
+                  className="m-0 min-w-0 font-mono text-xs text-foreground [font-variant-ligatures:none] wrap-anywhere"
+                  data-iori-value="host-name"
                 >
-                  {t("Update registration")}
-                </Button>
-              )}
-            </>
-          )}
-          <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                  {invite.hostName}
+                </dd>
+              </div>
+              <div className="grid grid-cols-[6.25rem_minmax(0,1fr)] gap-3 pt-3">
+                <dt className="text-muted-foreground">{t("Address")}</dt>
+                <dd className="m-0 min-w-0 font-mono text-xs text-foreground [font-variant-ligatures:none] wrap-anywhere">
+                  {invite.addresses.map((address) => (
+                    <span className="block" key={address}>
+                      {address}
+                    </span>
+                  ))}
+                </dd>
+              </div>
+            </dl>
+            {existingHost && (
+              <Button
+                type="button"
+                variant="ghost"
+                className="h-auto min-h-8 max-w-full justify-self-start whitespace-normal"
+                disabled={busy}
+                aria-expanded={updateRegistration}
+                data-iori-action="toggle-update-registration"
+                onClick={() => {
+                  connection.clearError();
+                  setUpdateRegistration(!updateRegistration);
+                }}
+              >
+                <ChevronRightIcon
+                  aria-hidden="true"
+                  className={updateRegistration ? "rotate-90" : undefined}
+                />
+                {t("Update address or device name")}
+              </Button>
+            )}
+            {(!existingHost || updateRegistration) && (
+              <>
+                {registrationNameField}
+                <ErrorMessage
+                  message={state.error ? t(state.error) : undefined}
+                />
+                {existingHost && (
+                  <Button
+                    type="submit"
+                    variant="outline"
+                    className="justify-self-start"
+                    data-iori-action="update-registration"
+                    pending={busy}
+                  >
+                    {t("Update registration")}
+                  </Button>
+                )}
+              </>
+            )}
+          </RegistrationBody>
+          <RegistrationActions className="mt-1.5 flex flex-row flex-wrap items-center gap-2">
+            {!firstRun && cancelRegistration}
             <Button
               type="button"
               variant="outline"
@@ -1659,17 +1684,7 @@ function AppContent({
             >
               {t("Back")}
             </Button>
-            {adding && state.host && !existingHost && (
-              <Button
-                type="button"
-                variant="ghost"
-                disabled={busy}
-                data-iori-action="cancel-add-host"
-                onClick={firstRun ? clearAddHost : requestCloseAddHost}
-              >
-                {t("Cancel")}
-              </Button>
-            )}
+            {firstRun && cancelRegistration}
             {existingHost ? (
               <Button
                 type="button"
@@ -1688,7 +1703,7 @@ function AppContent({
                 {t("Register")}
               </Button>
             )}
-          </div>
+          </RegistrationActions>
         </>
       )}
     </form>
@@ -1941,19 +1956,13 @@ function AppContent({
           }}
         >
           <DialogContent
-            className={cn(
-              "w-[min(32.5rem,calc(100vw-2rem))] max-w-[calc(100vw-2rem)] sm:max-w-130",
-              !invite &&
-                "mobile:short-landscape:gap-2 mobile:short-landscape:pb-2",
-            )}
+            frame="work"
+            {...(!registrationDescription && { "aria-describedby": undefined })}
             data-iori-view={registrationView}
             showCloseButton={false}
           >
             <DialogHeader>
               <DialogTitle>{registrationTitle}</DialogTitle>
-              {registrationDescription && (
-                <DialogDescription>{registrationDescription}</DialogDescription>
-              )}
             </DialogHeader>
             {registrationForm}
           </DialogContent>
@@ -1991,7 +2000,7 @@ function AppContent({
       </Dialog>
       {(!state.host || onlyHostRevoked) && (
         <Button
-          className="app-settings-trigger absolute top-3 right-3 z-(--z-popover) border border-border bg-card mobile:size-touch-lg in-[.has-window-chrome]:top-[calc(var(--window-caption-height)+0.75rem)]"
+          className="app-settings-trigger absolute top-3 right-3 z-(--z-popover) border border-border bg-card in-[.has-window-chrome]:top-[calc(var(--window-caption-height)+0.75rem)]"
           variant="ghost"
           size="icon"
           data-iori-action="settings-open"

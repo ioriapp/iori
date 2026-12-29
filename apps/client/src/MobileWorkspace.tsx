@@ -1,6 +1,6 @@
 import { ItemButton } from "./components/ui/item-button.tsx";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
-import type { CliStatus, CliSummary } from "@iori/protocol";
+import type { CliSummary } from "@iori/protocol";
 import type { childStatus } from "./teams/children.ts";
 import { usePreviewShares } from "./preview/BrowserPreviewShareBar.tsx";
 import { cn } from "cn";
@@ -31,7 +31,11 @@ import {
 import { Button } from "./components/ui/button.tsx";
 import { CliIcon } from "./CliIcon.tsx";
 import { useCurrentIconDefinition } from "./cli-icon-images.ts";
-import { CliStateDot, isStalledCliStatus, useTick } from "./CliStatus.tsx";
+import {
+  statusPresentation,
+  type SessionStatus,
+} from "./terminal/session-status.ts";
+import { SessionStateDot, useTick } from "./CliStatus.tsx";
 import { elapsedTime } from "./teams/board-i18n.ts";
 import type { OpenWorktree } from "./mobile-attention.ts";
 import { basename, worktreeLabel } from "./workspace-panel.tsx";
@@ -78,7 +82,7 @@ export type MobileConversationSwitchItem = {
   role?: string;
   cli?: CliSummary;
   childStatus?: ReturnType<typeof childStatus>;
-  cliStatus?: CliStatus;
+  status?: SessionStatus;
   isChild?: boolean;
   isParent?: boolean;
   active: boolean;
@@ -97,22 +101,6 @@ const VIEW_TAB_ICONS: Record<MobileViewTabKind, typeof Terminal> = {
   ci: Workflow,
 };
 
-function statusLabel(status: CliStatus) {
-  if (isStalledCliStatus(status)) return "Not responding";
-  switch (status.state) {
-    case "waiting":
-      return status.attention?.kind === "question" ? "Question" : "Approval";
-    case "active":
-      return "Running";
-    case "done":
-      return status.outcome === "failure" ? "Failed" : "Done";
-    case "stopped":
-      return "Stopped";
-    case "idle":
-      return "Idle";
-  }
-}
-
 function ConversationRow({
   item,
   hostKey,
@@ -124,18 +112,19 @@ function ConversationRow({
   now: number;
   t: (key: string) => string;
 }) {
-  const { childStatus, cliStatus } = item;
+  const { childStatus, status } = item;
   const cli = useCurrentIconDefinition(
     hostKey,
     item.cli ?? { id: "", name: "" },
   );
-  const since =
-    childStatus?.stalledSince ?? item.elapsedSinceMs ?? cliStatus?.since;
+  const since = childStatus?.stalledSince ?? item.elapsedSinceMs;
   const details = [
     item.role || (item.isParent && t("Orchestrator")),
     item.cli && (cli.name || "CLI"),
     item.subtitle,
-    childStatus ? t(childStatus.label) : cliStatus && t(statusLabel(cliStatus)),
+    childStatus
+      ? t(childStatus.label)
+      : status && t(statusPresentation[status].wordKey),
   ].filter(Boolean);
   return (
     <DropdownMenuItem
@@ -163,7 +152,7 @@ function ConversationRow({
         </span>
         <span className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
           <span className="min-w-0">
-            {(childStatus || cliStatus) && (
+            {(childStatus || status) && (
               <span aria-hidden="true" className="mr-1.5">
                 {childStatus ? (
                   <StatusDot
@@ -171,7 +160,7 @@ function ConversationRow({
                     label={t(childStatus.label)}
                   />
                 ) : (
-                  <CliStateDot status={cliStatus} t={t} />
+                  status && <SessionStateDot status={status} t={t} />
                 )}
               </span>
             )}
@@ -196,9 +185,7 @@ function ConversationGroups({
   hostKey: string;
   t: (key: string) => string;
 }) {
-  const now = useTick(
-    items.some((item) => item.elapsedSinceMs !== undefined || item.cliStatus),
-  );
+  const now = useTick(items.some((item) => item.elapsedSinceMs !== undefined));
   const current = items
     .filter((item) => item.group === "current")
     .sort((a, b) => Number(Boolean(b.isParent)) - Number(Boolean(a.isParent)));

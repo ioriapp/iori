@@ -237,3 +237,27 @@ test(
     await expect(dialog).toBeHidden();
   },
 );
+
+test(
+  "切断中のフォルダー展開で未接続と再試行を示し、復帰後に内容を表示する",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await mkdir(join(app.folder, "nested"));
+    await writeFile(join(app.folder, "nested", "note.txt"), "hello");
+    await openReading(page, app, false, "files");
+    const files = page.locator('[data-iori-view="files"]');
+    await expect(row(page, "nested")).toBeVisible();
+    await app.host.stop();
+    await expect(
+      files.getByText("Disconnected", { exact: true }).first(),
+    ).toBeVisible();
+    await row(page, "nested").click();
+    const retry = files
+      .getByRole("tree")
+      .getByRole("button", { name: "Retry" });
+    await expect(retry).toBeVisible();
+    await retry.click();
+    await app.host.start();
+    await expect(row(page, "note.txt")).toBeVisible();
+  },
+);

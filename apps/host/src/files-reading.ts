@@ -350,23 +350,37 @@ function fitsPage(entries: unknown[]): boolean {
   );
 }
 
-/** Sort the whole folder before locating an entry or returning its page. */
-async function listDirectory(
+type DirectoryEntry = Omit<FileEntry, "path" | "absolutePath">;
+type DirectoryListing = {
+  root: string;
+  revision: string;
+  expires: number;
+  entries: Promise<DirectoryEntry[]>;
+  filtered?: {
+    path: string;
+    exclude: FilesExcludeMatcher;
+    names: DirectoryEntry[];
+  };
+};
+const directories = new Map<string, DirectoryListing>();
+
+export function invalidateDirectoryListings(root: string) {
+  for (const [key, listing] of directories)
+    if (listing.root === root) directories.delete(key);
+}
+
+async function sortedDirectory(
   root: Root,
-  { path, start, count, locate, sort }: ReadParamsByMethod["files.list"],
-  exclude: FilesExcludeMatcher,
-  signal?: Signal,
-): Promise<ReadResultByMethod["files.list"]> {
-  const { canonical } = await insidePath(root, path);
+  canonical: string,
+  sort: ReadParamsByMethod["files.list"]["sort"],
+) {
   let names: Omit<FileEntry, "path" | "absolutePath">[];
   try {
     const dirents = await readdir(canonical, { withFileTypes: true });
     names = await Promise.all(
       dirents
         .filter(
-          (dirent) =>
-            !exclude.isExcludedEntry(path, dirent.name) &&
-            !fileUploadTemporaries.has(join(canonical, dirent.name)),
+          (dirent) => !fileUploadTemporaries.has(join(canonical, dirent.name)),
         )
         .map(async (dirent) => ({
           name: dirent.name,
@@ -381,7 +395,7 @@ async function listDirectory(
   } catch (error) {
     throw toFailure(error);
   }
-  throwIfAborted(signal);
+
   const directory = (entry: (typeof names)[number]) =>
     entry.kind === "directory" || entry.targetKind === "directory";
   names.sort(
@@ -391,19 +405,61 @@ async function listDirectory(
       collator.compare(a.name, b.name) ||
       (a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
   );
+  return names;
+}
+
+/** Resolve the root and links on every request. Cache the sorted directory,
+ * never the caller's access decision or their workspace exclusions. */
+async function listDirectory(
+  root: Root,
+  { path, start, count, locate, sort }: ReadParamsByMethod["files.list"],
+  exclude: FilesExcludeMatcher,
+  signal?: Signal,
+): Promise<ReadResultByMethod["files.list"]> {
+  const { canonical } = await insidePath(root, path);
+  const info = await stat(canonical, { bigint: true }).catch((error) => {
+    throw toFailure(error);
+  });
+  const revision = revisionFor(info) + ":" + info.ctimeNs;
+  const key = JSON.stringify([root.real, canonical, sort ?? "name"]);
+  const now = Date.now();
+  let listing = directories.get(key);
+  directories.delete(key);
+  if (!listing || listing.revision !== revision || listing.expires <= now) {
+    const entries = sortedDirectory(root, canonical, sort);
+    listing = { root: root.real, revision, expires: now + 3000, entries };
+    void entries.catch(() => {
+      if (directories.get(key)?.entries === entries) directories.delete(key);
+    });
+  }
+  directories.set(key, listing);
+  if (directories.size > INDEX_CACHE_SIZE)
+    directories.delete(directories.keys().next().value!);
+  const sorted = await listing.entries;
+  throwIfAborted(signal);
+  if (listing.filtered?.path !== path || listing.filtered.exclude !== exclude)
+    listing.filtered = {
+      path,
+      exclude,
+      names: sorted.filter(
+        (entry) => !exclude.isExcludedEntry(path, entry.name),
+      ),
+    };
+  const { names } = listing.filtered;
+  let bytes = 2;
   const entries: FileEntry[] = [];
   for (const entry of names.slice(start, start + count)) {
     throwIfAborted(signal);
     const relativePath = path ? `${path}/${entry.name}` : entry.name;
-    entries.push({
+    const value = {
       ...entry,
       path: relativePath,
       absolutePath: absoluteFor(root, relativePath),
-    });
-    if (!fitsPage(entries)) {
-      entries.pop();
-      break;
-    }
+    };
+    bytes +=
+      Buffer.byteLength(JSON.stringify(value)) + (entries.length ? 1 : 0);
+    if (bytes >= MAX_PAGE_RESPONSE_BYTES) break;
+    entries.push(value);
   }
   const located =
     locate === undefined

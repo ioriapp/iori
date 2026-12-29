@@ -237,7 +237,6 @@ export function CommitDetail({
                 <span>{t("Compare with parent")}</span>
                 <Select value={parent ?? ""} onValueChange={onParent}>
                   <SelectTrigger
-                    className="[@media(pointer:coarse)]:min-h-11"
                     aria-label={t("Parent to compare")}
                     data-iori-action="git-parent-select"
                   >

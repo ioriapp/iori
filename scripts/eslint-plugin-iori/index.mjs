@@ -1,3 +1,4 @@
+import noButtonRestyle from "./rules/no-button-restyle.mjs";
 import noRawUiElements from "./rules/no-raw-ui-elements.mjs";
 import noRawPaletteColor from "./rules/no-raw-palette-color.mjs";
 import noAndroidMonkey from "./rules/no-android-monkey.mjs";
@@ -22,6 +23,7 @@ export default {
     version: "0.1.0",
   },
   rules: {
+    "no-button-restyle": noButtonRestyle,
     "no-raw-ui-elements": noRawUiElements,
     "no-raw-palette-color": noRawPaletteColor,
     "no-android-monkey": noAndroidMonkey,

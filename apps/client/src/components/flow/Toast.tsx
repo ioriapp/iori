@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { cn } from "cn";
-import { ChevronDown, X } from "lucide-react";
+import { X } from "lucide-react";
 import { createPortal } from "react-dom";
 import { notices, useNotices, type Notice } from "../../notices.ts";
 import { Button } from "../ui/button.tsx";
 import { MiddleEllipsis } from "../../MiddleEllipsis.tsx";
 import {
   Collapsible,
+  CollapsibleChevron,
   CollapsibleContent,
   CollapsibleTrigger,
 } from "../ui/collapsible.tsx";
@@ -231,7 +232,7 @@ export function NoticeStack({
       className={cn(
         "fixed right-4 bottom-4 z-(--z-toast) grid max-w-[min(26.25rem,calc(100vw-2rem))] gap-2",
         "max-[700px]:right-2 max-[700px]:bottom-2 max-[700px]:left-2 max-[700px]:max-w-none",
-        "[body:has([data-iori-part=preview-share-bar])_&]:bottom-[calc(var(--removal-lower-bands-height,1.375rem)+0.5rem)]",
+        "[html[data-iori-preview-sharing]_&]:bottom-[calc(var(--removal-lower-bands-height,1.375rem)+0.5rem)]",
         "has-[>[data-iori-removal-failure=true]]:bottom-[calc(var(--removal-lower-bands-height,1.375rem)+1rem)]",
         "max-md:has-[>[data-iori-removal-failure=true]]:bottom-[calc(var(--removal-lower-bands-height,1.375rem)+0.5rem)]",
       )}
@@ -258,13 +259,10 @@ export function NoticeOriginal({
       <CollapsibleTrigger asChild>
         <Button
           variant="outline"
-          className="justify-self-start text-muted-foreground [&[data-state=open]_svg]:rotate-180"
+          className="justify-self-start text-muted-foreground"
         >
           {t("Details")}
-          <ChevronDown
-            className="size-3.5 transition-transform"
-            aria-hidden="true"
-          />
+          <CollapsibleChevron />
         </Button>
       </CollapsibleTrigger>
       <div

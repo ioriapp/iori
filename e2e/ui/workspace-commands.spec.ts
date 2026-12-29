@@ -158,6 +158,10 @@ test(
       .click();
     await page.keyboard.press("Escape");
     await expect(exitBar).toBeVisible();
+    await expect(exitBar).toContainText("Command stopped");
+    await expect(
+      commandTab.getByRole("img", { name: "Stopped", exact: true }),
+    ).toBeVisible();
     await exitBar.locator('[data-iori-action="command-close"]').click();
     await expect(page.locator("[data-iori-tab-command]")).toHaveCount(0);
 

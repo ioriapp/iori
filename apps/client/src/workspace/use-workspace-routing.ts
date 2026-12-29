@@ -9,7 +9,7 @@ import {
   type MutableRefObject,
   type RefObject,
 } from "react";
-import { creationOrder, issueWorktreeName } from "@iori/protocol";
+import { issueWorktreeName } from "@iori/protocol";
 import type {
   ChildSummary,
   FolderHistoryItem,
@@ -17,7 +17,7 @@ import type {
   TerminalListResult,
   TerminalSummary,
 } from "@iori/protocol";
-import type { AttentionItem } from "../attention.ts";
+import { mobileAttention } from "../mobile-attention.ts";
 import { connection } from "../connection.ts";
 import { webNotifications } from "../web-push.ts";
 import type { LeaveGuard } from "../teams/TeamEditor.tsx";
@@ -95,6 +95,7 @@ export function useWorkspaceRouting({
   addTab,
   addPanel,
   activateTab,
+  openLauncher,
   openTerminal,
   openTerminalInFolder,
   sendPathToTerminal,
@@ -154,6 +155,7 @@ export function useWorkspaceRouting({
     direction?: DropDirection,
   ) => string | undefined;
   activateTab: (id: string) => void;
+  openLauncher: () => void;
   openTerminal: (
     summary: TerminalSummary,
     groupId?: string,
@@ -230,6 +232,18 @@ export function useWorkspaceRouting({
     cwd: string;
     section?: "ci" | "pr";
   }>();
+  const [pendingStart, setPendingStart] = useState<string>();
+  useEffect(() => {
+    if (!pendingStart) return;
+    if (pendingStart !== scope) {
+      setPendingStart(undefined);
+      return;
+    }
+    if (layoutLoading || loadedLayoutScope !== scope) return;
+    setPendingStart(undefined);
+    openLauncher();
+  }, [pendingStart, scope, layoutLoading, loadedLayoutScope, openLauncher]);
+
   const [ciOpenRequest, setCiOpenRequest] = useState<CiOpenRequest>();
   const [fileHistoryRequest, setFileHistoryRequest] =
     useState<FileHistoryRequest>();
@@ -238,24 +252,12 @@ export function useWorkspaceRouting({
   const [workspaceSearchRequest, setWorkspaceSearchRequest] =
     useState<WorkspaceSearchRequest>();
 
-  const attentionItems: AttentionItem[] = hosts
-    .flatMap((host) =>
-      connectedHosts.includes(host.publicKey)
-        ? (terminalLists[host.publicKey]?.terminals ?? [])
-            .filter(
-              (terminal) =>
-                terminal.cliStatus?.state === "waiting" &&
-                terminal.cliStatus.attention,
-            )
-            .map((terminal) => ({ host, terminal }))
-        : [],
-    )
-    .sort(
-      (a, b) =>
-        a.terminal.cliStatus!.since - b.terminal.cliStatus!.since ||
-        creationOrder(a.terminal, b.terminal) ||
-        a.host.publicKey.localeCompare(b.host.publicKey),
-    );
+  const attentionItems = mobileAttention({
+    hosts: hosts.filter((host) => connectedHosts.includes(host.publicKey)),
+    worktrees: [],
+    terminalLists,
+    childrenByHost,
+  });
 
   const { open: openNotification } = useContext(WebNotifications);
   const navigateNotification = (
@@ -290,6 +292,15 @@ export function useWorkspaceRouting({
       return;
     }
     const hostKey = item.host.publicKey;
+    if (item.blockedChild) {
+      setTeamToOpen({
+        hostKey,
+        teamId: item.blockedChild.teamId,
+        nonce: Date.now(),
+      });
+      openTeams(item.host, "teams");
+      return;
+    }
     const path = () =>
       terminalWorkspacePath(
         item.terminal,
@@ -914,6 +925,39 @@ export function useWorkspaceRouting({
       agentTargets,
       sendTextToTerminal:
         agentTargets.length > 0 ? sendTextToTerminal : undefined,
+      openPr: (path) => {
+        const tabId = addPanel("ci");
+        if (tabId) {
+          selectReadingWorktree(tabId, path);
+          setCiOpenRequest((current) => ({
+            tabId,
+            section: "pr",
+            id: (current?.id ?? 0) + 1,
+          }));
+        }
+      },
+      launchCli: (path) => {
+        if (!selectedTarget) return;
+        if (!samePath(selectedTarget.worktree.path, path)) {
+          if (!targetFolder) return;
+          const worktree = worktreesOf(targetFolder).find((item) =>
+            samePath(item.path, path),
+          );
+          if (worktree)
+            openTarget(selectedTarget.host, targetFolder, worktree, true, {
+              onOpen: () =>
+                setPendingStart(
+                  scopeKey(
+                    selectedTarget.host.publicKey,
+                    targetFolder.workspacePath,
+                    worktree.path,
+                  ),
+                ),
+            });
+          return;
+        }
+        openLauncher();
+      },
       openTerminalInFolder,
       worktrees: targetWorktrees,
       selectWorktree: selectFilesWorktree,
@@ -939,6 +983,7 @@ export function useWorkspaceRouting({
             instruction: t(
               "Work on Issue #{number}. Read its body and comments with `iori issue show {number}`.",
             ).replaceAll("{number}", String(number)),
+            issue: { number, title },
           },
         });
         setCreationOpen(true);
@@ -964,6 +1009,9 @@ export function useWorkspaceRouting({
       sendPathToTerminal,
       agentTargets,
       sendTextToTerminal,
+      openLauncher,
+      openTarget,
+      targetFolder,
       openTerminalInFolder,
       targetWorktrees,
       selectReadingWorktree,
@@ -981,6 +1029,7 @@ export function useWorkspaceRouting({
     layoutLoading ||
     loadedLayoutScope !== scope ||
     attentionToOpen ||
+    pendingStart ||
     branchToOpen ||
     ciToOpen ||
     boardToOpen ||

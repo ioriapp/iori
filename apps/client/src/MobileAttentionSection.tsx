@@ -104,11 +104,14 @@ export function MobileAttentionSection({
         const approval = approvalFor(item);
         // Local replies keep their slot until there are no approvals below.
         const position = approvalCount;
-        if (item.terminal.cliStatus?.attention?.kind === "approval")
+        if (
+          !item.blockedChild &&
+          item.terminal.cliStatus?.attention?.kind === "approval"
+        )
           approvalCount++;
         return (
           <MobileAttentionRow
-            key={`${item.host.publicKey}:${item.terminal.id}:${approval?.id ?? item.terminal.cliStatus?.since}`}
+            key={`${item.host.publicKey}:${item.terminal.id}:${item.blockedChild?.id ?? approval?.id ?? item.terminal.cliStatus?.since}`}
             item={item}
             approvalPosition={
               visible && state === "unanswered" && approval

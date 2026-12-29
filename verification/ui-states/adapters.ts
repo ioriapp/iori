@@ -66,6 +66,8 @@ export const useHostMaintenance = () => undefined;
 export const useHostOperations = () => ({});
 export const canUpdateHost = () => false;
 export const inProgress = () => false;
+export const sendingMaintenance: typeof import("../../apps/client/src/updates/host-controller.ts").sendingMaintenance =
+  () => false;
 export const needsStop = (plan: import("@iori/protocol").MaintenancePlan) =>
   plan.targets.length > 0 || (!plan.canContinue && plan.hasOpenTerminals);
 export const prepareHostMaintenance = async () => current.flow?.phase;

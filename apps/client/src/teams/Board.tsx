@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -26,6 +27,13 @@ import { BoardPlan } from "./board/BoardPlan.tsx";
 import { waitingDescription } from "./board/board-state.tsx";
 
 export { ChangeAmount } from "./ChangeAmount.tsx";
+
+function selectedConversation(data: BoardData, viewState: unknown) {
+  return (
+    data.conversations.find((item) => item.id === viewState) ??
+    data.conversations.find((item) => item.id === data.defaultConversation)
+  );
+}
 
 export function Board({
   host,
@@ -56,17 +64,12 @@ export function Board({
   const [data, setData] = useState<BoardData>();
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
-  // Home can open another conversation in this same retained Board tab.
-  const [localSelection, setLocalSelection] = useState("");
-  const selected = typeof viewState === "string" ? viewState : localSelection;
   const [section, setSection] = useState("plan");
   const [now, setNow] = useState(Date.now);
   const boardRef = useRef<HTMLDivElement>(null);
   const sectionScroll = useRef(new Map<string, number>());
   const sectionPicked = useRef(false);
   const sectionInitialized = useRef(false);
-  const selectedRef = useRef(selected);
-  selectedRef.current = selected;
   const scopeRef = useRef(`${host}\0${cwd}`);
   const loadRef = useRef<(() => Promise<void>) | undefined>(undefined);
   const parents = terminals.filter(
@@ -90,12 +93,31 @@ export function Board({
     }
   }, [host, cwd]);
 
+  // A retained tab can have stale data when opened for a different parent.
+  // Only publish a fallback after checking the latest selection on a fresh load.
+  const onBoardLoaded = useEffectEvent((board: BoardData) => {
+    const current = selectedConversation(board, viewState);
+    if (current && current.id !== viewState) onViewState(current.id);
+    if (!sectionInitialized.current && !sectionPicked.current) {
+      sectionInitialized.current = true;
+      const hasTasks = current?.plan?.tasks.some(
+        (task) => task.state !== "cancelled",
+      );
+      setSection(hasTasks ? "plan" : "agents");
+    }
+    setData(board);
+  });
+
   useEffect(() => {
     if (!visible) return;
     let active = true;
     let fetching = false;
+    let refreshPending = false;
     const load = async () => {
-      if (fetching) return;
+      if (fetching) {
+        refreshPending = true;
+        return;
+      }
       fetching = true;
       try {
         const result = await connection.requestHost(host, "teams.board", {
@@ -103,27 +125,7 @@ export function Board({
         });
         if (!active) return;
         if (result?.ok) {
-          if (!sectionInitialized.current && !sectionPicked.current) {
-            sectionInitialized.current = true;
-            const initialConversation =
-              result.result.conversations.find(
-                (entry) => entry.id === selectedRef.current,
-              ) ??
-              result.result.conversations.find(
-                (entry) => entry.id === result.result.defaultConversation,
-              );
-            const hasTasks =
-              initialConversation?.plan?.tasks.some(
-                (task) => task.state !== "cancelled",
-              ) ?? false;
-            setSection(hasTasks ? "plan" : "agents");
-          }
-          setData(result.result);
-          setLocalSelection((current) =>
-            result.result.conversations.some((entry) => entry.id === current)
-              ? current
-              : (result.result.defaultConversation ?? ""),
-          );
+          onBoardLoaded(result.result);
           setFailed(false);
           setLoading(false);
           setNow(Date.now());
@@ -138,11 +140,27 @@ export function Board({
         }
       } finally {
         fetching = false;
+        if (active && refreshPending) {
+          refreshPending = false;
+          void load();
+        }
       }
     };
     loadRef.current = load;
     const unsubscribe = connection.subscribeHostEvents((eventHost, event) => {
-      if (eventHost !== host || event.type !== "terminal.updated") return;
+      if (eventHost !== host) return;
+      if (
+        event.type === "teams.child.updated" ||
+        event.type === "teams.children" ||
+        event.type === "teams.children.removed" ||
+        event.type === "team.handedOff" ||
+        event.type === "snapshot"
+      ) {
+        void load();
+        return;
+      }
+      if (event.type !== "terminal.updated") return;
+      if (fetching) refreshPending = true;
       setNow(Date.now());
       setData(
         (current) =>
@@ -172,9 +190,7 @@ export function Board({
     void loadRef.current?.();
   }, []);
 
-  const conversation =
-    data?.conversations.find((item) => item.id === selected) ??
-    data?.conversations.find((item) => item.id === data.defaultConversation);
+  const conversation = data && selectedConversation(data, viewState);
   useLayoutEffect(() => {
     sectionScroll.current.clear();
   }, [conversation?.id]);
@@ -326,12 +342,7 @@ export function Board({
           className="mx-4 mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-status-failed-border bg-status-failed-bg/35 px-3.5 py-2 text-xs text-foreground @3xl:mx-6"
         >
           <span>{t("Could not load Board")}</span>
-          <Button
-            type="button"
-            variant="outline"
-            className="[@media(pointer:coarse)]:min-h-11"
-            onClick={handleRetry}
-          >
+          <Button type="button" variant="outline" onClick={handleRetry}>
             {t("Retry")}
           </Button>
         </div>
@@ -365,8 +376,7 @@ export function Board({
               language={language}
               t={t}
               onSelectConversation={(id) => {
-                setLocalSelection(id);
-                onViewState(id);
+                if (id !== viewState) onViewState(id);
               }}
               onOpenConversation={onOpenTerminal}
               onEditTeam={(id) => onEditTeam(id)}

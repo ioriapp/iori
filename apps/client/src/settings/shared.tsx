@@ -37,6 +37,7 @@ export type Preferences = {
   language: "system" | "en" | "ja";
   theme: "system" | "light" | "dark";
   fontSize: number;
+  density?: "compact" | "standard" | "comfortable";
   usageDisplay?: "remaining" | "used";
   usageWindows?: Record<string, UsageWindowSelection>;
   terminalFontSize: number;

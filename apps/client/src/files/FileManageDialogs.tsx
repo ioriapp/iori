@@ -25,6 +25,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  dialogScrollClass,
 } from "../components/ui/dialog";
 import { Label } from "../components/ui/label";
 import { Input } from "../components/ui/input";
@@ -50,6 +51,7 @@ export type FileCreateDialogProps = {
   open: boolean;
   kind: "file" | "directory";
   parentFolder: string;
+  root: string;
   locale: string;
   onOpenChange: (open: boolean) => void;
   onSubmit: (relativePath: string) => Promise<string | undefined>;
@@ -59,6 +61,7 @@ export function FileCreateDialog({
   open,
   kind,
   parentFolder,
+  root,
   locale,
   onOpenChange,
   onSubmit,
@@ -100,6 +103,7 @@ export function FileCreateDialog({
       }}
     >
       <DialogContent
+        closeDisabled={pending}
         data-iori-dialog="file-create"
         className="max-md:top-auto max-md:bottom-3 max-md:w-[calc(100%-1.5rem)] max-md:max-w-none max-md:translate-y-0 max-md:p-4 sm:max-w-md mobile:[&_[data-slot=dialog-close]]:size-11 [@media(pointer:coarse)]:[&_[data-slot=dialog-close]]:size-11"
       >
@@ -107,11 +111,12 @@ export function FileCreateDialog({
           <DialogTitle>
             {t(kind === "file" ? "New file" : "New folder")}
           </DialogTitle>
-          {parentFolder && (
-            <DialogDescription className="truncate font-mono text-xs">
-              {parentFolder}
-            </DialogDescription>
-          )}
+          <DialogDescription className="text-xs wrap-anywhere">
+            {t("Folder")} ·{" "}
+            <code>
+              {parentFolder ? joinHostPath(root, parentFolder) : root}
+            </code>
+          </DialogDescription>
         </DialogHeader>
         <form
           className="grid gap-3"
@@ -184,18 +189,10 @@ export function FileRenameDialog({
 }: FileRenameDialogProps) {
   const t = translator(locale);
   const nameId = useId();
-  const [name, setName] = useState("");
+  const [name, setName] = useState(target?.name ?? "");
   const [error, setError] = useState<string>();
   const [pending, setPending] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (target) {
-      setName(target.name);
-      setError(undefined);
-      setPending(false);
-    }
-  }, [target]);
 
   const submit = async () => {
     if (!target || pending) return;
@@ -227,6 +224,7 @@ export function FileRenameDialog({
       }}
     >
       <DialogContent
+        closeDisabled={pending}
         data-iori-dialog="file-rename"
         className="max-md:top-auto max-md:bottom-3 max-md:w-[calc(100%-1.5rem)] max-md:max-w-none max-md:translate-y-0 max-md:p-4 sm:max-w-md mobile:[&_[data-slot=dialog-close]]:size-11 [@media(pointer:coarse)]:[&_[data-slot=dialog-close]]:size-11"
         onOpenAutoFocus={(event) => {
@@ -234,9 +232,13 @@ export function FileRenameDialog({
           if (!input || !target) return;
           event.preventDefault();
           input.focus({ preventScroll: true });
-          const dot = target.isDirectory ? -1 : target.name.lastIndexOf(".");
-          if (dot > 0) input.setSelectionRange(0, dot);
-          else input.select();
+          const dot =
+            target.isDirectory || target.name.startsWith(".")
+              ? -1
+              : target.name.lastIndexOf(".");
+          queueMicrotask(() =>
+            input.setSelectionRange(0, dot > 0 ? dot : target.name.length),
+          );
         }}
       >
         <DialogHeader>
@@ -379,11 +381,14 @@ export function FileMoveDialog({
     >
       <DialogContent
         showCloseButton={false}
-        className="gap-2 max-md:top-auto max-md:bottom-3 max-md:w-[calc(100%-1.5rem)] max-md:max-w-none max-md:translate-y-0 max-md:p-4 sm:max-w-md"
+        frame="work"
+        className="gap-2 max-md:p-4 sm:max-w-md"
       >
         <DialogHeader className="pr-0">
           <DialogTitle>{t("Move")}</DialogTitle>
-          <DialogDescription className="max-h-[15dvh] overflow-y-auto text-xs whitespace-pre-wrap wrap-anywhere">
+          <DialogDescription
+            className={`${dialogScrollClass} max-h-[15dvh] text-xs whitespace-pre-wrap wrap-anywhere`}
+          >
             {target.path}
           </DialogDescription>
         </DialogHeader>
@@ -391,21 +396,22 @@ export function FileMoveDialog({
           <Button
             size="icon"
             variant="ghost"
-            className="mobile:size-11 [@media(pointer:coarse)]:size-11"
             disabled={!folder || pending}
             aria-label={t("Back")}
             onClick={() => browse(parentOf(folder))}
           >
             <CornerLeftUp />
           </Button>
-          <span className="max-h-[15dvh] overflow-y-auto text-xs font-medium whitespace-pre-wrap wrap-anywhere">
+          <span
+            className={`${dialogScrollClass} max-h-[15dvh] text-xs font-medium whitespace-pre-wrap wrap-anywhere`}
+          >
             {folder ? joinHostPath(root, folder) : root}
           </span>
         </div>
-        <DialogBody className="mx-0 flex h-64 min-h-10 flex-col gap-1 px-0">
+        <DialogBody className="mx-0 flex flex-col gap-1 px-0 has-[.reading-virtual]:overflow-clip">
           <div
             ref={row.probe}
-            className={`${LIST_ROW_PROBE_CLASS} mobile:h-10`}
+            className={LIST_ROW_PROBE_CLASS}
             aria-hidden="true"
           />
           {!connected ? (
@@ -428,7 +434,7 @@ export function FileMoveDialog({
               count={folders.count}
               rowHeight={row.height}
               label={t("Choose folder")}
-              className="overflow-x-hidden [&_.reading-virtual-row]:w-full"
+              className={`${dialogScrollClass} overflow-x-hidden [&_.reading-virtual-row]:w-full`}
               onRange={(first, last) => folders.ensure(first, last)}
               renderRow={(index) => {
                 const item = folders.get(index);
@@ -436,7 +442,7 @@ export function FileMoveDialog({
                 return (
                   <Button
                     variant="ghost"
-                    className="h-full w-full justify-start"
+                    className="button-target-sized h-full w-full justify-start"
                     disabled={pending || item.path === target.path}
                     title={item.name}
                     aria-label={item.name}

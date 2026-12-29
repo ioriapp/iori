@@ -1,6 +1,8 @@
 import { ItemButton } from "../../components/ui/item-button.tsx";
 import { Fragment } from "react";
-import { ArrowLeft } from "lucide-react";
+import { cn } from "cn";
+import { firstAcceptance } from "./comparison.ts";
+import type { ComparisonAxis } from "./ComparisonChart.tsx";
 import {
   candidateKey,
   taskWorkTime,
@@ -9,7 +11,6 @@ import {
 } from "@iori/protocol";
 import { FlatPageHeader } from "../../components/SectionLayout.tsx";
 import { Badge } from "../../components/ui/badge.tsx";
-import { Button } from "../../components/ui/button.tsx";
 import {
   Collapsible,
   CollapsibleContent,
@@ -28,20 +29,22 @@ import {
 export function RecordDetail({
   host,
   selected,
+  split,
+  axis,
   tasks,
   expanded,
   onExpandedChange,
-  onClose,
   onOpenTerminal,
   t,
   language,
 }: {
   host: string;
   selected: CandidateSummary;
+  split: boolean;
+  axis: ComparisonAxis;
   tasks: RecordsData["tasks"];
   expanded: string | undefined;
   onExpandedChange: (taskId: string | undefined) => void;
-  onClose: () => void;
   onOpenTerminal: OpenTeamTerminal;
   t: (key: string) => string;
   language: string;
@@ -50,32 +53,69 @@ export function RecordDetail({
   const measured = (value: string | undefined, count: number, total: number) =>
     recordMeasurement(value, count, total, language);
 
+  const acceptance = firstAcceptance(selected);
+  const showTime =
+    axis === "time"
+      ? selected.time !== undefined
+      : selected.tokens === undefined;
+  const metric = showTime
+    ? selected.time !== undefined
+      ? elapsedTime(selected.time)
+      : undefined
+    : recordMeasurement(
+        selected.tokens !== undefined
+          ? compactNumber(selected.tokens)
+          : undefined,
+        selected.measuredTokens,
+        selected.agents,
+        language,
+        "measurement",
+      );
   return (
     <aside
       data-iori-view="record-task-list"
-      className="w-full shrink-0 border-border bg-background p-4 desktop:min-h-0 desktop:w-[clamp(16rem,32%,23rem)] desktop:overflow-y-auto desktop:border-l [scrollbar-gutter:stable]"
+      className={cn(
+        "min-h-0 overflow-y-auto bg-background p-4 wrap-anywhere [scrollbar-gutter:stable]",
+        split ? "h-full" : "flex-1 desktop:px-6",
+      )}
     >
       <FlatPageHeader
-        className="pb-3.5"
-        back={
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="text-muted-foreground hover:text-foreground [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
-            aria-label={t("Back")}
-            onClick={onClose}
-          >
-            <ArrowLeft className="size-4" aria-hidden="true" />
-          </Button>
-        }
+        className="pb-3.5 [&_h1]:whitespace-normal"
         title={
           <>
-            {selected.role} ·{" "}
+            {selected.role && `${selected.role} · `}
             {selected.candidate.cliName ?? selected.candidate.cli}
           </>
         }
-        description={recordedModelLabel(selected.candidate) || undefined}
+        description={
+          <>
+            {recordedModelLabel(selected.candidate)}
+            <span className="mt-2 flex flex-wrap gap-x-3 gap-y-1 tabular-nums">
+              <span>
+                {t("Tasks")}{" "}
+                <strong className="font-medium text-foreground">
+                  {selected.tasks}
+                </strong>
+              </span>
+              {acceptance && (
+                <span>
+                  {t("First acceptance")}{" "}
+                  <strong className="font-medium text-foreground">
+                    {acceptance}
+                  </strong>
+                </span>
+              )}
+              {metric && (
+                <span>
+                  {t(showTime ? "record.time" : "Tokens")}{" "}
+                  <strong className="font-medium text-foreground">
+                    {metric}
+                  </strong>
+                </span>
+              )}
+            </span>
+          </>
+        }
       />
       <div className="divide-y divide-border-subtle">
         {tasks

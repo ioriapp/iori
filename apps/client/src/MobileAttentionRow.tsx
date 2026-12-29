@@ -37,7 +37,7 @@ export function MobileAttentionRow({
   t: (key: string) => string;
 }) {
   const { host, terminal } = item;
-  const detail = terminal.cliStatus?.attention;
+  const detail = item.blockedChild ? undefined : terminal.cliStatus?.attention;
   const card = useRef<HTMLElement>(null);
   const [height, setHeight] = useState<number>();
   const [failed, setFailed] = useState(false);
@@ -112,7 +112,13 @@ export function MobileAttentionRow({
     }
   }
   const tool = approval?.tool ?? detail?.tool;
-  const label = t(detail?.kind === "question" ? "Question" : "Approval");
+  const label = t(
+    item.blockedChild
+      ? "No available candidate"
+      : detail?.kind === "question"
+        ? "Question"
+        : "Approval",
+  );
   return (
     <article
       ref={card}
@@ -143,11 +149,18 @@ export function MobileAttentionRow({
         onClick={onOpen}
       >
         <span className="flex w-full min-w-0 items-center gap-1">
-          <CliStateDot status={terminal.cliStatus} t={t} />
+          {item.blockedChild ? (
+            <CircleAlert
+              aria-hidden="true"
+              className="size-4 text-status-waiting-text"
+            />
+          ) : (
+            <CliStateDot status={terminal.cliStatus} t={t} />
+          )}
           <strong className="min-w-0 font-semibold text-status-waiting-text wrap-anywhere">
             {tool ? `${tool} · ${label}` : label}
           </strong>
-          <CliElapsed status={terminal.cliStatus} />
+          {!item.blockedChild && <CliElapsed status={terminal.cliStatus} />}
           <ArrowRight className="ml-auto size-4 shrink-0" aria-hidden="true" />
         </span>
         {(!item.childTitle || item.parentTitle) && (
@@ -171,7 +184,7 @@ export function MobileAttentionRow({
           {!connected && (
             <span className="shrink-0">{t("Disconnected")} ·</span>
           )}
-          {terminal.cli && (
+          {!item.blockedChild && terminal.cli && (
             <>
               <CliIcon hostKey={host.publicKey} cli={terminal.cli} size={13} />
               <NameEllipsis text={terminal.cli.name} /> ·

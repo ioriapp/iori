@@ -133,19 +133,22 @@ export function createAutomationsRepository({
   function deleteAutomation(id: string): void {
     database.prepare("DELETE FROM automations WHERE id = ?").run(id);
   }
+  // Skipped runs have no start time. Use the same key for the cursor and both views.
+  const runTime =
+    "COALESCE(json_extract(r.value_json, '$.startedAt'), r.scheduled_at)";
   function automationHistory({
     id,
     before,
     limit = 50,
   }: AutomationParams["automation.history"]) {
     const cursor = before
-      ? "AND (r.scheduled_at, r.rowid) < (SELECT scheduled_at, rowid FROM automation_runs WHERE automation_id = ? AND id = ?)"
+      ? `AND (${runTime}, r.rowid) < (SELECT ${runTime}, r.rowid FROM automation_runs r WHERE r.automation_id = ? AND r.id = ?)`
       : "";
     const rows = database
       .prepare(
         `SELECT r.value_json, json_extract(c.value_json, '$.terminalId') AS parent
          FROM automation_runs r LEFT JOIN team_conversations c ON c.id = json_extract(r.value_json, '$.conversationId')
-         WHERE r.automation_id = ? ${cursor} ORDER BY r.scheduled_at DESC, r.rowid DESC LIMIT ?`,
+         WHERE r.automation_id = ? ${cursor} ORDER BY ${runTime} DESC, r.rowid DESC LIMIT ?`,
       )
       .iterate(id, ...(before ? [id, before] : []), limit + 1);
     return historyPage(
@@ -176,7 +179,7 @@ export function createAutomationsRepository({
   function latestAutomationRun(id: string): AutomationRun | undefined {
     const row = database
       .prepare(
-        "SELECT value_json FROM automation_runs WHERE automation_id = ? ORDER BY scheduled_at DESC, rowid DESC LIMIT 1",
+        `SELECT r.value_json FROM automation_runs r WHERE r.automation_id = ? ORDER BY ${runTime} DESC, r.rowid DESC LIMIT 1`,
       )
       .get(id) as { value_json: string } | undefined;
     return row ? JSON.parse(row.value_json) : undefined;

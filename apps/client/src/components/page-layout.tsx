@@ -12,6 +12,7 @@ import type { ResultByMethod } from "@iori/protocol";
 import type { HostResponse } from "../connection.ts";
 import { AlertCircle, RotateCcw } from "lucide-react";
 import { cn } from "cn";
+import { AsyncState } from "./AsyncState.tsx";
 import { Badge } from "./ui/badge.tsx";
 import { Button } from "./ui/button.tsx";
 
@@ -480,6 +481,24 @@ export function SectionSave({
         </Button>
         {children}
       </div>
+    </div>
+  );
+}
+
+// The compact loading line occupies the first row of the list.
+export function SettingsLoading({ rows = 1 }: { rows?: number }) {
+  return (
+    <div data-settings-loading="" data-section-flush="">
+      <AsyncState
+        compact
+        mode="loading"
+        skeletonRows={rows - 1}
+        emptyTitle=""
+        errorTitle=""
+        className={cn("border-y-0 px-0", rows === 1 && "py-2")}
+      >
+        {null}
+      </AsyncState>
     </div>
   );
 }

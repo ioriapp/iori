@@ -1,8 +1,8 @@
 import { useLayoutEffect, useRef, useState } from "react";
 
-/** Probe element classes for list rows (28px desktop at 16px root, 40px touch). */
+/** Keep virtual lists in sync with density, viewport and input mode changes. */
 export const LIST_ROW_PROBE_CLASS =
-  "pointer-events-none invisible absolute h-7 [@media(pointer:coarse)]:h-10";
+  "pointer-events-none invisible absolute h-row mobile:h-touch pointer-coarse:h-touch";
 
 /** Probe element classes for code/diff rows (22px at 16px root, scales with rem). */
 export const CODE_ROW_PROBE_CLASS =

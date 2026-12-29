@@ -134,18 +134,13 @@ export function TeamsListView({
             <Button
               type="button"
               variant="outline"
-              className="max-md:min-h-11"
               data-iori-action="team-replace-model"
               onClick={onReplaceModel}
             >
               <ArrowLeftRight className="size-3.5" aria-hidden="true" />
               {t("Replace model")}
             </Button>
-            <Button
-              type="button"
-              className="max-md:min-h-11"
-              onClick={onNewTeam}
-            >
+            <Button type="button" onClick={onNewTeam}>
               <Plus className="size-3.5" aria-hidden="true" />
               {t("New team")}
             </Button>

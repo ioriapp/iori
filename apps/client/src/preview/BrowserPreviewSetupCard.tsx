@@ -8,7 +8,15 @@ import { Button } from "../components/ui/button.tsx";
 import { Input } from "../components/ui/input.tsx";
 import { Progress } from "../components/ui/progress.tsx";
 import { Spinner } from "../components/ui/spinner.tsx";
-import { LoadRecovery } from "../components/page-layout.tsx";
+import { useUiTranslation } from "../components/use-ui-translation.ts";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "../components/ui/select.tsx";
+import { FieldRow, LoadRecovery } from "../components/page-layout.tsx";
 import { AsyncState } from "../components/AsyncState.tsx";
 import { native } from "../native.ts";
 import {
@@ -24,7 +32,11 @@ type Props = {
   preview: BrowserPreviewController;
 };
 
-export function StatusFeedback({ strings: s, preview }: Props) {
+export function StatusFeedback({
+  strings: s,
+  preview,
+  inline,
+}: Props & { inline?: boolean }) {
   if (!preview.connected)
     return (
       <div role="status" className="text-xs text-muted-foreground">
@@ -39,9 +51,16 @@ export function StatusFeedback({ strings: s, preview }: Props) {
         onRetry={preview.refresh}
       />
     );
+  if (preview.loading && inline) return <Spinner />;
   if (preview.loading)
     return (
-      <AsyncState compact mode="loading" emptyTitle="" errorTitle={s.failed}>
+      <AsyncState
+        compact
+        mode="loading"
+        skeletonRows={1}
+        emptyTitle=""
+        errorTitle={s.failed}
+      >
         {null}
       </AsyncState>
     );
@@ -83,19 +102,22 @@ export function InstallProgress({
   const total = progress?.totalBytes ?? status.managedDownloadBytes;
   const done = progress?.downloadedBytes;
   return (
-    <div className="flex w-full flex-col gap-3">
-      <div className="flex flex-wrap justify-between gap-1">
+    <div className="@container flex w-full flex-col gap-3">
+      <div className="flex min-h-5 flex-wrap items-center justify-between gap-1">
         <strong>{status.browserName ?? "Chrome for Testing"}</strong>
-        {done !== undefined && (
-          <span className="font-mono text-xs">
-            {previewCapacity(done)}
-            {total ? " / " + previewCapacity(total) : ""}
-          </span>
-        )}
+        <span className="min-h-lh font-mono text-xs tabular-nums @max-[19rem]:w-full">
+          {done !== undefined && previewCapacity(done)}
+          {done !== undefined && total ? " / " + previewCapacity(total) : ""}
+        </span>
       </div>
-      {stage === "downloading" && total && done !== undefined ? (
-        <Progress aria-label={s[stage]} value={(100 * done) / total} />
-      ) : null}
+      <Progress
+        aria-label={s[stage]}
+        value={
+          stage === "downloading" && total && done !== undefined
+            ? (100 * done) / total
+            : null
+        }
+      />
       <span role="status" className="flex items-center gap-2">
         <Spinner />
         {s[stage]}
@@ -118,7 +140,62 @@ export function InstallProgress({
   );
 }
 
-export function LaunchError({ strings: s, preview }: Props) {
+export function BrowserChoice({ strings: s, preview }: Props) {
+  const { connected, pending } = preview;
+  const status = preview.status!;
+  const disabled = !connected || !!pending;
+  const [source, setSource] = useState<string>();
+  const browser =
+    source === undefined
+      ? status.detectedBrowsers.find((b) => b.path !== status.browserPath)
+      : status.detectedBrowsers.find((b) => "system:" + b.id === source);
+  const choice = browserChoice(status, s, browser);
+  return (
+    <>
+      {status.detectedBrowsers.length > 0 && (
+        <FieldRow label={s.browser}>
+          <Select
+            disabled={disabled}
+            value={browser ? "system:" + browser.id : "managed"}
+            onValueChange={setSource}
+          >
+            <SelectTrigger aria-label={s.browser} className="max-w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {status.detectedBrowsers.map((b) => (
+                <SelectItem key={b.id} value={"system:" + b.id}>
+                  {b.name} {b.version}
+                </SelectItem>
+              ))}
+              <SelectItem value="managed">Chrome for Testing</SelectItem>
+            </SelectContent>
+          </Select>
+        </FieldRow>
+      )}
+      <FieldRow label={choice.name} description={choice.description}>
+        <Button
+          pending={pending === "browserPreview.install"}
+          disabled={disabled}
+          onClick={() =>
+            browser
+              ? preview.install("system", browser.path)
+              : preview.install("managed")
+          }
+        >
+          {browser ? s.enable : s.install}
+        </Button>
+      </FieldRow>
+    </>
+  );
+}
+export function LaunchError({
+  strings: s,
+  preview,
+  onRetry,
+}: Props & { onRetry?: () => void }) {
+  const t = useUiTranslation();
+  const [choosing, setChoosing] = useState(false);
   const status = preview.status!;
   const diagnostics = status.diagnostics;
   const command = diagnostics?.suggestedCommand;
@@ -130,6 +207,11 @@ export function LaunchError({ strings: s, preview }: Props) {
     );
   return (
     <div className="flex min-w-0 flex-col gap-2 wrap-anywhere">
+      <strong>
+        {reinstall
+          ? "Chrome for Testing"
+          : (status.browserName ?? status.browserPath ?? "Chrome for Testing")}
+      </strong>
       <div role="alert" className="text-status-failed-text">
         {previewErrorMessage(s, diagnostics?.kind ?? "launch_failed")}
       </div>
@@ -160,19 +242,33 @@ export function LaunchError({ strings: s, preview }: Props) {
           </Button>
         </div>
       )}
-      <Button
-        className="self-start"
-        pending={
-          preview.pending === "browserPreview.recheck" ||
-          preview.pending === "browserPreview.install"
-        }
-        disabled={!preview.connected || !!preview.pending}
-        onClick={() =>
-          reinstall ? preview.install("managed") : preview.recheck()
-        }
-      >
-        {s.retry}
-      </Button>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          pending={
+            preview.pending === "browserPreview.recheck" ||
+            preview.pending === "browserPreview.install"
+          }
+          disabled={!preview.connected || !!preview.pending}
+          onClick={() =>
+            onRetry
+              ? onRetry()
+              : reinstall
+                ? preview.install("managed")
+                : preview.recheck()
+          }
+        >
+          {s.retry}
+        </Button>
+        <Button
+          variant="outline"
+          disabled={!preview.connected || !!preview.pending}
+          aria-expanded={choosing}
+          onClick={() => setChoosing(!choosing)}
+        >
+          {t("Choose another browser")}
+        </Button>
+      </div>
+      {choosing && <BrowserChoice strings={s} preview={preview} />}
     </div>
   );
 }
@@ -243,8 +339,12 @@ export function BrowserPreviewSetupCard({
                   {browser ? s.enableOpen : s.installOpen}
                 </Button>
               )}
-              {status && (
-                <Button variant="ghost" onClick={onOpenSettings}>
+              {(status || preview.loading) && (
+                <Button
+                  variant="ghost"
+                  disabled={!status}
+                  onClick={onOpenSettings}
+                >
                   {s.settings}
                 </Button>
               )}

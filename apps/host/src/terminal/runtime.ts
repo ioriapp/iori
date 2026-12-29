@@ -1220,7 +1220,7 @@ export class TerminalRuntime {
         return failed("invalid_request");
       if (runtime.pty) {
         const code = await this.#killAndWait(runtime);
-        await this.#commandExited(runtime, saved, code);
+        await this.#commandExited(runtime, saved, code, !restart);
       }
       if (restart && shell) {
         const latest = this.#store
@@ -1258,6 +1258,7 @@ export class TerminalRuntime {
     runtime: TerminalSession,
     saved: StoredCommand,
     code?: number,
+    manuallyStopped = false,
   ) {
     runtime.record.state = "exited";
     runtime.record.restartPending = false;
@@ -1266,7 +1267,9 @@ export class TerminalRuntime {
       this.#store.saveTerminalCommand(runtime.record.id, {
         ...saved,
         state: "exited",
-        exitCode: code,
+        // The PTY keeps the actual exit code. A requested stop has no
+        // command result, even when the OS reports a nonzero signal code.
+        exitCode: manuallyStopped ? undefined : code,
       });
       this.#store.putTerminalSummary(runtime.record);
     });

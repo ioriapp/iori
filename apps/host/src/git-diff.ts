@@ -123,6 +123,7 @@ type DiffDocument = {
   info: GitDiffInfo;
   collapsed: Array<[number, number]>;
   hunks: number[];
+  replacements: Array<[number, number, number]>;
   patchHunks?: { row: number; fingerprint: string }[];
   mergeBase?: string;
   worktreeRevision?: string;
@@ -715,6 +716,7 @@ async function generate(
     info: {},
     collapsed: [],
     hunks: [],
+    replacements: [],
     ...(source.kind === "change" &&
     (source.area === "staged" || source.area === "unstaged") &&
     !source.oldPath
@@ -771,9 +773,11 @@ async function generate(
     patchRow = undefined;
   };
   let changing = false;
+  let deleted = 0;
   const addGap = (rows: number) => {
     if (rows <= 0) return;
     changing = false;
+    deleted = 0;
     document.parts.push({
       kind: "gap",
       row: document.rows,
@@ -797,6 +801,22 @@ async function generate(
     if (changed && !changing && document.hunks.length < MAX_HUNKS)
       document.hunks.push(document.rows);
     changing = changed;
+    // Only adjacent deletion/addition runs shorten the side-by-side layout.
+    // Record them while streaming Git, independently of text page boundaries.
+    if (marker === MARK_DELETED) deleted++;
+    else {
+      if (marker === MARK_ADDED) {
+        const previous = document.replacements.at(-1);
+        if (deleted)
+          document.replacements.push([document.rows - deleted, deleted, 1]);
+        else if (
+          previous &&
+          previous[0] + previous[1] + previous[2] === document.rows
+        )
+          previous[2]++;
+      }
+      deleted = 0;
+    }
     const line = document.lines + 1;
     if (!hunk) {
       hunk = {
@@ -928,6 +948,7 @@ async function generate(
       document.parts = [];
       document.collapsed = [];
       document.hunks = [];
+      document.replacements = [];
     } else if (
       command.newSide &&
       document.parts.length > 0 &&
@@ -1095,13 +1116,17 @@ export async function handleDiffRead<M extends ReadMethod>(
       signal,
     ) as Promise<ReadResultByMethod[M]>;
   if (method === "git.diffOpen") {
+    const options = params as ReadParamsByMethod["git.diffOpen"];
     return withDocument(
       repository,
       source,
-      (params as ReadParamsByMethod["git.diffOpen"]).refresh === true,
+      options.refresh === true,
       signal,
-      (document) =>
-        ({
+      async (document) => {
+        // Bound each reply like the omission table, without dropping any pairs.
+        const start = options.replacementStart ?? 0;
+        const end = start + MAX_COLLAPSED_RUNS;
+        const result: ReadResultByMethod["git.diffOpen"] = {
           revision: document.revision,
           totalRows: document.rows,
           contentFingerprint: document.contentFingerprint,
@@ -1109,7 +1134,40 @@ export async function handleDiffRead<M extends ReadMethod>(
           collapsed: document.collapsed,
           hunks: document.hunks,
           patchHunks: document.patchHunks,
-        }) as ReadResultByMethod[M],
+          replacements: document.replacements.slice(start, end),
+          ...(end < document.replacements.length
+            ? { nextReplacement: end }
+            : {}),
+        };
+        // Small patches need no second round trip. Do not materialize a gap
+        // (which may require reading an entire blob) just for a preview.
+        if (
+          options.initialRowCount &&
+          document.rows &&
+          document.parts[0]?.kind === "hunk" &&
+          document.parts[0].rows >=
+            Math.min(options.initialRowCount, document.rows)
+        ) {
+          const { rows } = await readDocument(
+            document,
+            "git.diffRows",
+            {
+              root: options.root,
+              source,
+              startRow: 0,
+              rowCount: options.initialRowCount,
+              byteLimit: MAX_PAGE_RESPONSE_BYTES,
+            },
+            signal,
+          );
+          if (
+            rows.length === Math.min(options.initialRowCount, document.rows) &&
+            Buffer.byteLength(JSON.stringify(rows)) <= MAX_PAGE_RESPONSE_BYTES
+          )
+            result.initialRows = rows;
+        }
+        return result as ReadResultByMethod[M];
+      },
     );
   }
   return withDocument(repository, source, false, signal, async (document) => {
@@ -1782,6 +1840,37 @@ async function readDocument<M extends ReadMethod>(
       }
       case "git.diffSearch": {
         const value = params as ReadParamsByMethod["git.diffSearch"];
+        if (value.matchIndex !== undefined) {
+          let count = 0;
+          let match: LineMatch | undefined;
+          await scanParts(
+            files,
+            document,
+            0,
+            document.rows,
+            value,
+            (item) => {
+              if (count === value.matchIndex) match = item;
+              count++;
+              return false;
+            },
+            signal,
+          );
+          return {
+            count,
+            match: match
+              ? {
+                  row: match.line - 1,
+                  column: match.column,
+                  length: match.length,
+                  byteOffset: match.byteOffset,
+                  byteLength: match.byteLength,
+                }
+              : undefined,
+            wrapped: false,
+            revision: document.revision,
+          } as ReadResultByMethod[M];
+        }
         const result = await searchLines(
           (startLine, endLine, visit) =>
             scanParts(

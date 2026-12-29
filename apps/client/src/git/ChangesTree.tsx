@@ -15,7 +15,7 @@ import {
 import { cn } from "cn";
 import type { GitChangeEntry } from "@iori/protocol";
 import { translator } from "../i18n.ts";
-import { Checkbox } from "../components/ui/checkbox";
+import { ViewedToggle } from "./ViewedToggle.tsx";
 import { useExternalEditorActions } from "../external-editor/menu-actions.tsx";
 import { PathMenu, type MenuAction } from "../reading/PathMenu.tsx";
 import { NameEllipsis } from "../reading/PathEllipsis.tsx";
@@ -317,23 +317,10 @@ export function ChangeRow({
         data-path={entry.path}
         data-viewed={viewed ? "true" : undefined}
       >
-        {!excluded.has(entryKey) && (
-          <label className="flex h-full w-7 shrink-0 cursor-pointer items-center justify-center mobile:w-10 [@media(pointer:coarse)]:w-10">
-            <Checkbox
-              checked={viewed}
-              onCheckedChange={() => onToggleViewed(entry)}
-              data-iori-action="git-toggle-viewed"
-              data-path={entry.path}
-              aria-label={t("Viewed")}
-              title={t("Viewed")}
-              className="size-3.5 cursor-pointer after:hidden"
-            />
-          </label>
-        )}
         <ItemButton
           kind="row"
           className={cn(
-            "@container h-full flex-1 items-center gap-1 overflow-hidden p-0 text-xs whitespace-nowrap text-inherit",
+            "@container h-full flex-1 items-center gap-1 overflow-hidden pl-2 text-xs whitespace-nowrap text-inherit",
             viewed && "opacity-60",
           )}
           aria-current={active || undefined}
@@ -456,6 +443,14 @@ export function ChangeRow({
               </Button>
             )}
           </span>
+        )}
+        {!excluded.has(entryKey) && (
+          <ViewedToggle
+            label={t("Viewed")}
+            viewed={viewed}
+            path={entry.path}
+            onClick={() => onToggleViewed(entry)}
+          />
         )}
       </div>
     </PathMenu>

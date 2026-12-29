@@ -10,7 +10,7 @@ import {
 } from "./navigation-test-support.ts";
 const { MiddleEllipsis } = await import("./MiddleEllipsis.tsx");
 
-const style = { font: "14px sans-serif", lineHeight: "16px" };
+const style = { font: "14px sans-serif", lineHeight: "16.1px" };
 let resize: () => void;
 const fonts = Object.assign(new EventTarget(), {
   ready: Promise.resolve(),
@@ -40,11 +40,11 @@ test("2行省略では文字ノードを保持し、同じ寸法の通知で再�
       get(this: TestElement) {
         reads++;
         const value = (this.firstChild as TestText).data;
-        return (
+        return Math.ceil(
           Math.ceil(
             (Array.from(new Intl.Segmenter().segment(value)).length * 10) /
               width,
-          ) * 16
+          ) * parseFloat(style.lineHeight),
         );
       },
     },
@@ -66,6 +66,15 @@ test("2行省略では文字ノードを保持し、同じ寸法の通知で再�
   width = 100;
   resize();
   assert.equal(original.data, text);
+
+  // scrollHeight is integral even when two line boxes end between pixels.
+  const english = "Check the workspace";
+  flushSync(() =>
+    root.render(
+      React.createElement(MiddleEllipsis, { text: english, twoLines: true }),
+    ),
+  );
+  assert.equal((span.firstChild as TestText).data, english);
 });
 
 test("1行省略ではcanvasを共有し、同じ幅での通知を省き、フォント読み込み後に再計測する", async (t) => {

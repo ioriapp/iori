@@ -112,10 +112,9 @@ test(
     await app.open(page);
     await openFolder(page, app);
     await launch(page, cli);
-    const row = page.getByRole("button", {
-      name: "Review sprint",
-      exact: true,
-    });
+    const row = page
+      .locator('[data-sidebar="sidebar"] [data-iori-terminal-row]')
+      .filter({ hasText: "Review sprint" });
     await expect(row).toBeVisible();
     const search = page.getByRole("textbox", { name: "Search", exact: true });
     await search.fill("review sprint");

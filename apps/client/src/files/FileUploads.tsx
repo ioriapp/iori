@@ -1,13 +1,16 @@
+import { Progress } from "../components/ui/progress.tsx";
 import { Input } from "../components/ui/input.tsx";
 import { native } from "../native.ts";
 import { translator } from "../i18n.ts";
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { Checkbox } from "../components/ui/checkbox.tsx";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Download, Upload } from "lucide-react";
 import { MiddleEllipsis } from "../MiddleEllipsis.tsx";
 import { Button } from "../components/ui/button";
 import {
   Dialog,
   DialogContent,
+  DialogBody,
   DialogDescription,
   DialogFooter,
   DialogHeader,
@@ -17,7 +20,12 @@ import { ReadingError } from "../reading/ReadingError.tsx";
 import type { MenuAction } from "../reading/PathMenu.tsx";
 import type { ReadingTransport } from "../reading/transport.ts";
 import { formatBytes } from "../reading/format.ts";
-import { fileTransfers, failureFolder, zipName } from "./transfers.ts";
+import {
+  type Confirmation,
+  fileTransfers,
+  failureFolder,
+  zipName,
+} from "./transfers.ts";
 import { parentOf } from "./tree-anchor.ts";
 
 const zipStatus = {
@@ -35,12 +43,21 @@ export function FileTransferDialogs() {
     fileTransfers.getSnapshot,
   );
   useEffect(() => fileTransfers.start(), []);
-  const t = translator(confirmation?.locale ?? "");
+  return (
+    confirmation && (
+      <ReplaceDialog key={confirmation.id} confirmation={confirmation} />
+    )
+  );
+}
+
+function ReplaceDialog({ confirmation }: { confirmation: Confirmation }) {
+  const t = translator(confirmation.locale);
+  const [replace, setReplace] = useState(() => new Set(confirmation.names));
   return (
     <Dialog
-      open={Boolean(confirmation)}
+      open
       onOpenChange={(open) => {
-        if (!open) confirmation?.answer(false);
+        if (!open) confirmation.answer();
       }}
     >
       <DialogContent
@@ -51,34 +68,47 @@ export function FileTransferDialogs() {
           <DialogTitle>{t("Replace files")}</DialogTitle>
           <DialogDescription>
             {t("Files with the same names already exist.")}
-            {confirmation && (
-              <span className="my-2 block wrap-anywhere">
-                {t("Destination on {host}").replace(
-                  "{host}",
-                  () => confirmation.hostLabel,
-                )}
-                <code className="block text-xs">
-                  {confirmation.destination}
-                </code>
-              </span>
-            )}
+            <span className="my-2 block wrap-anywhere">
+              {t("Destination on {host}").replace(
+                "{host}",
+                () => confirmation.hostLabel,
+              )}
+              <code className="block text-xs">{confirmation.destination}</code>
+            </span>
             {t(
               "Canceling stops the entire upload, including files with different names.",
             )}
           </DialogDescription>
         </DialogHeader>
-        <ul className="max-h-[45dvh] space-y-1 overflow-auto text-xs text-foreground wrap-anywhere">
-          {confirmation?.names.map((name) => (
-            <li key={name}>{name}</li>
-          ))}
-        </ul>
+        <DialogBody>
+          <ul className="min-w-0 divide-y text-sm">
+            {confirmation.names.map((name) => (
+              <li key={name}>
+                <label className="flex min-h-touch cursor-pointer items-center gap-3 px-3 py-2">
+                  <Checkbox
+                    checked={replace.has(name)}
+                    onCheckedChange={(checked) => {
+                      const next = new Set(replace);
+                      if (checked) next.add(name);
+                      else next.delete(name);
+                      setReplace(next);
+                    }}
+                  />
+                  <span className="whitespace-pre-wrap wrap-anywhere">
+                    {name}
+                  </span>
+                </label>
+              </li>
+            ))}
+          </ul>
+        </DialogBody>
         <DialogFooter>
-          <Button variant="outline" onClick={() => confirmation?.answer(false)}>
+          <Button variant="outline" onClick={() => confirmation.answer()}>
             {t("Cancel")}
           </Button>
           <Button
             data-iori-action="files-put-replace"
-            onClick={() => confirmation?.answer(true)}
+            onClick={() => confirmation.answer(replace)}
           >
             {t("Replace")}
           </Button>
@@ -245,38 +275,40 @@ export function useFileUploads(
                   {name}
                 </span>
               )}
-              <span className="flex flex-wrap gap-x-1 text-muted-foreground tabular-nums">
+              <span className="flex min-h-lh flex-wrap gap-x-1 text-muted-foreground tabular-nums">
                 {status.map((part, index) => (
-                  <span key={`${index}-${part}`} className="whitespace-nowrap">
+                  <span key={index} className="whitespace-nowrap">
                     {index > 0 ? `· ${part}` : part}
                   </span>
                 ))}
               </span>
-              {!saved && !saving && (
-                <progress
-                  className="h-1 w-full [border:revert] accent-primary"
-                  value={size === undefined ? undefined : transfer.written}
-                  max={size || 1}
+              {saved ? (
+                <div className="h-1 w-full" aria-hidden="true" />
+              ) : (
+                <Progress
+                  value={
+                    size === undefined || saving
+                      ? null
+                      : (transfer.written * 100) / (size || 1)
+                  }
                   aria-label={name}
                 />
               )}
             </div>
-            {!saving && (
-              <Button
-                variant={saved ? "ghost" : "outline"}
-                className="[@media(pointer:coarse)]:min-h-11"
-                data-iori-action={
-                  transfer.kind === "put"
-                    ? "files-put-cancel"
-                    : archive
-                      ? undefined
-                      : "files-save-cancel"
-                }
-                onClick={() => fileTransfers.cancel(transfer)}
-              >
-                {saved ? t("Close") : t("Cancel")}
-              </Button>
-            )}
+            <Button
+              disabled={saving}
+              variant={saved ? "ghost" : "outline"}
+              data-iori-action={
+                transfer.kind === "put"
+                  ? "files-put-cancel"
+                  : archive
+                    ? undefined
+                    : "files-save-cancel"
+              }
+              onClick={() => fileTransfers.cancel(transfer)}
+            >
+              {saved ? t("Close") : t("Cancel")}
+            </Button>
           </div>
         );
       })}

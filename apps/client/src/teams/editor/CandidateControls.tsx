@@ -93,7 +93,7 @@ import {
 } from "./types.ts";
 
 const fieldButton =
-  "h-auto min-h-7 w-full min-w-0 justify-between gap-1.5 border-input bg-card px-2 py-1 text-left text-xs font-normal whitespace-normal text-foreground wrap-anywhere hover:bg-accent/60 mobile:min-h-10 dark:bg-input/25";
+  "h-auto min-h-7 w-full min-w-0 justify-between gap-1.5 border-input bg-card px-2 py-1 text-left text-xs font-normal whitespace-normal text-foreground wrap-anywhere hover:bg-accent/60 dark:bg-input/25";
 const fieldLabel = "shrink-0 whitespace-nowrap text-muted-foreground";
 const fieldValue = "min-w-0 flex-1 text-right @xl/execution:text-left";
 
@@ -302,7 +302,7 @@ export function PermissionsPopover({
         >
           <span className={fieldLabel}>
             {t("Permissions")}
-            <span className="hidden @xl/execution:inline">:</span>
+            <span className="hidden desktop:@xl/execution:inline">:</span>
           </span>
           <span className={cn(fieldValue, "font-mono @xl/execution:text-2xs")}>
             {summary}
@@ -447,7 +447,7 @@ function CandidateOptions({
         >
           <span className={fieldLabel}>
             {t("Options")}
-            <span className="hidden @xl/execution:inline">:</span>
+            <span className="hidden desktop:@xl/execution:inline">:</span>
           </span>
           <span className={cn(fieldValue, "@xl/execution:truncate")}>
             {summary}
@@ -583,7 +583,6 @@ function UsagePopover({
   onChange: (changes: Partial<Candidate>) => void;
 }) {
   const { t, clis, cliNames, usageSources, saveUsageMappings } = useI18n();
-  const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
   const [content, setContent] = useState<HTMLDivElement | null>(null);
   const [canScrollDown, setCanScrollDown] = useState(false);
   const [pendingSourceValue, setPendingSourceValue] = useState<string>();
@@ -676,7 +675,6 @@ function UsagePopover({
         <Button
           type="button"
           variant="outline"
-          ref={setTrigger}
           aria-label={`${t("Usage")}: ${summary}`}
           title={summary}
           data-iori-action="candidate-usage"
@@ -684,7 +682,7 @@ function UsagePopover({
         >
           <span className={fieldLabel}>
             {t("Usage")}
-            <span className="hidden @xl/execution:inline">:</span>
+            <span className="hidden desktop:@xl/execution:inline">:</span>
           </span>
           <span className={cn(fieldValue, "tabular-nums")}>{summary}</span>
           <ChevronDown
@@ -696,10 +694,8 @@ function UsagePopover({
       <PopoverContent
         ref={setContent}
         aria-label={t("Usage")}
-        className="max-h-[min(var(--radix-popover-content-available-height),calc(var(--iori-safe-height)-1.5rem))] w-80 max-w-[calc(100vw-2rem)] gap-3 overflow-y-auto overscroll-contain p-3.5 wrap-anywhere *:shrink-0 mobile:gap-2 mobile:px-3 mobile:pt-3 mobile:pb-5 mobile:[scrollbar-gutter:stable] mobile:[&_label]:min-h-10"
-        collisionBoundary={
-          trigger?.closest(".team-role-content")?.parentElement
-        }
+        className="max-h-[min(var(--radix-popover-content-available-height),calc(var(--iori-safe-height)-1.5rem))] w-80 max-w-[min(var(--radix-popover-content-available-width),calc(100vw-2rem))] gap-3 overflow-y-auto overscroll-contain p-3.5 wrap-anywhere *:shrink-0 mobile:gap-2 mobile:px-3 mobile:pt-3 mobile:pb-5 mobile:[scrollbar-gutter:stable] mobile:[&_label]:min-h-10"
+        side="bottom"
         collisionPadding={12}
         align="start"
       >

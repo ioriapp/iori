@@ -183,3 +183,31 @@ test(
     await expect(page.locator(`[data-iori-terminal-id="${id}"]`)).toBeVisible();
   },
 );
+
+test(
+  "フォルダー追加前でもQuick OpenでHostのRecordsやAutomationsに移動できる",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await app.open(page);
+    await expect(
+      page.getByRole("main").getByRole("button", { name: "Add folder…" }),
+    ).toBeVisible();
+    for (const name of ["Records", "Automations"]) {
+      await page.keyboard.press("Control+Shift+K");
+      const quick = page.locator('[data-iori-view="quick-open-all"]');
+      await expect(
+        quick.getByRole("option", { name: new RegExp(name) }),
+      ).toHaveCount(0);
+      await quick
+        .locator('[data-iori-field="quick-open-all-input"]')
+        .fill(name);
+      await expect(
+        quick.getByRole("option", { name: new RegExp(name) }),
+      ).toBeVisible();
+      await page.keyboard.press("Enter");
+      await expect(
+        page.locator(`[data-iori-view="${name.toLowerCase()}"]`),
+      ).toBeVisible();
+    }
+  },
+);

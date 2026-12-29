@@ -26,3 +26,13 @@ export function issueWorktreeName(number: number, title: string): string {
   const slug = /^[\x00-\x7f]*$/u.test(title) ? worktreeTitleSlug(title) : "";
   return slug ? `${number}-${slug}` : `issue-${number}`;
 }
+
+// Orca's worktree-logic.ts naming convention, without the optional emoji dictionary.
+export function namedWorktreeSlug(name: string): string {
+  return name
+    .trim()
+    .replace(/[^\p{L}\p{N}._-]+/gu, "-")
+    .replace(/-+/gu, "-")
+    .replace(/\.{2,}/gu, ".")
+    .replace(/^[.-]+|[.-]+$/gu, "");
+}

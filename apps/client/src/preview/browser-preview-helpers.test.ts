@@ -6,6 +6,7 @@ import {
   compactPreviewAddress,
   previewErrorMessage,
   previewLayout,
+  stepPreviewZoom,
   previewActionLabels,
   previewAgents,
   previewTimeLeft,
@@ -214,4 +215,11 @@ test("共有中に拡大した画面を1本指で移動しても共有を維持�
     gesture: undefined,
     takeover: true,
   });
+});
+
+test("ピンチで途中の倍率にした後も拡大・縮小は隣の倍率に移る", () => {
+  assert.equal(stepPreviewZoom(1.18, true), 1.25);
+  assert.equal(stepPreviewZoom(1.18, false), 1);
+  assert.equal(stepPreviewZoom(1.5, true), 2);
+  assert.equal(stepPreviewZoom(0.75, false), 0.5);
 });

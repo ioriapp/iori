@@ -1,21 +1,24 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "cn";
-import { Check, ChevronDown, Info, TriangleAlert } from "lucide-react";
+import { Check, Info, TriangleAlert } from "lucide-react";
 import { Button } from "../ui/button.tsx";
 import {
   Collapsible,
+  CollapsibleChevron,
   CollapsibleContent,
   CollapsibleTrigger,
 } from "../ui/collapsible.tsx";
 import { Spinner } from "../ui/spinner.tsx";
 import { native } from "../../native.ts";
 
-/** Host・端末・ユーザー・接続先などの名前を改行で割らない。 */
+/** 短い名前は一まとまりにし、行幅に収まらない名前は折り返す。 */
 export function Name({ children }: { children: ReactNode }) {
-  return <span className="whitespace-nowrap">{children}</span>;
+  return (
+    <span className="inline-block max-w-full wrap-anywhere">{children}</span>
+  );
 }
 
-/** 文中の可変の名前を、改行で割らない span にする。 */
+/** 文中の名前に同じ折り返し規則を適用する。 */
 export function rich(
   node: ReactNode,
   names: readonly string[] = [],
@@ -148,7 +151,11 @@ export function Notice({
         )}
       >
         {heading && <div className={headingClass}>{rich(heading, names)}</div>}
-        {rich(children, names)}
+        {typeof children === "string" ? (
+          <P names={names}>{children}</P>
+        ) : (
+          children
+        )}
       </div>
     </div>
   );
@@ -199,13 +206,7 @@ export function SshOriginal({
           aria-expanded={open}
         >
           {t("SSH output")}
-          <ChevronDown
-            className={cn(
-              "size-3.5 transition-transform",
-              open && "rotate-180",
-            )}
-            aria-hidden="true"
-          />
+          <CollapsibleChevron open={open} />
         </Button>
       </CollapsibleTrigger>
       <CollapsibleContent>

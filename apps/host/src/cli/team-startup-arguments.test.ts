@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { hasUnclosedQuote } from "@iori/protocol";
 import assert from "node:assert/strict";
 import {
   startupArgumentWords,
@@ -451,4 +452,19 @@ test("omp removes both spellings of --service-tier only for a role with a speed"
       serviceTier ? "--verbose" : source,
     );
   }
+});
+
+test("起動時の引数ではシェルごとの引用符とエスケープを判定する", () => {
+  for (const [id, args] of [
+    ["bash", "--x $'it\\'s'"],
+    ["zsh", "--x $'it\\'s'"],
+    ["git-bash", "--x 'a'\\''b'"],
+    ["cmd", "--x it's"],
+    ["fish", "--x 'it\\'s'"],
+    ["powershell", "--x 'it''s'"],
+  ] as const) {
+    assert.equal(hasUnclosedQuote(args, id), false, id);
+    assert.equal(hasUnclosedQuote('--x "unfinished', id), true, id);
+  }
+  assert.equal(hasUnclosedQuote("--x it's", "custom"), false);
 });

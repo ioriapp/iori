@@ -101,7 +101,7 @@ export function BoardHeader({
             >
               <SelectTrigger
                 aria-label={t("Conversation")}
-                className="max-w-full min-w-0 [@media(pointer:coarse)]:min-h-11 [&_[data-slot=select-value]]:min-w-0 [&_[data-slot=select-value]]:truncate"
+                className="max-w-full min-w-0 [&_[data-slot=select-value]]:min-w-0 [&_[data-slot=select-value]]:truncate"
               >
                 <SelectValue />
               </SelectTrigger>
@@ -143,7 +143,6 @@ export function BoardHeader({
           )}
           <Button
             variant="outline"
-            className="[@media(pointer:coarse)]:min-h-11"
             data-iori-action="board-open-conversation"
             onClick={() =>
               onOpenConversation(parent?.id ?? conversation.terminalId)
@@ -163,7 +162,7 @@ export function BoardHeader({
           {teamName && (
             <Button
               variant="ghost"
-              className="max-w-full min-w-0 [@media(pointer:coarse)]:min-h-11"
+              className="max-w-full min-w-0"
               data-iori-action="board-edit-team"
               aria-label={`${t("Edit team")}: ${teamName}`}
               onClick={() => onEditTeam(conversation.teamId)}
@@ -180,7 +179,6 @@ export function BoardHeader({
                 type="button"
                 variant="ghost"
                 size="icon"
-                className="shrink-0 max-md:size-11 [@media(pointer:coarse)]:size-11"
                 aria-label={t("More actions")}
                 data-iori-action="board-menu"
               >

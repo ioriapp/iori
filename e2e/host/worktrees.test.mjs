@@ -3045,11 +3045,12 @@ test("ポート割り当てを再起動後も保持し、実行コマンドを�
     });
     assert.equal(liveRestart.terminal.id, terminalId);
     assert.equal(liveRestart.terminal.runCommand.state, "running");
-    assert.equal(
-      (await client.request("workspace.commands.stop", { terminalId })).terminal
-        .runCommand.state,
-      "exited",
-    );
+    const stopped = await client.request("workspace.commands.stop", {
+      terminalId,
+    });
+    assert.equal(stopped.terminal.runCommand.state, "exited");
+    assert.equal(stopped.terminal.runCommand.exitCode, undefined);
+    assert.equal(typeof stopped.terminal.exitCode, "number");
     await (await client.terminal(terminalId, { cols: 500 })).output(expected);
     const events = await client.events();
     await events.waitFor((event) => event.type === "snapshot");

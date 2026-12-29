@@ -40,6 +40,14 @@ export function previewPoint(
   };
 }
 
+const zoomSteps = [0.5, 0.75, 1, 1.25, 1.5, 2];
+export function stepPreviewZoom(zoom: number, increase: boolean) {
+  if (increase)
+    return zoomSteps.find((step) => step > zoom) ?? Math.floor(zoom) + 1;
+  if (zoom > 2) return Math.ceil(zoom) - 1;
+  return zoomSteps.filter((step) => step < zoom).at(-1) ?? zoom / 2;
+}
+
 export function compactPreviewAddress(address: string) {
   return address.split(/[?#]/u, 1)[0]!;
 }

@@ -124,7 +124,7 @@ test.describe("モバイルブラウザ", mobileWeb, () => {
     await openFolder(page, app, true);
     const start = page.locator('[data-iori-view="workspace-start"]');
     await expect(start).toBeVisible();
-    await page.getByRole("button", { name: "Files", exact: true }).tap();
+    await page.locator('[data-iori-mobile-view-tab="files"]').tap();
     const file = page.getByRole("treeitem", { name: "notes.md" });
     await file.tap();
     const heading = page.getByRole("heading", { name: "Mobile notes" });
@@ -165,7 +165,7 @@ test.describe("モバイルブラウザ", mobileWeb, () => {
       "data-iori-terminal-id",
       id,
     );
-    await page.getByRole("button", { name: "Files", exact: true }).tap();
+    await page.locator('[data-iori-mobile-view-tab="files"]').tap();
     const files = page.getByRole("tree", { name: "Files" });
     await expect(files).toBeVisible();
     await page.reload();
@@ -198,7 +198,7 @@ test.describe("モバイルブラウザ", mobileWeb, () => {
       await openFolder(page, app, true);
       await page.getByRole("button", { name: "Back to list" }).tap();
       await page.getByRole("button", { name: "feature", exact: true }).tap();
-      await page.getByRole("button", { name: "Files", exact: true }).tap();
+      await page.locator('[data-iori-mobile-view-tab="files"]').tap();
       const toolbar = page.locator('[data-iori-part="files-list-header"]');
       const controls = [
         "feature",
@@ -251,7 +251,7 @@ test.describe("モバイルブラウザ", mobileWeb, () => {
       ).toHaveCount(0);
       await settings.getByRole("button", { name: "Close", exact: true }).tap();
       await page.getByRole("button", { name: "main", exact: true }).tap();
-      await page.getByRole("button", { name: "Git", exact: true }).tap();
+      await page.locator('[data-iori-mobile-view-tab="git"]').tap();
       const notes = page.locator(
         '[data-iori-action="git-change-select"][data-path="notes.md"]',
       );
@@ -283,7 +283,7 @@ test.describe("モバイルブラウザ", mobileWeb, () => {
       const target = Buffer.from(
         JSON.stringify({ hostKey: app.hostKey, terminalId: id }),
       ).toString("base64url");
-      await page.getByRole("button", { name: "Files", exact: true }).tap();
+      await page.locator('[data-iori-mobile-view-tab="files"]').tap();
       const files = page.getByRole("tree", { name: "Files" });
       await expect(files).toBeVisible();
       await page.reload();

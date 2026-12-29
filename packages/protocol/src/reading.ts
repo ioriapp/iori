@@ -633,12 +633,23 @@ export const readMethods = {
     }),
   ),
   "git.diffOpen": method(
-    v.object({ root, source, refresh: v.optional(v.boolean()) }),
+    v.object({
+      root,
+      source,
+      refresh: v.optional(v.boolean()),
+      replacementStart: v.optional(integer(0)),
+      initialRowCount: v.optional(integer(1, MAX_SYNTAX_LINES)),
+    }),
     shaped<{
       revision: string;
       totalRows: number;
       contentFingerprint?: string;
       hunks?: number[];
+      /** Consecutive deletion/addition runs: [first raw row, removed, added]. */
+      replacements?: Array<[number, number, number]>;
+      nextReplacement?: number;
+      /** Complete first page, if requested and available in the patch. */
+      initialRows?: GitDiffRow[];
       /** Start rows of Git patch hunks, in git.applyHunk index order. */
       patchHunks?: { row: number; fingerprint: string }[];
       info: GitDiffInfo;
@@ -743,6 +754,7 @@ export const readMethods = {
   ),
   "git.diffSearch": method(
     v.object({
+      matchIndex: v.optional(integer(0)),
       root,
       source,
       ...search,
@@ -750,6 +762,7 @@ export const readMethods = {
     }),
     shaped<{
       match?: GitDiffSearchMatch;
+      count?: number;
       wrapped: boolean;
       revision: string;
     }>("git.diffSearch", {

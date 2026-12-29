@@ -10,6 +10,7 @@ import type {
 import {
   buildQuickOpenSnapshot,
   filterQuickOpenEntries,
+  quickOpenDestinations,
   pushQuickOpenMru,
   quickOpenChildId,
   quickOpenPrId,
@@ -497,4 +498,59 @@ test("search combines visible words, includes archived results, and prefers titl
     ])[0].id,
     termId("shell"),
   );
+});
+
+test("navigation search scopes Issues to the right repository and keeps empty queries unchanged", () => {
+  const search = (query: string) =>
+    quickOpenDestinations(
+      query,
+      input.hosts,
+      input.connectedHosts,
+      input.folders,
+      (key) => key === "desktop",
+      (name) => (name === "Settings" ? "設定" : name),
+    );
+  assert.deepEqual(search("  "), []);
+  assert.deepEqual(
+    search("desktop").map((item) => item.title),
+    ["Records", "Automations", "Teams", "AI Agents", "Issues", "設定"],
+  );
+  assert.deepEqual(
+    search("api issues").map((item) => [item.hostKey, item.workspacePath]),
+    [["desktop", workspacePath]],
+  );
+  assert.equal(search("設定 laptop")[0].hostKey, "laptop");
+  assert.equal(search("settings desktop")[0].title, "設定");
+});
+test("Quick Open shows command failures and stops without changing the attention list", () => {
+  const runCommand = {
+    commandId: "build",
+    name: "Build",
+    command: "make",
+    state: "exited",
+  } as const;
+  const snapshot = buildQuickOpenSnapshot({
+    ...input,
+    hosts: [desktop],
+    childRowsFor: () => [],
+    sessionsFor: (_, path) =>
+      path === workspacePath
+        ? [
+            terminal("failed", {
+              runCommand: { ...runCommand, exitCode: 129 },
+            }),
+            terminal("stopped", { runCommand }),
+            terminal("running", {
+              runCommand: { ...runCommand, state: "running" },
+            }),
+          ]
+        : [],
+  });
+  assert.deepEqual(
+    snapshot.all
+      .filter((item) => item.target.kind === "terminal")
+      .map((item) => item.status),
+    ["failed", "stopped", "running"],
+  );
+  assert.deepEqual(snapshot.toCheck, []);
 });

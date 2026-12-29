@@ -743,7 +743,7 @@ function DockActions(group: IDockviewHeaderActionsProps) {
   );
   return (
     <div
-      className="flex h-[calc(var(--dv-tabs-and-actions-container-height)-1px)] items-center gap-px px-1 [&_[data-slot=button]]:size-6.75 [&_[data-slot=button]]:shrink-0 [&_[data-slot=button]]:p-0 [@media(pointer:coarse)]:[&_[data-slot=button]]:size-touch"
+      className="flex h-[calc(var(--dv-tabs-and-actions-container-height)-1px)] items-center gap-px px-1"
       data-iori-group-id={group.group.id}
       onDragOver={allowSidebarViewDrop}
       onDrop={(event) => {
@@ -831,7 +831,7 @@ function DockActions(group: IDockviewHeaderActionsProps) {
           </Button>
         </PopoverTrigger>
         <PopoverContent
-          className="grid w-65 gap-0.5 p-1.5 pointer-coarse:[&_button]:min-h-touch"
+          className="grid w-65 gap-0.5 p-1.5"
           side="bottom"
           align="end"
           onCloseAutoFocus={(event) => {
@@ -853,7 +853,7 @@ function DockActions(group: IDockviewHeaderActionsProps) {
               <Button
                 key={panel.id}
                 variant="ghost"
-                className="h-7.5 w-full min-w-0 justify-start gap-2 px-2 text-xs font-normal data-[active=true]:bg-accent data-[active=true]:font-medium"
+                className="w-full min-w-0 justify-start gap-2 px-2 text-xs font-normal data-[active=true]:bg-accent data-[active=true]:font-medium"
                 title={displayName}
                 aria-label={displayName}
                 data-active={activePanelId === panel.id}
@@ -888,7 +888,7 @@ function DockActions(group: IDockviewHeaderActionsProps) {
           <div className="mt-1 grid gap-0.5 border-t border-border pt-1">
             <Button
               variant="ghost"
-              className="h-7.5 w-full justify-start gap-2 px-2 text-xs font-normal"
+              className="w-full justify-start gap-2 px-2 text-xs font-normal"
               data-iori-action="workspace-split-right-list"
               onClick={() => split("right")}
             >
@@ -897,7 +897,7 @@ function DockActions(group: IDockviewHeaderActionsProps) {
             </Button>
             <Button
               variant="ghost"
-              className="h-7.5 w-full justify-start gap-2 px-2 text-xs font-normal"
+              className="w-full justify-start gap-2 px-2 text-xs font-normal"
               data-iori-action="workspace-split-below-list"
               onClick={() => split("below")}
             >
@@ -907,7 +907,7 @@ function DockActions(group: IDockviewHeaderActionsProps) {
             {maximized ? (
               <Button
                 variant="ghost"
-                className="h-7.5 w-full justify-start gap-2 px-2 text-xs font-normal"
+                className="w-full justify-start gap-2 px-2 text-xs font-normal"
                 aria-pressed={dock.maximizedFullWidth}
                 onClick={() => {
                   setListOpen(false);
@@ -925,7 +925,7 @@ function DockActions(group: IDockviewHeaderActionsProps) {
               <Button
                 variant="ghost"
                 disabled={activePoppedOut}
-                className="h-7.5 w-full justify-start gap-2 px-2 text-xs font-normal"
+                className="w-full justify-start gap-2 px-2 text-xs font-normal"
                 data-iori-action="workspace-maximize-list"
                 onClick={maximize}
               >

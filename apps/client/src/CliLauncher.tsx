@@ -34,14 +34,10 @@ import {
   requestTeamsList,
   subscribeTeamsList,
 } from "./teams/teams-list-cache.ts";
+import type { LauncherView } from "./workspace/available-views.ts";
 import { viewIcons } from "./workspace-panel.tsx";
 import { CliIcon } from "./CliIcon.tsx";
 import type { CommandsStatus } from "./workspace/use-workspace-commands.ts";
-
-// Anchor to the usable viewport, including the Windows caption area. The
-// height must not depend on how many choices or warnings have arrived.
-export const launcherDialogClass =
-  "[--launcher-inset:min(8dvh,4rem)] in-[body:has(.has-window-chrome)]:[--launcher-inset:max(var(--window-caption-height),min(8dvh,4rem))] top-[calc(var(--iori-safe-top)+var(--launcher-inset))]! h-[calc(var(--iori-safe-height)-var(--launcher-inset)-1rem)] translate-y-0 overflow-hidden";
 
 // Only the indicator is delayed. The result replaces it as soon as it arrives.
 export function LauncherLoading({
@@ -71,7 +67,7 @@ function DelayedLoading({ children }: { children: ReactNode }) {
 
 export type ShellStatus = "loading" | "loaded" | "error";
 
-export type LauncherView = "files" | "git" | "ci" | "board" | "preview";
+export type { LauncherView } from "./workspace/available-views.ts";
 
 type Props = {
   hostKey: string;
@@ -317,6 +313,7 @@ export function CliLauncher({
     files: "Files",
     git: "Git",
     ci: "PR / CI",
+    issues: "Issues",
     board: "Board",
   };
   const filteredViews = (readingViews ?? []).filter((kind) => {
@@ -364,8 +361,9 @@ export function CliLauncher({
     ? "flex items-center justify-between gap-2 px-0 pb-2 text-xs font-medium text-muted-foreground"
     : "flex items-center justify-between gap-2 px-2.5 pt-1 pb-1.5 text-2xs font-medium text-muted-foreground";
   const headingActionClass =
-    "h-5 gap-1 px-1.5 text-2xs font-normal text-muted-foreground hover:text-foreground [@media(pointer:coarse)]:min-h-8";
+    "px-1.5 font-normal text-muted-foreground hover:text-foreground";
   const optionsClass = "grid min-w-0 gap-0.5";
+  const itemIconClass = large ? "size-5" : "size-4";
   const itemClass = cn(
     "w-full min-w-0 justify-start font-normal hover:bg-accent [@media(pointer:coarse)]:min-h-11 [&_svg]:shrink-0",
     large ? "h-10 gap-2.5 px-2.5 text-sm" : "h-8 gap-2.5 px-2.5 text-xs",
@@ -438,11 +436,7 @@ export function CliLauncher({
           <span className="text-status-failed-text">
             {t("Could not load CLIs. Retry.")}
           </span>
-          <Button
-            variant="outline"
-            className="[@media(pointer:coarse)]:min-h-10"
-            onClick={onRetry}
-          >
+          <Button variant="outline" onClick={onRetry}>
             {t("Retry")}
           </Button>
         </div>
@@ -451,10 +445,6 @@ export function CliLauncher({
   );
 
   const sessionSectionClass = large ? sectionClass : dividerSectionClass;
-  const sessionActionClass = cn(
-    headingActionClass,
-    "[@media(pointer:coarse)]:min-h-11",
-  );
   const sessionsSection = canListSessions &&
     hostKey &&
     cwd &&
@@ -470,7 +460,7 @@ export function CliLauncher({
                 <Button
                   variant="ghost"
                   size="xs"
-                  className={cn(sessionActionClass, "grid")}
+                  className={cn(headingActionClass, "grid")}
                   aria-expanded={showAllSessions}
                   onClick={() => {
                     setRequestLimit(100);
@@ -498,7 +488,7 @@ export function CliLauncher({
               <Button
                 variant="ghost"
                 size="xs"
-                className={sessionActionClass}
+                className={headingActionClass}
                 data-iori-action="reload-cli-sessions"
                 pending={sessionsLoading}
                 onClick={reloadSessions}
@@ -585,7 +575,6 @@ export function CliLauncher({
             </span>
             <Button
               variant="outline"
-              className="[@media(pointer:coarse)]:min-h-11"
               pending={sessionsLoading}
               onClick={reloadSessions}
             >
@@ -602,20 +591,33 @@ export function CliLauncher({
     <section className={large ? sectionClass : dividerSectionClass}>
       <div className={headingRowClass}>
         <span>{t("Teams")}</span>
+        {readingViews && (
+          <Button
+            variant="ghost"
+            size="xs"
+            className={headingActionClass}
+            data-iori-action="launcher-edit-teams"
+            title={t("AI Agents/Teams")}
+            onClick={() => onOpenTeams()}
+          >
+            {t("Edit")}
+          </Button>
+        )}
       </div>
       {teamsLoading
         ? loading
         : showEmptyTeams && (
             <div className={recoveryClass}>
               <span>{t("No teams are available to select.")}</span>
-              <Button
-                variant="outline"
-                className="[@media(pointer:coarse)]:min-h-10"
-                data-iori-action="launcher-open-teams"
-                onClick={() => onOpenTeams()}
-              >
-                {t("AI Agents/Teams")}
-              </Button>
+              {!readingViews && (
+                <Button
+                  variant="outline"
+                  data-iori-action="launcher-open-teams"
+                  onClick={() => onOpenTeams()}
+                >
+                  {t("AI Agents/Teams")}
+                </Button>
+              )}
             </div>
           )}
       <div className={optionsClass}>
@@ -639,7 +641,7 @@ export function CliLauncher({
               team.parent.cli ? onTeam(team) : onOpenTeams(team.id)
             }
           >
-            <Users size={large ? 20 : 16} aria-hidden="true" />
+            <Users className={itemIconClass} aria-hidden="true" />
             <span className="flex min-w-0 flex-1 flex-col items-start text-left leading-tight">
               <span className="block max-w-full truncate">{team.name}</span>
               {!team.parent.cli && (
@@ -656,11 +658,7 @@ export function CliLauncher({
           <span className="text-status-failed-text">
             {t("Could not load teams. Retry.")}
           </span>
-          <Button
-            variant="outline"
-            className="[@media(pointer:coarse)]:min-h-10"
-            onClick={() => setTeamReload((v) => v + 1)}
-          >
+          <Button variant="outline" onClick={() => setTeamReload((v) => v + 1)}>
             {t("Retry")}
           </Button>
         </div>
@@ -707,7 +705,7 @@ export function CliLauncher({
               data-iori-action="add-workspace-command"
               onClick={onEditCommands}
             >
-              <Plus size={large ? 18 : 14} aria-hidden="true" />
+              <Plus className={itemIconClass} aria-hidden="true" />
               <span className="min-w-0 truncate">{t("Add command…")}</span>
             </Button>
           ) : null
@@ -741,7 +739,7 @@ export function CliLauncher({
                       <Button
                         variant="ghost"
                         size="xs"
-                        className="h-7 shrink-0 px-1.5 text-2xs font-normal text-muted-foreground hover:text-foreground [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:px-2"
+                        className="px-1.5 font-normal text-muted-foreground hover:text-foreground pointer-coarse:px-2"
                         data-iori-action="workspace-command-restart"
                         data-iori-command-id={command.id}
                         disabled={Boolean(pending)}
@@ -754,7 +752,7 @@ export function CliLauncher({
                       <Button
                         variant="ghost"
                         size="xs"
-                        className="h-7 shrink-0 px-1.5 text-2xs font-normal text-muted-foreground hover:text-foreground [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:px-2"
+                        className="px-1.5 font-normal text-muted-foreground hover:text-foreground pointer-coarse:px-2"
                         data-iori-action="workspace-command-stop"
                         data-iori-command-id={command.id}
                         disabled={Boolean(pending)}
@@ -778,7 +776,7 @@ export function CliLauncher({
                   pending={pending === `command:${command.id}`}
                   onClick={() => onRunCommand?.(command)}
                 >
-                  <Play size={large ? 18 : 14} aria-hidden="true" />
+                  <Play className={itemIconClass} aria-hidden="true" />
                   <span className="min-w-0 truncate">{command.name}</span>
                 </Button>
               );
@@ -790,11 +788,7 @@ export function CliLauncher({
             <span className="text-status-failed-text">
               {t("Could not load commands. Retry.")}
             </span>
-            <Button
-              variant="outline"
-              className="[@media(pointer:coarse)]:min-h-10"
-              onClick={onRetry}
-            >
+            <Button variant="outline" onClick={onRetry}>
               {t("Retry")}
             </Button>
           </div>
@@ -837,7 +831,7 @@ export function CliLauncher({
               pending={pending === `shell:${shell.id}`}
               onClick={() => onShell(shell)}
             >
-              <Terminal size={large ? 20 : 16} aria-hidden="true" />
+              <Terminal className={itemIconClass} aria-hidden="true" />
               <span className="min-w-0 truncate">{shell.label}</span>
             </Button>
           ))}
@@ -848,11 +842,7 @@ export function CliLauncher({
           <span className="text-status-failed-text">
             {t("Could not load shells. Retry.")}
           </span>
-          <Button
-            variant="outline"
-            className="[@media(pointer:coarse)]:min-h-10"
-            onClick={onRetry}
-          >
+          <Button variant="outline" onClick={onRetry}>
             {t("Retry")}
           </Button>
         </div>
@@ -860,28 +850,30 @@ export function CliLauncher({
     </section>
   );
 
-  const viewsSection = filteredViews.length > 0 && (
-    <section className={dividerSectionClass}>
-      <div className={optionsClass}>
-        {filteredViews.map((kind) => {
-          const Icon = viewIcons[kind];
-          return (
-            <Button
-              key={kind}
-              variant="ghost"
-              className={itemClass}
-              data-iori-launcher-result
-              data-iori-action={`workspace-open-${kind}`}
-              onClick={() => onView?.(kind)}
-            >
-              <Icon size={16} aria-hidden="true" />
-              <span>{viewLabels[kind]}</span>
-            </Button>
-          );
-        })}
-      </div>
-    </section>
-  );
+  // Append Issues last so late Forge detection never moves an existing result.
+  const viewsSection = (views: LauncherView[]) =>
+    views.length > 0 && (
+      <section className={dividerSectionClass}>
+        <div className={optionsClass}>
+          {views.map((kind) => {
+            const Icon = viewIcons[kind];
+            return (
+              <Button
+                key={kind}
+                variant="ghost"
+                className={itemClass}
+                data-iori-launcher-result
+                data-iori-action={`workspace-open-${kind}`}
+                onClick={() => onView?.(kind)}
+              >
+                <Icon className={itemIconClass} aria-hidden="true" />
+                <span>{viewLabels[kind]}</span>
+              </Button>
+            );
+          })}
+        </div>
+      </section>
+    );
 
   return (
     <div
@@ -950,7 +942,7 @@ export function CliLauncher({
         {onClosePane && (
           <Button
             variant="ghost"
-            className="h-10 gap-2 px-2.5 font-normal text-muted-foreground hover:text-foreground"
+            className="gap-2 font-normal text-muted-foreground hover:text-foreground"
             data-iori-action="workspace-close-pane"
             onClick={onClosePane}
           >
@@ -983,8 +975,13 @@ export function CliLauncher({
             {(needle || !commandsPending) && terminalSection}
             {(needle || (!commandsPending && !shellsPending)) && (
               <>
-                {viewsSection}
+                {viewsSection(
+                  filteredViews.filter((kind) => kind !== "issues"),
+                )}
                 {sessionsSection}
+                {viewsSection(
+                  filteredViews.filter((kind) => kind === "issues"),
+                )}
                 {!needle && sessionsLoading && !listed && (
                   <DelayedLoading>
                     <section className={sessionSectionClass}>

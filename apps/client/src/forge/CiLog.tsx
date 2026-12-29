@@ -44,6 +44,7 @@ import {
   extractFileLinks,
   failedStepEnd,
   findErrorLines,
+  initialLogError,
   findStepLineIndices,
   lineText,
   logLines,
@@ -322,7 +323,10 @@ function Steps({
             </span>
             {!open && current && (
               <span className="ml-2 flex min-w-0 items-center gap-1.5 font-normal text-foreground">
-                <CiStateIcon state={forgeCiState(current.status)} />
+                <CiStateIcon
+                  status={current.status}
+                  state={forgeCiState(current.status)}
+                />
                 <span className="min-w-0 truncate">{current.name}</span>
               </span>
             )}
@@ -349,7 +353,10 @@ function Steps({
               const targetLine = stepLines.get(index);
               const content = (
                 <>
-                  <CiStateIcon state={forgeCiState(step.status)} />
+                  <CiStateIcon
+                    status={step.status}
+                    state={forgeCiState(step.status)}
+                  />
                   <span
                     className={cn(
                       "min-w-0 flex-1 truncate text-foreground",
@@ -462,7 +469,7 @@ function Steps({
 }
 
 /**
- * A job's log: it opens at the failed step's end, or the end, and earlier
+ * A job's log: it opens at the first error on failure, otherwise at the end, and earlier
  * parts are read as the reader scrolls up.
  */
 export function CiLog({
@@ -472,6 +479,7 @@ export function CiLog({
   job,
   wrap,
   refresh,
+  hideFailure,
   stepsOpen,
   onStepsOpen,
   stepsHeight,
@@ -489,6 +497,7 @@ export function CiLog({
   wrap: boolean;
   /** Changes when the end of the log is to be read again. */
   refresh: string;
+  hideFailure?: boolean;
   stepsOpen: boolean;
   onStepsOpen: (open: boolean) => void;
   stepsHeight?: number;
@@ -604,20 +613,17 @@ export function CiLog({
           ...(notRun ? { notRun } : {}),
         });
         if (availableWhenDone || notRun) return;
-        const end = failedStepEnd(lines);
-        const top = start > 0 ? 1 : 0;
-        // The failed step's end with the line after it, else the last line.
-        const last = Math.min(
-          lines.length - 1,
-          end === undefined ? lines.length - 1 : end + 1,
+        const error = initialLogError(lines, job.status);
+        scrollTo(
+          (start > 0 ? 1 : 0) + (error ?? Math.max(0, lines.length - 1)),
+          error === undefined ? "nearest" : "center",
         );
-        scrollTo(Math.max(0, top + last), "nearest");
       })
       .catch(() => {
         if (!controller.signal.aborted) setFailed({});
       });
     return () => controller.abort();
-  }, [hostKey, root, job.id, refresh, retry]);
+  }, [hostKey, root, job.id, job.status, refresh, retry]);
 
   const readEarlier = useCallback(() => {
     if (!loaded || loaded.start === 0 || reading.current) return;
@@ -813,7 +819,7 @@ export function CiLog({
       onJumpStep={(lineIndex) => scrollTo(top + lineIndex, "start")}
     />
   ) : null;
-  const failure = failed && (
+  const failure = !hideFailure && failed && (
     <CiFailure
       subject="log"
       form={loaded ? "line" : "notice"}
@@ -827,7 +833,9 @@ export function CiLog({
     return (
       <>
         {header}
-        {failure || (
+        {failed ? (
+          failure
+        ) : (
           <AsyncState
             mode="loading"
             compact
@@ -926,7 +934,6 @@ export function CiLog({
                   type="button"
                   variant="ghost"
                   size="icon-xs"
-                  className="mobile:size-10 [@media(pointer:coarse)]:size-10"
                   disabled={searchMatches.length === 0}
                   aria-label={t("Previous match")}
                   title={t("Previous match")}
@@ -939,7 +946,6 @@ export function CiLog({
                   type="button"
                   variant="ghost"
                   size="icon-xs"
-                  className="mobile:size-10 [@media(pointer:coarse)]:size-10"
                   disabled={searchMatches.length === 0}
                   aria-label={t("Next match")}
                   title={t("Next match")}
@@ -952,7 +958,6 @@ export function CiLog({
                   type="button"
                   variant="ghost"
                   size="icon-xs"
-                  className="mobile:size-10 [@media(pointer:coarse)]:size-10"
                   aria-label={t("Close")}
                   data-iori-action="ci-log-find-close"
                   onClick={() => {
@@ -982,7 +987,6 @@ export function CiLog({
                   type="button"
                   variant="ghost"
                   size="icon-xs"
-                  className="mobile:size-10 [@media(pointer:coarse)]:size-10"
                   aria-label={t("Previous error")}
                   title={t("Previous error")}
                   data-iori-action="ci-log-prev-error"
@@ -994,7 +998,6 @@ export function CiLog({
                   type="button"
                   variant="ghost"
                   size="icon-xs"
-                  className="mobile:size-10 [@media(pointer:coarse)]:size-10"
                   aria-label={t("Next error")}
                   title={t("Next error")}
                   data-iori-action="ci-log-next-error"
@@ -1018,7 +1021,6 @@ export function CiLog({
           {job.url && (
             <Button
               variant="outline"
-              className="mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
               data-iori-action="ci-log-open-browser"
               onClick={() => void native.openUrl(job.url!)}
             >
@@ -1029,12 +1031,18 @@ export function CiLog({
         </ForgeNotice>
       ) : loaded.lines.length === 0 && loaded.start === 0 ? (
         <ForgeNotice data-iori-state="ci-log-empty">
-          <p>{t("There is no log yet.")}</p>
+          <p>
+            {t(
+              forgeCiState(job.status) === "running"
+                ? "There is no log yet."
+                : "Could not retrieve the log.",
+            )}
+          </p>
         </ForgeNotice>
       ) : (
         <div
           ref={area}
-          className="flex min-h-0 flex-1 bg-terminal font-mono short-landscape:basis-1/2 text-xs leading-[22px] text-terminal-foreground"
+          className="flex min-h-0 flex-1 bg-terminal font-mono [font-variant-ligatures:none] short-landscape:basis-1/2 text-xs leading-[22px] text-terminal-foreground"
           data-wrap={wrap}
           data-iori-view="ci-log"
           data-iori-log-start={loaded.start}
@@ -1067,7 +1075,7 @@ export function CiLog({
                     )}
                     data-loading
                   >
-                    {earlierFailed && (
+                    {!hideFailure && earlierFailed && (
                       <CiFailure
                         subject="earlier"
                         form="inline"
@@ -1097,6 +1105,7 @@ export function CiLog({
                     wrap
                       ? "whitespace-pre-wrap wrap-anywhere"
                       : "whitespace-pre",
+                    line.kind === "group" && "font-semibold",
                     line.kind === "error" && "text-status-failed-text",
                     line.kind === "warning" && "text-status-waiting-text",
                   )}

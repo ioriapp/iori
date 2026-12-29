@@ -126,12 +126,19 @@ export function AgentSettings({
         .sort(([a], [b]) => a.localeCompare(b)),
     );
 
+  const isDirty = () =>
+    argumentsDraft.current !== argumentsBaseline.current ||
+    serializeUsageMappings(usageDraft.current) !==
+      serializeUsageMappings(usageBaseline.current) ||
+    cliLimits(draft.current) !== cliLimits(baseline.current);
+  const dirty = isDirty();
+  const [invalidArguments, setInvalidArguments] = useState<string>();
+  const quoteError =
+    invalidArguments === argumentsValue &&
+    argumentsValue !== argumentsBaseline.current;
+  const argumentInput = useRef<HTMLInputElement>(null);
   useSettingsEditor(
-    () =>
-      argumentsDraft.current !== argumentsBaseline.current ||
-      serializeUsageMappings(usageDraft.current) !==
-        serializeUsageMappings(usageBaseline.current) ||
-      cliLimits(draft.current) !== cliLimits(baseline.current),
+    isDirty,
     registerEditor,
     () => {
       setArguments(argumentsBaseline.current);
@@ -171,6 +178,11 @@ export function AgentSettings({
 
   const save = async () => {
     if (busy) return false;
+    if (!isDirty()) return true;
+    if (quoteError) {
+      argumentInput.current?.focus();
+      return false;
+    }
     const submitted = limits;
     const submittedUsage = usageMappings;
     const usageDirty =
@@ -179,13 +191,25 @@ export function AgentSettings({
     setBusy(true);
     setStatus(undefined);
     let argumentsSaved = true;
-    if (initialArguments !== undefined) {
+    if (
+      initialArguments !== undefined &&
+      argumentsValue !== argumentsBaseline.current
+    ) {
       try {
         const response = await connection.requestHost(
           host,
           "cli.arguments.set",
           { cliId: cli, arguments: argumentsValue },
         );
+        if (
+          response?.ok === false &&
+          response.error.code === "unclosed_quote"
+        ) {
+          setInvalidArguments(argumentsValue);
+          setBusy(false);
+          argumentInput.current?.focus();
+          return false;
+        }
         argumentsSaved = !!response?.ok;
         if (response?.ok) {
           argumentsBaseline.current = response.result.arguments;
@@ -586,15 +610,23 @@ export function AgentSettings({
           )}
         >
           <Input
+            ref={argumentInput}
+            aria-invalid={quoteError}
             aria-label={t("Startup arguments")}
             data-iori-field="cli-arguments"
             className="font-mono text-xs"
             value={argumentsValue}
             onChange={(event) => {
+              setInvalidArguments(undefined);
               setArguments(event.target.value);
               setStatus(undefined);
             }}
           />
+          {quoteError && (
+            <p role="alert" className="mt-1 text-xs text-status-failed-text">
+              {t("Close the quotation marks.")}
+            </p>
+          )}
         </FlatSettingRow>
       )}
       {showUsageSection && (
@@ -861,18 +893,27 @@ export function AgentSettings({
           data-iori-state={status === "saved" ? "saved" : undefined}
           className={cn(
             "min-w-0 text-xs wrap-anywhere",
-            failed ? "text-status-failed-text" : "text-status-running-text",
+            failed
+              ? "text-status-failed-text"
+              : dirty
+                ? "text-status-waiting-text"
+                : "text-status-running-text",
           )}
         >
-          {status && t(status === "saved" ? "Settings saved" : status)}
+          {failed
+            ? t(status)
+            : dirty
+              ? t("Unsaved changes")
+              : status === "saved" && t("Settings saved")}
         </div>
         <Button
           type="button"
           pending={busy}
+          disabled={!dirty || quoteError}
           data-iori-action="save-cli-settings"
           onClick={() => void save()}
         >
-          {t("Save")}
+          {t("Save CLI settings")}
         </Button>
       </div>
     </div>

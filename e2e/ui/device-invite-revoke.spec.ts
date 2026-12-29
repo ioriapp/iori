@@ -124,6 +124,11 @@ test(
     });
     const copied = page.getByRole("button", { name: "Copied", exact: true });
     await invite.click();
+    const qr = page.getByRole("button", {
+      name: "Enlarge Host invitation QR code",
+    });
+    await expect(qr).toBeEnabled();
+    await expect(qr).toBeInViewport({ ratio: 1 });
     const first = await invitation.inputValue();
     await copy.click();
     await expect(copied).toBeVisible();

@@ -35,6 +35,9 @@ test(
     await page
       .getByRole("button", { name: "New automation", exact: true })
       .click();
+    await expect(
+      page.getByText("Unsaved changes", { exact: true }),
+    ).toBeHidden();
     await app.faults.clear();
     await page.getByRole("combobox", { name: /^CLI and model:/ }).click();
     const model = page.getByRole("option", {
@@ -52,7 +55,28 @@ test(
       .getByRole("textbox", { name: "Folder", exact: true })
       .fill(app.folder);
     await page.getByRole("combobox", { name: "Schedule", exact: true }).click();
+    await page.getByRole("option", { name: "Once", exact: true }).click();
+    const once = page.getByLabel("Date and time", { exact: true });
+    for (const value of ["", "2000-01-01T00:00"]) {
+      await once.fill(value);
+      await page.getByRole("button", { name: "Save", exact: true }).click();
+      await expect(page.getByRole("alert")).toContainText("future");
+    }
+    await page.getByRole("combobox", { name: "Schedule", exact: true }).click();
     await page.getByRole("option", { name: "Daily", exact: true }).click();
+    const folder = page.getByRole("textbox", { name: "Folder", exact: true });
+    await folder.fill(app.folder + "/missing");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByRole("alert")).toContainText("Folder not found.");
+    await folder.fill(app.folder);
+    const type = page.getByRole("combobox", { name: "Type", exact: true });
+    await type.click();
+    await page.getByRole("option", { name: "Team", exact: true }).click();
+    await type.click();
+    await page.getByRole("option", { name: "Single CLI", exact: true }).click();
+    await expect(
+      page.getByRole("combobox", { name: /^CLI and model:/ }),
+    ).toContainText("test-model");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(
       page.getByRole("button", { name: "Run now", exact: true }),
@@ -76,6 +100,8 @@ test(
     ).toHaveValue("Perform the edited work.");
     await page.getByRole("button", { name: "Run now", exact: true }).click();
     await page
+      .getByRole("status")
+      .filter({ hasText: "Run started" })
       .getByRole("button", { name: "Open conversation", exact: true })
       .click();
     await expect(
@@ -84,7 +110,7 @@ test(
   },
 );
 
-async function editReview(page: Page, app: App) {
+async function editReview(page: Page, app: App, once = false) {
   await addModel(app);
   const result = await app.request("automation.save", {
     definition: {
@@ -101,7 +127,9 @@ async function editReview(page: Page, app: App) {
           minimum: "",
         },
       },
-      schedule: { kind: "manual" },
+      schedule: once
+        ? { kind: "once", at: Date.now() + 1500 }
+        : { kind: "manual" },
       missed: "skip",
       enabled: true,
     },
@@ -118,9 +146,51 @@ async function editReview(page: Page, app: App) {
     name: "Instructions",
     exact: true,
   });
-  await instructions.fill("Review my changes.");
+  if (!once) await instructions.fill("Review my changes.");
   return { automation, instructions };
 }
+
+test(
+  "実行済みの一回の予定から毎週に変更すると有効になる",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    const { instructions } = await editReview(page, app, true);
+    const enabled = page.getByRole("switch", { name: "Enabled", exact: true });
+    await expect(enabled).not.toBeChecked();
+    await instructions.fill("Review once more.");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(
+      page.getByText("Settings saved", { exact: true }),
+    ).toBeVisible();
+    await expect(enabled).not.toBeChecked();
+    await page.getByRole("combobox", { name: "Schedule", exact: true }).click();
+    await page.getByRole("option", { name: "Every week", exact: true }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(enabled).toBeChecked();
+  },
+);
+
+test(
+  "Automationの下書きを一覧で確認して破棄する",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    const { instructions } = await editReview(page, app);
+    await page
+      .getByRole("button", { name: "Automations", exact: true })
+      .last()
+      .click();
+    const row = page.getByRole("button", { name: /Daily review/ });
+    await expect(row).toContainText("Unsaved changes");
+    await row.click();
+    await page.getByRole("button", { name: "Automation actions" }).click();
+    await page.getByRole("menuitem", { name: "Discard changes" }).click();
+    await page
+      .getByRole("dialog", { name: "Discard changes?" })
+      .getByRole("button", { name: "Discard changes" })
+      .click();
+    await expect(instructions).toHaveValue("Review all changes.");
+  },
+);
 
 test(
   "Automationの編集中に先に保存された変更を上書きせず、競合の確認から再読み込みする",

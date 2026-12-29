@@ -48,12 +48,13 @@ export const commitStatusWords = new Map<string, ForgeCiStatus>([
   ["warning", "warning"],
   ["pending", "pending"],
   ["skipped", "skipped"],
+  ["cancelled", "cancelled"],
 ]);
 
 /** The sidebar mark's group: skipped counts as passed; a word iori does not know is not counted. */
 export function markState(
   status: ForgeCiStatus,
-): "passed" | "failed" | "running" | "other" {
+): "passed" | "failed" | "running" | "cancelled" | "other" {
   const state = forgeCiState(status);
   return state === "skipped" ? "passed" : state;
 }

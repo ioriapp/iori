@@ -117,7 +117,6 @@ function explain(
 /** The action of a Forge View's notice: a recovery, or clearing filters. */
 export function ForgeAction({
   compact = false,
-  className,
   ...props
 }: Omit<ComponentProps<typeof Button>, "variant" | "size"> & {
   compact?: boolean;
@@ -127,7 +126,6 @@ export function ForgeAction({
       type="button"
       variant="outline"
       size={compact ? "xs" : "default"}
-      className={cn(!compact && "[@media(pointer:coarse)]:min-h-10", className)}
       {...props}
     />
   );
@@ -227,7 +225,7 @@ export function ForgeFailure({
           data-iori-action={retryAction}
           onClick={recovery.onRetry}
         >
-          {t(write ? "Reload" : "Retry")}
+          {t(write && state !== "pr-create-failed" ? "Reload" : "Retry")}
         </ForgeAction>
       )}
     </>
@@ -271,7 +269,9 @@ export function ForgeFailure({
           className="size-3 shrink-0 text-status-failed-text"
           aria-hidden="true"
         />
-        <span className="font-semibold text-status-failed-text">{subject}</span>
+        <span className="font-semibold whitespace-pre-line text-status-failed-text">
+          {subject}
+        </span>
         {explained && (
           <span className="text-foreground/90" data-iori-part="forge-failure">
             {explained.text}
@@ -294,7 +294,9 @@ export function ForgeFailure({
         aria-hidden="true"
       />
       <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-        <p className="font-semibold text-status-failed-text">{subject}</p>
+        <p className="font-semibold whitespace-pre-line text-status-failed-text">
+          {subject}
+        </p>
         {explained && (
           <p className="text-foreground/90" data-iori-part="forge-failure">
             {explained.text}

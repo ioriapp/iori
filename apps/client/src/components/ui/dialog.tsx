@@ -49,11 +49,15 @@ function DialogOverlay({
 function DialogContent({
   className,
   children,
+  frame = "confirm",
   showCloseButton = true,
+  closeDisabled = false,
   onOpenAutoFocus,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
+  frame?: "confirm" | "work" | "work-compact" | "work-tall"
   showCloseButton?: boolean
+  closeDisabled?: boolean
 }) {
   const t = useUiTranslation()
   return (
@@ -90,9 +94,12 @@ function DialogContent({
           }
         }}
         data-slot="dialog-content"
+        data-dialog-frame={frame === "confirm" ? undefined : frame}
         tabIndex={-1}
         className={cn(
           "fixed top-1/2 left-1/2 z-(--z-modal) grid max-h-[calc(100dvh-2rem)] w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto rounded-lg border border-border bg-popover p-5 text-sm text-popover-foreground shadow-lg outline-none focus-visible:outline-none sm:max-w-md has-data-[slot=dialog-body]:flex has-data-[slot=dialog-body]:flex-col",
+          frame !== "confirm" &&
+            "dialog-top dialog-full-screen flex w-[min(35rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden shadow-md sm:max-w-140 short-landscape:gap-2 short-landscape:py-2",
           className
         )}
         {...props}
@@ -102,6 +109,7 @@ function DialogContent({
           <DialogPrimitive.Close data-slot="dialog-close" asChild>
             <Button
               variant="ghost"
+              disabled={closeDisabled}
               className="absolute top-3 right-3"
               size="icon"
             >
@@ -124,6 +132,8 @@ function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
     />
   )
 }
+
+const dialogScrollClass = "overflow-y-auto [scrollbar-gutter:stable]"
 
 // Between the header and footer of a tall dialog, only this part scrolls.
 function DialogBody({
@@ -163,7 +173,7 @@ function DialogBody({
         onScroll?.(event)
         syncScrollable(event.currentTarget)
       }}
-      className={cn("-mx-5 grid min-h-0 gap-4 overflow-y-auto px-5", className)}
+      className={cn("-mx-5 grid min-h-0 gap-4 px-5", dialogScrollClass, className)}
       {...props}
     />
   )
@@ -241,4 +251,5 @@ export {
   DialogPortal,
   DialogTitle,
   DialogTrigger,
+  dialogScrollClass,
 }

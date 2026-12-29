@@ -128,7 +128,7 @@ import { trimTerminalCopyMargin } from "./terminal-copy.ts";
 
 type Props = {
   /** Stable for this Client's logical Terminal view across PC/Mobile layouts. */
-  viewId: string;
+  view: { id: string; lastScreen?: string };
   hostKey: string;
   onBackHandler: (handler: (() => boolean) | undefined) => void;
   child?: boolean;
@@ -298,7 +298,7 @@ export async function copySelection(
 }
 
 export function TerminalPane({
-  viewId,
+  view,
   connectionId,
   connected,
   foreground,
@@ -611,7 +611,7 @@ export function TerminalPane({
   const stream = useMemo(
     () =>
       new TerminalStreamController(
-        viewId,
+        view.id,
         (allowStopped) =>
           receivingRef.current &&
           connectedRef.current &&
@@ -632,7 +632,7 @@ export function TerminalPane({
           setTransportError(copy[reason]);
         },
       ),
-    [viewId],
+    [view.id],
   );
   const {
     id: streamId,
@@ -1088,6 +1088,10 @@ export function TerminalPane({
     wasVisibleRef.current = visible;
     if (!visible || wasVisible) return;
     claimOnShowRef.current = true;
+    // An offline tab receives no new frame to repaint the retained canvas.
+    const terminal = terminalRef.current;
+    if (!connectedRef.current && terminal)
+      terminal.refresh(0, terminal.rows - 1);
     fitTerminal();
   }, [visible, fitTerminal]);
 
@@ -1596,6 +1600,18 @@ export function TerminalPane({
       }
       mount.removeEventListener("copy", onNativeCopy, true);
       detachTouchCoordinates();
+      // A layout switch can unmount xterm. Keep only the visible text in
+      // memory for this Host and Terminal, never replay output as input.
+      if (hasSnapshotRef.current) {
+        const buffer = terminal.buffer.active;
+        view.lastScreen = Array.from(
+          { length: terminal.rows },
+          (_, i) =>
+            buffer.getLine(buffer.viewportY + i)?.translateToString(true) ?? "",
+        )
+          .join("\n")
+          .trimEnd();
+      }
       terminal.dispose();
       fileAt.current = undefined;
       terminalRef.current = undefined;
@@ -2282,7 +2298,6 @@ export function TerminalPane({
                 variant="outline"
                 disabled={!connected || resuming}
                 pending={resumingOn === "retry"}
-                className="mobile:min-h-touch pointer-coarse:min-h-touch"
                 data-iori-action="setup-retry"
                 onClick={() => resolveSetup("retry")}
               >
@@ -2292,7 +2307,6 @@ export function TerminalPane({
                 variant="outline"
                 disabled={!connected || resuming}
                 pending={resumingOn === "skip"}
-                className="mobile:min-h-touch pointer-coarse:min-h-touch"
                 data-iori-action="setup-skip"
                 onClick={() => resolveSetup("skip")}
               >
@@ -2344,7 +2358,6 @@ export function TerminalPane({
           <Button
             variant="outline"
             size="xs"
-            className="mobile:min-h-touch pointer-coarse:min-h-touch"
             data-iori-action="terminal-reopen"
             onClick={() => {
               setTransportError(undefined);
@@ -2467,10 +2480,36 @@ export function TerminalPane({
             style={scaleStyle}
             data-iori-part="terminal-screen"
           />
+          {(!connected || view.lastScreen) &&
+            !hasSnapshotRef.current &&
+            !connection.isRevoked(hostKey) && (
+              <div className="absolute inset-0 overflow-auto bg-background px-3 py-2">
+                {view.lastScreen ? (
+                  <pre
+                    className="m-0 font-(family-name:--screen-font) text-(length:--screen-size)"
+                    style={
+                      {
+                        "--screen-size": `${fontSize}px`,
+                        "--screen-font": terminalFontFamily(fontFamily),
+                      } as CSSProperties
+                    }
+                  >
+                    {view.lastScreen}
+                  </pre>
+                ) : (
+                  <p
+                    role="status"
+                    className="text-center text-sm text-muted-foreground"
+                  >
+                    {t("Disconnected")}
+                  </p>
+                )}
+              </div>
+            )}
           {mobile && readingHistory && (
             <Button
               // eslint-disable-next-line shadcn/no-restyle -- This control floats above the terminal output.
-              className="absolute right-3 bottom-3 z-(--z-sticky) min-h-touch px-3 shadow-md"
+              className="absolute right-3 bottom-3 z-(--z-sticky) px-3 shadow-md"
               variant="secondary"
               data-iori-action="terminal-jump-latest"
               onClick={() => terminalRef.current?.scrollToBottom()}
@@ -2673,7 +2712,7 @@ export function TerminalPane({
         >
           <span className="min-w-0 flex-1">
             {summary.runCommand.exitCode === undefined
-              ? t("The command has exited")
+              ? t("Command stopped")
               : summary.runCommand.exitCode === 0
                 ? t("The command has exited (exit code 0)")
                 : t("The command failed (exit code {code})").replace(
@@ -2684,7 +2723,6 @@ export function TerminalPane({
           {onRestartCommand && (
             <Button
               variant="ghost"
-              className="mobile:min-h-touch pointer-coarse:min-h-touch"
               disabled={!connected || resuming}
               pending={resumingOn === "command"}
               data-iori-action="command-rerun"
@@ -2710,7 +2748,6 @@ export function TerminalPane({
           )}
           <Button
             variant="ghost"
-            className="mobile:min-h-touch pointer-coarse:min-h-touch"
             data-iori-action="command-close"
             disabled={!connected}
             onClick={onCloseTerminal}
@@ -2739,7 +2776,6 @@ export function TerminalPane({
               resuming
             }
             pending={resumingOn === "resume"}
-            className="mobile:min-h-touch pointer-coarse:min-h-touch"
             data-iori-action="cli-resume"
             onClick={() => {
               setResumingOn("resume");
@@ -2759,7 +2795,6 @@ export function TerminalPane({
           </Button>
           <Button
             variant="ghost"
-            className="mobile:min-h-touch pointer-coarse:min-h-touch"
             data-iori-action="cli-resume-close"
             disabled={!connected}
             onClick={onCloseTerminal}
@@ -2941,9 +2976,9 @@ export function TerminalSearch({
   return (
     <div
       className={cn(
-        "flex shrink-0 flex-col gap-1 border-b border-border bg-popover px-2 py-1 [&_button]:size-touch-lg [&_input]:h-touch-lg",
+        "flex shrink-0 flex-col gap-1 border-b border-border bg-popover px-2 py-1 [&_input]:h-touch-lg",
         !mobile &&
-          "@[480px]/terminal:flex-row [@media(pointer:fine)]:@[480px]/terminal:[&_button]:size-7 [@media(pointer:fine)]:@[480px]/terminal:[&_input]:h-7.5",
+          "@[480px]/terminal:flex-row [@media(pointer:fine)]:@[480px]/terminal:[&_input]:h-7.5",
       )}
       data-iori-panel="terminal-search"
       onKeyDown={(event) => {

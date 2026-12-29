@@ -17,6 +17,10 @@ export type EditorFileInfo = {
   language?: string;
 };
 
+export function fileLanguageLabel(language: string) {
+  return language === "markdown" ? "Markdown" : language;
+}
+
 export function FileInfoBar({
   info,
   cursor,
@@ -88,7 +92,9 @@ export function FileInfoBar({
           )}
           {text && eol && <span className={wide}>{t(eol)}</span>}
           {text && encoding && <span className={wide}>{encoding}</span>}
-          {text && language && <span className={wide}>{language}</span>}
+          {text && language && (
+            <span className={wide}>{fileLanguageLabel(language)}</span>
+          )}
         </span>
       </ItemButton>
     </div>

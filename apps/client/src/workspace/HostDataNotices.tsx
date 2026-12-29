@@ -325,7 +325,6 @@ function Notice({
           variant="outline"
           size="xs"
           pending={pending}
-          className="shrink-0 mobile:min-h-touch pointer-coarse:min-h-touch"
           onClick={() => {
             setPending(true);
             void Promise.resolve(action.run()).finally(() => setPending(false));

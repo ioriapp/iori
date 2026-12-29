@@ -213,9 +213,12 @@ export const ioriEditorTheme = EditorView.theme({
     borderRadius: "var(--radius-xs)",
   },
   ".cm-searchMatch.cm-searchMatch-selected": {
-    backgroundColor:
-      "color-mix(in oklch, var(--status-waiting) 75%, transparent)",
+    backgroundColor: "var(--foreground)",
+    color: "var(--background)",
     outline: "1px solid var(--status-waiting)",
+  },
+  ".cm-searchMatch.cm-searchMatch-selected *": {
+    color: "inherit",
   },
   ".cm-panels": {
     backgroundColor: "transparent",

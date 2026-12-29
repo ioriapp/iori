@@ -34,7 +34,7 @@ import { ArrowLeft } from "lucide-react";
 import { AgentSettings } from "./AgentSettings.tsx";
 import { AgentsPage } from "./AgentsPage.tsx";
 import { Automations } from "./Automations.tsx";
-import { Records } from "./Records.tsx";
+import { Records, type RecordsSnapshot } from "./Records.tsx";
 import type { OpenTeamTerminal } from "./TaskHistory.tsx";
 import { useCliName, useI18n } from "./context.tsx";
 import {
@@ -64,7 +64,7 @@ import {
 } from "./editor/TeamDetailHeader.tsx";
 import {
   CopyToHostDialog,
-  DeleteConfirmDialog,
+  ChangeConfirmDialog,
   LeaveConfirmDialog,
   NewTeamDialog,
   SaveConflictDialog,
@@ -86,6 +86,7 @@ import {
   type WorkingAction,
 } from "./editor/types.ts";
 
+export type TeamsPage = Exclude<Selection["page"], "team">;
 export { modelError, type LeaveGuard } from "./editor/types.ts";
 
 function teamsWithDrafts(
@@ -142,7 +143,7 @@ export function TeamEditor({
   onCliHiddenChanged: (cliId: string, hidden: boolean) => void;
   onAgentsOpened: () => void;
   onRetryModels: (id: string) => void;
-  initialPage?: "teams" | "agents";
+  initialPage?: TeamsPage;
   requestedTeam?: { teamId: string; roleId?: string; nonce: number };
   onRequestedTeamOpened: () => void;
   entry: number;
@@ -159,6 +160,7 @@ export function TeamEditor({
   const { t, language, clis, catalogs, loadingModels } = useI18n();
   const cliName = useCliName();
   const templates = initial.templates;
+  const [recordsSnapshot, setRecordsSnapshot] = useState<RecordsSnapshot>();
 
   const [hosts, setHosts] = useState<Record<string, EditableHostTeams>>(() => ({
     [host]: {
@@ -343,6 +345,8 @@ export function TeamEditor({
   });
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [mobileDetail, setMobileDetail] = useState(false);
+  const mobileBack = useRef<HTMLButtonElement>(null);
+  const closeRecord = useRef<(() => void) | undefined>(undefined);
   useWebBackDepth(Number(active && mobileDetail));
   const [candidateSearchOpen, setCandidateSearchOpen] = useState(false);
   const [addedCandidateId, setAddedCandidateId] = useState<string>();
@@ -649,6 +653,13 @@ export function TeamEditor({
     }
     if (currentTeam.roles.some((r) => !r.name.trim())) {
       setSaveMessage("Could not save: enter a name for each role.");
+      return false;
+    }
+    if (
+      new Set(currentTeam.roles.map((role) => role.name.trim())).size !==
+      currentTeam.roles.length
+    ) {
+      setSaveMessage("Enter a different name for each role.");
       return false;
     }
     setWorkingOn("save");
@@ -1143,7 +1154,7 @@ export function TeamEditor({
     if (active) {
       void reload();
       setSelection({ page: initialPage ?? "agents" });
-      setMobileDetail(initialPage === "agents");
+      setMobileDetail(initialPage !== undefined && initialPage !== "teams");
     }
   }, [active, initialPage, entry]);
 
@@ -1170,7 +1181,14 @@ export function TeamEditor({
   };
 
   const undo = (record: EditableTeamRecord) => {
-    if (!record.deleted) return discardChanges(record);
+    if (!record.deleted) {
+      setConfirmation({
+        title: "Discard changes?",
+        text: record.draft.name || record.saved.name,
+        action: () => discardChanges(record),
+      });
+      return;
+    }
     // Undo would delete the only remaining copy. Offer the same recovery as Save.
     withTreeTeam(record, "overview", () => {
       setConflictError(false);
@@ -1257,7 +1275,7 @@ export function TeamEditor({
               disabled={working}
               onClick={() => undo(record)}
             >
-              {t("Undo")}
+              {t("Discard changes")}
             </Button>
             <Button
               type="button"
@@ -1282,8 +1300,12 @@ export function TeamEditor({
             <Button
               variant="ghost"
               size="icon"
+              ref={mobileBack}
               aria-label={t("Back")}
-              onClick={() => setMobileDetail(false)}
+              onClick={() => {
+                if (closeRecord.current) closeRecord.current();
+                else setMobileDetail(false);
+              }}
             >
               <ArrowLeft className="size-5" aria-hidden="true" />
             </Button>
@@ -1355,7 +1377,11 @@ export function TeamEditor({
         {/* Scrollable Workspace Area */}
         <div
           ref={scrollRef}
-          className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]"
+          className={
+            selection.page === "records"
+              ? "min-h-0 flex-1 overflow-hidden"
+              : "min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]"
+          }
         >
           {selection.page === "teams" && (
             <TeamsListView
@@ -1457,6 +1483,10 @@ export function TeamEditor({
 
           {selection.page === "records" && (
             <Records
+              mobileBack={isMobile ? mobileBack : undefined}
+              closeRecord={closeRecord}
+              snapshot={recordsSnapshot}
+              onLoaded={setRecordsSnapshot}
               host={host}
               active={active}
               t={t}
@@ -1497,7 +1527,7 @@ export function TeamEditor({
                   catalogs[cli.id]?.requestFailed) && (
                   <div
                     key={modelErrorKey(catalogs[cli.id])}
-                    className="team-model-error"
+                    className="team-model-error flex flex-col items-start gap-2 px-4 py-3 text-sm text-status-failed-text wrap-anywhere md:pl-11"
                     role="alert"
                   >
                     <p>{t(modelError(catalogs[cli.id]))}</p>
@@ -1509,7 +1539,7 @@ export function TeamEditor({
                             /^\s*(?:error|fatal)\b/iu.test(line),
                           ) && (
                           <p
-                            className="mt-1 font-mono text-2xs whitespace-pre-wrap wrap-anywhere text-muted-foreground"
+                            className="max-w-full font-mono text-sm whitespace-pre-wrap wrap-anywhere text-muted-foreground"
                             data-iori-model-error-summary
                           >
                             {catalogs[cli.id].errorDetail
@@ -1767,7 +1797,7 @@ export function TeamEditor({
         }}
       />
 
-      <DeleteConfirmDialog
+      <ChangeConfirmDialog
         confirmation={confirmation}
         error={confirmationError}
         working={confirmationWorking}

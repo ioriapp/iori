@@ -100,7 +100,7 @@ PTY（実質フル権限のシェル）をブラウザ越しに扱うため、�
 - **明示的な公開 URL のみ許可**: `X-Forwarded-*` ヘッダーは偽装リスクがあるため信用しない。ユーザーが設定へ明示した「ブラウザで開く公開 URL」（例: `https://iori.tailnet.ts.net`、末尾の単一 `/` は正規化）と完全一致する単一の `Host` ヘッダーを全 HTTP / WebSocket 要求で必須とし、不一致時は秘密を含まない案内付きの 403 を返す。
 - **Origin・CSRF 検証**: WebSocket upgrade（`/ws`）と状態変更要求（`POST` 等）では `Origin` ヘッダーの完全一致を必須とし、`GET`/`HEAD` はブラウザ仕様により `Origin` 欠落を許容し付与時のみ完全一致を照合する。認証済み `GET /api/*` は `Sec-Fetch-Site` が付与されている場合に `same-origin` のみ許可し、全 `POST` は独自ヘッダー `X-Iori-Request: 1` を必須とする。外部 CORS は許可しない。
 - **HTTPS を正式な運用とする**: `iori-web` 自身に TLS 終端は持たず、Tailscale Serve や Caddy 等のリバースプロキシによる HTTPS を正式な運用として案内する。
-- **LAN 内 HTTP の制限付き許可**: 暗号化なしの `http://` 公開 URL は、ユーザーが設定で明示的に指定した場合だけ許可する。この状態では通信の盗聴リスクがあることを画面と文書で明示し、さらに非 Secure Context（`localhost` / `127.0.0.1` 以外の HTTP）では PWA インストール・Web Push・クリップボード API 等が動作しないことも案内する。LAN 内 HTTP でも動作するよう、Client の UUID 生成は `crypto.getRandomValues` フォールバックを持つ。
+- **LAN 内 HTTP の制限付き許可**: 暗号化なしの `http://` 公開 URL は、ユーザーが設定で明示的に指定した場合だけ許可する。ブラウザの登録画面では、同じマシンへの接続（`localhost`・`127.0.0.1`・`[::1]`）を除き、HTTP接続が暗号化されないことを警告する。さらに非Secure Contextでは PWA インストール・Web Push・クリップボード API 等が動作しないことも案内する。LAN 内 HTTP でも動作するよう、Client の UUID 生成は `crypto.getRandomValues` フォールバックを持つ。
 
 ### CSP と保存データの保護
 

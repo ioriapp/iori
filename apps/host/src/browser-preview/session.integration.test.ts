@@ -111,12 +111,14 @@ for (const browserPath of new Set([shell, fullBrowser]))
       const root = await mkdtemp(join(tmpdir(), "iori-preview-"));
       const store = new HostStore(join(root, "host.sqlite"));
       let published = 0;
+      let displayedAddress: string | undefined;
       const manager = new BrowserPreviewManager({
         root,
         store,
         browserPath,
         managementPorts: () => [],
-        publish: () => {
+        publish: (status) => {
+          displayedAddress = status.activeSessions[0]?.url;
           published++;
         },
       });
@@ -526,6 +528,7 @@ for (const browserPath of new Set([shell, fullBrowser]))
               event.title === "returned" &&
               !event.loading,
           );
+          assert.equal(displayedAddress, otherOrigin + "/cb");
           assert.ok(hits > 0);
           const profiles = join(root, "browser-preview", "profiles");
           const [persistent] = await readdir(profiles);

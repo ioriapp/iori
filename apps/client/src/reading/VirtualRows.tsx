@@ -1,6 +1,8 @@
 import {
+  memo,
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useReducer,
   useRef,
@@ -13,6 +15,47 @@ import { cn } from "cn";
 // Taller content is mapped onto this many pixels so every WebView can scroll it.
 const MAX_SCROLL_PX = 8_000_000;
 const OVERSCAN = 8;
+
+type ReadRange = (
+  first: number,
+  last: number,
+  visibleFirst: number,
+  visibleLast: number,
+) => void;
+
+/** Read farther ahead than the DOM, biased towards recent movement. */
+export function useReadRange(
+  first: number,
+  last: number,
+  count: number,
+  onRange?: ReadRange,
+) {
+  const previous = useRef({ first, time: 0, lead: 0 });
+  useEffect(() => {
+    if (!onRange || first > last || !count) return;
+    const now = performance.now();
+    const before = previous.current;
+    const view = last - first + 1;
+    const distance = first - before.first;
+    // Project movement over several frames. Limit jumps to a few viewports.
+    const lead = distance
+      ? Math.sign(distance) *
+        Math.min(
+          view * 4,
+          Math.ceil(
+            (Math.abs(distance) * 100) / Math.max(1, now - before.time),
+          ),
+        )
+      : before.lead;
+    if (distance || !before.time) previous.current = { first, time: now, lead };
+    onRange(
+      Math.max(0, first - view + Math.min(0, lead)),
+      Math.min(count - 1, last + view + Math.max(0, lead)),
+      first,
+      last,
+    );
+  }, [first, last, count, onRange]);
+}
 
 export type ScrollRequest = {
   index: number;
@@ -41,9 +84,15 @@ type Props = {
   /** Keep native selection endpoints mounted outside the visible window. */
   retained?: number[];
   rowHeight: number;
+  estimateRowBefore?: (index: number) => number;
   rowKey?: (index: number) => string | number;
   renderRow: (index: number) => ReactNode;
-  onRange?: (first: number, last: number) => void;
+  onRange?: (
+    first: number,
+    last: number,
+    visibleFirst?: number,
+    visibleLast?: number,
+  ) => void;
   onPosition?: (index: number) => void;
   scrollRequest?: ScrollRequest;
   scrollAnchorRef?: React.RefObject<(() => ScrollAnchor) | undefined>;
@@ -70,6 +119,16 @@ function adjustOffsetForTopPadding(
   if (offset <= 0 || prev === next) return Math.max(0, offset);
   return Math.max(0, offset + (next - prev));
 }
+
+const RowContent = memo(function RowContent({
+  index,
+  renderRow,
+}: {
+  index: number;
+  renderRow: Props["renderRow"];
+}) {
+  return renderRow(index);
+});
 
 /** Only the rows in view (and a few around them) are in the DOM. */
 export function VirtualRows(props: Props) {
@@ -231,9 +290,9 @@ function FixedRows({
     const element = ref.current;
     if (!element) return;
     const listener = (event: WheelEvent) => wheel.current?.(event);
-    element.addEventListener("wheel", listener, { passive: false });
+    element.addEventListener("wheel", listener, { passive: scale === 1 });
     return () => element.removeEventListener("wheel", listener);
-  }, []);
+  }, [scale === 1]);
 
   useLayoutEffect(() => {
     if (!scrollRequest) return;
@@ -277,12 +336,11 @@ function FixedRows({
       Math.floor((logicalTop.current - safeTopPadding) / rowHeight),
     ),
   );
+  useReadRange(first, last, count, onRange);
+  const reportTop = useEffectEvent((index: number) => onPosition?.(index));
   useEffect(() => {
-    if (count > 0) onRange?.(first, last);
-  }, [first, last, count, onRange]);
-  useEffect(() => {
-    if (count > 0) onPosition?.(Math.max(0, visible));
-  }, [visible, count, onPosition]);
+    if (count > 0) reportTop(visible);
+  }, [visible, count]);
 
   const scrollTop = ref.current?.scrollTop ?? 0;
   const rows: ReactNode[] = [];
@@ -300,7 +358,7 @@ function FixedRows({
           height: rowHeight,
         }}
       >
-        {renderRow(index)}
+        <RowContent index={index} renderRow={renderRow} />
       </div>,
     );
   return (
@@ -347,6 +405,7 @@ function MeasuredRows({
   count,
   retained = [],
   rowHeight,
+  estimateRowBefore,
   rowKey,
   renderRow,
   onRange,
@@ -362,12 +421,14 @@ function MeasuredRows({
 }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const safeTopPadding = Math.max(0, topPadding);
+  const estimateHeight = (index: number) =>
+    rowHeight + (estimateRowBefore?.(index) ?? 0);
   const virtual = useVirtualizer({
     count,
     getItemKey: rowKey,
     getScrollElement: () => scrollElement ?? ref.current,
     scrollMargin,
-    estimateSize: () => rowHeight,
+    estimateSize: estimateHeight,
     overscan: OVERSCAN,
     paddingStart: safeTopPadding,
     scrollPaddingStart: safeTopPadding,
@@ -422,9 +483,7 @@ function MeasuredRows({
   }, [top, scrollElement, scrollMargin, virtual, onPosition]);
   const first = Math.max(0, (virtual.range?.startIndex ?? 0) - OVERSCAN);
   const last = Math.min(count - 1, (virtual.range?.endIndex ?? 0) + OVERSCAN);
-  useEffect(() => {
-    if (count > 0) onRange?.(first, last);
-  }, [first, last, count, onRange]);
+  useReadRange(first, last, count, onRange);
   useEffect(() => {
     if (scrollRequest)
       virtual.scrollToIndex(scrollRequest.index, {
@@ -465,9 +524,12 @@ function MeasuredRows({
             data-index={item.index}
             ref={virtual.measureElement}
             className="reading-virtual-row absolute left-0 w-full min-w-full"
-            style={{ top: item.start - scrollMargin, minHeight: rowHeight }}
+            style={{
+              top: item.start - scrollMargin,
+              minHeight: estimateHeight(item.index),
+            }}
           >
-            {renderRow(item.index)}
+            <RowContent index={item.index} renderRow={renderRow} />
           </div>
         ))}
       </div>

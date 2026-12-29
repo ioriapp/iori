@@ -1,6 +1,10 @@
 import { useRef, type JSX } from "react";
 import {
   Bot,
+  CalendarClock,
+  History,
+  Settings,
+  CircleDot,
   GitBranch,
   GitPullRequest,
   Pin,
@@ -14,7 +18,8 @@ import { CliIcon } from "../CliIcon.tsx";
 import { NameEllipsis } from "../reading/PathEllipsis.tsx";
 import { TerminalNumber } from "../terminal/TerminalNumber.tsx";
 import type { NumberedTitle } from "../terminal/terminal-disambiguation.ts";
-import { StatusDot, type AgentStatus } from "../components/StatusDot.tsx";
+import { statusPresentation } from "../terminal/session-status.ts";
+import { StatusDot } from "../components/StatusDot.tsx";
 import { Button } from "../components/ui/button.tsx";
 import {
   Command,
@@ -26,16 +31,16 @@ import {
 } from "../components/ui/command.tsx";
 import { Kbd } from "../components/ui/kbd.tsx";
 import { elapsedTime } from "../teams/board-i18n.ts";
-import type { QuickOpenStatusKind } from "./quick-open-model.ts";
+import type {
+  QuickOpenStatusKind,
+  QuickOpenItemKind,
+} from "./quick-open-model.ts";
 import {
   HostDataNotices,
   type HostDataNotice,
 } from "../workspace/HostDataNotices.tsx";
 
-export type QuickOpenItemKind =
-  "worktree" | "agent" | "terminal" | "child" | "pr";
-
-export type { QuickOpenStatusKind };
+export type { QuickOpenStatusKind, QuickOpenItemKind };
 
 export type QuickOpenDisplayEntry = {
   id: string;
@@ -78,48 +83,26 @@ export type QuickOpenAllDialogProps<
   onAddFolder: () => void;
 };
 
-const STATUS_PRESENTATION: Record<
-  QuickOpenStatusKind,
-  { dot: AgentStatus; wordKey?: string; toneClass: string }
-> = {
-  approval: {
-    dot: "waiting",
-    wordKey: "Approval",
-    toneClass: "text-status-waiting-text",
-  },
-  question: {
-    dot: "waiting",
-    wordKey: "Question",
-    toneClass: "text-status-waiting-text",
-  },
-  failed: {
-    dot: "failed",
-    wordKey: "Failed",
-    toneClass: "text-status-failed-text",
-  },
-  stalled: {
-    dot: "waiting",
-    wordKey: "Not responding",
-    toneClass: "text-status-waiting-text",
-  },
-  done: {
-    dot: "done",
-    wordKey: "Done",
-    toneClass: "text-muted-foreground",
-  },
-  running: {
-    dot: "active",
-    wordKey: "Running",
-    toneClass: "text-status-running-text",
-  },
-  idle: {
-    dot: "stopped",
-    toneClass: "text-muted-foreground",
-  },
-};
-
 function EntryIcon({ entry }: { entry: QuickOpenDisplayEntry }) {
   switch (entry.kind) {
+    case "settings":
+    case "issues":
+    case "agents":
+    case "teams":
+    case "records":
+    case "automations": {
+      const Icon = {
+        settings: Settings,
+        issues: CircleDot,
+        agents: Bot,
+        teams: Users,
+        records: History,
+        automations: CalendarClock,
+      }[entry.kind];
+      return (
+        <Icon className="size-3.5 text-muted-foreground" aria-hidden="true" />
+      );
+    }
     case "worktree":
       return entry.pinned ? (
         <Pin className="size-3.5 text-muted-foreground" aria-hidden="true" />
@@ -183,10 +166,11 @@ function QuickOpenRow<T extends QuickOpenDisplayEntry>({
 }) {
   const presentation =
     entry.hostConnected && entry.status
-      ? STATUS_PRESENTATION[entry.status]
+      ? statusPresentation[entry.status]
       : undefined;
   const dotState = presentation?.dot;
-  const statusWord = presentation?.wordKey;
+  const statusWord =
+    entry.status === "idle" ? undefined : presentation?.wordKey;
   const statusToneClass = presentation?.toneClass;
   const elapsed =
     entry.hostConnected && entry.elapsedSinceMs !== undefined
@@ -280,12 +264,16 @@ function QuickOpenRow<T extends QuickOpenDisplayEntry>({
           <span className="flex min-w-0 flex-1 items-center gap-1 text-2xs text-muted-foreground">
             <NameEllipsis
               text={entry.hostName}
-              className="max-w-7/20 shrink-0"
+              className={entry.repoName ? "max-w-7/20 shrink-0" : undefined}
             />
-            <span className="shrink-0" aria-hidden="true">
-              ·
-            </span>
-            <NameEllipsis text={entry.repoName} />
+            {entry.repoName && (
+              <>
+                <span className="shrink-0" aria-hidden="true">
+                  ·
+                </span>
+                <NameEllipsis text={entry.repoName} />
+              </>
+            )}
             {entry.subtitleBranch && (
               <>
                 <span className="shrink-0" aria-hidden="true">
@@ -345,9 +333,9 @@ export function QuickOpenAllDialog<T extends QuickOpenDisplayEntry>({
 
   const hasQuery = query.trim().length > 0;
   const searchLabel = t("Jump to a folder, worktree, Agent, Terminal, or PR…");
-  const hasResults =
-    hasAnyEntries &&
-    (hasQuery ? filtered.length > 0 : toCheck.length > 0 || recent.length > 0);
+  const hasResults = hasQuery
+    ? filtered.length > 0
+    : toCheck.length > 0 || recent.length > 0;
 
   const handleSelect = (entry: T) => {
     suppressRestoreFocusRef.current = true;
@@ -420,7 +408,7 @@ export function QuickOpenAllDialog<T extends QuickOpenDisplayEntry>({
                 type="button"
                 variant="ghost"
                 size="icon"
-                className="size-touch-lg text-muted-foreground hover:text-foreground"
+                className="text-muted-foreground hover:text-foreground"
                 aria-label={t("Close")}
                 onClick={() => onOpenChange(false)}
               >
@@ -442,7 +430,7 @@ export function QuickOpenAllDialog<T extends QuickOpenDisplayEntry>({
               <HostDataNotices notices={dataNotices} t={t} />
             </div>
           )}
-          {!hasAnyEntries ? (
+          {!hasAnyEntries && !hasQuery ? (
             <div className="flex flex-col items-center gap-3 px-4 py-8 text-center">
               {dataNotices.length === 0 && (
                 <p className="text-xs text-muted-foreground">
@@ -452,7 +440,6 @@ export function QuickOpenAllDialog<T extends QuickOpenDisplayEntry>({
               <Button
                 type="button"
                 variant="outline"
-                className="h-7 gap-1.5 px-2.5 text-xs mobile:min-h-touch pointer-coarse:min-h-touch"
                 onClick={() => {
                   suppressRestoreFocusRef.current = true;
                   onAddFolder();

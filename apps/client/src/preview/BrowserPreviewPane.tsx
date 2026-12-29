@@ -18,6 +18,7 @@ import { Button } from "../components/ui/button.tsx";
 import {
   Dialog,
   DialogContent,
+  DialogBody,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -34,6 +35,7 @@ import { BrowserPreviewCanvas } from "./BrowserPreviewCanvas.tsx";
 import { BrowserPreviewEmptyStart } from "./BrowserPreviewEmptyStart.tsx";
 import {
   BrowserPreviewSetupCard,
+  LaunchError,
   StatusFeedback,
 } from "./BrowserPreviewSetupCard.tsx";
 import { BrowserPreviewToolbar } from "./BrowserPreviewToolbar.tsx";
@@ -221,6 +223,10 @@ function LivePreview({
   }, []);
   const touch = mode === "mobile" || (mode === "auto" && mobile);
   const { width: areaWidth, height: areaHeight } = area;
+  const deviceScaleFactor = Math.min(
+    2,
+    (window.devicePixelRatio || 1) * Math.max(1, zoom),
+  );
   const viewport = useMemo(() => {
     if (!areaWidth || !areaHeight) return;
     const width = mode === "auto" ? areaWidth : viewportWidths[mode];
@@ -228,9 +234,9 @@ function LivePreview({
       width,
       height: Math.round(areaHeight * Math.max(1, width / areaWidth)),
       mobile: touch,
-      deviceScaleFactor: Math.min(2, window.devicePixelRatio || 1),
+      deviceScaleFactor,
     };
-  }, [mode, areaWidth, areaHeight, touch]);
+  }, [mode, areaWidth, areaHeight, touch, deviceScaleFactor]);
 
   function writeClipboard(text: string) {
     if (!text) return;
@@ -269,6 +275,8 @@ function LivePreview({
         setPage(event);
         if (!event.loading) setBackRequested(false);
         onPageChange?.(event.url, event.title);
+        if (event.url !== page.url || (event.loading && !page.loading))
+          setNotice(undefined);
         if (event.url !== page.url) {
           setBlocked(undefined);
           setKeyboard(false);
@@ -358,7 +366,7 @@ function LivePreview({
   );
   const clearWorktreeData = async () => {
     setConfirmClear(false);
-    if (await preview.clearData(worktreePath)) setNotice(s.cleared);
+    if (await preview.clearData(worktreePath)) onClose();
   };
   const restorePreviewFocus = () => {
     if (mobile) return;
@@ -506,8 +514,9 @@ function LivePreview({
         onCopy={copy}
         onPaste={paste}
         onClear={() => {
-          if (worktreeSessions.length > 0) setConfirmClear(true);
-          else void clearWorktreeData();
+          void preview.refresh().then((ok) => {
+            if (ok) setConfirmClear(true);
+          });
         }}
         onClose={() =>
           void closeSession()
@@ -553,7 +562,19 @@ function LivePreview({
             onPaste={paste}
           />
         </div>
-        {reconnecting || failure ? (
+        {failure?.kind === "failed" &&
+        failure.code === "launch_failed" &&
+        !reconnecting ? (
+          <div className="absolute inset-0 flex overflow-auto bg-background p-4">
+            <div className="m-auto max-w-sm text-sm">
+              <LaunchError
+                strings={s}
+                preview={preview}
+                onRetry={stream.reopen}
+              />
+            </div>
+          </div>
+        ) : reconnecting || failure ? (
           <PreviewRecovery
             strings={s}
             hostName={hostName}
@@ -641,16 +662,21 @@ function LivePreview({
           <DialogHeader>
             <DialogTitle>{s.confirmClear}</DialogTitle>
           </DialogHeader>
-          <ul className="divide-y text-sm wrap-anywhere">
-            {worktreeSessions.map((session) => (
-              <li key={session.sessionId} className="py-2">
-                {session.clientLabel} {session.title}
-                <div className="font-mono text-xs">
-                  {compactPreviewAddress(session.url)}
-                </div>
-              </li>
-            ))}
-          </ul>
+          <DialogBody>
+            <p>
+              {t("This clears sign-in data and cookies and closes this tab.")}
+            </p>
+            <ul className="divide-y text-sm wrap-anywhere">
+              {worktreeSessions.map((session) => (
+                <li key={session.sessionId} className="py-2">
+                  {session.clientLabel} {session.title}
+                  <div className="font-mono text-xs">
+                    {compactPreviewAddress(session.url)}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </DialogBody>
           <DialogFooter>
             <Button variant="outline" onClick={() => setConfirmClear(false)}>
               {s.cancel}

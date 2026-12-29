@@ -42,28 +42,6 @@ const spinnerSizes = {
   "icon-xs": "size-3",
 } as const
 
-// A responsive size replaces the transparent margin only while that size applies.
-// A wide touch screen can use the desktop layout and still need the margin.
-const sizedTargets = new Map([
-  ["mobile", "mobile:button-target-sized"],
-  ["max-md", "max-md:button-target-sized"],
-  ["max-sm", "max-sm:button-target-sized"],
-  ["pointer-coarse", "pointer-coarse:button-target-sized"],
-  ["[@media(pointer:coarse)]", "pointer-coarse:button-target-sized"],
-])
-
-function buttonTarget(className?: string) {
-  if (!className) return "button-target"
-  const sizes = /(?:^|\s)(?:(\S+):)?(?:min-h|h|size)-(?:10|11|touch|touch-lg)(?=\s|$)/g
-  const classes = ["button-target"]
-  for (const [, variant] of className.matchAll(sizes)) {
-    if (!variant) return
-    const target = sizedTargets.get(variant)
-    if (target) classes.push(target)
-  }
-  return classes
-}
-
 // pending: the press is waiting for the Host. The label keeps its place (and the
 // accessible name) while a spinner sits in the middle, so the button never
 // changes width, and the button stays disabled so the request is not sent twice.
@@ -89,7 +67,7 @@ function Button({
       data-variant={variant}
       data-size={size}
       className={cn(
-        buttonTarget(className),
+        "button-target",
         buttonVariants({ variant, size, className }),
         pending && "relative disabled:opacity-100"
       )}
@@ -99,7 +77,7 @@ function Button({
     >
       {pending ? (
         <>
-          <span className="inline-flex items-center gap-1.5 opacity-0">
+          <span className="inline-flex items-center gap-[inherit] opacity-0">
             {children}
           </span>
           <Spinner

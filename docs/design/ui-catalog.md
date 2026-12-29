@@ -8,11 +8,17 @@
 | ページと章       | `page-layout.tsx` の `PageBody`、`PageHeader`、章を並べる親の中に `SettingsChapter` → `SettingsSection` | 章の境界に罫線を追加                  |
 | 編集・保存       | `FieldRow`、`SectionSave`、`UnsavedChangesDialog`                                                       | 画面別の保存欄                        |
 | 操作・入力       | `Button`、行内の操作は `ItemButton`、`Input`、`Textarea`、`Select`、`Switch`、`Checkbox`、`Radio`       | HTMLのbutton・input・selectを直接記述 |
-| タブ・ダイアログ | `Tabs`、`Dialog`                                                                                        | 画面別の色や角丸                      |
+| タブ・ダイアログ | `Tabs`、`Dialog`、`DialogContent`、`DialogHeader`、`DialogBody`、`DialogFooter`                         | 画面別の色や角丸                      |
 | 状態・再試行     | `Badge`、`StatusIndicator`、`AsyncState`、`LoadRecovery`                                                | 状態を色だけで表示                    |
 
+- [作業用ダイアログ](dialogs.md)の外枠は `DialogContent` の `frame` で指定する。標準は `work`（35rem）、短い選択や進捗表示は `work-compact`（23.5rem）、長いフォームやプレビューは `work-tall`（43.75rem）とする。単純な確認は既定の `confirm` を使う。
+- 本文は `DialogBody`、独立してスクロールする一覧には `dialogScrollClass`、コマンドの候補には `<CommandList showScrollbar>` を使う。いずれもスクロールバーを表示できるようにし、`scrollbar-gutter: stable` で行幅を保つ。
+- 作業一覧の開閉ボタンとその空き幅には `workTreeToggle` と `workTreeToggleSpace`、会話とTerminalの字下げには `workSessionIndent`、Boardと子には `workChildIndent` を使う。タッチ操作で右端のボタンの幅を保つために、一覧に `workActionColumns` を適用する。
+- 設定とAI Agents/Teamsの単一選択は `navSelection` を使う。作業一覧は `WorktreeItem` で親の左端に縦線を付け、`SessionRow` と `ChildRows` で表示中のタブの行に `workTabSelection` を使う。
+- 親・子・単独のCLIの題名と補助行には `workConversationTitle` と `workConversationDetail`、経過時間には `workElapsed`、会話の右端の「…」には `workRowMenu` を使う。
+- worktree・フォルダー・会話・Terminalの「…」はすべて `icon-xs` に揃える。親の直下のBoardは `ItemButton` の `row` と `workSingleLine` で1行にする。
 - `Button` の標準サイズは `default`（28px）。操作が密集する行では `xs`（24px）を使う。アイコンのみの場合はそれぞれ `icon`、`icon-xs` を使う。
-- モバイルなどのタッチ操作では、`Button` と `ItemButton` の枠は文字やアイコンに合わせ、透明な余白で[タップ領域](ui.md#画面の骨組み)を確保する。
+- タッチ操作では `Button` の透明な余白で[タップ領域](ui.md#画面の骨組み)を確保する。「行の高さ」に合わせる一覧行は `mobile` と `pointer-coarse` の両方で `min-h-touch`、仮想一覧の計測には `LIST_ROW_PROBE_CLASS` と `useRowHeight` を使う。ダイアログ下部は `DialogFooter` で44pxを確保する。
 - `AsyncState` の[0件表示](ui.md#内容の状態)は、画面・ペイン全体では中央揃え、設定の章や見出しの下のセクション内では左揃えにする。
 
 モックアップも `apps/client/src/` に置き、`pnpm lint` を実行する。配色は [共通のトークン](visual-style.md#スタイルの実装基盤)を使う。部品の見た目は `variant` と `size` で選ぶ。

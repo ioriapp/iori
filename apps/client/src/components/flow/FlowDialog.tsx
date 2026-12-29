@@ -1,8 +1,8 @@
 import { useEffect, useRef, type ReactNode } from "react";
-import { cn } from "cn";
 import { Button } from "../ui/button.tsx";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -51,27 +51,6 @@ export function FlowDialog({
   useEffect(() => {
     if (open && footer.focusCancel) cancelRef.current?.focus();
   }, [open, footer.focusCancel]);
-  const cleanup = useRef<(() => void) | undefined>(undefined);
-  const panelRef = (element: HTMLDivElement | null) => {
-    cleanup.current?.();
-    cleanup.current = undefined;
-    if (!element) return;
-    const update = () => {
-      element.dataset.overflow = String(
-        element.scrollTop + element.clientHeight < element.scrollHeight - 1,
-      );
-    };
-    const observer = new ResizeObserver(update);
-    observer.observe(element);
-    for (const child of element.children) observer.observe(child);
-    element.addEventListener("scroll", update);
-    const frame = requestAnimationFrame(update);
-    cleanup.current = () => {
-      cancelAnimationFrame(frame);
-      observer.disconnect();
-      element.removeEventListener("scroll", update);
-    };
-  };
   const variant = footer.primaryOutline
     ? "outline"
     : kind === "uninstall"
@@ -81,14 +60,8 @@ export function FlowDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         {...(!description && { "aria-describedby": undefined })}
-        className={cn(
-          "dialog-full-screen grid max-h-[calc(100dvh-1.5rem)] w-[min(35rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] gap-4 overflow-hidden text-sm [word-break:auto-phrase] sm:max-w-140",
-          "max-md:h-dvh max-md:max-h-dvh max-md:w-full max-md:max-w-full max-md:border-0",
-          "[&_code]:[font-variant-ligatures:none] [&_pre]:[font-variant-ligatures:none]",
-          kind === "setup"
-            ? "h-[min(43.75rem,calc(100dvh-1.5rem))] grid-rows-[auto_auto_minmax(0,1fr)_auto]"
-            : "h-[min(36.25rem,calc(100dvh-1.5rem))] grid-rows-[auto_minmax(0,1fr)_auto]",
-        )}
+        frame={kind === "setup" ? "work-tall" : "work"}
+        className="[word-break:auto-phrase] [&_code]:[font-variant-ligatures:none] [&_pre]:[font-variant-ligatures:none]"
         data-iori-view={
           kind === "setup" ? "host-setup" : "host-maintenance-confirmation"
         }
@@ -108,24 +81,10 @@ export function FlowDialog({
             </DialogDescription>
           )}
         </DialogHeader>
-        <div
-          className={cn(
-            "min-w-0 empty:-mt-4",
-            kind === "uninstall" && "hidden",
-          )}
-        >
-          {fields}
-        </div>
-        <div
-          className={cn(
-            "grid min-h-0 min-w-0 content-start gap-3 overflow-y-auto text-sm",
-            "data-[overflow=true]:[mask-image:linear-gradient(to_bottom,var(--foreground)_calc(100%-2rem),transparent)]",
-            "has-[>[data-iori-view=host-progress]]:grid-rows-1 has-[>[data-iori-view=host-progress]]:content-stretch",
-          )}
-          ref={panelRef}
-        >
+        {kind === "setup" && fields && <div>{fields}</div>}
+        <DialogBody className="gap-3 has-[>[data-iori-view=host-progress]]:grid-rows-1">
           {panel}
-        </div>
+        </DialogBody>
         <DialogFooter className="flex-wrap items-center max-md:items-stretch">
           {footer.note && (
             <span

@@ -9,8 +9,6 @@ import {
   ArrowLeft,
   Bot,
   CalendarClock,
-  ChevronDown,
-  ChevronRight,
   GripVertical,
   History,
   Plus,
@@ -31,6 +29,7 @@ import { cn } from "cn";
 import { Button } from "../../components/ui/button.tsx";
 import {
   Collapsible,
+  CollapsibleChevron,
   CollapsibleContent,
   CollapsibleTrigger,
 } from "../../components/ui/collapsible.tsx";
@@ -80,7 +79,8 @@ function TeamRoleRow({
       ref={setNodeRef}
       className={cn(
         "group relative flex min-w-0 items-center",
-        sortable && "-ml-5 mobile:-ml-9 pointer-coarse:min-h-touch-lg",
+        sortable &&
+          "-ml-5 mobile:-ml-touch-lg pointer-coarse:-ml-touch-lg pointer-coarse:min-h-touch-lg",
         isDragging && "z-(--z-popover) rounded-md bg-sidebar shadow-md",
       )}
       style={{
@@ -255,11 +255,7 @@ export function AdminSidebar({
                           data-iori-team-id={record.draft.id}
                         >
                           <span className="mt-0.5 flex shrink-0 items-center text-muted-foreground">
-                            {open ? (
-                              <ChevronDown className="size-3.5" />
-                            ) : (
-                              <ChevronRight className="size-3.5" />
-                            )}
+                            <CollapsibleChevron open={open} />
                           </span>
                           <span
                             data-iori-team-name={record.draft.id}

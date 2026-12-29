@@ -21,6 +21,7 @@ export function editableAutomation(
   value: AutomationList["automations"][number],
 ): Automation {
   const {
+    busy: _busy,
     lastRun: _lastRun,
     issueError: _issueError,
     webhookToken: _webhookToken,
@@ -35,6 +36,11 @@ export const SAVE_ERRORS = new Map<string, keyof Automation | "any">([
   ["Choose a folder.", "cwd"],
   ["Choose a CLI.", "target"],
   ["Choose a team.", "target"],
+  ["Choose a future date and time.", "schedule"],
+  ["Folder not found.", "cwd"],
+  ["Choose a folder in a Git repository.", "cwd"],
+  ["Label", "issue"],
+  ["Time", "schedule"],
   ["Could not save the automation. Check its fields and retry.", "any"],
 ]);
 
@@ -46,6 +52,12 @@ export function missingFieldError(draft: Automation): string | undefined {
     return "Choose a CLI.";
   if (draft.target.kind === "team" && !draft.target.teamId.trim())
     return "Choose a team.";
+  if (
+    (draft.schedule.kind === "daily" || draft.schedule.kind === "weekly") &&
+    !draft.schedule.time
+  )
+    return "Time";
+  if (draft.issue && !draft.issue.label.trim()) return "Label";
   return undefined;
 }
 

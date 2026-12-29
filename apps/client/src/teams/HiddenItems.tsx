@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
-import { ChevronRight } from "lucide-react";
 import { Button } from "../components/ui/button.tsx";
 import {
   Collapsible,
+  CollapsibleChevron,
   CollapsibleContent,
   CollapsibleTrigger,
 } from "../components/ui/collapsible.tsx";
@@ -20,13 +20,10 @@ export function HiddenItems({ children }: { children: ReactNode }) {
         <Button
           type="button"
           variant="ghost"
-          className="flex h-auto w-full justify-start gap-1.5 rounded-none px-2 py-2.5 text-xs font-medium text-muted-foreground hover:bg-accent/50 hover:text-foreground [&[data-state=open]>svg]:rotate-90"
+          className="flex h-auto w-full justify-start gap-1.5 rounded-none px-2 py-2.5 text-xs font-medium text-muted-foreground hover:bg-accent/50 hover:text-foreground"
           data-iori-action="hidden-items-toggle"
         >
-          <ChevronRight
-            className="size-3.5 shrink-0 transition-transform"
-            aria-hidden="true"
-          />
+          <CollapsibleChevron />
           <span>{t("Hidden")}</span>
         </Button>
       </CollapsibleTrigger>

@@ -1,3 +1,8 @@
+import { sessionStatus } from "../terminal/session-status.ts";
+import {
+  groupChildrenByParent,
+  teamActivity,
+} from "../navigation/sidebar-organization.ts";
 import { ItemButton } from "../components/ui/item-button.tsx";
 import type {
   Dispatch,
@@ -115,6 +120,7 @@ function PopoutFilesPlaceholder({
 }
 
 export function createWorkspacePanelRenderer({
+  observedHosts,
   startScreen,
   browserPreview,
   onOpenBrowserPreviewSettings,
@@ -134,7 +140,7 @@ export function createWorkspacePanelRenderer({
   openTeams,
   setTeamToOpen,
   renderPanel,
-  terminalViewIds,
+  terminalViews,
   childrenByHost,
   stopChild,
   onRequestCloseTerminal,
@@ -163,6 +169,7 @@ export function createWorkspacePanelRenderer({
   onFocusPopout,
   onReturnPopout,
 }: {
+  observedHosts: Record<string, HostInfo>;
   startScreen: (startTabId?: string) => ReactNode;
   browserPreview: ReturnType<typeof useWorkspaceTabs>["browserPreview"] & {
     available: boolean;
@@ -188,7 +195,7 @@ export function createWorkspacePanelRenderer({
   openTeams: (host: HostInfo, page?: "agents" | "teams") => void;
   setTeamToOpen: (value: TeamToOpen | undefined) => void;
   renderPanel?: WorkspacePanelRenderer;
-  terminalViewIds: RefObject<Map<string, string>>;
+  terminalViews: ReturnType<typeof useWorkspaceTabs>["terminalViews"];
   childrenByHost: Record<string, ChildSummary[]>;
   stopChild: (hostKey: string, child: ChildSummary) => Promise<void>;
   onRequestCloseTerminal: (hostKey: string, terminalId: string) => void;
@@ -239,7 +246,9 @@ export function createWorkspacePanelRenderer({
           terminals={terminalLists[props.host.publicKey]?.terminals ?? []}
           childrenOnHost={childrenByHost[props.host.publicKey] ?? []}
           hostKey={props.host.publicKey}
-          hostName={props.host.hostName}
+          hostName={
+            (observedHosts[props.host.publicKey] ?? props.host).hostName
+          }
           hostConnected={connectedHosts.includes(props.host.publicKey)}
           worktreePath={props.worktreePath}
           url={props.preview?.url}
@@ -346,15 +355,15 @@ export function createWorkspacePanelRenderer({
     }
     if (!summary) return null;
     const viewKey = `${hostKey}:${summary.id}`;
-    let viewId = terminalViewIds.current.get(viewKey);
-    if (!viewId) {
-      viewId = randomUuid();
-      terminalViewIds.current.set(viewKey, viewId);
+    let view = terminalViews.current.get(viewKey);
+    if (!view) {
+      view = { id: randomUuid() };
+      terminalViews.current.set(viewKey, view);
     }
     return (
       <TerminalPane
         key={`${summary.id}:${list.windowsPty?.backend ?? "none"}:${list.windowsPty?.buildNumber ?? ""}`}
-        viewId={viewId}
+        view={view}
         hostKey={hostKey}
         onOpenFile={props.onOpenFile}
         onOpenBoard={onOpenBoard}
@@ -450,7 +459,7 @@ export function WorkspaceBody({
   mobileUsage,
   target,
   readingPath,
-  hasIssues,
+  emptyHostReady,
   scope,
   isMobile,
   sidebarHasFolders,
@@ -468,7 +477,6 @@ export function WorkspaceBody({
   terminalLists,
   sessionsFor,
   numberedTitles,
-  hosts,
   attentionItems,
   childrenByHost,
   currentHostKey,
@@ -495,7 +503,7 @@ export function WorkspaceBody({
   mobileUsage: ReactNode;
   target?: WorkspaceTarget;
   readingPath?: string;
-  hasIssues: boolean;
+  emptyHostReady: boolean;
   scope: string;
   isMobile: boolean;
   sidebarHasFolders: boolean;
@@ -517,7 +525,6 @@ export function WorkspaceBody({
   terminalLists: Record<string, TerminalListResult>;
   sessionsFor: (hostKey: string, path: string) => TerminalSummary[];
   numberedTitles?: NumberedTitles;
-  hosts: HostInfo[];
   attentionItems: AttentionRequest[];
   childrenByHost: Record<string, ChildSummary[]>;
   currentHostKey: string;
@@ -558,7 +565,7 @@ export function WorkspaceBody({
             <HostDataNotices notices={dataNotices} t={t} />
           ) : sidebarHasFolders ? (
             t("Select a folder or worktree in the sidebar.")
-          ) : !sidebarOpen && hosts.length > 0 ? (
+          ) : emptyHostReady ? (
             <Button onClick={() => onAddFolder()}>
               <Plus aria-hidden="true" />
               {t("Add folder")}…
@@ -620,6 +627,7 @@ export function WorkspaceBody({
       ),
     );
     const children = childrenByHost[currentHostKey] ?? [];
+    const childrenByParent = groupChildrenByParent(children);
     const starts = duplicateGoalStarts(parents.values(), t("Terminal"));
     const byChildId = new Map(children.map((child) => [child.id, child]));
     const byTerminalId = new Map(
@@ -717,7 +725,12 @@ export function WorkspaceBody({
             child && cliStatus?.outcome !== "failure"
               ? childStatus({ ...child, cliStatus })
               : undefined,
-          cliStatus,
+          status: sessionStatus(
+            terminal.teamConversation && !child
+              ? teamActivity(terminal, childrenByParent.get(terminal.id) ?? [])
+                  .displayParent
+              : { ...terminal, cliStatus },
+          ),
           isChild: Boolean(child || terminal.teamChild),
           isParent: Boolean(
             terminal.teamConversation && !terminal.teamChild && !child,
@@ -760,14 +773,8 @@ export function WorkspaceBody({
         ) ||
           parents.has(conversationOf(item.terminal) ?? "")),
     ).length;
-    const hasBoard =
-      tabs.some((tab) => tab.kind === "board") || parents.size > 0;
-    const isGitRepo = Boolean(
-      target.folder.worktrees?.length ||
-      target.worktree.branch ||
-      target.worktree.detached ||
-      tabs.some((tab) => tab.kind === "git"),
-    );
+    const { readingViews } = dockContext;
+    const previews = tabs.filter((tab) => tab.kind === "preview");
     const terminalLabel =
       session?.runCommand?.name ||
       (session?.cli || session?.teamChild || session?.teamConversation
@@ -790,66 +797,37 @@ export function WorkspaceBody({
           }
         },
       },
-      ...tabs
-        .filter((tab) => tab.kind === "preview")
-        .map((tab) => ({
-          id: tab.id,
-          kind: "preview" as const,
-          label: tab.title,
-          active: activeMobileTab?.id === tab.id,
-          onSelect: () => dockContext.setActiveTab(tab.id),
+      ...previews.map((tab) => ({
+        id: tab.id,
+        kind: "preview" as const,
+        label: tab.title,
+        active: activeMobileTab?.id === tab.id,
+        onSelect: () => dockContext.setActiveTab(tab.id),
+      })),
+      ...(["board", "files", "git", "ci", "issues", "preview"] as const)
+        .filter(
+          (kind) =>
+            readingViews.includes(kind) &&
+            (kind !== "preview" || !previews.length),
+        )
+        .map((kind) => ({
+          id: `mobile-view-${kind}`,
+          label: {
+            preview: t("Web Preview"),
+            board: "Board",
+            files: t("Files"),
+            git: "Git",
+            ci: "PR / CI",
+            issues: "Issues",
+          }[kind],
+          kind,
+          active: activeMobileTab?.kind === kind,
+          onSelect: () =>
+            onOpenView(
+              kind,
+              kind === "board" ? parent?.teamConversation : undefined,
+            ),
         })),
-      ...(hasBoard
-        ? [
-            {
-              id: "mobile-view-board",
-              label: "Board",
-              kind: "board" as const,
-              active: activeMobileTab?.kind === "board",
-              onSelect: () => onOpenView("board", parent?.teamConversation),
-            },
-          ]
-        : []),
-      {
-        id: "mobile-view-files",
-        label: t("Files"),
-        kind: "files",
-        active: activeMobileTab?.kind === "files",
-        onSelect: () => onOpenView("files"),
-      },
-      ...(isGitRepo
-        ? [
-            {
-              id: "mobile-view-git",
-              label: "Git",
-              kind: "git" as const,
-              active: activeMobileTab?.kind === "git",
-              onSelect: () => onOpenView("git"),
-            },
-          ]
-        : []),
-      ...(hasIssues || tabs.some((tab) => tab.kind === "issues")
-        ? [
-            {
-              id: "mobile-view-issues",
-              label: "Issues",
-              kind: "issues" as const,
-              active: activeMobileTab?.kind === "issues",
-              onSelect: () => onOpenView("issues"),
-            },
-          ]
-        : []),
-      ...(tabs.some((tab) => tab.kind === "ci")
-        ? [
-            {
-              id: "mobile-view-ci",
-              label: "PR / CI",
-              kind: "ci" as const,
-              active: activeMobileTab?.kind === "ci",
-              onSelect: () => onOpenView("ci"),
-            },
-          ]
-        : []),
     ];
     return withPanels(
       <MobileWorkspace

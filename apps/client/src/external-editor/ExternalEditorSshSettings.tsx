@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { AsyncState } from "../components/AsyncState.tsx";
 import {
   LoadRecovery,
   useSettingsSnapshot,
@@ -7,6 +6,7 @@ import {
   SectionSave,
   SettingsSection as Section,
 } from "../components/page-layout.tsx";
+import { Spinner } from "../components/ui/spinner.tsx";
 import type { HostInfo } from "../native.ts";
 
 import type { RegisterSettingsEditor } from "../settings-save.ts";
@@ -62,34 +62,23 @@ export function ExternalEditorSshSettings({
       id="external-editor-ssh"
       className="[&>.section-body]:min-h-40"
       tabIndex={-1}
+      status={!saved && destination?.status !== "error" && <Spinner />}
     >
-      <AsyncState
-        compact
-        mode={saved ? "ready" : (destination?.status ?? "loading")}
-        skeletonRows={2}
+      {destination?.status === "error" && (
+        <LoadRecovery
+          message={t("Could not load the SSH destination.")}
+          retryLabel={t("Retry")}
+          onRetry={retry}
+        />
+      )}
+      <DestinationEditor
+        key={hostKey}
+        saved={saved ? (saved.value ?? "") : undefined}
+        host={host}
+        registerEditor={registerEditor}
         t={t}
-        emptyTitle=""
-        errorTitle={t("Could not load the SSH destination.")}
-        onRetry={retry}
-      >
-        {destination?.status === "error" && (
-          <LoadRecovery
-            message={t("Could not load the SSH destination.")}
-            retryLabel={t("Retry")}
-            onRetry={retry}
-          />
-        )}
-        {saved && (
-          <DestinationEditor
-            key={hostKey}
-            saved={saved.value ?? ""}
-            host={host}
-            registerEditor={registerEditor}
-            t={t}
-            editor={editor}
-          />
-        )}
-      </AsyncState>
+        editor={editor}
+      />
     </Section>
   );
 }
@@ -101,7 +90,7 @@ function DestinationEditor({
   t,
   editor,
 }: {
-  saved: string;
+  saved?: string;
   host: HostInfo;
   registerEditor: RegisterSettingsEditor;
   t: Translate;
@@ -110,10 +99,10 @@ function DestinationEditor({
   const [draft, setDraft] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<"saved" | "error">();
-  const value = draft ?? saved;
+  const value = draft ?? saved ?? "";
   const parsed = validateSshDestination(value);
   const valid = parsed === "empty" || typeof parsed !== "string";
-  const dirty = value.trim() !== saved;
+  const dirty = saved !== undefined && value.trim() !== saved;
   const change = (next?: string) => {
     setDraft(next);
     setResult(undefined);
@@ -152,7 +141,7 @@ function DestinationEditor({
           installerDestination={normalizeInstallerSshDestination(
             host.sshDestination,
           )}
-          disabled={busy}
+          disabled={busy || saved === undefined}
           clearable
         />
         <ExtensionHint editor={editor} t={t} />

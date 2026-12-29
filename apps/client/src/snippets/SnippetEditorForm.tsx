@@ -191,13 +191,6 @@ export function SnippetEditorForm({
             <ArrowLeft />
           </Button>
           <span className="min-w-0 flex-1">{title}</span>
-          <Button
-            pending={saving}
-            disabled={!dirty || !host?.connected}
-            onClick={() => void save(original)}
-          >
-            {t("Save")}
-          </Button>
         </DialogTitle>
       </DialogHeader>
       {error && (
@@ -327,6 +320,15 @@ export function SnippetEditorForm({
           )}
         </p>
       </DialogBody>
+      <DialogFooter>
+        <Button
+          pending={saving}
+          disabled={!dirty || !host?.connected}
+          onClick={() => void save(original)}
+        >
+          {t("Save")}
+        </Button>
+      </DialogFooter>
       <UnsavedChangesDialog
         open={!!leave}
         t={t}

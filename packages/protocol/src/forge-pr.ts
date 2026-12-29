@@ -49,7 +49,18 @@ export type ForgePrDetail = {
   files: ForgePrFile[];
   comments: ForgePrComment[];
 };
+export type PrPreview = {
+  subject: string;
+  template?: string;
+  uncommitted: number;
+  base: string;
+  changes?: number;
+  commitsTruncated?: boolean;
+  commits?: Array<{ hash: string; subject: string }>;
+};
 export type ForgePrView = {
+  preview?: PrPreview;
+  canReady?: boolean;
   pr?: ForgePrDetail;
   canCreate: boolean;
   currentBranch?: string;
@@ -65,8 +76,16 @@ const requiredText = v.pipe(
 );
 export const forgePrMethods = {
   "forge.pr": method(
-    v.object({ path: pathSchema, redetect: v.optional(v.boolean()) }),
+    v.object({
+      path: pathSchema,
+      redetect: v.optional(v.boolean()),
+      previewBase: v.optional(requiredText),
+    }),
     hostResult<ForgePrView>(),
+  ),
+  "forge.pr.ready": method(
+    v.object({ path: pathSchema, number: integer(1) }),
+    hostResult<{ ready: boolean }>(),
   ),
   "forge.pr.create": method(
     v.object({

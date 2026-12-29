@@ -4,6 +4,7 @@ import { requestTeamsList } from "./teams/teams-list-cache.ts";
 import { useEffect, useId, useRef, useState } from "react";
 import { cn } from "cn";
 import { GitBranch, X } from "lucide-react";
+import { namedWorktreeSlug } from "@iori/protocol";
 import type {
   CliListResult,
   FolderHistoryItem,
@@ -15,11 +16,7 @@ import type {
 } from "@iori/protocol";
 import { connection } from "./connection.ts";
 import { randomUuid } from "./random-uuid.ts";
-import {
-  CliLauncher,
-  LauncherLoading,
-  launcherDialogClass,
-} from "./CliLauncher.tsx";
+import { CliLauncher, LauncherLoading } from "./CliLauncher.tsx";
 import { MiddleEllipsis } from "./MiddleEllipsis.tsx";
 import { useIsMobile } from "./hooks/use-mobile.ts";
 import { basename } from "./workspace-panel.tsx";
@@ -51,7 +48,11 @@ const invalidNameError =
   "This name cannot be used for a branch. Choose another name.";
 
 /** Values the screen opens with, as "Start with this Issue" fills them. */
-export type WorktreePrefill = { name: string; instruction: string };
+export type WorktreePrefill = {
+  name: string;
+  instruction: string;
+  issue?: { number: number; title: string };
+};
 type Props = {
   host: HostInfo;
   folder: FolderHistoryItem;
@@ -87,6 +88,7 @@ export function WorktreeCreator({
     "loading" | "loaded" | "error"
   >("loading");
   const [name, setName] = useState(prefill?.name ?? "");
+  const worktreeName = namedWorktreeSlug(name);
   const [instruction, setInstruction] = useState(prefill?.instruction ?? "");
   const [setupCommand, setSetupCommand] = useState("");
   const [base, setBase] = useState("");
@@ -346,11 +348,8 @@ export function WorktreeCreator({
         }}
       >
         <DialogContent
-          className={cn(
-            "dialog-full-screen max-h-[calc(100dvh-1.5rem)] w-[min(35rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-lg border border-border bg-popover shadow-md short-landscape:gap-2 short-landscape:py-2 sm:max-w-140",
-            !mobile && (git ? "dialog-top" : launcherDialogClass),
-            mobileStart && "gap-2.5",
-          )}
+          frame="work-tall"
+          className={mobileStart ? "gap-2.5" : undefined}
           onKeyDown={(event) => {
             if (
               git &&
@@ -391,16 +390,33 @@ export function WorktreeCreator({
               className={
                 newWorktree ? "min-w-0 short-landscape:flex-1" : "shrink-0"
               }
-              title={newWorktree ? repository : undefined}
+              title={
+                newWorktree
+                  ? prefill?.issue
+                    ? `${t("Start with this Issue")} #${prefill.issue.number} ${prefill.issue.title}`
+                    : repository
+                  : undefined
+              }
             >
               {newWorktree ? (
-                <>
-                  <span className="sr-only">{t("New worktree")} </span>
-                  <MiddleEllipsis
-                    text={repository}
-                    className="block min-w-0 flex-1 overflow-hidden whitespace-nowrap"
-                  />
-                </>
+                prefill?.issue ? (
+                  <span className="flex min-w-0 items-baseline gap-2">
+                    <span className="shrink-0">
+                      {t("Start with this Issue")}
+                    </span>
+                    <span className="min-w-0 truncate text-sm font-normal text-muted-foreground">
+                      #{prefill.issue.number} {prefill.issue.title}
+                    </span>
+                  </span>
+                ) : (
+                  <>
+                    <span className="sr-only">{t("New worktree")} </span>
+                    <MiddleEllipsis
+                      text={repository}
+                      className="block min-w-0 flex-1 overflow-hidden whitespace-nowrap"
+                    />
+                  </>
+                )
               ) : (
                 t(createdPath ? "Worktree created" : "Start CLI or team")
               )}
@@ -450,7 +466,8 @@ export function WorktreeCreator({
           </DialogHeader>
           {!mobileStart && (
             <Button
-              className="absolute top-2 right-2 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
+              disabled={busy}
+              className="absolute top-2 right-2"
               data-slot="dialog-close"
               variant="ghost"
               size="icon"
@@ -465,11 +482,9 @@ export function WorktreeCreator({
           <DialogBody
             className={cn(
               "grid-cols-1 auto-rows-max content-start py-1 mobile:[&_input]:min-h-10",
-              !git && "[scrollbar-gutter:stable]",
-              !mobileStart && "flex-1",
               git && "gap-3",
               mobileStart &&
-                "gap-2.5 [&_label]:gap-1 [&_[data-slot=select-trigger]]:min-h-11 [&_[data-slot=select-trigger]]:text-sm",
+                "gap-2.5 [&_label]:gap-1 [&_[data-slot=select-trigger]]:text-sm",
             )}
           >
             {git ? (
@@ -571,6 +586,15 @@ export function WorktreeCreator({
                     disabled={busy || !!creationId || !!createdPath}
                   />
                 </label>
+                {worktreeName && worktreeName !== name && (
+                  <p
+                    className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground wrap-anywhere"
+                    aria-live="polite"
+                  >
+                    <GitBranch className="size-3.5 shrink-0" />
+                    {t("Worktree")} <code>{worktreeName}</code>
+                  </p>
+                )}
                 <label className="grid gap-2 text-sm font-medium text-foreground [&_[data-slot=select-trigger]]:w-full">
                   {t("Base branch")}
                   <Select
@@ -691,7 +715,7 @@ export function WorktreeCreator({
                     <div className="grid min-w-0 grid-cols-1 gap-2 border-t border-border pt-3 sm:max-w-xs sm:flex-1 sm:border-0 sm:pt-0 short-landscape:max-w-xs short-landscape:flex-1 short-landscape:border-0 short-landscape:pt-0">
                       <Button
                         variant="outline"
-                        className="h-auto min-h-8 whitespace-normal"
+                        className="h-auto min-h-7 whitespace-normal"
                         data-iori-action="worktree-create-here"
                         aria-describedby={destinationId}
                         disabled={

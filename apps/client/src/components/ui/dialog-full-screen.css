@@ -2,15 +2,49 @@
 html:not([data-iori-mobile="true"]) .dialog-top[data-slot="dialog-content"] {
   --dialog-offset: min(8dvh, 4rem);
   --dialog-available: calc(
-    var(--iori-viewport-height, 100dvh) - var(--dialog-offset) - 1rem
+    min(100dvh, var(--iori-viewport-height, 100dvh)) - var(--dialog-offset) - 1rem
   );
   top: calc(var(--iori-viewport-top, 0px) + var(--dialog-offset));
   translate: -50% 0;
   max-height: var(--dialog-available);
   min-height: min(var(--dialog-min-height, 0px), var(--dialog-available));
 
+  &[data-dialog-frame] {
+    --dialog-height: 35rem;
+    height: min(var(--dialog-height), var(--dialog-available));
+  }
+
+  &[data-dialog-frame="work-compact"] {
+    --dialog-height: 23.5rem;
+  }
+
+  &[data-dialog-frame="work-tall"] {
+    --dialog-height: 43.75rem;
+  }
+
   > [data-slot="dialog-body"] {
     flex-grow: 1;
+    align-content: start;
+  }
+}
+
+html[data-iori-window-chrome]:not([data-iori-mobile="true"])
+  .dialog-top[data-dialog-frame] {
+  --dialog-offset: max(var(--window-caption-height), min(8dvh, 4rem));
+}
+
+[data-dialog-frame] {
+  > * {
+    min-width: 0;
+  }
+
+  [data-slot="dialog-header"],
+  [data-slot="dialog-footer"] {
+    flex-shrink: 0;
+  }
+
+  [data-slot="dialog-body"] {
+    flex: 1;
     align-content: start;
   }
 }

@@ -62,12 +62,13 @@ type Failure = {
 };
 export const failureFolder = (failure: Failure) =>
   failure.folder ?? failure.path.split("/").slice(0, -1).join("/");
-type Confirmation = {
+export type Confirmation = {
+  id: string;
   hostLabel: string;
   destination: string;
   names: string[];
   locale: string;
-  answer: (replace: boolean) => void;
+  answer: (replace?: ReadonlySet<string>) => void;
 };
 type Snapshot = {
   transfers: Transfer[];
@@ -375,19 +376,19 @@ class FileTransfers {
   #confirm(
     details: Omit<Confirmation, "answer">,
     signal: AbortSignal,
-  ): Promise<boolean> {
+  ): Promise<ReadonlySet<string> | undefined> {
     const queued = this.#confirmationQueue.then(async () => {
-      if (signal.aborted) return false;
-      return new Promise<boolean>((resolve) => {
+      if (signal.aborted) return;
+      return new Promise<ReadonlySet<string> | undefined>((resolve) => {
         let answered = false;
-        const answer = (replace: boolean) => {
+        const answer = (replace?: ReadonlySet<string>) => {
           if (answered) return;
           answered = true;
           signal.removeEventListener("abort", aborted);
           this.#update({ confirmation: undefined });
           resolve(replace);
         };
-        const aborted = () => answer(false);
+        const aborted = () => answer();
         signal.addEventListener("abort", aborted, { once: true });
         this.#update({ confirmation: { ...details, answer } });
       });
@@ -436,6 +437,7 @@ class FileTransfers {
           { once: true },
         );
       const sessionId = await uploadSessionId();
+      let replace: ReadonlySet<string> | undefined;
       let inspected: { path: string; exists?: boolean; error?: string }[];
       try {
         await this.#recover(
@@ -458,20 +460,21 @@ class FileTransfers {
         const existing = inspected
           .filter((item) => item.exists)
           .map((item) => item.path);
-        if (
-          existing.length &&
-          !(await this.#confirm(
+        if (existing.length) {
+          replace = await this.#confirm(
             {
+              id: batch[0].transfer.id,
               names: existing.map((path) => path.split("/").at(-1)!),
               hostLabel,
               destination: folder ? joinHostPath(root, folder) : root,
               locale,
             },
             confirmation.signal,
-          ))
-        ) {
-          for (const { transfer } of batch) this.#remove(transfer);
-          return;
+          );
+          if (!replace) {
+            for (const { transfer } of batch) this.#remove(transfer);
+            return;
+          }
         }
       } catch (error) {
         for (const { transfer } of batch) {
@@ -488,6 +491,10 @@ class FileTransfers {
         return;
       }
       for (const [index, { file, transfer }] of batch.entries()) {
+        if (inspected[index].exists && !replace?.has(file.name)) {
+          this.#remove(transfer);
+          continue;
+        }
         const signal = transfer.controller.signal;
         const params = { sessionId, uploadId: transfer.id };
         const recover = <T>(

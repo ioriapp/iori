@@ -1,4 +1,8 @@
-import type { ForgeCiStep } from "@iori/protocol";
+import {
+  forgeCiState,
+  type ForgeCiStatus,
+  type ForgeCiStep,
+} from "@iori/protocol";
 
 /** A color of the Terminal's palette (0–255) or an RGB color. */
 export type LogColor = number | readonly [number, number, number];
@@ -17,7 +21,7 @@ export type LogSpan = { text: string; style: LogStyle };
 export type LogLine = {
   spans: LogSpan[];
   /** The Forge's mark of an error or warning line (`##[error]`). */
-  kind?: "error" | "warning";
+  kind?: "error" | "warning" | "group";
 };
 
 // Both Forges start every line with the time it was written.
@@ -111,7 +115,21 @@ export function parseLogLine(raw: string): LogLine {
     ? "error"
     : plain.startsWith("##[warning]")
       ? "warning"
-      : undefined;
+      : plain.startsWith("##[group]")
+        ? "group"
+        : undefined;
+  let strip = kind
+    ? kind.length + 4
+    : plain.startsWith("##[endgroup]")
+      ? 12
+      : 0;
+  while (strip > 0 && spans.length) {
+    const span = spans[0]!;
+    const length = span.text.length;
+    span.text = span.text.slice(strip);
+    strip -= length;
+    if (!span.text) spans.shift();
+  }
   return { spans, ...(kind ? { kind } : {}) };
 }
 
@@ -129,7 +147,8 @@ const FAILURE =
  */
 export function failedStepEnd(lines: readonly LogLine[]): number | undefined {
   for (let index = lines.length - 1; index >= 0; index -= 1)
-    if (FAILURE.test(lineText(lines[index]!))) return index;
+    if (lines[index]!.kind === "error" || FAILURE.test(lineText(lines[index]!)))
+      return index;
   return undefined;
 }
 
@@ -210,7 +229,13 @@ export function findErrorLines(lines: readonly LogLine[]): number[] {
   const result: number[] = [];
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index]!;
-    if (line.kind === "error" || FAILURE.test(lineText(line)))
+    if (
+      line.kind === "error" ||
+      FAILURE.test(lineText(line)) ||
+      /^\s*(?:FAIL\s|×\s|(?:error|fatal)(?:\s|:)|[\w./-]+\(\d+,\d+\): error )/iu.test(
+        lineText(line),
+      )
+    )
       result.push(index);
   }
   return result;
@@ -253,8 +278,8 @@ export function findStepLineIndices(
   if (lines.length === 0 || steps.length === 0) return result;
 
   const plainLines = lines.map((line) => lineText(line).trim());
-  const headings = plainLines.map((plain) => {
-    const heading = stepHeadingText(plain);
+  const headings = plainLines.map((plain, i) => {
+    const heading = lines[i]?.kind === "group" ? plain : stepHeadingText(plain);
     return heading ? heading.toLowerCase() : undefined;
   });
 
@@ -350,4 +375,13 @@ export function formatCiFailureForAgent(input: CiFailureForAgentInput): string {
     out.push("", "```", excerpt, "```");
   }
   return out.join("\n");
+}
+
+export function initialLogError(
+  lines: readonly LogLine[],
+  status: ForgeCiStatus,
+) {
+  return forgeCiState(status) === "failed"
+    ? findErrorLines(lines)[0]
+    : undefined;
 }

@@ -89,10 +89,10 @@ test(
       .getByRole("button", { name: "AI Agents/Teams", exact: true })
       .click();
     await page.getByRole("button", { name: "Records", exact: true }).click();
-    await page
+    const candidate = page
       .getByRole("table", { name: "Worker", exact: true })
-      .getByRole("button", { name: /Review CLI/ })
-      .click();
+      .getByRole("button", { name: /Review CLI/ });
+    await candidate.click();
     const task = page.getByRole("button", { name: /Review work/ });
     await expect(task).toContainText("Accepted");
     await task.click();
@@ -111,5 +111,17 @@ test(
     await expect(
       screen.locator('[data-iori-part="terminal-screen"]'),
     ).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(screen).toBeHidden();
+    await page.getByRole("button", { name: "Back · Records" }).click();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(task).toBeHidden();
+    await candidate.click();
+    await expect(task).toBeVisible();
+    const back = page.getByRole("button", { name: /^Back( · Records)?$/ });
+    await expect(back).toHaveCount(1);
+    await back.click();
+    await expect(task).toBeHidden();
+    await expect(candidate).toBeFocused();
   },
 );

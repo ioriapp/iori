@@ -560,7 +560,8 @@ export function createTeamsRepository({
                     p.template
                   ]
                 : readTeamCurrent(p.sourceId!)?.saved));
-        if (!definition) return failure("invalid_request");
+        if (!definition || duplicateRoles(definition))
+          return failure("invalid_request");
         const fresh = structuredClone(definition);
         if (p.name !== undefined) fresh.name = p.name;
         if (
@@ -609,13 +610,14 @@ export function createTeamsRepository({
           if (p.hidden && settings.defaultTeam === p.teamId)
             saveTeamSettings({ ...settings, defaultTeam: "" });
           result = { teamId: p.teamId, hidden: p.hidden };
-        } else if (method === "teams.save")
+        } else if (method === "teams.save") {
+          if (duplicateRoles(p.definition)) return failure("invalid_request");
           result = writeTeam(p.teamId, p.definition, {
             before: record,
             editedFrom: p.editedFrom,
             includeHistory: p.includeHistory,
           });
-        else if (method === "teams.delete") {
+        } else if (method === "teams.delete") {
           database.prepare("DELETE FROM teams WHERE id = ?").run(p.teamId);
           const settings = teamSettings();
           if (settings.defaultTeam === p.teamId)
@@ -624,6 +626,8 @@ export function createTeamsRepository({
         } else {
           const entry = readTeamVersion(p.teamId, p.version);
           if (!entry) return failure("invalid_request");
+          if (method === "teams.restore" && duplicateRoles(entry.team))
+            return failure("invalid_request");
           if (method === "teams.restore")
             result = writeTeam(p.teamId, entry.team, {
               before: record,
@@ -647,6 +651,12 @@ export function createTeamsRepository({
       saveTerminalOperationResult(context, result);
       return succeeded(result as TeamResultByMethod[M]);
     });
+  }
+  function duplicateRoles(team: TeamDefinition) {
+    return (
+      new Set(team.roles.map((role) => role.name.trim())).size !==
+      team.roles.length
+    );
   }
   function writeTeam(
     id: string,
@@ -685,6 +695,15 @@ export function createTeamsRepository({
       ...(checkMinutes ? { checkMinutes } : {}),
       ...(backgroundWakeMinutes !== undefined ? { backgroundWakeMinutes } : {}),
     });
+    if (!before || name !== before.saved.name) {
+      const used = new Set(
+        listCurrentTeams()
+          .filter((team) => team.saved.id !== id)
+          .map((team) => team.saved.name.trim()),
+      );
+      for (let number = 2; used.has(clean.name.trim()); number++)
+        clean.name = `${name.trim()} (${number})`;
+    }
     const names = new Map(cliDefinitions.map(({ id, name }) => [id, name]));
     for (const candidate of teamCandidates(clean)) {
       const cliName = names.get(candidate.cli);

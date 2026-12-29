@@ -122,7 +122,7 @@ export function BrowserPreviewShareDialog({
       }}
     >
       <DialogContent
-        className="dialog-top [--dialog-min-height:30rem]"
+        frame="work"
         aria-describedby={undefined}
         showCloseButton={false}
         onCloseAutoFocus={(event) => {
@@ -229,7 +229,7 @@ export function BrowserPreviewShareDialog({
                       "Include recent errors before sharing ({count})",
                     ).replace("{count}", String(info.priorErrors.length))}
                   </label>
-                  <ul className="max-h-32 divide-y overflow-auto font-mono text-xs select-text">
+                  <ul className="divide-y font-mono text-xs select-text">
                     {info.priorErrors.map((item) => (
                       <li key={item.id} className="py-1">
                         {[

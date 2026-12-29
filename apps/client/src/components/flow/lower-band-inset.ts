@@ -41,6 +41,15 @@ export function updateLowerBandInset(): void {
   );
 }
 
+function syncPreviewShareBar() {
+  document.documentElement.toggleAttribute(
+    "data-iori-preview-sharing",
+    [...registeredBands].some(
+      (band) => band.dataset.ioriPart === "preview-share-bar",
+    ),
+  );
+}
+
 /**
  * Registers a bottom-anchored band element (e.g. mobile terminal controls or
  * status bar) so overlays/toasts reserve space above it via ResizeObserver.
@@ -48,11 +57,13 @@ export function updateLowerBandInset(): void {
 export function registerLowerBand(element: HTMLElement | null): () => void {
   if (!element) return () => {};
   registeredBands.add(element);
+  syncPreviewShareBar();
   ensureObserver()?.observe(element);
   syncWindowListener();
   updateLowerBandInset();
   return () => {
     registeredBands.delete(element);
+    syncPreviewShareBar();
     if (!fallbackBands.has(element)) {
       resizeObserver?.unobserve(element);
     }

@@ -11,12 +11,14 @@ import { formatRunReason } from "./types.ts";
 
 export function AutomationListView({
   data,
+  hasDraft,
   listError,
   formatDate,
   onOpen,
   onRetry,
 }: {
   data?: AutomationList;
+  hasDraft: (id: string) => boolean;
   listError: boolean;
   formatDate: (at: number) => string;
   onOpen: (automation: Automation) => void;
@@ -57,6 +59,9 @@ export function AutomationListView({
                 <strong className="font-heading text-sm font-semibold text-foreground">
                   {automation.name}
                 </strong>
+                {hasDraft(automation.id) && (
+                  <Badge variant="waiting">{t("Unsaved changes")}</Badge>
+                )}
                 <Badge
                   variant={automation.enabled ? "running" : "neutral"}
                   data-iori-automation-enabled={
@@ -80,7 +85,10 @@ export function AutomationListView({
                 {automation.lastRun && (
                   <span>
                     {t("Last record")}:{" "}
-                    {formatDate(automation.lastRun.scheduledAt)}{" "}
+                    {formatDate(
+                      automation.lastRun.startedAt ??
+                        automation.lastRun.scheduledAt,
+                    )}{" "}
                     {formatRunReason(automation.lastRun, t)}
                   </span>
                 )}

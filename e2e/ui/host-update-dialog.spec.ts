@@ -1,3 +1,4 @@
+import type { Locator } from "@playwright/test";
 import {
   test,
   expect,
@@ -6,6 +7,25 @@ import {
   sendLine,
 } from "./fixtures/test.ts";
 import { openPath, launch, hostSettings } from "./fixtures/journeys.ts";
+
+async function verticalPositions(...elements: Locator[]) {
+  return Promise.all(
+    elements.map(async (element) => (await element.boundingBox())!.y),
+  );
+}
+
+async function updateFrame(dialog: Locator) {
+  const close = dialog.getByRole("button", { name: /^(Cancel|Close)$/ });
+  const [y, closeBox] = await Promise.all([
+    verticalPositions(
+      dialog,
+      dialog.getByRole("heading", { name: "Update iori Host", exact: true }),
+      close,
+    ),
+    close.boundingBox(),
+  ]);
+  return { y, closeX: closeBox!.x };
+}
 
 type ButtonBox = { x: number; y: number; width: number; height: number };
 
@@ -123,6 +143,12 @@ test(
     );
     await bulk.getByRole("button", { name: "Cancel" }).click();
     await expect(all).toBeFocused();
+    const maintenanceButtons = () =>
+      verticalPositions(
+        page.getByRole("button", { name: "Restart", exact: true }),
+        page.getByRole("button", { name: "Uninstall", exact: true }),
+      );
+    const initial = await maintenanceButtons();
     await page
       .getByRole("button", { name: "Update iori Host", exact: true })
       .click();
@@ -143,10 +169,12 @@ test(
         exact: true,
       }),
     ).toBeVisible();
+    expect(await maintenanceButtons()).toEqual(initial);
     await host.releaseAsset();
     await expect(page.locator('[data-iori-state="host-failed"]')).toContainText(
       "Could not update iori Host",
     );
+    expect(await maintenanceButtons()).toEqual(initial);
   },
 );
 
@@ -173,12 +201,20 @@ test(
       name: "Update (1)",
       exact: true,
     });
+    const initial = await updateFrame(dialog);
+    const bar = dialog.getByRole("progressbar");
+    await expect(bar).toHaveCount(0);
+    await app.faults.hold("host.update", { hostKey: first.hostKey });
     await update.click();
-    await expect(dialog.getByRole("progressbar")).toBeVisible();
+    await expect(bar).toBeVisible();
+    await expect(bar).not.toHaveAttribute("aria-valuenow");
+    expect(await updateFrame(dialog)).toEqual(initial);
     await expect(update).toBeHidden();
     await app.faults.clear();
     await expect(update).toBeVisible();
-    await expect(dialog.getByRole("progressbar")).toHaveCount(1);
+    await expect(bar).toHaveCount(1);
+    await expect(bar).toHaveAttribute("aria-valuenow", /^\d+$/);
+    expect(await updateFrame(dialog)).toEqual(initial);
     await dialog.getByRole("button", { name: "Close" }).click();
     await expect(row).toContainText("Updating iori Host");
     await expect(
@@ -233,13 +269,17 @@ test(
     await bulk.click();
     const dialog = page.getByRole("dialog", { name: "Update iori Host" });
     await app.faults.fail("host.update");
+    const initial = await updateFrame(dialog);
     await dialog.getByRole("button", { name: "Update (1)" }).click();
     await expect(dialog.getByText("Could not update iori Host")).toBeVisible();
+    expect(await updateFrame(dialog)).toEqual(initial);
     await app.faults.clear();
     await dialog.getByRole("button", { name: "Retry" }).click();
     await expect(dialog.getByRole("progressbar")).toBeVisible();
+    expect(await updateFrame(dialog)).toEqual(initial);
     await host.releaseAsset();
     await expect(dialog.getByText("Could not update iori Host")).toBeVisible();
+    expect(await updateFrame(dialog)).toEqual(initial);
     await dialog.getByRole("button", { name: "Close" }).click();
     await app.faults.fail("host.update");
     await update.click();
@@ -257,5 +297,58 @@ test(
     await expect(
       page.getByText("Could not restart iori Host", { exact: true }),
     ).toBeVisible();
+  },
+);
+
+test(
+  "一括更新の確認から完了まで見出し、閉じる、次のHostが動かない",
+  { tag: ["@desktop", "@phone", "@web-only"] },
+  async ({ page }) => {
+    await page.goto(
+      new URL("/src/catalog/index.html", process.env.IORI_UI_WEB_URL).href,
+    );
+    await page
+      .getByRole("button", { name: "iori Hostを更新", exact: true })
+      .click();
+    const dialog = page.getByRole("dialog", { name: "iori Hostを更新" });
+    const stage = dialog.getByRole("combobox", { name: "進行状況" });
+    const nextHost = dialog.getByRole("heading", { name: "Host 2" });
+    const frame = () =>
+      verticalPositions(
+        dialog,
+        dialog.getByRole("heading", { name: "iori Hostを更新" }),
+        dialog.getByRole("button", { name: "閉じる" }),
+      );
+    await expect(nextHost).toBeVisible();
+    const initial = await frame();
+    const next = (await nextHost.boundingBox())!.y;
+    const bar = dialog.getByRole("progressbar");
+    await expect(bar).toHaveCount(0);
+    const checkPositions = async () => {
+      expect(await frame()).toEqual(initial);
+      expect((await nextHost.boundingBox())!.y).toBe(next);
+    };
+    await stage.selectOption({ label: "ダウンロード中" });
+    await expect(bar).toBeVisible();
+    await expect(bar).not.toHaveAttribute("aria-valuenow");
+    await checkPositions();
+    for (const percent of [0, 25, 75, 100]) {
+      await stage.selectOption({ label: `ダウンロード中 ${percent}%` });
+      await expect(bar).toHaveAttribute("aria-valuenow", String(percent));
+      await checkPositions();
+    }
+    for (const label of ["インストール中", "再接続中"]) {
+      await stage.selectOption({ label });
+      await expect(bar).toBeVisible();
+      await expect(bar).not.toHaveAttribute("aria-valuenow");
+      await checkPositions();
+    }
+    await stage.selectOption({ label: "iori Hostを更新しました" });
+    await expect(bar).toHaveCount(0);
+    await checkPositions();
+    await stage.selectOption({ label: "失敗" });
+    await expect(dialog.getByRole("button", { name: "再試行" })).toBeVisible();
+    await expect(bar).toHaveCount(0);
+    expect(await frame()).toEqual(initial);
   },
 );

@@ -135,8 +135,9 @@ function OpenDialog({
       }}
     >
       <DialogContent
-        className="dialog-top [--dialog-min-height:20rem] overflow-hidden sm:max-w-lg"
-        showCloseButton={!locked}
+        frame="work"
+        className="sm:max-w-lg"
+        closeDisabled={locked}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           if (
@@ -262,7 +263,7 @@ function OpenDialog({
             </div>
           )}
         </DialogBody>
-        <DialogFooter className="shrink-0 flex-wrap">
+        <DialogFooter className="shrink-0 md:flex-wrap">
           {(showSettings || (ssh && destination?.status === "error")) && (
             <Button
               variant="outline"

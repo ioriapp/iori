@@ -27,7 +27,10 @@ import {
   copyPreviewPrompt,
   usePreviewShares,
 } from "./BrowserPreviewShareBar.tsx";
-import { compactPreviewAddress } from "./browser-preview-helpers.ts";
+import {
+  compactPreviewAddress,
+  stepPreviewZoom,
+} from "./browser-preview-helpers.ts";
 import {
   viewportWidths,
   type BrowserPreviewStrings,
@@ -96,7 +99,6 @@ export function BrowserPreviewToolbar({
       type="button"
       size="icon"
       variant="ghost"
-      className={mobile ? "min-h-touch min-w-touch" : undefined}
       aria-label={label}
       title={label}
       disabled={disabled || inactive}
@@ -125,20 +127,24 @@ export function BrowserPreviewToolbar({
       ))}
     </DropdownMenuRadioGroup>
   );
+  const smaller = stepPreviewZoom(zoom, false);
+  const larger = stepPreviewZoom(zoom, true);
   const zoomItems = (
     <>
-      <DropdownMenuItem onSelect={() => onZoom(zoom / 1.2)}>
+      <DropdownMenuItem onSelect={() => onZoom(smaller)}>
         {s.zoomOut}
       </DropdownMenuItem>
-      <DropdownMenuItem onSelect={() => onZoom(zoom * 1.2)}>
+      <DropdownMenuItem onSelect={() => onZoom(larger)}>
         {s.zoomIn}
       </DropdownMenuItem>
-      <DropdownMenuItem onSelect={() => onZoom(1)}>{s.fit}</DropdownMenuItem>
+      <DropdownMenuItem disabled={zoom === 1} onSelect={() => onZoom(1)}>
+        {s.fit}
+      </DropdownMenuItem>
     </>
   );
   return (
     <div className="@container shrink-0 border-b bg-background">
-      <div className="flex min-w-0 items-center gap-0.5 px-1 py-1">
+      <div className="flex min-w-0 flex-wrap items-center gap-0.5 px-1 py-1">
         {button(
           s.back,
           <ChevronLeft />,
@@ -157,7 +163,7 @@ export function BrowserPreviewToolbar({
           </>
         )}
         <form
-          className="min-w-0 flex-1"
+          className="min-w-0 flex-1 basis-28"
           onSubmit={(e) => {
             e.preventDefault();
             if (!address.ok || disabled) return;
@@ -189,123 +195,131 @@ export function BrowserPreviewToolbar({
             }}
           />
         </form>
-        {mobile ? (
-          <>
-            {reload}
-            {button(s.keyboard, <Keyboard />, onKeyboard)}
-          </>
-        ) : (
-          <>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="ghost" disabled={disabled}>
-                  {mode === "auto" ? s.auto : viewportWidths[mode] + "px"}
-                  <ChevronDown />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">{widths}</DropdownMenuContent>
-            </DropdownMenu>
-            <div className="hidden @lg:flex">
-              {button(s.zoomOut, <Minus />, () => onZoom(zoom / 1.2))}
-            </div>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="ghost" disabled={disabled}>
-                  {Math.round(zoom * 100)}%
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">{zoomItems}</DropdownMenuContent>
-            </DropdownMenu>
-            <div className="hidden @lg:flex">
-              {button(s.zoomIn, <Plus />, () => onZoom(zoom * 1.2))}
-            </div>
-          </>
-        )}
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon"
-              ref={more}
-              aria-label={s.more}
-              className={mobile ? "min-h-touch min-w-touch" : undefined}
-            >
-              <Ellipsis />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent
-            align="end"
-            onCloseAutoFocus={(event) => {
-              if (!openingShare.current) return;
-              event.preventDefault();
-              openingShare.current = false;
-              onShare(more.current);
-            }}
-            className={mobile ? "[&_[role=menuitem]]:min-h-touch" : undefined}
-          >
-            {share ? (
-              <>
-                <DropdownMenuItem
-                  disabled={shares?.stops[share.shareId] === "pending"}
-                  onSelect={() =>
-                    void shares?.stop(share.hostKey, share.shareId)
-                  }
-                >
-                  {t(
-                    shares?.stops[share.shareId] === "pending"
-                      ? "Stopping"
-                      : "Stop sharing",
-                  )}
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => void copyPreviewPrompt(t)}>
-                  {t("Copy prompt")}
-                </DropdownMenuItem>
-              </>
-            ) : (
-              <DropdownMenuItem
-                disabled={disabled}
-                onSelect={() => {
-                  openingShare.current = true;
-                }}
+        <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-0.5">
+          {mobile ? (
+            <>
+              {reload}
+              {button(s.keyboard, <Keyboard />, onKeyboard)}
+            </>
+          ) : (
+            <>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="ghost" disabled={disabled}>
+                    {mode === "auto" ? s.auto : viewportWidths[mode] + "px"}
+                    <ChevronDown />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">{widths}</DropdownMenuContent>
+              </DropdownMenu>
+              <div className="hidden @lg:flex">
+                {button(s.zoomOut, <Minus />, () => onZoom(smaller))}
+              </div>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="ghost" disabled={disabled}>
+                    {Math.round(zoom * 100)}%
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  {zoomItems}
+                </DropdownMenuContent>
+              </DropdownMenu>
+              <div className="hidden @lg:flex">
+                {button(s.zoomIn, <Plus />, () => onZoom(larger))}
+              </div>
+            </>
+          )}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                ref={more}
+                aria-label={s.more}
               >
-                {t("Share with Agent…")}
-              </DropdownMenuItem>
-            )}
-            <DropdownMenuSeparator />
-            {mobile && (
-              <>
-                <DropdownMenuItem
-                  disabled={disabled || !canGoForward}
-                  onSelect={() => send({ type: "goForward" })}
-                >
-                  {s.forward}
-                </DropdownMenuItem>
-                {widths}
+                <Ellipsis />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              onCloseAutoFocus={(event) => {
+                if (!openingShare.current) return;
+                event.preventDefault();
+                openingShare.current = false;
+                onShare(more.current);
+              }}
+              className={mobile ? "[&_[role=menuitem]]:min-h-touch" : undefined}
+            >
+              {share ? (
+                <>
+                  <DropdownMenuItem
+                    disabled={shares?.stops[share.shareId] === "pending"}
+                    onSelect={() =>
+                      void shares?.stop(share.hostKey, share.shareId)
+                    }
+                  >
+                    {t(
+                      shares?.stops[share.shareId] === "pending"
+                        ? "Stopping"
+                        : "Stop sharing",
+                    )}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => void copyPreviewPrompt(t)}>
+                    {t("Copy prompt")}
+                  </DropdownMenuItem>
+                </>
+              ) : (
                 <DropdownMenuItem
                   disabled={disabled}
-                  onSelect={() => onZoom(1)}
+                  onSelect={() => {
+                    openingShare.current = true;
+                  }}
                 >
-                  {s.reset} · {Math.round(zoom * 100)}%
+                  {t("Share with Agent…")}
                 </DropdownMenuItem>
-                <DropdownMenuSeparator />
-              </>
-            )}
-            <DropdownMenuItem disabled={disabled} onSelect={() => onCopy(url)}>
-              {s.copyAddress}
-            </DropdownMenuItem>
-            <DropdownMenuItem disabled={disabled} onSelect={() => onCopy()}>
-              {s.copySelection}
-            </DropdownMenuItem>
-            <DropdownMenuItem disabled={disabled} onSelect={onPaste}>
-              {s.paste}
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem disabled={disabled} onSelect={onClear}>
-              {s.clearTree}
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={onClose}>{s.closeTab}</DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+              )}
+              <DropdownMenuSeparator />
+              {mobile && (
+                <>
+                  <DropdownMenuItem
+                    disabled={disabled || !canGoForward}
+                    onSelect={() => send({ type: "goForward" })}
+                  >
+                    {s.forward}
+                  </DropdownMenuItem>
+                  {widths}
+                  <DropdownMenuItem
+                    disabled={disabled || zoom === 1}
+                    onSelect={() => onZoom(1)}
+                  >
+                    {s.reset} · {Math.round(zoom * 100)}%
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                </>
+              )}
+              <DropdownMenuItem
+                disabled={disabled}
+                onSelect={() => onCopy(url)}
+              >
+                {s.copyAddress}
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={disabled} onSelect={() => onCopy()}>
+                {s.copySelection}
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={disabled} onSelect={onPaste}>
+                {s.paste}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem disabled={disabled} onSelect={onClear}>
+                {s.clearTree}
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={onClose}>
+                {s.closeTab}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
       </div>
       {invalid && (
         <p className="px-2 pb-1 text-xs text-status-failed-text" role="alert">

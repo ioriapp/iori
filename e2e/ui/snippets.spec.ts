@@ -38,6 +38,13 @@ test(
       definition: { name: "Review", body: "Review the changes" },
     });
     const { terminal, id } = await openCli(page, app);
+    await page.getByRole("tab", { name: "Files", exact: true }).click();
+    await expect(
+      page.getByRole("button", { name: "Snippets" }),
+    ).toHaveAccessibleDescription(
+      "You can insert snippets when a Terminal is active.",
+    );
+    await page.locator('[data-iori-tab-kind="terminal"]').click();
     const dialog = await createSnippet(
       page,
       "Release notes",

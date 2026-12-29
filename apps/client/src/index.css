@@ -48,8 +48,7 @@
 #root > .onboarding-screen,
 [data-iori-view="web-files-tab"],
 .terminal-expanded-sheet,
-html[data-iori-mobile="true"]
-  body:not(:has(.has-window-chrome))
+html[data-iori-mobile="true"]:not([data-iori-window-chrome])
   .dialog-full-screen[data-slot="dialog-content"][role="dialog"] {
   inset: var(--iori-safe-top) auto auto var(--iori-safe-left);
   width: var(--iori-safe-width);
@@ -68,9 +67,25 @@ html[data-iori-ios-web] :is(input, textarea) {
   line-height: 1.25;
 }
 
+/* Extend the size utilities themselves so Button and SelectTrigger lose their
+   transparent margin only when the size applies, including container queries
+   and variants targeting a descendant. */
 @utility button-target-sized {
-  --target-margin: 0px;
+  &.button-target { --target-margin: 0px; }
 }
+
+@utility h-10 { @apply button-target-sized; }
+@utility h-11 { @apply button-target-sized; }
+@utility h-touch { @apply button-target-sized; }
+@utility h-touch-lg { @apply button-target-sized; }
+@utility min-h-10 { @apply button-target-sized; }
+@utility min-h-11 { @apply button-target-sized; }
+@utility min-h-touch { @apply button-target-sized; }
+@utility min-h-touch-lg { @apply button-target-sized; }
+@utility size-10 { @apply button-target-sized; }
+@utility size-11 { @apply button-target-sized; }
+@utility size-touch { @apply button-target-sized; }
+@utility size-touch-lg { @apply button-target-sized; }
 
 /* Reserve the transparent part of a touch target in the layout so that
    neighbouring controls cannot claim the same tap. Utilities for explicitly
@@ -148,12 +163,12 @@ html[data-iori-ios-web] :is(input, textarea) {
 }
 
 html[data-iori-mobile="true"] [data-slot="sheet-close"] {
-  min-height: 44px;
-  min-width: 44px;
+  --target-margin: 0px;
+  min-height: var(--spacing-touch-lg);
+  min-width: var(--spacing-touch-lg);
 }
 
-html[data-iori-mobile="true"]
-  body:not(:has(.has-window-chrome))
+html[data-iori-mobile="true"]:not([data-iori-window-chrome])
   [data-slot="dialog-content"]:not(.dialog-full-screen) {
   left: calc(var(--iori-safe-left) + var(--iori-safe-width) / 2);
   top: calc(var(--iori-safe-top) + var(--iori-safe-height) / 2);
@@ -169,7 +184,7 @@ html[data-iori-mobile="true"]
     }
   }
 
-  &:has(> [data-slot="command"]) {
+  &[data-command-dialog] {
     top: calc(var(--iori-safe-top) + 1.5rem);
     left: calc(var(--iori-safe-left) + 0.75rem);
     right: calc(var(--iori-safe-right) + 0.75rem);
@@ -177,11 +192,28 @@ html[data-iori-mobile="true"]
   }
 }
 
-@theme inline {
-  /* Touch targets keep their minimum size even when the user scales text down. */
+/* Keep these as variables in generated utilities so changing density updates
+   existing rows. Desktop rows scale with text, touch targets stay in px. */
+@theme static {
+  --spacing-row-dense: 1.5rem;
+  --spacing-row: 1.75rem;
   --spacing-touch: 40px;
   --spacing-touch-lg: 44px;
+}
 
+html[data-iori-density="compact"] {
+  --spacing-row-dense: 1.375rem;
+  --spacing-row: 1.5rem;
+  --spacing-touch: 36px;
+}
+
+html[data-iori-density="comfortable"] {
+  --spacing-row-dense: 1.75rem;
+  --spacing-row: 2rem;
+  --spacing-touch: 44px;
+}
+
+@theme inline {
   /* QR codes and controls on their white backdrop stay legible in both themes. */
   --color-qr-paper: #fff;
   --color-qr-ink: #171717;
@@ -657,6 +689,15 @@ html[data-iori-mobile="true"]
   }
 }
 
+@keyframes progress-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(300%);
+  }
+}
+
 @keyframes skeleton-fade {
   0%,
   100% {
@@ -708,9 +749,14 @@ html[data-input-modality="pointer"]
   }
 }
 
-.has-window-chrome,
-body:has(.has-window-chrome) {
-  --window-controls-width: 138px;
+/* Radix mounts overlays as siblings of the app root. */
+#root:has(
+    ~ [data-slot="dialog-overlay"],
+    ~ [data-slot="sheet-overlay"],
+    ~ [data-slot="alert-dialog-overlay"]
+  ) .window-drag-strip {
+  pointer-events: auto;
+  z-index: 100;
 }
 
 .has-window-chrome .mobile-location {
@@ -726,20 +772,20 @@ body:has(.has-window-chrome) {
   align-self: stretch;
 }
 
-body:has(.has-window-chrome) [data-slot="sheet-content"][data-side="left"],
-body:has(.has-window-chrome) [data-slot="sheet-content"][data-side="right"],
-body:has(.has-window-chrome) [data-slot="sidebar"][data-mobile="true"] {
+html[data-iori-window-chrome] [data-slot="sheet-content"][data-side="left"],
+html[data-iori-window-chrome] [data-slot="sheet-content"][data-side="right"],
+html[data-iori-window-chrome] [data-slot="sidebar"][data-mobile="true"] {
   top: var(--window-caption-height);
   height: calc(100dvh - var(--window-caption-height));
 }
 
-body:has(.has-window-chrome) [data-slot="dialog-content"] {
+html[data-iori-window-chrome] [data-slot="dialog-content"] {
   top: calc(50% + var(--window-caption-height) / 2);
   max-height: calc(100dvh - 2rem - var(--window-caption-height));
 }
 
 @media (max-width: 767px) {
-  body:has(.has-window-chrome) .dialog-full-screen[data-slot="dialog-content"] {
+  html[data-iori-window-chrome] .dialog-full-screen[data-slot="dialog-content"] {
     top: var(--window-caption-height);
     height: calc(100dvh - var(--window-caption-height));
     max-height: none;

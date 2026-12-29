@@ -302,26 +302,23 @@ export function GitImageDiff({
             data-iori-part="git-image-expanded"
           >
             <div className="flex min-h-9 min-w-0 flex-none items-center gap-1 border-b border-border px-1.5 pointer-coarse:min-h-11">
-              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1">
+              <div className="button-target-group flex min-w-0 flex-1 flex-wrap items-center gap-x-1">
                 {sides.length > 1 && (
                   <ToggleGroup
                     type="single"
                     value={opened}
-                    size="sm"
                     onValueChange={(value) => {
                       if (value) setOpened(value as GitImageSide);
                     }}
                   >
                     <ToggleGroupItem
                       value="old"
-                      className="[@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:px-3"
                       data-iori-action="git-image-before"
                     >
                       {t("Before")}
                     </ToggleGroupItem>
                     <ToggleGroupItem
                       value="new"
-                      className="[@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:px-3"
                       data-iori-action="git-image-after"
                     >
                       {t("After")}
@@ -334,7 +331,6 @@ export function GitImageDiff({
                 ref={closeRef}
                 variant="ghost"
                 size="icon"
-                className="[@media(pointer:coarse)]:size-11"
                 data-iori-action="git-image-close"
                 aria-label={t("Close")}
                 title={t("Close")}

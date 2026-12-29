@@ -5,6 +5,32 @@ import { mkdir, writeFile, readFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { CliNotification } from "../../../packages/protocol/src/index.ts";
 
+export function textContrast(target: Locator) {
+  return target.evaluate((match) => {
+    // Convert the actual theme colors (including OKLCH) to sRGB for WCAG.
+    const context = document.createElement("canvas").getContext("2d")!;
+    const luminance = (color: string) => {
+      context.fillStyle = color;
+      context.fillRect(0, 0, 1, 1);
+      const [r, g, b] = Array.from(
+        context.getImageData(0, 0, 1, 1).data,
+        (byte) => {
+          const c = byte / 255;
+          return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+        },
+      );
+      return r * 0.2126 + g * 0.7152 + b * 0.0722;
+    };
+    const background = luminance(getComputedStyle(match).backgroundColor);
+    const text = luminance(
+      getComputedStyle(match.firstElementChild ?? match).color,
+    );
+    return (
+      (Math.max(background, text) + 0.05) / (Math.min(background, text) + 0.05)
+    );
+  });
+}
+
 /** Read the reference row once. Match other tabs against it with toHaveCSS. */
 export function selectionStyle(active: Locator) {
   return active.evaluate((row) => {
@@ -207,6 +233,17 @@ export async function putClipboardImage(page: Page, png: Buffer) {
       }),
     ]);
   }, Array.from(png));
+}
+
+export async function buttonTargetSize(target: Locator) {
+  return target.evaluate((el) => {
+    const rect = el.getBoundingClientRect();
+    const after = getComputedStyle(el, "::after");
+    return {
+      width: Math.max(rect.width, parseFloat(after.minWidth) || 0),
+      height: Math.max(rect.height, parseFloat(after.minHeight) || 0),
+    };
+  });
 }
 
 async function touchTarget(target: Locator) {

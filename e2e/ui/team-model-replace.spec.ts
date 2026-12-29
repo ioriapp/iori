@@ -119,6 +119,7 @@ test(
     await expect(
       page
         .getByRole("dialog", { name: "Team history" })
+        .getByRole("button")
         .getByText(
           "Replaced model: Studio CLI › atlas → Studio CLI › nova (1)",
           { exact: true },
@@ -200,7 +201,7 @@ test(
 );
 
 test(
-  "候補からこのチームのみの置換を下書きに反映し、元に戻す",
+  "候補からこのチームのみの置換を下書きに反映し、確認して破棄する",
   { tag: "@desktop" },
   async ({ page, registeredApp: app }) => {
     await workerTeam(app, "Development");
@@ -220,7 +221,10 @@ test(
       .getByRole("button", { name: "Replace 1 (apply to draft)" })
       .click();
     const save = page.getByRole("button", { name: "Save", exact: true });
-    const undo = page.getByRole("button", { name: "Undo", exact: true });
+    const undo = page.getByRole("button", {
+      name: "Discard changes",
+      exact: true,
+    });
     const model = page.getByRole("combobox", { name: /^CLI and model:/ });
     await expect(save).toBeEnabled();
     await expect(undo).toBeEnabled();
@@ -229,6 +233,11 @@ test(
       page.getByText("Replaced 1 place in the draft.", { exact: true }),
     ).toBeVisible();
     await undo.click();
+    const discard = page.getByRole("dialog", { name: "Discard changes?" });
+    await discard.getByRole("button", { name: "Cancel" }).click();
+    await expect(model).toHaveText("Studio CLI › nova");
+    await undo.click();
+    await discard.getByRole("button", { name: "Discard changes" }).click();
     await expect(model).toHaveText("Studio CLI › atlas");
     await expect(save).toBeDisabled();
   },

@@ -36,6 +36,7 @@ import {
 import type { HostStore, StoreContext } from "../store.ts";
 import type { TerminalManager } from "../terminal/manager.ts";
 import type { TeamManager } from "../teams/manager.ts";
+import { discoverRepository } from "../git-reading.ts";
 import { dueSchedules, nextSchedule } from "./schedule.ts";
 import { AutomationWebhookServer } from "./webhook.ts";
 import { webhookInstruction } from "./received.ts";
@@ -137,12 +138,14 @@ export class AutomationManager {
         }
       }).catch(() => {});
     }
+    const terminals = this.terminals().publicList();
     return {
       timeZone: this.timeZone,
       webhook: this.#webhook.info(),
       automations: this.store.automations().map((automation) => ({
         ...automation,
         lastRun: this.store.latestAutomationRun(automation.id),
+        ...(this.#busy(automation, terminals) ? { busy: true } : {}),
         ...(this.#issueErrors.has(automation.id)
           ? { issueError: this.#issueErrors.get(automation.id) }
           : {}),
@@ -176,9 +179,32 @@ export class AutomationManager {
           ? { ok: true, result: { automation: old } }
           : { ok: true, result: { conflict: "changed", current: old } };
       }
+      if (
+        definition.enabled ||
+        old?.cwd !== definition.cwd ||
+        !isDeepStrictEqual(old.issue, definition.issue)
+      ) {
+        const folder = await stat(definition.cwd).catch(() => undefined);
+        if (!folder?.isDirectory())
+          return { ok: false, error: { code: "path_not_found" } };
+        if (
+          definition.issue &&
+          !(await discoverRepository(definition.cwd).catch(() => undefined))
+        )
+          return { ok: false, error: { code: "not_git_repository" } };
+      }
+      const scheduleChanged = !isDeepStrictEqual(
+        old?.schedule,
+        definition.schedule,
+      );
+      if (
+        definition.schedule.kind === "once" &&
+        (scheduleChanged || (definition.enabled && !old?.enabled)) &&
+        !(definition.schedule.at > Date.now())
+      )
+        return { ok: false, error: { code: "schedule_in_past" } };
       const nextAt =
-        old &&
-        JSON.stringify(old.schedule) === JSON.stringify(definition.schedule)
+        old && !scheduleChanged
           ? old.nextAt
           : definition.schedule.kind === "once"
             ? definition.schedule.at
@@ -650,8 +676,10 @@ export class AutomationManager {
     this.publish({ type: "automation.changed" });
     return run;
   }
-  #busy(automation: Automation): boolean {
-    const terminals = this.terminals().publicList();
+  #busy(
+    automation: Automation,
+    terminals = this.terminals().publicList(),
+  ): boolean {
     if (!terminals.ok) return false;
     return terminals.result.terminals.some((terminal) => {
       if (terminal.teamChild || terminal.setup?.state === "failed")

@@ -156,6 +156,8 @@ export function GitRemoteBar({
 export type GitCommitBoxProps = {
   locale: string;
   stagedCount: number;
+  canStageAll?: boolean;
+  onStageAll?: () => Promise<boolean>;
   hasUpstream: boolean;
   ahead?: number;
   busy?: GitRemoteBarProps["busy"];
@@ -171,6 +173,8 @@ export type GitCommitBoxProps = {
 export function GitCommitBox({
   locale,
   stagedCount,
+  canStageAll,
+  onStageAll,
   hasUpstream,
   ahead,
   busy = null,
@@ -212,10 +216,12 @@ export function GitCommitBox({
     onAmendChange(next);
   };
 
-  const submit = async () => {
-    if (!canCommit) return;
+  const submit = async (all = false) => {
+    if (all ? submitting || !message.trim() || !canStageAll : !canCommit)
+      return;
     setLocalBusy(true);
     try {
+      if (all && !(await onStageAll?.())) return;
       const ok = await onCommit(message.trim(), amend);
       if (ok) {
         onMessageChange("");
@@ -263,7 +269,7 @@ export function GitCommitBox({
           disabled={!canCommit}
           title={!stagedCount && !amend ? t("No staged changes") : undefined}
           data-iori-action="git-commit-submit"
-          className="h-8 flex-1 rounded-r-none px-2 mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
+          className="flex-1 rounded-r-none px-2"
           onClick={() => void submit()}
         >
           {amend ? "amend" : "commit"}
@@ -272,11 +278,10 @@ export function GitCommitBox({
           <DropdownMenuTrigger asChild>
             <Button
               type="button"
-              size="icon"
               disabled={submitting}
               aria-label={t("Amend last commit")}
               title={t("Amend last commit")}
-              className="rounded-l-none border-l-primary-foreground/40 mobile:size-11 [@media(pointer:coarse)]:size-11"
+              className="w-7 rounded-l-none border-l-primary-foreground/40 px-0"
             >
               <ChevronDown />
             </Button>
@@ -294,6 +299,21 @@ export function GitCommitBox({
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
+      {!stagedCount && !amend && (
+        <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-muted-foreground">
+          {t("No changes are staged.")}
+          {canStageAll && (
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={submitting || !message.trim()}
+              onClick={() => void submit(true)}
+            >
+              {t("Stage all and commit")}
+            </Button>
+          )}
+        </div>
+      )}
       {amend && (
         <div
           role="note"

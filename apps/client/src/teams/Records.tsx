@@ -1,6 +1,14 @@
 import { ItemButton } from "../components/ui/item-button.tsx";
-import { useEffect, useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, History } from "lucide-react";
+import {
+  type RefObject,
+  useImperativeHandle,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { ArrowLeft, ArrowDown, ArrowUp, History } from "lucide-react";
 import {
   definitionOrder,
   summarizeRecords,
@@ -34,6 +42,14 @@ import {
   type ComparisonAxis,
 } from "./records/ComparisonChart.tsx";
 import { RecordDetail } from "./records/RecordDetail.tsx";
+import { useWebBackDepth } from "../hooks/use-web-back.ts";
+import {
+  firstAcceptance,
+  reconcileSelection,
+  recordsLayout,
+  recordsResult,
+  type RecordsSelection,
+} from "./records/comparison.ts";
 
 function Filter({
   label,
@@ -52,7 +68,7 @@ function Filter({
       <Select value={value} onValueChange={onChange}>
         <SelectTrigger
           aria-label={label}
-          className="h-8 w-auto min-w-22 max-w-full text-xs mobile:min-h-10 mobile:w-full mobile:min-w-0"
+          className="w-auto min-w-22 max-w-full text-xs mobile:w-full mobile:min-w-0"
         >
           <SelectValue />
         </SelectTrigger>
@@ -94,11 +110,21 @@ function readPreferences(host: string): RecordsPreferences {
   }
 }
 
+export type RecordsSnapshot = {
+  host: string;
+  filter: string;
+  data: RecordsData;
+};
+
 export function Records(props: Parameters<typeof HostRecords>[0]) {
   return <HostRecords key={props.host} {...props} />;
 }
 
 function HostRecords({
+  mobileBack,
+  closeRecord,
+  snapshot,
+  onLoaded,
   host,
   active,
   t: translate,
@@ -106,6 +132,10 @@ function HostRecords({
   onOpenTerminal,
   registerBack,
 }: {
+  mobileBack?: RefObject<HTMLButtonElement | null>;
+  closeRecord: RefObject<(() => void) | undefined>;
+  snapshot?: RecordsSnapshot;
+  onLoaded: (snapshot: RecordsSnapshot) => void;
   host: string;
   active: boolean;
   t: (key: string) => string;
@@ -120,10 +150,10 @@ function HostRecords({
       .filter(Boolean)
       .join(" · ");
   const [preferences, setPreferences] = useState(() => readPreferences(host));
-  const { axis, custom, startDate, endDate } = preferences;
+  const { axis, custom, startDate, endDate, filter: savedFilter } = preferences;
   const filter = useMemo<RecordsFilter>(
     () => ({
-      ...preferences.filter,
+      ...savedFilter,
       ...(custom
         ? {
             days: undefined,
@@ -136,7 +166,7 @@ function HostRecords({
           }
         : {}),
     }),
-    [preferences],
+    [savedFilter, custom, startDate, endDate],
   );
 
   useEffect(() => {
@@ -147,17 +177,50 @@ function HostRecords({
     }
   }, [host, preferences]);
 
-  const [data, setData] = useState<RecordsData>();
-  const [loading, setLoading] = useState(true);
-  const [failed, setFailed] = useState(false);
+  // A page change unmounts Records. Restore only the same Host and query.
+  const query = JSON.stringify(filter);
+  const [result, setResult] = useState(() =>
+    recordsResult(
+      query,
+      undefined,
+      snapshot?.host === host && snapshot.filter === query
+        ? snapshot.data
+        : undefined,
+    ),
+  );
+  const currentResult =
+    result.query === query ? result : recordsResult(query, result);
+  if (currentResult !== result) setResult(currentResult);
+  const { data, failed, teams } = currentResult;
   const [retry, setRetry] = useState(0);
-  const [candidateId, setCandidateId] = useState<string>();
-  const [expanded, setExpanded] = useState<string>();
+  const [selection, setSelection] = useState<RecordsSelection>();
+  const root = useRef<HTMLElement>(null);
+  const returnFocus = useRef<HTMLElement | null>(null);
+  const [layout, setLayout] =
+    useState<ReturnType<typeof recordsLayout>>("table");
+  const split = layout === "split";
+  const cards = layout === "cards";
+
+  useLayoutEffect(() => {
+    const element = root.current!;
+    const measure = (width: number) => {
+      if (width) setLayout(recordsLayout(width));
+    };
+    measure(element.getBoundingClientRect().width);
+    const observer = new ResizeObserver(([entry]) =>
+      measure(entry!.contentRect.width),
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     if (!active) return;
     let current = true;
-    setLoading(true);
+    const fail = () => {
+      if (current)
+        setResult((previous) => recordsResult(query, previous, "failed"));
+    };
     void connection
       .requestHost(host, "teams.records", filter)
       .then((result) => {
@@ -184,40 +247,20 @@ function HostRecords({
               filter: { ...value.filter, version: undefined },
             }));
           } else {
-            setData(result.result);
+            setResult(recordsResult(query, undefined, result.result));
+            onLoaded({
+              host,
+              filter: query,
+              data: result.result,
+            });
           }
-          setFailed(false);
-        } else {
-          setFailed(true);
-        }
-        setLoading(false);
+        } else fail();
       })
-      .catch(() => {
-        if (current) {
-          setFailed(true);
-          setLoading(false);
-        }
-      });
+      .catch(fail);
     return () => {
       current = false;
     };
-  }, [host, filter, active, retry]);
-
-  useEffect(() => {
-    if (!active || !registerBack) return;
-    registerBack(() => {
-      if (expanded) {
-        setExpanded(undefined);
-        return true;
-      }
-      if (candidateId) {
-        setCandidateId(undefined);
-        return true;
-      }
-      return false;
-    });
-    return () => registerBack(() => false);
-  }, [active, registerBack, candidateId, expanded]);
+  }, [host, filter, query, active, retry, onLoaded]);
 
   const [sort, setSort] = useState<{ column: number; descending: boolean }>({
     column: 0,
@@ -242,6 +285,8 @@ function HostRecords({
       .forEach((row, index) => numbers.set(row.key, index + 1));
   }
   const rows = [...defaultRows].sort((a, b) => {
+    const roleOrder = compareRoles(a.role, b.role);
+    if (roleOrder) return roleOrder;
     const value = (row: typeof a) =>
       [
         candidateLabel(row),
@@ -268,12 +313,61 @@ function HostRecords({
 
   const measured = (value: string | undefined, count: number, total: number) =>
     recordMeasurement(value, count, total, language, "measurement");
-  const selectCandidate = (key: string) => {
-    setCandidateId(key);
-    setExpanded(undefined);
+  const currentSelection = reconcileSelection(
+    selection,
+    rows.map((row) => row.key),
+    split,
+  );
+  if (selection !== currentSelection) setSelection(currentSelection);
+  const selected = rows.find((row) => row.key === currentSelection?.key);
+  const detailOpen = !!currentSelection?.detailOpen;
+  const selectCandidate = (key: string, trigger: HTMLElement | null) => {
+    if (split && selected?.key === key) return;
+    if (!split) returnFocus.current = trigger;
+    setSelection({ key, detailOpen: !split });
   };
-  const selected = rows.find((row) => row.key === candidateId);
-  const team = data?.teams.find((entry) => entry.id === filter.teamId);
+  const closeDetail = () =>
+    setSelection(
+      (previous) => previous && { key: previous.key, detailOpen: false },
+    );
+
+  const back = useRef<HTMLButtonElement>(null);
+  useImperativeHandle(
+    closeRecord,
+    () => (detailOpen ? closeDetail : undefined),
+    [detailOpen],
+  );
+  useLayoutEffect(() => {
+    if (detailOpen)
+      (mobileBack ?? back).current?.focus({ preventScroll: true });
+  }, [detailOpen, mobileBack]);
+
+  // The comparison remains laid out underneath the standalone detail, including
+  // its scroll containers. Returning focus must not scroll the row into view.
+  useLayoutEffect(() => {
+    if (detailOpen || !returnFocus.current) return;
+    returnFocus.current.focus({ preventScroll: true });
+    returnFocus.current = null;
+  }, [detailOpen]);
+
+  useWebBackDepth(
+    active && detailOpen ? (currentSelection?.expanded ? 2 : 1) : 0,
+  );
+  useEffect(() => {
+    if (!active || !registerBack) return;
+    registerBack(() => {
+      if ((split || detailOpen) && currentSelection?.expanded) {
+        setSelection({ ...currentSelection, expanded: undefined });
+        return true;
+      }
+      if (!detailOpen) return false;
+      closeDetail();
+      return true;
+    });
+    return () => registerBack(() => false);
+  }, [active, registerBack, currentSelection, detailOpen, split]);
+
+  const team = teams.find((entry) => entry.id === filter.teamId);
   const columns = [
     "Tasks",
     "Agents",
@@ -296,7 +390,6 @@ function HostRecords({
         difficulty: next.difficulty,
       },
     }));
-    setExpanded(undefined);
   };
 
   const hasFilters =
@@ -310,30 +403,29 @@ function HostRecords({
       startDate: "",
       endDate: "",
     }));
-    setExpanded(undefined);
   };
 
   const viewMode: AsyncViewMode =
     data === undefined
       ? failed
         ? "error"
-        : loading
-          ? "loading"
-          : "empty"
+        : "loading"
       : rows.length === 0
         ? "empty"
         : "ready";
 
   return (
     <section
-      className="flex min-h-full w-full flex-col bg-background text-foreground desktop:h-full desktop:min-h-0 desktop:flex-row"
+      ref={root}
+      className="relative flex h-full min-h-0 w-full overflow-hidden bg-background text-foreground"
       data-iori-view="records"
     >
       <div
         data-iori-records-main
+        inert={detailOpen}
         className={cn(
-          "min-w-0 flex-1 px-4 py-5 pb-8 desktop:overflow-auto desktop:px-6 short-landscape:pt-2",
-          selected && "mobile:hidden desktop:px-4",
+          "min-w-0 flex-1 overflow-auto px-4 pt-5 pb-8 desktop:px-6 short-landscape:pt-2 [scrollbar-gutter:stable]",
+          detailOpen && "invisible",
         )}
       >
         <div className="flex w-full min-w-0 flex-col gap-5 short-landscape:gap-2">
@@ -370,7 +462,6 @@ function HostRecords({
                           : (Number(value) as 7 | 30 | 90),
                     },
                   }));
-                  setExpanded(undefined);
                 }}
               />
               {custom && (
@@ -424,7 +515,7 @@ function HostRecords({
               value={filter.teamId ?? "all"}
               options={[
                 ["all", t("All")],
-                ...(data?.teams ?? []).flatMap((entry) =>
+                ...teams.flatMap((entry) =>
                   entry.name
                     ? [[entry.id, entry.name] as [string, string]]
                     : [],
@@ -490,6 +581,34 @@ function HostRecords({
                 }))
               }
             />
+            {cards && (
+              <div className="flex min-w-0 items-end gap-1 mobile:col-span-full">
+                <Filter
+                  label={t("Sort")}
+                  value={String(sort.column)}
+                  options={["Candidate", ...columns].map((column, index) => [
+                    String(index),
+                    t(column),
+                  ])}
+                  onChange={(value) =>
+                    setSort({ column: Number(value), descending: false })
+                  }
+                />
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="mobile:w-10"
+                  aria-label={t(
+                    sort.descending ? "Sort ascending" : "Sort descending",
+                  )}
+                  onClick={() =>
+                    setSort({ ...sort, descending: !sort.descending })
+                  }
+                >
+                  {sort.descending ? <ArrowDown /> : <ArrowUp />}
+                </Button>
+              </div>
+            )}
           </div>
 
           {failed && data !== undefined && (
@@ -539,85 +658,90 @@ function HostRecords({
                     rows={defaultRows.filter((row) => row.role === role)}
                     numbers={numbers}
                     axis={axis}
+                    selectedKey={selected?.key}
                     onSelect={selectCandidate}
                     t={t}
                   />
-                  <div className="min-w-0 desktop:overflow-x-auto">
+                  <div className="min-w-0 overflow-x-auto">
                     <div
-                      className="flex flex-col divide-y divide-border-subtle border-y border-border desktop:grid desktop:grid-cols-[minmax(9rem,2fr)_repeat(9,minmax(max-content,1fr))] desktop:gap-x-2 desktop:divide-y-0 desktop:border-t-0 desktop:border-b-0"
+                      className={
+                        cards
+                          ? "flex flex-col divide-y divide-border-subtle border-y border-border"
+                          : "grid grid-cols-[minmax(9rem,2fr)_repeat(9,minmax(max-content,1fr))] gap-x-2"
+                      }
                       role="table"
                       aria-label={role ?? "Records"}
                     >
-                      <div
-                        className="hidden items-center border-b border-border pb-2.5 text-2xs font-medium text-muted-foreground desktop:col-span-full desktop:grid desktop:grid-cols-subgrid"
-                        role="row"
-                      >
-                        {["Candidate", ...columns].map((column, index) => (
-                          <div
-                            key={column}
-                            role="columnheader"
-                            className={cn(
-                              "min-w-0 wrap-anywhere",
-                              index === 0 &&
-                                "desktop:sticky desktop:left-0 desktop:z-1 desktop:bg-background",
-                              index > 0 && "text-right whitespace-nowrap",
-                            )}
-                            aria-sort={
-                              sort.column === index
-                                ? sort.descending
-                                  ? "descending"
-                                  : "ascending"
-                                : undefined
-                            }
-                          >
-                            <ItemButton
-                              kind="row"
+                      {!cards && (
+                        <div
+                          className="col-span-full grid grid-cols-subgrid items-center border-b border-border pb-2.5 text-2xs font-medium text-muted-foreground"
+                          role="row"
+                        >
+                          {["Candidate", ...columns].map((column, index) => (
+                            <div
+                              key={column}
+                              role="columnheader"
                               className={cn(
-                                "w-full items-center gap-0.5 rounded-xs hover:text-foreground",
-                                index > 0 &&
-                                  "justify-end text-right whitespace-nowrap",
+                                "min-w-0 wrap-anywhere",
+                                index === 0 &&
+                                  "sticky left-0 z-1 bg-background",
+                                index > 0 && "text-right whitespace-nowrap",
                               )}
-                              aria-label={`${t(column)}: ${t(sort.column === index && !sort.descending ? "Sort descending" : "Sort ascending")}`}
-                              onClick={() =>
-                                setSort({
-                                  column: index,
-                                  descending:
-                                    sort.column === index
-                                      ? !sort.descending
-                                      : false,
-                                })
+                              aria-sort={
+                                sort.column === index
+                                  ? sort.descending
+                                    ? "descending"
+                                    : "ascending"
+                                  : undefined
                               }
                             >
-                              <span className="relative min-w-0">
-                                {t(column)}
-                                <span
-                                  className={cn(
-                                    "absolute top-1/2 inline-flex w-3 -translate-y-1/2",
-                                    index > 0 ? "-left-3.5" : "-right-3.5",
-                                  )}
-                                  aria-hidden="true"
-                                >
-                                  {sort.column === index &&
-                                    (sort.descending ? (
-                                      <ArrowDown className="size-3" />
-                                    ) : (
-                                      <ArrowUp className="size-3" />
-                                    ))}
+                              <ItemButton
+                                kind="row"
+                                className={cn(
+                                  "w-full items-center gap-0.5 rounded-xs hover:text-foreground",
+                                  index > 0 &&
+                                    "justify-end text-right whitespace-nowrap",
+                                )}
+                                aria-label={`${t(column)}: ${t(sort.column === index && !sort.descending ? "Sort descending" : "Sort ascending")}`}
+                                onClick={() =>
+                                  setSort({
+                                    column: index,
+                                    descending:
+                                      sort.column === index
+                                        ? !sort.descending
+                                        : false,
+                                  })
+                                }
+                              >
+                                <span className="relative min-w-0">
+                                  {t(column)}
+                                  <span
+                                    className={cn(
+                                      "absolute top-1/2 inline-flex w-3 -translate-y-1/2",
+                                      index > 0 ? "-left-3.5" : "-right-3.5",
+                                    )}
+                                    aria-hidden="true"
+                                  >
+                                    {sort.column === index &&
+                                      (sort.descending ? (
+                                        <ArrowDown className="size-3" />
+                                      ) : (
+                                        <ArrowUp className="size-3" />
+                                      ))}
+                                  </span>
                                 </span>
-                              </span>
-                            </ItemButton>
-                          </div>
-                        ))}
-                      </div>
+                              </ItemButton>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                       {rows
                         .filter((row) => row.role === role)
                         .map((row) => {
                           const values = [
                             String(row.tasks),
                             String(row.agents),
-                            row.decided
-                              ? `${row.firstAccepted}/${row.decided} · ${Math.round((row.firstAccepted / row.decided) * 100)}%`
-                              : undefined,
+                            firstAcceptance(row),
                             (row.revisions / row.agents).toFixed(1),
                             String(row.rejected),
                             row.time === undefined
@@ -650,17 +774,34 @@ function HostRecords({
                             <div
                               role="row"
                               className={cn(
-                                "grid w-full cursor-pointer grid-cols-1 gap-1.5 px-1 py-3 text-left text-xs tabular-nums transition-colors desktop:col-span-full desktop:grid-cols-subgrid desktop:items-center desktop:gap-y-0 desktop:border-b desktop:border-border-subtle desktop:px-0 desktop:py-3",
+                                "group/record grid w-full cursor-pointer py-3 text-left text-xs tabular-nums transition-colors",
+                                cards
+                                  ? "grid-cols-1 gap-1.5 px-1"
+                                  : "col-span-full grid-cols-subgrid items-center border-b border-border-subtle",
                                 isSelected
-                                  ? "bg-primary/14"
-                                  : "bg-transparent [@media(hover:hover)]:hover:bg-accent/40",
+                                  ? "bg-primary/14 dark:bg-primary/22"
+                                  : "hover:bg-accent/40",
                               )}
                               key={row.key}
                               data-iori-record-candidate={row.candidate.cli}
-                              onClick={() => selectCandidate(row.key)}
+                              aria-selected={isSelected}
+                              onClick={(event) =>
+                                selectCandidate(
+                                  row.key,
+                                  event.currentTarget.querySelector("button"),
+                                )
+                              }
                             >
                               <span
-                                className="flex min-w-0 flex-col gap-1 desktop:sticky desktop:left-0 desktop:z-1 desktop:self-stretch desktop:justify-center desktop:bg-background"
+                                className={cn(
+                                  "flex min-w-0 flex-col gap-1",
+                                  !cards && [
+                                    "sticky left-0 z-1 self-stretch justify-center bg-background before:absolute before:inset-0 before:-z-1 before:transition-colors",
+                                    isSelected
+                                      ? "before:bg-primary/14 dark:before:bg-primary/22"
+                                      : "group-hover/record:before:bg-accent/40",
+                                  ],
+                                )}
                                 role="cell"
                               >
                                 <ItemButton
@@ -689,24 +830,29 @@ function HostRecords({
                               </span>
                               {values.map((value, index) => (
                                 <span
-                                  className="flex min-w-0 justify-between gap-3 text-xs tabular-nums desktop:block desktop:text-right desktop:text-2xs desktop:whitespace-nowrap"
+                                  className={
+                                    cards
+                                      ? "flex min-w-0 justify-between gap-3 text-xs"
+                                      : "min-w-0 text-right text-2xs whitespace-nowrap"
+                                  }
                                   role="cell"
                                   key={columns[index]}
                                 >
-                                  <span className="text-muted-foreground desktop:hidden">
-                                    {t(columns[index]!)}
-                                  </span>
+                                  {cards && (
+                                    <span className="text-muted-foreground">
+                                      {t(columns[index]!)}
+                                    </span>
+                                  )}
                                   {value !== undefined && (
                                     <span
                                       className={cn(
-                                        index === 2 &&
-                                          "relative inline-block desktop:items-end",
+                                        index === 2 && "relative inline-block",
                                       )}
                                     >
                                       {value}
-                                      {index === 2 && (
+                                      {!cards && index === 2 && (
                                         <span
-                                          className="absolute top-[calc(100%+0.25rem)] right-0 hidden h-1 w-full max-w-18 overflow-hidden rounded-sm bg-muted desktop:block"
+                                          className="absolute top-[calc(100%+0.25rem)] right-0 h-1 w-full max-w-18 overflow-hidden rounded-sm bg-muted"
                                           aria-hidden="true"
                                         >
                                           <span
@@ -732,21 +878,46 @@ function HostRecords({
           </AsyncState>
         </div>
       </div>
-      {selected && (
-        <RecordDetail
-          host={host}
-          selected={selected}
-          tasks={data?.tasks ?? []}
-          expanded={expanded}
-          onExpandedChange={setExpanded}
-          onClose={() => {
-            setCandidateId(undefined);
-            setExpanded(undefined);
-          }}
-          onOpenTerminal={onOpenTerminal}
-          t={t}
-          language={language}
-        />
+      {(split || detailOpen) && (
+        <div
+          className={
+            split
+              ? "w-1/3 min-w-85 max-w-92 shrink-0 border-l border-border"
+              : "absolute inset-0 flex flex-col bg-background"
+          }
+        >
+          {!split && !mobileBack && (
+            <div className="flex h-9 shrink-0 items-center border-b border-border px-6 pointer-coarse:min-h-11">
+              <Button
+                ref={back}
+                type="button"
+                variant="outline"
+                aria-label={`${t("Back")} · ${t("Records")}`}
+                onClick={closeDetail}
+              >
+                <ArrowLeft className="size-4" aria-hidden="true" />
+                {t("Records")}
+              </Button>
+            </div>
+          )}
+          {selected && currentSelection && (
+            <RecordDetail
+              key={selected.key}
+              axis={axis}
+              split={split}
+              host={host}
+              selected={selected}
+              tasks={data?.tasks ?? []}
+              expanded={currentSelection.expanded}
+              onExpandedChange={(expanded) =>
+                setSelection({ ...currentSelection, expanded })
+              }
+              onOpenTerminal={onOpenTerminal}
+              t={t}
+              language={language}
+            />
+          )}
+        </div>
       )}
     </section>
   );

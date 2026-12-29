@@ -48,6 +48,7 @@ export function PathMenu({
   children,
   path,
   relativePath,
+  mobileTitle,
   lines,
   editorPosition,
   editorGroupLabel,
@@ -63,6 +64,7 @@ export function PathMenu({
   path: string;
   /** Path relative to the open folder, for "Copy relative path". */
   relativePath?: string;
+  mobileTitle?: string;
   /** 1-based line or line range for "Copy path with line"; omitted for a whole file. */
   lines?: { start: number; end: number };
   editorPosition?: { line?: number; column?: number };
@@ -221,6 +223,11 @@ export function PathMenu({
           event.preventDefault();
         }}
       >
+        {mobileTitle && (
+          <ContextMenuLabel className="hidden max-w-[calc(100vw-2rem)] whitespace-pre-wrap wrap-anywhere mobile:block pointer-coarse:block">
+            {mobileTitle}
+          </ContextMenuLabel>
+        )}
         {leading.map(renderAction)}
         {leading.length > 0 && <ContextMenuSeparator />}
         <ContextMenuItem

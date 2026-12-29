@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { mkdir } from "node:fs/promises";
 import type { Locator, Page } from "@playwright/test";
 import {
   type App,
@@ -272,30 +273,71 @@ async function openPendingFolderPicker(page: Page, app: App) {
 }
 
 test(
-  "最近使ったフォルダーの取得中からタブと検索欄とキャンセルの位置を保つ",
+  "フォルダーの読み込みとタブ切替、複数件・1件・0件への絞り込みで外枠と一覧、キャンセルを動かさない",
   desktop,
   async ({ page, registeredApp: app, claudeConfigDir }) => {
     await prepareSessions(app, claudeConfigDir, 1);
-    const { picker, browse, tabsUnmoved } = await openPendingFolderPicker(
-      page,
-      app,
-    );
-    const fieldsUnmoved = await track(
-      picker.getByRole("searchbox", { name: "Search recent folders" }),
-      button(picker, "Cancel"),
-    );
+    for (let i = 10; i < 26; i++) {
+      const folder = `${app.folder}/release-${i}`;
+      await mkdir(folder);
+      await writeSession(claudeConfigDir, folder, `session-${i}`, "Review");
+    }
+    await app.faults.hold("folders.browse");
+    const { picker, recent, browse, tabsUnmoved } =
+      await openPendingFolderPicker(page, app);
+    const search = picker.getByRole("searchbox", {
+      name: "Search recent folders",
+    });
+    const searchPosition = await measure(search);
+    const cancel = await measure(button(picker, "Cancel"));
+    const list = picker.getByRole("tabpanel").locator("[aria-busy]");
+    const { height } = (await picker.boundingBox())!;
+    const { y } = await measure(list);
+    const rowWidth = (await picker.getByRole("status").boundingBox())!.width;
+    const checkLayout = async () => {
+      await tabsUnmoved();
+      await cancel.expectUnmoved();
+      expect((await picker.boundingBox())!.height).toBe(height);
+      expect((await list.boundingBox())!.y).toBe(y);
+      await expect(list).toHaveJSProperty("clientWidth", rowWidth);
+    };
+    const checkRows = async (rows: Locator, count: number) => {
+      await expect(rows).toHaveCount(count);
+      await checkLayout();
+      expect((await rows.first().boundingBox())!.width).toBe(rowWidth);
+    };
+    await browse.click();
+    const path = picker.getByRole("combobox", { name: "Folder path" });
+    await expect(path).toBeVisible();
+    await expect(picker.getByRole("status")).toHaveText("Loading");
+    await checkLayout();
+    await recent.click();
     await app.faults.clear();
     await expect(
-      picker.getByRole("button", { name: app.folder }),
+      picker.getByRole("button", { name: `project ${app.folder}` }),
     ).toBeVisible();
     await expect(picker.getByRole("status")).toBeHidden();
-    await tabsUnmoved();
-    await fieldsUnmoved();
+    await searchPosition.expectUnmoved();
+    const rows = picker.getByRole("button", { name: /release-\d+/ });
+    await checkRows(rows, 16);
+    await search.fill("release-10");
+    await checkRows(rows, 1);
+    await search.fill("missing");
+    await expect(picker.getByText("No matching recent folders")).toBeVisible();
+    await checkLayout();
     await browse.click();
-    await expect(
-      picker.getByRole("combobox", { name: "Folder path" }),
-    ).toBeVisible();
-    await tabsUnmoved();
+    await path.fill(app.folder + "/release-");
+    const options = picker.getByRole("option");
+    await checkRows(options, 16);
+    await path.fill(app.folder + "/release-10");
+    await checkRows(options, 1);
+    await path.fill(app.folder + "/release-10/");
+    await expect(picker.getByText("No matching folders")).toBeVisible();
+    await checkLayout();
+    await recent.click();
+    await search.clear();
+    await checkRows(rows, 16);
+    await searchPosition.expectUnmoved();
   },
 );
 

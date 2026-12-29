@@ -1,5 +1,6 @@
 import {
   chooseSaveDestination,
+  textContrast,
   fileManagerReveals,
   longPress,
   observeZipRequests,
@@ -104,6 +105,10 @@ function upload(mobile: boolean) {
     await page
       .getByRole("treeitem", { name: "uploads" })
       .click({ button: "right" });
+    if (mobile)
+      await expect(
+        page.getByRole("menu").getByText("uploads", { exact: true }),
+      ).toBeVisible();
     const chooser = page.waitForEvent("filechooser");
     await page.getByRole("menuitem", { name: "Upload files…" }).click();
     await (
@@ -858,6 +863,9 @@ test(
     await openReading(page, app, false, "files");
 
     await clickFilesAction(page, "New file…");
+    await expect(page.getByRole("dialog", { name: "New file" })).toContainText(
+      app.folder,
+    );
     await page
       .locator('[data-iori-field="file-create-name"]')
       .fill("sub/created.txt");
@@ -888,9 +896,12 @@ test(
       .getByRole("treeitem", { name: "created copy.txt", exact: true })
       .click({ button: "right" });
     await page.locator('[data-iori-action="files-rename"]').click();
-    await page
-      .locator('[data-iori-field="file-rename-name"]')
-      .fill("renamed.txt");
+    const rename = page.locator('[data-iori-field="file-rename-name"]');
+    await expect(rename).toHaveJSProperty(
+      "selectionEnd",
+      "created copy".length,
+    );
+    await rename.fill("renamed.txt");
     await page.locator('[data-iori-action="file-rename-confirm"]').click();
     await expect(
       page.getByRole("treeitem", { name: "renamed.txt", exact: true }),
@@ -995,23 +1006,43 @@ test(
       "First line",
     );
 
-    await app.files({ "draft.txt": "From agent" });
+    const rest = "\n" + "Other line\n".repeat(100) + "Last line";
+    await app.files({ "draft.txt": "From agent" + rest });
     await expect(content).toContainText("From agent");
-
     await content.click();
+    await page.keyboard.press("Control+Home");
     await page.keyboard.press("End");
     await page.keyboard.type(" + local");
-    await app.files({ "draft.txt": "External update" });
+    await app.files({
+      "draft.txt": "External update" + rest + " updated",
+    });
     const conflictBar = page.locator('[data-iori-part="file-conflict-bar"]');
     await expect(conflictBar).toBeVisible();
 
+    await conflictBar.getByRole("button", { name: "Show diff" }).click();
+    const diff = page.getByRole("dialog", { name: "Show diff" });
+    await expect(diff).toContainText("External update");
+    await expect(diff.getByText("From agent + local")).toBeInViewport();
+    const lastChange = diff.getByText("Last line updated");
+    await expect(lastChange).toBeVisible();
+    await lastChange.scrollIntoViewIfNeeded();
+    await expect(lastChange).toBeInViewport();
+    await app.files({
+      "another.txt": "Another change",
+      "draft.txt": "New version",
+    });
+    await expect(
+      page.getByRole("treeitem", { name: "another.txt", includeHidden: true }),
+    ).toBeVisible();
+    await expect(lastChange).toBeInViewport();
+    await page.keyboard.press("Escape");
     await conflictBar
       .locator('[data-iori-action="file-conflict-overwrite"]')
       .click();
     await expect(conflictBar).toBeHidden();
     await expect(editor).toHaveAttribute("data-iori-dirty", "false");
     expect(await readFile(join(app.folder, "draft.txt"), "utf8")).toBe(
-      "From agent + local",
+      "From agent + local" + rest,
     );
 
     await content.click();
@@ -1037,7 +1068,7 @@ test(
     await writeFile(join(app.folder, "alpha.txt"), "one\ntwo\nneedle alpha\n");
     await writeFile(
       join(app.folder, "sub", "beta.txt"),
-      "first\nsecond\nthird\nneedle beta\n",
+      "first\nsecond\nthird\n" + "文".repeat(400) + "needle beta\n",
     );
     await openReading(page, app, false, "files");
 
@@ -1051,6 +1082,7 @@ test(
       '[data-iori-action="workspace-search-match"][data-iori-file="sub/beta.txt"]',
     );
     await expect(betaMatch).toBeVisible();
+    await expect(betaMatch.locator("mark")).toBeInViewport({ ratio: 1 });
     await expect(
       searchPane.locator(
         '[data-iori-action="workspace-search-match"][data-iori-file="alpha.txt"]',
@@ -1378,6 +1410,7 @@ test(
   { tag: "@desktop" },
   async ({ page, registeredApp: app }) => {
     await repository(app.folder);
+    await page.emulateMedia({ colorScheme: "dark" });
     const longJson = JSON.stringify({
       prefix: "x".repeat(400),
       targetKey: "found_value",
@@ -1408,6 +1441,9 @@ test(
     const scroller = editor.locator(".cm-scroller");
     const selectedMatch = editor.locator(".cm-searchMatch-selected");
     await expect(selectedMatch).toBeVisible();
+    await expect(page.locator("html")).toHaveClass(/\bdark\b/);
+    const contrast = await textContrast(selectedMatch);
+    expect(contrast).toBeGreaterThanOrEqual(4.5);
     await expect(scroller).not.toHaveJSProperty("scrollLeft", 0);
 
     const panelBox = (await findPanel.boundingBox())!;
@@ -1594,17 +1630,13 @@ test(
     const open = page.getByRole("button", { name: /^Open files/ });
     const files = page.getByRole("dialog", { name: "Open files" });
     await open.tap();
-    await files
-      .getByRole("button", { name: join(app.folder, "beta.txt"), exact: true })
-      .tap();
+    await files.getByRole("button", { name: "beta.txt", exact: true }).tap();
     await expect(second).toHaveAttribute("aria-selected", "true");
     await expect(page.getByText("Second note", { exact: true })).toBeVisible();
     await back.tap();
     await open.tap();
     await files.getByRole("button", { name: "Close beta.txt" }).tap();
-    await files
-      .getByRole("button", { name: join(app.folder, "alpha.txt"), exact: true })
-      .tap();
+    await files.getByRole("button", { name: "alpha.txt", exact: true }).tap();
     await expect(second).toHaveCount(0);
     await expect(first).toHaveAttribute("aria-selected", "true");
   },
@@ -1723,5 +1755,40 @@ test(
         "utf8",
       ),
     ).toBe("Keep this");
+  },
+);
+
+test(
+  "空のMarkdownを編集し、同名ファイルのうち選択したものだけを置換する",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    await app.files({
+      "empty.md": "",
+      "keep.txt": "keep",
+      "change.txt": "change",
+    });
+    await openReading(page, app, false, "files");
+    await page.getByRole("treeitem", { name: "empty.md" }).click();
+    await expect(
+      page.locator('[data-iori-view="file-editor"] .cm-content'),
+    ).toBeVisible();
+    const chooser = page.waitForEvent("filechooser");
+    await clickFilesAction(page, "Upload files…");
+    await (
+      await chooser
+    ).setFiles(
+      ["keep.txt", "change.txt", "new.txt"].map((name) => ({
+        name,
+        mimeType: "text/plain",
+        buffer: Buffer.from("new"),
+      })),
+    );
+    const dialog = page.getByRole("dialog", { name: "Replace files" });
+    await dialog.getByRole("checkbox", { name: "keep.txt" }).click();
+    await dialog.getByRole("button", { name: "Replace" }).click();
+    await expect(page.getByRole("treeitem", { name: "new.txt" })).toBeVisible();
+    expect(await readFile(join(app.folder, "change.txt"), "utf8")).toBe("new");
+    expect(await readFile(join(app.folder, "keep.txt"), "utf8")).toBe("keep");
   },
 );

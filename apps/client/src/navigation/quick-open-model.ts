@@ -1,4 +1,10 @@
 import {
+  isStalledCliStatus,
+  sessionStatus,
+  type SessionStatus,
+} from "../terminal/session-status.ts";
+import type { TeamsPage } from "../teams/TeamEditor.tsx";
+import {
   childWorkState,
   worktreeOrder,
   type ChildSummary,
@@ -21,18 +27,21 @@ import {
 } from "../terminal/terminal-disambiguation.ts";
 import {
   buildWorktreeAttentionSignature,
+  groupChildrenByParent,
+  teamActivity,
   worktreeOrgKey,
 } from "./sidebar-organization.ts";
 
-export { basename, worktreeName };
+export { basename, worktreeName, isStalledCliStatus };
 
+export type Destination = TeamsPage | "issues" | "settings";
 export type QuickOpenItemKind =
-  "worktree" | "agent" | "terminal" | "child" | "pr";
+  Destination | "worktree" | "agent" | "terminal" | "child" | "pr";
 
 export type QuickOpenAttentionLevel =
   "approval" | "question" | "failed" | "stalled" | "done";
 
-export type QuickOpenStatusKind = QuickOpenAttentionLevel | "running" | "idle";
+export type QuickOpenStatusKind = SessionStatus;
 
 type WorktreeTarget = {
   hostKey: string;
@@ -68,7 +77,8 @@ export type QuickOpenEntry = {
     | ({ kind: "worktree" } & WorktreeTarget)
     | ({ kind: "terminal"; terminalId: string } & WorktreeTarget)
     | ({ kind: "child"; childTerminalId: string } & WorktreeTarget)
-    | ({ kind: "pr" } & WorktreeTarget);
+    | ({ kind: "pr" } & WorktreeTarget)
+    | { kind: "destination"; page: Destination };
 };
 
 export function quickOpenWorktreeId(
@@ -157,12 +167,6 @@ const attentionOrder: Record<QuickOpenAttentionLevel, number> = {
   done: 4,
 };
 
-export function isStalledCliStatus(
-  status?: CliStatus,
-): status is CliStatus & { state: "active"; stalledSince: number } {
-  return status?.state === "active" && status.stalledSince !== undefined;
-}
-
 function attentionLevel(
   token: string | undefined,
   status?: CliStatus,
@@ -199,18 +203,6 @@ function searchText(...values: (string | undefined)[]) {
 
 function mruTimes(mru: readonly QuickOpenMruRecord[]) {
   return new Map(mru.map(({ id, at }) => [id, at]));
-}
-
-function pendingTeamStatuses(children: readonly ChildSummary[]) {
-  const statuses = new Map<string, "running" | "idle">();
-  for (const child of children) {
-    const work = childWorkState(child);
-    if (child.state === "starting" || work === "running")
-      statuses.set(child.conversation, "running");
-    else if (work === "approval" && !statuses.has(child.conversation))
-      statuses.set(child.conversation, "idle");
-  }
-  return statuses;
 }
 
 export function buildQuickOpenSnapshot(
@@ -295,7 +287,7 @@ export function buildQuickOpenSnapshot(
               !childTerminalIds.has(session.id),
           );
         const attention = buildWorktreeAttentionSignature(sessions, children);
-        const pendingTeams = pendingTeamStatuses(children);
+        const childrenByParent = groupChildrenByParent(children);
         add({
           ...base,
           id: quickOpenWorktreeId(hostKey, workspacePath, worktreePath),
@@ -308,10 +300,10 @@ export function buildQuickOpenSnapshot(
             attention[session.id],
             session.cliStatus,
           );
-          const teamStatus =
-            level === "done" && session.teamConversation
-              ? pendingTeams.get(session.teamConversation)
-              : undefined;
+          const displaySession = session.teamConversation
+            ? teamActivity(session, childrenByParent.get(session.id) ?? [])
+                .displayParent
+            : session;
           const title = terminalTitle(session.title);
           const numberedTitle = input.numberedTitlesByHost[hostKey]?.get(
             session.id,
@@ -338,14 +330,8 @@ export function buildQuickOpenSnapshot(
               subtitleBranch: item.label,
               cliId: session.cli?.id,
               isTeamParent: Boolean(session.teamConversation),
-              status:
-                teamStatus ??
-                level ??
-                (session.cliStatus?.state === "active" ||
-                session.setup?.state === "running"
-                  ? "running"
-                  : "idle"),
-              attentionLevel: teamStatus ? undefined : level,
+              status: sessionStatus(displaySession),
+              attentionLevel: displaySession === session ? level : undefined,
               elapsedSinceMs:
                 level === "stalled"
                   ? session.cliStatus?.stalledSince
@@ -476,4 +462,55 @@ export function filterQuickOpenEntries(
         Number(a.entry.archived) - Number(b.entry.archived),
     )
     .map(({ entry }) => entry);
+}
+
+// Navigation targets never participate in attention or recent history.
+export function quickOpenDestinations(
+  query: string,
+  hosts: readonly HostInfo[],
+  connectedHosts: readonly string[],
+  folders: QuickOpenBuildInput["folders"],
+  hasIssues: (host: string, path: string) => boolean,
+  t: (key: string) => string,
+): QuickOpenEntry[] {
+  if (!query.trim()) return [];
+  const entries: QuickOpenEntry[] = [];
+  for (const host of hosts) {
+    const hostKey = host.publicKey;
+    const add = (page: Destination, name: string, workspacePath = "") => {
+      const title = t(name);
+      const repoName = workspacePath ? basename(workspacePath) : "";
+      entries.push({
+        id: `destination:${JSON.stringify([hostKey, page, workspacePath])}`,
+        kind: page,
+        title,
+        hostKey,
+        hostName: host.hostName,
+        hostConnected: connectedHosts.includes(hostKey),
+        workspacePath,
+        repoName,
+        worktreePath: "",
+        worktreeName: "",
+        subtitlePrefix: [host.hostName, repoName].filter(Boolean).join(" · "),
+        archived: false,
+        pinned: false,
+        searchText: searchText(name, title, host.hostName, repoName),
+        target: { kind: "destination", page },
+      });
+    };
+    add("records", "Records");
+    add("automations", "Automations");
+    add("teams", "Teams");
+    add("agents", "AI Agents");
+    for (const item of folders) {
+      if (
+        item.host.publicKey === hostKey &&
+        item.folder.kind === "git" &&
+        hasIssues(hostKey, item.folder.workspacePath)
+      )
+        add("issues", "Issues", item.folder.workspacePath);
+    }
+    add("settings", "Settings");
+  }
+  return filterQuickOpenEntries(entries, query, []);
 }

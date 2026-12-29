@@ -6,6 +6,7 @@ import {
   PageBody,
   useSettingsSnapshot,
   SettingsSection,
+  SettingsLoading,
 } from "../components/page-layout.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Badge } from "../components/ui/badge.tsx";
@@ -26,7 +27,7 @@ import {
 import { Switch } from "../components/ui/switch.tsx";
 import { SwitchRow } from "../settings/shared.tsx";
 import {
-  browserChoice,
+  BrowserChoice,
   InstallProgress,
   LaunchError,
   StatusFeedback,
@@ -54,6 +55,7 @@ export function HostBrowserPreviewSettings({
   hostConnected,
   strings,
 }: HostBrowserPreviewSettingsProps) {
+  const t = useUiTranslation();
   const live = useBrowserPreviewStatus(hostKey, hostConnected);
   const status = useSettingsSnapshot(
     "browserPreview.status",
@@ -64,7 +66,21 @@ export function HostBrowserPreviewSettings({
   return (
     <PageBody>
       <SettingsSection>
-        <StatusFeedback preview={preview} strings={strings} />
+        {status && <StatusFeedback preview={preview} strings={strings} />}
+        {(!status ||
+          status?.state === "ready" ||
+          status?.state === "not_installed") && (
+          <FieldRow label={strings.status}>
+            {!status ? (
+              <StatusFeedback preview={preview} strings={strings} inline />
+            ) : status?.state === "ready" ? (
+              <Badge variant="running">{strings.ready}</Badge>
+            ) : (
+              t("Disabled")
+            )}
+          </FieldRow>
+        )}
+        {preview.loading && <SettingsLoading rows={2} />}
         {preview.status && (
           <SettingsBody
             key={hostKey + ":" + preview.status.state}
@@ -87,58 +103,13 @@ function SettingsBody({
   const { connected, pending } = preview;
   const t = useUiTranslation();
   const status = preview.status!;
-  const [source, setSource] = useState<string>();
   const [confirm, setConfirm] = useState<"clear" | "uninstall">();
   const [cleared, setCleared] = useState(false);
   const disabled = !connected || !!pending;
   if (status.state === "installing")
     return <InstallProgress settings strings={s} preview={preview} />;
-  if (status.state === "not_installed") {
-    const browser =
-      source === undefined
-        ? status.detectedBrowsers[0]
-        : status.detectedBrowsers.find((b) => "system:" + b.id === source);
-    const choice = browserChoice(status, s, browser);
-    return (
-      <>
-        <FieldRow label={s.status}>{s.notInstalled}</FieldRow>
-        {status.detectedBrowsers.length > 0 && (
-          <FieldRow label={s.browser}>
-            <Select
-              disabled={disabled}
-              value={browser ? "system:" + browser.id : "managed"}
-              onValueChange={setSource}
-            >
-              <SelectTrigger aria-label={s.browser} className="max-w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {status.detectedBrowsers.map((b) => (
-                  <SelectItem key={b.id} value={"system:" + b.id}>
-                    {b.name} {b.version}
-                  </SelectItem>
-                ))}
-                <SelectItem value="managed">Chrome for Testing</SelectItem>
-              </SelectContent>
-            </Select>
-          </FieldRow>
-        )}
-        <FieldRow label={choice.name} description={choice.description}>
-          <Button
-            pending={pending === "browserPreview.install"}
-            disabled={disabled}
-            onClick={() =>
-              browser
-                ? preview.install("system", browser.path)
-                : preview.install("managed")
-            }
-          >
-            {browser ? s.enable : s.install}
-          </Button>
-        </FieldRow>
-      </>
-    );
-  }
+  if (status.state === "not_installed")
+    return <BrowserChoice preview={preview} strings={s} />;
   const system = status.source === "system";
   const sessions = status.activeSessions;
   const clearing = confirm === "clear";
@@ -164,9 +135,6 @@ function SettingsBody({
         <LaunchError preview={preview} strings={s} />
       ) : (
         <>
-          <FieldRow label={s.status}>
-            <Badge variant="running">{s.ready}</Badge>
-          </FieldRow>
           <FieldRow
             label={s.browser}
             description={

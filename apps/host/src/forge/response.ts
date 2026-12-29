@@ -60,7 +60,7 @@ export function pullRequestUrl(origin: string, value: unknown): string {
 }
 
 export type Check = {
-  state: "passed" | "failed" | "running" | "other";
+  state: "passed" | "failed" | "running" | "cancelled" | "other";
   url?: string;
   word?: string;
 };
@@ -74,7 +74,8 @@ export function checksStatus(
   const known = checks.filter((check) => check.state !== "other");
   const chosen =
     known.find((check) => check.state === "failed") ??
-    known.find((check) => check.state === "running");
+    known.find((check) => check.state === "running") ??
+    known.find((check) => check.state === "cancelled");
   const word = known.length
     ? undefined
     : checks.find((check) => check.word)?.word;
@@ -84,6 +85,7 @@ export function checksStatus(
     url:
       checks.find((check) => check.state === "failed" && check.url)?.url ??
       checks.find((check) => check.state === "running" && check.url)?.url ??
+      checks.find((check) => check.state === "cancelled" && check.url)?.url ??
       `${origin}${fallback}`,
   };
 }

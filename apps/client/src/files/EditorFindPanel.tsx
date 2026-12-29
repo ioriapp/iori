@@ -1,4 +1,4 @@
-import { ItemButton } from "../components/ui/item-button.tsx";
+import { InputGroup, InputGroupInput } from "../components/ui/input-group";
 import { shortcutTitle } from "../reading/format.ts";
 import { useEffect, useRef, type KeyboardEvent } from "react";
 import {
@@ -247,12 +247,6 @@ export function EditorFindPanel({
     }
   };
 
-  const optionButtonClass = (active: boolean) =>
-    cn(
-      "inline-flex size-6 cursor-pointer items-center justify-center rounded-sm border border-transparent text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-accent-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40 [@media(pointer:coarse)]:size-10 [&_svg]:size-3.5",
-      active && "border-ring/50 bg-accent text-accent-foreground",
-    );
-
   return (
     <div
       ref={panelRef}
@@ -285,14 +279,14 @@ export function EditorFindPanel({
       }}
     >
       {/* Search row */}
-      <div className="flex flex-col gap-1 [@media(pointer:coarse)]:@[480px]:flex-row [@media(pointer:coarse)]:@[480px]:items-center [@media(pointer:fine)]:@[360px]:flex-row [@media(pointer:fine)]:@[360px]:items-center">
-        <div className="flex min-w-0 flex-1 items-center gap-1">
+      <div className="flex flex-wrap items-center gap-1">
+        <div className="flex min-w-0 flex-1 basis-48 items-center gap-1 max-md:basis-64 pointer-coarse:basis-64">
           {canReplace && (
             <Button
               type="button"
               variant="ghost"
               size="icon"
-              className="flex-none [@media(pointer:coarse)]:size-10"
+              className="flex-none"
               aria-expanded={showReplace}
               aria-label={t("Toggle replace")}
               title={t("Toggle replace")}
@@ -302,8 +296,8 @@ export function EditorFindPanel({
               {showReplace ? <ChevronDown /> : <ChevronRight />}
             </Button>
           )}
-          <div className="relative flex min-w-0 flex-1 items-center">
-            <Input
+          <InputGroup className="h-auto min-h-7 flex-1">
+            <InputGroupInput
               ref={findInputRef}
               type="text"
               value={query}
@@ -315,57 +309,60 @@ export function EditorFindPanel({
               aria-invalid={isRegexError || undefined}
               placeholder={t("Find")}
               data-iori-field="editor-find-query"
-              className="h-7 min-w-0 flex-1 pr-21 text-xs text-popover-foreground [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:pr-33"
+              className="h-6 text-xs text-popover-foreground pointer-coarse:h-touch"
               onChange={(event) => {
                 findHistoryCursorRef.current = INITIAL_HISTORY_CURSOR;
                 onQueryChange(event.target.value);
               }}
               onKeyDown={(event) => handleFieldKeyDown("find", event)}
             />
-            <div className="absolute right-0.5 flex items-center gap-0.5">
-              <ItemButton
-                kind="inline"
+            <div className="flex shrink-0 items-center gap-0.5 pr-0.5">
+              <Button
+                type="button"
+                size="icon-xs"
+                variant={caseSensitive ? "secondary" : "ghost"}
                 aria-pressed={caseSensitive}
                 aria-label={t("Case sensitive")}
                 title={shortcutTitle(t, t("Case sensitive"), "Alt+C")}
                 data-iori-action="editor-find-case"
-                className={optionButtonClass(caseSensitive)}
                 onClick={onToggleCaseSensitive}
               >
                 <CaseSensitive aria-hidden="true" />
-              </ItemButton>
-              <ItemButton
-                kind="inline"
+              </Button>
+              <Button
+                type="button"
+                size="icon-xs"
+                variant={wholeWord ? "secondary" : "ghost"}
                 aria-pressed={wholeWord}
                 aria-label={t("Match whole word")}
                 title={shortcutTitle(t, t("Match whole word"), "Alt+W")}
                 data-iori-action="editor-find-word"
-                className={optionButtonClass(wholeWord)}
                 onClick={onToggleWholeWord}
               >
                 <WholeWord aria-hidden="true" />
-              </ItemButton>
-              <ItemButton
-                kind="inline"
+              </Button>
+              <Button
+                type="button"
+                size="icon-xs"
+                variant={regexp ? "secondary" : "ghost"}
                 aria-pressed={regexp}
                 aria-label={t("Use regular expression")}
                 title={shortcutTitle(t, t("Use regular expression"), "Alt+R")}
                 data-iori-action="editor-find-regex"
-                className={optionButtonClass(regexp)}
                 onClick={onToggleRegexp}
               >
                 <Regex aria-hidden="true" />
-              </ItemButton>
+              </Button>
             </div>
-          </div>
+          </InputGroup>
         </div>
 
-        <div className="flex items-center justify-between gap-1 [@media(pointer:coarse)]:@[480px]:flex-none [@media(pointer:coarse)]:@[480px]:justify-end [@media(pointer:fine)]:@[360px]:flex-none [@media(pointer:fine)]:@[360px]:justify-end">
+        <div className="flex min-w-0 grow items-center justify-between gap-1">
           <span
             data-iori-part="editor-find-count"
             aria-live="polite"
             className={cn(
-              "px-0.5 text-2xs whitespace-nowrap tabular-nums @[480px]:px-1",
+              "min-w-0 px-0.5 text-2xs wrap-anywhere tabular-nums @[480px]:px-1",
               !countText && "hidden",
               isRegexError
                 ? "text-status-failed-text"
@@ -374,12 +371,11 @@ export function EditorFindPanel({
           >
             {countText}
           </span>
-          <div className="ml-auto flex items-center gap-0.5 [@media(pointer:coarse)]:@[480px]:ml-0 [@media(pointer:fine)]:@[360px]:ml-0">
+          <div className="ml-auto flex items-center gap-0.5">
             <Button
               type="button"
               variant="ghost"
               size="icon"
-              className="[@media(pointer:coarse)]:size-10"
               aria-label={t("Previous match")}
               title={shortcutTitle(t, t("Previous match"), "Shift+Enter")}
               data-iori-action="editor-find-previous"
@@ -392,7 +388,6 @@ export function EditorFindPanel({
               type="button"
               variant="ghost"
               size="icon"
-              className="[@media(pointer:coarse)]:size-10"
               aria-label={t("Next match")}
               title={shortcutTitle(t, t("Next match"), "Enter")}
               data-iori-action="editor-find-next"
@@ -405,7 +400,6 @@ export function EditorFindPanel({
               type="button"
               variant="ghost"
               size="icon"
-              className="[@media(pointer:coarse)]:size-10"
               aria-label={t("Close")}
               title={t("Close")}
               data-iori-action="editor-find-close"
@@ -422,7 +416,7 @@ export function EditorFindPanel({
         <div className="flex flex-col gap-1 [@media(pointer:coarse)]:@[480px]:flex-row [@media(pointer:coarse)]:@[480px]:items-center [@media(pointer:fine)]:@[360px]:flex-row [@media(pointer:fine)]:@[360px]:items-center">
           <div className="flex min-w-0 flex-1 items-center gap-1">
             <span
-              className="w-7 flex-none [@media(pointer:coarse)]:w-10"
+              className="w-7 flex-none max-md:min-w-touch pointer-coarse:min-w-touch"
               aria-hidden="true"
             />
             <Input
@@ -448,7 +442,7 @@ export function EditorFindPanel({
             <Button
               type="button"
               variant="outline"
-              className="h-7 px-2 whitespace-nowrap @[480px]:px-2.5 [@media(pointer:coarse)]:min-h-10"
+              className="px-2 @[480px]:px-2.5"
               data-iori-action="editor-replace-next"
               disabled={!query || isRegexError}
               onClick={runReplaceNext}
@@ -458,7 +452,7 @@ export function EditorFindPanel({
             <Button
               type="button"
               variant="outline"
-              className="h-7 px-2 whitespace-nowrap @[480px]:px-2.5 [@media(pointer:coarse)]:min-h-10"
+              className="px-2 @[480px]:px-2.5"
               data-iori-action="editor-replace-all"
               disabled={!query || isRegexError}
               onClick={runReplaceAll}

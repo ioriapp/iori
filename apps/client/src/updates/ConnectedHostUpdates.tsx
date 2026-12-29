@@ -1,9 +1,16 @@
-import type { HostInfo } from "@iori/protocol";
+import type { HostInfo, MaintenanceStatus } from "@iori/protocol";
 import { connection } from "../connection.ts";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Button } from "../components/ui/button.tsx";
 import {
   Dialog,
+  DialogBody,
   DialogClose,
   DialogContent,
   DialogDescription,
@@ -12,7 +19,8 @@ import {
   DialogTitle,
 } from "../components/ui/dialog.tsx";
 import { Spinner } from "../components/ui/spinner.tsx";
-import { TriangleAlert } from "lucide-react";
+import { FieldRow } from "../components/page-layout.tsx";
+import { Check, TriangleAlert } from "lucide-react";
 import {
   resumeConnectedHostUpdate,
   connectedHostUpdates,
@@ -22,7 +30,7 @@ import {
 } from "./connected-hosts.ts";
 import {
   clientVersion,
-  useHostMaintenance,
+  inProgress,
   needsStop,
   sendingMaintenance,
   canUpdateHost,
@@ -49,6 +57,7 @@ export function ConnectedHostUpdates({
     connectedHostUpdates.subscribe,
     connectedHostUpdates.getSnapshot,
   );
+  const operations = useHostOperations();
   const [dismissed, setDismissed] = useState(false);
   const dismiss = () => setDismissed(true);
   useEffect(() => {
@@ -61,6 +70,7 @@ export function ConnectedHostUpdates({
   return (
     <HostUpdatesDialog
       items={items}
+      operations={operations}
       open={!dismissed && items.length > 0}
       dismiss={dismiss}
       onConfirm={(item) => void confirmConnectedHostUpdate(item.host.publicKey)}
@@ -143,6 +153,7 @@ export function HostBulkUpdateDialog({
       {...props}
       open
       items={rows}
+      operations={operations}
       started={started}
       onConfirm={submit}
       onRetry={(host) => void check(host, true)}
@@ -150,8 +161,10 @@ export function HostBulkUpdateDialog({
   );
 }
 
-function HostUpdatesDialog({
+export function HostUpdatesDialog({
   items,
+  operations,
+  toolbar,
   open,
   dismiss,
   t,
@@ -162,6 +175,8 @@ function HostUpdatesDialog({
   trigger,
 }: DialogProps & {
   items: ConnectedHostUpdate[];
+  operations: Record<string, { status: MaintenanceStatus }>;
+  toolbar?: ReactNode;
   open: boolean;
   started?: boolean;
   onConfirm: (item: ConnectedHostUpdate) => void;
@@ -179,7 +194,13 @@ function HostUpdatesDialog({
   return (
     <Dialog open={open} onOpenChange={(open) => !open && dismiss()}>
       <DialogContent
-        className="max-h-[min(43.75rem,calc(100dvh-1.5rem))] w-[min(35rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-lg border border-border bg-popover text-sm shadow-md sm:max-w-140 [&_[data-slot=dialog-footer]]:flex-wrap"
+        frame={
+          items.length > 2
+            ? "work"
+            : !onRetry && items.length === 1
+              ? "confirm"
+              : "work-compact"
+        }
         showCloseButton={false}
         data-iori-view={onRetry ? "host-bulk-update" : "connected-host-updates"}
         onCloseAutoFocus={(event) => {
@@ -198,27 +219,32 @@ function HostUpdatesDialog({
             {t("Update iori Host")}
           </DialogDescription>
         </DialogHeader>
-        <div
-          data-slot="dialog-body"
-          className="-mx-5 grid min-h-0 flex-1 content-start gap-0 divide-y divide-border overflow-y-auto px-5"
-        >
-          {items.map((item) => (
-            <HostUpdateRow
-              key={item.host.publicKey}
-              item={item}
-              t={t}
-              onConfirm={() => onConfirm(item)}
-              onRetry={onRetry}
-              onOpenTerminal={(hostKey, terminalId) => {
-                dismiss();
-                onOpenTerminal(hostKey, terminalId);
-              }}
-            />
-          ))}
-        </div>
-        <DialogFooter>
+        {toolbar}
+        <DialogBody>
+          <div className="min-w-0 divide-y divide-border">
+            {items.map((item) => (
+              <HostUpdateRow
+                key={item.host.publicKey}
+                item={item}
+                status={
+                  item.state === "submitted"
+                    ? operations[item.host.publicKey]?.status
+                    : undefined
+                }
+                t={t}
+                onConfirm={() => onConfirm(item)}
+                onRetry={onRetry}
+                onOpenTerminal={(hostKey, terminalId) => {
+                  dismiss();
+                  onOpenTerminal(hostKey, terminalId);
+                }}
+              />
+            ))}
+          </div>
+        </DialogBody>
+        <DialogFooter className="shrink-0 md:flex-wrap">
           <DialogClose asChild>
-            <Button variant="outline" ref={cancel}>
+            <Button variant="outline" ref={cancel} className="md:min-w-24">
               {t(started ? "Close" : "Cancel")}
             </Button>
           </DialogClose>
@@ -232,8 +258,16 @@ function HostUpdatesDialog({
               {t("Stop all and update")}
             </Button>
           )}
-          {ready.length > 0 && (
-            <Button onClick={() => ready.forEach(onConfirm)}>
+          {(ready.length > 0 || (started && stop.length === 0)) && (
+            <Button
+              className={
+                ready.length
+                  ? "md:min-w-24"
+                  : "invisible hidden md:inline-flex md:min-w-24"
+              }
+              disabled={!ready.length}
+              onClick={() => ready.forEach(onConfirm)}
+            >
               {t("Update ({count})").replace("{count}", String(ready.length))}
             </Button>
           )}
@@ -243,8 +277,38 @@ function HostUpdatesDialog({
   );
 }
 
+export function HostUpdateCheck({
+  state,
+  t,
+}: {
+  state: "checking" | "current";
+  t: (key: string) => string;
+}) {
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <p
+        className="m-0 flex min-h-7 items-center gap-2 text-muted-foreground"
+        role="status"
+        data-iori-state={`host-${state}`}
+      >
+        {state === "checking" ? (
+          <Spinner aria-hidden="true" className="size-3.5 shrink-0" />
+        ) : (
+          <Check
+            aria-hidden="true"
+            className="size-3.5 shrink-0 text-status-complete"
+          />
+        )}
+        {t(state === "checking" ? "Checking" : "You are up to date")}
+      </p>
+      <div className="h-1 w-full" aria-hidden="true" />
+    </div>
+  );
+}
+
 function HostUpdateRow({
   item,
+  status,
   t,
   onOpenTerminal,
   onConfirm,
@@ -252,16 +316,13 @@ function HostUpdateRow({
 }: {
   onRetry?: (host: HostInfo) => void;
   item: ConnectedHostUpdate;
+  status?: MaintenanceStatus;
   onConfirm: () => void;
   t: (key: string) => string;
   onOpenTerminal: (hostKey: string, terminalId: string) => void;
 }) {
-  const operation = useHostMaintenance(item.host.publicKey);
-  const status = item.state === "submitted" ? operation?.status : undefined;
   const reason = item.error ?? status?.reason;
-  const pending = Boolean(
-    status && status.phase !== "failed" && status.phase !== "succeeded",
-  );
+  const retry = onRetry && (() => onRetry(item.host));
   return (
     <section
       className="min-w-0 py-4 first:pt-0 last:pb-0"
@@ -276,20 +337,8 @@ function HostUpdateRow({
         </h2>
       </div>
       <div className="grid gap-3 wrap-anywhere">
-        {item.state === "checking" && (
-          <p
-            className="m-0 inline-flex items-center gap-2 text-muted-foreground"
-            role="status"
-            data-iori-state="host-checking"
-          >
-            <Spinner aria-hidden="true" />
-            {t("Checking")}
-          </p>
-        )}
-        {item.state === "current" && (
-          <p className="m-0" role="status" data-iori-state="host-current">
-            {t("You are up to date")}
-          </p>
+        {(item.state === "checking" || item.state === "current") && (
+          <HostUpdateCheck state={item.state} t={t} />
         )}
         {item.state === "unknown-version" && (
           <p
@@ -323,7 +372,7 @@ function HostUpdateRow({
         )}
         {item.state === "confirmation" && item.plan && (
           <>
-            <p className="m-0">
+            <p className="m-0 min-h-10">
               {t("{name} will be updated from {from} to {to}.").replace(
                 /\{(name|from|to)\}/gu,
                 (_, key: "name" | "from" | "to") =>
@@ -364,14 +413,22 @@ function HostUpdateRow({
           <HostMaintenanceProgress
             hostKey={item.host.publicKey}
             status={status}
-            pending={pending}
+            pending={inProgress(status)}
+            onRetry={status.phase === "failed" ? retry : undefined}
             t={t}
           />
         )}
         {item.error && (
-          <p className="m-0" role="status">
-            {t("Could not update iori Host")}
-          </p>
+          <FieldRow
+            className="min-h-7"
+            label={<span role="status">{t("Could not update iori Host")}</span>}
+          >
+            {retry && (
+              <Button variant="outline" onClick={retry}>
+                {t("Retry")}
+              </Button>
+            )}
+          </FieldRow>
         )}
         {reason && (
           <p
@@ -390,16 +447,13 @@ function HostUpdateRow({
             )}
           </p>
         )}
-        {onRetry &&
-          (item.state === "failed" ||
-            item.state === "disconnected" ||
-            status?.phase === "failed") && (
-            <div className="flex justify-end">
-              <Button variant="outline" onClick={() => onRetry(item.host)}>
-                {t("Retry")}
-              </Button>
-            </div>
-          )}
+        {retry && item.state === "disconnected" && (
+          <div className="flex justify-end">
+            <Button variant="outline" onClick={retry}>
+              {t("Retry")}
+            </Button>
+          </div>
+        )}
       </div>
     </section>
   );

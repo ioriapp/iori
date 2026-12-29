@@ -1,5 +1,5 @@
 import { ItemButton } from "../../components/ui/item-button.tsx";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactElement } from "react";
 import type { CandidateSummary } from "@iori/protocol";
 import {
   Tooltip,
@@ -8,6 +8,56 @@ import {
 } from "../../components/ui/tooltip.tsx";
 import { compactNumber, elapsedTime } from "../board-i18n.ts";
 import { CliIcon, useRecordedModelLabel } from "../context.tsx";
+import { groupPoints } from "./comparison.ts";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "../../components/ui/dropdown-menu.tsx";
+
+type SelectCandidate = (key: string, trigger: HTMLElement | null) => void;
+
+function PointPicker({
+  children,
+  group,
+  numbers,
+  candidateName,
+  onSelect,
+}: {
+  children: ReactElement;
+  group: CandidateSummary[];
+  numbers: Map<string, number>;
+  candidateName: (row: CandidateSummary) => string;
+  onSelect: SelectCandidate;
+}) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  if (group.length === 1) return children;
+  return (
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger ref={trigger} asChild>
+        {children}
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="center"
+        className="max-w-[min(22rem,calc(100vw-2rem))]"
+      >
+        {group.map((row) => (
+          <DropdownMenuItem
+            key={row.key}
+            className="mobile:min-h-touch pointer-coarse:min-h-touch"
+            onSelect={() => onSelect(row.key, trigger.current)}
+          >
+            <span className="shrink-0 tabular-nums">
+              {numbers.get(row.key)} ·
+            </span>
+            <span className="wrap-anywhere">{candidateName(row)}</span>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
 
 export type ComparisonAxis = "time" | "tokens";
 
@@ -43,13 +93,15 @@ export function ComparisonChart({
   rows,
   axis,
   numbers,
+  selectedKey,
   onSelect,
   t,
 }: {
   rows: CandidateSummary[];
   axis: ComparisonAxis;
   numbers: Map<string, number>;
-  onSelect: (key: string) => void;
+  selectedKey?: string;
+  onSelect: SelectCandidate;
   t: (key: string) => string;
 }) {
   const chartId = useId();
@@ -140,19 +192,7 @@ export function ComparisonChart({
     y: 16 + (row.firstAccepted / row.decided) * height,
   });
 
-  const groups: CandidateSummary[][] = [];
-  for (const row of points) {
-    const group = groups.find(
-      ([first]) =>
-        Math.hypot(
-          position(first!).x - position(row).x,
-          position(first!).y - position(row).y,
-        ) <
-        radius(first!) + radius(row),
-    );
-    if (group) group.push(row);
-    else groups.push([row]);
-  }
+  const groups = groupPoints(points, position, radius);
   const groupNumber = (group: CandidateSummary[]) =>
     group
       .map((candidate) => numbers.get(candidate.key)!)
@@ -164,7 +204,7 @@ export function ComparisonChart({
   const numberWidth = (group: CandidateSummary[][]) =>
     measure?.measureText(groupNumber(group.flat())).width ?? 0;
   const numberPosition = (group: CandidateSummary[][]) => {
-    const positions = group.map(([row]) => position(row!));
+    const positions = group.flat().map(position);
     return {
       x: Math.max(
         numberWidth(group) / 2,
@@ -195,7 +235,7 @@ export function ComparisonChart({
 
   return (
     <div
-      className="max-w-240 pb-6 text-xs text-muted-foreground"
+      className="w-full pb-6 text-xs text-muted-foreground"
       aria-label={`${t("First acceptance")} / ${axisLabel}`}
     >
       <div className="mb-2">{t("First acceptance")}</div>
@@ -252,31 +292,68 @@ export function ComparisonChart({
         {groups.map((group) => {
           const row = group[0]!;
           const { x, y } = position(row);
+          const selected = group.find(
+            (candidate) => candidate.key === selectedKey,
+          );
           const labelIndex = numberGroups.findIndex((label) =>
             label.includes(group),
           );
           return (
             <Tooltip key={row.key}>
-              <TooltipTrigger asChild>
-                <ItemButton
-                  kind="inline"
-                  className="group absolute size-8 -translate-x-1/2 translate-y-1/2 rounded-md focus-visible:ring-offset-2"
-                  data-iori-record-point={row.candidate.cli}
-                  aria-label={group.map(candidateName).join(", ")}
-                  aria-describedby={`${chartId}-number-${labelIndex}`}
-                  style={{ left: x, bottom: y }}
-                  onClick={() => onSelect(row.key)}
-                >
-                  <svg width="32" height="32" aria-hidden="true">
-                    <circle
-                      cx="16"
-                      cy="16"
-                      r={radius(row)}
-                      className="fill-muted-foreground stroke-background stroke-2 transition-colors group-hover:fill-foreground group-focus-visible:fill-foreground"
-                    />
-                  </svg>
-                </ItemButton>
-              </TooltipTrigger>
+              <PointPicker
+                group={group}
+                numbers={numbers}
+                candidateName={candidateName}
+                onSelect={onSelect}
+              >
+                <TooltipTrigger asChild>
+                  <ItemButton
+                    kind="inline"
+                    className="group absolute size-8 -translate-x-1/2 translate-y-1/2 rounded-md focus-visible:ring-offset-2"
+                    data-iori-record-point={row.candidate.cli}
+                    aria-label={group.map(candidateName).join(", ")}
+                    aria-describedby={`${chartId}-number-${labelIndex}`}
+                    style={{ left: x, bottom: y }}
+                    aria-current={selected ? true : undefined}
+                    onClick={
+                      group.length === 1
+                        ? (event) => onSelect(row.key, event.currentTarget)
+                        : undefined
+                    }
+                  >
+                    <svg
+                      className="overflow-visible"
+                      width="32"
+                      height="32"
+                      aria-hidden="true"
+                    >
+                      {group.map((candidate) => (
+                        <circle
+                          key={candidate.key}
+                          cx={16 + position(candidate).x - x}
+                          cy={16 + y - position(candidate).y}
+                          r={radius(candidate)}
+                          className="fill-muted-foreground stroke-background stroke-2 transition-colors group-hover:fill-foreground group-focus-visible:fill-foreground"
+                        />
+                      ))}
+                      {selected && (
+                        <g
+                          transform={`translate(${16 + position(selected).x - x} ${16 + y - position(selected).y})`}
+                        >
+                          <circle
+                            r={radius(selected) + 1}
+                            className="fill-primary stroke-primary stroke-2"
+                          />
+                          <circle
+                            r={radius(selected) - 1}
+                            className="fill-none stroke-background"
+                          />
+                        </g>
+                      )}
+                    </svg>
+                  </ItemButton>
+                </TooltipTrigger>
+              </PointPicker>
               <TooltipContent
                 className="max-h-(--radix-tooltip-content-available-height) overflow-y-auto [&_.cli-icon-dark]:block [&_.cli-icon-light]:hidden dark:[&_.cli-icon-dark]:hidden dark:[&_.cli-icon-light]:block"
                 side={y >= (height + 32) / 2 ? "bottom" : "top"}

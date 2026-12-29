@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { basename } from "node:path";
-import type { Page } from "@playwright/test";
-import { createTeam, launch } from "./fixtures/journeys.ts";
+import type { Locator, Page } from "@playwright/test";
+import { createTeam, launch, sidebar } from "./fixtures/journeys.ts";
 import { git, repository } from "./support/reading.ts";
 import { longPress } from "./fixtures/browser.ts";
 import {
@@ -30,6 +30,13 @@ test(
     const id = await terminalId(visibleTerminal(page));
     await app.terminalText(id, "ACTOR_PROMPT:");
     await page.getByRole("button", { name: "Back to list", exact: true }).tap();
+    const parent = page.locator(`[data-iori-terminal-row="${id}"]`);
+    await expect(parent.locator(".nav-session-title")).toHaveText(
+      "Mobile team",
+    );
+    await expect(parent.locator(".nav-session-detail")).toContainText(
+      app.cliId,
+    );
     await page.getByRole("button", { name: /^Board · / }).tap();
     await page
       .getByRole("button", { name: "Open conversation", exact: true })
@@ -263,11 +270,11 @@ async function backToList(page: Page) {
   await expect(page.locator('[data-iori-view="mobile-list"]')).toBeVisible();
 }
 
-async function mobileTeam(page: Page, app: App) {
+async function startTeam(page: Page, app: App, mobile = true) {
   const name = "Release team";
   await createTeam(app, { name });
   await app.open(page);
-  await openFolder(page, app, true);
+  await openFolder(page, app, mobile);
   return async (
     goal: string,
     task: string,
@@ -312,6 +319,126 @@ async function mobileTeam(page: Page, app: App) {
   };
 }
 
+async function checkChildStatusWidth(
+  page: Page,
+  child: Locator,
+  isMobile: boolean,
+) {
+  if (isMobile) return;
+  const status = child.locator(".nav-child-state");
+  await expect(status).toHaveText("Running");
+  const fullWidth = (await status.boundingBox())!.width;
+  const handle = page.getByRole("separator", { name: "Resize sidebar" });
+  const box = (await handle.boundingBox())!;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(box.x + box.width / 2, y);
+  await page.mouse.down();
+  await page.mouse.move(270, y);
+  await page.mouse.up();
+  await expect(handle).toHaveAttribute("aria-valuenow", "270");
+  expect((await status.boundingBox())!.width).toBe(fullWidth);
+}
+
+async function elapsedRight(row: Locator) {
+  const time = row.locator("time");
+  await expect(time).toBeVisible();
+  const { x, width } = (await time.boundingBox())!;
+  return x + width;
+}
+
+async function openTeamBoard(page: Page, board: Locator, isMobile: boolean) {
+  if (isMobile) await board.tap();
+  else await board.click();
+  const detail = page.locator('[data-iori-view="board"]');
+  await expect(detail.getByText("Check APK", { exact: true })).toBeVisible();
+  const conversation = detail.getByRole("button", {
+    name: "Open conversation",
+    exact: true,
+  });
+  await expect(conversation).toBeVisible();
+  expect((await conversation.boundingBox())!.height).toBeLessThanOrEqual(32);
+  const current = isMobile
+    ? page
+        .getByRole("navigation", { name: "Workspace" })
+        .getByRole("button", { name: "Board", exact: true })
+    : board;
+  await expect(current).toHaveAttribute("aria-current", "page");
+  if (isMobile) {
+    await backToList(page);
+    await expect(board).toBeVisible();
+    await expect(board).not.toHaveAttribute("aria-current", "page");
+  }
+}
+
+test(
+  "親の直下のBoard行から進捗を開け、親・子・単独のCLIで経過時間が揃い、完了しても題名が動かない",
+  { tag: ["@desktop", "@phone", "@web-only"] },
+  async ({ page, registeredApp: app, isMobile }) => {
+    const launchGoal = await startTeam(page, app, isMobile);
+    const parent = await launchGoal("Release Android", "Check APK", {
+      child: "Check signatures",
+    });
+    const { terminal: shell } = await app.request("terminal.create", {
+      cwd: app.folder,
+      shell: "bash",
+    });
+    await launch(page, app.cliId);
+    const cliId = await terminalId(visibleTerminal(page));
+    await app.terminalText(cliId, "ACTOR_READY");
+    await app.input(
+      cliId,
+      JSON.stringify({ id: "start", hook: "UserPromptSubmit" }) + "\r",
+    );
+    await sidebar(page, isMobile);
+
+    const list = page.locator(".nav-sidebar");
+    const session = (id: string) =>
+      list.locator(`[data-iori-terminal-row="${id}"]`);
+    const parentRow = session(parent);
+    const child = list
+      .getByRole("button")
+      .filter({ has: page.getByTitle("Check signatures", { exact: true }) });
+    const board = list.getByRole("button", {
+      name: "Board · Release Android",
+      exact: true,
+    });
+    await expect(board).toBeVisible();
+    await expect(board).toHaveCSS("border-top-width", "0px");
+    await expect(
+      board.locator("..").getByRole("button", { name: /Board/ }),
+    ).toHaveCount(1);
+    const shellRow = session(shell.id).locator("..");
+    await expect(shellRow).toBeVisible();
+    const parentBox = (await parentRow.locator("..").boundingBox())!;
+    const row = (await board.boundingBox())!;
+    expect(row.y).toBe(parentBox.y + parentBox.height);
+    expect(row.height).toBe((await shellRow.boundingBox())!.height);
+
+    const standalone = session(cliId);
+    await expect(
+      standalone.getByRole("img", { name: "Running" }),
+    ).toBeVisible();
+    await checkChildStatusWidth(page, child, isMobile);
+    const edges = await Promise.all(
+      [parentRow, child, standalone].map(elapsedRight),
+    );
+    expect(Math.max(...edges) - Math.min(...edges)).toBeLessThanOrEqual(1);
+    const title = standalone.locator(".nav-session-title");
+    await expect(title).toBeVisible();
+    const start = (await title.boundingBox())!.x;
+    for (const other of [parentRow, shellRow]) {
+      const name = other.locator(".nav-session-title");
+      await expect(name).toBeVisible();
+      expect((await name.boundingBox())!.x).toBe(start);
+    }
+    await app.input(cliId, JSON.stringify({ id: "done", hook: "Stop" }) + "\r");
+    await expect(standalone.getByRole("img", { name: "Done" })).toBeVisible();
+    expect((await title.boundingBox())!.x).toBe(start);
+
+    await openTeamBoard(page, board, isMobile);
+  },
+);
+
 // Only the browser fixture can resize a phone during the journey.
 async function preparePhoneWidths(page: Page, platform: ClientPlatform) {
   if (platform !== "web") return [];
@@ -324,7 +451,7 @@ test(
   "作業中のチームを一時展開し、親・子・Boardを直接開いても検索、絞り込み、スクロール位置を保つ",
   { tag: "@phone" },
   async ({ page, registeredApp: app, clientPlatform }) => {
-    const launchGoal = await mobileTeam(page, app);
+    const launchGoal = await startTeam(page, app);
     const prefix =
       "Prepare the next release for publication by checking the changes in the installation guide and the signed packages for ";
     const history = [1, 2, 3, 4, 4].map(
@@ -341,7 +468,7 @@ test(
     await backToList(page);
     const list = page.locator('[data-iori-view="mobile-list"]');
     const title = list.getByTitle(goal, { exact: true });
-    const chip = list.getByRole("button", { name: `Board · ${goal}` });
+    const boardRow = list.getByRole("button", { name: `Board · ${goal}` });
     const subtask = list.getByTitle(child, { exact: true });
     const sessions = list.locator("[data-iori-terminal-row]");
     const filter = list.getByRole("button", {
@@ -366,7 +493,7 @@ test(
     await expect(title).toBeHidden();
     await filter.tap();
     await expect(sessions).toHaveCount(1);
-    await expect(chip).toContainText("Running 1");
+    await expect(boardRow).toContainText("Running 1");
     await search.fill("Android");
     for (const width of widths) {
       await page.setViewportSize({
@@ -378,7 +505,7 @@ test(
       await expect(
         list.getByRole("button", { name: "Quick Open", exact: true }),
       ).toBeInViewport({ ratio: 1 });
-      await expect(chip).toBeInViewport({ ratio: 1 });
+      await expect(boardRow).toBeInViewport({ ratio: 1 });
       await expect(subtask).toBeInViewport({ ratio: 1 });
     }
     await title.tap();
@@ -396,13 +523,19 @@ test(
       terminals.find((item) => item.teamChild)!.id,
     );
     await app.back(page);
-    await chip.tap();
+    await boardRow.tap();
     await expect(
       page.locator('[data-iori-view="board"]').getByText(task, { exact: true }),
     ).toBeVisible();
     await backToList(page);
     await search.clear();
-    await list.getByRole("button", { name: "Clear filter", exact: true }).tap();
+    const clearFilter = list.getByRole("button", {
+      name: "Clear filter",
+      exact: true,
+    });
+    await expect(clearFilter).toBeVisible();
+    expect((await clearFilter.boundingBox())!.height).toBeLessThanOrEqual(32);
+    await clearFilter.tap();
     await expect(filter).toHaveAttribute("aria-pressed", "false");
     await expect(title).toBeHidden();
     await list
@@ -419,7 +552,7 @@ test(
   "同じworktreeの目標別にBoardを開き、親・子・別の目標の会話を切り替えてもPlanが一致する",
   { tag: "@phone" },
   async ({ page, registeredApp: app }) => {
-    const launchGoal = await mobileTeam(page, app);
+    const launchGoal = await startTeam(page, app);
     const android = await launchGoal("Release Android", "Check APK");
     const windows = await launchGoal("Release Windows", "Check installer", {
       child: "Check signatures",
@@ -482,7 +615,7 @@ test(
   "単独のCLIは定義を削除しても会話一覧に名前が残り、Boardから会話タブで元のCLIに戻る",
   { tag: "@phone" },
   async ({ page, registeredApp: app }) => {
-    const launchGoal = await mobileTeam(page, app);
+    const launchGoal = await startTeam(page, app);
     await launchGoal("Release Android", "Check APK");
     const tabs = page.getByRole("navigation", { name: "Workspace" });
     const task = page
@@ -651,7 +784,7 @@ test(
   "Boardから一覧へ戻って目標をQuick Openで検索し、別の会話から戻ると一覧を表示する",
   { tag: "@phone" },
   async ({ page, registeredApp: app }) => {
-    const launchGoal = await mobileTeam(page, app);
+    const launchGoal = await startTeam(page, app);
     await launchGoal("Review signatures", "Check installer");
     const parent = await launchGoal("Publish translations", "Check messages");
     await backToList(page);

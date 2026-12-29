@@ -2,6 +2,7 @@ import {
   filesWorkspacePath,
   invalidateFilesWorkspaceCache,
 } from "./workspace-files.ts";
+import { invalidateDirectoryListings } from "./files-reading.ts";
 import { batchChanges } from "./change-batch.ts";
 import { realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
@@ -102,7 +103,11 @@ export async function watchReading(
       } catch (error) {
         throw toFailure(error);
       }
-      const changed = coalesce(send);
+      const refresh = (paths: string[] | undefined) => {
+        invalidateDirectoryListings(base);
+        return send(paths);
+      };
+      const changed = coalesce(refresh);
       stops.push(changed.close);
       stops.push(
         await watchDirectory(base, scope === "files", changed, failed),
@@ -114,7 +119,7 @@ export async function watchReading(
           ),
         );
       // Reads can finish during startup; refresh once all paths are watched.
-      await send(undefined);
+      await refresh(undefined);
       return stop;
     }
     let repository;

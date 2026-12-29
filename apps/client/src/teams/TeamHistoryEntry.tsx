@@ -82,7 +82,6 @@ export function TeamHistoryMemo({
         <Button
           type="button"
           variant="outline"
-          className="mobile:min-h-10"
           data-iori-action="team-memo-add"
           onClick={() => onChange(entry.memo ?? "")}
         >
@@ -112,7 +111,6 @@ export function TeamHistoryMemo({
         <Button
           type="button"
           variant="outline"
-          className="mobile:min-h-10"
           disabled={draft.saving}
           onClick={() => onChange()}
         >
@@ -120,7 +118,6 @@ export function TeamHistoryMemo({
         </Button>
         <Button
           type="button"
-          className="mobile:min-h-10"
           data-iori-action="team-memo-save"
           pending={draft.saving}
           onClick={() => onSaveMemo(draft.text)}

@@ -1,5 +1,7 @@
 import { ItemButton } from "../components/ui/item-button.tsx";
-import type { SharedRows } from "../reading/VirtualRows.tsx";
+import { pagesByPriority } from "../reading/paged.ts";
+import { CODE_ROW_PROBE_CLASS, useRowHeight } from "../reading/rowHeight.ts";
+import { useReadRange, type SharedRows } from "../reading/VirtualRows.tsx";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   useCallback,
@@ -34,7 +36,9 @@ import {
 } from "lucide-react";
 import type { GitCommitFile, GitDiffSource } from "@iori/protocol";
 import { Button } from "../components/ui/button";
-import { Checkbox } from "../components/ui/checkbox";
+import { ViewedToggle } from "./ViewedToggle.tsx";
+import { FindBar } from "../reading/FindBar.tsx";
+import { useDiffSearch } from "./useDiffSearch.ts";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -220,24 +224,19 @@ export function DiffHeader({
         </div>
         <LineCounts file={file} />
         {onViewed && (
-          <label className="flex min-h-9 cursor-pointer items-center gap-1 px-1 text-xs mobile:min-w-10 mobile:justify-center">
-            <Checkbox
-              checked={Boolean(viewed)}
-              aria-label={t("Viewed")}
-              title={t("Viewed")}
-              data-iori-action="git-diff-viewed"
-              data-path={file.path}
-              onCheckedChange={onViewed}
-            />
-            <span className="hidden @lg/review:inline">{t("Viewed")}</span>
-          </label>
+          <ViewedToggle
+            detail
+            label={t("Viewed")}
+            viewed={!!viewed}
+            path={file.path}
+            onClick={onViewed}
+          />
         )}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
               variant="ghost"
               size="icon"
-              className="mobile:size-10 pointer-coarse:size-10"
               data-iori-action="git-diff-more"
               aria-label={t("More actions")}
               title={t("More actions")}
@@ -324,6 +323,7 @@ export function ReviewToolbar({
   moveFile,
   moveHunk,
   find,
+  finding,
   disabled,
 }: Pick<
   StreamProps,
@@ -342,6 +342,7 @@ export function ReviewToolbar({
   moveFile: (step: number) => void;
   moveHunk: (direction: "prev" | "next") => void;
   find: () => void;
+  finding?: boolean;
   disabled: boolean;
 }) {
   const t = translator(locale);
@@ -365,7 +366,13 @@ export function ReviewToolbar({
       icon: <ChevronDown />,
       run: () => moveHunk("next"),
     },
-    { id: "open-find", label: t("Find in diff"), icon: <Search />, run: find },
+    {
+      id: "open-find",
+      label: t("Find in diff"),
+      icon: <Search />,
+      pressed: finding,
+      run: find,
+    },
     ...(!narrow
       ? [
           {
@@ -431,12 +438,17 @@ export function ReviewToolbar({
           </>
         )}
       </span>
+      {review && (
+        <div className="flex min-w-0 max-w-1/2 justify-end">
+          {review.controls(width < 800)}
+        </div>
+      )}
       {shown.map((a) => (
         <Button
           key={a.id}
           variant="ghost"
           size="icon"
-          className="aria-pressed:bg-accent mobile:size-10 pointer-coarse:size-10"
+          className="aria-pressed:bg-accent"
           disabled={disabled}
           data-iori-action={a.id}
           title={
@@ -455,7 +467,6 @@ export function ReviewToolbar({
             <Button
               variant="ghost"
               size="icon"
-              className="mobile:size-10 pointer-coarse:size-10"
               data-iori-action="git-review-more"
               aria-label={t("More actions")}
             >
@@ -478,19 +489,62 @@ export function ReviewToolbar({
           </DropdownMenuContent>
         </DropdownMenu>
       )}
-      {review && (
-        <div
-          className={
-            width < 800
-              ? "flex w-28 shrink-0 justify-end"
-              : "flex w-64 shrink-0 justify-end"
-          }
-        >
-          {review.controls(width < 800)}
-        </div>
-      )}
     </div>
   );
+}
+
+// Each stream generation owns its documents. Mounted cards pin their pages;
+// the remaining budget holds recently visited files and nearby previews.
+const MAX_CACHED_PAGES = 128;
+class DiffCache {
+  documents = new Map<string, DiffDocument>();
+  mounted = new Set<string>();
+
+  remember(key: string, doc: DiffDocument) {
+    this.documents.delete(key);
+    this.documents.set(key, doc);
+  }
+
+  trim() {
+    let pages = 0;
+    for (const doc of this.documents.values())
+      pages += Math.max(1, doc.cachedPages);
+    for (const [key, doc] of this.documents) {
+      if (pages <= MAX_CACHED_PAGES) break;
+      if (this.mounted.has(key)) continue;
+      pages -= Math.max(1, doc.cachedPages);
+      doc.dispose();
+      this.documents.delete(key);
+    }
+  }
+
+  stop() {
+    for (const doc of this.documents.values()) doc.dispose();
+    this.documents.clear();
+  }
+}
+
+function estimateBody(
+  item: DiffItem,
+  split: boolean,
+  rowHeight: number,
+  hunkHeight: number,
+) {
+  const { file, source } = item;
+  const added = file.addedLines ?? 0;
+  const removed = file.removedLines ?? 0;
+  const changes = split ? Math.max(added, removed) : added + removed;
+  // Git supplies up to three context lines on each side. For large
+  // replacements most rows are changes; small edits are usually surrounded.
+  const context =
+    file.kind === "modified" ? Math.max(0, 6 - Math.min(added, removed)) : 0;
+  const actions =
+    source.kind === "change" &&
+    (source.area === "unstaged" || source.area === "staged") &&
+    changes
+      ? hunkHeight
+      : 0;
+  return (changes ? changes + context : 6) * rowHeight + actions;
 }
 
 const emptyPosition: TextPosition = { top: 0, query: "" };
@@ -504,10 +558,11 @@ function DiffCard({
   overlay,
   fileTop,
   estimatedHeight,
+  hunkHeight,
   command,
   position,
   onPosition,
-  priority,
+  cache,
   opened,
 }: {
   onRowsLayout?: (rows: SharedRows, commentRow?: number) => void;
@@ -519,10 +574,11 @@ function DiffCard({
   overlay: HTMLElement;
   fileTop: number;
   estimatedHeight: number;
+  hunkHeight: number;
   command?: DiffCommand;
   position: TextPosition;
   onPosition: (value: TextPosition) => void;
-  priority: boolean;
+  cache: DiffCache;
   opened: Map<string, string | undefined>;
 }) {
   const {
@@ -530,7 +586,6 @@ function DiffCard({
     locale,
     root,
     transport,
-    refreshKey,
     hostKey,
     missingPaths,
     onOpenFile,
@@ -539,23 +594,29 @@ function DiffCard({
   const { file, source, targetKey } = item;
   const t = translator(locale);
   const [, render] = useReducer((n) => n + 1, 0);
+  const sourceKey = JSON.stringify(source);
   const doc = useMemo(
     () =>
-      closed ? undefined : new DiffDocument(transport, root, source, render),
-    [transport, root, targetKey, closed],
+      closed
+        ? undefined
+        : (cache.documents.get(sourceKey) ??
+          new DiffDocument(transport, root, source, render)),
+    [transport, root, sourceKey, closed],
   );
-  // Visible documents start before speculative neighbours. Unmounting cancels
-  // diff rows, syntax, line location, outstanding image reads and object URLs.
-  const [buffered, setBuffered] = useState(priority);
   useEffect(() => {
-    if (!buffered) setBuffered(true);
-  }, [buffered]);
-  const start = priority || buffered;
-  useEffect(() => {
-    if (!start || !doc) return;
-    doc.open(source.kind !== "commit" && !opened.has(targetKey));
-    return () => doc.dispose();
-  }, [doc, refreshKey, start, opened]);
+    if (!doc) return;
+    const retained = cache.documents.get(sourceKey) === doc;
+    cache.mounted.add(sourceKey);
+    cache.remember(sourceKey, doc);
+    doc.resume(render);
+    if (!retained || (!doc.opening && (!doc.revision || doc.error)))
+      doc.open(source.kind !== "commit" && !opened.has(targetKey));
+    return () => {
+      cache.mounted.delete(sourceKey);
+      doc.dispose();
+      cache.trim();
+    };
+  }, [doc, cache, opened]);
   useEffect(() => {
     if (doc?.revision && !doc.error)
       opened.set(targetKey, doc.contentFingerprint);
@@ -692,6 +753,7 @@ function DiffCard({
           {...options}
           onRowsLayout={onRowsLayout}
           document={doc}
+          hunkHeight={hunkHeight}
           source={source}
           absolutePath={file.absolutePath}
           position={position}
@@ -766,6 +828,13 @@ export function MultiDiffStream(props: StreamProps) {
     () => review?.openedFingerprints ?? new Map<string, string | undefined>(),
     [review?.openedFingerprints, props.refreshKey, props.transport],
   );
+  const cache = useMemo(
+    () => new DiffCache(),
+    [props.transport, props.root, props.refreshKey],
+  );
+  useEffect(() => () => cache.stop(), [cache]);
+  const codeRow = useRowHeight(22);
+  const hunkRow = useRowHeight(26);
   const keys = useMemo(() => items.map((item) => item.targetKey), [items]);
   const closed = useMemo(
     () =>
@@ -779,7 +848,7 @@ export function MultiDiffStream(props: StreamProps) {
   );
   const getItemKey = useCallback(
     (index: number) => (closed[index] ? "closed:" : "open:") + keys[index],
-    [keys, closed],
+    [keys, closed, props.split, codeRow.height, hunkRow.height],
   );
   type Pin = { key: string; offset: number; row?: ReviewPosition["anchorRow"] };
   const pinned = useRef<Pin>(undefined);
@@ -793,18 +862,76 @@ export function MultiDiffStream(props: StreamProps) {
       (items[i].section ? 28 : 0) +
       (closed[i]
         ? 42
-        : keys[i] === position.activeTargetKey &&
-            position.anchorOffset &&
-            position.anchorOffset > 0
-          ? position.anchorOffset + (scroll?.clientHeight ?? 180)
-          : 180),
-    overscan: 1,
+        : Math.max(
+            42 +
+              estimateBody(
+                items[i],
+                props.split,
+                codeRow.height,
+                hunkRow.height,
+              ),
+            keys[i] === position.activeTargetKey &&
+              position.anchorOffset &&
+              position.anchorOffset > 0
+              ? position.anchorOffset + (scroll?.clientHeight ?? 0)
+              : 0,
+          )),
+    overscan: 0,
   });
   files.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, instance) =>
     !pinned.current && item.end <= (instance.scrollOffset ?? 0);
   const rendered = files.getVirtualItems();
-  const [command, setCommand] = useState<DiffCommand>();
   const [ready, setReady] = useState(false);
+  const prefetch = useCallback(
+    (
+      first: number,
+      last: number,
+      visibleFirst: number,
+      visibleLast: number,
+    ) => {
+      const wanted = new Set<string>();
+      const read = (i: number) => {
+        if (closed[i]) return;
+        const item = items[i];
+        const key = JSON.stringify(item.source);
+        wanted.add(key);
+        if (cache.documents.has(key)) return;
+        const doc = new DiffDocument(
+          props.transport,
+          props.root,
+          item.source,
+          () => {},
+        );
+        cache.remember(key, doc);
+        doc.open(item.source.kind !== "commit" && !opened.has(item.targetKey));
+      };
+      // Mounted cards start first. Fetch neighbours without mounting their UI.
+      if (active && ready) {
+        for (const index of pagesByPriority(
+          1,
+          { first, last },
+          { first: visibleFirst, last: visibleLast },
+        ))
+          read(index);
+      }
+      for (const [key, doc] of cache.documents) {
+        if (!cache.mounted.has(key) && !wanted.has(key)) {
+          doc.dispose();
+          if (!doc.revision) cache.documents.delete(key);
+        }
+      }
+      cache.trim();
+    },
+    [active, ready, cache, closed, items, opened],
+  );
+  useReadRange(
+    files.range?.startIndex ?? 0,
+    files.range?.endIndex ?? -1,
+    items.length,
+    prefetch,
+  );
+  const [command, setCommand] = useState<DiffCommand>();
+
   const lastJump = useRef<DiffCommand | undefined>(undefined);
   const previous = useRef({ keys, closed });
   const restore = useRef(true);
@@ -866,9 +993,10 @@ export function MultiDiffStream(props: StreamProps) {
       snapshot.current = undefined;
     };
   });
-  const report = () => {
+  const report = (moving = false) => {
     if (!scroll?.clientHeight || !active || !ready) return;
     const next = anchor();
+    if (moving && next.activeTargetKey === position.activeTargetKey) return;
     if (
       next.activeTargetKey &&
       (next.activeTargetKey !== position.activeTargetKey ||
@@ -878,6 +1006,11 @@ export function MultiDiffStream(props: StreamProps) {
     )
       onPosition(next);
   };
+  // Keep offsets local during manual scrolling. A search jump must be saved
+  // immediately, even when reloading before the scroll-end notification.
+  useEffect(() => {
+    if (!files.isScrolling) report();
+  }, [files.isScrolling]);
   const changeClosed = (index: number, value: boolean) => {
     const collapsed = { ...position.collapsed, [keys[index]]: value };
     onPosition({ collapsed });
@@ -990,7 +1123,18 @@ export function MultiDiffStream(props: StreamProps) {
     else setCommand(next);
   };
   const moveHunk = (direction: "prev" | "next") => request({ direction });
-  const find = () => request({ find: true });
+  const search = useDiffSearch(props, (index, command) => {
+    if (index === currentIndex && !closed[index]) {
+      pinned.current = undefined;
+      setCommand(command);
+    } else go(index, command);
+  });
+  const find = search.open;
+  const closeFind = () => {
+    search.close();
+    setCommand(undefined);
+    scroll?.focus({ preventScroll: true });
+  };
   const allClosed = closed.every(Boolean);
   const release = () => {
     pinned.current = undefined;
@@ -1013,7 +1157,9 @@ export function MultiDiffStream(props: StreamProps) {
       )
         return;
       const key = event.key;
-      if ((event.ctrlKey || event.metaKey) && key.toLowerCase() === "f") find();
+      if (key === "Escape" && search.visible) closeFind();
+      else if ((event.ctrlKey || event.metaKey) && key.toLowerCase() === "f")
+        find();
       else if (
         !event.ctrlKey &&
         !event.metaKey &&
@@ -1046,6 +1192,17 @@ export function MultiDiffStream(props: StreamProps) {
       data-narrow={props.narrow}
       data-iori-part="git-diff"
     >
+      <div
+        ref={codeRow.probe}
+        className={CODE_ROW_PROBE_CLASS}
+        aria-hidden="true"
+      />
+      {/* The xs action button plus the hunk bar's two borders. */}
+      <div
+        ref={hunkRow.probe}
+        className="pointer-events-none invisible absolute box-content h-6 border-y"
+        aria-hidden="true"
+      />
       <ReviewToolbar
         {...props}
         width={files.scrollRect?.width ?? 0}
@@ -1059,14 +1216,27 @@ export function MultiDiffStream(props: StreamProps) {
         moveFile={moveFile}
         moveHunk={moveHunk}
         find={find}
+        finding={search.visible}
       />
+      {search.visible && (
+        <FindBar
+          query={search.query}
+          onQuery={search.change}
+          onClose={closeFind}
+          onPrevious={() => search.move(-1)}
+          onNext={() => search.move(1)}
+          status={search.status}
+          locale={props.locale}
+          focusKey={search.focus}
+        />
+      )}
       <div
         ref={setScroll}
         className="relative min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto [overflow-anchor:none]"
         tabIndex={0}
         data-iori-scroll="git-diff"
         onCopyCapture={copyDiffSelection}
-        onScroll={report}
+        onScroll={() => report(!command?.find)}
         onWheelCapture={release}
         onTouchStartCapture={release}
         onPointerDownCapture={release}
@@ -1150,25 +1320,30 @@ export function MultiDiffStream(props: StreamProps) {
                     options={props}
                     closed={closed[index]}
                     onToggle={() => changeClosed(index, !closed[index])}
-                    priority={
-                      index >= (files.range?.startIndex ?? 0) &&
-                      index <= (files.range?.endIndex ?? 0)
-                    }
+                    cache={cache}
                     scrollElement={scroll}
                     overlay={overlay}
                     fileTop={row.start + sectionHeight(index)}
                     estimatedHeight={row.size - sectionHeight(index)}
-                    command={command?.targetKey === key ? command : undefined}
-                    position={pos}
+                    hunkHeight={hunkRow.height}
+                    command={
+                      command?.targetKey === key &&
+                      (!command.find || command.find.query === search.query)
+                        ? command
+                        : undefined
+                    }
+                    position={{ ...pos, query: search.query, match: undefined }}
                     onPosition={(diff) => {
+                      diff = { ...diff, query: "", match: undefined };
                       positions.current.set(key, diff);
-                      if (selected) onPosition({ diff });
-                      else if (
+                      if (
                         diff.selection !== pos.selection ||
                         diff.query !== pos.query ||
                         diff.match !== pos.match
-                      )
-                        refreshPositions();
+                      ) {
+                        if (selected) onPosition({ diff });
+                        else refreshPositions();
+                      }
                     }}
                   />
                 </article>

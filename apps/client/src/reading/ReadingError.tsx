@@ -47,12 +47,7 @@ export function ReadingError({
           <span className="min-w-0 text-sm text-foreground wrap-anywhere">
             {children}
           </span>
-          <Button
-            variant="outline"
-            className="[@media(pointer:coarse)]:min-h-11"
-            data-iori-action={action}
-            onClick={onRetry}
-          >
+          <Button variant="outline" data-iori-action={action} onClick={onRetry}>
             {retryLabel}
           </Button>
         </div>
@@ -68,7 +63,6 @@ export function ReadingError({
           <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5">
             <Button
               variant="outline"
-              className="[@media(pointer:coarse)]:min-h-11"
               data-iori-action={action}
               onClick={onRetry}
             >
@@ -77,7 +71,6 @@ export function ReadingError({
             {onDismiss && (
               <Button
                 variant="ghost"
-                className="[@media(pointer:coarse)]:min-h-11"
                 data-iori-action={dismissAction}
                 onClick={onDismiss}
               >

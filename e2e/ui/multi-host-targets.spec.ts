@@ -69,7 +69,7 @@ function journey(mobile: boolean) {
       page.locator("[data-iori-current-worktree-path]"),
     ).toHaveAttribute("data-iori-current-worktree-path", git.worktree);
     if (mobile)
-      await page.getByRole("button", { name: "Files", exact: true }).click();
+      await page.locator('[data-iori-mobile-view-tab="files"]').click();
     await openPath(page, second.folder, second.hostKey, mobile);
     await launch(page, "Bash");
     const pane = visibleTerminal(page),

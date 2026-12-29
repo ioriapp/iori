@@ -55,7 +55,11 @@ import {
   terminalWorkspaceTab,
   type createWorkspaceStore,
 } from "../workspace-state.ts";
-import { dockPanelTabId, type DockGroup } from "./dock-adapter.ts";
+import {
+  findDockGroup,
+  dockPanelTabId,
+  type DockGroup,
+} from "./dock-adapter.ts";
 import { isCurrentFocusRequest, selectedTabFocus } from "./tab-focus.ts";
 import {
   terminalTabId,
@@ -146,7 +150,15 @@ export function useWorkspaceTabs({
   );
   // PC and Mobile layouts recreate their panes, but a Terminal's logical view
   // in this Client keeps its identity. A different Client has its own IDs.
-  const terminalViewIds = useRef(new Map<string, string>());
+  const terminalViews = useRef(
+    new Map<string, { id: string; lastScreen?: string }>(),
+  );
+  useEffect(() => {
+    for (const key of terminalViews.current.keys()) {
+      if (!hosts.some((host) => key.startsWith(host.publicKey + ":")))
+        terminalViews.current.delete(key);
+    }
+  }, [hosts]);
 
   const terminalList = terminalLists[currentHostKey];
   const shells = terminalList?.shells ?? [];
@@ -370,6 +382,9 @@ export function useWorkspaceTabs({
       };
       if (startTabId) replaceStart(startTabId, tab);
       if (existing || startTabId) {
+        const group = findDockGroup(dock.api, groupId);
+        if (existing && group && !startTabId && kind === "issues")
+          dock.move(tab.id, group, direction);
         showPanel(tab.id);
         requestFocus(tab.id);
       } else {
@@ -379,6 +394,7 @@ export function useWorkspaceTabs({
     },
     [
       addTab,
+      dock,
       openPreview,
       replaceStart,
       requestFocus,
@@ -814,7 +830,7 @@ export function useWorkspaceTabs({
   // The Terminal was closed or ended: its tab and row go away together.
   const removeTerminal = useCallback(
     (hostKey: string, terminalId: string, processExited = false) => {
-      terminalViewIds.current.delete(`${hostKey}:${terminalId}`);
+      terminalViews.current.delete(`${hostKey}:${terminalId}`);
       applyTerminalEventFor(hostKey, { type: "terminal.closed", terminalId });
       const tab = terminalWorkspaceTab(
         workspace.getSnapshot(),
@@ -1082,7 +1098,7 @@ export function useWorkspaceTabs({
     // A launch can update the store before this effect runs. Only compare
     // tabs from this render with the Host list from the same render.
     for (const tab of missing) {
-      terminalViewIds.current.delete(
+      terminalViews.current.delete(
         `${tab.target.host.publicKey}:${tab.terminalId}`,
       );
       if (replacements.has(tab.terminalId!)) continue;
@@ -1154,7 +1170,7 @@ export function useWorkspaceTabs({
     launchingItem,
     claimTerminals,
     setClaimTerminals,
-    terminalViewIds,
+    terminalViews,
     focusRequest,
     focusConsumed,
     requestTabFocus,

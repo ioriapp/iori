@@ -9,6 +9,7 @@ import {
 } from "react";
 import {
   previewLayout,
+  stepPreviewZoom,
   previewPoint,
   previewTextInput,
   sharedTouch,
@@ -151,7 +152,7 @@ export function BrowserPreviewCanvas({
       if (sharing) {
         e.preventDefault();
         // トラックパッドのピンチは Ctrl + wheel として届く。
-        if (e.ctrlKey) onZoom(e.deltaY < 0 ? zoom * 1.2 : zoom / 1.2);
+        if (e.ctrlKey) onZoom(stepPreviewZoom(zoom, e.deltaY < 0));
         else send({ type: "takeover" });
         return;
       }

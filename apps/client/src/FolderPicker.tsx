@@ -15,7 +15,7 @@ import { Badge } from "./components/ui/badge.tsx";
 import { Spinner } from "./components/ui/spinner.tsx";
 import { Kbd } from "./components/ui/kbd.tsx";
 import { Button } from "./components/ui/button.tsx";
-import { Input } from "./components/ui/input.tsx";
+import { InputGroupInput } from "./components/ui/input-group.tsx";
 import {
   Tabs,
   TabsContent,
@@ -25,12 +25,13 @@ import {
 import {
   Command,
   CommandInput,
+  CommandInputGroup,
   CommandItem,
   CommandList,
 } from "./components/ui/command.tsx";
 import {
   Dialog,
-  DialogBody,
+  dialogScrollClass,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -59,7 +60,7 @@ type FolderPickerProps = {
 type FolderTab = "recent" | "browse";
 const tabStorageKey = "iori.folderPickerTab";
 const folderListClass =
-  "h-[min(20rem,45dvh)] min-h-0 max-h-[min(20rem,45dvh)] border-y border-border [overflow-anchor:none]";
+  "min-h-5 max-h-none flex-1 border-y border-border [overflow-anchor:none] [@container(height<8.5rem)]:flex-none [@container(height<8.5rem)]:overflow-visible";
 
 function savedTab(): FolderTab {
   try {
@@ -471,7 +472,7 @@ function FolderPickerContent({
 
   return (
     <DialogContent
-      className="top-[calc(var(--iori-viewport-top,0px)+min(8dvh,4rem))]! max-h-[calc(var(--iori-viewport-height,100dvh)-min(8dvh,4rem)-1rem)]! w-[min(35rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] translate-y-0 overflow-hidden rounded-lg short-landscape:gap-2 short-landscape:py-2 border border-border bg-popover shadow-md sm:max-w-140 max-md:[&_button]:min-h-11 max-md:[&_[data-slot=select-trigger]]:min-h-11 [@media(pointer:coarse)]:[&_button]:min-h-11 [@media(pointer:coarse)]:[&_[data-slot=select-trigger]]:min-h-11"
+      frame="work"
       data-iori-view="folder-picker"
       {...(tab === "recent" && { "aria-describedby": undefined })}
       onOpenAutoFocus={(event) => {
@@ -543,9 +544,10 @@ function FolderPickerContent({
           </Select>
         </div>
       )}
-      <DialogBody className="flex min-w-0 flex-col">
+      {/* When tabs, input and one row cannot fit, let them scroll together. */}
+      <div className="@container-size min-h-0 flex-1">
         <Tabs
-          className="min-h-0 min-w-0"
+          className="h-full [&_[data-slot=command-input-wrapper]]:p-0 [@container(height<8.5rem)]:overflow-y-auto [@container(height<8.5rem)]:[scrollbar-gutter:stable]"
           value={tab}
           onValueChange={(value) =>
             selectTab(value === "recent" ? "recent" : "browse")
@@ -568,39 +570,40 @@ function FolderPickerContent({
           <TabsContent
             value="recent"
             aria-label={t("Recent folders")}
-            className="min-h-0 min-w-0 flex-auto flex-col gap-2 data-[state=active]:flex"
+            className="min-h-0 min-w-0 flex-col gap-2 data-[state=active]:flex"
           >
-            <Input
-              ref={searchRef}
-              type="search"
-              aria-label={t("Search recent folders")}
-              placeholder={t("Search recent folders")}
-              value={search}
-              className="shrink-0"
-              onChange={(event) => {
-                const value = event.target.value;
-                setRecentError("");
-                let path = value;
-                if (/^~[/\\]/u.test(value) && homePath.current !== undefined)
-                  path = homePath.current + value.slice(1);
-                else if (!/^[/\\]|^[A-Za-z]:/u.test(value)) {
-                  setSearch(value);
-                  return;
-                }
-                inputEdited.current = true;
-                setInput(path);
-                setTab("browse");
-              }}
-            />
+            <CommandInputGroup>
+              <InputGroupInput
+                ref={searchRef}
+                type="search"
+                aria-label={t("Search recent folders")}
+                placeholder={t("Search recent folders")}
+                value={search}
+                className="h-full text-xs/relaxed"
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setRecentError("");
+                  let path = value;
+                  if (/^~[/\\]/u.test(value) && homePath.current !== undefined)
+                    path = homePath.current + value.slice(1);
+                  else if (!/^[/\\]|^[A-Za-z]:/u.test(value)) {
+                    setSearch(value);
+                    return;
+                  }
+                  inputEdited.current = true;
+                  setInput(path);
+                  setTab("browse");
+                }}
+              />
+            </CommandInputGroup>
             <div
-              className={cn(folderListClass, "overflow-y-auto")}
+              className={cn(
+                folderListClass,
+                dialogScrollClass,
+                "overflow-x-hidden",
+              )}
               aria-busy={!suggestions && !suggestionsError}
             >
-              {recentError && (
-                <p role="alert" className="m-2 text-sm text-status-failed-text">
-                  {t(recentError)}
-                </p>
-              )}
               {!suggestions && !suggestionsError && (
                 <div
                   className="flex min-h-full items-center justify-center gap-2 px-3 py-6 text-sm text-muted-foreground"
@@ -682,17 +685,25 @@ function FolderPickerContent({
                 </Button>
               ))}
             </div>
+            {recentError && (
+              <p
+                role="alert"
+                className="sticky bottom-0 m-0 bg-popover text-sm text-status-failed-text"
+              >
+                {t(recentError)}
+              </p>
+            )}
           </TabsContent>
           <TabsContent
             value="browse"
             aria-label={t("Browse")}
-            className="min-h-0 min-w-0 flex-auto flex-col data-[state=active]:flex"
+            className="min-h-0 min-w-0 flex-col data-[state=active]:flex"
           >
             <DialogDescription className="sr-only">
               {t("Type a path to find or create a folder.")}
             </DialogDescription>
             <Command
-              className="h-auto min-h-0 min-w-0 gap-2 overflow-visible rounded-none p-0 [&_[data-slot=command-input-wrapper]]:p-0"
+              className="min-h-0 min-w-0 gap-2 overflow-visible rounded-none p-0"
               shouldFilter={false}
               value={selectedPath}
               onValueChange={setSelected}
@@ -738,6 +749,7 @@ function FolderPickerContent({
                 }}
               />
               <CommandList
+                showScrollbar
                 className={folderListClass}
                 aria-busy={busy || connecting || (!ready && !error)}
               >
@@ -880,9 +892,9 @@ function FolderPickerContent({
             </Command>
           </TabsContent>
         </Tabs>
-      </DialogBody>
-      <DialogFooter className="shrink-0 flex-row flex-wrap justify-end">
-        <Button variant="outline" onClick={onClose}>
+      </div>
+      <DialogFooter className="flex-row">
+        <Button variant="outline" className="mr-auto" onClick={onClose}>
           {t("Cancel")}
         </Button>
         {tab === "browse" && (

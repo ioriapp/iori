@@ -179,7 +179,7 @@ export function Usage({
           />
         </div>
       </TooltipTrigger>
-      <TooltipContent>
+      <TooltipContent className="max-h-(--radix-tooltip-content-available-height) max-w-(--radix-tooltip-content-available-width) overflow-auto wrap-anywhere">
         <span>{fullText}</span>
       </TooltipContent>
     </Tooltip>

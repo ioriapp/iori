@@ -12,7 +12,7 @@ import {
   inlineComment,
   positiveId,
 } from "./pr-detail.ts";
-import type { ForgeRepository } from "./types.ts";
+import type { ForgeAdapter, ForgeRepository } from "./types.ts";
 import type { IssueTarget } from "./issues.ts";
 import { array, object, pullRequestUrl, string } from "./response.ts";
 import {
@@ -66,6 +66,49 @@ export function readGitHubPrBranches(
   );
 }
 
+async function writableRepository(
+  endpoint: string,
+  env: NodeJS.ProcessEnv,
+  signal?: AbortSignal,
+) {
+  const repo = object(
+    JSON.parse(
+      await command(["api", "--hostname", "github.com", endpoint], signal, env),
+    ),
+  );
+  if (!repo.permissions || object(repo.permissions).push !== true)
+    throw new GhRepositoryUnreadable(false, "insufficient-scope");
+  return repo;
+}
+
+export const readyGitHubPr: NonNullable<ForgeAdapter["readyPr"]> = async (
+  target,
+  pr,
+  repository,
+  signal,
+) => {
+  const env = await withGitHubAccount(
+    repository,
+    target.owner,
+    async (env) => {
+      await writableRepository(repositoryEndpoint(target), env, signal);
+      return env;
+    },
+    signal,
+  );
+  await command(
+    [
+      "pr",
+      "ready",
+      String(pr.number),
+      "--repo",
+      "github.com/" + target.owner + "/" + target.repo,
+    ],
+    signal,
+    env,
+    true,
+  );
+};
 export function readGitHubPrDetail(
   target: IssueTarget,
   branch: string,
@@ -140,9 +183,11 @@ export const githubPullRequests: PullRequestWriter = async (
     context,
     target.owner,
     async (env) => {
-      const repository = object(await value(endpoint, env));
-      if (object(repository.permissions).push !== true)
-        throw new GhRepositoryUnreadable(false, "insufficient-scope");
+      const repository = await writableRepository(
+        endpoint,
+        env,
+        context.signal,
+      );
       return { env, defaultBranch: string(repository.default_branch) };
     },
     context.signal,

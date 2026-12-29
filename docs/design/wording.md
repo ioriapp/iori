@@ -16,6 +16,8 @@
 
 | 意味                                                                       | 使う語                                                                      | 使わない語                                                                       | 基準                                                                                                                                                         |
 | -------------------------------------------------------------------------- | --------------------------------------------------------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 一覧の行の高さ（Row height）                                               | 行の高さ                                                                    | —                                                                                | VS Code（Line height → 行の高さ）                                                                                                                            |
+| 行の高さの選択肢（Small / Medium / Large）                                 | 小・中・大                                                                  | —                                                                                | macOS（AppearancePref）                                                                                                                                      |
 | HostのWebページを確認するビューと、そのビューで開く操作                    | Webプレビュー・Webプレビューで開く                                          | —                                                                                | Microsoft（web preview → Web プレビュー）・VS Code（Open in Browser → ブラウザーで開く）                                                                     |
 | Webプレビューの共有（Share with Agent… / Share / Stop sharing）            | Agentと共有…・共有・共有を停止                                              | —                                                                                | VS Code（Share with Agent → エージェントと共有、Stop Sharing with Agent → エージェントとの共有を停止する）・Android（Share → 共有）                          |
 | 共有停止の通知（Sharing stopped）                                          | 共有を停止しました                                                          | —                                                                                | 共有を停止したときの完了表現                                                                                                                                 |
@@ -176,7 +178,7 @@
 | 作業の一覧に戻る（Back to list）                                           | 一覧へ戻る                                                                  | —                                                                                | [VS Code][vscode-ja]（`backToList`→リストに戻る）。ioriの「一覧」と「ファイルツリーへ戻る」に合わせる                                                        |
 | 会話の一覧に表示する件数（Team / Conversation）                            | チーム・会話                                                                | —                                                                                | Microsoft（`Team`→チーム）・VS Code（`Compact Conversation`→会話の圧縮）。画面名のTeamsは英語のまま                                                          |
 | 固定した場所の一覧（Pinned）                                               | ピン留め                                                                    | —                                                                                | VS Code（`Pinned`→ピン留め済み）。見出しは操作名の「ピン留め」に合わせる                                                                                     |
-| 全Hostのworktree・タブ・PRへ素早く移動する（Quick Open）                   | Quick Open                                                                  | —                                                                                | VS Code 日本語言語パック・Microsoft（`Quick Open`→Quick Open）                                                                                               |
+| 全Hostの作業や管理画面へ移動する（Quick Open）                             | Quick Open                                                                  | —                                                                                | VS Code 日本語言語パック・Microsoft（`Quick Open`→Quick Open）                                                                                               |
 | 項目を一覧の先頭へ固定する・解除する（Pin / Unpin）                        | ピン留め・ピン留めを解除                                                    | ピン留めを外す                                                                   | VS Code・Microsoft（`Pin`→ピン留め）・Android（`Unpin`→固定を解除）。ioriの「解除」に合わせる                                                                |
 | 作業を削除せず折りたたみの欄へ移す・戻す（Archive / Unarchive / Archived） | アーカイブ・アーカイブを解除・アーカイブ済み                                | —                                                                                | Microsoft・Apple・Android（`Archive`→アーカイブ）・VS Code・Microsoft（`Archived`→アーカイブ済み）                                                           |
 | 直近に開いた対象の一覧（Recent）                                           | 最近使った項目                                                              | —                                                                                | Apple（`Open Recent`→最近使った項目を開く）・VS Code（`Recent`→最近）                                                                                        |
@@ -292,6 +294,60 @@
 [web-last-used]: https://learn.microsoft.com/ja-jp/power-query/get-data-recent-items-saved-queries
 [web-reload]: https://support.apple.com/ja-jp/102564
 [web-https]: https://learn.microsoft.com/ja-jp/power-pages/security/advanced-settings
+
+## 操作と案内
+
+### GitとForge
+
+Gitの操作名はcommit・push・fetchの表記を保つ。「分岐」はVS Codeの`diverged`に合わせる。Draftを解除する操作と、レビュアーが承認する操作を区別する。
+
+| 英語                                                          | 日本語                                                       |
+| ------------------------------------------------------------- | ------------------------------------------------------------ |
+| Search by title or number                                     | 題名または番号で検索                                         |
+| Load more                                                     | 続きを読み込む                                               |
+| Select a branch                                               | ブランチを選択                                               |
+| CI cancelled                                                  | CIキャンセル                                                 |
+| Ready for review                                              | レビュー可能にする                                           |
+| This PR cannot be marked ready here. Open it in your browser. | このPRはレビュー可能にできません。ブラウザで開いてください。 |
+| {count} uncommitted changes will not be included.             | 未commitの変更{count}件は含まれません。                      |
+| Could not compare these branches.                             | ブランチを比較できませんでした。                             |
+| Rerun requested                                               | 再実行を要求しました                                         |
+| CI: {count} of {total} failed                                 | CI：{total}件中{count}件失敗                                 |
+| Could not retrieve the log.                                   | ログを取得できませんでした。                                 |
+| No destination CLI is available.                              | 送信先のCLIがありません。                                    |
+| Launch CLI                                                    | CLIを起動                                                    |
+| Could not read the diff.                                      | 差分を読み込めませんでした。                                 |
+| Delete comment?                                               | コメントを削除しますか？                                     |
+| No changes are staged.                                        | ステージ済みの変更がありません。                             |
+| Stage all and commit                                          | すべてステージしてcommit                                     |
+| Publish branch                                                | ブランチを公開                                               |
+| Open Terminal                                                 | Terminalを開く                                               |
+| Fetch the remote changes before pushing.                      | pushの前にfetchでリモートの変更を確認してください。          |
+| Check your Git credentials and repository permissions.        | Gitの認証情報とリポジトリの権限を確認してください。          |
+| The branches have diverged.                                   | ローカルとリモートのブランチが分岐しています。               |
+| Resolve conflicts in Terminal and stage the changes.          | Terminalで競合を解決してから変更をステージしてください。     |
+| {operation} completed.                                        | {operation}が完了しました。                                  |
+
+### 起動と設定
+
+引用符とCookieはMicrosoftの用語集の表記に合わせる。手動で停止したコマンドは「停止しました」と表示する。候補がない子はBoardでは短い状態名、モバイルのAttentionでは説明を表示する。
+
+| 英語                                                                            | 日本語                                                                              |
+| ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| Set up iori Host to get started, or connect with an invitation if you have one. | 初めて使う場合はiori Hostをセットアップし、招待を受け取った場合は招待で接続します。 |
+| You can insert snippets when a Terminal is active.                              | Terminalがアクティブなときにスニペットを挿入できます。                              |
+| Command stopped                                                                 | 停止しました                                                                        |
+| Choose a future date and time.                                                  | 未来の日時を指定してください。                                                      |
+| Folder not found.                                                               | フォルダーが見つかりません。                                                        |
+| Choose a folder in a Git repository.                                            | Gitリポジトリのフォルダーを選択してください。                                       |
+| Run started                                                                     | 実行を開始しました                                                                  |
+| Close the quotation marks.                                                      | 引用符を閉じてください。                                                            |
+| Save CLI settings                                                               | CLI設定を保存                                                                       |
+| Enter a different name for each role.                                           | 役割ごとに異なる名前を入力してください。                                            |
+| No candidate                                                                    | 候補なし                                                                            |
+| No available candidate                                                          | 使える候補がありません                                                              |
+| Choose another browser                                                          | 別のブラウザを選ぶ                                                                  |
+| This clears sign-in data and cookies and closes this tab.                       | ログイン状態とCookieを消去し、このタブを閉じます。                                  |
 
 ## 状態と件数
 

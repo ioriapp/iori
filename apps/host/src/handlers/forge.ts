@@ -158,19 +158,11 @@ export async function handleForge(
       response = await answerForgePr(request, store, forge.detection, signal);
       if (signal?.aborted) return;
       break;
+    case "forge.pr.ready":
     case "forge.pr.create":
       response = await answerForgePr(request, store, forge.detection, signal);
       if (signal?.aborted) return;
-      if (response.ok) {
-        try {
-          forge.repositoryChanged(
-            store.workspaceIndex?.known(request.params.path)?.workspacePath ??
-              (await repositoryMainPath(request.params.path)),
-          );
-        } catch {
-          // Best-effort refresh of sidebar PR badge.
-        }
-      }
+      if (response.ok) forge.pullRequestChanged(request.params.path);
       break;
     case "forge.ci":
     case "forge.ci.log":

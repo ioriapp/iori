@@ -7,6 +7,7 @@ export * from "./repeated-output.ts";
 export * from "./worktree-name.ts";
 export * from "./automation-time.ts";
 export * from "./automations.ts";
+export * from "./cli-arguments.ts";
 export * from "./snippets.ts";
 export * from "./forge-integration.ts";
 export * from "./forge-issues.ts";

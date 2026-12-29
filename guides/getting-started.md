@@ -53,7 +53,7 @@ Once installation finishes, the desktop app connects to the Host on the same PC 
 
 ### 4. Choose a CLI and send your first request
 
-On the start screen, choose the CLI you signed in to. If you’ve set up a Team, you can also select it here. If a file or conversation is already open, choose **+** (**New tab**) next to the tabs to open the start screen.
+On the start screen, choose the CLI you signed in to. Choose an existing Team here, or select **Edit** next to **Teams** to create one. If a file or conversation is already open, choose **+** (**New tab**) next to the tabs to open the start screen.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="../docs/images/getting-started-start-light.png">
@@ -61,6 +61,15 @@ On the start screen, choose the CLI you signed in to. If you’ve set up a Team,
 </picture>
 
 When the CLI appears in the terminal, type a request such as “How do I run this project?” and press Enter.
+
+### 5. Review project changes
+
+Open **Files** from **Start** or the **+** button next to the tabs. You can type directly into an empty Markdown file. If an agent changes a file while you have unsaved edits, select **Show diff** to compare your edits with the file on the Host. **Reload** discards your edits. **Overwrite** replaces the file on the Host with your copy.
+
+In a Git repository, you can also do the following.
+
+- Open **Git** to review and commit changes. Choose **Publish branch** if there’s no upstream branch, or **push** with the number of unpushed commits. If **Create PR** appears after the push, you can create a pull request from there.
+- If the repository is linked to GitHub, Forgejo, or Gitea, open **Issues** and search by title or number (for example, `#123`). If more issues are available, select **Load more** to search the next page. Choose **Start with this Issue** to check the issue number and title as you create a worktree.
 
 ## Open settings
 

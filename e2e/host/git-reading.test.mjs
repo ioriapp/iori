@@ -233,7 +233,11 @@ test("ブランチの起点から作業ツリーまでの変更を色分けし�
     const change = changes.entries.find((entry) => entry.path === path);
     assert.deepEqual([change.addedLines, change.removedLines], [2, 2]);
     const source = { kind: "branch", path, base };
-    const opened = await client.request("git.diffOpen", { root, source });
+    const opened = await client.request("git.diffOpen", {
+      root,
+      source,
+      initialRowCount: 20,
+    });
     const page = { root, source, startRow: 0, rowCount: 20 };
     const { rows } = await client.request("git.diffRows", {
       ...page,
@@ -244,6 +248,11 @@ test("ブランチの起点から作業ツリーまでの変更を色分けし�
       ["deleted", "added", "context", "deleted", "added"],
     );
     assert.deepEqual(opened.hunks, [0, 3]);
+    assert.deepEqual(opened.replacements, [
+      [0, 1, 1],
+      [3, 1, 1],
+    ]);
+    assert.deepEqual(opened.initialRows, rows);
     const found = await client.request("git.diffSearch", {
       root,
       source,

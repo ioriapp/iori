@@ -1,7 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowLeftRight,
-  ChevronRight,
   Copy,
   Eye,
   EyeOff,
@@ -23,6 +22,7 @@ import {
 } from "../../components/ui/select.tsx";
 import {
   Collapsible,
+  CollapsibleChevron,
   CollapsibleContent,
   CollapsibleTrigger,
 } from "../../components/ui/collapsible.tsx";
@@ -42,7 +42,7 @@ import type { Role } from "../team-data.ts";
 import type { ShortSelectOption } from "./types.ts";
 
 export const wrappingSelectClass =
-  "w-full min-w-0 min-h-7 whitespace-normal wrap-anywhere h-auto *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:line-clamp-none mobile:min-h-10";
+  "w-full min-w-0 min-h-7 whitespace-normal wrap-anywhere h-auto *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:line-clamp-none";
 
 export function ShortSelect({
   label,
@@ -77,11 +77,7 @@ export function ShortSelect({
         aria-label={t(label)}
         data-iori-field={field}
         disabled={disabled}
-        className={cn(
-          wrappingSelectClass,
-          "min-h-7 gap-1.5 px-2 text-xs",
-          className,
-        )}
+        className={cn(wrappingSelectClass, "gap-1.5 px-2 text-xs", className)}
       >
         <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-1 @xl/execution:justify-start">
           {labelClassName && (
@@ -328,12 +324,9 @@ export function TextPreview({
         <Button
           type="button"
           variant="ghost"
-          className="flex h-auto w-full justify-start gap-1.5 px-1 py-2 text-xs font-medium text-foreground [&[data-state=open]>svg]:rotate-90"
+          className="flex h-auto w-full justify-start gap-1.5 px-1 py-2 text-xs font-medium text-foreground"
         >
-          <ChevronRight
-            className="size-3.5 shrink-0 text-muted-foreground transition-transform"
-            aria-hidden="true"
-          />
+          <CollapsibleChevron muted />
           <span>{t(title)}</span>
         </Button>
       </CollapsibleTrigger>

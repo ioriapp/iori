@@ -101,8 +101,7 @@ type BandAction = {
   marker?: string;
 };
 
-const toolbarButtonClass =
-  "h-10 min-h-touch min-w-touch shrink-0 gap-1 px-1 text-xs";
+const toolbarButtonClass = "gap-1 px-1 text-xs";
 
 type DraftSelection = Parameters<HTMLTextAreaElement["setSelectionRange"]>;
 
@@ -406,7 +405,6 @@ export function MobileInputControls({
       type="button"
       variant="ghost"
       size="icon"
-      className="size-10 min-h-touch min-w-touch shrink-0"
       aria-label={t("Undo")}
       title={t("Undo")}
       onMouseDown={(event) => event.preventDefault()}
@@ -427,7 +425,6 @@ export function MobileInputControls({
       type="button"
       variant="secondary"
       size="icon"
-      className="size-10 min-h-touch min-w-touch shrink-0"
       onMouseDown={(event) => event.preventDefault()}
       onClick={send}
       aria-label={t("Send")}
@@ -540,7 +537,6 @@ export function MobileInputControls({
                 type="button"
                 variant="ghost"
                 size="icon"
-                className="size-10 min-h-touch min-w-touch shrink-0"
                 onMouseDown={(event) => event.preventDefault()}
                 aria-label={t("Expand input")}
                 data-iori-action="terminal-batch-expand"
@@ -587,7 +583,6 @@ export function MobileInputControls({
                 <Button
                   variant="ghost"
                   size="icon"
-                  className="size-10 min-h-touch min-w-touch shrink-0"
                   onMouseDown={(event) => event.preventDefault()}
                   aria-label={t("Close")}
                   data-iori-action="terminal-batch-collapse"
@@ -749,7 +744,7 @@ function AccessoryButton({
       className={cn(
         toolbarButtonClass,
         // eslint-disable-next-line shadcn/no-restyle -- Keep both legends inside the compact key.
-        swipeKey && "flex-col gap-0 py-0.5 leading-[1.1]",
+        swipeKey && "flex-col gap-0 leading-[1.1]",
       )}
       data-iori-key={accessory.id}
       aria-label={
@@ -770,7 +765,9 @@ function AccessoryButton({
         start.current = {
           x: event.clientX,
           y: event.clientY,
-          top: event.currentTarget.getBoundingClientRect().top,
+          top:
+            event.currentTarget.getBoundingClientRect().top -
+            parseFloat(getComputedStyle(event.currentTarget).marginTop),
         };
         event.currentTarget.setPointerCapture(event.pointerId);
       }}

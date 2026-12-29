@@ -1,3 +1,4 @@
+import { pagesByPriority } from "../reading/paged.ts";
 import { useEffect, useMemo, useReducer, useState } from "react";
 import type {
   FileInfo,
@@ -43,7 +44,9 @@ class FileLines implements TextSource {
   #revision: string | undefined;
   #refreshVersion = 0;
   #connectionFailed = false;
-  #wanted = { first: 0, last: 0 };
+  #wanted = [0];
+  #visible = [0];
+  #reading = 0;
   #running?: AbortController;
   #syntaxRunning = new Map<number, AbortController>();
   #plainRevision?: string;
@@ -78,6 +81,7 @@ class FileLines implements TextSource {
   /** The file changed: keep showing the pages, read them again, and use the new length. */
   update(info: FileInfo) {
     if (info.revision === this.#revision) return;
+    this.#running?.abort();
     this.#revision = info.revision;
     for (const controller of this.#syntaxRunning.values()) controller.abort();
     this.#syntaxRunning.clear();
@@ -102,21 +106,22 @@ class FileLines implements TextSource {
     );
   }
 
-  ensure(first: number, last: number) {
+  ensure(
+    first: number,
+    last: number,
+    visibleFirst = first,
+    visibleLast = last,
+  ) {
     this.#paused = false;
-    this.#wanted = { first, last };
-    const firstPage = Math.floor(first / PAGE_LINES);
-    const lastPage = Math.floor(last / PAGE_LINES);
+    const visible = { first: visibleFirst, last: visibleLast };
+    this.#visible = pagesByPriority(PAGE_LINES, visible, visible);
+    this.#wanted = pagesByPriority(PAGE_LINES, { first, last }, visible);
+    if (!this.#wanted.includes(this.#reading)) this.#running?.abort();
     for (const [page, controller] of this.#syntaxRunning) {
-      if (page < firstPage || page > lastPage) {
+      if (!this.#visible.includes(page)) {
         controller.abort();
         this.#syntaxRunning.delete(page);
       }
-    }
-    for (let page = firstPage; page <= lastPage; page += 1) {
-      const stored = this.#pages.get(page);
-      if (stored && stored.revision === this.#revision)
-        this.#readSyntax(page, stored);
     }
     this.#kick();
   }
@@ -147,25 +152,27 @@ class FileLines implements TextSource {
 
   #kick() {
     if (this.#running || this.#paused) return;
-    const firstPage = Math.floor(this.#wanted.first / PAGE_LINES);
-    const lastPage = Math.floor(
-      Math.min(this.#wanted.last, this.count - 1) / PAGE_LINES,
+    const page = this.#wanted.find(
+      (index) =>
+        index * PAGE_LINES < this.count &&
+        this.#pages.get(index)?.revision !== this.#revision,
     );
-    let target: number | undefined;
-    for (let page = firstPage; page <= lastPage; page += 1) {
-      const stored = this.#pages.get(page);
-      if (stored && stored.revision === this.#revision) continue;
-      if (page === this.#failed) return;
-      target = page;
-      break;
+    if (page === undefined) {
+      for (const index of this.#visible) {
+        const stored = this.#pages.get(index);
+        if (stored && stored.revision === this.#revision)
+          this.#readSyntax(index, stored);
+      }
+      return;
     }
-    if (target === undefined) return;
-    const page = target;
+    if (page === this.#failed) return;
+    this.#reading = page;
     const controller = new AbortController();
     this.#running = controller;
     const refreshVersion = this.#refreshVersion;
     void this.#readPage(page, controller.signal)
       .then((result) => {
+        if (controller.signal.aborted) return;
         const stored: Page = {
           revision: result.revision,
           lines: result.lines,
@@ -186,14 +193,10 @@ class FileLines implements TextSource {
         }
         for (const key of this.#pages.keys())
           if (
-            Math.abs(key - page) >= CACHE_PAGES &&
-            (key < firstPage || key > lastPage)
+            !this.#wanted.includes(key) &&
+            this.#pages.size > this.#wanted.length + CACHE_PAGES
           )
             this.#pages.delete(key);
-        const wantedFirst = Math.floor(this.#wanted.first / PAGE_LINES);
-        const wantedLast = Math.floor(this.#wanted.last / PAGE_LINES);
-        if (page >= wantedFirst && page <= wantedLast)
-          this.#readSyntax(page, stored);
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted || isAbort(error)) return;
@@ -209,7 +212,11 @@ class FileLines implements TextSource {
       })
       .finally(() => {
         if (this.#running === controller) this.#running = undefined;
-        if (!controller.signal.aborted) this.#changed();
+        if (
+          !controller.signal.aborted &&
+          (this.error || this.#visible.includes(page))
+        )
+          this.#changed();
         if (!this.error) this.#kick();
       });
   }

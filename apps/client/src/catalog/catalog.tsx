@@ -1,4 +1,5 @@
 import "../index.css";
+import { UpdateProgress } from "./UpdateProgress.tsx";
 import { useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Bell, Check, Monitor, Settings } from "lucide-react";
@@ -316,6 +317,11 @@ function Catalog() {
               </SettingsChapter>
               <SettingsChapter aria-label="StatusIndicator">
                 <Feedback />
+              </SettingsChapter>
+              <SettingsChapter aria-label={t("Progress")}>
+                <SettingsSection title={t("Progress")}>
+                  <UpdateProgress t={t} />
+                </SettingsSection>
               </SettingsChapter>
             </div>
           </PageBody>

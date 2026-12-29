@@ -5,6 +5,7 @@ import {
   extractFileLinks,
   failedStepEnd,
   findErrorLines,
+  initialLogError,
   findStepLineIndices,
   formatCiFailureForAgent,
   lineText,
@@ -43,10 +44,7 @@ test("a GitHub log line shows without its timestamp, in its own colors", () => {
 
 test("the GitHub failed step ends at its error line, not at the test's own errors", () => {
   const end = failedStepEnd(github)!;
-  assert.equal(
-    lineText(github[end]!),
-    "##[error]Process completed with exit code 1.",
-  );
+  assert.equal(lineText(github[end]!), "Process completed with exit code 1.");
   assert.equal(github[end]!.kind, "error");
 });
 
@@ -162,8 +160,10 @@ test("extractFileLinks excludes URLs, parent-traversal paths, absolute paths, an
 });
 
 test("findErrorLines returns 0-based indices of error and failure lines in ascending order", () => {
-  assert.deepEqual(findErrorLines(github), [failedStepEnd(github)!]);
-  assert.deepEqual(findErrorLines(forgejo), [failedStepEnd(forgejo)!]);
+  assert.equal(findErrorLines(github)[0], 0);
+  assert.equal(findErrorLines(github).at(-1), failedStepEnd(github));
+  assert.equal(findErrorLines(forgejo)[0], 30);
+  assert.equal(findErrorLines(forgejo).at(-1), failedStepEnd(forgejo));
 
   const lines = [
     parseLogLine("normal line"),
@@ -199,6 +199,8 @@ test("findStepLineIndices maps steps to heading indices and omits unmatched step
     { name: "Post Checkout", status: "passed" as const },
   ];
 
+  assert.equal(lineText(synthetic[0]!), "Set up job");
+  assert.equal(lineText(synthetic[2]!), "");
   const mapped = findStepLineIndices(synthetic, steps);
   assert.deepEqual(
     [...mapped.entries()],
@@ -276,4 +278,11 @@ test("formatCiFailureForAgent formats summary, command hint, and trims tail exce
   assert.ok(body.length <= 4000);
   assert.equal(body.startsWith("🔥"), true);
   assert.equal(body.length % 2, 0);
+});
+
+test("成功と実行中のログはエラーに似た行があっても末尾から開く", () => {
+  const lines = ["Error handling works (3 ms)", "Summary"].map(parseLogLine);
+  assert.equal(initialLogError(lines, "passed"), undefined);
+  assert.equal(initialLogError(lines, "running"), undefined);
+  assert.equal(initialLogError(lines, "failed"), 0);
 });

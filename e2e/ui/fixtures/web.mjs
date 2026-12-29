@@ -4,7 +4,7 @@ import { createWebServer } from "../../../verification/web/dev.mjs";
 // saved Client state, real Host and browser context.
 const vite = await createWebServer(
   0,
-  'new URLSearchParams(window.location.search).get("iori-bridge")',
+  'new URLSearchParams(globalThis.location.search).get("iori-bridge")',
 );
 await vite.listen();
 process.send(`http://127.0.0.1:${vite.httpServer.address().port}`);

@@ -1,8 +1,7 @@
 import type { HTMLAttributes } from "react";
-import { Check } from "lucide-react";
 import { cn } from "cn";
 import { Badge } from "./ui/badge.tsx";
-import type { AgentStatus } from "./StatusDot.tsx";
+import { StatusIcon, type AgentStatus } from "./StatusDot.tsx";
 
 export type IndicatorStatus = AgentStatus | "running" | "idle" | "unresponsive";
 
@@ -10,53 +9,48 @@ const STATUS_META: Record<
   IndicatorStatus,
   {
     labelKey: string;
-    dotClass: string;
+    icon: AgentStatus;
     badgeVariant: "running" | "waiting" | "failed" | "neutral";
-    pulse?: boolean;
-    check?: boolean;
   }
 > = {
   active: {
     labelKey: "Running",
-    dotClass: "bg-status-running",
+    icon: "active",
     badgeVariant: "running",
-    pulse: true,
   },
   running: {
     labelKey: "Running",
-    dotClass: "bg-status-running",
+    icon: "active",
     badgeVariant: "running",
-    pulse: true,
   },
   waiting: {
     labelKey: "Attention",
-    dotClass: "bg-status-waiting",
+    icon: "waiting",
     badgeVariant: "waiting",
   },
   idle: {
     labelKey: "Idle",
-    dotClass: "bg-status-stopped",
+    icon: "stopped",
     badgeVariant: "neutral",
   },
   done: {
     labelKey: "Done",
-    dotClass: "bg-status-complete",
+    icon: "done",
     badgeVariant: "neutral",
-    check: true,
   },
   failed: {
     labelKey: "Failed",
-    dotClass: "bg-status-failed",
+    icon: "failed",
     badgeVariant: "failed",
   },
   stopped: {
     labelKey: "Stopped",
-    dotClass: "bg-status-stopped",
+    icon: "stopped",
     badgeVariant: "neutral",
   },
   unresponsive: {
     labelKey: "Not responding",
-    dotClass: "bg-status-failed",
+    icon: "failed",
     badgeVariant: "failed",
   },
 };
@@ -79,38 +73,17 @@ export function StatusIndicator({
   const meta = STATUS_META[status];
   const resolvedLabel = label ?? (t ? t(meta.labelKey) : meta.labelKey);
 
-  if (meta.check) {
-    return (
-      <span
-        role="img"
-        aria-label={resolvedLabel}
-        title={showTitle ? resolvedLabel : undefined}
-        data-status={status}
-        data-animated="false"
-        className={cn(
-          "inline-flex size-3 shrink-0 items-center justify-center text-status-complete",
-          className,
-        )}
-        {...props}
-      >
-        <Check className="size-3" strokeWidth={2.25} aria-hidden="true" />
-      </span>
-    );
-  }
-
   return (
-    <span
+    <StatusIcon
+      state={meta.icon}
+      animated={animated}
+      dotSize="size-2"
       role="img"
       aria-label={resolvedLabel}
       title={showTitle ? resolvedLabel : undefined}
       data-status={status}
-      data-animated={animated && meta.pulse ? "true" : "false"}
-      className={cn(
-        "inline-block size-2 shrink-0 rounded-full",
-        meta.dotClass,
-        animated && meta.pulse && "status-dot-pulse",
-        className,
-      )}
+      data-animated={animated && meta.icon === "active" ? "true" : "false"}
+      className={cn(meta.icon === "done" && "text-status-complete", className)}
       {...props}
     />
   );
@@ -134,22 +107,7 @@ export function StatusBadge({
 
   return (
     <Badge variant={meta.badgeVariant} className={className}>
-      {meta.check ? (
-        <Check
-          className="size-3 shrink-0"
-          strokeWidth={2.25}
-          aria-hidden="true"
-        />
-      ) : (
-        <span
-          aria-hidden="true"
-          className={cn(
-            "inline-block size-1.5 shrink-0 rounded-full",
-            meta.dotClass,
-            animated && meta.pulse && "status-dot-pulse",
-          )}
-        />
-      )}
+      <StatusIcon state={meta.icon} animated={animated} aria-hidden="true" />
       {resolvedLabel}
     </Badge>
   );

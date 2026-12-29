@@ -112,7 +112,7 @@ export function PendingNotificationsDialog({
         </DialogTrigger>
       </div>
       <DialogContent
-        className="dialog-top"
+        frame="work-compact"
         showCloseButton={false}
         aria-describedby={undefined}
         onOpenAutoFocus={(event) => {
@@ -127,7 +127,7 @@ export function PendingNotificationsDialog({
         <DialogHeader className="pr-0">
           <DialogTitle>{t("Pending notifications")}</DialogTitle>
         </DialogHeader>
-        <DialogBody className="h-28 min-w-0 grid-cols-1 content-start">
+        <DialogBody className="min-w-0 grid-cols-1">
           <ul className="divide-y divide-border-subtle">
             {items.map(({ id, kind, roleName, title }) => (
               <li

@@ -58,6 +58,12 @@ export interface ForgeAdapter {
     repository?: ForgeRepository,
     signal?: AbortSignal,
   ) => Promise<ForgePrDetail | undefined>;
+  readyPr?: (
+    target: ForgeTarget,
+    pr: ForgePrDetail,
+    repository: ForgeRepository,
+    signal?: AbortSignal,
+  ) => Promise<void>;
   prBranches?: (
     target: ForgeTarget,
     repository: ForgeRepository,

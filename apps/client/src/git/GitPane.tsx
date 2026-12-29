@@ -1,4 +1,17 @@
-import { NativeSelect } from "../components/ui/native-fields.tsx";
+import {
+  Select,
+  SelectTrigger,
+  SelectValue,
+  SelectContent,
+  SelectItem,
+} from "../components/ui/select.tsx";
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogFooter,
+} from "../components/ui/dialog.tsx";
+import { connection } from "../connection.ts";
 import { ItemButton } from "../components/ui/item-button.tsx";
 import { useIsMobile } from "../hooks/use-mobile.ts";
 import { translator } from "../i18n.ts";
@@ -43,6 +56,7 @@ import type { AgentTarget } from "../forge/AgentTargetPicker.tsx";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "../components/ui/tabs";
+import { ToggleGroup, ToggleGroupItem } from "../components/ui/toggle-group";
 import { SplitPane } from "../reading/SplitPane.tsx";
 import { useSavedViewState } from "../reading/savedViewState.ts";
 import type { TextPosition } from "../reading/TextRows.tsx";
@@ -142,6 +156,9 @@ export type GitPaneProps = {
   onOpenFile?: (file: OpenFile, standalone?: boolean) => void;
   /** Eligible non-child Agent/Terminal destinations. */
   agentTargets?: AgentTarget[];
+  onOpenPr?: () => void;
+  onLaunchCli?: () => void;
+  onOpenTerminal?: () => void;
   /** Sends formatted diff review comments into an eligible Agent/Terminal input without Enter. */
   registerFlush?: (flush: FilesFlush | undefined) => void;
   onSendTextToTerminal?: (
@@ -240,8 +257,8 @@ function changeSource(
   return { kind: "change", area, path, oldPath };
 }
 function readDiffPosition(saved?: Partial<TextPosition>): TextPosition {
-  const { top = 0, query = "", selection, match } = saved ?? {};
-  return { top, query, selection, match };
+  const { top = 0, selection } = saved ?? {};
+  return { top, query: "", selection };
 }
 
 // A saved state is read leniently; the shape is iori's own, so only the types
@@ -373,6 +390,9 @@ function GitWorkspace({
   onDiffOpened,
   onOpenFile,
   agentTargets,
+  onOpenPr,
+  onLaunchCli,
+  onOpenTerminal,
   onSendTextToTerminal,
   registerFlush,
 }: GitPaneProps) {
@@ -430,7 +450,42 @@ function GitWorkspace({
   const [writeBusy, setWriteBusy] = useState<NonNullable<
     GitRemoteBarProps["busy"]
   > | null>(null);
-  const [writeError, setWriteError] = useState<string>();
+  const [writeError, setWriteError] = useState<{
+    summary: string;
+    reason?: string;
+  }>();
+  const [success, setSuccess] = useState<{
+    kind: "push" | "fetch";
+    branch?: string;
+    head?: string;
+  }>();
+  const [canCreatePr, setCanCreatePr] = useState(false);
+  const [deleting, setDeleting] = useState<string>();
+  const diverged = !!repository?.ahead && !!repository.behind;
+  const pushed =
+    success?.kind === "push" &&
+    success.branch === repository?.branch &&
+    success.head === repository?.head;
+  const supportsPr = Boolean(onOpenPr);
+  useEffect(() => {
+    setCanCreatePr(false);
+    if (!pushed || !supportsPr) return;
+    const controller = new AbortController();
+    void connection
+      .requestHost(
+        hostKey,
+        "forge.pr",
+        { path: root },
+        undefined,
+        controller.signal,
+      )
+      .then((response) => {
+        if (!controller.signal.aborted && response?.ok)
+          setCanCreatePr(response.result.canCreate);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [hostKey, root, pushed, success, supportsPr]);
   const [discardRequest, setDiscardRequest] = useState<{
     target: GitDiscardTarget;
     run: () => Promise<void>;
@@ -644,8 +699,11 @@ function GitWorkspace({
           if (signal.aborted) return;
           setBranchesState({
             current: result.current,
-            defaultBase: result.defaultBase,
-            branches: result.branches,
+            defaultBase:
+              result.defaultBase === result.current
+                ? undefined
+                : result.defaultBase,
+            branches: result.branches.filter((b) => b !== result.current),
             loaded: true,
           });
         })
@@ -1158,6 +1216,7 @@ function GitWorkspace({
     writeBusyRef.current = kind;
     setWriteBusy(kind);
     setWriteError(undefined);
+    setSuccess(undefined);
     const failed = t(
       {
         stage: "Could not stage changes.",
@@ -1176,10 +1235,30 @@ function GitWorkspace({
         const reason = gitWriteMessages.has(result.message)
           ? t(result.message)
           : result.message;
-        setWriteError(reason ? `${failed}\n${reason}` : failed);
+        const summary = gitWriteMessages.has(result.message)
+          ? reason
+          : /not possible to fast-forward|divergent branches/iu.test(reason)
+            ? t("The branches have diverged.")
+            : /unmerged files|unresolved conflict/iu.test(reason)
+              ? t("Resolve conflicts in Terminal and stage the changes.")
+              : /non-fast-forward|fetch first/iu.test(reason)
+                ? t("Fetch the remote changes before pushing.")
+                : /authentication failed|permission denied/iu.test(reason)
+                  ? t("Check your Git credentials and repository permissions.")
+                  : failed;
+        setWriteError({
+          summary,
+          reason: summary === reason ? undefined : reason,
+        });
         return false;
       }
 
+      if (kind === "fetch" || kind === "push")
+        setSuccess({
+          kind,
+          branch: repository?.branch,
+          head: repository?.head,
+        });
       lists.current.history.refresh();
       setBranchRefresh((value) => value + 1);
       setCommitRefresh((value) => value + 1);
@@ -1200,7 +1279,7 @@ function GitWorkspace({
                 ].includes(error.code)
               ? readErrorCopy(error, locale)
               : undefined;
-      setWriteError(reason ? `${failed}\n${reason}` : failed);
+      setWriteError({ summary: failed, reason });
       return false;
     } finally {
       writeBusyRef.current = null;
@@ -1244,7 +1323,7 @@ function GitWorkspace({
         data-iori-action={stage ? "git-stage-all" : "git-unstage-all"}
         data-area={stage ? section : undefined}
         className={cn(
-          "inline-flex size-6 items-center justify-center text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40 mobile:size-10 [@media(pointer:coarse)]:size-10",
+          "inline-flex size-6 items-center justify-center text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40 mobile:size-touch pointer-coarse:size-touch",
           section &&
             "flex-none opacity-0 transition-opacity group-hover/section:opacity-100 focus-visible:opacity-100 mobile:opacity-100 [@media(pointer:coarse)]:opacity-100",
         )}
@@ -1386,7 +1465,7 @@ function GitWorkspace({
     <Button
       variant="ghost"
       size="icon"
-      className="aria-pressed:bg-accent aria-pressed:text-accent-foreground mobile:size-10"
+      className="aria-pressed:bg-accent aria-pressed:text-accent-foreground"
       data-iori-action="git-changes-layout"
       aria-pressed={listLayout === "tree"}
       aria-label={listLayout === "tree" ? t("View as list") : t("View as tree")}
@@ -1403,7 +1482,7 @@ function GitWorkspace({
 
   const tabs = (
     <div className="flex flex-wrap items-center gap-x-1 border-b border-border px-1 mobile:gap-y-1.5 mobile:px-1.5">
-      <div className="flex min-w-0 flex-1 items-stretch @lg/git-list:flex-none">
+      <div className="button-target-group flex min-w-0 flex-1 items-stretch @lg/git-list:flex-none">
         <Tabs
           value={view.mode}
           onValueChange={(mode) =>
@@ -1439,37 +1518,39 @@ function GitWorkspace({
           </TabsList>
         </Tabs>
         {showChanges && (
-          <div
-            className="ml-1 flex min-w-0 items-stretch self-center rounded-md border border-border-subtle bg-muted"
+          <ToggleGroup
+            type="single"
             role="group"
+            variant="outline"
+            spacing={1}
+            value={scope}
+            className="ml-1 min-w-0 self-center"
             aria-label={t("Changes")}
+            onValueChange={(value) => {
+              if (value !== "working" && value !== "branch") return;
+              update({
+                scope: value,
+                change: undefined,
+                activeTargetKey: undefined,
+                anchorOffset: undefined,
+                detailOpen: false,
+                diff: readDiffPosition(),
+              });
+            }}
           >
             {(["working", "branch"] as const).map((value) => {
               const label =
                 value === "working" ? t("Working tree") : t("Branch diff");
               return (
-                <ItemButton
-                  kind="tab"
+                <ToggleGroupItem
                   key={value}
+                  value={value}
                   data-iori-action={`git-scope-${value}`}
+                  role="button"
+                  aria-checked={undefined}
                   aria-pressed={scope === value}
                   title={label}
-                  className={cn(
-                    "min-h-7 rounded-sm border px-1 text-2xs whitespace-nowrap @sm/git-list:px-2 @sm/git-list:text-xs mobile:min-h-10 pointer-coarse:min-h-10",
-                    scope === value
-                      ? "border-border bg-background text-foreground"
-                      : "border-transparent text-muted-foreground hover:text-foreground",
-                  )}
-                  onClick={() =>
-                    update({
-                      scope: value,
-                      change: undefined,
-                      activeTargetKey: undefined,
-                      anchorOffset: undefined,
-                      detailOpen: false,
-                      diff: readDiffPosition(),
-                    })
-                  }
+                  className="shrink px-1 text-2xs @sm/git-list:px-2 @sm/git-list:text-xs"
                 >
                   {value === "branch" && (
                     <GitCompareArrows
@@ -1485,10 +1566,10 @@ function GitWorkspace({
                   >
                     {label}
                   </span>
-                </ItemButton>
+                </ToggleGroupItem>
               );
             })}
-          </div>
+          </ToggleGroup>
         )}
       </div>
       {showChanges && (
@@ -1526,7 +1607,7 @@ function GitWorkspace({
               variant="ghost"
               size="icon"
               aria-label={t("Clear the file filter")}
-              className="absolute right-0 text-muted-foreground mobile:size-10 [@media(pointer:coarse)]:size-10"
+              className="absolute right-0 text-muted-foreground"
               onClick={() => setChangesFilter("")}
             >
               <X />
@@ -1539,46 +1620,60 @@ function GitWorkspace({
 
   const changesHeader = (
     <>
-      {scope === "branch" &&
-        branchesState.branches.length > 0 &&
-        effectiveBase && (
-          <div className="flex items-center gap-1.5 border-b border-border-subtle px-1.5 py-1">
-            <label
-              htmlFor={`git-base-${root}`}
-              className="shrink-0 text-2xs text-muted-foreground"
-            >
-              {t("Base branch")}
-            </label>
-            <NativeSelect
-              id={`git-base-${root}`}
+      {scope === "branch" && branchesState.branches.length > 0 && (
+        <div className="flex items-center gap-1.5 border-b border-border-subtle px-1.5 py-1">
+          <label
+            htmlFor={`git-base-${root}`}
+            className="shrink-0 text-2xs text-muted-foreground"
+          >
+            {t("Base branch")}
+          </label>
+          <Select
+            value={effectiveBase ?? ""}
+            onValueChange={(branch) =>
+              update({
+                baseBranch: branch,
+                change: undefined,
+                activeTargetKey: undefined,
+                anchorOffset: undefined,
+                detailOpen: false,
+                diff: readDiffPosition(),
+              })
+            }
+          >
+            <SelectTrigger
+              id={"git-base-" + root}
               data-iori-field="git-base-branch"
-              value={effectiveBase ?? ""}
-              onChange={(event) =>
-                update({
-                  baseBranch: event.target.value,
-                  change: undefined,
-                  activeTargetKey: undefined,
-                  anchorOffset: undefined,
-                  detailOpen: false,
-                  diff: readDiffPosition(),
-                })
-              }
-              compact
-              className="flex-1"
+              className="min-w-0 flex-1"
             >
+              <SelectValue placeholder={t("Select a branch")} />
+            </SelectTrigger>
+            <SelectContent>
               {branchesState.branches.map((branch) => (
-                <option key={branch} value={branch}>
+                <SelectItem key={branch} value={branch}>
                   {branch}
-                </option>
+                </SelectItem>
               ))}
-            </NativeSelect>
-          </div>
-        )}
+            </SelectContent>
+          </Select>
+        </div>
+      )}
       {isRepository && scope === "working" && (
         <div className="flex-none border-b border-border-subtle px-1.5 py-1.5">
           <GitCommitBox
             locale={locale}
             stagedCount={counts?.staged ?? 0}
+            canStageAll={
+              !!counts &&
+              !counts.conflict &&
+              !changesFilter &&
+              !!(counts.unstaged || counts.untracked)
+            }
+            onStageAll={() =>
+              runWrite("stage", () =>
+                transport.request("git.stage", { root, all: true }),
+              )
+            }
             hasUpstream={Boolean(repository?.upstream)}
             ahead={repository?.ahead}
             busy={writeBusy}
@@ -1589,6 +1684,53 @@ function GitWorkspace({
             onCommit={handleCommit}
             onRequestLastCommitMessage={loadLastCommitMessage}
           />
+          <div className="mt-1 flex flex-wrap items-center gap-1 text-xs">
+            {success &&
+              success.branch === repository?.branch &&
+              success.head === repository?.head && (
+                <span role="status" className="text-status-running-text">
+                  {t("{operation} completed.").replace(
+                    "{operation}",
+                    success.kind,
+                  )}
+                </span>
+              )}
+            {diverged || !!counts?.conflict ? (
+              <>
+                <span className="text-status-waiting-text">
+                  {t(
+                    counts?.conflict
+                      ? "Resolve conflicts in Terminal and stage the changes."
+                      : "The branches have diverged.",
+                  )}
+                </span>
+                {onOpenTerminal && (
+                  <Button size="xs" variant="outline" onClick={onOpenTerminal}>
+                    {t("Open Terminal")}
+                  </Button>
+                )}
+              </>
+            ) : pushed && canCreatePr ? (
+              <Button className="flex-1" onClick={onOpenPr}>
+                {t("Create PR")}
+              </Button>
+            ) : (
+              repository?.branch &&
+              repository.head &&
+              (!repository.upstream || !!repository.ahead) && (
+                <Button
+                  variant="outline"
+                  className="flex-1"
+                  disabled={!!writeBusy}
+                  onClick={handlePush}
+                >
+                  {repository.upstream
+                    ? "push ↑" + repository.ahead
+                    : t("Publish branch")}
+                </Button>
+              )
+            )}
+          </div>
         </div>
       )}
     </>
@@ -1655,7 +1797,12 @@ function GitWorkspace({
             !branchEntries.length) ? null : !branchesState.loaded ? (
             <ReadingLoading compact label={t("Loading")} rows={5} />
           ) : !effectiveBase ? (
-            <ReadingEmpty compact title={t("No other branches to compare.")} />
+            !branchesState.branches.length && (
+              <ReadingEmpty
+                compact
+                title={t("No other branches to compare.")}
+              />
+            )
           ) : branchLoading && branchEntries.length === 0 ? (
             <ReadingLoading compact label={t("Loading")} rows={5} />
           ) : branchEntries.length === 0 ? (
@@ -1827,15 +1974,27 @@ function GitWorkspace({
         className="mt-0.5 size-3.5 shrink-0 text-status-failed-text"
         aria-hidden="true"
       />
-      <span className="min-w-0 flex-1 whitespace-pre-wrap wrap-anywhere">
-        {writeError}
-      </span>
+      <div className="min-w-0 flex-1 wrap-anywhere">
+        {writeError.summary}
+        {writeError.reason && (
+          <details>
+            <summary className="cursor-pointer">{t("Details")}</summary>
+            <pre className="max-h-36 overflow-auto whitespace-pre-wrap">
+              {writeError.reason}
+            </pre>
+          </details>
+        )}
+        {onOpenTerminal && (
+          <Button variant="outline" size="xs" onClick={onOpenTerminal}>
+            {t("Open Terminal")}
+          </Button>
+        )}
+      </div>
       <Button
         type="button"
         variant="ghost"
         size="icon-xs"
         aria-label={t("Close")}
-        className="mobile:size-10 [@media(pointer:coarse)]:size-10"
         data-iori-action="git-write-error-dismiss"
         onClick={() => setWriteError(undefined)}
       >
@@ -1863,10 +2022,10 @@ function GitWorkspace({
     >
       <div ref={header} className="flex flex-none flex-col">
         <div
-          className="flex min-h-9 min-w-0 items-center gap-1 px-1"
+          className="flex min-h-9 min-w-0 flex-wrap items-center gap-1 px-1"
           data-iori-part="git-list-header"
         >
-          <div className="flex min-w-0 flex-1 items-center mobile:[&>button]:min-h-11">
+          <div className="flex min-w-0 flex-1 basis-44 items-center">
             <WorktreePicker
               label={repository?.branch ?? label}
               root={root}
@@ -1935,7 +2094,6 @@ function GitWorkspace({
                 <Button
                   variant="ghost"
                   size="icon-xs"
-                  className="mobile:size-10 [@media(pointer:coarse)]:size-10"
                   aria-label={t("Clear the file filter")}
                   data-iori-action="git-history-clear-filter"
                   onClick={() =>
@@ -2000,7 +2158,8 @@ function GitWorkspace({
               <Button
                 key={value}
                 variant={value === stage ? "secondary" : "ghost"}
-                className="px-1.5 text-2xs mobile:min-h-10 pointer-coarse:min-h-10"
+                size="xs"
+                className="px-1.5"
                 data-iori-action="git-conflict-stage"
                 data-stage={value}
                 onClick={() => {
@@ -2047,8 +2206,7 @@ function GitWorkspace({
     setComments((current) =>
       current.map((c) => (c.id === id ? { ...c, body } : c)),
     );
-  const remove = (id: string) =>
-    setComments((current) => current.filter((c) => c.id !== id));
+  const remove = (id: string) => setDeleting(id);
   const edits = (id: string) => ({
     draftValue: view.edits?.[id],
     onDraftChange: (value?: string) =>
@@ -2068,6 +2226,7 @@ function GitWorkspace({
       compact={compact}
       edits={edits}
       canSend={Boolean(onSendTextToTerminal)}
+      onLaunchCli={onLaunchCli}
       onSelectComment={(comment) => {
         const entry = resolveComment(comment);
         if (!entry) return;
@@ -2257,7 +2416,7 @@ function GitWorkspace({
     >
       <div
         ref={row.probe}
-        className={cn(LIST_ROW_PROBE_CLASS, "mobile:h-10")}
+        className={LIST_ROW_PROBE_CLASS}
         aria-hidden="true"
       />
       {watchError && (
@@ -2290,6 +2449,36 @@ function GitWorkspace({
       >
         {detail}
       </SplitPane>
+      <Dialog
+        open={!!deleting}
+        onOpenChange={(open) => {
+          if (!open) setDeleting(undefined);
+        }}
+      >
+        <DialogContent showCloseButton={false} aria-describedby={undefined}>
+          <DialogTitle>{t("Delete comment?")}</DialogTitle>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              autoFocus
+              onClick={() => setDeleting(undefined)}
+            >
+              {t("Cancel")}
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                setComments((current) =>
+                  current.filter((c) => c.id !== deleting),
+                );
+                setDeleting(undefined);
+              }}
+            >
+              {t("Delete")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <GitDiscardDialog
         target={discardRequest?.target}
         locale={locale}

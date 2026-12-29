@@ -54,6 +54,9 @@ export function ConfirmDialog({
       }}
     >
       <DialogContent
+        frame={
+          uninstall ? "work" : confirm === "update" ? "work-compact" : "confirm"
+        }
         showCloseButton={false}
         onOpenAutoFocus={(event) => {
           event.preventDefault();
@@ -115,16 +118,19 @@ export function ConfirmDialog({
                   )}
                 </p>
               )}
-              {!busy && (
-                <Option
-                  label={t("Also delete WebUI data")}
-                  checked={deleteData}
-                  onChange={setDeleteData}
-                />
-              )}
+              <Option
+                disabled={busy}
+                label={t("Also delete WebUI data")}
+                checked={deleteData}
+                onChange={setDeleteData}
+              />
             </>
           )}
-          {progress && <Status>{t(progress)}</Status>}
+          {confirm === "update" && (
+            <div className="min-h-lh text-sm">
+              {progress && <Status>{t(progress)}</Status>}
+            </div>
+          )}
           <ErrorMessage message={error} />
         </DialogBody>
         {deleteData && (

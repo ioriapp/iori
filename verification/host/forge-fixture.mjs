@@ -28,6 +28,7 @@ export async function forgeFixture(t, dataRoot, { web = false } = {}) {
     recordCreatedPull: false,
     noStatuses: false,
     ci: {},
+    jobNames: ["build"],
   };
   const repository = join(dataRoot, "repository");
   const git = (...args) =>
@@ -200,6 +201,10 @@ export async function forgeFixture(t, dataRoot, { web = false } = {}) {
           Array.from({ length: state.issueCount }, (_, index) =>
             issue(state.issueCount - index),
           ).slice((page - 1) * 50, page * 50),
+          200,
+          page * 50 < state.issueCount
+            ? { link: `<${origin}${path}?page=${page + 1}>; rel="next"` }
+            : {},
         );
       return json(
         page === 1 ? [issue(3), issue(2)] : [issue(1)],
@@ -284,11 +289,27 @@ export async function forgeFixture(t, dataRoot, { web = false } = {}) {
         ],
       });
     if (path.endsWith("/jobs"))
-      return json([{ id: 9, name: "build", status: "failure" }]);
+      return json(
+        state.jobNames.map((name, index) => ({
+          id: 9 + index,
+          name,
+          status: "failure",
+        })),
+      );
     if (path.endsWith("/logs"))
       return response
         .writeHead(200)
         .end(state.log ?? "first line\n⚙️ failed\nlast line\n");
+    if (request.method === "PATCH" && path.endsWith("/pulls/42")) {
+      if (!authorized) return json({}, 401);
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const { title } = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      const pull = state.pullPages.flat().find((item) => item.number === 42);
+      if (title !== pull.title.replace(/^WIP:\s*/iu, "")) return json({}, 422);
+      Object.assign(pull, { title, draft: false });
+      return json(pull);
+    }
     if (path.endsWith("/pulls")) {
       if (request.method === "POST") {
         if (!authorized) return json({}, 401);

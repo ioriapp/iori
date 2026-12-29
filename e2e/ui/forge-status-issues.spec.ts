@@ -27,10 +27,19 @@ test(
         `[data-iori-action="repository-issues"][data-iori-repository-path="${forge.repository}"]`,
       )
       .click();
+    const search = page.getByRole("searchbox", {
+      name: "Search by title or number",
+    });
+    await search.fill("#3");
+    await expect(page.locator('[data-iori-issue="75"]')).toHaveCount(0);
     await page.locator('[data-iori-issue="3"]').click();
     await expect(page.locator('[data-iori-part="issue-body"]')).toContainText(
       "Issue body",
     );
+    await page.locator('[data-iori-action="issues-closed"]').click();
+    await expect(page.locator('[data-iori-part="issue-body"]')).toHaveCount(0);
+    await page.locator('[data-iori-action="issues-open"]').click();
+    await page.locator('[data-iori-issue="3"]').click();
     await page.locator('[data-iori-action="issue-start"]').click();
     await page
       .getByRole("dialog")
@@ -42,6 +51,30 @@ test(
       "data-iori-host-key",
       app.hostKey,
     );
+  },
+);
+
+test(
+  "Issues検索で自動取得の上限に達したら続きを読み込める",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    const forge = await app.host.forge({ issueCount: 251 });
+    await app.open(page);
+    await openPath(page, forge.repository, app.hostKey);
+    await page
+      .locator(
+        `[data-iori-action="repository-issues"][data-iori-repository-path="${forge.repository}"]`,
+      )
+      .click();
+    await expect(page.locator('[data-iori-issue="251"]')).toBeVisible();
+    await page
+      .getByRole("searchbox", { name: "Search by title or number" })
+      .fill("#51");
+    const more = page.getByRole("button", { name: "Load more" });
+    await expect(more).toBeEnabled();
+    await expect(page.locator('[data-iori-issue="51"]')).toHaveCount(0);
+    await more.click();
+    await expect(page.locator('[data-iori-issue="51"]')).toBeVisible();
   },
 );
 
@@ -102,6 +135,7 @@ test(
     const ciLog = page.locator('[data-iori-view="ci-log"]');
     await expect(ciLog).toBeVisible();
     await expect(ciLog).toContainText("assertion failed in build");
+    await expect(ciLog).not.toContainText("##[error]");
     const head = git(forge.repository, "rev-parse", "HEAD").trim();
     await expect(page.locator('[data-iori-part="ci-commit"] code')).toHaveText(
       head.slice(0, 7),
@@ -265,7 +299,6 @@ async function openPrForm(page: Page, app: App) {
   ).toHaveAttribute("data-iori-current-worktree-path", forge.worktree);
   await page.locator('[data-iori-action="workspace-add-tab"]').click();
   await page.locator('[data-iori-action="workspace-open-ci"]').click();
-  await page.locator('[data-iori-action="ci-section-pr"]').click();
 
   return page.locator('[data-iori-part="pr-create-form"]');
 }
@@ -291,6 +324,14 @@ test(
     await page.setViewportSize({ width: 1440, height: 900 });
     await expect(page.getByRole("tab", { name: "PR / CI" })).toBeVisible();
     await check();
+    await app.faults.hold("forge.pr");
+    await form.locator('[data-iori-action="pr-create-submit"]').click();
+    await expect(form).toHaveCount(0);
+    await expect(page.getByText("PR created.")).toBeVisible();
+    await app.faults.clear();
+    await expect(page.locator('[data-iori-part="pr-detail"]')).toContainText(
+      "#42",
+    );
   },
 );
 
@@ -304,14 +345,96 @@ test(
       createForm.locator('[data-iori-action="pr-create-draft"]'),
     ).toHaveAttribute("aria-checked", "true");
 
+    await expect(
+      createForm.getByRole("textbox", { name: "Title" }),
+    ).toHaveValue("feature change");
     await createForm
       .locator('[data-iori-field="pr-create-title"]')
       .fill("Add PR UI");
+    const issue = createForm.locator('[data-iori-field="pr-create-issue"]');
+    await issue.fill("-3");
+    await createForm.locator('[data-iori-action="pr-create-submit"]').click();
+    await expect(issue).toHaveAttribute("aria-invalid", "true");
+    await expect(createForm.getByRole("alert")).toContainText(
+      "positive integer",
+    );
+    await issue.fill("3");
     await createForm.locator('[data-iori-action="pr-create-submit"]').click();
 
     const prDetail = page.locator('[data-iori-part="pr-detail"]');
     await expect(prDetail).toBeVisible();
     await expect(prDetail).toContainText("#42");
     await expect(prDetail).toContainText("Draft");
+    await app.faults.fail("forge.pr.ready");
+    await prDetail.getByRole("button", { name: "Ready for review" }).click();
+    await expect(prDetail.getByRole("alert")).toContainText(
+      "Could not send. Check the connection and try again.",
+    );
+    await app.faults.clear();
+    await prDetail.getByRole("button", { name: "Ready for review" }).click();
+    await expect(prDetail).toContainText("Open");
+    await expect(
+      prDetail.getByRole("button", { name: "Ready for review" }),
+    ).toHaveCount(0);
+  },
+);
+
+test(
+  "モバイルでPRがないworktreeからPR作成画面とIssuesを開ける",
+  { tag: "@phone" },
+  async ({ page, registeredApp: app }) => {
+    const forge = await app.host.forge({ pr: "create" });
+    await app.open(page);
+    await openPath(page, forge.repository, app.hostKey, true);
+    await page.getByRole("button", { name: "Back to list" }).tap();
+    await page.getByRole("button", { name: "feature", exact: true }).tap();
+    await page
+      .getByRole("navigation", { name: "Workspace" })
+      .getByRole("button", { name: "PR / CI" })
+      .tap();
+    await page.locator('[data-iori-action="ci-section-pr"]').tap();
+    await expect(
+      page.locator('[data-iori-part="pr-create-form"]'),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "New tab", exact: true }).tap();
+    const picker = page.getByRole("dialog", { name: "New tab" });
+    await picker.getByRole("button", { name: "Issues" }).tap();
+    await expect(picker).toBeHidden();
+    await expect(
+      page.locator('[data-iori-action="issues-labels"]'),
+    ).toBeVisible();
+  },
+);
+
+test(
+  "Forge判明後は開始タブとリポジトリメニューから同じIssuesを開ける",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    const forge = await app.host.forge();
+    await app.open(page);
+    await app.faults.hold("forge.issues.repository");
+    await openPath(page, forge.repository, app.hostKey);
+    const start = page.locator('[data-iori-view="workspace-start"]');
+    const issues = start.getByRole("button", { name: "Issues" });
+    await expect(start.getByRole("button", { name: "PR / CI" })).toBeVisible();
+    await expect(issues).toHaveCount(0);
+    await app.faults.clear();
+    await expect(issues).toBeVisible();
+    await expect(
+      start.locator('[data-iori-action="launcher-edit-teams"]'),
+    ).toBeVisible();
+    await start
+      .getByRole("textbox", { name: "Search", exact: true })
+      .fill("issues");
+    await page.keyboard.press("Enter");
+    const tab = page.getByRole("tab", { name: "Issues", exact: true });
+    await expect(tab).toBeVisible();
+    await page.getByRole("tab", { name: "Files", exact: true }).click();
+    await page.locator('[data-iori-action="repository-menu"]').click();
+    await expect(
+      page.getByRole("menuitem", { name: "New worktree" }),
+    ).toBeVisible();
+    await page.getByRole("menuitem", { name: "Issues" }).click();
+    await expect(tab).toHaveAttribute("aria-selected", "true");
   },
 );

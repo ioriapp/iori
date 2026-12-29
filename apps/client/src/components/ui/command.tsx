@@ -10,6 +10,7 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  dialogScrollClass,
 } from "./dialog.tsx"
 import {
   InputGroup,
@@ -60,6 +61,7 @@ function CommandDialog({
   return (
     <Dialog {...props}>
       <DialogContent
+        data-command-dialog=""
         className={cn(
           "top-1/3 translate-y-0 overflow-hidden rounded-xl! p-0",
           className
@@ -80,24 +82,17 @@ function CommandDialog({
   )
 }
 
-function CommandInput({
-  className,
+function CommandInputGroup({
+  children,
   endAction,
-  ...props
-}: React.ComponentProps<typeof CommandPrimitive.Input> & {
+}: {
+  children: React.ReactNode
   endAction?: React.ReactNode
 }) {
   return (
-    <div data-slot="command-input-wrapper" className="p-1 pb-0">
+    <div data-slot="command-input-wrapper" className="shrink-0 p-1 pb-0">
       <InputGroup className="h-8! bg-input/20 dark:bg-input/30">
-        <CommandPrimitive.Input
-          data-slot="input-group-control"
-          className={cn(
-            "h-full w-full min-w-0 flex-1 rounded-none border-0 bg-transparent px-2 py-1 text-xs/relaxed shadow-none outline-none disabled:cursor-not-allowed disabled:opacity-50",
-            className
-          )}
-          {...props}
-        />
+        {children}
         <InputGroupAddon>
           <SearchIcon className="size-3.5 shrink-0 opacity-50" />
         </InputGroupAddon>
@@ -106,6 +101,27 @@ function CommandInput({
         )}
       </InputGroup>
     </div>
+  )
+}
+
+function CommandInput({
+  className,
+  endAction,
+  ...props
+}: React.ComponentProps<typeof CommandPrimitive.Input> & {
+  endAction?: React.ReactNode
+}) {
+  return (
+    <CommandInputGroup endAction={endAction}>
+      <CommandPrimitive.Input
+        data-slot="input-group-control"
+        className={cn(
+          "h-full w-full min-w-0 flex-1 rounded-none border-0 bg-transparent px-2 py-1 text-xs/relaxed shadow-none outline-none disabled:cursor-not-allowed disabled:opacity-50",
+          className
+        )}
+        {...props}
+      />
+    </CommandInputGroup>
   )
 }
 
@@ -123,7 +139,7 @@ function CommandList({
       label={props["aria-label"] ?? t("Suggestions")}
       className={cn(
         "max-h-72 scroll-py-1 overflow-x-hidden overflow-y-auto outline-none",
-        !showScrollbar && "no-scrollbar",
+        showScrollbar ? dialogScrollClass : "no-scrollbar",
         className
       )}
       {...props}
@@ -192,7 +208,7 @@ function CommandItem({
     >
       {children}
       {showCheck && (
-        <CheckIcon className="ml-auto opacity-0 group-has-data-[slot=command-shortcut]/command-item:hidden group-data-[checked=true]/command-item:opacity-100" />
+        <CheckIcon className="ml-auto opacity-0 [[data-slot=command-shortcut]~&]:hidden group-data-[checked=true]/command-item:opacity-100" />
       )}
     </CommandPrimitive.Item>
   )
@@ -218,6 +234,7 @@ export {
   Command,
   CommandDialog,
   CommandInput,
+  CommandInputGroup,
   CommandList,
   CommandEmpty,
   CommandGroup,

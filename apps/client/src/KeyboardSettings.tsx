@@ -310,7 +310,7 @@ export function KeyboardSettings({
                       {row.label}
                     </code>
                   )}
-                  <div className="order-last flex min-w-0 basis-full items-center gap-0.5 @md/keys:order-none @md/keys:basis-auto">
+                  <div className="flex shrink-0 items-center gap-0.5 @max-[19rem]/keys:contents">
                     <Button
                       type="button"
                       variant="ghost"
@@ -353,7 +353,7 @@ export function KeyboardSettings({
                         }
                       >
                         <SelectTrigger
-                          className="ml-1.5 min-w-0 flex-1 @md/keys:w-24 @md/keys:flex-none"
+                          className="ml-1 w-20 min-w-0 @max-[19rem]/keys:order-last @max-[19rem]/keys:ml-0 @max-[19rem]/keys:basis-full @md/keys:w-24"
                           aria-label={`${row.label} ${t("Swipe up")}`}
                           data-iori-swipe-key={row.id}
                         >
@@ -374,7 +374,7 @@ export function KeyboardSettings({
                         type="button"
                         variant="ghost"
                         size="icon"
-                        className="ml-auto @md/keys:ml-1.5"
+                        className="ml-1"
                         aria-label={`${row.label} ${t("Remove")}`}
                         title={t("Remove")}
                         data-iori-action="keyboard-key-remove"
@@ -585,7 +585,7 @@ function SortableKeyRow({
     <div
       ref={setNodeRef}
       className={cn(
-        "relative flex min-h-10 scroll-my-px flex-wrap items-center gap-2 py-2.5 motion-reduce:transition-none! @md/keys:flex-nowrap",
+        "relative flex min-h-10 scroll-my-px items-center gap-1 py-1 motion-reduce:transition-none! @max-[19rem]/keys:flex-wrap @md/keys:gap-2",
         isDragging &&
           "z-(--z-sticky) rounded-md bg-popover shadow-md ring-1 ring-border",
       )}
@@ -602,7 +602,7 @@ function SortableKeyRow({
         variant="ghost"
         size="icon-xs"
         ref={grip}
-        className="size-10 cursor-grab touch-none text-muted-foreground active:cursor-grabbing"
+        className="size-touch cursor-grab touch-none text-muted-foreground active:cursor-grabbing"
         {...attributes}
         {...listeners}
         aria-label={`${label} ${gripTitle}`}

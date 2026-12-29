@@ -109,6 +109,8 @@ export type WorkspacePanelProps = {
   agentTargets?: AgentTarget[];
   /** Inserts plain text (e.g. diff review comments or CI failure) into an eligible Agent/Terminal without Enter. */
   onSendTextToTerminal?: (text: string, terminalId?: string) => boolean;
+  onOpenPr?: () => void;
+  onLaunchCli?: () => void;
   /** Opens a new Terminal tab rooted at this folder. */
   onOpenTerminalInFolder?: (absolutePath: string) => void;
   /** The worktrees of the opened folder, to switch this View between. */
@@ -189,6 +191,8 @@ export type WorkspaceViewServices = {
   sendPathToTerminal?: (absolutePath: string, worktreePath: string) => void;
   agentTargets?: AgentTarget[];
   sendTextToTerminal?: (text: string, terminalId?: string) => boolean;
+  openPr?: (path: string) => void;
+  launchCli?: (path: string) => void;
   openTerminalInFolder: (cwd: string) => void;
   worktrees: WorktreeChoice[];
   selectWorktree: (tabId: string, path: string) => void;
@@ -391,6 +395,8 @@ export function panelProps(
     onSendPathToTerminal: services?.sendPathToTerminal
       ? (absolutePath) => services.sendPathToTerminal!(absolutePath, path)
       : undefined,
+    onOpenPr: services?.openPr && (() => services.openPr?.(path)),
+    onLaunchCli: services?.launchCli && (() => services.launchCli?.(path)),
     agentTargets: services?.agentTargets,
     onSendTextToTerminal: services?.sendTextToTerminal
       ? (text, terminalId) => services.sendTextToTerminal!(text, terminalId)

@@ -249,13 +249,15 @@ Depending on your browser, notifications travel through servers operated by Appl
 
 - **Port forwarding** — `localhost` can refer to different machines in your browser and on the server. The WebUI cannot forward Host ports. For port forwarding, use iori Client on a PC.
 
-  If your Host supports Web Preview, you can interact with a page without forwarding a port. Select a `localhost` link in Terminal to open a Web Preview tab. Web Preview is off by default on each Host. The first time you use it, select **Enable and open** or **Install and open**. The page runs in a browser on the Host.
+  If your Host supports Web Preview, you can interact with a page without forwarding a port. Select a `localhost` link in Terminal to open a Web Preview tab. Web Preview is off by default on each Host. The first time you use it, select **Enable and open** or **Install and open**. The page runs in a browser on the Host. If the browser fails to start, check the reason shown and select **Retry** or **Choose another browser**.
 
   Tab sharing is off by default. Select **… → Share with Agent…**, choose a running Agent in the same worktree, select **View only** or **View and control**, then select **Share**. **With either permission, screen contents and values you enter may reach the Agent’s AI provider.** With **View and control**, the Agent can interact with the page using your signed-in account.
 
   Sharing ends after 15 minutes and continues if you disconnect. Select **Stop sharing** to end it immediately. Your first click, tap or keystroke on the page also stops sharing. The page receives your next action.
 
-- **Files** — In a desktop browser, **Open in a new tab** leaves the original Files view open. The desktop app opens a separate window. The WebUI cannot launch external editors.
+  Select **… → Clear browsing data for this worktree** to review the affected pages. Confirming clears sign-in data and cookies for this worktree and closes the preview tab.
+
+- **Files** — In a desktop browser, **Open in a new tab** leaves the original Files view open. The desktop app opens a separate window. The WebUI cannot launch external editors. Select **Download…** to save a PDF or another file that cannot be displayed. When uploading multiple files, uncheck any existing files you want to keep.
 
 - **Host installation over SSH** — Use iori Client on a PC. The WebUI does not handle SSH credentials.
 
@@ -333,4 +335,4 @@ server {
 
 ## HTTP on a LAN
 
-Plain HTTP requires an explicit `--public-url http://...`. Traffic is unencrypted and can be intercepted. Browsers restrict PWA installation, push notifications, camera QR code scanning and clipboard reads on ordinary LAN addresses over HTTP because they are outside a [secure context](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Secure_Contexts). Local addresses such as `localhost` and `127.0.0.1` are exceptions.
+Plain HTTP requires an explicit `--public-url http://...`. Traffic is unencrypted and can be intercepted. Browsers restrict PWA installation, push notifications, camera QR code scanning and clipboard reads on ordinary LAN addresses over HTTP because they are outside a [secure context](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Secure_Contexts). Local addresses `localhost`, `127.0.0.1`, and `[::1]` are exceptions. The browser registration screen also skips the HTTP warning for these addresses.

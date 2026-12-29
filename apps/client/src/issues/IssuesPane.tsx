@@ -1,4 +1,3 @@
-import { ItemButton } from "../components/ui/item-button.tsx";
 import { NavListItem } from "../components/NavList.tsx";
 import { formatRelativeTime, translator } from "../i18n.ts";
 import { useNarrowBack } from "../reading/useNarrowBack.ts";
@@ -46,6 +45,8 @@ import { ReadConnectionLost, isAbort } from "../reading/transport.ts";
 import { formatDate } from "../reading/format.ts";
 import { connection } from "../connection.ts";
 import { native } from "../native.ts";
+import { Input } from "../components/ui/input.tsx";
+import type { OpenFile } from "../workspace-panel.tsx";
 import { requestIssues } from "./issue-requests.ts";
 import {
   loadIssueMarkdown,
@@ -53,7 +54,6 @@ import {
 } from "../files/use-lazy-surface.tsx";
 import { IssuesFailure } from "./IssuesFailure.tsx";
 import { ForgeAction, ForgeNotice } from "../forge/ForgeFailure.tsx";
-import { toggleVariants } from "../components/ui/toggle.tsx";
 import { cn } from "../lib/utils.ts";
 import { useForgeTokenChange } from "../forge/forge-token-changes.ts";
 
@@ -105,7 +105,7 @@ function LabelChip({ label }: { label: ForgeIssueLabel }) {
     >
       <span
         aria-hidden="true"
-        className="size-2 shrink-0 rounded-full bg-muted-foreground"
+        className="size-2 shrink-0 rounded-full bg-muted-foreground ring-1 ring-foreground/35"
         style={label.color ? { backgroundColor: label.color } : undefined}
       />
       <span className="truncate">{label.name}</span>
@@ -143,6 +143,7 @@ export function IssuesPane(props: {
   onOpenIntegrations?: () => void;
   /** Recovery from a failed read: the workspace's Git settings. */
   onOpenWorkspaceSettings?: () => void;
+  onOpenFile?: (file: OpenFile) => void;
   /** Opens the repository's worktree screen filled in for the Issue. */
   onStartIssue?: (issue: { number: number; title: string }) => void;
 }) {
@@ -162,8 +163,11 @@ function IssuesView({
   onOpenIntegrations,
   onOpenWorkspaceSettings,
   onStartIssue,
+  onOpenFile,
 }: Parameters<typeof IssuesPane>[0]) {
   const t = translator(locale);
+  const [query, setQuery] = useState("");
+  const term = query.trim().toLowerCase();
   const [view, setView] = useState(() => readViewState(viewState));
   const update = (value: Partial<IssuesViewState>) =>
     setView((current) => ({ ...current, ...value }));
@@ -349,14 +353,14 @@ function IssuesView({
   }, [selected, active, hostKey, path, reload, detailRetry]);
 
   const shown = listing?.filter === filter ? listing : undefined;
-  // While changing filters, keep the rows in place but do not let the
-  // previous filter's links, empty message or actions stand in for the new one.
-  const rows = shown?.issues ?? (!listFailure ? listing?.issues : undefined);
-  const empty =
-    shown && (!shown.enabled || (!shown.issues.length && !shown.hasMore));
-  // Nothing to choose from: the list and its message take the whole width.
-  const single = Boolean(empty) || (!shown && Boolean(listFailure));
-  const detailOpen = !single && view.detailOpen && selected !== undefined;
+  const rows = shown?.issues.filter(
+    (issue) =>
+      !term ||
+      String(issue.number) === term.replace(/^#/u, "") ||
+      issue.title.toLowerCase().includes(term),
+  );
+  const empty = shown && (!shown.enabled || (!rows?.length && !shown.hasMore));
+  const detailOpen = view.detailOpen && selected !== undefined;
 
   // On a narrow screen, going back leaves the Issue for the list.
   const showsDetail = narrow && detailOpen;
@@ -371,12 +375,15 @@ function IssuesView({
   const loadMore = useCallback(() => {
     const box = scroller.current;
     if (
+      active &&
+      !term &&
+      !listFailure &&
       box &&
       box.clientHeight > 0 &&
       box.scrollTop + box.clientHeight * 2 >= box.scrollHeight
     )
       void readList("more");
-  }, [readList]);
+  }, [active, term, listFailure, readList]);
   useLayoutEffect(() => {
     const box = scroller.current;
     if (!box) return;
@@ -384,9 +391,20 @@ function IssuesView({
     observer.observe(box);
     return () => observer.disconnect();
   }, [loadMore]);
+  const search = useRef<
+    { filter: string; term: string; lastPage: number } | undefined
+  >(undefined);
   useEffect(() => {
-    if (active) loadMore();
-  }, [active, listing, loadMore]);
+    if (!term) {
+      search.current = undefined;
+      loadMore();
+      return;
+    }
+    if (!active || listFailure || !shown?.hasMore) return;
+    if (search.current?.term !== term || search.current.filter !== filter)
+      search.current = { term, filter, lastPage: shown.pages + 3 };
+    if (shown.pages < search.current.lastPage) void readList("more");
+  }, [active, filter, loadMore, term, shown, listFailure, readList]);
   useLayoutEffect(() => {
     if (scroller.current) scroller.current.scrollTop = 0;
   }, [filter]);
@@ -464,7 +482,6 @@ function IssuesView({
           <Button
             variant="ghost"
             size="icon"
-            className="mobile:size-11 [@media(pointer:coarse)]:size-11"
             aria-label={t("Reload")}
             title={t("Reload")}
             pending={listBusy === "reset" || listBusy === "refresh"}
@@ -476,7 +493,6 @@ function IssuesView({
           <Button
             variant="ghost"
             size="icon"
-            className="mobile:size-11 [@media(pointer:coarse)]:size-11"
             aria-label={t("Open in browser")}
             title={t("Open in browser")}
             disabled={!browserUrl}
@@ -488,41 +504,33 @@ function IssuesView({
         </span>
       </div>
       {shown?.enabled !== false && (
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <div className="button-target-group flex min-w-0 flex-wrap items-center gap-2">
           <ToggleGroup
             type="single"
             variant="outline"
-            size="sm"
             value={view.state}
             onValueChange={(value) =>
-              value && update({ state: value as ForgeIssueState })
+              value &&
+              update({
+                state: value as ForgeIssueState,
+                selected: undefined,
+                detailOpen: false,
+              })
             }
             aria-label={t("Issue state")}
           >
-            <ToggleGroupItem
-              value="open"
-              className="h-7 px-2.5 text-xs mobile:min-h-11 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:px-3"
-              data-iori-action="issues-open"
-            >
+            <ToggleGroupItem value="open" data-iori-action="issues-open">
               Open
             </ToggleGroupItem>
-            <ToggleGroupItem
-              value="closed"
-              className="h-7 px-2.5 text-xs mobile:min-h-11 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:px-3"
-              data-iori-action="issues-closed"
-            >
+            <ToggleGroupItem value="closed" data-iori-action="issues-closed">
               Closed
             </ToggleGroupItem>
           </ToggleGroup>
           <DropdownMenu open={labelsMenuOpen} onOpenChange={setLabelsMenuOpen}>
             <DropdownMenuTrigger asChild>
-              {/* Looks like the state toggle: chosen while it filters. */}
-              <ItemButton
-                kind="inline"
-                className={cn(
-                  toggleVariants({ variant: "outline", size: "sm" }),
-                  "h-7 max-w-full px-2.5 text-xs data-[filtered=true]:border-primary/55 data-[filtered=true]:bg-primary/18 data-[filtered=true]:text-foreground mobile:min-h-11 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:px-3",
-                )}
+              <Button
+                variant={chosen.length ? "secondary" : "outline"}
+                className="max-w-full"
                 data-filtered={chosen.length > 0}
                 data-iori-action="issues-labels"
                 title={chosen.join(", ") || undefined}
@@ -532,7 +540,7 @@ function IssuesView({
                   {chosen.length ? chosen.join(", ") : t("Labels")}
                 </span>
                 <ChevronDown />
-              </ItemButton>
+              </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent
               align="start"
@@ -600,6 +608,17 @@ function IssuesView({
                 )}
             </DropdownMenuContent>
           </DropdownMenu>
+          <Input
+            type="search"
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              update({ selected: undefined, detailOpen: false });
+            }}
+            aria-label={t("Search by title or number")}
+            placeholder={t("Search by title or number")}
+            className="min-w-0 flex-auto basis-full"
+          />
         </div>
       )}
     </div>
@@ -633,18 +652,19 @@ function IssuesView({
         <ForgeNotice data-iori-state="issues-empty">
           <p>
             {t(
-              view.labels.length > 0
-                ? view.state === "open"
-                  ? "No open Issues match the selected labels."
-                  : "No closed Issues match the selected labels."
-                : view.state === "open"
-                  ? "There are no open Issues."
-                  : "There are no closed Issues.",
+              term
+                ? "No matches"
+                : view.labels.length > 0
+                  ? view.state === "open"
+                    ? "No open Issues match the selected labels."
+                    : "No closed Issues match the selected labels."
+                  : view.state === "open"
+                    ? "There are no open Issues."
+                    : "There are no closed Issues.",
             )}
           </p>
           {view.labels.length > 0 && (
             <ForgeAction
-              className="mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
               data-iori-action="issues-clear-labels"
               onClick={() => update({ labels: [] })}
             >
@@ -658,7 +678,7 @@ function IssuesView({
           inert={!shown}
           aria-busy={!shown}
           aria-hidden={!shown}
-          className="divide-y divide-border-subtle border-b border-border-subtle aria-busy:opacity-50"
+          className="divide-y divide-border-subtle border-b border-border-subtle aria-busy:opacity-50 [&>button]:rounded-none"
         >
           {rows?.map((issue) => (
             <NavListItem
@@ -710,6 +730,16 @@ function IssuesView({
           ))}
         </div>
       )}
+      {term && shown?.hasMore && !listFailure && (
+        <ForgeAction
+          className="mx-2 mt-2 shrink-0"
+          disabled={!active}
+          pending={!!listBusy}
+          onClick={() => void readList("more")}
+        >
+          {t("Load more")}
+        </ForgeAction>
+      )}
     </div>
   );
 
@@ -742,7 +772,6 @@ function IssuesView({
           <Button
             variant="ghost"
             size="icon"
-            className="mobile:size-11 [@media(pointer:coarse)]:size-11"
             aria-label={t("Back to Issues")}
             title={t("Back to Issues")}
             data-iori-action="issues-back"
@@ -834,7 +863,6 @@ function IssuesView({
                 <Button
                   size="default"
                   disabled={!summary || detailGone}
-                  className="mobile:min-h-11"
                   data-iori-action="issue-start"
                   onClick={() =>
                     summary &&
@@ -851,7 +879,6 @@ function IssuesView({
                 variant="outline"
                 size="default"
                 disabled={!summary}
-                className="mobile:min-h-11"
                 data-iori-action="issue-open-browser"
                 onClick={() => summary && void native.openUrl(summary.url)}
               >
@@ -943,6 +970,8 @@ function IssuesView({
                     </span>
                   </header>
                   <IssueMarkdown
+                    root={path}
+                    onOpenFile={onOpenFile}
                     text={issue.body}
                     base={issue.url}
                     locale={locale}
@@ -965,6 +994,8 @@ function IssuesView({
                       </span>
                     </header>
                     <IssueMarkdown
+                      root={path}
+                      onOpenFile={onOpenFile}
                       text={comment.body}
                       base={issue.url}
                       locale={locale}
@@ -986,25 +1017,20 @@ function IssuesView({
         visible ? "flex" : "hidden",
       )}
       data-iori-view="issues"
-      data-single={single}
       hidden={!visible}
     >
-      {single ? (
-        list
-      ) : (
-        <SplitPane
-          list={list}
-          detailOpen={detailOpen}
-          listOpen
-          onNarrow={onNarrow}
-          locale={locale}
-          ratio={view.ratio ?? LIST_RATIO}
-          minListWidth={LIST_MIN_WIDTH}
-          onRatio={changeRatio}
-        >
-          {detailView}
-        </SplitPane>
-      )}
+      <SplitPane
+        list={list}
+        detailOpen={detailOpen}
+        listOpen
+        onNarrow={onNarrow}
+        locale={locale}
+        ratio={view.ratio ?? LIST_RATIO}
+        minListWidth={LIST_MIN_WIDTH}
+        onRatio={changeRatio}
+      >
+        {detailView}
+      </SplitPane>
     </div>
   );
 }

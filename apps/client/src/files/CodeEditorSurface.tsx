@@ -70,6 +70,7 @@ import {
 } from "lucide-react";
 import type { FileInfo } from "@iori/protocol";
 import type { LineJump } from "../workspace-panel.tsx";
+import { ConflictDiffDialog } from "./ConflictDiffDialog.tsx";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { translator } from "../i18n.ts";
@@ -493,6 +494,7 @@ export function CodeEditorSurface({
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [conflict, setConflict] = useState(false);
+  const [diffText, setDiffText] = useState<string>();
   const [saveError, setSaveError] = useState<string>();
   const [goToOpen, setGoToOpen] = useState(false);
   const [findOpen, setFindOpen] = useState(false);
@@ -1737,10 +1739,33 @@ export function CodeEditorSurface({
               "Reloading discards your unsaved changes. Overwriting discards the external changes.",
             )}
           </span>
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             <Button
               variant="outline"
-              className="[@media(pointer:coarse)]:min-h-11"
+              onClick={() => setDiffText(viewRef.current?.state.doc.toString())}
+            >
+              {t("Show diff")}
+            </Button>
+            {diffText !== undefined && (
+              <ConflictDiffDialog
+                path={info.path}
+                locale={locale}
+                localText={diffText}
+                read={async (signal) => {
+                  const result = await readFullEditableFile(
+                    transport,
+                    root,
+                    info.path,
+                    signal,
+                  );
+                  if (!result.ok) throw new ReadError("read_failed");
+                  return result.file.text;
+                }}
+                onClose={() => setDiffText(undefined)}
+              />
+            )}
+            <Button
+              variant="outline"
               data-iori-action="file-conflict-reload"
               onClick={() => void reload()}
             >
@@ -1749,7 +1774,6 @@ export function CodeEditorSurface({
             <Button
               variant="destructive"
               pending={saving}
-              className="[@media(pointer:coarse)]:min-h-11"
               data-iori-action="file-conflict-overwrite"
               onClick={() => void performSave(true)}
             >
@@ -1774,7 +1798,6 @@ export function CodeEditorSurface({
             <Button
               variant="outline"
               pending={saving}
-              className="[@media(pointer:coarse)]:min-h-11"
               data-iori-action="file-save-retry"
               onClick={() => void performSave(false)}
             >
@@ -1916,7 +1939,6 @@ export function CodeEditorSurface({
           <Button
             variant="ghost"
             size="icon"
-            className="[@media(pointer:coarse)]:size-11"
             aria-label={t("Close")}
             onClick={() => {
               setGoToOpen(false);

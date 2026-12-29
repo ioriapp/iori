@@ -1,6 +1,8 @@
 import * as v from "valibot";
 export const errorCodes = [
   "invalid_request",
+  "schedule_in_past",
+  "unclosed_quote",
   "not_registered",
   "invite_rejected",
   "device_not_found",

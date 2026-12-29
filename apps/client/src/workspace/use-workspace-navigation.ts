@@ -10,7 +10,7 @@ import { connection } from "../connection.ts";
 import { useWebBackDepth } from "../hooks/use-web-back.ts";
 import { native } from "../native.ts";
 import { webNotifications } from "../web-push.ts";
-import type { LeaveGuard } from "../teams/TeamEditor.tsx";
+import type { LeaveGuard, TeamsPage } from "../teams/TeamEditor.tsx";
 import type { createWorkspaceDockAdapter } from "../workspace-dock-adapter.ts";
 import type { WorkspaceTab, WorkspaceTarget } from "../workspace-panel.tsx";
 import {
@@ -47,9 +47,7 @@ export function useWorkspaceSelection({
 }) {
   const [teamsHost, setTeamsHost] = useState<HostInfo>();
   const [openedTeams, setOpenedTeams] = useState<HostInfo[]>([]);
-  const [teamsInitialPage, setTeamsInitialPage] = useState<
-    "agents" | "teams"
-  >();
+  const [teamsInitialPage, setTeamsInitialPage] = useState<TeamsPage>();
   const [teamsEntry, setTeamsEntry] = useState(0);
   const teamBacks = useRef(new Map<string, () => boolean>());
   const teamGuards = useRef(new Map<string, LeaveGuard>());
@@ -85,11 +83,11 @@ export function useWorkspaceSelection({
   }, []);
 
   const openTeams = useCallback(
-    (host: HostInfo, page?: "agents" | "teams") => {
+    (host: HostInfo, page?: TeamsPage) => {
       leaveTeams(() => {
         setTeamsInitialPage(page);
         setTeamsEntry((value) => value + 1);
-        if (page === "agents") setTeamToOpen(undefined);
+        if (page !== "teams") setTeamToOpen(undefined);
         setOpenedTeams((current) =>
           current.some((item) => item.publicKey === host.publicKey)
             ? current

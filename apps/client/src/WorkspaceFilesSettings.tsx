@@ -1,5 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, FileText, Pencil, Plus, Trash2, X } from "lucide-react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  type ReactElement,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { Check, Pencil, Plus, Trash2, X } from "lucide-react";
 import {
   DEFAULT_FILES_EXCLUDE,
   FILES_EXCLUDE_MAX_ENTRIES,
@@ -11,12 +19,12 @@ import {
 } from "@iori/protocol";
 import { connection } from "./connection.ts";
 import { samePath } from "./host-path.ts";
-import { AsyncState } from "./components/AsyncState.tsx";
 import {
   LoadRecovery,
   useSettingsRead,
   SectionSave,
   SettingsSection,
+  SettingsLoading,
 } from "./components/page-layout.tsx";
 import { Button } from "./components/ui/button.tsx";
 import { Input } from "./components/ui/input.tsx";
@@ -150,12 +158,14 @@ function ExcludeSection({
   hostKey,
   path,
   patterns: initial,
+  unavailable,
   registerEditor,
   t,
 }: {
   hostKey: string;
   path: string;
   patterns: string[];
+  unavailable?: ReactElement;
   registerEditor?: RegisterSettingsEditor;
   t: Props["t"];
 }) {
@@ -172,7 +182,7 @@ function ExcludeSection({
   const baseline = useRef(initial);
   const editInputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (patternsEqual(initial, baseline.current)) return;
     if (patternsEqual(draft.current, baseline.current)) {
       draft.current = initial;
@@ -293,7 +303,7 @@ function ExcludeSection({
   };
 
   const save = async (): Promise<boolean> => {
-    if (busy) return false;
+    if (busy || unavailable) return false;
     let nextPatterns = draft.current;
     let committedEdit = false;
     let committedAdd = false;
@@ -381,7 +391,7 @@ function ExcludeSection({
         <Button
           type="button"
           variant="outline"
-          disabled={isDefaultExcludePatterns(patterns)}
+          disabled={!!unavailable || isDefaultExcludePatterns(patterns)}
           data-iori-action="workspace-files-exclude-reset"
           onClick={resetToDefaults}
         >
@@ -392,7 +402,9 @@ function ExcludeSection({
         if (dirty || Boolean(error)) void save();
       }}
     >
-      {patterns.length === 0 ? (
+      {unavailable ? (
+        unavailable
+      ) : patterns.length === 0 ? (
         !newPattern.trim() && (
           <p
             className="m-0 text-xs leading-relaxed text-muted-foreground"
@@ -524,6 +536,7 @@ function ExcludeSection({
             aria-label={t("Exclude Pattern...")}
             aria-invalid={Boolean(addError)}
             className="min-w-0 flex-[1_1_8rem] font-mono text-xs [font-variant-ligatures:none]"
+            disabled={!!unavailable}
             data-iori-field="workspace-files-exclude-add"
             autoCapitalize="none"
             autoCorrect="off"
@@ -545,6 +558,7 @@ function ExcludeSection({
             type="button"
             variant="outline"
             className="shrink-0"
+            disabled={!!unavailable}
             data-iori-action="workspace-files-exclude-add"
             onClick={addPattern}
           >
@@ -613,7 +627,13 @@ export function WorkspaceFilesSettings({
   );
 
   const target = JSON.stringify([hostKey, path]);
-  const mode = failed && !settings ? "error" : !settings ? "loading" : "ready";
+  const recovery = failed && (
+    <LoadRecovery
+      message={t("Could not load settings. Retry.")}
+      retryLabel={t("Retry")}
+      onRetry={() => void load()}
+    />
+  );
 
   return (
     <div
@@ -621,35 +641,22 @@ export function WorkspaceFilesSettings({
       data-iori-view="workspace-files-settings"
       data-iori-workspace-path={path}
     >
-      <AsyncState
-        mode={mode}
+      {settings && recovery}
+      <ExcludeSection
+        key={target}
+        hostKey={hostKey}
+        path={path}
+        patterns={effectivePatterns}
+        unavailable={
+          settings
+            ? undefined
+            : recovery || (
+                <SettingsLoading rows={DEFAULT_FILES_EXCLUDE.length} />
+              )
+        }
+        registerEditor={registerEditor}
         t={t}
-        compact
-        skeletonRows={3}
-        emptyIcon={<FileText className="size-4" aria-hidden="true" />}
-        emptyTitle=""
-        errorTitle={t("Could not load settings. Retry.")}
-        retryLabel={t("Retry")}
-        onRetry={() => void load()}
-      >
-        {failed && settings && (
-          <LoadRecovery
-            message={t("Could not load settings. Retry.")}
-            retryLabel={t("Retry")}
-            onRetry={() => void load()}
-          />
-        )}
-        {settings && (
-          <ExcludeSection
-            key={target}
-            hostKey={hostKey}
-            path={path}
-            patterns={effectivePatterns}
-            registerEditor={registerEditor}
-            t={t}
-          />
-        )}
-      </AsyncState>
+      />
     </div>
   );
 }

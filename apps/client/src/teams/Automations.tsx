@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useRef,
   useState,
   type ReactNode,
@@ -47,11 +48,14 @@ import { Switch } from "../components/ui/switch.tsx";
 import { Textarea } from "../components/ui/textarea.tsx";
 import { connection } from "../connection.ts";
 import { ForgeFailure } from "../forge/ForgeFailure.tsx";
-import { useIsMobile } from "../hooks/use-mobile.ts";
 import { native } from "../native.ts";
 import type { OpenTeamTerminal } from "./TaskHistory.tsx";
 import { useCliName, useI18n, useModelLabel } from "./context.tsx";
-import { SaveConflictDialog } from "./editor/TeamDialogs.tsx";
+import { wrappingSelectClass } from "./editor/EditorPrimitives.tsx";
+import {
+  ChangeConfirmDialog,
+  SaveConflictDialog,
+} from "./editor/TeamDialogs.tsx";
 import { pickerTeams } from "./team-data.ts";
 import { AutomationDialogs } from "./automations/AutomationDialogs.tsx";
 import { AutomationHistorySection } from "./automations/AutomationHistorySection.tsx";
@@ -65,7 +69,11 @@ import {
   type WebhookScope,
 } from "./automations/types.ts";
 
-type EditingAutomation = AutomationDraft & { baseVersion?: number };
+type EditingAutomation = AutomationDraft & {
+  baseVersion?: number;
+  previousCli?: Candidate;
+  previousTeam?: string;
+};
 type SaveAction =
   { kind: "save" | "run" } | { kind: "enabled"; enabled: boolean };
 type SaveConflict = {
@@ -82,7 +90,7 @@ function startEditing(
   const draft = editableAutomation(automation);
   return {
     draft,
-    saved: draft.id ? draft : undefined,
+    saved: draft,
     baseVersion: draft.version,
     onceInput:
       draft.schedule.kind === "once" && zone
@@ -171,7 +179,10 @@ function Choice({
       <SelectTrigger
         aria-label={label}
         data-iori-field={field}
-        className="min-h-9 w-full min-w-0 whitespace-normal wrap-anywhere h-auto *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:min-w-0"
+        className={cn(
+          wrappingSelectClass,
+          field === "automation-schedule" && "min-w-fit whitespace-nowrap",
+        )}
       >
         <SelectValue>{selectedLabel}</SelectValue>
       </SelectTrigger>
@@ -233,7 +244,7 @@ export function Automations({
   const selectableClis = pickerClis(clis);
 
   const pageRef = useRef<HTMLDivElement>(null);
-  const mobile = useIsMobile();
+
   const [data, setData] = useState<AutomationList>();
   const [listError, setListError] = useState(false);
   const [editor, setEditor] = useState<EditingAutomation>();
@@ -253,6 +264,12 @@ export function Automations({
   >();
   const working = workingOn !== undefined;
   const [saved, setSaved] = useState(false);
+  const [started, setStarted] = useState<{ id: string; terminalId: string }>();
+  const [discarding, setDiscarding] = useState(false);
+  const errorRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    errorRef.current?.scrollIntoView({ block: "center" });
+  }, [error]);
   const [runError, setRunError] = useState("");
   const [deleting, setDeleting] = useState(false);
   const [deleteFailed, setDeleteFailed] = useState(false);
@@ -346,12 +363,34 @@ export function Automations({
     [host],
   );
 
+  const refreshRunState = useEffectEvent(
+    (terminalId?: string, conversation?: string) => {
+      if (
+        draft?.id &&
+        historyState.runs.some(
+          (run) =>
+            (terminalId && run.terminalId === terminalId) ||
+            (conversation && run.conversationId === conversation),
+        )
+      )
+        void load();
+    },
+  );
   useEffect(() => {
     if (!active) return;
     void load();
     const unsubscribe = connection.subscribeHostEvents((key, event) => {
       if (key !== host) return;
-      if (event.type === "automation.changed" || event.type === "snapshot") {
+      if (event.type === "terminal.updated")
+        refreshRunState(event.terminal.id, event.terminal.teamConversation);
+      else if (event.type === "teams.child.updated")
+        refreshRunState(event.child.parentTerminalId, event.child.conversation);
+      else if (event.type === "terminal.closed")
+        refreshRunState(event.terminalId);
+      else if (
+        event.type === "automation.changed" ||
+        event.type === "snapshot"
+      ) {
         void load();
         if (draft?.id) void loadHistory(draft.id);
       }
@@ -424,15 +463,18 @@ export function Automations({
       if (draft.target.kind === "cli" && !draft.target.candidate.cli) {
         const cli = selectableClis[0]?.id;
         if (!cli) return current;
+        const target = {
+          kind: "cli" as const,
+          candidate: { ...draft.target.candidate, cli },
+        };
+        const saved = current.saved;
         return {
           ...current,
-          draft: {
-            ...draft,
-            target: {
-              kind: "cli",
-              candidate: { ...draft.target.candidate, cli },
-            },
-          },
+          draft: { ...draft, target },
+          saved:
+            saved?.target.kind === "cli" && !saved.target.candidate.cli
+              ? { ...saved, target }
+              : saved,
         };
       }
       if (draft.target.kind === "team" && !draft.target.teamId) {
@@ -467,15 +509,32 @@ export function Automations({
 
   const clearEditedError = (changes: Partial<AutomationDefinition>) => {
     setSaved(false);
+    setStarted(undefined);
     setRunError("");
     const field = SAVE_ERRORS.get(error);
-    if (field && (field === "any" || field in changes)) setError("");
+    if (
+      field &&
+      (field === "any" ||
+        field in changes ||
+        (field === "cwd" && changes.issue === undefined && "issue" in changes))
+    )
+      setError("");
   };
 
   const edit = (changes: Partial<AutomationDefinition>) => {
     clearEditedError(changes);
     setEditor((old) =>
-      old ? { ...old, draft: { ...old.draft, ...changes } } : old,
+      old
+        ? {
+            ...old,
+            ...(changes.target && old.draft.target.kind !== changes.target.kind
+              ? old.draft.target.kind === "cli"
+                ? { previousCli: old.draft.target.candidate }
+                : { previousTeam: old.draft.target.teamId }
+              : {}),
+            draft: { ...old.draft, ...changes },
+          }
+        : old,
     );
   };
 
@@ -492,6 +551,7 @@ export function Automations({
           ? { status: "loading", runs: [] }
           : { status: "idle", runs: [] },
       );
+    setStarted(undefined);
     setCopyState({});
     setError("");
     setRunError("");
@@ -554,7 +614,21 @@ export function Automations({
       conflict?.current?.version ??
       (toggleOnly ? (source.version ?? 1) : baseVersionOf(editing));
     setRunError("");
-    const missing = missingFieldError(source);
+    const onceAt =
+      source.schedule.kind === "once"
+        ? toggleOnly ||
+          (zone &&
+            editing.onceInput === automationDateTime(source.schedule.at, zone))
+          ? source.schedule.at
+          : editing.onceInput
+            ? automationDateTimeAt(editing.onceInput, zone)
+            : NaN
+        : undefined;
+    const missing =
+      missingFieldError(source) ??
+      (onceAt !== undefined && !Number.isFinite(onceAt)
+        ? "Choose a future date and time."
+        : undefined);
     if (missing) {
       setSaveConflict(null);
       setError(missing);
@@ -575,16 +649,37 @@ export function Automations({
       if (action.kind === "enabled") definition.enabled = action.enabled;
       else if (editing === editor && enabled !== undefined)
         definition.enabled = enabled;
-      if (!toggleOnly && definition.schedule.kind === "once")
-        definition.schedule = {
-          kind: "once",
-          at: automationDateTimeAt(editing.onceInput, zone),
-        };
+      if (onceAt !== undefined)
+        definition.schedule = { kind: "once", at: onceAt };
+      const previous = conflict?.current ?? savedDefinition;
+      if (
+        action.kind !== "enabled" &&
+        previous?.schedule.kind === "once" &&
+        previous.nextAt === undefined &&
+        !previous.enabled &&
+        definition.schedule.kind !== "manual" &&
+        onceAt !== previous.schedule.at
+      )
+        definition.enabled = true;
       const result = await connection.requestHost(host, "automation.save", {
         ...(id && !asNew ? { id, baseVersion } : {}),
         definition,
       });
-      if (!result?.ok) throw new Error();
+      if (!result?.ok) {
+        const code = result?.error.code;
+        const message =
+          code === "path_not_found"
+            ? "Folder not found."
+            : code === "not_git_repository"
+              ? "Choose a folder in a Git repository."
+              : code === "schedule_in_past"
+                ? "Choose a future date and time."
+                : undefined;
+        if (!message) throw new Error();
+        setSaveConflict(null);
+        setError(message);
+        return;
+      }
       if ("conflict" in result.result) {
         setSaveConflict({
           current:
@@ -596,7 +691,11 @@ export function Automations({
       }
       setSaveConflict(null);
       const { automation } = result.result;
-      const latest = startEditing(automation, zone);
+      const latest = {
+        ...startEditing(automation, zone),
+        previousCli: editing.previousCli,
+        previousTeam: editing.previousTeam,
+      };
       if (!toggleOnly) {
         delete drafts.current[editing.draft.id];
         setCopyState({});
@@ -651,6 +750,7 @@ export function Automations({
   };
 
   const run = async (id: string, afterSave: boolean) => {
+    setStarted(undefined);
     setWorkingOn("run");
     setError("");
     setRunError("");
@@ -671,6 +771,7 @@ export function Automations({
               : "Could not run the automation. Retry.",
         );
       else if (!result.result.run.terminalId) setRunError(unconfirmed);
+      else setStarted({ id, terminalId: result.result.run.terminalId });
       await loadHistory(id);
       await load();
     } catch {
@@ -810,7 +911,29 @@ export function Automations({
   const curl = (value: string) =>
     `curl -X POST -H "Authorization: Bearer ${value}" -H "Content-Type: application/json" -d '{"message":"hello"}' ${url}`;
 
-  const saveError = SAVE_ERRORS.has(error);
+  const errorField = SAVE_ERRORS.get(error);
+  const saveError = errorField === "any";
+  const fieldError = (key: keyof Automation) =>
+    errorField === key && (
+      <p
+        role="alert"
+        ref={errorRef}
+        className="mt-1 text-xs text-status-failed-text wrap-anywhere"
+      >
+        {error === "Label" || error === "Time"
+          ? t("{field} is required").replace("{field}", t(error))
+          : t(error)}
+      </p>
+    );
+  const keys: Record<string, keyof Automation> = {
+    Name: "name",
+    Instructions: "instruction",
+    Folder: "cwd",
+    Team: "target",
+    "Date and time": "schedule",
+    Time: "schedule",
+    Label: "issue",
+  };
 
   const field = (
     label: string,
@@ -829,7 +952,14 @@ export function Automations({
             "grid grid-cols-1 @md/automation:grid-cols-2",
         )}
       >
-        {children}
+        {keys[label] ? (
+          <div className="min-w-0 w-full">
+            {children}
+            {fieldError(keys[label])}
+          </div>
+        ) : (
+          children
+        )}
       </FlatSettingRow>
     );
   };
@@ -848,7 +978,7 @@ export function Automations({
 
   const showTopError =
     error &&
-    !saveError &&
+    !errorField &&
     !(!draft && !data && error === "Could not load Automations. Retry.");
   const timeZone = zone && (
     <span data-iori-automation-timezone>
@@ -896,12 +1026,15 @@ export function Automations({
             >
               <Plus className="size-3.5" aria-hidden="true" />
               {t("New automation")}
+              {drafts.current[""] && hasChanges(drafts.current[""], zone) && (
+                <Badge variant="waiting">{t("Unsaved changes")}</Badge>
+              )}
             </Button>
           }
         />
       ) : (
         <>
-          <header className="-mx-2 -mb-3 flex flex-wrap items-center gap-1.5 mobile:sticky mobile:top-0 mobile:z-(--z-sticky) mobile:-mx-4 mobile:border-b mobile:border-border mobile:bg-background mobile:px-2 mobile:py-1">
+          <header className="-ml-2 -mb-3 flex flex-wrap items-center gap-1.5 sticky top-0 z-(--z-sticky) bg-background py-1 mobile:-mx-4 mobile:border-b mobile:border-border mobile:px-2">
             <Button
               type="button"
               variant="ghost"
@@ -914,18 +1047,17 @@ export function Automations({
                 {t("Automations")}
               </span>
             </Button>
-            {mobile && status}
+            {status}
             <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5">
               {draft.id && (
                 <Button
                   type="button"
                   variant="outline"
-                  className="@max-md/automation:size-11 @max-md/automation:p-0"
                   aria-label={t("History")}
                   title={t("History")}
                   onClick={jumpToHistory}
                 >
-                  <History className="size-4" aria-hidden="true" />
+                  <History className="size-3.5" aria-hidden="true" />
                   <span className="hidden @md/automation:inline">
                     {t("History")}
                   </span>
@@ -933,7 +1065,6 @@ export function Automations({
               )}
               <Button
                 type="button"
-                className="mobile:h-10 mobile:px-4 mobile:text-sm"
                 disabled={!data || working || !draftChanged}
                 pending={workingOn === "save"}
                 data-iori-action="automation-save"
@@ -941,7 +1072,7 @@ export function Automations({
               >
                 {t("Save")}
               </Button>
-              {draft.id && (
+              {(draft.id || draftChanged) && (
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button
@@ -956,16 +1087,26 @@ export function Automations({
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
-                    <DropdownMenuItem
-                      variant="destructive"
-                      data-iori-action="automation-delete"
-                      onSelect={() => {
-                        setDeleteFailed(false);
-                        setDeleting(true);
-                      }}
-                    >
-                      {t("Delete")}
-                    </DropdownMenuItem>
+                    {draftChanged && (
+                      <DropdownMenuItem
+                        disabled={working}
+                        onSelect={() => setDiscarding(true)}
+                      >
+                        {t("Discard changes")}
+                      </DropdownMenuItem>
+                    )}
+                    {draft.id && (
+                      <DropdownMenuItem
+                        variant="destructive"
+                        data-iori-action="automation-delete"
+                        onSelect={() => {
+                          setDeleteFailed(false);
+                          setDeleting(true);
+                        }}
+                      >
+                        {t("Delete")}
+                      </DropdownMenuItem>
+                    )}
                   </DropdownMenuContent>
                 </DropdownMenu>
               )}
@@ -978,7 +1119,6 @@ export function Automations({
               </h1>
               <div className="flex flex-wrap items-center gap-2 text-2xs text-muted-foreground empty:hidden">
                 {timeZone}
-                {!mobile && status}
               </div>
             </div>
             {draft.id && (
@@ -997,10 +1137,13 @@ export function Automations({
                       }
                     />
                   </label>
+                  {storedAutomation?.busy && (
+                    <Badge variant="running">{t("Running")}</Badge>
+                  )}
                   <Button
                     type="button"
                     variant="outline"
-                    className="ml-auto h-auto min-h-7 max-w-full px-3 py-1 whitespace-normal mobile:min-h-10"
+                    className="ml-auto h-auto min-h-7 max-w-full px-3 py-1 whitespace-normal"
                     onClick={() => void save({ kind: "run" })}
                     disabled={working}
                     pending={workingOn === "run"}
@@ -1009,6 +1152,21 @@ export function Automations({
                     {t(draftChanged ? "Save and run now" : "Run now")}
                   </Button>
                 </div>
+                {started?.id === draft.id && (
+                  <div
+                    role="status"
+                    className="flex flex-wrap items-center justify-end gap-2 text-xs text-status-running-text"
+                  >
+                    {t("Run started")}
+                    <Button
+                      type="button"
+                      variant="link"
+                      onClick={() => onOpenTerminal(started.terminalId)}
+                    >
+                      {t("Open conversation")}
+                    </Button>
+                  </div>
+                )}
                 <p
                   id="automation-enabled-hint"
                   className="text-xs text-muted-foreground"
@@ -1058,6 +1216,9 @@ export function Automations({
       {!draft ? (
         <AutomationListView
           data={data}
+          hasDraft={(id) =>
+            !!drafts.current[id] && hasChanges(drafts.current[id], zone)
+          }
           listError={listError}
           formatDate={formatDate}
           onOpen={(automation) => {
@@ -1068,7 +1229,7 @@ export function Automations({
           onRetry={() => void load()}
         />
       ) : (
-        <div className="flex flex-col gap-6 mobile:[&_[data-iori-view=automation-history]]:scroll-mt-16">
+        <div className="flex flex-col gap-6 [&_[data-iori-view=automation-history]]:scroll-mt-16">
           <FlatSection title={t("Content")} onSave={() => void save()}>
             {field(
               "Name",
@@ -1141,6 +1302,7 @@ export function Automations({
                         ? {
                             kind: "team",
                             teamId:
+                              editor?.previousTeam ??
                               selectableTeams.find(
                                 (team) => team.id === defaultTeam,
                               )?.id ??
@@ -1149,7 +1311,7 @@ export function Automations({
                           }
                         : {
                             kind: "cli",
-                            candidate: {
+                            candidate: editor?.previousCli ?? {
                               id: "automation",
                               cli: selectableClis[0]?.id ?? "",
                               model: "",
@@ -1191,6 +1353,7 @@ export function Automations({
                       },
                     });
                 })}
+                {fieldError("target")}
               </div>
             )}
           </FlatSection>
@@ -1228,6 +1391,7 @@ export function Automations({
                 <Input
                   type="datetime-local"
                   aria-label={t("Date and time")}
+                  aria-invalid={errorField === "schedule" || undefined}
                   data-iori-field="automation-once"
                   value={onceInput}
                   onChange={(e) => {
@@ -1282,11 +1446,11 @@ export function Automations({
                     <Button
                       key={day}
                       type="button"
-                      className="h-auto min-h-8 min-w-0 px-1 py-1 hyphens-auto whitespace-normal wrap-anywhere mobile:min-h-10"
+                      className="h-auto min-h-7 min-w-0 px-1 py-1 hyphens-auto whitespace-normal wrap-anywhere"
                       variant={
                         draft.schedule.kind === "weekly" &&
                         draft.schedule.days.includes(index)
-                          ? "secondary"
+                          ? "default"
                           : "outline"
                       }
                       aria-pressed={
@@ -1539,6 +1703,29 @@ export function Automations({
         />
       )}
 
+      <ChangeConfirmDialog
+        confirmation={
+          discarding && draft
+            ? {
+                title: "Discard changes?",
+                text: draft.name || t("New automation"),
+              }
+            : null
+        }
+        working={false}
+        error=""
+        onClose={() => setDiscarding(false)}
+        onConfirm={async () => {
+          if (!draft) return;
+          delete drafts.current[draft.id];
+          if (storedAutomation) open(storedAutomation, false);
+          else {
+            setEditor(undefined);
+            setError("");
+          }
+          setDiscarding(false);
+        }}
+      />
       <SaveConflictDialog
         kind="automation"
         saveConflict={saveConflict}

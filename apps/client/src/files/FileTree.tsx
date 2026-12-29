@@ -190,6 +190,7 @@ export function FileTree({
             icon: <Pencil aria-hidden="true" />,
             shortcut: "F2",
             action: "files-rename",
+            transfersFocus: "after-close" as const,
             run: () => onRename(entry),
           },
         ]
@@ -867,23 +868,47 @@ export function FileTree({
       );
   const [range, setRange] = useState({ first: 0, last: -1 });
   const onRange = useCallback(
-    (first: number, last: number) => {
-      if (findList.current) return findList.current.ensure(first, last);
-      if (open.current.size)
-        setRange((current) =>
-          current.first === first && current.last === last
-            ? current
-            : { first, last },
-        );
-      const wanted = new Map<string, { first: number; last: number }>();
+    (first: number, last: number, visibleFirst = first, visibleLast = last) => {
+      if (findList.current)
+        return findList.current.ensure(first, last, visibleFirst, visibleLast);
+      if (!open.current.size)
+        return listFor("").ensure(first, last, visibleFirst, visibleLast);
+      setRange((current) =>
+        current.first === visibleFirst && current.last === visibleLast
+          ? current
+          : { first: visibleFirst, last: visibleLast },
+      );
+      const wanted = new Map<
+        string,
+        {
+          first: number;
+          last: number;
+          visibleFirst: number;
+          visibleLast: number;
+        }
+      >();
       for (let row = first; row <= last; row += 1) {
         const at = locate(row);
         const range = wanted.get(at.directory);
-        if (range) range.last = at.index;
-        else wanted.set(at.directory, { first: at.index, last: at.index });
+        if (range) {
+          range.last = at.index;
+          if (row <= visibleFirst) range.visibleFirst = at.index;
+          if (row <= visibleLast) range.visibleLast = at.index;
+        } else
+          wanted.set(at.directory, {
+            first: at.index,
+            last: at.index,
+            visibleFirst: at.index,
+            visibleLast: at.index,
+          });
       }
       for (const [path, range] of wanted)
-        listFor(path).ensure(range.first, range.last);
+        listFor(path).ensure(
+          range.first,
+          range.last,
+          range.visibleFirst,
+          range.visibleLast,
+        );
     },
     [listFor, query, findList.current, rangeLayout],
   );
@@ -1037,7 +1062,7 @@ export function FileTree({
       >
         <div
           ref={row.probe}
-          className={cn(LIST_ROW_PROBE_CLASS, "mobile:h-10")}
+          className={LIST_ROW_PROBE_CLASS}
           aria-hidden="true"
         />
         {(filterOpen || query) && (
@@ -1200,8 +1225,24 @@ export function FileTree({
               }}
               renderRow={(rowIndex) => {
                 const { entry, depth, index } = entryAt(rowIndex);
-                if (!entry)
+                if (!entry) {
+                  if (!connected && !searching && depth > 0) {
+                    const { directory } = locate(rowIndex);
+                    return (
+                      <div className="flex h-full items-center gap-2 pl-5 text-xs text-muted-foreground">
+                        {t("Disconnected")}
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          onClick={() => listFor(directory).refresh()}
+                        >
+                          {t("Retry")}
+                        </Button>
+                      </div>
+                    );
+                  }
                   return <div className="h-full" data-loading="true" />;
+                }
                 const directory = isDirectory(entry);
                 const showParent =
                   searching || (!directory && duplicates.has(entry.name));
@@ -1297,6 +1338,7 @@ export function FileTree({
                 return (
                   <PathMenu
                     path={entry.absolutePath}
+                    mobileTitle={entry.name}
                     relativePath={entry.path}
                     locale={locale}
                     leadingActions={leadingActions}
@@ -1310,7 +1352,7 @@ export function FileTree({
                       className={cn(
                         "relative flex h-full cursor-pointer items-center gap-1.5 pr-2 pl-[calc(0.5rem+var(--indent))] text-xs whitespace-nowrap text-foreground select-none [--indent:min(25%,calc(var(--level,0)*0.75rem))] [@media(pointer:coarse)]:pr-0",
                         "before:pointer-events-none before:absolute before:inset-y-0 before:left-2 before:w-(--indent) before:bg-[repeating-linear-gradient(to_right,transparent_0_calc(0.75rem-1px),var(--border-subtle)_calc(0.75rem-1px)_0.75rem)] before:content-['']",
-                        "[@media(hover:hover)]:hover:bg-muted/70",
+                        "[@media(hover:hover)]:hover:bg-muted/70 data-open:bg-accent data-open:outline-1 data-open:-outline-offset-1 data-open:outline-ring",
                         "group-data-[narrow=false]/split:data-[active]:bg-sidebar-accent group-data-[narrow=false]/split:data-[active]:text-foreground group-data-[narrow=false]/split:data-[active]:shadow-[inset_2px_0_0_var(--primary)]",
                         "group-focus/virtual:data-[focused]:outline-1 group-focus/virtual:data-[focused]:-outline-offset-1 group-focus/virtual:data-[focused]:outline-ring",
                         "data-[drop-target]:bg-accent data-[drop-target]:outline-1 data-[drop-target]:-outline-offset-1 data-[drop-target]:outline-ring",
@@ -1425,7 +1467,7 @@ export function FileTree({
                         type="button"
                         variant="ghost"
                         size="icon"
-                        className="hidden h-full w-11 text-muted-foreground mobile:inline-flex [@media(pointer:coarse)]:inline-flex"
+                        className="button-target-sized hidden h-full w-touch-lg text-muted-foreground mobile:inline-flex [@media(pointer:coarse)]:inline-flex"
                         aria-label={t("More actions")}
                         aria-haspopup="menu"
                         onKeyDown={(event) => event.stopPropagation()}

@@ -1,12 +1,13 @@
 import { createContext, useContext, useState } from "react";
 import type { ReactNode } from "react";
-import { ChevronDown, ChevronRight, GripVertical } from "lucide-react";
+import { GripVertical } from "lucide-react";
 import type { CliSummary } from "@iori/protocol";
 import { useSortable } from "@dnd-kit/sortable";
 import { cn } from "cn";
 import { Button } from "../../components/ui/button.tsx";
 import {
   Collapsible,
+  CollapsibleChevron,
   CollapsibleContent,
   CollapsibleTrigger,
 } from "../../components/ui/collapsible.tsx";
@@ -115,11 +116,7 @@ export function HiddenCliItems({ children }: { children: ReactNode }) {
           className="h-auto min-h-9 w-full justify-start gap-1.5 rounded-none px-2 py-2 text-xs font-medium text-muted-foreground hover:bg-accent/40 hover:text-foreground [@media(pointer:coarse)]:min-h-11"
           data-iori-action="hidden-items-toggle"
         >
-          {open ? (
-            <ChevronDown className="size-3.5" aria-hidden="true" />
-          ) : (
-            <ChevronRight className="size-3.5" aria-hidden="true" />
-          )}
+          <CollapsibleChevron open={open} />
           {t("Hidden")}
         </Button>
       </CollapsibleTrigger>

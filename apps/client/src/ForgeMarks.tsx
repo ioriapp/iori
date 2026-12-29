@@ -8,6 +8,8 @@ import type { ForgeStatus } from "@iori/protocol";
 import { Button } from "./components/ui/button.tsx";
 import { ciStateIcons } from "./forge/CiStateIcon.tsx";
 
+const mark = "nav-forge-mark w-auto min-w-7 gap-0.5 px-1 text-xs";
+
 export function ForgeMarks({
   status,
   t,
@@ -48,12 +50,12 @@ export function ForgeMarks({
         : "CI"
       : t(`CI ${checks.state}`);
   return (
-    <span className="nav-forge-marks">
+    <span className="nav-forge-marks flex shrink-0 items-center gap-0.5">
       {pull && (
         <Button
           variant="ghost"
           size="icon"
-          className={`nav-forge-mark nav-forge-${pull.state}`}
+          className={`${mark} nav-forge-${pull.state}`}
           title={pullLabel}
           aria-label={pullLabel}
           data-iori-forge="pull-request"
@@ -67,7 +69,7 @@ export function ForgeMarks({
         <Button
           variant="ghost"
           size="icon"
-          className={`nav-forge-mark nav-forge-${checks.state}`}
+          className={`${mark} nav-forge-${checks.state}`}
           title={checkLabel}
           aria-label={checkLabel}
           data-iori-forge="ci"

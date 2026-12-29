@@ -795,7 +795,7 @@ export function MobileWebUiSettings({
             if (!open) close();
           }}
         >
-          <DialogContent>
+          <DialogContent frame="work-compact">
             <DialogHeader>
               <DialogTitle>{t("Add a WebUI in another location")}</DialogTitle>
               <DialogDescription>{t(introduction)}</DialogDescription>

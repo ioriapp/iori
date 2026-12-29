@@ -124,7 +124,8 @@ function indexHost(input: MobileAttentionInput, hostKey: string) {
   return { worktreeAt, childByTerminal, parents, location };
 }
 
-function waitingSince({ terminal }: AttentionItem) {
+function waitingSince({ terminal, blockedChild }: AttentionItem) {
+  if (blockedChild) return blockedChild.createdAt;
   return (
     terminal.cliStatus?.waitingSince ??
     terminal.cliStatus?.since ??
@@ -154,9 +155,32 @@ export function mobileAttention(input: MobileAttentionInput) {
         terminal.cliStatus?.state === "waiting" &&
         terminal.cliStatus.attention,
     );
-    if (!requests?.length) continue;
+    const blocked = (input.childrenByHost[host.publicKey] ?? []).filter(
+      (child) =>
+        child.state === "waiting" &&
+        child.waiting === "candidates" &&
+        !child.cliStatus?.attention,
+    );
+    if (!requests?.length && !blocked.length) continue;
     const index = indexHost(input, host.publicKey);
-    for (const terminal of requests) {
+    for (const child of blocked) {
+      const parent = index.parents.get(child.conversation);
+      if (!parent) continue;
+      const worktree = index.worktreeAt(terminalPath(parent));
+      items.push({
+        host,
+        terminal: parent,
+        blockedChild: child,
+        ...(worktree
+          ? index.location(worktree, parent)
+          : { location: child.repositoryName ?? basename(child.parentCwd) }),
+        title: child.title,
+        parentTitle: navigationSessionTitle(parent, input.shellLabel),
+        role: child.role,
+        childTitle: child.title,
+      });
+    }
+    for (const terminal of requests ?? []) {
       const child = index.childByTerminal.get(terminal.id);
       const conversation = child?.conversation ?? terminal.teamConversation;
       const parent = conversation ? index.parents.get(conversation) : undefined;
@@ -193,6 +217,7 @@ export function conversationStartLabel(
 }
 
 export function approvalFor(item: AttentionItem) {
+  if (item.blockedChild) return;
   const detail = item.terminal.cliStatus?.attention;
   return detail?.kind === "approval" ? detail.approval : undefined;
 }
@@ -204,6 +229,7 @@ export type HeldApproval = {
 };
 
 export function sameApproval(a: AttentionItem, b: AttentionItem) {
+  if (a.blockedChild || b.blockedChild) return false;
   const detailA = a.terminal.cliStatus?.attention;
   const detailB = b.terminal.cliStatus?.attention;
   if (
@@ -255,6 +281,7 @@ export function attentionRows(
   let lastApproval = -1;
   rows.forEach(({ item }, index) => {
     if (
+      !item.blockedChild &&
       !confirmations.has(item) &&
       item.terminal.cliStatus?.attention?.kind === "approval"
     )

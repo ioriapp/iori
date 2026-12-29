@@ -268,10 +268,12 @@ const methods = {
       await source.start();
     }
   },
-  async forge({ hostId = 0, log, pr } = {}) {
+  async forge({ hostId = 0, issueCount, jobNames, log, pr } = {}) {
     const host = hosts[hostId];
     const forge = await forgeFixture(t, host.dataRoot);
     forge.state.pull = true;
+    if (issueCount) forge.state.issueCount = issueCount;
+    if (jobNames) forge.state.jobNames = jobNames;
     if (log !== undefined) forge.state.log = log;
     const worktree = join(host.dataRoot, "feature");
     forge.git("worktree", "add", "-b", "feature", worktree);

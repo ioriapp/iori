@@ -800,7 +800,13 @@ test(
     await expect(boardUsage).toHaveCount(1);
     await expect(boardUsage).toContainText("OpenCode Go 5h 90% used");
 
-    await openTeamWorker(page, "Board usage team");
+    await expect(page.getByRole("region", { name: "Attention" })).toContainText(
+      "No candidate",
+    );
+    const attention = page.locator('[data-iori-action="attention-open"]');
+    await expect(attention).toContainText("1");
+    await attention.click();
+    await page.getByRole("button", { name: "Worker", exact: true }).click();
     const candidateUsage = page
       .getByRole("region", { name: "Candidates" })
       .locator('[data-iori-usage="source-go"]');

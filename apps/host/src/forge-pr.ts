@@ -1,5 +1,6 @@
 import type {
   ForgePrMethod,
+  PrPreview,
   ForgePrResults,
   ForgePrView,
   Request,
@@ -15,6 +16,93 @@ import {
   PullRequestInputFailure,
 } from "./forge/pull-requests.ts";
 import { repositoryMainPath } from "./repository-git-settings.ts";
+import { collectGit } from "./git-process.ts";
+
+const previewCommitLimit = 50;
+
+async function preview(
+  path: string,
+  remote: string,
+  base: string,
+  signal?: AbortSignal,
+): Promise<PrPreview> {
+  const git = async (...args: string[]) =>
+    (await collectGit(path, args, signal)).stdout.toString("utf8");
+  const [subject, status, paths] = await Promise.all([
+    git("log", "-1", "--format=%s"),
+    git("status", "--porcelain=v1", "-z", "-uall"),
+    git(
+      "ls-tree",
+      "--full-tree",
+      "-r",
+      "--name-only",
+      "-z",
+      "HEAD",
+      "--",
+      ...["", ".github/", ".forgejo/", ".gitea/", "docs/"].flatMap((folder) =>
+        ["PULL_REQUEST_TEMPLATE.md", "pull_request_template.md"].map(
+          (name) => folder + name,
+        ),
+      ),
+    ),
+  ]);
+  const entries = status.split("\0").filter(Boolean);
+  let uncommitted = 0;
+  for (let i = 0; i < entries.length; i++) {
+    uncommitted++;
+    if (/^[RC]/u.test(entries[i]!)) i++;
+  }
+  const templatePath = paths.split("\0")[0];
+  const result: PrPreview = {
+    base,
+    subject: subject.trim(),
+    uncommitted,
+    template: templatePath
+      ? await git("cat-file", "blob", "HEAD:" + templatePath)
+      : undefined,
+  };
+  for (const ref of [
+    "refs/remotes/" + remote + "/" + base,
+    "refs/heads/" + base,
+  ]) {
+    const id = await git(
+      "rev-parse",
+      "--verify",
+      "--end-of-options",
+      ref + "^{commit}",
+    ).catch(() => undefined);
+    if (!id) continue;
+    const [commits, files] = await Promise.all([
+      git(
+        "log",
+        "-n",
+        String(previewCommitLimit + 1),
+        "--format=%h %s",
+        id.trim() + "..HEAD",
+        "--",
+      ),
+      git(
+        "diff",
+        "--no-ext-diff",
+        "--name-only",
+        "-z",
+        id.trim() + "...HEAD",
+        "--",
+      ),
+    ]);
+    const rows = commits.trimEnd().split("\n").filter(Boolean);
+    return {
+      ...result,
+      ...(rows.length > previewCommitLimit ? { commitsTruncated: true } : {}),
+      changes: files.split("\0").length - 1,
+      commits: rows.slice(0, previewCommitLimit).map((line) => ({
+        hash: line.split(" ")[0]!,
+        subject: line.slice(line.indexOf(" ") + 1),
+      })),
+    };
+  }
+  return result;
+}
 
 async function readPr(
   path: string,
@@ -22,6 +110,8 @@ async function readPr(
   store: HostStore,
   detection: ForgeDetection,
   signal?: AbortSignal,
+  previewBase?: string,
+  readyNumber?: number,
 ): Promise<ForgePrView> {
   const destination = await pullRequestDestination(path, store, signal);
   const { currentBranch } = destination;
@@ -44,8 +134,18 @@ async function readPr(
       repository,
       signal,
     );
+    const canReady =
+      pr?.state === "draft" &&
+      Boolean(adapter.readyPr) &&
+      (adapter.id !== "forgejo" || /^(?:WIP|Draft):\s*\S/iu.test(pr.title));
+    if (readyNumber !== undefined) {
+      if (!canReady || !pr || pr.number !== readyNumber || !adapter.readyPr)
+        throw new PullRequestFailure("Unsupported draft");
+      await adapter.readyPr(target, pr, repository, signal);
+      return { currentBranch, canCreate: false, canReady: true };
+    }
     if (pr?.state === "open" || pr?.state === "draft")
-      return { pr, currentBranch, canCreate: false };
+      return { pr, currentBranch, canCreate: false, canReady };
     const { defaultBranch, branches } = await adapter.prBranches(
       target,
       repository,
@@ -57,6 +157,16 @@ async function readPr(
       pr,
       currentBranch,
       defaultBranch,
+      preview: isDefault
+        ? undefined
+        : await preview(
+            path,
+            destination.remote,
+            previewBase && branches.includes(previewBase)
+              ? previewBase
+              : defaultBranch,
+            signal,
+          ).catch(() => undefined),
       branches: branches.filter(
         (branch) => branch !== currentBranch && branch !== target.branch,
       ),
@@ -64,6 +174,7 @@ async function readPr(
       reason: isDefault ? "default_branch" : undefined,
     };
   } catch (error) {
+    if (error instanceof PullRequestFailure) throw error;
     throw new PullRequestFailure(
       "Forge unavailable",
       forgeReadFailure(error, target.origin, `${target.owner}/${target.repo}`),
@@ -82,8 +193,27 @@ export async function answerForgePr(
       const { path, redetect } = request.params;
       return {
         ok: true,
-        result: await readPr(path, redetect ?? false, store, detection, signal),
+        result: await readPr(
+          path,
+          redetect ?? false,
+          store,
+          detection,
+          signal,
+          request.params.previewBase,
+        ),
       };
+    }
+    if (request.method === "forge.pr.ready") {
+      const result = await readPr(
+        request.params.path,
+        false,
+        store,
+        detection,
+        signal,
+        undefined,
+        request.params.number,
+      );
+      return { ok: true, result: { ready: !!result.canReady } };
     }
     const { path, ...input } = request.params;
     return {

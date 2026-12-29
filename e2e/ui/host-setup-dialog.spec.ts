@@ -52,6 +52,11 @@ test(
       exact: true,
     });
     const dialog = page.getByRole("dialog", { name: "Set up iori Host" });
+    await expect(
+      page.getByText(
+        "Set up iori Host to get started, or connect with an invitation if you have one.",
+      ),
+    ).toBeVisible();
     await setup.click();
     await expect(
       dialog.getByRole("button", { name: "Install", exact: true }),

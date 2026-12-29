@@ -255,41 +255,37 @@ export function HostVersionSettings({
           {t(failures.service!)}
         </p>
       )}
-      <div className="flex flex-col gap-2">
-        <FieldRow
-          label={t("Update iori Host")}
-          description={
-            needsUpdate
-              ? `${t("Update to")} ${clientVersion}`
-              : host.version &&
-                  compareVersions(host.version, clientVersion) === 0
-                ? t("You are up to date")
-                : undefined
-          }
-        >
-          {needsUpdate && (
-            <Button
-              variant="link"
-              disabled={!connected}
-              onClick={() => void native.openUrl(hostReleaseNotes)}
-            >
-              {t("Release notes")}
-            </Button>
-          )}
+      <FieldRow
+        label={t("Update iori Host")}
+        description={
+          needsUpdate
+            ? `${t("Update to")} ${clientVersion}`
+            : host.version && compareVersions(host.version, clientVersion) === 0
+              ? t("You are up to date")
+              : undefined
+        }
+      >
+        {needsUpdate && (
           <Button
-            variant={needsUpdate ? "default" : "outline"}
-            data-iori-action="host-update"
-            disabled={!needsUpdate || busy || unavailable}
-            pending={
-              preparing === "update" || (sending && status?.kind === "update")
-            }
-            onClick={(event) => void prepare("update", event.currentTarget)}
+            variant="link"
+            disabled={!connected}
+            onClick={() => void native.openUrl(hostReleaseNotes)}
           >
-            {t("Update iori Host")}
+            {t("Release notes")}
           </Button>
-        </FieldRow>
-        {feedbackKind === "update" && feedback}
-      </div>
+        )}
+        <Button
+          variant={needsUpdate ? "default" : "outline"}
+          data-iori-action="host-update"
+          disabled={!needsUpdate || busy || unavailable}
+          pending={
+            preparing === "update" || (sending && status?.kind === "update")
+          }
+          onClick={(event) => void prepare("update", event.currentTarget)}
+        >
+          {t("Update iori Host")}
+        </Button>
+      </FieldRow>
       {showClientUpdate && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="m-0 text-xs leading-relaxed text-muted-foreground">
@@ -306,31 +302,28 @@ export function HostVersionSettings({
           </Button>
         </div>
       )}
-      <div className="flex flex-col gap-2">
-        <FieldRow
-          label={t("Restart iori Host")}
-          description={
-            !serviceUnavailable &&
-            t("Restart iori Host on {host}.").replace(
-              "{host}",
-              () => host.hostName,
-            )
+      <FieldRow
+        label={t("Restart iori Host")}
+        description={
+          !serviceUnavailable &&
+          t("Restart iori Host on {host}.").replace(
+            "{host}",
+            () => host.hostName,
+          )
+        }
+      >
+        <Button
+          variant="outline"
+          data-iori-action="host-restart"
+          disabled={busy || unavailable}
+          pending={
+            preparing === "restart" || (sending && status?.kind === "restart")
           }
+          onClick={(event) => void prepare("restart", event.currentTarget)}
         >
-          <Button
-            variant="outline"
-            data-iori-action="host-restart"
-            disabled={busy || unavailable}
-            pending={
-              preparing === "restart" || (sending && status?.kind === "restart")
-            }
-            onClick={(event) => void prepare("restart", event.currentTarget)}
-          >
-            {t("Restart")}
-          </Button>
-        </FieldRow>
-        {feedbackKind === "restart" && feedback}
-      </div>
+          {t("Restart")}
+        </Button>
+      </FieldRow>
       <FieldRow
         label={t("Uninstall iori Host")}
         description={t(
@@ -354,6 +347,9 @@ export function HostVersionSettings({
           </Button>
         )}
       </FieldRow>
+      {(feedbackKind === "update" || feedbackKind === "restart") && (
+        <div className="flex flex-col gap-2">{feedback}</div>
+      )}
       {host.terminalDaemonCanContinue === false && (
         <p className="m-0 text-xs text-status-failed-text">
           {t("Running Terminals will stop, and work in progress will be lost.")}

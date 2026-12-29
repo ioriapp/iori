@@ -259,3 +259,43 @@ test("identical goals in a worktree use their original start across a parent han
     ],
   );
 });
+
+test("候補なしは子ごとにAttentionへ含め、親の承認や空き待ちと区別する", () => {
+  const blocked = child("blocked", {
+    terminalId: undefined,
+    state: "waiting",
+    waiting: "candidates",
+  });
+  const items = mobileAttention({
+    ...input,
+    terminalLists: { desktop: list({ ...parent, cliStatus: approval }) },
+    childrenByHost: {
+      desktop: [
+        blocked,
+        child("second", {
+          terminalId: undefined,
+          state: "waiting",
+          waiting: "candidates",
+        }),
+        child("capacity", {
+          terminalId: undefined,
+          state: "waiting",
+          waiting: "capacity",
+        }),
+      ],
+    },
+  });
+  assert.equal(items.length, 3);
+  const pending = items.find((item) => !item.blockedChild)!;
+  const held: HeldApproval = {
+    item: pending,
+    decision: "allow",
+    state: "resolved",
+  };
+  assert.deepEqual(
+    attentionRows(items, [held]).unanswered.map(
+      (item) => item.blockedChild?.id,
+    ),
+    ["blocked", "second"],
+  );
+});

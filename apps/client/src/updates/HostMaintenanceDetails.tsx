@@ -6,7 +6,7 @@ import type {
 } from "@iori/protocol";
 import { createContext, useContext } from "react";
 import { CliIcon } from "../CliIcon.tsx";
-import { Bot, Terminal, TriangleAlert } from "lucide-react";
+import { Bot, Check, CircleAlert, Terminal, TriangleAlert } from "lucide-react";
 import { WorkRow } from "../components/flow/WorkRow.tsx";
 import { SettingsSection, FieldRow } from "../components/page-layout.tsx";
 import { Button } from "../components/ui/button.tsx";
@@ -63,6 +63,8 @@ export function HostMaintenanceProgress({
   pending,
   waitingForHost = false,
   showReconnect = false,
+  onReconnect = () => void connection.waitForHost(hostKey),
+  onRetry,
   t,
 }: {
   hostKey: string;
@@ -70,83 +72,105 @@ export function HostMaintenanceProgress({
   pending: boolean;
   waitingForHost?: boolean;
   showReconnect?: boolean;
+  onReconnect?: () => void;
+  onRetry?: () => void;
   t: (key: string) => string;
 }) {
+  if (status.plan) return null;
+  const progress =
+    status.phase === "downloading" && status.total
+      ? Math.floor(((status.received ?? 0) * 100) / status.total)
+      : null;
+  const action = t(
+    status.kind === "update"
+      ? "Updating iori Host"
+      : status.kind === "restart"
+        ? "Restarting iori Host"
+        : "Uninstalling iori Host",
+  );
+  const label =
+    status.phase === "failed"
+      ? t(
+          {
+            update: "Could not update iori Host",
+            restart: "Could not restart iori Host",
+            uninstall: "Could not uninstall iori Host",
+          }[status.kind],
+        )
+      : status.phase === "succeeded"
+        ? t(
+            {
+              update: "iori Host updated",
+              restart: "iori Host restarted",
+              uninstall: "iori Host uninstalled",
+            }[status.kind],
+          )
+        : status.phase === "removing"
+          ? t("Uninstall requested")
+          : action;
   return (
-    <>
-      {status && !status.plan && (
-        <FieldRow
-          className="host-maintenance-status"
-          description={
-            waitingForHost
-              ? t(
-                  "The Host has not reconnected yet. You can keep waiting, or check the service on the Host machine.",
-                )
-              : undefined
-          }
-          label={
-            <span
-              className="inline-flex items-center gap-2"
-              key={status.phase}
-              role="status"
-              data-iori-state={`host-${status.phase}`}
-            >
-              {pending && (
-                <Spinner
-                  aria-hidden="true"
-                  className="size-3.5 shrink-0 motion-reduce:animate-none"
-                />
-              )}
-              {t(
-                status.kind === "uninstall"
-                  ? status.phase === "failed"
-                    ? "Could not uninstall iori Host"
-                    : status.phase === "succeeded"
-                      ? "iori Host uninstalled"
-                      : status.phase === "removing"
-                        ? "Uninstall requested"
-                        : "Uninstalling iori Host"
-                  : status.phase === "failed"
-                    ? status.kind === "update"
-                      ? "Could not update iori Host"
-                      : "Could not restart iori Host"
-                    : status.phase === "succeeded"
-                      ? status.kind === "update"
-                        ? "iori Host updated"
-                        : "iori Host restarted"
-                      : status.kind === "update"
-                        ? "Updating iori Host"
-                        : "Restarting iori Host",
-              )}
-              {status.phase === "downloading" && status.total
-                ? ` ${Math.floor(((status.received ?? 0) * 100) / status.total)}%`
-                : ""}
-            </span>
-          }
-        >
-          {showReconnect && (
-            <Button
-              variant="outline"
-              data-iori-action="host-maintenance-reconnect"
-              onClick={() => void connection.waitForHost(hostKey)}
-            >
-              {t("Reconnect")}
-            </Button>
-          )}
-        </FieldRow>
-      )}
-      {status &&
-        !status.plan &&
-        status.phase === "downloading" &&
-        Boolean(status.total) && (
-          <div>
-            <Progress
-              value={Math.floor(((status.received ?? 0) * 100) / status.total!)}
-              aria-label={t("Downloading the Host update")}
-            />
-          </div>
+    <div className="flex min-w-0 flex-col gap-2">
+      <FieldRow
+        className="host-maintenance-status min-h-7"
+        label={
+          <span
+            className="flex items-center gap-2 tabular-nums"
+            role="status"
+            data-iori-state={`host-${status.phase}`}
+          >
+            {pending ? (
+              <Spinner aria-hidden="true" className="size-3.5 shrink-0" />
+            ) : status.phase === "succeeded" ? (
+              <Check
+                aria-hidden="true"
+                className="size-3.5 shrink-0 text-status-complete"
+              />
+            ) : (
+              <CircleAlert
+                aria-hidden="true"
+                className="size-3.5 shrink-0 text-status-failed-text"
+              />
+            )}
+            {label}
+            {progress !== null ? ` ${progress}%` : ""}
+          </span>
+        }
+      >
+        {showReconnect && (
+          <Button
+            variant="outline"
+            data-iori-action="host-maintenance-reconnect"
+            onClick={onReconnect}
+          >
+            {t("Reconnect")}
+          </Button>
         )}
-    </>
+        {onRetry && (
+          <Button variant="outline" onClick={onRetry}>
+            {t("Retry")}
+          </Button>
+        )}
+      </FieldRow>
+      {pending ? (
+        <Progress
+          value={progress}
+          aria-label={
+            status.phase === "downloading"
+              ? t("Downloading the Host update")
+              : action
+          }
+        />
+      ) : (
+        <div className="h-1 w-full" aria-hidden="true" />
+      )}
+      {waitingForHost && (
+        <p className="m-0 text-xs leading-relaxed text-muted-foreground">
+          {t(
+            "The Host has not reconnected yet. You can keep waiting, or check the service on the Host machine.",
+          )}
+        </p>
+      )}
+    </div>
   );
 }
 

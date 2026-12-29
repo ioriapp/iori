@@ -8,6 +8,7 @@ import {
 import { githubIssues } from "./github-issues.ts";
 import {
   githubPullRequests,
+  readyGitHubPr,
   readGitHubPrDetail,
   readGitHubPrBranches,
 } from "./github-pull-requests.ts";
@@ -20,6 +21,7 @@ import { readForgejoCi, readForgejoCiLog } from "./forgejo-ci.ts";
 import { forgejoIssues } from "./forgejo-issues.ts";
 import {
   forgejoPullRequests,
+  readyForgejoPr,
   readForgejoPrDetail,
   readForgejoPrBranches,
 } from "./forgejo-pull-requests.ts";
@@ -43,6 +45,7 @@ export const forgeProviders: readonly ForgeAdapter[] = [
     },
     issues: githubIssues,
     prDetail: readGitHubPrDetail,
+    readyPr: readyGitHubPr,
     prBranches: readGitHubPrBranches,
     pullRequests: githubPullRequests,
   },
@@ -63,5 +66,6 @@ export const forgeProviders: readonly ForgeAdapter[] = [
     prBranches: (target, _repository, signal) =>
       readForgejoPrBranches(target, signal),
     pullRequests: forgejoPullRequests,
+    readyPr: readyForgejoPr,
   },
 ];

@@ -1,4 +1,5 @@
 import { ItemButton } from "../components/ui/item-button.tsx";
+
 import { NavListItem } from "../components/NavList.tsx";
 import { shortcutTitle } from "../reading/format.ts";
 import { translator } from "../i18n.ts";
@@ -17,7 +18,6 @@ import {
   ExternalLink,
   MoreHorizontal,
   PanelLeft,
-  RotateCcw,
   RotateCw,
   Search,
   Square,
@@ -65,7 +65,12 @@ import { formatCiFailureForAgent } from "./ci-log.ts";
 import { PrPane } from "./PrPane.tsx";
 import { ForgeNotice } from "./ForgeFailure.tsx";
 import { useForgeTokenChange } from "./forge-token-changes.ts";
-import { ciDuration, ciStatusLabel } from "./ci-format.ts";
+import {
+  ciDuration,
+  ciStatusLabel,
+  advanceRerunPolls,
+  type PendingReruns,
+} from "./ci-format.ts";
 
 type Selection = { kind: "job" | "result"; id: string };
 export type CiSection = "pr" | "ci";
@@ -166,6 +171,8 @@ export type CiDetailHeaderProps = {
   compact: boolean;
   listToggle: React.ReactNode;
   statusState: ForgeCiState;
+  status?: ForgeCiStatusOf["status"];
+  onLaunchCli?: () => void;
   title: string;
   meta: string;
   showSendFailure: boolean;
@@ -186,6 +193,8 @@ export function CiDetailHeader({
   compact,
   listToggle,
   statusState,
+  status,
+  onLaunchCli,
   title,
   meta,
   showSendFailure,
@@ -212,11 +221,15 @@ export function CiDetailHeader({
       )}
     >
       {listToggle}
-      {/* A long name keeps its line; the state moves under it. */}
-      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
-        <span className="flex min-w-0 max-w-full items-center gap-2">
-          <CiStateIcon state={statusState} size={16} />
-          <span className="min-w-0 flex-1 truncate font-semibold text-foreground">
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="flex min-w-0 max-w-full items-start gap-2">
+          <span className="flex h-5 shrink-0 items-center">
+            <CiStateIcon status={status} state={statusState} size={16} />
+          </span>
+          <span
+            title={title}
+            className="line-clamp-2 min-h-10 leading-5 min-w-0 flex-1 wrap-anywhere font-semibold text-foreground short-landscape:line-clamp-1 short-landscape:min-h-5"
+          >
             {title}
           </span>
         </span>
@@ -229,13 +242,13 @@ export function CiDetailHeader({
       {showSendFailure && (
         <AgentTargetPicker
           targets={agentTargets}
+          onLaunchCli={onLaunchCli}
           locale={locale}
           label={t("Send failure to Agent")}
           actionId="ci-send-failure-to-agent"
           compact={compact}
           size="xs"
           variant="outline"
-          className="shrink-0 mobile:min-h-11 mobile:min-w-11 [@media(pointer:coarse)]:min-h-11"
           onSend={onSendFailure}
         />
       )}
@@ -243,7 +256,6 @@ export function CiDetailHeader({
         <Button
           variant="ghost"
           size="icon"
-          className="shrink-0 mobile:size-11 [@media(pointer:coarse)]:size-11"
           aria-label={t("Find in log")}
           title={shortcutTitle(t, t("Find in log"), "Ctrl+F")}
           data-iori-action="ci-log-find"
@@ -259,7 +271,6 @@ export function CiDetailHeader({
               <Button
                 variant="ghost"
                 size="icon"
-                className="shrink-0 mobile:size-11 [@media(pointer:coarse)]:size-11"
                 aria-label={t("More actions")}
                 title={t("More actions")}
                 data-iori-action="ci-detail-more"
@@ -298,7 +309,6 @@ export function CiDetailHeader({
             <Button
               variant={wrap ? "secondary" : "ghost"}
               size="icon"
-              className="mobile:size-11 [@media(pointer:coarse)]:size-11"
               aria-pressed={wrap}
               aria-label={t("Wrap long lines")}
               title={t("Wrap long lines")}
@@ -312,7 +322,6 @@ export function CiDetailHeader({
             <Button
               variant="ghost"
               size="icon"
-              className="mobile:size-11 [@media(pointer:coarse)]:size-11"
               aria-label={t("Open this job in browser")}
               title={t("Open this job in browser")}
               data-iori-action="ci-job-open-browser"
@@ -416,6 +425,7 @@ export type CiPaneProps = {
   onOpenDiff?: (path: string, baseBranch?: string) => void;
   /** Eligible non-child Agent/Terminal destinations for "Send failure to Agent". */
   agentTargets?: AgentTarget[];
+  onLaunchCli?: () => void;
   /** Inserts formatted CI failure details or PR comments into an eligible Agent/Terminal without Enter. */
   onSendTextToTerminal?: (text: string, terminalId?: string) => boolean;
 };
@@ -445,13 +455,14 @@ function CiWorkspace({
   onOpenFile,
   onOpenDiff,
   agentTargets = [],
+  onLaunchCli,
   onSendTextToTerminal,
 }: CiPaneProps) {
   const t = translator(locale);
   const { preferences, update: updatePreferences } =
     useReadingViewPreferences();
   const [view, setView] = useState(() => readViewState(viewState));
-  const activeSection: CiSection = view.section === "pr" ? "pr" : "ci";
+  const activeSection: CiSection = openRequest?.section ?? view.section ?? "pr";
   const update = (value: Partial<CiViewState>) =>
     setView((current) => ({ ...current, ...value }));
   const changeRatio = useSavedViewState(view, onViewState);
@@ -480,7 +491,14 @@ function CiWorkspace({
   // A failed read, and why when the Host could tell.
   const [failed, setFailed] = useState<{ forge?: ForgeReadFailure }>();
   const [reads, setReads] = useState(0);
+  const [logRetry, setLogRetry] = useState(0);
   const [prView, setPrView] = useState<ForgePrView>();
+  // Keep the returned URL across section switches until the Forge serves the new PR.
+  const [createdPr, setCreatedPr] = useState<{
+    branch?: string;
+    url: string;
+    created: boolean;
+  }>();
   const [prLoading, setPrLoading] = useState(false);
   const [prError, setPrError] = useState<{
     forge?: ForgeReadFailure;
@@ -510,6 +528,7 @@ function CiWorkspace({
   const redetect = useRef(false);
   const prRedetect = useRef(false);
   const reread = () => {
+    setLogRetry((value) => value + 1);
     setActionFailed(undefined);
     redetect.current = true;
     prRedetect.current = true;
@@ -524,8 +543,7 @@ function CiWorkspace({
   shown.current = onOpenRequestShown;
   useEffect(() => {
     if (!openRequest) return;
-    const requestedSection: CiSection =
-      openRequest.section === "pr" ? "pr" : "ci";
+    const requestedSection: CiSection = openRequest.section ?? "pr";
     setView((current) => ({
       ...current,
       section: requestedSection,
@@ -556,6 +574,13 @@ function CiWorkspace({
         if (controller.signal.aborted) return;
         if (response?.ok) {
           setCi(response.result);
+          setReruns((current) =>
+            Object.fromEntries(
+              response.result.runs
+                .filter((run) => current[run.id]?.key === runKey(run))
+                .map((run) => [run.id, current[run.id]!]),
+            ),
+          );
           setFailed(undefined);
         } else
           setFailed({
@@ -587,6 +612,13 @@ function CiWorkspace({
         if (controller.signal.aborted) return;
         if (response?.ok) {
           setPrView(response.result);
+          setCreatedPr((current) =>
+            current &&
+            current.branch === response.result.currentBranch &&
+            current.url !== response.result.pr?.url
+              ? current
+              : undefined,
+          );
           setPrError(undefined);
         } else {
           setPrError({
@@ -639,12 +671,12 @@ function CiWorkspace({
   // A job's log is read again when its state changes, and while it runs.
   const logRefresh = useMemo(() => {
     if (selected?.kind !== "job") return "";
-    const state = forgeCiState(selected.job.status);
+
     return JSON.stringify([
       selected.job.status,
-      state === "running" ? reads : 0,
+      forgeCiState(selected.job.status) === "running" ? reads : logRetry,
     ]);
-  }, [selected, reads]);
+  }, [selected, reads, logRetry]);
 
   // On a narrow screen, going back leaves the detail for the list (in CI section).
   const showsDetail = activeSection === "ci" && narrow && view.detailOpen;
@@ -682,6 +714,22 @@ function CiWorkspace({
     },
     [onOpenFile, root],
   );
+  const [reruns, setReruns] = useState<PendingReruns>({});
+  const runKey = (run: NonNullable<typeof ci>["runs"][number]) =>
+    JSON.stringify([
+      run.status,
+      run.startedAt,
+      run.completedAt,
+      run.jobs.map((job) => job.id),
+    ]);
+  useEffect(() => {
+    if (!visible || loading || !Object.keys(reruns).length) return;
+    const timer = setTimeout(() => {
+      setReruns(advanceRerunPolls);
+      setReads((n) => n + 1);
+    }, 5000);
+    return () => clearTimeout(timer);
+  }, [visible, loading, reruns]);
   const rerunWorkflow = async (runId: string, failedOnly: boolean) => {
     if (actionBusy) return;
     setActionBusy({
@@ -696,6 +744,12 @@ function CiWorkspace({
         ...(failedOnly ? { failedOnly: true } : {}),
       });
       if (response?.ok) {
+        const run = ci?.runs.find((r) => r.id === runId);
+        if (run)
+          setReruns((current) => ({
+            ...current,
+            [runId]: { key: runKey(run), polls: 0 },
+          }));
         setReads((value) => value + 1);
       } else {
         setActionFailed({
@@ -759,6 +813,11 @@ function CiWorkspace({
         },
       );
       if (response?.ok) {
+        setCreatedPr({
+          branch: prView?.currentBranch,
+          url: response.result.url,
+          created: response.result.created,
+        });
         setPrReads((value) => value + 1);
         setReads((value) => value + 1);
         return {
@@ -800,7 +859,7 @@ function CiWorkspace({
       if (failedCount > 0) {
         return {
           state: "failed",
-          label: t("CI failed ({count}/{total})")
+          label: t("CI: {count} of {total} failed")
             .replace("{count}", String(failedCount))
             .replace("{total}", String(total)),
         };
@@ -813,6 +872,11 @@ function CiWorkspace({
             .replace("{total}", String(total)),
         };
       }
+      if (
+        items.some((item) => item.status === "cancelled") ||
+        ci.runs.some((run) => run.status === "cancelled")
+      )
+        return { state: "cancelled", label: t("CI cancelled") };
       if (passedCount > 0) {
         return {
           state: "passed",
@@ -836,14 +900,15 @@ function CiWorkspace({
         : t(`CI ${checks.state}`);
     return { state: checks.state, label: labelText };
   }, [ci, hostKey, root, locale, t]);
-  const prNumber =
-    prView?.pr?.number ?? forgeMark(hostKey, root)?.pullRequest?.number;
+  const prNumber = createdPr
+    ? undefined
+    : (prView?.pr?.number ?? forgeMark(hostKey, root)?.pullRequest?.number);
   const head = (
     <div
       className="flex min-w-0 shrink-0 flex-wrap items-center gap-x-1 border-b border-border bg-background px-1.5 @lg:flex-nowrap @2xl:gap-x-2"
       data-iori-part="ci-head"
     >
-      <div className="flex min-w-0 flex-1 items-center @lg:max-w-[36%] @lg:flex-initial [&>*]:min-w-0 [&>*]:max-w-full [&>*]:font-normal mobile:[&>*]:min-h-11">
+      <div className="flex min-w-0 flex-1 items-center @lg:max-w-[36%] @lg:flex-initial [&>*]:min-w-0 [&>*]:max-w-full [&>*]:font-normal">
         <WorktreePicker
           label={label}
           root={root}
@@ -876,8 +941,8 @@ function CiWorkspace({
       <span className="ml-auto flex shrink-0 items-center gap-0.5">
         {activeSection === "ci" && hasCi && ci?.url && (
           <Button
-            variant="ghost"
-            className="font-normal text-muted-foreground hover:text-foreground @max-2xl:size-8 @max-2xl:px-0 mobile:min-h-11 mobile:min-w-11 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
+            variant="outline"
+            className="@max-2xl:w-7 @max-2xl:px-0"
             aria-label={t("Open in browser")}
             title={t("Open in browser")}
             data-iori-action="ci-open-browser"
@@ -890,7 +955,6 @@ function CiWorkspace({
         <Button
           variant="ghost"
           size="icon"
-          className="mobile:size-11 [@media(pointer:coarse)]:size-11"
           aria-label={t("Reload")}
           title={t("Reload")}
           pending={activeSection === "pr" ? prLoading : loading}
@@ -935,6 +999,7 @@ function CiWorkspace({
     nested: boolean,
   ) => (
     <NavListItem
+      multiline
       chevron={narrow}
       type="button"
       key={`${selection.kind}:${selection.id}`}
@@ -947,14 +1012,17 @@ function CiWorkspace({
       title={name}
       onClick={() => choose(selection)}
     >
-      <CiStateIcon state={forgeCiState(item.status)} />
-      <span className="min-w-0 flex-1 truncate">{name}</span>
-      {note && (
-        <span className="min-w-0 shrink-1000 truncate text-xs font-normal text-muted-foreground">
-          {note}
-          {meta ? " ·" : ""}
+      <CiStateIcon status={item.status} state={forgeCiState(item.status)} />
+      <span className="flex min-w-0 flex-1 items-center gap-2">
+        <span className="min-w-0 flex-auto py-0.5 text-xs leading-4 whitespace-normal wrap-anywhere">
+          {name}
         </span>
-      )}
+        {note && (
+          <span className="ml-auto min-w-0 shrink-1000 truncate text-xs font-normal text-muted-foreground">
+            {note}
+          </span>
+        )}
+      </span>
       {meta && (
         <span className="ml-auto max-w-11/20 shrink-0 truncate pl-2 text-xs font-normal text-muted-foreground">
           {meta}
@@ -979,15 +1047,14 @@ function CiWorkspace({
             data-iori-ci-run={run.id}
           >
             <div
-              className="flex min-h-7 items-center gap-1.5 px-3 py-1 text-xs font-semibold text-foreground [@media(pointer:coarse)]:min-h-11"
+              className="flex min-h-7 items-center gap-1.5 px-3 text-sm font-semibold text-foreground max-md:min-h-touch pointer-coarse:min-h-touch"
               title={run.name}
             >
-              <CiStateIcon state={runState} />
+              <CiStateIcon status={run.status} state={runState} />
               <span className="min-w-0 flex-auto truncate">{run.name}</span>
               {run.event && (
                 <span className="min-w-0 shrink-1000 truncate text-xs font-normal text-muted-foreground">
                   {run.event}
-                  {runMeta ? " ·" : ""}
                 </span>
               )}
               {runMeta && (
@@ -995,45 +1062,37 @@ function CiWorkspace({
                   {runMeta}
                 </span>
               )}
-              {canRerunRun && runState === "failed" && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  disabled={Boolean(actionBusy)}
-                  pending={
-                    actionBusy?.runId === run.id &&
-                    actionBusy.kind === "rerun-failed"
-                  }
-                  aria-label={t("Rerun failed jobs")}
-                  title={t("Rerun failed jobs")}
-                  data-iori-action="ci-rerun-failed"
-                  data-run-id={run.id}
-                  className="shrink-0 mobile:size-10 [@media(pointer:coarse)]:size-10"
-                  onClick={() => void rerunWorkflow(run.id, true)}
-                >
-                  <RotateCcw />
-                </Button>
-              )}
               {canRerunRun && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  disabled={Boolean(actionBusy)}
-                  pending={
-                    actionBusy?.runId === run.id &&
-                    actionBusy.kind === "rerun-all"
-                  }
-                  aria-label={t("Rerun all")}
-                  title={t("Rerun all")}
-                  data-iori-action="ci-rerun-all"
-                  data-run-id={run.id}
-                  className="shrink-0 mobile:size-10 [@media(pointer:coarse)]:size-10"
-                  onClick={() => void rerunWorkflow(run.id, false)}
-                >
-                  <RotateCw />
-                </Button>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      pending={actionBusy?.runId === run.id}
+                      disabled={Boolean(actionBusy) || !!reruns[run.id]}
+                    >
+                      {t("Rerun")}
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    {runState === "failed" && (
+                      <DropdownMenuItem
+                        data-iori-action="ci-rerun-failed"
+                        data-run-id={run.id}
+                        onSelect={() => void rerunWorkflow(run.id, true)}
+                      >
+                        {t("Rerun failed jobs")}
+                      </DropdownMenuItem>
+                    )}
+                    <DropdownMenuItem
+                      data-iori-action="ci-rerun-all"
+                      data-run-id={run.id}
+                      onSelect={() => void rerunWorkflow(run.id, false)}
+                    >
+                      {t("Rerun all")}
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               )}
               {canCancelRun && (
                 <Button
@@ -1048,7 +1107,7 @@ function CiWorkspace({
                   title={t("Cancel workflow")}
                   data-iori-action="ci-cancel-run"
                   data-run-id={run.id}
-                  className="shrink-0 text-destructive hover:text-destructive mobile:size-10 [@media(pointer:coarse)]:size-10"
+                  className="shrink-0 text-destructive hover:text-destructive"
                   onClick={() =>
                     setCancelTarget({ runId: run.id, runName: run.name })
                   }
@@ -1057,6 +1116,11 @@ function CiWorkspace({
                 </Button>
               )}
             </div>
+            {reruns[run.id] && (
+              <p role="status" className="px-3 text-xs text-muted-foreground">
+                {t("Rerun requested")}
+              </p>
+            )}
             {run.jobs.map((job) =>
               row(
                 { kind: "job", id: job.id },
@@ -1073,7 +1137,7 @@ function CiWorkspace({
       {ci.results.length > 0 && (
         <div className="not-first:mt-2 not-first:border-t not-first:border-border-subtle not-first:pt-2">
           {ci.runs.length > 0 && (
-            <div className="flex min-h-7 items-center px-3 py-1 text-xs font-medium text-muted-foreground [@media(pointer:coarse)]:min-h-11">
+            <div className="flex min-h-7 items-center px-3 text-xs font-medium text-muted-foreground max-md:min-h-touch pointer-coarse:min-h-touch">
               {t("Other results")}
             </div>
           )}
@@ -1096,7 +1160,6 @@ function CiWorkspace({
     <Button
       variant="ghost"
       size="icon"
-      className="mobile:size-11 [@media(pointer:coarse)]:size-11"
       data-iori-action={narrow ? "ci-back" : "toggle-ci-list"}
       aria-label={
         narrow
@@ -1120,7 +1183,7 @@ function CiWorkspace({
     selected?.kind === "job" ? selected.job : selected?.result;
   const status = shownStatus?.status;
   const logNotice =
-    status && forgeCiState(status) === "skipped"
+    status === "skipped"
       ? t("This job did not run.")
       : status && NOT_STARTED.has(status)
         ? t("This job has not started yet.")
@@ -1132,6 +1195,8 @@ function CiWorkspace({
       compact={compactDetailHeader}
       listToggle={listToggle}
       statusState={forgeCiState(status)}
+      status={status}
+      onLaunchCli={onLaunchCli}
       title={selected.kind === "job" ? selected.job.name : selected.result.name}
       meta={[
         shownStatus && ciStatusLabel(shownStatus),
@@ -1203,6 +1268,7 @@ function CiWorkspace({
             job={selected.job}
             wrap={preferences.ciLogWrap}
             refresh={logRefresh}
+            hideFailure={Boolean(failed || actionFailed)}
             stepsOpen={view.stepsOpen !== false}
             onStepsOpen={(stepsOpen) => update({ stepsOpen })}
             stepsHeight={view.stepsHeight}
@@ -1220,7 +1286,6 @@ function CiWorkspace({
           <ForgeNotice data-iori-state="ci-browser-only">
             <Button
               variant="outline"
-              className="mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
               data-iori-action="ci-detail-open-browser"
               onClick={() =>
                 openUrl(
@@ -1251,7 +1316,6 @@ function CiWorkspace({
         <Button
           type="button"
           variant="outline"
-          className="mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
           data-iori-action="ci-empty-open-pr"
           onClick={() => update({ section: "pr" })}
         >
@@ -1290,8 +1354,12 @@ function CiWorkspace({
       {!showsDetail && head}
       {activeSection === "pr" ? (
         <PrPane
+          hostKey={hostKey}
+          root={root}
+          onLaunchCli={onLaunchCli}
           locale={locale}
           prView={prView}
+          createdResult={createdPr}
           loading={prLoading}
           error={prError}
           ciSummary={ciSummary}

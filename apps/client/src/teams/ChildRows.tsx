@@ -1,4 +1,14 @@
-import { navSelection } from "../components/NavList.tsx";
+import {
+  workTabSelection,
+  workChildIndent,
+  workSingleLine,
+  workConversationButton,
+  workConversationTitle,
+  workConversationDetail,
+  workTitleWithMenu,
+  workElapsed,
+  workRowMenu,
+} from "../components/NavList.tsx";
 import {
   EditorFolderMenu,
   useExternalEditorActions,
@@ -7,19 +17,15 @@ import { Spinner } from "../components/ui/spinner.tsx";
 import { creationOrder, worktreeOrder } from "@iori/protocol";
 import { useEffect, useState } from "react";
 import type { DragEvent } from "react";
-import {
-  ChevronDown,
-  ChevronRight,
-  GitBranch,
-  MoreHorizontal,
-  Square,
-} from "lucide-react";
+import { GitBranch, MoreHorizontal, Square } from "lucide-react";
 import type { ChildSummary, Worktree } from "@iori/protocol";
 import { cn } from "cn";
 import { hostPathKey } from "../host-path.ts";
+import { ItemButton } from "../components/ui/item-button.tsx";
 import { Button } from "../components/ui/button.tsx";
 import {
   Collapsible,
+  CollapsibleChevron,
   CollapsibleContent,
   CollapsibleTrigger,
 } from "../components/ui/collapsible.tsx";
@@ -80,7 +86,8 @@ function Elapsed({
   return (
     <time
       className={cn(
-        "cli-elapsed shrink-0 self-center text-2xs tabular-nums",
+        "cli-elapsed",
+        workElapsed,
         current ? "text-muted-foreground" : "text-sidebar-muted-foreground",
       )}
     >
@@ -93,7 +100,22 @@ function Elapsed({
   );
 }
 
-export function ChildRows(props: ChildRowProps) {
+export function isEndedChild(child: ChildSummary) {
+  return child.state === "finished" || child.state === "stopped";
+}
+
+export type ChildRowsProps = ChildRowProps & {
+  expanded: boolean;
+  onExpandedChange: (expanded: boolean) => void;
+};
+
+const childHeading = cn(
+  workChildIndent,
+  workSingleLine,
+  "h-auto py-0 w-full items-center rounded-md justify-start gap-1 pr-2 text-xs font-normal text-sidebar-muted-foreground",
+);
+
+export function ChildRows(props: ChildRowsProps) {
   const {
     children,
     t,
@@ -105,9 +127,10 @@ export function ChildRows(props: ChildRowProps) {
     activeTerminalId,
     errors,
     branches,
+    expanded,
+    onExpandedChange,
   } = props;
   const editorActions = useExternalEditorActions(props.hostKey, t);
-  const [expanded, setExpanded] = useState(false);
   const now = useTick(
     children.some((child) => isStalledCliStatus(child.cliStatus)),
   );
@@ -116,7 +139,7 @@ export function ChildRows(props: ChildRowProps) {
   const cliNames = new Map<string, string>();
   for (const child of children) {
     if (child.cli) cliNames.set(child.cli.id, child.cli.name);
-    (["finished", "stopped"].includes(child.state) ? ended : live).push(child);
+    (isEndedChild(child) ? ended : live).push(child);
   }
   const cliName = (id: string) => cliNames.get(id) ?? id;
 
@@ -144,10 +167,13 @@ export function ChildRows(props: ChildRowProps) {
         : child.state === "stopped"
           ? undefined
           : child.reason;
+    const statusDetail = [elapsed, statusDescription, reason]
+      .filter(Boolean)
+      .join(" · ");
     const isCurrent = Boolean(
       child.terminalId && child.terminalId === activeTerminalId,
     );
-    const isEnded = ["finished", "stopped"].includes(child.state);
+    const isEnded = isEndedChild(child);
 
     return (
       <div
@@ -160,14 +186,22 @@ export function ChildRows(props: ChildRowProps) {
         data-iori-child-id={child.id}
         data-iori-child-state={child.state}
       >
-        <div className="nav-child-line group/child flex items-center">
-          <SidebarMenuButton
+        <div
+          className={cn(
+            "nav-child-line group/row relative flex items-center rounded-md text-compact",
+            isCurrent
+              ? workTabSelection
+              : !removing && "hover:bg-sidebar-accent/60",
+          )}
+        >
+          <ItemButton
+            kind="row"
             className={cn(
-              "nav-session nav-child-button flex h-auto min-h-6 min-w-0 flex-1 items-center gap-1.5 rounded-md py-0.5 pr-1.5 pl-2 text-compact text-sidebar-muted-foreground transition-colors disabled:opacity-100 [@media(pointer:coarse)]:min-h-10 [&_.cli-icon]:opacity-80",
-              isCurrent && navSelection,
-              isCurrent &&
-                "is-current font-semibold text-foreground [&_.cli-icon]:opacity-100",
+              workChildIndent,
+              workConversationButton,
+              isCurrent && "font-semibold text-foreground",
             )}
+            aria-current={isCurrent ? "page" : undefined}
             title={[
               child.role,
               child.title,
@@ -187,82 +221,82 @@ export function ChildRows(props: ChildRowProps) {
             onDragStart={onDrag(child)}
             onClick={() => onOpen(child)}
           >
-            <span className="nav-child-copy flex min-w-0 flex-1 flex-col">
-              <span className="nav-child-title flex min-w-0 items-center gap-1.5 leading-normal">
+            <span className="nav-child-button nav-child-copy flex min-w-0 flex-col">
+              <span
+                className={cn(
+                  "nav-child-title",
+                  workConversationTitle,
+                  !isEnded && !removing && workTitleWithMenu,
+                )}
+              >
                 <StatusDot
                   state={status.state}
                   animated={status.state === "active"}
                   t={t}
                   label={translatedStatusLabel}
                 />
-                <span
+                <MiddleEllipsis
+                  text={child.title}
+                  twoLines
                   className={cn(
-                    "nav-child-role shrink-0 mobile:max-w-7/20 mobile:truncate",
-                    isCurrent
-                      ? "font-semibold text-foreground"
-                      : "font-medium text-foreground/65",
+                    "nav-child-task min-w-0 flex-1",
+                    isCurrent ? "text-foreground" : "text-foreground/75",
                   )}
-                >
-                  {child.role}
-                </span>
-                {props.openBoardIfMissing ? (
-                  <MiddleEllipsis
-                    text={child.title}
-                    twoLines
-                    className="nav-child-task min-w-0 flex-1 leading-snug text-sidebar-muted-foreground"
-                  />
-                ) : (
-                  <span className="nav-child-task min-w-0 flex-1 truncate text-sidebar-muted-foreground">
-                    {child.title}
-                  </span>
-                )}
-                <Elapsed child={child} current={isCurrent} />
+                />
               </span>
               <span
                 className={cn(
-                  "nav-child-detail flex min-w-0 items-center pl-3 text-2xs leading-tight [&>.cli-icon]:mr-1 [&>.cli-icon]:shrink-0",
-                  isCurrent
-                    ? "text-muted-foreground"
-                    : "text-sidebar-muted-foreground",
+                  workConversationDetail,
+                  "gap-0.5",
+                  isCurrent && "text-muted-foreground",
                 )}
               >
                 {child.cli && (
-                  <>
-                    <CliIcon
-                      hostKey={props.hostKey}
-                      cli={child.cli}
-                      size={12}
-                    />
-                    <span className="nav-child-model min-w-0 shrink truncate">
-                      {child.model || child.cli.name}
-                    </span>
-                    <span className="mx-1 shrink-0" aria-hidden="true">
-                      ·
-                    </span>
-                  </>
+                  <CliIcon hostKey={props.hostKey} cli={child.cli} size={12} />
                 )}
-                <span className="nav-child-state max-w-13/20 min-w-0 shrink-0 truncate only:max-w-full">
-                  {translatedStatusLabel}
-                  {elapsed ? ` · ${elapsed}` : ""}
-                  {statusDescription && ` · ${statusDescription}`}
-                  {reason ? ` · ${reason}` : ""}
+                {/* Wrap the model out of view if even "· g…" cannot fit. */}
+                <span className="flex h-lh min-w-0 flex-wrap overflow-hidden">
+                  <span className="nav-child-role max-w-full shrink-0 truncate">
+                    {child.role}
+                  </span>
+                  {(child.model || child.cli) && (
+                    <span className="nav-child-model min-w-0 grow basis-7 truncate">
+                      <span className="mx-0.5" aria-hidden="true">
+                        ·
+                      </span>
+                      {child.model || child.cli?.name}
+                    </span>
+                  )}
                 </span>
+                <span aria-hidden="true">·</span>
+                <span className="nav-child-state shrink-0">
+                  {translatedStatusLabel}
+                </span>
+                {statusDetail && (
+                  <span className="@container min-w-0 flex-1">
+                    <span className="block truncate @max-[4ch]:invisible">
+                      {" · "}
+                      {statusDetail}
+                    </span>
+                  </span>
+                )}
+                <Elapsed child={child} current={isCurrent} />
               </span>
               <RepeatedOutputLabel
                 host={props.hostKey}
                 terminalId={child.terminalId}
                 t={t}
-                className="pl-3"
+                className="pl-4"
               />
             </span>
-          </SidebarMenuButton>
+          </ItemButton>
           {!removing && !isEnded && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
                   variant="ghost"
-                  size="icon"
-                  className="nav-child-menu size-7 shrink-0 text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-focus-within/child:opacity-100 group-hover/child:opacity-100 data-[state=open]:opacity-100 [@media(pointer:coarse)]:-my-0.5 [@media(pointer:coarse)]:size-11 [@media(pointer:coarse)]:opacity-100"
+                  size="icon-xs"
+                  className={cn("nav-child-menu", workRowMenu)}
                   aria-label={`${t("Child actions")} ${child.title}`}
                   data-iori-action="child-menu"
                 >
@@ -279,12 +313,6 @@ export function ChildRows(props: ChildRowProps) {
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-          )}
-          {isEnded && (
-            <span
-              className="nav-child-menu size-7 shrink-0 [@media(pointer:coarse)]:w-11"
-              aria-hidden="true"
-            />
           )}
         </div>
         {errors[child.id] && (
@@ -342,11 +370,11 @@ export function ChildRows(props: ChildRowProps) {
                 <EditorFolderMenu
                   actions={removing ? [] : editorActions(path, "folder")}
                 >
-                  <Button
-                    variant="ghost"
+                  <SidebarMenuButton
                     disabled={removing}
                     className={cn(
-                      "nav-child-branch h-auto min-h-5.5 w-full justify-start gap-1.5 border-0 py-0 pr-2 pl-2 text-xs font-normal text-sidebar-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground [@media(pointer:coarse)]:min-h-9",
+                      "nav-child-branch",
+                      childHeading,
                       removing &&
                         "is-deleting pointer-events-none cursor-default text-muted-foreground opacity-100",
                     )}
@@ -365,7 +393,7 @@ export function ChildRows(props: ChildRowProps) {
                       className="nav-child-branch-name min-w-0 flex-1 overflow-hidden text-left whitespace-nowrap"
                       text={label}
                     />
-                  </Button>
+                  </SidebarMenuButton>
                 </EditorFolderMenu>
               </div>
             )}
@@ -382,14 +410,13 @@ export function ChildRows(props: ChildRowProps) {
   if (children.length === 0) return null;
 
   return (
-    <div className="nav-children ml-2.5">
+    <div className="nav-children">
       {grouped(live)}
       {ended.length > 0 && (
-        <Collapsible open={expanded} onOpenChange={setExpanded}>
+        <Collapsible open={expanded} onOpenChange={onExpandedChange}>
           <CollapsibleTrigger asChild>
-            <Button
-              variant="ghost"
-              className="nav-children-toggle h-auto min-h-5.5 w-full justify-start gap-1.5 py-0 pr-2 pl-2 text-xs font-normal text-sidebar-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground [@media(pointer:coarse)]:min-h-9"
+            <SidebarMenuButton
+              className={cn("nav-children-toggle", childHeading)}
               disabled={ended.every((child) =>
                 props.isRemoving?.(
                   child.worktreeRemoved
@@ -400,16 +427,9 @@ export function ChildRows(props: ChildRowProps) {
               data-iori-action="children-ended"
               aria-expanded={expanded}
             >
-              {expanded ? (
-                <ChevronDown className="size-3.5 shrink-0" aria-hidden="true" />
-              ) : (
-                <ChevronRight
-                  className="size-3.5 shrink-0"
-                  aria-hidden="true"
-                />
-              )}
+              <CollapsibleChevron open={expanded} />
               <span>{endedSummary(ended, t)}</span>
-            </Button>
+            </SidebarMenuButton>
           </CollapsibleTrigger>
           <CollapsibleContent>{grouped(ended)}</CollapsibleContent>
         </Collapsible>

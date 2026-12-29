@@ -1,15 +1,19 @@
-import { navSelection } from "./components/NavList.tsx";
+import {
+  navSelection,
+  workActionColumns,
+  workTreeToggle,
+  workTreeToggleWidth,
+} from "./components/NavList.tsx";
 import { ItemButton } from "./components/ui/item-button.tsx";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Archive,
   Bot,
-  ChevronDown,
-  ChevronRight,
   CircleDot,
   Folder,
   ArrowUp,
   ListFilter,
+  MoreHorizontal,
   Plus,
   Search,
   Server,
@@ -41,9 +45,11 @@ import { Button } from "./components/ui/button.tsx";
 import { Input } from "./components/ui/input.tsx";
 import {
   Collapsible,
+  CollapsibleChevron,
   CollapsibleContent,
   CollapsibleTrigger,
 } from "./components/ui/collapsible.tsx";
+import { DropdownMenuTrigger } from "./components/ui/dropdown-menu.tsx";
 import { ContextMenuTrigger } from "./components/ui/context-menu.tsx";
 import {
   Sidebar,
@@ -79,7 +85,7 @@ import {
   matchesWorktreeNeedle,
   SORTABLE_ITEM_CLASS,
   SortableRowButton,
-  WorktreeContextMenuContent,
+  WorktreeMenuContent,
   WorktreeItem,
   WorktreeMenu,
 } from "./navigation/WorktreeItem.tsx";
@@ -110,9 +116,6 @@ export function indexWorktreeSessions(
   }
   return (host, path) => hosts.get(host)?.get(hostPathKey(path)) ?? [];
 }
-
-const REPO_HOVER_ACTION_CLASS =
-  "[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:transition-opacity [@media(hover:hover)]:group-hover/repo:opacity-100 [@media(hover:hover)]:group-focus-within/repo:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100";
 
 export function Navigation({
   showForgeStatus,
@@ -159,6 +162,7 @@ export function Navigation({
   attentionCount,
   onAttention,
   activeTerminalId,
+  activeBoardConversation,
   terminalErrors,
   onOpenTerminal,
   onCloseTerminal,
@@ -171,7 +175,7 @@ export function Navigation({
   hasConfirmedFullHistory,
   dataNotices,
   checking,
-}: NavigationProps) {
+}: NavigationProps & { activeBoardConversation?: string }) {
   const removalState = useWorktreeRemovalFlow();
   const isRemoving = (hostKey: string, path: string) =>
     locallyRemoving(removalState, hostKey, path) ||
@@ -259,6 +263,7 @@ export function Navigation({
     new Set(),
   );
   const needle = query.trim().toLocaleLowerCase();
+  const forceOpen = !isMobile && Boolean(activeOnly || needle);
   const mobileFilter = isMobile && Boolean(activeOnly || needle);
   const collapsed = mobileFilter ? filterCollapsed : new Set(collapsedKeys);
   const changeFilter = (text: string, active: boolean) => {
@@ -438,6 +443,7 @@ export function Navigation({
         sessions={sessionsFor(host.publicKey, item.path)}
         numberedTitles={numberedTitlesByHost[host.publicKey]}
         activeTerminalId={activeTerminalId}
+        activeBoardConversation={activeBoardConversation}
         terminalErrors={terminalErrors[host.publicKey] ?? {}}
         dragViews={dragViews}
         now={now}
@@ -556,10 +562,39 @@ export function Navigation({
       renderWorktree(host, folder, item, true),
     );
     const id = `repo:${host.publicKey}:${folder.workspacePath}`;
-    const open =
-      !collapsed.has(id) || (!isMobile && (Boolean(needle) || activeOnly));
+    const open = forceOpen || !collapsed.has(id);
     const archiveRepoKey = `${host.publicKey}:${folder.workspacePath}`;
     const archiveExpanded = expandedArchiveRepos.has(archiveRepoKey);
+    const openIssues = issueRepositories[
+      issueRepositoryKey(host.publicKey, folder.workspacePath)
+    ]
+      ? () => onOpenIssues(host, folder)
+      : undefined;
+    const repositoryMenu = (dropdown: boolean) => (
+      <WorktreeMenuContent
+        dropdown={dropdown}
+        onIssues={openIssues}
+        onCreate={() => onCreate(host, folder)}
+        disconnected={isMobile && !connectedHosts.includes(host.publicKey)}
+        host={host}
+        folder={folder}
+        t={t}
+        onSettings={onSettings}
+        onCloseAll={
+          hasCloseAll && onCloseAllTerminals
+            ? () =>
+                onCloseAllTerminals(
+                  host,
+                  nonArchived.map((item) => item.path),
+                  basename(folder.workspacePath),
+                  disambiguateWorktreeLabels(nonArchived, folder.workspacePath),
+                )
+            : undefined
+        }
+        onDeleteWorktree={onDeleteWorktree}
+        onRemoveFolder={onRemoveFolder}
+      />
+    );
     return (
       <SortableSidebarItem
         id={folder.workspacePath}
@@ -570,14 +605,31 @@ export function Navigation({
           "nav-workspace nav-repository mx-1.5 mt-1.5 mb-0 [.nav-workspace~&]:mt-3",
         )}
       >
-        <Collapsible open={open} onOpenChange={(value) => toggle(id, value)}>
-          <div className="nav-repository-heading group/repo flex items-center pr-1.5">
+        <Collapsible
+          open={open}
+          onOpenChange={(value) => !forceOpen && toggle(id, value)}
+        >
+          <div className="nav-repository-heading group/row flex items-center rounded-md hover:bg-sidebar-accent/60">
+            <CollapsibleTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                className={workTreeToggle}
+                disabled={forceOpen}
+                aria-label={t(
+                  open ? "Collapse {name}" : "Expand {name}",
+                ).replace("{name}", basename(folder.workspacePath))}
+                data-iori-action="repository-toggle"
+              >
+                <CollapsibleChevron open={open} />
+              </Button>
+            </CollapsibleTrigger>
             <WorktreeMenu>
               <ContextMenuTrigger asChild>
                 <CollapsibleTrigger asChild>
                   <SortableRowButton
                     sortable={!needle && !activeOnly}
-                    className="nav-repository-button h-auto min-h-6.5 min-w-0 flex-1 touch-manipulation gap-1.5 px-1.5 py-0.5 text-sm font-semibold tracking-[-0.01em] text-foreground mobile:min-h-touch pointer-coarse:min-h-touch"
+                    className="nav-repository-button h-auto min-h-6.5 min-w-0 flex-1 touch-manipulation gap-1 pl-0 pr-1.5 py-0.5 hover:bg-transparent data-open:hover:bg-transparent text-sm font-semibold tracking-[-0.01em] text-foreground mobile:min-h-touch pointer-coarse:min-h-touch"
                     data-iori-repository-path={folder.workspacePath}
                     data-iori-workspace-path={folder.workspacePath}
                     title={folder.workspacePath}
@@ -595,44 +647,18 @@ export function Navigation({
                   </SortableRowButton>
                 </CollapsibleTrigger>
               </ContextMenuTrigger>
-              <WorktreeContextMenuContent
-                host={host}
-                folder={folder}
-                t={t}
-                onSettings={onSettings}
-                onCloseAll={
-                  hasCloseAll && onCloseAllTerminals
-                    ? () =>
-                        onCloseAllTerminals(
-                          host,
-                          nonArchived.map((item) => item.path),
-                          basename(folder.workspacePath),
-                          disambiguateWorktreeLabels(
-                            nonArchived,
-                            folder.workspacePath,
-                          ),
-                        )
-                    : undefined
-                }
-                onDeleteWorktree={onDeleteWorktree}
-                onRemoveFolder={onRemoveFolder}
-              />
+              {repositoryMenu(false)}
             </WorktreeMenu>
-            {issueRepositories[
-              issueRepositoryKey(host.publicKey, folder.workspacePath)
-            ] && (
+            {openIssues && (
               <Button
                 variant="ghost"
                 size="icon"
-                className={cn(
-                  "nav-repository-action size-6.5 shrink-0 text-muted-foreground hover:text-foreground mobile:m-0 mobile:size-touch pointer-coarse:m-0 pointer-coarse:size-touch",
-                  !isMobile && REPO_HOVER_ACTION_CLASS,
-                )}
+                className="nav-repository-action text-muted-foreground hover:text-foreground"
                 aria-label="Issues"
                 title="Issues"
                 data-iori-action="repository-issues"
                 data-iori-repository-path={folder.workspacePath}
-                onClick={() => onOpenIssues(host, folder)}
+                onClick={openIssues}
               >
                 <CircleDot className="size-3.5" aria-hidden="true" />
               </Button>
@@ -640,10 +666,7 @@ export function Navigation({
             <Button
               variant="ghost"
               size="icon"
-              className={cn(
-                "nav-repository-action size-6.5 shrink-0 text-muted-foreground hover:text-foreground mobile:m-0 mobile:size-touch pointer-coarse:m-0 pointer-coarse:size-touch",
-                !isMobile && REPO_HOVER_ACTION_CLASS,
-              )}
+              className="nav-repository-action text-muted-foreground hover:text-foreground"
               aria-label={t("New worktree")}
               title={t("New worktree")}
               disabled={isMobile && !connectedHosts.includes(host.publicKey)}
@@ -653,29 +676,28 @@ export function Navigation({
             >
               <Plus className="size-3.5" aria-hidden="true" />
             </Button>
-            <CollapsibleTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="nav-worktree-toggle size-6.5 shrink-0 text-muted-foreground hover:text-foreground aria-expanded:bg-transparent aria-expanded:hover:bg-accent mobile:m-0 mobile:size-touch pointer-coarse:m-0 pointer-coarse:size-touch"
-                aria-label={t(
-                  open ? "Collapse {name}" : "Expand {name}",
-                ).replace("{name}", basename(folder.workspacePath))}
-                data-iori-action="repository-toggle"
-              >
-                {open ? (
-                  <ChevronDown className="size-3.5" aria-hidden="true" />
-                ) : (
-                  <ChevronRight className="size-3.5" aria-hidden="true" />
-                )}
-              </Button>
-            </CollapsibleTrigger>
+            {!isMobile && (
+              <WorktreeMenu dropdown>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    className="text-muted-foreground hover:text-foreground"
+                    aria-label={`${basename(folder.workspacePath)} ${t("Menu")}`}
+                    data-iori-action="repository-menu"
+                  >
+                    <MoreHorizontal className="size-3.5" aria-hidden="true" />
+                  </Button>
+                </DropdownMenuTrigger>
+                {repositoryMenu(true)}
+              </WorktreeMenu>
+            )}
           </div>
           <CollapsibleContent>
             <SidebarMenu className="gap-0">
               {rows}
               {archivedRows.length > 0 && (
-                <li className="mx-1.5 mt-0.5">
+                <li className="mt-0.5">
                   <Collapsible
                     open={archiveExpanded}
                     onOpenChange={() => toggleArchiveRepo(archiveRepoKey)}
@@ -684,8 +706,16 @@ export function Navigation({
                       <ItemButton
                         kind="row"
                         data-iori-action="archived-toggle"
-                        className="h-auto min-h-6 w-full items-center gap-1.5 rounded-md py-0.5 pr-1.5 pl-3.5 text-xs font-normal text-muted-foreground hover:bg-sidebar-accent hover:text-foreground mobile:min-h-touch pointer-coarse:min-h-touch"
+                        className="h-auto min-h-6 w-full items-center gap-1 rounded-md py-0.5 pr-1.5 pl-2 text-xs font-normal text-muted-foreground hover:bg-sidebar-accent hover:text-foreground mobile:min-h-touch pointer-coarse:min-h-touch"
                       >
+                        <span
+                          className={cn(
+                            "flex shrink-0 justify-center -mr-1",
+                            workTreeToggleWidth,
+                          )}
+                        >
+                          <CollapsibleChevron open={archiveExpanded} />
+                        </span>
                         <Archive
                           className="size-3.5 shrink-0 text-muted-foreground"
                           aria-hidden="true"
@@ -695,17 +725,6 @@ export function Navigation({
                         </span>
                         <span className="ml-auto flex shrink-0 items-center gap-1 text-2xs tabular-nums text-muted-foreground">
                           <span>{archivedRows.length}</span>
-                          {archiveExpanded ? (
-                            <ChevronDown
-                              className="size-3.5"
-                              aria-hidden="true"
-                            />
-                          ) : (
-                            <ChevronRight
-                              className="size-3.5"
-                              aria-hidden="true"
-                            />
-                          )}
                         </span>
                       </ItemButton>
                     </CollapsibleTrigger>
@@ -752,8 +771,7 @@ export function Navigation({
     )
       return null;
     const id = `host:${host.publicKey}`;
-    const open =
-      !collapsed.has(id) || (!isMobile && (Boolean(needle) || activeOnly));
+    const open = forceOpen || !collapsed.has(id);
     const connected = connectedHosts.includes(host.publicKey);
     const foldersReady = hasConfirmedFullHistory[host.publicKey];
 
@@ -761,18 +779,27 @@ export function Navigation({
       <SortableSidebarItem
         id={host.publicKey}
         disabled={Boolean(needle) || activeOnly}
-        className={cn(SORTABLE_ITEM_CLASS, "nav-host-section mt-4 first:mt-1")}
+        className={cn(
+          SORTABLE_ITEM_CLASS,
+          workActionColumns,
+          "nav-host-section mt-4 first:mt-1",
+        )}
         key={host.publicKey}
       >
-        <Collapsible open={open} onOpenChange={(value) => toggle(id, value)}>
-          <div className="nav-host-row relative flex items-center pr-1">
+        <Collapsible
+          open={open}
+          onOpenChange={(value) => !forceOpen && toggle(id, value)}
+        >
+          <div className="nav-host-row relative mx-1.5 flex items-center">
             <CollapsibleTrigger asChild>
               <SortableRowButton
                 sortable={!needle && !activeOnly}
-                className="nav-host-title flex h-auto min-h-6 min-w-0 flex-1 touch-manipulation items-center gap-1.5 px-3 py-1 text-xs font-medium tracking-[0.005em] text-muted-foreground mobile:min-h-touch pointer-coarse:min-h-touch"
+                className="nav-host-title flex h-auto min-h-6 min-w-0 flex-1 touch-manipulation items-center gap-1.5 px-1 py-1 text-xs font-medium tracking-[0.005em] text-muted-foreground mobile:min-h-touch pointer-coarse:min-h-touch"
+                disabled={forceOpen}
                 data-iori-host-key={host.publicKey}
                 title={host.hostName}
               >
+                <CollapsibleChevron open={open} />
                 <MiddleEllipsis
                   text={host.hostName}
                   className="nav-host-name min-w-0 flex-1 overflow-hidden tracking-normal whitespace-nowrap"
@@ -798,7 +825,7 @@ export function Navigation({
             <Button
               variant="ghost"
               size="icon"
-              className="nav-host-settings size-6.5 shrink-0 text-muted-foreground hover:text-foreground mobile:m-0 mobile:size-touch pointer-coarse:m-0 pointer-coarse:size-touch"
+              className="nav-host-settings text-muted-foreground hover:text-foreground"
               aria-label={t("Host settings")}
               title={t("Host settings")}
               data-iori-action="host-settings-open"
@@ -817,7 +844,7 @@ export function Navigation({
             <Button
               variant="ghost"
               size="icon"
-              className="nav-host-add size-6.5 shrink-0 text-muted-foreground hover:text-foreground mobile:m-0 mobile:size-touch pointer-coarse:m-0 pointer-coarse:size-touch"
+              className="nav-host-add text-muted-foreground hover:text-foreground"
               aria-label={t("Add folder")}
               title={t("Add folder")}
               disabled={isMobile && !connected}
@@ -920,9 +947,7 @@ export function Navigation({
       data-iori-action="sidebar-active-filter"
       className={cn(
         "shrink-0 rounded-md transition-colors",
-        isMobile
-          ? "h-touch w-auto gap-1.5 px-2 text-xs"
-          : "size-7 pointer-coarse:size-touch",
+        isMobile && "px-2",
         activeOnly
           ? "bg-sidebar-primary text-sidebar-primary-foreground hover:bg-sidebar-primary/90 hover:text-sidebar-primary-foreground"
           : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground",
@@ -1017,7 +1042,7 @@ export function Navigation({
             aria-label={quickOpenLabel}
             title={quickOpenLabel}
             data-iori-action="quick-open-all"
-            className="size-7 shrink-0 rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-foreground mobile:m-0 mobile:size-touch pointer-coarse:m-0 pointer-coarse:size-touch"
+            className="size-7 shrink-0 rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
             onClick={onOpenQuickOpen}
           >
             {isMobile ? (
@@ -1034,7 +1059,7 @@ export function Navigation({
               <Button
                 type="button"
                 variant="outline"
-                className="h-touch w-auto gap-1.5 border-status-waiting-border bg-status-waiting-bg px-2 text-xs text-status-waiting-text"
+                className="border-status-waiting-border bg-status-waiting-bg px-2 text-status-waiting-text"
                 onClick={() =>
                   scroll.current?.scrollTo({
                     top: 0,
@@ -1137,7 +1162,6 @@ export function Navigation({
                   <Button
                     type="button"
                     variant="outline"
-                    className="h-7 px-2.5 text-xs mobile:min-h-touch pointer-coarse:min-h-touch"
                     data-iori-action="sidebar-clear-active-filter"
                     onClick={() => changeFilter("", false)}
                   >
@@ -1156,7 +1180,7 @@ export function Navigation({
           <Button
             variant="ghost"
             size="icon"
-            className="size-7 text-muted-foreground hover:text-foreground mobile:size-touch-lg pointer-coarse:size-touch-lg"
+            className="size-7 text-muted-foreground hover:text-foreground"
             aria-label={t("Settings")}
             title={t("Settings")}
             data-iori-action="settings-open"

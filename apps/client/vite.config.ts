@@ -32,6 +32,8 @@ export default defineConfig(({ command, mode }) => {
     // Parallel layout tests use the Tauri alias. Their dependency optimizer
     // must not remove the WebUI's chunks before a pane first imports them.
     cacheDir: web ? "node_modules/.vite-web" : undefined,
+    // The conflict worker loads diff only after an edit. Avoid a dev-server reload then.
+    optimizeDeps: { include: ["diff"] },
     plugins: [
       react(),
       tailwindcss(),

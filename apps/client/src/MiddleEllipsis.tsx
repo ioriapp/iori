@@ -6,9 +6,17 @@ let context: CanvasRenderingContext2D | null | undefined;
 function shorten(text: string, fits: (candidate: string) => boolean) {
   const parts = Array.from(segmenter.segment(text), (part) => part.segment);
   let low = 0;
-  let high = parts.length;
-  const candidate = (count: number) =>
-    `${parts.slice(0, Math.ceil(count / 2)).join("")}…${count ? parts.slice(-Math.floor(count / 2) || parts.length).join("") : ""}`;
+  let high = Math.max(0, parts.length - 2);
+  const candidate = (count: number) => {
+    const left = Math.ceil(count / 2);
+    const right = parts.length - Math.floor(count / 2);
+    let start = parts.slice(0, left).join("");
+    let end = parts.slice(right).join("");
+    // Drop a single letter cut from a word, but keep whole words like "a".
+    if (/[a-z]/iu.test(parts[left])) start = start.replace(/\s[a-z]$/iu, "");
+    if (/[a-z]/iu.test(parts[right - 1])) end = end.replace(/^[a-z]\s/iu, "");
+    return `${start.trimEnd()}…${end.trimStart()}`;
+  };
   while (low < high) {
     const mid = Math.ceil((low + high) / 2);
     if (fits(candidate(mid))) low = mid;
@@ -69,7 +77,7 @@ export function MiddleEllipsis({
       if (width <= 0) return;
       if (lineHeight !== undefined) {
         // Word boundaries and punctuation affect wrapping. Measure actual lines.
-        const height = Math.round(parseFloat(lineHeight) * 2);
+        const height = Math.ceil(parseFloat(lineHeight) * 2) + 1;
         const fits = (value: string) => {
           write(value);
           return node.scrollHeight <= height && node.scrollWidth <= width;
@@ -108,7 +116,7 @@ export function MiddleEllipsis({
       ref={element}
       className={
         twoLines
-          ? `line-clamp-2 text-balance whitespace-normal wrap-anywhere ${className}`
+          ? `line-clamp-2 whitespace-normal wrap-anywhere ${className}`
           : className
       }
       aria-label={text}

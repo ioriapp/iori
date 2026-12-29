@@ -635,6 +635,11 @@ export function HostSetupChoices({
 }) {
   return (
     <div className="mt-1.5 flex flex-wrap items-center gap-2">
+      <p className="basis-full text-sm text-muted-foreground">
+        {t(
+          "Set up iori Host to get started, or connect with an invitation if you have one.",
+        )}
+      </p>
       <Button data-iori-action="setup-host" onClick={onLocal}>
         {t("Set up iori Host")}
       </Button>

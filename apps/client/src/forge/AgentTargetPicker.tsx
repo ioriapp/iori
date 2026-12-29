@@ -9,12 +9,6 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "../components/ui/popover";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "../components/ui/tooltip";
 import { cn } from "../lib/utils.ts";
 
 export type AgentTarget = {
@@ -35,6 +29,7 @@ export type AgentTargetPickerProps = {
   size?: "xs" | "default";
   variant?: "default" | "secondary" | "outline" | "ghost";
   className?: string;
+  onLaunchCli?: () => void;
   onSend: (terminalId?: string) => void;
 };
 
@@ -48,44 +43,16 @@ export function AgentTargetPicker({
   size,
   variant = "outline",
   className,
+  onLaunchCli,
   onSend,
 }: AgentTargetPickerProps) {
   const t = translator(locale);
   const [open, setOpen] = useState(false);
   const skipCloseAutoFocus = useRef(false);
 
-  if (targets.length === 0) {
-    const noTargetText = t("No target CLI or Terminal is available.");
-    return (
-      <TooltipProvider>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <span className="inline-flex" title={noTargetText}>
-              <Button
-                type="button"
-                size={compact ? "icon" : size}
-                variant={variant}
-                disabled
-                aria-label={compact ? label : undefined}
-                data-iori-action={actionId}
-                className={cn(
-                  className,
-                  compact && "[@media(pointer:coarse)]:size-11",
-                )}
-              >
-                <Send aria-hidden="true" />
-                {!compact && <span>{label}</span>}
-              </Button>
-            </span>
-          </TooltipTrigger>
-          <TooltipContent>{noTargetText}</TooltipContent>
-        </Tooltip>
-      </TooltipProvider>
-    );
-  }
-
   if (targets.length === 1) {
     const only = targets[0]!;
+    const name = [only.cliName, only.label].filter(Boolean).join(" · ");
     return (
       <Button
         type="button"
@@ -93,13 +60,18 @@ export function AgentTargetPicker({
         variant={variant}
         disabled={disabled}
         aria-label={compact ? label : undefined}
-        title={compact ? label : undefined}
+        title={name ? label + " · " + name : label}
         data-iori-action={actionId}
-        className={cn(className, compact && "[@media(pointer:coarse)]:size-11")}
+        className={cn("max-w-full", className)}
         onClick={() => onSend(only.terminalId)}
       >
         <Send aria-hidden="true" />
-        {!compact && <span>{label}</span>}
+        {!compact && (
+          <span className="truncate">
+            {label}
+            {name && " · " + name}
+          </span>
+        )}
       </Button>
     );
   }
@@ -115,20 +87,20 @@ export function AgentTargetPicker({
       <PopoverTrigger asChild>
         <Button
           type="button"
-          size={size}
+          size={compact ? "icon" : size}
           variant={variant}
-          disabled={disabled}
+          disabled={targets.length > 0 && disabled}
           aria-label={compact ? label : undefined}
           title={compact ? label : undefined}
           data-iori-action={actionId}
-          className={cn(
-            className,
-            compact && "h-7 gap-0.5 px-1.5 [@media(pointer:coarse)]:min-w-11",
-          )}
+          className={cn(className, compact && "gap-0.5")}
         >
-          <Send aria-hidden="true" />
+          <Send aria-hidden="true" className={compact ? "size-3" : undefined} />
           {!compact && <span>{label}</span>}
-          <ChevronDown aria-hidden="true" className="opacity-70" />
+          <ChevronDown
+            aria-hidden="true"
+            className={cn("opacity-70", compact && "size-2")}
+          />
         </Button>
       </PopoverTrigger>
       <PopoverContent
@@ -141,7 +113,20 @@ export function AgentTargetPicker({
         }}
       >
         <div className="px-2 py-1 text-2xs font-medium text-muted-foreground">
-          {t("Select destination")}
+          {targets.length
+            ? t("Select destination")
+            : t("No destination CLI is available.")}
+          {!targets.length && onLaunchCli && (
+            <Button
+              className="mt-2 w-full"
+              onClick={() => {
+                setOpen(false);
+                onLaunchCli();
+              }}
+            >
+              {t("Launch CLI")}
+            </Button>
+          )}
         </div>
         <div className="flex flex-col gap-0.5">
           {targets.map((target) => (

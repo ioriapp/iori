@@ -84,6 +84,12 @@ export function InviteQr({
     image?: { url: string; modules: number };
   }>();
   const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    // Reveal the code in scrolled settings without moving focus from the invitation action.
+    if (qr?.invite === invite && qr.image)
+      trigger.current?.scrollIntoView({ block: "nearest" });
+  }, [qr, invite]);
   useEffect(() => {
     if (!open) return;
     onNestedBack(() => setOpen(false));
@@ -139,6 +145,7 @@ export function InviteQr({
       )}
       <ItemButton
         kind="inline"
+        ref={trigger}
         className="grid aspect-square w-90 max-w-full place-items-center p-0 [&_img]:mx-auto"
         disabled={!image}
         aria-label={label}

@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
 import type { ChildSummary, TaskHistoryData } from "@iori/protocol";
 import { connection } from "../connection.ts";
 import { AsyncState } from "../components/AsyncState.tsx";
 import { Button } from "../components/ui/button.tsx";
 import {
   Collapsible,
+  CollapsibleChevron,
   CollapsibleContent,
   CollapsibleTrigger,
 } from "../components/ui/collapsible.tsx";
@@ -34,11 +34,7 @@ function HistoryBody({
       {lines.length > 3 && (
         <Collapsible open={open} onOpenChange={setOpen}>
           <CollapsibleTrigger className="inline-flex cursor-pointer items-center gap-1 rounded-xs text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40">
-            {open ? (
-              <ChevronDown className="size-3" aria-hidden="true" />
-            ) : (
-              <ChevronRight className="size-3" aria-hidden="true" />
-            )}
+            <CollapsibleChevron open={open} className="size-3" />
             {t(open ? "Show less" : "Show all")}
           </CollapsibleTrigger>
           <CollapsibleContent>

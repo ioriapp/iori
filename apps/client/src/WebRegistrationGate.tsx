@@ -274,15 +274,18 @@ export function WebRegistrationGate({
                 )}
               </p>
             )}
-            {session.httpWarning && (
-              <p className="m-0 border-l-2 border-status-waiting pl-3 text-sm leading-relaxed">
-                {t(
-                  window.isSecureContext
-                    ? "This connection is not encrypted. Use HTTPS to protect your data."
-                    : "This connection is not encrypted. Camera QR scanning and push notifications are unavailable. Clipboard access may also be restricted. Use HTTPS to protect your data.",
-                )}
-              </p>
-            )}
+            {session.httpWarning &&
+              !["127.0.0.1", "localhost", "[::1]"].includes(
+                location.hostname,
+              ) && (
+                <p className="m-0 border-l-2 border-status-waiting pl-3 text-sm leading-relaxed">
+                  {t(
+                    window.isSecureContext
+                      ? "This connection is not encrypted. Use HTTPS to protect your data."
+                      : "This connection is not encrypted. Camera QR scanning and push notifications are unavailable. Clipboard access may also be restricted. Use HTTPS to protect your data.",
+                  )}
+                </p>
+              )}
             <form
               className="grid gap-4 border-t border-border pt-4"
               onSubmit={(event) => {
@@ -309,7 +312,7 @@ export function WebRegistrationGate({
                         <Button
                           type="button"
                           variant="outline"
-                          className="h-auto min-h-10 max-w-full py-1 whitespace-normal"
+                          className="h-auto min-h-7 max-w-full whitespace-normal"
                           disabled={busy}
                         >
                           <Camera aria-hidden="true" />

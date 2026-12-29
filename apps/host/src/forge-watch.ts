@@ -60,6 +60,10 @@ export class ForgeWatcher {
       }
     }
   }
+  pullRequestChanged(path: string): void {
+    const entry = this.#entries.get(path);
+    if (entry) this.#refresh(path, entry, true);
+  }
   repositoryChanged(mainPath: string): void {
     for (const [path, entry] of this.#entries) {
       if (entry.mainPath === mainPath) {

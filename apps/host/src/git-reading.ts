@@ -677,8 +677,7 @@ async function gitBranches(
     "main",
     "origin/master",
     "master",
-    ...branches,
-  ].find((name) => name && name !== current && tips.has(name));
+  ].find((name) => name && tips.has(name));
   if (!defaultBase && recorded) {
     const commit = await collectGit(
       repository.root,

@@ -17,8 +17,9 @@ import {
   type PullRequestWriter,
 } from "./pull-requests.ts";
 
-/** Forgejo/Gitea's single allowed write; the token stays inside the Host. */
-async function create(
+import type { ForgeAdapter } from "./types.ts";
+async function write(
+  method: "POST" | "PATCH",
   origin: string,
   path: string,
   body: unknown,
@@ -31,7 +32,7 @@ async function create(
   let response: Response;
   try {
     response = await fetch(`${origin}${path}`, {
-      method: "POST",
+      method,
       signal,
       redirect: "error",
       credentials: "omit",
@@ -164,6 +165,27 @@ export async function readForgejoPrDetail(
   return prDetail(target.origin, pull, files, discussion, comments, reviews);
 }
 
+export const readyForgejoPr: NonNullable<ForgeAdapter["readyPr"]> = async (
+  target,
+  pr,
+  _repository,
+  signal,
+) => {
+  const title = pr.title.replace(/^(?:WIP|Draft):\s*/iu, "");
+  if (!title || title === pr.title)
+    throw new PullRequestFailure("Unsupported draft");
+  const updated = object(
+    await write(
+      "PATCH",
+      target.origin,
+      repositoryEndpoint(target) + "/pulls/" + pr.number,
+      { title },
+      signal,
+    ),
+  );
+  if (updated.draft === true || updated.title !== title)
+    throw new PullRequestFailure("Unsupported draft");
+};
 export const forgejoPullRequests: PullRequestWriter = async (
   target,
   { signal },
@@ -187,7 +209,8 @@ export const forgejoPullRequests: PullRequestWriter = async (
     },
     async create(branch, { title, body, issue, base, draft }) {
       return url(
-        await create(
+        await write(
+          "POST",
           target.origin,
           `${endpoint}/pulls`,
           {

@@ -2,7 +2,7 @@ import { ItemButton } from "../../components/ui/item-button.tsx";
 import { Fragment, useState } from "react";
 import { creationOrder } from "@iori/protocol";
 import type { BoardAgent, BoardData } from "@iori/protocol";
-import { ChevronDown, ChevronRight, Users } from "lucide-react";
+import { Users } from "lucide-react";
 import { cn } from "cn";
 import { CliIcon } from "../../CliIcon.tsx";
 import { RepeatedOutputLabel } from "../../RepeatedOutput.tsx";
@@ -10,6 +10,7 @@ import { isStalledCliStatus } from "../../CliStatus.tsx";
 import { StatusIndicator } from "../../components/StatusIndicator.tsx";
 import {
   Collapsible,
+  CollapsibleChevron,
   CollapsibleContent,
   CollapsibleTrigger,
 } from "../../components/ui/collapsible.tsx";
@@ -111,37 +112,37 @@ function AgentFailureDetail({
   const expandable = lines.length > 1 || summary.length > 120;
 
   return (
-    <div className="mt-1.5 rounded-md border border-status-failed-border bg-status-failed-bg/35 px-2.5 py-1.5 text-xs">
-      <div className="flex min-w-0 items-center justify-between gap-2">
-        <p
-          title={summary || t("Failed")}
-          className="min-w-0 flex-1 truncate text-status-failed-text"
-        >
-          <span className="font-medium">{t("Failed")}</span>
-          {summary && <span className="text-foreground"> · {summary}</span>}
-        </p>
-        {expandable && (
-          <ItemButton
-            kind="inline"
-            aria-expanded={open}
-            onClick={() => setOpen((value) => !value)}
-            className="inline-flex shrink-0 items-center gap-0.5 text-2xs font-medium text-muted-foreground transition-colors hover:text-foreground [@media(pointer:coarse)]:min-h-10"
+    <Collapsible open={open} onOpenChange={setOpen} asChild>
+      <div className="mt-1.5 rounded-md border border-status-failed-border bg-status-failed-bg/35 px-2.5 py-1.5 text-xs">
+        <div className="flex min-w-0 items-center justify-between gap-2">
+          <p
+            title={summary || t("Failed")}
+            className="min-w-0 flex-1 truncate text-status-failed-text"
           >
-            {open ? (
-              <ChevronDown className="size-3" aria-hidden="true" />
-            ) : (
-              <ChevronRight className="size-3" aria-hidden="true" />
-            )}
-            {t(open ? "Show less" : "Show all")}
-          </ItemButton>
+            <span className="font-medium">{t("Failed")}</span>
+            {summary && <span className="text-foreground"> · {summary}</span>}
+          </p>
+          {expandable && (
+            <CollapsibleTrigger asChild>
+              <ItemButton
+                kind="inline"
+                className="inline-flex shrink-0 items-center gap-0.5 text-2xs font-medium text-muted-foreground transition-colors hover:text-foreground [@media(pointer:coarse)]:min-h-10"
+              >
+                <CollapsibleChevron open={open} className="size-3" />
+                {t(open ? "Show less" : "Show all")}
+              </ItemButton>
+            </CollapsibleTrigger>
+          )}
+        </div>
+        {expandable && (
+          <CollapsibleContent className="overflow-hidden">
+            <pre className="mt-1.5 max-h-60 overflow-auto border-t border-status-failed-border/60 pt-1.5 font-mono text-2xs leading-relaxed whitespace-pre-wrap wrap-anywhere text-foreground">
+              {text}
+            </pre>
+          </CollapsibleContent>
         )}
       </div>
-      {expandable && open && (
-        <pre className="mt-1.5 max-h-60 overflow-auto border-t border-status-failed-border/60 pt-1.5 font-mono text-2xs leading-relaxed whitespace-pre-wrap wrap-anywhere text-foreground">
-          {text}
-        </pre>
-      )}
-    </div>
+    </Collapsible>
   );
 }
 
@@ -247,18 +248,7 @@ function BoardAgentRow({
                         {durationText}
                       </time>
                     )}
-                    {finished &&
-                      (expanded ? (
-                        <ChevronDown
-                          className="size-3.5 text-muted-foreground"
-                          aria-hidden="true"
-                        />
-                      ) : (
-                        <ChevronRight
-                          className="size-3.5 text-muted-foreground"
-                          aria-hidden="true"
-                        />
-                      ))}
+                    {finished && <CollapsibleChevron open={expanded} muted />}
                   </span>
                 )}
               </span>
@@ -508,11 +498,7 @@ export function BoardAgents({
                 current.length > 0 && "mt-1 border-t border-border",
               )}
             >
-              {showFinished ? (
-                <ChevronDown className="size-3.5" aria-hidden="true" />
-              ) : (
-                <ChevronRight className="size-3.5" aria-hidden="true" />
-              )}
+              <CollapsibleChevron open={showFinished} />
               {endedSummary(ended, t)}
             </ItemButton>
           </CollapsibleTrigger>

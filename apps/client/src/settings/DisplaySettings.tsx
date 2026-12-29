@@ -450,6 +450,19 @@ export function DisplaySettings({
           </div>
         </FieldRow>
         {selectRow(
+          "Row height",
+          preferences.density ?? "standard",
+          [
+            ["compact", "Small", "density-compact"],
+            ["standard", "Medium", "density-standard"],
+            ["comfortable", "Large", "density-comfortable"],
+          ],
+          (value) =>
+            onPreferencesChange({ density: value as Preferences["density"] }),
+          "display-density",
+          "density",
+        )}
+        {selectRow(
           "Usage display",
           preferences.usageDisplay ?? "used",
           [

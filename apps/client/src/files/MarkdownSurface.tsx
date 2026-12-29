@@ -344,18 +344,25 @@ export function MarkdownSurface({
   }, [findRequest]);
 
   // Blocks carry their source line so the reading position survives a switch to source.
-  const blocks = () => [
-    ...(content.current?.querySelectorAll<HTMLElement>(blockSelector) ?? []),
-  ];
+  const cachedBlocks = useRef<HTMLElement[]>(undefined);
+  const blocks = () =>
+    (cachedBlocks.current ??= [
+      ...(content.current?.querySelectorAll<HTMLElement>(blockSelector) ?? []),
+    ]);
+  const scrollToBlock = (target: HTMLElement) => {
+    const box = scroller.current;
+    if (!box) return;
+    // Keep the document padding above the first block when reopening at the top.
+    box.scrollTop =
+      target === blocks()[0] ? 0 : target.offsetTop - box.offsetTop;
+  };
   useEffect(() => {
     if (text === undefined || restored.current) return;
     restored.current = true;
     const target = blocks().find(
       (node) => Number(node.dataset.ioriMarkdownLine) >= latest.current.line,
     );
-    if (target && scroller.current)
-      scroller.current.scrollTop =
-        target.offsetTop - scroller.current.offsetTop;
+    if (target) scrollToBlock(target);
   }, [text]);
 
   // The first block in view is found by binary search, so this stays cheap per scroll event.
@@ -424,8 +431,7 @@ export function MarkdownSurface({
           `#${CSS.escape(decodeURIComponent(href.slice(1)))}`,
         );
         if (target instanceof HTMLElement && scroller.current) {
-          scroller.current.scrollTop =
-            target.offsetTop - scroller.current.offsetTop;
+          scrollToBlock(target);
           // The scroll event may come after the view changes; record the position now.
           onScroll();
         }
@@ -616,6 +622,23 @@ export function MarkdownSurface({
     standalone,
   ]);
 
+  useLayoutEffect(() => {
+    const node = content.current;
+    if (!node) return;
+    const invalidate = () => {
+      cachedBlocks.current = undefined;
+    };
+    const observer = new MutationObserver(invalidate);
+    observer.observe(node, {
+      childList: true,
+      subtree: true,
+      attributeFilter: ["data-iori-markdown-line"],
+    });
+    return () => {
+      observer.disconnect();
+      invalidate();
+    };
+  }, [rendered, error]);
   useLayoutEffect(() => {
     const box = scroller.current;
     if (!rendered || !box || !jumpRequest) return;

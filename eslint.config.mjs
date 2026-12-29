@@ -49,6 +49,7 @@ export default [
       },
     },
     rules: {
+      "iori/no-button-restyle": "error",
       "iori/no-raw-ui-elements": "error",
       "iori/no-raw-palette-color": "error",
       "shadcn/no-restyle": ["error", restyle],

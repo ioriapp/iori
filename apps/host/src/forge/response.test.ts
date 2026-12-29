@@ -35,3 +35,14 @@ test("a state word iori does not know keeps its word and counts in no mark state
     { state: "other", word: "frobnicated", url: `${origin}${commit}` },
   );
 });
+
+test("成功3件とキャンセル1件を含むCIを成功として扱わない", () => {
+  const checks = commitChecks(
+    origin,
+    ["success", "success", "success", "cancelled"].map((state, index) => ({
+      context: String(index),
+      state,
+    })),
+  );
+  assert.equal(checksStatus(origin, checks, commit)?.state, "cancelled");
+});

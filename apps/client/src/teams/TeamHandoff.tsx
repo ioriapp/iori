@@ -4,7 +4,6 @@ import type {
   TeamHandoffResult,
   TerminalSummary,
 } from "@iori/protocol";
-import { ChevronRight } from "lucide-react";
 import { connection } from "../connection.ts";
 import { notices } from "../notices.ts";
 import { Button } from "../components/ui/button.tsx";
@@ -19,6 +18,7 @@ import {
 } from "../components/ui/dialog.tsx";
 import {
   Collapsible,
+  CollapsibleChevron,
   CollapsibleContent,
   CollapsibleTrigger,
 } from "../components/ui/collapsible.tsx";
@@ -282,7 +282,8 @@ function HandoffDialog({
     >
       <DialogContent
         data-iori-view="team-handoff"
-        className="dialog-top [--dialog-min-height:32rem] overflow-hidden sm:max-w-170"
+        frame="work"
+        className="w-full sm:max-w-170"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           cancel.current?.focus({ preventScroll: true });
@@ -366,11 +367,11 @@ function HandoffDialog({
                   <Button
                     type="button"
                     variant="ghost"
-                    className="-ml-2 px-2 text-sm max-md:min-h-11 data-[state=open]:[&>svg]:rotate-90"
+                    className="-ml-2 px-2 text-sm max-md:min-h-11"
                     data-iori-action="handoff-settings"
                     disabled={pending || !item}
                   >
-                    <ChevronRight aria-hidden="true" />
+                    <CollapsibleChevron open={expanded} />
                     {t("Execution settings")}
                   </Button>
                 </CollapsibleTrigger>

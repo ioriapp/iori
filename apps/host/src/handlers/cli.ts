@@ -1,4 +1,8 @@
-import type { Response, UsageMappingRule } from "@iori/protocol";
+import {
+  hasUnclosedQuote,
+  type Response,
+  type UsageMappingRule,
+} from "@iori/protocol";
 import type { HostServices, MethodRequest, RequestContext } from "./context.ts";
 import { sendStreamResponse } from "../host-transport.ts";
 
@@ -148,6 +152,12 @@ export async function handleCli(
       }>(operation);
       if (previous) {
         response = { ok: true, result: previous };
+        break;
+      }
+      if (
+        hasUnclosedQuote(request.params.arguments, store.defaultTerminalShell())
+      ) {
+        response = { ok: false, error: { code: "unclosed_quote" } };
         break;
       }
       store.saveCliStartupArguments(

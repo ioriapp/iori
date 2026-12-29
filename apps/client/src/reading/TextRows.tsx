@@ -1,6 +1,7 @@
 import { ItemButton } from "../components/ui/item-button.tsx";
 import { translator } from "../i18n.ts";
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -62,7 +63,12 @@ export interface TextSource {
   readonly revision: string | undefined;
   count: number;
   row(index: number): TextRow | undefined;
-  ensure(first: number, last: number): void;
+  ensure(
+    first: number,
+    last: number,
+    visibleFirst?: number,
+    visibleLast?: number,
+  ): void;
   error: unknown;
   retry(): void;
   search(
@@ -131,12 +137,17 @@ const MARK_BASE =
 const MARK_CURRENT =
   "rounded-xs bg-status-waiting/75 text-inherit outline-1 outline-status-waiting [&_[data-syntax]]:text-foreground";
 
-function highlights(
-  text: string,
-  query: string,
-  current?: { column: number; length: number },
-  syntax?: SyntaxSpan[],
-): ReactNode {
+const Highlights = memo(function Highlights({
+  text,
+  query,
+  current,
+  syntax,
+}: {
+  text: string;
+  query: string;
+  current?: TextMatch;
+  syntax?: SyntaxSpan[];
+}): ReactNode {
   const colored = (start: number, end: number): ReactNode => {
     if (!syntax?.length) return text.slice(start, end);
     const parts: ReactNode[] = [];
@@ -193,7 +204,7 @@ function highlights(
   }
   parts.push(colored(at, text.length));
   return parts;
-}
+});
 
 // On touch, only a long press on a line number offers a comment. Long
 // presses on the code itself stay available for native text selection.
@@ -244,6 +255,7 @@ export function TextRows({
   refresh = 0,
   scrollToRow,
   onAddRowComment,
+  estimateRowBefore,
   renderRowBefore,
   renderRowAfter,
   hasInlineSlots = false,
@@ -277,6 +289,7 @@ export function TextRows({
     line: number;
     text: string;
   }) => void;
+  estimateRowBefore?: (index: number) => number;
   renderRowBefore?: (info: { rowIndex: number; row: TextRow }) => ReactNode;
   renderRowAfter?: (info: { rowIndex: number; row: TextRow }) => ReactNode;
   hasInlineSlots?: boolean;
@@ -706,7 +719,7 @@ export function TextRows({
   };
 
   const onRange = useCallback(
-    (first: number, last: number) => source.ensure(first, last),
+    (...range: Parameters<TextSource["ensure"]>) => source.ensure(...range),
     [source],
   );
   const onTop = useCallback(
@@ -932,7 +945,12 @@ export function TextRows({
         )}
         {row.complete && row.text.length <= INLINE_ROW_CHARS ? (
           <span className="reading-line-text pr-4">
-            {highlights(row.text, position.query, rowMatch, row.syntax)}
+            <Highlights
+              text={row.text}
+              query={position.query}
+              current={rowMatch}
+              syntax={row.syntax}
+            />
           </span>
         ) : (
           <LongLine
@@ -1138,6 +1156,7 @@ export function TextRows({
               ...(startingRow === undefined ? [] : [startingRow]),
             ].filter((index) => index >= 0 && index < source.count)}
             rowHeight={effectiveRowHeight}
+            estimateRowBefore={estimateRowBefore}
             wrap={effectiveWrap || hasInlineSlots}
             topPadding={findOpen ? findClearance : 0}
             dataId={dataId}

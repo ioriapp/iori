@@ -620,77 +620,79 @@ function DefaultShellSettings({
     }
   };
 
-  const mode = !data
-    ? failed
-      ? "error"
-      : "loading"
-    : !shells.length
-      ? "empty"
-      : "ready";
+  const loading = !data && !failed;
   return (
     <div data-section-flush="" className="min-h-15 max-sm:min-h-22">
-      {failed && data && (
+      {failed && (
         <LoadRecovery
           message={t("Could not load shells. Retry.")}
           retryLabel={t("Retry")}
           onRetry={() => void load()}
         />
       )}
-      <AsyncState
-        align="start"
-        mode={mode}
-        t={t}
-        compact
-        skeletonRows={0}
-        loadingLabel={t("Loading available shells")}
-        emptyIcon={<Terminal className="size-4" aria-hidden="true" />}
-        emptyTitle={t("No available shells were found on this Host.")}
-        errorTitle={t("Could not load shells. Retry.")}
-        retryLabel={t("Retry")}
-        onRetry={() => void load()}
-        className="border-y-0 px-0"
+      <FieldRow
+        className="py-3.5"
+        label={
+          <label htmlFor="default-shell-select">{t("Default shell")}</label>
+        }
+        error={
+          error ? (
+            <ErrorMessage
+              message={t(
+                "Could not change the default shell. Choose it again to retry.",
+              )}
+            />
+          ) : undefined
+        }
       >
-        <FieldRow
-          className="py-3.5"
-          label={
-            <label htmlFor="default-shell-select">{t("Default shell")}</label>
-          }
-          error={
-            error ? (
-              <ErrorMessage
-                message={t(
-                  "Could not change the default shell. Choose it again to retry.",
-                )}
-              />
-            ) : undefined
-          }
+        <Select
+          value={data?.defaultShell ?? ""}
+          onValueChange={(value) => void changeDefault(value)}
+          disabled={saving || !shells.length}
         >
-          <Select
-            value={data?.defaultShell ?? ""}
-            onValueChange={(value) => void changeDefault(value)}
-            disabled={saving}
+          <SelectTrigger
+            id="default-shell-select"
+            aria-busy={loading}
+            className="w-56 max-w-full max-sm:w-full"
+            data-iori-action="default-shell-select"
           >
-            <SelectTrigger
-              id="default-shell-select"
-              className="w-56 max-w-full max-sm:w-full"
-              data-iori-action="default-shell-select"
-            >
-              <SelectValue placeholder={t("Select a shell")} />
-            </SelectTrigger>
-            <SelectContent>
-              {shells.map((shell) => (
-                <SelectItem
-                  key={shell.id}
-                  value={shell.id}
-                  data-iori-shell-id={shell.id}
-                >
-                  {shell.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </FieldRow>
-      </AsyncState>
+            <SelectValue
+              placeholder={
+                loading
+                  ? t("Loading available shells")
+                  : data && shells.length
+                    ? t("Select a shell")
+                    : undefined
+              }
+            />
+          </SelectTrigger>
+          <SelectContent>
+            {shells.map((shell) => (
+              <SelectItem
+                key={shell.id}
+                value={shell.id}
+                data-iori-shell-id={shell.id}
+              >
+                {shell.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </FieldRow>
+      {data && !shells.length && (
+        <AsyncState
+          align="start"
+          mode="empty"
+          t={t}
+          compact
+          emptyIcon={<Terminal className="size-4" aria-hidden="true" />}
+          emptyTitle={t("No available shells were found on this Host.")}
+          errorTitle={t("Could not load shells. Retry.")}
+          className="border-y-0 px-0"
+        >
+          {null}
+        </AsyncState>
+      )}
     </div>
   );
 }
@@ -846,7 +848,7 @@ export function RemoveHost({
       >
         <DialogContent
           data-iori-view="host-forget-confirmation"
-          showCloseButton={!forgetBusy}
+          closeDisabled={forgetBusy}
         >
           <DialogHeader>
             <DialogTitle className="wrap-anywhere">

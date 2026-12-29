@@ -20,13 +20,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../components/ui/dialog.tsx";
-import { launcherDialogClass } from "../CliLauncher.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { connection } from "../connection.ts";
 import { FolderPicker } from "../FolderPicker.tsx";
 import { samePath } from "../host-path.ts";
 import { worktreesOf } from "../Navigation.tsx";
-import type { LeaveGuard } from "../teams/TeamEditor.tsx";
+import type { LeaveGuard, TeamsPage } from "../teams/TeamEditor.tsx";
 import { TeamsScreen } from "../teams/TeamsScreen.tsx";
 import type { WorkspaceTarget } from "../workspace-panel.tsx";
 import { WorktreeCreator } from "../WorktreeCreator.tsx";
@@ -55,7 +54,7 @@ export function WorkspaceTeamsOverlays({
 }: {
   openedTeams: HostInfo[];
   teamsHost?: HostInfo;
-  teamsInitialPage?: "agents" | "teams";
+  teamsInitialPage?: TeamsPage;
   teamsEntry: number;
   teamToOpen?: TeamToOpen;
   setTeamToOpen: (value: TeamToOpen | undefined) => void;
@@ -178,7 +177,7 @@ export function WorkspaceDialogs({
   ) => void;
   refreshHistory: (hostKey: string) => Promise<void>;
   setVisitedTargets: Dispatch<SetStateAction<WorkspaceTarget[]>>;
-  openTeams: (host: HostInfo, page?: "agents" | "teams") => void;
+  openTeams: (host: HostInfo, page?: TeamsPage) => void;
   setTeamToOpen: (value: TeamToOpen | undefined) => void;
   applyTerminalEventFor: (hostKey: string, event: TerminalEvent) => void;
   setAttentionToOpen: (item: AttentionRequest | undefined) => void;
@@ -290,7 +289,7 @@ export function WorkspaceDialogs({
       />
       <Dialog open={shellPickerOpen} onOpenChange={setShellPickerOpen}>
         <DialogContent
-          className={`${launcherDialogClass} folder-dialog w-[min(35rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] border border-border bg-popover shadow-md short-landscape:gap-2 short-landscape:py-2`}
+          frame="work"
           data-iori-view="shell-picker"
           onOpenAutoFocus={(event) => {
             if (matchMedia("(pointer: coarse)").matches) {
@@ -316,7 +315,7 @@ export function WorkspaceDialogs({
           <DialogHeader className="shrink-0">
             <DialogTitle>{t("New tab")}</DialogTitle>
           </DialogHeader>
-          <DialogBody className="flex-1 grid-cols-1 auto-rows-max content-start [scrollbar-gutter:stable]">
+          <DialogBody className="grid-cols-1 auto-rows-max">
             {shellPickerContent}
           </DialogBody>
           {shellPickerAlert}

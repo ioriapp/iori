@@ -32,6 +32,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  dialogScrollClass,
 } from "../../components/ui/dialog.tsx";
 import {
   Popover,
@@ -247,7 +248,7 @@ function ModelChoices({
             <Button
               type="button"
               variant="outline"
-              className="h-auto min-h-8 w-full min-w-0 justify-between border-input px-2.5 py-1 text-left font-normal whitespace-normal wrap-anywhere mobile:min-h-10"
+              className="h-auto min-h-7 w-full min-w-0 justify-between border-input px-2.5 py-1 text-left font-normal whitespace-normal wrap-anywhere"
               role="combobox"
               aria-expanded={open}
               aria-label={t("To")}
@@ -884,7 +885,8 @@ export function ModelReplaceDialog({
       }}
     >
       <DialogContent
-        className="dialog-top [--dialog-min-height:22rem] dialog-full-screen flex max-h-[min(85dvh,720px)] flex-col overflow-hidden sm:max-w-2xl short-landscape:gap-2 short-landscape:py-3"
+        frame="work-tall"
+        className="w-full sm:max-w-2xl"
         showCloseButton={false}
         onCloseAutoFocus={(event) => {
           if (returnFocus && returnFocus.isConnected) {
@@ -914,20 +916,20 @@ export function ModelReplaceDialog({
             <X aria-hidden="true" />
           </Button>
         </DialogClose>
-        <DialogBody className="min-h-0 flex-1 grid-cols-1 content-start overflow-y-auto wrap-anywhere short-landscape:gap-2">
+        <DialogBody className="grid-cols-1 wrap-anywhere short-landscape:gap-2">
           <fieldset
             disabled={submitting || reloading}
             className="flex min-w-0 flex-col gap-4 short-landscape:gap-2"
           >
             {contextTeamId && (
-              <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <div className="button-target-group flex min-w-0 flex-wrap items-center gap-2">
                 <span className="text-xs font-medium">{t("Scope")}</span>
                 <ToggleGroup
                   type="single"
                   aria-label={t("Scope")}
                   variant="outline"
                   spacing={0}
-                  className="max-w-full"
+                  className="max-w-full items-stretch"
                   value={scope}
                   onValueChange={(value) => {
                     if (!value || value === scope) return;
@@ -938,13 +940,13 @@ export function ModelReplaceDialog({
                 >
                   <ToggleGroupItem
                     value="team"
-                    className="shrink whitespace-normal max-md:min-h-11"
+                    className="h-auto min-h-7 shrink py-1 whitespace-normal"
                   >
                     {t("This team only")}
                   </ToggleGroupItem>
                   <ToggleGroupItem
                     value="all"
-                    className="shrink whitespace-normal max-md:min-h-11"
+                    className="h-auto min-h-7 shrink py-1 whitespace-normal"
                   >
                     {t("All teams")}
                   </ToggleGroupItem>
@@ -1074,7 +1076,7 @@ export function ModelReplaceDialog({
           </fieldset>
         </DialogBody>
         {(conflicts || failed) && (
-          <div className="max-h-[25dvh] shrink-0 overflow-y-auto max-md:[&_button]:min-h-11">
+          <div className={`${dialogScrollClass} max-h-[25dvh] shrink-0`}>
             <InlineAlertBanner
               message={
                 conflicts && !failed

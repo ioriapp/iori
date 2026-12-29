@@ -242,9 +242,6 @@ function readViewState(value: unknown): FilesViewState {
 
 const isMarkdown = (path?: string) => /\.(md|markdown)$/iu.test(path ?? "");
 
-const toolbarButtonClass =
-  "size-6 mobile:size-11 [@media(pointer:coarse)]:size-11";
-
 // Search stays closest to More when the list narrows. The visual order of
 // the other buttons is independent of the order in which they move to More.
 const toolbarPriority = [
@@ -274,7 +271,13 @@ function useFilesToolbar(mobile: boolean) {
       for (const button of buttons) {
         const width = button.getBoundingClientRect().width;
         if (!width) break;
-        space -= width + (visible ? gap : 0);
+        // The button's border box excludes its transparent touch margins.
+        const style = getComputedStyle(button);
+        space -=
+          width +
+          parseFloat(style.marginLeft) +
+          parseFloat(style.marginRight) +
+          (visible ? gap : 0);
         if (space < 0) break;
         visible++;
       }
@@ -1021,6 +1024,7 @@ function FilesWorkspace({
     setJumpRequest((jump) => (jump?.path === active ? jump : undefined));
     setInfoError(undefined);
     setMobileEditing(false);
+    setInitialMarkdown(undefined);
     setEditorStatus(undefined);
     setEditorInfo(undefined);
     setReadLanguage(undefined);
@@ -1137,6 +1141,24 @@ function FilesWorkspace({
 
   const current = info?.path === active ? info : undefined;
   const markdown = isMarkdown(active) && current?.kind === "text";
+  const [initialMarkdown, setInitialMarkdown] = useState<string>();
+  useEffect(() => {
+    if (!activeKey || !markdown || !position) return;
+    if (initialMarkdown === activeKey) return;
+    setInitialMarkdown(activeKey);
+    if (current.sizeBytes === 0) {
+      updatePosition((value) => ({ ...value, source: true }));
+      if (coarsePointer) setMobileEditing(true);
+    }
+  }, [
+    activeKey,
+    markdown,
+    position,
+    current,
+    coarsePointer,
+    updatePosition,
+    initialMarkdown,
+  ]);
   const tooLarge =
     markdown && (current?.sizeBytes ?? 0) > MAX_RENDERED_MARKDOWN_BYTES;
   const markdownLabel = tooLarge
@@ -1144,7 +1166,12 @@ function FilesWorkspace({
     : position?.source
       ? t("Show rendered")
       : t("Show source");
-  const rendered = markdown && !tooLarge && position && !position.source;
+  const rendered =
+    markdown &&
+    !tooLarge &&
+    position &&
+    !position.source &&
+    (current.sizeBytes !== 0 || initialMarkdown === activeKey);
   const jump = jumpRequest?.path === active ? jumpRequest : undefined;
   const appliedJump = useRef<number>(undefined);
   // Search and Terminal links may arrive before the saved mode or the file size.
@@ -1577,9 +1604,8 @@ function FilesWorkspace({
     return (
       <Button
         variant="ghost"
-        size="icon"
+        size="icon-xs"
         className={cn(
-          toolbarButtonClass,
           !visible && "invisible absolute",
           name === "sort" && sortOrder === "modified" && "text-primary",
           name === "search" &&
@@ -1652,8 +1678,7 @@ function FilesWorkspace({
           <DropdownMenuTrigger asChild>
             <Button
               variant="ghost"
-              size="icon"
-              className={toolbarButtonClass}
+              size="icon-xs"
               aria-label={t("More actions")}
               title={t("More actions")}
               data-iori-action="files-toolbar-more"
@@ -1844,69 +1869,24 @@ function FilesWorkspace({
     </>
   );
 
-  const header = active && (
-    <div
+  // Reserve the status width so autosave cannot move the toolbar to a new line.
+  const savingStatus = canEditText && (
+    <span
       className={cn(
-        "flex min-w-0 flex-none items-center gap-x-1 border-b border-border px-1.5",
-        current?.kind === "image"
-          ? "min-h-9 flex-wrap mobile:min-h-11 pointer-coarse:min-h-11"
-          : "h-9 mobile:h-11 pointer-coarse:h-11",
+        "px-1.5 text-2xs text-muted-foreground",
+        !editorStatus?.saving && "invisible",
       )}
-      data-iori-part="file-header"
+      data-iori-part="file-edit-status"
     >
-      <PathMenu
-        path={current?.absolutePath ?? active}
-        onProperties={(trigger) => showProperties(active, trigger)}
-        relativePath={standalone ? undefined : active}
-        locale={locale}
-        actions={[
-          ...(standalone ? openTabAction(active) : []),
-          ...fileActions(active),
-          ...revealAction(
-            current?.absolutePath ??
-              standalone?.absolutePath ??
-              joinHostPath(root, active),
-          ),
-          saveAction(active),
-        ]}
-      >
-        <nav
-          className={cn(
-            "grid min-w-0 grid-cols-1 items-center px-1 text-xs whitespace-nowrap text-muted-foreground mobile:min-h-10 [@media(pointer:coarse)]:min-h-10",
-            standalone ? "flex-1" : "flex-initial",
-            current?.kind === "image" && "min-w-[min(10rem,50%)] flex-1",
-          )}
-          tabIndex={-1}
-          title={standalone?.absolutePath ?? active}
-          aria-label={t("Path")}
-        >
-          {standalone ? (
-            <MiddleEllipsis
-              text={standalone.displayPath}
-              className="min-w-0 overflow-hidden text-xs text-muted-foreground"
-            />
-          ) : (
-            <BreadcrumbPath
-              path={active}
-              locale={locale}
-              onSelectDirectory={revealDirectory}
-            />
-          )}
-        </nav>
-      </PathMenu>
-      {current?.kind !== "image" && <span className="flex-1" />}
-      {canEditText && editorStatus?.saving && (
-        <span
-          className="px-1.5 text-2xs text-muted-foreground"
-          data-iori-part="file-edit-status"
-        >
-          {t("Saving")}
-        </span>
-      )}
+      {t("Saving")}
+    </span>
+  );
+  const sourceControls = (
+    <>
       {canEditText && coarsePointer && (
         <Button
           variant={mobileEditing ? "secondary" : "ghost"}
-          className="h-7 min-w-11 gap-1 px-2 text-xs [@media(pointer:coarse)]:min-h-11"
+          className="gap-1 px-2"
           data-iori-action="file-toggle-edit"
           aria-pressed={mobileEditing}
           onClick={() => {
@@ -1931,51 +1911,11 @@ function FilesWorkspace({
           )}
         </Button>
       )}
-      {markdown && (
-        <Button
-          variant="ghost"
-          size="icon"
-          className="aria-pressed:bg-accent aria-pressed:text-accent-foreground mobile:size-10 [@media(pointer:coarse)]:size-10"
-          data-iori-action="markdown-source"
-          aria-pressed={Boolean(position?.source) || tooLarge}
-          disabled={tooLarge || !position}
-          title={markdownLabel}
-          aria-label={markdownLabel}
-          onClick={() => {
-            const toggle = () => {
-              if (position?.source) setJumpRequest(undefined);
-              updatePosition((value) =>
-                value.source
-                  ? {
-                      ...value,
-                      source: false,
-                      markdown: { ...value.markdown, line: value.top + 1 },
-                    }
-                  : {
-                      ...value,
-                      source: true,
-                      ...(jump
-                        ? sourceJumpPosition(jump, current.lineCount)
-                        : {
-                            top: Math.max(0, value.markdown.line - 1),
-                            selection: undefined,
-                          }),
-                      match: undefined,
-                    },
-              );
-            };
-            if (position?.source) guardLeave(toggle);
-            else toggle();
-          }}
-        >
-          {position?.source || tooLarge ? <Eye /> : <Code />}
-        </Button>
-      )}
       {textual && !rendered && (
         <Button
           variant="ghost"
           size="icon"
-          className="aria-pressed:bg-accent aria-pressed:text-accent-foreground mobile:size-10 [@media(pointer:coarse)]:size-10"
+          className="aria-pressed:bg-accent aria-pressed:text-accent-foreground"
           data-iori-action="file-wrap"
           aria-pressed={wrap}
           aria-label={t("Wrap lines")}
@@ -1985,35 +1925,134 @@ function FilesWorkspace({
           <WrapText />
         </Button>
       )}
-      {onFileHistory && current && (
-        <Button
-          variant="ghost"
-          size="icon"
-          className="mobile:size-10 [@media(pointer:coarse)]:size-10"
-          data-iori-action="file-history"
-          aria-label={t("File history")}
-          title={t("File history")}
-          onClick={() => onFileHistory(current.absolutePath)}
+    </>
+  );
+
+  const header = active && (
+    <div
+      className="@container/file-header flex min-h-9 min-w-0 flex-none flex-wrap items-center gap-x-1 border-b border-border px-1.5 mobile:min-h-11 pointer-coarse:min-h-11"
+      data-iori-part="file-header"
+    >
+      <PathMenu
+        path={current?.absolutePath ?? active}
+        onProperties={(trigger) => showProperties(active, trigger)}
+        relativePath={standalone ? undefined : active}
+        locale={locale}
+        actions={[
+          ...(standalone ? openTabAction(active) : []),
+          ...fileActions(active),
+          ...revealAction(
+            current?.absolutePath ??
+              standalone?.absolutePath ??
+              joinHostPath(root, active),
+          ),
+          saveAction(active),
+        ]}
+      >
+        <nav
+          className="grid min-h-7 min-w-[min(8rem,50%)] flex-1 grid-cols-1 items-center px-1 text-xs whitespace-nowrap text-muted-foreground mobile:min-h-touch pointer-coarse:min-h-touch"
+          tabIndex={-1}
+          title={standalone?.absolutePath ?? active}
+          aria-label={t("Path")}
         >
-          <History />
-        </Button>
+          {standalone ? (
+            <MiddleEllipsis
+              text={standalone.displayPath}
+              className="min-w-0 overflow-hidden text-xs text-muted-foreground"
+            />
+          ) : (
+            <BreadcrumbPath
+              path={active}
+              locale={locale}
+              onSelectDirectory={revealDirectory}
+            />
+          )}
+        </nav>
+      </PathMenu>
+      {markdown ? (
+        // Keep the shared toolbar on the first line when editing controls wrap.
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-x-1 empty:hidden @max-lg/file-header:order-last @max-lg/file-header:basis-full">
+          {savingStatus}
+          {sourceControls}
+        </div>
+      ) : (
+        savingStatus
       )}
-      {current?.kind === "image" && (
-        <div ref={setImageTools} className="ml-auto max-w-full" />
-      )}
-      {textual && (
-        <Button
-          variant="ghost"
-          size="icon"
-          className="mobile:size-10 [@media(pointer:coarse)]:size-10"
-          data-iori-action="open-find"
-          aria-label={t("Find")}
-          title={shortcutTitle(t, t("Find"), "Ctrl+F")}
-          onClick={() => request("find")}
-        >
-          <Search />
-        </Button>
-      )}
+      <div
+        className={cn(
+          "ml-auto flex max-w-full flex-wrap items-center justify-end gap-x-1",
+          markdown && "min-h-9 mobile:min-h-11 pointer-coarse:min-h-11",
+        )}
+      >
+        {!markdown && sourceControls}
+        {markdown && (
+          <Button
+            variant="ghost"
+            size="icon"
+            className="aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+            data-iori-action="markdown-source"
+            aria-pressed={Boolean(position?.source) || tooLarge}
+            disabled={tooLarge || !position}
+            title={markdownLabel}
+            aria-label={markdownLabel}
+            onClick={() => {
+              const toggle = () => {
+                if (position?.source) setJumpRequest(undefined);
+                updatePosition((value) =>
+                  value.source
+                    ? {
+                        ...value,
+                        source: false,
+                        markdown: { ...value.markdown, line: value.top + 1 },
+                      }
+                    : {
+                        ...value,
+                        source: true,
+                        ...(jump
+                          ? sourceJumpPosition(jump, current.lineCount)
+                          : {
+                              top: Math.max(0, value.markdown.line - 1),
+                              selection: undefined,
+                            }),
+                        match: undefined,
+                      },
+                );
+              };
+              if (position?.source) guardLeave(toggle);
+              else toggle();
+            }}
+          >
+            {position?.source || tooLarge ? <Eye /> : <Code />}
+          </Button>
+        )}
+        {onFileHistory && current && (
+          <Button
+            variant="ghost"
+            size="icon"
+            data-iori-action="file-history"
+            aria-label={t("File history")}
+            title={t("File history")}
+            onClick={() => onFileHistory(current.absolutePath)}
+          >
+            <History />
+          </Button>
+        )}
+        {current?.kind === "image" && (
+          <div ref={setImageTools} className="ml-auto max-w-full" />
+        )}
+        {textual && (
+          <Button
+            variant="ghost"
+            size="icon"
+            data-iori-action="open-find"
+            aria-label={t("Find")}
+            title={shortcutTitle(t, t("Find"), "Ctrl+F")}
+            onClick={() => request("find")}
+          >
+            <Search />
+          </Button>
+        )}
+      </div>
     </div>
   );
 
@@ -2211,22 +2250,49 @@ function FilesWorkspace({
     body = <ReadingEmpty title={t("This is a folder")} />;
   else
     body = (
-      <ReadingEmpty
-        state={current.kind === "binary" ? "binary-file" : "unsupported-file"}
-        title={
-          current.kind === "binary"
-            ? t("This file cannot be shown as text")
-            : t("This format cannot be displayed")
-        }
-        description={[
-          current.mimeType,
-          current.sizeBytes === undefined
-            ? undefined
-            : formatBytes(current.sizeBytes, locale),
-        ]
-          .filter(Boolean)
-          .join(" · ")}
-      />
+      <div className="flex min-h-0 flex-1 flex-col items-center overflow-auto p-4">
+        <div className="my-auto">
+          <ReadingEmpty
+            compact
+            state={
+              current.kind === "binary" ? "binary-file" : "unsupported-file"
+            }
+            title={
+              current.kind === "binary"
+                ? t("This file cannot be shown as text")
+                : t("This format cannot be displayed")
+            }
+            description={[
+              current.mimeType,
+              current.sizeBytes === undefined
+                ? undefined
+                : formatBytes(current.sizeBytes, locale),
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          />
+          <div className="flex flex-wrap justify-center gap-2">
+            {[
+              saveAction(current.path),
+              ...fileActions(current.path).slice(0, 1),
+            ].map((action) => (
+              <Button
+                key={action.action}
+                variant="outline"
+                disabled={action.disabled}
+                onClick={(event) =>
+                  action.openInEditor
+                    ? action.openInEditor(undefined, event.currentTarget)
+                    : void action.run()
+                }
+              >
+                {action.icon}
+                {action.label}
+              </Button>
+            ))}
+          </div>
+        </div>
+      </div>
     );
 
   const editorFile =
@@ -2376,10 +2442,7 @@ function FilesWorkspace({
             <Button
               variant="ghost"
               size="icon"
-              className={cn(
-                "mx-0.5 ml-1 aria-pressed:bg-accent aria-pressed:text-accent-foreground [@media(pointer:coarse)]:size-11",
-                (narrow || isMobile) && "mx-0 size-11",
-              )}
+              className="aria-pressed:bg-accent aria-pressed:text-accent-foreground"
               data-iori-action={narrow ? "reading-back" : "toggle-file-list"}
               aria-label={
                 narrow
@@ -2572,6 +2635,7 @@ function FilesWorkspace({
       {!standalone && (
         <>
           <FileCreateDialog
+            root={root}
             open={Boolean(createTarget)}
             kind={createTarget?.kind ?? "file"}
             parentFolder={createTarget?.parentFolder ?? ""}
@@ -2584,6 +2648,7 @@ function FilesWorkspace({
             }
           />
           <FileRenameDialog
+            key={renameTarget?.path}
             target={renameTarget}
             locale={locale}
             onOpenChange={(open) => {
@@ -2709,7 +2774,6 @@ function FilesWorkspace({
           <div className="flex flex-none items-center gap-1.5">
             <Button
               variant="outline"
-              className="mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
               disabled={excludeUndoing}
               data-iori-action="files-exclude-undo"
               onClick={() => void undoExclude()}
@@ -2720,7 +2784,6 @@ function FilesWorkspace({
               variant="ghost"
               size="icon"
               aria-label={t("Close")}
-              className="mobile:size-11 [@media(pointer:coarse)]:size-11"
               data-iori-action="files-exclude-toast-close"
               onClick={dismissExcludeToast}
             >

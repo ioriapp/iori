@@ -135,6 +135,60 @@ test(
 );
 
 test(
+  "Gitで現在のブランチが既定なら比較元を自分で選べる",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    git(app.folder, "branch", "feature");
+    await openReading(page, app, false, "git");
+    await page.locator('[data-iori-action="git-scope-branch"]').click();
+    const base = page.locator('[data-iori-field="git-base-branch"]');
+    await expect(base).toHaveText("Select a branch");
+    await base.click();
+    await page.getByRole("option", { name: "feature" }).click();
+    await expect(base).toHaveText("feature");
+  },
+);
+
+test(
+  "別のworktreeを表示中のGitからCLIを起動すると表示先だけに開始画面が開く",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    const feature = app.folder + "-feature";
+    git(app.folder, "worktree", "add", "-b", "feature", feature);
+    await app.files({ "a.txt": "Review this\n" });
+    await openReading(page, app, false, "git");
+    const selectFeature = page.getByRole("button", {
+      name: "feature",
+      exact: true,
+    });
+    await selectFeature.click();
+    await page.getByRole("button", { name: "New tab", exact: true }).click();
+    const start = page.locator('[data-iori-view="workspace-start"]');
+    await start.getByRole("button", { name: "Git", exact: true }).click();
+    await page.locator('[data-iori-field="git-worktree"]').click();
+    await page.locator(`[data-iori-worktree-choice="${app.folder}"]`).click();
+    await addComment(diffFile(page, "a.txt"), "Review");
+    await page.getByRole("button", { name: "Send comments to Agent" }).click();
+    await page.getByRole("button", { name: "Launch CLI" }).click();
+    const current = page.locator("[data-iori-current-worktree-path]");
+    await expect(current).toHaveAttribute(
+      "data-iori-current-worktree-path",
+      app.folder,
+    );
+    await expect(start).toBeVisible();
+    await selectFeature.click();
+    await expect(current).toHaveAttribute(
+      "data-iori-current-worktree-path",
+      feature,
+    );
+    await expect(diffFile(page, "a.txt")).toContainText("Review");
+    await expect(page.locator('[data-iori-tab-kind="start"]')).toHaveCount(0);
+  },
+);
+
+test(
   "Gitでブランチ全体差分・ツリー表示・確認済み・構文色分け・並べて表示・行コメント・Filesで開くを使える",
   { tag: "@desktop" },
   async ({ page, registeredApp: app }) => {
@@ -164,9 +218,9 @@ test(
     await expect(file).toContainText("answer");
     await expect(file.locator("[data-syntax]").first()).toBeVisible();
 
-    const viewed = file.getByRole("checkbox", { name: "Viewed" });
+    const viewed = file.getByRole("button", { name: "Viewed" });
     await viewed.click();
-    await expect(viewed).toBeChecked();
+    await expect(viewed).toHaveAttribute("aria-pressed", "true");
     await expect(file).not.toContainText("answer");
     await expect(
       page.locator('[data-iori-part="git-viewed-count"]'),
@@ -190,6 +244,48 @@ test(
 );
 
 test(
+  "24ファイルの差分で画面外の検索結果を前後に移動しても一致箇所が見える",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    await app.files(
+      Object.fromEntries(
+        Array.from({ length: 24 }, (_, i) => [
+          `file-${String(i).padStart(2, "0")}.txt`,
+          "context\n".repeat(100) +
+            (i === 4 || i === 23 ? "needle\n" : "end\n"),
+        ]),
+      ),
+    );
+    git(app.folder, "add", ".");
+    await openReading(page, app, false, "git");
+    const find = page.getByRole("textbox", { name: "Find", exact: true });
+    const bar = page.getByRole("search").filter({ has: find });
+    const checkMatches = async (selector: string) => {
+      await page.getByRole("button", { name: "Find in diff" }).click();
+      await find.fill("needle");
+      const expectHit = async (number: number, path: string) => {
+        await expect(bar).toContainText(`${number}/2`);
+        const hit = diffFile(page, path)
+          .locator(selector)
+          .locator('[data-iori-part="search-current"]');
+        await expect(hit).toHaveText("needle");
+        await expect(hit).toBeInViewport();
+      };
+      await expectHit(1, "file-04.txt");
+      await find.press("Enter");
+      await expectHit(2, "file-23.txt");
+      await find.press("Shift+Enter");
+      await expectHit(1, "file-04.txt");
+      await find.press("Escape");
+    };
+    await checkMatches('[data-iori-scroll="git-diff-body"]');
+    await page.getByRole("button", { name: "Side by side" }).click();
+    await checkMatches('[data-iori-scroll="git-diff-split"]');
+  },
+);
+
+test(
   "作業ツリーのツリー表示・絞り込み・確認済みが動作し、無関係なファイル変更で確認済みが外れない",
   { tag: "@desktop" },
   async ({ page, registeredApp: app }) => {
@@ -199,12 +295,28 @@ test(
     await writeFile(join(app.folder, "notes.md"), "# Updated notes\n");
 
     await openReading(page, app, false, "git");
-    const viewedCheckbox = page.locator(
+    const viewedToggle = page.locator(
       '[data-iori-action="git-toggle-viewed"][data-path="notes.md"]',
     );
     await expect(diffFile(page, "notes.md")).toContainText("Updated notes");
-    await viewedCheckbox.click();
-    await expect(viewedCheckbox).toBeChecked();
+    await page.getByRole("button", { name: "Find in diff" }).click();
+    const find = page.getByRole("textbox", { name: "Find", exact: true });
+    await find.fill("e");
+    const bar = page.getByRole("search").filter({ has: find });
+    await expect(bar).toContainText(/1\/[2-9]/u);
+    await find.press("Enter");
+    await expect(bar).toContainText(/2\/[2-9]/u);
+    await find.fill("export");
+    await expect(bar).toContainText("1/1");
+    await expect(
+      diffFile(page, "src/one.ts").locator('[data-iori-part="search-current"]'),
+    ).toHaveText("export");
+    await find.press("Escape");
+    await expect(page.locator('[data-iori-part="search-current"]')).toHaveCount(
+      0,
+    );
+    await viewedToggle.click();
+    await expect(viewedToggle).toHaveAttribute("aria-pressed", "true");
     await expect(
       page.locator('[data-iori-part="git-viewed-count"]'),
     ).toHaveText("Viewed 1/2");
@@ -224,10 +336,10 @@ test(
     await expect(diffFile(page, "src/one.ts")).toContainText(
       "export const a = 2;",
     );
-    await expect(viewedCheckbox).toBeChecked();
+    await expect(viewedToggle).toHaveAttribute("aria-pressed", "true");
 
     await app.files({ "notes.md": "# Changed again\nline 2\n" });
-    await expect(viewedCheckbox).not.toBeChecked();
+    await expect(viewedToggle).toHaveAttribute("aria-pressed", "false");
   },
 );
 
@@ -363,6 +475,12 @@ test(
         message.y + message.height,
       );
       await expect(commitSubmit).toBeDisabled();
+      await expect(
+        page.getByRole("button", { name: "Stage all and commit" }),
+      ).toBeEnabled();
+      await expect(
+        page.getByRole("button", { name: "Publish branch" }),
+      ).toBeVisible();
 
       // Stage only the first hunk of multi.txt; also check Split diff divider resize.
       await page
@@ -459,6 +577,7 @@ test(
       await expect(action("pull")).toBeDisabled();
       await action("push").click();
       await expect(remote).toHaveAttribute("data-has-upstream", "true");
+      await expect(page.getByText("push completed.")).toBeVisible();
       action = await gitRemoteActions(page);
       await expect(action("pull")).toBeEnabled();
       await action("pull").press("Escape");
@@ -494,6 +613,7 @@ test(
       await action("fetch").click();
       const branch = remote.locator('[data-iori-part="git-branch-state"]');
       await expect(branch).toContainText("↓1");
+      await expect(page.getByText("fetch completed.")).toBeVisible();
       action = await gitRemoteActions(page);
       await action("pull").click();
       await expect(branch).not.toContainText("↓1");
@@ -592,8 +712,8 @@ test(
     await openReading(page, app, false, "git");
     const staged = diffFile(page, "notes.md", "staged");
     const pending = diffFile(page, "notes.md", "unstaged");
-    const stagedCheck = staged.getByRole("checkbox");
-    const pendingCheck = pending.getByRole("checkbox");
+    const stagedCheck = staged.getByRole("button", { name: "Viewed" });
+    const pendingCheck = pending.getByRole("button", { name: "Viewed" });
     const count = page.locator('[data-iori-part="git-viewed-count"]');
     await expect(staged).toContainText("Staged version");
     await expect(pending).toContainText("Pending version");
@@ -603,15 +723,17 @@ test(
     await expect(pending).not.toContainText("Review index");
     await expect(staged).not.toContainText("Review pending");
     await stagedCheck.click();
-    await expect(stagedCheck).toBeChecked();
-    await expect(pendingCheck).not.toBeChecked();
+    await expect(stagedCheck).toHaveAttribute("aria-pressed", "true");
+    await expect(pendingCheck).toHaveAttribute("aria-pressed", "false");
     await expect(count).toHaveText("Viewed 1/2");
     await pendingCheck.click();
     await expect(count).toHaveText("Viewed 2/2");
     await page.getByRole("button", { name: "Branch diff" }).click();
     const branch = diffFile(page, "notes.md");
     await expect(branch).toContainText("Pending version");
-    await expect(branch.getByRole("checkbox")).not.toBeChecked();
+    await expect(
+      branch.getByRole("button", { name: "Viewed" }),
+    ).toHaveAttribute("aria-pressed", "false");
     await expect(
       branch.locator('[data-iori-part="diff-comment-card"]'),
     ).toHaveCount(0);
@@ -621,8 +743,8 @@ test(
     await expect(count).toHaveText("Viewed 2/2");
     await app.files({ "notes.md": "Revised version\n" });
     await expect(pending).toContainText("Revised version");
-    await expect(pendingCheck).not.toBeChecked();
-    await expect(stagedCheck).toBeChecked();
+    await expect(pendingCheck).toHaveAttribute("aria-pressed", "false");
+    await expect(stagedCheck).toHaveAttribute("aria-pressed", "true");
     await expect(count).toHaveText("Viewed 1/2");
   },
 );
@@ -738,7 +860,7 @@ test(
         .getByText("line-425", { exact: true }),
     ).toBeInViewport();
     await expect(header).toBeInViewport({ ratio: 1 });
-    await header.getByRole("checkbox").click();
+    await header.getByRole("button", { name: "Viewed" }).click();
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
     await expect(header).toBeInViewport({ ratio: 1 });
     await expect(next.getByText("Beginning of next file")).toBeInViewport();
@@ -824,7 +946,9 @@ test(
     await app.files({ "notes.md": "Review me\n" });
     const tabs = await openGitWithFiles(page, app);
     const count = page.locator('[data-iori-part="git-viewed-count"]');
-    await diffFile(page, "notes.md").getByRole("checkbox").click();
+    await diffFile(page, "notes.md")
+      .getByRole("button", { name: "Viewed" })
+      .click();
     await expect(count).toHaveText("Viewed 1/1");
     await app.setOffline(true);
     await tabs.files.click();
@@ -863,7 +987,7 @@ test(
       page.locator('[data-iori-part="git-viewed-count"]'),
     ).toHaveText("Viewed 0/51");
     await app.faults.clear();
-    await expect(check).toBeChecked();
+    await expect(check).toHaveAttribute("aria-pressed", "true");
   },
 );
 
@@ -1090,6 +1214,45 @@ test(
     await expect(
       file.getByRole("textbox", { name: "Comment", exact: true }),
     ).toBeFocused();
+  },
+);
+
+test(
+  "ステージした長い差分に下から戻るときに操作した分だけ移動する",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    await app.files({
+      "a.txt": "context\n".repeat(180) + "End of first file\n",
+      "b.txt": "Start of second file\n",
+    });
+    git(app.folder, "add", "a.txt", "b.txt");
+    await openReading(page, app, false, "git");
+    const scrollBack = async () => {
+      const first = diffFile(page, "a.txt");
+      await expect(
+        first.getByRole("button", { name: "Unstage hunk" }),
+      ).toBeInViewport();
+      await change(page, "b.txt").click();
+      const last = diffFile(page, "b.txt");
+      await expect(last.getByText("Start of second file")).toBeInViewport();
+      const stream = page.locator('[data-iori-scroll="git-diff"]');
+      const top = (await stream.boundingBox())!.y;
+      expect((await last.boundingBox())!.y).toBeCloseTo(top, 0);
+      await stream.hover();
+      const distance = 120;
+      await page.mouse.wheel(0, -distance);
+      await expect(first.getByText("End of first file")).toBeInViewport();
+      await expect(change(page, "a.txt")).toHaveAttribute(
+        "aria-current",
+        "true",
+      );
+      expect((await last.boundingBox())!.y).toBeCloseTo(top + distance, 0);
+    };
+    await scrollBack();
+    await page.getByRole("button", { name: "Side by side" }).click();
+    await change(page, "a.txt").click();
+    await scrollBack();
   },
 );
 

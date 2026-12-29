@@ -277,7 +277,7 @@ export function SettingsNav({
       {scope === "host" && (
         <>
           <div className="flex flex-col gap-1.5">
-            {updateCount > 0 && (
+            {hosts.length > 1 && updateCount > 0 && (
               <Button
                 className="h-auto min-h-7 whitespace-normal"
                 onClick={onBulkUpdate}

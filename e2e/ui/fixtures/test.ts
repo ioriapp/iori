@@ -53,7 +53,12 @@ export type HostFixture = Omit<Started, "deviceId" | "url"> & {
   start(): Promise<void>;
   restart(options?: { stopDaemon?: boolean }): Promise<void>;
   releaseAsset(): Promise<void>;
-  forge(options?: { log?: string; pr?: "detail" | "create" }): Promise<{
+  forge(options?: {
+    issueCount?: number;
+    jobNames?: string[];
+    log?: string;
+    pr?: "detail" | "create";
+  }): Promise<{
     origin: string;
     repository: string;
     worktree: string;

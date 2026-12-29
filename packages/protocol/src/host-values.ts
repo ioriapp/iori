@@ -326,7 +326,7 @@ export interface ForgeStatus {
   };
   /** `other`: only states iori does not know; `word` is the Forge's word. */
   checks?: {
-    state: "passed" | "failed" | "running" | "other";
+    state: "passed" | "failed" | "running" | "cancelled" | "other";
     url: string;
     word?: string;
   };

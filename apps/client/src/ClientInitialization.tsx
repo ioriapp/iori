@@ -74,7 +74,7 @@ export function ClientInitialization({
           </p>
         )}
         {error && (
-          <div className="flex flex-wrap gap-2 max-md:[&>button]:min-h-11 [@media(pointer:coarse)]:[&>button]:min-h-11">
+          <div className="flex flex-wrap gap-2">
             <Button
               onClick={() => void onRetry()}
               data-iori-action="retry-initial"

@@ -1,12 +1,12 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
 import type { CliSummary } from "@iori/protocol";
 import { connection } from "../connection.ts";
 import { Button } from "../components/ui/button.tsx";
 import { Textarea } from "../components/ui/textarea.tsx";
 import {
   Collapsible,
+  CollapsibleChevron,
   CollapsibleContent,
   CollapsibleTrigger,
 } from "../components/ui/collapsible.tsx";
@@ -183,17 +183,7 @@ export function DefinitionFileDisclosure({
               {t(definitionFileLabels[file.kind])}
             </span>
           </span>
-          {open ? (
-            <ChevronDown
-              className="size-3.5 shrink-0 text-muted-foreground"
-              aria-hidden="true"
-            />
-          ) : (
-            <ChevronRight
-              className="size-3.5 shrink-0 text-muted-foreground"
-              aria-hidden="true"
-            />
-          )}
+          <CollapsibleChevron open={open} muted />
         </Button>
       </CollapsibleTrigger>
       <CollapsibleContent className="min-w-0 px-2 pt-1 pb-2.5">

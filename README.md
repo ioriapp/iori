@@ -19,9 +19,9 @@ The desktop app and self-hosted WebUI (browser or PWA) connect to **iori Host** 
   </picture>
 </p>
 
-Work continues on the Host when you close the app. **Attention** collects only actions awaiting your approval and questions awaiting your reply. You can switch the interface to Japanese.
+Work continues on the Host when you close the app. **Attention** collects pending approvals, unanswered questions, and tasks with no available candidate. You can switch the interface to Japanese.
 
-On your phone, use the extra keys below the terminal and attach images. Enable [Web Push](guides/self-hosted-webui.md#push-notifications) to receive notifications when the WebUI is closed.
+On your phone, use the extra keys below the terminal and attach images. Enable [Web Push](guides/self-hosted-webui.md#push-notifications) to receive notifications when the WebUI is closed. Under **Settings → This browser → Display → Row height**, choose **Small**, **Medium** (the default), or **Large**.
 
 ## How it works
 
@@ -53,6 +53,8 @@ Define your Team’s roles and choose a CLI and model for each one.
 
 For example, Claude Code coordinates the Team as the **Orchestrator**. It assigns implementation to a **Worker** (Codex) and review to a **Reviewer** (another Claude Code session). Once the Orchestrator accepts both reports and the changes, you can check the result yourself in Web Preview.
 
+To check the Team’s plan and progress, select the **Board** row directly below the Orchestrator’s conversation in the desktop sidebar or the work list on your phone.
+
 <details open>
 <summary>Watch the Team at work (23 seconds)</summary>
 
@@ -74,7 +76,7 @@ You can also choose models for research, UI design, or acceptance testing based 
 </picture>
 
 - **Roles and difficulty.** For each role and difficulty level, choose the model, reasoning effort, speed, and CLI-specific options such as web search, MCP for external tools, and subagents. Replace a model across Teams or restore earlier settings from history.
-- **Records.** Compare first-pass acceptance rates, revision requests, and elapsed time by role. Where available, token usage and cache hit rates can also help you refine model assignments.
+- **Records.** Compare first-pass acceptance rates, revision requests, and elapsed time by role. Select a point on the chart to see the tasks that candidate handled. If points overlap, choose a candidate from the list. You can also compare token usage and cache hit rates where available.
 
 ### Switch candidates automatically based on quota
 
@@ -98,9 +100,13 @@ flowchart LR
 
 Create a Git worktree right from iori and start working in a separate folder for each task. That way, several AI agents can work at once without mixing their changes.
 
-Leave comments on individual lines in the diff, then copy feedback from multiple files into a single draft message to your AI agent. **Nothing is sent automatically. You can review the message before sending it.**
+In Git’s **Changes** and **History** tabs, press `Ctrl+F` (`Cmd+F` on macOS) to search across files in the diff. In **Changes**, use the eye icon on the right to mark a file as **Viewed** and collapse its diff. Leave comments on individual lines, then copy feedback from multiple files into a single draft message to your AI agent. **Nothing is sent automatically. You can review the message before sending it.**
 
-Connect **GitHub, Forgejo, or Gitea** to do the same with pull request (PR) review comments and log excerpts from failed builds and tests in continuous integration (CI). You can also start work by creating a worktree directly from an issue, review and create PRs, search CI logs, and rerun or cancel CI jobs where supported.
+Connect **GitHub, Forgejo, or Gitea** to do the same with pull request (PR) review comments and log excerpts from failed builds and tests in continuous integration (CI).
+
+- **Issues.** Search by part of a title or by number. Select **Load more** to search the next page, then select **Start with this Issue** to create a worktree.
+- **PR / CI.** Open this tab from **Start** on desktop or **+** on mobile to create your first PR. When available, the latest commit subject and the repository’s PR template fill in the title and body. Uncommitted changes are excluded. For supported drafts, select **Ready for review** when you’re ready to request feedback.
+- **CI.** Open the log to jump to the first error. Where supported, you can rerun failed jobs, rerun all jobs, or cancel a run in progress.
 
 ## Share Web Preview with an AI agent
 
@@ -170,11 +176,11 @@ On a PC, use **split panes** to follow several Agents side by side or stack thei
   <img src="docs/images/workspace-split-dark.png" alt="A conversation with Claude Code on the left, the file tree and code for the dark mode toggle in Files at the top right, and the Team’s progress on the Board at the bottom right">
 </picture>
 
-- **Files** shows Git badges in the file tree and pauses autosave on conflicting external edits. Open `README.md:10-20` from the terminal to highlight the relevant blocks in rendered Markdown. Download a folder as a ZIP file.
+- **Files** shows Git badges in the file tree and pauses autosave when external changes conflict with unsaved edits. Select **Show diff** to compare the two before reloading or overwriting the file. Open `README.md:10-20` from the terminal to highlight the relevant blocks in rendered Markdown. Download a folder as a ZIP file.
 - **External editors.** The desktop app opens files, folders, or specific lines locally or on a remote Host over SSH in VS Code and its variants or Zed, with additional local support for Sublime Text and JetBrains IDEs. This feature is unavailable on mobile and in the WebUI.
-- **Snippets and Quick Open.** Save frequently used prompts and commands, then search them across connected Hosts with `Ctrl+Shift+E` or the mobile key bar. Fill in placeholders like `{{name}}` each time you use a snippet. Keep secrets out of snippets because they’re stored on the Host. Press `Ctrl+Shift+K` to jump to a worktree, terminal, or PR across Hosts.
+- **Snippets and Quick Open.** Save frequently used prompts and commands, then search them across connected Hosts with `Ctrl+Shift+E` or the mobile key bar. Fill in placeholders like `{{name}}` each time you use a snippet. Keep secrets out of snippets because they’re stored on the Host. Press `Ctrl+Shift+K` to jump to a worktree, terminal, or PR across Hosts. Start typing to find Records, Automations, Teams, AI Agents, and Settings by Host, or Issues by repository.
 - **Ports and commands.** Each worktree gets 10 consecutive ports, with the first port in the `IORI_PORT` environment variable. Opening a remote `localhost` link in the desktop app forwards the port automatically. Save commands to run again or set commands to run after worktree creation and before removal.
-- **Automations** start a CLI or Team on a schedule or via a LAN or VPN webhook. Once you enable the issue trigger, it runs when the account linked to the Host applies the specified label to an open issue.
+- **Automations** start a CLI or Team on a schedule or via a LAN or VPN webhook. For **Once**, choose a future date and time. After it runs, you can edit its name or instructions while it stays disabled. After **Run now**, you can open the new conversation directly. When you enable the issue trigger in a Git repository, it runs when the account linked to the Host applies the specified label to an open issue.
 
 ## Guides
 

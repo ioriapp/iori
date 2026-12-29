@@ -1,3 +1,5 @@
+import { connection } from "../connection.ts";
+import { requestIssues } from "../issues/issue-requests.ts";
 import { ItemButton } from "../components/ui/item-button.tsx";
 import { translator } from "../i18n.ts";
 import {
@@ -70,8 +72,12 @@ export type PrView = ForgePrView;
 export type PrCiSummary = { state: ForgeCiState; label: string };
 
 export type PrPaneProps = {
+  hostKey: string;
+  root: string;
+  onLaunchCli?: () => void;
   locale: string;
   prView?: PrView;
+  createdResult?: { url: string; created: boolean };
   loading: boolean;
   error?: { forge?: ForgeReadFailure; message?: string };
   ciSummary?: PrCiSummary;
@@ -216,7 +222,7 @@ function LabelChip({ label }: { label: { name: string; color?: string } }) {
     >
       <span
         aria-hidden="true"
-        className="size-2 shrink-0 rounded-full bg-muted-foreground"
+        className="size-2 shrink-0 rounded-full bg-muted-foreground ring-1 ring-foreground/35"
         style={label.color ? { backgroundColor: label.color } : undefined}
       />
       <span className="truncate">{label.name}</span>
@@ -225,6 +231,8 @@ function LabelChip({ label }: { label: { name: string; color?: string } }) {
 }
 
 function PrDetailView({
+  canReady,
+  onReload,
   pr,
   ciSummary,
   onOpenCi,
@@ -234,9 +242,17 @@ function PrDetailView({
   onOpenInBrowser,
   onOpenChangedFile,
   agentTargets,
+  onLaunchCli,
+  hostKey,
+  root,
   onSendTextToTerminal,
 }: {
   pr: PrDetail;
+  canReady?: boolean;
+  onReload: () => void;
+  hostKey: string;
+  root: string;
+  onLaunchCli?: () => void;
   ciSummary?: PrCiSummary;
   onOpenCi?: () => void;
   canCreateNew?: boolean;
@@ -248,6 +264,8 @@ function PrDetailView({
   onSendTextToTerminal?: (text: string, terminalId?: string) => boolean;
 }) {
   const t = translator(locale);
+  const [makingReady, setMakingReady] = useState(false);
+  const [readyFailed, setReadyFailed] = useState<"send" | "unsupported">();
   const ja = locale.startsWith("ja");
   const [section, setSection] = useState<"overview" | "files" | "comments">(
     "overview",
@@ -266,7 +284,7 @@ function PrDetailView({
   };
 
   return (
-    <div className="@container/pr min-w-0">
+    <div className="@container/pr min-w-0 [&_code]:[font-variant-ligatures:none]">
       <header className="flex flex-col gap-2.5 border-b border-border px-4 py-3 wrap-anywhere short-landscape:py-1">
         <div className="flex flex-wrap items-start justify-between gap-2 short-landscape:flex-nowrap short-landscape:items-center">
           <div className="flex min-w-0 flex-1 basis-48 flex-col gap-1.5 short-landscape:flex-row short-landscape:items-center">
@@ -290,11 +308,61 @@ function PrDetailView({
             </h2>
           </div>
           <div className="flex max-w-full flex-wrap items-center gap-1.5">
+            {pr.state === "draft" && (
+              <>
+                {canReady && (
+                  <Button
+                    pending={makingReady}
+                    onClick={async () => {
+                      setMakingReady(true);
+                      try {
+                        const response = await connection.requestHost(
+                          hostKey,
+                          "forge.pr.ready",
+                          { path: root, number: pr.number },
+                        );
+                        if (response?.ok && response.result.ready) {
+                          onReload();
+                          setReadyFailed(undefined);
+                        } else
+                          setReadyFailed(
+                            !response ||
+                              (!response.ok &&
+                                (response.error.forge?.reason ===
+                                  "unreachable" ||
+                                  response.error.code === "internal_error"))
+                              ? "send"
+                              : "unsupported",
+                          );
+                      } catch {
+                        setReadyFailed("send");
+                      } finally {
+                        setMakingReady(false);
+                      }
+                    }}
+                  >
+                    {t("Ready for review")}
+                  </Button>
+                )}
+                {(!canReady || readyFailed) && (
+                  <span
+                    role="alert"
+                    className="text-xs text-status-failed-text"
+                  >
+                    {t(
+                      canReady && readyFailed === "send"
+                        ? "Could not send. Check the connection and try again."
+                        : "This PR cannot be marked ready here. Open it in your browser.",
+                    )}
+                  </span>
+                )}
+              </>
+            )}
             {canCreateNew && onStartCreateNew && (
               <Button
                 type="button"
                 variant="outline"
-                className="mobile:min-h-11 short-landscape:min-w-11 [@media(pointer:coarse)]:min-h-11"
+                className="short-landscape:min-w-11"
                 data-iori-action="pr-open-create"
                 title={t("Create new PR")}
                 onClick={onStartCreateNew}
@@ -308,7 +376,7 @@ function PrDetailView({
             <Button
               type="button"
               variant="outline"
-              className="mobile:min-h-11 short-landscape:min-w-11 [@media(pointer:coarse)]:min-h-11"
+              className="short-landscape:min-w-11"
               data-iori-action="pr-open-browser"
               title={t("Open in browser")}
               onClick={() => onOpenInBrowser(pr.url)}
@@ -338,17 +406,28 @@ function PrDetailView({
         <div className="overflow-x-auto border-b border-border px-2 @sm/pr:px-4">
           <TabsList
             variant="line"
-            className="w-max border-b-0 mobile:min-h-11 [@media(pointer:coarse)]:min-h-11 [&_button]:px-1.5 mobile:[&_button]:min-h-11 [@media(pointer:coarse)]:[&_button]:min-h-11 @sm/pr:[&_button]:px-2.5 [&_svg]:hidden @sm/pr:[&_svg]:block"
+            className="w-max border-b-0 mobile:min-h-11 [@media(pointer:coarse)]:min-h-11 [&_button]:px-1.5 @sm/pr:[&_button]:px-2.5 [&_svg]:hidden @sm/pr:[&_svg]:block"
           >
-            <TabsTrigger value="overview">{t("Overview")}</TabsTrigger>
-            <TabsTrigger value="files">
+            <TabsTrigger
+              value="overview"
+              className="mobile:min-h-11 pointer-coarse:min-h-11"
+            >
+              {t("Overview")}
+            </TabsTrigger>
+            <TabsTrigger
+              value="files"
+              className="mobile:min-h-11 pointer-coarse:min-h-11"
+            >
               <FileDiff aria-hidden="true" />
               <span>{t("pr.Files")}</span>
               <Badge variant="secondary" className="h-4 px-1 text-2xs">
                 {pr.files.length}
               </Badge>
             </TabsTrigger>
-            <TabsTrigger value="comments">
+            <TabsTrigger
+              value="comments"
+              className="mobile:min-h-11 pointer-coarse:min-h-11"
+            >
               <MessageSquare aria-hidden="true" />
               <span>{t("Comments")}</span>
               <Badge variant="secondary" className="h-4 px-1 text-2xs">
@@ -429,9 +508,8 @@ function PrDetailView({
               {onOpenCi && (
                 <Button
                   type="button"
-                  variant="ghost"
+                  variant="outline"
                   size="xs"
-                  className="mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
                   data-iori-action="pr-open-ci"
                   onClick={onOpenCi}
                 >
@@ -515,7 +593,7 @@ function PrDetailView({
 
         <TabsContent
           value="comments"
-          className="max-w-3xl px-4 py-3"
+          className="min-w-0 px-4 py-3"
           data-iori-part="pr-comments"
         >
           {pr.comments.length === 0 ? (
@@ -538,10 +616,11 @@ function PrDetailView({
                   )}
                 </span>
                 <AgentTargetPicker
-                  className="mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
+                  onLaunchCli={onLaunchCli}
                   targets={agentTargets}
                   locale={locale}
                   label={t("Send all comments to Agent")}
+                  variant="default"
                   actionId="pr-comments-send-all"
                   disabled={!onSendTextToTerminal}
                   onSend={(terminalId) => sendComments(pr.comments, terminalId)}
@@ -578,7 +657,7 @@ function PrDetailView({
                             </span>
                           </div>
                           <AgentTargetPicker
-                            className="mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
+                            onLaunchCli={onLaunchCli}
                             targets={agentTargets}
                             locale={locale}
                             size="xs"
@@ -593,14 +672,43 @@ function PrDetailView({
 
                         {!isReply && comment.path && (
                           <div className="flex flex-col gap-1.5">
-                            <code className="w-fit max-w-full truncate rounded-sm border border-border-subtle bg-muted px-1.5 py-0.5 font-mono text-2xs text-foreground">
-                              {comment.line !== undefined
-                                ? `${comment.path}:${comment.line}`
-                                : comment.path}
-                            </code>
+                            <Button
+                              type="button"
+                              variant="link"
+                              size="xs"
+                              disabled={!onOpenChangedFile}
+                              onClick={() =>
+                                onOpenChangedFile?.(
+                                  comment.path!,
+                                  pr.baseBranch,
+                                )
+                              }
+                              className="w-fit max-w-full"
+                            >
+                              <code className="truncate">
+                                {comment.line !== undefined
+                                  ? `${comment.path}:${comment.line}`
+                                  : comment.path}
+                              </code>
+                            </Button>
                             {hunk && (
                               <pre className="m-0 overflow-x-auto rounded-sm border border-border-subtle bg-muted/50 px-2.5 py-2 font-mono text-2xs leading-relaxed text-foreground">
-                                <code>{hunk}</code>
+                                <code>
+                                  {hunk.split("\n").map((line, i) => (
+                                    <span
+                                      key={i}
+                                      className={cn(
+                                        "block",
+                                        line.startsWith("+") &&
+                                          "text-status-running-text",
+                                        line.startsWith("-") &&
+                                          "text-status-failed-text",
+                                      )}
+                                    >
+                                      {line}
+                                    </span>
+                                  ))}
+                                </code>
                               </pre>
                             )}
                           </div>
@@ -635,7 +743,7 @@ function PrDetailView({
                               )}
                             </span>
                             <AgentTargetPicker
-                              className="mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
+                              onLaunchCli={onLaunchCli}
                               targets={agentTargets}
                               locale={locale}
                               size="xs"
@@ -698,19 +806,19 @@ function createFailureMessage(
 }
 
 function PrCreateForm({
+  hostKey,
+  root,
   prView,
   locale,
-  onReload,
-  onCreated,
   onBackToDetail,
   onOpenIntegrations,
   onOpenWorkspaceSettings,
   onCreatePr,
 }: {
   prView: PrView;
+  hostKey: string;
+  root: string;
   locale: string;
-  onReload: () => void;
-  onCreated: (result: { url: string; created?: boolean }) => void;
   onBackToDetail?: () => void;
   onOpenIntegrations?: () => void;
   onOpenWorkspaceSettings?: () => void;
@@ -727,9 +835,52 @@ function PrCreateForm({
   );
   const initialBase = prView.defaultBranch ?? branchOptions[0] ?? "";
 
-  const [title, setTitle] = useState("");
+  const [title, setTitle] = useState(prView.preview?.subject ?? "");
+  const [comparison, setComparison] = useState(prView.preview);
+  const [issues, setIssues] = useState<
+    Array<{ number: number; title: string }>
+  >([]);
+  const [suggest, setSuggest] = useState(false);
+  useEffect(() => {
+    if (!suggest) return;
+    const controller = new AbortController();
+    void requestIssues(
+      hostKey,
+      "forge.issues.list",
+      { path: root, state: "open", labels: [], page: 1 },
+      controller.signal,
+    )
+      .then((result) => {
+        if (!controller.signal.aborted) setIssues(result.issues);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [hostKey, root, suggest]);
   const [base, setBase] = useState(initialBase);
-  const [body, setBody] = useState("");
+  const [body, setBody] = useState(prView.preview?.template ?? "");
+  useEffect(() => {
+    if (base === prView.preview?.base) {
+      setComparison(prView.preview);
+      return;
+    }
+    const controller = new AbortController();
+    void connection
+      .requestHost(
+        hostKey,
+        "forge.pr",
+        { path: root, previewBase: base },
+        undefined,
+        controller.signal,
+      )
+      .then((response) => {
+        if (!controller.signal.aborted)
+          setComparison(response?.ok ? response.result.preview : undefined);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setComparison(undefined);
+      });
+    return () => controller.abort();
+  }, [base, hostKey, root, prView.preview]);
   const [issueText, setIssueText] = useState("");
   const [draft, setDraft] = useState(true);
   const [pending, setPending] = useState(false);
@@ -745,8 +896,8 @@ function PrCreateForm({
     }
   }, [base, initialBase]);
 
-  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  const handleSubmit = async (event?: FormEvent<HTMLFormElement>) => {
+    event?.preventDefault();
     if (pending) return;
 
     const trimmedTitle = title.trim();
@@ -781,9 +932,7 @@ function PrCreateForm({
         draft,
         ...(issueNumber !== undefined ? { issue: issueNumber } : {}),
       });
-      if (result.ok) {
-        onCreated({ url: result.url, created: result.created });
-      } else {
+      if (!result.ok) {
         setSubmitError({
           message: result.message,
           forge: result.forge,
@@ -883,6 +1032,48 @@ function PrCreateForm({
         </div>
 
         <div className="flex flex-col gap-1.5">
+          {comparison?.base === base && comparison.commits ? (
+            <details className="text-xs">
+              <summary className="cursor-pointer">
+                {t(
+                  comparison.commits.length === 1
+                    ? "1 commit"
+                    : "{count} commits",
+                ).replace(
+                  "{count}",
+                  String(comparison.commits.length) +
+                    (comparison.commitsTruncated ? "+" : ""),
+                )}{" "}
+                · {t("pr.Files")} {comparison.changes}
+              </summary>
+              <ul className="max-h-40 overflow-auto">
+                {comparison.commits.map((row) => (
+                  <li key={row.hash}>
+                    <code>{row.hash}</code> {row.subject}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ) : (
+            <span className="text-xs text-muted-foreground">
+              {t(
+                comparison && comparison.base !== base
+                  ? "Loading"
+                  : "Could not compare these branches.",
+              )}
+            </span>
+          )}
+          {!!prView.preview?.uncommitted && (
+            <p role="status" className="text-xs text-status-waiting-text">
+              {t("{count} uncommitted changes will not be included.").replace(
+                "{count}",
+                String(prView.preview.uncommitted),
+              )}
+            </p>
+          )}
+        </div>
+
+        <div className="flex flex-col gap-1.5">
           <Label htmlFor="pr-create-body">{t("Body")}</Label>
           <Textarea
             id="pr-create-body"
@@ -902,10 +1093,16 @@ function PrCreateForm({
           <Input
             id="pr-create-issue"
             data-iori-field="pr-create-issue"
+            list="pr-open-issues"
+            onFocus={() => setSuggest(true)}
             inputMode="numeric"
             value={issueText}
             aria-invalid={inputError === "issue"}
-            aria-describedby="pr-create-issue-help"
+            aria-describedby={
+              inputError === "issue"
+                ? "pr-create-issue-error"
+                : "pr-create-issue-help"
+            }
             onChange={(event) => {
               setIssueText(event.target.value);
               if (inputError === "issue") setInputError(undefined);
@@ -913,6 +1110,22 @@ function PrCreateForm({
             placeholder="123"
             disabled={pending}
           />
+          <datalist id="pr-open-issues">
+            {issues.map((i) => (
+              <option key={i.number} value={i.number}>
+                {i.title}
+              </option>
+            ))}
+          </datalist>
+          {inputError === "issue" && (
+            <p
+              id="pr-create-issue-error"
+              role="alert"
+              className="text-xs text-status-failed-text"
+            >
+              {t("Enter a positive integer for the Issue number.")}
+            </p>
+          )}
           <p
             id="pr-create-issue-help"
             className="m-0 text-xs text-muted-foreground wrap-anywhere"
@@ -944,18 +1157,14 @@ function PrCreateForm({
           </Label>
         </div>
 
-        {inputError && (
+        {inputError === "title" && (
           <div
             role="alert"
             data-iori-state="pr-create-failed"
             className="flex items-start gap-2 text-xs text-status-failed-text"
           >
             <AlertCircle className="size-3.5 shrink-0" aria-hidden="true" />
-            {t(
-              inputError === "title"
-                ? "Enter a title."
-                : "Enter a positive integer for the Issue number.",
-            )}
+            {t("Enter a title.")}
           </div>
         )}
         {submitError && (
@@ -970,7 +1179,7 @@ function PrCreateForm({
             recovery={{
               onRetry: () => {
                 setSubmitError(undefined);
-                onReload();
+                void handleSubmit();
               },
               onOpenIntegrations,
               onOpenWorkspaceSettings,
@@ -980,7 +1189,6 @@ function PrCreateForm({
         <div className="flex flex-wrap items-center gap-2 pt-1">
           <Button
             type="submit"
-            className="mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
             data-iori-action="pr-create-submit"
             pending={pending}
             disabled={!title.trim()}
@@ -992,7 +1200,6 @@ function PrCreateForm({
               type="button"
               variant="ghost"
               disabled={pending}
-              className="mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
               onClick={onBackToDetail}
             >
               {t("Back to PR")}
@@ -1039,6 +1246,7 @@ function cannotCreateMessage(
 export function PrPane({
   locale,
   prView,
+  createdResult,
   loading,
   error,
   ciSummary,
@@ -1049,17 +1257,13 @@ export function PrPane({
   onOpenInBrowser,
   onOpenChangedFile,
   agentTargets,
+  onLaunchCli,
+  hostKey,
+  root,
   onSendTextToTerminal,
   onCreatePr,
 }: PrPaneProps) {
   const t = translator(locale);
-  const [created, setCreated] = useState<{
-    branch?: string;
-    url: string;
-    created?: boolean;
-  }>();
-  const createdResult =
-    created?.branch === prView?.currentBranch ? created : undefined;
   const [creatingFor, setCreatingFor] = useState<string>();
   const target = JSON.stringify([
     prView?.currentBranch,
@@ -1067,17 +1271,15 @@ export function PrPane({
     prView?.pr?.state,
   ]);
   const creatingNew = creatingFor === target && prView?.canCreate;
-  const shownPr = creatingNew ? undefined : prView?.pr;
+  const awaiting = !!createdResult && prView?.pr?.url !== createdResult.url;
+  const shownPr = awaiting || creatingNew ? undefined : prView?.pr;
   const scroller = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    setCreated(undefined);
-  }, [prView?.currentBranch]);
   useLayoutEffect(() => {
     setCreatingFor(undefined);
   }, [target]);
   useLayoutEffect(() => {
     if (scroller.current) scroller.current.scrollTop = 0;
-  }, [shownPr?.url, prView?.currentBranch]);
+  }, [shownPr?.url, prView?.currentBranch, awaiting]);
   const recovery = {
     onRetry: onReload,
     onOpenIntegrations,
@@ -1152,7 +1354,7 @@ export function PrPane({
         </div>
       )}
 
-      {createdResult && (!prView.pr || prView.pr.url === createdResult.url) && (
+      {createdResult && (
         <div
           role="status"
           className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-status-running-border bg-status-running-bg/35 px-3 py-2 text-xs text-foreground"
@@ -1164,12 +1366,12 @@ export function PrPane({
                 : "PR created.",
             )}
           </span>
-          {!prView.pr && (
+          {awaiting && loading && t("Loading")}
+          {awaiting && (
             <Button
               type="button"
               variant="outline"
               size="xs"
-              className="mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
               onClick={() => onOpenInBrowser(createdResult.url)}
             >
               <ExternalLink aria-hidden="true" />
@@ -1180,6 +1382,11 @@ export function PrPane({
       )}
       {shownPr ? (
         <PrDetailView
+          hostKey={hostKey}
+          root={root}
+          onLaunchCli={onLaunchCli}
+          canReady={prView.canReady}
+          onReload={onReload}
           key={shownPr.url}
           pr={shownPr}
           ciSummary={ciSummary}
@@ -1188,25 +1395,20 @@ export function PrPane({
             prView.canCreate &&
             (shownPr.state === "closed" || shownPr.state === "merged")
           }
-          onStartCreateNew={() => {
-            setCreated(undefined);
-            setCreatingFor(target);
-          }}
+          onStartCreateNew={() => setCreatingFor(target)}
           locale={locale}
           onOpenInBrowser={onOpenInBrowser}
           onOpenChangedFile={onOpenChangedFile}
           agentTargets={agentTargets}
           onSendTextToTerminal={onSendTextToTerminal}
         />
-      ) : prView.canCreate ? (
+      ) : awaiting ? null : prView.canCreate ? (
         <PrCreateForm
+          hostKey={hostKey}
+          root={root}
           key={target}
           prView={prView}
           locale={locale}
-          onReload={onReload}
-          onCreated={(result) =>
-            setCreated({ ...result, branch: prView.currentBranch })
-          }
           onBackToDetail={
             prView.pr ? () => setCreatingFor(undefined) : undefined
           }

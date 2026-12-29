@@ -155,7 +155,7 @@ export function RoleEditorSection({
                 type="button"
                 variant="outline"
                 data-iori-action="candidate-add"
-                className="mobile:h-10 mobile:px-3"
+                className="mobile:px-3"
               >
                 <Plus className="size-3.5" aria-hidden="true" />
                 {t("Add candidate")}

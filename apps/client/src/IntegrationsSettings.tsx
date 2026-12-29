@@ -521,11 +521,9 @@ function ForgeSiteSettings({
           mode={asyncMode}
           t={t}
           compact
-          skeletonRows={2}
+          skeletonRows={1}
           emptyIcon={<Link2 className="size-4" aria-hidden="true" />}
           emptyTitle={t("No sites yet.")}
-          emptyActionLabel={t("Add site")}
-          onEmptyAction={() => open()}
           errorTitle={t("Could not load settings. Retry.")}
           retryLabel={t("Retry")}
           onRetry={() => void load()}
@@ -641,77 +639,86 @@ function ForgeSiteSettings({
                 </div>
               );
             })}
-            {list &&
-              (form && !form.origin ? (
-                <div
-                  className="flex flex-col gap-3 py-3.5"
-                  data-iori-view="site-form"
-                >
-                  <SiteUrlField
-                    t={t}
-                    value={url}
-                    onChange={(value) => {
-                      setUrl(value);
-                      setFormError(undefined);
-                    }}
-                  />
-                  {existingSite && (
-                    <p
-                      role="status"
-                      className="m-0 text-xs leading-relaxed text-foreground wrap-anywhere"
-                    >
-                      {t(
-                        existingSite.token
-                          ? "This site is already listed. You’re replacing the token for {site}."
-                          : "This site is already listed. You’re registering a token for {site}.",
-                      ).replace("{site}", () => existingSite.origin)}
-                    </p>
-                  )}
-                  <TokenField
-                    t={t}
-                    label={
-                      existingSite ? undefined : t("Token for the site to add")
-                    }
-                    value={token}
-                    onChange={(value) => {
-                      setToken(value);
-                      setFormError(undefined);
-                    }}
-                    storage={storage}
-                    os={os}
-                    http={origin?.startsWith("http:") ?? false}
-                  />
-                  <FormActions
-                    t={t}
-                    busy={busy}
-                    dirty={formDirty}
-                    error={formError}
-                    action="site-add-save"
-                    label={
-                      existingSite
-                        ? existingSite.token
-                          ? "Replace token"
-                          : "Register token"
-                        : "Add"
-                    }
-                    onCancel={closeForm}
-                    onSave={() => void save()}
-                  />
-                </div>
-              ) : (
-                <div className="py-3.5">
-                  <Button
-                    variant="outline"
-                    data-iori-action="site-add"
-                    onClick={() => open()}
+            {list && form && !form.origin && (
+              <div
+                className="flex flex-col gap-3 py-3.5"
+                data-iori-view="site-form"
+              >
+                <SiteUrlField
+                  t={t}
+                  value={url}
+                  onChange={(value) => {
+                    setUrl(value);
+                    setFormError(undefined);
+                  }}
+                />
+                {existingSite && (
+                  <p
+                    role="status"
+                    className="m-0 text-xs leading-relaxed text-foreground wrap-anywhere"
                   >
-                    <Plus className="size-3.5" aria-hidden="true" />
-                    {t("Add site")}
-                  </Button>
-                </div>
-              ))}
+                    {t(
+                      existingSite.token
+                        ? "This site is already listed. You’re replacing the token for {site}."
+                        : "This site is already listed. You’re registering a token for {site}.",
+                    ).replace("{site}", () => existingSite.origin)}
+                  </p>
+                )}
+                <TokenField
+                  t={t}
+                  label={
+                    existingSite ? undefined : t("Token for the site to add")
+                  }
+                  value={token}
+                  onChange={(value) => {
+                    setToken(value);
+                    setFormError(undefined);
+                  }}
+                  storage={storage}
+                  os={os}
+                  http={origin?.startsWith("http:") ?? false}
+                />
+                <FormActions
+                  t={t}
+                  busy={busy}
+                  dirty={formDirty}
+                  error={formError}
+                  action="site-add-save"
+                  label={
+                    existingSite
+                      ? existingSite.token
+                        ? "Replace token"
+                        : "Register token"
+                      : "Add"
+                  }
+                  onCancel={closeForm}
+                  onSave={() => void save()}
+                />
+              </div>
+            )}
           </div>
         </AsyncState>
+        {(!form || form.origin) && (
+          <div
+            className={
+              asyncMode === "ready"
+                ? "border-t border-border-subtle py-3.5"
+                : "pb-3"
+            }
+          >
+            <Button
+              variant={asyncMode === "ready" ? "outline" : "default"}
+              disabled={!list}
+              data-iori-action="site-add"
+              onClick={() => open()}
+            >
+              {asyncMode === "ready" && (
+                <Plus className="size-3.5" aria-hidden="true" />
+              )}
+              {t("Add site")}
+            </Button>
+          </div>
+        )}
       </div>
       <Dialog
         open={Boolean(removing)}

@@ -1,10 +1,12 @@
 import type {
   GitDiffInfo,
+  GitDiffSearchMatch,
   GitDiffRow,
   GitDiffSource,
   ReadResultByMethod,
   SyntaxSpan,
 } from "@iori/protocol";
+import { pagesByPriority } from "../reading/paged.ts";
 import type { TextRow, TextSource } from "../reading/TextRows.tsx";
 import {
   ReadConnectionLost,
@@ -23,6 +25,7 @@ type Page = {
   syntax: Map<number, SyntaxSpan[]>;
   syntaxDone: boolean;
 };
+type Replacement = [number, number, number];
 type Shown = { row: number } | { run: number };
 
 /**
@@ -35,7 +38,13 @@ export class DiffDocument implements TextSource {
   #source: GitDiffSource;
   #changed: () => void;
   #pages = new Map<number, Page>();
-  #wanted = { first: 0, last: 0 };
+  #wanted = { first: 0, last: 0, visibleFirst: 0, visibleLast: 0 };
+  #requested = false;
+  #indices?: (index: number) => number[];
+  #visiblePages: number[] = [];
+  #reading = 0;
+  #replacements?: Replacement[];
+  replacements?: Replacement[];
   /** Pages holding the rows on screen; rows hidden in omissions are not read. */
   #wantedPages: number[] = [];
   #running?: AbortController;
@@ -47,6 +56,8 @@ export class DiffDocument implements TextSource {
   #refreshFailed = false;
   #paused = false;
   #expanded = new Set<number>();
+  #omissions: { run: number; row: number; shown: number; hidden: number }[] =
+    [];
   revision: string | undefined;
   contentFingerprint?: string;
   /** Changes when rows, omissions or syntax change within the same revision. */
@@ -73,6 +84,20 @@ export class DiffDocument implements TextSource {
     this.twoColumns = source.kind !== "stage";
   }
 
+  get opening() {
+    return Boolean(this.#opening && !this.#opening.signal.aborted);
+  }
+  get cachedPages() {
+    return this.#pages.size;
+  }
+
+  /** Resume a retained revision without reopening or reloading its pages. */
+  resume(changed: () => void) {
+    this.#changed = changed;
+    this.#paused = false;
+    this.#kick();
+  }
+
   /** Reads the diff again from Git (`refresh`) or takes the Host's current one. */
   open(refresh: boolean) {
     this.#paused = false;
@@ -83,15 +108,45 @@ export class DiffDocument implements TextSource {
     void this.#transport
       .request(
         "git.diffOpen",
-        { root: this.#root, source: this.#source, refresh },
+        {
+          root: this.#root,
+          source: this.#source,
+          refresh,
+          initialRowCount: PAGE_ROWS,
+        },
         controller.signal,
       )
       .then(async (result) => {
         if (controller.signal.aborted) return;
         if (result.revision !== this.revision) {
+          while (result.nextReplacement !== undefined) {
+            const more = await this.#transport.request(
+              "git.diffOpen",
+              {
+                root: this.#root,
+                source: this.#source,
+                replacementStart: result.nextReplacement,
+              },
+              controller.signal,
+            );
+            if (controller.signal.aborted) return;
+            if (more.revision !== result.revision) {
+              this.open(false);
+              return;
+            }
+            result.replacements!.push(...more.replacements!);
+            result.nextReplacement = more.nextReplacement;
+          }
           const pages = new Map<number, Page>();
-          // Recalculate after each read: the user may scroll while refreshing.
-          for (;;) {
+          if (result.initialRows?.length)
+            pages.set(0, {
+              revision: result.revision,
+              rows: result.initialRows,
+              syntax: new Map(),
+              syntaxDone: false,
+            });
+          // Keep the old revision until its visible pages have replacements.
+          while (this.revision) {
             const wanted = this.#pagesFor(result.totalRows, result.collapsed);
             const page = wanted.find((key) => !pages.has(key));
             if (page === undefined) break;
@@ -112,7 +167,6 @@ export class DiffDocument implements TextSource {
         this.#apply(result);
         // The viewport can stay identical across a refresh. Its range
         // callback won't run again for the replacement pages in that case.
-        this.ensure(this.#wanted.first, this.#wanted.last);
         this.error = undefined;
         this.#failed = undefined;
         this.#refreshFailed = false;
@@ -151,6 +205,7 @@ export class DiffDocument implements TextSource {
     this.totalRows = result.totalRows;
     this.info = result.info;
     this.collapsed = result.collapsed;
+    this.#replacements = result.replacements;
     this.hunks = result.hunks ?? [];
     this.patchHunks = result.patchHunks ?? [];
     this.#layout();
@@ -260,35 +315,74 @@ export class DiffDocument implements TextSource {
   #layout() {
     this.rowVersion++;
     let hidden = 0;
-    this.collapsed.forEach(([, length], run) => {
-      if (!this.#expanded.has(run)) hidden += length - 1;
+    this.#omissions = [];
+    this.collapsed.forEach(([row, length], run) => {
+      if (this.#expanded.has(run)) return;
+      const shown = row - hidden;
+      hidden += length - 1;
+      this.#omissions.push({ run, row, shown, hidden });
     });
     this.count = this.totalRows - hidden;
+    this.replacements = (this.#replacements ?? this.#legacyReplacements()).map(
+      ([row, deleted, added]) => [this.#shownIndex(row), deleted, added],
+    );
+    this.#wantPages();
+  }
+
+  // Older Hosts lack the replacement table. Preserve pairing within their
+  // cached pages without scanning every unloaded line of the document.
+  #legacyReplacements() {
+    const changes: Replacement[] = [];
+    let start = 0,
+      deleted = 0;
+    for (const page of [...this.#pages.keys()].sort((a, b) => a - b)) {
+      for (const { kind, row } of this.#pages.get(page)!.rows) {
+        if (kind === "deleted") {
+          if (!deleted || start + deleted !== row) {
+            start = row;
+            deleted = 0;
+          }
+          deleted++;
+        } else {
+          if (kind === "added") {
+            const previous = changes.at(-1);
+            if (deleted && start + deleted === row)
+              changes.push([start, deleted, 1]);
+            else if (
+              previous &&
+              previous[0] + previous[1] + previous[2] === row
+            )
+              previous[2]++;
+          }
+          deleted = 0;
+        }
+      }
+    }
+    return changes;
+  }
+
+  #previousOmission(index: number, field: "row" | "shown") {
+    let low = 0;
+    let high = this.#omissions.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (this.#omissions[mid]![field] <= index) low = mid + 1;
+      else high = mid;
+    }
+    return this.#omissions[low - 1];
   }
 
   /** Maps a shown index to a row of the Host's diff or an omission. */
   #shown(index: number): Shown {
-    let row = index;
-    for (let run = 0; run < this.collapsed.length; run += 1) {
-      const [start, length] = this.collapsed[run]!;
-      if (row < start) break;
-      if (this.#expanded.has(run)) continue;
-      if (row === start) return { run };
-      row += length - 1;
-    }
-    return { row };
+    const omission = this.#previousOmission(index, "shown");
+    return omission?.shown === index
+      ? { run: omission.run }
+      : { row: index + (omission?.hidden ?? 0) };
   }
 
   #shownIndex(row: number): number {
-    let index = row;
-    for (let run = 0; run < this.collapsed.length; run += 1) {
-      const [start, length] = this.collapsed[run]!;
-      if (row < start) break;
-      if (this.#expanded.has(run)) continue;
-      if (row < start + length) return index - (row - start);
-      index -= length - 1;
-    }
-    return index;
+    const omission = this.#previousOmission(row, "row");
+    return omission ? Math.max(omission.shown, row - omission.hidden) : row;
   }
 
   expand(index: number) {
@@ -353,62 +447,73 @@ export class DiffDocument implements TextSource {
     return data?.newLine ?? data?.oldLine;
   }
 
-  ensure(first: number, last: number) {
+  ensure(
+    first: number,
+    last: number,
+    visibleFirst = first,
+    visibleLast = last,
+    indices?: (index: number) => number[],
+  ) {
     this.#paused = false;
-    this.#wanted = { first, last };
+    this.#requested = true;
+    this.#wanted = { first, last, visibleFirst, visibleLast };
+    this.#indices = indices;
     this.#wantPages();
+    if (!this.#wantedPages.includes(this.#reading)) this.#running?.abort();
     for (const [page, controller] of this.#syntaxRunning) {
-      if (!this.#wantedPages.includes(page)) {
+      if (!this.#visiblePages.includes(page)) {
         controller.abort();
         this.#syntaxRunning.delete(page);
       }
-    }
-    for (const page of this.#wantedPages) {
-      const stored = this.#pages.get(page);
-      if (stored && stored.revision === this.revision)
-        this.#readSyntax(page, stored);
     }
     this.#kick();
   }
 
   #wantPages() {
-    this.#wantedPages = this.#pagesFor(
-      this.totalRows,
-      this.collapsed,
-      this.#expanded,
-    );
+    const { first, last, visibleFirst, visibleLast } = this.#wanted;
+    const pages = new Set<number>();
+    const visible = new Set<number>();
+    // Project the two sides independently, then deduplicate their raw pages.
+    for (const index of pagesByPriority(
+      1,
+      { first, last },
+      { first: visibleFirst, last: visibleLast },
+    )) {
+      for (const sourceIndex of this.#indices?.(index) ?? [index]) {
+        if (sourceIndex >= this.count) continue;
+        const shown = this.#shown(sourceIndex);
+        if ("run" in shown) continue;
+        const page = Math.floor(shown.row / PAGE_ROWS);
+        pages.add(page);
+        if (index >= visibleFirst && index <= visibleLast) visible.add(page);
+      }
+    }
+    this.#visiblePages = [...visible];
+    this.#wantedPages = [...pages];
   }
 
-  #pagesFor(
-    totalRows: number,
-    collapsed: Array<[number, number]>,
-    expanded = new Set<number>(),
-  ): number[] {
-    let count = totalRows;
-    collapsed.forEach(([, length], run) => {
-      if (!expanded.has(run)) count -= length - 1;
-    });
+  #pagesFor(totalRows: number, collapsed: Array<[number, number]>) {
+    // Raw pages rather than the entire span between distant split columns.
+    if (this.#indices)
+      return this.#visiblePages.filter((page) => page * PAGE_ROWS < totalRows);
     const pages = new Set<number>();
     for (
-      let index = Math.min(this.#wanted.first, Math.max(0, count - 1));
-      index <= this.#wanted.last && index < count;
-      index += 1
+      let index = this.#wanted.visibleFirst;
+      index <= this.#wanted.visibleLast;
+      index++
     ) {
       let row = index;
-      let omitted = false;
-      for (let run = 0; run < collapsed.length; run += 1) {
-        const [start, length] = collapsed[run]!;
+      for (const [start, length] of collapsed) {
         if (row < start) break;
-        if (expanded.has(run)) continue;
         if (row === start) {
-          omitted = true;
+          row = -1;
           break;
         }
         row += length - 1;
       }
-      if (!omitted) pages.add(Math.floor(row / PAGE_ROWS));
+      if (row >= 0 && row < totalRows) pages.add(Math.floor(row / PAGE_ROWS));
     }
-    return [...pages].sort((a, b) => a - b);
+    return [...pages];
   }
 
   retry() {
@@ -421,7 +526,9 @@ export class DiffDocument implements TextSource {
 
   /** Stops reading until rows are wanted again. */
   dispose() {
+    if (this.#paused) return;
     this.#paused = true;
+    this.#changed = () => {};
     this.#running?.abort();
     this.#opening?.abort();
     this.#locating?.abort();
@@ -432,7 +539,6 @@ export class DiffDocument implements TextSource {
   #kick() {
     if (this.#running || this.#opening || this.#paused || !this.revision)
       return;
-    this.#wantPages();
     const wanted = this.#wantedPages;
     let target: number | undefined;
     for (const page of wanted) {
@@ -442,7 +548,15 @@ export class DiffDocument implements TextSource {
       target = page;
       break;
     }
-    if (target === undefined) return;
+    if (target === undefined) {
+      if (!this.#requested) return;
+      for (const page of this.#visiblePages) {
+        const stored = this.#pages.get(page);
+        if (stored) this.#readSyntax(page, stored);
+      }
+      return;
+    }
+    this.#reading = target;
     const page = target;
     const controller = new AbortController();
     this.#running = controller;
@@ -457,18 +571,17 @@ export class DiffDocument implements TextSource {
         this.#storePage(page, stored);
       })
       .catch((error: unknown) => {
-        if (
-          controller.signal.aborted ||
-          isAbort(error) ||
-          error instanceof ReadConnectionLost
-        )
-          return;
-        this.error = error;
+        if (controller.signal.aborted || isAbort(error)) return;
         this.#failed = page;
+        if (!(error instanceof ReadConnectionLost)) this.error = error;
       })
       .finally(() => {
         if (this.#running === controller) this.#running = undefined;
-        if (!controller.signal.aborted) this.#changed();
+        if (
+          !controller.signal.aborted &&
+          (this.error || this.#visiblePages.includes(page))
+        )
+          this.#changed();
         if (!this.error) this.#kick();
       });
   }
@@ -479,13 +592,14 @@ export class DiffDocument implements TextSource {
     this.#pages.set(page, stored);
     this.rowVersion++;
     const wanted = this.#wantedPages;
-    if (wanted.includes(page)) this.#readSyntax(page, stored);
+
     for (const key of this.#pages.keys())
       if (
         !wanted.includes(key) &&
         this.#pages.size > wanted.length + CACHE_PAGES
       )
         this.#pages.delete(key);
+    if (!this.#replacements) this.#layout();
   }
 
   #readSyntax(page: number, stored: Page) {
@@ -621,18 +735,37 @@ export class DiffDocument implements TextSource {
     );
     this.#checkRevision(revision, result.revision, signal);
     if (!result.match) return { wrapped: result.wrapped };
-    // A match inside an omission opens it.
-    const run = this.#runOf(result.match.row);
+    return { wrapped: result.wrapped, match: this.revealMatch(result.match) };
+  };
+
+  async matchAt(query: string, matchIndex: number, signal: AbortSignal) {
+    const revision = this.revision;
+    const result = await this.#transport.request(
+      "git.diffSearch",
+      {
+        root: this.#root,
+        source: this.#source,
+        query,
+        matchIndex,
+        from: { row: 0, column: 0 },
+        direction: "forward",
+        caseSensitive: false,
+      },
+      signal,
+    );
+    this.#checkRevision(revision, result.revision, signal);
+    return result.match && this.revealMatch(result.match);
+  }
+
+  revealMatch(match: GitDiffSearchMatch) {
+    const run = this.#runOf(match.row);
     if (run !== undefined) {
       this.#expanded.add(run);
       this.#layout();
       this.#changed();
     }
-    return {
-      wrapped: result.wrapped,
-      match: { ...result.match, row: this.#shownIndex(result.match.row) },
-    };
-  };
+    return { ...match, row: this.#shownIndex(match.row) };
+  }
 
   read: TextSource["read"] = async (offset, length, signal) => {
     const revision = this.revision;

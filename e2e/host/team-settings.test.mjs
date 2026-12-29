@@ -497,3 +497,19 @@ test("別端末の既定チームと他のCLIの上限を保って個別に更�
       await other.close();
     }
   }));
+
+test("同名のチームは区別でき、同じチームの役割名は重複できない", (t) =>
+  runHostTest(t, async ({ client }) => {
+    const create = () =>
+      client.request("teams.create", {
+        template: "development",
+        language: "en",
+      });
+    const { saved } = await create();
+    const other = await create();
+    assert.notEqual(other.saved.name, saved.name);
+    saved.roles[1].name = saved.roles[0].name;
+    await assert.rejects(
+      client.request("teams.save", { teamId: saved.id, definition: saved }),
+    );
+  }));

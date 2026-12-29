@@ -223,7 +223,7 @@ function SettingsContent({
   uninstallActions,
   onUninstallClose,
   onOpenTerminal,
-  repositoryPath,
+  repositoryPath: selectedPath,
   onRepositoryChange,
   state,
   open,
@@ -478,7 +478,45 @@ function SettingsContent({
     [state.initial?.hosts, preferences.hostOrder],
   );
   const activeKey = state.host?.publicKey ?? hosts[0]?.publicKey;
-  const host = hosts.find((item) => item.publicKey === selectedHostKey);
+  const { repositories, load } = useWorkspaces(
+    open && scope === "workspace",
+    hosts,
+  );
+  const [returned, setReturned] = useState(false);
+  const defaultWorkspace = () => {
+    const active = preferences.lastWorkspaceTarget;
+    if (active && active.hostKey === activeKey) {
+      const group = repositories[activeKey];
+      if (!group?.items && !group?.failed) return;
+      if (
+        group.items?.some((item) => item.workspacePath === active.workspacePath)
+      )
+        return active;
+    }
+    for (const { publicKey: key } of hosts) {
+      const group = repositories[key];
+      if (!group?.items && !group?.failed) return;
+      const first = group.items?.[0];
+      if (first) return { hostKey: key, workspacePath: first.workspacePath };
+    }
+  };
+  const initialWorkspace =
+    open && details && scope === "workspace" && !selectedPath && !returned
+      ? defaultWorkspace()
+      : undefined;
+  const initialKey = initialWorkspace?.hostKey;
+  const initialPath = initialWorkspace?.workspacePath;
+  const repositoryPath = selectedPath ?? initialPath;
+  // Pin the resolved target so removal cannot silently select another folder.
+  useLayoutEffect(() => {
+    if (!initialKey || !initialPath) return;
+    onHostChange(initialKey);
+    onRepositoryChange(initialPath);
+  }, [initialKey, initialPath, onHostChange, onRepositoryChange]);
+
+  const host = hosts.find(
+    (item) => item.publicKey === (initialKey ?? selectedHostKey),
+  );
   useEffect(() => {
     if (open && scope === "host" && !selectedHostKey && hosts.length)
       onHostChange(activeKey);
@@ -499,59 +537,10 @@ function SettingsContent({
   const [mobileWebUiPreselect, setMobileWebUiPreselect] = useState(
     initialWebUiPreselect,
   );
-  const { repositories, load } = useWorkspaces(
-    open && scope === "workspace",
-    hosts,
-  );
   const entry = hostKey ? repositories[hostKey] : undefined;
   const repository = entry?.items?.find(
     (item) => item.workspacePath === repositoryPath,
   );
-  const [returned, setReturned] = useState(false);
-  useEffect(() => {
-    if (
-      !open ||
-      !details ||
-      scope !== "workspace" ||
-      repositoryPath ||
-      returned
-    )
-      return;
-    const active = preferences.lastWorkspaceTarget;
-    if (active && active.hostKey === activeKey) {
-      const group = repositories[activeKey];
-      if (!group?.items && !group?.failed) return;
-      if (
-        group.items?.some((item) => item.workspacePath === active.workspacePath)
-      ) {
-        onHostChange(activeKey);
-        onRepositoryChange(active.workspacePath);
-        return;
-      }
-    }
-    for (const { publicKey: key } of hosts) {
-      const group = repositories[key];
-      if (!group?.items && !group?.failed) return;
-      const first = group.items?.[0];
-      if (first) {
-        onHostChange(key);
-        onRepositoryChange(first.workspacePath);
-        return;
-      }
-    }
-  }, [
-    open,
-    details,
-    scope,
-    hosts,
-    activeKey,
-    preferences.lastWorkspaceTarget,
-    repositories,
-    repositoryPath,
-    returned,
-    onHostChange,
-    onRepositoryChange,
-  ]);
 
   const choose = (
     next: SettingsSection,
@@ -636,9 +625,19 @@ function SettingsContent({
       focusTarget();
     if (!hasChapters) return;
     const check = () => {
-      setOverflow(container.scrollHeight > container.clientHeight);
+      const overflows = container.scrollHeight > container.clientHeight;
+      // Keep Contents while a shorter placeholder stands in for a list.
+      if (!overflows && container.querySelector("[data-settings-loading]"))
+        return;
+      setOverflow(overflows);
     };
+    check();
     const size = new ResizeObserver(check);
+    // Removing the last placeholder may leave the page exactly the same size.
+    for (const placeholder of container.querySelectorAll(
+      "[data-settings-loading]",
+    ))
+      size.observe(placeholder);
     size.observe(container);
     if (container.firstElementChild) size.observe(container.firstElementChild);
     return () => size.disconnect();
@@ -824,6 +823,7 @@ function SettingsContent({
       <>
         <SettingsChapter data-chapter="commands" title={t("Commands")}>
           <WorkspaceCommandsSettings
+            isGit={repository.kind === "git"}
             hostKey={host.publicKey}
             path={repository.workspacePath}
             registerEditor={registerFor("commands")}

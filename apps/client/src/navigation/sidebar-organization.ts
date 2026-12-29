@@ -157,6 +157,16 @@ export function mobileWorktreeRows(
   };
 }
 
+export function groupChildrenByParent(children: readonly ChildSummary[]) {
+  const groups = new Map<string, ChildSummary[]>();
+  for (const child of children) {
+    const group = groups.get(child.parentTerminalId);
+    if (group) group.push(child);
+    else groups.set(child.parentTerminalId, [child]);
+  }
+  return groups;
+}
+
 export function teamActivity(
   parent: TerminalSummary,
   children: ChildSummary[],

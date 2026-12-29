@@ -1,13 +1,6 @@
 import { ItemButton } from "../../components/ui/item-button.tsx";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import {
-  Activity,
-  Check,
-  ChevronDown,
-  ChevronRight,
-  ListTodo,
-  X,
-} from "lucide-react";
+import { Activity, Check, ListTodo, X } from "lucide-react";
 import type {
   BoardAgent,
   BoardConversation,
@@ -17,14 +10,15 @@ import { cn } from "cn";
 import { Badge } from "../../components/ui/badge.tsx";
 import {
   Collapsible,
+  CollapsibleChevron,
   CollapsibleContent,
   CollapsibleTrigger,
 } from "../../components/ui/collapsible.tsx";
 import type { OpenTeamTerminal } from "../TaskHistory.tsx";
-import { TextShimmer } from "../TextShimmer.tsx";
 import { timeOf } from "../board-i18n.ts";
 import {
   agentDuration,
+  agentState,
   formatRoleLabel,
   formatUpdatedAgo,
 } from "./board-state.tsx";
@@ -136,8 +130,9 @@ export function BoardPlan({
                 <ItemButton
                   kind="inline"
                   aria-expanded={showGoal}
-                  className="mt-1 text-left text-2xs text-muted-foreground underline underline-offset-3 transition-colors hover:text-foreground [@media(pointer:coarse)]:min-h-10"
+                  className="mt-1 inline-flex items-center gap-1 text-left text-2xs text-muted-foreground underline underline-offset-3 transition-colors hover:text-foreground [@media(pointer:coarse)]:min-h-10"
                 >
+                  <CollapsibleChevron open={showGoal} />
                   {t("Goal updated after your request")} ·{" "}
                   {timeOf(goalUpdate.at, language)}
                 </ItemButton>
@@ -191,20 +186,24 @@ export function BoardPlan({
                 !newest || agent.createdAt > newest.createdAt ? agent : newest,
               undefined,
             );
-            const blocked = assigned.some(
+            const blocked = assigned.find(
               (agent) =>
-                agent.cliStatus?.attention ||
+                ["Question", "Approval", "Not responding"].includes(
+                  agentState(agent),
+                ) ||
                 (agent.state === "waiting" && agent.waiting === "candidates"),
             );
-            const taskFailed = latest?.state === "failed";
+            const current = blocked ?? latest;
             const state =
               task.state === "done"
                 ? "done"
                 : blocked
                   ? "blocked"
-                  : taskFailed
+                  : latest?.state === "failed"
                     ? "failed"
-                    : task.state;
+                    : latest && agentState(latest) === "Reported"
+                      ? "reported"
+                      : task.state;
 
             return (
               <ItemButton
@@ -212,8 +211,8 @@ export function BoardPlan({
                 key={task.number}
                 data-iori-plan-task={task.number}
                 onClick={() =>
-                  latest?.terminalId
-                    ? onOpenTerminal(latest.terminalId, { child: latest })
+                  current?.terminalId
+                    ? onOpenTerminal(current.terminalId, { child: current })
                     : onOpenTerminal(conversation.terminalId)
                 }
                 className="w-full items-start gap-2.5 rounded-xs px-1.5 py-2 [@media(hover:hover)]:hover:bg-accent/50 [@media(pointer:coarse)]:min-h-11"
@@ -234,6 +233,8 @@ export function BoardPlan({
                     />
                   ) : state === "blocked" ? (
                     <span className="inline-block size-2 rounded-full bg-status-waiting" />
+                  ) : state === "reported" ? (
+                    <span className="inline-block size-2 rounded-full bg-status-complete" />
                   ) : state === "in_progress" ? (
                     <span className="status-dot-pulse inline-block size-2 rounded-full bg-status-running" />
                   ) : (
@@ -242,22 +243,29 @@ export function BoardPlan({
                 </span>
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <span className="flex min-w-0 flex-wrap items-baseline gap-1.5">
-                    {state === "in_progress" ? (
-                      <TextShimmer className="text-sm font-medium text-foreground wrap-anywhere">
-                        {task.title}
-                      </TextShimmer>
-                    ) : (
-                      <span
-                        className={cn(
-                          "text-sm wrap-anywhere",
-                          state === "done"
-                            ? "text-muted-foreground"
-                            : "text-foreground",
-                        )}
-                      >
-                        {task.title}
-                      </span>
-                    )}
+                    <span
+                      className={cn(
+                        "text-sm wrap-anywhere",
+                        state === "done"
+                          ? "text-muted-foreground"
+                          : "text-foreground",
+                        state === "in_progress" && "font-medium",
+                      )}
+                    >
+                      {task.title}
+                    </span>
+                    {current &&
+                      (state === "blocked" || state === "reported") && (
+                        <Badge
+                          variant={state === "blocked" ? "waiting" : "neutral"}
+                        >
+                          {t(
+                            current.waiting === "candidates"
+                              ? "No candidate"
+                              : agentState(current),
+                          )}
+                        </Badge>
+                      )}
                     {task.added && (
                       <Badge
                         variant="outline"
@@ -328,11 +336,7 @@ export function BoardPlan({
               aria-expanded={showCancelled}
               className="mt-2 items-center gap-1.5 rounded-xs py-2 text-xs text-muted-foreground hover:text-foreground [@media(pointer:coarse)]:min-h-11"
             >
-              {showCancelled ? (
-                <ChevronDown className="size-3.5" aria-hidden="true" />
-              ) : (
-                <ChevronRight className="size-3.5" aria-hidden="true" />
-              )}
+              <CollapsibleChevron open={showCancelled} />
               {t("{count} Cancelled").replace(
                 "{count}",
                 String(cancelledTasks.length),
@@ -367,7 +371,7 @@ export function BoardPlan({
                 <CollapsibleTrigger asChild>
                   <ItemButton
                     kind="row"
-                    className="rounded-xs text-xs font-normal text-muted-foreground hover:text-foreground [@media(pointer:coarse)]:min-h-10"
+                    className="items-center rounded-xs text-xs font-normal text-muted-foreground hover:text-foreground [@media(pointer:coarse)]:min-h-10"
                   >
                     {t(showActivity ? "Show less" : "Show all")}
                   </ItemButton>

@@ -724,3 +724,46 @@ for (const changeWorkspace of [false, true]) {
       }),
   );
 }
+
+test("既定のシェルで使える引用符を含む起動時の引数を保存できる", (t) =>
+  runHostTest(t, async ({ client }) => {
+    const { shells } = await client.request("terminal.list");
+    const samples = {
+      bash: "--x $'it\\'s'",
+      zsh: "--x $'it\\'s'",
+      "git-bash": "--x 'a'\\''b'",
+      cmd: "--x it's",
+      powershell: "--x 'it''s'",
+      fish: "--x 'it\\'s'",
+    };
+    for (const { id } of shells) {
+      const args = samples[id];
+      if (!args) continue;
+      await client.request("terminal.defaultShell.set", { shell: id });
+      const saved = await client.request("cli.arguments.set", {
+        cliId: "codex",
+        arguments: args,
+      });
+      assert.equal(saved.arguments, args);
+    }
+  }));
+
+test("閉じていない引用符を含む起動時の引数を保存しない", (t) =>
+  runHostTest(t, async ({ client }) => {
+    const { defaultShell } = await client.request("terminal.list");
+    for (const args of defaultShell === "cmd"
+      ? ['--name "open']
+      : ['--name "open', "--name 'open"]) {
+      await assert.rejects(
+        client.request("cli.arguments.set", {
+          cliId: "codex",
+          arguments: args,
+        }),
+        /unclosed_quote/u,
+      );
+    }
+    await client.request("cli.arguments.set", {
+      cliId: "codex",
+      arguments: '--name "two words"',
+    });
+  }));

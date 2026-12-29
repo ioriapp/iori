@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { FileProperties } from "@iori/protocol";
 import { Check, Copy, FileCode, Folder, Link, RotateCw } from "lucide-react";
+import { fileLanguageLabel } from "./FileInfoBar.tsx";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import {
@@ -200,7 +201,9 @@ function Properties({
           <Property label={t("files.End of line")}>{t(text.eol)}</Property>
         )}
         {text?.language && (
-          <Property label={t("Language")}>{text.language}</Property>
+          <Property label={t("Language")}>
+            {fileLanguageLabel(text.language)}
+          </Property>
         )}
         {symlink && (
           <Property label={t("Link target")}>
@@ -309,7 +312,8 @@ export function FilePropertiesDialog({
           returnFocus.focus({ preventScroll: true });
         }}
         showCloseButton={false}
-        className="dialog-top [--dialog-min-height:30rem] overflow-hidden sm:max-w-lg"
+        frame="work"
+        className="sm:max-w-lg"
       >
         <DialogHeader>
           <DialogTitle>{t("Properties")}</DialogTitle>

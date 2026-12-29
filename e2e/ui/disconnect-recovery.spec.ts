@@ -26,6 +26,15 @@ test(
     await expect(
       page.locator('[data-iori-state="cli-resume-pending"]'),
     ).toHaveCount(0);
+    await page.getByRole("tab", { name: "Files", exact: true }).click();
+    await expect(
+      page.getByRole("button", { name: "Reconnect", exact: true }),
+    ).toBeVisible();
+    await page.locator('[data-iori-tab-kind="terminal"]').click();
+    await expect(visibleTerminal(page)).toHaveAttribute(
+      "data-iori-stream-state",
+      "disconnected",
+    );
     await app.host.start();
     await expect(page.locator('[data-iori-state="disconnected"]')).toHaveCount(
       0,
@@ -43,5 +52,26 @@ test(
     await expect(page.locator('[data-iori-state="disconnected"]')).toHaveCount(
       0,
     );
+  },
+);
+
+test(
+  "切断中にPCとモバイルの表示を切り替えてもTerminalの出力が残る",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    await app.open(page);
+    await openPath(page, app.folder, app.hostKey);
+    await launch(page, app.cliId);
+    const id = await terminalId(visibleTerminal(page));
+    await app.terminalText(id, "ACTOR_READY");
+    await app.host.stop();
+    await expect(visibleTerminal(page)).toHaveAttribute(
+      "data-iori-stream-state",
+      "disconnected",
+    );
+    await page.setViewportSize({ width: 700, height: 900 });
+    await expect(visibleTerminal(page)).toContainText("ACTOR_READY");
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(visibleTerminal(page)).toContainText("ACTOR_READY");
   },
 );

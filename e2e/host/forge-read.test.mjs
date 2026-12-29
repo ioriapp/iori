@@ -863,6 +863,7 @@ test("GitHubのPR詳細でファイル・レビュー・返信先と行を表示
           }),
           pull,
         ],
+        "/repos/owner/repo/pulls/42": pull,
         "/repos/owner/repo/pulls/42/files": [
           {
             filename: "new.txt",
@@ -885,7 +886,10 @@ test("GitHubのPR詳細でファイル・レビュー・返信先と行を表示
       `
 import {readFileSync} from "node:fs";
 const args = process.argv.slice(2);
-if (args[0] === "auth" && args[1] === "status") console.log(JSON.stringify([{login:"owner", active:true, state:"success"}]));
+if (args[0] === "auth" && args[1] === "status") console.log(JSON.stringify([{login:"owner", active:true, state:"success"},{login:"writer",active:false,state:"success"}]));
+else if(args[0]==="auth" && args[1]==="token" && args.at(-1)==="writer") console.log("fixture-writer");
+else if(args.join(" ")==="pr ready 42 --repo github.com/owner/repo") process.exit(process.env.GH_TOKEN==="fixture-writer"?0:1);
+else if(args.at(-1)==="/repos/owner/repo") console.log(JSON.stringify({permissions:{push:process.env.GH_TOKEN==="fixture-writer"}}));
 else {
   const url = new URL(args.at(-1), "https://github.com");
   if (url.pathname.endsWith("/pulls") && (url.searchParams.get("head") !== "owner:feature/ui" || url.searchParams.get("state") !== "all")) process.exit(1);
@@ -901,6 +905,13 @@ else {
     assert.equal(pr.state, "draft");
     assert.equal(pr.number, 42);
     assert.equal(pr.baseBranch, "release");
+    await client.request("forge.pr.ready", {
+      path: forge.repository,
+      number: 42,
+    });
+    await assert.rejects(
+      client.request("forge.pr.ready", { path: forge.repository, number: 77 }),
+    );
     assert.deepEqual(pr.labels, [{ name: "fix", color: "#aabbcc" }]);
     assert.deepEqual(pr.files, [
       {
@@ -931,6 +942,53 @@ else {
     );
   }));
 
+test("PR作成時にテンプレートとcommit済みの差分を読み、未commitの変更を別に数える", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const forge = await forgeFixture(t, dataRoot);
+    const path = forge.repository;
+    forge.git("switch", "-c", "topic");
+    await mkdir(join(path, ".github"));
+    await writeFile(
+      join(path, ".github", "PULL_REQUEST_TEMPLATE.md"),
+      "## Notes\n",
+    );
+    forge.git("add", ".");
+    forge.git("commit", "-m", "Add template");
+    await writeFile(join(path, "base.txt"), "edited");
+    const { preview } = await client.request("forge.pr", { path });
+    assert.equal(preview.subject, "Add template");
+    assert.equal(preview.template, "## Notes\n");
+    assert.equal(preview.changes, 1);
+    assert.equal(preview.uncommitted, 1);
+    assert.deepEqual(
+      preview.commits.map((item) => item.subject),
+      ["Add template"],
+    );
+  }));
+test("サブフォルダーのPRプレビューはルートのテンプレートと最新50件のcommitを使う", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const forge = await forgeFixture(t, dataRoot);
+    forge.git("switch", "-c", "topic");
+    const path = join(forge.repository, "src");
+    await mkdir(path);
+    await writeFile(
+      join(forge.repository, "PULL_REQUEST_TEMPLATE.md"),
+      "Root template",
+    );
+    forge.git("add", ".");
+    for (let i = 0; i <= 50; i++)
+      forge.git("commit", "--allow-empty", "-m", "Change " + i);
+    const { preview } = await client.request("forge.pr", { path });
+    assert.deepEqual(
+      [
+        preview.template,
+        preview.commits.length,
+        preview.commits[0].subject,
+        preview.commitsTruncated,
+      ],
+      ["Root template", 50, "Change 50", true],
+    );
+  }));
 test("ForgejoのPR詳細で同名のforkを除き、終了したPRから次の作成へ進める", (t) =>
   runHostTest(t, async ({ client, dataRoot }) => {
     const forge = await forgeFixture(t, dataRoot);

@@ -314,6 +314,7 @@ type CommentActions = {
   locale: string;
   targets?: AgentTarget[];
   canSend: boolean;
+  onLaunchCli?: () => void;
   onSelectComment: (comment: DiffComment) => void;
   onDeleteComment: (id: string) => void;
   onClearAll: () => void;
@@ -352,6 +353,7 @@ function CommentActionsWithList({
   locale,
   targets,
   canSend,
+  onLaunchCli,
   onSelectComment,
   onDeleteComment,
   onEditComment,
@@ -398,7 +400,7 @@ function CommentActionsWithList({
 
   return (
     <div
-      className="inline-flex shrink-0 items-center gap-1 font-sans"
+      className="inline-flex min-w-0 items-center gap-1 font-sans"
       data-iori-part="diff-comments-bar"
     >
       <Popover open={open} onOpenChange={setOpen}>
@@ -510,8 +512,9 @@ function CommentActionsWithList({
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      <div className="relative inline-flex" aria-busy={sending}>
+      <div className="relative inline-flex min-w-0" aria-busy={sending}>
         <AgentTargetPicker
+          onLaunchCli={onLaunchCli}
           compact={compact}
           targets={canSend ? destinations : []}
           locale={locale}

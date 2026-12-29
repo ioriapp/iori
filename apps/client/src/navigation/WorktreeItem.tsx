@@ -1,10 +1,15 @@
-import { navSelection } from "../components/NavList.tsx";
+import {
+  workRowAction,
+  workRowButton,
+  workTreeToggle,
+  workTreeToggleSpace,
+} from "../components/NavList.tsx";
 import {
   EditorMenuItems,
   preserveEditorDialogFocus,
   useExternalEditorActions,
 } from "../external-editor/menu-actions.tsx";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { ComponentProps, ReactNode } from "react";
 import { creationOrder, definitionOrder } from "@iori/protocol";
 import type {
@@ -19,8 +24,7 @@ import type {
 import {
   Archive,
   ArchiveRestore,
-  ChevronDown,
-  ChevronRight,
+  CircleDot,
   Folder,
   FolderMinus,
   GitBranch,
@@ -39,6 +43,7 @@ import { Button } from "../components/ui/button.tsx";
 import { Spinner } from "../components/ui/spinner.tsx";
 import {
   Collapsible,
+  CollapsibleChevron,
   CollapsibleContent,
   CollapsibleTrigger,
 } from "../components/ui/collapsible.tsx";
@@ -69,9 +74,13 @@ import { MiddleEllipsis } from "../MiddleEllipsis.tsx";
 import { hostPathKey } from "../host-path.ts";
 import type { NumberedTitles } from "../terminal/terminal-disambiguation.ts";
 import { duplicateGoalStarts } from "../mobile-attention.ts";
-import type { mobileWorktreeRows } from "./sidebar-organization.ts";
+import {
+  groupChildrenByParent,
+  type mobileWorktreeRows,
+} from "./sidebar-organization.ts";
 import { basename, terminalTitle, worktreeLabel } from "../workspace-panel.tsx";
 import { WorktreeActivity } from "./WorktreeActivity.tsx";
+import { isEndedChild } from "../teams/ChildRows.tsx";
 import { SessionRow } from "./SessionRow.tsx";
 import type { ActivityGroup, NavigationProps } from "./types.ts";
 
@@ -109,12 +118,10 @@ export function matchesWorktreeNeedle({
 }
 
 const FORGE_MARKS_CLASS = cn(
-  "[&_.nav-forge-marks]:flex [&_.nav-forge-marks]:shrink-0 [&_.nav-forge-marks]:items-center [&_.nav-forge-marks]:gap-0.5",
-  "[&_.nav-forge-mark]:h-6.5 [&_.nav-forge-mark]:w-auto [&_.nav-forge-mark]:min-w-6.5 pointer-coarse:[&_.nav-forge-mark]:min-w-touch pointer-coarse:[&_.nav-forge-mark]:h-touch [&_.nav-forge-mark]:gap-0.5 [&_.nav-forge-mark]:px-1 [&_.nav-forge-mark]:text-xs",
   "[&_.nav-forge-passed]:text-status-running-text [&_.nav-forge-open]:text-status-running-text",
   "[&_.nav-forge-failed]:text-status-failed-text [&_.nav-forge-closed]:text-status-failed-text",
   "[&_.nav-forge-running]:text-muted-foreground [&_.nav-forge-running_svg]:stroke-[2.6]",
-  "[&_.nav-forge-draft]:text-muted-foreground [&_.nav-forge-merged]:text-muted-foreground [&_.nav-forge-other]:text-muted-foreground",
+  "[&_.nav-forge-draft]:text-muted-foreground [&_.nav-forge-merged]:text-muted-foreground [&_.nav-forge-other]:text-muted-foreground [&_.nav-forge-cancelled]:text-muted-foreground",
 );
 
 export const SORTABLE_ITEM_CLASS = cn(
@@ -155,59 +162,6 @@ function WorkspaceSidebarItem({
   );
 }
 
-function WorktreeRow({
-  children,
-  controls,
-  plain,
-  removing,
-  ...props
-}: ComponentProps<"div"> & {
-  children: ReactNode;
-  controls: ReactNode;
-  plain: boolean;
-  removing: boolean;
-}) {
-  const row = useRef<HTMLDivElement>(null);
-  const end = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const element = row.current;
-    const trailing = end.current;
-    if (!element || !trailing) return;
-    const resize = () =>
-      element.style.setProperty(
-        "--nav-worktree-controls-width",
-        `${trailing.getBoundingClientRect().width}px`,
-      );
-    const observer = new ResizeObserver(resize);
-    observer.observe(trailing);
-    resize();
-    return () => observer.disconnect();
-  }, []);
-  return (
-    <div
-      className={cn(
-        "nav-worktree-row group/worktree relative",
-        !removing &&
-          "[@media(hover:hover)]:hover:[&_.nav-worktree-button]:bg-sidebar-accent [@media(hover:hover)]:hover:[&_.nav-worktree-button]:text-sidebar-accent-foreground",
-      )}
-      ref={row}
-      {...props}
-    >
-      {children}
-      <div
-        className={cn(
-          "nav-worktree-controls absolute top-1/2 flex -translate-y-1/2 items-center gap-0",
-          plain ? "right-1.5" : "right-0",
-          FORGE_MARKS_CLASS,
-        )}
-        ref={end}
-      >
-        {controls}
-      </div>
-    </div>
-  );
-}
-
 // Rotation can leave the menu outside the viewport. Dismissing the search
 // keyboard only changes the height and should leave the menu open.
 export function WorktreeMenu({
@@ -242,10 +196,13 @@ export function WorktreeMenu({
   );
 }
 
-export function WorktreeContextMenuContent({
+export function WorktreeMenuContent({
   host,
   folder,
   item,
+  dropdown,
+  onIssues,
+  onCreate,
   pinned = false,
   archived = false,
   t,
@@ -261,6 +218,9 @@ export function WorktreeContextMenuContent({
   host: HostInfo;
   folder: FolderHistoryItem;
   item?: Worktree;
+  dropdown?: boolean;
+  onIssues?: () => void;
+  onCreate?: () => void;
   pinned?: boolean;
   archived?: boolean;
   t: (key: string) => string;
@@ -285,21 +245,39 @@ export function WorktreeContextMenuContent({
   const hasPrimaryActions = hasSettings || hasPin || hasArchive;
   const hasDestructive = hasDelete || hasRemove;
 
+  const MenuContent = dropdown ? DropdownMenuContent : ContextMenuContent;
+  const MenuItem = dropdown ? DropdownMenuItem : ContextMenuItem;
+  const MenuSeparator = dropdown ? DropdownMenuSeparator : ContextMenuSeparator;
   return (
-    <ContextMenuContent onCloseAutoFocus={preserveEditorDialogFocus}>
+    <MenuContent
+      {...(dropdown ? { align: "end" as const } : {})}
+      onCloseAutoFocus={preserveEditorDialogFocus}
+    >
       {item && (
         <ContextMenuLabel className="nav-folder-menu-name max-w-88 wrap-anywhere">
           {basename(item.path)}
         </ContextMenuLabel>
       )}
+      {onIssues && (
+        <MenuItem onSelect={onIssues}>
+          <CircleDot aria-hidden="true" />
+          Issues
+        </MenuItem>
+      )}
+      {onCreate && (
+        <MenuItem disabled={disconnected} onSelect={onCreate}>
+          <Plus aria-hidden="true" />
+          {t("New worktree")}
+        </MenuItem>
+      )}
       {onNewTab && (
-        <ContextMenuItem disabled={disconnected} onSelect={onNewTab}>
+        <MenuItem disabled={disconnected} onSelect={onNewTab}>
           <Plus className="size-3.5" aria-hidden="true" />
           {t("New tab")}
-        </ContextMenuItem>
+        </MenuItem>
       )}
       {hasSettings && (
-        <ContextMenuItem
+        <MenuItem
           data-iori-action="workspace-settings"
           onSelect={() => {
             onSettings(host.publicKey, folder.workspacePath);
@@ -307,10 +285,10 @@ export function WorktreeContextMenuContent({
         >
           <Settings className="size-3.5" aria-hidden="true" />
           {t("Workspace settings…")}
-        </ContextMenuItem>
+        </MenuItem>
       )}
       {hasPin && (
-        <ContextMenuItem
+        <MenuItem
           data-iori-action={pinned ? "worktree-unpin" : "worktree-pin"}
           onSelect={() => onTogglePin?.()}
         >
@@ -320,10 +298,10 @@ export function WorktreeContextMenuContent({
             <Pin className="size-3.5" aria-hidden="true" />
           )}
           {t(pinned ? "Unpin" : "Pin")}
-        </ContextMenuItem>
+        </MenuItem>
       )}
       {hasArchive && (
-        <ContextMenuItem
+        <MenuItem
           data-iori-action={
             archived ? "worktree-unarchive" : "worktree-archive"
           }
@@ -335,13 +313,13 @@ export function WorktreeContextMenuContent({
             <Archive className="size-3.5" aria-hidden="true" />
           )}
           {t(archived ? "Unarchive" : "Archive")}
-        </ContextMenuItem>
+        </MenuItem>
       )}
       <EditorMenuItems actions={openInEditor} />
       {(hasPrimaryActions || openInEditor.length > 0) &&
-        (onCloseAll || hasDestructive) && <ContextMenuSeparator />}
+        (onCloseAll || hasDestructive) && <MenuSeparator />}
       {onCloseAll && (
-        <ContextMenuItem
+        <MenuItem
           data-iori-action="terminals-close-all"
           onSelect={() => {
             onCloseAll();
@@ -349,11 +327,11 @@ export function WorktreeContextMenuContent({
         >
           <X className="size-3.5" aria-hidden="true" />
           {t("Close all terminals…")}
-        </ContextMenuItem>
+        </MenuItem>
       )}
-      {onCloseAll && hasDestructive && <ContextMenuSeparator />}
+      {onCloseAll && hasDestructive && <MenuSeparator />}
       {hasDelete && (
-        <ContextMenuItem
+        <MenuItem
           variant="destructive"
           data-iori-action={item ? "worktree-delete" : "worktree-cleanup"}
           onSelect={() =>
@@ -369,19 +347,19 @@ export function WorktreeContextMenuContent({
         >
           <Trash2 className="size-3.5" aria-hidden="true" />
           {t(item ? "Delete worktree" : "Delete merged worktrees…")}
-        </ContextMenuItem>
+        </MenuItem>
       )}
       {hasRemove && (
-        <ContextMenuItem
+        <MenuItem
           variant="destructive"
           data-iori-action="sidebar-remove"
           onSelect={() => onRemoveFolder(host.publicKey, folder)}
         >
           <FolderMinus className="size-3.5" aria-hidden="true" />
           {t("Remove from sidebar")}
-        </ContextMenuItem>
+        </MenuItem>
       )}
-    </ContextMenuContent>
+    </MenuContent>
   );
 }
 
@@ -405,6 +383,7 @@ export function WorktreeItem({
   sessions,
   numberedTitles,
   activeTerminalId,
+  activeBoardConversation,
   terminalErrors,
   dragViews,
   now,
@@ -448,6 +427,7 @@ export function WorktreeItem({
   sessions: ReturnType<NavigationProps["sessionsFor"]>;
   numberedTitles?: NumberedTitles;
   activeTerminalId?: string;
+  activeBoardConversation?: string;
   terminalErrors: Record<string, string>;
   dragViews: boolean;
   now: number;
@@ -476,6 +456,9 @@ export function WorktreeItem({
     item.path,
     "folder",
   );
+  const [expandedParents, setExpandedParents] = useState<Set<string>>(
+    () => new Set(),
+  );
   const plain = folder.kind !== "git";
   const newTab = () => onNewTab(host, folder, item);
   const starts = isMobile
@@ -490,13 +473,9 @@ export function WorktreeItem({
         (b.teamConversationStartedAt ?? b.createdAt) ||
       (a.teamConversation ?? a.id).localeCompare(b.teamConversation ?? b.id),
   );
-  const childrenByParent = new Map<string, typeof childRows.children>();
-  for (const child of [...childRows.children].sort(creationOrder)) {
-    let children = childrenByParent.get(child.parentTerminalId);
-    if (!children)
-      childrenByParent.set(child.parentTerminalId, (children = []));
-    children.push(child);
-  }
+  const childrenByParent = groupChildrenByParent(
+    [...childRows.children].sort(creationOrder),
+  );
 
   if (
     !isMobile &&
@@ -519,7 +498,8 @@ export function WorktreeItem({
   const visibleChildren = mobileRows?.children ?? childRows.children;
   const hasRows =
     !inArchivedSection && (terminals.length > 0 || visibleChildren.length > 0);
-  const open = !hasRows || !collapsed.has(id) || (!isMobile && Boolean(needle));
+  const forceOpen = !isMobile && Boolean(needle);
+  const open = !hasRows || !collapsed.has(id) || forceOpen;
 
   const activity = new Map<string, ActivityGroup>();
   const addActivity = (cli?: CliSummary) => {
@@ -552,37 +532,63 @@ export function WorktreeItem({
   const hasArchive = !plain && !item.primary;
   const effectiveSelected = !inArchivedSection && isSelected;
 
+  // A finished child's final screen has no active Terminal, but the child
+  // list still receives its original Terminal ID from WorkspaceFrame.
+  const currentId =
+    effectiveSelected && open
+      ? (activeTerminalId ?? childRows.activeTerminalId)
+      : undefined;
+  const currentChild = currentId
+    ? visibleChildren.find((child) => child.terminalId === currentId)
+    : undefined;
+  const currentBoard =
+    effectiveSelected && open && activeBoardConversation
+      ? terminals.find(
+          (terminal) => terminal.teamConversation === activeBoardConversation,
+        )
+      : undefined;
+  const tabVisible =
+    currentBoard ||
+    (currentId &&
+      terminals.some(
+        ({ id }) => id === (currentChild?.parentTerminalId ?? currentId),
+      ) &&
+      (!currentChild ||
+        !isEndedChild(currentChild) ||
+        expandedParents.has(currentChild.parentTerminalId)));
+
   const button = (
     <SortableRowButton
       sortable={plain && !needle && !removing}
       className={cn(
-        "nav-worktree-button flex h-auto min-h-6.5 w-full touch-manipulation flex-col items-stretch justify-center gap-0.5 rounded-md border border-transparent py-0.5 text-left transition-colors mobile:min-h-touch pointer-coarse:min-h-touch",
+        "nav-worktree-button h-auto min-h-6.5 min-w-0 flex-1 touch-manipulation py-0.5 pr-1.5 pl-0 text-left transition-colors mobile:min-h-touch pointer-coarse:min-h-touch",
+        workRowButton,
+        !hasRows && workTreeToggleSpace,
         plain
-          ? "min-h-6.5 pl-1.5 pr-[calc(1rem+var(--nav-worktree-controls-width,0px))] text-sm font-semibold tracking-[-0.01em] text-foreground"
+          ? "text-sm font-semibold tracking-[-0.01em] text-foreground"
           : cn(
-              "pl-3.5 pr-[calc(0.5rem+var(--nav-worktree-controls-width,0px))] text-compact font-normal",
+              "text-compact font-normal",
               inArchivedSection
-                ? "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
+                ? "text-muted-foreground"
                 : "text-sidebar-muted-foreground",
             ),
-        effectiveSelected && navSelection,
         effectiveSelected && "is-selected font-semibold text-foreground",
         removing &&
           "is-deleting pointer-events-none cursor-default text-sidebar-muted-foreground opacity-100",
       )}
       disabled={removing}
-      aria-current={effectiveSelected ? "page" : undefined}
+      aria-current={effectiveSelected && !tabVisible ? "page" : undefined}
       aria-busy={checking || undefined}
       title={removing ? undefined : `${label}\n${folderName}\n${item.path}`}
       data-iori-worktree-path={item.path}
       data-iori-workspace-path={plain ? folder.workspacePath : undefined}
       data-iori-host-key={host.publicKey}
       onClick={() => {
-        if (!isMobile) toggle(id, true);
+        if (!isMobile && !forceOpen) toggle(id, true);
         onSelectWorktree(host, folder, item);
       }}
     >
-      <span className="nav-worktree-titleline flex w-full min-w-0 items-center gap-1.5">
+      <span className="nav-worktree-titleline flex w-full min-w-0 items-center gap-1">
         {removing || checking ? (
           <Spinner aria-hidden="true" className="shrink-0" />
         ) : pinned && !archived ? (
@@ -664,12 +670,8 @@ export function WorktreeItem({
       <DropdownMenuTrigger asChild>
         <Button
           variant="ghost"
-          size="icon"
-          className={cn(
-            "size-6.5 shrink-0 text-muted-foreground hover:text-foreground mobile:size-touch pointer-coarse:size-touch",
-            !isMobile &&
-              "opacity-0 transition-opacity pointer-coarse:opacity-100 focus-visible:opacity-100 group-focus-within/worktree:opacity-100 group-hover/worktree:opacity-100 data-[state=open]:opacity-100",
-          )}
+          size="icon-xs"
+          className={workRowAction}
           aria-label={`${label} ${t("Menu")}`}
           data-iori-action="worktree-menu"
         >
@@ -802,15 +804,22 @@ export function WorktreeItem({
       id={folder.workspacePath}
       disabled={Boolean(needle)}
       className={cn(
-        "nav-worktree mx-1.5 mb-0",
+        "nav-worktree mb-0",
         plain &&
-          "nav-workspace nav-plain-folder mt-1.5 [.nav-workspace~&]:mt-3",
+          "nav-workspace nav-plain-folder mx-1.5 mt-1.5 [.nav-workspace~&]:mt-3",
       )}
     >
       <Collapsible open={open} onOpenChange={(value) => toggle(id, value)}>
-        <WorktreeRow
-          plain={plain}
-          removing={removing}
+        <div
+          className={cn(
+            "nav-worktree-row group/row relative flex items-center rounded-md",
+            !plain && "pl-2",
+            !removing && "hover:bg-sidebar-accent/60",
+            effectiveSelected &&
+              "before:pointer-events-none before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:bg-primary",
+            FORGE_MARKS_CLASS,
+          )}
+          data-active={effectiveSelected || undefined}
           role="group"
           title={
             removing
@@ -826,70 +835,29 @@ export function WorktreeItem({
           onContextMenu={
             removing ? (event) => event.preventDefault() : undefined
           }
-          controls={
-            <>
-              {!inArchivedSection && (
-                <ForgeMarks
-                  status={removing ? undefined : forgeStatus}
-                  t={t}
-                  onOpenPr={() => onOpenCi(host, folder, item, "pr")}
-                  onOpenCi={() => onOpenCi(host, folder, item, "ci")}
-                />
-              )}
-              {plain && (
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label={t(isMobile ? "New tab" : "Start CLI or team")}
-                  title={t(isMobile ? "New tab" : "Start CLI or team")}
-                  disabled={disconnected || removing}
-                  className={cn(
-                    "nav-folder-start size-6.5 mobile:size-touch pointer-coarse:size-touch text-muted-foreground hover:text-foreground",
-                    !isMobile &&
-                      "[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:transition-opacity [@media(hover:hover)]:group-hover/worktree:opacity-100 [@media(hover:hover)]:group-focus-within/worktree:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100",
-                  )}
-                  data-iori-action="folder-start-cli"
-                  data-iori-folder-path={folder.path}
-                  onClick={isMobile ? newTab : () => onCreate(host, folder)}
-                >
-                  <Plus className="size-3.5" aria-hidden="true" />
-                </Button>
-              )}
-              {overflowMenu}
-              {hasRows ? (
-                <CollapsibleTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="nav-worktree-toggle size-6.5 mobile:size-touch pointer-coarse:size-touch text-muted-foreground hover:text-foreground aria-expanded:bg-transparent aria-expanded:hover:bg-accent"
-                    disabled={removing}
-                    aria-label={t(
-                      open ? "Collapse {name}" : "Expand {name}",
-                    ).replace("{name}", label)}
-                    data-iori-action="worktree-toggle"
-                  >
-                    {open ? (
-                      <ChevronDown className="size-3.5" aria-hidden="true" />
-                    ) : (
-                      <ChevronRight className="size-3.5" aria-hidden="true" />
-                    )}
-                  </Button>
-                </CollapsibleTrigger>
-              ) : (
-                <span
-                  aria-hidden="true"
-                  className="size-6.5 mobile:size-touch pointer-coarse:size-touch"
-                />
-              )}
-            </>
-          }
         >
+          {hasRows && (
+            <CollapsibleTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                className={workTreeToggle}
+                disabled={removing || forceOpen}
+                aria-label={t(
+                  open ? "Collapse {name}" : "Expand {name}",
+                ).replace("{name}", label)}
+                data-iori-action="worktree-toggle"
+              >
+                <CollapsibleChevron open={open} />
+              </Button>
+            </CollapsibleTrigger>
+          )}
           {removing ? (
             button
           ) : (
             <WorktreeMenu>
               <ContextMenuTrigger asChild>{button}</ContextMenuTrigger>
-              <WorktreeContextMenuContent
+              <WorktreeMenuContent
                 host={host}
                 folder={folder}
                 item={item}
@@ -907,15 +875,34 @@ export function WorktreeItem({
               />
             </WorktreeMenu>
           )}
-        </WorktreeRow>
+          {!inArchivedSection && (
+            <ForgeMarks
+              status={removing ? undefined : forgeStatus}
+              t={t}
+              onOpenPr={() => onOpenCi(host, folder, item, "pr")}
+              onOpenCi={() => onOpenCi(host, folder, item, "ci")}
+            />
+          )}
+          {plain && (
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={t(isMobile ? "New tab" : "Start CLI or team")}
+              title={t(isMobile ? "New tab" : "Start CLI or team")}
+              disabled={disconnected || removing}
+              className={cn("nav-folder-start", workRowAction)}
+              data-iori-action="folder-start-cli"
+              data-iori-folder-path={folder.path}
+              onClick={isMobile ? newTab : () => onCreate(host, folder)}
+            >
+              <Plus className="size-3.5" aria-hidden="true" />
+            </Button>
+          )}
+          {overflowMenu}
+        </div>
         <CollapsibleContent>
           {hasRows && (
-            <SidebarMenu
-              className={cn(
-                "nav-session-list w-auto gap-0 pb-0.5",
-                plain ? "ml-3" : "ml-4",
-              )}
-            >
+            <SidebarMenu className="nav-session-list gap-0 pb-0.5">
               {terminals.map((terminal) => (
                 <SessionRow
                   key={terminal.id}
@@ -926,11 +913,22 @@ export function WorktreeItem({
                   numberedTitle={numberedTitles?.get(terminal.id)}
                   removing={removing}
                   isRemoving={isRemoving}
-                  activeTerminalId={activeTerminalId}
+                  activeTerminalId={currentId}
                   dragViews={dragViews}
                   now={now}
                   t={t}
-                  childRows={childRows}
+                  childRows={{
+                    ...childRows,
+                    activeTerminalId: currentId,
+                    expanded: expandedParents.has(terminal.id),
+                    onExpandedChange: (expanded) =>
+                      setExpandedParents((parents) => {
+                        const next = new Set(parents);
+                        if (expanded) next.add(terminal.id);
+                        else next.delete(terminal.id);
+                        return next;
+                      }),
+                  }}
                   childrenOfParent={childrenByParent.get(terminal.id) ?? []}
                   terminalError={terminalErrors[terminal.id]}
                   onDragView={onDragView}
@@ -938,10 +936,12 @@ export function WorktreeItem({
                   onCloseTerminal={onCloseTerminal}
                   onRestartCommand={onRestartCommand}
                   onStopCommand={onStopCommand}
+                  isMobile={isMobile}
+                  boardSelected={terminal === currentBoard}
                   mobileChildren={mobileRows?.children}
                   parentStartedAt={starts?.get(terminal.id)}
                   onBoard={
-                    isMobile && terminal.teamConversation
+                    terminal.teamConversation
                       ? () =>
                           onOpenBoard(
                             host,

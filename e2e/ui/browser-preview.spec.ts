@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { symlink } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
-import { observeWebTerminal } from "./fixtures/browser.ts";
+import { buttonTargetSize, observeWebTerminal } from "./fixtures/browser.ts";
 import { launch } from "./fixtures/journeys.ts";
 import {
   type App,
@@ -85,8 +85,18 @@ async function enableFromSettings(settings: Locator, app: App, path?: string) {
   if (
     (await app.request("browserPreview.status", {})).diagnostics
       ?.canAllowNoSandbox
-  )
+  ) {
+    await settings
+      .getByRole("button", { name: "Choose another browser" })
+      .click();
+    await expect(
+      settings.getByRole("combobox", { name: "Browser", exact: true }),
+    ).toBeVisible();
+    await expect(
+      settings.getByRole("button", { name: "Retry", exact: true }),
+    ).toBeVisible();
     await sandbox.click();
+  }
 }
 
 async function enablePreview(app: App) {
@@ -133,7 +143,7 @@ test(
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     const settings = page.getByRole("dialog", { name: "Settings" });
     await openPreviewSection(settings, app);
-    const absent = settings.getByText("Not installed", { exact: true });
+    const absent = settings.getByText("Disabled", { exact: true });
     await expect(absent).toBeVisible();
     await expect(
       settings.getByRole("heading", { name: "Web Preview", exact: true }),
@@ -239,6 +249,10 @@ test.describe("セルフホストWebUIのWebプレビュー", { tag: "@web-only"
       await page.getByRole("button", { name: "More", exact: true }).click();
       await page.getByRole("menuitem", { name: "Reset zoom · 200%" }).click();
       await expect(canvas).toBeInViewport({ ratio: 1 });
+      await page.getByRole("button", { name: "More", exact: true }).click();
+      await expect(
+        page.getByRole("menuitem", { name: "Reset zoom · 100%" }),
+      ).toBeDisabled();
     },
   );
 
@@ -287,6 +301,7 @@ test.describe("セルフホストWebUIのWebプレビュー", { tag: "@web-only"
       await page.keyboard.press("Escape");
       const viewport = (await canvas.boundingBox())!;
       await page.getByRole("button", { name: "Zoom in" }).click();
+      await expect(page.getByRole("button", { name: "125%" })).toBeVisible();
       await page.mouse.move(
         viewport.x + viewport.width / 2,
         viewport.y + viewport.height / 2,
@@ -312,13 +327,24 @@ test.describe("セルフホストWebUIのWebプレビュー", { tag: "@web-only"
       await page.keyboard.press("Enter");
       const bar = page.getByRole("textbox", { name: "URL", exact: true });
       await expect(bar).toHaveValue(url + "detail");
+      await page.getByRole("button", { name: "More", exact: true }).click();
+      await page
+        .getByRole("menuitem", {
+          name: "Clear browsing data for this worktree",
+        })
+        .click();
+      await expect(confirm).toContainText(url + "detail");
+      await expect(confirm).toContainText(
+        "This clears sign-in data and cookies and closes this tab.",
+      );
+      await page.keyboard.press("Escape");
       await openSettings();
       await settings
         .getByRole("button", { name: "Stop using", exact: true })
         .click();
       await page.getByRole("button", { name: "Close and stop using" }).click();
       await expect(
-        settings.getByText("Not installed", { exact: true }),
+        settings.getByText("Disabled", { exact: true }),
       ).toBeVisible();
       await page.keyboard.press("Escape");
       await expect(
@@ -617,7 +643,10 @@ test.describe("セルフホストWebUIのWebプレビュー", { tag: "@web-only"
       const stopSharing = async (content: Locator) => {
         await expect(stop).toBeInViewport({ ratio: 1 });
         const box = (await stop.boundingBox())!;
-        expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+        const target = await buttonTargetSize(stop);
+        expect(Math.min(target.width, target.height)).toBeGreaterThanOrEqual(
+          40,
+        );
         const bounds = (await content.boundingBox())!;
         expect(bounds.y + bounds.height).toBeLessThanOrEqual(box.y);
         await stop.tap();

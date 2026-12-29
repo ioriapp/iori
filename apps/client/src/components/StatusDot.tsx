@@ -19,6 +19,43 @@ const dotClasses: Record<Exclude<AgentStatus, "done">, string> = {
   stopped: "bg-status-stopped",
 };
 
+/** Keep the label stationary while the dot pulses or becomes a check. */
+export function StatusIcon({
+  state,
+  animated,
+  dotSize = "size-1.5",
+  className,
+  ...props
+}: HTMLAttributes<HTMLSpanElement> & {
+  state: AgentStatus;
+  animated: boolean;
+  dotSize?: "size-1.5" | "size-2";
+}) {
+  return (
+    <span
+      className={cn(
+        "inline-flex size-3 shrink-0 items-center justify-center",
+        className,
+      )}
+      {...props}
+    >
+      {state === "done" ? (
+        <Check aria-hidden="true" className="size-3" strokeWidth={2.25} />
+      ) : (
+        <span
+          aria-hidden="true"
+          className={cn(
+            "rounded-full",
+            dotSize,
+            dotClasses[state],
+            state === "active" && animated && "status-dot-pulse",
+          )}
+        />
+      )}
+    </span>
+  );
+}
+
 export function StatusDot({
   state,
   animated = true,
@@ -36,36 +73,19 @@ export function StatusDot({
   const resolvedLabel =
     label ?? ariaLabel ?? (t ? t(labels[state]) : labels[state]);
 
-  if (state === "done") {
-    return (
-      <span
-        role="img"
-        aria-label={resolvedLabel}
-        {...props}
-        data-status={state}
-        data-animated={animated ? "true" : "false"}
-        className={cn(
-          "state-dot state-done inline-flex size-3 shrink-0 items-center justify-center align-middle text-status-complete",
-          className,
-        )}
-      >
-        <Check aria-hidden="true" className="block size-3" strokeWidth={2.25} />
-      </span>
-    );
-  }
-
   return (
-    <span
+    <StatusIcon
       role="img"
       aria-label={resolvedLabel}
       {...props}
+      state={state}
+      animated={animated}
       data-status={state}
       data-animated={animated ? "true" : "false"}
       className={cn(
-        "state-dot inline-flex size-1.5 shrink-0 items-center justify-center rounded-full align-middle",
+        "state-dot align-middle",
         `state-${state}`,
-        dotClasses[state],
-        state === "active" && animated && "status-dot-pulse",
+        state === "done" && "text-status-complete",
         className,
       )}
     />

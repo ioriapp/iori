@@ -240,10 +240,7 @@ function RefreshUsage({
     : "Refresh usage";
   return (
     <Button
-      className={cn(
-        "text-muted-foreground hover:text-foreground max-sm:size-11 [@media(pointer:coarse)]:size-11",
-        className,
-      )}
+      className={cn("text-muted-foreground hover:text-foreground", className)}
       variant="ghost"
       size="icon"
       disabled={busy}
@@ -334,7 +331,7 @@ function WindowPicker({
     <DropdownMenu modal={false} open={open} onOpenChange={onOpenChange}>
       <DropdownMenuTrigger asChild>
         <Button
-          className="text-muted-foreground hover:text-foreground data-[pinned]:text-primary data-[pinned]:hover:text-primary max-sm:-my-2 max-sm:size-11 [@media(pointer:coarse)]:-my-2 [@media(pointer:coarse)]:size-11"
+          className="text-muted-foreground hover:text-foreground data-[pinned]:text-primary data-[pinned]:hover:text-primary"
           variant="ghost"
           size="icon"
           data-pinned={hasMatch || undefined}
@@ -454,7 +451,6 @@ function UsageDetail({
             )}
             {refresh && (
               <RefreshUsage
-                className="max-sm:-my-2 [@media(pointer:coarse)]:-my-2"
                 language={language}
                 busy={refresh.busy}
                 onRefresh={refresh.onRefresh}
@@ -756,7 +752,7 @@ function UsagePopup({
             <DropdownMenuTrigger asChild>
               <Button
                 variant="outline"
-                className="mb-3.5 h-auto min-h-11 w-full justify-between py-2 text-left text-xs whitespace-normal"
+                className="mb-3.5 h-auto min-h-7 w-full justify-between text-left whitespace-normal"
               >
                 <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-2 gap-y-1 wrap-anywhere">
                   <span className="text-muted-foreground">

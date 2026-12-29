@@ -227,13 +227,7 @@ export function PreviewStopButton({
       )}
       <Button
         variant="destructive"
-        className={
-          compact
-            ? mobile
-              ? "h-touch-lg min-w-touch-lg"
-              : "h-4.5 rounded-sm px-1.5 pointer-coarse:min-h-0"
-            : "mobile:min-h-touch-lg"
-        }
+        size={compact && !mobile ? "xs" : "default"}
         disabled={disabled}
         pending={state === "pending"}
         onClick={() => void stop(hostKey, shareId)}
@@ -281,7 +275,9 @@ function ActiveShares({
       data-iori-part="preview-share-bar"
       className={cn(
         "min-w-0 snap-y snap-mandatory overflow-y-auto overscroll-contain bg-sidebar text-xs text-foreground",
-        mobile ? "h-touch-lg" : "h-5.5",
+        mobile
+          ? "h-touch-lg"
+          : "h-7 max-md:min-h-touch pointer-coarse:min-h-touch",
         overlay &&
           "fixed right-(--iori-safe-right) bottom-(--iori-safe-bottom) left-(--iori-safe-left) z-(--z-sticky)",
       )}
@@ -372,12 +368,7 @@ function ActiveShares({
                 </div>
                 <Button
                   variant="ghost"
-                  size="icon"
-                  className={
-                    mobile
-                      ? "size-touch-lg"
-                      : "size-4.5 pointer-coarse:min-h-0 pointer-coarse:min-w-0"
-                  }
+                  size={mobile ? "icon" : "icon-xs"}
                   aria-label={t("Copy prompt")}
                   title={t("Copy prompt")}
                   onClick={() => void copyPreviewPrompt(t)}

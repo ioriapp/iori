@@ -46,8 +46,8 @@ export function OpenFiles({
           variant="ghost"
           className={
             fromTree
-              ? "h-11 w-full justify-start gap-2 rounded-none border-t-border px-3"
-              : "h-full min-w-11 rounded-none border-l-border text-muted-foreground group-data-[narrow=true]/split:min-h-11 mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
+              ? "w-full justify-start gap-2 rounded-none border-t-border px-3"
+              : "min-w-11 rounded-none border-l-border text-muted-foreground"
           }
           title={label}
           aria-label={fromTree ? undefined : label}
@@ -98,8 +98,11 @@ export function OpenFiles({
                   aria-hidden="true"
                   className={cn("size-3.5 shrink-0", !selected && "invisible")}
                 />
-                <span className="min-w-0 whitespace-pre-wrap wrap-anywhere">
-                  {joinHostPath(root, path)}
+                <span
+                  title={joinHostPath(root, path)}
+                  className="min-w-0 whitespace-pre-wrap wrap-anywhere"
+                >
+                  {path}
                   {unsaved && (
                     <span className="block font-medium">
                       {t("Unsaved changes")}
@@ -110,7 +113,7 @@ export function OpenFiles({
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-10 w-11 text-muted-foreground hover:text-foreground"
+                className="text-muted-foreground hover:text-foreground"
                 aria-label={t("Close {value1}").replace("{value1}", () => path)}
                 title={t("Close")}
                 onClick={() => {
@@ -129,7 +132,7 @@ export function OpenFiles({
               <Button
                 key={item.action}
                 variant="ghost"
-                className="h-auto min-h-10 whitespace-normal"
+                className="h-auto min-h-7 whitespace-normal"
                 disabled={item.disabled}
                 onClick={() => {
                   setOpen(false);

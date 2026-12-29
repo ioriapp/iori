@@ -5,7 +5,7 @@ import { Minus, Plus, Undo2 } from "lucide-react";
 import type { GitDiffSource } from "@iori/protocol";
 import { Button } from "../components/ui/button";
 import { TextRows, type TextPosition } from "../reading/TextRows.tsx";
-import { type ReadingTransport } from "../reading/transport.ts";
+import { isAbort, type ReadingTransport } from "../reading/transport.ts";
 import type { MenuAction } from "../reading/PathMenu.tsx";
 import type { DiffDocument } from "./DiffDocument.ts";
 
@@ -23,7 +23,14 @@ import {
 export type DiffCommand = {
   id: number;
   targetKey: string;
-  find?: boolean;
+  find?: {
+    query: string;
+    matchIndex: number;
+    first: NonNullable<TextPosition["match"]>;
+    onMissing: () => void;
+    onError: () => void;
+    revision: string;
+  };
   direction?: "next" | "prev";
   hunkIndex?: number;
   comment?: DiffComment;
@@ -74,6 +81,7 @@ export function DiffViewer({
   onSplitRatio,
   onBackHandler,
   document,
+  hunkHeight,
   source,
   absolutePath,
   position,
@@ -86,6 +94,7 @@ export function DiffViewer({
   review,
 }: DiffOptions & {
   document: DiffDocument;
+  hunkHeight: number;
   source: GitDiffSource;
   absolutePath: string;
   position: TextPosition;
@@ -119,7 +128,11 @@ export function DiffViewer({
     return requested;
   };
   const [scrollToRow, setScrollToRow] = useState<{ id: number; row: number }>();
-  const [findRequest, setFindRequest] = useState(0);
+  const [found, setFound] = useState<{
+    id: number;
+    revision: string;
+    match: TextPosition["match"];
+  }>();
   const lastHunkRowRef = useRef<number | undefined>(undefined);
   const key = JSON.stringify(source);
   const body = useRef<HTMLDivElement>(null);
@@ -237,13 +250,51 @@ export function DiffViewer({
       }));
     }
   };
-  // A command belongs to one file and runs only once its revision is ready.
+  // A file can be reopened after the search has evicted it from the Host
+  // cache. Only the ordinal within that file survives a revision change.
+  useEffect(() => {
+    const find = command?.find;
+    const revision = document.revision;
+    if (!find || !revision) return;
+    const controller = new AbortController();
+    const reveal = async () => {
+      const match =
+        find.matchIndex === 0 && find.revision === revision
+          ? document.revealMatch(find.first)
+          : await document.matchAt(
+              find.query,
+              find.matchIndex,
+              controller.signal,
+            );
+      if (controller.signal.aborted || document.revision !== revision) return;
+      if (!match) return find.onMissing();
+      setFound({ id: command.id, revision, match });
+      setScrollToRow((prev) => ({
+        id: Math.max(Date.now(), (prev?.id ?? 0) + 1),
+        row: match.row,
+      }));
+    };
+    void reveal().catch((error: unknown) => {
+      if (!controller.signal.aborted && !isAbort(error)) find.onError();
+    });
+    return () => controller.abort();
+  }, [command, document, document.revision]);
+  const currentMatch =
+    command?.find &&
+    found?.id === command.id &&
+    found.revision === document.revision
+      ? found.match
+      : undefined;
   const handledCommand = useRef<DiffCommand>(undefined);
   useEffect(() => {
-    if (!command || !document.revision || handledCommand.current === command)
+    if (
+      !command ||
+      command.find ||
+      !document.revision ||
+      handledCommand.current === command
+    )
       return;
     handledCommand.current = command;
-    if (command.find) setFindRequest(command.id);
     if (command.direction) jumpHunk(command.direction);
     const hunks = document.shownPatchHunks();
     const row =
@@ -304,6 +355,11 @@ export function DiffViewer({
       });
     }
   }
+  // A remounted file can start at its last row. Keep the height of hunk
+  // actions above the viewport even before their rows have been measured.
+  const estimateRowBefore = patchHunksByShownRow.size
+    ? (index: number) => (patchHunksByShownRow.has(index) ? hunkHeight : 0)
+    : undefined;
   const renderHunkBar = (shownRow: number) => {
     if (!onHunkAction || !hunkArea) return null;
     const hunk = patchHunksByShownRow.get(shownRow);
@@ -311,7 +367,7 @@ export function DiffViewer({
 
     return (
       <div
-        className="flex items-center justify-end gap-1 border-y border-border-subtle bg-muted/50 px-2 py-0.5 font-sans text-2xs"
+        className="flex items-center justify-end gap-1 border-y border-border-subtle bg-muted/50 px-2 font-sans text-2xs"
         data-iori-part="git-hunk-actions"
         data-hunk-index={hunk.hunkIndex}
       >
@@ -322,7 +378,7 @@ export function DiffViewer({
               variant="ghost"
               size="xs"
               disabled={hunkBusy}
-              className="h-5 gap-1 px-1.5 text-2xs [@media(pointer:coarse)]:min-h-8"
+              className="px-1.5"
               data-iori-action="git-hunk-stage"
               data-hunk-index={hunk.hunkIndex}
               onClick={() =>
@@ -337,7 +393,7 @@ export function DiffViewer({
               variant="ghost"
               size="xs"
               disabled={hunkBusy}
-              className="h-5 gap-1 px-1.5 text-2xs text-destructive hover:text-destructive [@media(pointer:coarse)]:min-h-8"
+              className="px-1.5 text-destructive hover:text-destructive"
               data-iori-action="git-hunk-discard"
               data-hunk-index={hunk.hunkIndex}
               onClick={() =>
@@ -354,7 +410,7 @@ export function DiffViewer({
             variant="ghost"
             size="xs"
             disabled={hunkBusy}
-            className="h-5 gap-1 px-1.5 text-2xs [@media(pointer:coarse)]:min-h-8"
+            className="px-1.5"
             data-iori-action="git-hunk-unstage"
             data-hunk-index={hunk.hunkIndex}
             onClick={() =>
@@ -404,9 +460,11 @@ export function DiffViewer({
               <SplitDiffView
                 {...embedded}
                 embedded
-                position={position}
+                position={{
+                  ...position,
+                  match: currentMatch,
+                }}
                 onPosition={onPosition}
-                findRequest={findRequest}
                 composer={
                   review && {
                     value: composing,
@@ -429,6 +487,7 @@ export function DiffViewer({
                 onEditComment={onEditComment}
                 onDeleteComment={onDeleteComment}
                 onExpand={(index) => document.expand(index)}
+                estimateRowBefore={estimateRowBefore}
                 renderRowBefore={
                   patchHunksByShownRow.size > 0 ? renderHunkBar : undefined
                 }
@@ -441,12 +500,14 @@ export function DiffViewer({
                 source={document}
                 path={absolutePath}
                 lineOf={(index) => document.lineOf(index)}
-                position={position}
+                position={{
+                  ...position,
+                  match: currentMatch,
+                }}
                 onPosition={onPosition}
                 wrap={wrap}
                 locale={locale}
                 dataId="git-diff-body"
-                findRequest={findRequest}
                 scrollToRow={scrollToRow}
                 onExpand={(index) => document.expand(index)}
                 extraActions={actions}
@@ -461,6 +522,7 @@ export function DiffViewer({
                   comments.length > 0 ||
                   patchHunksByShownRow.size > 0
                 }
+                estimateRowBefore={estimateRowBefore}
                 renderRowBefore={
                   patchHunksByShownRow.size > 0
                     ? ({ rowIndex }) => renderHunkBar(rowIndex)

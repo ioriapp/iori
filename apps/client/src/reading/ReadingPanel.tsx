@@ -113,6 +113,12 @@ export function ReadingPanel({
   if (props.kind === "git")
     return (
       <GitPane
+        onOpenPr={props.onOpenPr}
+        onOpenTerminal={
+          props.onOpenTerminalInFolder &&
+          (() => props.onOpenTerminalInFolder?.(props.cwd))
+        }
+        onLaunchCli={props.onLaunchCli}
         registerFlush={registerFilesFlush}
         transport={transport}
         hostKey={hostKey}
@@ -137,6 +143,7 @@ export function ReadingPanel({
   if (props.kind === "issues")
     return (
       <IssuesPane
+        onOpenFile={props.onOpenFile}
         hostKey={hostKey}
         path={props.cwd}
         locale={locale}
@@ -151,6 +158,7 @@ export function ReadingPanel({
   if (props.kind === "ci")
     return (
       <CiPane
+        onLaunchCli={props.onLaunchCli}
         hostKey={hostKey}
         root={props.cwd}
         label={label}

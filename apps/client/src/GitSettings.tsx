@@ -1,12 +1,18 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { GitBranch } from "lucide-react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { connection } from "./connection.ts";
 import { basename } from "./workspace-panel.tsx";
-import { AsyncState } from "./components/AsyncState.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { settingsField, type RegisterSettingsEditor } from "./settings-save.ts";
 import {
   SettingsSection,
+  SettingsLoading,
   LoadRecovery,
   useSettingsRead,
   FieldRow,
@@ -102,8 +108,6 @@ function withDetail(t: Props["t"], name: string, detail?: string) {
 
 export function GitHubSettings({ hostKey, t }: Props) {
   const { accounts, failed, load } = useGitHubAccounts(hostKey);
-  const mode = failed && !accounts ? "error" : !accounts ? "loading" : "ready";
-
   return (
     <SettingsSection
       title="GitHub"
@@ -111,76 +115,64 @@ export function GitHubSettings({ hostKey, t }: Props) {
       data-iori-view="github-settings"
     >
       <div data-section-flush="">
-        <AsyncState
-          mode={mode}
-          t={t}
-          compact
-          skeletonRows={1}
-          emptyTitle=""
-          errorTitle={t("Could not load settings. Retry.")}
-          retryLabel={t("Retry")}
-          onRetry={() => void load()}
-          className="border-y-0 px-0"
-        >
-          <div className="flex flex-col divide-y divide-border-subtle">
-            {failed && accounts && (
-              <div className="py-3.5">
-                <Recovery failed={failed} load={load} t={t} />
-              </div>
-            )}
-            {accounts &&
-              (!accounts.available ? (
-                <p
-                  className="m-0 py-3.5 text-sm text-muted-foreground"
-                  data-iori-state="github-missing"
-                >
-                  {githubCliMissing(t)}
-                </p>
-              ) : accounts.accounts.length === 0 ? (
-                <p
-                  className="m-0 py-3.5 text-sm text-muted-foreground"
-                  data-iori-state="github-signed-out"
-                >
+        {!accounts && !failed && <SettingsLoading />}
+        <div className="flex flex-col divide-y divide-border-subtle">
+          {failed && (
+            <div className="py-3.5">
+              <Recovery failed={failed} load={load} t={t} />
+            </div>
+          )}
+          {accounts &&
+            (!accounts.available ? (
+              <p
+                className="m-0 py-3.5 text-sm text-muted-foreground"
+                data-iori-state="github-missing"
+              >
+                {githubCliMissing(t)}
+              </p>
+            ) : accounts.accounts.length === 0 ? (
+              <p
+                className="m-0 py-3.5 text-sm text-muted-foreground"
+                data-iori-state="github-signed-out"
+              >
+                {withCode(t("Run gh auth login in a Terminal on this Host."), [
+                  "gh auth login",
+                ])}
+              </p>
+            ) : (
+              <>
+                {accounts.accounts.map((account) => (
+                  <FieldRow
+                    key={account.login}
+                    className="py-3.5"
+                    data-iori-github-account={account.login}
+                    label={account.login}
+                    description={
+                      account.active || !account.verified ? (
+                        <>
+                          {account.active && (
+                            <span data-iori-state="github-active">
+                              {t("Active account")}
+                            </span>
+                          )}
+                          {account.active && !account.verified && " · "}
+                          {!account.verified && t("Could not verify")}
+                        </>
+                      ) : undefined
+                    }
+                  />
+                ))}
+                <p className="m-0 py-3.5 text-xs leading-relaxed text-muted-foreground">
                   {withCode(
-                    t("Run gh auth login in a Terminal on this Host."),
-                    ["gh auth login"],
+                    t(
+                      "Use gh auth switch in a Terminal on this Host to change the active account.",
+                    ),
+                    ["gh auth switch"],
                   )}
                 </p>
-              ) : (
-                <>
-                  {accounts.accounts.map((account) => (
-                    <FieldRow
-                      key={account.login}
-                      className="py-3.5"
-                      data-iori-github-account={account.login}
-                      label={account.login}
-                      description={
-                        account.active || !account.verified ? (
-                          <>
-                            {account.active && (
-                              <span data-iori-state="github-active">
-                                {t("Active account")}
-                              </span>
-                            )}
-                            {account.active && !account.verified && " · "}
-                            {!account.verified && t("Could not verify")}
-                          </>
-                        ) : undefined
-                      }
-                    />
-                  ))}
-                  <p className="m-0 py-3.5 text-xs leading-relaxed text-muted-foreground">
-                    {withCode(
-                      t(
-                        "Use gh auth switch in a Terminal on this Host to change the active account.",
-                      ),
-                      ["gh auth switch"],
-                    )}
-                  </p>
-                </>
-              ))}
-          </div>
-        </AsyncState>
+              </>
+            ))}
+        </div>
       </div>
     </SettingsSection>
   );
@@ -198,7 +190,7 @@ export function SavedText({
   description,
   nested = false,
 }: {
-  value: string;
+  value: string | undefined;
   onSave: (value: string) => Promise<string>;
   label: string;
   field: string;
@@ -216,7 +208,7 @@ export function SavedText({
   const draft = useRef(initial);
   const baseline = useRef(initial);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (draft.current === baseline.current) {
       draft.current = initial;
       setValue(initial);
@@ -234,8 +226,8 @@ export function SavedText({
   };
 
   const save = async (): Promise<boolean> => {
-    if (busy) return false;
     const submitted = draft.current;
+    if (busy || submitted === undefined) return false;
     setBusy(true);
     setSaved(false);
     setError("");
@@ -276,7 +268,8 @@ export function SavedText({
       >
         <Input
           id={id}
-          value={value}
+          value={value ?? ""}
+          disabled={value === undefined}
           data-iori-field={field}
           className="font-mono [font-variant-ligatures:none]"
           aria-invalid={Boolean(error)}
@@ -501,7 +494,6 @@ export function RepositoryGitSettings({
   }, [hostKey, load]);
 
   const target = JSON.stringify([hostKey, path]);
-  const mode = failed && !settings ? "error" : !settings ? "loading" : "ready";
 
   return (
     <div
@@ -509,132 +501,111 @@ export function RepositoryGitSettings({
       data-iori-view="repository-git-settings"
       data-iori-repository-path={path}
     >
-      <AsyncState
-        mode={mode}
-        t={t}
-        compact
-        skeletonRows={3}
-        emptyIcon={<GitBranch className="size-4" aria-hidden="true" />}
-        emptyTitle=""
-        errorTitle={t("Could not load settings. Retry.")}
-        retryLabel={t("Retry")}
-        onRetry={() => void load()}
-      >
-        {failed && settings && <Recovery failed={failed} load={load} t={t} />}
-        {settings && (
-          <>
-            <SettingsSection title={t("Remotes and websites")}>
-              {settings.remotes.length === 0 && (
-                <p className="m-0 text-xs leading-relaxed text-muted-foreground">
-                  {t("No remotes. Add a remote in a Terminal.")}
-                </p>
-              )}
-              {settings.remotes.map((remote) => (
-                <div
-                  className="flex min-w-0 flex-col gap-1.5"
-                  key={`${remote.name}:${remote.url}`}
-                  data-iori-remote-name={remote.name}
-                  data-iori-forge-host={remote.remoteHost}
-                >
-                  <strong className="text-sm font-semibold text-foreground">
-                    {remote.name}
-                  </strong>
-                  <p className="m-0 font-mono text-xs text-muted-foreground wrap-anywhere [font-variant-ligatures:none]">
-                    {remote.url}
-                  </p>
-                  {remote.forge && (
-                    <p
-                      className="m-0 text-xs leading-relaxed text-muted-foreground wrap-anywhere"
-                      data-iori-value="remote-website"
-                    >
-                      {withDetail(
-                        t,
-                        remote.forge.label,
-                        remote.forge.id !== "github"
-                          ? remote.webUrl
-                          : undefined,
-                      )}
-                    </p>
-                  )}
-                  {remote.detecting && (
-                    <p
-                      className="m-0 text-xs leading-relaxed text-muted-foreground"
-                      data-iori-state="forge-detecting"
-                    >
-                      {t("Checking website…")}
-                    </p>
-                  )}
-                  {remote.remoteHost &&
-                    (remote.mapping !== undefined || !remote.forge) && (
-                      <SavedText
-                        key={target}
-                        nested
-                        value={remote.mapping ?? ""}
-                        field="forge-web-url"
-                        registerEditor={registerEditor}
-                        label="Website URL"
-                        url
-                        description={t(
-                          "All workspaces using the remote host name {host} share this URL. Clear the field and save to remove the URL.",
-                        ).replace("{host}", () =>
-                          withDetail(
-                            t,
-                            remote.remoteHost!,
-                            remote.sharedRepositories
-                              .map(basename)
-                              .join(t(", ")),
-                          ),
-                        )}
-                        t={t}
-                        onSave={async (value) => {
-                          let webUrl = value.trim();
-                          if (webUrl) {
-                            try {
-                              const parsed = new URL(webUrl);
-                              if (
-                                parsed.protocol !== "http:" &&
-                                parsed.protocol !== "https:"
-                              )
-                                throw new Error();
-                              webUrl = parsed.origin;
-                            } catch {
-                              throw new Error("url");
-                            }
-                          }
-                          const response = webUrl
-                            ? await connection.requestHost(
-                                hostKey,
-                                "forge.mapping.set",
-                                { remoteHost: remote.remoteHost!, webUrl },
-                              )
-                            : await connection.requestHost(
-                                hostKey,
-                                "forge.mapping.remove",
-                                { remoteHost: remote.remoteHost! },
-                              );
-                          if (!response?.ok) throw new Error();
-                          return webUrl;
-                        }}
-                      />
-                    )}
-                </div>
-              ))}
-            </SettingsSection>
-            {settings.remotes.some(
-              (remote) => remote.forge?.id === "github",
-            ) && (
-              <GitHubAccountSetting
-                key={target}
-                hostKey={hostKey}
-                path={path}
-                value={settings.githubAccount}
-                automaticAccount={settings.githubAutoAccount}
-                t={t}
-              />
-            )}
-          </>
+      <SettingsSection title={t("Remotes and websites")}>
+        <Recovery failed={failed} load={load} t={t} />
+        {!settings && !failed && <SettingsLoading />}
+        {settings?.remotes.length === 0 && (
+          <p className="m-0 text-xs leading-relaxed text-muted-foreground">
+            {t("No remotes. Add a remote in a Terminal.")}
+          </p>
         )}
-      </AsyncState>
+        {settings?.remotes.map((remote) => (
+          <div
+            className="flex min-w-0 flex-col gap-1.5"
+            key={`${remote.name}:${remote.url}`}
+            data-iori-remote-name={remote.name}
+            data-iori-forge-host={remote.remoteHost}
+          >
+            <strong className="text-sm font-semibold text-foreground">
+              {remote.name}
+            </strong>
+            <p className="m-0 font-mono text-xs text-muted-foreground wrap-anywhere [font-variant-ligatures:none]">
+              {remote.url}
+            </p>
+            {remote.forge && (
+              <p
+                className="m-0 text-xs leading-relaxed text-muted-foreground wrap-anywhere"
+                data-iori-value="remote-website"
+              >
+                {withDetail(
+                  t,
+                  remote.forge.label,
+                  remote.forge.id !== "github" ? remote.webUrl : undefined,
+                )}
+              </p>
+            )}
+            {remote.detecting && (
+              <p
+                className="m-0 text-xs leading-relaxed text-muted-foreground"
+                data-iori-state="forge-detecting"
+              >
+                {t("Checking website…")}
+              </p>
+            )}
+            {remote.remoteHost &&
+              (remote.mapping !== undefined || !remote.forge) && (
+                <SavedText
+                  key={target}
+                  nested
+                  value={remote.mapping ?? ""}
+                  field="forge-web-url"
+                  registerEditor={registerEditor}
+                  label="Website URL"
+                  url
+                  description={t(
+                    "All workspaces using the remote host name {host} share this URL. Clear the field and save to remove the URL.",
+                  ).replace("{host}", () =>
+                    withDetail(
+                      t,
+                      remote.remoteHost!,
+                      remote.sharedRepositories.map(basename).join(t(", ")),
+                    ),
+                  )}
+                  t={t}
+                  onSave={async (value) => {
+                    let webUrl = value.trim();
+                    if (webUrl) {
+                      try {
+                        const parsed = new URL(webUrl);
+                        if (
+                          parsed.protocol !== "http:" &&
+                          parsed.protocol !== "https:"
+                        )
+                          throw new Error();
+                        webUrl = parsed.origin;
+                      } catch {
+                        throw new Error("url");
+                      }
+                    }
+                    const response = webUrl
+                      ? await connection.requestHost(
+                          hostKey,
+                          "forge.mapping.set",
+                          { remoteHost: remote.remoteHost!, webUrl },
+                        )
+                      : await connection.requestHost(
+                          hostKey,
+                          "forge.mapping.remove",
+                          { remoteHost: remote.remoteHost! },
+                        );
+                    if (!response?.ok) throw new Error();
+                    return webUrl;
+                  }}
+                />
+              )}
+          </div>
+        ))}
+      </SettingsSection>
+      {settings?.remotes.some((remote) => remote.forge?.id === "github") && (
+        <GitHubAccountSetting
+          key={target}
+          hostKey={hostKey}
+          path={path}
+          value={settings.githubAccount}
+          automaticAccount={settings.githubAutoAccount}
+          t={t}
+        />
+      )}
     </div>
   );
 }

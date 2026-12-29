@@ -72,6 +72,12 @@ test(
     const dialog = page.getByRole("dialog", { name: "New team" });
     const parent = dialog.getByRole("group", { name: "Orchestrator" });
     await expect(parent).toBeVisible();
+    const search = dialog.getByRole("combobox").first();
+    await search.fill("xxxxxxxxxxx");
+    await expect(
+      dialog.getByRole("button", { name: "Create", exact: true }),
+    ).toBeDisabled();
+    await search.clear();
     await dialog
       .getByRole("option", { name: "Development", exact: true })
       .hover();
@@ -116,6 +122,37 @@ test(
 );
 
 test(
+  "役割の名前を重複させると保存できず、修正後に保存できる",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    const { saved } = await app.request("teams.create", {
+      template: "development",
+      language: "en",
+    });
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await app.open(page);
+    await page
+      .getByRole("button", { name: "AI Agents/Teams", exact: true })
+      .click();
+    await page.getByRole("button", { name: "Teams", exact: true }).click();
+    await page.getByRole("button", { name: /Development .*Version/ }).click();
+    await page
+      .getByRole("button", { name: saved.roles[0]!.name, exact: true })
+      .click();
+    const name = page.getByRole("textbox", { name: "Name", exact: true });
+    await name.fill(saved.roles[1]!.name);
+    const save = page.getByRole("button", { name: "Save", exact: true });
+    await save.click();
+    await expect(page.getByRole("alert")).toContainText(
+      "Enter a different name for each role.",
+    );
+    await name.fill("Review documentation");
+    await save.click();
+    await expect(save).toBeDisabled();
+  },
+);
+
+test(
   "チームを編集して保存し保存の競合を解決する",
   { tag: "@desktop" },
   async ({ page, registeredApp: app }) => {
@@ -155,7 +192,7 @@ test(
 );
 
 test(
-  "削除されたTeamの下書きが再読み込み後も残り、元に戻す前の確認から新しいTeamとして保存できる",
+  "削除されたTeamの下書きが再読み込み後も残り、変更を破棄する前の確認から新しいTeamとして保存できる",
   { tag: "@desktop" },
   async ({ page, registeredApp: app }) => {
     const { id } = await createTeam(app, {
@@ -177,7 +214,9 @@ test(
     await page.reload();
     await openTeam();
     await expect(description).toHaveValue("Keep my draft.");
-    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Discard changes", exact: true })
+      .click();
     const conflict = page.getByRole("dialog", {
       name: "This team was deleted.",
     });

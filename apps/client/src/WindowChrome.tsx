@@ -17,9 +17,11 @@ export function WindowChrome({ t }: { t: (key: string) => string }) {
     const root = document.documentElement;
     root.style.setProperty("--window-caption-height", WINDOW_CAPTION_HEIGHT);
     if (hasWindowChrome) {
+      root.dataset.ioriWindowChrome = "true";
       root.style.setProperty("--window-controls-width", WINDOW_CONTROLS_WIDTH);
     }
     return () => {
+      delete root.dataset.ioriWindowChrome;
       root.style.removeProperty("--window-controls-width");
     };
   }, []);
@@ -43,7 +45,7 @@ export function WindowChrome({ t }: { t: (key: string) => string }) {
   return (
     <>
       <div
-        className="window-drag-strip fixed inset-x-0 top-0 right-[var(--window-controls-width,138px)] h-[var(--window-caption-height,35px)] bg-sidebar in-[body:has([data-slot=dialog-overlay],[data-slot=sheet-overlay],[data-slot=alert-dialog-overlay])]:pointer-events-auto in-[body:has([data-slot=dialog-overlay],[data-slot=sheet-overlay],[data-slot=alert-dialog-overlay])]:z-100"
+        className="window-drag-strip fixed inset-x-0 top-0 right-[var(--window-controls-width,138px)] h-[var(--window-caption-height,35px)] bg-sidebar"
         data-tauri-drag-region
         onPointerDownCapture={(event) => event.stopPropagation()}
       />

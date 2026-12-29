@@ -301,9 +301,11 @@ export function HostUninstallDialog({
   };
   let description: ReactNode = hostName;
   const connecting = (
-    <span className="inline-flex items-center gap-1">
-      <span className="whitespace-nowrap">{hostName}</span> ·{" "}
-      <Connecting t={t} />
+    <span className="inline-flex max-w-full items-center gap-1 whitespace-nowrap">
+      <span className="min-w-0 whitespace-normal wrap-anywhere">
+        {hostName}
+      </span>{" "}
+      · <Connecting t={t} />
     </span>
   );
   let panel: ReactNode;

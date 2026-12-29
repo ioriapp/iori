@@ -10,6 +10,7 @@ import type { Invite } from "@iori/protocol";
 import { Button } from "./components/ui/button.tsx";
 import {
   Dialog,
+  DialogBody,
   DialogClose,
   DialogContent,
   DialogDescription,
@@ -128,10 +129,12 @@ export function WebQrScannerDialog(props: Props) {
           event.preventDefault();
           props.focusDeviceName();
         }}
-        className={error ? undefined : "grid-rows-[auto_minmax(0,1fr)_auto]"}
+        frame="work"
       >
         <DialogHeader>
           <DialogTitle>{t("Scan QR code")}</DialogTitle>
+        </DialogHeader>
+        <DialogBody className="grid-rows-[minmax(3lh,auto)_minmax(0,1fr)]">
           <DialogDescription
             className={warning ? "text-status-failed-text" : undefined}
             role={warning ? "alert" : "status"}
@@ -147,17 +150,19 @@ export function WebQrScannerDialog(props: Props) {
               t(instruction)
             )}
           </DialogDescription>
-        </DialogHeader>
-        {!error && (
-          <video
-            ref={setVideo}
-            autoPlay
-            muted
-            playsInline
-            className="aspect-square max-h-full min-h-0 w-full min-w-0 rounded-md bg-muted object-contain"
-          />
-        )}
-        <DialogFooter>
+          <div className="min-h-0 rounded-md bg-muted">
+            {!error && (
+              <video
+                ref={setVideo}
+                autoPlay
+                muted
+                playsInline
+                className="size-full rounded-md object-contain"
+              />
+            )}
+          </div>
+        </DialogBody>
+        <DialogFooter className="flex-row justify-end">
           <DialogClose asChild>
             <Button type="button" variant="outline">
               {t(error ? "Close" : "Cancel")}

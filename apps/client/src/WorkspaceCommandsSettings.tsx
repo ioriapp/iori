@@ -1,16 +1,23 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Play, Plus, Trash2 } from "lucide-react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  type ReactElement,
+  useRef,
+  useState,
+} from "react";
+import { Plus, Trash2 } from "lucide-react";
 import type { WorkspaceCommand } from "@iori/protocol";
 import { connection } from "./connection.ts";
 import { samePath } from "./host-path.ts";
 import { randomUuid } from "./random-uuid.ts";
 import { SavedText, withCode } from "./GitSettings.tsx";
-import { AsyncState } from "./components/AsyncState.tsx";
 import {
   LoadRecovery,
   useSettingsRead,
   SectionSave,
   SettingsSection,
+  SettingsLoading,
 } from "./components/page-layout.tsx";
 import { Button } from "./components/ui/button.tsx";
 import { Input } from "./components/ui/input.tsx";
@@ -42,16 +49,20 @@ function commandsEqual(
   );
 }
 
+const emptyCommands: WorkspaceCommand[] = [];
+
 function RunCommandsSection({
   hostKey,
   path,
   commands: initial,
+  unavailable,
   registerEditor,
   t,
 }: {
   hostKey: string;
   path: string;
   commands: WorkspaceCommand[];
+  unavailable?: ReactElement;
   registerEditor?: RegisterSettingsEditor;
   t: Props["t"];
 }) {
@@ -62,7 +73,7 @@ function RunCommandsSection({
   const draft = useRef(initial);
   const baseline = useRef(initial);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (commandsEqual(draft.current, baseline.current)) {
       draft.current = initial;
       setCommands(initial);
@@ -87,7 +98,7 @@ function RunCommandsSection({
   };
 
   const save = async (): Promise<boolean> => {
-    if (busy) return false;
+    if (busy || unavailable) return false;
     const rawSubmitted = draft.current;
     const hasInvalid = rawSubmitted.some(
       (item) => !item.name.trim() || !item.command.trim(),
@@ -151,7 +162,9 @@ function RunCommandsSection({
         if (dirty || Boolean(error)) void save();
       }}
     >
-      {commands.length === 0 ? (
+      {unavailable ? (
+        unavailable
+      ) : commands.length === 0 ? (
         <p
           className="m-0 text-xs leading-relaxed text-muted-foreground"
           data-iori-state="workspace-commands-empty"
@@ -231,6 +244,7 @@ function RunCommandsSection({
         <Button
           type="button"
           variant="outline"
+          disabled={!!unavailable}
           data-iori-action="workspace-command-add"
           onClick={() =>
             updateCommands([
@@ -260,11 +274,12 @@ function RunCommandsSection({
 }
 
 export function WorkspaceCommandsSettings({
+  isGit,
   hostKey,
   path,
   t,
   registerEditor,
-}: Props) {
+}: Props & { isGit: boolean }) {
   const {
     data: settings,
     failed,
@@ -300,7 +315,13 @@ export function WorkspaceCommandsSettings({
   }, [hostKey, path, load, apply]);
 
   const target = JSON.stringify([hostKey, path]);
-  const mode = failed && !settings ? "error" : !settings ? "loading" : "ready";
+  const recovery = failed && (
+    <LoadRecovery
+      message={t("Could not load settings. Retry.")}
+      retryLabel={t("Retry")}
+      onRetry={() => void load()}
+    />
+  );
 
   return (
     <div
@@ -308,85 +329,62 @@ export function WorkspaceCommandsSettings({
       data-iori-view="workspace-commands-settings"
       data-iori-workspace-path={path}
     >
-      <AsyncState
-        mode={mode}
+      {settings && recovery}
+      {isGit && (
+        <p className="m-0 text-xs leading-relaxed text-muted-foreground">
+          {t("All worktrees in this workspace share these command settings.")}
+        </p>
+      )}
+      <RunCommandsSection
+        key={target}
+        hostKey={hostKey}
+        path={path}
+        commands={settings?.commands ?? emptyCommands}
+        unavailable={settings ? undefined : recovery || <SettingsLoading />}
+        registerEditor={registerEditor}
         t={t}
-        compact
-        skeletonRows={3}
-        emptyIcon={<Play className="size-4" aria-hidden="true" />}
-        emptyTitle=""
-        errorTitle={t("Could not load settings. Retry.")}
-        retryLabel={t("Retry")}
-        onRetry={() => void load()}
-      >
-        {failed && settings && (
-          <LoadRecovery
-            message={t("Could not load settings. Retry.")}
-            retryLabel={t("Retry")}
-            onRetry={() => void load()}
+      />
+      {isGit && (
+        <>
+          <SavedText
+            key={"setup:" + target}
+            value={settings?.setupCommand}
+            field="repository-setup-command"
+            registerEditor={registerEditor}
+            label="Command to run after creating a worktree"
+            t={t}
+            onSave={async (setupCommand) => {
+              const response = await connection.requestHost(
+                hostKey,
+                "workspace.commands.set",
+                { path, setupCommand },
+              );
+              if (!response?.ok) throw new Error();
+              return response.result.setupCommand;
+            }}
           />
-        )}
-        {settings && (
-          <>
-            {settings.isGit && (
-              <p className="m-0 text-xs leading-relaxed text-muted-foreground">
-                {t(
-                  "All worktrees in this workspace share these command settings.",
-                )}
-              </p>
+          <SavedText
+            key={"remove:" + target}
+            value={settings?.removeCommand}
+            field="workspace-remove-command"
+            registerEditor={registerEditor}
+            label="Command to run before deleting a worktree"
+            description={t(
+              "Leave this field empty to skip the command. Otherwise it runs in the worktree after its CLIs and Terminals stop. If it fails, the worktree is not deleted. You can also skip it when confirming deletion.",
             )}
-            <RunCommandsSection
-              key={target}
-              hostKey={hostKey}
-              path={path}
-              commands={settings.commands}
-              registerEditor={registerEditor}
-              t={t}
-            />
-            {settings.isGit && (
-              <>
-                <SavedText
-                  key={"setup:" + target}
-                  value={settings.setupCommand}
-                  field="repository-setup-command"
-                  registerEditor={registerEditor}
-                  label="Command to run after creating a worktree"
-                  t={t}
-                  onSave={async (setupCommand) => {
-                    const response = await connection.requestHost(
-                      hostKey,
-                      "workspace.commands.set",
-                      { path, setupCommand },
-                    );
-                    if (!response?.ok) throw new Error();
-                    return response.result.setupCommand;
-                  }}
-                />
-                <SavedText
-                  key={"remove:" + target}
-                  value={settings.removeCommand}
-                  field="workspace-remove-command"
-                  registerEditor={registerEditor}
-                  label="Command to run before deleting a worktree"
-                  description={t(
-                    "Leave this field empty to skip the command. Otherwise it runs in the worktree after its CLIs and Terminals stop. If it fails, the worktree is not deleted. You can also skip it when confirming deletion.",
-                  )}
-                  t={t}
-                  onSave={async (removeCommand) => {
-                    const response = await connection.requestHost(
-                      hostKey,
-                      "workspace.commands.set",
-                      { path, removeCommand },
-                    );
-                    if (!response?.ok) throw new Error();
-                    return response.result.removeCommand;
-                  }}
-                />
-              </>
-            )}
-          </>
-        )}
-      </AsyncState>
+            t={t}
+            onSave={async (removeCommand) => {
+              const response = await connection.requestHost(
+                hostKey,
+                "workspace.commands.set",
+                { path, removeCommand },
+              );
+              if (!response?.ok) throw new Error();
+              return response.result.removeCommand;
+            }}
+          />
+        </>
+      )}
     </div>
   );
 }

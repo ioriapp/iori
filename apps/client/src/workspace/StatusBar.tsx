@@ -4,6 +4,7 @@ import { MiddleEllipsis } from "../MiddleEllipsis.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { StatusDot } from "../components/StatusDot.tsx";
 import { registerLowerBand } from "../components/flow/lower-band-inset.ts";
+import { hostReconnectPaused } from "../updates/host-lifecycle.ts";
 import { connection } from "../connection.ts";
 import { connectionDetail } from "./HostDataNotices.tsx";
 import type { WorkspaceFrameProps } from "./types.ts";
@@ -15,11 +16,9 @@ type ConnectionProps = Pick<
 
 function ReconnectButton({
   hostKey,
-  mobile,
   label,
 }: {
   hostKey: string;
-  mobile: boolean;
   label: string;
 }) {
   const [pending, setPending] = useState(false);
@@ -27,7 +26,6 @@ function ReconnectButton({
     <Button
       variant="outline"
       pending={pending}
-      className={mobile ? "min-h-touch-lg min-w-touch-lg" : undefined}
       data-iori-action="reconnect"
       onClick={() => {
         setPending(true);
@@ -48,32 +46,35 @@ export function ConnectionNotice({
   mobile = false,
 }: ConnectionProps & { mobile?: boolean }) {
   const key = state.host?.publicKey;
+  const phase = key && state.hostConnectionPhase[key];
   if (
     !showConnection ||
     !key ||
-    state.hostConnectionPhase[key] !== "reconnecting" ||
-    disconnectedSeconds < 5
+    (phase !== "reconnecting" && phase !== "disconnected") ||
+    hostReconnectPaused(key) ||
+    (phase === "reconnecting" && disconnectedSeconds < 5)
   )
     return null;
+  const label = t(phase === "reconnecting" ? "Reconnecting…" : "Disconnected");
   const detail = connectionDetail(state.hostConnectionReason[key]);
   return (
     <div
       role="status"
       data-iori-state="disconnected"
       className={cn(
-        "flex min-w-0 items-center gap-1.5",
+        "flex min-w-max items-center gap-1.5",
         mobile &&
-          "shrink-0 gap-2 border-b border-border bg-sidebar px-2 text-xs text-muted-foreground",
+          "min-w-0 shrink-0 gap-2 border-b border-border bg-sidebar px-2 text-xs text-muted-foreground",
       )}
     >
-      <StatusDot state="stopped" aria-label={t("Reconnecting…")} />
+      <StatusDot state="stopped" aria-label={label} />
       <div
         className={cn(
           "min-w-0",
           mobile ? "flex-1 wrap-anywhere" : "flex gap-2",
         )}
       >
-        <span className="shrink-0">{t("Reconnecting…")}</span>
+        <span className="shrink-0">{label}</span>
         {state.host && (state.initial?.hosts.length ?? 0) > 1 && (
           <span
             className={mobile ? "block" : "min-w-0 max-w-48"}
@@ -102,12 +103,7 @@ export function ConnectionNotice({
           </span>
         )}
       </div>
-      <ReconnectButton
-        key={key}
-        hostKey={key}
-        mobile={mobile}
-        label={t("Reconnect")}
-      />
+      <ReconnectButton key={key} hostKey={key} label={t("Reconnect")} />
     </div>
   );
 }

@@ -38,10 +38,13 @@ test(
       page.locator('[data-iori-action="team-role"] > span:first-of-type'),
     ).toHaveText([second!, first!, ...rest].map((role) => role.name));
     await page.getByRole("button", { name: "履歴", exact: true }).click();
+    const history = page.getByRole("dialog");
+    const summary = "役割の順番を変更しました";
     await expect(
-      page
-        .getByRole("dialog")
-        .getByText("役割の順番を変更しました", { exact: true }),
+      history.getByRole("button").filter({ hasText: summary }),
+    ).toBeVisible();
+    await expect(
+      history.getByRole("listitem").filter({ hasText: summary }),
     ).toBeVisible();
   },
 );

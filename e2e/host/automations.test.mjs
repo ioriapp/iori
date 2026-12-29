@@ -113,11 +113,75 @@ test("自動化の設定と実行履歴をHostの再起動後も保持する", (
     );
   }));
 
+test("フォルダーを削除した自動化を無効にし、名前を変えられる", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const cwd = join(dataRoot, "worktree");
+    await mkdir(cwd);
+    const {
+      automation: { id },
+      definition,
+    } = await save(client, dataRoot, { cwd });
+    await rmdir(cwd);
+    const update = (changes) =>
+      client.request("automation.save", {
+        id,
+        definition: { ...definition, enabled: false, ...changes },
+      });
+    assert.equal((await update({})).automation.enabled, false);
+    assert.equal(
+      (await update({ name: "Renamed" })).automation.name,
+      "Renamed",
+    );
+    for (const changes of [
+      { enabled: true },
+      { cwd: join(dataRoot, "missing") },
+      { issue: { label: "ready" } },
+    ])
+      await assert.rejects(update(changes), /path_not_found/u);
+  }));
+
+test("一回の予定の新規作成と変更では過去の日時を区別して拒否する", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const definition = automationDefinition("cursor", dataRoot);
+    const past = {
+      ...definition,
+      schedule: { kind: "once", at: Date.now() - 1000 },
+    };
+    await assert.rejects(
+      client.request("automation.save", { definition: past }),
+      /schedule_in_past/u,
+    );
+    const {
+      automation: { id },
+    } = await client.request("automation.save", { definition });
+    await assert.rejects(
+      client.request("automation.save", { id, definition: past }),
+      /schedule_in_past/u,
+    );
+  }));
+
+test("存在しないフォルダー・Issueの非Gitフォルダーは保存できない", (t) =>
+  runHostTest(t, async ({ client, dataRoot }) => {
+    const definition = automationDefinition("cursor", dataRoot);
+    for (const changes of [
+      { cwd: join(dataRoot, "missing") },
+      { issue: { label: "ready" } },
+    ]) {
+      await assert.rejects(
+        client.request("automation.save", {
+          definition: { ...definition, ...changes },
+        }),
+      );
+    }
+    assert.deepEqual((await client.request("automation.list")).automations, []);
+  }));
+
 test("存在しないフォルダーの起動失敗を履歴へ残し、編集した場所で再実行できる", (t) =>
   runHostTest(t, async ({ client, dataRoot, stage }) => {
-    const { automation, definition } = await save(client, dataRoot, {
-      cwd: join(dataRoot, "missing"),
-    });
+    const cwd = join(dataRoot, "removed");
+    await mkdir(cwd);
+    const { automation, definition } = await save(client, dataRoot, { cwd });
+    await rmdir(cwd);
     const { run: failed } = await client.request("automation.run", {
       id: automation.id,
     });
@@ -193,12 +257,27 @@ test("親CLIが未設定のチームを実行すると設定の案内を履歴�
 test("稼働中に一回の予定の時刻が来ると起動して無効になる", (t) =>
   runHostTest(t, async ({ client, dataRoot }) => {
     const at = Date.now() + 1500;
-    const { automation } = await save(client, dataRoot, {
+    const { automation, definition } = await save(client, dataRoot, {
       schedule: { kind: "once", at },
     });
     const run = await launchedRun(client, automation.id);
     assert.equal(run.scheduledAt, at);
     assert.equal(run.trigger, "schedule");
+    const changed = {
+      ...definition,
+      instruction: "Review again",
+      enabled: false,
+    };
+    const saved = await client.request("automation.save", {
+      id: automation.id,
+      definition: changed,
+    });
+    assert.equal(saved.automation.instruction, changed.instruction);
+    assert.equal(saved.automation.nextAt, undefined);
+    await assert.rejects(
+      client.request("automation.save", { id: automation.id, definition }),
+      /schedule_in_past/u,
+    );
     assert.equal(
       (await client.request("automation.list")).automations.find(
         (item) => item.id === automation.id,

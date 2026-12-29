@@ -15,7 +15,7 @@ import { MobileListBack } from "../MobileListBack.tsx";
 import { connection } from "../connection.ts";
 import { native } from "../native.ts";
 import type { OpenTeamTerminal } from "./TaskHistory.tsx";
-import { TeamEditor, type LeaveGuard } from "./TeamEditor.tsx";
+import { TeamEditor, type LeaveGuard, type TeamsPage } from "./TeamEditor.tsx";
 import { requestTeamsList } from "./teams-list-cache.ts";
 import { TeamContext } from "./context.tsx";
 
@@ -47,7 +47,7 @@ export function TeamsScreen({
   onOpenIntegrations?: (hostKey: string) => void;
   onOpenWorkspaceSettings?: (hostKey: string, workspacePath: string) => void;
   onClisChanged: (hostKey: string) => void;
-  initialPage?: "teams" | "agents";
+  initialPage?: TeamsPage;
   requestedTeam?: { teamId: string; roleId?: string; nonce: number };
   onRequestedTeamOpened: () => void;
   entry: number;

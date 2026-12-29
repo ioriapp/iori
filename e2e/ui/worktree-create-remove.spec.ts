@@ -222,6 +222,10 @@ test(
     await expect(
       dialog.locator('[data-iori-field="worktree-instruction"]'),
     ).toBeFocused();
+    await dialog
+      .getByRole("textbox", { name: "Name (optional)" })
+      .fill("fix/login");
+    await expect(dialog).toContainText("fix-login");
   },
 );
 
@@ -263,7 +267,7 @@ test(
     ]) {
       await delegateToWorktree(app, parentId, worktree, title);
       const child = sidebar.getByRole("button", {
-        name: new RegExp(`Worker ${title}`),
+        name: new RegExp(`${title}.*Worker`),
       });
       await expect(child).toBeVisible();
       await expect(child).toBeEnabled();
@@ -278,9 +282,13 @@ test(
     await expect(worktreeRow(existing)).toBeVisible();
     await expect(created).toHaveCount(0);
 
-    const parent = sidebar.getByRole("button", { name: "Delegation team" });
+    const parent = sidebar
+      .locator("[data-iori-terminal-row]")
+      .filter({ hasText: "Delegation team" });
     await parent.click({ button: "right" });
     await page.getByRole("menuitem", { name: "Close terminal" }).click();
+    const confirm = page.getByRole("dialog", { name: "Close terminal" });
+    await confirm.getByRole("button", { name: "Close terminal" }).click();
     await expect(parent).toHaveCount(0);
     await page.reload();
     await expect(created).toBeVisible();
@@ -475,7 +483,7 @@ test(
     const { path } = await createWorktreeWithChild(page, app, mobile, other);
     await sidebar(page, mobile);
     await expect(
-      page.getByRole("button", { name: /Worker Owned child/ }),
+      page.getByRole("button", { name: /Owned child.*Worker/ }),
     ).toBeEnabled();
     const { children } = await app.request("teams.children", { cwd: path });
     const child = children.find((item) => item.title === "Owned child")!.cwd!;

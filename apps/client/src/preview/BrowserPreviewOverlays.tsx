@@ -171,7 +171,7 @@ export function PreviewSelect({
       >
         {event.options.map((option) => (
           <Button
-            className="h-auto min-h-8 justify-start py-2 text-left text-wrap"
+            className="h-auto min-h-7 justify-start py-1 text-left text-wrap wrap-anywhere"
             key={option.index}
             autoFocus={selected === option}
             aria-pressed={option.index === event.selectedIndex}
@@ -266,7 +266,6 @@ export function PreviewKeyboard({
       variant="ghost"
       size="icon"
       aria-label={name}
-      className="min-h-touch min-w-touch"
       onMouseDown={(e) => e.preventDefault()}
       onClick={() => key(name)}
     >
@@ -323,7 +322,6 @@ export function PreviewKeyboard({
       <Button
         size="icon"
         variant="ghost"
-        className="min-h-touch min-w-touch"
         aria-label={s.close}
         onClick={onDismiss}
       >

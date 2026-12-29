@@ -47,6 +47,32 @@ async function openDefinition(page: Page, app: App) {
 }
 
 test(
+  "起動時の引数の閉じていない引用符を直すまでCLI設定を保存できない",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await openDefinition(page, app);
+    const input = page.getByRole("textbox", { name: "Startup arguments" });
+    const save = page.getByRole("button", { name: "Save CLI settings" });
+    await expect(save).toBeDisabled();
+    await input.fill('--name "two words');
+    await save.click();
+    await expect(page.getByRole("alert")).toContainText(
+      "Close the quotation marks.",
+    );
+    await expect(save).toBeDisabled();
+    await input.fill("--x $'it\\'s'");
+    await expect(
+      page.getByText("Unsaved changes", { exact: true }),
+    ).toBeVisible();
+    await save.click();
+    await expect(
+      page.getByText("Settings saved", { exact: true }),
+    ).toBeVisible();
+    await expect(save).toBeDisabled();
+  },
+);
+
+test(
   "定義の詳細でUsageのスクリプトを読み取り専用で開く",
   { tag: "@desktop" },
   async ({ page, registeredApp: app }) => {

@@ -32,9 +32,9 @@ export function BoardAttention({
   return (
     <section
       aria-label="Attention"
-      className="shrink-0 border-b border-border px-4 py-3 @3xl:px-6 @3xl/tall-board:max-h-[30%] @3xl/tall-board:overflow-y-auto"
+      className="shrink-0 max-h-[30%] overflow-y-auto border-b border-border px-4 py-1.5 @3xl:px-6"
     >
-      <div className="mb-2 flex items-center justify-between gap-2">
+      <div className="mb-1 flex items-center justify-between gap-2">
         <h2 className="flex items-center gap-1.5 font-heading text-sm font-semibold text-status-waiting-text">
           <StatusIndicator status="waiting" t={t} showTitle={false} />
           Attention
@@ -43,16 +43,16 @@ export function BoardAttention({
           </span>
         </h2>
       </div>
-      <div className="flex flex-col gap-2">
+      <div className="flex flex-col gap-1">
         {items.map((turn) => (
           <div
             key={turn.agent.id}
             data-iori-board-attention={turn.kind
               .toLowerCase()
               .replaceAll(" ", "-")}
-            className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-status-waiting-border bg-status-waiting-bg/50 px-3 py-2 text-xs"
+            className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-status-waiting-border bg-status-waiting-bg/50 px-2 py-1 text-xs"
           >
-            <span className="w-12 shrink-0 text-2xs font-medium text-status-waiting-text">
+            <span className="shrink-0 text-2xs font-medium text-status-waiting-text">
               {t(turn.owner)}
             </span>
             <ItemButton
@@ -80,7 +80,6 @@ export function BoardAttention({
                 <Button
                   type="button"
                   variant="outline"
-                  className="[@media(pointer:coarse)]:min-h-11"
                   onClick={() => onEditTeam(teamId, turn.agent.roleId)}
                 >
                   {t("Edit team")}

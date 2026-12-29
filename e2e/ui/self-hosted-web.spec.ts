@@ -222,7 +222,7 @@ test(
     await expect(page.locator("html")).not.toHaveClass(/\bdark\b/);
     await expect(
       page.getByText("This connection is not encrypted.", { exact: false }),
-    ).toBeVisible();
+    ).toHaveCount(0);
     await expect(page.getByText(/clipboard access/i)).toHaveCount(0);
     const issue = page.getByText(
       "In the PC app, open Mobile and WebUI and choose Invite a new browser.",

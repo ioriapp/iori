@@ -146,7 +146,9 @@ test(
     await menu(page, choose).click();
     await expect(dialog).toContainText("No supported editors were found.");
     installed.push(code, sublime);
-    await dialog.getByRole("button", { name: "Reload" }).click();
+    const reload = dialog.getByRole("button", { name: "Reload" });
+    await expect(reload).toBeInViewport({ ratio: 1 });
+    await reload.click();
     await dialog.getByRole("radio", { name: "Sublime Text" }).check();
     await dialog.getByRole("button", { name: "Open", exact: true }).click();
     expect(await requests.next()).toMatchObject({

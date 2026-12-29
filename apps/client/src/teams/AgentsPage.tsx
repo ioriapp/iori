@@ -4,8 +4,6 @@ import {
   ArrowDown,
   ArrowUp,
   Bot,
-  ChevronDown,
-  ChevronRight,
   CircleAlert,
   MoreHorizontal,
   Plus,
@@ -53,8 +51,9 @@ import {
   ToggleGroupItem,
 } from "../components/ui/toggle-group.tsx";
 import {
-  CollapsibleContent,
+  CollapsibleChevron,
   CollapsibleTrigger,
+  PersistentCollapsibleContent,
 } from "../components/ui/collapsible.tsx";
 import {
   DropdownMenu,
@@ -850,65 +849,56 @@ export function AgentsPage({
       >
         <div
           className={cn(
-            "@container/agent flex items-center gap-1 px-1 py-2 transition-colors [@media(hover:hover)]:hover:bg-accent/40",
+            "@container/agent flex items-center gap-1 px-1 py-1.5 transition-colors max-md:py-0 pointer-coarse:py-0 [@media(hover:hover)]:hover:bg-accent/40",
             open && "bg-accent/25",
           )}
         >
           <AgentReorderGrip />
-          <CollapsibleTrigger asChild>
+          <CollapsibleTrigger
+            asChild
+            aria-controls={`agent-settings-${cli.id}`}
+          >
             <Button
               type="button"
               variant="ghost"
-              className="h-auto min-h-9 min-w-0 flex-1 items-center justify-start gap-2 rounded-sm px-2 py-1.5 text-left font-normal hover:bg-transparent @max-xs/agent:grid @max-xs/agent:grid-cols-[auto_auto_minmax(0,1fr)] @max-xs/agent:gap-1 @max-xs/agent:px-1"
+              className="grid h-auto min-h-7 min-w-0 flex-1 grid-cols-[auto_auto_minmax(0,1fr)] items-center gap-x-2 gap-y-0.5 rounded-sm px-2 py-0.5 text-left font-normal hover:bg-transparent pointer-coarse:self-stretch @max-xs/agent:gap-1 @max-xs/agent:px-1"
             >
-              {open ? (
-                <ChevronDown
-                  className="size-3.5 shrink-0 text-muted-foreground"
-                  aria-hidden="true"
-                />
-              ) : (
-                <ChevronRight
-                  className="size-3.5 shrink-0 text-muted-foreground"
-                  aria-hidden="true"
-                />
-              )}
+              <CollapsibleChevron open={open} muted />
               <span
                 className="inline-flex size-4.5 shrink-0 items-center justify-center"
                 aria-hidden="true"
               >
                 <CliIcon hostKey={host} cli={cli} size={18} />
               </span>
-              <div className="flex min-w-0 flex-1 flex-col gap-0.5 @max-xs/agent:contents">
-                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                  <span
-                    className="truncate font-heading text-sm font-semibold text-foreground"
-                    title={cli.name}
+              <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                <span
+                  className="truncate font-heading text-sm font-semibold text-foreground"
+                  title={cli.name}
+                >
+                  {cli.name}
+                </span>
+                {user && (
+                  <Badge
+                    variant="outline"
+                    className="h-auto max-w-full text-left font-normal whitespace-normal text-muted-foreground"
+                    data-iori-state="cli-user-definition"
                   >
-                    {cli.name}
-                  </span>
-                  {user && (
-                    <Badge
-                      variant="outline"
-                      className="h-auto max-w-full text-left font-normal whitespace-normal text-muted-foreground"
-                      data-iori-state="cli-user-definition"
-                    >
-                      {t("User definition")}
-                    </Badge>
-                  )}
-                </div>
-                {cli.missing ? (
-                  <div
-                    className="text-xs whitespace-normal text-muted-foreground @max-xs/agent:col-span-full"
-                    data-iori-state="cli-missing"
-                  >
-                    {t("Not found on this Host")}
-                  </div>
-                ) : cli.usage?.windows.length ? (
-                  <div className="min-w-0 @max-xs/agent:col-span-full">
-                    <Usage cliId={cli.id} usage={cli.usage} expanded={open} />
-                  </div>
-                ) : null}
+                    {t("User definition")}
+                  </Badge>
+                )}
               </div>
+              {cli.missing ? (
+                <div
+                  className="col-start-3 text-xs whitespace-normal text-muted-foreground @max-xs/agent:col-span-full"
+                  data-iori-state="cli-missing"
+                >
+                  {t("Not found on this Host")}
+                </div>
+              ) : (
+                <div className="col-start-3 min-w-0 min-h-4.5 @max-xs/agent:col-span-full">
+                  <Usage cliId={cli.id} usage={cli.usage} expanded={open} />
+                </div>
+              )}
             </Button>
           </CollapsibleTrigger>
           <div className="flex shrink-0 items-center gap-2 pr-1 @max-xs/agent:flex-col-reverse @max-xs/agent:gap-1">
@@ -1003,7 +993,10 @@ export function AgentsPage({
           </div>
         </div>
         {!cli.missing && renderModelError(cli)}
-        <CollapsibleContent forceMount hidden={!open}>
+        <PersistentCollapsibleContent
+          id={`agent-settings-${cli.id}`}
+          open={open}
+        >
           {renderSettings(cli)}
           <div className="divide-y divide-border-subtle border-t border-border-subtle">
             <SupportTable cli={cli} />
@@ -1103,7 +1096,7 @@ export function AgentsPage({
               edit && jsonEditor(edit, files)
             )}
           </div>
-        </CollapsibleContent>
+        </PersistentCollapsibleContent>
       </SortableAgentRow>
     );
   };
@@ -1176,7 +1169,7 @@ export function AgentsPage({
 
   const addForm = (state: Adding) => {
     const methodClass =
-      "h-auto min-h-8 max-w-full grow px-3 py-1 text-xs whitespace-normal pointer-coarse:min-h-touch";
+      "h-auto min-h-7 max-w-full grow px-3 py-1 text-xs whitespace-normal";
     const update = (changes: Partial<Adding>) =>
       setAdding({
         ...state,
@@ -1187,7 +1180,7 @@ export function AgentsPage({
     return (
       <div
         ref={addFormRef}
-        className="@container/cli flex min-w-0 flex-col divide-y divide-border-subtle"
+        className="button-target-group @container/cli flex min-w-0 flex-col divide-y divide-border-subtle"
         data-iori-view="cli-definition-add"
         onKeyDown={(event) => saveOnEnter(event, () => void add())}
       >

@@ -36,7 +36,7 @@ export type ForgeCiStatus =
 
 /** The group of a status: its mark (the same as the sidebar's CI mark) and its place in the list. */
 export type ForgeCiState =
-  "failed" | "running" | "passed" | "skipped" | "other";
+  "failed" | "running" | "passed" | "cancelled" | "skipped" | "other";
 
 export function forgeCiState(status: ForgeCiStatus): ForgeCiState {
   switch (status) {
@@ -49,6 +49,8 @@ export function forgeCiState(status: ForgeCiStatus): ForgeCiState {
     case "pending":
     case "blocked":
       return "running";
+    case "cancelled":
+      return "cancelled";
     case "skipped":
       return "skipped";
     case "other":
@@ -58,10 +60,11 @@ export function forgeCiState(status: ForgeCiStatus): ForgeCiState {
   }
 }
 
-/** Failed first, then running, then passed; skipped, then words iori does not know, last. */
+/** Failed first, then running, cancelled and passed; skipped, then words iori does not know, last. */
 export const forgeCiStateOrder: ForgeCiState[] = [
   "failed",
   "running",
+  "cancelled",
   "passed",
   "skipped",
   "other",

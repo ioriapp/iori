@@ -355,7 +355,8 @@ export function WorktreeRemoval({
       }}
     >
       <DialogContent
-        className="dialog-top max-h-[calc(100dvh-1.5rem)] w-[min(35rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-lg border border-border bg-popover shadow-md sm:max-w-140 [&>*]:min-w-0 [&_[data-slot=dialog-body]]:flex-initial [&_[data-slot=dialog-description]]:wrap-anywhere [&_[data-slot=dialog-footer]]:flex-none [&_[data-slot=dialog-header]]:min-w-0 [&_[data-slot=dialog-header]]:flex-none [&_[data-slot=dialog-header]]:pr-7"
+        frame={multiple && items.length > 0 ? "work" : "confirm"}
+        className="[&_[data-slot=dialog-description]]:wrap-anywhere"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           cancel.current?.focus();
@@ -803,7 +804,7 @@ export function WorktreeRemoval({
             )}
           </DialogBody>
         )}
-        <DialogFooter className="flex-col md:flex-col">
+        <DialogFooter className="mt-auto flex-col md:flex-col">
           {multiple && !loading && changed.length > 0 && (
             <p
               role="alert"

@@ -32,7 +32,12 @@ test(
     await page.getByRole("button", { name: /^Quick Open/ }).click();
     const quickOpen = page.getByRole("dialog", { name: "Quick Open" });
     await quickOpen.getByRole("combobox").fill(name);
-    await expect(quickOpen.getByRole("option")).toContainText(name);
+    await expect(
+      quickOpen.getByRole("option", { name: /^project\b/ }),
+    ).toContainText(name);
+    await expect(
+      quickOpen.getByRole("option", { name: /^Settings\b/ }),
+    ).toContainText(name);
     await page.reload();
     await expect(await openConnection(page)).toHaveValue(name);
   },

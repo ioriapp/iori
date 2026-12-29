@@ -1,6 +1,8 @@
 import { ItemButton } from "../components/ui/item-button.tsx";
-import type { SharedRows } from "../reading/VirtualRows.tsx";
+import { useReadRange, type SharedRows } from "../reading/VirtualRows.tsx";
 import {
+  memo,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -29,7 +31,6 @@ import {
   type TextMatch,
   type TextPosition,
   type TextRow,
-  type TextSource,
 } from "../reading/TextRows.tsx";
 import { CODE_ROW_PROBE_CLASS, useRowHeight } from "../reading/rowHeight.ts";
 import {
@@ -38,6 +39,7 @@ import {
   useCommentEdits,
   type DiffComment,
 } from "./DiffComments.tsx";
+import type { DiffDocument } from "./DiffDocument.ts";
 import { pairDiffRows, type SplitPair } from "./diff-review.ts";
 
 export { pairDiffRows, type SplitPair };
@@ -123,24 +125,55 @@ export type ComposingTarget = {
   draft?: string;
 };
 
-function itemSourceRange(item: DisplayItem): [number, number] {
-  if (item.kind === "omission" || item.kind === "loading") {
-    return [item.sourceIndex, item.sourceIndex];
-  }
-  const indices: number[] = [];
-  if (item.left) indices.push(item.left.sourceIndex);
-  if (item.right) indices.push(item.right.sourceIndex);
-  if (indices.length === 0) return [0, 0];
-  return [Math.min(...indices), Math.max(...indices)];
+/** Map only the displayed rows. A replacement may pair rows thousands of
+ * lines apart, so reading a single continuous source range is not viable. */
+function splitLayout(source: DiffDocument) {
+  let saved = 0;
+  const runs = (source.replacements ?? []).map(([start, deleted, added]) => {
+    const display = start - saved;
+    saved += Math.min(deleted, added);
+    return { start, display, deleted, added, saved };
+  });
+  const runAt = (index: number, field: "display" | "start") => {
+    let low = 0,
+      high = runs.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (runs[mid]![field] <= index) low = mid + 1;
+      else high = mid;
+    }
+    return runs[low - 1];
+  };
+  return {
+    count: source.count - saved,
+    indices(index: number) {
+      const run = runAt(index, "display");
+      if (!run) return [index];
+      const offset = index - run.display;
+      if (offset < Math.min(run.deleted, run.added))
+        return [run.start + offset, run.start + run.deleted + offset];
+      if (offset < run.deleted) return [run.start + offset];
+      return [index + run.saved];
+    },
+    displayIndex(index: number) {
+      const run = runAt(index, "start");
+      if (!run) return index;
+      const offset = index - run.start;
+      if (offset < run.deleted + run.added)
+        return (
+          run.display + (offset < run.deleted ? offset : offset - run.deleted)
+        );
+      return index - run.saved;
+    },
+  };
 }
 
-function itemHasSourceIndex(item: DisplayItem, target: number): boolean {
-  if (item.kind === "omission" || item.kind === "loading") {
-    return item.sourceIndex === target;
-  }
-  return (
-    item.left?.sourceIndex === target || item.right?.sourceIndex === target
-  );
+function displayItem(source: DiffDocument, indices: number[]): DisplayItem {
+  const rows = indices.flatMap((sourceIndex) => {
+    const row = source.row(sourceIndex);
+    return row ? [{ row, sourceIndex }] : [];
+  });
+  return pairDiffRows(rows)[0] ?? { kind: "loading", sourceIndex: indices[0]! };
 }
 
 function cellLineNumber(side: "old" | "new", row: TextRow): number | undefined {
@@ -150,6 +183,19 @@ function cellLineNumber(side: "old" | "new", row: TextRow): number | undefined {
 const MIN_SPLIT_RATIO = 20;
 const MAX_SPLIT_RATIO = 80;
 const DEFAULT_SPLIT_RATIO = 50;
+
+const SplitCell = memo(function SplitCell({
+  side,
+  index,
+  render,
+}: {
+  side: "old" | "new";
+  index?: number;
+  render: (side: "old" | "new", index?: number) => ReactNode;
+  version: number;
+}) {
+  return render(side, index);
+});
 
 export function SplitDiffView({
   onRowsLayout,
@@ -174,10 +220,11 @@ export function SplitDiffView({
   onEditComment,
   onDeleteComment,
   onExpand,
+  estimateRowBefore,
   renderRowBefore,
   extraActions = [],
 }: {
-  source: TextSource & { readonly rowVersion?: number };
+  source: DiffDocument;
   position?: TextPosition;
   onPosition?: (position: TextPosition) => void;
   findRequest?:
@@ -208,6 +255,7 @@ export function SplitDiffView({
   onEditComment?: (id: string, body: string) => void;
   onDeleteComment?: (id: string) => void;
   onExpand?: (sourceIndex: number) => void;
+  estimateRowBefore?: (sourceIndex: number) => number;
   renderRowBefore?: (sourceIndex: number) => ReactNode;
   extraActions?: MenuAction[];
 }) {
@@ -230,28 +278,10 @@ export function SplitDiffView({
   );
   const displayPath = relativePath ?? path;
 
-  // Build display items from loaded rows while preserving unloaded slots so
-  // scrolling fetches only the visible range.
-  const displayItems = useMemo(() => {
-    const displayItems: DisplayItem[] = [];
-    let loadedBatch: Array<{ sourceIndex: number; row: TextRow }> = [];
-    const flushBatch = () => {
-      if (loadedBatch.length === 0) return;
-      for (const pair of pairDiffRows(loadedBatch)) displayItems.push(pair);
-      loadedBatch = [];
-    };
-    for (let index = 0; index < source.count; index += 1) {
-      const row = source.row(index);
-      if (row) {
-        loadedBatch.push({ sourceIndex: index, row });
-      } else {
-        flushBatch();
-        displayItems.push({ kind: "loading", sourceIndex: index });
-      }
-    }
-    flushBatch();
-    return displayItems;
-  }, [source, source.revision, source.count, source.rowVersion]);
+  const layout = useMemo(
+    () => splitLayout(source),
+    [source, source.replacements, source.count],
+  );
 
   const commentsByKey = useMemo(() => {
     const map = new Map<string, DiffComment[]>();
@@ -299,8 +329,17 @@ export function SplitDiffView({
       : undefined,
   );
   const margin = embedded ? scrollMargin : 0;
+  const estimateHeight = (index: number) => {
+    if (!estimateRowBefore) return codeRow.height;
+    const [left, right] = layout.indices(index);
+    return (
+      codeRow.height +
+      (estimateRowBefore(left!) ||
+        (right === undefined ? 0 : estimateRowBefore(right)))
+    );
+  };
   const virtualizer = useVirtualizer({
-    count: displayItems.length,
+    count: layout.count,
     getScrollElement: () =>
       embedded ? (scrollElement ?? null) : scrollerRef.current,
     enabled: !embedded || Boolean(scrollElement),
@@ -308,7 +347,7 @@ export function SplitDiffView({
     scrollMargin: margin,
     paddingStart: clearance,
     scrollPaddingStart: clearance,
-    estimateSize: () => codeRow.height,
+    estimateSize: estimateHeight,
     overscan: OVERSCAN,
   });
 
@@ -323,33 +362,18 @@ export function SplitDiffView({
     };
   const virtualItems = virtualizer.getVirtualItems();
   useLayoutEffect(() => {
-    onRowsLayout?.(virtualizer, (row) =>
-      displayItems.findIndex((item) => itemHasSourceIndex(item, row)),
-    );
+    onRowsLayout?.(virtualizer, layout.displayIndex);
   });
   const visibleFirst = virtualItems[0]?.index ?? 0;
   const visibleLast =
-    virtualItems[virtualItems.length - 1]?.index ??
-    Math.min(displayItems.length - 1, 63);
-
-  useEffect(() => {
-    if (!displayItems.length) return;
-    if (target && !source.row(target.row)) {
-      source.ensure(target.row, target.row);
-      return;
-    }
-    let first = source.count;
-    let last = -1;
-    // Paired rows need not be consecutive in the unified source.
-    for (let index = visibleFirst; index <= visibleLast; index++) {
-      const item = displayItems[index];
-      if (!item) continue;
-      const [start, end] = itemSourceRange(item);
-      first = Math.min(first, start);
-      last = Math.max(last, end);
-    }
-    if (last >= first) source.ensure(first, last);
-  }, [source, displayItems, visibleFirst, visibleLast, target]);
+    virtualItems.at(-1)?.index ?? Math.min(layout.count - 1, 63);
+  const onRange = useCallback(
+    (first: number, last: number, start: number, end: number) => {
+      source.ensure(first, last, start, end, layout.indices);
+    },
+    [source, layout],
+  );
+  useReadRange(visibleFirst, visibleLast, layout.count, onRange);
 
   useEffect(() => {
     if (scrollToRow) setTarget({ row: scrollToRow.row, align: "center" });
@@ -358,29 +382,24 @@ export function SplitDiffView({
   useLayoutEffect(() => {
     if (!target || (embedded && !scrollElement) || !source.count) return;
     const row = Math.min(target.row, source.count - 1);
-    const index = displayItems.findIndex((item) =>
-      itemHasSourceIndex(item, row),
-    );
-    if (index < 0) return;
-    virtualizer.scrollToIndex(index, { align: target.align });
-    // Loading the page may pair deletions and additions, shifting the target.
-    if (displayItems[index]?.kind !== "loading") setTarget(undefined);
-  }, [target, displayItems, embedded, scrollElement, virtualizer]);
+    virtualizer.scrollToIndex(layout.displayIndex(row), {
+      align: target.align,
+    });
+    setTarget(undefined);
+  }, [target, layout, embedded, scrollElement, virtualizer]);
 
   const topIndex = virtualizer.range?.startIndex;
   useEffect(() => {
     if (target || topIndex === undefined) return;
-    const item = displayItems[topIndex];
-    if (!item) return;
     const offset = virtualizer.scrollOffset ?? 0;
     if (
       embedded &&
       (offset < margin || offset >= margin + virtualizer.getTotalSize())
     )
       return;
-    const [top] = itemSourceRange(item);
+    const top = layout.indices(topIndex)[0]!;
     if (top !== latest.current.top) update({ top });
-  }, [topIndex, displayItems, embedded, margin, target]);
+  }, [topIndex, layout, embedded, margin, target]);
 
   // Each unwrapped cell scrolls independently. Only move the matching cells.
   const reveal = useRef(false);
@@ -479,117 +498,127 @@ export function SplitDiffView({
       ? undefined
       : { start: activeLine, end: activeLine };
 
-  const renderCell = (
-    side: "old" | "new",
-    entry?: { sourceIndex: number; row: TextRow },
-  ) => {
-    if (!entry) {
+  const renderCell = useCallback(
+    (side: "old" | "new", index?: number) => {
+      const row = index === undefined ? undefined : source.row(index);
+      if (index === undefined || !row) {
+        return (
+          <div
+            className="min-w-0 flex-1 bg-muted/40 select-none"
+            style={EMPTY_CELL_STYLE}
+            data-side={side}
+            data-empty="true"
+            aria-hidden="true"
+          />
+        );
+      }
+      const sourceIndex = index;
+      const match =
+        current.match?.row === sourceIndex ? current.match : undefined;
+      const lineNum = cellLineNumber(side, row);
+      const addComment =
+        onAddComment && lineNum !== undefined
+          ? () => setComposing({ side, line: lineNum, codeExcerpt: row.text })
+          : undefined;
+      const tone =
+        row.kind === "added"
+          ? "bg-diff-add-bg"
+          : row.kind === "deleted"
+            ? "bg-diff-del-bg"
+            : "bg-background";
+      const marker =
+        row.kind === "added"
+          ? "+"
+          : row.kind === "deleted"
+            ? "−"
+            : row.kind === "note"
+              ? ""
+              : " ";
+      const markerTone =
+        row.kind === "added"
+          ? "text-diff-add-text"
+          : row.kind === "deleted"
+            ? "text-diff-del-text"
+            : "text-muted-foreground";
+
       return (
         <div
-          className="min-w-0 flex-1 bg-muted/40 select-none"
-          style={EMPTY_CELL_STYLE}
-          data-side={side}
-          data-empty="true"
-          aria-hidden="true"
-        />
-      );
-    }
-    const { row, sourceIndex } = entry;
-    const match =
-      current.match?.row === sourceIndex ? current.match : undefined;
-    const lineNum = cellLineNumber(side, row);
-    const addComment =
-      onAddComment && lineNum !== undefined
-        ? () => setComposing({ side, line: lineNum, codeExcerpt: row.text })
-        : undefined;
-    const tone =
-      row.kind === "added"
-        ? "bg-diff-add-bg"
-        : row.kind === "deleted"
-          ? "bg-diff-del-bg"
-          : "bg-background";
-    const marker =
-      row.kind === "added"
-        ? "+"
-        : row.kind === "deleted"
-          ? "−"
-          : row.kind === "note"
-            ? ""
-            : " ";
-    const markerTone =
-      row.kind === "added"
-        ? "text-diff-add-text"
-        : row.kind === "deleted"
-          ? "text-diff-del-text"
-          : "text-muted-foreground";
-
-    return (
-      <div
-        className={cn(
-          "group/cell flex min-h-5.5 min-w-0 flex-1",
-          wrap
-            ? "whitespace-pre-wrap wrap-anywhere"
-            : "overflow-x-auto whitespace-pre",
-          tone,
-          row.kind === "note" && "italic text-muted-foreground",
-        )}
-        data-side={side}
-        data-kind={row.kind}
-        data-iori-row={sourceIndex}
-        data-iori-old-line={side === "old" ? lineNum : undefined}
-        data-iori-new-line={side === "new" ? lineNum : undefined}
-        onMouseEnter={() => {
-          if (lineNum !== undefined) setActiveLine(lineNum);
-        }}
-      >
-        <span
-          className="relative flex flex-none items-start text-xs text-muted-foreground select-none pointer-coarse:min-w-10 pointer-coarse:justify-end"
-          onPointerDown={commentMenu.gutter(lineNum, addComment)}
-        >
-          {addComment && (
-            <ItemButton
-              kind="inline"
-              className="flex size-5.5 flex-none items-center justify-center p-0 text-primary opacity-0 transition-opacity group-hover/cell:opacity-100 hover:bg-primary/15 focus-visible:opacity-100 pointer-coarse:hidden"
-              data-iori-action="diff-add-comment"
-              data-side={side}
-              data-line={lineNum}
-              aria-label={t("Add comment")}
-              title={t("Add comment")}
-              onClick={addComment}
-            >
-              <Plus className="size-3.5" />
-            </ItemButton>
+          className={cn(
+            "group/cell flex min-h-5.5 min-w-0 flex-1",
+            wrap
+              ? "whitespace-pre-wrap wrap-anywhere"
+              : "overflow-x-auto whitespace-pre",
+            tone,
+            row.kind === "note" && "italic text-muted-foreground",
           )}
-          <span className="inline-block box-content w-[calc(var(--gutter-digits,4)*0.6em)] pr-2.5 pl-1.5 text-right tabular-nums">
-            {lineNum ?? ""}
-          </span>
-        </span>
-        <span
-          className={cn("w-4 flex-none text-center select-none", markerTone)}
-          aria-hidden="true"
+          data-side={side}
+          data-kind={row.kind}
+          data-iori-row={sourceIndex}
+          data-iori-old-line={side === "old" ? lineNum : undefined}
+          data-iori-new-line={side === "new" ? lineNum : undefined}
+          onMouseEnter={() => {
+            if (lineNum !== undefined) setActiveLine(lineNum);
+          }}
         >
-          {marker}
-        </span>
-        {row.complete ? (
-          <span className="reading-line-text min-w-0 flex-1 pr-3">
-            {renderMatch(row, match)}
+          <span
+            className="relative flex flex-none items-start text-xs text-muted-foreground select-none pointer-coarse:min-w-10 pointer-coarse:justify-end"
+            onPointerDown={commentMenu.gutter(lineNum, addComment)}
+          >
+            {addComment && (
+              <ItemButton
+                kind="inline"
+                className="flex size-5.5 flex-none items-center justify-center p-0 text-primary opacity-0 transition-opacity group-hover/cell:opacity-100 hover:bg-primary/15 focus-visible:opacity-100 pointer-coarse:hidden"
+                data-iori-action="diff-add-comment"
+                data-side={side}
+                data-line={lineNum}
+                aria-label={t("Add comment")}
+                title={t("Add comment")}
+                onClick={addComment}
+              >
+                <Plus className="size-3.5" />
+              </ItemButton>
+            )}
+            <span className="inline-block box-content w-[calc(var(--gutter-digits,4)*0.6em)] pr-2.5 pl-1.5 text-right tabular-nums">
+              {lineNum ?? ""}
+            </span>
           </span>
-        ) : (
-          <div className="min-w-0 flex-1 @container [--gutter-width:0px]">
-            <LongLine
-              key={source.revision}
-              start={row.byteOffset}
-              focus={match}
-              read={source.read}
-              locateEnd={(signal) => source.rowEnd(sourceIndex, signal)}
-              onError={report}
-              refresh={retry}
-            />
-          </div>
-        )}
-      </div>
-    );
-  };
+          <span
+            className={cn("w-4 flex-none text-center select-none", markerTone)}
+            aria-hidden="true"
+          >
+            {marker}
+          </span>
+          {row.complete ? (
+            <span className="reading-line-text min-w-0 flex-1 pr-3">
+              {renderMatch(row, match)}
+            </span>
+          ) : (
+            <div className="min-w-0 flex-1 @container [--gutter-width:0px]">
+              <LongLine
+                key={source.revision}
+                start={row.byteOffset}
+                focus={match}
+                read={source.read}
+                locateEnd={(signal) => source.rowEnd(sourceIndex, signal)}
+                onError={report}
+                refresh={retry}
+              />
+            </div>
+          )}
+        </div>
+      );
+    },
+    [
+      source,
+      source.revision,
+      current.match,
+      wrap,
+      locale,
+      retry,
+      onAddComment,
+      setComposing,
+    ],
+  );
 
   return (
     <div
@@ -727,7 +756,7 @@ export function SplitDiffView({
             !embedded && "flex-1 overflow-auto",
           )}
           data-iori-scroll="git-diff-split"
-          data-iori-row-count={displayItems.length}
+          data-iori-row-count={layout.count}
           tabIndex={0}
           style={
             {
@@ -740,8 +769,10 @@ export function SplitDiffView({
             style={{ height: virtualizer.getTotalSize() }}
           >
             {virtualItems.map((virtualItem) => {
-              const item = displayItems[virtualItem.index];
-              if (!item) return null;
+              const item = displayItem(
+                source,
+                layout.indices(virtualItem.index),
+              );
 
               if (item.kind === "loading") {
                 return (
@@ -749,8 +780,14 @@ export function SplitDiffView({
                     key={virtualItem.key}
                     data-index={virtualItem.index}
                     ref={virtualizer.measureElement}
-                    className="absolute left-0 w-full min-h-5.5 opacity-0"
-                    style={{ top: virtualItem.start - margin }}
+                    className="absolute left-0 w-full min-h-(--row-height) opacity-0"
+                    style={
+                      {
+                        top: virtualItem.start - margin,
+                        "--row-height":
+                          estimateHeight(virtualItem.index) + "px",
+                      } as CSSProperties
+                    }
                     data-loading="true"
                   />
                 );
@@ -834,8 +871,18 @@ export function SplitDiffView({
                         "minmax(0, var(--split-left, 50%)) minmax(0, calc(100% - var(--split-left, 50%)))",
                     }}
                   >
-                    {renderCell("old", item.left)}
-                    {renderCell("new", item.right)}
+                    <SplitCell
+                      side="old"
+                      index={item.left?.sourceIndex}
+                      render={renderCell}
+                      version={source.rowVersion}
+                    />
+                    <SplitCell
+                      side="new"
+                      index={item.right?.sourceIndex}
+                      render={renderCell}
+                      version={source.rowVersion}
+                    />
                   </div>
                   {hasThread && (
                     <div

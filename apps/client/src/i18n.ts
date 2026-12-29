@@ -869,6 +869,7 @@ const japanese: Record<string, string> = {
     "複数を指定するときは、カンマで区切ってください。このデバイスにある最初のフォントを使い、空のときやどれもないときは既定のフォントを使います。",
   "Settings saved": "保存しました",
   "Show PR and CI status": "PR・CIの状態を表示",
+  "CI cancelled": "CIキャンセル",
   "CI passed": "CI成功",
   "CI failed": "CI失敗",
   "CI running": "CI実行中",
@@ -939,6 +940,8 @@ const japanese: Record<string, string> = {
   "New worktree": "worktreeを作成",
   "Start CLI or team": "CLI・Teamを開始",
   "Name (optional)": "名前（任意）",
+  "Select a branch": "ブランチを選択",
+  "Load more": "続きを読み込む",
   "Base branch": "ベースブランチ",
   "Command to run after creating a worktree":
     "worktree作成後に実行するコマンド",
@@ -1004,6 +1007,15 @@ const japanese: Record<string, string> = {
   "Last run": "前回の実行",
   Enabled: "有効",
   Disabled: "無効",
+  "Choose a future date and time.": "未来の日時を指定してください。",
+  "Folder not found.": "フォルダーが見つかりません。",
+  "Choose a folder in a Git repository.":
+    "Gitリポジトリのフォルダーを選択してください。",
+  "Run started": "実行を開始しました",
+  "Close the quotation marks.": "引用符を閉じてください。",
+  "Enter a different name for each role.":
+    "役割ごとに異なる名前を入力してください。",
+  "Save CLI settings": "CLI設定を保存",
   "Run now": "今すぐ実行",
   "Manual only": "手動のみ",
   Once: "1回",
@@ -2780,6 +2792,9 @@ const japanese: Record<string, string> = {
   "Text size": "文字サイズ",
   "Decrease text size": "文字サイズを小さくする",
   "Increase text size": "文字サイズを大きくする",
+  "Row height": "行の高さ",
+  Small: "小",
+  Large: "大",
   "Your changes will be lost if you don't save them.":
     "保存しないと、変更した内容は失われます。",
   "No CLIs found": "CLIが見つかりませんでした",
@@ -3058,6 +3073,41 @@ const japanese: Record<string, string> = {
     "この除外パターンはすでに一覧にあります。",
   "You can register up to {max} exclude patterns.":
     "除外パターンは最大{max}件まで設定できます。",
+  "Set up iori Host to get started, or connect with an invitation if you have one.":
+    "初めて使う場合はiori Hostをセットアップし、招待を受け取った場合は招待で接続します。",
+  "You can insert snippets when a Terminal is active.":
+    "Terminalがアクティブなときにスニペットを挿入できます。",
+  "Command stopped": "停止しました",
+  "Could not read the diff.": "差分を読み込めませんでした。",
+  "Search by title or number": "題名または番号で検索",
+  "Ready for review": "レビュー可能にする",
+  "This PR cannot be marked ready here. Open it in your browser.":
+    "このPRはレビュー可能にできません。ブラウザで開いてください。",
+  "No destination CLI is available.": "送信先のCLIがありません。",
+  "Launch CLI": "CLIを起動",
+  "Rerun requested": "再実行を要求しました",
+  "Could not retrieve the log.": "ログを取得できませんでした。",
+  "CI: {count} of {total} failed": "CI：{total}件中{count}件失敗",
+  "{count} uncommitted changes will not be included.":
+    "未commitの変更{count}件は含まれません。",
+  "Could not compare these branches.": "ブランチを比較できませんでした。",
+  "Publish branch": "ブランチを公開",
+  "No changes are staged.": "ステージ済みの変更がありません。",
+  "Stage all and commit": "すべてステージしてcommit",
+  "Open Terminal": "Terminalを開く",
+  "Fetch the remote changes before pushing.":
+    "pushの前にfetchでリモートの変更を確認してください。",
+  "Check your Git credentials and repository permissions.":
+    "Gitの認証情報とリポジトリの権限を確認してください。",
+  "{operation} completed.": "{operation}が完了しました。",
+  "Delete comment?": "コメントを削除しますか？",
+  "Resolve conflicts in Terminal and stage the changes.":
+    "Terminalで競合を解決してから変更をステージしてください。",
+  "The branches have diverged.":
+    "ローカルとリモートのブランチが分岐しています。",
+  "Choose another browser": "別のブラウザを選ぶ",
+  "This clears sign-in data and cookies and closes this tab.":
+    "ログイン状態とCookieを消去し、このタブを閉じます。",
 };
 const english: Record<string, string> = {
   "webSetup.update": "Update",

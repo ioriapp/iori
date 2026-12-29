@@ -10,6 +10,25 @@ export type PageFetcher<T> = (
 
 type Stored<T> = { items: T[]; generation: number };
 
+type Range = { first: number; last: number };
+
+/** Read the viewport first, then adjacent pages in the direction of travel. */
+export function pagesByPriority(size: number, wanted: Range, visible: Range) {
+  const pages: number[] = [];
+  const first = Math.floor(visible.first / size);
+  const last = Math.floor(visible.last / size);
+  for (let page = first; page <= last; page++) pages.push(page);
+  const before: number[] = [];
+  const after: number[] = [];
+  for (let page = first - 1; page >= Math.floor(wanted.first / size); page--)
+    before.push(page);
+  for (let page = last + 1; page <= Math.floor(wanted.last / size); page++)
+    after.push(page);
+  return wanted.last - visible.last >= visible.first - wanted.first
+    ? pages.concat(after, before)
+    : pages.concat(before, after);
+}
+
 /**
  * A list read by position, a page at a time. Pages outside the wanted range
  * are dropped past a fixed number; a refresh keeps showing the old pages
@@ -24,6 +43,8 @@ export class PagedList<T> {
   #receivedGeneration = -1;
   #wanted = { first: 0, last: 0 };
   #running?: AbortController;
+  #reading = 0;
+  #visible = { first: 0, last: 0 };
   #listeners = new Set<() => void>();
   #paused = false;
   #waitingForConnection = false;
@@ -81,8 +102,16 @@ export class PagedList<T> {
   }
 
   /** Loads the pages that cover rows `first`..`last`. */
-  ensure(first: number, last: number): void {
+  ensure(
+    first: number,
+    last: number,
+    visibleFirst = first,
+    visibleLast = last,
+  ): void {
+    this.#visible = { first: visibleFirst, last: visibleLast };
     this.#wanted = { first: Math.max(0, first), last: Math.max(first, last) };
+    if (this.#reading > last || this.#reading + this.pageSize <= first)
+      this.#running?.abort();
     this.#paused = false;
     this.#kick();
   }
@@ -119,7 +148,7 @@ export class PagedList<T> {
   }
 
   #nextPage(): number | undefined {
-    const first = this.#wanted.first - (this.#wanted.first % this.pageSize);
+    const first = this.#visible.first - (this.#visible.first % this.pageSize);
     if (
       this.total !== undefined &&
       first >= this.total &&
@@ -127,12 +156,14 @@ export class PagedList<T> {
       !this.currentLoaded
     )
       return this.#failedPage === 0 ? undefined : 0;
-    for (
-      let start = first;
-      start <= this.#wanted.last;
-      start += this.pageSize
-    ) {
-      if (this.total !== undefined && start >= this.total && start > 0) break;
+    for (const pageIndex of pagesByPriority(
+      this.pageSize,
+      this.#wanted,
+      this.#visible,
+    )) {
+      const start = pageIndex * this.pageSize;
+      if (this.total !== undefined && start >= this.total && start > 0)
+        continue;
       const page = this.#pages.get(start);
       if (page && page.generation === this.#generation) continue;
       if (!page && this.total === undefined && !this.hasMore && start > 0)
@@ -149,6 +180,7 @@ export class PagedList<T> {
     if (start === undefined) return;
     const controller = new AbortController();
     this.#running = controller;
+    this.#reading = start;
     const generation = this.#generation;
     void this.#fetch(start, this.pageSize, controller.signal)
       .then((page) => {
@@ -199,8 +231,11 @@ export class PagedList<T> {
     const far = [...this.#pages.keys()].sort(
       (a, b) => Math.abs(b - center) - Math.abs(a - center),
     );
-    for (const key of far.slice(0, this.#pages.size - this.#maxPages))
-      this.#pages.delete(key);
+    for (const key of far) {
+      if (this.#pages.size <= this.#maxPages) break;
+      if (key > this.#wanted.last || key + this.pageSize <= this.#wanted.first)
+        this.#pages.delete(key);
+    }
   }
 }
 

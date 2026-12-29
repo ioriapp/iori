@@ -45,3 +45,12 @@ export function ciDuration(
     return `${Math.floor(seconds / 60)}m ${pad(seconds % 60)}s`;
   return `${Math.floor(seconds / 3600)}h ${pad(Math.floor((seconds % 3600) / 60))}m`;
 }
+
+export type PendingReruns = Record<string, { key: string; polls: number }>;
+export function advanceRerunPolls(current: PendingReruns): PendingReruns {
+  const next: PendingReruns = {};
+  for (const [id, { key, polls }] of Object.entries(current)) {
+    if (polls + 1 < 12) next[id] = { key, polls: polls + 1 };
+  }
+  return next;
+}

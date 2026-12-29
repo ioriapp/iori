@@ -257,7 +257,8 @@ export function useTerminalCloseAll({
       <DialogContent
         data-iori-dialog="terminal-close-all-confirmation"
         showCloseButton={false}
-        className="overflow-hidden max-md:top-auto max-md:bottom-3 max-md:w-[calc(100%-1.5rem)] max-md:max-w-none max-md:translate-y-0 max-md:p-4 sm:max-w-md short-landscape:gap-2 short-landscape:pb-2 short-landscape:max-w-2xl"
+        frame="work"
+        className="max-md:p-4 sm:max-w-md short-landscape:max-w-2xl"
       >
         <DialogHeader className="min-w-0 shrink-0 pr-0">
           <DialogTitle className="min-w-0" title={confirmation.label}>
@@ -273,7 +274,7 @@ export function useTerminalCloseAll({
         {/* Start at the new warning even after scrolling through a long list. */}
         <DialogBody
           key={confirmation.revision}
-          className="max-h-[min(50dvh,22.5rem)] min-w-0 grid-cols-1 auto-rows-max gap-3 max-md:-mx-4 max-md:px-4 short-landscape:max-h-none short-landscape:gap-2"
+          className="min-w-0 grid-cols-1 auto-rows-max gap-3 max-md:-mx-4 max-md:px-4 short-landscape:gap-2"
         >
           <DialogDescription>
             {selectedCount === 0

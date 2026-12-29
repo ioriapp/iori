@@ -47,6 +47,10 @@ type Session = {
 function failure(code: Extract<Response, { ok: false }>["code"]): Response {
   return { ok: false, code, error: code };
 }
+// Status is shared with other devices. Keep query strings and fragments local.
+function statusAddress(url: string) {
+  return url.split(/[?#]/u, 1)[0]!;
+}
 function profile(root: string, path: string) {
   return join(
     root,
@@ -100,7 +104,7 @@ export class BrowserPreviewManager {
         Array.from(this.#sessions.values(), (s) => ({
           sessionId: s.displayId,
           worktreePath: s.worktreePath,
-          url: s.page.state.url.split(/[?#]/u, 1)[0]!,
+          url: statusAddress(s.page.state.url),
           title: s.page.state.title,
         })),
       () => this.activeShares(),
@@ -326,11 +330,27 @@ export class BrowserPreviewManager {
       }
     }
   }
-  async #create(key: string, worktreePath: string, deviceScaleFactor: number) {
+  async #create(
+    key: string,
+    worktreePath: string,
+    deviceScaleFactor: number,
+    url: string,
+  ) {
     const { root, options, config, fontConfig } = this.installation;
     const id = randomUUID();
-    const emit = (message: Event | Uint8Array) =>
-      this.#sessions.get(id)?.channel?.send(message);
+    let lastAddress = statusAddress(url);
+    const emit = (message: Event | Uint8Array) => {
+      const session = this.#sessions.get(id);
+      if (!session) return;
+      session.channel?.send(message);
+      if (!(message instanceof Uint8Array) && message.type === "state") {
+        const address = statusAddress(message.url);
+        if (address !== lastAddress) {
+          lastAddress = address;
+          this.installation.changed();
+        }
+      }
+    };
     const proxy = new PreviewProxy({
       managementPorts: options.managementPorts,
       assignedPort: () => options.store.assignedPort(worktreePath),
@@ -364,6 +384,7 @@ export class BrowserPreviewManager {
           (process.platform === "linux" ? await fontSettings(root) : undefined),
       });
       page = new PreviewPage(client, proxy, emit);
+      page.state.url = url;
       client.events.once("exit", () => {
         const session = this.#sessions.get(id);
         if (!session) return;
@@ -431,8 +452,8 @@ export class BrowserPreviewManager {
             channel.key,
             open.worktreePath,
             open.viewport.deviceScaleFactor,
+            target.url,
           );
-          current.page.state.url = target.url;
           this.installation.changed();
         }
         current.channel = channel;

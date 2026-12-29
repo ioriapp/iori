@@ -147,9 +147,10 @@ export function InviteDialog({
       }}
     >
       <DialogContent
-        className="dialog-top [--dialog-min-height:36rem] sm:max-w-136"
+        frame="work-tall"
+        className="sm:max-w-136"
         aria-describedby={undefined}
-        showCloseButton={!busy}
+        closeDisabled={busy}
       >
         <DialogHeader>
           <DialogTitle>{t("Register a browser")}</DialogTitle>

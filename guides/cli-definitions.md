@@ -99,6 +99,8 @@ This example describes an imaginary `example` CLI. Replace the command and argum
 
 iori fills `{model}`, `{effort}`, `{serviceTier}`, `{serviceTier:json}`, `{prompt}`, `{sessionId}`, `{instructionFile}`, and `{directory}` when starting the CLI. Arguments for an unselected value are not added. Team launch arguments follow the order of fields in `launch` (if both `serviceTier` and `serviceTiers` are present, speed arguments are emitted once at the first of the two). Write each argument as a separate array element: these elements are quoted individually, without shell expansion. A `shell` command line and user-entered startup arguments follow the shell's rules instead.
 
+In **AI Agents**, use the quoting rules of the Host’s default shell for **Startup arguments**. If the Host reports an unclosed quotation mark when you select **Save CLI settings**, correct the arguments and save again.
+
 For settings paths and plugin destinations, use `~`, an absolute path, or an environment-based path such as `{ "env": "EXAMPLE_HOME", "default": "~/.example", "path": "settings.json" }`. The environment variable overrides the default folder. This notation works on Windows too. Attached script, plugin, and icon filenames must stay inside the definition folder; absolute paths and `..` are not allowed for those files.
 
 ### Examples from bundled definitions

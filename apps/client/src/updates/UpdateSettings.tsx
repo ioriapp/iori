@@ -80,9 +80,13 @@ export function UpdateSettings({
   const busy = update.phase === "downloading" || update.phase === "installing";
   const canResumeInstallation =
     update.phase === "installing" && update.confirmationAvailable;
-  const progress = update.progress
-    ? Math.floor((update.progress.received / update.progress.total) * 100)
-    : undefined;
+  const progress =
+    update.phase === "downloading" && update.progress?.total
+      ? Math.floor((update.progress.received / update.progress.total) * 100)
+      : undefined;
+  const progressLabel = t(
+    update.phase === "downloading" ? "Downloading update" : "Installing update",
+  );
   const hasUpdate = Boolean(update.available) || update.phase === "installing";
   const feedback =
     update.error === "cancelled" ? (
@@ -122,11 +126,13 @@ export function UpdateSettings({
         <FieldRow
           label={t("Current version")}
           description={
-            update.checking
-              ? t("Checking for updates")
-              : update.latest && !update.available && !update.error
-                ? t("You are up to date")
-                : undefined
+            <span className="block min-h-lh">
+              {update.checking
+                ? t("Checking for updates")
+                : update.latest && !update.available && !update.error
+                  ? t("You are up to date")
+                  : null}
+            </span>
           }
         >
           <div className="flex flex-wrap items-center justify-end gap-2">
@@ -275,15 +281,16 @@ export function UpdateSettings({
               )}
             </p>
           )}
-          {update.phase === "downloading" && update.progress && (
+          {busy && (
             <div className="space-y-2">
               <p
-                className="m-0 text-xs leading-relaxed text-muted-foreground"
+                className="m-0 text-xs leading-relaxed text-muted-foreground tabular-nums"
                 role="status"
               >
-                {t("Downloading update")} {progress}%
+                {progressLabel}
+                {progress !== undefined ? ` ${progress}%` : ""}
               </p>
-              <Progress value={progress} aria-label={t("Downloading update")} />
+              <Progress value={progress ?? null} aria-label={progressLabel} />
             </div>
           )}
           {feedback}

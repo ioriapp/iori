@@ -20,6 +20,7 @@ import {
 } from "./preview/BrowserPreviewShareBar.tsx";
 import { cn } from "cn";
 import { Bookmark } from "lucide-react";
+import { randomUuid } from "./random-uuid.ts";
 import {
   SnippetActions,
   snippetHosts,
@@ -36,12 +37,18 @@ import type {
   WorkspaceCommand,
 } from "@iori/protocol";
 import { sidebarOrder } from "@iori/protocol";
+import { availableViews } from "./workspace/available-views.ts";
 import { LauncherLoading, type ShellStatus } from "./CliLauncher.tsx";
 import { useCliList } from "./cli-list.ts";
 import { useTick } from "./CliStatus.tsx";
 import { Button } from "./components/ui/button.tsx";
 import { SidebarProvider, useSidebar } from "./components/ui/sidebar.tsx";
-import { TooltipProvider } from "./components/ui/tooltip.tsx";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+  TooltipProvider,
+} from "./components/ui/tooltip.tsx";
 import { connection } from "./connection.ts";
 import { QuickOpenDialog } from "./files/QuickOpenDialog.tsx";
 import { createReadingTransport } from "./reading/transport.ts";
@@ -77,6 +84,7 @@ import { QuickOpenAllDialog } from "./navigation/QuickOpenAllDialog.tsx";
 import {
   buildQuickOpenSnapshot,
   filterQuickOpenEntries,
+  quickOpenDestinations,
   pushQuickOpenMru,
   quickOpenChildId,
   quickOpenTerminalId,
@@ -592,7 +600,7 @@ function WorkspaceFrameInner({
     launchingItem,
     claimTerminals,
     setClaimTerminals,
-    terminalViewIds,
+    terminalViews,
     focusRequest,
     focusConsumed,
     addStartTab,
@@ -745,6 +753,25 @@ function WorkspaceFrameInner({
     addTab,
     addPanel,
     activateTab,
+    openLauncher: () => {
+      if (!selectedTarget) return;
+      const existing = workspace
+        .getSnapshot()
+        .tabs.find((tab) => tab.kind === "start");
+      if (existing) {
+        activateTab(existing.id);
+        return;
+      }
+      const groupId = !isMobile ? dock.api?.activeGroup?.id : undefined;
+      if (groupId) addStartTab(groupId);
+      else
+        addTab({
+          id: `start:${randomUuid()}`,
+          kind: "start",
+          title: "Start",
+          target: selectedTarget,
+        });
+    },
     openTerminal,
     openTerminalInFolder,
     sendPathToTerminal:
@@ -1124,6 +1151,10 @@ function WorkspaceFrameInner({
   }, [listPicker, startingFromList, scope, onLastWorkspaceTargetChange]);
   const activeTab = tabs.find((tab) => tab.id === activeTabId);
   const activeTerminalId = teamsHost ? undefined : activeTab?.terminalId;
+  const activeBoard =
+    activeTab?.kind === "board"
+      ? workspaceState.views?.[activeTab.id]
+      : undefined;
   useEffect(() => {
     if (!selectedTarget || teamsHost || listTransition || hasPendingTransition)
       return;
@@ -1304,9 +1335,33 @@ function WorkspaceFrameInner({
     [chooseWorkspace, leaveTeams, unarchiveWorktreeKey, openTarget],
   );
 
+  const openRepositoryIssues = useCallback(
+    (host: HostInfo, folder: FolderHistoryItem) =>
+      leaveTeams(() => {
+        setTeamsHost(undefined);
+        const openIssues = () =>
+          setIssuesToOpen({
+            hostKey: host.publicKey,
+            workspacePath: folder.workspacePath,
+          });
+        if (
+          selectedTarget?.host.publicKey !== host.publicKey ||
+          selectedTarget.folder.workspacePath !== folder.workspacePath
+        )
+          openTarget(
+            host,
+            folder,
+            worktreesOf(folder).find((worktree) => worktree.primary),
+            true,
+            { onOpen: openIssues },
+          );
+        else openIssues();
+      }),
+    [leaveTeams, setTeamsHost, setIssuesToOpen, selectedTarget, openTarget],
+  );
+
   const handleSelectQuickOpenEntry = useCallback(
     (entry: QuickOpenEntry) => {
-      recordQuickOpenMru(entry.id);
       const orgKey = worktreeOrgKey(
         entry.hostKey,
         entry.workspacePath,
@@ -1319,6 +1374,17 @@ function WorkspaceFrameInner({
           item.folder.workspacePath === entry.workspacePath,
       );
       const folder = folderEntry?.folder;
+      if (entry.target.kind === "destination") {
+        if (!host) return;
+        const page = entry.target.page;
+        if (page === "issues") {
+          if (folder) openRepositoryIssues(host, folder);
+          else showMissingWorkspace(entry.repoName);
+        } else if (page === "settings") onSettings(entry.hostKey);
+        else openTeams(host, page);
+        return;
+      }
+      recordQuickOpenMru(entry.id);
       const worktree = folder
         ? worktreesOf(folder).find((item) =>
             samePath(item.path, entry.worktreePath),
@@ -1367,6 +1433,9 @@ function WorkspaceFrameInner({
     },
     [
       sidebarFolders,
+      openRepositoryIssues,
+      onSettings,
+      openTeams,
       selectWorktree,
       showMissingWorkspace,
       hosts,
@@ -1719,17 +1788,18 @@ function WorkspaceFrameInner({
     (state.observedHosts[currentHostKey] ?? target?.host)
       ?.browserPreviewAvailable,
   );
-  const previewViews: DockContextValue["readingViews"] = previewAvailable
-    ? ["preview"]
-    : [];
-  const readingViews: DockContextValue["readingViews"] = [
-    ...previewViews,
-    "files",
-    ...(targetFolder?.kind === "git" ? (["git", "ci"] as const) : []),
-    ...(targetTerminals.some((terminal) => terminal.teamConversation)
-      ? ["board" as const]
-      : []),
-  ];
+  const readingViews = availableViews(
+    targetFolder?.kind === "git",
+    Boolean(
+      targetFolder &&
+      issueRepositories[
+        issueRepositoryKey(currentHostKey, targetFolder.workspacePath)
+      ],
+    ),
+    previewAvailable,
+    targetTerminals,
+    displayTabs,
+  );
 
   const mobileDisconnected =
     isMobile && !state.connectedHosts.includes(currentHostKey);
@@ -1737,10 +1807,11 @@ function WorkspaceFrameInner({
     const controls = (
       <WorkspaceLauncher
         key={JSON.stringify([currentHostKey, target?.cwd, startTabId])}
-        readingViews={
-          isMobile ? previewViews : large ? readingViews : undefined
-        }
-        onView={(kind) => addPanel(kind, undefined, "within", startTabId)}
+        readingViews={readingViews}
+        onView={(kind) => {
+          if (addPanel(kind, undefined, "within", startTabId))
+            setShellPickerOpen(false);
+        }}
         onEscape={
           startTabId && !isMobile ? () => cancelStartTab(startTabId) : undefined
         }
@@ -1827,6 +1898,7 @@ function WorkspaceFrameInner({
   };
   const renderAll = createWorkspacePanelRenderer({
     startScreen,
+    observedHosts: state.observedHosts,
     colorScheme,
     settingsOpen,
     browserPreview: {
@@ -1854,6 +1926,7 @@ function WorkspaceFrameInner({
     renderPanel: (props) => {
       const panel = renderPanel?.({
         ...props,
+        host: state.observedHosts[props.host.publicKey] ?? props.host,
         registerFilesGuard: (guard) => {
           fileGuards.current.set(props.panelId, {
             tabId: props.tabId,
@@ -1903,7 +1976,7 @@ function WorkspaceFrameInner({
         </WebFilesTabContext.Provider>
       );
     },
-    terminalViewIds,
+    terminalViews,
     childrenByHost,
     stopChild,
     onRequestCloseTerminal: terminalClose.request,
@@ -2056,6 +2129,22 @@ function WorkspaceFrameInner({
   const layoutReady = Boolean(
     target && !layoutLoading && loadedLayoutScope === scope,
   );
+  // The desktop dock and the mobile location header include their own drag region.
+  const showingLayout =
+    layoutReady &&
+    layoutError !== "load" &&
+    !boardToOpen &&
+    !(isMobile && listTransition);
+  const showDragStrip =
+    hasWindowChrome && (Boolean(teamsHost) || !showingLayout);
+  const hasLauncher =
+    showingLayout &&
+    (displayTabs.some((tab) => tab.kind === "start") ||
+      (isMobile
+        ? displayTabs.length === 0
+        : Object.values(workspaceState.layout?.panels ?? {}).some(
+            (panel) => panel.params?.emptyPane,
+          )));
   const activeMobileTab =
     displayTabs.find((tab) => tab.id === activeTabId) ?? displayTabs[0];
   const displayedTab = isMobile ? activeMobileTab : activeTab;
@@ -2095,28 +2184,7 @@ function WorkspaceFrameInner({
             setCreationOpen(true);
           })
         }
-        onOpenIssues={(host, folder) =>
-          leaveTeams(() => {
-            setTeamsHost(undefined);
-            const openIssues = () =>
-              setIssuesToOpen({
-                hostKey: host.publicKey,
-                workspacePath: folder.workspacePath,
-              });
-            if (
-              selectedTarget?.host.publicKey !== host.publicKey ||
-              selectedTarget.folder.workspacePath !== folder.workspacePath
-            )
-              openTarget(
-                host,
-                folder,
-                worktreesOf(folder).find((worktree) => worktree.primary),
-                true,
-                { onOpen: openIssues },
-              );
-            else openIssues();
-          })
-        }
+        onOpenIssues={openRepositoryIssues}
         attentionCount={attentionCount}
         mobileListVisible={listVisible && !settingsOpen}
         listScrollTop={listScrollTop}
@@ -2294,6 +2362,9 @@ function WorkspaceFrameInner({
         sessionsFor={sessionsForWorktree}
         numberedTitlesByHost={numberedTitlesByHost}
         activeTerminalId={isMobile ? undefined : activeTerminalId}
+        activeBoardConversation={
+          typeof activeBoard === "string" ? activeBoard : undefined
+        }
         onOpenTerminal={(terminalId, hostKey) => {
           cancelCheck();
           const host = hosts.find((item) => item.publicKey === hostKey);
@@ -2345,13 +2416,12 @@ function WorkspaceFrameInner({
         hidden={listVisible}
         className={cn(
           "workspace-main relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background [&[hidden]]:hidden",
-          hasWindowChrome &&
-            "pt-[var(--window-caption-height,35px)] has-[.workspace-content:not([hidden])_.iori-dock]:pt-0 has-[.workspace-content:not([hidden])_.mobile-location]:pt-0",
+          showDragStrip && "pt-[var(--window-caption-height,35px)]",
         )}
       >
-        {hasWindowChrome && (
+        {showDragStrip && (
           <div
-            className="window-workspace-drag-strip absolute top-0 right-[var(--window-controls-width,138px)] left-0 z-1 h-[var(--window-caption-height,35px)] bg-sidebar in-[.workspace-main:has(.workspace-content:not([hidden])_.iori-dock)]:hidden in-[.workspace-main:has(.workspace-content:not([hidden])_.mobile-location)]:hidden"
+            className="window-workspace-drag-strip absolute top-0 right-[var(--window-controls-width,138px)] left-0 z-1 h-[var(--window-caption-height,35px)] bg-sidebar"
             data-tauri-drag-region
           />
         )}
@@ -2383,7 +2453,12 @@ function WorkspaceFrameInner({
           data-iori-layout-scope={scope}
           data-iori-current-worktree-path={target?.worktree.path}
         >
-          <div className="flex shrink-0 flex-col empty:hidden in-[.workspace-content:has(.cli-launcher)]:order-last">
+          <div
+            className={cn(
+              "flex shrink-0 flex-col empty:hidden",
+              hasLauncher && "order-last",
+            )}
+          >
             {target && !isMobile && !sidebarOpen && (
               <div className="mx-3 shrink-0 empty:hidden">
                 <HostDataNotices
@@ -2426,18 +2501,14 @@ function WorkspaceFrameInner({
                         .path
                     : undefined
                 }
-                hasIssues={Boolean(
-                  target &&
-                  issueRepositories[
-                    issueRepositoryKey(
-                      currentHostKey,
-                      target.folder.workspacePath,
-                    )
-                  ],
-                )}
                 scope={scope}
                 isMobile={isMobile}
                 sidebarHasFolders={sidebarFolders.length > 0}
+                emptyHostReady={Boolean(
+                  navigationHosts[0] &&
+                  hasConfirmedFullHistory[navigationHosts[0].publicKey] &&
+                  state.connectedHosts.includes(navigationHosts[0].publicKey),
+                )}
                 onAddFolder={hosts.length ? addFolder : onRegisterNewHost}
                 layoutError={layoutError}
                 layoutLoading={layoutLoading}
@@ -2458,7 +2529,6 @@ function WorkspaceFrameInner({
                 terminalLists={terminalLists}
                 sessionsFor={sessionsForWorktree}
                 numberedTitles={numberedTitlesByHost[currentHostKey]}
-                hosts={hosts}
                 attentionItems={
                   isMobile ? listAttention.unanswered : attentionItems
                 }
@@ -2596,11 +2666,24 @@ function WorkspaceFrameInner({
         recent={quickOpenAllSnapshot.recent}
         filtered={
           quickOpenAllQuery.trim()
-            ? filterQuickOpenEntries(
-                quickOpenAllSnapshot.all,
-                quickOpenAllQuery,
-                quickOpenMru,
-              )
+            ? [
+                ...filterQuickOpenEntries(
+                  quickOpenAllSnapshot.all,
+                  quickOpenAllQuery,
+                  quickOpenMru,
+                ),
+                ...quickOpenDestinations(
+                  quickOpenAllQuery,
+                  navigationHosts.map(
+                    (host) => state.observedHosts[host.publicKey] ?? host,
+                  ),
+                  state.connectedHosts,
+                  navigationFolders,
+                  (key, path) =>
+                    Boolean(issueRepositories[issueRepositoryKey(key, path)]),
+                  t,
+                ),
+              ]
             : []
         }
         onSelect={handleSelectQuickOpenEntry}
@@ -2708,9 +2791,8 @@ export function WorkspaceFrame(props: FrameProps) {
             // eslint-disable-next-line shadcn/no-restyle -- SidebarResize and UsageStatus locate the workspace by this class.
             "workspace relative isolate h-0 min-h-0 flex-1 overflow-clip bg-sidebar",
             "[&_[data-slot=sidebar]]:relative [&_[data-slot=sidebar]]:h-full [&_[data-slot=sidebar]]:shrink-0",
-            "[&_[data-slot=sidebar-gap]]:h-full [&_[data-slot=sidebar-gap]]:[transition:width_150ms]",
-            "[&_[data-slot=sidebar-container]]:absolute [&_[data-slot=sidebar-container]]:inset-y-0 [&_[data-slot=sidebar-container]]:right-auto [&_[data-slot=sidebar-container]]:left-0 [&_[data-slot=sidebar-container]]:h-full [&_[data-slot=sidebar-container]]:[transition:transform_150ms]",
-            "[&_[data-slot=sidebar][data-state=collapsed]_[data-slot=sidebar-container]]:-translate-x-full",
+            "[&_[data-slot=sidebar-gap]]:h-full",
+            "[&_[data-slot=sidebar-container]]:absolute [&_[data-slot=sidebar-container]]:inset-y-0 [&_[data-slot=sidebar-container]]:h-full",
             "[&_[data-slot=sidebar-content]]:gap-0 [&_[data-slot=sidebar-menu]]:gap-0",
             "data-[sidebar-resizing]:[&_[data-slot=sidebar-gap]]:transition-none data-[sidebar-resizing]:[&_[data-slot=sidebar-container]]:transition-none",
           )}
@@ -2766,16 +2848,39 @@ export function WorkspaceFrame(props: FrameProps) {
                     />
                   )}
                   {statusCommands && (
-                    <Button
-                      variant="ghost"
-                      className="h-4.5 gap-1.5 rounded-sm px-1.5 text-[length:inherit] font-normal text-muted-foreground"
-                      data-iori-action="open-snippets"
-                      disabled={!statusCommands.openSnippets}
-                      onClick={statusCommands.openSnippets}
-                    >
-                      <Bookmark size={14} aria-hidden="true" />
-                      {props.t("Snippets")}
-                    </Button>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <span
+                          className="inline-flex"
+                          tabIndex={statusCommands.openSnippets ? undefined : 0}
+                        >
+                          <Button
+                            variant="ghost"
+                            className="h-4.5 gap-1.5 rounded-sm px-1.5 text-[length:inherit] font-normal text-muted-foreground"
+                            data-iori-action="open-snippets"
+                            aria-description={
+                              statusCommands.openSnippets
+                                ? undefined
+                                : props.t(
+                                    "You can insert snippets when a Terminal is active.",
+                                  )
+                            }
+                            disabled={!statusCommands.openSnippets}
+                            onClick={statusCommands.openSnippets}
+                          >
+                            <Bookmark size={14} aria-hidden="true" />
+                            {props.t("Snippets")}
+                          </Button>
+                        </span>
+                      </TooltipTrigger>
+                      {!statusCommands.openSnippets && (
+                        <TooltipContent>
+                          {props.t(
+                            "You can insert snippets when a Terminal is active.",
+                          )}
+                        </TooltipContent>
+                      )}
+                    </Tooltip>
                   )}
                 </div>
               }

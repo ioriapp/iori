@@ -6,7 +6,11 @@ import {
 import { basename, dirname, join, relative } from "node:path";
 import { lstat, realpath } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
-import type { WorktreeCreation, ResultByMethod } from "@iori/protocol";
+import {
+  namedWorktreeSlug,
+  type WorktreeCreation,
+  type ResultByMethod,
+} from "@iori/protocol";
 import { collectGit } from "./git-process.ts";
 import { hasHead } from "./git-reading.ts";
 import { addGitWorktree } from "./teams/worktrees.ts";
@@ -73,16 +77,6 @@ export async function worktreeSetup(cwd: string, store: HostStore) {
   const { mainPath } = await worktreeOptions(cwd);
   const command = store.worktreeSetupCommand(mainPath);
   return command.trim() ? { command, rootPath: mainPath } : undefined;
-}
-
-// Orca's worktree-logic.ts naming convention, without the optional emoji dictionary.
-function namedSlug(name: string): string {
-  return name
-    .trim()
-    .replace(/[^\p{L}\p{N}._-]+/gu, "-")
-    .replace(/-+/gu, "-")
-    .replace(/\.{2,}/gu, ".")
-    .replace(/^[.-]+|[.-]+$/gu, "");
 }
 
 export class WorktreeCreator {
@@ -168,7 +162,7 @@ export class WorktreeCreator {
       const generated = !name.trim();
       const slug = generated
         ? `worktree-${randomBytes(4).toString("hex")}`
-        : namedSlug(name);
+        : namedWorktreeSlug(name);
       const branch = generated ? `iori/${slug}` : slug;
       if (
         !slug ||

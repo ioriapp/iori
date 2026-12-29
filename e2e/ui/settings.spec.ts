@@ -1,5 +1,7 @@
+import { mkdir } from "node:fs/promises";
 import { test, expect, openFolder } from "./fixtures/test.ts";
-import { fontSizeSaved } from "./fixtures/journeys.ts";
+import { repository } from "./support/reading.ts";
+import { fontSizeSaved, hostSettings } from "./fixtures/journeys.ts";
 
 test.describe("日本語の連携設定", () => {
   test.use({ locale: "ja-JP" });
@@ -493,6 +495,97 @@ test(
     await page.reload();
     await display();
     await expect(maximize).not.toBeChecked();
+  },
+);
+
+test(
+  "未訪問のGitと非Gitのワークスペースへ切り替えても読み込み中に設定項目と目次を保ち、前の値を出さない",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    const repo = app.folder + "-repo";
+    const notes = app.folder + "-notes";
+    await mkdir(repo);
+    await mkdir(notes);
+    await repository(repo);
+    for (const path of [app.folder, repo, notes]) {
+      await app.request("folders.open", { path });
+      await app.request("workspace.commands.set", {
+        path,
+        commands: [
+          { id: "build", name: "Build " + path, command: "echo build" },
+        ],
+      });
+    }
+    await app.open(page);
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page.getByRole("tab", { name: "Workspace", exact: true }).click();
+    const nav = page.getByRole("navigation", { name: "Settings" });
+    const command = page.getByRole("textbox", { name: "Command name" });
+    const contents = page.getByRole("button", { name: "Contents" });
+    const add = page.getByRole("button", { name: "Add command", exact: true });
+    const pattern = page.getByRole("textbox", { name: "Exclude Pattern..." });
+    const heading = (name: string) =>
+      page.getByRole("heading", { name, exact: true });
+    await expect(command).toHaveValue("Build " + app.folder);
+    await expect(pattern).toBeEnabled();
+    await expect(contents).toBeInViewport();
+    const checkWorkspace = async (path: string, gitSections: number) => {
+      await app.faults.hold("workspace.commands.get");
+      await app.faults.hold("workspace.files.get");
+      await nav.getByTitle(path, { exact: true }).click();
+      await expect(heading("Run commands")).toBeVisible();
+      await expect(page.getByText(/You can use IORI_PORT/)).toBeVisible();
+      await expect(add).toBeDisabled();
+      await expect(command).toHaveCount(0);
+      await expect(heading("Exclude")).toBeVisible();
+      await expect(page.getByText(/Configure glob patterns/)).toBeVisible();
+      await expect(pattern).toBeDisabled();
+      await expect(heading("Git")).toHaveCount(gitSections);
+      await expect(heading("Remotes and websites")).toHaveCount(gitSections);
+      await expect(contents).toBeInViewport();
+      await app.faults.clear();
+      await expect(command).toHaveValue("Build " + path);
+      await expect(add).toBeEnabled();
+      await expect(pattern).toBeEnabled();
+      await expect(contents).toBeInViewport();
+    };
+    await app.faults.hold("repository.git.settings");
+    await checkWorkspace(repo, 1);
+    await checkWorkspace(notes, 0);
+  },
+);
+
+test(
+  "未訪問のHostへ切り替えても読み込み中に連携の設定項目と目次を保ち、前のサイトを出さない",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    const second = await app.addHost();
+    await app.registerHost(second);
+    const { origin, token } = await app.host.forge();
+    await app.request("forge.token.set", { origin, token });
+    await app.open(page);
+    await hostSettings(page, app.hostKey, "open-connection");
+    const nav = page.getByRole("navigation", { name: "Settings" });
+    const site = page.getByText(origin, { exact: true });
+    const contents = page.getByRole("button", { name: "Contents" });
+    const add = page.getByRole("button", { name: "Add site", exact: true });
+    await expect(site).toBeVisible();
+    await expect(contents).toBeInViewport();
+    await app.faults.hold("forge.sites", { hostKey: second.hostKey });
+    await nav.locator(`[data-iori-host-key="${second.hostKey}"]`).click();
+    await expect(add).toBeDisabled();
+    await expect(
+      page.getByRole("heading", { name: "Forgejo and Gitea" }),
+    ).toBeVisible();
+    await expect(
+      page.getByText(/Register a token for each site/),
+    ).toBeVisible();
+    await expect(site).toHaveCount(0);
+    await expect(contents).toBeInViewport();
+    await app.faults.clear();
+    await expect(add).toBeEnabled();
+    await expect(page.getByText("No sites yet.")).toBeVisible();
+    await expect(contents).toBeInViewport();
   },
 );
 

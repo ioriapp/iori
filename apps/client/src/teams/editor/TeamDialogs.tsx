@@ -1,3 +1,4 @@
+import { defaultFilter } from "cmdk";
 import { cn } from "cn";
 import {
   useCallback,
@@ -294,20 +295,21 @@ export function LeaveConfirmDialog({
   );
 }
 
-export function DeleteConfirmDialog({
+export function ChangeConfirmDialog({
   confirmation,
   error,
   working,
   onClose,
   onConfirm,
 }: {
-  confirmation: ConfirmationState | null;
+  confirmation: Pick<ConfirmationState, "title" | "text"> | null;
   error: string;
   working: boolean;
   onClose: () => void;
   onConfirm: () => Promise<void>;
 }) {
   const { t } = useI18n();
+  const discard = confirmation?.title === "Discard changes?";
   return (
     <Dialog
       open={!!confirmation}
@@ -344,15 +346,17 @@ export function DeleteConfirmDialog({
             type="button"
             variant="destructive"
             data-iori-action={
-              confirmation?.title === "Delete team?"
-                ? "team-delete-confirm"
-                : "role-delete-confirm"
+              discard
+                ? "discard-changes-confirm"
+                : confirmation?.title === "Delete team?"
+                  ? "team-delete-confirm"
+                  : "role-delete-confirm"
             }
             pending={working}
             className="max-md:w-full"
             onClick={() => void onConfirm()}
           >
-            {t("Delete")}
+            {t(discard ? "Discard changes" : "Delete")}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -424,7 +428,20 @@ export function NewTeamDialog({
     return () => observer.disconnect();
   }, []);
 
+  const [search, setSearch] = useState("");
+  useEffect(() => {
+    if (!open) setSearch("");
+  }, [open]);
   const isExisting = teamSource.startsWith("existing:");
+  const id = teamSource.slice(teamSource.indexOf(":") + 1);
+  const selectedLabel = isExisting
+    ? teams.find((team) => team.saved.id === id)?.saved.name
+    : Object.hasOwn(templates, id)
+      ? t(TEMPLATE_LABELS[id] ?? id)
+      : undefined;
+  const selectedVisible =
+    selectedLabel !== undefined &&
+    (!search || defaultFilter(teamSource, search, [selectedLabel]) > 0);
   const showServiceTier = hasServiceTierOption(newParent, catalogs);
 
   return (
@@ -436,23 +453,26 @@ export function NewTeamDialog({
     >
       <DialogContent
         showCloseButton={!creating}
-        className="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden sm:max-w-170"
+        frame="work"
+        className="w-full sm:max-w-170"
       >
         <DialogHeader className="shrink-0">
           <DialogTitle>{t("New team")}</DialogTitle>
         </DialogHeader>
 
-        <DialogBody
-          inert={creating}
-          className="flex min-h-0 flex-1 flex-col gap-4"
-        >
+        <DialogBody inert={creating} className="flex flex-col">
           <Command className="flex min-h-44 flex-1 flex-col rounded-md border border-border bg-background p-0">
-            <CommandInput placeholder={t("Search")} />
+            <CommandInput
+              value={search}
+              onValueChange={setSearch}
+              placeholder={t("Search")}
+            />
             <div className="relative flex min-h-0 flex-1 flex-col">
               <CommandList
                 ref={mountSourceList}
                 onScroll={updateSourceShadow}
-                className="max-h-60 min-h-0"
+                showScrollbar
+                className="max-h-none min-h-0 flex-1"
               >
                 <CommandGroup heading={t("Templates")}>
                   {Object.keys(templates).map((id) => {
@@ -560,7 +580,7 @@ export function NewTeamDialog({
           </Button>
           <Button
             type="button"
-            disabled={working}
+            disabled={working || !selectedVisible}
             pending={creating}
             data-iori-action="team-create"
             onClick={onCreate}
@@ -835,6 +855,12 @@ export function TeamHistorySheet({
     (mobile ? undefined : history.entries[0]);
   const detailOnly = mobile && !!selected && !showList;
   const version = selected?.version;
+  // A role can also be named Parent. The Host records the orchestrator first.
+  const parentInstructions = selected?.parentInstructionChanged
+    ? selected.changes?.findIndex(
+        (item) => item.name === "Parent" && item.item === "Instructions",
+      )
+    : undefined;
   const { preview, failed, retry } = useVersionPreview(
     host,
     open ? record?.saved.id : undefined,
@@ -1072,8 +1098,28 @@ export function TeamHistorySheet({
                   className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 py-4 text-xs leading-relaxed mobile:px-4 mobile:py-3"
                   inert={restoring}
                 >
-                  {mobile && (
-                    <p className="text-muted-foreground">
+                  {selected.changes?.length &&
+                  !selected.replacedModel &&
+                  selected.restoredFrom === undefined ? (
+                    <ul className="space-y-1 border-l-2 border-primary bg-accent/40 px-3 py-2 text-foreground">
+                      {selected.changes.map((change, index) => (
+                        <li key={index}>
+                          {historySummary(
+                            {
+                              ...selected,
+                              overwrote:
+                                index === 0 ? selected.overwrote : undefined,
+                              parentInstructionChanged:
+                                index === parentInstructions,
+                              changes: [change],
+                            },
+                            t,
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="font-medium text-foreground">
                       {historySummary(selected, t)}
                     </p>
                   )}
@@ -1220,7 +1266,7 @@ export function TeamHistorySheet({
                   </div>
                   <Button
                     type="button"
-                    className="h-auto min-h-8 self-end py-1 whitespace-normal mobile:min-h-11 mobile:w-full short-landscape:self-center mobile:short-landscape:w-auto"
+                    className="h-auto min-h-7 self-end py-1 whitespace-normal mobile:w-full short-landscape:self-center mobile:short-landscape:w-auto"
                     disabled={
                       version === history.entries[0]?.version || working
                     }
