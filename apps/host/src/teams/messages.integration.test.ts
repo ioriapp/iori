@@ -159,7 +159,10 @@ test(
         ...attach,
         ...args,
       );
-    const image = Buffer.from([137, 80, 78, 71, 0, 255]);
+    const image = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      "base64",
+    );
     await writeFile(join(root, "sample.png"), image);
     const first = await delegate("initial", "--attach", "sample.png");
     await nextPrompt(0);
@@ -280,12 +283,31 @@ test(
       (await child("read", "--message", messages[3]!.eventId)).text,
       "old report",
     );
+    const imageId = messages[0]!.attachments.find(
+      (a) => a.name === "sample.png",
+    )!.attachmentId;
+    await t.test(
+      "--attachで添付したPNGをタスクの履歴から取得できる",
+      async () => {
+        const result = await rpc("teams.task.imageRead", {
+          taskId,
+          eventId: messages[0]!.eventId,
+          attachmentId: imageId,
+          offset: 0,
+          length: image.length,
+        });
+        assert.ok(result.ok);
+        assert.equal(result.result.status, "ok");
+        assert.deepEqual(
+          Buffer.from(result.result.bytesBase64!, "base64"),
+          image,
+        );
+      },
+    );
     await t.test(
       "親と後任が各セッションの配送先から同じバイナリ添付を読める",
       async () => {
-        const id = messages[0]!.attachments.find(
-          (a) => a.name === "sample.png",
-        )!.attachmentId;
+        const id = imageId;
         const fromChild = await child("read", "--attachment", id);
         const fromParent = await run("read", first.child, "--attachment", id);
         for (const file of [fromChild, fromParent]) {

@@ -42,6 +42,7 @@ export async function handleTeams(
       break;
     case "teams.task.events":
     case "teams.task.content":
+    case "teams.task.imageRead":
     case "teams.task.search":
     case "teams.storage.info":
     case "teams.storage.retention.preview":
@@ -110,6 +111,7 @@ async function taskRequest(
   request: MethodRequest<
     | "teams.task.events"
     | "teams.task.content"
+    | "teams.task.imageRead"
     | "teams.task.search"
     | `teams.storage.${string}`
   >,
@@ -120,6 +122,11 @@ async function taskRequest(
       return host.teamManager.taskEvents(request.params);
     case "teams.task.content":
       return store.readTaskContent(request.params.taskId, request.params);
+    case "teams.task.imageRead":
+      return store.readTaskAttachmentImage(
+        request.params.taskId,
+        request.params,
+      );
     case "teams.task.search":
       return store.searchTaskContent(request.params.taskId, request.params);
     case "teams.storage.info":

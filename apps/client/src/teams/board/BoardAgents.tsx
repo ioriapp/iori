@@ -1,14 +1,15 @@
 import { ItemButton } from "../../components/ui/item-button.tsx";
-import { Fragment, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import { creationOrder } from "@iori/protocol";
 import type { BoardAgent, BoardData, TerminalSummary } from "@iori/protocol";
-import { History, Users } from "lucide-react";
+import { Terminal, Users } from "lucide-react";
 import { cn } from "cn";
 import { CliIcon } from "../../CliIcon.tsx";
 import { RepeatedOutputLabel } from "../../RepeatedOutput.tsx";
 import { isStalledCliStatus } from "../../CliStatus.tsx";
 import { Button } from "../../components/ui/button.tsx";
 import { TaskStatus, taskStatus } from "../history/TaskHistoryStatus.tsx";
+import { isInteractiveChildTerminal } from "../history/history-state.ts";
 import {
   Collapsible,
   CollapsibleChevron,
@@ -149,7 +150,7 @@ function AgentFailureDetail({
 function BoardAgentRow({
   host,
   agent,
-  live,
+  terminals,
   now,
   language,
   t,
@@ -160,7 +161,7 @@ function BoardAgentRow({
 }: {
   host: string;
   agent: BoardAgent;
-  live: boolean;
+  terminals: TerminalSummary[];
   now: number;
   language: string;
   t: (key: string) => string;
@@ -170,6 +171,23 @@ function BoardAgentRow({
   onOpenGit: (cwd: string) => void;
 }) {
   const state = agentState(agent);
+  const role = agent.role || t("Agent");
+  const terminal = agent.terminalId
+    ? terminals.find((item) => item.id === agent.terminalId)
+    : undefined;
+  const hasFinalScreen =
+    agent.finalScreenAvailable ?? agent.state === "finished";
+  const canOpenTerminal = Boolean(
+    agent.terminalId && (terminal || hasFinalScreen),
+  );
+  const isInteractiveTerminal =
+    Boolean(terminal) &&
+    isInteractiveChildTerminal(agent.state, terminal?.state);
+  const terminalLabel = t(
+    isInteractiveTerminal
+      ? "Open {agent}’s Terminal"
+      : "Open {agent}’s Terminal (read-only)",
+  ).replace("{agent}", () => role);
 
   const durationText = agentDuration(agent, now);
   const taskNumber =
@@ -201,150 +219,131 @@ function BoardAgentRow({
   return (
     <div
       data-iori-board-agent={agent.id}
-      className="@container/agent relative flex min-w-0 items-start gap-2.5 py-2"
+      className="flex min-w-0 items-start gap-2.5 py-2"
     >
-      <span className="mt-1 flex size-3.5 shrink-0 items-center justify-center">
+      <span className="flex h-6 w-3.5 shrink-0 items-center justify-center mobile:h-touch pointer-coarse:h-touch">
         <TaskStatus
           t={t}
           iconOnly
           status={agent.decision ? taskStatus(agent) : state}
         />
       </span>
-      <div className="min-w-0 flex-1">
-        <div className={live ? "@lg/agent:pr-18" : undefined}>
-          <ItemButton
-            kind="row"
-            title={
-              live
-                ? t("Open {agent}’s Terminal").replace(
-                    "{agent}",
-                    () => agent.role || t("Agent"),
-                  )
-                : t("Task history")
-            }
-            onClick={(e) =>
-              live && agent.terminalId
-                ? onOpenTerminal(agent.terminalId, { child: agent })
-                : onHistory(agent, e.currentTarget)
-            }
-            className="group w-full flex-col gap-0.5 rounded-xs after:absolute after:inset-0 pointer-coarse:min-h-10"
-          >
-            <span className="flex w-full min-w-0 items-baseline justify-between gap-2">
-              <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
-                {agent.role && (
-                  <strong className="max-w-full text-xs font-medium text-foreground wrap-anywhere">
-                    {agent.role}
-                  </strong>
-                )}
-                <span className="min-w-0 text-sm text-foreground group-hover:underline group-hover:underline-offset-3 wrap-anywhere">
-                  {agent.title}
-                </span>
-              </span>
-              {(durationText || !live) && (
-                <span className="flex shrink-0 items-center gap-1.5">
-                  {durationText && (
-                    <time className="text-2xs tabular-nums text-muted-foreground">
-                      {durationText}
-                    </time>
-                  )}
-                  {!live && (
-                    <History
-                      className="size-3.5 text-muted-foreground"
-                      aria-hidden
-                    />
-                  )}
-                </span>
-              )}
-            </span>
-            {agent.state !== "failed" && (
-              <CurrentOperation
-                agent={agent}
-                language={language}
-                now={now}
-                t={t}
-                cliNames={cliNames}
-              />
+      <div className="relative min-w-0 flex-1">
+        <ItemButton
+          kind="row"
+          title={t("Task history")}
+          onClick={(e) => onHistory(agent, e.currentTarget)}
+          className="group w-full flex-col gap-0.5 rounded-xs after:absolute after:-inset-y-2 after:right-0 after:-left-6"
+        >
+          <span
+            className={cn(
+              "flex min-h-6 w-full min-w-0 items-center justify-between gap-2 mobile:min-h-touch pointer-coarse:min-h-touch",
+              canOpenTerminal &&
+                "pr-8 mobile:pr-[calc(var(--spacing-touch)+0.25rem)] pointer-coarse:pr-[calc(var(--spacing-touch)+0.25rem)]",
             )}
-          </ItemButton>
-        </div>
+          >
+            <strong className="truncate text-xs font-medium text-foreground">
+              {role}
+            </strong>
+            {durationText && (
+              <time className="shrink-0 text-2xs tabular-nums text-muted-foreground">
+                {durationText}
+              </time>
+            )}
+          </span>
+          <span className="w-full text-sm text-foreground group-hover:underline group-hover:underline-offset-3 wrap-anywhere">
+            {agent.title}
+          </span>
+          {agent.state !== "failed" && (
+            <CurrentOperation
+              agent={agent}
+              language={language}
+              now={now}
+              t={t}
+              cliNames={cliNames}
+            />
+          )}
+        </ItemButton>
+        {canOpenTerminal && (
+          <Button
+            variant="outline"
+            size="icon-xs"
+            className="absolute top-0 right-0 shrink-0"
+            data-iori-action="board-agent-terminal"
+            aria-label={terminalLabel}
+            title={terminalLabel}
+            onClick={() =>
+              onOpenTerminal(agent.terminalId!, {
+                archived: !terminal,
+                child: agent,
+              })
+            }
+          >
+            <Terminal aria-hidden="true" />
+          </Button>
+        )}
 
         {agent.state === "failed" && (
           <AgentFailureDetail failure={agent.failure} t={t} />
         )}
 
-        {/* Row 3: CLI/model/task/difficulty + ChangeAmount + Tokens + Orchestrator verdict */}
-        <div className="mt-1.5 flex min-w-0 items-start gap-3 text-2xs tabular-nums text-muted-foreground">
-          <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-1 wrap-anywhere">
-            <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
-              <RepeatedOutputLabel
-                host={host}
-                terminalId={agent.terminalId}
-                t={t}
-              />
-              {agent.cli && (
-                <span className="inline-flex min-w-0 items-center gap-1 text-foreground/85">
-                  <CliIcon cli={agent.cli} size={12} hostKey={host} />
-                  <span>{agent.cli.name}</span>
-                </span>
-              )}
-              {metaParts.map((part, index) => (
-                <Fragment key={`${part}-${index}`}>
-                  {(agent.cli || index > 0) && (
-                    <span aria-hidden="true">·</span>
-                  )}
-                  <span className="min-w-0 wrap-anywhere">{part}</span>
-                </Fragment>
-              ))}
-            </div>
-            <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
-              {agent.changes && (
-                <ChangeAmount
-                  changes={agent.changes}
-                  language={language}
-                  className={
-                    agent.cwd && !agent.worktreeRemoved
-                      ? "relative mobile:min-h-10 mobile:min-w-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10"
-                      : undefined
-                  }
-                  onClick={
-                    agent.cwd && !agent.worktreeRemoved
-                      ? () => onOpenGit(agent.cwd!)
-                      : undefined
-                  }
-                />
-              )}
-              {agent.tokens && (
-                <span data-iori-agent-tokens="known">
-                  {t("{count} tokens").replace(
-                    "{count}",
-                    compactNumber(agent.tokens.input + agent.tokens.output),
-                  )}
-                </span>
-              )}
-              {(orchestratorDecision || revisionsText) && (
-                <span>
-                  {orchestratorDecision && (
-                    <>
-                      Orchestrator: {t(orchestratorDecision)}
-                      {revisionsText && " · "}
-                    </>
-                  )}
-                  {revisionsText}
-                </span>
-              )}
-            </div>
+        <div className="mt-1.5 flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-2xs tabular-nums wrap-anywhere text-muted-foreground">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+            <RepeatedOutputLabel
+              host={host}
+              terminalId={agent.terminalId}
+              t={t}
+            />
+            {agent.cli && (
+              <span className="inline-flex min-w-0 items-center gap-1 text-foreground/85">
+                <CliIcon cli={agent.cli} size={12} hostKey={host} />
+                <span>{agent.cli.name}</span>
+              </span>
+            )}
+            {metaParts.map((part, index) => (
+              <Fragment key={`${part}-${index}`}>
+                {(agent.cli || index > 0) && <span aria-hidden="true">·</span>}
+                <span className="min-w-0 wrap-anywhere">{part}</span>
+              </Fragment>
+            ))}
           </div>
-          {live && (
-            <Button
-              variant="outline"
-              size="xs"
-              onClick={(e) => onHistory(agent, e.currentTarget)}
-              className="relative shrink-0 mobile:my-2 @lg/agent:absolute @lg/agent:top-2 @lg/agent:right-0"
-            >
-              <History />
-              {t("History")}
-            </Button>
-          )}
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+            {agent.changes && (
+              <ChangeAmount
+                changes={agent.changes}
+                language={language}
+                className={
+                  agent.cwd && !agent.worktreeRemoved
+                    ? "relative mobile:min-h-10 mobile:min-w-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10"
+                    : undefined
+                }
+                onClick={
+                  agent.cwd && !agent.worktreeRemoved
+                    ? () => onOpenGit(agent.cwd!)
+                    : undefined
+                }
+              />
+            )}
+            {agent.tokens && (
+              <span data-iori-agent-tokens="known">
+                {t("{count} tokens").replace(
+                  "{count}",
+                  compactNumber(agent.tokens.input + agent.tokens.output),
+                )}
+              </span>
+            )}
+            {(orchestratorDecision || revisionsText) && (
+              <span>
+                {orchestratorDecision && (
+                  <>
+                    Orchestrator: {t(orchestratorDecision)}
+                    {revisionsText && " · "}
+                  </>
+                )}
+                {revisionsText}
+              </span>
+            )}
+          </div>
         </div>
       </div>
     </div>
@@ -378,6 +377,7 @@ export function BoardAgents({
   onOpenTerminal: OpenTeamTerminal;
   onOpenGit: (cwd: string) => void;
 }) {
+  const section = useRef<HTMLElement>(null);
   const [showFinished, setShowFinished] = useState(false);
   const [history, setHistory] = useState<{
     agent: BoardAgent;
@@ -386,12 +386,6 @@ export function BoardAgents({
   }>();
   const openHistory = (agent: BoardAgent, trigger: HTMLButtonElement) =>
     setHistory({ agent, trigger, openId: performance.now() });
-  const liveIds = new Set(
-    terminals
-      .filter((item) => item.state === undefined || item.state === "running")
-      .map((item) => item.id),
-  );
-
   const ended = agents
     .filter((agent) => ["finished", "stopped"].includes(agent.state))
     .sort(creationOrder);
@@ -486,11 +480,7 @@ export function BoardAgents({
               key={agent.id}
               host={host}
               agent={agent}
-              live={
-                agent.state !== "waiting" &&
-                !!agent.terminalId &&
-                liveIds.has(agent.terminalId)
-              }
+              terminals={terminals}
               now={now}
               language={language}
               t={t}
@@ -526,7 +516,7 @@ export function BoardAgents({
                   key={agent.id}
                   host={host}
                   agent={agent}
-                  live={false}
+                  terminals={terminals}
                   now={now}
                   language={language}
                   t={t}
@@ -544,7 +534,7 @@ export function BoardAgents({
   );
 
   return (
-    <section className={cn("pt-3", className)}>
+    <section ref={section} className={cn("pt-3", className)}>
       <header className="mb-3 hidden shrink-0 items-center justify-between gap-2 px-4 @xl:flex @3xl:px-6">
         <h2 className="flex items-center gap-2 font-heading text-sm font-semibold text-foreground">
           <Users
@@ -568,6 +558,19 @@ export function BoardAgents({
             parentTerminalId={history.agent.parentTerminalId}
             title={history.agent.title}
             trigger={history.trigger}
+            onRestoreFocus={() => {
+              const target =
+                section.current?.querySelector<HTMLButtonElement>(
+                  `[data-iori-board-agent="${CSS.escape(history.agent.id)}"] button`,
+                ) ??
+                section.current?.querySelector<HTMLButtonElement>(
+                  '[data-iori-action="board-finished"]',
+                );
+              if (!target) return false;
+              target.focus({ preventScroll: true });
+              target.scrollIntoView({ block: "nearest" });
+              return true;
+            }}
             language={language}
             onClose={() => setHistory(undefined)}
             onOpenTerminal={(id, screen) =>

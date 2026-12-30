@@ -1,5 +1,6 @@
 import type { ChildSummary, Difficulty } from "./teams.ts";
 import type { CliUsage, UsageWindowSelection } from "./cli.ts";
+import type { TerminalSummary } from "./terminal.ts";
 
 export type Changes = { added?: number; removed?: number; files?: number };
 export type TokenUsage = {
@@ -182,6 +183,7 @@ export type TaskParticipant = TaskDecision & {
   candidate?: RecordedCandidate;
   state: ChildSummary["state"];
   terminalId?: string;
+  terminalState?: TerminalSummary["state"];
   hasFinalScreen: boolean;
   isLiveTerminal: boolean;
   stoppedBy?: ChildSummary["stoppedBy"];
@@ -267,6 +269,15 @@ export type TaskContentData = {
     byteLength?: number;
     contentStatus: TaskAttachmentMeta["contentStatus"];
   };
+};
+
+export type TaskAttachmentImageData = {
+  status: "ok" | "deleted" | "missing" | "unsupported";
+  mimeType?: string;
+  byteLength?: number;
+  bytesBase64?: string;
+  nextOffset?: number;
+  eof?: boolean;
 };
 
 export type TaskContentSearchData = {

@@ -69,27 +69,41 @@ export function BoardPlan({
   const revisions = (count: number) =>
     t("Revisions {count}").replace("{count}", String(count));
 
-  const renderActivity = (event: PlanActivity, index: number) => (
-    <p
-      key={`${event.at}-${index}`}
-      className="flex gap-2.5 text-xs leading-relaxed text-muted-foreground"
-    >
-      <time className="shrink-0 tabular-nums">
-        {timeOf(event.at, language)}
-      </time>
-      <span className="min-w-0 wrap-anywhere">
-        {t(
-          event.by === "host"
-            ? "Started when delegated"
-            : event.request
-              ? "Plan updated after your request"
-              : "Orchestrator updated the plan",
-        )}
-        {event.task !== undefined && ` · ${taskNumber(event.task)}`} ·{" "}
-        {activityDetails(event, t)}
-      </span>
-    </p>
-  );
+  const renderActivity = (event: PlanActivity, index: number) => {
+    const note =
+      event.by === "host"
+        ? t("Started when delegated")
+        : event.request
+          ? t("Your request")
+          : undefined;
+    const subject =
+      event.task !== undefined
+        ? taskNumber(event.task)
+        : event.kind === "goal"
+          ? t("Goal")
+          : undefined;
+    return (
+      <p
+        key={`${event.at}-${index}`}
+        className="flex gap-2.5 text-xs leading-relaxed text-muted-foreground"
+      >
+        <time className="shrink-0 tabular-nums">
+          {timeOf(event.at, language)}
+        </time>
+        <span className="min-w-0 wrap-anywhere">
+          {note && (
+            <Badge
+              variant="outline"
+              className="mr-1.5 h-4 px-1 align-middle text-2xs font-normal text-muted-foreground"
+            >
+              {note}
+            </Badge>
+          )}
+          {[subject, activityDetails(event, t)].filter(Boolean).join(" · ")}
+        </span>
+      </p>
+    );
+  };
 
   const header = (
     <header

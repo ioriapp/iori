@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { join } from "node:path";
 import { createTeam, launch } from "./journeys.ts";
 import { type App, openFolder, terminalId, visibleTerminal } from "./test.ts";
 
@@ -21,7 +22,7 @@ export async function prepareReview(
     "review.md": instructions,
     "changes.md": "# Release notes\n\nUpdates are signed.",
   });
-  return async () => {
+  return async ({ attachScreenshot = false } = {}) => {
     await launch(page, "Review team");
     const parent = await terminalId(visibleTerminal(page));
     await app.terminalText(parent, "ACTOR_PROMPT:");
@@ -40,6 +41,10 @@ export async function prepareReview(
       "--attach",
       "changes.md",
     ];
+    if (attachScreenshot) {
+      await page.screenshot({ path: join(app.folder, "review.png") });
+      command.push("--attach", "review.png");
+    }
     await app.input(parent, JSON.stringify({ id: "delegate", command }) + "\r");
     await app.terminalText(parent, /ACTOR_RESULT:delegate:.*"ok":true/);
     return parent;

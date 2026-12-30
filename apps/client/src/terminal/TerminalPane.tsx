@@ -2390,6 +2390,14 @@ export function TerminalPane({
         </div>
       )}
 
+      {child && readOnly && (
+        <div
+          data-iori-state="child-read-only"
+          className="flex shrink-0 flex-wrap gap-2 border-b border-border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground"
+        >
+          {t("Read-only")}
+        </div>
+      )}
       {searchOpen && (
         <TerminalSearch
           mobile={mobile}

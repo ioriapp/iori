@@ -63,7 +63,7 @@ export function Timeline({
           );
           const candidate = person?.candidate ?? entry.candidate;
           const heading = [
-            agentName(person, t),
+            agentName(person, t, participants.length > 1),
             candidate && (candidate.cliName || candidate.cli),
             candidate && modelLabel(candidate),
             data.legacyBodies &&

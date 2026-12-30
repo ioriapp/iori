@@ -13,7 +13,10 @@ import { AsyncState } from "../../components/AsyncState.tsx";
 import { NoticeStack } from "../../components/flow/Toast.tsx";
 import { TaskHistoryDialog } from "./TaskHistoryDialog.tsx";
 import { historyLabel, type HistoryWindow } from "./history-window.ts";
-import type { HistoryRequest } from "./history-state.ts";
+import {
+  shouldRefreshTaskHistory,
+  type HistoryRequest,
+} from "./history-state.ts";
 
 export function PopoutHistoryApp() {
   const [payload, setPayload] = useState<HistoryWindow>();
@@ -169,11 +172,7 @@ function HistoryWindowView({ payload }: { payload: HistoryWindow }) {
       )
         return;
       const event = eventSchema.parse(JSON.parse(frame.json));
-      if (
-        event?.type === "snapshot" ||
-        (event?.type === "teams.task.events.changed" && event.taskId === taskId)
-      )
-        setRevision((n) => n + 1);
+      if (shouldRefreshTaskHistory(event, taskId)) setRevision((n) => n + 1);
     });
     void stop
       .then(() => {

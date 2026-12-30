@@ -24,6 +24,7 @@ import { TaskStatus, taskStatus } from "./TaskHistoryStatus.tsx";
 import {
   agentName,
   kindLabel,
+  isInteractiveChildTerminal,
   pendingLabel,
   loadHistory,
   errorKey,
@@ -102,6 +103,7 @@ export function TaskHistoryDialog(
     onOpenTerminal,
     onClose,
     trigger,
+    onRestoreFocus,
     request,
     connected,
     revision,
@@ -150,7 +152,8 @@ export function TaskHistoryDialog(
   const task = data?.task;
   const title = task?.title ?? props.title;
   const person = data?.participants.find((p) => p.childId === entry?.childId);
-  const agent = agentName(person, t);
+  const multipleParticipants = (data?.participants.length ?? 0) > 1;
+  const agent = agentName(person, t, multipleParticipants);
   const pending = entry && pendingLabel(entry, t);
   const previous = useRef<HTMLButtonElement>(null);
   const fileBack = useRef<HTMLButtonElement>(null);
@@ -234,15 +237,14 @@ export function TaskHistoryDialog(
     const id = child.terminalId;
     const activeTerminal =
       child.isLiveTerminal &&
-      child.state !== "finished" &&
-      child.state !== "stopped";
+      isInteractiveChildTerminal(child.state, child.terminalState);
     actions.push({
       key: "child",
       label: t(
         activeTerminal
           ? "Open {agent}’s Terminal"
-          : "Open {agent}’s final screen",
-      ).replace("{agent}", () => agentName(child, t)),
+          : "Open {agent}’s Terminal (read-only)",
+      ).replace("{agent}", () => agentName(child, t, multipleParticipants)),
       run: () => {
         navigating.current = true;
         onClose();
@@ -314,6 +316,8 @@ export function TaskHistoryDialog(
           if (trigger?.isConnected) {
             e.preventDefault();
             trigger.focus({ preventScroll: true });
+          } else if (onRestoreFocus?.()) {
+            e.preventDefault();
           }
         }}
         onEscapeKeyDown={(e) => {

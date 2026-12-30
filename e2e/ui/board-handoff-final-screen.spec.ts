@@ -81,9 +81,12 @@ test(
     await page.getByRole("button", { name: "New tab", exact: true }).click();
     await page.locator('[data-iori-action="workspace-open-board"]').click();
     await page.locator('[data-iori-action="board-finished"]').click();
-    const handedOff = page
+    const stoppedRow = page
       .locator("[data-iori-board-agent]")
-      .getByRole("button", { name: /Handoff work.*Stopped/ });
+      .filter({ hasText: "Stopped" });
+    const handedOff = stoppedRow.getByRole("button", {
+      name: /Handoff work.*Stopped/,
+    });
     await handedOff.click();
     const history = taskHistory(page);
     const openParent = history.getByRole("button", {
@@ -109,13 +112,26 @@ test(
     await handedOff.click();
     await history
       .getByRole("button", {
-        name: "Open Worker (1)’s final screen",
+        name: "Open Worker #1’s Terminal (read-only)",
         exact: true,
       })
       .click();
-    await app.terminalText(
-      await terminalId(visibleTerminal(page)),
-      originalOutput,
-    );
+    const expectOriginalScreen = async () => {
+      const terminal = visibleTerminal(page);
+      await expect(
+        terminal.getByText("Read-only", { exact: true }),
+      ).toBeVisible();
+      await app.terminalText(await terminalId(terminal), originalOutput);
+    };
+    await expectOriginalScreen();
+    await page.getByRole("tab", { name: "Board", exact: true }).click();
+    await stoppedRow
+      .getByRole("button", {
+        name: "Open Worker’s Terminal (read-only)",
+        exact: true,
+      })
+      .click();
+    await expectOriginalScreen();
+    await expect(history).toBeHidden();
   },
 );

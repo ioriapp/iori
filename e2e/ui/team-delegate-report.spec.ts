@@ -63,10 +63,7 @@ test(
       .locator("[data-iori-board-agent]")
       .filter({ hasText: "UI result" });
     const viewHistoryAndOpenChild = async () => {
-      const trigger = result.getByRole("button", {
-        name: "History",
-        exact: true,
-      });
+      const trigger = result.getByRole("button", { name: /UI result/ });
       await trigger.click();
       const history = taskHistory(page);
       await expect(
@@ -74,7 +71,9 @@ test(
       ).toHaveText("Report the result.");
       await page.keyboard.press("Escape");
       await expect(trigger).toBeFocused();
-      await result.getByRole("button", { name: /UI result/ }).click();
+      await result
+        .getByRole("button", { name: "Open Worker’s Terminal", exact: true })
+        .click();
       await expect(
         page.getByRole("tab", { name: "Worker · UI result", selected: true }),
       ).toBeVisible();

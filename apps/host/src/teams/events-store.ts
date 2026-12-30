@@ -2,6 +2,7 @@ import {
   MAX_PAGE_RESPONSE_BYTES,
   MAX_TEXT_RANGE_BYTES,
   ProtocolValidationError,
+  type TaskAttachmentImageData,
   type TaskContentData,
   type TaskMessageEvent,
   type TaskContentSearchData,
@@ -18,6 +19,7 @@ import {
 } from "node:fs";
 import { open, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, relative, sep } from "node:path";
+import { MIME_BY_EXTENSION } from "../files-reading.ts";
 import type { Connection } from "../store/connection.ts";
 import {
   type createTeamsRepository,
@@ -29,7 +31,20 @@ import {
 import { migrateLegacyRecords } from "./migration.ts";
 
 type ContentTarget = Omit<TeamParamsByMethod["teams.task.content"], "taskId">;
+type ImageTarget = Omit<TeamParamsByMethod["teams.task.imageRead"], "taskId">;
 type SearchTarget = Omit<TeamParamsByMethod["teams.task.search"], "taskId">;
+const IMAGE_MIME_TYPES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+  "image/avif",
+  "image/bmp",
+  "image/x-icon",
+  "image/tiff",
+  "image/svg+xml",
+]);
+
 export type NewEventFile = {
   role: "message" | "attachment" | "quoted";
   name?: string;
@@ -93,7 +108,7 @@ export function checkedFile(root: string, key: string) {
   return { path, stat };
 }
 
-async function* chunks(root: string, key: string) {
+async function openCheckedFile(root: string, key: string) {
   const { path, stat } = checkedFile(root, key);
   const handle = await open(
     path,
@@ -110,9 +125,47 @@ async function* chunks(root: string, key: string) {
       opened.nlink !== 1
     )
       invalidPath();
+    return { handle, stat: opened };
+  } catch (error) {
+    await handle.close();
+    throw error;
+  }
+}
+
+async function* chunks(root: string, key: string) {
+  const { handle } = await openCheckedFile(root, key);
+  try {
     yield* handle.createReadStream({
       autoClose: false,
     }) as AsyncIterable<Buffer>;
+  } finally {
+    await handle.close();
+  }
+}
+
+async function imageChunk(
+  root: string,
+  key: string,
+  mimeType: string,
+  target: ImageTarget,
+): Promise<TaskAttachmentImageData> {
+  const { handle, stat } = await openCheckedFile(root, key);
+  try {
+    const offset = Math.min(target.offset, stat.size);
+    const length = Math.min(target.length, 1_048_576, stat.size - offset);
+    const buffer = Buffer.alloc(length);
+    const bytesRead = length
+      ? (await handle.read(buffer, 0, length, offset)).bytesRead
+      : 0;
+    const nextOffset = offset + bytesRead;
+    return {
+      status: "ok",
+      mimeType,
+      byteLength: stat.size,
+      bytesBase64: buffer.toString("base64", 0, bytesRead),
+      nextOffset,
+      eof: nextOffset >= stat.size,
+    };
   } finally {
     await handle.close();
   }
@@ -486,6 +539,60 @@ export function createEventsStore(
     }
   }
 
+  function retainFiles(keys: string[]) {
+    for (const key of keys) readers.set(key, (readers.get(key) ?? 0) + 1);
+    return () => {
+      for (const key of keys) {
+        const count = readers.get(key)!;
+        if (count === 1) readers.delete(key);
+        else readers.set(key, count - 1);
+      }
+    };
+  }
+
+  async function readTaskAttachmentImage(
+    taskId: string,
+    target: ImageTarget,
+  ): Promise<TaskAttachmentImageData> {
+    let file: EventFile | undefined;
+    try {
+      const { files } = journal.content(taskId, target.eventId);
+      file = files.find(
+        (f) => f.file_id === target.attachmentId && f.role === "attachment",
+      );
+    } catch (error) {
+      if (!(
+        error instanceof ProtocolValidationError &&
+        error.code === "invalid_request"
+      ))
+        throw error;
+    }
+    if (!file)
+      throw new ProtocolValidationError(
+        "invalid_request",
+        "Unknown event attachment",
+      );
+    const byteLength = file.byte_length;
+    if (file.content_status === "deleted")
+      return { status: "deleted", byteLength };
+    if (file.content_status !== "available")
+      return { status: "missing", byteLength };
+    const mimeType =
+      file.mime_type ?? MIME_BY_EXTENSION[extname(file.name).toLowerCase()];
+    if (!mimeType || !IMAGE_MIME_TYPES.has(mimeType))
+      return { status: "unsupported", mimeType, byteLength };
+    const key = file.storage_rel_path ?? invalidPath();
+    const release = retainFiles([key]);
+    try {
+      return await imageChunk(root, key, mimeType, target);
+    } catch (error) {
+      if (!missing(error)) throw error;
+      return { status: "missing", mimeType, byteLength };
+    } finally {
+      release();
+    }
+  }
+
   async function select(
     taskId: string,
     target: ContentTarget,
@@ -548,7 +655,7 @@ export function createEventsStore(
       meta.isText = true;
     } else return meta;
     const keys = selected.map((f) => f.storage_rel_path ?? invalidPath());
-    for (const key of keys) readers.set(key, (readers.get(key) ?? 0) + 1);
+    const release = retainFiles(keys);
     try {
       for (const key of keys) checkedFile(root, key);
       if (!meta.isText) {
@@ -577,11 +684,7 @@ export function createEventsStore(
       if (!missing(error)) throw error;
       return { ...meta, status: "missing" as const };
     } finally {
-      for (const key of keys) {
-        const count = readers.get(key)!;
-        if (count === 1) readers.delete(key);
-        else readers.set(key, count - 1);
-      }
+      release();
     }
   }
   function summary(files: EventFile[]) {
@@ -734,6 +837,7 @@ export function createEventsStore(
     queryTaskEvents: journal.queryTaskEvents,
     updateParentNoticePending: journal.updateParentNoticePending,
     updateEventDelivery: journal.updateEventDelivery,
+    readTaskAttachmentImage,
     async readTaskContent(
       taskId: string,
       target: ContentTarget,

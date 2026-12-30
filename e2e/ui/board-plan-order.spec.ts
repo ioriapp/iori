@@ -155,7 +155,11 @@ test(
     await expect(firstAgent).toBeInViewport({ ratio: 1 });
     await expect(board).not.toHaveJSProperty("scrollTop", 0);
     await expect(firstTask).not.toBeInViewport();
-    await firstAgent.click();
+    await board
+      .locator("[data-iori-board-agent]")
+      .filter({ hasText: "Review build 1" })
+      .getByRole("button", { name: "Open Worker’s Terminal", exact: true })
+      .click();
     await expect(
       page.getByRole("tab", {
         name: "Worker · Review build 1",
@@ -269,7 +273,14 @@ test(
       ["add-follow-up", "add", "--title", "Review the result"],
       ["add-verification", "add", "--title", "Check the requirements"],
       ["add-implementation", "add", "--title", "Implement the change"],
-      ["add-notes", "add", "--title", "Write the release notes", "--first"],
+      [
+        "add-notes",
+        "add",
+        "--title",
+        "Write the release notes",
+        "--first",
+        "--request",
+      ],
       ["finish-verification", "update", "2", "--state", "done"],
       ["start-implementation", "update", "3", "--state", "in_progress"],
     ];
@@ -293,6 +304,13 @@ test(
       "Write the release notes",
       "Review the result",
     ]);
+    const board = page.locator('[data-iori-view="board"]');
+    await expect(
+      board
+        .getByText("Task 4 · Write the release notes")
+        .getByText("Your request", { exact: true }),
+    ).toBeVisible();
+    await expect(board).not.toContainText("Orchestrator updated the plan");
   },
 );
 

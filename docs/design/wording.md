@@ -307,51 +307,60 @@
 | Your input will not be saved. | 入力した内容は保存されません。 |
 | Discard                       | 破棄して閉じる                 |
 
+### BoardのPlanの履歴
+
+「追加の指示」は目標欄の「追加の指示で目標を更新」に合わせる。VS CodeやiOSでもInstructionsに「指示」を使う。
+
+| English                | 日本語             |
+| ---------------------- | ------------------ |
+| Your request           | 追加の指示         |
+| Started when delegated | 委譲で作業中に変更 |
+
 ### BoardとRecordsのタスクの履歴
 
 VS Codeの履歴（History）・メッセージ（Message）・添付ファイル（Attachments）、Microsoftの見出し（Heading）・バイナリファイル（Binary file）に合わせる。件数バッジだけは「添付」と略す。送信者・宛先でチームの統括役を示すときは「Orchestrator」を使う。「送信待ち」と「Orchestratorへの通知を保留中」は、メッセージと通知のどちらを待っているかで使い分ける。
 
-| English                           | 日本語                                         |
-| --------------------------------- | ---------------------------------------------- |
-| History                           | 履歴                                           |
-| Message                           | メッセージ                                     |
-| Task history                      | タスクの履歴                                   |
-| Message list                      | メッセージ一覧                                 |
-| Back to message                   | メッセージに戻る                               |
-| Messages without timestamps       | 時刻の記録がないメッセージ                     |
-| Current instructions              | 今回の指示                                     |
-| Quote from previous agent         | 前の担当からの引用                             |
-| Copy quote                        | 引用をコピー                                   |
-| Copy attachment                   | 添付ファイルをコピー                           |
-| Copy message                      | メッセージをコピー                             |
-| Copy code                         | コードをコピー                                 |
-| 1 new message                     | 新しいメッセージ 1件                           |
-| {count} new messages              | 新しいメッセージ {count}件                     |
-| Attachments {count}               | 添付 {count}                                   |
-| Attachments                       | 添付ファイル                                   |
-| Message deleted                   | メッセージは削除済み                           |
-| Attachment deleted                | 添付ファイルは削除済み                         |
-| No message body was recorded.     | 本文は記録されていません。                     |
-| Message not found                 | メッセージが見つかりません                     |
-| Attachment not found              | 添付ファイルが見つかりません                   |
-| Binary file                       | バイナリファイル                               |
-| Permission denied                 | 権限がありません                               |
-| Connection lost                   | 切断                                           |
-| Could not load.                   | 読み込めませんでした。                         |
-| Some long lines were truncated.   | 行が長すぎるため一部を省略して表示しています。 |
-| Load more lines                   | さらに読み込む                                 |
-| Maximize                          | 最大化                                         |
-| Unmaximize                        | 最大化を解除                                   |
-| Open in a separate window         | 別ウィンドウで開く                             |
-| Open {agent}’s Terminal           | {agent}のTerminalを開く                        |
-| Open {agent}’s final screen       | {agent}の最後の画面を開く                      |
-| {role} ({order})                  | {role}（{order}人目）                          |
-| Orchestrator notification pending | Orchestratorへの通知を保留中                   |
-| Pending delivery                  | 送信待ち                                       |
-| Previous                          | 前                                             |
-| Next                              | 次                                             |
-| Decision                          | 判定                                           |
-| Headings                          | 見出し                                         |
+| English                             | 日本語                                         |
+| ----------------------------------- | ---------------------------------------------- |
+| Message                             | メッセージ                                     |
+| Task history                        | タスクの履歴                                   |
+| Message list                        | メッセージ一覧                                 |
+| Back to message                     | メッセージに戻る                               |
+| Messages without timestamps         | 時刻の記録がないメッセージ                     |
+| Current instructions                | 今回の指示                                     |
+| Quote from previous agent           | 前の担当からの引用                             |
+| Copy quote                          | 引用をコピー                                   |
+| Copy attachment                     | 添付ファイルをコピー                           |
+| Copy message                        | メッセージをコピー                             |
+| Copy code                           | コードをコピー                                 |
+| 1 new message                       | 新しいメッセージ 1件                           |
+| {count} new messages                | 新しいメッセージ {count}件                     |
+| Attachments {count}                 | 添付 {count}                                   |
+| Attachments                         | 添付ファイル                                   |
+| Message deleted                     | メッセージは削除済み                           |
+| Attachment deleted                  | 添付ファイルは削除済み                         |
+| No message body was recorded.       | 本文は記録されていません。                     |
+| Message not found                   | メッセージが見つかりません                     |
+| Attachment not found                | 添付ファイルが見つかりません                   |
+| Binary file                         | バイナリファイル                               |
+| Permission denied                   | 権限がありません                               |
+| Connection lost                     | 切断                                           |
+| Could not load.                     | 読み込めませんでした。                         |
+| Some long lines were truncated.     | 行が長すぎるため一部を省略して表示しています。 |
+| Load more lines                     | さらに読み込む                                 |
+| Maximize                            | 最大化                                         |
+| Unmaximize                          | 最大化を解除                                   |
+| Open in a separate window           | 別ウィンドウで開く                             |
+| Open {agent}’s Terminal             | {agent}のTerminalを開く                        |
+| Open {agent}’s Terminal (read-only) | {agent}のTerminalを開く（読み取り専用）        |
+| Read-only                           | 読み取り専用                                   |
+| {role} #{order}                     | {role} #{order}                                |
+| Orchestrator notification pending   | Orchestratorへの通知を保留中                   |
+| Pending delivery                    | 送信待ち                                       |
+| Previous                            | 前                                             |
+| Next                                | 次                                             |
+| Decision                            | 判定                                           |
+| Headings                            | 見出し                                         |
 
 ### Hostのストレージ
 

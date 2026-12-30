@@ -158,7 +158,8 @@ node scripts/run-bounded-check.mjs bash scripts/ci.sh
 ### Client の描画・Vite・Web Worker の注意
 
 - **広域の祖先 `:has(...)` を置かない**：`body:has(...)`・`.workspace-main:has(...)`・`.workspace-content:has(...)` や広域の `group-has-*` はスクロールや DOM 更新のたびに画面全体のスタイル再計算を引き起こす（除去により 29 倍高速化を実測）。状態はルート属性（`html[data-iori-window-chrome]` 等）・React state・直下または隣接兄弟セレクター（`#root:has(~ ...)` 等）で表す。`pnpm lint` は `iori/no-broad-has` でコード内のクラス指定を、`scripts/check-css-has.mjs` でCSSファイルを検査する。
-- **ダイアログの `frame` を動的に切り替えない**：`DialogContent` の `frame` に読み込み状態や件数による式（`confirm` 中央↔`work*` 上端の切替）を渡すとダイアログが瞬間移動する。`pnpm lint` の `iori/no-dynamic-dialog-frame` で静的指定を強制する。
+- **ダイアログの `frame` を動的に切り替えない**：`DialogContent` の `frame` に読み込み状態や件数による式（`confirm` の自動高さ↔`work*` の固定枠の切替など）を渡すとダイアログの枠や位置が瞬間移動する。`pnpm lint` の `iori/no-dynamic-dialog-frame` で静的指定を強制する。
+- **共通部品の間隔を呼び出し側で潰さない**：`DialogFooter` への `gap-*` 上書きや、間隔を内蔵する共通部品（`Button`・`ItemButton`・`Badge`・`SelectTrigger`・`TabsList` 等）への `gap-0` 上書きは、`pnpm lint` の `iori/no-restyle`（`scripts/eslint-plugin-iori/design.mjs`）で禁止する。
 - **Web Worker から読み込む依存**：Web Worker 内で npm パッケージ（`diff` 等）を import する場合は `apps/client/vite.config.ts` の `optimizeDeps.include` に追加し、開発サーバー初回起動時の遅延最適化によるページ再読み込み（未保存編集の消失）を防ぐ。また、画面試験用の注入スクリプト（`e2e/ui/fixtures/web.mjs` 等）では Worker 環境で未定義の `window` ではなく `globalThis` を使う。
 
 Dockerが必要。imageを作り直す時は `bash scripts/ci.sh --rebuild-image` を使う。pushの変更がMarkdownだけの時は `--docs-only` で整形・文書のリンク・空白だけを検査する。同じ機械の通常の `ci.sh` は1本ずつ流れ、後から始めた方は前の実行が終わるまで待つ（重なると Host API の試験が負荷で時間切れになるため）。CI imageはLinux用Tauri依存・Rust・pnpmを含み、Dockerfileとtoolchainから決まるtag・labelで再利用する。pnpm store、Cargo registry、Cargo targetは名前付きvolumeを使う。
@@ -184,7 +185,7 @@ main へマージする前に `bash scripts/ci.sh` を実行する。実機の�
 
 nativeとNode本体のbytesはOS・build機械で変わるため、例外として入力で確認する。Windows権限用addonのソース・Cargoの該当する依存のlock・toolchain・workspaceの言語設定、node-ptyを含むデーモンの依存の固定版とpatch、Nodeの固定版を対象にする。OS別のbuild結果の記録は持たない。なお `apps/host/src/terminal/daemon/pty-kill.ts` はWindowsのジョブ終了とLinuxの未終了時マスターFD解放で `node-pty` の内部プロパティ（`_agent._ptyNative.terminateJob`・`_close`・`_socket.destroy`・`_writeStream.dispose`）を参照しているため、`node-pty` のバージョンを更新する際は内部実装と `destroy()` の未検証 `SIGHUP` 送信有無を再確認する。
 
-デーモンに読み込まれる実装を変えたら `apps/host/src/terminal/daemon/protocol.ts` の `DAEMON_PROTOCOL` を上げ、`node scripts/terminal-daemon-compatibility.mjs --update` で記録を更新する。同じバージョンの記録の上書きはしない。デーモンのバージョンを上げる更新は、動作中のTerminalとAgentを止めて既存の再開経路へ戻すため、変更をデーモンへ入れる必要があるか先に確かめる。検査は直前のcommit（`HEAD^`）の記録とも比べるので、別々のbranchで同じバージョンへ上げた変更を取り込む時は、各commitから `protocol.ts` と記録の変更を外し、mainの記録へ戻してから最後の1つのcommitでバージョンを上げて `--update` する。 `DAEMON_PROTOCOL` を上げたバージョンを公開する前に、Windows Hostで公開済みの前のバージョンから作ったバージョンへの更新を `verification/updates/host-windows.mjs` の `--previous-zip`・`--target-zip`（[verification](verification/README.md)）で1回通す。Linux Hostでも `verification/updates/host-linux.mjs` の `--previous-archive`・`--target-archive`・`--running-clis` で同じ更新を1回通す。更新の時に止めるのは前のバージョンのデーモンのコードなので、新しいデーモンの修正だけでは更新時の停止は防げない。
+デーモンに読み込まれる実装を変えたら `apps/host/src/terminal/daemon/protocol.ts` の `DAEMON_PROTOCOL` を上げ、`node scripts/terminal-daemon-compatibility.mjs --update` で記録を更新する。同じバージョンの記録の上書きはしない。デーモンのバージョンを上げる更新は、動作中のTerminalとAgentを止めて既存の再開経路へ戻すため、変更をデーモンへ入れる必要があるか先に確かめる。検査は直前のcommit（`HEAD^`）の記録とも比べるので、別々のbranchで同じバージョンへ上げた変更を取り込む時は、各commitから `protocol.ts` と記録の変更を外し、mainの記録へ戻してから最後の1つのcommitでバージョンを上げて `--update` する。 `DAEMON_PROTOCOL` を上げたバージョンを公開する前に、Windows Hostで公開済みの前のバージョンから作ったバージョンへの更新を `verification/updates/host-windows.mjs` の `--previous-zip`・`--target-zip`・`--running-clis`（[verification](verification/README.md)）で1回通す。Linux Hostでも `verification/updates/host-linux.mjs` の `--previous-archive`・`--target-archive`・`--running-clis` で同じ更新を1回通す。更新の時に止めるのは前のバージョンのデーモンのコードなので、新しいデーモンの修正だけでは更新時の停止は防げない。
 
 ## Provider CLIと試験データ
 

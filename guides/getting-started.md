@@ -82,10 +82,10 @@ In a Git repository, you can also do the following.
 
 When you work with a Team, there are two ways to open **Task history**.
 
-- **Board.** Open Board below the Orchestrator’s conversation. Under **Agents**, an Agent that is running, has asked a question, has reported back, or has failed may still have a Terminal. Select the row to open it or **History** to read the messages. For a waiting, finished, or stopped Agent, or one without a Terminal, select the row itself to open the history.
+- **Board.** Open Board below the Orchestrator’s conversation. Under **Agents**, select any row to open the task history, whether the Agent is running, finished, stopped, or waiting. If a **Terminal** button appears at the right end of the row, select it to open that Agent’s Terminal. It opens in read-only mode after the Agent exits or stops.
 - **Records.** Open Records on the Host, select a candidate for a role, then select a task row. You can still get here after closing the conversation.
 
-On a wide screen, the list on the left starts with the oldest message. The first delegation opens on the right. On a narrow screen or phone, select a message from the list. Use **Previous** and **Next** to move between messages. If a document has headings, use **Headings** to jump to a section. Select an attachment to open it, then **Back to message** to return to your place.
+On a wide screen, the list on the left starts with the oldest message. The first delegation opens on the right. On a narrow screen or phone, select a message from the list. Use **Previous** and **Next** to move between messages. If a document has headings, use **Headings** to jump to a section. Select an attachment to open it. You can zoom in and out on attached images. Choose **Back to message** to return to your place.
 
 On a PC, iori remembers whether you expanded the dialog on that device. **Open in a separate window** opens a new window in the desktop app and switches to full screen in the WebUI. Choose **Return to main window** to go back.
 

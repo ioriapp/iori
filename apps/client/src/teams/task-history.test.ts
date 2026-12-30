@@ -1,12 +1,36 @@
 import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
 import test from "node:test";
-import type { TaskEventsData, TaskMessageEvent } from "@iori/protocol";
-import {
+import type {
+  Event as HostEvent,
+  TaskEventsData,
+  TaskMessageEvent,
+} from "@iori/protocol";
+import { translator } from "../i18n.ts";
+import type { HistoryRequest } from "./history/history-state.ts";
+
+// The shared byte decoder uses the Client's reading transport.
+Object.assign(globalThis, { window: { crypto } });
+registerHooks({
+  resolve(specifier, context, next) {
+    return next(
+      specifier === "#native-platform"
+        ? new URL("../native-platform-tauri.ts", import.meta.url).href
+        : specifier,
+      context,
+    );
+  },
+});
+const {
+  agentName,
+  isInteractiveChildTerminal,
+  isPreviewableImage,
   loadHistory,
+  readAttachmentImage,
   readThrough,
   hasMore,
-  type HistoryRequest,
-} from "./history/history-state.ts";
+  shouldRefreshTaskHistory,
+} = await import("./history/history-state.ts");
 
 const target = {
   host: "workstation",
@@ -16,6 +40,174 @@ const target = {
   language: "ja",
 };
 const signal = new AbortController().signal;
+
+test("タスクの履歴は対象のメッセージや子の状態の変更と子のTerminalの終了で更新する", () => {
+  const refresh = (event: HostEvent | undefined) =>
+    shouldRefreshTaskHistory(event, target.taskId);
+  const changed = {
+    type: "teams.task.events.changed",
+    taskId: target.taskId,
+    conversationId: "conversation",
+    revision: 2,
+  } as const;
+  assert.equal(refresh(undefined), false);
+  assert.equal(
+    refresh({
+      type: "snapshot",
+      host: { publicKey: "host", hostName: target.host, addresses: [] },
+      devices: [],
+      currentDevicePublicKey: "device",
+    }),
+    true,
+  );
+  assert.equal(refresh(changed), true);
+  assert.equal(refresh({ ...changed, taskId: "other" }), false);
+  const child = {
+    id: target.childId,
+    createdAt: 1,
+    conversation: changed.conversationId,
+    parentTerminalId: "parent",
+    parentCwd: "/repo",
+    teamId: "team",
+    title: target.title,
+    state: "stopped",
+  } as const;
+  assert.equal(refresh({ type: "teams.child.updated", child }), true);
+  assert.equal(refresh({ type: "teams.children", children: [child] }), true);
+  assert.equal(
+    refresh({ type: "teams.children.removed", ids: [child.id] }),
+    true,
+  );
+  const terminal = {
+    id: "terminal",
+    createdAt: 1,
+    shell: "sh",
+    cwd: child.parentCwd,
+    title: child.title,
+    cols: 80,
+    rows: 24,
+    lastDesktopSize: { cols: 80, rows: 24 },
+    state: "exited",
+  } as const;
+  assert.equal(refresh({ type: "terminal.updated", terminal }), false);
+  const childTerminal = { ...terminal, teamChild: child.id };
+  assert.equal(
+    refresh({ type: "terminal.updated", terminal: childTerminal }),
+    true,
+  );
+  assert.equal(
+    refresh({
+      type: "terminal.updated",
+      terminal: { ...childTerminal, state: "running" },
+    }),
+    false,
+  );
+});
+
+test("画像の添付はMIMEタイプで判定し、記録されていない場合は拡張子を使う", () => {
+  for (const [name, mimeType] of [
+    ["image.PNG", "image/png"],
+    ["image.jpg", "image/jpeg"],
+    ["image.webp", "image/webp"],
+    ["image.gif", "image/gif"],
+    ["image.svg", "image/svg+xml"],
+  ] as const) {
+    assert.equal(isPreviewableImage({ name: "image", mimeType }), true);
+    assert.equal(isPreviewableImage({ name }), true);
+  }
+  for (const name of ["data.bin", "report.pdf", "changes.md"])
+    assert.equal(isPreviewableImage({ name }), false);
+});
+
+const imageTarget = {
+  taskId: "readme",
+  eventId: "report",
+  attachmentId: "image",
+};
+
+test("添付画像の続きをHostが返した位置から読み、元のバイト列と種類を保つ", async () => {
+  const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const offsets: number[] = [];
+  const request = (async (method, params) => {
+    assert.equal(method, "teams.task.imageRead");
+    assert.ok("offset" in params);
+    const { offset } = params;
+    offsets.push(offset);
+    assert.deepEqual(params, { ...imageTarget, offset, length: 1_048_576 });
+    const nextOffset = offset === 0 ? 4 : bytes.length;
+    return {
+      ok: true,
+      result: {
+        status: "ok",
+        mimeType: "image/png",
+        byteLength: bytes.length,
+        bytesBase64: bytes.toString("base64", offset, nextOffset),
+        nextOffset,
+        eof: nextOffset === bytes.length,
+      },
+    };
+  }) as HistoryRequest;
+  const result = await readAttachmentImage(request, imageTarget, signal);
+  assert.deepEqual(offsets, [0, 4]);
+  assert.equal(result.status, "ok");
+  assert.equal(result.blob.type, "image/png");
+  assert.deepEqual(Buffer.from(await result.blob.arrayBuffer()), bytes);
+});
+
+test("画像読み込みに未対応のHostと、削除済み・見つからない添付を区別する", async () => {
+  const legacy = (async () => ({
+    ok: false,
+    error: { code: "invalid_request", message: "Unsupported request method" },
+  })) as HistoryRequest;
+  assert.deepEqual(await readAttachmentImage(legacy, imageTarget, signal), {
+    status: "unsupported",
+  });
+  for (const status of ["deleted", "missing"] as const) {
+    const request = (async () => ({
+      ok: true,
+      result: { status },
+    })) as HistoryRequest;
+    assert.deepEqual(await readAttachmentImage(request, imageTarget, signal), {
+      status,
+    });
+  }
+});
+
+test("Boardとタスクの履歴で、子とTerminalの状態から入力できるかを判定する", () => {
+  assert.equal(isInteractiveChildTerminal("running", "running"), true);
+  assert.equal(isInteractiveChildTerminal("reported", "running"), true);
+  assert.equal(isInteractiveChildTerminal("question", "running"), true);
+  assert.equal(isInteractiveChildTerminal("failed", "running"), true);
+  assert.equal(isInteractiveChildTerminal("failed", "exited"), false);
+  assert.equal(isInteractiveChildTerminal("failed", "error"), false);
+  assert.equal(isInteractiveChildTerminal("stopped", "running"), false);
+  assert.equal(isInteractiveChildTerminal("finished", "running"), false);
+  assert.equal(isInteractiveChildTerminal("failed", undefined), true);
+});
+
+test("タスクの履歴では担当が1人なら役割名だけを表示し、引き継ぎ後は担当順を付ける", () => {
+  const first = {
+    childId: "first",
+    order: 1,
+    roleName: "Worker",
+    candidate: { cli: "codex" },
+    state: "finished",
+    isLiveTerminal: false,
+    hasFinalScreen: true,
+  } as const;
+  const second = {
+    ...first,
+    childId: "second",
+    order: 2,
+    candidate: undefined,
+  };
+  for (const language of ["ja", "en"]) {
+    const t = translator(language);
+    assert.equal(agentName(first, t), "Worker");
+    assert.equal(agentName(first, t, true), "Worker #1");
+    assert.equal(agentName(second, t, true), "Worker #2");
+  }
+});
 
 test("担当交代後に承認されても、履歴には前任者の不採用と後任者の承認を区別して残す", async () => {
   const first = {

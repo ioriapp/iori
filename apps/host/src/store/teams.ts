@@ -22,6 +22,7 @@ import {
   type TeamModelReplaceResult,
   type TeamParamsByMethod,
   type TeamResultByMethod,
+  type TerminalState,
   type Response,
 } from "@iori/protocol";
 import { randomUUID } from "node:crypto";
@@ -1055,12 +1056,14 @@ export function createTaskJournal({ database }: Connection) {
     const screen =
       database.prepare(`SELECT EXISTS(SELECT 1 FROM team_final_screens WHERE terminal_id=?) AS saved,
       EXISTS(SELECT 1 FROM terminals WHERE id=? AND snapshot_json IS NOT NULL) AS snapshot,
-      EXISTS(SELECT 1 FROM terminals WHERE id=?) AS live`);
+      (SELECT state FROM terminals WHERE id=?) AS terminalState`);
     const participants = children.map((c, index) => {
       const id = c.terminalId ?? null;
       const status = screen.get(id, id, id)!;
       const hasFinalScreen =
         !!status.saved || (c.state === "finished" && !!status.snapshot);
+      const termState = status.terminalState as TerminalState | null;
+      const isLiveTerminal = termState !== null && !hasFinalScreen;
       return {
         childId: c.id,
         order: index + 1,
@@ -1074,7 +1077,8 @@ export function createTaskJournal({ database }: Connection) {
         stoppedBy: c.stoppedBy,
         failure: c.failure,
         hasFinalScreen,
-        isLiveTerminal: !!status.live && !hasFinalScreen,
+        isLiveTerminal,
+        terminalState: isLiveTerminal ? termState : undefined,
       };
     });
     const page = database

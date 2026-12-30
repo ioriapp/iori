@@ -121,7 +121,7 @@ test(
     ).toHaveCount(0);
     await history
       .getByRole("button", {
-        name: "Open Worker (1)’s final screen",
+        name: "Open Worker’s Terminal (read-only)",
         exact: true,
       })
       .click();

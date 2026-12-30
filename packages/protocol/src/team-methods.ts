@@ -35,6 +35,7 @@ import type {
   BoardData,
   BoardSummary,
   RecordsData,
+  TaskAttachmentImageData,
   TaskContentData,
   TaskContentSearchData,
   TaskEventsData,
@@ -226,6 +227,16 @@ export const teamMethods = {
     hostResult<TaskEventsData>(),
   ),
   "teams.task.content": method(taskContent, hostResult<TaskContentData>()),
+  "teams.task.imageRead": method(
+    v.object({
+      taskId: identifier,
+      eventId: identifier,
+      attachmentId: identifier,
+      offset: integer(0),
+      length: integer(1, 1_048_576),
+    }),
+    hostResult<TaskAttachmentImageData>(),
+  ),
   "teams.task.search": method(
     v.object({ ...taskContentTarget, query: v.string() }),
     hostResult<TaskContentSearchData>(),

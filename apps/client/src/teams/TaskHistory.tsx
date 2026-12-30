@@ -2,7 +2,11 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { ChildSummary } from "@iori/protocol";
 import { connection } from "../connection.ts";
 import { TaskHistoryDialog } from "./history/TaskHistoryDialog.tsx";
-import { type HistoryRequest, type Target } from "./history/history-state.ts";
+import {
+  shouldRefreshTaskHistory,
+  type HistoryRequest,
+  type Target,
+} from "./history/history-state.ts";
 
 export type OpenTeamTerminal = (
   id: string,
@@ -10,6 +14,7 @@ export type OpenTeamTerminal = (
 ) => void;
 export type HistoryProps = Target & {
   trigger?: HTMLElement;
+  onRestoreFocus?: () => boolean;
   onClose: () => void;
   onOpenTerminal: OpenTeamTerminal;
 };
@@ -26,12 +31,7 @@ export function TaskHistory(props: HistoryProps) {
   const [revision, setRevision] = useState(0);
   useEffect(() => {
     const stop = connection.subscribeHostEvents((key, event) => {
-      if (
-        key === host &&
-        (event.type === "snapshot" ||
-          (event.type === "teams.task.events.changed" &&
-            event.taskId === taskId))
-      )
+      if (key === host && shouldRefreshTaskHistory(event, taskId))
         setRevision((value) => value + 1);
     });
     return () => {

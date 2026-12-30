@@ -23,6 +23,10 @@ import {
   DropdownMenuTrigger,
 } from "../../components/ui/dropdown-menu.tsx";
 import { dialogScrollClass } from "../../components/ui/dialog.tsx";
+import {
+  ImageViewport,
+  type ImageContent,
+} from "../../reading/ImageViewport.tsx";
 import { FindBar } from "../../reading/FindBar.tsx";
 import { markdownRemarkPlugins } from "../../reading/markdown-plugins.ts";
 import { Copy } from "./Copy.tsx";
@@ -37,6 +41,8 @@ import { useUiTranslation } from "../../components/use-ui-translation.ts";
 import {
   errorKey,
   hasMore,
+  isPreviewableImage,
+  readAttachmentImage,
   readThrough,
   resultOf,
   statusKey,
@@ -163,24 +169,7 @@ function reveal(hit: Range, area: HTMLElement) {
 }
 
 export type Position = { top: number; endLine?: number };
-export function Reader({
-  ref,
-  split,
-  returnFile,
-  entry,
-  file,
-  quote,
-  openFile,
-  positions,
-  pages,
-  connected,
-  positionKey,
-  request,
-  taskId,
-  t,
-  language,
-  legacyBody,
-}: {
+type ReaderProps = {
   ref: Ref<{ closeFind: () => boolean }>;
   split: boolean;
   returnFile: RefObject<string | undefined>;
@@ -197,7 +186,129 @@ export function Reader({
   t: Translate;
   language: string;
   legacyBody?: string;
-}) {
+};
+
+export function Reader(props: ReaderProps) {
+  const { file, t } = props;
+  if (!file || !isPreviewableImage(file)) return <TextReader {...props} />;
+  if (file.contentStatus !== "available")
+    return (
+      <p className="p-5 text-muted-foreground">
+        {t(statusKey(file.contentStatus, true))}
+      </p>
+    );
+  return <ImageReader {...props} file={file} />;
+}
+
+function ImageReader(props: ReaderProps & { file: TaskAttachmentMeta }) {
+  const { file, entry, taskId, connected, request, language, t } = props;
+  const { attachmentId, name } = file;
+  const { eventId } = entry;
+  const [tools, setTools] = useState<HTMLDivElement | null>(null);
+  const [retry, setRetry] = useState(0);
+  const [failure, setFailure] = useState<string>();
+  const [preview, setPreview] = useState<
+    | { status: "ok"; image: ImageContent }
+    | { status: "unsupported" | "deleted" | "missing" }
+  >();
+  const loaded = useRef<typeof preview>(undefined);
+
+  // Keep the image and its viewport for the lifetime of the attachment.
+  useEffect(() => {
+    setPreview(undefined);
+    return () => {
+      if (loaded.current?.status === "ok" && loaded.current.image.url)
+        URL.revokeObjectURL(loaded.current.image.url);
+      loaded.current = undefined;
+    };
+  }, [request, taskId, eventId, attachmentId, name]);
+
+  useEffect(() => {
+    if (loaded.current) return;
+    if (!connected) {
+      setFailure("Not connected to this Host.");
+      return;
+    }
+    setFailure(undefined);
+    const controller = new AbortController();
+    const { signal } = controller;
+    void readAttachmentImage(request, { taskId, eventId, attachmentId }, signal)
+      .then((result) => {
+        if (signal.aborted) return;
+        if (result.status === "ok") {
+          const { blob } = result;
+          const url = URL.createObjectURL(blob);
+          loaded.current = {
+            status: "ok",
+            image: {
+              url,
+              path: name,
+              mimeType: blob.type,
+              sizeBytes: blob.size,
+            },
+          };
+        } else loaded.current = result;
+        setPreview(loaded.current);
+      })
+      .catch((error) => {
+        if (!signal.aborted) setFailure(errorKey(error));
+      });
+    return () => controller.abort();
+  }, [request, taskId, eventId, attachmentId, name, connected, retry]);
+
+  if (preview?.status === "unsupported") return <TextReader {...props} />;
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <AsyncState
+        compact
+        t={t}
+        mode={preview ? "ready" : failure ? "error" : "loading"}
+        errorTitle={t(failure ?? "Could not load.")}
+        emptyTitle=""
+        onRetry={() => setRetry((v) => v + 1)}
+      >
+        {preview?.status === "ok" ? (
+          <>
+            <div
+              ref={setTools}
+              className="flex flex-wrap items-center justify-end gap-1 px-4 pb-2"
+            />
+            <div className="flex min-h-0 flex-1 flex-col border-t border-border">
+              <ImageViewport
+                image={preview.image}
+                locale={language}
+                toolsContainer={tools}
+              />
+            </div>
+          </>
+        ) : preview ? (
+          <p className="p-5 text-muted-foreground">
+            {t(statusKey(preview.status, true))}
+          </p>
+        ) : null}
+      </AsyncState>
+    </div>
+  );
+}
+
+function TextReader({
+  ref,
+  split,
+  returnFile,
+  entry,
+  file,
+  quote,
+  openFile,
+  positions,
+  pages,
+  connected,
+  positionKey,
+  request,
+  taskId,
+  t,
+  language,
+  legacyBody,
+}: ReaderProps) {
   const label = t(
     file
       ? "Copy attachment"

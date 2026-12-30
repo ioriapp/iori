@@ -67,6 +67,30 @@ async function fixture(t: TestContext) {
   return { store, db, event, root, location: join(root, "team-files") };
 }
 
+test("失敗した子のTerminalが残っているとき、タスクの履歴に終了状態を返す", async (t) => {
+  const { store, root } = await fixture(t);
+  const child = store.teamChildren().find((c) => c.id === "second")!;
+  const terminalId = "worker";
+  store.putTeamChild({ ...child, terminalId, state: "failed" });
+  store.putTerminal({
+    id: terminalId,
+    teamChild: child.id,
+    shell: "sh",
+    cwd: root,
+    title: child.title,
+    state: "error",
+    cols: 80,
+    rows: 24,
+    lastDesktopSize: { cols: 80, rows: 24 },
+    imageSequence: 0,
+    snapshot: null,
+    createdAt: 2,
+  });
+  const { participants } = store.queryTaskEvents("task");
+  assert.equal(participants[1]?.isLiveTerminal, true);
+  assert.equal(participants[1]?.terminalState, "error");
+});
+
 test("原本の確定とイベントの登録をまとめ、登録失敗時は原本と集計を戻す", async (t) => {
   const { store, db, event, location } = await fixture(t);
   await assert.rejects(
@@ -205,6 +229,114 @@ test("本文・引用・添付の所属と改行・空行・バイナリを区�
     contents.map((data) => data.status),
     ["missing", "ok"],
   );
+});
+
+const png = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+  "base64",
+);
+
+test("PNG添付を分割して読み取ると最後まで原本と一致する", async (t) => {
+  const { store, event } = await fixture(t);
+  const { eventId, files } = await store.createEventWithFiles({
+    ...event,
+    files: [{ role: "attachment", name: "photo.PNG", data: png }],
+  });
+  const target = { eventId, attachmentId: files[0]!.file_id, length: 13 };
+  const parts: Buffer[] = [];
+  let offset = 0;
+  do {
+    const chunk = await store.readTaskAttachmentImage(event.taskId, {
+      ...target,
+      offset,
+    });
+    assert.equal(chunk.status, "ok");
+    assert.equal(chunk.mimeType, "image/png");
+    assert.equal(chunk.byteLength, png.length);
+    assert.equal(
+      chunk.nextOffset,
+      Math.min(offset + target.length, png.length),
+    );
+    offset = chunk.nextOffset;
+    assert.equal(chunk.eof, offset === png.length);
+    parts.push(Buffer.from(chunk.bytesBase64!, "base64"));
+  } while (offset < png.length);
+  assert.deepEqual(Buffer.concat(parts), png);
+});
+
+test("添付画像の取得では画像以外のデータを返さず、別タスクや本文のIDを拒否する", async (t) => {
+  const { store, event } = await fixture(t);
+  const { eventId, files } = await store.createEventWithFiles({
+    ...event,
+    files: [
+      { role: "message", name: "body.png", data: png },
+      { role: "attachment", name: "photo.png", data: png },
+      { role: "attachment", name: "raw.bin", data: Buffer.from([0, 255]) },
+      {
+        role: "attachment",
+        name: "data.json",
+        mimeType: "application/json",
+        data: Buffer.from("{}"),
+      },
+    ],
+  });
+  const target = {
+    eventId,
+    attachmentId: files[1]!.file_id,
+    offset: 0,
+    length: 10,
+  };
+  assert.equal(files[3]!.mime_type, "application/json");
+  for (const file of files.slice(2)) {
+    const result = await store.readTaskAttachmentImage(event.taskId, {
+      ...target,
+      attachmentId: file.file_id,
+    });
+    assert.equal(result.status, "unsupported");
+    assert.ok(!("bytesBase64" in result));
+  }
+  const invalid = {
+    code: "invalid_request",
+    message: "Unknown event attachment",
+  };
+  await assert.rejects(store.readTaskAttachmentImage("other", target), invalid);
+  await assert.rejects(
+    store.readTaskAttachmentImage(event.taskId, {
+      ...target,
+      attachmentId: files[0]!.file_id,
+    }),
+    invalid,
+  );
+});
+
+test("添付画像の原本の欠落と保持期間終了による削除を区別する", async (t) => {
+  const { store, event, location } = await fixture(t);
+  const { eventId, files } = await store.createEventWithFiles({
+    ...event,
+    files: [
+      { role: "attachment", name: "missing.png", data: png },
+      { role: "attachment", name: "expired.png", data: png },
+    ],
+  });
+  const read = (attachmentId: string) =>
+    store.readTaskAttachmentImage(event.taskId, {
+      eventId,
+      attachmentId,
+      offset: 0,
+      length: 10,
+    });
+  await rm(join(location, files[0]!.storage_rel_path!));
+  assert.deepEqual(await read(files[0]!.file_id), {
+    status: "missing",
+    mimeType: "image/png",
+    byteLength: png.length,
+  });
+  store.markConversationClosed(event.conversationId, 0, "closed");
+  await store.cleanupStorage();
+  assert.deepEqual(await read(files[1]!.file_id), {
+    status: "deleted",
+    byteLength: png.length,
+  });
 });
 
 test("複数ページの本文を行単位でつなぐと、境界の行も含めて原文と一致する", async (t) => {

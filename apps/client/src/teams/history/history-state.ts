@@ -1,13 +1,18 @@
 import type {
+  ChildSummary,
+  Event as HostEvent,
   RequestParamsByMethod,
   ResultByMethod,
+  TaskAttachmentMeta,
   TaskEventsData,
   TaskHistoryData,
   TaskMessageEvent,
   TaskParticipant,
   TaskContentData,
+  TerminalSummary,
 } from "@iori/protocol";
 import type { HostResponse } from "../../connection.ts";
+import { decodeBytes } from "../../reading/transport.ts";
 
 export type Translate = (key: string) => string;
 export type Target = {
@@ -23,6 +28,7 @@ export type HistoryRequest = <
     | "teams.task.history"
     | "teams.task.events"
     | "teams.task.content"
+    | "teams.task.imageRead"
     | "teams.task.search",
 >(
   method: M,
@@ -38,6 +44,30 @@ export type HistoryData = {
   finalScreenChildId?: string;
   legacyBodies?: Map<string, string>;
 };
+export function shouldRefreshTaskHistory(
+  event: HostEvent | undefined,
+  taskId: string,
+): boolean {
+  return (
+    event?.type === "snapshot" ||
+    (event?.type === "teams.task.events.changed" && event.taskId === taskId) ||
+    event?.type === "teams.child.updated" ||
+    event?.type === "teams.children" ||
+    event?.type === "teams.children.removed" ||
+    (event?.type === "terminal.updated" &&
+      Boolean(event.terminal.teamChild) &&
+      event.terminal.state !== "running")
+  );
+}
+export function isInteractiveChildTerminal(
+  childState: ChildSummary["state"],
+  terminalState: TerminalSummary["state"] | undefined,
+): boolean {
+  return (
+    (terminalState === undefined || terminalState === "running") &&
+    !["finished", "stopped"].includes(childState)
+  );
+}
 export function unsupported(error: { code: string; message?: string }) {
   return (
     error.code === "unknown_method" ||
@@ -197,12 +227,14 @@ export function pendingLabel(entry: TaskMessageEvent, t: Translate) {
   if (entry.deliveryStatus === "pending") return t("Pending delivery");
   if (entry.deliveryStatus === "cancelled") return t("Cancelled");
 }
-export function agentName(person: TaskParticipant | undefined, t: Translate) {
+export function agentName(
+  person: TaskParticipant | undefined,
+  t: Translate,
+  multipleParticipants = false,
+) {
   const name = person?.roleName || t("Agent");
-  return person?.candidate
-    ? t("{role} ({order})")
-        .replace("{order}", String(person.order))
-        .replace("{role}", () => name)
+  return multipleParticipants && person?.order !== undefined
+    ? `${name} #${person.order}`
     : name;
 }
 export function statusKey(
@@ -225,6 +257,61 @@ export type ContentTarget = Pick<
   RequestParamsByMethod["teams.task.content"],
   "taskId" | "eventId" | "attachmentId" | "section"
 >;
+export const PREVIEWABLE_IMAGE_MIME_TYPES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+  "image/avif",
+  "image/bmp",
+  "image/x-icon",
+  "image/tiff",
+  "image/svg+xml",
+]);
+
+export function isPreviewableImage(
+  file: Pick<TaskAttachmentMeta, "mimeType" | "name"> | undefined,
+): boolean {
+  if (!file) return false;
+  return file.mimeType
+    ? PREVIEWABLE_IMAGE_MIME_TYPES.has(file.mimeType)
+    : /\.(png|jpe?g|webp|gif|avif|bmp|ico|tiff?|svg)$/iu.test(file.name);
+}
+
+export async function readAttachmentImage(
+  request: HistoryRequest,
+  target: Omit<
+    RequestParamsByMethod["teams.task.imageRead"],
+    "offset" | "length"
+  >,
+  signal: AbortSignal,
+) {
+  const parts: BlobPart[] = [];
+  let offset = 0;
+  for (;;) {
+    signal.throwIfAborted();
+    const response = await request(
+      "teams.task.imageRead",
+      { ...target, offset, length: 1_048_576 },
+      signal,
+    );
+    if (response && !response.ok && unsupported(response.error))
+      return { status: "unsupported" as const };
+    const result = resultOf(response);
+    if (result.status !== "ok") return { ...result, status: result.status };
+    const { bytesBase64, mimeType, nextOffset, eof } = result;
+    if (bytesBase64 === undefined || !mimeType) throw new Error();
+    parts.push(decodeBytes(bytesBase64));
+    if (eof)
+      return {
+        status: "ok" as const,
+        blob: new Blob(parts, { type: mimeType }),
+      };
+    if (nextOffset === undefined || nextOffset <= offset) throw new Error();
+    offset = nextOffset;
+  }
+}
+
 export function hasMore(page: TaskContentData) {
   return (
     page.status === "ok" &&
