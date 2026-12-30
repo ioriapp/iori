@@ -1,5 +1,5 @@
 import { ItemButton } from "../../components/ui/item-button.tsx";
-import { Fragment } from "react";
+import { Fragment, useState } from "react";
 import { cn } from "cn";
 import { firstAcceptance } from "./comparison.ts";
 import type { ComparisonAxis } from "./ComparisonChart.tsx";
@@ -11,11 +11,8 @@ import {
 } from "@iori/protocol";
 import { FlatPageHeader } from "../../components/SectionLayout.tsx";
 import { Badge } from "../../components/ui/badge.tsx";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "../../components/ui/collapsible.tsx";
+import { History } from "lucide-react";
+import { TaskStatus, taskStatus } from "../history/TaskHistoryStatus.tsx";
 import { useRecordedModelLabel } from "../context.tsx";
 import { ChangeAmount } from "../ChangeAmount.tsx";
 import { TaskHistory, type OpenTeamTerminal } from "../TaskHistory.tsx";
@@ -32,8 +29,6 @@ export function RecordDetail({
   split,
   axis,
   tasks,
-  expanded,
-  onExpandedChange,
   onOpenTerminal,
   t,
   language,
@@ -43,12 +38,15 @@ export function RecordDetail({
   split: boolean;
   axis: ComparisonAxis;
   tasks: RecordsData["tasks"];
-  expanded: string | undefined;
-  onExpandedChange: (taskId: string | undefined) => void;
   onOpenTerminal: OpenTeamTerminal;
   t: (key: string) => string;
   language: string;
 }) {
+  const [history, setHistory] = useState<{
+    task: RecordsData["tasks"][number];
+    trigger: HTMLButtonElement;
+    openId: number;
+  }>();
   const recordedModelLabel = useRecordedModelLabel();
   const measured = (value: string | undefined, count: number, total: number) =>
     recordMeasurement(value, count, total, language);
@@ -158,104 +156,90 @@ export function RecordDetail({
               task.agents[0]?.candidate &&
               candidateKey(task.agents[0].role, task.agents[0].candidate) !==
                 selected.key;
-            const decisionLabel = t(
-              task.decision
-                ? task.decision === "accept"
-                  ? "Accepted"
-                  : "Rejected"
-                : "Pending",
-            );
-            const decisionVariant =
-              task.decision === "accept"
-                ? "running"
-                : task.decision === "reject"
-                  ? "failed"
-                  : "waiting";
-
             return (
-              <Collapsible
-                asChild
-                key={task.id}
-                open={expanded === task.id}
-                onOpenChange={(open) =>
-                  onExpandedChange(open ? task.id : undefined)
-                }
-              >
-                <article className="py-3.5">
-                  <CollapsibleTrigger asChild>
-                    <ItemButton
-                      kind="row"
-                      className="group w-full flex-col gap-1.5 rounded-xs text-xs"
-                      data-iori-record-task={task.id}
-                      aria-expanded={expanded === task.id}
-                    >
-                      <time className="text-2xs tabular-nums text-muted-foreground">
-                        {new Date(task.createdAt).toLocaleDateString(language)}
-                      </time>
-                      <strong className="text-sm font-medium text-foreground group-hover:underline group-hover:underline-offset-3 wrap-anywhere">
-                        {task.title}
-                        {handoff && (
-                          <Badge
-                            variant="secondary"
-                            className="ml-2 align-middle font-normal"
-                          >
-                            {t("Handoff")}
-                          </Badge>
-                        )}
-                      </strong>
-                      <small className="text-2xs text-muted-foreground">
-                        {task.team} ·{" "}
-                        {t("Version {version}").replace(
-                          "{version}",
-                          String(task.version),
-                        )}{" "}
-                        ·{" "}
-                        {t("Difficulty {difficulty}").replace(
-                          "{difficulty}",
-                          t(difficultyKey(task.difficulty)),
-                        )}{" "}
-                        ·{" "}
-                        {t("Revisions {count}").replace(
-                          "{count}",
-                          String(task.revisions),
-                        )}
-                      </small>
-                      <span className="flex flex-wrap items-center gap-1.5 leading-relaxed text-foreground">
-                        <Badge variant={decisionVariant}>{decisionLabel}</Badge>
-                        {task.reason && (
-                          <span className="text-xs text-muted-foreground wrap-anywhere">
-                            {task.reason}
-                          </span>
-                        )}
+              <article key={task.id} className="py-3.5">
+                <ItemButton
+                  kind="row"
+                  className="group w-full flex-col gap-1.5 rounded-xs text-xs"
+                  data-iori-record-task={task.id}
+                  onClick={(e) =>
+                    setHistory({
+                      task,
+                      trigger: e.currentTarget,
+                      openId: e.timeStamp,
+                    })
+                  }
+                >
+                  <span className="flex w-full items-center justify-between text-2xs tabular-nums text-muted-foreground">
+                    <time>
+                      {new Date(task.createdAt).toLocaleDateString(language)}
+                    </time>
+                    <History className="size-3.5" aria-hidden />
+                  </span>
+                  <strong className="text-sm font-medium text-foreground group-hover:underline group-hover:underline-offset-3 wrap-anywhere">
+                    {task.title}
+                    {handoff && (
+                      <Badge
+                        variant="secondary"
+                        className="ml-2 align-middle font-normal"
+                      >
+                        {t("Handoff")}
+                      </Badge>
+                    )}
+                  </strong>
+                  <small className="text-2xs text-muted-foreground">
+                    {task.team} ·{" "}
+                    {t("Version {version}").replace(
+                      "{version}",
+                      String(task.version),
+                    )}{" "}
+                    ·{" "}
+                    {t("Difficulty {difficulty}").replace(
+                      "{difficulty}",
+                      t(difficultyKey(task.difficulty)),
+                    )}{" "}
+                    ·{" "}
+                    {t("Revisions {count}").replace(
+                      "{count}",
+                      String(task.revisions),
+                    )}
+                  </small>
+                  <span className="flex flex-wrap items-center gap-1.5 leading-relaxed text-foreground">
+                    <TaskStatus t={t} status={taskStatus(task)} />
+                    {task.reason && (
+                      <span className="text-xs text-muted-foreground wrap-anywhere">
+                        {task.reason}
                       </span>
-                      {metrics.length > 0 && (
-                        <small className="flex flex-wrap items-center gap-x-1.5 text-2xs tabular-nums text-muted-foreground">
-                          {metrics.map((metric, index) => (
-                            <Fragment key={index}>
-                              {index > 0 && <span aria-hidden="true">·</span>}
-                              {metric}
-                            </Fragment>
-                          ))}
-                        </small>
-                      )}
-                    </ItemButton>
-                  </CollapsibleTrigger>
-                  <CollapsibleContent>
-                    <div className="mt-3">
-                      <TaskHistory
-                        host={host}
-                        task={task.id}
-                        t={t}
-                        language={language}
-                        onOpenTerminal={onOpenTerminal}
-                      />
-                    </div>
-                  </CollapsibleContent>
-                </article>
-              </Collapsible>
+                    )}
+                  </span>
+                  {metrics.length > 0 && (
+                    <small className="flex flex-wrap items-center gap-x-1.5 text-2xs tabular-nums text-muted-foreground">
+                      {metrics.map((metric, index) => (
+                        <Fragment key={index}>
+                          {index > 0 && <span aria-hidden="true">·</span>}
+                          {metric}
+                        </Fragment>
+                      ))}
+                    </small>
+                  )}
+                </ItemButton>
+              </article>
             );
           })}
       </div>
+      {history && (
+        <TaskHistory
+          key={history.openId}
+          host={host}
+          taskId={history.task.id}
+          parentTerminalId={history.task.parentTerminalId}
+          title={history.task.title}
+          trigger={history.trigger}
+          language={language}
+          onClose={() => setHistory(undefined)}
+          onOpenTerminal={onOpenTerminal}
+        />
+      )}
     </aside>
   );
 }

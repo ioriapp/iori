@@ -43,6 +43,7 @@ import {
   fail,
   string,
   nonEmptyString,
+  nonNegativeInteger,
   boolean,
   readableItems,
   hostPath,
@@ -59,6 +60,13 @@ export type Event =
   | { type: "browserPreview.changed"; status: BrowserPreviewStatus }
   | { type: "host.maintenance.changed"; status: MaintenanceStatus }
   | ({ type: "team.handedOff" } & TeamHandoffResult)
+  | {
+      type: "teams.task.events.changed";
+      taskId: string;
+      conversationId: string;
+      revision: number;
+    }
+  | { type: "teams.storage.changed" }
   | { type: "teams.children.removed"; ids: string[] }
   | { type: "teams.children"; children: import("./teams.ts").ChildSummary[] }
   | { type: "teams.child.updated"; child: import("./teams.ts").ChildSummary }
@@ -148,6 +156,15 @@ function parseEvent(value: unknown): Event | undefined {
       };
     case "team.handedOff":
       return { type: input.type, ...teamMethods["team.handoff"].parse(input) };
+    case "teams.task.events.changed":
+      return {
+        type: input.type,
+        taskId: nonEmptyString(input.taskId, "taskId"),
+        conversationId: nonEmptyString(input.conversationId, "conversationId"),
+        revision: nonNegativeInteger(input.revision, "revision"),
+      };
+    case "teams.storage.changed":
+      return { type: input.type };
     case "teams.children.removed":
       if (!Array.isArray(input.ids)) return fail("ids must be an array");
       return {

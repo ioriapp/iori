@@ -45,7 +45,15 @@ test(
       };
     };
     const initial = await starts(main);
-    expect(await starts(worktree("feature"))).toEqual(initial);
+    const feature = worktree("feature");
+    expect(await starts(feature)).toEqual(initial);
+    await checkWorkActions(
+      page,
+      main,
+      feature,
+      worktree(basename(plain)),
+      isMobile,
+    );
 
     const menuCenter = async (menu: Locator) => {
       await expect(menu).toBeVisible();
@@ -83,6 +91,51 @@ test(
     await checkWorkSelection(page, main, isMobile);
   },
 );
+
+async function checkWorkActions(
+  page: Page,
+  main: Locator,
+  feature: Locator,
+  folder: Locator,
+  isMobile: boolean,
+) {
+  if (!isMobile) {
+    await page
+      .locator(".nav-sidebar")
+      .getByRole("textbox", { name: "Search" })
+      .hover();
+    for (const action of ["new-worktree", "repository-menu"]) {
+      await expect(page.locator(`[data-iori-action="${action}"]`)).toHaveCSS(
+        "opacity",
+        "1",
+      );
+    }
+  }
+  for (const action of ["folder-start-cli", "worktree-menu"]) {
+    await expect(folder.locator(`[data-iori-action="${action}"]`)).toHaveCSS(
+      "opacity",
+      "1",
+    );
+  }
+  const rowMenu = (row: Locator, action: string) => ({
+    row,
+    menu: row.locator(`[data-iori-action="${action}"]`),
+  });
+  const menus = [
+    rowMenu(main.locator(".nav-worktree-row"), "worktree-menu"),
+    rowMenu(feature.locator(".nav-worktree-row"), "worktree-menu"),
+    rowMenu(main.locator(".nav-session-row"), "terminal-menu"),
+    rowMenu(folder.locator(".nav-session-row"), "terminal-menu"),
+  ];
+  for (const { menu } of menus) {
+    await expect(menu).toHaveCSS("opacity", isMobile ? "1" : "0");
+  }
+  if (isMobile) return;
+  for (const { row, menu } of menus) {
+    await row.hover();
+    await expect(menu).toHaveCSS("opacity", "1");
+  }
+}
 
 async function checkWorkSelection(
   page: Page,

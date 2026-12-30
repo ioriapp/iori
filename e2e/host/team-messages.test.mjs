@@ -483,14 +483,28 @@ test("受け入れた子の依頼、差し戻しと報告を次の子に引き�
     const next = await client.terminal(started.child.terminalId);
     const nextOutput = await responseTurn(next, 1);
     const request = JSON.parse(nextOutput.match(/RESPONSE_BODY:(.+)\r?\n/u)[1]);
+    for (const text of ["Continue the work.", "Verified", "iori read --list"])
+      assert.ok(request.includes(text), text);
+    assert.ok(!request.includes("Do the work."), "O(1) handoff omits old body");
+    const listed = await actorCommand(next, "list", ["read", "--list"]);
+    const texts = [];
+    for (const entry of listed.data.events) {
+      if (["delegated", "revise", "report"].includes(entry.kind)) {
+        const res = await actorCommand(next, `msg-${entry.seq}`, [
+          "read",
+          "--message",
+          entry.eventId,
+        ]);
+        texts.push(res.data.text);
+      }
+    }
+    const joined = texts.join("\n");
     for (const text of [
-      "Continue the work.",
       "Do the work.",
       "Check the result again.",
       "Checked again.",
-      "Verified",
     ])
-      assert.ok(request.includes(text), text);
+      assert.ok(joined.includes(text), text);
   }));
 
 test("報告も質問もなく応答を終えた子を親に知らせ、待ち理由を返す", (t) =>

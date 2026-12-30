@@ -172,3 +172,106 @@ export type TaskHistoryData = {
   childScreenArchived?: boolean;
   parentTerminalId?: string;
 };
+
+type TaskDecision = Pick<TaskRecord, "decision" | "reason" | "decidedAt">;
+export type TaskParticipant = TaskDecision & {
+  childId: string;
+  /** One-based assignment order within this task. */
+  order: number;
+  roleName?: string;
+  candidate?: RecordedCandidate;
+  state: ChildSummary["state"];
+  terminalId?: string;
+  hasFinalScreen: boolean;
+  isLiveTerminal: boolean;
+  stoppedBy?: ChildSummary["stoppedBy"];
+  failure?: string;
+};
+
+export type TaskAttachmentMeta = {
+  attachmentId: string;
+  name: string;
+  title?: string;
+  mimeType?: string;
+  lineCount?: number;
+  byteLength: number;
+  isText: boolean;
+  contentStatus: "available" | "deleted" | "missing";
+};
+
+export type TaskMessageEvent = {
+  eventId: string;
+  seq: number;
+  at?: number;
+  childId: string;
+  kind:
+    | "delegated"
+    | "handoff"
+    | "question"
+    | "answer"
+    | "request"
+    | "report"
+    | "revise"
+    | "input"
+    | "decision";
+  sender: "orchestrator" | "child";
+  recipientChildId?: string;
+  replyToEventId?: string;
+  handoffFromChildId?: string;
+  candidate?: RecordedCandidate;
+  difficulty?: Difficulty;
+  /** First heading or opening line. Empty after deletion. */
+  preview: string;
+  lineCount?: number;
+  byteLength?: number;
+  contentStatus: TaskAttachmentMeta["contentStatus"] | "unrecorded";
+  hasQuotedSection?: boolean;
+  deliveryStatus?: "pending" | "delivered" | "cancelled" | "unknown";
+  parentNoticePending?: boolean;
+  attachments: TaskAttachmentMeta[];
+};
+
+export type TaskEventsData = {
+  task: TaskDecision &
+    Pick<TaskRecord, "id" | "plan" | "title"> & {
+      roleName?: string;
+      status: ChildSummary["state"];
+    };
+  participants: TaskParticipant[];
+  events: TaskMessageEvent[];
+  /** Preserve the original order per participant when timestamps are unknown. */
+  undatedEvents: TaskMessageEvent[];
+  hasMore: boolean;
+  nextBeforeSeq?: number;
+  revision: number;
+  orchestratorConversationId?: string;
+  orchestratorAvailable: boolean;
+  /** Board selects a participant. Records defaults to the last assignee. */
+  finalScreenChildId?: string;
+};
+
+export type TaskContentData = {
+  status: "ok" | "deleted" | "missing" | "unrecorded" | "binary";
+  text?: string;
+  totalLines?: number;
+  byteLength?: number;
+  startLine?: number;
+  endLine?: number;
+  hasMore?: boolean;
+  truncated?: boolean;
+  name?: string;
+  title?: string;
+  isText?: boolean;
+  quotedMeta?: {
+    lineCount?: number;
+    byteLength?: number;
+    contentStatus: TaskAttachmentMeta["contentStatus"];
+  };
+};
+
+export type TaskContentSearchData = {
+  status: TaskContentData["status"];
+  matches: { line: number; column: number; length: number; preview: string }[];
+  total: number;
+  truncated: boolean;
+};

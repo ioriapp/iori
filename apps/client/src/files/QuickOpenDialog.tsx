@@ -124,7 +124,7 @@ export function QuickOpenDialog({
       onOpenChange={onOpenChange}
       title={t("Go to file")}
       description={t("Type a file name to open…")}
-      className="flex h-84 flex-col gap-0 desktop:max-h-[calc(100dvh_-_100dvh/3_-_1rem)] mobile:inset-x-3 mobile:top-[calc(var(--iori-viewport-top,0px)+1.5rem)] mobile:h-[calc(var(--iori-viewport-height,100dvh)-3rem)] mobile:w-auto mobile:max-w-none mobile:translate-x-0"
+      className="flex h-84 flex-col gap-0 mobile:inset-x-3 mobile:h-[calc(var(--iori-viewport-height,100dvh)-3rem)] mobile:w-auto mobile:max-w-none mobile:translate-x-0"
     >
       <Command
         shouldFilter={false}

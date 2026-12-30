@@ -434,7 +434,15 @@ export class CliInput {
 
   sendInitialInput(runtime: TerminalSession): void {
     if (runtime.setup || !runtime.cliReady || !runtime.initialInput) return;
-    runtime.pendingLines.unshift({ line: runtime.initialInput });
+    // One assignment may include several instructions. Its single receipt
+    // follows the pasted line into the durable queue across Host restarts.
+    const id = runtime.initialDeliveryIds?.[0];
+    const assignment = id?.startsWith("assignment:") ? id : undefined;
+    runtime.pendingLines.unshift({
+      line: runtime.initialInput,
+      deliveryId: assignment,
+    });
+    if (assignment) runtime.initialDeliveryIds = undefined;
     runtime.initialInput = undefined;
     this.sendPendingLines(runtime);
   }

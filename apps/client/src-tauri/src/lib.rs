@@ -356,8 +356,8 @@ fn emit_main_foreground(app: &tauri::AppHandle, foreground: bool) {
     );
 }
 
-/// Only the main window hides on close. The Files popout closes normally and
-/// tells the main window when it is gone.
+/// Only the main window hides on close. Popouts close normally and tell the
+/// main window when they are gone.
 #[cfg(desktop)]
 fn desktop_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     use tauri::{Emitter, EventTarget, Manager, WindowEvent};
@@ -368,24 +368,20 @@ fn desktop_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
                 api.prevent_close();
                 let _ = window.hide();
                 emit_main_foreground(window.app_handle(), false);
-            } else if let Some(files) = window.app_handle().get_webview_window(popout::FILES_LABEL)
-            {
-                // The Client ends with the main window; a popout left open
-                // would keep the process alive. Closing, not destroying, lets
-                // its page save first.
-                let _ = files.close();
+            } else {
+                popout::close_popouts(window.app_handle());
             }
         }
         #[cfg(any(windows, target_os = "macos"))]
         WindowEvent::Focused(true) if window.label() == popout::MAIN_LABEL => {
             emit_main_foreground(window.app_handle(), true);
         }
-        WindowEvent::Destroyed if window.label() == popout::FILES_LABEL => {
-            popout::clear_popout_payload(window.app_handle(), popout::FILES_LABEL);
+        WindowEvent::Destroyed if popout::is_popout_label(window.label()) => {
+            popout::clear_popout_payload(window.app_handle(), window.label());
             let _ = window.app_handle().emit_to(
                 EventTarget::webview_window(popout::MAIN_LABEL),
                 "native://popout-closed",
-                popout::FILES_LABEL,
+                window.label(),
             );
         }
         _ => {}

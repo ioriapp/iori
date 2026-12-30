@@ -1,3 +1,4 @@
+import { taskHistory } from "./fixtures/task-history.ts";
 import { fileURLToPath } from "node:url";
 import { createTeam } from "./fixtures/journeys.ts";
 import {
@@ -58,14 +59,29 @@ test(
     await app.terminalText(childTerminalId, "ACTOR_PROMPT:");
     await page.getByRole("button", { name: "New tab", exact: true }).click();
     await page.locator('[data-iori-action="workspace-open-board"]').click();
-    const result = page.locator(`[data-iori-board-agent="${childId}"]`);
+    const result = page
+      .locator("[data-iori-board-agent]")
+      .filter({ hasText: "UI result" });
+    const viewHistoryAndOpenChild = async () => {
+      const trigger = result.getByRole("button", {
+        name: "History",
+        exact: true,
+      });
+      await trigger.click();
+      const history = taskHistory(page);
+      await expect(
+        history.locator('[data-iori-part="issue-markdown"]'),
+      ).toHaveText("Report the result.");
+      await page.keyboard.press("Escape");
+      await expect(trigger).toBeFocused();
+      await result.getByRole("button", { name: /UI result/ }).click();
+      await expect(
+        page.getByRole("tab", { name: "Worker · UI result", selected: true }),
+      ).toBeVisible();
+    };
     await expect(result).toContainText("Running");
     await expect(result).not.toContainText("Orchestrator:");
-    await childRow.click();
-    await expect(visibleTerminal(page)).toHaveAttribute(
-      "data-iori-terminal-id",
-      childTerminalId,
-    );
+    await viewHistoryAndOpenChild();
     await sendLine(
       visibleTerminal(page),
       JSON.stringify({
@@ -96,12 +112,11 @@ test(
       page.getByRole("tab", { name: "Worker · UI result", exact: true }),
     ).toHaveCount(0);
     await expect(result).toContainText("Awaiting orchestrator decision");
-    await childRow.click();
-    await expect(visibleTerminal(page)).toHaveAttribute(
-      "data-iori-terminal-id",
-      childTerminalId,
+    await viewHistoryAndOpenChild();
+    await app.terminalText(
+      await terminalId(visibleTerminal(page)),
+      "ACTOR_RESULT:report:",
     );
-    await app.terminalText(childTerminalId, "ACTOR_RESULT:report:");
   },
 );
 

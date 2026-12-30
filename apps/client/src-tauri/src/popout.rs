@@ -1,4 +1,4 @@
-//! The Files tab can move into a window of its own.
+//! Files and task history can open in separate windows.
 //!
 //! Every webview may call these commands, so the window label, the event
 //! target and the event name are checked against fixed lists before anything
@@ -10,8 +10,12 @@ use tauri::{
 };
 
 pub(crate) const MAIN_LABEL: &str = "main";
-/// The only popout window.
 pub(crate) const FILES_LABEL: &str = "popout-files";
+pub(crate) const TASK_HISTORY_LABEL: &str = "popout-task-history";
+const POPOUTS: [(&str, &str); 2] = [
+    (FILES_LABEL, "index.html?popout=files"),
+    (TASK_HISTORY_LABEL, "index.html?popout=task-history"),
+];
 const PAYLOAD_EVENT: &str = "native://popout-payload";
 const POPOUT_TO_MAIN_EVENT: &str = "native://popout-to-main";
 const MAIN_TO_POPOUT_EVENT: &str = "native://main-to-popout";
@@ -25,15 +29,16 @@ pub(crate) struct PopoutState {
 
 impl PopoutState {
     fn store(&self, label: &str, payload: String) {
-        self.payloads
-            .lock()
-            .unwrap()
-            .entry(label.to_owned())
-            .or_insert(payload);
+        let mut payloads = self.payloads.lock().unwrap();
+        if label == TASK_HISTORY_LABEL {
+            payloads.insert(label.to_owned(), payload);
+        } else {
+            // Files can refuse to switch while editing or transferring files.
+            payloads.entry(label.to_owned()).or_insert(payload);
+        }
     }
 
-    // The old View can refuse to leave (unsaved edits or transfers). Only the
-    // View that the popout actually mounted may replace its reload target.
+    // Only the View that Files actually mounted may replace its reload target.
     fn shown(&self, message: &str) -> Option<String> {
         #[derive(serde::Deserialize)]
         struct Event {
@@ -66,16 +71,24 @@ impl PopoutState {
     }
 }
 
+fn popout_url(label: &str) -> Option<&'static str> {
+    POPOUTS
+        .iter()
+        .find_map(|&(name, url)| (name == label).then_some(url))
+}
+
+pub(crate) fn is_popout_label(label: &str) -> bool {
+    popout_url(label).is_some()
+}
+
 fn check_popout_label(label: &str) -> Result<(), String> {
-    if label == FILES_LABEL {
-        Ok(())
-    } else {
-        Err("invalid popout label".to_string())
-    }
+    popout_url(label)
+        .map(|_| ())
+        .ok_or_else(|| "invalid popout label".to_string())
 }
 
 fn check_emit_target(label: &str) -> Result<(), String> {
-    if matches!(label, MAIN_LABEL | FILES_LABEL) {
+    if label == MAIN_LABEL || is_popout_label(label) {
         Ok(())
     } else {
         Err("invalid popout event target".to_string())
@@ -96,8 +109,11 @@ fn reveal(window: &WebviewWindow) {
     let _ = window.set_focus();
 }
 
-/// Ask the popout to switch. It may cancel the request.
-fn update_open(app: &AppHandle, window: &WebviewWindow, payload: &str) {
+/// Files updates its title only after it confirms the switch.
+fn update_open(app: &AppHandle, window: &WebviewWindow, title: &str, payload: &str) {
+    if window.label() == TASK_HISTORY_LABEL {
+        let _ = window.set_title(title);
+    }
     let _ = app.emit_to(
         EventTarget::webview_window(window.label()),
         PAYLOAD_EVENT,
@@ -118,23 +134,24 @@ pub(crate) async fn native_popout_open(
     title: String,
     payload: String,
 ) -> Result<(), String> {
-    check_popout_label(&label)?;
+    let url = popout_url(&label).ok_or_else(|| "invalid popout label".to_string())?;
     state.store(&label, payload.clone());
     if let Some(window) = app.get_webview_window(&label) {
-        update_open(&app, &window, &payload);
+        update_open(&app, &window, &title, &payload);
         return Ok(());
     }
-    let builder = WebviewWindowBuilder::new(
-        &app,
-        &label,
-        WebviewUrl::App("index.html?popout=files".into()),
-    )
-    .title(&title)
-    .inner_size(1000.0, 720.0)
-    .min_inner_size(480.0, 360.0)
-    .visible(false)
-    // HTML5 drag and drop of files, as in the main window (tauri.conf.json).
-    .disable_drag_drop_handler();
+    let (width, height) = if label == TASK_HISTORY_LABEL {
+        (1120.0, 780.0)
+    } else {
+        (1000.0, 720.0)
+    };
+    let builder = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(url.into()))
+        .title(&title)
+        .inner_size(width, height)
+        .min_inner_size(480.0, 360.0)
+        .visible(false)
+        // HTML5 drag and drop of files, as in the main window (tauri.conf.json).
+        .disable_drag_drop_handler();
     // The custom title bar of the main window (tauri.windows.conf.json).
     #[cfg(windows)]
     let builder = builder.decorations(false);
@@ -144,7 +161,7 @@ pub(crate) async fn native_popout_open(
             // A second request may have created the window while this one waited.
             return match app.get_webview_window(&label) {
                 Some(window) => {
-                    update_open(&app, &window, &payload);
+                    update_open(&app, &window, &title, &payload);
                     Ok(())
                 }
                 None => {
@@ -197,13 +214,18 @@ fn reveals_main(message: &str) -> bool {
     struct Event {
         kind: String,
     }
-    serde_json::from_str::<Event>(message)
-        .is_ok_and(|event| event.kind == "external-editor-settings")
+    serde_json::from_str::<Event>(message).is_ok_and(|event| {
+        matches!(
+            event.kind.as_str(),
+            "external-editor-settings" | "focus-main" | "open-terminal"
+        )
+    })
 }
 
 #[tauri::command]
 pub(crate) fn native_popout_emit(
     app: AppHandle,
+    window: WebviewWindow,
     target_label: String,
     event: String,
     payload: String,
@@ -211,7 +233,7 @@ pub(crate) fn native_popout_emit(
     check_emit_target(&target_label)?;
     check_emit_event(&event)?;
     if target_label == MAIN_LABEL && event == POPOUT_TO_MAIN_EVENT {
-        if let Some(window) = app.get_webview_window(FILES_LABEL)
+        if window.label() == FILES_LABEL
             && let Some(title) = app.state::<PopoutState>().shown(&payload)
         {
             let _ = window.set_title(&title);
@@ -226,6 +248,15 @@ pub(crate) fn native_popout_emit(
         .map_err(|error| error.to_string())
 }
 
+/// Request normal closes so Files can save before the Client exits.
+pub(crate) fn close_popouts(app: &AppHandle) {
+    for (label, _) in POPOUTS {
+        if let Some(window) = app.get_webview_window(label) {
+            let _ = window.close();
+        }
+    }
+}
+
 /// Forgets the payload of a window that no longer exists.
 pub(crate) fn clear_popout_payload(app: &AppHandle, label: &str) {
     app.state::<PopoutState>().clear(label);
@@ -236,14 +267,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn popout_label_allow_list_accepts_only_popout_files() {
+    fn popout_label_allow_list_accepts_only_files_and_task_history() {
         assert_eq!(check_popout_label("popout-files"), Ok(()));
+        assert_eq!(check_popout_label("popout-task-history"), Ok(()));
         for label in [
             "",
             "main",
             "popout-files ",
             "Popout-Files",
             "popout-files-2",
+            "popout-task-history-2",
+            "popout-task-history ",
             "popout-git",
             "popout-*",
         ] {
@@ -256,12 +290,31 @@ mod tests {
     }
 
     #[test]
-    fn emit_target_allow_list_accepts_only_main_and_popout_files() {
+    fn emit_target_allow_list_accepts_only_main_files_and_task_history() {
         assert_eq!(check_emit_target("main"), Ok(()));
         assert_eq!(check_emit_target("popout-files"), Ok(()));
-        for label in ["", "Main", "popout", "popout-git", "main ", "*"] {
+        assert_eq!(check_emit_target("popout-task-history"), Ok(()));
+        for label in [
+            "",
+            "Main",
+            "popout",
+            "popout-git",
+            "popout-task-history-2",
+            "main ",
+            "*",
+        ] {
             assert!(check_emit_target(label).is_err(), "{label:?}");
         }
+    }
+
+    #[test]
+    fn popout_url_selects_the_page_for_each_label() {
+        assert_eq!(popout_url(FILES_LABEL), Some("index.html?popout=files"));
+        assert_eq!(
+            popout_url(TASK_HISTORY_LABEL),
+            Some("index.html?popout=task-history")
+        );
+        assert_eq!(popout_url(MAIN_LABEL), None);
     }
 
     #[test]
@@ -289,6 +342,16 @@ mod tests {
     }
 
     #[test]
+    fn reopening_task_history_replaces_its_reload_payload_only() {
+        let state = PopoutState::default();
+        state.store(FILES_LABEL, "shown".to_string());
+        state.store(TASK_HISTORY_LABEL, "first".to_string());
+        state.store(TASK_HISTORY_LABEL, "second".to_string());
+        assert_eq!(state.payload(TASK_HISTORY_LABEL).as_deref(), Some("second"));
+        assert_eq!(state.payload(FILES_LABEL).as_deref(), Some("shown"));
+    }
+
+    #[test]
     fn stored_payload_is_replaced_and_then_cleared() {
         let state = PopoutState::default();
         assert_eq!(state.payload(FILES_LABEL), None);
@@ -309,10 +372,12 @@ mod tests {
     }
 
     #[test]
-    fn reveals_main_only_for_external_editor_settings_message() {
+    fn reveals_main_for_settings_focus_and_terminal_requests() {
         assert!(reveals_main(
             r#"{"kind":"external-editor-settings","target":{"section":"general"}}"#
         ));
+        assert!(reveals_main(r#"{"kind":"focus-main"}"#));
+        assert!(reveals_main(r#"{"kind":"open-terminal"}"#));
         assert!(!reveals_main(r#"{"kind":"shown","payload":{}}"#));
         assert!(!reveals_main("not-json"));
     }

@@ -3,6 +3,7 @@ import {
   sameCandidateOptions,
 } from "@iori/protocol";
 import type {
+  ChildHandoffInput,
   Candidate,
   Difficulty,
   Role,
@@ -65,6 +66,10 @@ export interface TeamConversation {
   terminalId: string;
   startedAt?: number;
   previousParentTerminalId?: string;
+  /** Set only when the parent conversation is explicitly closed. */
+  closedAt?: number;
+  closedReason?: string;
+  migrationGraceStartAt?: number;
   /** The first parent uses the conversation ID. Each successor has its own route. */
   parentRouteId?: string;
   teamId: string;
@@ -110,6 +115,7 @@ export interface TeamChild {
   skipCandidate?: boolean;
   messageFiles?: string[];
   pendingMessageFiles?: string[];
+  pendingDeliveryIds?: Record<string, string>;
   inputs?: { at: number; body: string }[];
   parentNoticePending?: boolean;
   parentNoticeDeliveryId?: string;
@@ -158,9 +164,13 @@ export interface TeamChild {
   // The failure came from the CLI, not setup or exit: new children of this
   // task skip this assignment. Recovery clears it together with failure.
   cliError?: boolean;
-  // Continues this child after its CLI error. Startup moves the handed-over
-  // text into requestFile and clears this.
+  // Keep only the predecessor and selected original references across restarts.
   handoffFrom?: string;
+  previousWorker?: ChildHandoffInput["previous"];
+  latestAnswerFile?: string;
+  latestReportFile?: string;
+  assignmentEventId?: string;
+  assignmentFiles?: string[];
   firstStartedAt?: number;
   endedAt?: number;
   reportedAt?: number;

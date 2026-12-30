@@ -1,11 +1,129 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  childHandoffText,
+  fixedTeamText,
   parentHandoffText,
   teamCheckInNotice,
   teamOfficialNotice,
   teamStallNotice,
 } from "./team-text.ts";
+
+test("親の固定指示は依頼の本文と添付、最新の1通と履歴、質問への回答を区別する", () => {
+  const { parent } = fixedTeamText;
+  assert.match(
+    parent,
+    /scope and exclusions.*verification steps.*completion criteria.*body/,
+  );
+  assert.match(parent, /--attach PATH.*--attach-title TITLE/);
+  assert.match(
+    parent,
+    /--continue TASK_ID.*current requirements.*remaining work/,
+  );
+  assert.match(
+    parent,
+    /iori read CHILD_ID.*latest message.*attachment list.*unanswered questions/,
+  );
+  assert.match(
+    parent,
+    /--list.*--after ID.*--message ID.*--attachment ID.*--lines A-B.*--all/,
+  );
+  assert.match(parent, /iori send CHILD_ID --kind answer \[--reply-to ID\]/);
+});
+
+test("子の固定指示は報告に必要な根拠を求め、配送ファイルと同じタスクの履歴の読み方を分ける", () => {
+  const { child } = fixedTeamText;
+  assert.match(
+    child,
+    /iori report.*conclusion.*verification results.*evidence.*unverified.*risks.*decisions.*--attach PATH/,
+  );
+  assert.match(child, /delivery files.*file-reading tool/);
+  assert.match(
+    child,
+    /this task.*iori read --list.*iori read --message ID.*iori read --attachment ID.*--lines A-B/,
+  );
+  assert.doesNotMatch(child, /only for the parent/);
+});
+
+test("5回連続の交代で各回の依頼と直近の報告だけを渡し、配送のバイト数が増えない", () => {
+  const sizes = new Set<number>();
+  for (let n = 1; n <= 5; n++) {
+    const text = childHandoffText({
+      request: { eventId: `request-${n}`, text: `現行の要件${n}に従う` },
+      previous: {
+        cli: "codex",
+        outcome: {
+          state: "finished",
+          decision: "reject",
+          reason: "再接続を要確認",
+        },
+        worktree: { same: true, path: "/repo" },
+      },
+      latestReport: { eventId: `report-${n}`, text: `検証${n}完了` },
+      messageCount: 10 + n * 2,
+      attachmentCount: n + 1,
+    });
+    sizes.add(Buffer.byteLength(text));
+    assert.deepEqual(text.match(/現行の要件\d/gu), [`現行の要件${n}`]);
+    assert.deepEqual(text.match(/検証\d完了/gu), [`検証${n}完了`]);
+    assert.match(text, /reject.*再接続を要確認/);
+    assert.match(text, /git status and the diff/);
+    assert.ok(text.includes(`${10 + n * 2} messages, ${n + 1} attachments`));
+    assert.match(
+      text,
+      /iori read --list.*iori read --message ID.*iori read --attachment ID/,
+    );
+  }
+  assert.equal(sizes.size, 1);
+});
+
+test("旧報告は文字の途中で切らず冒頭の抜粋と原文の取得方法を渡し、削除済みの作業場所を区別する", () => {
+  const text = childHandoffText({
+    request: { eventId: "r", text: "修正を続ける" },
+    previous: { cli: "codex", outcome: { state: "reported" }, worktree: null },
+    latestReport: { eventId: "result", text: "完了👍詳細".repeat(1000) },
+    reportExcerptChars: 3,
+    messageCount: 2,
+    attachmentCount: 0,
+  });
+  assert.match(text, /worktree was removed/);
+  assert.match(
+    text,
+    /opening excerpt.*evidence only\)\n\n完了👍\n\n.*iori read --message result/,
+  );
+  assert.doesNotMatch(text, /詳細|summary/i);
+});
+
+test("別の作業場所から交代するときは質問と回答を対応付け、重複する未配送の指示を1回だけ渡す", () => {
+  const answer = {
+    kind: "answer" as const,
+    eventId: "a",
+    text: "対象はPC",
+    question: { eventId: "q", text: "どの端末か" },
+  };
+  const text = childHandoffText({
+    request: { eventId: "initial", text: "再接続を確認" },
+    previous: {
+      cli: "codex",
+      outcome: { state: "question" },
+      worktree: { same: false, path: "/repo/other" },
+    },
+    updates: [
+      answer,
+      answer,
+      { kind: "revise", eventId: "fix", text: "再試行を追加" },
+    ],
+    messageCount: 4,
+    attachmentCount: 0,
+  });
+  assert.match(
+    text,
+    /再接続を確認.*question q.*どの端末か.*answer a.*対象はPC.*revise fix.*再試行を追加/s,
+  );
+  assert.equal(text.match(/対象はPC/gu)?.length, 1);
+  assert.match(text, /"question" before handoff/);
+  assert.match(text, /worked in \/repo\/other/);
+});
 
 test("公式経路で親へ渡す通知は件数と子の確認の有無だけで決まる", () => {
   assert.equal(

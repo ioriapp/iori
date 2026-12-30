@@ -1,36 +1,14 @@
-/* Keep the title still as details arrive. Mobile owns its safe-area insets. */
-html:not([data-iori-mobile="true"]) .dialog-top[data-slot="dialog-content"] {
-  --dialog-offset: min(8dvh, 4rem);
-  --dialog-available: calc(
-    min(100dvh, var(--iori-viewport-height, 100dvh)) - var(--dialog-offset) - 1rem
-  );
-  top: calc(var(--iori-viewport-top, 0px) + var(--dialog-offset));
-  translate: -50% 0;
-  max-height: var(--dialog-available);
-  min-height: min(var(--dialog-min-height, 0px), var(--dialog-available));
-
-  &[data-dialog-frame] {
-    --dialog-height: 35rem;
-    height: min(var(--dialog-height), var(--dialog-available));
-  }
-
-  &[data-dialog-frame="work-compact"] {
-    --dialog-height: 23.5rem;
-  }
-
-  &[data-dialog-frame="work-tall"] {
-    --dialog-height: 43.75rem;
-  }
-
-  > [data-slot="dialog-body"] {
-    flex-grow: 1;
-    align-content: start;
-  }
+/* The safe area already intersects the visual viewport. Subtract the
+   desktop caption once, before positioning dialogs and command palettes. */
+[data-slot="dialog-content"] {
+  --dialog-start: calc(var(--iori-safe-top) + var(--dialog-caption, 0px));
+  --dialog-space: calc(var(--iori-safe-height) - var(--dialog-caption, 0px));
 }
 
-html[data-iori-window-chrome]:not([data-iori-mobile="true"])
-  .dialog-top[data-dialog-frame] {
-  --dialog-offset: max(var(--window-caption-height), min(8dvh, 4rem));
+html:not([data-iori-mobile="true"]) [data-dialog-frame],
+html[data-iori-window-chrome] [data-slot="dialog-content"]:not([data-command-dialog]) {
+  top: calc(var(--dialog-start) + var(--dialog-space) / 2);
+  max-height: calc(var(--dialog-space) - 2rem);
 }
 
 [data-dialog-frame] {

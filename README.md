@@ -78,6 +78,12 @@ You can also choose models for research, UI design, or acceptance testing based 
 - **Roles and difficulty.** For each role and difficulty level, choose the model, reasoning effort, speed, and CLI-specific options such as web search, MCP for external tools, and subagents. Replace a model across Teams or restore earlier settings from history.
 - **Records.** Compare first-pass acceptance rates, revision requests, and elapsed time by role. Select a point on the chart to see the tasks that candidate handled. If points overlap, choose a candidate from the list. You can also compare token usage and cache hit rates where available.
 
+### Read task history
+
+Open a task from [Board or Records](guides/getting-started.md#read-task-history) to review requests, questions, answers, reports, and attachments in chronological order. On a wide screen, the message list and the selected message appear side by side. Choose **Open in a separate window** to compare a task with your work in the desktop app. In a desktop browser, this opens the history in full screen.
+
+By default, the Host automatically deletes messages and attachments 90 days after you close the Orchestrator’s conversation. Decisions, reasons, input, statistics, and child Agents’ final screens remain available. You can change the retention period in [Host storage settings](guides/getting-started.md#manage-task-messages-and-attachments).
+
 ### Switch candidates automatically based on quota
 
 For example, set the minimum remaining quota for a Codex subscription to 5%, and iori skips that candidate when less than 5% remains. Candidates using quota faster than your allowed pace before the next reset move down the list.
@@ -98,7 +104,7 @@ flowchart LR
 
 ## Work in parallel with Git worktrees and review changes across files
 
-Create a Git worktree right from iori and start working in a separate folder for each task. That way, several AI agents can work at once without mixing their changes.
+Select **+** next to the repository, choose a CLI or Team, then select **Create worktree** to start in a separate folder for each task. That way, several AI agents can work at once without mixing their changes.
 
 In Git’s **Changes** and **History** tabs, press `Ctrl+F` (`Cmd+F` on macOS) to search across files in the diff. In **Changes**, use the eye icon on the right to mark a file as **Viewed** and collapse its diff. Leave comments on individual lines, then copy feedback from multiple files into a single draft message to your AI agent. **Nothing is sent automatically. You can review the message before sending it.**
 

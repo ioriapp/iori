@@ -18,7 +18,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { HostStore } from "../store.ts";
 import { TerminalManager } from "../terminal/manager.ts";
@@ -68,11 +68,10 @@ const save=async(file,data)=>{await writeFile(root+'/'+file+'.tmp',data);await r
 const wait=async file=>{for(;;){try{await access(root+'/'+file);return;}catch(e){if(e.code!=='ENOENT')throw e;await delay(10);}}};
 if(process.argv.includes('--version')) {
  await wait('delegated');
- const child=JSON.parse(await readFile(root+'/delegated','utf8')).data.child;
- const directory=root+'/team-files/'+child;
+ const directory=root+'/team-deliveries';
  let copied;
  while(!copied) {
-  const file=(await readdir(directory)).find(name=>name.startsWith('delegation-'));
+  const file=(await readdir(directory,{recursive:true})).find(name=>name.includes('/delegation-'));
   if(file && (await readFile(directory+'/'+file,'utf8')).includes('original request')) copied=file;
   else await delay(10);
  }
@@ -194,16 +193,25 @@ process.stdin.resume(); setInterval(()=>{},1000);
         .teamChildren()
         .find((item) => item.id === delegated.data.child)!;
       assert.match(
-        await readFile(join(dirname(child.requestFile), copied), "utf8"),
+        await readFile(join(root, "team-deliveries", copied), "utf8"),
         /original request/u,
       );
       assert.equal(child.state, "waiting");
+      assert.equal(
+        store.queryTaskEvents(child.task).events[0]?.deliveryStatus,
+        "pending",
+      );
       await writeFile(join(root, "send"), "");
       const sent = JSON.parse(await readWhenPresent(join(root, "sent")));
-      assert.deepEqual(sent, {
-        ok: true,
-        text: "Message queued while the child starts; it will be delivered after the CLI starts.",
-      });
+      assert.ok(sent.ok);
+      assert.equal(
+        sent.data.eventId,
+        store.queryTaskEvents(child.task).events.at(-1)?.eventId,
+      );
+      assert.equal(
+        store.queryTaskEvents(child.task).events.at(-1)?.deliveryStatus,
+        "pending",
+      );
       assert.doesNotMatch(
         await readFile(child.requestFile, "utf8"),
         /extra message/u,
@@ -220,6 +228,10 @@ process.stdin.resume(); setInterval(()=>{},1000);
       assert.match(initialRequest, /original request/u);
       assert.doesNotMatch(initialRequest, /extra message/u);
       const received = await readWhenPresent(join(root, "received"));
+      assert.equal(
+        store.queryTaskEvents(child.task).events[0]?.deliveryStatus,
+        "delivered",
+      );
       assert.match(received, /\[iori\] Parent message: Open the file /u);
       const deliveredFile = received.match(
         /Open the file (.+?) with your file-reading tool/u,

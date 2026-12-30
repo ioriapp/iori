@@ -30,6 +30,79 @@ export function initializeSchema(database: DatabaseSync) {
     CREATE TABLE IF NOT EXISTS team_conversations (id TEXT PRIMARY KEY, value_json TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS team_tasks (id TEXT PRIMARY KEY, value_json TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS team_children (id TEXT PRIMARY KEY, value_json TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS team_task_events (
+      event_id TEXT PRIMARY KEY,
+      task_id TEXT NOT NULL,
+      conversation_id TEXT NOT NULL,
+      seq INTEGER NOT NULL,
+      at INTEGER,
+      child_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      sender TEXT NOT NULL,
+      recipient_child_id TEXT,
+      reply_to_event_id TEXT,
+      handoff_from_child_id TEXT,
+      candidate_json TEXT,
+      difficulty TEXT,
+      has_quoted_section INTEGER NOT NULL DEFAULT 0,
+      is_legacy_revision INTEGER NOT NULL DEFAULT 0,
+      delivery_status TEXT,
+      parent_notice_pending INTEGER NOT NULL DEFAULT 0,
+      source_key TEXT,
+      input_index INTEGER,
+      version INTEGER NOT NULL DEFAULT 1,
+      UNIQUE(task_id, seq),
+      UNIQUE(task_id, source_key)
+    );
+    CREATE INDEX IF NOT EXISTS team_task_events_child ON team_task_events(child_id);
+    CREATE TABLE IF NOT EXISTS team_event_files (
+      file_id TEXT PRIMARY KEY,
+      event_id TEXT NOT NULL REFERENCES team_task_events(event_id),
+      role TEXT NOT NULL CHECK(role IN ('message','quoted','attachment','legacy_composite')),
+      sort_order INTEGER NOT NULL,
+      name TEXT NOT NULL,
+      title TEXT,
+      mime_type TEXT,
+      storage_rel_path TEXT CHECK (
+        storage_rel_path NOT GLOB '*[^a-zA-Z0-9_./-]*'
+        AND storage_rel_path GLOB '?*/?*'
+        AND storage_rel_path NOT GLOB '*/*/*'
+        AND storage_rel_path NOT LIKE '%..%'
+        AND storage_rel_path NOT LIKE './%'
+      ),
+      byte_length INTEGER NOT NULL,
+      line_count INTEGER,
+      is_text INTEGER NOT NULL,
+      content_status TEXT NOT NULL CHECK(content_status IN ('available','deleting','deleted','missing','unrecorded')),
+      deleted_at INTEGER,
+      deleted_reason TEXT,
+      preview TEXT NOT NULL DEFAULT '',
+      UNIQUE(event_id,sort_order)
+    );
+    CREATE INDEX IF NOT EXISTS team_event_files_path ON team_event_files(storage_rel_path);
+    CREATE TRIGGER IF NOT EXISTS team_file_revision AFTER UPDATE OF content_status ON team_event_files
+      WHEN OLD.content_status <> NEW.content_status
+      BEGIN
+        UPDATE team_task_events SET version = version + 1 WHERE event_id = NEW.event_id;
+      END;
+    CREATE TABLE IF NOT EXISTS team_storage_settings (
+      singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+      retention_days INTEGER DEFAULT 90 CHECK(retention_days IN (30,90)),
+      migration_completed_at INTEGER
+    );
+    INSERT OR IGNORE INTO team_storage_settings(singleton) VALUES (1);
+    CREATE TABLE IF NOT EXISTS team_storage_jobs (
+      storage_rel_path TEXT PRIMARY KEY,
+      job_id TEXT NOT NULL,
+      started_at INTEGER NOT NULL,
+      reason TEXT NOT NULL,
+      cutoff_at INTEGER NOT NULL,
+      include_legacy INTEGER NOT NULL,
+      identity TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS team_pending_files (
+      storage_rel_path TEXT PRIMARY KEY
+    );
     CREATE TABLE IF NOT EXISTS team_final_screens (
       terminal_id TEXT PRIMARY KEY,
       title TEXT NOT NULL,

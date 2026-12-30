@@ -1,176 +1,50 @@
-import { useEffect, useState } from "react";
-import type { ChildSummary, TaskHistoryData } from "@iori/protocol";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import type { ChildSummary } from "@iori/protocol";
 import { connection } from "../connection.ts";
-import { AsyncState } from "../components/AsyncState.tsx";
-import { Button } from "../components/ui/button.tsx";
-import {
-  Collapsible,
-  CollapsibleChevron,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "../components/ui/collapsible.tsx";
-import { difficultyKey, timeOf } from "./board-i18n.ts";
-import { useRecordedModelLabel } from "./context.tsx";
+import { TaskHistoryDialog } from "./history/TaskHistoryDialog.tsx";
+import { type HistoryRequest, type Target } from "./history/history-state.ts";
 
 export type OpenTeamTerminal = (
   id: string,
   childScreen?: { archived?: boolean; child?: ChildSummary },
 ) => void;
-
-function HistoryBody({
-  body,
-  t,
-}: {
-  body: string;
-  t: (key: string) => string;
-}) {
-  const [open, setOpen] = useState(false);
-  const lines = body.split("\n");
-  return (
-    <div className="mt-1 space-y-1 text-xs text-muted-foreground">
-      <p className="whitespace-pre-wrap wrap-anywhere">
-        {lines.slice(0, 3).join("\n")}
-      </p>
-      {lines.length > 3 && (
-        <Collapsible open={open} onOpenChange={setOpen}>
-          <CollapsibleTrigger className="inline-flex cursor-pointer items-center gap-1 rounded-xs text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40">
-            <CollapsibleChevron open={open} className="size-3" />
-            {t(open ? "Show less" : "Show all")}
-          </CollapsibleTrigger>
-          <CollapsibleContent>
-            <p className="mt-1 whitespace-pre-wrap wrap-anywhere">
-              {lines.slice(3).join("\n")}
-            </p>
-          </CollapsibleContent>
-        </Collapsible>
-      )}
-    </div>
-  );
-}
-
-export function TaskHistory({
-  host,
-  task,
-  childId,
-  t,
-  language,
-  onOpenTerminal,
-}: {
-  host: string;
-  task: string;
-  /** The child whose final screen to open; without it, the task's latest child. */
-  childId?: string;
-  t: (key: string) => string;
-  language: string;
+export type HistoryProps = Target & {
+  trigger?: HTMLElement;
+  onClose: () => void;
   onOpenTerminal: OpenTeamTerminal;
-}) {
-  const [data, setData] = useState<TaskHistoryData>();
-  const recordedModelLabel = useRecordedModelLabel();
-  const [failed, setFailed] = useState(false);
-  const [retry, setRetry] = useState(0);
-
+};
+export function TaskHistory(props: HistoryProps) {
+  const { host, taskId } = props;
+  const request = useMemo<HistoryRequest>(
+    () => (method, params, signal) =>
+      connection.requestHost(host, method, params, undefined, signal),
+    [host],
+  );
+  const connected = useSyncExternalStore(connection.subscribe, () =>
+    connection.getSnapshot().connectedHosts.includes(host),
+  );
+  const [revision, setRevision] = useState(0);
   useEffect(() => {
-    let active = true;
-    setData(undefined);
-    setFailed(false);
-    void connection
-      .requestHost(host, "teams.task.history", {
-        taskId: task,
-        ...(childId === undefined ? {} : { childId }),
-      })
-      .then((result) => {
-        if (!active) return;
-        if (result?.ok) {
-          setData(result.result);
-          setFailed(false);
-        } else {
-          setFailed(true);
-        }
-      })
-      .catch(() => {
-        if (active) setFailed(true);
-      });
+    const stop = connection.subscribeHostEvents((key, event) => {
+      if (
+        key === host &&
+        (event.type === "snapshot" ||
+          (event.type === "teams.task.events.changed" &&
+            event.taskId === taskId))
+      )
+        setRevision((value) => value + 1);
+    });
     return () => {
-      active = false;
+      stop();
     };
-  }, [host, task, childId, retry]);
-
+  }, [host, taskId]);
   return (
-    <div data-iori-view="task-history" className="min-w-0">
-      <AsyncState
-        align="start"
-        mode={
-          failed
-            ? "error"
-            : !data
-              ? "loading"
-              : data.events.length
-                ? "ready"
-                : "empty"
-        }
-        t={t}
-        compact
-        errorTitle={t("Could not load history")}
-        emptyTitle={t("There is no history.")}
-        onRetry={() => setRetry((value) => value + 1)}
-      >
-        <ol className="my-3 list-none border-l border-border pl-3.5">
-          {data?.events.map((event, index) => (
-            <li
-              key={`${event.at}-${index}`}
-              className="relative mb-3.5 text-xs leading-relaxed last:mb-0"
-            >
-              <span
-                aria-hidden="true"
-                className="absolute top-2 -left-4.25 size-1.5 rounded-full bg-muted-foreground"
-              />
-              <p className="text-muted-foreground wrap-anywhere">
-                <strong className="font-medium text-foreground">
-                  {t(event.kind)}
-                </strong>{" "}
-                <time className="tabular-nums">
-                  {timeOf(event.at, language)}
-                </time>
-                {event.role && ` · ${event.role}`}
-                {event.candidate &&
-                  ` · ${event.candidate.cli} ${recordedModelLabel(event.candidate)}`}
-                {event.difficulty &&
-                  ` · ${t("Difficulty {difficulty}").replace(
-                    "{difficulty}",
-                    t(difficultyKey(event.difficulty)),
-                  )}`}
-              </p>
-              {event.body && <HistoryBody body={event.body} t={t} />}
-            </li>
-          ))}
-        </ol>
-      </AsyncState>
-      {(data?.childTerminalId || data?.parentTerminalId) && (
-        <div className="mt-3 flex flex-wrap gap-2">
-          {data.childTerminalId && (
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() =>
-                onOpenTerminal(data.childTerminalId!, {
-                  archived: data.childScreenArchived,
-                })
-              }
-            >
-              {t("Open final screen")}
-            </Button>
-          )}
-          {data.parentTerminalId && (
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => onOpenTerminal(data.parentTerminalId!)}
-            >
-              {t("Open orchestrator conversation")}
-            </Button>
-          )}
-        </div>
-      )}
-    </div>
+    <TaskHistoryDialog
+      key={JSON.stringify([host, taskId, props.childId])}
+      {...props}
+      request={request}
+      connected={connected}
+      revision={revision}
+    />
   );
 }

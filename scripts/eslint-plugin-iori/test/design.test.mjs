@@ -8,16 +8,92 @@ import palette from "../rules/no-raw-palette-color.mjs";
 
 const eslint = new ESLint({ cwd: resolve(import.meta.dirname, "../../..") });
 
-async function lintButtons(jsx) {
+async function lintView(jsx) {
   const [result] = await eslint.lintText(
     `import { Button } from "./components/ui/button.tsx";
+     import { Badge } from "./components/ui/badge.tsx";
+     import { Command } from "./components/ui/command.tsx";
+     import { DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader } from "./components/ui/dialog.tsx";
+     import { DropdownMenuItem } from "./components/ui/dropdown-menu.tsx";
+     import { InputGroupButton } from "./components/ui/input-group.tsx";
      import { ItemButton } from "./components/ui/item-button.tsx";
+     import { Kbd } from "./components/ui/kbd.tsx";
+     import { PopoverContent } from "./components/ui/popover.tsx";
+     import { SelectTrigger } from "./components/ui/select.tsx";
+     import { SheetContent, SheetHeader } from "./components/ui/sheet.tsx";
+     import { SidebarMenu } from "./components/ui/sidebar.tsx";
+     import { Tabs, TabsList } from "./components/ui/tabs.tsx";
+     import { ToggleGroupItem } from "./components/ui/toggle-group.tsx";
+     import { FieldRow, FlatSettingRow } from "./components/page-layout.tsx";
+     import { SimpleFields } from "./teams/agents/CliDefinitionForms.tsx";
      import { workRowMenu } from "./components/NavList.tsx";
      const view = ${jsx};`,
     { filePath: "apps/client/src/ButtonExample.tsx" },
   );
   return result.messages.map(({ ruleId, messageId }) => [ruleId, messageId]);
 }
+
+async function assertRestyleError(jsx) {
+  const errors = await lintView(jsx);
+  assert.deepEqual(
+    errors.map(([ruleId]) => ruleId),
+    ["shadcn/no-restyle"],
+    jsx,
+  );
+}
+
+test("shared controls and rows reject zero gap across breakpoints", async () => {
+  for (const component of [
+    "DialogFooter",
+    "DialogHeader",
+    "DialogDescription",
+    "DialogBody",
+    "SheetHeader",
+    "FieldRow",
+    "FlatSettingRow",
+    "SimpleFields",
+    "Button",
+    "ItemButton",
+    "Badge",
+    "Kbd",
+    "ToggleGroupItem",
+    "DropdownMenuItem",
+    "InputGroupButton",
+    "SelectTrigger",
+  ]) {
+    const prop = component === "SimpleFields" ? "rowClassName" : "className";
+    for (const token of ["gap-0", "mobile:gap-0", "sm:gap-0"]) {
+      await assertRestyleError(`<${component} ${prop}="${token}" />`);
+    }
+  }
+});
+
+test("containers can join sections and controls can keep a compact gap", async () => {
+  assert.deepEqual(
+    await lintView(`<>
+      <DialogContent className="gap-0" />
+      <SheetContent className="gap-0" />
+      <PopoverContent className="gap-0" />
+      <SidebarMenu className="gap-0" />
+      <Command className="gap-0" />
+      <Tabs className="gap-0" />
+      <TabsList className="mobile:gap-0" />
+      <Button className="gap-1" />
+      <ItemButton kind="row" className="mobile:gap-0.5" />
+    </>`),
+    [],
+  );
+});
+
+test("DialogFooter keeps the standard button gap across breakpoints", async () => {
+  await assertRestyleError('<DialogFooter className="sm:gap-1" />');
+  assert.deepEqual(
+    await lintView(
+      '<DialogFooter className="shrink-0 flex-wrap pt-2 short-landscape:flex-row short-landscape:justify-end mobile:[&_button]:text-sm" />',
+    ),
+    [],
+  );
+});
 
 test("ItemButton and its direct children cannot draw button frames", async () => {
   for (const jsx of [
@@ -27,7 +103,7 @@ test("ItemButton and its direct children cannot draw button frames", async () =>
     '<ItemButton kind="inline" className={cn(toggleVariants({ size: "xs" }), "gap-1")} />',
   ]) {
     assert.deepEqual(
-      await lintButtons(jsx),
+      await lintView(jsx),
       [["iori/no-button-restyle", "frame"]],
       jsx,
     );
@@ -42,7 +118,7 @@ test("parent selectors cannot enlarge descendant buttons", async () => {
     "[@media(pointer:coarse)]:[&_[data-slot=button]]:size-touch",
   ]) {
     assert.deepEqual(
-      await lintButtons(`<div className="${token}" />`),
+      await lintView(`<div className="${token}" />`),
       [["iori/no-button-restyle", "descendant"]],
       token,
     );
@@ -60,7 +136,7 @@ test("visible Button variants keep the standard control height", async () => {
     '<Button variant="destructive" className="h-touch" />',
   ]) {
     assert.deepEqual(
-      await lintButtons(jsx),
+      await lintView(jsx),
       [["iori/no-button-restyle", "height"]],
       jsx,
     );
@@ -69,7 +145,7 @@ test("visible Button variants keep the standard control height", async () => {
 
 test("standard buttons, hover rows, tab underlines and shared classes remain valid", async () => {
   assert.deepEqual(
-    await lintButtons(`<>
+    await lintView(`<>
     <Button variant="outline" />
     <Button variant="ghost" className="min-h-10 hover:bg-accent" />
     <ItemButton kind="tab" className="rounded-md border-b-2 hover:bg-accent" />

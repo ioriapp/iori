@@ -1446,6 +1446,7 @@ export class TerminalRuntime {
         if (teamOptions) runtime.configureTeam(teamOptions);
         this.#runtimes.set(record.id, runtime);
         runtime.initialInput = launch?.initialInput;
+        runtime.initialDeliveryIds = teamOptions?.initialDeliveryIds;
         await runtime.ready;
         record.snapshot = toWireSnapshot(
           await this.#remote.snapshot(record.id, 0),
@@ -2851,18 +2852,21 @@ export class TerminalRuntime {
             }
             if (sessionStart) {
               if (!initialPromptReadyWhen(runtime)) runtime.cliReady = true;
-              runtime.initialArgumentDelivered?.();
-              if (runtime.initialReceipts) {
-                for (const callback of new Set(
-                  runtime.initialReceipts.values(),
-                ))
-                  callback();
-                runtime.initialReceipts = undefined;
+              // A paste-based initial prompt still waits for the actual PTY write.
+              if (!runtime.initialInput) {
+                runtime.initialArgumentDelivered?.();
+                if (runtime.initialReceipts) {
+                  for (const callback of new Set(
+                    runtime.initialReceipts.values(),
+                  ))
+                    callback();
+                  runtime.initialReceipts = undefined;
+                }
+                for (const id of runtime.initialDeliveryIds ?? [])
+                  this.onDelivered?.(id);
+                runtime.initialArgumentDelivered = undefined;
+                runtime.initialDeliveryIds = undefined;
               }
-              for (const id of runtime.initialDeliveryIds ?? [])
-                this.onDelivered?.(id);
-              runtime.initialArgumentDelivered = undefined;
-              runtime.initialDeliveryIds = undefined;
             }
             const next =
               applyState === false
@@ -3121,6 +3125,18 @@ export class TerminalRuntime {
     this.#observe(runtime, shell, managed);
     if (runtime.teamOptions && !runtime.cliStatus) runtime.resetStallTracking();
     this.#stall.schedule();
+    // Argument-based launches without a SessionStart hook have no later
+    // receipt. Do not acknowledge the preceding worktree setup process.
+    if (
+      cliId &&
+      !runtime.initialInput &&
+      !runtime.hooks?.isSessionStart &&
+      !runtime.initialArgumentDelivered &&
+      runtime.initialDeliveryIds?.[0]?.startsWith("assignment:")
+    ) {
+      for (const id of runtime.initialDeliveryIds) this.onDelivered?.(id);
+      runtime.initialDeliveryIds = undefined;
+    }
     this.#saveCli(runtime, managed);
     if (!managed && command && dialect === "posix" && !hasLineEditor)
       await child.write(command + "\r");

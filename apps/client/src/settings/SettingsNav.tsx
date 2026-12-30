@@ -38,6 +38,7 @@ export const sectionTitles: Record<SettingsSection, string> = {
   devices: "Devices",
   integrations: "Integrations",
   browserPreview: "Web Preview",
+  storage: "Storage",
   version: "Version",
   commands: "Commands",
   files: "settings.files",
@@ -48,6 +49,7 @@ export const hostSections: SettingsSection[] = [
   "devices",
   "integrations",
   "browserPreview",
+  "storage",
   "version",
 ];
 export const workspaceSections: SettingsSection[] = [

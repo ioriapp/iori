@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { constants, watch, type FSWatcher } from "node:fs";
 import {
+  type FileHandle,
   chmod,
   lstat,
   mkdir,
@@ -45,10 +46,219 @@ async function commandBase(base?: string): Promise<string> {
     return tmpdir();
   }
 }
+export type UploadedAttachmentRef = {
+  transferId: string;
+  name: string;
+  title?: string;
+  tempPath: string;
+  byteLength: number;
+};
+
+/** Only the daemon constructs this object. The mailbox accepts arrays for argv. */
+export type ReceivedCommand = {
+  argv: unknown[];
+  jsonRequested?: boolean;
+  attachments?: UploadedAttachmentRef[];
+};
+
+type UploadChunk = {
+  sendId: string;
+  index: number;
+  sequence: number;
+  data: string;
+  final: boolean;
+  name?: string;
+  title?: string;
+};
+type PendingUpload = {
+  completed: UploadedAttachmentRef[];
+  current?: {
+    file: FileHandle;
+    path: string;
+    sequence: number;
+    byteLength: number;
+  };
+  writing: boolean;
+  lastActivity: number;
+};
+
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
+async function initializeUploads(root: string): Promise<string> {
+  const directory = join(root, "team-command-uploads");
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const info = await lstat(directory);
+  if (!info.isDirectory() || info.isSymbolicLink())
+    throw new Error("Invalid attachment directory.");
+  if (process.platform === "win32")
+    terminalNative.restrictToCurrentUser(directory, true);
+  else await chmod(directory, 0o700);
+  // Only a cold daemon starts a receiver. A Host reconnect keeps live uploads.
+  for await (const entry of await opendir(directory)) {
+    if (entry.isDirectory() && uuid.test(entry.name))
+      // An open Windows file can still be in use. Retry at next cold start.
+      await rm(join(directory, entry.name), {
+        recursive: true,
+        force: true,
+      }).catch(() => {});
+  }
+  return directory;
+}
+
+const uploadIdleMs = 10 * 60_000;
+
+async function discardUpload(upload: PendingUpload) {
+  if (upload.current) {
+    await upload.current.file.close().catch(() => {});
+    await rm(upload.current.path, { force: true }).catch(() => {});
+  }
+  for (const file of upload.completed)
+    await rm(file.tempPath, { force: true }).catch(() => {});
+}
+
+class SessionUploads {
+  readonly #directory: string;
+  readonly #pending = new Map<string, PendingUpload>();
+  #ready?: Promise<void>;
+
+  constructor(root: string, session: string) {
+    this.#directory = join(root, session);
+  }
+
+  async abort(sendId: string) {
+    const upload = this.#pending.get(sendId);
+    if (!upload) return;
+    this.#pending.delete(sendId);
+    // A concurrent writer owns its handle until the write settles.
+    if (!upload.writing) await discardUpload(upload);
+  }
+
+  async receive(chunk: UploadChunk): Promise<CommandResult> {
+    const { sendId, index, sequence, data, name, title } = chunk;
+    // Other commands can upload concurrently in this same CLI session.
+    // Reclaim abandoned batches only after a full idle interval.
+    const cutoff = Date.now() - uploadIdleMs;
+    for (const [id, pending] of this.#pending)
+      if (id !== sendId && !pending.writing && pending.lastActivity <= cutoff)
+        await this.abort(id);
+    const invalid = new Error("Invalid attachment upload.");
+    if (
+      typeof sendId !== "string" ||
+      !uuid.test(sendId) ||
+      typeof data !== "string" ||
+      typeof chunk.final !== "boolean" ||
+      (chunk.final &&
+        (typeof name !== "string" ||
+          !name ||
+          name === "." ||
+          name === ".." ||
+          name.includes("\0") ||
+          name.includes("/") ||
+          (process.platform === "win32" && /[\\:]/u.test(name)) ||
+          (title !== undefined &&
+            (typeof title !== "string" ||
+              !title.trim() ||
+              title.includes("\0")))))
+    )
+      throw invalid;
+    const bytes = Buffer.from(data, "base64");
+    if (bytes.toString("base64") !== data) throw invalid;
+    const upload: PendingUpload = this.#pending.get(sendId) ?? {
+      completed: [],
+      writing: false,
+      lastActivity: Date.now(),
+    };
+    if (
+      upload.writing ||
+      index !== upload.completed.length ||
+      sequence !== (upload.current?.sequence ?? 0)
+    )
+      throw invalid;
+    this.#pending.set(sendId, upload);
+    upload.writing = true;
+    try {
+      if (!upload.current) {
+        await (this.#ready ??= mkdir(this.#directory, { mode: 0o700 }).catch(
+          (error) => {
+            this.#ready = undefined;
+            throw error;
+          },
+        ));
+        const path = join(this.#directory, randomUUID());
+        upload.current = {
+          file: await open(path, "wx", 0o600),
+          path,
+          sequence: 0,
+          byteLength: 0,
+        };
+      }
+      const current = upload.current;
+      await current.file.writeFile(bytes);
+      current.byteLength += bytes.length;
+      current.sequence++;
+      if (!chunk.final) return { ok: true, text: "" };
+      await current.file.close();
+      const transferId = randomUUID();
+      upload.completed.push({
+        transferId,
+        name: name!,
+        ...(title !== undefined ? { title } : {}),
+        tempPath: current.path,
+        byteLength: current.byteLength,
+      });
+      upload.current = undefined;
+      return { ok: true, text: "", data: { transferId } };
+    } catch {
+      // Never expose daemon-private paths in filesystem errors.
+      throw new Error("Attachment upload failed.");
+    } finally {
+      upload.writing = false;
+      upload.lastActivity = Date.now();
+      if (this.#pending.get(sendId) !== upload) await discardUpload(upload);
+    }
+  }
+
+  take(sendId: unknown, references: unknown): UploadedAttachmentRef[] {
+    if (typeof sendId !== "string")
+      throw new Error("Invalid attachment reference.");
+    const upload = this.#pending.get(sendId);
+    if (
+      !upload ||
+      upload.writing ||
+      upload.current ||
+      !Array.isArray(references) ||
+      !references.length ||
+      references.length !== upload.completed.length ||
+      upload.completed.some(({ transferId, name, title }, i) => {
+        const ref = references[i];
+        return (
+          ref?.transferId !== transferId ||
+          ref.name !== name ||
+          ref.title !== title ||
+          Object.keys(ref).some(
+            (key) => !["transferId", "name", "title"].includes(key),
+          )
+        );
+      })
+    )
+      throw new Error("Invalid attachment reference.");
+    this.#pending.delete(sendId);
+    return upload.completed;
+  }
+
+  async close() {
+    for (const upload of this.#pending.values())
+      await upload.current?.file.close().catch(() => {});
+    this.#pending.clear();
+    if (this.#ready)
+      await rm(this.#directory, { recursive: true, force: true });
+  }
+}
+
 interface CommandRoute<C> {
   session: string;
   secret: Buffer;
   caller: C;
+  uploads?: SessionUploads;
   directory: string;
   watcher: FSWatcher;
   pending: Set<Promise<void>>;
@@ -63,6 +273,7 @@ export class CommandReceiver<C = Caller> {
   readonly #routes = new Map<string, CommandRoute<C>>();
   readonly #cleanup = new Set<Promise<void>>();
   #commands?: CommandDirectories;
+  #uploadRoot?: string;
   readonly execute: (
     caller: C,
     argv: unknown,
@@ -74,6 +285,8 @@ export class CommandReceiver<C = Caller> {
   async listen(root: string): Promise<void> {
     this.#commands = new CommandDirectories(root);
     await this.#commands.initialize();
+    // Failure to secure staging must not disable unrelated Terminal sessions.
+    this.#uploadRoot = await initializeUploads(root).catch(() => undefined);
   }
   /** Prepare paths for CLI arguments and instructions without authorizing setup. */
   async prepare(base?: string) {
@@ -108,6 +321,9 @@ export class CommandReceiver<C = Caller> {
     const secret = randomBytes(32);
     const route: CommandRoute<C> = {
       caller,
+      uploads: this.#uploadRoot
+        ? new SessionUploads(this.#uploadRoot, session)
+        : undefined,
       session,
       secret,
       directory,
@@ -236,7 +452,16 @@ export class CommandReceiver<C = Caller> {
     }
   }
   async #handle(route: CommandRoute<C>, input: string): Promise<CommandResult> {
-    let envelope: { session?: unknown; auth?: unknown; argv?: unknown };
+    let envelope: {
+      session?: unknown;
+      auth?: unknown;
+      argv?: unknown;
+      json?: unknown;
+      upload?: UploadChunk;
+      abortUpload?: unknown;
+      sendId?: unknown;
+      attachments?: unknown;
+    };
     try {
       envelope = JSON.parse(input);
     } catch {
@@ -245,8 +470,64 @@ export class CommandReceiver<C = Caller> {
     if (this.#authenticatedRoute(envelope) !== route)
       return { ok: false, text: "Unauthorized iori call." };
     try {
-      return await this.execute(route.caller, envelope.argv, route.session);
+      const { argv, json, upload, sendId, attachments, abortUpload } = envelope;
+      const hasAttachments = attachments !== undefined || sendId !== undefined;
+      if (upload !== undefined || hasAttachments || abortUpload !== undefined) {
+        if (
+          !route.caller ||
+          typeof route.caller !== "object" ||
+          !("conversation" in route.caller)
+        )
+          throw new Error("Attachments require an iori team.");
+        if (!route.uploads) throw new Error("Attachment storage unavailable.");
+        if (abortUpload !== undefined) {
+          if (
+            typeof abortUpload !== "string" ||
+            upload !== undefined ||
+            hasAttachments ||
+            argv !== undefined
+          )
+            throw new Error("Invalid attachment upload.");
+          await route.uploads.abort(abortUpload);
+          return { ok: true, text: "" };
+        }
+        if (upload !== undefined) {
+          if (!upload || argv !== undefined || hasAttachments)
+            throw new Error("Invalid attachment upload.");
+          return await route.uploads.receive(upload);
+        }
+      }
+      // Never forward a caller-supplied object as a resolved daemon command.
+      if (
+        !Array.isArray(argv) ||
+        (json !== undefined && typeof json !== "boolean")
+      )
+        throw new Error("Invalid command arguments.");
+      const command: ReceivedCommand = { argv };
+      if (argv[0] === "read" && json !== undefined)
+        command.jsonRequested = json;
+      if (hasAttachments) {
+        if (!["delegate", "send", "ask", "report"].includes(argv[0]))
+          throw new Error("Unexpected attachments.");
+        command.attachments = route.uploads!.take(sendId, attachments);
+      }
+      try {
+        return await this.execute(
+          route.caller,
+          command.attachments || command.jsonRequested !== undefined
+            ? command
+            : argv,
+          route.session,
+        );
+      } finally {
+        // The handler has finished copying (or rejected) this single-use batch.
+        // Retirement retries cleanup if an open file could not yet be removed.
+        for (const file of command.attachments ?? [])
+          await rm(file.tempPath, { force: true }).catch(() => {});
+      }
     } catch (error) {
+      if (typeof envelope.upload?.sendId === "string")
+        await route.uploads?.abort(envelope.upload.sendId);
       return commandFailure(error);
     }
   }
@@ -275,7 +556,10 @@ export class CommandReceiver<C = Caller> {
     const cleanup = (async () => {
       await route.scan;
       await Promise.all(route.pending);
-      await this.#commands!.remove(route.directory);
+      await Promise.all([
+        route.uploads?.close(),
+        this.#commands!.remove(route.directory),
+      ]);
     })();
     this.#cleanup.add(cleanup);
     void cleanup.catch(() => {}).finally(() => this.#cleanup.delete(cleanup));

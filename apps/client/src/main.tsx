@@ -6,6 +6,7 @@ import App from "./App";
 import { useIsMobile } from "./hooks/use-mobile.ts";
 import { useWebViewport } from "./hooks/use-web-viewport.ts";
 import { FileTransferDialogs } from "./files/FileUploads.tsx";
+import { PopoutHistoryApp } from "./teams/history/PopoutHistoryApp.tsx";
 import { PopoutFilesApp } from "./PopoutFilesApp.tsx";
 import { native } from "./native.ts";
 import { readWebInvitation } from "./web-session.ts";
@@ -40,8 +41,7 @@ for (const type of ["dragover", "drop"]) {
 }
 
 // A Files View moved out of the workspace opens in a window of its own.
-const popoutFiles =
-  new URLSearchParams(window.location.search).get("popout") === "files";
+const popout = new URLSearchParams(window.location.search).get("popout");
 
 const client = (
   <>
@@ -58,11 +58,13 @@ function ClientViewport({ children }: { children: ReactNode }) {
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    {!native.isProductWeb && popoutFiles ? (
+    {!native.isProductWeb && popout === "files" ? (
       <PopoutFilesApp />
     ) : (
       <ClientViewport>
-        {native.isProductWeb ? (
+        {!native.isWebRuntime && popout === "task-history" ? (
+          <PopoutHistoryApp />
+        ) : native.isProductWeb ? (
           <WebRegistrationGate initialCode={initialCode}>
             {filesTabId === undefined ? (
               client

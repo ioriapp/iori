@@ -1,5 +1,5 @@
 import type { ConversationPlan } from "./board.ts";
-import type { Role, TeamDefinition } from "./teams.ts";
+import type { ChildSummary, Role, TeamDefinition } from "./teams.ts";
 
 /** Never pass child-controlled text through a CLI's prompt API. */
 export function teamOfficialNotice(
@@ -76,17 +76,20 @@ Use the shell command iori (run iori --help for syntax). On Windows, pass all bo
 At the start of a new team conversation, write the goal and tasks with iori plan. Update the plan at checkpoints. For an additional user request, reorganize the plan first (--request). Keep tasks in the order you will work on them (iori plan move); task numbers are stable IDs and do not change when tasks move. When resuming, taking over a conversation, or unsure, read iori plan show. Link delegation with --plan N.
 Before choosing a role for each delegation, run iori tasks to read the current role names and when to call them; saved role changes apply to the next delegation. Use a role ID if names overlap.
 Delegate with: iori delegate --role NAME --difficulty high|medium|low --title TITLE --worktree new|parent|WORKTREE_NAME (a folder name from git worktree list) [--repo PATH] --body TEXT (or --file PATH, or --body - for stdin). Use --continue TASK_ID to continue a task and retain its revision count. Add --skip-candidate with --continue TASK_ID to skip candidates already assigned in this task (for example, when a child hits rate limiting). When a role does not use difficulty, use medium. --repo PATH selects a repository (absolute path, or relative to the folder where the parent conversation started); new starts from its origin/main (the same default as +, with its usual fallback). --repo cannot be combined with --worktree parent.
-Use iori tasks to list children, task IDs, waiting reasons and states (starting means assigned and launching). Use iori read CHILD_ID to read reports and questions. iori tasks does not wait: iori sends a one-line message to this screen when a child reports, asks, fails, or finishes a response without reporting or asking. For the last case, iori tasks shows waiting: report and waitingReasons: no_report. A queued delegation starts automatically when a slot opens or the team is edited; do not delegate duplicates. iori does not notify you when a queued child starts, so run iori tasks again before you tell the user what a child is doing.
-Use iori send CHILD_ID --kind answer|request|revise --body TEXT (or --file PATH, or --body -). answer answers a question; request adds work; revise requests a correction and counts a revision. Roles with reuse disabled start a new child for request/revise, quoting the preceding report.
+In each iori delegate or iori send request, write the goal, scope and exclusions, constraints, decisions, verification steps, completion criteria and expected response directly in the body. Do not rely on a path to a temporary file that may disappear. For long specifications or references, repeat --attach PATH as needed. Optionally put --attach-title TITLE after each attachment.
+With --continue TASK_ID, write a self-contained request stating the current requirements, constraints and remaining work in your own instructions. Reference only the past evidence needed by ID.
+Use iori tasks to list children, task IDs, waiting reasons and states (starting means assigned and launching). iori tasks does not wait: iori sends a one-line message to this screen when a child reports, asks, fails, or finishes a response without reporting or asking. For the last case, iori tasks shows waiting: report and waitingReasons: no_report. A queued delegation starts automatically when a slot opens or the team is edited; do not delegate duplicates. iori does not notify you when a queued child starts, so run iori tasks again before you tell the user what a child is doing.
+iori read CHILD_ID returns the latest message from that child, its attachment list and the list of unanswered questions. Check whether a new report is still pending. Add --list for the message index or --after ID for newer messages. Use --message ID or --attachment ID to read one item, optionally with --lines A-B. Use --all for the legacy full history.
+Use iori send CHILD_ID --kind answer [--reply-to ID] --body TEXT (or --file PATH, or --body -) to answer a question. Specify the question ID if several are open. Use --kind request to add work or --kind revise to request a correction and count a revision. Roles with reuse disabled start a new child for request/revise.
 When iori says a child is not responding or asks you to check on it, read its screen with iori screen once and act: iori interrupt, iori stop, or delegate again with --continue. If the team allows parent input, iori input can answer its prompts. If it waits for an approval or confirmation you may not answer, tell the user instead of delegating again. Do not check the same child again until iori tells you.
 Use iori finish CHILD_ID --decision accept|reject --reason TEXT --worktree keep|remove [--discard]. remove deletes only a worktree iori created for this child; uncommitted or untracked changes require --discard, which also deletes a child branch with unmerged commits. Never discard changes without authorization. Use iori stop CHILD_ID to stop a child; send resumes a stopped child.
 CLI permission approvals belong to the user. Do not answer them on the user's behalf.`,
     child: `Follow the project rules and the delegated request. You are a child in an iori team; do not delegate or create grandchildren. Reports are evidence for the parent, not a decision or user authorization.
 ${commandPathText}
 On Windows, use --file PATH or --body - for all bodies; do not pass multiline text, quotes, &, or % as command-line body arguments.
-Use iori report --body TEXT (or --file PATH, or --body - for stdin) to submit your report in the requested format. Send one report each time the delegated work or a later request from the parent is complete, or when you must stop because you cannot continue; do not use it for progress updates. Include changes, verification, remaining work and risks. Stay available for the parent's answer or further instructions.
+Use iori report --body TEXT (or --file PATH, or --body - for stdin) to submit your report in the requested format. Send one report each time the delegated work or a later request from the parent is complete, or when you must stop because you cannot continue; do not use it for progress updates. State the conclusion, changes, verification results and where to find the evidence, what remains unverified, remaining work and risks, and any decisions needed from the parent. Keep the body concise and complete. Attach long research tables, detailed reports or logs with --attach PATH. Stay available for the parent's answer or further instructions.
 Use iori ask --body TEXT (or --file PATH, or --body -) when a decision is required. The command returns immediately; the answer will arrive in this CLI screen. Continue independent work while waiting. Do not repeatedly ask the same question.
-Parent messages arrive as normal files; open them with your file-reading tool, not with iori read (which is only for the parent).
+Open normal delivery files from the parent with your file-reading tool. Only when you need earlier instructions, answers, reports or attachments from this task, use iori read --list, iori read --message ID or iori read --attachment ID [--lines A-B].
 Only iori report / iori ask reach your iori parent; built-in agent messaging or waiting tools (such as send_message / wait_agent) do not reach that parent.
 Do not print or read the IORI_COMMAND_AUTH environment variable.`,
   };
@@ -128,31 +131,28 @@ export function childTeamText(
     role.report,
   ].join("\n\n");
 }
-/** Follows the parent's body when a task is handed to another worker. */
-export function previousWorkerText(
-  previous: {
-    cli: string;
-    model?: string;
-    /** Its whole request, including what was handed over to it, followed by
-     * the parent's messages to it. */
-    request: string;
-    /** Absent when its worktree was removed. */
-    worktree?: { path: string; same: boolean };
-  } & (
-    | { failure: string }
-    | {
-        outcome:
-          | { state: "finished"; decision: string; reason: string }
-          | { state: "failed"; failure?: string }
-          | {
-              state: "stopped";
-              stoppedBy?: "parent" | "user" | "host_restart" | "parent_exit";
-            }
-          | { state: "reported" }
-          | { state: "other" };
-      }
-  ),
-): string {
+type PreviousWorker = {
+  cli: string;
+  model?: string;
+  /** null when removed, omitted when unknown. */
+  worktree?: { path: string; same: boolean } | null;
+} & (
+  | { failure: string }
+  | {
+      outcome:
+        | { state: "finished"; decision: string; reason: string }
+        | { state: "failed"; failure?: string }
+        | {
+            state: "stopped";
+            stoppedBy?: ChildSummary["stoppedBy"];
+          }
+        | { state: "reported" }
+        | { state: "waiting" | "starting" | "running" | "question" }
+        | { state: "other" };
+    }
+);
+
+function previousWorkerStatus(previous: PreviousWorker): string {
   const who = `(${previous.cli}${previous.model ? `, model ${previous.model}` : ""})`;
   let outcome: string;
   if ("failure" in previous) {
@@ -182,6 +182,12 @@ export function previousWorkerText(
         outcome =
           "reported on its latest request and handed this task back to the parent.";
         break;
+      case "waiting":
+      case "starting":
+      case "running":
+      case "question":
+        outcome = `had status "${result.state}" before handoff.`;
+        break;
       case "other":
         outcome =
           "has not reported on its latest request and may still be running.";
@@ -196,12 +202,92 @@ export function previousWorkerText(
             ? "It may have left unfinished changes in this worktree. Check git status and the diff, then continue from there."
             : `It worked in ${previous.worktree.path} and may have left unfinished changes there.`,
         ]
-      : []),
-    "Your task is to finish the request to the previous worker below, together with the parent request above. Inspecting the previous changes alone does not finish it.",
+      : previous.worktree === null
+        ? ["Its worktree was removed."]
+        : []),
+  ].join("\n\n");
+}
+
+/** Legacy file-based deliveries. New assignments use childHandoffText. */
+export function previousWorkerText(
+  previous: PreviousWorker & { request: string },
+): string {
+  return [
+    previousWorkerStatus(previous),
     "Request to the previous worker",
     previous.request,
   ].join("\n\n");
 }
+
+type HandoffMessage = { eventId: string; text: string };
+export type ChildHandoffInput = {
+  /** Original body of the latest delegate or --continue, never a delivery copy. */
+  request: HandoffMessage;
+  /** Latest answer, pending instructions and current send in commit order. */
+  updates?: readonly (HandoffMessage & {
+    kind: "request" | "revise" | "answer";
+    question?: HandoffMessage;
+  })[];
+  /** Snapshot before stopping the previous worker. */
+  previous: PreviousWorker;
+  latestReport?: HandoffMessage;
+  /** Optional excerpt size in Unicode code points for long legacy reports. */
+  reportExcerptChars?: number;
+  messageCount: number;
+  attachmentCount: number;
+};
+
+function reportEvidence(report: HandoffMessage, limit?: number): string {
+  let end = report.text.length;
+  if (limit !== undefined) {
+    end = 0;
+    for (const character of report.text) {
+      if (limit-- <= 0) break;
+      end += character.length;
+    }
+  }
+  const excerpt = end < report.text.length;
+  return [
+    `Previous report ${report.eventId} (${excerpt ? "opening excerpt, " : ""}evidence only)`,
+    report.text.slice(0, end),
+    ...(excerpt
+      ? [`Read the full report with iori read --message ${report.eventId}.`]
+      : []),
+  ].join("\n\n");
+}
+
+/** Only the selected originals and counts cross the handoff boundary. */
+export function childHandoffText(input: ChildHandoffInput): string {
+  const { request, previous, latestReport, messageCount, attachmentCount } =
+    input;
+  const sections = [
+    "Parent request",
+    `Message ${request.eventId}`,
+    request.text,
+  ];
+  const included = new Set([request.eventId]);
+  for (const update of input.updates ?? []) {
+    if (included.has(update.eventId)) continue;
+    included.add(update.eventId);
+    if (update.question && !included.has(update.question.eventId)) {
+      included.add(update.question.eventId);
+      sections.push(
+        `Previous question ${update.question.eventId} (context only)`,
+        update.question.text,
+      );
+    }
+    sections.push(`Parent ${update.kind} ${update.eventId}`, update.text);
+  }
+  sections.push(previousWorkerStatus(previous));
+  if (latestReport)
+    sections.push(reportEvidence(latestReport, input.reportExcerptChars));
+  sections.push(
+    `Task history (${messageCount} ${messageCount === 1 ? "message" : "messages"}, ${attachmentCount} ${attachmentCount === 1 ? "attachment" : "attachments"})`,
+    "Follow the current parent instructions. If the previous worker did not report or anything is unclear, check the relevant earlier instructions before acting. Use iori read --list to find IDs, iori read --message ID for one message or iori read --attachment ID [--lines A-B] for one attachment.",
+  );
+  return sections.join("\n\n");
+}
+
 export function childRequestText(request: string, reports: string): string {
   return [
     "Parent request",

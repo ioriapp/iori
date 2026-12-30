@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
-import { longPress } from "./fixtures/browser.ts";
+import { centeredDialogFrame, longPress } from "./fixtures/browser.ts";
 import {
   type App,
   expect,
@@ -303,13 +303,13 @@ test(
     const searchPosition = await measure(search);
     const cancel = await measure(button(picker, "Cancel"));
     const list = picker.getByRole("tabpanel").locator("[aria-busy]");
-    const { height } = (await picker.boundingBox())!;
+    const frame = await centeredDialogFrame(picker);
     const { y } = await measure(list);
     const rowWidth = (await picker.getByRole("status").boundingBox())!.width;
     const checkLayout = async () => {
       await tabsUnmoved();
       await cancel.expectUnmoved();
-      expect((await picker.boundingBox())!.height).toBe(height);
+      expect(await picker.boundingBox()).toEqual(frame);
       expect((await list.boundingBox())!.y).toBe(y);
       await expect(list).toHaveJSProperty("clientWidth", rowWidth);
     };
@@ -687,6 +687,7 @@ for (const warning of [false, true]) {
       await page.getByRole("menuitem", { name: "Delete worktree" }).click();
       const dialog = page.getByRole("dialog", { name: "Delete worktree?" });
       await expect(dialog.getByText("Loading", { exact: true })).toBeVisible();
+      await centeredDialogFrame(dialog);
       const initial = await removalFrame(dialog);
       await app.faults.clear();
       await expect(
@@ -699,6 +700,58 @@ for (const warning of [false, true]) {
     },
   );
 }
+
+test(
+  "worktree作成で候補の読み込みと長い指示の入力後も中央の枠と右列、下端の操作を保つ",
+  desktop,
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    await app.open(page);
+    await openFolder(page, app);
+    await app.faults.hold("worktrees.options");
+    await button(page, "New worktree").click();
+    const dialog = page.getByRole("dialog", { name: "New worktree" });
+    const create = button(dialog, "Create worktree");
+    await expect(create).toBeDisabled();
+    const frame = await centeredDialogFrame(dialog);
+    await app.faults.clear();
+    await expect(create).toBeEnabled();
+    expect(await dialog.boundingBox()).toEqual(frame);
+
+    const instruction = dialog.getByRole("textbox", {
+      name: "First instruction (optional)",
+    });
+    const fields = [
+      dialog.getByRole("heading", { name: "New worktree", exact: true }),
+      dialog.getByRole("textbox", { name: "Name (optional)" }),
+      dialog.getByRole("combobox", { name: "Base branch" }),
+      dialog.getByRole("textbox", {
+        name: "Command to run after creating a worktree",
+      }),
+    ];
+    const actions = [
+      button(dialog, "Cancel"),
+      button(dialog, "Here (without a worktree)"),
+      create,
+    ];
+    const initial = await boxes(...fields, ...actions);
+    const draft = Array.from(
+      { length: 30 },
+      (_, i) => `Check change ${i + 1}`,
+    ).join("\n");
+    await instruction.fill(draft);
+    await expect(instruction).toHaveValue(draft);
+    const { x, width } = (await instruction.boundingBox())!;
+    for (const field of fields) {
+      await expect(field).toBeInViewport({ ratio: 1 });
+      expect((await field.boundingBox())!.x).toBeGreaterThanOrEqual(x + width);
+    }
+    for (const action of actions)
+      await expect(action).toBeInViewport({ ratio: 1 });
+    expect(await dialog.boundingBox()).toEqual(frame);
+    expect(await boxes(...fields, ...actions)).toEqual(initial);
+  },
+);
 
 test.describe("Client更新後の起動", () => {
   test.use({ clientUpdates: true });

@@ -1,9 +1,9 @@
 {
   "inputs": {
-    "Cargo.lock": "8aa40d413948f76c70aa62749f3ea144e548ac975a0d759ccdde99c30b2468a1",
+    "Cargo.lock": "13cb9520f76172c7d99a9f698757094bf267f6c550954d1ad1740f0327c871e2",
     "Cargo.toml": "d5e44ea04c2b2e2febee2d9fe2615ef71d7055c14c94f284452a1e8a251d6ba1",
     "apps/host/native/Cargo.toml": "e78277818174b86baf06268f1961be5cc99475e92f7dcfd48ab5c283ef74e854",
-    "apps/host/terminal-native/Cargo.toml": "9fb4b752358f088a7ce362fee2b1cb2035904e22b0657aa3bbfe30ccbda31873",
+    "apps/host/terminal-native/Cargo.toml": "ca0c3619db8ee446dc959d8f580386d3f6a90a2340249396a94d4932287f5569",
     "crates/iori-iroh-config/Cargo.toml": "8922013ae58173d5f63aef308ed7a800175bd9acbf5458a572343652effb2a52",
     "crates/iori-client-core/Cargo.toml": "9c9130b1dcf21542e7c834672e31e9a4a8f616b5f6cff1206befad5593710ee5",
     "apps/web/Cargo.toml": "2da8736ec4106ecd184f5581fe39a27493abd1f385b4bbc63d4bc646969d03bc",

@@ -328,7 +328,8 @@ test("停止した子の再開には元の候補と現在の役割の同時実�
       "--body",
       "Continue.",
     ]);
-    assert.doesNotMatch(resumed.text, /waiting/u);
+    assert.notEqual(resumed.data.state, "waiting");
+    assert.equal(resumed.data.waiting, undefined);
     await events.waitFor(
       (event) =>
         event.type === "teams.child.updated" &&

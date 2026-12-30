@@ -82,6 +82,7 @@ export type App = Started & {
   ): Promise<number>;
   faults: {
     fail(method: string): Promise<void>;
+    dropResponse(method: RequestMethod): Promise<void>;
     hold(method: string, options?: { hostKey: string }): Promise<void>;
     holdNative(command: string): Promise<void>;
     clear(): Promise<void>;
@@ -411,6 +412,7 @@ export const test = base.extend<Fixtures>({
         faults: realClient
           ? {
               fail: unsupported("app.faults.fail"),
+              dropResponse: unsupported("app.faults.dropResponse"),
               hold: unsupported("app.faults.hold"),
               holdNative: unsupported("app.faults.holdNative"),
               clear: unsupported("app.faults.clear"),
@@ -420,6 +422,12 @@ export const test = base.extend<Fixtures>({
                 call("fault", {
                   deviceId: descriptor.deviceId,
                   action: "fail",
+                  args: [method],
+                }),
+              dropResponse: (method) =>
+                call("fault", {
+                  deviceId: descriptor.deviceId,
+                  action: "dropResponse",
                   args: [method],
                 }),
               hold: (...args) =>

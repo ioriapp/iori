@@ -1,3 +1,4 @@
+import { taskHistory } from "./fixtures/task-history.ts";
 import { createTeam } from "./fixtures/journeys.ts";
 import {
   test,
@@ -53,6 +54,9 @@ test(
     await firstRow.getByRole("button").first().click();
     const firstTerminal = await terminalId(visibleTerminal(page));
     await app.terminalText(firstTerminal, "ACTOR_PROMPT:");
+    const originalOutput = 'ACTOR_INPUT:"Initial review complete."';
+    await app.input(firstTerminal, "Initial review complete.\r");
+    await app.terminalText(firstTerminal, originalOutput);
 
     // The role does not reuse a child, so a revision hands the task to a new child.
     await page.locator(`[data-iori-terminal-row="${parent}"]`).click();
@@ -69,18 +73,25 @@ test(
     );
     await nextRow.getByRole("button").first().click();
     const nextTerminal = await terminalId(visibleTerminal(page));
-    expect(nextTerminal).not.toBe(firstTerminal);
+    await expect(
+      page.getByRole("tab", { name: /Worker · Handoff work/ }),
+    ).toHaveCount(2);
     await app.terminalText(nextTerminal, "ACTOR_PROMPT:");
 
     await page.getByRole("button", { name: "New tab", exact: true }).click();
     await page.locator('[data-iori-action="workspace-open-board"]').click();
     await page.locator('[data-iori-action="board-finished"]').click();
-    const handedOff = page.locator(`[data-iori-board-agent="${firstChild}"]`);
-    await handedOff.getByRole("button", { expanded: false }).click();
-    const openParent = handedOff.getByRole("button", {
+    const handedOff = page
+      .locator("[data-iori-board-agent]")
+      .getByRole("button", { name: /Handoff work.*Stopped/ });
+    await handedOff.click();
+    const history = taskHistory(page);
+    const openParent = history.getByRole("button", {
       name: "Open orchestrator conversation",
     });
     await expect(openParent).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(handedOff).toBeFocused();
     await page.locator('[data-iori-action="board-menu"]').click();
     await page
       .getByRole("menuitem", { name: "Hand off to a new session…" })
@@ -88,23 +99,23 @@ test(
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("button", { name: "Stop and hand off" }).click();
     await expect(dialog).toBeHidden();
-    const row = page
-      .locator("[data-iori-terminal-row]")
-      .filter({ hasText: "Handoff team" });
-    await expect(row).not.toHaveAttribute("data-iori-terminal-row", parent);
-    const current = (await row.getAttribute("data-iori-terminal-row"))!;
+    await handedOff.click();
     await openParent.click();
-    await expect(visibleTerminal(page)).toHaveAttribute(
-      "data-iori-terminal-id",
-      current,
+    await app.terminalText(
+      await terminalId(visibleTerminal(page)),
+      "ACTOR_HANDOFF:",
     );
     await page.getByRole("tab", { name: "Board", exact: true }).click();
-    await handedOff
-      .getByRole("button", { name: "Open final screen", exact: true })
+    await handedOff.click();
+    await history
+      .getByRole("button", {
+        name: "Open Worker (1)’s final screen",
+        exact: true,
+      })
       .click();
-    await expect(visibleTerminal(page)).toHaveAttribute(
-      "data-iori-terminal-id",
-      firstTerminal,
+    await app.terminalText(
+      await terminalId(visibleTerminal(page)),
+      originalOutput,
     );
   },
 );

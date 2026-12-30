@@ -669,3 +669,88 @@ test("a checkpoint recovers the latest terminal metadata and screen without recr
     store.close();
   }
 });
+
+test("既存のチームのJSON表を残したまま履歴を移行し、会話の閉鎖と取り消しを同じ取引で反映する", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "iori-team-upgrade-"));
+  const path = join(root, "host.sqlite");
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const legacy = new DatabaseSync(path);
+  const rows = {
+    team_conversations: {
+      id: "conv",
+      terminalId: "parent",
+      teamId: "team",
+      teamVersion: 1,
+      cwd: root,
+      instructionFile: "parent.md",
+      parent: { id: "parent", cli: "cli", model: "", minimum: "", tools: [] },
+    },
+    team_tasks: {
+      id: "task",
+      conversation: "conv",
+      roleId: "role",
+      difficulty: "medium",
+      questions: 0,
+      revisions: [],
+    },
+    team_children: {
+      id: "child",
+      task: "task",
+      conversation: "conv",
+      roleId: "role",
+      difficulty: "medium",
+      title: "Task",
+      worktree: "parent",
+      requestFile: join(root, "team-files", "child", "request.md"),
+      questionFiles: [],
+      reportFiles: [],
+      state: "finished",
+      createdAt: 1,
+    },
+  };
+  try {
+    for (const [table, value] of Object.entries(rows)) {
+      legacy.exec(
+        `CREATE TABLE ${table} (id TEXT PRIMARY KEY,value_json TEXT NOT NULL)`,
+      );
+      legacy
+        .prepare(`INSERT INTO ${table} VALUES (?,?)`)
+        .run(value.id, JSON.stringify(value));
+    }
+  } finally {
+    legacy.close();
+  }
+  const store = new HostStore(path);
+  try {
+    await store.migrateLegacyRecords(50);
+    assert.deepEqual(store.teamConversations(), [rows.team_conversations]);
+    assert.deepEqual(store.teamTasks(), [rows.team_tasks]);
+    assert.deepEqual(store.teamChildren(), [rows.team_children]);
+    assert.throws(
+      () =>
+        store.transaction(() => {
+          store.markConversationClosed("conv", 60, "explicit");
+          throw new Error("rollback");
+        }),
+      /rollback/u,
+    );
+    assert.equal(store.teamConversation("conv")?.closedAt, undefined);
+    store.markConversationClosed("conv", 70, "explicit");
+  } finally {
+    store.close();
+  }
+  const reopened = new HostStore(path);
+  try {
+    await reopened.migrateLegacyRecords(100);
+    const page = reopened.queryTaskEvents("task");
+    assert.equal(page.events.length, 1);
+    assert.equal(page.events[0]?.contentStatus, "missing");
+    assert.deepEqual(reopened.teamConversation("conv"), {
+      ...rows.team_conversations,
+      closedAt: 70,
+      closedReason: "explicit",
+    });
+  } finally {
+    reopened.close();
+  }
+});

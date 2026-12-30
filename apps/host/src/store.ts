@@ -1,3 +1,6 @@
+import { dirname, resolve } from "node:path";
+import { createEventsStore } from "./teams/events-store.ts";
+import { createStorageCleanup } from "./teams/storage-cleanup.ts";
 import { createFinalScreensRepository } from "./store/final-screens.ts";
 import { openConnection } from "./store/connection.ts";
 export type { StoreContext, Mutation } from "./store/connection.ts";
@@ -24,6 +27,8 @@ import { createTerminalsRepository } from "./store/terminals.ts";
 function repositories(path: string) {
   const connection = openConnection(path);
   const teams = createTeamsRepository(connection);
+  const files = resolve(dirname(path), "team-files");
+  const readers = new Map<string, number>();
   const screens = createFinalScreensRepository(connection);
   return {
     publicTerminal(id: string) {
@@ -44,6 +49,8 @@ function repositories(path: string) {
     ...createSettingsRepository(connection),
     ...createSnippetsRepository(connection),
     ...teams,
+    ...createEventsStore(connection, teams, files, readers),
+    ...createStorageCleanup(connection, files, readers),
     ...screens,
     ...createTerminalsRepository(
       connection,

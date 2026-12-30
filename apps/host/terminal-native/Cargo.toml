@@ -10,6 +10,7 @@ name = "iori_terminal_native"
 crate-type = ["cdylib"]
 
 [dependencies]
+base64 = "=0.22.1"
 napi = "=3.14.2"
 napi-derive = "=3.6.12"
 notify = "=8.2.0"
@@ -18,6 +19,9 @@ uuid = { version = "=1.28.0", features = ["v4"] }
 
 [build-dependencies]
 napi-build = "=2.6.0"
+
+[target.'cfg(unix)'.dependencies]
+libc = "=0.2.190"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "=0.61.2", features = [

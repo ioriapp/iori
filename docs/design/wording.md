@@ -298,6 +298,121 @@
 
 ## 操作と案内
 
+### worktreeの作成を取り消すとき
+
+「破棄して閉じる」（`worktree.discard`）は、編集中の入力を破棄して作成画面も閉じる操作に使う。
+
+| English                       | 日本語                         |
+| ----------------------------- | ------------------------------ |
+| Your input will not be saved. | 入力した内容は保存されません。 |
+| Discard                       | 破棄して閉じる                 |
+
+### BoardとRecordsのタスクの履歴
+
+VS Codeの履歴（History）・メッセージ（Message）・添付ファイル（Attachments）、Microsoftの見出し（Heading）・バイナリファイル（Binary file）に合わせる。件数バッジだけは「添付」と略す。送信者・宛先でチームの統括役を示すときは「Orchestrator」を使う。「送信待ち」と「Orchestratorへの通知を保留中」は、メッセージと通知のどちらを待っているかで使い分ける。
+
+| English                           | 日本語                                         |
+| --------------------------------- | ---------------------------------------------- |
+| History                           | 履歴                                           |
+| Message                           | メッセージ                                     |
+| Task history                      | タスクの履歴                                   |
+| Message list                      | メッセージ一覧                                 |
+| Back to message                   | メッセージに戻る                               |
+| Messages without timestamps       | 時刻の記録がないメッセージ                     |
+| Current instructions              | 今回の指示                                     |
+| Quote from previous agent         | 前の担当からの引用                             |
+| Copy quote                        | 引用をコピー                                   |
+| Copy attachment                   | 添付ファイルをコピー                           |
+| Copy message                      | メッセージをコピー                             |
+| Copy code                         | コードをコピー                                 |
+| 1 new message                     | 新しいメッセージ 1件                           |
+| {count} new messages              | 新しいメッセージ {count}件                     |
+| Attachments {count}               | 添付 {count}                                   |
+| Attachments                       | 添付ファイル                                   |
+| Message deleted                   | メッセージは削除済み                           |
+| Attachment deleted                | 添付ファイルは削除済み                         |
+| No message body was recorded.     | 本文は記録されていません。                     |
+| Message not found                 | メッセージが見つかりません                     |
+| Attachment not found              | 添付ファイルが見つかりません                   |
+| Binary file                       | バイナリファイル                               |
+| Permission denied                 | 権限がありません                               |
+| Connection lost                   | 切断                                           |
+| Could not load.                   | 読み込めませんでした。                         |
+| Some long lines were truncated.   | 行が長すぎるため一部を省略して表示しています。 |
+| Load more lines                   | さらに読み込む                                 |
+| Maximize                          | 最大化                                         |
+| Unmaximize                        | 最大化を解除                                   |
+| Open in a separate window         | 別ウィンドウで開く                             |
+| Open {agent}’s Terminal           | {agent}のTerminalを開く                        |
+| Open {agent}’s final screen       | {agent}の最後の画面を開く                      |
+| {role} ({order})                  | {role}（{order}人目）                          |
+| Orchestrator notification pending | Orchestratorへの通知を保留中                   |
+| Pending delivery                  | 送信待ち                                       |
+| Previous                          | 前                                             |
+| Next                              | 次                                             |
+| Decision                          | 判定                                           |
+| Headings                          | 見出し                                         |
+
+### Hostのストレージ
+
+Microsoftのストレージ（Storage）・保持期間（Retention period）を使う。「整理可能」「保護中」「対象外」は[削除の条件](settings.md#ストレージ)で区別する。「以前の差し戻しメッセージ」は自動削除から保護する旧形式の差し戻しに限る。「自動削除しない」は期間を選ぶ欄で自動削除を無効にする選択肢。
+
+| English                                                 | 日本語                                                 |
+| ------------------------------------------------------- | ------------------------------------------------------ |
+| Storage                                                 | ストレージ                                             |
+| Task messages and attachments                           | タスクのメッセージと添付ファイル                       |
+| Storage location                                        | 保存場所                                               |
+| Storage used                                            | 使用容量                                               |
+| This Host does not support storage management.          | このHostはストレージの管理に対応していません。         |
+| Reclaimable                                             | 整理可能                                               |
+| Protected                                               | 保護中                                                 |
+| Excluded                                                | 対象外                                                 |
+| Messages and attachments older than the selected period | 指定した期間を過ぎたメッセージと添付ファイル           |
+| Files not linked to records eligible for deletion       | 削除対象の記録と結びつかないファイル                   |
+| Retention period                                        | 保持期間                                               |
+| 30 days                                                 | 30日                                                   |
+| 90 days (default)                                       | 90日（既定）                                           |
+| Never delete automatically                              | 自動削除しない                                         |
+| Expired messages and attachments                        | 期限を過ぎたメッセージと添付ファイル                   |
+| Delete manually                                         | 手動で削除                                             |
+| 1 task · {size}                                         | 1タスク · {size}                                       |
+| {count} tasks · {size}                                  | {count}タスク · {size}                                 |
+| (plus {size} of earlier revision requests)              | （ほかに以前の差し戻しメッセージ {size}）              |
+| Deletion period                                         | 削除対象の期間                                         |
+| Older than 30 days                                      | 30日より前                                             |
+| Older than 90 days                                      | 90日より前                                             |
+| Delete now…                                             | 今すぐ削除…                                            |
+| Change retention to {days} days and delete?             | 保持期間を{days}日に変更して削除しますか？             |
+| Delete expired messages and attachments?                | 期限を過ぎたメッセージと添付ファイルを削除しますか？   |
+| Delete saved messages and attachments?                  | 保存済みのメッセージと添付ファイルを削除しますか？     |
+| Cutoff date {date}                                      | 基準日 {date}                                          |
+| (older than 30 days)                                    | （30日より前）                                         |
+| (older than 90 days)                                    | （90日より前）                                         |
+| Messages {messages} · Attachments {attachments}         | メッセージ {messages}件 · 添付ファイル {attachments}件 |
+| Earlier revision request messages will not be deleted.  | 以前の差し戻しメッセージは削除されません。             |
+| Also delete earlier revision request messages           | 以前の差し戻しメッセージも削除                         |
+| This action cannot be undone.                           | この操作は元に戻せません。                             |
+| Deleting…                                               | 削除中…                                                |
+| Deleted {counts} ({size})                               | {counts}（{size}）を削除しました                       |
+| Files that could not be deleted: {count}                | 削除できなかったファイル {count}件                     |
+| Deletion targets changed. Review them again.            | 削除対象が変更されました。もう一度確認してください。   |
+| Not connected to this Host.                             | Hostに接続していません。                               |
+| Could not delete.                                       | 削除できませんでした。                                 |
+| This attachment cannot be displayed as text.            | この形式の添付ファイルはテキストとして表示できません。 |
+
+- Active or resumable conversations, items within the retention period and earlier revision requests
+  進行中の会話・再開可能・保持期間内・以前の差し戻しメッセージ
+- Not connected to this Host. History will reload automatically after reconnecting.
+  Hostに接続していません。再接続後に自動で再読み込みします。
+- When the retention period after closing the Orchestrator conversation expires, messages and attachments are automatically deleted, including those for tasks without a decision.
+  Orchestratorの会話を閉じてから保持期間が過ぎると、判定がないタスクも含めてメッセージと添付ファイルを自動で削除します。
+- Decisions and reasons, input, statistics and agents’ final screens will be kept.
+  判定と理由、入力、集計、子の最後の画面は残ります。
+- Messages and attachments are not automatically deleted after the Orchestrator conversation closes. You can delete them manually when needed.
+  Orchestratorの会話を閉じたあとも、メッセージと添付ファイルを自動では削除しません。必要なときに手動で削除できます。
+- Revision request messages recorded before this feature was added (protected by default)
+  この機能より前に記録された差し戻しメッセージ（既定では保護）
+
 ### GitとForge
 
 Gitの操作名はcommit・push・fetchの表記を保つ。「分岐」はVS Codeの`diverged`に合わせる。Draftを解除する操作と、レビュアーが承認する操作を区別する。

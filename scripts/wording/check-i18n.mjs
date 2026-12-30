@@ -34,6 +34,7 @@ function japanese(source) {
 const exceptions = new Map([
   // 確認ボタン・メニューの操作・設定の選択肢
   ["Don't save", "保存しない"],
+  ["Never delete automatically", "自動削除しない"],
   ["Do not connect", "接続しない"],
   ["Hide from pickers", "選択肢に表示しない"],
   ["Don't receive", "受け取らない"],
@@ -43,6 +44,9 @@ const exceptions = new Map([
   ["No items to display", "表示する項目はありません"],
   ["No staged changes", "ステージ済みの変更がありません"],
   ["File not found", "ファイルが見つかりません"],
+  ["Message not found", "メッセージが見つかりません"],
+  ["Attachment not found", "添付ファイルが見つかりません"],
+  ["Permission denied", "権限がありません"],
   ["This format cannot be displayed", "この形式は表示できません"],
   ["Unreadable", "読み取れません"],
   ["Could not verify", "確認できません"],

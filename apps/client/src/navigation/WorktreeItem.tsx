@@ -672,7 +672,11 @@ export function WorktreeItem({
         <Button
           variant="ghost"
           size="icon-xs"
-          className={workRowAction}
+          className={
+            plain
+              ? "text-muted-foreground hover:text-foreground"
+              : workRowAction
+          }
           aria-label={`${label} ${t("Menu")}`}
           data-iori-action="worktree-menu"
         >
@@ -891,7 +895,7 @@ export function WorktreeItem({
               aria-label={t(isMobile ? "New tab" : "Start CLI or team")}
               title={t(isMobile ? "New tab" : "Start CLI or team")}
               disabled={disconnected || removing}
-              className={cn("nav-folder-start", workRowAction)}
+              className="nav-folder-start text-muted-foreground hover:text-foreground"
               data-iori-action="folder-start-cli"
               data-iori-folder-path={folder.path}
               onClick={isMobile ? newTab : () => onCreate(host, folder)}

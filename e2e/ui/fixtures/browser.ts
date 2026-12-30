@@ -235,6 +235,15 @@ export async function putClipboardImage(page: Page, png: Buffer) {
   }, Array.from(png));
 }
 
+export async function centeredDialogFrame(dialog: Locator, top = 0) {
+  await expect(dialog).toBeInViewport({ ratio: 1 });
+  const viewport = dialog.page().viewportSize()!;
+  const frame = (await dialog.boundingBox())!;
+  expect(frame.x + frame.width / 2).toBe(viewport.width / 2);
+  expect(frame.y + frame.height / 2).toBe((top + viewport.height) / 2);
+  return frame;
+}
+
 export async function buttonTargetSize(target: Locator) {
   return target.evaluate((el) => {
     const rect = el.getBoundingClientRect();

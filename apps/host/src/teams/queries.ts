@@ -11,6 +11,7 @@ import {
   type RecordsData,
   type RecordsFilter,
   type TaskHistoryData,
+  type TeamParamsByMethod,
   type TaskRecord,
 } from "@iori/protocol";
 import { cliDefinitions, withCurrentCliIcon } from "../cli/definitions.ts";
@@ -451,6 +452,19 @@ export class TeamQueries {
           versions: team.versions.sort((a, b) => b - a),
         })),
     };
+  }
+  taskEvents(params: TeamParamsByMethod["teams.task.events"]) {
+    const { store, children, replyState } = this.#source;
+    const page = store.queryTaskEvents(params.taskId, params);
+    for (const participant of page.participants) {
+      const child = children.get(participant.childId);
+      if (child) participant.state = replyState(child);
+    }
+    const current = children.get(
+      this.#source.tasks.get(params.taskId)?.currentChild ?? "",
+    );
+    if (current) page.task.status = replyState(current);
+    return page;
   }
   async taskHistory(id: string, childId?: string): Promise<TaskHistoryData> {
     const { store, conversations, tasks } = this.#source;

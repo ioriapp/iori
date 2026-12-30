@@ -35,8 +35,17 @@ import type {
   BoardData,
   BoardSummary,
   RecordsData,
+  TaskContentData,
+  TaskContentSearchData,
+  TaskEventsData,
   TaskHistoryData,
 } from "./board.ts";
+import type {
+  TeamStorageInfo,
+  TeamStorageDeletePreview,
+  TeamStorageDeleteResult,
+  TeamStorageRetentionResult,
+} from "./team-storage.ts";
 
 const handoffResult = v.object({
   conversationId: identifier,
@@ -132,6 +141,30 @@ const boardFilter = v.pipe(
   ),
 );
 
+const taskContentTarget = {
+  taskId: identifier,
+  eventId: identifier,
+  attachmentId: v.optional(identifier),
+  section: v.optional(v.picklist(["body", "quoted"])),
+};
+const taskContent = v.pipe(
+  v.object({
+    ...taskContentTarget,
+    startLine: v.optional(integer(1)),
+    endLine: v.optional(integer(1)),
+  }),
+  v.check(
+    ({ startLine, endLine }) =>
+      startLine === undefined || endLine === undefined || startLine <= endLine,
+  ),
+);
+const storageDays = v.picklist([30, 90]);
+const retentionDays = v.nullable(storageDays);
+const storageDeleteFilter = {
+  olderThanDays: v.optional(storageDays),
+  includeLegacyRevisions: v.optional(v.boolean()),
+};
+
 const teamSource = schema(
   v.pipe(
     v.object({
@@ -182,6 +215,44 @@ export const teamMethods = {
   "teams.task.history": method(
     v.object({ taskId: identifier, childId: v.optional(identifier) }),
     hostResult<TaskHistoryData>(),
+  ),
+  "teams.task.events": method(
+    v.object({
+      taskId: identifier,
+      childId: v.optional(identifier),
+      beforeSeq: v.optional(integer(1)),
+      limit: v.optional(integer(1)),
+    }),
+    hostResult<TaskEventsData>(),
+  ),
+  "teams.task.content": method(taskContent, hostResult<TaskContentData>()),
+  "teams.task.search": method(
+    v.object({ ...taskContentTarget, query: v.string() }),
+    hostResult<TaskContentSearchData>(),
+  ),
+  "teams.storage.info": method(emptyParams, hostResult<TeamStorageInfo>()),
+  "teams.storage.retention.preview": method(
+    v.object({ retentionDays }),
+    hostResult<TeamStorageDeletePreview>(),
+  ),
+  "teams.storage.retention.set": method(
+    v.object({
+      retentionDays,
+      applyImmediately: v.optional(v.boolean()),
+      expectedGeneration: v.optional(identifier),
+    }),
+    hostResult<TeamStorageRetentionResult>(),
+  ),
+  "teams.storage.delete.preview": method(
+    v.object(storageDeleteFilter),
+    hostResult<TeamStorageDeletePreview>(),
+  ),
+  "teams.storage.delete": method(
+    v.object({
+      ...storageDeleteFilter,
+      expectedGeneration: v.optional(identifier),
+    }),
+    hostResult<TeamStorageDeleteResult>(),
   ),
   "teams.children": method(
     v.object({

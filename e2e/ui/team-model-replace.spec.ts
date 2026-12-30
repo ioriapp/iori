@@ -1,6 +1,7 @@
 import { fileURLToPath } from "node:url";
 import type { Page } from "@playwright/test";
 import { limitKey } from "../../packages/protocol/src/index.ts";
+import { centeredDialogFrame } from "./fixtures/browser.ts";
 import { createTeam } from "./fixtures/journeys.ts";
 import { expect, test, type App } from "./fixtures/test.ts";
 
@@ -358,9 +359,17 @@ test(
         makeDefault: false,
       });
     }
+    await app.faults.hold("automation.list");
     const dialog = await openSources(page, app);
     await page.getByRole("option", { name: "Studio CLI › atlas" }).click();
+    const frame = await centeredDialogFrame(dialog);
     await chooseTarget(page);
+    const loading = dialog.getByText("Loading Automations");
+    await expect(loading).toBeVisible();
+    expect(await dialog.boundingBox()).toEqual(frame);
+    await app.faults.clear();
+    await expect(loading).toBeHidden();
+    expect(await dialog.boundingBox()).toEqual(frame);
     await app.request("teams.save", {
       teamId: team.id,
       baseVersion: team.version,

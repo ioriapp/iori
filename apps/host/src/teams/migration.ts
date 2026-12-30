@@ -1,5 +1,13 @@
+import { randomUUID } from "node:crypto";
 import { readdir, rm } from "node:fs/promises";
-import { resolve } from "node:path";
+import { basename, resolve } from "node:path";
+import type { Connection } from "../store/connection.ts";
+import type {
+  createTeamsRepository,
+  createTaskJournal,
+  EventRecord,
+  EventFile,
+} from "../store/teams.ts";
 import type { HostStore } from "../store.ts";
 import { saveTerminalScreen } from "../store/final-screens.ts";
 import type { PtyScreen } from "../terminal/daemon/protocol.ts";
@@ -104,4 +112,200 @@ export async function migrateFinalScreens(
     return verified;
   });
   for (const id of migrated.keys()) await cleanup(id, true);
+}
+
+type HistoricalEvent = { record: EventRecord; files: EventFile[] };
+
+// Run before the manager accepts sends. A crash between tasks may leave a
+// complete task in the journal. Never re-import a native send as a legacy one.
+export async function migrateLegacyRecords(
+  connection: Connection,
+  teams: ReturnType<typeof createTeamsRepository>,
+  journal: ReturnType<typeof createTaskJournal>,
+  now: number,
+  inspectFile: (
+    path: string,
+    role: EventFile["role"],
+    owners: Set<string>,
+  ) => Promise<EventFile>,
+) {
+  const { database, transaction } = connection;
+  if (
+    database
+      .prepare(
+        "SELECT 1 FROM team_storage_settings WHERE migration_completed_at IS NOT NULL",
+      )
+      .get()
+  )
+    return;
+  const groups = Map.groupBy(teams.teamChildren(), (c) => c.task);
+  const exists = database.prepare(
+    "SELECT 1 FROM team_task_events WHERE task_id=? AND source_key=?",
+  );
+  for (const task of teams.teamTasks()) {
+    const children = (groups.get(task.id) ?? [])
+      .filter((c) => c.conversation === task.conversation)
+      .sort((a, b) => a.createdAt - b.createdAt);
+    const owners = new Set(children.map((c) => c.id));
+    // Older handoffs can quote the same report many times. Read it once and
+    // give each reference its own identity without retaining its text.
+    const inspected = new Map<string, EventFile>();
+    async function legacyFile(path: string, role: EventFile["role"]) {
+      const prior = inspected.get(path);
+      if (prior) return { ...prior, file_id: randomUUID(), role };
+      const file = await inspectFile(path, role, owners);
+      inspected.set(path, file);
+      return file;
+    }
+    const revisions = new Set(
+      task.revisions.map((r) => r.file).filter(Boolean),
+    );
+    const events: HistoricalEvent[] = [];
+    for (const [index, c] of children.entries()) {
+      const base = {
+        taskId: task.id,
+        conversationId: c.conversation,
+        childId: c.id,
+        candidate: c.candidate,
+        difficulty: c.difficulty,
+        sender: "orchestrator" as const,
+      };
+      function add(
+        source: string,
+        record: Pick<EventRecord, "kind"> & Partial<EventRecord>,
+        files: EventFile[] = [],
+      ) {
+        events.push({
+          record: {
+            ...base,
+            ...record,
+            sourceKey: JSON.stringify([c.id, source]),
+          },
+          files,
+        });
+      }
+      const pending = new Set([
+        ...(c.pendingMessageFiles ?? []),
+        ...(c.resumeFile ? [c.resumeFile] : []),
+      ]);
+      const files: EventFile[] = [];
+      if (c.requestFile && !revisions.has(c.requestFile))
+        files.push(await legacyFile(c.requestFile, "legacy_composite"));
+      for (const path of c.quotedReports ?? [])
+        files.push(await legacyFile(path, "quoted"));
+      add(
+        "request",
+        {
+          kind: index ? "handoff" : "delegated",
+          at: c.createdAt,
+          recipientChildId: c.id,
+          handoffFromChildId: c.handoffFrom,
+        },
+        files,
+      );
+      const messages = new Set([...(c.messageFiles ?? []), ...pending]);
+      for (const [i, path] of [...messages].entries()) {
+        const name = basename(path);
+        if (
+          name.startsWith("discard-") ||
+          revisions.has(path) ||
+          path === c.requestFile
+        )
+          continue;
+        const kind = name.startsWith("answer-")
+          ? "answer"
+          : name.startsWith("revise-")
+            ? "revise"
+            : "request";
+        add(
+          "message/" + i,
+          {
+            kind,
+            recipientChildId: c.id,
+            legacyRevision: kind === "revise",
+            deliveryStatus: pending.has(path) ? "pending" : undefined,
+          },
+          [await legacyFile(path, "message")],
+        );
+      }
+      for (const [kind, paths] of [
+        ["question", c.questionFiles],
+        ["report", c.reportFiles],
+      ] as const) {
+        for (const [i, path] of paths.entries()) {
+          add(
+            kind + "/" + i,
+            {
+              kind,
+              sender: "child",
+              parentNoticePending: c.parentNoticePending,
+            },
+            [await legacyFile(path, "message")],
+          );
+        }
+      }
+      for (const [i, entry] of (c.inputs ?? []).entries())
+        add("input/" + i, { kind: "input", at: entry.at, inputIndex: i });
+      if (c.decision) add("decision", { kind: "decision", at: c.decidedAt });
+    }
+    const seen = new Set<string>();
+    for (const [i, r] of task.revisions.entries()) {
+      if (r.file && seen.has(r.file)) continue;
+      if (r.file) seen.add(r.file);
+      const child = children.find((c) => c.id === r.child);
+      const original = r.file ? await legacyFile(r.file, "message") : undefined;
+      if (original?.content_status !== "available") {
+        // A composite request can be the last surviving copy of a revision.
+        // Protect that request without inferring a quotation from its text.
+        for (const { record, files } of events) {
+          if (
+            files.some((f) => f.role === "legacy_composite") &&
+            (record.childId === r.child ||
+              (record.at !== undefined && record.at >= r.at))
+          )
+            record.legacyRevision = true;
+        }
+      }
+      events.push({
+        record: {
+          taskId: task.id,
+          conversationId: task.conversation,
+          childId: r.child,
+          kind: "revise",
+          sender: "orchestrator",
+          recipientChildId: r.child,
+          at: r.at,
+          candidate: r.candidate,
+          deliveryStatus:
+            r.file &&
+            (child?.pendingMessageFiles?.includes(r.file) ||
+              child?.resumeFile === r.file)
+              ? "pending"
+              : undefined,
+          sourceKey: "revision/" + i,
+          legacyRevision: true,
+        },
+        files: original ? [original] : [],
+      });
+    }
+    // Stable sort preserves the array order for undated entries.
+    events.sort(
+      (a, b) => (a.record.at ?? Infinity) - (b.record.at ?? Infinity),
+    );
+    transaction(() => {
+      for (const { record, files } of events) {
+        if (!exists.get(task.id, record.sourceKey!))
+          journal.append(record, files);
+      }
+    });
+  }
+  transaction(() => {
+    for (const c of teams.teamConversations()) {
+      if (c.closedAt !== undefined && c.migrationGraceStartAt === undefined)
+        teams.putTeamConversation({ ...c, migrationGraceStartAt: now });
+    }
+    database
+      .prepare("UPDATE team_storage_settings SET migration_completed_at=?")
+      .run(now);
+  });
 }

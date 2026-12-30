@@ -382,8 +382,13 @@ for await (const line of input) {
     );
     const second = await read("transfers", "reports:");
     const reported = store.teamChildren().find((c) => c.id === worker.id)!;
-    assert.ok(second.includes(reported.reportFiles[0]!));
-    assert.ok(second.includes(reported.questionFiles[0]!));
+    assert.equal(store.teamConversation(conversation)?.closedAt, undefined);
+    for (const file of [reported.reportFiles[0]!, reported.questionFiles[0]!]) {
+      assert.ok(!second.includes(file));
+      assert.ok(
+        second.includes(store.messageReference(reported.task, file)!.eventId),
+      );
+    }
     const active = again.result.terminal.id;
     assert.equal(
       await terminals.sendCliInput(active, { sequence: "exit\r" }),
@@ -463,6 +468,7 @@ for await (const line of input) {
       preview: false,
     });
     assert.ok(closed.ok);
+    assert.ok(store.teamConversation(conversation)?.closedAt);
     assert.equal(store.terminal(active), undefined);
     assert.equal(store.terminal(latest), undefined);
     assert.equal(store.terminal(worker.terminalId!), undefined);

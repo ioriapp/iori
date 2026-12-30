@@ -46,6 +46,13 @@ function DialogOverlay({
   )
 }
 
+const workFrame = {
+  "work-compact": "h-94",
+  work: "h-140",
+  "work-tall": "h-175",
+  "work-wide": "h-175 w-[min(60rem,calc(100vw-2rem))] max-w-[calc(100vw-2rem)] sm:max-w-240",
+}
+
 function DialogContent({
   className,
   children,
@@ -53,18 +60,43 @@ function DialogContent({
   showCloseButton = true,
   closeDisabled = false,
   onOpenAutoFocus,
+  onCompositionStartCapture,
+  onCompositionEndCapture,
+  onBlurCapture,
+  onEscapeKeyDown,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
-  frame?: "confirm" | "work" | "work-compact" | "work-tall"
+  frame?: "confirm" | keyof typeof workFrame
   showCloseButton?: boolean
   closeDisabled?: boolean
 }) {
   const t = useUiTranslation()
+  const composing = React.useRef(false)
   return (
     <DialogPortal>
       <DialogOverlay />
       <DialogPrimitive.Content
+        onCompositionStartCapture={(event) => {
+          composing.current = true
+          onCompositionStartCapture?.(event)
+        }}
+        onCompositionEndCapture={(event) => {
+          composing.current = false
+          onCompositionEndCapture?.(event)
+        }}
+        onBlurCapture={(event) => {
+          composing.current = false
+          onBlurCapture?.(event)
+        }}
+        onEscapeKeyDown={(event) => {
+          if (composing.current || event.isComposing || event.keyCode === 229) {
+            event.preventDefault()
+            return
+          }
+          onEscapeKeyDown?.(event)
+        }}
         onOpenAutoFocus={(event) => {
+          composing.current = false
           onOpenAutoFocus?.(event)
           if (event.defaultPrevented) return
           const dialog = event.target as HTMLElement
@@ -99,7 +131,8 @@ function DialogContent({
         className={cn(
           "fixed top-1/2 left-1/2 z-(--z-modal) grid max-h-[calc(100dvh-2rem)] w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto rounded-lg border border-border bg-popover p-5 text-sm text-popover-foreground shadow-lg outline-none focus-visible:outline-none sm:max-w-md has-data-[slot=dialog-body]:flex has-data-[slot=dialog-body]:flex-col",
           frame !== "confirm" &&
-            "dialog-top dialog-full-screen flex w-[min(35rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden shadow-md sm:max-w-140 short-landscape:gap-2 short-landscape:py-2",
+            "dialog-full-screen flex w-[min(35rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden shadow-md sm:max-w-140 short-landscape:gap-2 short-landscape:py-2",
+          frame !== "confirm" && workFrame[frame],
           className
         )}
         {...props}
@@ -154,14 +187,22 @@ function DialogBody({
 
   React.useEffect(() => {
     if (!body) return
-    syncScrollable(body)
+    const content = body.closest<HTMLElement>('[data-slot="dialog-content"]')
     const resize = new ResizeObserver(() => syncScrollable(body))
-    resize.observe(body)
-    return () => {
+    // A fixed body can overflow when only its fields grow or are replaced.
+    const observeFields = () => {
       resize.disconnect()
-      body
-        .closest<HTMLElement>('[data-slot="dialog-content"]')
-        ?.removeAttribute("data-body-scrollable")
+      resize.observe(body)
+      for (const child of body.children) resize.observe(child)
+      syncScrollable(body)
+    }
+    observeFields()
+    const changes = new MutationObserver(observeFields)
+    changes.observe(body, { childList: true })
+    return () => {
+      changes.disconnect()
+      resize.disconnect()
+      content?.removeAttribute("data-body-scrollable")
     }
   }, [body, syncScrollable])
 

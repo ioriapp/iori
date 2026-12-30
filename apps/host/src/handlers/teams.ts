@@ -1,4 +1,4 @@
-import type { Response } from "@iori/protocol";
+import { ProtocolValidationError, type Response } from "@iori/protocol";
 import type { HostServices, MethodRequest, RequestContext } from "./context.ts";
 import { sendStreamResponse } from "../host-transport.ts";
 
@@ -39,6 +39,24 @@ export async function handleTeams(
           request.params.childId,
         ),
       };
+      break;
+    case "teams.task.events":
+    case "teams.task.content":
+    case "teams.task.search":
+    case "teams.storage.info":
+    case "teams.storage.retention.preview":
+    case "teams.storage.retention.set":
+    case "teams.storage.delete.preview":
+    case "teams.storage.delete":
+      try {
+        response = { ok: true, result: await taskRequest(host, request) };
+      } catch (error) {
+        if (!(error instanceof ProtocolValidationError)) throw error;
+        response = {
+          ok: false,
+          error: { code: error.code, message: error.message },
+        };
+      }
       break;
     case "teams.children":
       response = {
@@ -85,4 +103,39 @@ export async function handleTeams(
       return request satisfies never;
   }
   await sendStreamResponse(stream, response);
+}
+
+async function taskRequest(
+  host: HostServices,
+  request: MethodRequest<
+    | "teams.task.events"
+    | "teams.task.content"
+    | "teams.task.search"
+    | `teams.storage.${string}`
+  >,
+) {
+  const { store } = host;
+  switch (request.method) {
+    case "teams.task.events":
+      return host.teamManager.taskEvents(request.params);
+    case "teams.task.content":
+      return store.readTaskContent(request.params.taskId, request.params);
+    case "teams.task.search":
+      return store.searchTaskContent(request.params.taskId, request.params);
+    case "teams.storage.info":
+      return store.getStorageInfo();
+    case "teams.storage.retention.preview":
+      return store.previewStorageRetention(request.params);
+    case "teams.storage.delete.preview":
+      return store.previewStorageDelete(request.params);
+    case "teams.storage.retention.set":
+    case "teams.storage.delete": {
+      const result =
+        request.method === "teams.storage.retention.set"
+          ? await store.setStorageRetention(request.params)
+          : await store.deleteStorage(request.params);
+      host.events.publish({ type: "teams.storage.changed" });
+      return result;
+    }
+  }
 }

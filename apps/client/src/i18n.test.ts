@@ -38,7 +38,7 @@ test("日本語の状態とラベルは Board と共通の翻訳で一致する"
     Medium: "中",
     Low: "低",
     Delegated: "委譲",
-    Revise: "修正依頼",
+    Revise: "差し戻し",
     Handoff: "引き継ぎ",
     You: "あなた",
     Report: "報告",

@@ -434,13 +434,14 @@ export function Board({
               <BoardAgents
                 host={host}
                 conversationId={conversation.id}
+                terminals={terminals}
                 agents={agents}
                 roles={data.roles}
                 usage={data.usage}
                 now={now}
                 language={language}
                 t={t}
-                // Expanded history may still link to the pre-handoff parent.
+                // Task history may still link to the pre-handoff parent.
                 onOpenTerminal={(id, screen) =>
                   onOpenTerminal(screen ? id : (activeParent?.id ?? id), screen)
                 }

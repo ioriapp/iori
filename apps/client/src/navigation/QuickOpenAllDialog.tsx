@@ -378,8 +378,8 @@ export function QuickOpenAllDialog<T extends QuickOpenDisplayEntry>({
       className={cn(
         "flex translate-y-0 flex-col gap-0 overflow-hidden rounded-xl! p-0",
         isMobile
-          ? "inset-x-3 top-[calc(var(--iori-viewport-top,0px)+1.5rem)] right-3 left-3 h-[calc(var(--iori-viewport-height,100dvh)-3rem)] w-auto max-w-none translate-x-0 sm:max-w-none"
-          : "top-[12vh] h-[min(37rem,76dvh)] max-h-[76dvh] w-[min(42.5rem,calc(100vw-4rem))] max-w-170 sm:max-w-170",
+          ? "inset-x-3 right-3 left-3 h-[calc(var(--iori-viewport-height,100dvh)-3rem)] w-auto max-w-none translate-x-0 sm:max-w-none"
+          : "top-[calc(var(--dialog-start)+var(--dialog-space)*0.12)] h-148 max-h-[calc(var(--dialog-space)*0.76)] w-[min(42.5rem,calc(100vw-4rem))] max-w-170 sm:max-w-170",
       )}
     >
       <Command

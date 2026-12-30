@@ -74,6 +74,7 @@ export type SettingsSection =
   | "devices"
   | "integrations"
   | "browserPreview"
+  | "storage"
   | "commands"
   | "files"
   | "git"

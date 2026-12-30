@@ -14,6 +14,7 @@ import { parseForgeCommand, type ForgeCommand } from "../forge-commands.ts";
 import type {
   Caller as TeamCaller,
   CommandResult,
+  ReceivedCommand,
 } from "../terminal/daemon/command-receiver.ts";
 export { commandFailure };
 export type { CommandResult };
@@ -45,10 +46,16 @@ export type CommandHandlers = {
 export function executeRawCommand(
   handlers: CommandHandlers,
   caller: CommandCaller,
-  argv: unknown,
+  input: unknown,
   commandSessionId: string,
 ): Promise<CommandResult> {
   try {
+    // The daemon forwards old argument arrays and enriches only commands
+    // with resolved uploads or an explicit read output preference.
+    const received = (
+      Array.isArray(input) ? { argv: input } : input
+    ) as ReceivedCommand;
+    const { argv, attachments, jsonRequested } = received;
     if (Array.isArray(argv) && argv[0] === "preview") {
       if (!handlers.preview || !argv.every((arg) => typeof arg === "string"))
         return Promise.resolve({
@@ -76,7 +83,11 @@ export function executeRawCommand(
             : forgeCommandHelp,
       });
     return handlers
-      .team(caller, parseCommand(argv), commandSessionId)
+      .team(
+        caller,
+        parseCommand(argv, { child: caller.child, attachments, jsonRequested }),
+        commandSessionId,
+      )
       .catch(commandFailure);
   } catch (error) {
     return Promise.resolve(commandFailure(error));

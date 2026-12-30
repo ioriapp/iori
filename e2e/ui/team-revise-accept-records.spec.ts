@@ -1,3 +1,4 @@
+import { taskHistory } from "./fixtures/task-history.ts";
 import { createTeam } from "./fixtures/journeys.ts";
 import {
   test,
@@ -96,14 +97,33 @@ test(
     const task = page.getByRole("button", { name: /Review work/ });
     await expect(task).toContainText("Accepted");
     await task.click();
+    const history = taskHistory(page);
+    const messages = history
+      .getByRole("navigation", { name: "Message list" })
+      .getByRole("button");
+    await expect(messages).toHaveText([
+      /Delegated.*Do the work\./,
+      /Report.*First report/,
+      /Revise.*Check again/,
+      /Report.*Checked again/,
+      /Accepted.*Verified/,
+    ]);
+    const body = history.locator('[data-iori-part="issue-markdown"]');
+    await expect(body).toHaveText("Do the work.");
+    await messages.filter({ hasText: "Check again" }).click();
+    await expect(body).toHaveText("Check again");
+    await history.getByRole("button", { name: "Next" }).click();
+    await expect(body).toHaveText("Checked again");
+    await history.getByRole("button", { name: "Next" }).click();
+    await expect(body).toHaveText("Verified");
     await expect(
-      page.locator('[data-iori-view="record-task-list"]'),
-    ).toContainText("Check again");
-    await expect(
-      page.locator('[data-iori-view="record-task-list"]'),
-    ).toContainText("Verified");
-    await page
-      .getByRole("button", { name: "Open final screen", exact: true })
+      history.getByRole("button", { name: "Open orchestrator conversation" }),
+    ).toHaveCount(0);
+    await history
+      .getByRole("button", {
+        name: "Open Worker (1)’s final screen",
+        exact: true,
+      })
       .click();
     const screen = page.getByRole("dialog", {
       name: "Final screen · Read-only",

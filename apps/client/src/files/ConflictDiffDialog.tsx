@@ -81,7 +81,7 @@ export function ConflictDiffDialog({
         if (!open) onClose();
       }}
     >
-      <DialogContent frame="work-tall" className="sm:max-w-4xl">
+      <DialogContent frame="work-wide">
         <DialogHeader>
           <DialogTitle>{t("Show diff")}</DialogTitle>
           <DialogDescription className="wrap-anywhere">

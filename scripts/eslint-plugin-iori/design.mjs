@@ -28,6 +28,26 @@ const content = [
   "divide-y",
   "divide-border-subtle",
 ];
+const sectionContent = [
+  ...content,
+  "text-inherit",
+  "text-popover-foreground",
+  "text-status-failed-text",
+  "text-primary",
+  "text-primary-foreground",
+  "truncate",
+  "motion-reduce:animate-none",
+  "nav-*",
+  "host-*-status",
+  "border-0",
+  "border-t-0",
+  "border-y-0",
+  "hover:bg-transparent",
+  "bg-primary/10",
+  "data-[highlighted]:bg-accent",
+  "data-[state=checked]:bg-accent",
+  "data-[state=checked]:bg-accent/*",
+];
 const surface = [
   ...content,
   "border",
@@ -229,6 +249,19 @@ const fields = [
   "bg-muted",
   "cli-launcher-*",
 ];
+const select = [
+  ...compact,
+  "pr-8",
+  "py-1.5",
+  "px-2",
+  "bg-transparent",
+  "border-sidebar-border",
+  "hover:bg-sidebar-accent/70",
+  "dark:hover:bg-sidebar-accent/70",
+  "*:data-[slot=select-value]:line-clamp-none",
+  "[&_[data-slot=select-value]]:truncate",
+];
+const tabs = [...content, "border-b-0", "bg-background"];
 const sidebar = [
   ...content,
   "nav-*",
@@ -269,25 +302,22 @@ const sidebar = [
 function contract(pattern, allow) {
   return { pattern: "^(" + pattern + ")$", allow };
 }
+// Controls and rows keep space between their children. Containers can join
+// sections that provide their own padding or dividers.
+function spaced(pattern, allow, deniedGap = "gap-0") {
+  return { ...contract(pattern, allow), deny: [deniedGap] };
+}
 export const restyle = {
   allow: ["layout"],
+  // The last match wins. Keep specific controls after their broader family.
   contracts: [
-    contract("Button", button),
-    contract("ItemButton", item),
+    spaced("Button", button),
+    spaced("ItemButton", item),
     contract("Input|Textarea|InputGroup.*", fields),
-    contract("Select.*|Label|Radio", [
-      ...compact,
-      "pr-8",
-      "py-1.5",
-      "px-2",
-      "bg-transparent",
-      "border-sidebar-border",
-      "hover:bg-sidebar-accent/70",
-      "dark:hover:bg-sidebar-accent/70",
-      "*:data-[slot=select-value]:line-clamp-none",
-      "[&_[data-slot=select-value]]:truncate",
-    ]),
-    contract("Badge", [
+    spaced("InputGroup(Addon|Button|Text)", fields),
+    contract("Select.*|Radio", select),
+    spaced("Select(Trigger|Item)|Label", select),
+    spaced("Badge", [
       ...compact,
       "text-primary",
       "border-primary/30",
@@ -295,7 +325,7 @@ export const restyle = {
       "px-1",
       "leading-tight",
     ]),
-    contract("Kbd", [
+    spaced("Kbd", [
       ...compact,
       "border",
       "border-border",
@@ -304,11 +334,8 @@ export const restyle = {
       "py-0.5",
       "rounded-xs",
     ]),
-    contract("ToggleGroupItem|Tabs.*", [
-      ...content,
-      "border-b-0",
-      "bg-background",
-    ]),
+    spaced("ToggleGroupItem", tabs),
+    contract("Tabs.*", tabs),
     contract("Sidebar.*|Sortable.*", sidebar),
     contract("DialogContent|SheetContent|Command.*|PopoverContent", [
       ...surface,
@@ -332,28 +359,18 @@ export const restyle = {
       "data-selected:bg-accent",
       "data-selected:text-accent-foreground",
     ]),
+    spaced("DialogFooter", sectionContent, "gap-*"),
     contract(
-      "Dialog(Header|Title|Footer|Description|Body)|Sheet(Header|Title)|PopoverTitle|Table.*|DropdownMenu.*|ContextMenu.*|Flat.*|FieldRow|SimpleFields|AsyncState|Spinner",
-      [
-        ...content,
-        "text-inherit",
-        "text-popover-foreground",
-        "text-status-failed-text",
-        "text-primary",
-        "text-primary-foreground",
-        "truncate",
-        "motion-reduce:animate-none",
-        "nav-*",
-        "host-*-status",
-        "border-0",
-        "border-t-0",
-        "border-y-0",
-        "hover:bg-transparent",
-        "bg-primary/10",
-        "data-[highlighted]:bg-accent",
-        "data-[state=checked]:bg-accent",
-        "data-[state=checked]:bg-accent/*",
-      ],
+      "DialogTitle|SheetTitle|PopoverTitle|Table.*|DropdownMenu.*|ContextMenu.*|Flat.*|Spinner",
+      sectionContent,
+    ),
+    spaced(
+      "Dialog(Header|Description|Body)|SheetHeader|FieldRow|SimpleFields|Flat(PageHeader|SettingRow|SectionSave)|AsyncState",
+      sectionContent,
+    ),
+    spaced(
+      "(Dropdown|Context)Menu(Item|CheckboxItem|RadioItem|SubTrigger)",
+      sectionContent,
     ),
     contract("CollapsibleTrigger", [
       ...content,

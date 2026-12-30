@@ -350,22 +350,16 @@ function HostRecords({
     returnFocus.current = null;
   }, [detailOpen]);
 
-  useWebBackDepth(
-    active && detailOpen ? (currentSelection?.expanded ? 2 : 1) : 0,
-  );
+  useWebBackDepth(Number(active && detailOpen));
   useEffect(() => {
     if (!active || !registerBack) return;
     registerBack(() => {
-      if ((split || detailOpen) && currentSelection?.expanded) {
-        setSelection({ ...currentSelection, expanded: undefined });
-        return true;
-      }
       if (!detailOpen) return false;
       closeDetail();
       return true;
     });
     return () => registerBack(() => false);
-  }, [active, registerBack, currentSelection, detailOpen, split]);
+  }, [active, registerBack, detailOpen]);
 
   const team = teams.find((entry) => entry.id === filter.teamId);
   const columns = [
@@ -908,10 +902,6 @@ function HostRecords({
               host={host}
               selected={selected}
               tasks={data?.tasks ?? []}
-              expanded={currentSelection.expanded}
-              onExpandedChange={(expanded) =>
-                setSelection({ ...currentSelection, expanded })
-              }
               onOpenTerminal={onOpenTerminal}
               t={t}
               language={language}

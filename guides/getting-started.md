@@ -62,6 +62,13 @@ On the start screen, choose the CLI you signed in to. Choose an existing Team he
 
 When the CLI appears in the terminal, type a request such as “How do I run this project?” and press Enter.
 
+To work in a separate folder for each task in a Git repository, select **+** next to the repository name. The dialog opens in the center of the screen on a PC and fills the screen on a phone. Choose a CLI or Team. If you fill in **First instruction (optional)**, iori sends it when the CLI starts.
+
+- **Start in a new worktree.** Review the name and base branch, then select **Create worktree**. On a PC, the settings are on the right.
+- **Use the main worktree.** Check the branch and path shown under **Here (without a worktree)**, then select that button.
+
+If you change the name, instruction, or setup command and close the dialog before creating the worktree, choose **Keep editing** to return to your input or **Discard** to close without saving it.
+
 ### 5. Review project changes
 
 Open **Files** from **Start** or the **+** button next to the tabs. You can type directly into an empty Markdown file. If an agent changes a file while you have unsaved edits, select **Show diff** to compare your edits with the file on the Host. **Reload** discards your edits. **Overwrite** replaces the file on the Host with your copy.
@@ -70,6 +77,28 @@ In a Git repository, you can also do the following.
 
 - Open **Git** to review and commit changes. Choose **Publish branch** if there’s no upstream branch, or **push** with the number of unpushed commits. If **Create PR** appears after the push, you can create a pull request from there.
 - If the repository is linked to GitHub, Forgejo, or Gitea, open **Issues** and search by title or number (for example, `#123`). If more issues are available, select **Load more** to search the next page. Choose **Start with this Issue** to check the issue number and title as you create a worktree.
+
+## Read task history
+
+When you work with a Team, there are two ways to open **Task history**.
+
+- **Board.** Open Board below the Orchestrator’s conversation. Under **Agents**, an Agent that is running, has asked a question, has reported back, or has failed may still have a Terminal. Select the row to open it or **History** to read the messages. For a waiting, finished, or stopped Agent, or one without a Terminal, select the row itself to open the history.
+- **Records.** Open Records on the Host, select a candidate for a role, then select a task row. You can still get here after closing the conversation.
+
+On a wide screen, the list on the left starts with the oldest message. The first delegation opens on the right. On a narrow screen or phone, select a message from the list. Use **Previous** and **Next** to move between messages. If a document has headings, use **Headings** to jump to a section. Select an attachment to open it, then **Back to message** to return to your place.
+
+On a PC, iori remembers whether you expanded the dialog on that device. **Open in a separate window** opens a new window in the desktop app and switches to full screen in the WebUI. Choose **Return to main window** to go back.
+
+<details>
+<summary>Attach files and read earlier messages from a Team CLI</summary>
+
+The Orchestrator can add `--attach PATH` to `iori delegate` or `iori send`. Child Agents can do the same with `iori ask` or `iori report`. For example, `iori report --file summary.md --attach tests.log --attach-title Tests` attaches a log to a report. Repeat `--attach` for more files. Use regular files inside the working directory. Symbolic links and Windows junctions are blocked.
+
+For the Orchestrator, `iori read CHILD_ID` shows the child’s latest message, its attachments, unanswered questions, and suggested commands. Add `--list` for the index or `--after ID` for newer messages. Use `--message ID` or `--attachment ID` for one item and add `--lines 20-70` for lines 20 through 70. For binary attachments such as images, `--attachment ID` returns the metadata and a readable copy path inside the session directory. Use `--all` or `--json` alone for the previous full history format, or `--latest --json` for the latest message as JSON.
+
+Child Agents omit `CHILD_ID`. After a handoff, the new Agent can read earlier messages and attachments from its predecessors on that task. Other tasks and the Orchestrator’s notes stay private.
+
+</details>
 
 ## Open settings
 
@@ -82,6 +111,16 @@ The gear in the lower left always opens **This device → General** in the deskt
 On a phone, open settings at the bottom of the work list to see **This browser**. Select an item in a tab to open its details. The **Browsers** tab opens its controls directly.
 
 You can save each section separately. If you leave with unsaved changes in several sections, choose **Save all**, **Don't save** or **Cancel**.
+
+### Manage task messages and attachments
+
+Open **Settings → Host**, select your Host, then go to **Storage**. You can copy the storage path and see how much space is **Reclaimable**, **Protected**, or **Excluded**.
+
+Set **Retention period** to **30 days**, **90 days (default)**, or **Never delete automatically**. The period starts **when you close the Orchestrator’s conversation**, even for tasks without a decision. The Host protects the files if you only remove the worktree or if it cannot tell whether you closed the conversation. Shortening the period or turning automatic deletion back on affects existing closed conversations. If anything would be deleted immediately, you can review the counts and size before confirming.
+
+To delete files manually, select **Delete now…**. If automatic deletion is off, first choose the **Deletion period**. Earlier revision requests are protected from automatic deletion. To include them in a manual deletion, check **Also delete earlier revision request messages**.
+
+**Deletion cannot be undone.** The Host keeps decisions and reasons, input from the Orchestrator to child Terminals, statistics, and child Agents’ final screens. Text from a deleted message may still appear in a saved screen.
 
 ## Connect to the same Host from Android or iPhone
 

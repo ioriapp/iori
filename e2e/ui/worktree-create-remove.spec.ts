@@ -1,5 +1,5 @@
 import { createTeam, openPath, sidebar } from "./fixtures/journeys.ts";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import type { App } from "./fixtures/test.ts";
 import { execFileSync } from "node:child_process";
 import { mkdir, symlink, writeFile } from "node:fs/promises";
@@ -546,6 +546,124 @@ test(
     ).toBeChecked();
     await expect(page.locator("[data-iori-removal-command]")).toContainText(
       "echo child-cleanup",
+    );
+  },
+);
+
+async function openCreator(page: Page, app: App, mobile = false) {
+  await repository(app.folder);
+  await app.open(page);
+  await openFolder(page, app, mobile);
+  await sidebar(page, mobile);
+  const open = page.getByRole("button", { name: "New worktree" });
+  await open.click();
+  const dialog = page.getByRole("dialog");
+  const instruction = dialog.getByRole("textbox", {
+    name: "First instruction (optional)",
+  });
+  return { open, dialog, instruction };
+}
+
+async function clickBackdrop(dialog: Locator) {
+  const { x, y, height } = (await dialog.boundingBox())!;
+  await dialog.page().mouse.click(x / 2, y + height / 2);
+}
+
+test(
+  "スマホでworktree作成中にブラウザの「戻る」を1回押すと作成画面が閉じて一覧に戻る",
+  { tag: ["@phone", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    const { open, dialog } = await openCreator(page, app, true);
+    await app.faults.hold("worktrees.create");
+    const create = dialog.getByRole("button", { name: "Create worktree" });
+    await create.tap();
+    await expect(create).toHaveAttribute("aria-busy", "true");
+    await page.goBack();
+    await expect(dialog).toBeHidden();
+    await expect(open).toBeVisible();
+    await app.faults.clear();
+  },
+);
+
+test(
+  "worktree作成は未編集なら背景やEscで閉じ、IME変換中のEscでは閉じない",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    const { open, dialog, instruction } = await openCreator(page, app);
+    await expect(instruction).toBeFocused();
+    await instruction.dispatchEvent("compositionstart");
+    await page.keyboard.press("Escape");
+    await expect(instruction).toBeFocused();
+    await instruction.dispatchEvent("compositionend");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+
+    await open.click();
+    await expect(instruction).toBeFocused();
+    await clickBackdrop(dialog);
+    await expect(dialog).toBeHidden();
+  },
+);
+
+test(
+  "worktree作成の編集後は背景を押しても入力が残り、Escとキャンセルで破棄を確認する",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    const { open, dialog, instruction } = await openCreator(page, app);
+    const confirm = page.getByRole("dialog", { name: "Discard changes?" });
+    const draft = "Review the login page";
+    await instruction.fill(draft);
+    await clickBackdrop(dialog);
+    await expect(instruction).toHaveValue(draft);
+    await expect(confirm).toBeHidden();
+    await page.keyboard.press("Escape");
+    await confirm.getByRole("button", { name: "Keep editing" }).click();
+    await expect(instruction).toHaveValue(draft);
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await confirm.getByRole("button", { name: "Discard", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await open.click();
+    await expect(instruction).toHaveValue("");
+  },
+);
+
+test(
+  "worktreeの作成結果が不明なときとCLI起動失敗時は破棄確認なしで閉じ、開き直して同じworktreeで再開できる",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    const { open, dialog } = await openCreator(page, app);
+    const name = dialog.getByRole("textbox", { name: "Name (optional)" });
+    await name.fill("review");
+    await app.faults.dropResponse("worktrees.create");
+    await dialog.getByRole("button", { name: "Create worktree" }).click();
+    const check = dialog.getByRole("button", { name: "Check creation result" });
+    await expect(check).toBeEnabled();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+
+    await open.click();
+    await expect(name).toHaveValue("review");
+    await app.faults.fail("cli.launch");
+    await check.click();
+    await expect(dialog.getByRole("alert")).toContainText(
+      "Could not start the CLI or team",
+    );
+    await dialog
+      .locator('[data-slot="dialog-footer"]')
+      .getByRole("button", { name: "Close" })
+      .click();
+    await expect(dialog).toHaveCount(0);
+
+    await app.faults.clear();
+    await open.click();
+    await expect(dialog).toHaveAccessibleName("Worktree created");
+    await expect(name).toHaveValue("review");
+    await dialog.getByRole("button", { name: "Start", exact: true }).click();
+    await expect(
+      page.locator("[data-iori-current-worktree-path]"),
+    ).toHaveAttribute(
+      "data-iori-current-worktree-path",
+      app.folder + "-review",
     );
   },
 );

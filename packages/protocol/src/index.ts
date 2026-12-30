@@ -53,6 +53,7 @@ export {
 } from "./cli.ts";
 export * from "./teams.ts";
 export * from "./team-methods.ts";
+export * from "./team-storage.ts";
 export * from "./team-model-replace.ts";
 export * from "./team-text.ts";
 export * from "./cli-definitions.ts";

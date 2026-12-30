@@ -65,6 +65,7 @@ import {
   defaultBrowserPreviewStrings,
 } from "./preview/index.ts";
 import { IntegrationsSettings } from "./IntegrationsSettings.tsx";
+import { HostStorageSettings } from "./settings/HostStorageSettings.tsx";
 import { KeyboardSettings } from "./KeyboardSettings.tsx";
 import type { TerminalAccessoryLayout } from "./terminal/terminal-accessory-layout.ts";
 import type { UnifiedPushSettingsState } from "./unified-push.ts";
@@ -770,6 +771,16 @@ function SettingsContent({
           hostName={host.hostName}
           hostConnected={state.connectedHosts.includes(host.publicKey)}
           strings={defaultBrowserPreviewStrings(language)}
+        />
+      </SettingsChapter>
+      <SettingsChapter data-chapter="storage" title={t("Storage")}>
+        <HostStorageSettings
+          key={host.publicKey}
+          host={host.publicKey}
+          hostName={host.hostName}
+          connected={state.connectedHosts.includes(host.publicKey)}
+          t={t}
+          language={language}
         />
       </SettingsChapter>
       <SettingsChapter

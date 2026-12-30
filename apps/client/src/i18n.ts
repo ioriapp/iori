@@ -938,6 +938,8 @@ const japanese: Record<string, string> = {
   Start: "開始",
   "Create worktree": "作成",
   "New worktree": "worktreeを作成",
+  "Your input will not be saved.": "入力した内容は保存されません。",
+  "worktree.discard": "破棄して閉じる",
   "Start CLI or team": "CLI・Teamを開始",
   "Name (optional)": "名前（任意）",
   "Select a branch": "ブランチを選択",
@@ -1588,6 +1590,107 @@ const japanese: Record<string, string> = {
   "Additional request": "追加の依頼",
   Check: "確認",
   // Board と Records
+  "Task history": "タスクの履歴",
+  "Message list": "メッセージ一覧",
+  "Back to message": "メッセージに戻る",
+  "Messages without timestamps": "時刻の記録がないメッセージ",
+  "Current instructions": "今回の指示",
+  "Quote from previous agent": "前の担当からの引用",
+  "Copy quote": "引用をコピー",
+  "Copy attachment": "添付ファイルをコピー",
+  "Copy message": "メッセージをコピー",
+  "Copy code": "コードをコピー",
+  "1 new message": "新しいメッセージ 1件",
+  "{count} new messages": "新しいメッセージ {count}件",
+  "Attachments {count}": "添付 {count}",
+  Attachments: "添付ファイル",
+  "Message deleted": "メッセージは削除済み",
+  "Attachment deleted": "添付ファイルは削除済み",
+  "No message body was recorded.": "本文は記録されていません。",
+  "Message not found": "メッセージが見つかりません",
+  "Attachment not found": "添付ファイルが見つかりません",
+  "Binary file": "バイナリファイル",
+  "This attachment cannot be displayed as text.":
+    "この形式の添付ファイルはテキストとして表示できません。",
+  "Permission denied": "権限がありません",
+  "Connection lost": "切断",
+  "Not connected to this Host.": "Hostに接続していません。",
+  "Not connected to this Host. History will reload automatically after reconnecting.":
+    "Hostに接続していません。再接続後に自動で再読み込みします。",
+  "Could not load.": "読み込めませんでした。",
+  "Could not delete.": "削除できませんでした。",
+  "Some long lines were truncated.":
+    "行が長すぎるため一部を省略して表示しています。",
+  "Load more lines": "さらに読み込む",
+  Unmaximize: "最大化を解除",
+  "Open in a separate window": "別ウィンドウで開く",
+  "Open {agent}’s Terminal": "{agent}のTerminalを開く",
+  "Open {agent}’s final screen": "{agent}の最後の画面を開く",
+  "{role} ({order})": "{role}（{order}人目）",
+  "Orchestrator notification pending": "Orchestratorへの通知を保留中",
+  "Pending delivery": "送信待ち",
+  Previous: "前",
+  Next: "次",
+  Decision: "判定",
+  Headings: "見出し",
+  Storage: "ストレージ",
+  "Task messages and attachments": "タスクのメッセージと添付ファイル",
+  "Storage location": "保存場所",
+  "Storage used": "使用容量",
+  "This Host does not support storage management.":
+    "このHostはストレージの管理に対応していません。",
+  Reclaimable: "整理可能",
+  Protected: "保護中",
+  Excluded: "対象外",
+  "Messages and attachments older than the selected period":
+    "指定した期間を過ぎたメッセージと添付ファイル",
+  "Active or resumable conversations, items within the retention period and earlier revision requests":
+    "進行中の会話・再開可能・保持期間内・以前の差し戻しメッセージ",
+  "Files not linked to records eligible for deletion":
+    "削除対象の記録と結びつかないファイル",
+  "Retention period": "保持期間",
+  "90 days (default)": "90日（既定）",
+  "Never delete automatically": "自動削除しない",
+  "When the retention period after closing the Orchestrator conversation expires, messages and attachments are automatically deleted, including those for tasks without a decision.":
+    "Orchestratorの会話を閉じてから保持期間が過ぎると、判定がないタスクも含めてメッセージと添付ファイルを自動で削除します。",
+  "Decisions and reasons, input, statistics and agents’ final screens will be kept.":
+    "判定と理由、入力、集計、子の最後の画面は残ります。",
+  "Messages and attachments are not automatically deleted after the Orchestrator conversation closes. You can delete them manually when needed.":
+    "Orchestratorの会話を閉じたあとも、メッセージと添付ファイルを自動では削除しません。必要なときに手動で削除できます。",
+  "Expired messages and attachments": "期限を過ぎたメッセージと添付ファイル",
+  "Delete manually": "手動で削除",
+  "1 task · {size}": "1タスク · {size}",
+  "{count} tasks · {size}": "{count}タスク · {size}",
+  " (plus {size} of earlier revision requests)":
+    "（ほかに以前の差し戻しメッセージ {size}）",
+  "Deletion period": "削除対象の期間",
+  "Older than 30 days": "30日より前",
+  "Older than 90 days": "90日より前",
+  "Delete now…": "今すぐ削除…",
+  "Change retention to {days} days and delete?":
+    "保持期間を{days}日に変更して削除しますか？",
+  "Delete expired messages and attachments?":
+    "期限を過ぎたメッセージと添付ファイルを削除しますか？",
+  "Delete saved messages and attachments?":
+    "保存済みのメッセージと添付ファイルを削除しますか？",
+  "Cutoff date {date}": "基準日 {date}",
+  "(older than 30 days)": "（30日より前）",
+  "(older than 90 days)": "（90日より前）",
+  "Messages {messages} · Attachments {attachments}":
+    "メッセージ {messages}件 · 添付ファイル {attachments}件",
+  "Earlier revision request messages will not be deleted.":
+    "以前の差し戻しメッセージは削除されません。",
+  "Also delete earlier revision request messages":
+    "以前の差し戻しメッセージも削除",
+  "Revision request messages recorded before this feature was added (protected by default)":
+    "この機能より前に記録された差し戻しメッセージ（既定では保護）",
+  "This action cannot be undone.": "この操作は元に戻せません。",
+  "Deleting…": "削除中…",
+  "Deleted {counts} ({size})": "{counts}（{size}）を削除しました",
+  "Files that could not be deleted: {count}":
+    "削除できなかったファイル {count}件",
+  "Deletion targets changed. Review them again.":
+    "削除対象が変更されました。もう一度確認してください。",
   Starting: "起動中",
   Waiting: "待機中",
   Approval: "承認待ち",
@@ -1606,7 +1709,7 @@ const japanese: Record<string, string> = {
   Tasks: "タスク",
   Difficulty: "難易度",
   Delegated: "委譲",
-  Revise: "修正依頼",
+  Revise: "差し戻し",
   Handoff: "引き継ぎ",
   You: "あなた",
   Report: "報告",
@@ -3111,6 +3214,7 @@ const japanese: Record<string, string> = {
     "ログイン状態とCookieを消去し、このタブを閉じます。",
 };
 const english: Record<string, string> = {
+  "worktree.discard": "Discard",
   "webSetup.update": "Update",
   "webSetup.start": "Start",
   "webSetup.added": "Added",

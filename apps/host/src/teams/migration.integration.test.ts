@@ -427,3 +427,119 @@ test("worktree 削除の失敗時は他の会話の子を再開でき、成功�
     await readFile(file, "utf8"),
   );
 });
+
+test("旧履歴は差し戻しの重複と作業場所の削除指示を除き、欠落・時刻不明・引用を保って一度だけ移す", async (t) => {
+  const { root, store, db, conversation, child, file } = await fixture(t);
+  conversation("parent");
+  child("child", "parent", "finished");
+  const original = store.teamChildren()[0]!;
+  const directory = join(root, "team-files", "child");
+  async function write(name: string, text = name) {
+    const path = join(directory, name);
+    await writeFile(path, text);
+    return path;
+  }
+  const report = await write("report-a.md", "report");
+  const requestFile = await write(
+    "request.md",
+    "combined\n\nParent revise:\noriginal",
+  );
+  const answer = await write("answer-a.md");
+  const question = await write("ask-a.md");
+  store.putTeamChild({
+    ...original,
+    requestFile,
+    inputs: [{ at: 3, body: "direct" }],
+    messageFiles: [
+      file,
+      answer,
+      await write("discard-test.md"),
+      await write("unknown.md"),
+    ],
+    reportFiles: [report],
+    questionFiles: [question, join(directory, "missing.md")],
+    questionedAt: 42,
+  });
+  await mkdir(join(root, "team-files", "next"));
+  const next = join(root, "team-files", "next", "request.md");
+  await writeFile(next, "handoff");
+  store.putTeamChild({
+    ...original,
+    id: "next",
+    createdAt: 4,
+    terminalId: undefined,
+    requestFile: next,
+    quotedReports: [report],
+    decision: "reject",
+    reason: "reason",
+    decidedAt: 5,
+  });
+  const children = store.teamChildren();
+  await store.migrateLegacyRecords(10);
+  const page = store.queryTaskEvents("child");
+  assert.deepEqual(
+    page.events.map((e) => [e.kind, e.at]),
+    [
+      ["delegated", 1],
+      ["revise", 2],
+      ["input", 3],
+      ["handoff", 4],
+      ["decision", 5],
+    ],
+  );
+  assert.deepEqual(
+    page.undatedEvents.map((e) => e.kind),
+    ["answer", "request", "question", "question", "report"],
+  );
+  assert.ok(
+    page.undatedEvents.every(
+      (e) => e.at === undefined && e.replyToEventId === undefined,
+    ),
+  );
+  assert.equal(page.undatedEvents[3]?.contentStatus, "missing");
+  assert.equal(
+    db
+      .prepare(
+        "SELECT COUNT(*) AS n FROM team_task_events WHERE is_legacy_revision=1",
+      )
+      .get()!.n,
+    1,
+  );
+  const contents = await Promise.all(
+    page.events.map((e) =>
+      store.readTaskContent("child", { eventId: e.eventId }),
+    ),
+  );
+  assert.deepEqual(
+    contents.map((e) => e.text),
+    [
+      "combined\n\nParent revise:\noriginal",
+      "Please revise",
+      "direct",
+      "handoff",
+      "reason",
+    ],
+  );
+  assert.equal(
+    (
+      await store.readTaskContent("child", {
+        eventId: page.events[3]!.eventId,
+        section: "quoted",
+      })
+    ).text,
+    "report",
+  );
+  await store.migrateLegacyRecords(999);
+  assert.deepEqual(store.queryTaskEvents("child"), page);
+  assert.deepEqual(store.teamChildren(), children);
+  assert.equal(store.teamConversation("parent")!.closedAt, undefined);
+  assert.equal(
+    (
+      await store.previewStorageDelete(
+        { includeLegacyRevisions: true },
+        Date.now(),
+      )
+    ).affectedTasks,
+    0,
+  );
+});

@@ -12,7 +12,7 @@ import {
 } from "../worktree-creation.ts";
 import type { WorktreeSetup } from "../store.ts";
 import { randomUUID } from "node:crypto";
-import { appendFileSync } from "node:fs";
+
 import { lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import {
@@ -20,10 +20,8 @@ import {
   type TerminalPendingNotificationKind,
   type RecordsFilter,
   childTeamText,
-  childRequestText,
   parentHandoffText,
   parentTeamText,
-  previousWorkerText,
   teamCheckInNotice,
   teamBackgroundWakeNotice,
   defaultBackgroundWakeMinutes,
@@ -78,6 +76,14 @@ import {
   type TeamTask,
 } from "./records.ts";
 import type { TeamCommand } from "./commands.ts";
+import type { NewTaskEvent } from "./events-store.ts";
+import {
+  assignmentText,
+  deliveryMessage,
+  messageFiles,
+  predecessor,
+  readMessages,
+} from "./task-messages.ts";
 import {
   commandKey,
   type Caller,
@@ -148,7 +154,7 @@ export class TeamManager {
     string,
     Promise<import("@iori/protocol").Changes>
   >();
-  readonly #childDeliveries = new Map<string, string>();
+  readonly #deliveryDirectories = new Map<string, string>();
   readonly #closing = new Set<string>();
   readonly #closingChildren = new Set<string>();
   readonly #removingWorktrees = new Set<string>();
@@ -168,6 +174,8 @@ export class TeamManager {
   readonly #checkBaselines = new Map<string, number>();
   readonly #planRevisions = new Map<string, number>();
   readonly #lastNotice = new Map<string, { at: number; revision: number }>();
+  #storageTimer?: NodeJS.Timeout;
+  #cleaning?: Promise<void>;
   #checkTimer: NodeJS.Timeout | undefined;
   readonly #backgroundWakes = new Map<
     string,
@@ -200,41 +208,6 @@ export class TeamManager {
       workStarted: this.#workStarted,
       replyState: (child) => this.#replyState(child),
     });
-    terminals.onTeamCommand = (caller, command, commandSessionId) => {
-      const child = caller.child
-        ? this.#children.get(caller.child)
-        : "child" in command
-          ? this.#children.get(command.child)
-          : undefined;
-      const key =
-        child?.conversation === caller.conversation
-          ? child.id
-          : caller.conversation;
-      // A resumed child reuses its IDs but has a new command route and directory.
-      const session = caller.child
-        ? this.#childDeliveries.get(caller.child)
-        : undefined;
-      const execute = () =>
-        this.#execute(caller, command, session, commandSessionId);
-      // Startup can register a Terminal after the finish command arrives.
-      // Let it complete outside the child queue used for replaying CLI hooks.
-      if (command.kind === "finish" && child && key === child.id) {
-        const startup = this.#startups.get(child);
-        if (startup) return startup.then(() => this.#run(execute, key));
-      }
-      return this.#run(execute, key);
-    };
-    terminals.onTeamTerminal = (caller) => {
-      if (caller.child) return this.#children.get(caller.child)?.terminalId;
-      const parent = this.#conversations.get(caller.conversation);
-      return parent?.parentRouteId === caller.parentRouteId
-        ? parent?.terminalId
-        : undefined;
-    };
-    terminals.onPreviousParentRemoved = (id) => {
-      const conversation = this.#conversations.get(id);
-      if (conversation) delete conversation.previousParentTerminalId;
-    };
     for (const c of store.teamConversations()) this.#conversations.set(c.id, c);
     for (const c of store.teamChildren()) {
       this.#children.set(c.id, c);
@@ -263,13 +236,101 @@ export class TeamManager {
       this.#tasks.set(task.id, task);
     }
   }
+  #registerCommands() {
+    const { terminals } = this;
+    terminals.onTeamCommand = (caller, command, commandSessionId) => {
+      const child = caller.child
+        ? this.#children.get(caller.child)
+        : "child" in command && command.child
+          ? this.#children.get(command.child)
+          : undefined;
+      const key =
+        child?.conversation === caller.conversation
+          ? child.id
+          : caller.conversation;
+      // A resumed child reuses its IDs but has a new command route and directory.
+      const session = this.#deliveryDirectories.get(commandKey(caller));
+      const execute = () =>
+        this.#execute(caller, command, session, commandSessionId);
+      // Startup can register a Terminal after the finish command arrives.
+      // Let it complete outside the child queue used for replaying CLI hooks.
+      if (command.kind === "finish" && child && key === child.id) {
+        const startup = this.#startups.get(child);
+        if (startup) return startup.then(() => this.#run(execute, key));
+      }
+      return this.#run(execute, key);
+    };
+    terminals.onTeamTerminal = (caller) => {
+      if (caller.child) return this.#children.get(caller.child)?.terminalId;
+      const parent = this.#conversations.get(caller.conversation);
+      return parent?.parentRouteId === caller.parentRouteId
+        ? parent?.terminalId
+        : undefined;
+    };
+    terminals.onPreviousParentRemoved = (id) => {
+      const conversation = this.#conversations.get(id);
+      if (conversation) delete conversation.previousParentTerminalId;
+    };
+  }
+  #eventsChanged(
+    taskId: string,
+    conversationId = this.#tasks.get(taskId)!.conversation,
+  ) {
+    this.publish({
+      type: "teams.task.events.changed",
+      conversationId,
+      taskId,
+      revision: this.store.taskEventRevision(taskId),
+    });
+  }
+  #cleanupStorage(recover = false) {
+    return (this.#cleaning ??= (async () => {
+      try {
+        const result = await (recover
+          ? this.store.resumeStorageJobs()
+          : this.store.cleanupStorage());
+        if (result.deletedTasks)
+          this.publish({ type: "teams.storage.changed" });
+      } catch {
+        console.warn("iori-host team storage cleanup failed");
+      } finally {
+        this.#cleaning = undefined;
+      }
+    })());
+  }
   static async create(
     store: HostStore,
     terminals: TerminalManager,
     root: string,
     publish: (event: Event) => void = () => {},
   ): Promise<TeamManager> {
+    await store.migrateLegacyRecords();
     const manager = new TeamManager(store, terminals, root, publish);
+    store.setStorageProtection((id) => {
+      const parent = manager.#conversations.get(id);
+      return (
+        !parent ||
+        manager.#closing.has(id) ||
+        manager.#handoffs.has(id) ||
+        !!store.terminalSummary(parent.terminalId) ||
+        manager
+          .#conversationMembers(id)
+          .some(
+            (child) =>
+              manager.#startups.has(child) ||
+              !childHasEnded(child.state) ||
+              !!child.pendingWorktree ||
+              !!child.resumeFile ||
+              !!(child.terminalId && store.terminalSummary(child.terminalId)),
+          )
+      );
+    });
+    store.onStorageDeleted((ids) => {
+      for (const id of ids) manager.#eventsChanged(id);
+    });
+    await manager.#cleanupStorage(true);
+    await manager.#cleanupStorage();
+    manager.#registerCommands();
     for (const child of manager.#children.values()) {
       if (!child.pendingWorktree) continue;
       if (child.state === "waiting") {
@@ -321,6 +382,7 @@ export class TeamManager {
                 queued.stoppedBy = "parent_exit";
                 delete queued.waiting;
                 delete queued.capacityReasons;
+                manager.#cancelUnresumable(queued);
                 manager.#saveChild(queued);
               }
             }
@@ -468,8 +530,15 @@ export class TeamManager {
       for (const child of manager.#children.values()) {
         if (child.parentNoticeDeliveryId === id)
           manager.#clearParentNotice(child);
-        if (child.pendingMessageFiles?.includes(id))
-          manager.#delivered(child, id);
+        if (
+          child.assignmentEventId &&
+          id === "assignment:" + child.assignmentEventId
+        )
+          manager.#assignmentDelivered(child);
+        const file = child.pendingMessageFiles?.find(
+          (f) => (child.pendingDeliveryIds?.[f] ?? f) === id,
+        );
+        if (file) manager.#delivered(child, file);
       }
     };
     terminals.onPendingDeliveriesLost = (ids) => {
@@ -507,12 +576,17 @@ export class TeamManager {
     terminals.onUsageChanged = () => manager.conditionsChanged();
     const bound = new Set<string>();
     for (const child of manager.#children.values()) {
-      for (const file of child.pendingMessageFiles ?? [])
+      for (const file of child.pendingMessageFiles ?? []) {
+        const id = child.pendingDeliveryIds?.[file] ?? file;
         terminals.bindDelivery(
-          file,
-          () => manager.#delivered(child, file),
+          id,
+          () => {
+            if ((child.pendingDeliveryIds?.[file] ?? file) === id)
+              manager.#delivered(child, file);
+          },
           child.terminalId,
         );
+      }
       const id = child.parentNoticeDeliveryId;
       if (id && !bound.has(id)) {
         bound.add(id);
@@ -554,6 +628,10 @@ export class TeamManager {
     await terminals.activateTeamEvents();
     // Restored delegations must start watching usage even without a Client.
     manager.conditionsChanged();
+    manager.#storageTimer = setInterval(
+      () => void manager.#cleanupStorage(),
+      6 * 60 * 60 * 1000,
+    ).unref();
     return manager;
   }
   async #applyCliState(child: TeamChild, state: HookState): Promise<void> {
@@ -641,6 +719,7 @@ export class TeamManager {
         delete child.elapsedMs;
         child.elapsedUnavailable = true;
         this.#cliStates.delete(child.id);
+        this.#cancelUnresumable(child);
         this.#saveChild(child);
       }
       if (child.terminalId && child.state !== "finished") {
@@ -839,6 +918,9 @@ export class TeamManager {
   records(filter: RecordsFilter) {
     return this.#queries.records(filter);
   }
+  taskEvents(params: TeamParamsByMethod["teams.task.events"]) {
+    return this.#queries.taskEvents(params);
+  }
   taskHistory(id: string, childId?: string) {
     return this.#queries.taskHistory(id, childId);
   }
@@ -942,20 +1024,17 @@ export class TeamManager {
       await this.terminals.saveStoppedScreen(child.terminalId);
       ids.add(child.terminalId);
     }
+    const closedAt = Date.now();
     const updated = this.store.transaction(() => {
-      const updates = children
-        .filter(
-          (child) =>
-            worktreeRemoved || (child.terminalId && ids.has(child.terminalId)),
-        )
-        .map((child) => {
-          const next = { ...child };
-          if (worktreeRemoved) next.worktreeRemoved = true;
-          if (child.terminalId && ids.has(child.terminalId))
-            saveTerminalScreen(this.store, child.terminalId, next);
-          this.store.putTeamChild(next);
-          return next;
-        });
+      const updates = children.map((child) => {
+        const next = { ...child };
+        this.#cancelPending(next);
+        if (worktreeRemoved) next.worktreeRemoved = true;
+        if (child.terminalId && ids.has(child.terminalId))
+          saveTerminalScreen(this.store, child.terminalId, next);
+        this.store.putTeamChild(next);
+        return next;
+      });
       for (const id of ids) this.store.removeTerminal(id);
       for (const parent of parents) {
         this.store.removeTerminal(parent.terminalId);
@@ -975,16 +1054,27 @@ export class TeamManager {
             });
           }
         }
+        if (!worktreeRemoved)
+          this.store.markConversationClosed(
+            parent.id,
+            closedAt,
+            "parent_closed",
+          );
       }
       return updates;
     });
     for (const parent of parents) {
-      if (!worktreeRemoved) delete parent.previousParentTerminalId;
+      if (!worktreeRemoved) {
+        delete parent.previousParentTerminalId;
+        parent.closedAt = closedAt;
+        parent.closedReason = "parent_closed";
+      }
       void this.terminals.retireCommand(parent.parentRouteId ?? parent.id);
     }
     for (const next of updated) {
       const child = this.#children.get(next.id)!;
       Object.assign(child, next);
+      this.#eventsChanged(child.task, child.conversation);
       this.#storedChildren.set(child.id, JSON.stringify(child));
       if (child.terminalId && ids.has(child.terminalId)) {
         this.#dispose(child.id);
@@ -1249,7 +1339,7 @@ export class TeamManager {
     );
     const commandDirectory = route.env.IORI_COMMAND_BIN!;
     const deliveryDirectory = route.env.IORI_TEAM_FILES_DIRECTORY!;
-    if (caller.child) this.#childDeliveries.set(key, deliveryDirectory);
+    this.#deliveryDirectories.set(key, deliveryDirectory);
     if (typeof instructions === "function") {
       instructions = instructions(commandDirectory);
       await writeFile(instructionFile, instructions, { mode: 0o600 });
@@ -1502,7 +1592,7 @@ export class TeamManager {
     if (child?.terminalId)
       void this.terminals.releaseSessionTokens(child.terminalId);
     if (retire) void this.terminals.retireCommand(key);
-    this.#childDeliveries.delete(key);
+    this.#deliveryDirectories.delete(key);
   }
   async #file(directory: string, name: string, text: string): Promise<string> {
     const path = join(this.root, "team-files", directory);
@@ -1612,8 +1702,14 @@ export class TeamManager {
         branch: child.worktreeRemoved ? undefined : child.branch,
         decision: child.decision,
         reason: child.reason ?? child.stoppedBy ?? child.failure,
-        reportFiles: child.reportFiles,
-        questionFiles: child.questionFiles,
+        reportFiles: child.reportFiles.flatMap(
+          (file) =>
+            this.store.messageReference(child.task, file)?.eventId ?? [],
+        ),
+        questionFiles: child.questionFiles.flatMap(
+          (file) =>
+            this.store.messageReference(child.task, file)?.eventId ?? [],
+        ),
       }));
     return parentHandoffText({
       plan: conversation.plan,
@@ -1774,6 +1870,75 @@ export class TeamManager {
     if (!c) throw new Error("Team conversation does not exist.");
     return c;
   }
+  async #record(
+    child: TeamChild,
+    event: Omit<
+      NewTaskEvent,
+      "childId" | "taskId" | "conversationId" | "sender"
+    >,
+    commit: (file: string, eventId: string) => void,
+    beforePublish?: () => Promise<void>,
+  ) {
+    const { eventId } = await this.store.createEventWithFiles(
+      {
+        taskId: child.task,
+        conversationId: child.conversation,
+        childId: child.id,
+        sender:
+          event.kind === "report" || event.kind === "question"
+            ? "child"
+            : "orchestrator",
+        candidate: child.candidate,
+        difficulty: child.difficulty,
+        ...event,
+      },
+      (record) => {
+        const key = record.files.find(
+          (f) => f.role === "message",
+        )?.storage_rel_path;
+        commit(key ? join(this.root, "team-files", key) : "", record.eventId);
+      },
+      beforePublish,
+    );
+    this.#eventsChanged(child.task, child.conversation);
+    return eventId;
+  }
+  async #input(child: TeamChild, body: string) {
+    const at = Date.now();
+    await this.#record(
+      child,
+      {
+        kind: "input",
+        at,
+        inputIndex: child.inputs?.length ?? 0,
+        deliveryStatus: "delivered",
+        recipientChildId: child.id,
+      },
+      () => {
+        (child.inputs ??= []).push({ at, body });
+        this.#storeChild(child);
+      },
+    );
+    if (child.parentNoticePending) this.#clearParentNotice(child);
+    this.#publishChild(child);
+  }
+  #cancelPending(child: TeamChild) {
+    if (child.assignmentEventId)
+      this.store.updateEventDelivery(child.assignmentEventId, "cancelled");
+    for (const file of child.pendingMessageFiles ?? []) {
+      const event = this.store.messageReference(child.task, file);
+      if (event) this.store.updateEventDelivery(event.eventId, "cancelled");
+    }
+    child.pendingMessageFiles = undefined;
+    child.pendingDeliveryIds = undefined;
+    child.assignmentEventId = undefined;
+    child.assignmentFiles = undefined;
+    child.resumeFile = undefined;
+    child.parentNoticeDeliveryId = undefined;
+    child.parentNoticeNeedsResume = undefined;
+    child.parentNoticePending = undefined;
+    this.store.updateParentNoticePending(child.id, false);
+  }
   async #execute(
     caller: Caller,
     command: TeamCommand,
@@ -1803,27 +1968,51 @@ export class TeamManager {
           child.state === "stopped" ||
           child.worktreeRemoved ||
           !session ||
-          session !== this.#childDeliveries.get(child.id)
+          session !== this.#deliveryDirectories.get(child.id)
         )
           throw new Error("This child session has ended.");
       };
       checkSession();
+      if (command.kind === "read") {
+        if (command.child !== undefined && command.child !== child.id)
+          throw new Error("Children can only read their own task.");
+        return readMessages(this.store, child, command, true, session);
+      }
       if (command.kind !== "report" && command.kind !== "ask")
         throw new Error("Only the parent can use this command.");
-      const files =
-        command.kind === "report" ? child.reportFiles : child.questionFiles;
-      const file = await this.#file(
-        child.id,
-        `${command.kind}-${randomUUID()}.md`,
-        command.body,
-      );
-      checkSession();
-      files.push(file);
-      delete child.parentResponse;
-      child.state = command.kind === "report" ? "reported" : "question";
+      await this.#measureChild(child);
       const now = Date.now();
+      const eventId = await this.#record(
+        child,
+        {
+          kind: command.kind === "report" ? "report" : "question",
+          at: now,
+          parentNoticePending: true,
+          files: messageFiles(command.body, command.attachments),
+        },
+        (file) => {
+          checkSession();
+          delete child.parentResponse;
+          child.parentNoticePending = true;
+          delete child.parentNoticeDeliveryId;
+          child.parentNoticeNeedsResume = true;
+          if (command.kind === "report") {
+            child.reportFiles.push(file);
+            child.latestReportFile = file;
+            child.reportedAt = now;
+            child.state = "reported";
+          } else {
+            child.questionFiles.push(file);
+            child.questionedAt = now;
+            child.state = "question";
+            const task = this.#tasks.get(child.task)!;
+            task.questions++;
+            this.store.putTeamTask(task);
+          }
+          this.#storeChild(child);
+        },
+      );
       if (command.kind === "report") {
-        child.reportedAt = now;
         const terminalId = active ? active.terminalId : child.terminalId;
         if (terminalId)
           this.terminals.commandSessionEnded(
@@ -1831,26 +2020,21 @@ export class TeamManager {
             "reported",
             commandSessionId,
           );
-      } else child.questionedAt = now;
+      }
       if (this.#checkBaselines.has(child.id)) {
         this.#checkBaselines.set(child.id, now);
         this.#scheduleCheckIn();
       }
-      await this.#measureChild(child);
-      if (command.kind === "ask") {
-        const task = this.#tasks.get(child.task)!;
-        task.questions++;
-        this.store.putTeamTask(task);
-      }
-      this.#saveChild(child);
+      this.#publishChild(child);
       await this.#notice(
         child,
         command.kind === "report" ? "reported" : "asked a question",
       );
       return ok(
         command.kind === "ask"
-          ? "Question sent. The answer will arrive in this CLI screen."
-          : "Report sent. Stay available for the parent's decision.",
+          ? `Question sent. The answer will arrive in this CLI screen. Message ${eventId}.`
+          : `Report sent. Stay available for the parent's decision. Message ${eventId}.`,
+        { eventId },
       );
     }
     if (command.kind === "report" || command.kind === "ask")
@@ -1927,54 +2111,44 @@ export class TeamManager {
         throw new Error(
           "Role is absent. Edit the team or choose an existing role.",
         );
-      let task: TeamTask;
-      let handoff: TeamChild | undefined;
-      if (command.continuation) {
-        const previous = this.#tasks.get(command.continuation);
-        if (!previous || previous.conversation !== caller.conversation)
-          throw new Error("Task does not belong to this conversation.");
-        task = previous;
-        task.roleId = role.id;
-        task.difficulty = role.split ? command.difficulty : "medium";
-        delete task.decision;
-        delete task.reason;
-        delete task.decidedAt;
-        const current = this.#children.get(task.currentChild ?? "");
-        handoff = current;
-        if (current) {
-          await this.#run(async () => {
-            if (current.state !== "finished" && current.state !== "stopped")
-              await this.#stopChild(current, "parent");
-          }, current.id);
-        }
-      } else {
-        task = {
-          id: randomUUID(),
-          conversation: caller.conversation,
+      const existing = command.continuation
+        ? this.#tasks.get(command.continuation)
+        : undefined;
+      if (
+        command.continuation &&
+        existing?.conversation !== caller.conversation
+      )
+        throw new Error("Task does not belong to this conversation.");
+      const current = this.#children.get(existing?.currentChild ?? "");
+      const enqueue = async () => {
+        const task: TeamTask = {
+          ...(existing ?? {
+            id: randomUUID(),
+            conversation: caller.conversation,
+            revisions: [],
+            questions: 0,
+          }),
           roleId: role.id,
           difficulty: role.split ? command.difficulty : "medium",
-          revisions: [],
-          questions: 0,
+          plan: command.plan ?? existing?.plan,
+          decision: undefined,
+          reason: undefined,
+          decidedAt: undefined,
         };
-        this.#tasks.set(task.id, task);
-      }
-      if (command.plan !== undefined) task.plan = command.plan;
-      this.store.putTeamTask(task);
-      const reports = [...this.#children.values()]
-        .filter((c) => c.task === task.id)
-        .flatMap((c) => c.reportFiles);
-      const child = await this.#enqueue(
-        task,
-        command.title,
-        role.id,
-        command.body,
-        command.worktree,
-        reports,
-        role.split ? command.difficulty : "medium",
-        repository,
-        handoff?.id,
-        command.skipCandidate === true,
-      );
+        return this.#enqueue(
+          task,
+          command.title,
+          role.id,
+          command.worktree,
+          repository,
+          command,
+          current,
+        );
+      };
+      const { child, eventId } = current
+        ? await this.#run(enqueue, current.id)
+        : await enqueue();
+      const task = this.#tasks.get(child.task)!;
       const plan = startPlanTask(conversation.plan, command.plan, Date.now());
       if (plan !== conversation.plan) {
         conversation.plan = plan;
@@ -1994,10 +2168,11 @@ export class TeamManager {
       }
       const state = this.#replyState(child);
       return ok(
-        `Child ${child.id}; task ${task.id}; ${state}${child.waiting ? ` (${child.waiting})` : ""}.`,
+        `Child ${child.id}; task ${task.id}; ${state}${child.waiting ? ` (${child.waiting})` : ""}. Message ${eventId}.`,
         {
           child: child.id,
           task: task.id,
+          eventId,
           state,
           ...(child.waiting ? { waiting: child.waiting } : {}),
         },
@@ -2052,7 +2227,16 @@ export class TeamManager {
             ? { pendingMessages: c.pendingMessageFiles.length }
             : {}),
           ...(c.parentNoticePending ? { parentNoticePending: true } : {}),
-          record: this.#tasks.get(c.task),
+          latestEventId: this.store.latestChildMessage(c.id),
+          unansweredQuestions: this.store.openQuestions(c.task, c.id).length,
+          record: {
+            ...this.#tasks.get(c.task),
+            revisions: this.#tasks.get(c.task)?.revisions.map((r) => ({
+              at: r.at,
+              candidate: r.candidate,
+              child: r.child,
+            })),
+          },
         };
       });
       const team = this.store.readTeamCurrent(conversation.teamId)?.saved;
@@ -2078,17 +2262,15 @@ export class TeamManager {
       (command as Extract<TeamCommand, { child: string }>).child,
     );
     if (command.kind === "read") {
-      const reports = await Promise.all(
-        child.reportFiles.map((f) => readFile(f, "utf8")),
+      const result = await readMessages(
+        this.store,
+        child,
+        command,
+        false,
+        session,
       );
-      const questions = await Promise.all(
-        child.questionFiles.map((f) => readFile(f, "utf8")),
-      );
-      const messages = await Promise.all(
-        (child.messageFiles ?? []).map((f) => readFile(f, "utf8")),
-      );
-      const data = { child: child.id, reports, questions, messages };
-      return ok(JSON.stringify(data, null, 2), data);
+      if (child.parentNoticePending) this.#clearParentNotice(child);
+      return result;
     }
     if (command.kind === "screen") {
       if (!child.terminalId)
@@ -2137,8 +2319,7 @@ export class TeamManager {
         });
         if (!secondSent) throw new Error("Child is not running.");
       }
-      (child.inputs ??= []).push({ at: Date.now(), body: keyName });
-      this.#saveChild(child);
+      await this.#input(child, keyName);
       return ok("Interrupt sent to the child's CLI screen.");
     }
     if (command.kind === "input") {
@@ -2161,19 +2342,14 @@ export class TeamManager {
           : { text: command.text!, enter: command.enter },
       );
       if (!sent) throw new Error("Child is not running.");
-      (child.inputs ??= []).push({
-        at: Date.now(),
-        body: command.key !== undefined ? command.key : command.text!,
-      });
-      this.#saveChild(child);
+      await this.#input(child, command.key ?? command.text!);
       return ok("Input sent to the child's CLI screen.");
     }
     if (command.kind === "send" && child.worktreeRemoved)
       throw new Error(
         "No child session to resume. Delegate a continuation using its task ID.",
       );
-    if (command.kind === "send")
-      return this.#send(child, command.type, command.body);
+    if (command.kind === "send") return this.#send(child, command);
     if (command.kind === "finish") {
       const task = this.#tasks.get(child.task)!;
       if (child.pendingWorktree && !this.#startups.has(child)) {
@@ -2400,13 +2576,18 @@ export class TeamManager {
             ? measured.reduce((sum, value) => sum + value, 0)
             : undefined;
       }
-      this.store.transaction(() => {
-        if (child.terminalId)
-          saveTerminalScreen(this.store, child.terminalId, finished);
-        this.store.putTeamChild(finished);
-        this.store.putTeamTask(decided);
-        if (child.terminalId) this.store.removeTerminal(child.terminalId);
-      });
+      await this.#record(
+        child,
+        { kind: "decision", at: finished.decidedAt },
+        () => {
+          this.#cancelPending(finished);
+          if (child.terminalId)
+            saveTerminalScreen(this.store, child.terminalId, finished);
+          this.store.putTeamChild(finished);
+          this.store.putTeamTask(decided);
+          if (child.terminalId) this.store.removeTerminal(child.terminalId);
+        },
+      );
       Object.assign(child, finished);
       Object.assign(task, decided);
       this.#storedChildren.set(child.id, JSON.stringify(child));
@@ -2432,10 +2613,22 @@ export class TeamManager {
     }
     throw new Error("Unsupported command.");
   }
+  #cancelUnresumable(child: TeamChild) {
+    if (child.terminalId && this.store.terminalSummary(child.terminalId))
+      return;
+    if (!child.assignmentEventId && !child.pendingMessageFiles?.length) return;
+    this.store.transaction(() => {
+      this.#cancelPending(child);
+      this.#storeChild(child);
+    });
+    this.#eventsChanged(child.task, child.conversation);
+  }
   async #stopChild(
     child: TeamChild,
     stoppedBy: "parent" | "user",
+    transferring = false,
   ): Promise<void> {
+    if (!transferring) this.#cancelUnresumable(child);
     const alreadyStopped = child.state === "stopped";
     child.state = "stopped";
     if (!alreadyStopped) child.stoppedBy = stoppedBy;
@@ -2453,16 +2646,12 @@ export class TeamManager {
     task: TeamTask,
     title: string,
     roleId: string,
-    body: string,
     worktree: string,
-    quotedReports: string[],
-    difficulty = task.difficulty,
-    repository?: TeamChild["repository"],
-    handoffFrom?: string,
-    skipCandidate = false,
-  ): Promise<TeamChild> {
+    repository: TeamChild["repository"],
+    command: Extract<TeamCommand, { kind: "delegate" | "send" }> | undefined,
+    previous?: TeamChild,
+  ) {
     const id = randomUUID();
-    const requestFile = await this.#file(id, "request.md", body);
     const child: TeamChild = {
       id,
       task: task.id,
@@ -2471,14 +2660,24 @@ export class TeamManager {
       roleId,
       roleName: this.store
         .readTeamCurrent(this.#conversation(task.conversation).teamId)
-        ?.saved.roles.find((role) => role.id === roleId)?.name,
-      difficulty,
+        ?.saved.roles.find((r) => r.id === roleId)?.name,
+      difficulty:
+        command?.kind === "delegate" ? task.difficulty : previous!.difficulty,
       worktree,
       repository,
-      requestFile,
-      quotedReports,
-      ...(handoffFrom ? { handoffFrom } : {}),
-      ...(skipCandidate ? { skipCandidate: true } : {}),
+      requestFile: previous?.requestFile ?? "",
+      handoffFrom: previous?.id,
+      previousWorker: previous && predecessor(previous),
+      latestAnswerFile:
+        previous?.latestAnswerFile ??
+        previous?.messageFiles?.findLast((f) =>
+          basename(f).startsWith("answer-"),
+        ),
+      latestReportFile:
+        previous?.latestReportFile ?? previous?.reportFiles.at(-1),
+      ...(command?.kind === "delegate" && command.skipCandidate
+        ? { skipCandidate: true }
+        : {}),
       reportFiles: [],
       questionFiles: [],
       state: "waiting",
@@ -2486,11 +2685,65 @@ export class TeamManager {
       workMs: 0,
       parentCandidateNoticeSent: false,
     };
+    const send = command?.kind === "send" ? command : undefined;
+    const eventId = await this.#record(
+      send ? previous! : child,
+      {
+        kind: send?.type ?? (previous ? "handoff" : "delegated"),
+        at: child.createdAt,
+        handoffFromChildId: previous?.id,
+        recipientChildId: id,
+        deliveryStatus: "pending",
+        files: command ? messageFiles(command.body, command.attachments) : [],
+      },
+      (file, eventId) => {
+        if (previous) {
+          const pending = new Set(previous.pendingMessageFiles);
+          if (previous.state !== "finished") {
+            for (const instruction of this.store.undeliveredInstructions(
+              task.id,
+              previous.id,
+            )) {
+              pending.add(instruction.path);
+              this.store.updateEventDelivery(instruction.eventId, "pending");
+              if (instruction.eventId === previous.assignmentEventId)
+                delete previous.assignmentEventId;
+            }
+          }
+          if (pending.size) child.pendingMessageFiles = [...pending];
+          delete previous.pendingMessageFiles;
+          if (send) {
+            (previous.messageFiles ??= []).push(file);
+            (child.pendingMessageFiles ??= []).push(file);
+            if (send.type === "revise")
+              task.revisions.push({
+                child: previous.id,
+                candidate: previous.candidate,
+                at: child.createdAt,
+                file,
+              });
+          }
+          this.#cancelPending(previous);
+          this.#storeChild(previous);
+        }
+        if (!send && file) child.requestFile = file;
+        child.assignmentEventId = eventId;
+        task.currentChild = id;
+        this.store.putTeamTask(task);
+        this.store.putTeamChild(child);
+      },
+      previous
+        ? async () => {
+            if (previous.state !== "finished" && previous.state !== "stopped")
+              await this.#stopChild(previous, "parent", true);
+          }
+        : undefined,
+    );
+    this.#tasks.set(task.id, task);
     this.#children.set(id, child);
-    task.currentChild = id;
-    this.store.putTeamTask(task);
+    this.#storedChildren.set(id, JSON.stringify(child));
     this.#saveChild(child);
-    return child;
+    return { child, eventId };
   }
   async #drain(): Promise<void> {
     if (this.#closed) return;
@@ -2516,6 +2769,7 @@ export class TeamManager {
       if (!this.terminals.isCliRunning(conversation.terminalId)) {
         child.state = "stopped";
         child.stoppedBy = "parent_exit";
+        this.#cancelUnresumable(child);
         delete child.waiting;
         delete child.capacityReasons;
         this.#saveChild(child);
@@ -2762,100 +3016,25 @@ export class TeamManager {
         /* Non-Git folders have no change measurement. */
       }
       const previous = this.#children.get(child.handoffFrom ?? "");
-      if (previous) {
-        // The worktree is known only now. Keep the handed-over text as this
-        // child's own request, so later handoffs and resumes include it.
-        child.requestFile = await this.#file(
-          child.id,
-          `request-${randomUUID()}.md`,
-          [
-            await readFile(child.requestFile, "utf8"),
-            previousWorkerText({
-              cli:
-                previous.candidate?.cliName ??
-                (previous.terminalId
-                  ? (this.store.terminalCli(previous.terminalId)?.cli.name ??
-                    this.store.getFinalScreenMeta(previous.terminalId)?.cliName)
-                  : undefined) ??
-                previous.candidate?.cli ??
-                "unknown CLI",
-              model: previous.candidate?.model,
-              ...(previous.cliError
-                ? { failure: previous.failure ?? "CLI reported a failure." }
-                : previous.state === "finished"
-                  ? {
-                      outcome: {
-                        state: "finished" as const,
-                        decision: previous.decision!,
-                        reason: previous.reason!,
-                      },
-                    }
-                  : previous.state === "failed"
-                    ? {
-                        outcome: {
-                          state: "failed" as const,
-                          failure: previous.failure,
-                        },
-                      }
-                    : previous.state === "stopped"
-                      ? {
-                          outcome: {
-                            state: "stopped" as const,
-                            stoppedBy: previous.stoppedBy,
-                          },
-                        }
-                      : previous.state === "reported"
-                        ? { outcome: { state: "reported" as const } }
-                        : { outcome: { state: "other" as const } }),
-              // Parent messages follow in the order sent; files are named by kind.
-              request: (
-                await Promise.all(
-                  [previous.requestFile, ...(previous.messageFiles ?? [])].map(
-                    async (file, index) => {
-                      const text = await readFile(file, "utf8");
-                      return index
-                        ? `Parent ${basename(file).split("-")[0]}:\n${text}`
-                        : text;
-                    },
-                  ),
-                )
-              ).join("\n\n"),
-              ...(previous.cwd && !previous.worktreeRemoved
-                ? {
-                    worktree: {
-                      path: previous.cwd,
-                      same: relative(previous.cwd, child.cwd) === "",
-                    },
-                  }
-                : {}),
-            }),
-          ].join("\n\n"),
-        );
-        delete child.handoffFrom;
-        this.#saveChild(child);
-      }
-      const body = await readFile(child.requestFile, "utf8");
-      const reports = (
-        await Promise.all(
-          (child.quotedReports ?? []).map((f) => readFile(f, "utf8")),
-        )
-      ).join("\n\n");
+      const pending = [...(child.pendingMessageFiles ?? [])];
+      const request = await assignmentText(
+        this.store,
+        child,
+        previous,
+        pending,
+      );
       const instructions = (directory: string) =>
         childTeamText(role, {
           directory,
           windows: process.platform === "win32",
         });
-      const request = childRequestText(body, reports);
+
       child.instructionFile = await this.#file(
         child.id,
         `instructions-${randomUUID()}.md`,
         "",
       );
-      const requestFile = await this.#file(
-        child.id,
-        `delegation-${randomUUID()}.md`,
-        request,
-      );
+      const requestFile = `delegation-${randomUUID()}.md`;
       if (this.#closed || child.state !== "waiting") {
         this.#saveChild(child);
         return;
@@ -2866,11 +3045,16 @@ export class TeamManager {
         child.instructionFile,
         instructions,
         async (directory) =>
-          `Open the file ${await copyDeliveryFile(requestFile, directory)} with your file-reading tool (it is a normal file, not an iori command) and follow the delegated request.`,
+          `Open the file ${await copyDeliveryFile(requestFile, directory, request)} with your file-reading tool (it is a normal file, not an iori command) and follow the delegated request.`,
       );
       if (this.#closed || child.state !== "waiting") {
         this.#dispose(child.id);
         return;
+      }
+      if (child.assignmentEventId) {
+        options.initialDeliveryIds = ["assignment:" + child.assignmentEventId];
+        child.assignmentFiles = pending;
+        this.#storeChild(child);
       }
       this.#creatingTerminals.add(child);
       const response = await this.terminals.createTerminal(
@@ -2902,6 +3086,10 @@ export class TeamManager {
             ? "Setup command was interrupted"
             : `Setup command failed (exit ${preparation.exitCode})`,
         );
+      // Freeze the startup queue before switching the child to live sends.
+      const late = (child.pendingMessageFiles ?? []).filter(
+        (file) => !pending.includes(file),
+      );
       const startedAt = Date.now();
       Object.assign(child, childAfterStart(child, startedAt));
       child.parentResponse = "pending";
@@ -2922,8 +3110,7 @@ export class TeamManager {
           for (const state of states) await this.#applyCliState(child, state);
         }, child.id);
       }
-      for (const file of [...(child.pendingMessageFiles ?? [])])
-        await this.#deliverMessage(child, file);
+      for (const file of late) await this.#deliverMessage(child, file);
     } catch (error) {
       if (child.pendingWorktree) {
         await this.#recoverChildWorktree(child, true);
@@ -2935,6 +3122,7 @@ export class TeamManager {
         error instanceof Error ? error.message : "Child startup failed.";
       delete child.capacityReasons;
       this.#dispose(child.id);
+      this.#cancelUnresumable(child);
       this.#saveChild(child);
       revealWorktree();
       await this.#notice(child, "failed");
@@ -2970,7 +3158,12 @@ export class TeamManager {
     delete child.parentNoticePending;
     delete child.parentNoticeDeliveryId;
     delete child.parentNoticeNeedsResume;
-    this.#saveChild(child);
+    this.store.transaction(() => {
+      this.store.updateParentNoticePending(child.id, false);
+      this.#storeChild(child);
+    });
+    this.#eventsChanged(child.task, child.conversation);
+    this.#publishChild(child);
   }
   #noticeDelivered(targets: TeamChild[], id: string): void {
     // A previous delivery can finish after a newer report or question.
@@ -3060,108 +3253,148 @@ export class TeamManager {
       )
       .catch(() => {});
   }
+  async #replacement(
+    child: TeamChild,
+    command?: Extract<TeamCommand, { kind: "send" }>,
+  ) {
+    const task = this.#tasks.get(child.task)!;
+    const worktree =
+      child.cwd === this.#conversation(child.conversation).cwd
+        ? "parent"
+        : child.cwd
+          ? await this.#worktreeName(child.cwd)
+          : child.worktree;
+    const next = await this.#enqueue(
+      task,
+      child.title,
+      child.roleId,
+      worktree,
+      child.repository,
+      command,
+      child,
+    );
+    this.conditionsChanged();
+    return next;
+  }
   async #send(
     child: TeamChild,
-    type: "answer" | "request" | "revise",
-    body: string,
+    command: Extract<TeamCommand, { kind: "send" }>,
   ): Promise<CommandResult> {
     const task = this.#tasks.get(child.task)!;
-    const file = await this.#file(child.id, `${type}-${randomUUID()}.md`, body);
-    child.messageFiles ??= [];
-    child.messageFiles.push(file);
+    const { type, body, attachments, replyTo } = command;
     await this.#measureChild(child);
-    if (type === "revise") {
-      task.revisions.push({
-        child: child.id,
-        ...(child.candidate ? { candidate: child.candidate } : {}),
-        at: Date.now(),
-        file,
-      });
-      this.store.putTeamTask(task);
-    }
-    if (type !== "answer" && !child.role?.reuse) {
-      if (child.terminalId)
-        await this.terminals.stopTeamTerminal(child.terminalId);
-      this.#elapsed(child);
-      child.state = "stopped";
-      child.stoppedBy = "parent";
-      this.#dispose(child.id);
-      this.#saveChild(child);
-      const originalRequest = await readFile(child.requestFile, "utf8");
-      const next = await this.#enqueue(
-        task,
-        child.title,
-        child.roleId,
-        originalRequest + `\n\nParent ${type}:\n${body}`,
-        child.cwd === this.#conversation(child.conversation).cwd
-          ? "parent"
-          : child.cwd
-            ? await this.#worktreeName(child.cwd)
-            : child.worktree,
-        child.reportFiles,
-        child.difficulty,
-        child.repository,
-      );
-
-      this.conditionsChanged();
-      return ok(`New child ${next.id}; same task ${task.id}.`, {
-        child: next.id,
-        task: task.id,
-      });
-    }
-    if (child.state === "waiting" && this.#startups.has(child)) {
-      child.pendingMessageFiles ??= [];
-      child.pendingMessageFiles.push(file);
-      this.#saveChild(child);
-      return ok(
-        "Message queued while the child starts; it will be delivered after the CLI starts.",
-      );
-    }
-    if (child.state === "waiting" && !child.resumeFile) {
-      appendFileSync(child.requestFile, `\n\n${type}:\n${body}`, {
-        mode: 0o600,
-      });
-      this.#saveChild(child);
-      return ok("Message added to the queued request; not delivered yet.");
-    }
-    child.pendingMessageFiles ??= [];
-    child.pendingMessageFiles.push(file);
-    this.#saveChild(child);
     if (
-      needsResume(
-        child.state,
-        this.terminals.isCliRunning(child.terminalId ?? ""),
-      )
+      type !== "answer" &&
+      child.role?.reuse === false &&
+      child.state !== "waiting"
     ) {
-      if (!child.candidate || !child.instructionFile || !child.terminalId)
-        throw new Error(
-          "No child session to resume. Delegate a continuation using its task ID.",
-        );
-      child.resumeFile = file;
-      child.state = "waiting";
-      delete child.waiting;
-      delete child.capacityReasons;
-      this.#saveChild(child);
+      const { child: next, eventId } = await this.#replacement(child, command);
+      return ok(
+        `New child ${next.id}; same task ${task.id}. Message ${eventId}.`,
+        {
+          child: next.id,
+          task: task.id,
+          eventId,
+        },
+      );
+    }
+    const resume = needsResume(
+      child.state,
+      this.terminals.isCliRunning(child.terminalId ?? ""),
+    );
+    if (
+      resume &&
+      (!child.candidate || !child.instructionFile || !child.terminalId)
+    )
+      throw new Error(
+        "No child session to resume. Delegate a continuation using its task ID.",
+      );
+    const questions =
+      type === "answer" ? this.store.openQuestions(child.task, child.id) : [];
+    if (!replyTo && questions.length > 1)
+      throw new Error(
+        `Multiple unanswered questions: ${questions.join(", ")}. Specify --reply-to ID.`,
+      );
+    if (replyTo && !questions.includes(replyTo))
+      throw new Error("Unknown or answered question.");
+    let file = "";
+    let queued = false;
+    const eventId = await this.#record(
+      child,
+      {
+        kind: type,
+        files: messageFiles(body, attachments),
+        deliveryStatus: "pending",
+        recipientChildId: child.id,
+        replyToEventId: replyTo ?? questions.at(-1),
+      },
+      (path) => {
+        file = path;
+        queued = child.state === "waiting";
+        (child.messageFiles ??= []).push(file);
+        (child.pendingMessageFiles ??= []).push(file);
+        if (type === "answer") child.latestAnswerFile = file;
+        if (type === "revise") {
+          task.revisions.push({
+            child: child.id,
+            candidate: child.candidate,
+            at: Date.now(),
+            file,
+          });
+          this.store.putTeamTask(task);
+        }
+        if (resume) {
+          child.resumeFile = file;
+          child.state = "waiting";
+          delete child.waiting;
+          delete child.capacityReasons;
+        }
+        this.#storeChild(child);
+      },
+    );
+    if (child.parentNoticePending) this.#clearParentNotice(child);
+    this.#publishChild(child);
+    const sent = (text: string) =>
+      ok(`${text} Message ${eventId}.`, { eventId });
+    if (resume) {
       this.conditionsChanged();
       await this.#allocation;
       const state = this.#replyState(child);
       return ok(
-        `Message queued for resume; child ${child.id}; ${state}${child.waiting ? ` (${child.waiting})` : ""}.`,
+        `Message queued for resume; child ${child.id}; ${state}${child.waiting ? ` (${child.waiting})` : ""}. Message ${eventId}.`,
+        {
+          eventId,
+          child: child.id,
+          state,
+          ...(child.waiting ? { waiting: child.waiting } : {}),
+        },
       );
     }
-    if (child.state === "waiting")
-      return ok("Message queued for resume; not delivered yet.");
+    if (queued)
+      return sent(
+        this.#startups.has(child)
+          ? "Message queued while the child starts; it will be delivered after the CLI starts."
+          : child.resumeFile
+            ? "Message queued for resume; not delivered yet."
+            : "Message added to the queued request; not delivered yet.",
+      );
     const delivery = await this.#deliverMessage(child, file, type);
     child.state = "running";
     delete child.stoppedBy;
     delete child.failure;
     delete child.cliError;
     this.#saveChild(child);
-    return ok(
+    return sent(
       delivery === "delivered"
         ? "Message delivered to the child's CLI screen."
         : "Message queued while the child CLI waits for approval or input; not delivered yet. Check iori tasks.",
     );
+  }
+  async #copyMessage(child: TeamChild, file: string, directory: string) {
+    const ref = this.store.messageReference(child.task, file);
+    if (!ref) throw new Error("Message unavailable.");
+    const message = await deliveryMessage(this.store, child.task, ref.eventId);
+    return copyDeliveryFile(file, directory, message.text);
   }
   async #deliverMessage(
     child: TeamChild,
@@ -3169,54 +3402,89 @@ export class TeamManager {
     type: "message" | "answer" | "request" | "revise" = "message",
     prefix = "",
   ): Promise<"queued" | "delivered"> {
+    const recorded = this.store.messageReference(child.task, file)?.kind;
     const kind =
-      type === "message"
-        ? basename(file).startsWith("answer-")
-          ? "answer"
-          : basename(file).startsWith("revise-")
-            ? "revise"
-            : "request"
-        : type;
-    const deliveredFile = await copyDeliveryFile(
-      file,
-      this.#childDeliveries.get(child.id)!,
-    );
+      recorded === "answer" || recorded === "revise" ? recorded : "request";
+    const directory = this.#deliveryDirectories.get(child.id)!;
+    const deliveredFile = await this.#copyMessage(child, file, directory);
+    if (this.#deliveryDirectories.get(child.id) !== directory) return "queued";
+    const receipt = this.#deliveryIds(child, [file])[0]!;
     return this.terminals.sendLine(
       child.terminalId!,
       `${prefix}[iori] Parent ${type}: Open the file ${deliveredFile} with your file-reading tool (it is a normal file, not an iori command) and follow the message.`,
-      () => this.#delivered(child, file),
-      file,
+      () => {
+        if (this.#deliveryDirectories.get(child.id) === directory)
+          this.#delivered(child, file);
+      },
+      receipt,
       { kind, createdAt: Date.now() },
     );
   }
+  // A restarted CLI gets new receipts. A late acknowledgement from its
+  // previous route must not consume a requeued message.
+  #deliveryIds(child: TeamChild, files: string[]) {
+    const ids = files.map(
+      (file) => ((child.pendingDeliveryIds ??= {})[file] = randomUUID()),
+    );
+    this.#storeChild(child);
+    return ids;
+  }
+  #assignmentDelivered(child: TeamChild) {
+    const id = child.assignmentEventId;
+    if (!id) return;
+    this.store.transaction(() => {
+      this.store.updateEventDelivery(id, "delivered");
+      delete child.assignmentEventId;
+      for (const file of child.assignmentFiles ?? [])
+        this.#updateDelivery(child, file);
+      delete child.assignmentFiles;
+      this.#storeChild(child);
+    });
+    this.#eventsChanged(child.task, child.conversation);
+    this.#publishChild(child);
+  }
   #delivered(child: TeamChild, file: string) {
-    child.parentResponse = "pending";
+    if (!child.pendingMessageFiles?.includes(file)) return;
+    this.store.transaction(() => {
+      this.#updateDelivery(child, file);
+      child.parentResponse = "pending";
+      this.#storeChild(child);
+    });
+    this.#eventsChanged(child.task, child.conversation);
+    this.#publishChild(child);
+  }
+  #updateDelivery(child: TeamChild, file: string) {
+    const event = this.store.messageReference(child.task, file);
+    if (event) this.store.updateEventDelivery(event.eventId, "delivered");
     child.pendingMessageFiles = child.pendingMessageFiles?.filter(
       (pending) => pending !== file,
     );
-    if (!child.pendingMessageFiles?.length) delete child.pendingMessageFiles;
-    this.#saveChild(child);
+    if (child.pendingDeliveryIds) delete child.pendingDeliveryIds[file];
+    if (!child.pendingMessageFiles?.length) {
+      delete child.pendingMessageFiles;
+      delete child.pendingDeliveryIds;
+    }
   }
 
   async #resumeChild(child: TeamChild): Promise<void> {
-    const instructions = await readFile(child.instructionFile!, "utf8");
+    const instructions = child.role
+      ? (directory: string) =>
+          childTeamText(child.role!, {
+            directory,
+            windows: process.platform === "win32",
+          })
+      : await readFile(child.instructionFile!, "utf8");
     if (this.#closed || child.state !== "waiting") return;
     const pending = [...(child.pendingMessageFiles ?? [])];
     const inputAsArgument = await this.terminals.canResumeWithInput(
       child.terminalId!,
     );
-    let historyLocation = "";
+    const historyLocation =
+      "[iori] The original request and previous parent messages are now available at iori read --list --instructions. Use iori read --message ID to read earlier messages.";
     const initial = async (directory: string) => {
-      const history = [
-        ...new Set([child.requestFile, ...(child.messageFiles ?? [])]),
-      ];
-      const copies = await Promise.all(
-        history.map((file) => copyDeliveryFile(file, directory)),
-      );
-      historyLocation = `[iori] The original request and previous parent messages are now available at ${copies.join(" and ")}. Use these new paths when rereading earlier files.`;
       if (!inputAsArgument) return "";
       const files = await Promise.all(
-        pending.map((file) => copyDeliveryFile(file, directory)),
+        pending.map((file) => this.#copyMessage(child, file, directory)),
       );
       return `${historyLocation} Parent message: Open the files ${files.join(" and ")} with your file-reading tool (these are normal files, not iori commands) and follow the messages in order.`;
     };
@@ -3227,16 +3495,16 @@ export class TeamManager {
       instructions,
       initial,
     );
-    if (inputAsArgument) options.initialDeliveryIds = pending;
+    if (inputAsArgument)
+      options.initialDeliveryIds = this.#deliveryIds(child, pending);
     if (inputAsArgument)
       options.initialDelivered = () => {
-        child.parentResponse = "pending";
-        child.pendingMessageFiles = child.pendingMessageFiles?.filter(
-          (file) => !pending.includes(file),
-        );
-        if (!child.pendingMessageFiles?.length)
-          delete child.pendingMessageFiles;
-        this.#saveChild(child);
+        if (
+          this.#deliveryDirectories.get(child.id) !==
+          options.team.teamFilesDirectory
+        )
+          return;
+        for (const file of pending) this.#delivered(child, file);
       };
     child.parentResponse = "pending";
     const resumed = await this.terminals.restartTeamTerminal(
@@ -3254,31 +3522,13 @@ export class TeamManager {
       this.#dispose(child.id);
       child.state = "stopped";
       this.#saveChild(child);
-      const task = this.#tasks.get(child.task)!;
-      const history = (
-        await Promise.all(
-          [
-            child.requestFile,
-            ...child.questionFiles,
-            ...(child.messageFiles ?? []),
-          ].map((f) => readFile(f, "utf8")),
+      await this.#run(async () => {
+        if (
+          child.state === "stopped" &&
+          this.#tasks.get(child.task)?.currentChild === child.id
         )
-      ).join("\n\n");
-      await this.#enqueue(
-        task,
-        child.title,
-        child.roleId,
-        history,
-        child.cwd === this.#conversation(child.conversation).cwd
-          ? "parent"
-          : child.cwd
-            ? await this.#worktreeName(child.cwd)
-            : child.worktree,
-        child.reportFiles,
-        child.difficulty,
-        child.repository,
-      );
-      this.conditionsChanged();
+          await this.#replacement(child);
+      }, child.id);
       return;
     }
     Object.assign(child, childAfterStart(child, Date.now()));
@@ -3297,6 +3547,9 @@ export class TeamManager {
     return result.stdout.toString("utf8").trim();
   }
   async close(): Promise<void> {
+    clearInterval(this.#storageTimer);
+    await this.#cleaning;
+    this.store.onStorageDeleted(undefined);
     await this.terminals.pauseTeamEvents();
     this.#closed = true;
     this.#clearCheckTimer();

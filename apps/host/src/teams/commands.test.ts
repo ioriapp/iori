@@ -86,3 +86,81 @@ test("delegate の候補スキップを解釈し --continue 無しでは拒む",
     { message: "--skip-candidate requires --continue." },
   );
 });
+
+test("read selects a single history view and validates ranges and caller IDs", () => {
+  for (const [args, expected] of [
+    [[], { mode: "default" }],
+    [["--latest"], { mode: "latest" }],
+    [["--all"], { mode: "all" }],
+    [["--list"], { mode: "list" }],
+    [
+      ["--list", "--before", "m", "--instructions"],
+      { mode: "list", before: "m", instructionsOnly: true },
+    ],
+    [["--after", "m"], { mode: "after", after: "m" }],
+    [
+      ["--message", "m", "--lines", "20-70"],
+      { mode: "message", messageId: "m", lines: { start: 20, end: 70 } },
+    ],
+    [
+      ["--attachment", "a", "--lines", "20"],
+      { mode: "attachment", attachmentId: "a", lines: { start: 20, end: 20 } },
+    ],
+  ] as const) {
+    assert.deepEqual(parseCommand(["read", "worker", ...args]), {
+      kind: "read",
+      child: "worker",
+      ...expected,
+    });
+    assert.deepEqual(parseCommand(["read", ...args], { child: "worker" }), {
+      kind: "read",
+      ...expected,
+    });
+  }
+  for (const args of [
+    [],
+    [""],
+    ["worker", "other"],
+    ["worker", "--all", "--list"],
+    ["worker", "--latest", "--after", "m"],
+    ["worker", "--before", "m"],
+    ["worker", "--instructions"],
+    ["worker", "--lines", "1"],
+    ["worker", "--message", "--latest"],
+    ["worker", "--attachment", ""],
+    ["worker", "--list", "--before", "--instructions"],
+  ])
+    assert.throws(() => parseCommand(["read", ...args]));
+  assert.throws(
+    () => parseCommand(["read", "other"], { child: "worker" }),
+    /own task/u,
+  );
+  for (const range of [
+    "0",
+    "2-1",
+    "-1",
+    "1-",
+    "1-2-3",
+    "1.5",
+    "1-9007199254740992",
+  ]) {
+    assert.throws(
+      () =>
+        parseCommand(["read", "worker", "--message", "m", "--lines", range]),
+      /--lines/u,
+    );
+  }
+});
+
+test("send accepts a question ID only for answers", () => {
+  const args = ["send", "child", "--body", "yes", "--reply-to", "q", "--kind"];
+  assert.deepEqual(parseCommand([...args, "answer"]), {
+    kind: "send",
+    child: "child",
+    type: "answer",
+    replyTo: "q",
+    body: "yes",
+  });
+  for (const kind of ["request", "revise"])
+    assert.throws(() => parseCommand([...args, kind]), /--reply-to/u);
+});

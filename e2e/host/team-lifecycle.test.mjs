@@ -1623,7 +1623,9 @@ test("実行中のタスクを続行すると前の子を停止して新しい�
     assert.notEqual(next.data.child, first.child);
     const child = await childTerminal(client, context, next.data.child);
     const output = await child.output("LIFECYCLE_WORKING");
-    assert.match(output, /Original work\./u);
+    assert.match(output, /Continue the work\./u);
+    assert.match(output, /About the previous worker/u);
+    assert.match(output, /iori read --list/u);
     const tasks = await actorCommand(context.parent, "continued-tasks", [
       "tasks",
     ]);
@@ -1685,7 +1687,7 @@ test("失敗した候補の次の候補へ依頼と失敗理由を引き継ぐ",
       "--continue",
       first.task,
       "--body",
-      "Continue the work.",
+      "Continue the work. AUTO_REPORT_COMPLETED",
     ]);
     assert.equal(next.data.task, first.task);
     await context.events.waitFor(
@@ -1698,8 +1700,25 @@ test("失敗した候補の次の候補へ依頼と失敗理由を引き継ぐ",
     const child = await childTerminal(client, context, next.data.child);
     const output = await child.output("RESPONSE_TURN_DONE:1");
     const request = JSON.parse(output.match(/RESPONSE_BODY:(.+)\r?\n/u)[1]);
-    assert.match(request, /Original work\./u);
+    assert.match(request, /Continue the work\./u);
     assert.match(request, /Model unavailable/u);
+    assert.match(request, /iori read --list/u);
+    const listed = await actorCommand(context.parent, "list", [
+      "read",
+      first.child,
+      "--list",
+    ]);
+    const original = listed.data.events.find(
+      (entry) => entry.kind === "delegated",
+    );
+    assert.ok(original, "delegated event in task history");
+    const originalMsg = await actorCommand(context.parent, "orig", [
+      "read",
+      first.child,
+      "--message",
+      original.eventId,
+    ]);
+    assert.match(originalMsg.data.text, /Original work\./u);
     await context.events.waitFor(
       (e) =>
         e.type === "teams.child.updated" &&

@@ -2,6 +2,6 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "enables the default permissions",
-  "windows": ["main", "popout-files"],
+  "windows": ["main", "popout-files", "popout-task-history"],
   "permissions": ["core:default", "notification:allow-show"]
 }

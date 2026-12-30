@@ -169,7 +169,7 @@ html[data-iori-mobile="true"] [data-slot="sheet-close"] {
 }
 
 html[data-iori-mobile="true"]:not([data-iori-window-chrome])
-  [data-slot="dialog-content"]:not(.dialog-full-screen) {
+  [data-slot="dialog-content"]:not(.dialog-full-screen, [data-command-dialog]) {
   left: calc(var(--iori-safe-left) + var(--iori-safe-width) / 2);
   top: calc(var(--iori-safe-top) + var(--iori-safe-height) / 2);
   max-height: calc(var(--iori-safe-height) - 1.5rem);
@@ -183,13 +183,13 @@ html[data-iori-mobile="true"]:not([data-iori-window-chrome])
       bottom: calc(var(--iori-safe-bottom) + 0.75rem);
     }
   }
+}
 
-  &[data-command-dialog] {
-    top: calc(var(--iori-safe-top) + 1.5rem);
-    left: calc(var(--iori-safe-left) + 0.75rem);
-    right: calc(var(--iori-safe-right) + 0.75rem);
-    max-height: calc(var(--iori-safe-height) - 3rem);
-  }
+html[data-iori-mobile="true"] [data-slot="dialog-content"][data-command-dialog] {
+  top: calc(var(--dialog-start) + 1.5rem);
+  left: calc(var(--iori-safe-left) + 0.75rem);
+  right: calc(var(--iori-safe-right) + 0.75rem);
+  max-height: calc(var(--dialog-space) - 3rem);
 }
 
 /* Keep these as variables in generated utilities so changing density updates
@@ -779,9 +779,8 @@ html[data-iori-window-chrome] [data-slot="sidebar"][data-mobile="true"] {
   height: calc(100dvh - var(--window-caption-height));
 }
 
-html[data-iori-window-chrome] [data-slot="dialog-content"] {
-  top: calc(50% + var(--window-caption-height) / 2);
-  max-height: calc(100dvh - 2rem - var(--window-caption-height));
+html[data-iori-window-chrome] {
+  --dialog-caption: var(--window-caption-height);
 }
 
 @media (prefers-reduced-motion: reduce) {

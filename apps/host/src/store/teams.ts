@@ -1,7 +1,12 @@
 import {
+  ProtocolValidationError,
   limitKey,
   nameOrder,
   type Automation,
+  type TaskMessageEvent,
+  type TaskEventsData,
+  type TaskAttachmentMeta,
+  type RecordedCandidate,
   type ReplacedModelRef,
   type ReplacedModelSummary,
   type Team,
@@ -195,6 +200,21 @@ export function createTeamsRepository({
     return value && structuredClone(value);
   }
   function putTeamConversation(value: TeamConversation): void {
+    // A live manager can hold a snapshot from before migration or closure.
+    const prior = database
+      .prepare("SELECT value_json FROM team_conversations WHERE id = ?")
+      .get(value.id);
+    if (prior) {
+      const saved = JSON.parse(String(prior.value_json)) as TeamConversation;
+      if (saved.closedAt !== undefined)
+        value = {
+          ...value,
+          closedAt: saved.closedAt,
+          closedReason: saved.closedReason,
+          migrationGraceStartAt:
+            saved.migrationGraceStartAt ?? value.migrationGraceStartAt,
+        };
+    }
     const json = JSON.stringify(value);
     database
       .prepare(
@@ -764,6 +784,15 @@ export function createTeamsRepository({
     database.prepare("DELETE FROM team_tasks WHERE id = ?").run(id);
   }
   return {
+    markConversationClosed(id: string, closedAt: number, reason: string) {
+      transaction(() => {
+        const current = teamConversation(id);
+        if (!current || !Number.isFinite(closedAt))
+          throw new Error("Invalid conversation closure");
+        if (current.closedAt === undefined)
+          putTeamConversation({ ...current, closedAt, closedReason: reason });
+      });
+    },
     teamConversations,
     teamConversationByTerminal,
     isPreviousParent,
@@ -786,5 +815,344 @@ export function createTeamsRepository({
     removeTeamConversation,
     removeTeamChild,
     removeTeamTask,
+  };
+}
+
+export type EventRecord = Pick<
+  TaskMessageEvent,
+  | "at"
+  | "childId"
+  | "kind"
+  | "sender"
+  | "recipientChildId"
+  | "replyToEventId"
+  | "handoffFromChildId"
+  | "candidate"
+  | "difficulty"
+  | "deliveryStatus"
+  | "parentNoticePending"
+> & {
+  taskId: string;
+  conversationId: string;
+  sourceKey?: string;
+  legacyRevision?: boolean;
+  inputIndex?: number;
+};
+
+export type EventFile = {
+  file_id: string;
+  role: "message" | "quoted" | "attachment" | "legacy_composite";
+  name: string;
+  title: string | null;
+  mime_type: string | null;
+  storage_rel_path: string | null;
+  byte_length: number;
+  line_count: number | null;
+  is_text: number;
+  content_status: TaskMessageEvent["contentStatus"] | "deleting";
+  preview: string;
+};
+
+type EventRow = {
+  event_id: string;
+  seq: number;
+  at: number | null;
+  kind: TaskMessageEvent["kind"];
+  child_id: string;
+  sender: TaskMessageEvent["sender"];
+  recipient_child_id: string | null;
+  reply_to_event_id: string | null;
+  handoff_from_child_id: string | null;
+  candidate_json: string | null;
+  difficulty: TeamChild["difficulty"] | null;
+  delivery_status: TaskMessageEvent["deliveryStatus"] | null;
+  parent_notice_pending: number;
+  has_quoted_section: number;
+  input_index: number | null;
+};
+
+function recordedCandidate(
+  candidate?: RecordedCandidate,
+): RecordedCandidate | undefined {
+  if (!candidate) return;
+  const { cli, cliName, model, effort, serviceTier, options } = candidate;
+  return { cli, cliName, model, effort, serviceTier, options };
+}
+
+export function publicFileStatus(
+  file: EventFile,
+): TaskAttachmentMeta["contentStatus"] {
+  return file.content_status === "deleting" ||
+    file.content_status === "unrecorded"
+    ? "missing"
+    : file.content_status;
+}
+
+export function createTaskJournal({ database }: Connection) {
+  const insert = database.prepare(`INSERT INTO team_task_events (
+    event_id, task_id, conversation_id, seq, at, child_id, kind, sender,
+    recipient_child_id, reply_to_event_id, handoff_from_child_id, candidate_json, difficulty,
+    has_quoted_section, is_legacy_revision, delivery_status, parent_notice_pending, source_key, input_index)
+    VALUES (?, ?, ?, (SELECT COALESCE(MAX(seq),0)+1 FROM team_task_events WHERE task_id=?),
+      ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING seq`);
+  const putFile = database.prepare(`INSERT INTO team_event_files
+    (file_id,event_id,role,sort_order,name,title,mime_type,storage_rel_path,byte_length,line_count,is_text,content_status,preview)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+  const byEvent = database.prepare(
+    "SELECT * FROM team_event_files WHERE event_id=? ORDER BY sort_order",
+  );
+  const filesFor = (id: string) => byEvent.all(id) as EventFile[];
+  function append(
+    record: EventRecord,
+    files: EventFile[],
+    eventId: string = randomUUID(),
+  ) {
+    const row = insert.get(
+      eventId,
+      record.taskId,
+      record.conversationId,
+      record.taskId,
+      record.at ?? null,
+      record.childId,
+      record.kind,
+      record.sender,
+      record.recipientChildId ?? null,
+      record.replyToEventId ?? null,
+      record.handoffFromChildId ?? null,
+      JSON.stringify(recordedCandidate(record.candidate)) ?? null,
+      record.difficulty ?? null,
+      Number(files.some((f) => f.role === "quoted")),
+      Number(!!record.legacyRevision),
+      record.deliveryStatus ?? null,
+      Number(!!record.parentNoticePending),
+      record.sourceKey ?? null,
+      record.inputIndex ?? null,
+    )!;
+    files.forEach((f, index) =>
+      putFile.run(
+        f.file_id,
+        eventId,
+        f.role,
+        index,
+        f.name,
+        f.title,
+        f.mime_type,
+        f.storage_rel_path,
+        f.byte_length,
+        f.line_count,
+        f.is_text,
+        f.content_status,
+        f.preview,
+      ),
+    );
+    return { eventId, seq: Number(row.seq) };
+  }
+  function child(id: string) {
+    const row = database
+      .prepare("SELECT value_json FROM team_children WHERE id=?")
+      .get(id);
+    return row && (JSON.parse(String(row.value_json)) as TeamChild);
+  }
+  function inline(row: EventRow, owner?: TeamChild) {
+    if (row.input_index !== null) return owner?.inputs?.[row.input_index]?.body;
+    if (row.kind === "decision") return owner?.reason;
+  }
+  function content(taskId: string, eventId: string) {
+    const row = database
+      .prepare("SELECT * FROM team_task_events WHERE event_id=? AND task_id=?")
+      .get(eventId, taskId) as EventRow | undefined;
+    if (!row)
+      throw new ProtocolValidationError(
+        "invalid_request",
+        "Unknown task event",
+      );
+    return { files: filesFor(eventId), text: inline(row, child(row.child_id)) };
+  }
+  function message(row: EventRow, owner?: TeamChild): TaskMessageEvent {
+    const files = filesFor(row.event_id);
+    const main = files.find(
+      (f) => f.role === "message" || f.role === "legacy_composite",
+    );
+    const text = inline(row, owner);
+    return {
+      eventId: row.event_id,
+      seq: row.seq,
+      at: row.at ?? undefined,
+      kind: row.kind,
+      childId: row.child_id,
+      sender: row.sender,
+      recipientChildId: row.recipient_child_id ?? undefined,
+      replyToEventId: row.reply_to_event_id ?? undefined,
+      handoffFromChildId: row.handoff_from_child_id ?? undefined,
+      candidate: row.candidate_json
+        ? JSON.parse(row.candidate_json)
+        : undefined,
+      difficulty: row.difficulty ?? undefined,
+      deliveryStatus: row.delivery_status ?? undefined,
+      parentNoticePending: !!row.parent_notice_pending,
+      hasQuotedSection: !!row.has_quoted_section,
+      preview:
+        main?.content_status === "available"
+          ? main.preview
+          : !main && text
+            ? text.split("\n", 1)[0]!.slice(0, 160)
+            : "",
+      lineCount: main?.line_count ?? undefined,
+      byteLength: main?.byte_length,
+      contentStatus: main
+        ? main.content_status === "unrecorded"
+          ? "unrecorded"
+          : publicFileStatus(main)
+        : text === undefined
+          ? "unrecorded"
+          : "available",
+      attachments: files
+        .filter((f) => f.role === "attachment")
+        .map((f) => ({
+          attachmentId: f.file_id,
+          name: f.name,
+          title: f.title ?? undefined,
+          mimeType: f.mime_type ?? undefined,
+          lineCount: f.line_count ?? undefined,
+          byteLength: f.byte_length,
+          isText: !!f.is_text,
+          contentStatus: publicFileStatus(f),
+        })),
+    };
+  }
+  function queryTaskEvents(
+    taskId: string,
+    opts: Omit<TeamParamsByMethod["teams.task.events"], "taskId"> = {},
+  ): TaskEventsData {
+    const taskRow = database
+      .prepare("SELECT value_json FROM team_tasks WHERE id=?")
+      .get(taskId);
+    if (!taskRow)
+      throw new ProtocolValidationError("invalid_request", "Unknown task");
+    const task = JSON.parse(String(taskRow.value_json)) as TeamTask;
+    const children = database
+      .prepare(
+        `SELECT value_json FROM team_children
+      WHERE json_extract(value_json,'$.task')=? AND json_extract(value_json,'$.conversation')=?
+      ORDER BY json_extract(value_json,'$.createdAt'), rowid`,
+      )
+      .all(taskId, task.conversation)
+      .map((r) => JSON.parse(String(r.value_json)) as TeamChild);
+    const byId = new Map(children.map((c) => [c.id, c]));
+    const last = children.at(-1);
+    if (!last)
+      throw new ProtocolValidationError(
+        "invalid_request",
+        "Task has no assignee",
+      );
+    const current = byId.get(task.currentChild ?? "") ?? last;
+    const parent = database
+      .prepare(
+        `SELECT 1 FROM team_conversations c JOIN terminals t ON t.id=json_extract(c.value_json,'$.terminalId')
+      WHERE c.id=? AND json_extract(c.value_json,'$.closedAt') IS NULL`,
+      )
+      .get(task.conversation);
+    const screen =
+      database.prepare(`SELECT EXISTS(SELECT 1 FROM team_final_screens WHERE terminal_id=?) AS saved,
+      EXISTS(SELECT 1 FROM terminals WHERE id=? AND snapshot_json IS NOT NULL) AS snapshot,
+      EXISTS(SELECT 1 FROM terminals WHERE id=?) AS live`);
+    const participants = children.map((c, index) => {
+      const id = c.terminalId ?? null;
+      const status = screen.get(id, id, id)!;
+      const hasFinalScreen =
+        !!status.saved || (c.state === "finished" && !!status.snapshot);
+      return {
+        childId: c.id,
+        order: index + 1,
+        roleName: c.role?.name ?? c.roleName,
+        candidate: recordedCandidate(c.candidate),
+        state: c.state,
+        terminalId: c.terminalId,
+        decision: c.decision,
+        reason: c.reason,
+        decidedAt: c.decidedAt,
+        stoppedBy: c.stoppedBy,
+        failure: c.failure,
+        hasFinalScreen,
+        isLiveTerminal: !!status.live && !hasFinalScreen,
+      };
+    });
+    const page = database
+      .prepare(
+        `SELECT * FROM team_task_events WHERE task_id=? AND seq<? ORDER BY seq DESC LIMIT ?`,
+      )
+      .all(
+        taskId,
+        opts.beforeSeq ?? Number.MAX_SAFE_INTEGER,
+        opts.limit === undefined ? -1 : opts.limit + 1,
+      ) as EventRow[];
+    const hasMore = opts.limit !== undefined && page.length > opts.limit;
+    if (hasMore) page.pop();
+    page.reverse();
+    const events: TaskMessageEvent[] = [];
+    const undated = new Map<string, TaskMessageEvent[]>();
+    for (const row of page) {
+      const entry = message(row, byId.get(row.child_id));
+      if (row.at !== null) events.push(entry);
+      else {
+        const list = undated.get(row.child_id) ?? [];
+        list.push(entry);
+        undated.set(row.child_id, list);
+      }
+    }
+    return {
+      task: {
+        id: task.id,
+        title: current.title,
+        roleName: current.role?.name ?? current.roleName,
+        plan: task.plan,
+        status: current.state,
+        decision: task.decision,
+        reason: task.reason,
+        decidedAt: task.decidedAt,
+      },
+      participants,
+      events,
+      undatedEvents: children.flatMap((c) => undated.get(c.id) ?? []),
+      hasMore,
+      nextBeforeSeq: hasMore ? page[0]?.seq : undefined,
+      revision: Number(
+        database
+          .prepare(
+            "SELECT SUM(version) AS n FROM team_task_events WHERE task_id=?",
+          )
+          .get(taskId)!.n,
+      ),
+      orchestratorConversationId: task.conversation,
+      orchestratorAvailable: !!parent,
+      finalScreenChildId:
+        opts.childId === undefined ? last.id : byId.get(opts.childId)?.id,
+    };
+  }
+  function updateEventDelivery(
+    eventId: string,
+    status: NonNullable<TaskMessageEvent["deliveryStatus"]>,
+  ) {
+    database
+      .prepare(
+        "UPDATE team_task_events SET delivery_status=?, version=version+1 WHERE event_id=? AND delivery_status IS NOT ?",
+      )
+      .run(status, eventId, status);
+  }
+  function updateParentNoticePending(childId: string, pending: boolean) {
+    database
+      .prepare(
+        `UPDATE team_task_events SET parent_notice_pending=?, version=version+1
+      WHERE child_id=? AND sender='child' AND parent_notice_pending<>?`,
+      )
+      .run(Number(pending), childId, Number(pending));
+  }
+  return {
+    append,
+    child,
+    content,
+    queryTaskEvents,
+    updateEventDelivery,
+    updateParentNoticePending,
   };
 }
